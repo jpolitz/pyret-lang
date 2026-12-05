@@ -16,6 +16,15 @@ const amdSources = {
   'jglr/cyclicJSON': fs.readFileSync(path.join(langRoot, 'lib', 'jglr', 'cyclicJSON.js'), 'utf8'),
 };
 
+const troveDir = path.join(langRoot, 'src', 'arr', 'static-trove');
+const troveSources = {};
+for (const fname of fs.readdirSync(troveDir)) {
+  if (fname.endsWith('.arr')) {
+    const modName = fname.slice(0, -4);
+    troveSources[modName] = fs.readFileSync(path.join(troveDir, fname), 'utf8');
+  }
+}
+
 const staticRuntimeSrc = fs.readFileSync(path.join(langRoot, 'src', 'js', 'static', 'static-runtime.js'), 'utf8');
 const entryPath = path.join(langRoot, 'build', 'ts-compiler', 'static', 'browser-entry.js');
 
@@ -35,6 +44,7 @@ b.bundle((err, buf) => {
     staticRuntimeSrc,
     '  globalThis.StaticPyretRuntime = module.exports;',
     `  globalThis.__STATIC_PYRET_AMD_SOURCES__ = ${JSON.stringify(amdSources)};`,
+    `  globalThis.__STATIC_PYRET_TROVE_SOURCES__ = ${JSON.stringify(troveSources)};`,
     '})();',
     buf.toString('utf8'),
   ].join('\n');

@@ -233,6 +233,13 @@ private def mapOpt {α β : Type} (f : α → Option β) : List α → Option (L
     let ys ← mapOpt f xs
     pure (y :: ys)
 
+def decodeVariance : SExp → Option Variance
+  | .atom "cov" => some .cov
+  | .atom "contra" => some .contra
+  | .atom "inv" => some .inv
+  | .atom "bivar" => some .bivar
+  | _ => none
+
 partial def decodeTy : SExp → Option Ty
   | .atom "num" => some .num
   | .atom "str" => some .str
@@ -240,10 +247,43 @@ partial def decodeTy : SExp → Option Ty
   | .atom "nothing" => some .nothing
   | .atom "top" => some .top
   | .atom "bot" => some .bot
+  | .list [.atom "tvar", .atom i] => do
+    let idx ← parseNatDec? i
+    pure (.tvar idx)
   | .list [.atom "arrow", .list ps, r] => do
     let dom ← mapOpt decodeTy ps
     let cod ← decodeTy r
     pure (.arrow dom cod)
+  | .list [.atom "meth", s, .list ps, r] => do
+    let st ← decodeTy s
+    let dom ← mapOpt decodeTy ps
+    let cod ← decodeTy r
+    pure (.meth st dom cod)
+  | .list [.atom "forall", b] => do
+    let body ← decodeTy b
+    pure (.forall_ body)
+  | .list [.atom "mu", b] => do
+    let body ← decodeTy b
+    pure (.mu body)
+  | .list [.atom "tuple", .list ts] => do
+    let elems ← mapOpt decodeTy ts
+    pure (.tuple elems)
+  | .list [.atom "record", .list fs] => do
+    let fields ← mapOpt (fun
+      | .list [.str k, t] => do
+        let ty ← decodeTy t
+        pure (k, ty)
+      | _ => none) fs
+    pure (.record fields)
+  | .list [.atom "data", .atom idS, .list as_] => do
+    let id ← parseNatDec? idS
+    let args ← mapOpt (fun
+      | .list [v, t] => do
+        let vr ← decodeVariance v
+        let ty ← decodeTy t
+        pure (vr, ty)
+      | _ => none) as_
+    pure (.data id args)
   | .list [.atom "union", t1, t2] => do
     let a ← decodeTy t1
     let b ← decodeTy t2
@@ -271,11 +311,23 @@ def decodeLit : SExp → Option Lit
   | .list [.atom "lnothing"] => some .nothing
   | _ => none
 
-private def decodeSigEntry : SExp → Option (List Ty × Ty)
+private def decodeSigEntry : SExp → Option (Nat × List Ty × Ty)
+  | .list [.atom arS, .list ps, r] => do
+    let ar ← parseNatDec? arS
+    let dom ← mapOpt decodeTy ps
+    let cod ← decodeTy r
+    pure (ar, dom, cod)
   | .list [.list ps, r] => do
     let dom ← mapOpt decodeTy ps
     let cod ← decodeTy r
-    pure (dom, cod)
+    pure (0, dom, cod)
+  | _ => none
+
+private def decodeOptAlloc : SExp → Option (Option Nat)
+  | .atom "none" => some none
+  | .list [.atom "some", .atom i] => do
+    let n ← parseNatDec? i
+    pure (some n)
   | _ => none
 
 partial def decodeExpr : SExp → Option Expr
@@ -292,16 +344,94 @@ partial def decodeExpr : SExp → Option Expr
     let dom ← mapOpt decodeTy ps
     let b ← decodeExpr body
     pure (.lam dom b)
+  | .list [.atom "rec-lam", .list sigs, .list bs, .atom idxS, .list targs] => do
+    let sig ← mapOpt decodeSigEntry sigs
+    let bodies ← mapOpt decodeExpr bs
+    let idx ← parseNatDec? idxS
+    let ts ← mapOpt decodeTy targs
+    pure (.recLam sig bodies idx ts)
   | .list [.atom "rec-lam", .list sigs, .list bs, .atom idxS] => do
     let sig ← mapOpt decodeSigEntry sigs
     let bodies ← mapOpt decodeExpr bs
     let idx ← parseNatDec? idxS
-    pure (.recLam sig bodies idx)
+    pure (.recLam sig bodies idx [])
   | .list [.atom "letrec", .list sigs, .list bs, body] => do
     let sig ← mapOpt decodeSigEntry sigs
     let bodies ← mapOpt decodeExpr bs
     let b ← decodeExpr body
     pure (.letrec sig bodies b)
+  | .list [.atom "meth-val", s, .list ps, body] => do
+    let st ← decodeTy s
+    let dom ← mapOpt decodeTy ps
+    let b ← decodeExpr body
+    pure (.methVal st dom b)
+  | .list [.atom "ty-lam", body] => do
+    let b ← decodeExpr body
+    pure (.tyLam b)
+  | .list [.atom "ty-app", e, t] => do
+    let ev ← decodeExpr e
+    let ty ← decodeTy t
+    pure (.tyApp ev ty)
+  | .list [.atom "fold", t, e] => do
+    let ty ← decodeTy t
+    let ev ← decodeExpr e
+    pure (.fold ty ev)
+  | .list [.atom "unfold", e] => do
+    let ev ← decodeExpr e
+    pure (.unfold ev)
+  | .list [.atom "tuple", al, .list es] => do
+    let alloc ← decodeOptAlloc al
+    let elems ← mapOpt decodeExpr es
+    pure (.tuple alloc elems)
+  | .list [.atom "tuple-get", e, .atom i] => do
+    let ev ← decodeExpr e
+    let idx ← parseNatDec? i
+    pure (.tupleGet ev idx)
+  | .list [.atom "record", al, .list fs] => do
+    let alloc ← decodeOptAlloc al
+    let fields ← mapOpt (fun
+      | .list [.str k, v] => do
+        let ev ← decodeExpr v
+        pure (k, ev)
+      | _ => none) fs
+    pure (.record alloc fields)
+  | .list [.atom "get-field", e, .str k] => do
+    let ev ← decodeExpr e
+    pure (.getField ev k)
+  | .list [.atom "adt-ctor", .atom aS, .atom vS, .list ts, al, .list es] => do
+    let adtId ← parseNatDec? aS
+    let varIdx ← parseNatDec? vS
+    let tyArgs ← mapOpt decodeTy ts
+    let alloc ← decodeOptAlloc al
+    let args ← mapOpt decodeExpr es
+    pure (.adtCtor adtId varIdx tyArgs alloc args)
+  | .list [.atom "cases", .atom aS, .list ts, rtS, scrutS, .list brS, elseS] => do
+    let adtId ← parseNatDec? aS
+    let tyArgs ← mapOpt decodeTy ts
+    let retTy ← decodeTy rtS
+    let scrut ← decodeExpr scrutS
+    let branches ← mapOpt (fun
+      | .list [.atom vS, bS] => do
+        let vIdx ← parseNatDec? vS
+        let body ← decodeExpr bS
+        pure (vIdx, body)
+      | _ => none) brS
+    let elseBr ← match elseS with
+      | .atom "none" => some none
+      | .list [.atom "some", eS] => do
+        let e ← decodeExpr eS
+        pure (some e)
+      | _ => none
+    pure (.cases_ adtId tyArgs retTy scrut branches elseBr)
+  | .list [.atom "is-adt", .atom aS, e] => do
+    let adtId ← parseNatDec? aS
+    let ev ← decodeExpr e
+    pure (.isAdt adtId ev)
+  | .list [.atom "is-variant", .atom aS, .atom vS, e] => do
+    let adtId ← parseNatDec? aS
+    let varIdx ← parseNatDec? vS
+    let ev ← decodeExpr e
+    pure (.isVariant adtId varIdx ev)
   | .list [.atom "app", fn, .list args] => do
     let f ← decodeExpr fn
     let as_ ← mapOpt decodeExpr args
@@ -333,6 +463,27 @@ partial def decodeExpr : SExp → Option Expr
     pure (.raise ev)
   | _ => none
 
+def decodeVariantDecl : SExp → Option VariantDecl
+  | .list [.str nm, .atom singS, .list fs] => do
+    let isSing ← match singS with
+      | "true" => some true
+      | "false" => some false
+      | _ => none
+    let fields ← mapOpt (fun
+      | .list [.str fnm, ft] => do
+        let ty ← decodeTy ft
+        pure (fnm, ty)
+      | _ => none) fs
+    pure { name := nm, isSingleton := isSing, fields }
+  | _ => none
+
+def decodeAdtDecl : SExp → Option AdtDecl
+  | .list [.atom "adt", .str nm, .list vs, .list vars] => do
+    let variances ← mapOpt decodeVariance vs
+    let variants ← mapOpt decodeVariantDecl vars
+    pure { name := nm, variances, variants }
+  | _ => none
+
 def decodeDefEntry : SExp → Option DefEntry
   | .list [.atom "def", t, b] => do
     let ty ← decodeTy t
@@ -341,25 +492,51 @@ def decodeDefEntry : SExp → Option DefEntry
   | _ => none
 
 def decodeProgram : SExp → Option Program
+  | .list [.atom "program", .list as_, .list ds, mainE, mainT] => do
+    let adts ← mapOpt decodeAdtDecl as_
+    let defs ← mapOpt decodeDefEntry ds
+    let main ← decodeExpr mainE
+    let mainTy ← decodeTy mainT
+    pure { adts, defs, main, mainTy }
   | .list [.atom "program", .list ds, mainE, mainT] => do
     let defs ← mapOpt decodeDefEntry ds
     let main ← decodeExpr mainE
     let mainTy ← decodeTy mainT
-    pure { defs, main, mainTy }
+    pure { adts := [], defs, main, mainTy }
   | _ => none
 
 def encodeNumVal : NumVal → String
   | .exact n d => "(exact " ++ toString n ++ " " ++ toString d ++ ")"
   | .rough bits => "(rough " ++ toString bits.toNat ++ ")"
 
-def encodeValueSummary : Expr → String
+private def insertSortedField (pair : String × String) : List (String × String) → List (String × String)
+  | [] => [pair]
+  | (k, v) :: rest =>
+    if pair.1 ≤ k then pair :: (k, v) :: rest
+    else (k, v) :: insertSortedField pair rest
+
+private def sortEncodedFields : List (String × String) → List (String × String)
+  | [] => []
+  | p :: ps => insertSortedField p (sortEncodedFields ps)
+
+partial def encodeValueSummary : Expr → String
   | .lit (.num nv) => "(vnum " ++ encodeNumVal nv ++ ")"
   | .lit (.str s) => "(vstr " ++ escapeWireString s ++ ")"
   | .lit (.bool true) => "(vbool true)"
   | .lit (.bool false) => "(vbool false)"
   | .lit .nothing => "(vnothing)"
   | .lam _ _ => "(vfun)"
-  | .recLam _ _ _ => "(vfun)"
+  | .recLam _ _ _ _ => "(vfun)"
+  | .methVal _ _ _ => "(vmeth)"
+  | .tyLam body => encodeValueSummary body
+  | .fold _ e => encodeValueSummary e
+  | .tuple _ es =>
+    "(vtuple (" ++ String.intercalate " " (es.map encodeValueSummary) ++ "))"
+  | .record _ fs =>
+    let pairs := sortEncodedFields (fs.map (fun (k, v) => (k, "(" ++ escapeWireString k ++ " " ++ encodeValueSummary v ++ ")")))
+    "(vrec (" ++ String.intercalate " " (pairs.map Prod.snd) ++ "))"
+  | .adtCtor adtId varIdx _ _ es =>
+    "(vadt " ++ toString adtId ++ " " ++ toString varIdx ++ " (" ++ String.intercalate " " (es.map encodeValueSummary) ++ "))"
   | _ => "(vother)"
 
 end StaticPyret

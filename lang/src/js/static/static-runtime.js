@@ -63,6 +63,7 @@
 
     const NOTHING = Object.freeze({ $staticNothing: true });
     const SUSPEND = Object.freeze({ $staticSuspend: true });
+    let nextAllocId = 1;
 
     const errbacks = {
       throwDivByZero: function(msg) {
@@ -123,6 +124,140 @@
       return Boolean(jsnums.isPyretNumber(v));
     }
 
+    function isMethVal(v) {
+      return Boolean(v && v.$meth === true);
+    }
+
+    function isTupleVal(v) {
+      return Boolean(v && v.$tuple === true);
+    }
+
+    function isRecordVal(v) {
+      return Boolean(v && v.$record === true);
+    }
+
+    function isAdtVal(v) {
+      return Boolean(v && typeof v.$adt === 'number');
+    }
+
+    function mkTuple(elems) {
+      return {
+        $tuple: true,
+        $id: nextAllocId++,
+        elems: elems,
+      };
+    }
+
+    function mkRecord(entries) {
+      const dict = Object.create(null);
+      const keys = new Array(entries.length);
+      for (let i = 0; i < entries.length; i++) {
+        const k = entries[i][0];
+        keys[i] = k;
+        dict[k] = entries[i][1];
+      }
+      return {
+        $record: true,
+        $id: nextAllocId++,
+        keys: keys,
+        dict: dict,
+      };
+    }
+
+    function mkMeth(fn, arity) {
+      return {
+        $meth: true,
+        $id: nextAllocId++,
+        fn: fn,
+        arity: arity,
+      };
+    }
+
+    function bindMethodToSelf(methObj, selfVal) {
+      const fn = methObj.fn;
+      switch (methObj.arity) {
+        case 0:
+          return function() { return fn(selfVal); };
+        case 1:
+          return function(a0) { return fn(a0, selfVal); };
+        case 2:
+          return function(a0, a1) { return fn(a0, a1, selfVal); };
+        case 3:
+          return function(a0, a1, a2) { return fn(a0, a1, a2, selfVal); };
+        case 4:
+          return function(a0, a1, a2, a3) { return fn(a0, a1, a2, a3, selfVal); };
+        default: {
+          const m = methObj.arity;
+          return function() {
+            const args = new Array(m + 1);
+            for (let i = 0; i < m; i++) {
+              args[i] = arguments[i];
+            }
+            args[m] = selfVal;
+            return fn.apply(null, args);
+          };
+        }
+      }
+    }
+
+    function getField(obj, field) {
+      if (!obj || obj.$record !== true) {
+        throw new StaticPyretError('field-not-found', 'Field lookup on non-record: ' + String(field));
+      }
+      if (!Object.prototype.hasOwnProperty.call(obj.dict, field)) {
+        throw new StaticPyretError('field-not-found', 'Field not found: ' + String(field));
+      }
+      const val = obj.dict[field];
+      if (val && val.$meth === true) {
+        return bindMethodToSelf(val, obj);
+      }
+      return val;
+    }
+
+    function initAdtSingletons(adtsMeta) {
+      const table = new Array(adtsMeta.length);
+      for (let a = 0; a < adtsMeta.length; a++) {
+        const variants = adtsMeta[a].variants;
+        const row = new Array(variants.length);
+        for (let v = 0; v < variants.length; v++) {
+          if (variants[v].isSingleton) {
+            row[v] = Object.freeze({
+              $adt: a,
+              $var: v,
+              $singleton: true,
+              $name: variants[v].name,
+              $id: 0,
+              fields: [],
+            });
+          } else {
+            row[v] = null;
+          }
+        }
+        table[a] = row;
+      }
+      return table;
+    }
+
+    function mkAdt(adtId, varIdx, fields, adtsMeta) {
+      const vMeta = adtsMeta && adtsMeta[adtId] && adtsMeta[adtId].variants[varIdx];
+      return {
+        $adt: adtId,
+        $var: varIdx,
+        $singleton: false,
+        $name: vMeta ? vMeta.name : ('variant_' + varIdx),
+        $id: nextAllocId++,
+        fields: fields,
+      };
+    }
+
+    function isAdt(v, adtId) {
+      return Boolean(v && v.$adt === adtId);
+    }
+
+    function isVariant(v, adtId, varIdx) {
+      return Boolean(v && v.$adt === adtId && v.$var === varIdx);
+    }
+
     function requireInt(v, who) {
       if (!jsnums.isInteger(v)) {
         throw new StaticPyretError('domain-error', who + ': expected an integer, got ' + String(v));
@@ -148,22 +283,49 @@
       return normalizeNum(jsnums.multiply(roundOp(jsnums.divide(n, ten, errbacks)), ten, errbacks));
     }
 
-    function toStringVal(v) {
-      if (typeof v === 'string') return v;
+    function formatValue(v, isRepr) {
+      if (typeof v === 'string') {
+        return isRepr ? '"' + escapePyretStringChars(v) + '"' : v;
+      }
       if (typeof v === 'boolean') return v ? 'true' : 'false';
       if (v === NOTHING) return 'nothing';
       if (typeof v === 'function') return '<function>';
+      if (isMethVal(v)) return '<method>';
       if (isNum(v)) return String(v);
+      if (isTupleVal(v)) {
+        const parts = new Array(v.elems.length);
+        for (let i = 0; i < v.elems.length; i++) {
+          parts[i] = formatValue(v.elems[i], isRepr);
+        }
+        return '{ ' + parts.join('; ') + ' }';
+      }
+      if (isRecordVal(v)) {
+        const parts = new Array(v.keys.length);
+        for (let i = 0; i < v.keys.length; i++) {
+          const k = v.keys[i];
+          parts[i] = k + ': ' + formatValue(v.dict[k], isRepr);
+        }
+        return '{' + parts.join(', ') + '}';
+      }
+      if (isAdtVal(v)) {
+        if (v.$singleton) {
+          return v.$name;
+        }
+        const parts = new Array(v.fields.length);
+        for (let i = 0; i < v.fields.length; i++) {
+          parts[i] = formatValue(v.fields[i], isRepr);
+        }
+        return v.$name + '(' + parts.join(', ') + ')';
+      }
       return String(v);
     }
 
+    function toStringVal(v) {
+      return formatValue(v, false);
+    }
+
     function toReprVal(v) {
-      if (typeof v === 'string') return '"' + escapePyretStringChars(v) + '"';
-      if (typeof v === 'boolean') return v ? 'true' : 'false';
-      if (v === NOTHING) return 'nothing';
-      if (typeof v === 'function') return '<function>';
-      if (isNum(v)) return String(v);
-      return String(v);
+      return formatValue(v, true);
     }
 
     function checkNonNegTol(tol) {
@@ -185,39 +347,87 @@
       return Boolean(jsnums.roughlyEqualsRel(a, b, tol, false, errbacks));
     }
 
-    function withinGeneric(tol, a, b, numCmp) {
+    function kleeneAnd(a, b) {
+      if (a === 0 || b === 0) return 0;
+      if (a === -1 || b === -1) return -1;
+      return 1;
+    }
+
+    function compare3(a, b, numCmp3) {
+      if (typeof a === 'function' && typeof b === 'function') return -1;
+      if (isMethVal(a) && isMethVal(b)) return -1;
+      if (isNum(a) && isNum(b)) return numCmp3(a, b);
+      if (typeof a === 'string' && typeof b === 'string') return a === b ? 1 : 0;
+      if (typeof a === 'boolean' && typeof b === 'boolean') return a === b ? 1 : 0;
+      if (a === NOTHING && b === NOTHING) return 1;
+      if (isTupleVal(a) && isTupleVal(b)) {
+        if (a.elems.length !== b.elems.length) return 0;
+        let acc = 1;
+        for (let i = 0; i < a.elems.length; i++) {
+          acc = kleeneAnd(acc, compare3(a.elems[i], b.elems[i], numCmp3));
+        }
+        return acc;
+      }
+      if (isRecordVal(a) && isRecordVal(b)) {
+        if (a.keys.length !== b.keys.length) return 0;
+        for (let i = 0; i < a.keys.length; i++) {
+          if (!Object.prototype.hasOwnProperty.call(b.dict, a.keys[i])) {
+            return 0;
+          }
+        }
+        for (let i = 0; i < b.keys.length; i++) {
+          if (!Object.prototype.hasOwnProperty.call(a.dict, b.keys[i])) {
+            return 0;
+          }
+        }
+        let acc = 1;
+        for (let i = 0; i < a.keys.length; i++) {
+          const k = a.keys[i];
+          acc = kleeneAnd(acc, compare3(a.dict[k], b.dict[k], numCmp3));
+        }
+        return acc;
+      }
+      if (isAdtVal(a) && isAdtVal(b)) {
+        if (a.$adt !== b.$adt || a.$var !== b.$var || a.fields.length !== b.fields.length) return 0;
+        let acc = 1;
+        for (let i = 0; i < a.fields.length; i++) {
+          acc = kleeneAnd(acc, compare3(a.fields[i], b.fields[i], numCmp3));
+        }
+        return acc;
+      }
+      return 0;
+    }
+
+    function kleeneToBool(res, msg) {
+      if (res === 1) return true;
+      if (res === 0) return false;
+      throw new StaticPyretError('equality-failure', msg);
+    }
+
+    function exactNumCmp3(a, b) {
+      if (jsnums.isRoughnum(a) || jsnums.isRoughnum(b)) return -1;
+      return jsnums.equals(a, b, errbacks) ? 1 : 0;
+    }
+
+    function withinGeneric(tol, a, b, numCmpBool) {
       checkNonNegTol(tol);
-      if (isNum(a) && isNum(b)) {
-        return numCmp(tol, a, b);
-      }
-      if (typeof a === 'string' && typeof b === 'string') return a === b;
-      if (typeof a === 'boolean' && typeof b === 'boolean') return a === b;
-      if (a === NOTHING && b === NOTHING) return true;
-      if (typeof a === 'function' && typeof b === 'function') {
-        throw new StaticPyretError('equality-failure', 'Functions cannot be compared for equality');
-      }
-      return false;
+      const res = compare3(a, b, function(x, y) {
+        return numCmpBool(tol, x, y) ? 1 : 0;
+      });
+      return kleeneToBool(res, 'Functions or methods cannot be compared for equality');
     }
 
     function equalAlways(a, b) {
-      if (isNum(a) && isNum(b)) {
-        if (jsnums.isRoughnum(a) || jsnums.isRoughnum(b)) {
-          throw new StaticPyretError('equality-failure', 'Roughnums cannot be compared for equality');
-        }
-        return Boolean(jsnums.equals(a, b, errbacks));
-      }
-      if (typeof a === 'string' && typeof b === 'string') return a === b;
-      if (typeof a === 'boolean' && typeof b === 'boolean') return a === b;
-      if (a === NOTHING && b === NOTHING) return true;
-      if (typeof a === 'function' && typeof b === 'function') {
-        throw new StaticPyretError('equality-failure', 'Functions cannot be compared for equality');
-      }
-      return false;
+      const res = compare3(a, b, exactNumCmp3);
+      return kleeneToBool(res, 'Values cannot be compared for exact equality');
     }
 
     function identical(a, b) {
       if (typeof a === 'function' && typeof b === 'function') {
         throw new StaticPyretError('equality-failure', 'Functions cannot be compared for identity');
+      }
+      if (isMethVal(a) && isMethVal(b)) {
+        throw new StaticPyretError('equality-failure', 'Methods cannot be compared for identity');
       }
       if (isNum(a) && isNum(b)) {
         const aR = jsnums.isRoughnum(a);
@@ -233,6 +443,13 @@
       if (typeof a === 'string' && typeof b === 'string') return a === b;
       if (typeof a === 'boolean' && typeof b === 'boolean') return a === b;
       if (a === NOTHING && b === NOTHING) return true;
+      if (isTupleVal(a) && isTupleVal(b)) return a.$id === b.$id;
+      if (isRecordVal(a) && isRecordVal(b)) return a.$id === b.$id;
+      if (isAdtVal(a) && isAdtVal(b)) {
+        if (a.$adt !== b.$adt || a.$var !== b.$var) return false;
+        if (a.$singleton && b.$singleton) return true;
+        return a.$id === b.$id;
+      }
       return false;
     }
 
@@ -393,6 +610,13 @@
       'str-is-number': function(s) {
         return jsnums.fromString(s, errbacks) !== false;
       },
+      'str-parse-num': function(s) {
+        const res = jsnums.fromString(s, errbacks);
+        if (res === false) {
+          throw new StaticPyretError('domain-error', 'str-parse-num: invalid number string');
+        }
+        return normalizeNum(res);
+      },
       'str-to-code-point': function(s) {
         if (s.length !== 1) {
           throw new StaticPyretError('domain-error', 'string-to-code-point: expected string of length 1');
@@ -433,11 +657,65 @@
       'is-string': function(v) { return typeof v === 'string'; },
       'is-nothing': function(v) { return v === NOTHING; },
       'is-function': function(v) { return typeof v === 'function'; },
+      'is-tuple': isTupleVal,
+      'is-object': function(v) { return isRecordVal(v) || isAdtVal(v); },
+      'has-field': function(v, field) {
+        if (!isRecordVal(v)) {
+          throw new StaticPyretError('domain-error', 'has-field: expected an object');
+        }
+        return Object.prototype.hasOwnProperty.call(v.dict, field);
+      },
       'print-val': function(v) {
         stdoutFn(toStringVal(v));
         return NOTHING;
       },
     };
+
+    function toCanonicalValue(v) {
+      if (v === NOTHING) return { kind: 'nothing' };
+      if (typeof v === 'boolean') return { kind: 'bool', val: v };
+      if (typeof v === 'string') return { kind: 'str', val: v };
+      if (typeof v === 'function') return { kind: 'fun' };
+      if (isMethVal(v)) return { kind: 'meth' };
+      if (isNum(v)) {
+        if (jsnums.isRoughnum(v)) {
+          return {
+            kind: 'num',
+            val: { tag: 'rough', bits: floatToBits(jsnums.toFixnum(v, errbacks)) },
+          };
+        }
+        const num = BigInt(String(jsnums.numerator(v)));
+        const den = num === 0n ? 1n : BigInt(String(jsnums.denominator(v)));
+        return {
+          kind: 'num',
+          val: { tag: 'exact', num: num, den: den },
+        };
+      }
+      if (isTupleVal(v)) {
+        return {
+          kind: 'tuple',
+          elems: v.elems.map(toCanonicalValue),
+        };
+      }
+      if (isRecordVal(v)) {
+        const sorted = v.keys.slice().sort();
+        return {
+          kind: 'record',
+          fields: sorted.map(function(k) {
+            return { name: k, val: toCanonicalValue(v.dict[k]) };
+          }),
+        };
+      }
+      if (isAdtVal(v)) {
+        return {
+          kind: 'adt',
+          adtId: v.$adt,
+          varIdx: v.$var,
+          fields: v.fields.map(toCanonicalValue),
+        };
+      }
+      throw new Error('Unrecognized Static Pyret runtime value: ' + String(v));
+    }
 
     const rt = {
       NOTHING: NOTHING,
@@ -455,6 +733,14 @@
       breakRequested: false,
       exactLit: exactLit,
       roughLit: roughLit,
+      mkTuple: mkTuple,
+      mkRecord: mkRecord,
+      mkMeth: mkMeth,
+      getField: getField,
+      initAdtSingletons: initAdtSingletons,
+      mkAdt: mkAdt,
+      isAdt: isAdt,
+      isVariant: isVariant,
       toStringVal: toStringVal,
       toReprVal: toReprVal,
       setStdout: function(fn) {
@@ -560,27 +846,7 @@
           throw err;
         }
       },
-      toCanonicalValue: function(v) {
-        if (v === NOTHING) return { kind: 'nothing' };
-        if (typeof v === 'boolean') return { kind: 'bool', val: v };
-        if (typeof v === 'string') return { kind: 'str', val: v };
-        if (typeof v === 'function') return { kind: 'fun' };
-        if (isNum(v)) {
-          if (jsnums.isRoughnum(v)) {
-            return {
-              kind: 'num',
-              val: { tag: 'rough', bits: floatToBits(jsnums.toFixnum(v, errbacks)) },
-            };
-          }
-          const num = BigInt(String(jsnums.numerator(v)));
-          const den = num === 0n ? 1n : BigInt(String(jsnums.denominator(v)));
-          return {
-            kind: 'num',
-            val: { tag: 'exact', num: num, den: den },
-          };
-        }
-        throw new Error('Unrecognized Static Pyret runtime value: ' + String(v));
-      },
+      toCanonicalValue: toCanonicalValue,
     };
 
     return rt;

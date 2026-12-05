@@ -5,6 +5,7 @@ inductive DynErr where
   | domainError
   | equalityFailure
   | indexOutOfBounds
+  | fieldNotFound
   | userRaise
   deriving Repr, DecidableEq, BEq, Inhabited
 
@@ -30,12 +31,13 @@ inductive Prim where
   | strContains | strStartsWith | strEndsWith
   | strIndexOf | strFind
   | strToUpper | strToLower
-  | strIsNumber | strToCodePoint | strFromCodePoint
+  | strIsNumber | strParseNum | strToCodePoint | strFromCodePoint
   | boolNot
   | equalAlways | notEqualAlways | identical | roughlyEqual
   | within3 | withinAbs3 | withinRel3
   | toString | toRepr
-  | isBoolean | isNumber | isString | isNothing | isFunction
+  | isBoolean | isNumber | isString | isNothing | isFunction | isTuple | isObject
+  | hasField
   | printVal
   deriving Repr, DecidableEq, BEq, Inhabited
 
@@ -117,6 +119,7 @@ def Prim.toWireName : Prim → String
   | .strToUpper => "str-to-upper"
   | .strToLower => "str-to-lower"
   | .strIsNumber => "str-is-number"
+  | .strParseNum => "str-parse-num"
   | .strToCodePoint => "str-to-code-point"
   | .strFromCodePoint => "str-from-code-point"
   | .boolNot => "bool-not"
@@ -134,6 +137,9 @@ def Prim.toWireName : Prim → String
   | .isString => "is-string"
   | .isNothing => "is-nothing"
   | .isFunction => "is-function"
+  | .isTuple => "is-tuple"
+  | .isObject => "is-object"
+  | .hasField => "has-field"
   | .printVal => "print-val"
 
 def Prim.fromWireName? : String → Option Prim
@@ -214,6 +220,7 @@ def Prim.fromWireName? : String → Option Prim
   | "str-to-upper" => some .strToUpper
   | "str-to-lower" => some .strToLower
   | "str-is-number" => some .strIsNumber
+  | "str-parse-num" => some .strParseNum
   | "str-to-code-point" => some .strToCodePoint
   | "str-from-code-point" => some .strFromCodePoint
   | "bool-not" => some .boolNot
@@ -231,6 +238,9 @@ def Prim.fromWireName? : String → Option Prim
   | "is-string" => some .isString
   | "is-nothing" => some .isNothing
   | "is-function" => some .isFunction
+  | "is-tuple" => some .isTuple
+  | "is-object" => some .isObject
+  | "has-field" => some .hasField
   | "print-val" => some .printVal
   | _ => none
 
@@ -239,6 +249,7 @@ def DynErr.toWireName : DynErr → String
   | .domainError => "domain-error"
   | .equalityFailure => "equality-failure"
   | .indexOutOfBounds => "index-out-of-bounds"
+  | .fieldNotFound => "field-not-found"
   | .userRaise => "user-raise"
 
 end StaticPyret

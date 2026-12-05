@@ -1,4 +1,5 @@
 import {
+  AdtDecl,
   CanonicalOutcome,
   CanonicalValue,
   CoreProgram,
@@ -9,6 +10,7 @@ import {
   Lit,
   NumVal,
   Ty,
+  VariantDecl,
 } from './ir';
 
 export function escapeWireString(s: string): string {
@@ -35,8 +37,22 @@ export function encodeTy(t: Ty): string {
     case 'top':
     case 'bot':
       return t.tag;
+    case 'tvar':
+      return `(tvar ${t.idx})`;
     case 'arrow':
       return `(arrow (${t.params.map(encodeTy).join(' ')}) ${encodeTy(t.ret)})`;
+    case 'meth':
+      return `(meth ${encodeTy(t.selfTy)} (${t.params.map(encodeTy).join(' ')}) ${encodeTy(t.ret)})`;
+    case 'forall':
+      return `(forall ${encodeTy(t.body)})`;
+    case 'mu':
+      return `(mu ${encodeTy(t.body)})`;
+    case 'tuple':
+      return `(tuple (${t.elems.map(encodeTy).join(' ')}))`;
+    case 'record':
+      return `(record (${t.fields.map((f) => `(${escapeWireString(f.name)} ${encodeTy(f.ty)})`).join(' ')}))`;
+    case 'data':
+      return `(data ${t.adtId} (${t.args.map((a) => `(${a.variance} ${encodeTy(a.ty)})`).join(' ')}))`;
     case 'union':
       return `(union ${encodeTy(t.left)} ${encodeTy(t.right)})`;
   }
@@ -63,7 +79,12 @@ export function encodeLit(lit: Lit): string {
 }
 
 function encodeFixSig(s: FixSig): string {
-  return `((${s.params.map(encodeTy).join(' ')}) ${encodeTy(s.ret)})`;
+  const ar = s.tyArity ?? 0;
+  return `(${ar} (${s.params.map(encodeTy).join(' ')}) ${encodeTy(s.ret)})`;
+}
+
+function encodeAlloc(allocId?: number): string {
+  return allocId === undefined ? 'none' : `(some ${allocId})`;
 }
 
 export function encodeExpr(e: Expr): string {
@@ -76,10 +97,40 @@ export function encodeExpr(e: Expr): string {
       return `(lit ${encodeLit(e.lit)})`;
     case 'lam':
       return `(lam (${e.params.map(encodeTy).join(' ')}) ${encodeExpr(e.body)})`;
-    case 'rec-lam':
-      return `(rec-lam (${e.sigs.map(encodeFixSig).join(' ')}) (${e.bodies.map(encodeExpr).join(' ')}) ${e.idx})`;
+    case 'rec-lam': {
+      const targs = e.tyArgs ?? [];
+      return `(rec-lam (${e.sigs.map(encodeFixSig).join(' ')}) (${e.bodies.map(encodeExpr).join(' ')}) ${e.idx} (${targs.map(encodeTy).join(' ')}))`;
+    }
     case 'letrec':
       return `(letrec (${e.sigs.map(encodeFixSig).join(' ')}) (${e.bodies.map(encodeExpr).join(' ')}) ${encodeExpr(e.body)})`;
+    case 'meth-val':
+      return `(meth-val ${encodeTy(e.selfTy)} (${e.params.map(encodeTy).join(' ')}) ${encodeExpr(e.body)})`;
+    case 'ty-lam':
+      return `(ty-lam ${encodeExpr(e.body)})`;
+    case 'ty-app':
+      return `(ty-app ${encodeExpr(e.expr)} ${encodeTy(e.ty)})`;
+    case 'fold':
+      return `(fold ${encodeTy(e.ty)} ${encodeExpr(e.expr)})`;
+    case 'unfold':
+      return `(unfold ${encodeExpr(e.expr)})`;
+    case 'tuple':
+      return `(tuple ${encodeAlloc(e.allocId)} (${e.elems.map(encodeExpr).join(' ')}))`;
+    case 'tuple-get':
+      return `(tuple-get ${encodeExpr(e.tup)} ${e.idx})`;
+    case 'record':
+      return `(record ${encodeAlloc(e.allocId)} (${e.fields.map((f) => `(${escapeWireString(f.name)} ${encodeExpr(f.expr)})`).join(' ')}))`;
+    case 'get-field':
+      return `(get-field ${encodeExpr(e.expr)} ${escapeWireString(e.field)})`;
+    case 'adt-ctor':
+      return `(adt-ctor ${e.adtId} ${e.varIdx} (${e.tyArgs.map(encodeTy).join(' ')}) ${encodeAlloc(e.allocId)} (${e.args.map(encodeExpr).join(' ')}))`;
+    case 'cases': {
+      const elseStr = e.elseBranch ? `(some ${encodeExpr(e.elseBranch)})` : 'none';
+      return `(cases ${e.adtId} (${e.tyArgs.map(encodeTy).join(' ')}) ${encodeTy(e.retTy)} ${encodeExpr(e.scrut)} (${e.branches.map((b) => `(${b.varIdx} ${encodeExpr(b.body)})`).join(' ')}) ${elseStr})`;
+    }
+    case 'is-adt':
+      return `(is-adt ${e.adtId} ${encodeExpr(e.expr)})`;
+    case 'is-variant':
+      return `(is-variant ${e.adtId} ${e.varIdx} ${encodeExpr(e.expr)})`;
     case 'app':
       return `(app ${encodeExpr(e.fn)} (${e.args.map(encodeExpr).join(' ')}))`;
     case 'prim':
@@ -97,12 +148,20 @@ export function encodeExpr(e: Expr): string {
   }
 }
 
+function encodeVariantDecl(v: VariantDecl): string {
+  return `(${escapeWireString(v.name)} ${v.isSingleton ? 'true' : 'false'} (${v.fields.map((f) => `(${escapeWireString(f.name)} ${encodeTy(f.ty)})`).join(' ')}))`;
+}
+
+export function encodeAdtDecl(a: AdtDecl): string {
+  return `(adt ${escapeWireString(a.name)} (${a.variances.join(' ')}) (${a.variants.map(encodeVariantDecl).join(' ')}))`;
+}
+
 export function encodeDefEntry(d: DefEntry): string {
   return `(def ${encodeTy(d.ty)} ${encodeExpr(d.body)})`;
 }
 
 export function encodeProgram(p: CoreProgram): string {
-  return `(program (${p.defs.map(encodeDefEntry).join(' ')}) ${encodeExpr(p.main)} ${encodeTy(p.mainTy)})`;
+  return `(program (${p.adts.map(encodeAdtDecl).join(' ')}) (${p.defs.map(encodeDefEntry).join(' ')}) ${encodeExpr(p.main)} ${encodeTy(p.mainTy)})`;
 }
 
 export function encodeCheckRequest(p: CoreProgram): string {
@@ -213,6 +272,7 @@ function decodeCanonicalValue(s: WireSExp): CanonicalValue {
   const tag = s.items[0].val;
   if (tag === 'vnothing') return { kind: 'nothing' };
   if (tag === 'vfun') return { kind: 'fun' };
+  if (tag === 'vmeth') return { kind: 'meth' };
   if (tag === 'vbool' && s.items.length === 2 && s.items[1].kind === 'atom') {
     return { kind: 'bool', val: s.items[1].val === 'true' };
   }
@@ -227,6 +287,32 @@ function decodeCanonicalValue(s: WireSExp): CanonicalValue {
     if (nv.length === 2 && nv[0].kind === 'atom' && nv[0].val === 'rough' && nv[1].kind === 'atom') {
       return { kind: 'num', val: { tag: 'rough', bits: BigInt(nv[1].val) } };
     }
+  }
+  if (tag === 'vtuple' && s.items.length === 2 && s.items[1].kind === 'list') {
+    return { kind: 'tuple', elems: s.items[1].items.map(decodeCanonicalValue) };
+  }
+  if (tag === 'vrec' && s.items.length === 2 && s.items[1].kind === 'list') {
+    const fields = s.items[1].items.map((entry) => {
+      if (entry.kind === 'list' && entry.items.length === 2 && entry.items[0].kind === 'str') {
+        return { name: entry.items[0].val, val: decodeCanonicalValue(entry.items[1]) };
+      }
+      throw new Error('Malformed vrec field in canonical value');
+    });
+    return { kind: 'record', fields };
+  }
+  if (
+    tag === 'vadt' &&
+    s.items.length === 4 &&
+    s.items[1].kind === 'atom' &&
+    s.items[2].kind === 'atom' &&
+    s.items[3].kind === 'list'
+  ) {
+    return {
+      kind: 'adt',
+      adtId: parseInt(s.items[1].val, 10),
+      varIdx: parseInt(s.items[2].val, 10),
+      fields: s.items[3].items.map(decodeCanonicalValue),
+    };
   }
   throw new Error('Unrecognized canonical value S-expression');
 }

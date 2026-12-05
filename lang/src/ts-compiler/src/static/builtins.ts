@@ -8,6 +8,7 @@ import {
   tyBot,
   tyNothing,
   tyNum,
+  tyRecord,
   tyStr,
   tyTop,
 } from './ir';
@@ -104,6 +105,7 @@ export const PRIM_TYPES: Readonly<Record<PrimName, PrimSig>> = {
   'str-to-upper': s1,
   'str-to-lower': s1,
   'str-is-number': { params: [tyStr], ret: tyBool },
+  'str-parse-num': { params: [tyStr], ret: tyNum },
   'str-to-code-point': { params: [tyStr], ret: tyNum },
   'str-from-code-point': { params: [tyNum], ret: tyStr },
   'bool-not': { params: [tyBool], ret: tyBool },
@@ -121,6 +123,9 @@ export const PRIM_TYPES: Readonly<Record<PrimName, PrimSig>> = {
   'is-string': { params: [tyTop], ret: tyBool },
   'is-nothing': { params: [tyTop], ret: tyBool },
   'is-function': { params: [tyTop], ret: tyBool },
+  'is-tuple': { params: [tyTop], ret: tyBool },
+  'is-object': { params: [tyTop], ret: tyBool },
+  'has-field': { params: [tyRecord([]), tyStr], ret: tyBool },
   'print-val': { params: [tyTop], ret: tyNothing },
 };
 
@@ -158,6 +163,9 @@ const BASE_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, Builtin
   ['is-string', p('is-string')],
   ['is-nothing', p('is-nothing')],
   ['is-function', p('is-function')],
+  ['is-tuple', p('is-tuple')],
+  ['is-object', p('is-object')],
+  ['has-field', p('has-field')],
   ['within', { kind: 'within', prim3: 'within3', elemTy: tyTop }],
   ['within-now', { kind: 'within', prim3: 'within3', elemTy: tyTop }],
   ['within-abs', { kind: 'within', prim3: 'within-abs3', elemTy: tyTop }],
@@ -234,6 +242,7 @@ const BASE_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, Builtin
   ['string-tolower', p('str-to-lower')],
   ['string-is-number', p('str-is-number')],
   ['string-isnumber', p('str-is-number')],
+  ['str-parse-num', p('str-parse-num')],
   ['string-to-code-point', p('str-to-code-point')],
   ['string-from-code-point', p('str-from-code-point')],
 ]);

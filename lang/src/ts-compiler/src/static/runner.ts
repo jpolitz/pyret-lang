@@ -105,6 +105,7 @@ const ALLOWED_DYN_ERRS = new Set<string>([
   'domain-error',
   'equality-failure',
   'index-out-of-bounds',
+  'field-not-found',
   'user-raise',
 ]);
 

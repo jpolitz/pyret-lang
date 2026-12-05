@@ -109,18 +109,19 @@ const NEGATIVE_STATIC_CASES = [
   ['letrec-non-function-rhs', 'letrec x = 1 + 2: x end'],
   ['unknown-type-annotation', 'block:\n  x :: NonExistentType = 1\n  x\nend'],
   ['unsupported-var-phase1', 'block:\n  var x = 1\n  x\nend'],
-  ['unsupported-tuple-phase1', '{1; 2}'],
-  ['unsupported-object-phase1', '{ a: 1 }'],
+  ['let-expr-type-mismatch', 'let x :: Number = true: x end'],
+  ['fun-body-arg-mismatch', 'block:\n  fun f(x :: String) -> Number: x end\n  f("a")\nend'],
 ];
 
 function buildTamperCases() {
   const base = SP.compileStatic('1 + 2', { skipLeanCheck: true }).ir;
   return [
-    ['unbound-bvar', { defs: [], main: { tag: 'bvar', idx: 0 }, mainTy: SP.tyNum }],
-    ['unbound-gvar', { defs: [], main: { tag: 'gvar', idx: 0 }, mainTy: SP.tyNum }],
+    ['unbound-bvar', { adts: [], defs: [], main: { tag: 'bvar', idx: 0 }, mainTy: SP.tyNum }],
+    ['unbound-gvar', { adts: [], defs: [], main: { tag: 'gvar', idx: 0 }, mainTy: SP.tyNum }],
     [
       'non-value-def-body',
       {
+        adts: [],
         defs: [{ ty: SP.tyNum, body: { tag: 'prim', prim: 'num-add', args: [{ tag: 'lit', lit: { tag: 'num', val: { tag: 'exact', num: 1n, den: 1n } } }, { tag: 'lit', lit: { tag: 'num', val: { tag: 'exact', num: 2n, den: 1n } } }] } }],
         main: { tag: 'gvar', idx: 0 },
         mainTy: SP.tyNum,
@@ -129,6 +130,7 @@ function buildTamperCases() {
     [
       'invalid-sub-str-to-num',
       {
+        adts: [],
         defs: [],
         main: { tag: 'sub', expr: { tag: 'lit', lit: { tag: 'str', val: 'bad' } }, ty: SP.tyNum },
         mainTy: SP.tyNum,
@@ -137,6 +139,7 @@ function buildTamperCases() {
     [
       'invalid-contravariant-arrow-sub',
       {
+        adts: [],
         defs: [],
         main: {
           tag: 'sub',
@@ -149,6 +152,7 @@ function buildTamperCases() {
     [
       'prim-wrong-arg-type',
       {
+        adts: [],
         defs: [],
         main: { tag: 'prim', prim: 'num-abs', args: [{ tag: 'lit', lit: { tag: 'str', val: 'oops' } }] },
         mainTy: SP.tyNum,
@@ -157,6 +161,7 @@ function buildTamperCases() {
     [
       'prim-wrong-arity',
       {
+        adts: [],
         defs: [],
         main: { tag: 'prim', prim: 'num-add', args: [{ tag: 'lit', lit: { tag: 'num', val: { tag: 'exact', num: 1n, den: 1n } } }] },
         mainTy: SP.tyNum,
@@ -165,6 +170,7 @@ function buildTamperCases() {
     [
       'if-non-bool-cond',
       {
+        adts: [],
         defs: [],
         main: {
           tag: 'if',
@@ -178,6 +184,7 @@ function buildTamperCases() {
     [
       'if-branch-type-mismatch-without-sub',
       {
+        adts: [],
         defs: [],
         main: {
           tag: 'if',
@@ -191,6 +198,7 @@ function buildTamperCases() {
     [
       'letrec-mismatched-sigs-bodies',
       {
+        adts: [],
         defs: [],
         main: {
           tag: 'letrec',
@@ -204,6 +212,7 @@ function buildTamperCases() {
     [
       'rec-lam-out-of-bounds-idx',
       {
+        adts: [],
         defs: [],
         main: {
           tag: 'rec-lam',
@@ -217,6 +226,7 @@ function buildTamperCases() {
     [
       'app-non-arrow-callee',
       {
+        adts: [],
         defs: [],
         main: {
           tag: 'app',
@@ -229,6 +239,7 @@ function buildTamperCases() {
     [
       'main-ty-mismatch',
       {
+        adts: [],
         defs: [],
         main: { tag: 'lit', lit: { tag: 'bool', val: true } },
         mainTy: SP.tyNum,

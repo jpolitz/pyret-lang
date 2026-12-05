@@ -75,6 +75,7 @@ async function main() {
     const tamperRejected = await page.evaluate(() => {
       const SP = window.__staticPyretReplApi.SP;
       const forged = {
+        adts: [],
         defs: [],
         main: { tag: 'sub', expr: { tag: 'lit', lit: { tag: 'str', val: 'forged' } }, ty: SP.tyNum },
         mainTy: SP.tyNum,

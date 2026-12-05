@@ -1,4 +1,4 @@
-import { CanonicalOutcome, CoreProgram } from './ir';
+import { CanonicalOutcome, CanonicalValue, CoreProgram } from './ir';
 import {
   bitsToFloat,
   decodeCheckResponse,
@@ -140,34 +140,64 @@ export function outcomesMatch(a: CanonicalOutcome, b: CanonicalOutcome): boolean
     return a.err === b.err;
   }
   if (a.status === 'val' && b.status === 'val') {
-    const va = a.value;
-    const vb = b.value;
-    if (va.kind !== vb.kind) return false;
-    switch (va.kind) {
-      case 'nothing':
-      case 'fun':
-        return true;
-      case 'bool':
-        return va.val === (vb as typeof va).val;
-      case 'str':
-        return va.val === (vb as typeof va).val;
-      case 'num': {
-        const nb = (vb as typeof va).val;
-        if (va.val.tag !== nb.tag) return false;
-        if (va.val.tag === 'exact' && nb.tag === 'exact') {
-          return va.val.num === nb.num && va.val.den === nb.den;
-        }
-        if (va.val.tag === 'rough' && nb.tag === 'rough') {
-          if (va.val.bits === nb.bits) return true;
-          const fa = bitsToFloat(va.val.bits);
-          const fb = bitsToFloat(nb.bits);
-          if (fa === 0 && fb === 0) return Object.is(fa, fb);
-          const scale = Math.max(1, Math.abs(fa), Math.abs(fb));
-          return Math.abs(fa - fb) <= 4 * Number.EPSILON * scale;
-        }
-        return false;
-      }
-    }
+    return canonicalValuesMatch(a.value, b.value);
   }
   return false;
+}
+
+export function canonicalValuesMatch(va: CanonicalValue, vb: CanonicalValue): boolean {
+  if (va.kind !== vb.kind) return false;
+  switch (va.kind) {
+    case 'nothing':
+    case 'fun':
+    case 'meth':
+      return true;
+    case 'bool':
+      return va.val === (vb as typeof va).val;
+    case 'str':
+      return va.val === (vb as typeof va).val;
+    case 'num': {
+      const nb = (vb as typeof va).val;
+      if (va.val.tag !== nb.tag) return false;
+      if (va.val.tag === 'exact' && nb.tag === 'exact') {
+        return va.val.num === nb.num && va.val.den === nb.den;
+      }
+      if (va.val.tag === 'rough' && nb.tag === 'rough') {
+        if (va.val.bits === nb.bits) return true;
+        const fa = bitsToFloat(va.val.bits);
+        const fb = bitsToFloat(nb.bits);
+        if (fa === 0 && fb === 0) return Object.is(fa, fb);
+        const scale = Math.max(1, Math.abs(fa), Math.abs(fb));
+        return Math.abs(fa - fb) <= 4 * Number.EPSILON * scale;
+      }
+      return false;
+    }
+    case 'tuple': {
+      const tb = vb as typeof va;
+      if (va.elems.length !== tb.elems.length) return false;
+      for (let i = 0; i < va.elems.length; i++) {
+        if (!canonicalValuesMatch(va.elems[i], tb.elems[i])) return false;
+      }
+      return true;
+    }
+    case 'record': {
+      const rb = vb as typeof va;
+      if (va.fields.length !== rb.fields.length) return false;
+      const sa = [...va.fields].sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
+      const sb = [...rb.fields].sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
+      for (let i = 0; i < sa.length; i++) {
+        if (sa[i].name !== sb[i].name) return false;
+        if (!canonicalValuesMatch(sa[i].val, sb[i].val)) return false;
+      }
+      return true;
+    }
+    case 'adt': {
+      const ab = vb as typeof va;
+      if (va.adtId !== ab.adtId || va.varIdx !== ab.varIdx || va.fields.length !== ab.fields.length) return false;
+      for (let i = 0; i < va.fields.length; i++) {
+        if (!canonicalValuesMatch(va.fields[i], ab.fields[i])) return false;
+      }
+      return true;
+    }
+  }
 }

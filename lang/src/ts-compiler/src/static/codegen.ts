@@ -1,4 +1,4 @@
-import { CoreProgram, Expr, FixSig, NumVal } from './ir';
+import { AdtDecl, CoreProgram, Expr, FixSig, NumVal } from './ir';
 
 export interface CodegenOptions {
   readonly exportVar?: string;
@@ -9,8 +9,10 @@ type Stmt =
   | { readonly tag: 'letrec-init'; readonly slots: readonly string[]; readonly factoryCall: string }
   | { readonly tag: 'call'; readonly lhs: string; readonly callExpr: string; readonly resumePc: number }
   | { readonly tag: 'branch'; readonly cond: string; readonly thenPc: number; readonly elsePc: number }
+  | { readonly tag: 'cases-switch'; readonly scrutVar: string; readonly cases: readonly { readonly varIdx: number; readonly pc: number }[]; readonly defaultPc: number }
   | { readonly tag: 'jump'; readonly pc: number }
   | { readonly tag: 'inline-if'; readonly cond: string; readonly thenStmts: readonly Stmt[]; readonly elseStmts: readonly Stmt[] }
+  | { readonly tag: 'inline-cases'; readonly scrutVar: string; readonly cases: readonly { readonly varIdx: number; readonly stmts: readonly Stmt[] }[]; readonly defaultStmts: readonly Stmt[] }
   | { readonly tag: 'raise'; readonly valAtom: string }
   | { readonly tag: 'ret'; readonly expr: string };
 
@@ -27,11 +29,33 @@ function canSuspend(e: Expr): boolean {
     case 'lit':
     case 'lam':
     case 'rec-lam':
+    case 'meth-val':
       return false;
+    case 'ty-lam':
+      return canSuspend(e.body);
     case 'sub':
-      return canSuspend(e.expr);
+    case 'ty-app':
+    case 'fold':
+    case 'unfold':
+    case 'get-field':
+    case 'is-adt':
+    case 'is-variant':
     case 'raise':
       return canSuspend(e.expr);
+    case 'tuple':
+      return e.elems.some(canSuspend);
+    case 'tuple-get':
+      return canSuspend(e.tup);
+    case 'record':
+      return e.fields.some((f) => canSuspend(f.expr));
+    case 'adt-ctor':
+      return e.args.some(canSuspend);
+    case 'cases':
+      return (
+        canSuspend(e.scrut) ||
+        e.branches.some((b) => canSuspend(b.body)) ||
+        (e.elseBranch !== undefined && canSuspend(e.elseBranch))
+      );
     case 'let':
       return canSuspend(e.val) || canSuspend(e.body);
     case 'letrec':
@@ -47,7 +71,7 @@ function canSuspend(e: Expr): boolean {
   }
 }
 
-function collectFreeBvars(e: Expr, depth: number, out: Set<number>): void {
+function collectFreeBvars(e: Expr, depth: number, adts: readonly AdtDecl[], out: Set<number>): void {
   switch (e.tag) {
     case 'bvar':
       if (e.idx >= depth) {
@@ -57,48 +81,80 @@ function collectFreeBvars(e: Expr, depth: number, out: Set<number>): void {
     case 'gvar':
     case 'lit':
       break;
-    case 'sub':
-      collectFreeBvars(e.expr, depth, out);
+    case 'ty-lam':
+      collectFreeBvars(e.body, depth, adts, out);
       break;
+    case 'sub':
+    case 'ty-app':
+    case 'fold':
+    case 'unfold':
+    case 'get-field':
+    case 'is-adt':
+    case 'is-variant':
     case 'raise':
-      collectFreeBvars(e.expr, depth, out);
+      collectFreeBvars(e.expr, depth, adts, out);
+      break;
+    case 'tuple':
+      for (const el of e.elems) collectFreeBvars(el, depth, adts, out);
+      break;
+    case 'tuple-get':
+      collectFreeBvars(e.tup, depth, adts, out);
+      break;
+    case 'record':
+      for (const f of e.fields) collectFreeBvars(f.expr, depth, adts, out);
+      break;
+    case 'adt-ctor':
+      for (const a of e.args) collectFreeBvars(a, depth, adts, out);
+      break;
+    case 'cases':
+      collectFreeBvars(e.scrut, depth, adts, out);
+      for (const br of e.branches) {
+        const fCount = adts[e.adtId].variants[br.varIdx].fields.length;
+        collectFreeBvars(br.body, depth + fCount, adts, out);
+      }
+      if (e.elseBranch) {
+        collectFreeBvars(e.elseBranch, depth, adts, out);
+      }
       break;
     case 'seq':
-      collectFreeBvars(e.first, depth, out);
-      collectFreeBvars(e.second, depth, out);
+      collectFreeBvars(e.first, depth, adts, out);
+      collectFreeBvars(e.second, depth, adts, out);
       break;
     case 'if':
-      collectFreeBvars(e.cond, depth, out);
-      collectFreeBvars(e.thenBranch, depth, out);
-      collectFreeBvars(e.elseBranch, depth, out);
+      collectFreeBvars(e.cond, depth, adts, out);
+      collectFreeBvars(e.thenBranch, depth, adts, out);
+      collectFreeBvars(e.elseBranch, depth, adts, out);
       break;
     case 'prim':
-      for (const a of e.args) collectFreeBvars(a, depth, out);
+      for (const a of e.args) collectFreeBvars(a, depth, adts, out);
       break;
     case 'app':
-      collectFreeBvars(e.fn, depth, out);
-      for (const a of e.args) collectFreeBvars(a, depth, out);
+      collectFreeBvars(e.fn, depth, adts, out);
+      for (const a of e.args) collectFreeBvars(a, depth, adts, out);
       break;
     case 'let':
-      collectFreeBvars(e.val, depth, out);
-      collectFreeBvars(e.body, depth + 1, out);
+      collectFreeBvars(e.val, depth, adts, out);
+      collectFreeBvars(e.body, depth + 1, adts, out);
       break;
     case 'lam':
-      collectFreeBvars(e.body, depth + e.params.length, out);
+      collectFreeBvars(e.body, depth + e.params.length, adts, out);
+      break;
+    case 'meth-val':
+      collectFreeBvars(e.body, depth + e.params.length + 1, adts, out);
       break;
     case 'rec-lam': {
       const k = e.sigs.length;
       for (let j = 0; j < k; j++) {
-        collectFreeBvars(e.bodies[j], depth + e.sigs[j].params.length + k, out);
+        collectFreeBvars(e.bodies[j], depth + e.sigs[j].params.length + k, adts, out);
       }
       break;
     }
     case 'letrec': {
       const k = e.sigs.length;
       for (let j = 0; j < k; j++) {
-        collectFreeBvars(e.bodies[j], depth + e.sigs[j].params.length + k, out);
+        collectFreeBvars(e.bodies[j], depth + e.sigs[j].params.length + k, adts, out);
       }
-      collectFreeBvars(e.body, depth + k, out);
+      collectFreeBvars(e.body, depth + k, adts, out);
       break;
     }
   }
@@ -110,6 +166,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
   const litMap = new Map<string, string>();
   let nextFnId = 0;
   let nextLitId = 0;
+  const adts = program.adts;
 
   function internNumLit(nv: NumVal): string {
     if (
@@ -178,7 +235,12 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
 
       switch (e.tag) {
         case 'sub':
+        case 'ty-app':
+        case 'fold':
+        case 'unfold':
           return lowerInto(e.expr, env, inlineBuf);
+        case 'ty-lam':
+          return lowerInto(e.body, env, inlineBuf);
         case 'bvar':
           return env[e.idx];
         case 'gvar':
@@ -201,6 +263,12 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
           push({ tag: 'assign', lhs: slot, rhs: factoryExpr });
           return slot;
         }
+        case 'meth-val': {
+          const factoryExpr = compileMethFactory(e.params.length, e.body, env);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: factoryExpr });
+          return slot;
+        }
         case 'rec-lam': {
           const groupExpr = compileRecGroupFactory(e.sigs, e.bodies, env);
           const slot = allocLocal();
@@ -216,6 +284,133 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
           }
           push({ tag: 'letrec-init', slots: fnSlots, factoryCall: groupExpr });
           return lowerInto(e.body, [...fnSlots, ...env], inlineBuf);
+        }
+        case 'tuple': {
+          const elemAtoms = e.elems.map((el) => lowerInto(el, env, inlineBuf));
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.mkTuple([${elemAtoms.join(', ')}])` });
+          return slot;
+        }
+        case 'tuple-get': {
+          const tupAtom = lowerInto(e.tup, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `${tupAtom}.elems[${e.idx}]` });
+          return slot;
+        }
+        case 'record': {
+          const fieldPairs = e.fields.map((f) => {
+            const fAtom = lowerInto(f.expr, env, inlineBuf);
+            return `[${escapeJsString(f.name)}, ${fAtom}]`;
+          });
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.mkRecord([${fieldPairs.join(', ')}])` });
+          return slot;
+        }
+        case 'get-field': {
+          const objAtom = lowerInto(e.expr, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.getField(${objAtom}, ${escapeJsString(e.field)})` });
+          return slot;
+        }
+        case 'adt-ctor': {
+          if (e.args.length === 0 && adts[e.adtId]?.variants[e.varIdx]?.isSingleton) {
+            return `$singletons[${e.adtId}][${e.varIdx}]`;
+          }
+          const argAtoms = e.args.map((a) => lowerInto(a, env, inlineBuf));
+          const slot = allocLocal();
+          push({
+            tag: 'assign',
+            lhs: slot,
+            rhs: `$rt.mkAdt(${e.adtId}, ${e.varIdx}, [${argAtoms.join(', ')}], $adts)`,
+          });
+          return slot;
+        }
+        case 'is-adt': {
+          const valAtom = lowerInto(e.expr, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.isAdt(${valAtom}, ${e.adtId})` });
+          return slot;
+        }
+        case 'is-variant': {
+          const valAtom = lowerInto(e.expr, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.isVariant(${valAtom}, ${e.adtId}, ${e.varIdx})` });
+          return slot;
+        }
+        case 'cases': {
+          const scrutAtom = lowerInto(e.scrut, env, inlineBuf);
+          const scrutSlot = allocLocal();
+          push({ tag: 'assign', lhs: scrutSlot, rhs: scrutAtom });
+          const resSlot = allocLocal();
+          const branchesCanSuspend =
+            e.branches.some((b) => canSuspend(b.body)) ||
+            (e.elseBranch !== undefined && canSuspend(e.elseBranch));
+
+          if (inlineBuf !== undefined || !branchesCanSuspend) {
+            const inlineCases: { varIdx: number; stmts: Stmt[] }[] = [];
+            for (const br of e.branches) {
+              const fCount = adts[e.adtId].variants[br.varIdx].fields.length;
+              const fSlots: string[] = [];
+              const brStmts: Stmt[] = [];
+              for (let fi = 0; fi < fCount; fi++) {
+                const fs = allocLocal();
+                fSlots.push(fs);
+                brStmts.push({ tag: 'assign', lhs: fs, rhs: `${scrutSlot}.fields[${fi}]` });
+              }
+              const bAtom = lowerInto(br.body, [...fSlots, ...env], brStmts);
+              brStmts.push({ tag: 'assign', lhs: resSlot, rhs: bAtom });
+              inlineCases.push({ varIdx: br.varIdx, stmts: brStmts });
+            }
+            const defStmts: Stmt[] = [];
+            if (e.elseBranch !== undefined) {
+              const eAtom = lowerInto(e.elseBranch, env, defStmts);
+              defStmts.push({ tag: 'assign', lhs: resSlot, rhs: eAtom });
+            } else {
+              defStmts.push({ tag: 'raise', valAtom: escapeJsString('cases: unmatched variant') });
+            }
+            push({ tag: 'inline-cases', scrutVar: scrutSlot, cases: inlineCases, defaultStmts: defStmts });
+            return resSlot;
+          }
+
+          hasJumps = true;
+          const joinPc = newBlock();
+          const switchCases: { varIdx: number; pc: number }[] = [];
+          const dispatchBlock = curBlock;
+
+          for (const br of e.branches) {
+            const brPc = newBlock();
+            switchCases.push({ varIdx: br.varIdx, pc: brPc });
+            curBlock = brPc;
+            const fCount = adts[e.adtId].variants[br.varIdx].fields.length;
+            const fSlots: string[] = [];
+            for (let fi = 0; fi < fCount; fi++) {
+              const fs = allocLocal();
+              fSlots.push(fs);
+              blocks[curBlock].push({ tag: 'assign', lhs: fs, rhs: `${scrutSlot}.fields[${fi}]` });
+            }
+            const bAtom = lowerInto(br.body, [...fSlots, ...env]);
+            blocks[curBlock].push({ tag: 'assign', lhs: resSlot, rhs: bAtom });
+            blocks[curBlock].push({ tag: 'jump', pc: joinPc });
+          }
+
+          const defPc = newBlock();
+          curBlock = defPc;
+          if (e.elseBranch !== undefined) {
+            const eAtom = lowerInto(e.elseBranch, env);
+            blocks[curBlock].push({ tag: 'assign', lhs: resSlot, rhs: eAtom });
+            blocks[curBlock].push({ tag: 'jump', pc: joinPc });
+          } else {
+            blocks[curBlock].push({ tag: 'raise', valAtom: escapeJsString('cases: unmatched variant') });
+          }
+
+          blocks[dispatchBlock].push({
+            tag: 'cases-switch',
+            scrutVar: scrutSlot,
+            cases: switchCases,
+            defaultPc: defPc,
+          });
+          curBlock = joinPc;
+          return resSlot;
         }
         case 'let': {
           const valAtom = lowerInto(e.val, env, inlineBuf);
@@ -330,6 +525,16 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
           case 'branch':
             lines.push(`${indent}if (${s.cond}) { $pc = ${s.thenPc}; break; } else { $pc = ${s.elsePc}; break; }`);
             break;
+          case 'cases-switch': {
+            lines.push(`${indent}switch (${s.scrutVar}.$var) {`);
+            for (const c of s.cases) {
+              lines.push(`${indent}  case ${c.varIdx}: $pc = ${c.pc}; break;`);
+            }
+            lines.push(`${indent}  default: $pc = ${s.defaultPc}; break;`);
+            lines.push(`${indent}}`);
+            lines.push(`${indent}break;`);
+            break;
+          }
           case 'jump':
             lines.push(`${indent}$pc = ${s.pc}; break;`);
             break;
@@ -340,6 +545,21 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
             lines.push(renderStmtList(s.elseStmts, indent + '  '));
             lines.push(`${indent}}`);
             break;
+          case 'inline-cases': {
+            lines.push(`${indent}switch (${s.scrutVar}.$var) {`);
+            for (const c of s.cases) {
+              lines.push(`${indent}  case ${c.varIdx}: {`);
+              lines.push(renderStmtList(c.stmts, indent + '    '));
+              lines.push(`${indent}    break;`);
+              lines.push(`${indent}  }`);
+            }
+            lines.push(`${indent}  default: {`);
+            lines.push(renderStmtList(s.defaultStmts, indent + '    '));
+            lines.push(`${indent}    break;`);
+            lines.push(`${indent}  }`);
+            lines.push(`${indent}}`);
+            break;
+          }
           case 'raise':
             lines.push(`${indent}return $rt.raiseUser(${s.valAtom});`);
             break;
@@ -434,7 +654,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
 
   function compileLamFactory(paramCount: number, body: Expr, outerEnv: readonly string[]): string {
     const freeSet = new Set<number>();
-    collectFreeBvars(body, paramCount, freeSet);
+    collectFreeBvars(body, paramCount, adts, freeSet);
     const sortedFree = Array.from(freeSet).sort((a, b) => a - b);
     const id = nextFnId++;
     if (sortedFree.length === 0) {
@@ -461,6 +681,36 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
     return `${factoryName}(${capArgs.join(', ')})`;
   }
 
+  function compileMethFactory(nonSelfParamCount: number, body: Expr, outerEnv: readonly string[]): string {
+    const totalParams = nonSelfParamCount + 1;
+    const freeSet = new Set<number>();
+    collectFreeBvars(body, totalParams, adts, freeSet);
+    const sortedFree = Array.from(freeSet).sort((a, b) => a - b);
+    const id = nextFnId++;
+    if (sortedFree.length === 0) {
+      const unit = buildFunctionUnit(`$mth${id}`, totalParams, body, []);
+      hoistedDecls.push(unit.code);
+      return `$rt.mkMeth(${unit.entryName}, ${nonSelfParamCount})`;
+    }
+    const maxFree = sortedFree[sortedFree.length - 1];
+    const mappedOuter: string[] = new Array(maxFree + 1).fill('$UNREACHABLE');
+    const capParams: string[] = [];
+    const capArgs: string[] = [];
+    for (let r = 0; r < sortedFree.length; r++) {
+      const u = sortedFree[r];
+      const capVar = `c${r}`;
+      capParams.push(capVar);
+      capArgs.push(outerEnv[u]);
+      mappedOuter[u] = capVar;
+    }
+    const unit = buildFunctionUnit(`$mth${id}`, totalParams, body, mappedOuter);
+    const factoryName = `$mk_mth${id}`;
+    hoistedDecls.push(
+      `function ${factoryName}(${capParams.join(', ')}) {\n${unit.code}\nreturn $rt.mkMeth(${unit.entryName}, ${nonSelfParamCount});\n}`
+    );
+    return `${factoryName}(${capArgs.join(', ')})`;
+  }
+
   function compileRecGroupFactory(
     sigs: readonly FixSig[],
     bodies: readonly Expr[],
@@ -469,7 +719,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
     const k = sigs.length;
     const freeSet = new Set<number>();
     for (let j = 0; j < k; j++) {
-      collectFreeBvars(bodies[j], sigs[j].params.length + k, freeSet);
+      collectFreeBvars(bodies[j], sigs[j].params.length + k, adts, freeSet);
     }
     const sortedFree = Array.from(freeSet).sort((a, b) => a - b);
     const groupId = nextFnId++;
@@ -506,17 +756,28 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
   }
 
   function compileClosedValueExpr(e: Expr, defIdx: number): string {
-    if (e.tag === 'sub') {
+    if (e.tag === 'sub' || e.tag === 'ty-app' || e.tag === 'fold' || e.tag === 'unfold') {
       return compileClosedValueExpr(e.expr, defIdx);
+    }
+    if (e.tag === 'ty-lam') {
+      return compileClosedValueExpr(e.body, defIdx);
     }
     if (e.tag === 'lam') {
       const unit = buildFunctionUnit(`$def${defIdx}`, e.params.length, e.body, []);
       hoistedDecls.push(unit.code);
       return unit.entryName;
     }
+    if (e.tag === 'meth-val') {
+      const unit = buildFunctionUnit(`$def_m${defIdx}`, e.params.length + 1, e.body, []);
+      hoistedDecls.push(unit.code);
+      return `$rt.mkMeth(${unit.entryName}, ${e.params.length})`;
+    }
     if (e.tag === 'rec-lam') {
       const groupExpr = compileRecGroupFactory(e.sigs, e.bodies, []);
       return `${groupExpr}[${e.idx}]`;
+    }
+    if (e.tag === 'adt-ctor' && e.args.length === 0) {
+      return `$singletons[${e.adtId}][${e.varIdx}]`;
     }
     if (e.tag === 'lit') {
       switch (e.lit.tag) {
@@ -535,6 +796,11 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
     return `${wrapperUnit.entryName}()`;
   }
 
+  const adtMetaJson = adts.map((a) => ({
+    name: a.name,
+    variants: a.variants.map((v) => ({ name: v.name, isSingleton: v.isSingleton })),
+  }));
+
   const defAssigns: string[] = [];
   for (let i = 0; i < program.defs.length; i++) {
     const rhs = compileClosedValueExpr(program.defs[i].body, i);
@@ -548,6 +814,8 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
   out.push('const $SUSPEND = $rt.SUSPEND;');
   out.push('const $NOTHING = $rt.NOTHING;');
   out.push('const $prims = $rt.prims;');
+  out.push(`const $adts = ${JSON.stringify(adtMetaJson)};`);
+  out.push('const $singletons = $rt.initAdtSingletons($adts);');
   if (litInits.length > 0) {
     out.push(litInits.join('\n'));
   }
