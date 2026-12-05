@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Static Pyret v2</title>
+  <style>
+    body { font-family: monospace; margin: 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    header { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; }
+    textarea { width: 100%; height: 320px; font-family: monospace; font-size: 13px; }
+    #output { border: 1px solid #888; padding: 8px; height: 260px; overflow-y: auto; white-space: pre-wrap; background: #fafafa; }
+    #repl-form { display: flex; gap: 8px; margin-top: 8px; }
+    #repl-input { flex: 1; font-family: monospace; }
+    .badge-ok { color: #0a6b2d; font-weight: bold; }
+    .badge-err { color: #a80000; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>Static Pyret v2</strong>
+    <span id="wasm-status">Loading Lean WASM...</span>
+    <button id="run-btn" disabled>Run</button>
+    <button id="stop-btn" disabled>Stop</button>
+  </header>
+  <section>
+    <div>Definitions</div>
+    <textarea id="defs-editor">use context static-pyret
+
+fun fact(n :: Number) -> Number:
+  if n <= 1: 1 else: n * fact(n - 1) end
+end
+
+print(fact(10))
+fact(6)</textarea>
+  </section>
+  <section>
+    <div>Interactions</div>
+    <div id="output"></div>
+    <form id="repl-form">
+      <input id="repl-input" type="text" placeholder="Enter expression..." autocomplete="off" />
+      <button id="eval-btn" type="submit" disabled>Eval</button>
+    </form>
+  </section>
+  <script src="./checker.js"></script>
+  <script src="./static-pyret-browser.js"></script>
+  <script>
+    (async function () {
+      const SP = window.StaticPyretBrowser;
+      const statusEl = document.getElementById('wasm-status');
+      const runBtn = document.getElementById('run-btn');
+      const stopBtn = document.getElementById('stop-btn');
+      const evalBtn = document.getElementById('eval-btn');
+      const defsEl = document.getElementById('defs-editor');
+      const replForm = document.getElementById('repl-form');
+      const replInput = document.getElementById('repl-input');
+      const outputEl = document.getElementById('output');
+
+      let activeRuntime = null;
+      let currentDefsSource = '';
+
+      function appendLog(text, cls) {
+        const div = document.createElement('div');
+        if (cls) div.className = cls;
+        div.textContent = text;
+        outputEl.appendChild(div);
+        outputEl.scrollTop = outputEl.scrollHeight;
+      }
+
+      function formatOutcome(outcome, rt, rawValue) {
+        if (outcome.status === 'dyn-err') {
+          return 'Dynamic error: ' + outcome.err;
+        }
+        if (outcome.value.kind === 'nothing') {
+          return '';
+        }
+        return rt.prims['to-repr'](rawValue);
+      }
+
+      await SP.initLeanWasm(window.createStaticPyretChecker);
+      statusEl.textContent = 'Lean WASM Ready';
+      statusEl.className = 'badge-ok';
+      runBtn.disabled = false;
+      evalBtn.disabled = false;
+
+      async function executeSource(src, keepDefsOnSuccess, defsCandidate) {
+        runBtn.disabled = true;
+        evalBtn.disabled = true;
+        stopBtn.disabled = false;
+        const rt = SP.createRuntime({
+          stdout: (s) => appendLog(s, 'stdout-line'),
+        });
+        activeRuntime = rt;
+        try {
+          const res = await SP.evalStaticString(src, {
+            runtime: rt,
+            stdout: (s) => appendLog(s, 'stdout-line'),
+            async: true,
+            gasPerSlice: 50,
+          });
+          if (keepDefsOnSuccess) {
+            currentDefsSource = defsCandidate;
+          }
+          const rendered = formatOutcome(res.outcome, rt, res.rawValue);
+          if (rendered) appendLog(rendered, res.outcome.status === 'dyn-err' ? 'badge-err' : 'result-line');
+          return res;
+        } catch (err) {
+          const msg = err && err.tag === 'user-break' ? 'Stopped by user' : String(err && err.message ? err.message : err);
+          appendLog(msg, 'badge-err');
+          throw err;
+        } finally {
+          activeRuntime = null;
+          runBtn.disabled = false;
+          evalBtn.disabled = false;
+          stopBtn.disabled = true;
+        }
+      }
+
+      function stripTrailingExprKeepDefs(src) {
+        const lines = src.split('\n');
+        const kept = [];
+        let depth = 0;
+        let inDef = false;
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (trimmed.startsWith('use ')) {
+            continue;
+          }
+          if (!inDef && (trimmed.startsWith('fun ') || trimmed.startsWith('type ') || /^[A-Za-z_][A-Za-z0-9_-]*(\s*::[^=]+)?\s*=/.test(trimmed))) {
+            inDef = true;
+          }
+          if (inDef) {
+            kept.push(line);
+            const opens = (trimmed.match(/\b(fun|lam|if|ask|block|when)\b/g) || []).length;
+            const closes = (trimmed.match(/\bend\b/g) || []).length;
+            depth += opens - closes;
+            if (depth <= 0) {
+              depth = 0;
+              inDef = false;
+            }
+          }
+        }
+        return kept.join('\n');
+      }
+
+      runBtn.addEventListener('click', async () => {
+        outputEl.innerHTML = '';
+        const src = defsEl.value;
+        try {
+          await executeSource(src, true, stripTrailingExprKeepDefs(src));
+        } catch (_e) {
+        }
+      });
+
+      stopBtn.addEventListener('click', () => {
+        if (activeRuntime) {
+          activeRuntime.breakAll();
+        }
+      });
+
+      replForm.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const expr = replInput.value.trim();
+        if (!expr) return;
+        replInput.value = '';
+        appendLog('>>> ' + expr, 'prompt-line');
+        const combined = currentDefsSource ? (currentDefsSource + '\n' + expr) : expr;
+        try {
+          await executeSource(combined, false, currentDefsSource);
+        } catch (_e) {
+        }
+      });
+
+      window.__staticPyretReplApi = {
+        SP,
+        executeSource,
+        stop: () => { if (activeRuntime) activeRuntime.breakAll(); },
+      };
+    })();
+  </script>
+</body>
+</html>

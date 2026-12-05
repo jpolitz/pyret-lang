@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+FORMAL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CACHE_DIR="${LEAN_WASM_CACHE:-/home/exedev/.cache/lean4-wasm-v4.36.0}"
+EMSDK_ENV="${EMSDK_ENV_PATH:-/home/exedev/.cache/emsdk/emsdk_env.sh}"
+OUT_DIR="${FORMAL_DIR}/wasm/dist"
+
+if [ -f "$EMSDK_ENV" ]; then
+  source "$EMSDK_ENV" >/dev/null 2>&1
+fi
+
+cd "$FORMAL_DIR"
+~/.elan/bin/lake build
+
+mkdir -p "$OUT_DIR" "$FORMAL_DIR/.lake/build/wasm_obj"
+rm -rf "$FORMAL_DIR/.lake/build/wasm_obj"/*
+
+for cfile in "$FORMAL_DIR"/.lake/build/ir/StaticPyret/*.c "$FORMAL_DIR/.lake/build/ir/StaticPyret.c"; do
+  if [ -f "$cfile" ]; then
+    base="$(basename "${cfile%.c}")"
+    emcc -O3 -ffunction-sections -fdata-sections -fwasm-exceptions -DNDEBUG -DLEAN_EMSCRIPTEN \
+      -UUSE_GMP -ULEAN_USE_GMP -ULEAN_MULTI_THREAD -ULEAN_MIMALLOC \
+      -Wno-unused-parameter -Wno-unused-label -Wno-unused-but-set-variable \
+      -I"$CACHE_DIR/include" -c "$cfile" -o "$FORMAL_DIR/.lake/build/wasm_obj/${base}.o"
+  fi
+done
+
+emcc -O3 -ffunction-sections -fdata-sections -fwasm-exceptions -DNDEBUG -DLEAN_EMSCRIPTEN \
+  -UUSE_GMP -ULEAN_USE_GMP -ULEAN_MULTI_THREAD -ULEAN_MIMALLOC \
+  -I"$CACHE_DIR/include" -c "$FORMAL_DIR/wasm/entry.c" -o "$FORMAL_DIR/.lake/build/wasm_obj/entry.o"
+
+em++ -O3 -fwasm-exceptions \
+  "$FORMAL_DIR/.lake/build/wasm_obj"/*.o \
+  "$CACHE_DIR/libInit.a" \
+  "$CACHE_DIR/libleanrt.a" \
+  -Wl,--gc-sections \
+  -sMODULARIZE=1 \
+  -sEXPORT_NAME=createStaticPyretChecker \
+  -sALLOW_MEMORY_GROWTH=1 \
+  -sSTACK_SIZE=8388608 \
+  -sENVIRONMENT=web,worker,node \
+  -sERROR_ON_UNDEFINED_SYMBOLS=0 \
+  -sEXPORTED_FUNCTIONS='["_sp_call","_malloc","_free"]' \
+  -sEXPORTED_RUNTIME_METHODS='["UTF8ToString","stringToUTF8","lengthBytesUTF8"]' \
+  -o "$OUT_DIR/checker.js"

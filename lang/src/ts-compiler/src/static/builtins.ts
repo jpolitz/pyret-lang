@@ -1,0 +1,384 @@
+import { Loc } from '../srcloc';
+import {
+  Expr,
+  PrimName,
+  Ty,
+  tyArrow,
+  tyBool,
+  tyBot,
+  tyNothing,
+  tyNum,
+  tyStr,
+  tyTop,
+} from './ir';
+import { floatToBits } from './wire';
+
+export interface PrimSig {
+  readonly params: readonly Ty[];
+  readonly ret: Ty;
+}
+
+const n1: PrimSig = { params: [tyNum], ret: tyNum };
+const n2: PrimSig = { params: [tyNum, tyNum], ret: tyNum };
+const nCmp: PrimSig = { params: [tyNum, tyNum], ret: tyBool };
+const nPred: PrimSig = { params: [tyNum], ret: tyBool };
+const s1: PrimSig = { params: [tyStr], ret: tyStr };
+const s2: PrimSig = { params: [tyStr, tyStr], ret: tyStr };
+const sCmp: PrimSig = { params: [tyStr, tyStr], ret: tyBool };
+
+export const PRIM_TYPES: Readonly<Record<PrimName, PrimSig>> = {
+  'num-add': n2,
+  'num-sub': n2,
+  'num-mul': n2,
+  'num-div': n2,
+  'num-lt': nCmp,
+  'num-le': nCmp,
+  'num-gt': nCmp,
+  'num-ge': nCmp,
+  'num-equal': nCmp,
+  'num-max': n2,
+  'num-min': n2,
+  'num-abs': n1,
+  'num-sqr': n1,
+  'num-sqrt': n1,
+  'num-sin': n1,
+  'num-cos': n1,
+  'num-tan': n1,
+  'num-asin': n1,
+  'num-acos': n1,
+  'num-atan': n1,
+  'num-atan2': n2,
+  'num-exp': n1,
+  'num-log': n1,
+  'num-expt': n2,
+  'num-modulo': n2,
+  'num-remainder': n2,
+  'num-floor': n1,
+  'num-ceiling': n1,
+  'num-truncate': n1,
+  'num-round': n1,
+  'num-round-even': n1,
+  'num-floor-digits': n2,
+  'num-ceiling-digits': n2,
+  'num-truncate-digits': n2,
+  'num-round-digits': n2,
+  'num-round-even-digits': n2,
+  'num-floor-place': n2,
+  'num-ceiling-place': n2,
+  'num-truncate-place': n2,
+  'num-round-place': n2,
+  'num-round-even-place': n2,
+  'num-exact': n1,
+  'num-to-roughnum': n1,
+  'num-to-fixnum': n1,
+  'num-is-integer': nPred,
+  'num-is-rational': nPred,
+  'num-is-roughnum': nPred,
+  'num-is-fixnum': nPred,
+  'num-is-positive': nPred,
+  'num-is-negative': nPred,
+  'num-is-non-positive': nPred,
+  'num-is-non-negative': nPred,
+  'check-non-neg-tol': n1,
+  'num-within3': { params: [tyNum, tyNum, tyNum], ret: tyBool },
+  'num-within-abs3': { params: [tyNum, tyNum, tyNum], ret: tyBool },
+  'num-within-rel3': { params: [tyNum, tyNum, tyNum], ret: tyBool },
+  'num-to-string': { params: [tyNum], ret: tyStr },
+  'num-to-string-digits': { params: [tyNum, tyNum], ret: tyStr },
+  'str-append': s2,
+  'str-equal': sCmp,
+  'str-lt': sCmp,
+  'str-le': sCmp,
+  'str-gt': sCmp,
+  'str-ge': sCmp,
+  'str-length': { params: [tyStr], ret: tyNum },
+  'str-repeat': { params: [tyStr, tyNum], ret: tyStr },
+  'str-substring': { params: [tyStr, tyNum, tyNum], ret: tyStr },
+  'str-char-at': { params: [tyStr, tyNum], ret: tyStr },
+  'str-replace': { params: [tyStr, tyStr, tyStr], ret: tyStr },
+  'str-contains': sCmp,
+  'str-starts-with': sCmp,
+  'str-ends-with': sCmp,
+  'str-index-of': { params: [tyStr, tyStr], ret: tyNum },
+  'str-find': { params: [tyStr, tyStr], ret: tyNum },
+  'str-to-upper': s1,
+  'str-to-lower': s1,
+  'str-is-number': { params: [tyStr], ret: tyBool },
+  'str-to-code-point': { params: [tyStr], ret: tyNum },
+  'str-from-code-point': { params: [tyNum], ret: tyStr },
+  'bool-not': { params: [tyBool], ret: tyBool },
+  'equal-always': { params: [tyTop, tyTop], ret: tyBool },
+  'not-equal-always': { params: [tyTop, tyTop], ret: tyBool },
+  'identical': { params: [tyTop, tyTop], ret: tyBool },
+  'roughly-equal': { params: [tyTop, tyTop], ret: tyBool },
+  'within3': { params: [tyNum, tyTop, tyTop], ret: tyBool },
+  'within-abs3': { params: [tyNum, tyTop, tyTop], ret: tyBool },
+  'within-rel3': { params: [tyNum, tyTop, tyTop], ret: tyBool },
+  'to-string': { params: [tyTop], ret: tyStr },
+  'to-repr': { params: [tyTop], ret: tyStr },
+  'is-boolean': { params: [tyTop], ret: tyBool },
+  'is-number': { params: [tyTop], ret: tyBool },
+  'is-string': { params: [tyTop], ret: tyBool },
+  'is-nothing': { params: [tyTop], ret: tyBool },
+  'is-function': { params: [tyTop], ret: tyBool },
+  'print-val': { params: [tyTop], ret: tyNothing },
+};
+
+export type BuiltinEntry =
+  | { readonly kind: 'nothing' }
+  | { readonly kind: 'const-rough'; readonly bits: bigint }
+  | { readonly kind: 'prim'; readonly prim: PrimName; readonly sig: PrimSig }
+  | { readonly kind: 'within'; readonly prim3: PrimName; readonly elemTy: Ty }
+  | { readonly kind: 'raise' }
+  | { readonly kind: 'print' }
+  | { readonly kind: 'negate' };
+
+function p(prim: PrimName): BuiltinEntry {
+  return { kind: 'prim', prim, sig: PRIM_TYPES[prim] };
+}
+
+const BASE_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, BuiltinEntry>([
+  ['nothing', { kind: 'nothing' }],
+  ['raise', { kind: 'raise' }],
+  ['print', { kind: 'print' }],
+  ['display', { kind: 'print' }],
+  ['not', p('bool-not')],
+  ['tostring', p('to-string')],
+  ['to-string', p('to-string')],
+  ['torepr', p('to-repr')],
+  ['to-repr', p('to-repr')],
+  ['equal-always', p('equal-always')],
+  ['equal-now', p('equal-always')],
+  ['identical', p('identical')],
+  ['roughly-equal', p('roughly-equal')],
+  ['roughly-equal-always', p('roughly-equal')],
+  ['roughly-equal-now', p('roughly-equal')],
+  ['is-boolean', p('is-boolean')],
+  ['is-number', p('is-number')],
+  ['is-string', p('is-string')],
+  ['is-nothing', p('is-nothing')],
+  ['is-function', p('is-function')],
+  ['within', { kind: 'within', prim3: 'within3', elemTy: tyTop }],
+  ['within-now', { kind: 'within', prim3: 'within3', elemTy: tyTop }],
+  ['within-abs', { kind: 'within', prim3: 'within-abs3', elemTy: tyTop }],
+  ['within-abs-now', { kind: 'within', prim3: 'within-abs3', elemTy: tyTop }],
+  ['within-rel', { kind: 'within', prim3: 'within-rel3', elemTy: tyTop }],
+  ['within-rel-now', { kind: 'within', prim3: 'within-rel3', elemTy: tyTop }],
+  ['num-within', { kind: 'within', prim3: 'num-within3', elemTy: tyNum }],
+  ['num-within-abs', { kind: 'within', prim3: 'num-within-abs3', elemTy: tyNum }],
+  ['num-within-rel', { kind: 'within', prim3: 'num-within-rel3', elemTy: tyNum }],
+  ['num-equal', p('num-equal')],
+  ['num-max', p('num-max')],
+  ['num-min', p('num-min')],
+  ['num-abs', p('num-abs')],
+  ['num-sqr', p('num-sqr')],
+  ['num-sqrt', p('num-sqrt')],
+  ['num-sin', p('num-sin')],
+  ['num-cos', p('num-cos')],
+  ['num-tan', p('num-tan')],
+  ['num-asin', p('num-asin')],
+  ['num-acos', p('num-acos')],
+  ['num-atan', p('num-atan')],
+  ['num-atan2', p('num-atan2')],
+  ['num-exp', p('num-exp')],
+  ['num-log', p('num-log')],
+  ['num-expt', p('num-expt')],
+  ['num-modulo', p('num-modulo')],
+  ['num-remainder', p('num-remainder')],
+  ['num-floor', p('num-floor')],
+  ['num-ceiling', p('num-ceiling')],
+  ['num-truncate', p('num-truncate')],
+  ['num-round', p('num-round')],
+  ['num-round-even', p('num-round-even')],
+  ['num-floor-digits', p('num-floor-digits')],
+  ['num-ceiling-digits', p('num-ceiling-digits')],
+  ['num-truncate-digits', p('num-truncate-digits')],
+  ['num-round-digits', p('num-round-digits')],
+  ['num-round-even-digits', p('num-round-even-digits')],
+  ['num-floor-place', p('num-floor-place')],
+  ['num-ceiling-place', p('num-ceiling-place')],
+  ['num-truncate-place', p('num-truncate-place')],
+  ['num-round-place', p('num-round-place')],
+  ['num-round-even-place', p('num-round-even-place')],
+  ['num-exact', p('num-exact')],
+  ['num-to-rational', p('num-exact')],
+  ['num-to-roughnum', p('num-to-roughnum')],
+  ['num-to-fixnum', p('num-to-fixnum')],
+  ['num-is-integer', p('num-is-integer')],
+  ['num-is-rational', p('num-is-rational')],
+  ['num-is-roughnum', p('num-is-roughnum')],
+  ['num-is-fixnum', p('num-is-fixnum')],
+  ['num-is-positive', p('num-is-positive')],
+  ['num-is-negative', p('num-is-negative')],
+  ['num-is-non-positive', p('num-is-non-positive')],
+  ['num-is-non-negative', p('num-is-non-negative')],
+  ['num-to-string', p('num-to-string')],
+  ['num-tostring', p('num-to-string')],
+  ['num-to-string-digits', p('num-to-string-digits')],
+  ['string-append', p('str-append')],
+  ['string-equal', p('str-equal')],
+  ['string-length', p('str-length')],
+  ['string-repeat', p('str-repeat')],
+  ['string-substring', p('str-substring')],
+  ['string-char-at', p('str-char-at')],
+  ['string-replace', p('str-replace')],
+  ['string-contains', p('str-contains')],
+  ['string-starts-with', p('str-starts-with')],
+  ['string-ends-with', p('str-ends-with')],
+  ['string-index-of', p('str-index-of')],
+  ['string-find', p('str-find')],
+  ['string-get-index', p('str-find')],
+  ['string-to-upper', p('str-to-upper')],
+  ['string-toupper', p('str-to-upper')],
+  ['string-to-lower', p('str-to-lower')],
+  ['string-tolower', p('str-to-lower')],
+  ['string-is-number', p('str-is-number')],
+  ['string-isnumber', p('str-is-number')],
+  ['string-to-code-point', p('str-to-code-point')],
+  ['string-from-code-point', p('str-from-code-point')],
+]);
+
+const STARTER2024_EXTRAS: ReadonlyMap<string, BuiltinEntry> = new Map<string, BuiltinEntry>([
+  ['abs', p('num-abs')],
+  ['sin', p('num-sin')],
+  ['cos', p('num-cos')],
+  ['tan', p('num-tan')],
+  ['expt', p('num-expt')],
+  ['sqr', p('num-sqr')],
+  ['sqrt', p('num-sqrt')],
+  ['negate', { kind: 'negate' }],
+  ['PI', { kind: 'const-rough', bits: floatToBits(Math.PI) }],
+  ['pi', { kind: 'const-rough', bits: floatToBits(Math.PI) }],
+  ['E', { kind: 'const-rough', bits: floatToBits(Math.E) }],
+  ['e', { kind: 'const-rough', bits: floatToBits(Math.E) }],
+]);
+
+export function lookupBuiltin(name: string, contextName?: string): BuiltinEntry | undefined {
+  const base = BASE_BUILTINS.get(name);
+  if (base !== undefined) return base;
+  if (contextName === 'starter2024') {
+    return STARTER2024_EXTRAS.get(name);
+  }
+  return undefined;
+}
+
+export function elaborateBuiltinValue(entry: BuiltinEntry, loc: Loc): { expr: Expr; ty: Ty } {
+  switch (entry.kind) {
+    case 'nothing':
+      return { expr: { tag: 'lit', lit: { tag: 'nothing' }, loc }, ty: tyNothing };
+    case 'const-rough':
+      return {
+        expr: { tag: 'lit', lit: { tag: 'num', val: { tag: 'rough', bits: entry.bits } }, loc },
+        ty: tyNum,
+      };
+    case 'prim': {
+      const paramCount = entry.sig.params.length;
+      const args: Expr[] = [];
+      for (let i = 0; i < paramCount; i++) {
+        args.push({ tag: 'bvar', idx: i, loc });
+      }
+      return {
+        expr: {
+          tag: 'lam',
+          params: entry.sig.params,
+          body: { tag: 'prim', prim: entry.prim, args, loc },
+          loc,
+        },
+        ty: tyArrow(entry.sig.params, entry.sig.ret),
+      };
+    }
+    case 'within': {
+      const innerClosure: Expr = {
+        tag: 'lam',
+        params: [entry.elemTy, entry.elemTy],
+        body: {
+          tag: 'prim',
+          prim: entry.prim3,
+          args: [
+            { tag: 'bvar', idx: 2, loc },
+            { tag: 'bvar', idx: 0, loc },
+            { tag: 'bvar', idx: 1, loc },
+          ],
+          loc,
+        },
+        loc,
+      };
+      return {
+        expr: {
+          tag: 'lam',
+          params: [tyNum],
+          body: {
+            tag: 'let',
+            ty: tyNum,
+            val: { tag: 'prim', prim: 'check-non-neg-tol', args: [{ tag: 'bvar', idx: 0, loc }], loc },
+            body: innerClosure,
+            loc,
+          },
+          loc,
+        },
+        ty: tyArrow([tyNum], tyArrow([entry.elemTy, entry.elemTy], tyBool)),
+      };
+    }
+    case 'raise':
+      return {
+        expr: {
+          tag: 'lam',
+          params: [tyTop],
+          body: { tag: 'raise', expr: { tag: 'bvar', idx: 0, loc }, loc },
+          loc,
+        },
+        ty: tyArrow([tyTop], tyBot),
+      };
+    case 'print':
+      return {
+        expr: {
+          tag: 'lam',
+          params: [tyTop],
+          body: {
+            tag: 'seq',
+            first: { tag: 'prim', prim: 'print-val', args: [{ tag: 'bvar', idx: 0, loc }], loc },
+            second: { tag: 'bvar', idx: 0, loc },
+            loc,
+          },
+          loc,
+        },
+        ty: tyArrow([tyTop], tyTop),
+      };
+    case 'negate':
+      return {
+        expr: {
+          tag: 'lam',
+          params: [tyNum],
+          body: {
+            tag: 'prim',
+            prim: 'num-sub',
+            args: [
+              { tag: 'lit', lit: { tag: 'num', val: { tag: 'exact', num: 0n, den: 1n } }, loc },
+              { tag: 'bvar', idx: 0, loc },
+            ],
+            loc,
+          },
+          loc,
+        },
+        ty: tyArrow([tyNum], tyNum),
+      };
+  }
+}
+
+export const BUILTIN_TYPE_NAMES: ReadonlyMap<string, Ty> = new Map<string, Ty>([
+  ['Number', tyNum],
+  ['Exactnum', tyNum],
+  ['Roughnum', tyNum],
+  ['NumInteger', tyNum],
+  ['NumRational', tyNum],
+  ['NumPositive', tyNum],
+  ['NumNegative', tyNum],
+  ['NumNonPositive', tyNum],
+  ['NumNonNegative', tyNum],
+  ['NumNatural', tyNum],
+  ['String', tyStr],
+  ['Boolean', tyBool],
+  ['Nothing', tyNothing],
+  ['Any', tyTop],
+  ['Bot', tyBot],
+]);

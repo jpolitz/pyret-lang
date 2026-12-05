@@ -11,6 +11,9 @@ import * as S from './server';
 import * as PP from './parse-pyret';
 import * as RED from './render-error-display';
 import { raise } from './shared';
+import { StaticTypeError } from './static/errors';
+import { hasStaticUseHeaderInSource } from './static/infer';
+import { buildStaticStandaloneFile, compileStatic, runStaticFileCli } from './static/runner';
 
 // this value is the limit of number of steps that could be inlined in case body
 export const defaultInlineCaseLimit = 5;
@@ -101,9 +104,12 @@ export async function main(args: string[]): Promise<number> {
       C.nextValDefault(C.Str, 'all-remote', undefined, C.once, 'How to handle url-file imports (all-remote, all-local, or local-if-present)')],
     ['pause-schedule',
       C.nextVal(C.Str, C.once, 'JS file computing initial GAS/RUNGAS for the runtime; its code is baked into the standalone')],
+    ['static',
+      C.flag(C.once, 'Compile and run in Static Pyret mode')],
   ]);
 
-  const paramsParsed = C.parseArgs(options, args);
+  const normalizedArgs = args.map((a) => (a === '--static' ? '-static' : a));
+  const paramsParsed = C.parseArgs(options, normalizedArgs);
 
   if (C.isSuccess(paramsParsed)) {
     const r = paramsParsed.parsed;
@@ -121,6 +127,7 @@ export async function main(args: string[]): Promise<number> {
     void moduleDir;
     const inlineCaseBodyLimit = r.get('inline-case-body-limit');
     const typeCheck = r.has('type-check');
+    const staticMode = r.has('static');
     const tailCalls = !r.has('improper-tail-calls');
     const compiledDir = r.get('compiled-dir');
     const standaloneFile = r.get('standalone-file');
@@ -156,8 +163,15 @@ export async function main(args: string[]): Promise<number> {
       printError("Can't use --checks " + r.get('checks') + ' with -check-all\n');
       return failureCode;
     } else if (r.has('run')) {
+      const targetFile = r.get('run');
+      if (staticMode) {
+        return await runStaticFileCli(targetFile, print, printError);
+      }
+      if (fs.existsSync(targetFile) && hasStaticUseHeaderInSource(fs.readFileSync(targetFile, 'utf8'), targetFile)) {
+        throw new StaticTypeError("Module specifies 'static-pyret', which requires the -static (--static) compiler flag");
+      }
       const runArgs = rest.length === 0 ? [] : rest.slice(1);
-      const result = await CLI.run(r.get('run'), {
+      const result = await CLI.run(targetFile, {
         ...CS.defaultCompileOptions,
         standaloneFile: standaloneFile,
         displayProgress: displayProgress,
@@ -169,9 +183,17 @@ export async function main(args: string[]): Promise<number> {
       printError('Invalid extra arguments ' + C.stringListToRepr(rest) + '. Option may no longer be supported.\n');
       return failureCode;
     } else if (r.has('build-runnable')) {
+      const targetFile = r.get('build-runnable');
       const outfile = r.has('outfile')
         ? r.get('outfile')
-        : r.get('build-runnable') + '.jarr';
+        : targetFile + '.jarr';
+      if (staticMode) {
+        buildStaticStandaloneFile(targetFile, outfile);
+        return successCode;
+      }
+      if (fs.existsSync(targetFile) && hasStaticUseHeaderInSource(fs.readFileSync(targetFile, 'utf8'), targetFile)) {
+        throw new StaticTypeError("Module specifies 'static-pyret', which requires the -static (--static) compiler flag");
+      }
       const compileOpts = CS.makeDefaultCompileOptions(thisPyretDir);
       await CLI.buildRunnableStandalone(
         r.get('build-runnable'),
@@ -217,7 +239,15 @@ export async function main(args: string[]): Promise<number> {
       printError('Use build-runnable instead of build-standalone\n');
       return failureCode;
     } else if (r.has('build')) {
-      const result = await CLI.compile(r.get('build'), {
+      const targetFile = r.get('build');
+      if (staticMode) {
+        compileStatic(fs.readFileSync(targetFile, 'utf8'), { uri: targetFile });
+        return successCode;
+      }
+      if (fs.existsSync(targetFile) && hasStaticUseHeaderInSource(fs.readFileSync(targetFile, 'utf8'), targetFile)) {
+        throw new StaticTypeError("Module specifies 'static-pyret', which requires the -static (--static) compiler flag");
+      }
+      const result = await CLI.compile(targetFile, {
         ...CS.defaultCompileOptions,
         checks: checks,
         typeCheck: typeCheck,

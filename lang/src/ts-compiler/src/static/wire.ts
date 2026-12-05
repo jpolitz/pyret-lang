@@ -1,0 +1,268 @@
+import {
+  CanonicalOutcome,
+  CanonicalValue,
+  CoreProgram,
+  DefEntry,
+  DynErrTag,
+  Expr,
+  FixSig,
+  Lit,
+  NumVal,
+  Ty,
+} from './ir';
+
+export function escapeWireString(s: string): string {
+  let out = '"';
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code === 34) out += '\\"';
+    else if (code === 92) out += '\\\\';
+    else if (code === 10) out += '\\n';
+    else if (code === 13) out += '\\r';
+    else if (code === 9) out += '\\t';
+    else if (code >= 32 && code <= 126) out += s[i];
+    else out += '\\u' + code.toString(16).toUpperCase().padStart(4, '0');
+  }
+  return out + '"';
+}
+
+export function encodeTy(t: Ty): string {
+  switch (t.tag) {
+    case 'num':
+    case 'str':
+    case 'bool':
+    case 'nothing':
+    case 'top':
+    case 'bot':
+      return t.tag;
+    case 'arrow':
+      return `(arrow (${t.params.map(encodeTy).join(' ')}) ${encodeTy(t.ret)})`;
+    case 'union':
+      return `(union ${encodeTy(t.left)} ${encodeTy(t.right)})`;
+  }
+}
+
+export function encodeNumVal(nv: NumVal): string {
+  if (nv.tag === 'exact') {
+    return `(exact ${nv.num.toString(10)} ${nv.den.toString(10)})`;
+  }
+  return `(rough ${nv.bits.toString(10)})`;
+}
+
+export function encodeLit(lit: Lit): string {
+  switch (lit.tag) {
+    case 'num':
+      return `(lnum ${encodeNumVal(lit.val)})`;
+    case 'str':
+      return `(lstr ${escapeWireString(lit.val)})`;
+    case 'bool':
+      return `(lbool ${lit.val ? 'true' : 'false'})`;
+    case 'nothing':
+      return `(lnothing)`;
+  }
+}
+
+function encodeFixSig(s: FixSig): string {
+  return `((${s.params.map(encodeTy).join(' ')}) ${encodeTy(s.ret)})`;
+}
+
+export function encodeExpr(e: Expr): string {
+  switch (e.tag) {
+    case 'bvar':
+      return `(bvar ${e.idx})`;
+    case 'gvar':
+      return `(gvar ${e.idx})`;
+    case 'lit':
+      return `(lit ${encodeLit(e.lit)})`;
+    case 'lam':
+      return `(lam (${e.params.map(encodeTy).join(' ')}) ${encodeExpr(e.body)})`;
+    case 'rec-lam':
+      return `(rec-lam (${e.sigs.map(encodeFixSig).join(' ')}) (${e.bodies.map(encodeExpr).join(' ')}) ${e.idx})`;
+    case 'letrec':
+      return `(letrec (${e.sigs.map(encodeFixSig).join(' ')}) (${e.bodies.map(encodeExpr).join(' ')}) ${encodeExpr(e.body)})`;
+    case 'app':
+      return `(app ${encodeExpr(e.fn)} (${e.args.map(encodeExpr).join(' ')}))`;
+    case 'prim':
+      return `(prim ${e.prim} (${e.args.map(encodeExpr).join(' ')}))`;
+    case 'let':
+      return `(let ${encodeTy(e.ty)} ${encodeExpr(e.val)} ${encodeExpr(e.body)})`;
+    case 'if':
+      return `(if ${encodeExpr(e.cond)} ${encodeExpr(e.thenBranch)} ${encodeExpr(e.elseBranch)})`;
+    case 'seq':
+      return `(seq ${encodeExpr(e.first)} ${encodeExpr(e.second)})`;
+    case 'sub':
+      return `(sub ${encodeExpr(e.expr)} ${encodeTy(e.ty)})`;
+    case 'raise':
+      return `(raise ${encodeExpr(e.expr)})`;
+  }
+}
+
+export function encodeDefEntry(d: DefEntry): string {
+  return `(def ${encodeTy(d.ty)} ${encodeExpr(d.body)})`;
+}
+
+export function encodeProgram(p: CoreProgram): string {
+  return `(program (${p.defs.map(encodeDefEntry).join(' ')}) ${encodeExpr(p.main)} ${encodeTy(p.mainTy)})`;
+}
+
+export function encodeCheckRequest(p: CoreProgram): string {
+  return `(check ${encodeProgram(p)})`;
+}
+
+export function encodeEvalRequest(p: CoreProgram, fuel: number = 200000): string {
+  return `(eval ${fuel} ${encodeProgram(p)})`;
+}
+
+export type WireSExp =
+  | { readonly kind: 'atom'; readonly val: string }
+  | { readonly kind: 'str'; readonly val: string }
+  | { readonly kind: 'list'; readonly items: readonly WireSExp[] };
+
+export function parseWireSExp(input: string): WireSExp {
+  const stack: WireSExp[][] = [];
+  let cur: WireSExp[] = [];
+  let i = 0;
+  const n = input.length;
+  while (i < n) {
+    const ch = input.charCodeAt(i);
+    if (ch === 32 || ch === 9 || ch === 10 || ch === 13) {
+      i++;
+      continue;
+    }
+    if (ch === 40) {
+      stack.push(cur);
+      cur = [];
+      i++;
+      continue;
+    }
+    if (ch === 41) {
+      const parent = stack.pop();
+      if (!parent) throw new Error('Unexpected ) in wire response');
+      parent.push({ kind: 'list', items: cur });
+      cur = parent;
+      i++;
+      continue;
+    }
+    if (ch === 34) {
+      i++;
+      let s = '';
+      while (i < n) {
+        const c = input.charCodeAt(i);
+        if (c === 34) {
+          i++;
+          break;
+        }
+        if (c === 92) {
+          i++;
+          const esc = input.charCodeAt(i);
+          if (esc === 34) { s += '"'; i++; }
+          else if (esc === 92) { s += '\\'; i++; }
+          else if (esc === 110) { s += '\n'; i++; }
+          else if (esc === 114) { s += '\r'; i++; }
+          else if (esc === 116) { s += '\t'; i++; }
+          else if (esc === 117) {
+            const hex = input.slice(i + 1, i + 5);
+            s += String.fromCharCode(parseInt(hex, 16));
+            i += 5;
+          } else {
+            throw new Error('Invalid string escape in wire response');
+          }
+        } else {
+          s += input[i++];
+        }
+      }
+      cur.push({ kind: 'str', val: s });
+      continue;
+    }
+    let j = i;
+    while (j < n) {
+      const c = input.charCodeAt(j);
+      if (c === 32 || c === 9 || c === 10 || c === 13 || c === 40 || c === 41 || c === 34) break;
+      j++;
+    }
+    cur.push({ kind: 'atom', val: input.slice(i, j) });
+    i = j;
+  }
+  if (stack.length !== 0 || cur.length !== 1) {
+    throw new Error(`Malformed wire S-expression: ${input}`);
+  }
+  return cur[0];
+}
+
+export function decodeCheckResponse(raw: string): { ok: true } | { ok: false; error: string } {
+  const s = parseWireSExp(raw);
+  if (s.kind === 'list' && s.items.length === 1 && s.items[0].kind === 'atom' && s.items[0].val === 'ok') {
+    return { ok: true };
+  }
+  if (
+    s.kind === 'list' &&
+    s.items.length === 2 &&
+    s.items[0].kind === 'atom' &&
+    s.items[0].val === 'err' &&
+    s.items[1].kind === 'str'
+  ) {
+    return { ok: false, error: s.items[1].val };
+  }
+  return { ok: false, error: raw };
+}
+
+function decodeCanonicalValue(s: WireSExp): CanonicalValue {
+  if (s.kind !== 'list' || s.items.length === 0 || s.items[0].kind !== 'atom') {
+    throw new Error('Malformed canonical value');
+  }
+  const tag = s.items[0].val;
+  if (tag === 'vnothing') return { kind: 'nothing' };
+  if (tag === 'vfun') return { kind: 'fun' };
+  if (tag === 'vbool' && s.items.length === 2 && s.items[1].kind === 'atom') {
+    return { kind: 'bool', val: s.items[1].val === 'true' };
+  }
+  if (tag === 'vstr' && s.items.length === 2 && s.items[1].kind === 'str') {
+    return { kind: 'str', val: s.items[1].val };
+  }
+  if (tag === 'vnum' && s.items.length === 2 && s.items[1].kind === 'list') {
+    const nv = s.items[1].items;
+    if (nv.length === 3 && nv[0].kind === 'atom' && nv[0].val === 'exact' && nv[1].kind === 'atom' && nv[2].kind === 'atom') {
+      return { kind: 'num', val: { tag: 'exact', num: BigInt(nv[1].val), den: BigInt(nv[2].val) } };
+    }
+    if (nv.length === 2 && nv[0].kind === 'atom' && nv[0].val === 'rough' && nv[1].kind === 'atom') {
+      return { kind: 'num', val: { tag: 'rough', bits: BigInt(nv[1].val) } };
+    }
+  }
+  throw new Error('Unrecognized canonical value S-expression');
+}
+
+export function decodeEvalResponse(
+  raw: string
+): { kind: 'done'; outcome: CanonicalOutcome } | { kind: 'out-of-fuel' } | { kind: 'error'; message: string } {
+  const s = parseWireSExp(raw);
+  if (s.kind !== 'list' || s.items.length === 0 || s.items[0].kind !== 'atom') {
+    return { kind: 'error', message: raw };
+  }
+  const head = s.items[0].val;
+  if (head === 'val' && s.items.length === 2) {
+    return { kind: 'done', outcome: { status: 'val', value: decodeCanonicalValue(s.items[1]) } };
+  }
+  if (head === 'dyn-err' && s.items.length === 2 && s.items[1].kind === 'str') {
+    return { kind: 'done', outcome: { status: 'dyn-err', err: s.items[1].val as DynErrTag } };
+  }
+  if (head === 'out-of-fuel') {
+    return { kind: 'out-of-fuel' };
+  }
+  if ((head === 'check-err' || head === 'parse-err') && s.items.length === 2 && s.items[1].kind === 'str') {
+    return { kind: 'error', message: `${head}: ${s.items[1].val}` };
+  }
+  return { kind: 'error', message: raw };
+}
+
+const floatBuf = new ArrayBuffer(8);
+const floatView = new DataView(floatBuf);
+
+export function floatToBits(f: number): bigint {
+  floatView.setFloat64(0, f, false);
+  return floatView.getBigUint64(0, false);
+}
+
+export function bitsToFloat(bits: bigint): number {
+  floatView.setBigUint64(0, bits, false);
+  return floatView.getFloat64(0, false);
+}
