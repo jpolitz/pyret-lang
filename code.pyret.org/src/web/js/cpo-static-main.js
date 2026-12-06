@@ -596,33 +596,18 @@ function bootStaticPyretCPO(deps) {
 
   function resolveUrlFileTarget(baseUrl, relPath) {
     const normBase = baseUrl.endsWith('/') ? baseUrl : (baseUrl + '/');
+    if (typeof baseUrl === 'string' && baseUrl.startsWith('/') && !baseUrl.startsWith('//')) {
+      try {
+        return new URL(relPath, 'http://_root_' + normBase).pathname;
+      } catch (_e) {
+        return normBase + relPath;
+      }
+    }
     try {
       return new URL(relPath, normBase).toString();
     } catch (_e) {
       return normBase + relPath;
     }
-  }
-
-  function getStaticUrlRewriteFn() {
-    if (typeof window.STATIC_URL_REWRITE === 'function') {
-      return window.STATIC_URL_REWRITE;
-    }
-    try {
-      if (window.parent && window.parent !== window && typeof window.parent.STATIC_URL_REWRITE === 'function') {
-        return window.parent.STATIC_URL_REWRITE;
-      }
-    } catch (_e) {}
-    try {
-      if (window.top && window.top !== window && typeof window.top.STATIC_URL_REWRITE === 'function') {
-        return window.top.STATIC_URL_REWRITE;
-      }
-    } catch (_e) {}
-    return null;
-  }
-
-  function rewriteStaticFetchUrl(urlStr) {
-    const fn = getStaticUrlRewriteFn();
-    return fn ? fn(urlStr) : urlStr;
   }
 
   function detectCurrentShareUrl() {
@@ -635,10 +620,9 @@ function bootStaticPyretCPO(deps) {
   }
 
   async function fetchTextBrowser(urlStr, signal) {
-    const actual = rewriteStaticFetchUrl(urlStr);
-    const resp = await window.fetch(actual, signal ? { signal } : undefined);
+    const resp = await window.fetch(urlStr, signal ? { signal } : undefined);
     if (!resp.ok) {
-      throw new Error('HTTP ' + resp.status + ' loading ' + actual);
+      throw new Error('HTTP ' + resp.status + ' loading ' + urlStr);
     }
     return await resp.text();
   }
@@ -675,25 +659,34 @@ function bootStaticPyretCPO(deps) {
     return { joined, dir, resolved };
   }
 
+  const prefetchSpecsCache = new Map();
+
   async function prefetchImportsFromRpc(src, baseDirOrUrl, seen, loadPath, signal, displayUri, extraSources, extraCsvResources, stateObj) {
     if (signal && signal.aborted) {
       const abErr = new Error('Program stopped by user');
       abErr.isUserBreak = true;
       throw abErr;
     }
-    let prog;
-    try {
-      prog = staticPyret.staticSurfaceParse(src, displayUri || baseDirOrUrl || 'definitions');
-    } catch (_parseErr) {
-      return;
-    }
-    const specs = [];
-    if (prog._use && prog._use.mod && prog._use.mod.$name === 's-special-import') {
-      specs.push(prog._use.mod);
-    }
-    for (const imp of prog.imports || []) {
-      const it = (imp.$name === 's-include' || imp.$name === 's-include-from') ? imp.mod : imp.file;
-      if (it && it.$name === 's-special-import') specs.push(it);
+    let specs = prefetchSpecsCache.get(src);
+    if (specs === undefined) {
+      let prog;
+      try {
+        prog = staticPyret.staticSurfaceParse(src, displayUri || baseDirOrUrl || 'definitions');
+      } catch (_parseErr) {
+        return;
+      }
+      specs = [];
+      if (prog._use && prog._use.mod && prog._use.mod.$name === 's-special-import') {
+        specs.push(prog._use.mod);
+      }
+      for (const imp of prog.imports || []) {
+        const it = (imp.$name === 's-include' || imp.$name === 's-include-from') ? imp.mod : imp.file;
+        if (it && it.$name === 's-special-import') specs.push(it);
+      }
+      if (prefetchSpecsCache.size > 256) {
+        prefetchSpecsCache.clear();
+      }
+      prefetchSpecsCache.set(src, specs);
     }
 
     const urlFileMode = window.URL_FILE_MODE || 'all-remote';
@@ -708,7 +701,7 @@ function bootStaticPyretCPO(deps) {
       const args = spec.args || [];
       if (kind === 'file' && args.length >= 1) {
         const rel = args[0];
-        if (HTTP_RE.test(baseDirOrUrl)) {
+        if (HTTP_RE.test(baseDirOrUrl) || (typeof baseDirOrUrl === 'string' && baseDirOrUrl.startsWith('/'))) {
           const fullUrl = resolveUrlFileTarget(baseDirOrUrl, rel);
           if (seen.has(fullUrl)) continue;
           seen.add(fullUrl);
@@ -776,7 +769,7 @@ function bootStaticPyretCPO(deps) {
       } else if ((kind === 'resource-csv-url' && args.length >= 1) || (kind === 'resource-csv-file' && args.length >= 2)) {
         const rawTarget = kind === 'resource-csv-file'
           ? resolveUrlFileTarget(args[0], args[1])
-          : (HTTP_RE.test(args[0]) || !baseDirOrUrl ? args[0] : resolveUrlFileTarget(baseDirOrUrl, args[0]));
+          : (HTTP_RE.test(args[0]) || (typeof args[0] === 'string' && args[0].startsWith('/')) || !baseDirOrUrl ? args[0] : resolveUrlFileTarget(baseDirOrUrl, args[0]));
         if (extraCsvResources[rawTarget] === undefined) {
           const csvText = await fetchTextBrowser(rawTarget, signal);
           extraCsvResources[rawTarget] = csvText;
@@ -1382,7 +1375,7 @@ function bootStaticPyretCPO(deps) {
 
   async function compileVerifyAndRun(src, opts) {
     await initBundledLeanWasm();
-    const meta = staticPyret.elaborateSourceWithMeta(src, {
+    const compiled = staticPyret.compileStatic(src, {
       uri: opts.uri || 'interactions',
       baseDir: opts.baseDir || '.',
       urlFileMode: window.URL_FILE_MODE || 'all-remote',
@@ -1392,13 +1385,6 @@ function bootStaticPyretCPO(deps) {
       emitTopLevelOutputs: Boolean(opts.emitTopLevelOutputs),
       requireContextHeader: false,
     });
-    const leanRes = staticPyret.checkProgramWasm(meta.program);
-    if (!leanRes.ok) {
-      const err = new Error('Lean IR checker rejected elaborated program: ' + leanRes.error);
-      err.code = 'lean-check-error';
-      throw err;
-    }
-    const js = staticPyret.compileProgramToJS(meta.program);
     const rt = runtimePkg.createStaticRuntime(jsnums, {
       stdout: opts.onStdout,
       outputContainer: opts.outputContainer,
@@ -1406,7 +1392,9 @@ function bootStaticPyretCPO(deps) {
     });
     activeRuntime = rt;
     window.THE_RUNTIME = rt;
-    const entry = staticPyret.instantiateProgram(js, rt);
+    const entry = staticPyret.instantiateCompiledStatic
+      ? staticPyret.instantiateCompiledStatic(compiled, rt)
+      : staticPyret.instantiateProgram(compiled.js, rt);
     const rawValue = await rt.runAsync(entry);
     const checkSummary = staticPyret.extractCheckResultsFromRuntime(rt, 'text');
     const topOutputs = opts.emitTopLevelOutputs && typeof staticPyret.extractTopOutputsFromRuntime === 'function'
@@ -1416,7 +1404,7 @@ function bootStaticPyretCPO(deps) {
       rawValue,
       topOutputs,
       checkSummary,
-      hasCheckLog: Boolean(meta.hasCheckLog),
+      hasCheckLog: Boolean(compiled.hasCheckLog),
       rt,
     };
   }

@@ -177,4 +177,18 @@ structure Program where
   mainTy : Ty
   deriving Repr, BEq, Inhabited
 
+inductive TopDecl where
+  | funGroup (defs : List DefEntry)
+  | valDecl  (ty : Ty) (init : Expr)
+  deriving Repr, BEq, Inhabited
+
+structure ModuleUnit where
+  name     : String
+  baseAdts : Nat
+  baseDefs : Nat
+  adts     : Adts
+  decls    : List TopDecl
+  main     : Option (Expr × Ty)
+  deriving Repr, BEq, Inhabited
+
 end StaticPyret

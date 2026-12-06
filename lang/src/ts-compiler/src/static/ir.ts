@@ -280,6 +280,25 @@ export interface DefEntry {
   readonly body: Expr;
 }
 
+export type TopDecl =
+  | { readonly tag: 'fun-group'; readonly defs: readonly DefEntry[] }
+  | { readonly tag: 'val-decl'; readonly name?: string; readonly ty: Ty; readonly init: Expr };
+
+export interface CoreModuleUnit {
+  readonly name: string;
+  readonly baseAdts: number;
+  readonly baseDefs: number;
+  readonly adts: readonly AdtDecl[];
+  readonly decls: readonly TopDecl[];
+  readonly main?: Expr;
+  readonly mainTy?: Ty;
+}
+
+export interface CoreModuleDAG {
+  readonly modules: readonly CoreModuleUnit[];
+  readonly leaf: CoreModuleUnit;
+}
+
 export interface CoreProgram {
   readonly adts: readonly AdtDecl[];
   readonly defs: readonly DefEntry[];

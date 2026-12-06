@@ -6,7 +6,7 @@
 extern void lean_initialize_runtime_module(void);
 extern void lean_io_mark_end_initialization(void);
 extern lean_object* initialize_static_x2dpyret_StaticPyret_WasmEntry(uint8_t builtin);
-extern lean_object* sp_handle_request(lean_object* req);
+extern lean_object* sp_handle_request_io(lean_object* req);
 
 static int g_sp_ready = 0;
 
@@ -27,7 +27,17 @@ char* sp_call(const char* input) {
     g_sp_ready = 1;
   }
   lean_object* req = lean_mk_string_from_bytes(input, strlen(input));
-  lean_object* resp = sp_handle_request(req);
+  lean_object* io_res = sp_handle_request_io(req);
+  if (lean_io_result_is_error(io_res)) {
+    lean_dec_ref(io_res);
+    char* err = (char*)malloc(23);
+    memcpy(err, "(err \"lean-io-failed\")", 22);
+    err[22] = '\0';
+    return err;
+  }
+  lean_object* resp = lean_io_result_get_value(io_res);
+  lean_inc_ref(resp);
+  lean_dec_ref(io_res);
   const char* cstr = lean_string_cstr(resp);
   size_t sz = lean_string_size(resp);
   char* out = (char*)malloc(sz);

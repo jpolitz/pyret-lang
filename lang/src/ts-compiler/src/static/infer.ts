@@ -13,6 +13,8 @@ import {
   AdtDecl,
   CasesBranchExpr,
   ColKey,
+  CoreModuleDAG,
+  CoreModuleUnit,
   CoreProgram,
   DefEntry,
   Expr,
@@ -27,6 +29,7 @@ import {
   RowTail,
   Schema,
   SchemaEntry,
+  TopDecl,
   Ty,
   Variance,
   VariantDecl,
@@ -1437,7 +1440,6 @@ type ITableHelperOp =
 type IExpr =
   | { readonly tag: 'ibvar'; readonly idx: number; readonly ty: ITy; readonly recSelfSig?: { binders: IPolyBinder[]; bodyTy: ITy }; readonly loc?: Loc }
   | { readonly tag: 'igvar'; readonly idx: number; readonly ty: ITy; readonly capturedArity: number; readonly loc?: Loc }
-  | { readonly tag: 'itoplet'; readonly topLetId: number; readonly ty: ITy; readonly loc?: Loc }
   | { readonly tag: 'ilit'; readonly lit: Lit; readonly ty: Ty; readonly loc?: Loc }
   | { readonly tag: 'ilam'; readonly params: readonly ITy[]; readonly body: IExpr; readonly retTy: ITy; readonly loc?: Loc }
   | { readonly tag: 'imeth'; readonly selfTy: ITy; readonly params: readonly ITy[]; readonly body: IExpr; readonly retTy: ITy; readonly loc?: Loc }
@@ -1548,13 +1550,13 @@ type GlobalValRef =
       readonly ctorOrigin?: { readonly modName: string; readonly exportName: string };
     }
   | {
-      readonly kind: 'toplet';
-      readonly topLetId: number;
+      readonly kind: 'val';
+      readonly defIdx: number;
       readonly ty: ITy;
       readonly scheme?: PolyScheme;
       readonly ctorOrigin?: { readonly modName: string; readonly exportName: string };
     }
-  | { readonly kind: 'topref'; readonly topLetId: number; readonly elemTy: ITy; readonly mutable: boolean };
+  | { readonly kind: 'topref'; readonly defIdx: number; readonly elemTy: ITy; readonly mutable: boolean };
 
 interface AdtMethodInfo {
   readonly name: string;
@@ -1604,21 +1606,143 @@ interface ScopeEnv {
 }
 
 interface PendingDef {
+  readonly slotKind: 'def';
   readonly name: string;
   binders: readonly IPolyBinder[];
   kind:
     | { readonly tag: 'fun'; readonly paramTys: readonly ITy[]; readonly retTy: ITy; body?: IExpr; bodyLoc?: Loc }
     | { readonly tag: 'exact-ir'; readonly ty: Ty; readonly body: Expr };
   scheme: PolyScheme;
+  closedTy?: Ty;
   readonly loc: Loc;
 }
 
-interface TopLetEntry {
-  readonly id: number;
+type GlobalSlot =
+  | PendingDef
+  | {
+      readonly slotKind: 'val';
+      readonly name: string;
+      readonly binders: readonly IPolyBinder[];
+      readonly ty: ITy;
+      readonly val: IExpr;
+      readonly scheme: PolyScheme;
+      closedTy?: Ty;
+      readonly loc: Loc;
+    }
+  | {
+      readonly slotKind: 'adt-hook';
+      readonly name: string;
+      readonly adtId: number;
+      readonly hookName: '_output' | '_equals';
+      readonly methodDefIdx: number;
+      readonly binders: readonly IPolyBinder[];
+      readonly scheme: PolyScheme;
+      closedTy?: Ty;
+      readonly loc: Loc;
+    }
+  | {
+      readonly slotKind: 'eq-ctors-hook';
+      readonly name: string;
+      readonly ctorIdxs: readonly [number, number, number];
+      readonly binders: readonly IPolyBinder[];
+      readonly scheme: PolyScheme;
+      closedTy?: Ty;
+      readonly loc: Loc;
+    }
+  | {
+      readonly slotKind: 'imported';
+      readonly name: string;
+      readonly binders: readonly IPolyBinder[];
+      readonly closedTy: Ty;
+      readonly scheme: PolyScheme;
+    };
+
+export interface SessionSlotSig {
   readonly name: string;
-  readonly ty: ITy;
-  readonly val: IExpr;
-  readonly loc: Loc;
+  readonly binders: readonly IPolyBinder[];
+  readonly closedTy: Ty;
+  readonly scheme: PolyScheme;
+}
+
+export interface SessionCachedModule {
+  readonly key: string;
+  readonly contentHash: string;
+  readonly unit: CoreModuleUnit;
+  readonly exports: ModuleExports;
+  readonly adtMetas: readonly AdtMeta[];
+  readonly slotSigs: readonly SessionSlotSig[];
+  readonly maxSkolemId: number;
+  readonly checkLogDefIdx?: number;
+  readonly depSpecs?: {
+    readonly useSpec?: A.ImportType;
+    readonly imports: readonly A.Import[];
+    readonly loc: Loc;
+  };
+  jsCode?: string;
+  jsFactory?: (rt: any) => any;
+  wasmRegistered: boolean;
+}
+
+export class StaticModuleSession {
+  readonly modules: SessionCachedModule[] = [];
+  private readonly byKey = new Map<string, number>();
+
+  get(key: string): SessionCachedModule | undefined {
+    const idx = this.byKey.get(key);
+    return idx !== undefined ? this.modules[idx] : undefined;
+  }
+
+  indexOf(key: string): number | undefined {
+    return this.byKey.get(key);
+  }
+
+  truncate(count: number): boolean {
+    if (count >= this.modules.length) return false;
+    for (let i = count; i < this.modules.length; i++) {
+      this.byKey.delete(this.modules[i].key);
+    }
+    this.modules.length = count;
+    return true;
+  }
+
+  reset(): void {
+    this.modules.length = 0;
+    this.byKey.clear();
+  }
+
+  push(mod: SessionCachedModule): number {
+    const idx = this.modules.length;
+    this.modules.push(mod);
+    this.byKey.set(mod.key, idx);
+    return idx;
+  }
+}
+
+let defaultModuleSession = new StaticModuleSession();
+
+export function getDefaultModuleSession(): StaticModuleSession {
+  return defaultModuleSession;
+}
+
+export function resetDefaultModuleSession(): void {
+  defaultModuleSession.reset();
+}
+
+function fastContentHash(s: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+  }
+  return `${s.length}:${h1.toString(16)}:${h2.toString(16)}`;
+}
+
+class SessionTruncatedRetry extends Error {
+  constructor() {
+    super('SESSION_TRUNCATED_RETRY');
+  }
 }
 
 export interface InferOptions {
@@ -1636,12 +1760,20 @@ export interface InferOptions {
   readonly emitTopLevelOutputs?: boolean;
   readonly requireContextHeader?: boolean;
   readonly staticFlagEnabled?: boolean;
+  readonly session?: StaticModuleSession | null;
   readonly onResolvedLocalPath?: (absPath: string) => void;
   readonly onResolvedRemoteUrl?: (url: string, contentHash: string) => void;
 }
 
+export type LegacyCompatIr = CoreModuleDAG & {
+  readonly main: Expr;
+  readonly mainTy: Ty;
+};
+
 export interface InferResultMeta {
-  readonly program: CoreProgram;
+  readonly dag: CoreModuleDAG;
+  readonly session: StaticModuleSession;
+  readonly program: LegacyCompatIr;
   readonly hasCheckLog: boolean;
 }
 
@@ -2891,7 +3023,7 @@ function stratifyFunGroupSCCs(funs: readonly A.SFun[]): A.SFun[][] {
   return sccs;
 }
 
-export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgram {
+export function inferProgram(program: A.Program, opts?: InferOptions): LegacyCompatIr {
   return inferProgramWithMeta(program, opts).program;
 }
 
@@ -3368,6 +3500,24 @@ function checkUserLexicalShadowing(prog: A.Program): void {
 }
 
 export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): InferResultMeta {
+  const session = opts?.session === null ? new StaticModuleSession() : (opts?.session ?? defaultModuleSession);
+  for (;;) {
+    try {
+      return inferProgramWithSessionAttempt(program, opts, session);
+    } catch (e) {
+      if (e instanceof SessionTruncatedRetry) {
+        continue;
+      }
+      throw e;
+    }
+  }
+}
+
+function inferProgramWithSessionAttempt(
+  program: A.Program,
+  opts: InferOptions | undefined,
+  session: StaticModuleSession
+): InferResultMeta {
   checkStaticModeGate(program, opts?.staticFlagEnabled !== false, opts?.requireContextHeader === true);
   if (opts?.allowShadow !== true) {
     checkUserLexicalShadowing(program);
@@ -3402,6 +3552,18 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
     }
   }
 
+  for (let i = 0; i < session.modules.length; i++) {
+    const cm = session.modules[i];
+    if (cm.key.startsWith('trove:')) {
+      const tName = cm.key.slice('trove:'.length);
+      const curSrc = getStaticTroveSource(tName) ?? '';
+      if (cm.contentHash !== fastContentHash(curSrc)) {
+        session.truncate(i);
+        break;
+      }
+    }
+  }
+
   const allUVars: UVarNode[] = [];
   const allKUVars: KUVarNode[] = [];
   const allRUVars: RUVarNode[] = [];
@@ -3410,18 +3572,73 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
   const rowAvoidConstraints: { rowId: number; key: IColKey; loc: Loc }[] = [];
   const overloadNodes: Extract<IExpr, { tag: 'ioverload' }>[] = [];
   const adts: AdtMeta[] = [];
-  const pendingDefs: PendingDef[] = [];
-  const topLets: TopLetEntry[] = [];
-  const requiredTopLetIds = new Set<number>();
+  const pendingDefs: GlobalSlot[] = [];
   const compiledTroveModules = new Map<string, ModuleExports>();
   const compilingTroveSet = new Set<string>();
   const compiledUserModules = new Map<string, ModuleExports>();
   const compilingUserSet = new Set<string>();
+  const visitedUserSessionKeys = new Set<string>();
+  let funOrMethodNesting = 0;
+  const deferredAdtHookSlots: GlobalSlot[] = [];
 
   const checksOpt = opts?.checks ?? (opts?.checkMode === false ? 'none' : opts?.checkAll ? 'all' : 'main');
   let currentModuleRunChecks = checksOpt !== 'none' && opts?.checkMode !== false;
   let currentCheckBlockName: string | undefined = undefined;
   let checkLogTopLetId: number | undefined = undefined;
+
+  for (const cm of session.modules) {
+    if (cm.maxSkolemId >= nextSkolemId) {
+      nextSkolemId = cm.maxSkolemId + 1;
+    }
+    for (const am of cm.adtMetas) {
+      adts.push(am);
+    }
+    for (const sig of cm.slotSigs) {
+      pendingDefs.push({
+        slotKind: 'imported',
+        name: sig.name,
+        binders: sig.binders,
+        closedTy: sig.closedTy,
+        scheme: sig.scheme,
+      });
+    }
+    if (cm.key.startsWith('trove:')) {
+      compiledTroveModules.set(cm.key.slice('trove:'.length), cm.exports);
+    }
+    if (cm.checkLogDefIdx !== undefined && checkLogTopLetId === undefined) {
+      checkLogTopLetId = cm.checkLogDefIdx;
+    }
+  }
+
+  function addValSlot(
+    name: string,
+    ty: ITy,
+    val: IExpr,
+    loc: Loc,
+    binders: readonly IPolyBinder[] = [],
+    bodyTy?: ITy
+  ): number {
+    const idx = pendingDefs.length;
+    pendingDefs.push({
+      slotKind: 'val',
+      name,
+      binders,
+      ty,
+      val,
+      scheme: { binders, bodyTy: bodyTy ?? ty },
+      loc,
+    });
+    return idx;
+  }
+
+  function flushDeferredAdtHooks(): void {
+    if (funOrMethodNesting === 0 && deferredAdtHookSlots.length > 0) {
+      for (const hs of deferredAdtHookSlots) {
+        pendingDefs.push(hs);
+      }
+      deferredAdtHookSlots.length = 0;
+    }
+  }
   let currentModuleBaseDir: string | undefined = opts?.baseDir ?? (
     opts?.uri && opts.uri !== 'interactions' && !opts.uri.startsWith('builtin://') && typeof process !== 'undefined' && process.versions?.node
       ? require('path').dirname(opts.uri)
@@ -5636,9 +5853,15 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
     loc: Loc,
     explicitTyArgs?: readonly ITy[]
   ): { iexpr: IExpr; ty: ITy } {
-    if (ref.kind === 'toplet') {
+    if (ref.kind === 'val') {
       if (ref.scheme && ref.scheme.binders.length > 0) {
-        const base: IExpr = { tag: 'itoplet', topLetId: ref.topLetId, ty: ref.ty, loc };
+        const base: IExpr = {
+          tag: 'igvar',
+          idx: ref.defIdx,
+          ty: ref.ty,
+          capturedArity: ref.scheme.binders.length,
+          loc,
+        };
         const { ty, polyArgs } = instantiateScheme(ref.scheme, level, explicitTyArgs, loc);
         return {
           iexpr: applyIPolyApps(base, polyArgs, ty, loc),
@@ -5646,17 +5869,17 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
         };
       }
       if (explicitTyArgs && explicitTyArgs.length > 0) {
-        const base: IExpr = { tag: 'itoplet', topLetId: ref.topLetId, ty: ref.ty, loc };
-        const inst = instantiateFieldForallIfNeeded(base, ref.ty, '<toplet>', explicitTyArgs, level, loc);
+        const base: IExpr = { tag: 'igvar', idx: ref.defIdx, ty: ref.ty, capturedArity: 0, loc };
+        const inst = instantiateFieldForallIfNeeded(base, ref.ty, '<val>', explicitTyArgs, level, loc);
         return { iexpr: inst.ir, ty: inst.ty };
       }
       return {
-        iexpr: { tag: 'itoplet', topLetId: ref.topLetId, ty: ref.ty, loc },
+        iexpr: { tag: 'igvar', idx: ref.defIdx, ty: ref.ty, capturedArity: 0, loc },
         ty: ref.ty,
       };
     }
     if (ref.kind === 'topref') {
-      const refIr: IExpr = { tag: 'itoplet', topLetId: ref.topLetId, ty: ityRef(ref.elemTy), loc };
+      const refIr: IExpr = { tag: 'igvar', idx: ref.defIdx, ty: ityRef(ref.elemTy), capturedArity: 0, loc };
       const derefIr: IExpr = { tag: 'ideref', ref: refIr, elemTy: ref.elemTy, loc };
       if (explicitTyArgs && explicitTyArgs.length > 0) {
         const inst = instantiateFieldForallIfNeeded(derefIr, ref.elemTy, '<ref>', explicitTyArgs, level, loc);
@@ -7627,7 +7850,6 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
         case 'ibvar':
           return e.idx >= cut ? { ...e, idx: e.idx + delta } : e;
         case 'igvar':
-        case 'itoplet':
         case 'ilit':
         case 'iconst':
           return e;
@@ -7856,15 +8078,12 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
       targetTy: ityTop,
       loc: dummyLoc,
     };
-    const tlId = topLets.length;
-    topLets.push({
-      id: tlId,
-      name: '__check_log',
-      ty: ityRef(ityTop),
-      val: { tag: 'ialloc_ref', elemTy: ityTop, init: sentinel, loc: dummyLoc },
-      loc: dummyLoc,
-    });
-    requiredTopLetIds.add(tlId);
+    const tlId = addValSlot(
+      '__check_log',
+      ityRef(ityTop),
+      { tag: 'ialloc_ref', elemTy: ityTop, init: sentinel, loc: dummyLoc },
+      dummyLoc
+    );
     checkLogTopLetId = tlId;
     return tlId;
   }
@@ -7894,22 +8113,19 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
       targetTy: ityTop,
       loc: dummyLoc,
     };
-    const tlId = topLets.length;
-    topLets.push({
-      id: tlId,
-      name: '__top_outputs_log',
-      ty: ityRef(ityTop),
-      val: { tag: 'ialloc_ref', elemTy: ityTop, init: sentinel, loc: dummyLoc },
-      loc: dummyLoc,
-    });
-    requiredTopLetIds.add(tlId);
+    const tlId = addValSlot(
+      '__top_outputs_log',
+      ityRef(ityTop),
+      { tag: 'ialloc_ref', elemTy: ityTop, init: sentinel, loc: dummyLoc },
+      dummyLoc
+    );
     topOutputsLogTopLetId = tlId;
     return tlId;
   }
 
   function mkAppendTopOutput(valAsTopIr: IExpr, loc: Loc): IExpr {
     const logId = ensureTopOutputsLogRef();
-    const refTl: IExpr = { tag: 'itoplet', topLetId: logId, ty: ityRef(ityTop), loc };
+    const refTl: IExpr = { tag: 'igvar', idx: logId, ty: ityRef(ityTop), capturedArity: 0, loc };
     const pairTup: IExpr = {
       tag: 'iascribe',
       expr: {
@@ -7941,7 +8157,7 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
     loc: Loc
   ): IExpr {
     const logId = ensureCheckLogRef();
-    const refTl: IExpr = { tag: 'itoplet', topLetId: logId, ty: ityRef(ityTop), loc };
+    const refTl: IExpr = { tag: 'igvar', idx: logId, ty: ityRef(ityTop), capturedArity: 0, loc };
     const entryTy = ityTuple([ityStr, ityStr, ityBool, ityStr, ityStr, ityTop, ityTop]);
     const entryTup: IExpr = {
       tag: 'ituple',
@@ -9387,7 +9603,7 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
       const scopeHit = scope.values.get(idNm);
       if (
         scopeHit !== undefined &&
-        (scopeHit.kind === 'def' || scopeHit.kind === 'toplet') &&
+        (scopeHit.kind === 'def' || scopeHit.kind === 'val') &&
         scopeHit.ctorOrigin !== undefined &&
         scopeHit.ctorOrigin.modName === modName &&
         scopeHit.ctorOrigin.exportName === exportName
@@ -10160,7 +10376,7 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
         const elemTy = gRef.elemTy;
         const { iexpr: valIr, ty: valTy } = inferExpr(expr.value, ctx, scope, level, elemTy);
         constrainSub(valTy, elemTy, expr.value.l);
-        const refTl: IExpr = { tag: 'itoplet', topLetId: gRef.topLetId, ty: ityRef(elemTy), loc: expr.l };
+        const refTl: IExpr = { tag: 'igvar', idx: gRef.defIdx, ty: ityRef(elemTy), capturedArity: 0, loc: expr.l };
         return {
           iexpr: { tag: 'iset_ref', ref: refTl, elemTy, val: valIr, loc: expr.l },
           ty: ityNothing,
@@ -13172,8 +13388,23 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
         };
       }
       if (op === 'op==') {
-        const { iexpr: lIr } = inferExpr(expr.left, ctx, scope, level);
-        const { iexpr: rIr } = inferExpr(expr.right, ctx, scope, level);
+        const { iexpr: lIr, ty: lTy } = inferExpr(expr.left, ctx, scope, level);
+        const { iexpr: rIr, ty: rTy } = inferExpr(expr.right, ctx, scope, level);
+        const dl = deref(lTy);
+        const dr = deref(rTy);
+        if ((dl.tag === 'str' || dl.tag === 'sing_str') && (dr.tag === 'str' || dr.tag === 'sing_str')) {
+          return {
+            iexpr: {
+              tag: 'iprim',
+              prim: 'str-equal',
+              paramTys: [tyStr, tyStr],
+              retTy: tyBool,
+              args: [lIr, rIr],
+              loc: expr.l,
+            },
+            ty: ityBool,
+          };
+        }
         return {
           iexpr: {
             tag: 'iprim',
@@ -13187,8 +13418,32 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
         };
       }
       if (op === 'op<>') {
-        const { iexpr: lIr } = inferExpr(expr.left, ctx, scope, level);
-        const { iexpr: rIr } = inferExpr(expr.right, ctx, scope, level);
+        const { iexpr: lIr, ty: lTy } = inferExpr(expr.left, ctx, scope, level);
+        const { iexpr: rIr, ty: rTy } = inferExpr(expr.right, ctx, scope, level);
+        const dl = deref(lTy);
+        const dr = deref(rTy);
+        if ((dl.tag === 'str' || dl.tag === 'sing_str') && (dr.tag === 'str' || dr.tag === 'sing_str')) {
+          return {
+            iexpr: {
+              tag: 'iprim',
+              prim: 'bool-not',
+              paramTys: [tyBool],
+              retTy: tyBool,
+              args: [
+                {
+                  tag: 'iprim',
+                  prim: 'str-equal',
+                  paramTys: [tyStr, tyStr],
+                  retTy: tyBool,
+                  args: [lIr, rIr],
+                  loc: expr.l,
+                },
+              ],
+              loc: expr.l,
+            },
+            ty: ityBool,
+          };
+        }
         return {
           iexpr: {
             tag: 'iprim',
@@ -13986,10 +14241,12 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
     const binders: IPolyBinder[] = paramIds.map((id) => ({ kind: 'ty' as const, id }));
     const idx = pendingDefs.length;
     pendingDefs.push({
+      slotKind: 'def',
       name,
       binders,
       kind: { tag: 'exact-ir', ty, body },
       scheme: { binders, bodyTy: bodyITy },
+      closedTy: ty,
       loc,
     });
     return idx;
@@ -14464,6 +14721,7 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
         const arrowITy = ityArrow(fullParamTys, retTy);
         const defIdx = pendingDefs.length;
         pendingDefs.push({
+          slotKind: 'def',
           name: `${stmt.name}.${mName}`,
           binders: allBinders,
           kind: { tag: 'fun', paramTys: fullParamTys, retTy },
@@ -14640,7 +14898,7 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
 
           const finalizedMethodBinders = finalizeBindersAvoids(methodBinders);
           const finalizedAllBinders: IPolyBinder[] = [...adtTyBinders, ...finalizedMethodBinders];
-          const def = pendingDefs[defIdx];
+          const def = pendingDefs[defIdx] as PendingDef;
           def.binders = finalizedAllBinders;
           def.scheme = { binders: finalizedAllBinders, bodyTy: def.scheme.bodyTy };
           meta.methods.set(mName, {
@@ -14659,8 +14917,13 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
       });
     }
 
-    for (const runMethods of methodPhases) {
-      runMethods();
+    funOrMethodNesting++;
+    try {
+      for (const runMethods of methodPhases) {
+        runMethods();
+      }
+    } finally {
+      funOrMethodNesting--;
     }
 
     for (const ent of entries) {
@@ -14697,9 +14960,12 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
             : { tag: 'bvar', idx: i, loc: vAst.l }
         );
         const cIdx = meta.variantCtorDefIdxs[vIdx];
-        pendingDefs[cIdx].kind = {
+        const cSlot = pendingDefs[cIdx] as PendingDef;
+        const newCtorTy = tyArrow(instParamTys, ctorDataTy);
+        cSlot.closedTy = newCtorTy;
+        cSlot.kind = {
           tag: 'exact-ir',
-          ty: tyArrow(instParamTys, ctorDataTy),
+          ty: newCtorTy,
           body: {
             tag: 'lam',
             params: instParamTys,
@@ -14717,6 +14983,54 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
         };
       }
     }
+
+    for (const ent of entries) {
+      const { meta, stmt } = ent;
+      if (
+        meta.name === 'EqualityResult' &&
+        meta.variants.length === 3 &&
+        meta.variants[0].name === 'Equal' &&
+        meta.variants[1].name === 'NotEqual' &&
+        meta.variants[2].name === 'Unknown'
+      ) {
+        const eqHookSlot: GlobalSlot = {
+          slotKind: 'eq-ctors-hook',
+          name: '__eq_ctors_hook',
+          ctorIdxs: [
+            meta.variantCtorDefIdxs[0],
+            meta.variantCtorDefIdxs[1],
+            meta.variantCtorDefIdxs[2],
+          ],
+          binders: [],
+          scheme: { binders: [], bodyTy: ityRef(ityTop) },
+          closedTy: tyRef(tyTop),
+          loc: stmt.l,
+        };
+        if (funOrMethodNesting > 0) deferredAdtHookSlots.push(eqHookSlot);
+        else pendingDefs.push(eqHookSlot);
+      }
+      if (opts?.noPrelude !== true) {
+        for (const hkName of ['_output', '_equals'] as const) {
+          const mInfo = meta.methods.get(hkName);
+          if (mInfo !== undefined) {
+            const adtHookSlot: GlobalSlot = {
+              slotKind: 'adt-hook',
+              name: `__adt_hook_${meta.adtId}_${hkName}`,
+              adtId: meta.adtId,
+              hookName: hkName,
+              methodDefIdx: mInfo.defIdx,
+              binders: [],
+              scheme: { binders: [], bodyTy: ityRef(ityTop) },
+              closedTy: tyRef(tyTop),
+              loc: stmt.l,
+            };
+            if (funOrMethodNesting > 0) deferredAdtHookSlots.push(adtHookSlot);
+            else pendingDefs.push(adtHookSlot);
+          }
+        }
+      }
+    }
+    flushDeferredAdtHooks();
   }
 
   function mergeModuleIntoScope(mod: ModuleExports, scope: ScopeEnv, localExports?: ModuleExports): void {
@@ -14988,12 +15302,6 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
       loc,
     };
 
-    const tlId = topLets.length;
-    topLets.push({ id: tlId, name: aliasName, ty: tblITy, val: tblIr, loc });
-    const tblRef: GlobalValRef = { kind: 'toplet', topLetId: tlId, ty: tblITy };
-    scope.values.set(aliasName, tblRef);
-    if (localExports) localExports.values.set(aliasName, tblRef);
-
     const listAdtId = ensureListAdtId(loc);
     const listsMod = compiledTroveModules.get('lists')!;
     const emptyRef = listsMod.values.get('empty')!;
@@ -15008,6 +15316,11 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
     const cStrRef = dsMod.values.get('c-str')!;
     const cNumRef = dsMod.values.get('c-num')!;
     const cBoolRef = dsMod.values.get('c-bool')!;
+
+    const tlId = addValSlot(aliasName, tblITy, tblIr, loc);
+    const tblRef: GlobalValRef = { kind: 'val', defIdx: tlId, ty: tblITy };
+    scope.values.set(aliasName, tblRef);
+    if (localExports) localExports.values.set(aliasName, tblRef);
 
     const cellAnyTy = makeAdtITy(cellAdtId, [ityTop]);
     const cellRowListTy = makeAdtITy(listAdtId, [cellAnyTy]);
@@ -15157,9 +15470,8 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
       fieldTys: [{ name: 'load', ty: loadFnTy }],
       loc,
     };
-    const srcTlId = topLets.length;
-    topLets.push({ id: srcTlId, name: `${aliasName}.source`, ty: loaderRecTy, val: loaderIr, loc });
-    const srcRef: GlobalValRef = { kind: 'toplet', topLetId: srcTlId, ty: loaderRecTy };
+    const srcTlId = addValSlot(`${aliasName}.source`, loaderRecTy, loaderIr, loc);
+    const srcRef: GlobalValRef = { kind: 'val', defIdx: srcTlId, ty: loaderRecTy };
 
     const resMod: ModuleExports = {
       values: new Map<string, GlobalValRef>([
@@ -15314,9 +15626,9 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
           loc
         );
       }
-      return { kind: 'topref', topLetId: vRef.topLetId, elemTy: vRef.elemTy, mutable: vRef.mutable };
+      return { kind: 'topref', defIdx: vRef.defIdx, elemTy: vRef.elemTy, mutable: vRef.mutable };
     }
-    if (vRef.kind === 'toplet') {
+    if (vRef.kind === 'val') {
       const checkTy = vRef.scheme ? vRef.scheme.bodyTy : vRef.ty;
       if (hasActiveUVar(checkTy)) {
         throw new StaticTypeError(
@@ -15392,10 +15704,8 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
                   f.l
                 );
               }
-              const tlId = topLets.length;
-              topLets.push({ id: tlId, name: f.name, ty: expTy, val: expIr, loc: f.l });
-              requiredTopLetIds.add(tlId);
-              out.values.set(f.name, { kind: 'toplet', topLetId: tlId, ty: expTy });
+              const tlId = addValSlot(f.name, expTy, expIr, f.l);
+              out.values.set(f.name, { kind: 'val', defIdx: tlId, ty: expTy });
             }
           }
         }
@@ -15552,11 +15862,11 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
     }
     const modCov = new Set<number>();
     const modContra = new Set<number>();
-    for (const d of pendingDefs) {
-      collectUVarVariance(d.scheme.bodyTy, 1, modCov, modContra);
-    }
-    for (const tl of topLets) {
-      collectUVarVariance(tl.ty, 1, modCov, modContra);
+    for (let sIdx = 0; sIdx < pendingDefs.length; sIdx++) {
+      const d = pendingDefs[sIdx];
+      if (d.slotKind !== 'imported') {
+        collectUVarVariance(d.scheme.bodyTy, 1, modCov, modContra);
+      }
     }
     collectUVarVariance(modBodyTy, 1, modCov, modContra);
 
@@ -15660,6 +15970,332 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
     return 'starter2024';
   }
 
+  const ALLOWED_TROVE_REEXPORTS: Readonly<Record<string, readonly string[]>> = {
+    lists: ['option', 'either'],
+    prelude: ['option', 'either', 'lists', 'tables', 'arrays'],
+    starter2024: ['prelude', 'image', 'constants'],
+    'image-structs': ['color'],
+    image: ['image-structs'],
+    'image-typed': ['image'],
+    json: ['json-structs'],
+    's-exp': ['s-exp-structs'],
+    reactors: ['reactor-events'],
+    sets: ['pick'],
+    world: ['image'],
+  };
+
+  function tryWarmTrove(nm: string, loc: Loc): void {
+    if (!compiledTroveModules.has(nm) && !compilingTroveSet.has(nm)) {
+      compileTroveModule(nm, loc);
+    }
+  }
+
+  function scanAndWarmAstPredeps(prog: A.Program, runChecks: boolean, loc: Loc): boolean {
+    let hasChecks = false;
+    let needsSrcloc = false;
+    let needsError = false;
+    let needsOption = false;
+    let needsLists = false;
+    let needsDataSource = false;
+    let needsReactors = false;
+    const stack: any[] = [prog.block];
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (!node || typeof node !== 'object') continue;
+      if (Array.isArray(node)) {
+        for (let i = 0; i < node.length; i++) stack.push(node[i]);
+        continue;
+      }
+      const tag = node.$name;
+      if (tag === 'srcloc') continue;
+      if (!runChecks && tag === 's-check') continue;
+      if (runChecks && (tag === 's-check' || tag === 's-check-test' || node._check !== undefined)) {
+        hasChecks = true;
+        needsError = true;
+      }
+      if (tag === 's-template') {
+        needsSrcloc = true;
+        needsError = true;
+      } else if (tag === 's-letrec') {
+        needsError = true;
+      } else if (tag === 's-reactor') {
+        needsReactors = true;
+      } else if (tag === 's-load-table') {
+        needsDataSource = true;
+        needsLists = true;
+        needsOption = true;
+      } else if (
+        tag === 's-table' ||
+        tag === 's-table-extend' ||
+        tag === 's-table-update' ||
+        tag === 's-table-select' ||
+        tag === 's-table-filter' ||
+        tag === 's-table-order' ||
+        tag === 's-table-extract' ||
+        tag === 's-construct' ||
+        tag === 's-for' ||
+        tag === 's-spy-block'
+      ) {
+        needsLists = true;
+        needsOption = true;
+      }
+      for (const k of Object.keys(node)) {
+        if (k === 'l' || k === '$name') continue;
+        if (!runChecks && k === '_check') continue;
+        const child = node[k];
+        if (child && typeof child === 'object') {
+          stack.push(child);
+        }
+      }
+    }
+    if (needsSrcloc) tryWarmTrove('srcloc', loc);
+    if (needsError) tryWarmTrove('error', loc);
+    if (needsOption) tryWarmTrove('option', loc);
+    if (needsLists) tryWarmTrove('lists', loc);
+    if (needsDataSource) tryWarmTrove('data-source', loc);
+    if (needsReactors) {
+      tryWarmTrove('option', loc);
+      tryWarmTrove('image', loc);
+      tryWarmTrove('reactors', loc);
+    }
+    return hasChecks;
+  }
+
+  function precompileImportDeps(imports: readonly A.Import[], loc: Loc): void {
+    for (const imp of imports) {
+      if (A.isSInclude(imp)) {
+        resolveAndCompileModule(imp.mod, imp.l);
+      } else if (A.isSImport(imp)) {
+        if (
+          A.isSSpecialImport(imp.file) &&
+          (imp.file.kind === 'resource-csv-url' || imp.file.kind === 'resource-csv-file')
+        ) {
+          tryWarmTrove('option', imp.l);
+          tryWarmTrove('lists', imp.l);
+          tryWarmTrove('data-source', imp.l);
+        } else {
+          const m = resolveAndCompileModule(imp.file, imp.l);
+          if (m === 'global') {
+            tryWarmTrove('prelude', imp.l);
+          }
+        }
+      } else if (A.isSImportTypes(imp)) {
+        resolveAndCompileModule(imp.file, imp.l);
+      } else if (A.isSImportFields(imp)) {
+        resolveAndCompileModule(imp.file, imp.l);
+      }
+    }
+    void loc;
+  }
+
+  function instantiateClosedSlotWithTop(slotIdx: number): Expr {
+    let curExpr: Expr = { tag: 'gvar', idx: slotIdx };
+    let curTy: Ty = pendingDefs[slotIdx].closedTy!;
+    while (curTy.tag === 'forall' || curTy.tag === 'forall-key' || curTy.tag === 'forall-row') {
+      if (curTy.tag === 'forall') {
+        curExpr = { tag: 'ty-app', expr: curExpr, ty: tyTop };
+        curTy = curTy.body;
+      } else if (curTy.tag === 'forall-key') {
+        curExpr = { tag: 'key-app', expr: curExpr, key: colKeyLit('_') };
+        curTy = curTy.body;
+      } else {
+        curExpr = {
+          tag: 'row-app',
+          expr: curExpr,
+          schema: { entries: [], tail: { tag: 'closed' }, ordered: false },
+        };
+        curTy = curTy.body;
+      }
+    }
+    return { tag: 'sub', expr: curExpr, ty: tyTop };
+  }
+
+  function finalizeModuleUnit(
+    unitName: string,
+    modBaseAdts: number,
+    modBaseDefs: number,
+    endBodyIr: IExpr,
+    endBodyTy: ITy,
+    isLeaf: boolean,
+    fallbackLoc: Loc
+  ): CoreModuleUnit {
+    flushDeferredAdtHooks();
+    if (!isLeaf && !(endBodyIr.tag === 'ilit' && endBodyIr.lit.tag === 'nothing')) {
+      addValSlot(`$mod_body_${unitName}`, endBodyTy, endBodyIr, fallbackLoc);
+    }
+
+    const unitAdts: AdtDecl[] = adts.slice(modBaseAdts).map((am) => ({
+      name: am.name,
+      variances: am.variances,
+      variants: am.variants,
+    }));
+
+    for (let sIdx = modBaseDefs; sIdx < pendingDefs.length; sIdx++) {
+      const slot = pendingDefs[sIdx];
+      if (slot.closedTy !== undefined) continue;
+      if (slot.slotKind === 'def') {
+        if (slot.kind.tag === 'exact-ir') {
+          slot.closedTy = slot.kind.ty;
+        } else {
+          const { cBinders, innerStacks } = pushBindersToZonkStacks(slot.binders, EMPTY_ZONK_STACKS);
+          slot.closedTy = wrapPolyBinders(
+            cBinders,
+            tyArrow(
+              slot.kind.paramTys.map((p) => zonkTy(p, innerStacks)),
+              zonkTy(slot.kind.retTy, innerStacks)
+            )
+          );
+        }
+      } else if (slot.slotKind === 'val') {
+        slot.closedTy = zonkTy(slot.ty, EMPTY_ZONK_STACKS);
+      }
+    }
+
+    const unitDecls: TopDecl[] = [];
+    let curFunGroup: DefEntry[] = [];
+    const flushGroup = (): void => {
+      if (curFunGroup.length > 0) {
+        unitDecls.push({ tag: 'fun-group', defs: curFunGroup });
+        curFunGroup = [];
+      }
+    };
+
+    for (let sIdx = modBaseDefs; sIdx < pendingDefs.length; sIdx++) {
+      const slot = pendingDefs[sIdx];
+      if (slot.slotKind === 'def') {
+        let entry: DefEntry;
+        if (slot.kind.tag === 'exact-ir') {
+          entry = { name: slot.name, ty: slot.kind.ty, body: slot.kind.body };
+        } else {
+          const { cBinders, innerStacks } = pushBindersToZonkStacks(slot.binders, EMPTY_ZONK_STACKS);
+          const cParams = slot.kind.paramTys.map((p) => zonkTy(p, innerStacks));
+          const cRet = zonkTy(slot.kind.retTy, innerStacks);
+          const cBody = zonkCheck(
+            slot.kind.body!,
+            cRet,
+            innerStacks,
+            cParams.length,
+            0,
+            slot.kind.bodyLoc ?? slot.loc
+          );
+          let fnExpr: Expr = { tag: 'lam', params: cParams, body: cBody, loc: slot.loc };
+          for (let i = cBinders.length - 1; i >= 0; i--) {
+            const cb = cBinders[i];
+            if (cb.tag === 'ty') fnExpr = { tag: 'ty-lam', body: fnExpr, loc: slot.loc };
+            else if (cb.tag === 'key') fnExpr = { tag: 'key-lam', avoid: cb.avoid, body: fnExpr, loc: slot.loc };
+            else fnExpr = { tag: 'row-lam', avoid: cb.avoid, body: fnExpr, loc: slot.loc };
+          }
+          entry = {
+            name: slot.name,
+            ty: slot.closedTy!,
+            body: fnExpr,
+          };
+        }
+        curFunGroup.push(entry);
+      } else if (slot.slotKind === 'val') {
+        flushGroup();
+        const cTy = slot.closedTy!;
+        const cInit = zonkCheck(slot.val, cTy, EMPTY_ZONK_STACKS, 0, 0, slot.loc);
+        unitDecls.push({ tag: 'val-decl', name: slot.name, ty: cTy, init: cInit });
+      } else if (slot.slotKind === 'eq-ctors-hook') {
+        flushGroup();
+        const [c0, c1, c2] = slot.ctorIdxs;
+        const initExpr: Expr = {
+          tag: 'alloc-ref',
+          ty: tyTop,
+          init: {
+            tag: 'sub',
+            expr: {
+              tag: 'tuple',
+              elems: [
+                { tag: 'lit', lit: { tag: 'str', val: '__pyret_eq_ctors__' } },
+                instantiateClosedSlotWithTop(c0),
+                instantiateClosedSlotWithTop(c1),
+                instantiateClosedSlotWithTop(c2),
+              ],
+            },
+            ty: tyTop,
+          },
+          loc: slot.loc,
+        };
+        unitDecls.push({ tag: 'val-decl', name: slot.name, ty: tyRef(tyTop), init: initExpr });
+      } else if (slot.slotKind === 'adt-hook') {
+        flushGroup();
+        const initExpr: Expr = {
+          tag: 'alloc-ref',
+          ty: tyTop,
+          init: {
+            tag: 'sub',
+            expr: {
+              tag: 'tuple',
+              elems: [
+                { tag: 'lit', lit: { tag: 'str', val: '__pyret_adt_hook__' } },
+                { tag: 'lit', lit: { tag: 'num', val: { tag: 'exact', num: BigInt(slot.adtId), den: 1n } } },
+                { tag: 'lit', lit: { tag: 'str', val: slot.hookName } },
+                instantiateClosedSlotWithTop(slot.methodDefIdx),
+              ],
+            },
+            ty: tyTop,
+          },
+          loc: slot.loc,
+        };
+        unitDecls.push({ tag: 'val-decl', name: slot.name, ty: tyRef(tyTop), init: initExpr });
+      } else {
+        throw new Error(`Unexpected imported slot inside finalizeModuleUnit for ${unitName}`);
+      }
+    }
+    flushGroup();
+
+    if (isLeaf) {
+      const mainTy = zonkTy(endBodyTy, EMPTY_ZONK_STACKS);
+      const main = zonkCheck(endBodyIr, mainTy, EMPTY_ZONK_STACKS, 0, 0, fallbackLoc);
+      return {
+        name: unitName,
+        baseAdts: modBaseAdts,
+        baseDefs: modBaseDefs,
+        adts: unitAdts,
+        decls: unitDecls,
+        main,
+        mainTy,
+      };
+    }
+    return {
+      name: unitName,
+      baseAdts: modBaseAdts,
+      baseDefs: modBaseDefs,
+      adts: unitAdts,
+      decls: unitDecls,
+    };
+  }
+
+  function extractSessionSlotSigs(modBaseDefs: number): SessionSlotSig[] {
+    const out: SessionSlotSig[] = [];
+    for (let i = modBaseDefs; i < pendingDefs.length; i++) {
+      const s = pendingDefs[i];
+      out.push({
+        name: s.name,
+        binders: s.binders,
+        closedTy: s.closedTy!,
+        scheme: s.scheme,
+      });
+    }
+    return out;
+  }
+
+  function computeUserModuleHash(source: string, runChecks: boolean): string {
+    const resMap = opts?.resources ?? opts?.csvResources;
+    let resPart = '';
+    if (resMap) {
+      const keys = Object.keys(resMap).sort();
+      for (const k of keys) {
+        resPart += `|${k}=${fastContentHash(resMap[k])}`;
+      }
+    }
+    return fastContentHash(
+      `${source}|chk:${runChecks}|sh:${Boolean(opts?.allowShadow)}|np:${Boolean(opts?.noPrelude)}${resPart}`
+    );
+  }
+
   function compileUserModule(
     canonicalKey: string,
     uri: string,
@@ -15667,18 +16303,46 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
     source: string,
     errLoc: Loc
   ): ModuleExports {
+    const sessionKey = `user:${canonicalKey}`;
+    visitedUserSessionKeys.add(sessionKey);
     const existing = compiledUserModules.get(canonicalKey);
     if (existing !== undefined) return existing;
     if (compilingUserSet.has(canonicalKey)) {
       throw new StaticCompileError('cyclic-import', `Cyclic module dependency involving '${uri}'`, errLoc);
     }
-    compilingUserSet.add(canonicalKey);
 
+    const modRunChecks = opts?.checkMode !== false && (opts?.checkAll === true || checksOpt === 'all');
+    const curHash = computeUserModuleHash(source, modRunChecks);
+    const cachedMod = session.get(sessionKey);
+    if (cachedMod !== undefined) {
+      if (cachedMod.contentHash === curHash) {
+        const prevBaseDirQ = currentModuleBaseDir;
+        currentModuleBaseDir = modBaseDir;
+        try {
+          const ds = cachedMod.depSpecs;
+          if (ds !== undefined) {
+            if (ds.useSpec !== undefined && !A.isSConstImport(ds.useSpec)) {
+              resolveAndCompileModule(ds.useSpec, ds.loc);
+            }
+            precompileImportDeps(ds.imports, ds.loc);
+          }
+        } finally {
+          currentModuleBaseDir = prevBaseDirQ;
+        }
+        compiledUserModules.set(canonicalKey, cachedMod.exports);
+        return cachedMod.exports;
+      }
+      const staleIdx = session.indexOf(sessionKey)!;
+      session.truncate(staleIdx);
+      throw new SessionTruncatedRetry();
+    }
+
+    compilingUserSet.add(canonicalKey);
     const prevBaseDir = currentModuleBaseDir;
     const prevRunChecks = currentModuleRunChecks;
     const prevContextName = contextName;
     currentModuleBaseDir = modBaseDir;
-    currentModuleRunChecks = opts?.checkMode !== false && (opts?.checkAll === true || checksOpt === 'all');
+    currentModuleRunChecks = modRunChecks;
 
     let finalExports: ModuleExports;
     try {
@@ -15701,6 +16365,17 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
       };
       const modUseSpec = modProg._use ? modProg._use.mod : undefined;
       contextName = populateDefaultContextScope(modScope, modUseSpec, modProg.l);
+      precompileImportDeps(modProg.imports, modProg.l);
+      const hasChecks = scanAndWarmAstPredeps(modProg, currentModuleRunChecks, modProg.l);
+
+      const startSessionCount = session.modules.length;
+      const modBaseAdts = adts.length;
+      const modBaseDefs = pendingDefs.length;
+      const prevCheckLogId = checkLogTopLetId;
+
+      if (currentModuleRunChecks && hasChecks) {
+        ensureCheckLogRef();
+      }
 
       for (const imp of modProg.imports) {
         processImportStmt(imp, modScope, undefined);
@@ -15710,34 +16385,34 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
       const kuvStart = allKUVars.length;
       const ruvStart = allRUVars.length;
       const ovStart = overloadNodes.length;
-      const tlStart = topLets.length;
 
       const stmts = A.isSBlock(modProg.block) ? modProg.block.stmts : [modProg.block];
       const { iexpr: modBodyIr, ty: modBodyTy } = inferBlock(modProg.l, stmts, [], modScope, 0, true, localDefs);
 
-      for (let i = ovStart; i < overloadNodes.length; i++) {
-        const ov = overloadNodes[i];
-        let resolved = deref(ov.operandTy);
-        if (resolved.tag === 'uvar' && resolved.generalizedParamId === undefined && resolved.upperBounds.length === 0) {
-          unify(resolved, ityNum, ov.loc);
-          resolved = deref(ov.operandTy);
-        }
-        if (resolved.tag !== 'num' && resolved.tag !== 'str') {
-          throw new StaticTypeError(
-            `Ambiguous or invalid operand type for '${ov.op}': expected Number or String`,
-            ov.loc
-          );
-        }
-      }
-
       finalExports = computeUserModuleExports(modProg, modScope, localDefs);
       closeModuleInternalUVars(uvStart, kuvStart, ruvStart, ovStart, modBodyTy);
 
-      const bodyTlId = topLets.length;
-      topLets.push({ id: bodyTlId, name: `$mod_${compiledUserModules.size}`, ty: modBodyTy, val: modBodyIr, loc: modProg.l });
-      for (let tid = tlStart; tid <= bodyTlId; tid++) {
-        requiredTopLetIds.add(tid);
+      if (session.modules.length !== startSessionCount) {
+        throw new Error(`Interleaved module compilation inside user module '${uri}'`);
       }
+
+      const unit = finalizeModuleUnit(uri, modBaseAdts, modBaseDefs, modBodyIr, modBodyTy, false, modProg.l);
+      session.push({
+        key: sessionKey,
+        contentHash: curHash,
+        unit,
+        exports: finalExports,
+        adtMetas: adts.slice(modBaseAdts),
+        slotSigs: extractSessionSlotSigs(modBaseDefs),
+        maxSkolemId: nextSkolemId,
+        checkLogDefIdx: checkLogTopLetId !== prevCheckLogId ? checkLogTopLetId : undefined,
+        depSpecs: {
+          useSpec: modUseSpec,
+          imports: modProg.imports,
+          loc: modProg.l,
+        },
+        wasmRegistered: false,
+      });
     } finally {
       currentModuleBaseDir = prevBaseDir;
       currentModuleRunChecks = prevRunChecks;
@@ -15754,6 +16429,12 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
     if (existing !== undefined) return existing;
     if (!isStaticTroveModule(modName)) {
       throw new StaticTypeError(`Unknown module '${modName}'`, errLoc);
+    }
+    const sessionKey = `trove:${modName}`;
+    const cachedTrove = session.get(sessionKey);
+    if (cachedTrove !== undefined) {
+      compiledTroveModules.set(modName, cachedTrove.exports);
+      return cachedTrove.exports;
     }
     if (compilingTroveSet.has(modName)) {
       throw new StaticTypeError(`Cyclic static-trove module dependency involving '${modName}'`, errLoc);
@@ -15776,11 +16457,29 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
         adts: new Map(),
         modules: new Map(),
       };
+
+      precompileImportDeps(modProg.imports, modProg.l);
+      const reexportList = ALLOWED_TROVE_REEXPORTS[modName];
+      if (reexportList) {
+        for (const incName of reexportList) {
+          compileTroveModule(incName, modProg.l);
+        }
+      }
+      scanAndWarmAstPredeps(modProg, false, modProg.l);
+
+      const startSessionCount = session.modules.length;
+      const modBaseAdts = adts.length;
+      const modBaseDefs = pendingDefs.length;
+      const uvStart = allUVars.length;
+      const kuvStart = allKUVars.length;
+      const ruvStart = allRUVars.length;
+      const ovStart = overloadNodes.length;
+
       for (const imp of modProg.imports) {
         processImportStmt(imp, modScope, undefined);
       }
       const stmts = A.isSBlock(modProg.block) ? modProg.block.stmts : [modProg.block];
-      inferBlock(modProg.l, stmts, [], modScope, 0, true, modExports);
+      const { iexpr: modBodyIr, ty: modBodyTy } = inferBlock(modProg.l, stmts, [], modScope, 0, true, modExports);
       if (modName === 'str-dict') {
         for (const [k, v] of modScope.values) {
           if (!modExports.values.has(k)) modExports.values.set(k, v);
@@ -15789,23 +16488,9 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
           if (!modExports.types.has(k)) modExports.types.set(k, t);
         }
       }
-      const allowedReexports: Readonly<Record<string, readonly string[]>> = {
-        lists: ['option', 'either'],
-        prelude: ['option', 'either', 'lists', 'tables', 'arrays'],
-        starter2024: ['prelude', 'image', 'constants'],
-        'image-structs': ['color'],
-        image: ['image-structs'],
-        'image-typed': ['image'],
-        json: ['json-structs'],
-        's-exp': ['s-exp-structs'],
-        reactors: ['reactor-events'],
-        sets: ['pick'],
-        world: ['image'],
-      };
-      const reexportList = allowedReexports[modName];
       if (reexportList) {
         for (const incName of reexportList) {
-          const incMod = compileTroveModule(incName, modProg.l);
+          const incMod = compiledTroveModules.get(incName)!;
           for (const [k, v] of incMod.values) {
             if (!modExports.values.has(k)) modExports.values.set(k, v);
           }
@@ -15820,6 +16505,33 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
           }
         }
       }
+
+      closeModuleInternalUVars(uvStart, kuvStart, ruvStart, ovStart, modBodyTy);
+
+      if (session.modules.length !== startSessionCount) {
+        throw new Error(`Interleaved module compilation inside static-trove module '${modName}'`);
+      }
+
+      const unit = finalizeModuleUnit(
+        `builtin://${modName}`,
+        modBaseAdts,
+        modBaseDefs,
+        modBodyIr,
+        modBodyTy,
+        false,
+        modProg.l
+      );
+      const rawSrc = getStaticTroveSource(modName) ?? '';
+      session.push({
+        key: sessionKey,
+        contentHash: fastContentHash(rawSrc),
+        unit,
+        exports: modExports,
+        adtMetas: adts.slice(modBaseAdts),
+        slotSigs: extractSessionSlotSigs(modBaseDefs),
+        maxSkolemId: nextSkolemId,
+        wasmRegistered: false,
+      });
     } finally {
       currentModuleRunChecks = prevRunChecks;
       compilingTroveSet.delete(modName);
@@ -16217,6 +16929,12 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
             );
           }
         }
+        if (isTopLevel && moduleExports && curCtx.length === 0 && dataWhereChecks.length > 0) {
+          for (let ci = 0; ci < dataWhereChecks.length; ci++) {
+            addValSlot(`$data_where_${pendingDefs.length}`, ityNothing, dataWhereChecks[ci], groupDatas[0].l);
+          }
+          return step(scan, curCtx, nextScope);
+        }
         const restRes = step(scan, curCtx, nextScope);
         if (dataWhereChecks.length === 0) {
           return restRes;
@@ -16313,38 +17031,10 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
           return { finalBinders: explicitBinders, contractTy: contract.ty };
         };
 
-        const statefulScopeNames = new Set<string>();
-        for (const [vk, vr] of nextScope.values) {
-          if (vr.kind === 'topref' || vr.kind === 'toplet') statefulScopeNames.add(vk);
-        }
-        for (const [mk, me] of nextScope.modules) {
-          for (const vr of me.values.values()) {
-            if (vr.kind === 'topref' || vr.kind === 'toplet') {
-              statefulScopeNames.add(mk);
-              break;
-            }
-          }
-        }
-        const groupTouchesStateful = (() => {
-          if (statefulScopeNames.size === 0) return false;
-          const hit = new Set<string>();
-          for (const f of groupFuns) {
-            const sh = new Set<string>();
-            for (const a of f.args) {
-              collectFreeTargetRefsInBind(a, statefulScopeNames, new Set(), hit);
-              bindNamesInPat(a, sh);
-            }
-            collectFreeTargetRefsInAnn(f.ann, statefulScopeNames, sh, hit);
-            collectFreeTargetRefsInExpr(f.body, statefulScopeNames, sh, hit);
-            if (hit.size > 0) return true;
-          }
-          return false;
-        })();
-        const hasStatefulModuleRefs = groupTouchesStateful;
         const wrapFunWhereChecks = (
-          innerRes: { iexpr: IExpr; ty: ITy },
           whereCtx: readonly LocalEntry[],
-          whereScope: ScopeEnv
+          whereScope: ScopeEnv,
+          cont: () => { iexpr: IExpr; ty: ITy }
         ): { iexpr: IExpr; ty: ITy } => {
           const funChecks: IExpr[] = [];
           for (const f of groupFuns) {
@@ -16354,7 +17044,14 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
               );
             }
           }
-          if (funChecks.length === 0) return innerRes;
+          if (funChecks.length === 0) return cont();
+          if (isTopLevel && moduleExports && whereCtx.length === 0) {
+            for (let ci = 0; ci < funChecks.length; ci++) {
+              addValSlot(`$fun_where_${pendingDefs.length}`, ityNothing, funChecks[ci], groupFuns[0].l);
+            }
+            return cont();
+          }
+          const innerRes = cont();
           let seqOut = innerRes.iexpr;
           for (let ci = funChecks.length - 1; ci >= 0; ci--) {
             seqOut = { tag: 'iseq', first: funChecks[ci], second: seqOut, loc: groupFuns[0].l };
@@ -16362,259 +17059,141 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
           return { iexpr: seqOut, ty: innerRes.ty };
         };
 
-        if (isTopLevel && curCtx.length === 0 && !hasStatefulModuleRefs) {
-          for (const sccFuns of sccs) {
-            const groupSpecs: {
-              f: A.SFun;
-              defIdx: number;
-              fnScope: ScopeEnv;
-              explicitBinders: IPolyBinder[];
-              paramTys: ITy[];
-              baseParamEntries: LocalEntry[];
-              destructOps: DestructOp[];
-              retTy: ITy;
-              arrowTy: ITy;
-            }[] = [];
+        if (isTopLevel && curCtx.length === 0) {
+          funOrMethodNesting++;
+          try {
+            for (const sccFuns of sccs) {
+              const groupSpecs: {
+                f: A.SFun;
+                defIdx: number;
+                fnScope: ScopeEnv;
+                explicitBinders: IPolyBinder[];
+                paramTys: ITy[];
+                baseParamEntries: LocalEntry[];
+                destructOps: DestructOp[];
+                retTy: ITy;
+                arrowTy: ITy;
+              }[] = [];
 
-            for (const f of sccFuns) {
-              const fKinds = inferTypeParamKinds(f.params, [f.ann], f.args, f.body);
-              const { nextScope: fnScope, binders: explicitBinders } = withPolyTypeParams(f.params, nextScope, fKinds);
-              const contract = pendingContracts.get(f.name);
-              let expParams: readonly ITy[] | undefined = undefined;
-              let expRet: ITy | undefined = undefined;
-              let finalBinders = explicitBinders;
-              const finalFnScope = fnScope;
+              for (const f of sccFuns) {
+                const fKinds = inferTypeParamKinds(f.params, [f.ann], f.args, f.body);
+                const { nextScope: fnScope, binders: explicitBinders } = withPolyTypeParams(f.params, nextScope, fKinds);
+                const contract = pendingContracts.get(f.name);
+                let expParams: readonly ITy[] | undefined = undefined;
+                let expRet: ITy | undefined = undefined;
+                let finalBinders = explicitBinders;
+                const finalFnScope = fnScope;
 
-              if (contract !== undefined) {
-                pendingContracts.delete(f.name);
-                const remapped = remapContractToExplicitBinders(contract, explicitBinders, f.params, f.name);
-                finalBinders = remapped.finalBinders;
-                const dc = deref(remapped.contractTy);
-                if (dc.tag !== 'arrow' || dc.params.length !== f.args.length) {
-                  throw new StaticTypeError(
-                    `Contract for '${f.name}' must be a function type with ${f.args.length} parameter(s)`,
-                    contract.loc
-                  );
+                if (contract !== undefined) {
+                  pendingContracts.delete(f.name);
+                  const remapped = remapContractToExplicitBinders(contract, explicitBinders, f.params, f.name);
+                  finalBinders = remapped.finalBinders;
+                  const dc = deref(remapped.contractTy);
+                  if (dc.tag !== 'arrow' || dc.params.length !== f.args.length) {
+                    throw new StaticTypeError(
+                      `Contract for '${f.name}' must be a function type with ${f.args.length} parameter(s)`,
+                      contract.loc
+                    );
+                  }
+                  expParams = dc.params;
+                  expRet = dc.ret;
                 }
-                expParams = dc.params;
-                expRet = dc.ret;
+
+                const { paramTys, baseParamEntries, destructOps } = buildCallableParams(
+                  f.args,
+                  finalFnScope,
+                  groupLevel,
+                  [],
+                  expParams,
+                  f.body
+                );
+                const retTy = A.isABlank(f.ann)
+                  ? (expRet ?? freshUVar(groupLevel))
+                  : resolveAnn(f.ann, finalFnScope, groupLevel, baseParamEntries, false, true);
+                if (expRet !== undefined) {
+                  constrainSub(retTy, expRet, f.l);
+                }
+                finalBinders = finalizeBindersAvoids(finalBinders);
+                const arrowTy = ityArrow(paramTys, retTy);
+                const defIdx = pendingDefs.length;
+                const scheme: PolyScheme = { binders: finalBinders, bodyTy: arrowTy };
+                pendingDefs.push({
+                  slotKind: 'def',
+                  name: f.name,
+                  binders: finalBinders,
+                  kind: { tag: 'fun', paramTys, retTy },
+                  scheme,
+                  loc: f.l,
+                });
+                const gRef: GlobalValRef = { kind: 'def', defIdx, scheme };
+                nextScope.values.set(f.name, gRef);
+                if (moduleExports) moduleExports.values.set(f.name, gRef);
+                groupSpecs.push({
+                  f,
+                  defIdx,
+                  fnScope: finalFnScope,
+                  explicitBinders: finalBinders,
+                  paramTys,
+                  baseParamEntries,
+                  destructOps,
+                  retTy,
+                  arrowTy,
+                });
               }
 
-              const { paramTys, baseParamEntries, destructOps } = buildCallableParams(
-                f.args,
-                finalFnScope,
-                groupLevel,
-                [],
-                expParams,
-                f.body
-              );
-              const retTy = A.isABlank(f.ann)
-                ? (expRet ?? freshUVar(groupLevel))
-                : resolveAnn(f.ann, finalFnScope, groupLevel, baseParamEntries, false, true);
-              if (expRet !== undefined) {
-                constrainSub(retTy, expRet, f.l);
-              }
-              finalBinders = finalizeBindersAvoids(finalBinders);
-              const arrowTy = ityArrow(paramTys, retTy);
-              const defIdx = pendingDefs.length;
-              const scheme: PolyScheme = { binders: finalBinders, bodyTy: arrowTy };
-              pendingDefs.push({
-                name: f.name,
-                binders: finalBinders,
-                kind: { tag: 'fun', paramTys, retTy },
-                scheme,
-                loc: f.l,
-              });
-              const gRef: GlobalValRef = { kind: 'def', defIdx, scheme };
-              nextScope.values.set(f.name, gRef);
-              if (moduleExports) moduleExports.values.set(f.name, gRef);
-              groupSpecs.push({
-                f,
-                defIdx,
-                fnScope: finalFnScope,
-                explicitBinders: finalBinders,
-                paramTys,
-                baseParamEntries,
-                destructOps,
-                retTy,
-                arrowTy,
-              });
-            }
-
-            for (const gs of groupSpecs) {
-              const { iexpr: bIr, ty: bTy } = applyDestructOps(gs.baseParamEntries, gs.destructOps, (innerCtx) =>
-                inferExpr(gs.f.body, innerCtx, gs.fnScope, groupLevel, gs.retTy)
-              );
-              const retLoc = bodyReturnLoc(gs.f.body);
-              constrainSub(bTy, gs.retTy, retLoc);
-              const d = pendingDefs[gs.defIdx];
-              if (d.kind.tag === 'fun') {
-                d.kind.body = bIr;
-                d.kind.bodyLoc = retLoc;
-              }
-            }
-
-            if (groupSpecs.length === 1 && groupSpecs[0].explicitBinders.length === 0) {
-              const gs = groupSpecs[0];
-              const extraBinders = defaultDirectionalAndGeneralize([gs.arrowTy], level, [], true);
-              if (extraBinders.length > 0) {
-                const d = pendingDefs[gs.defIdx];
-                d.binders = extraBinders;
-                d.scheme = { binders: extraBinders, bodyTy: gs.arrowTy };
-                const updatedRef: GlobalValRef = { kind: 'def', defIdx: gs.defIdx, scheme: d.scheme };
-                nextScope.values.set(gs.f.name, updatedRef);
-                if (moduleExports) moduleExports.values.set(gs.f.name, updatedRef);
-              }
-            } else {
               for (const gs of groupSpecs) {
-                if (gs.explicitBinders.length > 0) {
-                  const finalized = finalizeBindersAvoids(gs.explicitBinders);
-                  const d = pendingDefs[gs.defIdx];
-                  d.binders = finalized;
-                  d.scheme = { binders: finalized, bodyTy: gs.arrowTy };
+                const { iexpr: bIr, ty: bTy } = applyDestructOps(gs.baseParamEntries, gs.destructOps, (innerCtx) =>
+                  inferExpr(gs.f.body, innerCtx, gs.fnScope, groupLevel, gs.retTy)
+                );
+                const retLoc = bodyReturnLoc(gs.f.body);
+                constrainSub(bTy, gs.retTy, retLoc);
+                const d = pendingDefs[gs.defIdx] as PendingDef;
+                if (d.kind.tag === 'fun') {
+                  d.kind.body = bIr;
+                  d.kind.bodyLoc = retLoc;
+                }
+              }
+
+              if (groupSpecs.length === 1 && groupSpecs[0].explicitBinders.length === 0) {
+                const gs = groupSpecs[0];
+                const extraBinders = defaultDirectionalAndGeneralize([gs.arrowTy], level, [], true);
+                if (extraBinders.length > 0) {
+                  const d = pendingDefs[gs.defIdx] as PendingDef;
+                  d.binders = extraBinders;
+                  d.scheme = { binders: extraBinders, bodyTy: gs.arrowTy };
                   const updatedRef: GlobalValRef = { kind: 'def', defIdx: gs.defIdx, scheme: d.scheme };
                   nextScope.values.set(gs.f.name, updatedRef);
                   if (moduleExports) moduleExports.values.set(gs.f.name, updatedRef);
                 }
-              }
-              defaultDirectionalAndGeneralize(
-                groupSpecs.map((gs) => gs.arrowTy),
-                level,
-                [],
-                false
-              );
-            }
-          }
-
-          return wrapFunWhereChecks(step(scan, curCtx, nextScope), curCtx, nextScope);
-        } else if (isTopLevel && curCtx.length === 0 && hasStatefulModuleRefs) {
-          for (const sccFuns of sccs) {
-            const specs: {
-              f: A.SFun;
-              fnScope: ScopeEnv;
-              explicitBinders: IPolyBinder[];
-              paramTys: ITy[];
-              baseParamEntries: LocalEntry[];
-              destructOps: DestructOp[];
-              retTy: ITy;
-              arrowTy: ITy;
-            }[] = [];
-            for (const f of sccFuns) {
-              const fKinds = inferTypeParamKinds(f.params, [f.ann], f.args, f.body);
-              const { nextScope: fnScope, binders: explicitBinders } = withPolyTypeParams(f.params, nextScope, fKinds);
-              const contract = pendingContracts.get(f.name);
-              let expParams: readonly ITy[] | undefined = undefined;
-              let expRet: ITy | undefined = undefined;
-              let finalBinders = explicitBinders;
-              if (contract !== undefined) {
-                pendingContracts.delete(f.name);
-                const remapped = remapContractToExplicitBinders(contract, explicitBinders, f.params, f.name);
-                finalBinders = remapped.finalBinders;
-                const dc = deref(remapped.contractTy);
-                if (dc.tag !== 'arrow' || dc.params.length !== f.args.length) {
-                  throw new StaticTypeError(
-                    `Contract for '${f.name}' must be a function type with ${f.args.length} parameter(s)`,
-                    contract.loc
-                  );
+              } else {
+                for (const gs of groupSpecs) {
+                  if (gs.explicitBinders.length > 0) {
+                    const finalized = finalizeBindersAvoids(gs.explicitBinders);
+                    const d = pendingDefs[gs.defIdx] as PendingDef;
+                    d.binders = finalized;
+                    d.scheme = { binders: finalized, bodyTy: gs.arrowTy };
+                    const updatedRef: GlobalValRef = { kind: 'def', defIdx: gs.defIdx, scheme: d.scheme };
+                    nextScope.values.set(gs.f.name, updatedRef);
+                    if (moduleExports) moduleExports.values.set(gs.f.name, updatedRef);
+                  }
                 }
-                expParams = dc.params;
-                expRet = dc.ret;
+                defaultDirectionalAndGeneralize(
+                  groupSpecs.map((gs) => gs.arrowTy),
+                  level,
+                  [],
+                  false
+                );
               }
-              const { paramTys, baseParamEntries, destructOps } = buildCallableParams(
-                f.args,
-                fnScope,
-                groupLevel,
-                [],
-                expParams,
-                f.body
-              );
-              const retTy = A.isABlank(f.ann)
-                ? (expRet ?? freshUVar(groupLevel))
-                : resolveAnn(f.ann, fnScope, groupLevel, baseParamEntries, false, true);
-              if (expRet !== undefined) {
-                constrainSub(retTy, expRet, f.l);
-              }
-              finalBinders = finalizeBindersAvoids(finalBinders);
-              const arrowTy = ityArrow(paramTys, retTy);
-              specs.push({
-                f,
-                fnScope,
-                explicitBinders: finalBinders,
-                paramTys,
-                baseParamEntries,
-                destructOps,
-                retTy,
-                arrowTy,
-              });
             }
-            const recSelfSigs = specs.map((s) =>
-              specs.length === 1 && s.explicitBinders.length === 0
-                ? { binders: [] as IPolyBinder[], bodyTy: s.arrowTy }
-                : undefined
-            );
-            const recEntries: LocalEntry[] = specs.map((s, rIdx) => ({
-              name: s.f.name,
-              scheme: { binders: s.explicitBinders, bodyTy: s.arrowTy },
-              recSelfSig: recSelfSigs[rIdx],
-              shadowedInFrame: false,
-            }));
-            const bodies: IExpr[] = [];
-            for (const s of specs) {
-              const fnBaseCtx = [...s.baseParamEntries, ...recEntries];
-              const { iexpr: bIr, ty: bTy } = applyDestructOps(fnBaseCtx, s.destructOps, (innerCtx) =>
-                inferExpr(s.f.body, innerCtx, s.fnScope, groupLevel, s.retTy)
-              );
-              constrainSub(bTy, s.retTy, bodyReturnLoc(s.f.body));
-              bodies.push(bIr);
-            }
-            const sigs: IFixSig[] = [];
-            const allFnBinders: IPolyBinder[][] = [];
-            for (let rIdx = 0; rIdx < specs.length; rIdx++) {
-              const s = specs[rIdx];
-              const canGen = specs.length === 1 && s.explicitBinders.length === 0;
-              const extraBinders = defaultDirectionalAndGeneralize([s.arrowTy], level, [], canGen);
-              if (recSelfSigs[rIdx] !== undefined && extraBinders.length > 0) {
-                recSelfSigs[rIdx]!.binders = extraBinders;
-              }
-              const allBinders = finalizeBindersAvoids([...s.explicitBinders, ...extraBinders]);
-              sigs.push({ name: s.f.name, binders: allBinders, params: s.paramTys, ret: s.retTy });
-              allFnBinders.push(allBinders);
-            }
-            const k = specs.length;
-            for (let rIdx = 0; rIdx < k; rIdx++) {
-              const s = specs[rIdx];
-              const fnBinders = allFnBinders[rIdx];
-              const slotTy = wrapPolyBindersITy(fnBinders, s.arrowTy);
-              const fnBvar: IExpr = {
-                tag: 'ibvar',
-                idx: rIdx,
-                ty: slotTy,
-                loc: s.f.l,
-              };
-              const valIr: IExpr = {
-                tag: 'iletrec',
-                sigs,
-                bodies,
-                body: fnBvar,
-                loc: s.f.l,
-              };
-              const tlId = topLets.length;
-              topLets.push({ id: tlId, name: s.f.name, ty: slotTy, val: valIr, loc: s.f.l });
-              const tlRef: GlobalValRef = {
-                kind: 'toplet',
-                topLetId: tlId,
-                ty: slotTy,
-                scheme: { binders: fnBinders, bodyTy: s.arrowTy },
-              };
-              nextScope.values.set(s.f.name, tlRef);
-              if (moduleExports) moduleExports.values.set(s.f.name, tlRef);
-            }
+          } finally {
+            funOrMethodNesting--;
           }
-          return wrapFunWhereChecks(step(scan, curCtx, nextScope), curCtx, nextScope);
+          flushDeferredAdtHooks();
+          return wrapFunWhereChecks(curCtx, nextScope, () => step(scan, curCtx, nextScope));
         } else {
           const stepScc = (sccIdx: number, sccCtx: readonly LocalEntry[]): { iexpr: IExpr; ty: ITy } => {
             if (sccIdx >= sccs.length) {
-              return wrapFunWhereChecks(step(scan, sccCtx, nextScope), sccCtx, nextScope);
+              return wrapFunWhereChecks(sccCtx, nextScope, () => step(scan, sccCtx, nextScope));
             }
             const sccFuns = sccs[sccIdx];
             const specs: {
@@ -16787,15 +17366,13 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
         }
 
         if (isTopLevel && moduleExports && curCtx.length === 0 && nm !== null) {
-          const tlId = topLets.length;
-          topLets.push({
-            id: tlId,
-            name: nm,
-            ty: ityRef(elemTy),
-            val: { tag: 'ialloc_ref', elemTy, init: initIr, loc: stmt.l },
-            loc: stmt.l,
-          });
-          const tlRef: GlobalValRef = { kind: 'topref', topLetId: tlId, elemTy, mutable: true };
+          const tlId = addValSlot(
+            nm,
+            ityRef(elemTy),
+            { tag: 'ialloc_ref', elemTy, init: initIr, loc: stmt.l },
+            stmt.l
+          );
+          const tlRef: GlobalValRef = { kind: 'topref', defIdx: tlId, elemTy, mutable: true };
           const nextScope: ScopeEnv = {
             values: new Map(curScope.values),
             types: curScope.types,
@@ -17008,7 +17585,7 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
                   aliased = mExp.values.get(unwRhs.field);
                 }
               }
-              if (aliased !== undefined && (aliased.kind === 'def' || aliased.kind === 'toplet')) {
+              if (aliased !== undefined && (aliased.kind === 'def' || aliased.kind === 'val')) {
                 const aliasedWithOrigin: GlobalValRef = rhsCtorOrigin
                   ? { ...aliased, ctorOrigin: rhsCtorOrigin }
                   : aliased;
@@ -17047,11 +17624,10 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
             }
             const valIr = wrapIPolyLams(allGenBinders, rawValIr, stmt.l);
             const slotTy = wrapPolyBindersITy(allGenBinders, boundTy);
-            const tlId = topLets.length;
-            topLets.push({ id: tlId, name: nm, ty: slotTy, val: valIr, loc: stmt.l });
+            const tlId = addValSlot(nm, slotTy, valIr, stmt.l, allGenBinders, boundTy);
             const tlRef: GlobalValRef = {
-              kind: 'toplet',
-              topLetId: tlId,
+              kind: 'val',
+              defIdx: tlId,
               ty: slotTy,
               scheme: { binders: allGenBinders, bodyTy: boundTy },
               ctorOrigin: rhsCtorOrigin,
@@ -17146,10 +17722,8 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
           loc: stmt.l,
         };
       }
-      if (isTopLevel && moduleExports && curCtx.length === 0 && compilingTroveSet.size === 0) {
-        const tlId = topLets.length;
-        topLets.push({ id: tlId, name: `$stmt_${tlId}`, ty: firstTy, val: effectiveFirstIr, loc: stmt.l });
-        requiredTopLetIds.add(tlId);
+      if (isTopLevel && moduleExports && curCtx.length === 0) {
+        addValSlot(`$stmt_${pendingDefs.length}`, firstTy, effectiveFirstIr, stmt.l);
         return step(idx + 1, curCtx, curScope);
       }
       const { iexpr: restIr, ty: restTy } = step(idx + 1, curCtx, curScope);
@@ -17202,6 +17776,28 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
     populateDefaultContextScope(rootScope, program._use?.mod, program.l);
   }
 
+  precompileImportDeps(program.imports, program.l);
+  const mainHasChecks = scanAndWarmAstPredeps(program, currentModuleRunChecks, program.l);
+
+  for (let i = 0; i < session.modules.length; i++) {
+    const cm = session.modules[i];
+    if (cm.key.startsWith('user:') && !visitedUserSessionKeys.has(cm.key)) {
+      session.truncate(i);
+      throw new SessionTruncatedRetry();
+    }
+  }
+
+  const leafStartSessionCount = session.modules.length;
+  const leafBaseAdts = adts.length;
+  const leafBaseDefs = pendingDefs.length;
+
+  if (currentModuleRunChecks && mainHasChecks) {
+    ensureCheckLogRef();
+  }
+  if (opts?.emitTopLevelOutputs) {
+    ensureTopOutputsLogRef();
+  }
+
   const mainLocalDefs: ModuleExports = {
     values: new Map(),
     types: new Map(),
@@ -17231,318 +17827,12 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
     Boolean(opts?.emitTopLevelOutputs)
   );
 
-  for (let i = mainOvStart; i < overloadNodes.length; i++) {
-    const ov = overloadNodes[i];
-    let resolved = deref(ov.operandTy);
-    if (resolved.tag === 'uvar' && resolved.generalizedParamId === undefined && resolved.upperBounds.length === 0) {
-      unify(resolved, ityNum, ov.loc);
-      resolved = deref(ov.operandTy);
-    }
-    if (resolved.tag !== 'num' && resolved.tag !== 'str') {
-      throw new StaticTypeError(
-        `Ambiguous or invalid operand type for '${ov.op}': expected Number or String`,
-        ov.loc
-      );
-    }
-  }
-
   computeUserModuleExports(program, rootScope, mainLocalDefs);
-  void mainUvStart;
-  void mainKuvStart;
-  void mainRuvStart;
+  closeModuleInternalUVars(mainUvStart, mainKuvStart, mainRuvStart, mainOvStart, mainITy);
 
-  const globalCov = new Set<number>();
-  const globalContra = new Set<number>();
-  for (const d of pendingDefs) {
-    collectUVarVariance(d.scheme.bodyTy, 1, globalCov, globalContra);
+  if (session.modules.length !== leafStartSessionCount) {
+    throw new Error('Interleaved module compilation during leaf elaboration');
   }
-  for (const tl of topLets) {
-    collectUVarVariance(tl.ty, 1, globalCov, globalContra);
-  }
-  collectUVarVariance(mainITy, 1, globalCov, globalContra);
-
-  for (const uv of allUVars) {
-    if (uv.link === undefined && uv.generalizedParamId === undefined && uv.upperBounds.length > 0) {
-      let chosen = uv.upperBounds[0];
-      for (let i = 1; i < uv.upperBounds.length; i++) {
-        constrainSub(chosen, uv.upperBounds[i], dummyLoc);
-      }
-      const dc = deref(chosen);
-      if (dc.tag !== 'uvar') {
-        uv.link = dc;
-      }
-    }
-  }
-
-  for (const uv of allUVars) {
-    if (uv.link === undefined && uv.generalizedParamId === undefined) {
-      const inCov = globalCov.has(uv.id);
-      const inContra = globalContra.has(uv.id);
-      if (inContra && !inCov) {
-        uv.link = ityTop;
-      } else if (inCov && !inContra) {
-        uv.link = ityBot;
-      } else {
-        uv.link = ityTop;
-      }
-    }
-  }
-
-  for (const kv of allKUVars) {
-    if (kv.link === undefined && kv.generalizedParamId === undefined) {
-      kv.link = iklit(`$k${kv.id}`);
-    }
-  }
-
-  for (const rv of allRUVars) {
-    if (rv.linkSchema === undefined && rv.generalizedParamId === undefined) {
-      rv.linkSchema = { entries: [], tail: { tag: 'closed' }, ordered: false };
-    }
-  }
-
-  const usedTopLetIds = new Set<number>();
-  function markUsedTopLets(ie: IExpr): void {
-    switch (ie.tag) {
-      case 'itoplet':
-        if (!usedTopLetIds.has(ie.topLetId)) {
-          usedTopLetIds.add(ie.topLetId);
-          markUsedTopLets(topLets[ie.topLetId].val);
-        }
-        return;
-      case 'ilam':
-      case 'imeth':
-      case 'itylam':
-      case 'ikeylam':
-      case 'irowlam':
-        markUsedTopLets(ie.body);
-        return;
-      case 'ityapp':
-      case 'ikeyapp':
-      case 'irowapp':
-      case 'ifold':
-      case 'iunfold':
-      case 'iget_field':
-      case 'iis_adt':
-      case 'iis_variant':
-      case 'iraise':
-      case 'iascribe':
-        markUsedTopLets(ie.expr);
-        return;
-      case 'ituple':
-        for (const e of ie.elems) markUsedTopLets(e);
-        return;
-      case 'ituple_get':
-        markUsedTopLets(ie.tup);
-        return;
-      case 'irecord':
-      case 'irow_lit':
-        for (const f of ie.fields) markUsedTopLets(f.expr);
-        return;
-      case 'irec_extend':
-        markUsedTopLets(ie.base);
-        for (const u of ie.updates) markUsedTopLets(u.expr);
-        return;
-      case 'irow_get':
-      case 'irow_get_opt':
-        markUsedTopLets(ie.row);
-        markUsedTopLets(ie.col);
-        return;
-      case 'itable_lit':
-        for (const r of ie.rows) for (const c of r) markUsedTopLets(c);
-        return;
-      case 'itable_row':
-        markUsedTopLets(ie.tbl);
-        for (const a of ie.args) markUsedTopLets(a);
-        return;
-      case 'itable_empty':
-      case 'itable_len':
-        markUsedTopLets(ie.tbl);
-        return;
-      case 'itable_empty_from_row':
-        markUsedTopLets(ie.row);
-        return;
-      case 'itable_row_n':
-        markUsedTopLets(ie.tbl);
-        markUsedTopLets(ie.idx);
-        return;
-      case 'itable_add_row':
-        markUsedTopLets(ie.tbl);
-        markUsedTopLets(ie.row);
-        return;
-      case 'itable_stack':
-      case 'itable_hconcat':
-        markUsedTopLets(ie.t1);
-        markUsedTopLets(ie.t2);
-        return;
-      case 'itable_replace_col':
-        markUsedTopLets(ie.tbl);
-        markUsedTopLets(ie.col);
-        markUsedTopLets(ie.valsTbl);
-        return;
-      case 'itable_drop':
-        markUsedTopLets(ie.tbl);
-        markUsedTopLets(ie.col);
-        return;
-      case 'itable_rename':
-        markUsedTopLets(ie.tbl);
-        markUsedTopLets(ie.oldCol);
-        markUsedTopLets(ie.newCol);
-        return;
-      case 'itable_select':
-        markUsedTopLets(ie.tbl);
-        for (const c of ie.cols) markUsedTopLets(c);
-        return;
-      case 'itable_helper': {
-        const op = ie.op;
-        switch (op.kind) {
-          case 'row-col-names':
-            markUsedTopLets(op.row);
-            return;
-          case 'tbl-col-names':
-          case 'tbl-all-rows':
-          case 'tbl-all-columns':
-            markUsedTopLets(op.tbl);
-            return;
-          case 'tbl-extract-col':
-            markUsedTopLets(op.tbl);
-            markUsedTopLets(op.col);
-            return;
-          case 'tbl-col-n':
-            markUsedTopLets(op.tbl);
-            markUsedTopLets(op.colIdx);
-            return;
-          case 'tbl-filter':
-            markUsedTopLets(op.tbl);
-            markUsedTopLets(op.pred);
-            return;
-          case 'tbl-filter-by':
-            markUsedTopLets(op.tbl);
-            markUsedTopLets(op.col);
-            markUsedTopLets(op.pred);
-            return;
-          case 'build-col-vals':
-          case 'transform-col-vals':
-            markUsedTopLets(op.tbl);
-            markUsedTopLets(op.col);
-            markUsedTopLets(op.fn);
-            return;
-          case 'one-col-from-list':
-            markUsedTopLets(op.col);
-            markUsedTopLets(op.lst);
-            return;
-          case 'reducer-vals':
-            markUsedTopLets(op.tbl);
-            markUsedTopLets(op.srcCol);
-            markUsedTopLets(op.outCol);
-            markUsedTopLets(op.oneFn);
-            markUsedTopLets(op.redFn);
-            return;
-          case 'tbl-reduce':
-            markUsedTopLets(op.tbl);
-            markUsedTopLets(op.col);
-            markUsedTopLets(op.oneFn);
-            markUsedTopLets(op.redFn);
-            return;
-          case 'tbl-merge-sort':
-            markUsedTopLets(op.tbl);
-            markUsedTopLets(op.cmp);
-            return;
-          case 'dyn-select-cols':
-            markUsedTopLets(op.tbl);
-            markUsedTopLets(op.cols);
-            return;
-          case 'load-col-from-contents':
-            markUsedTopLets(op.contents);
-            markUsedTopLets(op.san);
-            return;
-        }
-      }
-      case 'iadt_ctor':
-      case 'iprim':
-        for (const a of ie.args) markUsedTopLets(a);
-        return;
-      case 'ialloc_ref':
-        markUsedTopLets(ie.init);
-        return;
-      case 'ialloc_uninit':
-        return;
-      case 'ideref':
-        markUsedTopLets(ie.ref);
-        return;
-      case 'iset_ref':
-        markUsedTopLets(ie.ref);
-        markUsedTopLets(ie.val);
-        return;
-      case 'iraw_array_lit':
-        for (const e of ie.elems) markUsedTopLets(e);
-        return;
-      case 'iraw_array_of':
-        markUsedTopLets(ie.init);
-        markUsedTopLets(ie.count);
-        return;
-      case 'iraw_array_get':
-        markUsedTopLets(ie.arr);
-        markUsedTopLets(ie.idx);
-        return;
-      case 'iraw_array_set':
-        markUsedTopLets(ie.arr);
-        markUsedTopLets(ie.idx);
-        markUsedTopLets(ie.val);
-        return;
-      case 'iraw_array_len':
-        markUsedTopLets(ie.arr);
-        return;
-      case 'icases':
-        markUsedTopLets(ie.scrut);
-        for (const br of ie.branches) markUsedTopLets(br.body);
-        if (ie.elseBranch) markUsedTopLets(ie.elseBranch);
-        return;
-      case 'iletrec':
-        for (const b of ie.bodies) markUsedTopLets(b);
-        markUsedTopLets(ie.body);
-        return;
-      case 'iapp':
-        markUsedTopLets(ie.fn);
-        for (const a of ie.args) markUsedTopLets(a);
-        return;
-      case 'ilet':
-        markUsedTopLets(ie.val);
-        markUsedTopLets(ie.body);
-        return;
-      case 'iif':
-        markUsedTopLets(ie.cond);
-        markUsedTopLets(ie.thenBranch);
-        markUsedTopLets(ie.elseBranch);
-        return;
-      case 'iseq':
-        markUsedTopLets(ie.first);
-        markUsedTopLets(ie.second);
-        return;
-      case 'itry_catch':
-        markUsedTopLets(ie.body);
-        markUsedTopLets(ie.handler);
-        return;
-      case 'ioverload':
-        markUsedTopLets(ie.left);
-        markUsedTopLets(ie.right);
-        return;
-      default:
-        return;
-    }
-  }
-  markUsedTopLets(rawMainIExpr);
-  for (const reqId of requiredTopLetIds) {
-    if (!usedTopLetIds.has(reqId)) {
-      usedTopLetIds.add(reqId);
-      markUsedTopLets(topLets[reqId].val);
-    }
-  }
-
-  const activeTopLets = topLets.filter((tl) => usedTopLetIds.has(tl.id));
-  const topLetPosById = new Map<number, number>();
-  activeTopLets.forEach((tl, pos) => {
-    topLetPosById.set(tl.id, pos);
-  });
 
   function matchClosedTyVars(pat: Ty, actual: Ty, depth: number, solved: (Ty | undefined)[]): void {
     if (pat.tag === 'tvar') {
@@ -17789,17 +18079,30 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
       case 'igvar': {
         const def = pendingDefs[ie.idx];
         let closedDefTy: Ty;
-        if (def.kind.tag === 'exact-ir') {
-          closedDefTy = def.kind.ty;
+        if (def.closedTy !== undefined) {
+          closedDefTy = def.closedTy;
+        } else if (def.slotKind === 'imported') {
+          closedDefTy = def.closedTy;
+        } else if (def.slotKind === 'def') {
+          if (def.kind.tag === 'exact-ir') {
+            closedDefTy = def.kind.ty;
+          } else {
+            const { cBinders, innerStacks } = pushBindersToZonkStacks(def.binders, EMPTY_ZONK_STACKS);
+            closedDefTy = wrapPolyBinders(
+              cBinders,
+              tyArrow(
+                def.kind.paramTys.map((p) => zonkTy(p, innerStacks)),
+                zonkTy(def.kind.retTy, innerStacks)
+              )
+            );
+          }
+          def.closedTy = closedDefTy;
+        } else if (def.slotKind === 'val') {
+          closedDefTy = zonkTy(def.ty, EMPTY_ZONK_STACKS);
+          def.closedTy = closedDefTy;
         } else {
-          const { cBinders, innerStacks } = pushBindersToZonkStacks(def.binders, EMPTY_ZONK_STACKS);
-          closedDefTy = wrapPolyBinders(
-            cBinders,
-            tyArrow(
-              def.kind.paramTys.map((p) => zonkTy(p, innerStacks)),
-              zonkTy(def.kind.retTy, innerStacks)
-            )
-          );
+          closedDefTy = tyRef(tyTop);
+          def.closedTy = closedDefTy;
         }
         const shiftedDefTy = shiftAll(stacks.ty.length, stacks.key.length, stacks.row.length, closedDefTy);
         const baseGvar: Expr = { tag: 'gvar', idx: ie.idx, loc: ie.loc };
@@ -17807,23 +18110,6 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
           return applySelfPolyBindersInZonk(baseGvar, shiftedDefTy, def.binders, stacks, ie.loc);
         }
         return { expr: baseGvar, ty: shiftedDefTy };
-      }
-      case 'itoplet': {
-        const closedTy = zonkTy(ie.ty, EMPTY_ZONK_STACKS);
-        if (activeTopLetCount === 0) {
-          const { expr: inlinedExpr, ty: inlinedTy } = zonkExpr(topLets[ie.topLetId].val, EMPTY_ZONK_STACKS, 0, 0);
-          const coerced = tyEq(inlinedTy, closedTy) ? inlinedExpr : { tag: 'sub' as const, expr: inlinedExpr, ty: closedTy, loc: ie.loc };
-          return {
-            expr: coerced,
-            ty: shiftAll(stacks.ty.length, stacks.key.length, stacks.row.length, closedTy),
-          };
-        }
-        const pos = topLetPosById.get(ie.topLetId)!;
-        const bvarIdx = valDepth + (activeTopLetCount - 1 - pos);
-        return {
-          expr: { tag: 'bvar', idx: bvarIdx, loc: ie.loc },
-          ty: shiftAll(stacks.ty.length, stacks.key.length, stacks.row.length, closedTy),
-        };
       }
       case 'ilit':
         return {
@@ -19103,898 +19389,33 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
     }
   }
 
-  const allDefs: DefEntry[] = pendingDefs.map((d) => {
-    if (d.kind.tag === 'exact-ir') {
-      return { name: d.name, ty: d.kind.ty, body: d.kind.body };
-    }
-    const { cBinders, innerStacks } = pushBindersToZonkStacks(d.binders, EMPTY_ZONK_STACKS);
-    const cParams = d.kind.paramTys.map((p) => zonkTy(p, innerStacks));
-    const cRet = zonkTy(d.kind.retTy, innerStacks);
-    const cBody = zonkCheck(d.kind.body!, cRet, innerStacks, cParams.length, 0, d.kind.bodyLoc ?? d.loc);
-    let fnExpr: Expr = { tag: 'lam', params: cParams, body: cBody, loc: d.loc };
-    for (let i = cBinders.length - 1; i >= 0; i--) {
-      const cb = cBinders[i];
-      if (cb.tag === 'ty') {
-        fnExpr = { tag: 'ty-lam', body: fnExpr, loc: d.loc };
-      } else if (cb.tag === 'key') {
-        fnExpr = { tag: 'key-lam', avoid: cb.avoid, body: fnExpr, loc: d.loc };
-      } else {
-        fnExpr = { tag: 'row-lam', avoid: cb.avoid, body: fnExpr, loc: d.loc };
-      }
-    }
-    return {
-      name: d.name,
-      ty: wrapPolyBinders(cBinders, tyArrow(cParams, cRet)),
-      body: fnExpr,
-    };
-  });
-
-  const mainTy = zonkTy(mainITy, EMPTY_ZONK_STACKS);
-  let mainExpr = zonkCheck(rawMainIExpr, mainTy, EMPTY_ZONK_STACKS, 0, activeTopLets.length, program.l);
-
-  for (let pos = activeTopLets.length - 1; pos >= 0; pos--) {
-    const tl = activeTopLets[pos];
-    const cTlTy = zonkTy(tl.ty, EMPTY_ZONK_STACKS);
-    const cTlVal = zonkCheck(tl.val, cTlTy, EMPTY_ZONK_STACKS, 0, pos, tl.loc);
-    mainExpr = {
-      tag: 'let',
-      ty: cTlTy,
-      val: cTlVal,
-      body: mainExpr,
-      loc: tl.loc,
-    };
-  }
-
-  const allAdtDecls: AdtDecl[] = adts.map((am) => ({
-    name: am.name,
-    variances: am.variances,
-    variants: am.variants,
-  }));
-
-  return {
-    program: pruneUnreachableProgram(
-      allAdtDecls,
-      allDefs,
-      mainExpr,
-      mainTy,
-      opts?.noPrelude !== true && contextName !== 'empty-context' ? adts : undefined
-    ),
-    hasCheckLog: checkLogTopLetId !== undefined,
-  };
-}
-
-function pruneUnreachableProgram(
-  adts: readonly AdtDecl[],
-  defs: readonly DefEntry[],
-  main: Expr,
-  mainTy: Ty,
-  adtHookMetas?: readonly AdtMeta[]
-): CoreProgram {
-  const reachDefs = new Set<number>();
-  const reachAdts = new Set<number>();
-  const defQueue: number[] = [];
-  const adtQueue: number[] = [];
-  let sawRecordEquals = false;
-
-  function scanSchemaForAdts(s: Schema): void {
-    for (const e of s.entries) scanTyForAdts(e.ty);
-    if (s.tail.tag === 'slush') scanTyForAdts(s.tail.ty);
-  }
-
-  function scanTyForAdts(t: Ty): void {
-    switch (t.tag) {
-      case 'arrow':
-        for (const p of t.params) scanTyForAdts(p);
-        scanTyForAdts(t.ret);
-        return;
-      case 'meth':
-        scanTyForAdts(t.selfTy);
-        for (const p of t.params) scanTyForAdts(p);
-        scanTyForAdts(t.ret);
-        return;
-      case 'forall':
-      case 'forall-key':
-      case 'forall-row':
-      case 'mu':
-        scanTyForAdts(t.body);
-        return;
-      case 'tuple':
-        for (const e of t.elems) scanTyForAdts(e);
-        return;
-      case 'record':
-        for (const f of t.fields) scanTyForAdts(f.ty);
-        return;
-      case 'open-rec':
-      case 'table':
-      case 'row':
-        scanSchemaForAdts(t.schema);
-        return;
-      case 'ref':
-      case 'raw-array':
-        scanTyForAdts(t.ty);
-        return;
-      case 'union':
-        scanTyForAdts(t.left);
-        scanTyForAdts(t.right);
-        return;
-      case 'data':
-        if (!reachAdts.has(t.adtId)) {
-          reachAdts.add(t.adtId);
-          adtQueue.push(t.adtId);
-        }
-        for (const a of t.args) scanTyForAdts(a.ty);
-        return;
-      default:
-        return;
-    }
-  }
-
-  function scanExpr(e: Expr): void {
-    switch (e.tag) {
-      case 'bvar':
-      case 'lit':
-        return;
-      case 'gvar':
-        if (!reachDefs.has(e.idx)) {
-          reachDefs.add(e.idx);
-          defQueue.push(e.idx);
-        }
-        return;
-      case 'lam':
-        for (const p of e.params) scanTyForAdts(p);
-        scanExpr(e.body);
-        return;
-      case 'rec-lam':
-        for (const s of e.sigs) {
-          for (const p of s.params) scanTyForAdts(p);
-          scanTyForAdts(s.ret);
-        }
-        if (e.tyArgs) {
-          for (const ta of e.tyArgs) scanTyForAdts(ta);
-        }
-        if (e.polyArgs) {
-          for (const pa of e.polyArgs) {
-            if (pa.tag === 'ty') scanTyForAdts(pa.ty);
-            else if (pa.tag === 'row') scanSchemaForAdts(pa.schema);
-          }
-        }
-        for (const b of e.bodies) scanExpr(b);
-        return;
-      case 'letrec':
-        for (const s of e.sigs) {
-          for (const p of s.params) scanTyForAdts(p);
-          scanTyForAdts(s.ret);
-        }
-        for (const b of e.bodies) scanExpr(b);
-        scanExpr(e.body);
-        return;
-      case 'meth-val':
-        scanTyForAdts(e.selfTy);
-        for (const p of e.params) scanTyForAdts(p);
-        scanExpr(e.body);
-        return;
-      case 'ty-lam':
-      case 'key-lam':
-      case 'row-lam':
-        scanExpr(e.body);
-        return;
-      case 'ty-app':
-        scanExpr(e.expr);
-        scanTyForAdts(e.ty);
-        return;
-      case 'key-app':
-        scanExpr(e.expr);
-        return;
-      case 'row-app':
-        scanExpr(e.expr);
-        scanSchemaForAdts(e.schema);
-        return;
-      case 'fold':
-        scanTyForAdts(e.ty);
-        scanExpr(e.expr);
-        return;
-      case 'unfold':
-      case 'get-field':
-      case 'raise':
-        scanExpr(e.expr);
-        return;
-      case 'tuple':
-        for (const el of e.elems) scanExpr(el);
-        return;
-      case 'tuple-get':
-        scanExpr(e.tup);
-        return;
-      case 'record':
-      case 'row-lit':
-        if (e.tag === 'record' && e.fields.some((f) => f.name === '_equals')) {
-          sawRecordEquals = true;
-        }
-        for (const f of e.fields) scanExpr(f.expr);
-        return;
-      case 'rec-extend':
-        scanExpr(e.base);
-        for (const u of e.updates) scanExpr(u.expr);
-        return;
-      case 'row-lit1':
-        scanExpr(e.col);
-        scanExpr(e.val);
-        return;
-      case 'row-get':
-      case 'row-has':
-        scanExpr(e.row);
-        scanExpr(e.col);
-        return;
-      case 'row-col-count':
-      case 'table-empty-from-row':
-        scanExpr(e.row);
-        return;
-      case 'row-col-name-n':
-        scanExpr(e.row);
-        scanExpr(e.idx);
-        return;
-      case 'table-lit':
-        for (const ct of e.colTys) scanTyForAdts(ct);
-        for (const r of e.rows) for (const c of r) scanExpr(c);
-        return;
-      case 'table-empty1':
-        scanExpr(e.col);
-        scanTyForAdts(e.valTy);
-        return;
-      case 'table-len':
-      case 'table-col-count':
-      case 'table-empty':
-        scanExpr(e.tbl);
-        return;
-      case 'table-col-name-n':
-      case 'table-row-n':
-        scanExpr(e.tbl);
-        scanExpr(e.idx);
-        return;
-      case 'table-cell':
-        scanExpr(e.tbl);
-        scanExpr(e.rowIdx);
-        scanExpr(e.col);
-        return;
-      case 'table-cell-index':
-        scanExpr(e.tbl);
-        scanExpr(e.rowIdx);
-        scanExpr(e.colIdx);
-        return;
-      case 'table-row':
-        scanExpr(e.tbl);
-        for (const a of e.args) scanExpr(a);
-        return;
-      case 'table-add-row':
-        scanExpr(e.tbl);
-        scanExpr(e.row);
-        return;
-      case 'table-stack':
-      case 'table-hconcat':
-        scanExpr(e.t1);
-        scanExpr(e.t2);
-        return;
-      case 'table-replace-col':
-        scanExpr(e.tbl);
-        scanExpr(e.col);
-        scanExpr(e.valsTbl);
-        return;
-      case 'table-drop':
-        scanExpr(e.tbl);
-        scanExpr(e.col);
-        return;
-      case 'table-rename':
-        scanExpr(e.tbl);
-        scanExpr(e.oldCol);
-        scanExpr(e.newCol);
-        return;
-      case 'table-select':
-        scanExpr(e.tbl);
-        for (const c of e.cols) scanExpr(c);
-        return;
-      case 'adt-ctor':
-        if (!reachAdts.has(e.adtId)) {
-          reachAdts.add(e.adtId);
-          adtQueue.push(e.adtId);
-        }
-        for (const ta of e.tyArgs) scanTyForAdts(ta);
-        for (const a of e.args) scanExpr(a);
-        return;
-      case 'cases':
-        if (!reachAdts.has(e.adtId)) {
-          reachAdts.add(e.adtId);
-          adtQueue.push(e.adtId);
-        }
-        for (const ta of e.tyArgs) scanTyForAdts(ta);
-        scanTyForAdts(e.retTy);
-        scanExpr(e.scrut);
-        for (const br of e.branches) scanExpr(br.body);
-        if (e.elseBranch) scanExpr(e.elseBranch);
-        return;
-      case 'is-adt':
-      case 'is-variant':
-        if (!reachAdts.has(e.adtId)) {
-          reachAdts.add(e.adtId);
-          adtQueue.push(e.adtId);
-        }
-        scanExpr(e.expr);
-        return;
-      case 'app':
-        scanExpr(e.fn);
-        for (const a of e.args) scanExpr(a);
-        return;
-      case 'prim':
-        for (const a of e.args) scanExpr(a);
-        return;
-      case 'let':
-        scanTyForAdts(e.ty);
-        scanExpr(e.val);
-        scanExpr(e.body);
-        return;
-      case 'if':
-        scanExpr(e.cond);
-        scanExpr(e.thenBranch);
-        scanExpr(e.elseBranch);
-        return;
-      case 'seq':
-        scanExpr(e.first);
-        scanExpr(e.second);
-        return;
-      case 'try-catch':
-        scanExpr(e.body);
-        scanExpr(e.handler);
-        return;
-      case 'sub':
-        scanExpr(e.expr);
-        scanTyForAdts(e.ty);
-        return;
-      case 'ref-val':
-      case 'arr-val':
-        return;
-      case 'alloc-ref':
-        scanTyForAdts(e.ty);
-        scanExpr(e.init);
-        return;
-      case 'alloc-uninit':
-        scanTyForAdts(e.ty);
-        return;
-      case 'deref':
-        scanExpr(e.refExpr);
-        return;
-      case 'set-ref':
-        scanExpr(e.refExpr);
-        scanExpr(e.val);
-        return;
-      case 'raw-array-lit':
-        scanTyForAdts(e.elemTy);
-        for (const el of e.elems) scanExpr(el);
-        return;
-      case 'raw-array-of':
-        scanTyForAdts(e.elemTy);
-        scanExpr(e.init);
-        scanExpr(e.count);
-        return;
-      case 'raw-array-get':
-        scanExpr(e.arr);
-        scanExpr(e.idx);
-        return;
-      case 'raw-array-set':
-        scanExpr(e.arr);
-        scanExpr(e.idx);
-        scanExpr(e.val);
-        return;
-      case 'raw-array-len':
-        scanExpr(e.arr);
-        return;
-    }
-  }
-
-  scanTyForAdts(mainTy);
-  scanExpr(main);
-
-  const eqMeta = adtHookMetas?.find(
-    (am) =>
-      am.name === 'EqualityResult' &&
-      am.variants.length === 3 &&
-      am.variants[0].name === 'Equal' &&
-      am.variants[1].name === 'NotEqual' &&
-      am.variants[2].name === 'Unknown'
+  const leafUnit = finalizeModuleUnit(
+    opts?.uri ?? 'interactions',
+    leafBaseAdts,
+    leafBaseDefs,
+    rawMainIExpr,
+    mainITy,
+    true,
+    program.l
   );
-  let needEqCtors = false;
-  const markEqCtorsIfNeeded = (): void => {
-    if (needEqCtors || !eqMeta) return;
-    needEqCtors = true;
-    if (!reachAdts.has(eqMeta.adtId)) {
-      reachAdts.add(eqMeta.adtId);
-      adtQueue.push(eqMeta.adtId);
-    }
-    for (const cid of eqMeta.variantCtorDefIdxs) {
-      if (!reachDefs.has(cid)) {
-        reachDefs.add(cid);
-        defQueue.push(cid);
-      }
-    }
+
+  const dag: CoreModuleDAG = {
+    modules: session.modules.map((cm) => cm.unit),
+    leaf: leafUnit,
   };
 
-  while (defQueue.length > 0 || adtQueue.length > 0) {
-    while (defQueue.length > 0) {
-      const dIdx = defQueue.pop()!;
-      const d = defs[dIdx];
-      scanTyForAdts(d.ty);
-      scanExpr(d.body);
-      if (sawRecordEquals) markEqCtorsIfNeeded();
-    }
-    while (adtQueue.length > 0) {
-      const aIdx = adtQueue.pop()!;
-      const a = adts[aIdx];
-      for (const v of a.variants) {
-        for (const f of v.fields) {
-          scanTyForAdts(f.ty);
-        }
-      }
-      if (adtHookMetas && adtHookMetas[aIdx]) {
-        const hm = adtHookMetas[aIdx];
-        for (const hkName of ['_output', '_equals'] as const) {
-          const mInfo = hm.methods.get(hkName);
-          if (mInfo !== undefined) {
-            if (!reachDefs.has(mInfo.defIdx)) {
-              reachDefs.add(mInfo.defIdx);
-              defQueue.push(mInfo.defIdx);
-            }
-            if (hkName === '_equals') markEqCtorsIfNeeded();
-          }
-        }
-      }
-    }
-  }
-  if (sawRecordEquals) markEqCtorsIfNeeded();
-
-  const buildHookSetupSeq = (
-    baseMain: Expr,
-    fDefs: readonly DefEntry[],
-    aRemap?: ReadonlyMap<number, number>,
-    dRemap?: ReadonlyMap<number, number>
-  ): Expr => {
-    if (!adtHookMetas) return baseMain;
-    const instantiateDefWithTop = (fDefIdx: number): Expr => {
-      let curExpr: Expr = { tag: 'gvar', idx: fDefIdx };
-      let curTy: Ty = fDefs[fDefIdx].ty;
-      while (curTy.tag === 'forall' || curTy.tag === 'forall-key' || curTy.tag === 'forall-row') {
-        if (curTy.tag === 'forall') {
-          curExpr = { tag: 'ty-app', expr: curExpr, ty: tyTop };
-          curTy = curTy.body;
-        } else if (curTy.tag === 'forall-key') {
-          curExpr = { tag: 'key-app', expr: curExpr, key: colKeyLit('_') };
-          curTy = curTy.body;
-        } else {
-          curExpr = {
-            tag: 'row-app',
-            expr: curExpr,
-            schema: { entries: [], tail: { tag: 'closed' }, ordered: false },
-          };
-          curTy = curTy.body;
-        }
-      }
-      return { tag: 'sub', expr: curExpr, ty: tyTop };
-    };
-
-    const allocExprs: Expr[] = [];
-    if (needEqCtors && eqMeta) {
-      const c0 = dRemap ? dRemap.get(eqMeta.variantCtorDefIdxs[0])! : eqMeta.variantCtorDefIdxs[0];
-      const c1 = dRemap ? dRemap.get(eqMeta.variantCtorDefIdxs[1])! : eqMeta.variantCtorDefIdxs[1];
-      const c2 = dRemap ? dRemap.get(eqMeta.variantCtorDefIdxs[2])! : eqMeta.variantCtorDefIdxs[2];
-      allocExprs.push({
-        tag: 'alloc-ref',
-        ty: tyTop,
-        init: {
-          tag: 'sub',
-          expr: {
-            tag: 'tuple',
-            elems: [
-              { tag: 'lit', lit: { tag: 'str', val: '__pyret_eq_ctors__' } },
-              instantiateDefWithTop(c0),
-              instantiateDefWithTop(c1),
-              instantiateDefWithTop(c2),
-            ],
-          },
-          ty: tyTop,
-        },
-      });
-    }
-    for (let aIdx = 0; aIdx < adtHookMetas.length; aIdx++) {
-      if (!reachAdts.has(aIdx)) continue;
-      const finalAdtId = aRemap ? aRemap.get(aIdx)! : aIdx;
-      const hm = adtHookMetas[aIdx];
-      for (const hkName of ['_output', '_equals'] as const) {
-        const mInfo = hm.methods.get(hkName);
-        if (mInfo === undefined) continue;
-        const finalDefIdx = dRemap ? dRemap.get(mInfo.defIdx)! : mInfo.defIdx;
-        allocExprs.push({
-          tag: 'alloc-ref',
-          ty: tyTop,
-          init: {
-            tag: 'sub',
-            expr: {
-              tag: 'tuple',
-              elems: [
-                { tag: 'lit', lit: { tag: 'str', val: '__pyret_adt_hook__' } },
-                { tag: 'lit', lit: { tag: 'num', val: { tag: 'exact', num: BigInt(finalAdtId), den: 1n } } },
-                { tag: 'lit', lit: { tag: 'str', val: hkName } },
-                instantiateDefWithTop(finalDefIdx),
-              ],
-            },
-            ty: tyTop,
-          },
-        });
-      }
-    }
-    let out = baseMain;
-    for (let i = allocExprs.length - 1; i >= 0; i--) {
-      out = { tag: 'seq', first: allocExprs[i], second: out };
-    }
-    return out;
+  const compatIr: LegacyCompatIr = {
+    modules: dag.modules,
+    leaf: dag.leaf,
+    main: leafUnit.main!,
+    mainTy: leafUnit.mainTy!,
   };
-
-  if (reachDefs.size === defs.length && reachAdts.size === adts.length) {
-    return { adts, defs, main: buildHookSetupSeq(main, defs), mainTy };
-  }
-
-  const adtRemap = new Map<number, number>();
-  const newAdts: AdtDecl[] = [];
-  for (let i = 0; i < adts.length; i++) {
-    if (reachAdts.has(i)) {
-      adtRemap.set(i, newAdts.length);
-      newAdts.push(adts[i]);
-    }
-  }
-
-  const defRemap = new Map<number, number>();
-  const keptDefsRaw: DefEntry[] = [];
-  for (let i = 0; i < defs.length; i++) {
-    if (reachDefs.has(i)) {
-      defRemap.set(i, keptDefsRaw.length);
-      keptDefsRaw.push(defs[i]);
-    }
-  }
-
-  function remapSchema(s: Schema): Schema {
-    return {
-      entries: s.entries.map((e) => ({ key: e.key, ty: remapTy(e.ty) })),
-      tail: s.tail.tag === 'slush' ? { tag: 'slush', ty: remapTy(s.tail.ty) } : s.tail,
-      ordered: s.ordered,
-    };
-  }
-
-  function remapTy(t: Ty): Ty {
-    switch (t.tag) {
-      case 'num':
-      case 'str':
-      case 'sing-str':
-      case 'bool':
-      case 'nothing':
-      case 'top':
-      case 'bot':
-      case 'tvar':
-        return t;
-      case 'arrow':
-        return tyArrow(t.params.map(remapTy), remapTy(t.ret));
-      case 'meth':
-        return tyMeth(remapTy(t.selfTy), t.params.map(remapTy), remapTy(t.ret));
-      case 'forall':
-        return tyForall(remapTy(t.body));
-      case 'forall-key':
-        return tyForallKey(t.avoid, remapTy(t.body));
-      case 'forall-row':
-        return tyForallRow(t.avoid, remapTy(t.body));
-      case 'mu':
-        return tyMu(remapTy(t.body));
-      case 'tuple':
-        return tyTuple(t.elems.map(remapTy));
-      case 'record':
-        return tyRecord(t.fields.map((f) => ({ name: f.name, ty: remapTy(f.ty) })));
-      case 'open-rec':
-        return tyOpenRec(remapSchema(t.schema));
-      case 'table':
-        return tyTable(remapSchema(t.schema));
-      case 'row':
-        return tyRow(remapSchema(t.schema));
-      case 'ref':
-        return tyRef(remapTy(t.ty));
-      case 'raw-array':
-        return tyRawArray(remapTy(t.ty));
-      case 'union':
-        return tyUnion(remapTy(t.left), remapTy(t.right));
-      case 'data':
-        return tyData(
-          adtRemap.get(t.adtId)!,
-          t.args.map((a) => ({ variance: a.variance, ty: remapTy(a.ty) }))
-        );
-    }
-  }
-
-  function remapPolyArg(pa: PolyArg): PolyArg {
-    if (pa.tag === 'ty') return { tag: 'ty', ty: remapTy(pa.ty) };
-    if (pa.tag === 'key') return pa;
-    return { tag: 'row', schema: remapSchema(pa.schema) };
-  }
-
-  function remapExpr(e: Expr): Expr {
-    switch (e.tag) {
-      case 'bvar':
-      case 'lit':
-        return e;
-      case 'gvar':
-        return { tag: 'gvar', idx: defRemap.get(e.idx)!, loc: e.loc };
-      case 'lam':
-        return { tag: 'lam', params: e.params.map(remapTy), body: remapExpr(e.body), loc: e.loc };
-      case 'rec-lam':
-        return {
-          tag: 'rec-lam',
-          sigs: e.sigs.map((s) => ({
-            name: s.name,
-            tyArity: s.tyArity,
-            binders: s.binders,
-            params: s.params.map(remapTy),
-            ret: remapTy(s.ret),
-          })),
-          bodies: e.bodies.map(remapExpr),
-          idx: e.idx,
-          tyArgs: e.tyArgs?.map(remapTy),
-          polyArgs: e.polyArgs?.map(remapPolyArg),
-          loc: e.loc,
-        };
-      case 'letrec':
-        return {
-          tag: 'letrec',
-          sigs: e.sigs.map((s) => ({
-            name: s.name,
-            tyArity: s.tyArity,
-            binders: s.binders,
-            params: s.params.map(remapTy),
-            ret: remapTy(s.ret),
-          })),
-          bodies: e.bodies.map(remapExpr),
-          body: remapExpr(e.body),
-          loc: e.loc,
-        };
-      case 'meth-val':
-        return {
-          tag: 'meth-val',
-          selfTy: remapTy(e.selfTy),
-          params: e.params.map(remapTy),
-          body: remapExpr(e.body),
-          loc: e.loc,
-        };
-      case 'ty-lam':
-        return { tag: 'ty-lam', body: remapExpr(e.body), loc: e.loc };
-      case 'ty-app':
-        return { tag: 'ty-app', expr: remapExpr(e.expr), ty: remapTy(e.ty), loc: e.loc };
-      case 'key-lam':
-        return { tag: 'key-lam', avoid: e.avoid, body: remapExpr(e.body), loc: e.loc };
-      case 'key-app':
-        return { tag: 'key-app', expr: remapExpr(e.expr), key: e.key, loc: e.loc };
-      case 'row-lam':
-        return { tag: 'row-lam', avoid: e.avoid, body: remapExpr(e.body), loc: e.loc };
-      case 'row-app':
-        return { tag: 'row-app', expr: remapExpr(e.expr), schema: remapSchema(e.schema), loc: e.loc };
-      case 'fold':
-        return { tag: 'fold', ty: remapTy(e.ty), expr: remapExpr(e.expr), loc: e.loc };
-      case 'unfold':
-        return { tag: 'unfold', expr: remapExpr(e.expr), loc: e.loc };
-      case 'tuple':
-        return { tag: 'tuple', allocId: e.allocId, elems: e.elems.map(remapExpr), loc: e.loc };
-      case 'tuple-get':
-        return { tag: 'tuple-get', tup: remapExpr(e.tup), idx: e.idx, loc: e.loc };
-      case 'record':
-        return {
-          tag: 'record',
-          allocId: e.allocId,
-          fields: e.fields.map((f) => ({ name: f.name, expr: remapExpr(f.expr) })),
-          loc: e.loc,
-        };
-      case 'rec-extend':
-        return {
-          tag: 'rec-extend',
-          lateMeths: e.lateMeths,
-          base: remapExpr(e.base),
-          updates: e.updates.map((u) => ({ name: u.name, expr: remapExpr(u.expr) })),
-          loc: e.loc,
-        };
-      case 'get-field':
-        return { tag: 'get-field', expr: remapExpr(e.expr), field: e.field, loc: e.loc };
-      case 'row-lit':
-        return {
-          tag: 'row-lit',
-          allocId: e.allocId,
-          fields: e.fields.map((f) => ({ name: f.name, expr: remapExpr(f.expr) })),
-          loc: e.loc,
-        };
-      case 'row-lit1':
-        return { tag: 'row-lit1', col: remapExpr(e.col), val: remapExpr(e.val), loc: e.loc };
-      case 'row-get':
-        return { tag: 'row-get', row: remapExpr(e.row), col: remapExpr(e.col), loc: e.loc };
-      case 'row-has':
-        return { tag: 'row-has', row: remapExpr(e.row), col: remapExpr(e.col), loc: e.loc };
-      case 'row-col-count':
-        return { tag: 'row-col-count', row: remapExpr(e.row), loc: e.loc };
-      case 'row-col-name-n':
-        return { tag: 'row-col-name-n', row: remapExpr(e.row), idx: remapExpr(e.idx), loc: e.loc };
-      case 'table-lit':
-        return {
-          tag: 'table-lit',
-          allocId: e.allocId,
-          cols: e.cols,
-          colTys: e.colTys.map(remapTy),
-          rows: e.rows.map((r) => r.map(remapExpr)),
-          loc: e.loc,
-        };
-      case 'table-empty1':
-        return { tag: 'table-empty1', col: remapExpr(e.col), valTy: remapTy(e.valTy), loc: e.loc };
-      case 'table-empty-from-row':
-        return { tag: 'table-empty-from-row', row: remapExpr(e.row), loc: e.loc };
-      case 'table-len':
-        return { tag: 'table-len', tbl: remapExpr(e.tbl), loc: e.loc };
-      case 'table-col-count':
-        return { tag: 'table-col-count', tbl: remapExpr(e.tbl), loc: e.loc };
-      case 'table-col-name-n':
-        return { tag: 'table-col-name-n', tbl: remapExpr(e.tbl), idx: remapExpr(e.idx), loc: e.loc };
-      case 'table-row-n':
-        return { tag: 'table-row-n', tbl: remapExpr(e.tbl), idx: remapExpr(e.idx), loc: e.loc };
-      case 'table-cell':
-        return {
-          tag: 'table-cell',
-          tbl: remapExpr(e.tbl),
-          rowIdx: remapExpr(e.rowIdx),
-          col: remapExpr(e.col),
-          loc: e.loc,
-        };
-      case 'table-cell-index':
-        return {
-          tag: 'table-cell-index',
-          tbl: remapExpr(e.tbl),
-          rowIdx: remapExpr(e.rowIdx),
-          colIdx: remapExpr(e.colIdx),
-          loc: e.loc,
-        };
-      case 'table-row':
-        return { tag: 'table-row', tbl: remapExpr(e.tbl), args: e.args.map(remapExpr), loc: e.loc };
-      case 'table-empty':
-        return { tag: 'table-empty', tbl: remapExpr(e.tbl), loc: e.loc };
-      case 'table-add-row':
-        return { tag: 'table-add-row', tbl: remapExpr(e.tbl), row: remapExpr(e.row), loc: e.loc };
-      case 'table-stack':
-        return { tag: 'table-stack', t1: remapExpr(e.t1), t2: remapExpr(e.t2), loc: e.loc };
-      case 'table-hconcat':
-        return { tag: 'table-hconcat', t1: remapExpr(e.t1), t2: remapExpr(e.t2), loc: e.loc };
-      case 'table-replace-col':
-        return {
-          tag: 'table-replace-col',
-          tbl: remapExpr(e.tbl),
-          col: remapExpr(e.col),
-          valsTbl: remapExpr(e.valsTbl),
-          loc: e.loc,
-        };
-      case 'table-drop':
-        return { tag: 'table-drop', tbl: remapExpr(e.tbl), col: remapExpr(e.col), loc: e.loc };
-      case 'table-rename':
-        return {
-          tag: 'table-rename',
-          tbl: remapExpr(e.tbl),
-          oldCol: remapExpr(e.oldCol),
-          newCol: remapExpr(e.newCol),
-          loc: e.loc,
-        };
-      case 'table-select':
-        return { tag: 'table-select', tbl: remapExpr(e.tbl), cols: e.cols.map(remapExpr), loc: e.loc };
-      case 'adt-ctor':
-        return {
-          tag: 'adt-ctor',
-          adtId: adtRemap.get(e.adtId)!,
-          varIdx: e.varIdx,
-          tyArgs: e.tyArgs.map(remapTy),
-          allocId: e.allocId,
-          args: e.args.map(remapExpr),
-          loc: e.loc,
-        };
-      case 'cases':
-        return {
-          tag: 'cases',
-          adtId: adtRemap.get(e.adtId)!,
-          tyArgs: e.tyArgs.map(remapTy),
-          retTy: remapTy(e.retTy),
-          scrut: remapExpr(e.scrut),
-          branches: e.branches.map((br) => ({ varIdx: br.varIdx, body: remapExpr(br.body) })),
-          elseBranch: e.elseBranch ? remapExpr(e.elseBranch) : undefined,
-          loc: e.loc,
-        };
-      case 'is-adt':
-        return { tag: 'is-adt', adtId: adtRemap.get(e.adtId)!, expr: remapExpr(e.expr), loc: e.loc };
-      case 'is-variant':
-        return {
-          tag: 'is-variant',
-          adtId: adtRemap.get(e.adtId)!,
-          varIdx: e.varIdx,
-          expr: remapExpr(e.expr),
-          loc: e.loc,
-        };
-      case 'app':
-        return { tag: 'app', fn: remapExpr(e.fn), args: e.args.map(remapExpr), loc: e.loc };
-      case 'prim':
-        return { tag: 'prim', prim: e.prim, args: e.args.map(remapExpr), loc: e.loc };
-      case 'let':
-        return { tag: 'let', ty: remapTy(e.ty), val: remapExpr(e.val), body: remapExpr(e.body), loc: e.loc };
-      case 'if':
-        return {
-          tag: 'if',
-          cond: remapExpr(e.cond),
-          thenBranch: remapExpr(e.thenBranch),
-          elseBranch: remapExpr(e.elseBranch),
-          loc: e.loc,
-        };
-      case 'seq':
-        return { tag: 'seq', first: remapExpr(e.first), second: remapExpr(e.second), loc: e.loc };
-      case 'try-catch':
-        return { tag: 'try-catch', body: remapExpr(e.body), handler: remapExpr(e.handler), loc: e.loc };
-      case 'sub':
-        return { tag: 'sub', expr: remapExpr(e.expr), ty: remapTy(e.ty), loc: e.loc };
-      case 'raise':
-        return { tag: 'raise', expr: remapExpr(e.expr), loc: e.loc };
-      case 'ref-val':
-      case 'arr-val':
-        return e;
-      case 'alloc-ref':
-        return { tag: 'alloc-ref', ty: remapTy(e.ty), init: remapExpr(e.init), loc: e.loc };
-      case 'alloc-uninit':
-        return { tag: 'alloc-uninit', ty: remapTy(e.ty), loc: e.loc };
-      case 'deref':
-        return { tag: 'deref', refExpr: remapExpr(e.refExpr), loc: e.loc };
-      case 'set-ref':
-        return { tag: 'set-ref', refExpr: remapExpr(e.refExpr), val: remapExpr(e.val), loc: e.loc };
-      case 'raw-array-lit':
-        return { tag: 'raw-array-lit', elemTy: remapTy(e.elemTy), elems: e.elems.map(remapExpr), loc: e.loc };
-      case 'raw-array-of':
-        return {
-          tag: 'raw-array-of',
-          elemTy: remapTy(e.elemTy),
-          init: remapExpr(e.init),
-          count: remapExpr(e.count),
-          loc: e.loc,
-        };
-      case 'raw-array-get':
-        return { tag: 'raw-array-get', arr: remapExpr(e.arr), idx: remapExpr(e.idx), loc: e.loc };
-      case 'raw-array-set':
-        return {
-          tag: 'raw-array-set',
-          arr: remapExpr(e.arr),
-          idx: remapExpr(e.idx),
-          val: remapExpr(e.val),
-          loc: e.loc,
-        };
-      case 'raw-array-len':
-        return { tag: 'raw-array-len', arr: remapExpr(e.arr), loc: e.loc };
-    }
-  }
-
-  const finalAdts: AdtDecl[] = newAdts.map((a) => ({
-    name: a.name,
-    variances: a.variances,
-    variants: a.variants.map((v) => ({
-      name: v.name,
-      isSingleton: v.isSingleton,
-      fields: v.fields.map((f) => ({ name: f.name, ty: remapTy(f.ty) })),
-    })),
-  }));
-
-  const finalDefs: DefEntry[] = keptDefsRaw.map((d) => ({
-    name: d.name,
-    ty: remapTy(d.ty),
-    body: remapExpr(d.body),
-  }));
 
   return {
-    adts: finalAdts,
-    defs: finalDefs,
-    main: buildHookSetupSeq(remapExpr(main), finalDefs, adtRemap, defRemap),
-    mainTy: remapTy(mainTy),
+    dag,
+    session,
+    program: compatIr,
+    hasCheckLog: checkLogTopLetId !== undefined,
   };
 }
 
@@ -20003,6 +19424,6 @@ export function elaborateSourceWithMeta(src: string, opts?: InferOptions): Infer
   return inferProgramWithMeta(prog, opts);
 }
 
-export function elaborateSource(src: string, opts?: InferOptions): CoreProgram {
+export function elaborateSource(src: string, opts?: InferOptions): LegacyCompatIr {
   return elaborateSourceWithMeta(src, opts).program;
 }

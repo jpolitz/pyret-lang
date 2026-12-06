@@ -127,21 +127,31 @@ sharing:
     done.get-trace-as-table()
   end,
   method interact(self) -> Reactor<W>:
-    fun step-loop(handle :: Number, cur :: Reactor<W>) -> Reactor<W>:
-      img = cur.draw()
+    fun step-loop(handle :: Number, cur :: Reactor<W>, img :: I.Image) -> Reactor<W>:
       stopped = cur.is-stopped()
       cases (Reactor<W>) cur:
-        | reactor-impl(_, _, spt, _, _, _, _, cws, _, _) =>
+        | reactor-impl(_, _, spt, _, onKeyOpt, onMouseOpt, _, cws, _, _) =>
           ev = prim-host-reactor-step(handle, img, spt, stopped, cws)
           kind = ev.{0}
           if stopped or (kind == "stop"):
             cur
           else if kind == "tick":
-            step-loop(handle, cur.react(time-tick))
+            next = cur.react(time-tick)
+            step-loop(handle, next, next.draw())
           else if kind == "keypress":
-            step-loop(handle, cur.react(keypress(ev.{1})))
+            cases (Option<(W, String -> W)>) onKeyOpt:
+              | none => step-loop(handle, cur, img)
+              | some(_) =>
+                next = cur.react(keypress(ev.{1}))
+                step-loop(handle, next, next.draw())
+            end
           else if kind == "mouse":
-            step-loop(handle, cur.react(mouse(ev.{2}, ev.{3}, ev.{1})))
+            cases (Option<(W, Number, Number, String -> W)>) onMouseOpt:
+              | none => step-loop(handle, cur, img)
+              | some(_) =>
+                next = cur.react(mouse(ev.{2}, ev.{3}, ev.{1}))
+                step-loop(handle, next, next.draw())
+            end
           else:
             cur
           end
@@ -149,8 +159,9 @@ sharing:
     end
     cases (Reactor<W>) self:
       | reactor-impl(_, _, _, _, _, _, _, _, ttl, _) =>
-        h = prim-host-reactor-open(ttl, self.draw())
-        step-loop(h, self)
+        initImg = self.draw()
+        h = prim-host-reactor-open(ttl, initImg)
+        step-loop(h, self, initImg)
     end
   end,
   method interact-trace(self) -> OrderedTable<{ tick :: Number, state :: W }>:

@@ -1202,8 +1202,16 @@ fun sample-image-pixel(img :: Image, x :: Number, y :: Number) -> Color:
         if txt == "": transparent else: c end
       | img-overlay(_, _, _, _, _, top, topDx, topDy, bot, botDx, botDy, _) =>
         tc = sample-image-pixel(top, x - topDx, y - topDy)
-        bc = sample-image-pixel(bot, x - botDx, y - botDy)
-        blend-over(tc, bc)
+        cases (Color) tc:
+          | color(_, _, _, ta) =>
+            if ta >= 1:
+              tc
+            else if ta <= 0:
+              sample-image-pixel(bot, x - botDx, y - botDy)
+            else:
+              blend-over(tc, sample-image-pixel(bot, x - botDx, y - botDy))
+            end
+        end
       | img-rotate(_, _, _, _, deg, inner) =>
         iw = image-width(inner)
         ih = image-height(inner)

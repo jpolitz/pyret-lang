@@ -165,156 +165,243 @@ transparent = color(0, 0, 0, 0)
 rebecca-purple = color(102, 51, 153, 1)
 
 fun color-named(name :: String) -> Color:
-  k = string-replace(string-replace(string-to-lower(name), " ", ""), "-", "")
-  if k == "orange": orange
-  else if k == "red": red
-  else if k == "orangered": orange-red
-  else if k == "tomato": tomato
-  else if k == "darkred": dark-red
-  else if k == "firebrick": fire-brick
-  else if k == "crimson": crimson
-  else if k == "deeppink": deep-pink
-  else if k == "maroon": maroon
-  else if k == "indianred": indian-red
-  else if k == "mediumvioletred": medium-violet-red
-  else if k == "violetred": violet-red
-  else if k == "lightcoral": light-coral
-  else if k == "hotpink": hot-pink
-  else if k == "palevioletred": pale-violet-red
-  else if k == "lightpink": light-pink
-  else if k == "rosybrown": rosy-brown
-  else if k == "pink": pink
-  else if k == "orchid": orchid
-  else if k == "lavenderblush": lavender-blush
-  else if k == "snow": snow
-  else if k == "chocolate": chocolate
-  else if k == "saddlebrown": saddle-brown
-  else if k == "brown": brown
-  else if k == "darkorange": dark-orange
-  else if k == "coral": coral
-  else if k == "sienna": sienna
-  else if k == "salmon": salmon
-  else if k == "peru": peru
-  else if k == "darkgoldenrod": dark-goldenrod
-  else if k == "goldenrod": goldenrod
-  else if k == "sandybrown": sandy-brown
-  else if k == "lightsalmon": light-salmon
-  else if k == "darksalmon": dark-salmon
-  else if k == "gold": gold
-  else if k == "yellow": yellow
-  else if k == "olive": olive
-  else if k == "burlywood": burlywood
-  else if k == "tan": tan
-  else if k == "navajowhite": navajo-white
-  else if k == "peachpuff": peach-puff
-  else if k == "khaki": khaki
-  else if k == "darkkhaki": dark-khaki
-  else if k == "moccasin": moccasin
-  else if k == "wheat": wheat
-  else if k == "bisque": bisque
-  else if k == "palegoldenrod": pale-goldenrod
-  else if k == "blanchedalmond": blanched-almond
-  else if k == "mediumgoldenrod": medium-goldenrod
-  else if k == "papayawhip": papaya-whip
-  else if k == "mistyrose": misty-rose
-  else if k == "lemonchiffon": lemon-chiffon
-  else if k == "antiquewhite": antique-white
-  else if k == "cornsilk": cornsilk
-  else if k == "lightgoldenrodyellow": light-goldenrod-yellow
-  else if k == "oldlace": old-lace
-  else if k == "linen": linen
-  else if k == "lightyellow": light-yellow
-  else if k == "seashell": seashell
-  else if k == "beige": beige
-  else if k == "floralwhite": floral-white
-  else if k == "ivory": ivory
-  else if k == "green": green
-  else if k == "lawngreen": lawn-green
-  else if k == "chartreuse": chartreuse
-  else if k == "greenyellow": green-yellow
-  else if k == "yellowgreen": yellow-green
-  else if k == "mediumforestgreen": medium-forest-green
-  else if k == "olivedrab": olive-drab
-  else if k == "darkolivegreen": dark-olive-green
-  else if k == "darkseagreen": dark-sea-green
-  else if k == "lime": lime
-  else if k == "darkgreen": dark-green
-  else if k == "limegreen": lime-green
-  else if k == "forestgreen": forest-green
-  else if k == "springgreen": spring-green
-  else if k == "mediumspringgreen": medium-spring-green
-  else if k == "seagreen": sea-green
-  else if k == "mediumseagreen": medium-sea-green
-  else if k == "aquamarine": aquamarine
-  else if k == "lightgreen": light-green
-  else if k == "palegreen": pale-green
-  else if k == "mediumaquamarine": medium-aquamarine
-  else if k == "turquoise": turquoise
-  else if k == "lightseagreen": light-sea-green
-  else if k == "mediumturquoise": medium-turquoise
-  else if k == "honeydew": honeydew
-  else if k == "mintcream": mint-cream
-  else if k == "royalblue": royal-blue
-  else if k == "dodgerblue": dodger-blue
-  else if k == "deepskyblue": deep-sky-blue
-  else if k == "cornflowerblue": cornflower-blue
-  else if k == "steelblue": steel-blue
-  else if k == "lightskyblue": light-sky-blue
-  else if k == "darkturquoise": dark-turquoise
-  else if k == "cyan": cyan
-  else if k == "aqua": aqua
-  else if k == "darkcyan": dark-cyan
-  else if k == "teal": teal
-  else if k == "skyblue": sky-blue
-  else if k == "cadetblue": cadet-blue
-  else if (k == "darkslategray") or (k == "darkslategrey"): dark-slate-gray
-  else if (k == "lightslategray") or (k == "lightslategrey"): light-slate-gray
-  else if (k == "slategray") or (k == "slategrey"): slate-gray
-  else if k == "lightsteelblue": light-steel-blue
-  else if k == "lightblue": light-blue
-  else if k == "powderblue": powder-blue
-  else if k == "paleturquoise": pale-turquoise
-  else if k == "lightcyan": light-cyan
-  else if k == "aliceblue": alice-blue
-  else if k == "azure": azure
-  else if k == "mediumblue": medium-blue
-  else if k == "darkblue": dark-blue
-  else if k == "midnightblue": midnight-blue
-  else if k == "navy": navy
-  else if k == "blue": blue
-  else if k == "indigo": indigo
-  else if k == "blueviolet": blue-violet
-  else if k == "mediumslateblue": medium-slate-blue
-  else if k == "slateblue": slate-blue
-  else if k == "purple": purple
-  else if k == "darkslateblue": dark-slate-blue
-  else if k == "darkviolet": dark-violet
-  else if k == "darkorchid": dark-orchid
-  else if k == "mediumpurple": medium-purple
-  else if k == "mediumorchid": medium-orchid
-  else if k == "magenta": magenta
-  else if k == "fuchsia": fuchsia
-  else if k == "darkmagenta": dark-magenta
-  else if k == "violet": violet
-  else if k == "plum": plum
-  else if k == "lavender": lavender
-  else if k == "thistle": thistle
-  else if k == "ghostwhite": ghost-white
-  else if k == "white": white
-  else if k == "whitesmoke": white-smoke
-  else if k == "gainsboro": gainsboro
-  else if (k == "lightgray") or (k == "lightgrey"): light-gray
-  else if k == "silver": silver
-  else if (k == "gray") or (k == "grey"): gray
-  else if (k == "darkgray") or (k == "darkgrey"): dark-gray
-  else if (k == "dimgray") or (k == "dimgrey"): dim-gray
-  else if k == "black": black
-  else if k == "transparent": transparent
-  else if k == "rebeccapurple": rebecca-purple
-  else: raise("Unknown color name: " + name)
+  if name == "black": black
+  else if name == "white": white
+  else if name == "red": red
+  else if name == "blue": blue
+  else if name == "green": green
+  else if name == "yellow": yellow
+  else if name == "transparent": transparent
+  else if name == "orange": orange
+  else if name == "purple": purple
+  else if name == "crimson": crimson
+  else if name == "midnightblue": midnight-blue
+  else if name == "navy": navy
+  else if name == "gray": gray
+  else if name == "grey": gray
+  else if name == "gold": gold
+  else if name == "pink": pink
+  else if name == "cyan": cyan
+  else if name == "brown": brown
+  else:
+    k = string-replace(string-replace(string-to-lower(name), " ", ""), "-", "")
+    if k == "": raise("Unknown color name: " + name)
+    else if string-char-at(k, 0) == "a":
+      if k == "antiquewhite": antique-white
+      else if k == "aquamarine": aquamarine
+      else if k == "aqua": aqua
+      else if k == "aliceblue": alice-blue
+      else if k == "azure": azure
+      else: raise("Unknown color name: " + name)
+      end
+    else if string-char-at(k, 0) == "b":
+      if k == "brown": brown
+      else if k == "burlywood": burlywood
+      else if k == "bisque": bisque
+      else if k == "blanchedalmond": blanched-almond
+      else if k == "beige": beige
+      else if k == "blue": blue
+      else if k == "blueviolet": blue-violet
+      else if k == "black": black
+      else: raise("Unknown color name: " + name)
+      end
+    else if string-char-at(k, 0) == "c":
+      if k == "crimson": crimson
+      else if k == "chocolate": chocolate
+      else if k == "coral": coral
+      else if k == "cornsilk": cornsilk
+      else if k == "chartreuse": chartreuse
+      else if k == "cornflowerblue": cornflower-blue
+      else if k == "cyan": cyan
+      else if k == "cadetblue": cadet-blue
+      else: raise("Unknown color name: " + name)
+      end
+    else if string-char-at(k, 0) == "d":
+      if k == "darkred": dark-red
+      else if k == "deeppink": deep-pink
+      else if k == "darkorange": dark-orange
+      else if k == "darkgoldenrod": dark-goldenrod
+      else if k == "darksalmon": dark-salmon
+      else if k == "darkkhaki": dark-khaki
+      else if k == "darkolivegreen": dark-olive-green
+      else if k == "darkseagreen": dark-sea-green
+      else if k == "darkgreen": dark-green
+      else if k == "dodgerblue": dodger-blue
+      else if k == "deepskyblue": deep-sky-blue
+      else if k == "darkturquoise": dark-turquoise
+      else if k == "darkcyan": dark-cyan
+      else if k == "darkslategray": dark-slate-gray
+      else if k == "darkslategrey": dark-slate-gray
+      else if k == "darkblue": dark-blue
+      else if k == "darkslateblue": dark-slate-blue
+      else if k == "darkviolet": dark-violet
+      else if k == "darkorchid": dark-orchid
+      else if k == "darkmagenta": dark-magenta
+      else if k == "darkgray": dark-gray
+      else if k == "darkgrey": dark-gray
+      else if k == "dimgray": dim-gray
+      else if k == "dimgrey": dim-gray
+      else: raise("Unknown color name: " + name)
+      end
+    else if string-char-at(k, 0) == "f":
+      if k == "firebrick": fire-brick
+      else if k == "floralwhite": floral-white
+      else if k == "forestgreen": forest-green
+      else if k == "fuchsia": fuchsia
+      else: raise("Unknown color name: " + name)
+      end
+    else if string-char-at(k, 0) == "g":
+      if k == "goldenrod": goldenrod
+      else if k == "gold": gold
+      else if k == "green": green
+      else if k == "greenyellow": green-yellow
+      else if k == "ghostwhite": ghost-white
+      else if k == "gainsboro": gainsboro
+      else if k == "gray": gray
+      else if k == "grey": gray
+      else: raise("Unknown color name: " + name)
+      end
+    else if string-char-at(k, 0) == "h":
+      if k == "hotpink": hot-pink
+      else if k == "honeydew": honeydew
+      else: raise("Unknown color name: " + name)
+      end
+    else if string-char-at(k, 0) == "i":
+      if k == "indianred": indian-red
+      else if k == "ivory": ivory
+      else if k == "indigo": indigo
+      else: raise("Unknown color name: " + name)
+      end
+    else if string-char-at(k, 0) == "k":
+      if k == "khaki": khaki
+      else: raise("Unknown color name: " + name)
+      end
+    else if string-char-at(k, 0) == "l":
+      if k == "lightcoral": light-coral
+      else if k == "lightpink": light-pink
+      else if k == "lavenderblush": lavender-blush
+      else if k == "lightsalmon": light-salmon
+      else if k == "lemonchiffon": lemon-chiffon
+      else if k == "lightgoldenrodyellow": light-goldenrod-yellow
+      else if k == "linen": linen
+      else if k == "lightyellow": light-yellow
+      else if k == "lawngreen": lawn-green
+      else if k == "lime": lime
+      else if k == "limegreen": lime-green
+      else if k == "lightgreen": light-green
+      else if k == "lightseagreen": light-sea-green
+      else if k == "lightskyblue": light-sky-blue
+      else if k == "lightslategray": light-slate-gray
+      else if k == "lightslategrey": light-slate-gray
+      else if k == "lightsteelblue": light-steel-blue
+      else if k == "lightblue": light-blue
+      else if k == "lightcyan": light-cyan
+      else if k == "lavender": lavender
+      else if k == "lightgray": light-gray
+      else if k == "lightgrey": light-gray
+      else: raise("Unknown color name: " + name)
+      end
+    else if string-char-at(k, 0) == "m":
+      if k == "maroon": maroon
+      else if k == "mediumvioletred": medium-violet-red
+      else if k == "moccasin": moccasin
+      else if k == "mediumgoldenrod": medium-goldenrod
+      else if k == "mistyrose": misty-rose
+      else if k == "mediumforestgreen": medium-forest-green
+      else if k == "mediumspringgreen": medium-spring-green
+      else if k == "mediumseagreen": medium-sea-green
+      else if k == "mediumaquamarine": medium-aquamarine
+      else if k == "mediumturquoise": medium-turquoise
+      else if k == "mintcream": mint-cream
+      else if k == "mediumblue": medium-blue
+      else if k == "midnightblue": midnight-blue
+      else if k == "mediumslateblue": medium-slate-blue
+      else if k == "mediumpurple": medium-purple
+      else if k == "mediumorchid": medium-orchid
+      else if k == "magenta": magenta
+      else: raise("Unknown color name: " + name)
+      end
+    else if string-char-at(k, 0) == "n":
+      if k == "navajowhite": navajo-white
+      else if k == "navy": navy
+      else: raise("Unknown color name: " + name)
+      end
+    else if string-char-at(k, 0) == "o":
+      if k == "orange": orange
+      else if k == "orangered": orange-red
+      else if k == "orchid": orchid
+      else if k == "olive": olive
+      else if k == "oldlace": old-lace
+      else if k == "olivedrab": olive-drab
+      else: raise("Unknown color name: " + name)
+      end
+    else if string-char-at(k, 0) == "p":
+      if k == "palevioletred": pale-violet-red
+      else if k == "pink": pink
+      else if k == "peru": peru
+      else if k == "peachpuff": peach-puff
+      else if k == "palegoldenrod": pale-goldenrod
+      else if k == "papayawhip": papaya-whip
+      else if k == "palegreen": pale-green
+      else if k == "powderblue": powder-blue
+      else if k == "paleturquoise": pale-turquoise
+      else if k == "purple": purple
+      else if k == "plum": plum
+      else: raise("Unknown color name: " + name)
+      end
+    else if string-char-at(k, 0) == "r":
+      if k == "red": red
+      else if k == "rosybrown": rosy-brown
+      else if k == "royalblue": royal-blue
+      else if k == "rebeccapurple": rebecca-purple
+      else: raise("Unknown color name: " + name)
+      end
+    else if string-char-at(k, 0) == "s":
+      if k == "snow": snow
+      else if k == "saddlebrown": saddle-brown
+      else if k == "sienna": sienna
+      else if k == "salmon": salmon
+      else if k == "sandybrown": sandy-brown
+      else if k == "seashell": seashell
+      else if k == "springgreen": spring-green
+      else if k == "seagreen": sea-green
+      else if k == "steelblue": steel-blue
+      else if k == "skyblue": sky-blue
+      else if k == "slategray": slate-gray
+      else if k == "slategrey": slate-gray
+      else if k == "slateblue": slate-blue
+      else if k == "silver": silver
+      else: raise("Unknown color name: " + name)
+      end
+    else if string-char-at(k, 0) == "t":
+      if k == "tomato": tomato
+      else if k == "tan": tan
+      else if k == "turquoise": turquoise
+      else if k == "teal": teal
+      else if k == "thistle": thistle
+      else if k == "transparent": transparent
+      else: raise("Unknown color name: " + name)
+      end
+    else if string-char-at(k, 0) == "v":
+      if k == "violetred": violet-red
+      else if k == "violet": violet
+      else: raise("Unknown color name: " + name)
+      end
+    else if string-char-at(k, 0) == "w":
+      if k == "wheat": wheat
+      else if k == "white": white
+      else if k == "whitesmoke": white-smoke
+      else: raise("Unknown color name: " + name)
+      end
+    else if string-char-at(k, 0) == "y":
+      if k == "yellow": yellow
+      else if k == "yellowgreen": yellow-green
+      else: raise("Unknown color name: " + name)
+      end
+    else: raise("Unknown color name: " + name)
+    end
   end
 end
-
 fun name-to-color(name :: String) -> Option<Color>:
   prim-try-catch(
     lam() -> Option<Color>: some(color-named(name)) end,

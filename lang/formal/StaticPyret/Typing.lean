@@ -2163,12 +2163,20 @@ theorem hasTypeArgs_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
   | _, _, _, _, [], [], .nil => .nil
   | _, _, _, _, _ :: _, _ :: _, .cons h hs => .cons (hasType_storeExt hext h) (hasTypeArgs_storeExt hext hs)
 
-def WfDefs (Δ : Adts) (D : Defs) : Prop :=
+def WfDefsAt (Δ : Adts) (D : Defs) (ST : StoreTy) : Prop :=
   ∀ d ∈ D,
     isVal d.body = true ∧
     freeFrom 0 0 0 d.ty = true ∧
     WfTy Δ 0 [] [] d.ty = true ∧
-    HasType Δ D [] 0 [] [] [] d.body d.ty
+    HasType Δ D ST 0 [] [] [] d.body d.ty
+
+def WfDefs (Δ : Adts) (D : Defs) : Prop := WfDefsAt Δ D []
+
+theorem wfDefsAt_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
+    (hext : StoreTyExt ST ST') (h : WfDefsAt Δ D ST) : WfDefsAt Δ D ST' :=
+  fun d hd =>
+    let hd' := h d hd
+    ⟨hd'.1, hd'.2.1, hd'.2.2.1, hasType_storeExt hext hd'.2.2.2⟩
 
 def WfProgram (p : Program) : Prop :=
   WfAdts p.adts ∧

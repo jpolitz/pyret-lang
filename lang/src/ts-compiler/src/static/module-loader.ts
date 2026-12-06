@@ -30,7 +30,7 @@ export type ResolvedModuleSpec =
       readonly localPath?: string;
     };
 
-const STATIC_CACHE_VERSION = 'static-v2-p6-7';
+const STATIC_CACHE_VERSION = 'static-v2-p7-1';
 
 function isNodeRuntime(): boolean {
   return typeof process !== 'undefined' && Boolean(process.versions && process.versions.node);
@@ -322,9 +322,13 @@ export function resolveModuleImport(
     const [baseUrl, relPath] = args;
     const normBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
     let remoteUrl = `${normBase}${relPath}`;
-    try {
-      remoteUrl = new URL(relPath, normBase).toString();
-    } catch (_e) {}
+    if (baseUrl.startsWith('/') && !baseUrl.startsWith('//')) {
+      remoteUrl = posixNormalize(`${normBase}${relPath}`);
+    } else {
+      try {
+        remoteUrl = new URL(relPath, normBase).toString();
+      } catch (_e) {}
+    }
 
     if (urlMode !== 'all-remote') {
       const joinedPosix = posixNormalize(`${effDir}/${relPath}`);
@@ -357,7 +361,7 @@ export function resolveModuleImport(
     return {
       kind: 'user',
       canonicalKey: remoteUrl,
-      baseDir: new URL('.', remoteUrl).toString(),
+      baseDir: /^https?:\/\//i.test(remoteUrl) ? new URL('.', remoteUrl).toString() : posixDirname(remoteUrl),
       uri: remoteUrl,
       source: src,
     };
@@ -426,7 +430,7 @@ export function checkStaticModeGate(
 }
 
 export interface CachedStaticBuild {
-  readonly program: CoreProgram;
+  readonly program: any;
   readonly jsCode: string;
   readonly hasCheckLog: boolean;
 }
@@ -445,16 +449,16 @@ interface CacheManifest {
   readonly hasCheckLog: boolean;
 }
 
-function serializeIr(p: CoreProgram): string {
+function serializeIr(p: any): string {
   return JSON.stringify(p, (_k, v) => (typeof v === 'bigint' ? { __bi: v.toString() } : v));
 }
 
-function deserializeIr(s: string): CoreProgram {
+function deserializeIr(s: string): any {
   return JSON.parse(s, (_k, v) =>
     v && typeof v === 'object' && typeof v.__bi === 'string' && Object.keys(v).length === 1
       ? BigInt(v.__bi)
       : v
-  ) as CoreProgram;
+  );
 }
 
 let cachedEffectiveVersion: string | undefined = undefined;
@@ -542,7 +546,7 @@ export function saveCachedBuild(
   flagsKey: string,
   localPaths: readonly string[],
   hasRemoteDeps: boolean,
-  program: CoreProgram,
+  program: any,
   jsCode: string,
   hasCheckLog: boolean
 ): void {

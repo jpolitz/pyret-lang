@@ -11890,8 +11890,8 @@ private theorem catchPayload_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
   | some _, hpay => hpay.2
 
 set_option maxHeartbeats 2000000 in
-theorem preservation_step {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {alloc alloc' : Nat} {e e' : Expr} {T : Ty}
-    (hwfAdts : WfAdts Δ) (hwfDefs : WfDefs Δ D)
+theorem preservation_step_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {alloc alloc' : Nat} {e e' : Expr} {T : Ty}
+    (hwfAdts : WfAdts Δ) (hwfDefs : WfDefsAt Δ D ST)
     (hwt : WellTypedStore Δ D ST σ)
     (ht : HasType Δ D ST 0 [] [] [] e T)
     (hs : Step Δ D σ alloc e σ' alloc' (.step e')) :
@@ -11939,7 +11939,7 @@ theorem preservation_step {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store}
     cases hs0 with
     | s_gvar hd' =>
       rw [hd] at hd'; cases hd'
-      exact ⟨ST, storeTyExt_refl ST, hwt, hasType_storeExt (storeTyExt_empty ST) (hwfDefs d (List.mem_of_getElem? hd)).2.2.2⟩
+      exact ⟨ST, storeTyExt_refl ST, hwt, (hwfDefs d (List.mem_of_getElem? hd)).2.2.2⟩
   case t_lit_num => intros; rename_i hs0; cases hs0
   case t_lit_str => intros; rename_i hs0; cases hs0
   case t_lit_bool => intros; rename_i hs0; cases hs0
@@ -12900,6 +12900,33 @@ theorem preservation_step {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store}
   case cons => intros; trivial
   exact h
 
+theorem preservation_step {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {alloc alloc' : Nat} {e e' : Expr} {T : Ty}
+    (hwfAdts : WfAdts Δ) (hwfDefs : WfDefs Δ D)
+    (hwt : WellTypedStore Δ D ST σ)
+    (ht : HasType Δ D ST 0 [] [] [] e T)
+    (hs : Step Δ D σ alloc e σ' alloc' (.step e')) :
+    ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σ' ∧ HasType Δ D ST' 0 [] [] [] e' T :=
+  preservation_step_at hwfAdts (wfDefsAt_storeExt (storeTyExt_empty ST) hwfDefs) hwt ht hs
+
+theorem preservation_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {alloc alloc' : Nat}
+    {e : Expr} {out : StepOutcome} {T : Ty}
+    (hwfAdts : WfAdts Δ) (hwfDefs : WfDefsAt Δ D ST)
+    (hwt : WellTypedStore Δ D ST σ)
+    (ht : HasType Δ D ST 0 [] [] [] e T)
+    (hs : Step Δ D σ alloc e σ' alloc' out) :
+    ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σ' ∧
+      match out with
+      | .step e' => HasType Δ D ST' 0 [] [] [] e' T
+      | .err _ optV =>
+        match optV with
+        | none => True
+        | some v => isVal v = true ∧ HasType Δ D ST' 0 [] [] [] v .top := by
+  cases out with
+  | step e' => exact preservation_step_at hwfAdts hwfDefs hwt ht hs
+  | err _ optV =>
+    obtain ⟨ST', hExt, hwt', hpay⟩ := preservation_err hwt ht hs
+    exact ⟨ST', hExt, hwt', by cases optV <;> exact hpay⟩
+
 theorem preservation {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {alloc alloc' : Nat}
     {e : Expr} {out : StepOutcome} {T : Ty}
     (hwfAdts : WfAdts Δ) (hwfDefs : WfDefs Δ D)
@@ -12912,16 +12939,12 @@ theorem preservation {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {all
       | .err _ optV =>
         match optV with
         | none => True
-        | some v => isVal v = true ∧ HasType Δ D ST' 0 [] [] [] v .top := by
-  cases out with
-  | step e' => exact preservation_step hwfAdts hwfDefs hwt ht hs
-  | err _ optV =>
-    obtain ⟨ST', hExt, hwt', hpay⟩ := preservation_err hwt ht hs
-    exact ⟨ST', hExt, hwt', by cases optV <;> exact hpay⟩
+        | some v => isVal v = true ∧ HasType Δ D ST' 0 [] [] [] v .top :=
+  preservation_at hwfAdts (wfDefsAt_storeExt (storeTyExt_empty ST) hwfDefs) hwt ht hs
 
 set_option maxHeartbeats 800000 in
-theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat) {e : Expr} {T : Ty}
-    (hwfAdts : WfAdts Δ) (hwfDefs : WfDefs Δ D)
+theorem progress_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat) {e : Expr} {T : Ty}
+    (hwfAdts : WfAdts Δ) (hwfDefs : WfDefsAt Δ D ST)
     (hwt : WellTypedStore Δ D ST σ)
     (ht : HasType Δ D ST 0 [] [] [] e T) :
     isVal e = true ∨ ∃ σ' alloc' out, Step Δ D σ alloc e σ' alloc' out := by
@@ -14011,5 +14034,12 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
   case nil => intros; trivial
   case cons => intros; trivial
   exact h
+
+theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat) {e : Expr} {T : Ty}
+    (hwfAdts : WfAdts Δ) (hwfDefs : WfDefs Δ D)
+    (hwt : WellTypedStore Δ D ST σ)
+    (ht : HasType Δ D ST 0 [] [] [] e T) :
+    isVal e = true ∨ ∃ σ' alloc' out, Step Δ D σ alloc e σ' alloc' out :=
+  progress_at alloc hwfAdts (wfDefsAt_storeExt (storeTyExt_empty ST) hwfDefs) hwt ht
 
 end StaticPyret

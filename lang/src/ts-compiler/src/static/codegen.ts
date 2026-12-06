@@ -1,4 +1,4 @@
-import { AdtDecl, CoreProgram, Expr, FixSig, NumVal, PrimName } from './ir';
+import { AdtDecl, CoreModuleDAG, CoreModuleUnit, CoreProgram, Expr, FixSig, NumVal, PrimName } from './ir';
 
 const PAUSABLE_PRIMS: ReadonlySet<PrimName> = new Set<PrimName>([
   'io-input',
@@ -405,13 +405,12 @@ function collectFreeBvars(root: Expr, initDepth: number, adts: readonly AdtDecl[
   }
 }
 
-export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions): string {
+function createCodegenContext(adts: readonly AdtDecl[]) {
   const hoistedDecls: string[] = [];
   const litInits: string[] = [];
   const litMap = new Map<string, string>();
   let nextFnId = 0;
   let nextLitId = 0;
-  const adts = program.adts;
 
   function internNumLit(nv: NumVal): string {
     if (
@@ -1182,11 +1181,10 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
     if (!hasCalls && !hasJumps) {
       lines.push(`  return ${execName}(${paramVars.join(', ')});`);
     } else {
-      lines.push(`  return ${execName}(0, undefined${paramVars.length > 0 ? ', ' + paramVars.join(', ') : ''});`);
+      lines.push(`  return ${execName}(0, undefined, null${paramVars.length > 0 ? ', ' + paramVars.join(', ') : ''});`);
     }
     lines.push(`}`);
 
-    const resumeUnpack = allLocals.map((_, i) => `$l[${i}]`);
     if (!hasCalls && !hasJumps) {
       lines.push(`function ${resumeName}($fr) {`);
       if (paramCount > 0) {
@@ -1205,13 +1203,18 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
       lines.push(`}`);
     } else {
       lines.push(`function ${resumeName}($fr, $ans) {`);
-      if (allLocals.length > 0) {
-        lines.push(`  const $l = $fr.l;`);
-      }
-      lines.push(`  return ${execName}($fr.pc, $ans${allLocals.length > 0 ? ', ' + resumeUnpack.join(', ') : ''});`);
+      lines.push(`  return ${execName}($fr.pc, $ans, $fr.l);`);
       lines.push(`}`);
 
-      lines.push(`function ${execName}($pc, $ans${allLocals.length > 0 ? ', ' + allLocals.join(', ') : ''}) {`);
+      lines.push(`function ${execName}($pc, $ans, $saved${paramVars.length > 0 ? ', ' + paramVars.join(', ') : ''}) {`);
+      if (extraLocals.length > 0) {
+        lines.push(`  let ${extraLocals.join(', ')};`);
+      }
+      if (allLocals.length > 0) {
+        lines.push(`  if ($saved !== null) {`);
+        lines.push(`    ${allLocals.map((v, i) => `${v} = $saved[${i}];`).join(' ')}`);
+        lines.push(`  }`);
+      }
       const resumeTargets = new Map<number, string>();
       for (const blk of blocks) {
         for (const st of blk) {
@@ -1483,6 +1486,18 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
     return `${wrapperUnit.entryName}()`;
   }
 
+  return {
+    hoistedDecls,
+    litInits,
+    buildFunctionUnit,
+    compileClosedValueExpr,
+  };
+}
+
+export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions): string {
+  const adts = program.adts;
+  const ctx = createCodegenContext(adts);
+
   const adtMetaJson = adts.map((a) => ({
     name: a.name,
     variants: a.variants.map((v) => ({ name: v.name, isSingleton: v.isSingleton })),
@@ -1490,7 +1505,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
 
   const defAssigns: string[] = [];
   for (let i = 0; i < program.defs.length; i++) {
-    const rhs = compileClosedValueExpr(program.defs[i].body, i);
+    const rhs = ctx.compileClosedValueExpr(program.defs[i].body, i);
     defAssigns.push(`$defs[${i}] = ${rhs};`);
     const dispName = cleanFnName(program.defs[i].name);
     if (dispName !== undefined) {
@@ -1498,7 +1513,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
     }
   }
 
-  const mainUnit = buildFunctionUnit('$main', 0, program.main, []);
+  const mainUnit = ctx.buildFunctionUnit('$main', 0, program.main, []);
 
   const out: string[] = [];
   out.push('(function($rt) {');
@@ -1507,12 +1522,12 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
   out.push('const $prims = $rt.prims;');
   out.push(`const $adts = ${JSON.stringify(adtMetaJson)};`);
   out.push('const $singletons = $rt.initAdtSingletons($adts);');
-  if (litInits.length > 0) {
-    out.push(litInits.join('\n'));
+  if (ctx.litInits.length > 0) {
+    out.push(ctx.litInits.join('\n'));
   }
   out.push(`const $defs = new Array(${program.defs.length});`);
-  if (hoistedDecls.length > 0) {
-    out.push(hoistedDecls.join('\n'));
+  if (ctx.hoistedDecls.length > 0) {
+    out.push(ctx.hoistedDecls.join('\n'));
   }
   out.push(mainUnit.code);
   if (defAssigns.length > 0) {
@@ -1524,7 +1539,159 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
   return out.join('\n');
 }
 
+export function compileModuleUnitToJS(unit: CoreModuleUnit, priorAdts: readonly AdtDecl[] = []): string {
+  const allAdts = priorAdts.length > 0 ? [...priorAdts, ...unit.adts] : unit.adts;
+  const ctx = createCodegenContext(allAdts);
+
+  const unitAdtMetaJson = unit.adts.map((a) => ({
+    name: a.name,
+    variants: a.variants.map((v) => ({ name: v.name, isSingleton: v.isSingleton })),
+  }));
+
+  const funAssigns: string[] = [];
+  const valSlots: number[] = [];
+  const valFnNames: string[] = [];
+  let curDefIdx = unit.baseDefs;
+
+  for (const decl of unit.decls) {
+    if (decl.tag === 'fun-group') {
+      for (const d of decl.defs) {
+        const defIdx = curDefIdx++;
+        const rhs = ctx.compileClosedValueExpr(d.body, defIdx);
+        funAssigns.push(`$defs[${defIdx}] = ${rhs};`);
+        const dispName = cleanFnName(d.name);
+        if (dispName !== undefined) {
+          funAssigns.push(`if (typeof $defs[${defIdx}] === "function" && !$defs[${defIdx}].$name) { $defs[${defIdx}].$name = ${escapeJsString(dispName)}; }`);
+        }
+      }
+    } else {
+      const defIdx = curDefIdx++;
+      const unitFn = ctx.buildFunctionUnit(`$val_${defIdx}`, 0, decl.init, []);
+      ctx.hoistedDecls.push(unitFn.code);
+      valSlots.push(defIdx);
+      valFnNames.push(unitFn.entryName);
+    }
+  }
+
+  let mainEntryName: string | undefined = undefined;
+  if (unit.main !== undefined) {
+    const mainUnit = ctx.buildFunctionUnit('$main', 0, unit.main, []);
+    ctx.hoistedDecls.push(mainUnit.code);
+    mainEntryName = mainUnit.entryName;
+  }
+
+  const out: string[] = [];
+  out.push('(function($rt) {');
+  out.push('const $SUSPEND = $rt.SUSPEND;');
+  out.push('const $NOTHING = $rt.NOTHING;');
+  out.push('const $prims = $rt.prims;');
+  out.push('const $adts = $rt.adts;');
+  out.push('const $singletons = $rt.singletons;');
+  out.push('const $defs = $rt.g;');
+  out.push(`const $modAdts = ${JSON.stringify(unitAdtMetaJson)};`);
+  if (ctx.litInits.length > 0) {
+    out.push(ctx.litInits.join('\n'));
+  }
+  if (ctx.hoistedDecls.length > 0) {
+    out.push(ctx.hoistedDecls.join('\n'));
+  }
+  if (valFnNames.length > 0) {
+    out.push(`const $valSlots = [${valSlots.join(', ')}];`);
+    out.push(`const $valFns = [${valFnNames.join(', ')}];`);
+  }
+  if (mainEntryName !== undefined) {
+    out.push('function $mod_done($fr, $ans) { return $ans; }');
+  }
+  out.push('let $inited = false;');
+  out.push('function $mod_entry($fr, $ans) {');
+  out.push('  if (!$inited) {');
+  out.push('    $inited = true;');
+  out.push(`    $rt.registerAdts(${unit.baseAdts}, $modAdts);`);
+  for (const fa of funAssigns) {
+    out.push(`    ${fa}`);
+  }
+  out.push('  }');
+  if (valFnNames.length > 0) {
+    out.push('  let $s = $fr.pc;');
+    out.push('  if ($s > 0) {');
+    out.push('    $defs[$valSlots[$s - 1]] = $ans;');
+    out.push('  }');
+    out.push('  while ($s < $valFns.length) {');
+    out.push('    const $fn = $valFns[$s++];');
+    out.push('    const $v = $fn();');
+    out.push('    if ($v === $SUSPEND) {');
+    out.push('      $rt.unwind.push({ fn: $mod_entry, pc: $s, l: [] });');
+    out.push('      return $SUSPEND;');
+    out.push('    }');
+    out.push('    $defs[$valSlots[$s - 1]] = $v;');
+    out.push('  }');
+  }
+  if (mainEntryName !== undefined) {
+    out.push(`  const $m = ${mainEntryName}();`);
+    out.push('  if ($m === $SUSPEND) {');
+    out.push('    $rt.unwind.push({ fn: $mod_done, pc: 0, l: [] });');
+    out.push('    return $SUSPEND;');
+    out.push('  }');
+    out.push('  return $m;');
+  } else {
+    out.push('  return $NOTHING;');
+  }
+  out.push('}');
+  out.push('return $mod_entry;');
+  out.push('})');
+
+  return out.join('\n');
+}
+
+export function compileModuleDAGToJS(dag: CoreModuleDAG): {
+  readonly jsModules: readonly string[];
+  readonly leafJs: string;
+} {
+  const accAdts: AdtDecl[] = [];
+  const jsModules: string[] = [];
+  for (const m of dag.modules) {
+    jsModules.push(compileModuleUnitToJS(m, accAdts));
+    for (const a of m.adts) accAdts.push(a);
+  }
+  const leafJs = compileModuleUnitToJS(dag.leaf, accAdts);
+  return { jsModules, leafJs };
+}
+
+export function compileStandaloneDAGBundleJs(jsModules: readonly string[], leafJs: string): string {
+  if (jsModules.length === 0) {
+    return leafJs;
+  }
+  const parts: string[] = [];
+  parts.push('(function($rt) {');
+  parts.push('const $steps = [');
+  for (const jm of jsModules) {
+    parts.push(`(${jm})($rt),`);
+  }
+  parts.push(`(${leafJs})($rt)`);
+  parts.push('];');
+  parts.push('function $dag_entry($fr, $ans) {');
+  parts.push('  let $i = $fr.pc;');
+  parts.push('  while ($i < $steps.length - 1) {');
+  parts.push('    const $fn = $steps[$i++];');
+  parts.push('    const $r = $fn({ fn: $fn, pc: 0, l: [] }, undefined);');
+  parts.push('    if ($r === $rt.SUSPEND) {');
+  parts.push('      $rt.unwind.push({ fn: $dag_entry, pc: $i, l: [] });');
+  parts.push('      return $rt.SUSPEND;');
+  parts.push('    }');
+  parts.push('  }');
+  parts.push('  const $last = $steps[$steps.length - 1];');
+  parts.push('  return $last({ fn: $last, pc: 0, l: [] }, undefined);');
+  parts.push('}');
+  parts.push('return $dag_entry;');
+  parts.push('})');
+  return parts.join('\n');
+}
+
+export function compileProgramFactory(jsCode: string): (rt: any) => any {
+  return new Function('return ' + jsCode)();
+}
+
 export function instantiateProgram(jsCode: string, rt: any): any {
-  const factory = new Function('return ' + jsCode)();
+  const factory = compileProgramFactory(jsCode);
   return factory(rt);
 }

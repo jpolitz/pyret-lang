@@ -1,10 +1,18 @@
-import { CanonicalOutcome, CanonicalValue, CoreProgram } from './ir';
+import { CanonicalOutcome, CanonicalValue, CoreModuleDAG, CoreModuleUnit, CoreProgram } from './ir';
 import {
   bitsToFloat,
   decodeCheckResponse,
   decodeEvalResponse,
+  decodeRegisterModuleResponse,
+  encodeCheckDagRequest,
+  encodeCheckLeafRequest,
   encodeCheckRequest,
+  encodeEvalDagRequest,
+  encodeEvalLeafRequest,
   encodeEvalRequest,
+  encodeRegisterModuleRequest,
+  encodeResetModulesRequest,
+  encodeTruncateModulesRequest,
 } from './wire';
 
 export interface WasmCheckerInstance {
@@ -18,10 +26,16 @@ export interface WasmCheckerInstance {
 
 let cachedWasmPromise: Promise<WasmCheckerInstance> | undefined = undefined;
 let cachedWasmInstance: WasmCheckerInstance | undefined = undefined;
+let wasmModuleMutationEpoch = 0;
+
+export function getWasmModuleMutationEpoch(): number {
+  return wasmModuleMutationEpoch;
+}
 
 export function setLeanWasmInstance(mod: WasmCheckerInstance): void {
   cachedWasmInstance = mod;
   cachedWasmPromise = Promise.resolve(mod);
+  wasmModuleMutationEpoch++;
 }
 
 export function getLoadedLeanWasm(): WasmCheckerInstance | undefined {
@@ -91,16 +105,88 @@ export function callLeanWasmRaw(rawReq: string, inst?: WasmCheckerInstance): str
   }
 }
 
-export function checkProgramWasm(prog: CoreProgram, inst?: WasmCheckerInstance): { ok: true } | { ok: false; error: string } {
+function isCoreModuleDAG(p: CoreProgram | CoreModuleDAG): p is CoreModuleDAG {
+  return Boolean(p && typeof p === 'object' && 'leaf' in p && 'modules' in p);
+}
+
+function normalizeDagCompat(dag: CoreModuleDAG): CoreModuleDAG {
+  const anyDag = dag as any;
+  const overrideMain = anyDag.main !== undefined && anyDag.main !== dag.leaf.main ? anyDag.main : dag.leaf.main;
+  const overrideMainTy = anyDag.mainTy !== undefined && anyDag.mainTy !== dag.leaf.mainTy ? anyDag.mainTy : dag.leaf.mainTy;
+  if (overrideMain !== dag.leaf.main || overrideMainTy !== dag.leaf.mainTy) {
+    return {
+      modules: dag.modules,
+      leaf: {
+        ...dag.leaf,
+        main: overrideMain,
+        mainTy: overrideMainTy,
+      },
+    };
+  }
+  return dag;
+}
+
+export function checkProgramWasm(
+  prog: CoreProgram | CoreModuleDAG,
+  inst?: WasmCheckerInstance
+): { ok: true } | { ok: false; error: string } {
+  if (isCoreModuleDAG(prog)) {
+    return checkDagWasm(normalizeDagCompat(prog), inst);
+  }
   const raw = callLeanWasmRaw(encodeCheckRequest(prog), inst);
   return decodeCheckResponse(raw);
 }
 
-export function evalProgramWasm(
-  prog: CoreProgram,
+export function resetModulesWasm(inst?: WasmCheckerInstance): { ok: true } | { ok: false; error: string } {
+  wasmModuleMutationEpoch++;
+  return decodeCheckResponse(callLeanWasmRaw(encodeResetModulesRequest(), inst));
+}
+
+export function truncateModulesWasm(count: number, inst?: WasmCheckerInstance): { ok: true } | { ok: false; error: string } {
+  wasmModuleMutationEpoch++;
+  return decodeCheckResponse(callLeanWasmRaw(encodeTruncateModulesRequest(count), inst));
+}
+
+export function registerModuleWasm(
+  mod: CoreModuleUnit,
+  inst?: WasmCheckerInstance
+): { ok: true; index: number } | { ok: false; error: string } {
+  wasmModuleMutationEpoch++;
+  return decodeRegisterModuleResponse(callLeanWasmRaw(encodeRegisterModuleRequest(mod), inst));
+}
+
+export function checkLeafWasm(leaf: CoreModuleUnit, inst?: WasmCheckerInstance): { ok: true } | { ok: false; error: string } {
+  return decodeCheckResponse(callLeanWasmRaw(encodeCheckLeafRequest(leaf), inst));
+}
+
+export function evalLeafWasm(
+  leaf: CoreModuleUnit,
   fuel: number = 200000,
   inst?: WasmCheckerInstance
 ): { kind: 'done'; outcome: CanonicalOutcome } | { kind: 'out-of-fuel' } | { kind: 'error'; message: string } {
+  return decodeEvalResponse(callLeanWasmRaw(encodeEvalLeafRequest(leaf, fuel), inst));
+}
+
+export function checkDagWasm(dag: CoreModuleDAG, inst?: WasmCheckerInstance): { ok: true } | { ok: false; error: string } {
+  return decodeCheckResponse(callLeanWasmRaw(encodeCheckDagRequest(dag), inst));
+}
+
+export function evalDagWasm(
+  dag: CoreModuleDAG,
+  fuel: number = 200000,
+  inst?: WasmCheckerInstance
+): { kind: 'done'; outcome: CanonicalOutcome } | { kind: 'out-of-fuel' } | { kind: 'error'; message: string } {
+  return decodeEvalResponse(callLeanWasmRaw(encodeEvalDagRequest(dag, fuel), inst));
+}
+
+export function evalProgramWasm(
+  prog: CoreProgram | CoreModuleDAG,
+  fuel: number = 200000,
+  inst?: WasmCheckerInstance
+): { kind: 'done'; outcome: CanonicalOutcome } | { kind: 'out-of-fuel' } | { kind: 'error'; message: string } {
+  if (isCoreModuleDAG(prog)) {
+    return evalDagWasm(normalizeDagCompat(prog), fuel, inst);
+  }
   const raw = callLeanWasmRaw(encodeEvalRequest(prog, fuel), inst);
   return decodeEvalResponse(raw);
 }
@@ -123,15 +209,32 @@ export function callSpCliRaw(rawReq: string): string {
   return String(res.stdout).trim();
 }
 
-export function checkProgramCli(prog: CoreProgram): { ok: true } | { ok: false; error: string } {
+export function checkProgramCli(prog: CoreProgram | CoreModuleDAG): { ok: true } | { ok: false; error: string } {
+  if (isCoreModuleDAG(prog)) {
+    return checkDagCli(normalizeDagCompat(prog));
+  }
   return decodeCheckResponse(callSpCliRaw(encodeCheckRequest(prog)));
 }
 
 export function evalProgramCli(
-  prog: CoreProgram,
+  prog: CoreProgram | CoreModuleDAG,
   fuel: number = 200000
 ): { kind: 'done'; outcome: CanonicalOutcome } | { kind: 'out-of-fuel' } | { kind: 'error'; message: string } {
+  if (isCoreModuleDAG(prog)) {
+    return evalDagCli(normalizeDagCompat(prog), fuel);
+  }
   return decodeEvalResponse(callSpCliRaw(encodeEvalRequest(prog, fuel)));
+}
+
+export function checkDagCli(dag: CoreModuleDAG): { ok: true } | { ok: false; error: string } {
+  return decodeCheckResponse(callSpCliRaw(encodeCheckDagRequest(dag)));
+}
+
+export function evalDagCli(
+  dag: CoreModuleDAG,
+  fuel: number = 200000
+): { kind: 'done'; outcome: CanonicalOutcome } | { kind: 'out-of-fuel' } | { kind: 'error'; message: string } {
+  return decodeEvalResponse(callSpCliRaw(encodeEvalDagRequest(dag, fuel)));
 }
 
 export function outcomesMatch(a: CanonicalOutcome, b: CanonicalOutcome): boolean {

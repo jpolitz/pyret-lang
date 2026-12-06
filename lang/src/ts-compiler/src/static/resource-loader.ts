@@ -305,12 +305,14 @@ export function fetchCsvSourceSync(
   if (typeof process !== 'undefined' && process.versions && process.versions.node) {
     const fsMod = require('fs');
     const pathMod = require('path');
-    if (/^https?:\/\//i.test(target)) {
+    if (/^https?:\/\//i.test(target) || (target.startsWith('/') && !fsMod.existsSync(target))) {
       if (urlFileMode !== 'all-remote') {
         let pathname = target;
-        try {
-          pathname = new URL(target).pathname;
-        } catch (_e) {}
+        if (/^https?:\/\//i.test(target)) {
+          try {
+            pathname = new URL(target).pathname;
+          } catch (_e) {}
+        }
         const relRoot = pathname.replace(/^\/+/, '');
         const bDir = baseDir || process.cwd();
         const cands: string[] = [];

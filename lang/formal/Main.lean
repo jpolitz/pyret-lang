@@ -6,7 +6,7 @@ def main (args : List String) : IO UInt32 := do
     | [] => do
       let stdin ← IO.getStdin
       stdin.readToEnd
-  let resp := StaticPyret.handleRequest input
+  let resp ← StaticPyret.handleRequestIO input
   let stdout ← IO.getStdout
   stdout.putStrLn resp
   stdout.flush

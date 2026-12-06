@@ -1,10 +1,31 @@
 import { jsnums } from '../interop/js-numbers';
-import { compileProgramToJS, instantiateProgram } from './codegen';
-import { elaborateSourceWithMeta, InferOptions } from './infer';
-import { CanonicalOutcome, CoreProgram, DynErrTag, Ty } from './ir';
-import { checkProgramCli, checkProgramWasm, getLoadedLeanWasm, initLeanWasm } from './lean-bridge';
+import {
+  compileModuleUnitToJS,
+  compileProgramFactory,
+  compileProgramToJS,
+  compileStandaloneDAGBundleJs,
+  instantiateProgram,
+} from './codegen';
+import {
+  elaborateSourceWithMeta,
+  InferOptions,
+  LegacyCompatIr,
+  SessionCachedModule,
+  StaticModuleSession,
+} from './infer';
+import { AdtDecl, CanonicalOutcome, CoreModuleDAG, CoreProgram, DynErrTag, Ty } from './ir';
+import {
+  checkDagCli,
+  checkLeafWasm,
+  getLoadedLeanWasm,
+  getWasmModuleMutationEpoch,
+  initLeanWasm,
+  registerModuleWasm,
+  resetModulesWasm,
+  truncateModulesWasm,
+} from './lean-bridge';
 import { saveCachedBuild, tryLoadCachedBuild, UrlFileMode } from './module-loader';
-import { encodeProgram } from './wire';
+import { encodeCheckDagRequest } from './wire';
 
 let cachedRuntimeMod: any = undefined;
 
@@ -223,27 +244,81 @@ export interface CompileStaticOptions extends InferOptions {
 }
 
 export interface CompileStaticResult {
-  readonly ir: CoreProgram;
+  readonly dag: CoreModuleDAG;
+  readonly ir: LegacyCompatIr;
   readonly wire: string;
   readonly js: string;
+  readonly leafJs: string;
+  readonly jsModules: readonly string[];
+  readonly jsModuleFactories: readonly ((rt: any) => any)[];
+  readonly leafFactory: (rt: any) => any;
   readonly mainTy: Ty;
   readonly hasCheckLog?: boolean;
 }
 
-function verifyIrWithLean(ir: CoreProgram, skipLeanCheck?: boolean): void {
+let syncedWasmSession: StaticModuleSession | undefined = undefined;
+let syncedWasmModRefs: SessionCachedModule[] = [];
+let syncedWasmEpoch = -1;
+
+function verifyDagWithSessionAndLean(
+  session: StaticModuleSession,
+  dag: CoreModuleDAG,
+  skipLeanCheck?: boolean
+): void {
   if (skipLeanCheck) return;
   const wasmInst = getLoadedLeanWasm();
   if (wasmInst) {
-    const chk = checkProgramWasm(ir, wasmInst);
-    if (!chk.ok) {
-      throw new Error(`Lean IR checker rejected elaborated program: ${chk.error}`);
+    if (syncedWasmSession !== session || syncedWasmEpoch !== getWasmModuleMutationEpoch()) {
+      const r = resetModulesWasm(wasmInst);
+      if (!r.ok) {
+        throw new Error(`Lean IR checker failed to reset modules: ${r.error}`);
+      }
+      syncedWasmSession = session;
+      syncedWasmModRefs = [];
+      syncedWasmEpoch = getWasmModuleMutationEpoch();
+    }
+    let common = 0;
+    const minLen = Math.min(syncedWasmModRefs.length, session.modules.length);
+    while (common < minLen && syncedWasmModRefs[common] === session.modules[common]) {
+      common++;
+    }
+    if (common < syncedWasmModRefs.length) {
+      const tr = truncateModulesWasm(common, wasmInst);
+      if (!tr.ok) {
+        throw new Error(`Lean IR checker failed to truncate modules: ${tr.error}`);
+      }
+      syncedWasmModRefs.length = common;
+      syncedWasmEpoch = getWasmModuleMutationEpoch();
+    }
+    for (let i = common; i < session.modules.length; i++) {
+      const cm = session.modules[i];
+      const reg = registerModuleWasm(cm.unit, wasmInst);
+      syncedWasmEpoch = getWasmModuleMutationEpoch();
+      if (!reg.ok) {
+        throw new Error(`Lean IR checker rejected module '${cm.unit.name}': ${reg.error}`);
+      }
+      cm.wasmRegistered = true;
+      syncedWasmModRefs.push(cm);
+    }
+    const leafChk = checkLeafWasm(dag.leaf, wasmInst);
+    if (!leafChk.ok) {
+      throw new Error(`Lean IR checker rejected elaborated program: ${leafChk.error}`);
     }
   } else if (typeof process !== 'undefined' && process.versions && process.versions.node) {
-    const chk = checkProgramCli(ir);
+    const chk = checkDagCli(dag);
     if (!chk.ok) {
       throw new Error(`Lean IR checker rejected elaborated program: ${chk.error}`);
     }
   }
+}
+
+export function instantiateCompiledStatic(compiled: CompileStaticResult, rt: any): any {
+  const entries = new Array(compiled.jsModuleFactories.length + 1);
+  for (let i = 0; i < compiled.jsModuleFactories.length; i++) {
+    entries[i] = compiled.jsModuleFactories[i](rt);
+  }
+  entries[compiled.jsModuleFactories.length] = compiled.leafFactory(rt);
+  return entries;
 }
 
 export function compileStatic(src: string, opts?: CompileStaticOptions): CompileStaticResult {
@@ -258,11 +333,28 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
       const absEntry = pathMod.resolve(entryFile);
       if (fsMod.existsSync(absEntry)) {
         const cached = tryLoadCachedBuild(cacheDir, absEntry, flagsKey);
-        if (cached) {
+        if (cached && cached.program && cached.program.leaf) {
+          const cachedDag: CoreModuleDAG = {
+            modules: cached.program.modules,
+            leaf: cached.program.leaf,
+          };
+          const bundleFactory = compileProgramFactory(cached.jsCode);
+          Object.defineProperty(cached.program, '__factories', {
+            value: [bundleFactory],
+            enumerable: false,
+            configurable: true,
+          });
           return {
+            dag: cachedDag,
             ir: cached.program,
-            wire: encodeProgram(cached.program),
+            get wire(): string {
+              return encodeCheckDagRequest(cachedDag);
+            },
             js: cached.jsCode,
+            leafJs: cached.jsCode,
+            jsModules: [],
+            jsModuleFactories: [],
+            leafFactory: bundleFactory,
             mainTy: cached.program.mainTy,
             hasCheckLog: cached.hasCheckLog,
           };
@@ -295,10 +387,46 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
       opts?.onResolvedRemoteUrl?.(u, h);
     },
   });
-  const ir = meta.program;
-  verifyIrWithLean(ir, opts?.skipLeanCheck);
-  const wire = encodeProgram(ir);
-  const js = compileProgramToJS(ir);
+
+  const { dag, session, program: ir } = meta;
+  verifyDagWithSessionAndLean(session, dag, opts?.skipLeanCheck);
+
+  const accAdts: AdtDecl[] = [];
+  const jsModules: string[] = [];
+  const jsModuleFactories: ((rt: any) => any)[] = [];
+  for (const cm of session.modules) {
+    if (cm.jsCode === undefined || cm.jsFactory === undefined) {
+      cm.jsCode = compileModuleUnitToJS(cm.unit, accAdts);
+      cm.jsFactory = compileProgramFactory(cm.jsCode);
+    }
+    jsModules.push(cm.jsCode);
+    jsModuleFactories.push(cm.jsFactory);
+    for (const a of cm.unit.adts) accAdts.push(a);
+  }
+  const leafJs = compileModuleUnitToJS(dag.leaf, accAdts);
+  const leafFactory = compileProgramFactory(leafJs);
+  const allFactories = [...jsModuleFactories, leafFactory];
+
+  Object.defineProperty(ir, '__factories', {
+    value: allFactories,
+    enumerable: false,
+    configurable: true,
+  });
+
+  let memoBundleJs: string | undefined = undefined;
+  let memoWire: string | undefined = undefined;
+  const getBundleJs = (): string => {
+    if (memoBundleJs === undefined) {
+      memoBundleJs = compileStandaloneDAGBundleJs(jsModules, leafJs);
+    }
+    return memoBundleJs;
+  };
+  const getWire = (): string => {
+    if (memoWire === undefined) {
+      memoWire = encodeCheckDagRequest(dag);
+    }
+    return memoWire;
+  };
 
   if (
     cacheDir &&
@@ -318,19 +446,32 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
         resolvedLocalPaths,
         sawRemoteUrl,
         ir,
-        js,
+        getBundleJs(),
         meta.hasCheckLog
       );
     } catch (_e) {}
   }
 
   return {
+    dag,
     ir,
-    wire,
-    js,
+    get wire(): string {
+      return getWire();
+    },
+    get js(): string {
+      return getBundleJs();
+    },
+    leafJs,
+    jsModules,
+    jsModuleFactories,
+    leafFactory,
     mainTy: ir.mainTy,
     hasCheckLog: meta.hasCheckLog,
   };
+}
+
+export function compileStaticDAG(src: string, opts?: CompileStaticOptions): CompileStaticResult {
+  return compileStatic(src, opts);
 }
 
 export async function compileStaticFile(
@@ -406,12 +547,32 @@ function resolvePauseScheduleObj(opts?: EvalRuntimeOptions): any {
   return undefined;
 }
 
+function instantiateIrOrJs(ir: CoreProgram | CoreModuleDAG | LegacyCompatIr, rt: any, precompiledJs?: string): any {
+  const attached = ir && (ir as any).__factories;
+  if (Array.isArray(attached)) {
+    return attached.map((f: (r: any) => any) => f(rt));
+  }
+  if (precompiledJs !== undefined) {
+    return instantiateProgram(precompiledJs, rt);
+  }
+  if ('leaf' in ir && 'modules' in ir) {
+    const accAdts: AdtDecl[] = [];
+    const jsMods: string[] = [];
+    for (const m of ir.modules) {
+      jsMods.push(compileModuleUnitToJS(m, accAdts));
+      for (const a of m.adts) accAdts.push(a);
+    }
+    const lf = compileModuleUnitToJS(ir.leaf, accAdts);
+    return instantiateProgram(compileStandaloneDAGBundleJs(jsMods, lf), rt);
+  }
+  return instantiateProgram(compileProgramToJS(ir), rt);
+}
+
 export function evalStaticProgramSync(
-  ir: CoreProgram,
+  ir: CoreProgram | CoreModuleDAG | LegacyCompatIr,
   opts?: EvalRuntimeOptions,
   precompiledJs?: string
 ): EvalProgramResult {
-  const js = precompiledJs ?? compileProgramToJS(ir);
   let capturedStdout = '';
   const outFn = (s: string): void => {
     capturedStdout += s;
@@ -427,7 +588,7 @@ export function evalStaticProgramSync(
     rt.setStdout(outFn);
   }
   const schedObj = resolvePauseScheduleObj(opts);
-  const entry = instantiateProgram(js, rt);
+  const entry = instantiateIrOrJs(ir, rt, precompiledJs);
   try {
     const rawValue = rt.runSync(entry, {
       initialGas: opts?.initialGas,
@@ -478,15 +639,14 @@ export function runCompiledStaticSync(
   compiled: CompileStaticResult,
   opts?: EvalRuntimeOptions
 ): EvalProgramResult {
-  return evalStaticProgramSync(compiled.ir, opts, compiled.js);
+  return evalStaticProgramSync(compiled.ir, opts);
 }
 
 export async function evalStaticProgramAsync(
-  ir: CoreProgram,
+  ir: CoreProgram | CoreModuleDAG | LegacyCompatIr,
   opts?: EvalRuntimeOptions,
   precompiledJs?: string
 ): Promise<EvalProgramResult> {
-  const js = precompiledJs ?? compileProgramToJS(ir);
   let capturedStdout = '';
   const outFn = (s: string): void => {
     capturedStdout += s;
@@ -502,7 +662,7 @@ export async function evalStaticProgramAsync(
     rt.setStdout(outFn);
   }
   const schedObj = resolvePauseScheduleObj(opts);
-  const entry = instantiateProgram(js, rt);
+  const entry = instantiateIrOrJs(ir, rt, precompiledJs);
   try {
     const rawValue = await rt.runAsync(entry, {
       gasPerSlice: opts?.gasPerSlice,
@@ -552,7 +712,7 @@ export async function evalStaticProgramAsync(
 
 export function evalStaticStringSync(src: string, opts?: EvalStaticOptions): EvalStaticResult {
   const compiled = compileStatic(src, opts);
-  const res = evalStaticProgramSync(compiled.ir, opts, compiled.js);
+  const res = evalStaticProgramSync(compiled.ir, opts);
   return {
     ...compiled,
     ...res,
@@ -573,8 +733,8 @@ export async function evalStaticString(src: string, opts?: EvalStaticOptions): P
     opts?.pauseSchedule !== undefined ||
     opts?.pauseScheduleObj !== undefined;
   const res = useAsync
-    ? await evalStaticProgramAsync(compiled.ir, opts, compiled.js)
-    : evalStaticProgramSync(compiled.ir, opts, compiled.js);
+    ? await evalStaticProgramAsync(compiled.ir, opts)
+    : evalStaticProgramSync(compiled.ir, opts);
   return {
     ...compiled,
     ...res,
@@ -647,7 +807,7 @@ export async function runStaticFileCli(
       pauseScheduleObj: sched?.obj,
       async: true,
     };
-    const res = await evalStaticProgramAsync(compiled.ir, runOpts, compiled.js);
+    const res = await evalStaticProgramAsync(compiled.ir, runOpts);
     if (res.checkResults && res.checkResults.message) {
       stdout(res.checkResults.message + '\n');
     }

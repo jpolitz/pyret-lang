@@ -64,8 +64,14 @@
 
     const NOTHING = Object.freeze({ $staticNothing: true });
     const SUSPEND = Object.freeze({ $staticSuspend: true });
+    const RoughnumCtor = jsnums && jsnums.Roughnum ? jsnums.Roughnum : null;
+    const FIX_MIN = -9000000000000000;
+    const FIX_MAX = 9000000000000000;
     let nextAllocId = 1;
     const storeCells = [];
+    const globalDefs = [];
+    const adtsTable = [];
+    const singletonsTable = [];
 
     const errbacks = {
       throwDivByZero: function(msg) {
@@ -780,6 +786,32 @@
         table[a] = row;
       }
       return table;
+    }
+
+    function registerAdts(baseAdts, adtsMeta) {
+      adtsTable.length = baseAdts;
+      singletonsTable.length = baseAdts;
+      for (let i = 0; i < adtsMeta.length; i++) {
+        const a = baseAdts + i;
+        adtsTable[a] = adtsMeta[i];
+        const variants = adtsMeta[i].variants;
+        const row = new Array(variants.length);
+        for (let v = 0; v < variants.length; v++) {
+          if (variants[v].isSingleton) {
+            row[v] = Object.freeze({
+              $adt: a,
+              $var: v,
+              $singleton: true,
+              $name: variants[v].name,
+              $id: 0,
+              fields: [],
+            });
+          } else {
+            row[v] = null;
+          }
+        }
+        singletonsTable[a] = row;
+      }
     }
 
     function mkAdt(adtId, varIdx, fields, adtsMeta) {
@@ -1629,6 +1661,10 @@
     }
 
     function equalAlways(a, b) {
+      if (typeof a === 'number' && typeof b === 'number') return a === b;
+      if (typeof a === 'string' && typeof b === 'string') return a === b;
+      if (typeof a === 'boolean' && typeof b === 'boolean') return a === b;
+      if (a === NOTHING && b === NOTHING) return true;
       syncHooksFromStore();
       return rtStep(
         comparePausable(a, b, 'always', exactNumLeaf, new Set()),
@@ -2603,25 +2639,172 @@
     }
 
     const prims = {
-      'num-add': function(a, b) { return normalizeNum(jsnums.add(a, b, errbacks)); },
-      'num-sub': function(a, b) { return normalizeNum(jsnums.subtract(a, b, errbacks)); },
-      'num-mul': function(a, b) { return normalizeNum(jsnums.multiply(a, b, errbacks)); },
-      'num-div': function(a, b) { return normalizeNum(jsnums.divide(a, b, errbacks)); },
-      'num-lt': function(a, b) { return Boolean(jsnums.lessThan(a, b, errbacks)); },
-      'num-le': function(a, b) { return Boolean(jsnums.lessThanOrEqual(a, b, errbacks)); },
-      'num-gt': function(a, b) { return Boolean(jsnums.greaterThan(a, b, errbacks)); },
-      'num-ge': function(a, b) { return Boolean(jsnums.greaterThanOrEqual(a, b, errbacks)); },
+      'num-add': function(a, b) {
+        if (typeof a === 'number' && typeof b === 'number') {
+          const r = a + b;
+          if (r >= FIX_MIN && r <= FIX_MAX) return r === 0 ? 0 : r;
+        } else if (RoughnumCtor !== null) {
+          const aR = a instanceof RoughnumCtor;
+          const bR = b instanceof RoughnumCtor;
+          if ((aR || bR) && (aR || typeof a === 'number') && (bR || typeof b === 'number')) {
+            const r = (aR ? a.n : a) + (bR ? b.n : b);
+            if (Number.isFinite(r)) return new RoughnumCtor(r);
+          }
+        }
+        return normalizeNum(jsnums.add(a, b, errbacks));
+      },
+      'num-sub': function(a, b) {
+        if (typeof a === 'number' && typeof b === 'number') {
+          const r = a - b;
+          if (r >= FIX_MIN && r <= FIX_MAX) return r === 0 ? 0 : r;
+        } else if (RoughnumCtor !== null) {
+          const aR = a instanceof RoughnumCtor;
+          const bR = b instanceof RoughnumCtor;
+          if ((aR || bR) && (aR || typeof a === 'number') && (bR || typeof b === 'number')) {
+            const r = (aR ? a.n : a) - (bR ? b.n : b);
+            if (Number.isFinite(r)) return new RoughnumCtor(r);
+          }
+        }
+        return normalizeNum(jsnums.subtract(a, b, errbacks));
+      },
+      'num-mul': function(a, b) {
+        if (typeof a === 'number' && typeof b === 'number') {
+          const r = a * b;
+          if (Number.isSafeInteger(r) && r >= FIX_MIN && r <= FIX_MAX) return r === 0 ? 0 : r;
+        } else if (RoughnumCtor !== null) {
+          const aR = a instanceof RoughnumCtor;
+          const bR = b instanceof RoughnumCtor;
+          if (aR && bR) {
+            const r = a.n * b.n;
+            if (Number.isFinite(r)) return new RoughnumCtor(r);
+          } else if (aR && typeof b === 'number') {
+            if (b === 0) return 0;
+            const r = a.n * b;
+            if (Number.isFinite(r)) return new RoughnumCtor(r);
+          } else if (bR && typeof a === 'number') {
+            if (a === 0) return 0;
+            const r = a * b.n;
+            if (Number.isFinite(r)) return new RoughnumCtor(r);
+          }
+        }
+        return normalizeNum(jsnums.multiply(a, b, errbacks));
+      },
+      'num-div': function(a, b) {
+        if (RoughnumCtor !== null) {
+          const aR = a instanceof RoughnumCtor;
+          const bR = b instanceof RoughnumCtor;
+          if (aR && bR && b.n !== 0) {
+            const r = a.n / b.n;
+            if (Number.isFinite(r)) return new RoughnumCtor(r);
+          } else if (aR && typeof b === 'number' && b !== 0) {
+            const r = a.n / b;
+            if (Number.isFinite(r)) return new RoughnumCtor(r);
+          } else if (bR && typeof a === 'number' && b.n !== 0) {
+            if (a === 0) return 0;
+            const r = a / b.n;
+            if (Number.isFinite(r)) return new RoughnumCtor(r);
+          }
+        }
+        return normalizeNum(jsnums.divide(a, b, errbacks));
+      },
+      'num-lt': function(a, b) {
+        if (typeof a === 'number' && typeof b === 'number') return a < b;
+        if (RoughnumCtor !== null) {
+          const aR = a instanceof RoughnumCtor;
+          const bR = b instanceof RoughnumCtor;
+          if ((aR || bR) && (aR || typeof a === 'number') && (bR || typeof b === 'number')) {
+            return (aR ? a.n : a) < (bR ? b.n : b);
+          }
+        }
+        return Boolean(jsnums.lessThan(a, b, errbacks));
+      },
+      'num-le': function(a, b) {
+        if (typeof a === 'number' && typeof b === 'number') return a <= b;
+        if (RoughnumCtor !== null) {
+          const aR = a instanceof RoughnumCtor;
+          const bR = b instanceof RoughnumCtor;
+          if ((aR || bR) && (aR || typeof a === 'number') && (bR || typeof b === 'number')) {
+            return (aR ? a.n : a) <= (bR ? b.n : b);
+          }
+        }
+        return Boolean(jsnums.lessThanOrEqual(a, b, errbacks));
+      },
+      'num-gt': function(a, b) {
+        if (typeof a === 'number' && typeof b === 'number') return a > b;
+        if (RoughnumCtor !== null) {
+          const aR = a instanceof RoughnumCtor;
+          const bR = b instanceof RoughnumCtor;
+          if ((aR || bR) && (aR || typeof a === 'number') && (bR || typeof b === 'number')) {
+            return (aR ? a.n : a) > (bR ? b.n : b);
+          }
+        }
+        return Boolean(jsnums.greaterThan(a, b, errbacks));
+      },
+      'num-ge': function(a, b) {
+        if (typeof a === 'number' && typeof b === 'number') return a >= b;
+        if (RoughnumCtor !== null) {
+          const aR = a instanceof RoughnumCtor;
+          const bR = b instanceof RoughnumCtor;
+          if ((aR || bR) && (aR || typeof a === 'number') && (bR || typeof b === 'number')) {
+            return (aR ? a.n : a) >= (bR ? b.n : b);
+          }
+        }
+        return Boolean(jsnums.greaterThanOrEqual(a, b, errbacks));
+      },
       'num-equal': function(a, b) {
+        if (typeof a === 'number' && typeof b === 'number') return a === b;
         if (jsnums.isRoughnum(a) || jsnums.isRoughnum(b)) {
           throw new StaticPyretError('equality-failure', 'Roughnums cannot be compared for equality');
         }
         return Boolean(jsnums.equals(a, b, errbacks));
       },
-      'num-max': function(a, b) { return jsnums.greaterThanOrEqual(a, b, errbacks) ? a : b; },
-      'num-min': function(a, b) { return jsnums.lessThanOrEqual(a, b, errbacks) ? a : b; },
-      'num-abs': function(n) { return normalizeNum(jsnums.abs(n, errbacks)); },
-      'num-sqr': function(n) { return normalizeNum(jsnums.sqr(n, errbacks)); },
-      'num-sqrt': function(n) { return normalizeNum(jsnums.sqrt(n, errbacks)); },
+      'num-max': function(a, b) {
+        if (typeof a === 'number' && typeof b === 'number') return a >= b ? a : b;
+        if (RoughnumCtor !== null) {
+          const aR = a instanceof RoughnumCtor;
+          const bR = b instanceof RoughnumCtor;
+          if ((aR || bR) && (aR || typeof a === 'number') && (bR || typeof b === 'number')) {
+            return (aR ? a.n : a) >= (bR ? b.n : b) ? a : b;
+          }
+        }
+        return jsnums.greaterThanOrEqual(a, b, errbacks) ? a : b;
+      },
+      'num-min': function(a, b) {
+        if (typeof a === 'number' && typeof b === 'number') return a <= b ? a : b;
+        if (RoughnumCtor !== null) {
+          const aR = a instanceof RoughnumCtor;
+          const bR = b instanceof RoughnumCtor;
+          if ((aR || bR) && (aR || typeof a === 'number') && (bR || typeof b === 'number')) {
+            return (aR ? a.n : a) <= (bR ? b.n : b) ? a : b;
+          }
+        }
+        return jsnums.lessThanOrEqual(a, b, errbacks) ? a : b;
+      },
+      'num-abs': function(n) {
+        if (typeof n === 'number') {
+          const r = Math.abs(n);
+          if (r <= FIX_MAX) return r === 0 ? 0 : r;
+        } else if (RoughnumCtor !== null && n instanceof RoughnumCtor) {
+          return new RoughnumCtor(Math.abs(n.n));
+        }
+        return normalizeNum(jsnums.abs(n, errbacks));
+      },
+      'num-sqr': function(n) {
+        if (typeof n === 'number') {
+          const r = n * n;
+          if (Number.isSafeInteger(r) && r <= FIX_MAX) return r === 0 ? 0 : r;
+        } else if (RoughnumCtor !== null && n instanceof RoughnumCtor) {
+          const r = n.n * n.n;
+          if (Number.isFinite(r)) return new RoughnumCtor(r);
+        }
+        return normalizeNum(jsnums.sqr(n, errbacks));
+      },
+      'num-sqrt': function(n) {
+        if (RoughnumCtor !== null && n instanceof RoughnumCtor && n.n >= 0) {
+          return new RoughnumCtor(Math.sqrt(n.n));
+        }
+        return normalizeNum(jsnums.sqrt(n, errbacks));
+      },
       'num-sin': function(n) { return normalizeNum(jsnums.sin(n, errbacks)); },
       'num-cos': function(n) { return normalizeNum(jsnums.cos(n, errbacks)); },
       'num-tan': function(n) { return normalizeNum(jsnums.tan(n, errbacks)); },
@@ -2631,7 +2814,18 @@
       'num-atan2': function(y, x) { return normalizeNum(jsnums.atan2(y, x, errbacks)); },
       'num-exp': function(n) { return normalizeNum(jsnums.exp(n, errbacks)); },
       'num-log': function(n) { return normalizeNum(jsnums.log(n, errbacks)); },
-      'num-expt': function(n, p) { return normalizeNum(jsnums.expt(n, p, errbacks)); },
+      'num-expt': function(n, p) {
+        if (p === 2) {
+          if (typeof n === 'number') {
+            const r = n * n;
+            if (Number.isSafeInteger(r) && r <= FIX_MAX) return r === 0 ? 0 : r;
+          } else if (RoughnumCtor !== null && n instanceof RoughnumCtor) {
+            const r = n.n * n.n;
+            if (Number.isFinite(r)) return new RoughnumCtor(r);
+          }
+        }
+        return normalizeNum(jsnums.expt(n, p, errbacks));
+      },
       'num-modulo': function(n, m) {
         requireInt(n, 'num-modulo');
         requireInt(m, 'num-modulo');
@@ -2791,7 +2985,20 @@
       'bool-not': function(b) { return !b; },
       'equal-always': equalAlways,
       'not-equal-always': function(a, b) {
-        return rtStep(equalAlways(a, b), function(r) { return !r; });
+        if (typeof a === 'number' && typeof b === 'number') return a !== b;
+        if (typeof a === 'string' && typeof b === 'string') return a !== b;
+        if (typeof a === 'boolean' && typeof b === 'boolean') return a !== b;
+        if (a === NOTHING && b === NOTHING) return false;
+        const r = equalAlways(a, b);
+        if (r === SUSPEND) {
+          rt.unwind.push({
+            fn: function(_fr, ans) { return !ans; },
+            pc: 0,
+            l: [],
+          });
+          return SUSPEND;
+        }
+        return !r;
       },
       'equal-now': equalNow,
       'identical': identical,
@@ -3743,6 +3950,10 @@
       jsnums: jsnums,
       errbacks: errbacks,
       prims: prims,
+      g: globalDefs,
+      adts: adtsTable,
+      singletons: singletonsTable,
+      registerAdts: registerAdts,
       gas: typeof opts.initialGas === 'number' ? opts.initialGas : 1000000000,
       depth: 0,
       maxDepth: typeof opts.maxDepth === 'number' ? opts.maxDepth : 200,
@@ -3885,7 +4096,14 @@
         rt.inAsyncRun = false;
         rt.stack = rt.kstack;
         rt.gas = initRunGas;
-        rt.kstack.push({ fn: entryResumeFn, pc: 0, l: [] });
+        if (Array.isArray(entryResumeFn)) {
+          if (entryResumeFn.length === 0) return NOTHING;
+          for (let i = entryResumeFn.length - 1; i >= 0; i--) {
+            rt.kstack.push({ fn: entryResumeFn[i], pc: 0, l: [] });
+          }
+        } else {
+          rt.kstack.push({ fn: entryResumeFn, pc: 0, l: [] });
+        }
         let ans = undefined;
         try {
           while (rt.kstack.length > 0) {
@@ -3959,10 +4177,29 @@
         const explicitGas = typeof rOpts.gasPerSlice === 'number' && rOpts.gasPerSlice >= 1;
         const defaultGas = explicitGas
           ? Math.floor(rOpts.gasPerSlice)
-          : 5000;
+          : 100000;
         const schedule = rOpts.pauseSchedule || opts.pauseSchedule || null;
         const timeBudgetYield = !explicitGas && !schedule && typeof setImmediate !== 'function';
         let lastMacroYieldMs = Date.now();
+        let yieldChannel = null;
+        const yieldMacroTask = function() {
+          if (typeof setImmediate === 'function') {
+            return new Promise(function(resolve) { setImmediate(resolve); });
+          }
+          if (typeof MessageChannel === 'function') {
+            if (yieldChannel === null) {
+              yieldChannel = new MessageChannel();
+            }
+            return new Promise(function(resolve) {
+              yieldChannel.port1.onmessage = function() {
+                yieldChannel.port1.onmessage = null;
+                resolve();
+              };
+              yieldChannel.port2.postMessage(null);
+            });
+          }
+          return new Promise(function(resolve) { setTimeout(resolve, 0); });
+        };
         const nextSliceGas = function() {
           if (schedule && typeof schedule.initialGas === 'function') {
             return Math.max(1, Math.floor(schedule.initialGas()));
@@ -3978,7 +4215,14 @@
         rt.inAsyncRun = true;
         rt.stack = rt.kstack;
         rt.gas = initRunGas;
-        rt.kstack.push({ fn: entryResumeFn, pc: 0, l: [] });
+        if (Array.isArray(entryResumeFn)) {
+          if (entryResumeFn.length === 0) return NOTHING;
+          for (let i = entryResumeFn.length - 1; i >= 0; i--) {
+            rt.kstack.push({ fn: entryResumeFn[i], pc: 0, l: [] });
+          }
+        } else {
+          rt.kstack.push({ fn: entryResumeFn, pc: 0, l: [] });
+        }
         let ans = undefined;
         try {
           while (rt.kstack.length > 0) {
@@ -3990,13 +4234,7 @@
                 if (onYield) {
                   await onYield();
                 }
-                await new Promise(function(resolve) {
-                  if (typeof setImmediate === 'function') {
-                    setImmediate(resolve);
-                  } else {
-                    setTimeout(resolve, 0);
-                  }
-                });
+                await yieldMacroTask();
                 lastMacroYieldMs = Date.now();
                 if (rt.breakRequested || (shouldStop && shouldStop())) {
                   throw new StaticPyretError('user-break', 'Execution stopped by user');

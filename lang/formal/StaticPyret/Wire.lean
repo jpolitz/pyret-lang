@@ -782,6 +782,36 @@ def decodeProgram : SExp → Option Program
     pure { adts := [], defs, main, mainTy }
   | _ => none
 
+def decodeTopDecl : SExp → Option TopDecl
+  | .list [.atom "fun-group", .list ds] => do
+    let defs ← mapOpt decodeDefEntry ds
+    pure (.funGroup defs)
+  | .list [.atom "val-decl", tS, eS] => do
+    let ty ← decodeTy tS
+    let init ← decodeExpr eS
+    pure (.valDecl ty init)
+  | _ => none
+
+def decodeModuleUnit : SExp → Option ModuleUnit
+  | .list [.atom "module", .str nm, .atom bAdtsS, .atom bDefsS, .list as_, .list declsS] => do
+    let baseAdts ← parseNatDec? bAdtsS
+    let baseDefs ← parseNatDec? bDefsS
+    let adts ← mapOpt decodeAdtDecl as_
+    let decls ← mapOpt decodeTopDecl declsS
+    pure { name := nm, baseAdts, baseDefs, adts, decls, main := none }
+  | .list [.atom "module", .str nm, .atom bAdtsS, .atom bDefsS, .list as_, .list declsS, mainES, mainTS] => do
+    let baseAdts ← parseNatDec? bAdtsS
+    let baseDefs ← parseNatDec? bDefsS
+    let adts ← mapOpt decodeAdtDecl as_
+    let decls ← mapOpt decodeTopDecl declsS
+    let mainE ← decodeExpr mainES
+    let mainTy ← decodeTy mainTS
+    pure { name := nm, baseAdts, baseDefs, adts, decls, main := some (mainE, mainTy) }
+  | _ => none
+
+def decodeModuleUnits : List SExp → Option (List ModuleUnit) :=
+  mapOpt decodeModuleUnit
+
 def encodeNumVal : NumVal → String
   | .exact n d => "(exact " ++ toString n ++ " " ++ toString d ++ ")"
   | .rough bits => "(rough " ++ toString bits.toNat ++ ")"

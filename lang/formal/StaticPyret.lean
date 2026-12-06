@@ -9,4 +9,5 @@ import StaticPyret.Semantics
 import StaticPyret.Soundness
 import StaticPyret.Checker
 import StaticPyret.Eval
+import StaticPyret.Modules
 import StaticPyret.WasmEntry

@@ -3,6 +3,8 @@ import {
   CanonicalOutcome,
   CanonicalValue,
   ColKey,
+  CoreModuleDAG,
+  CoreModuleUnit,
   CoreProgram,
   DefEntry,
   DynErrTag,
@@ -14,6 +16,7 @@ import {
   PolyBinder,
   RowTail,
   Schema,
+  TopDecl,
   Ty,
   VariantDecl,
 } from './ir';
@@ -311,6 +314,22 @@ export function encodeDefEntry(d: DefEntry): string {
   return `(def ${encodeTy(d.ty)} ${encodeExpr(d.body)})`;
 }
 
+export function encodeTopDecl(d: TopDecl): string {
+  if (d.tag === 'fun-group') {
+    return `(fun-group (${d.defs.map(encodeDefEntry).join(' ')}))`;
+  }
+  return `(val-decl ${encodeTy(d.ty)} ${encodeExpr(d.init)})`;
+}
+
+export function encodeModuleUnit(m: CoreModuleUnit): string {
+  const adtsStr = m.adts.map(encodeAdtDecl).join(' ');
+  const declsStr = m.decls.map(encodeTopDecl).join(' ');
+  if (m.main !== undefined && m.mainTy !== undefined) {
+    return `(module ${escapeWireString(m.name)} ${m.baseAdts} ${m.baseDefs} (${adtsStr}) (${declsStr}) ${encodeExpr(m.main)} ${encodeTy(m.mainTy)})`;
+  }
+  return `(module ${escapeWireString(m.name)} ${m.baseAdts} ${m.baseDefs} (${adtsStr}) (${declsStr}))`;
+}
+
 export function encodeProgram(p: CoreProgram): string {
   return `(program (${p.adts.map(encodeAdtDecl).join(' ')}) (${p.defs.map(encodeDefEntry).join(' ')}) ${encodeExpr(p.main)} ${encodeTy(p.mainTy)})`;
 }
@@ -321,6 +340,34 @@ export function encodeCheckRequest(p: CoreProgram): string {
 
 export function encodeEvalRequest(p: CoreProgram, fuel: number = 200000): string {
   return `(eval ${fuel} ${encodeProgram(p)})`;
+}
+
+export function encodeResetModulesRequest(): string {
+  return '(reset-modules)';
+}
+
+export function encodeTruncateModulesRequest(count: number): string {
+  return `(truncate-modules ${count})`;
+}
+
+export function encodeRegisterModuleRequest(m: CoreModuleUnit): string {
+  return `(register-module ${encodeModuleUnit(m)})`;
+}
+
+export function encodeCheckLeafRequest(leaf: CoreModuleUnit): string {
+  return `(check-leaf ${encodeModuleUnit(leaf)})`;
+}
+
+export function encodeEvalLeafRequest(leaf: CoreModuleUnit, fuel: number = 200000): string {
+  return `(eval-leaf ${fuel} ${encodeModuleUnit(leaf)})`;
+}
+
+export function encodeCheckDagRequest(dag: CoreModuleDAG): string {
+  return `(check-dag (${dag.modules.map(encodeModuleUnit).join(' ')}) ${encodeModuleUnit(dag.leaf)})`;
+}
+
+export function encodeEvalDagRequest(dag: CoreModuleDAG, fuel: number = 200000): string {
+  return `(eval-dag ${fuel} (${dag.modules.map(encodeModuleUnit).join(' ')}) ${encodeModuleUnit(dag.leaf)})`;
 }
 
 export type WireSExp =
@@ -403,6 +450,32 @@ export function decodeCheckResponse(raw: string): { ok: true } | { ok: false; er
   const s = parseWireSExp(raw);
   if (s.kind === 'list' && s.items.length === 1 && s.items[0].kind === 'atom' && s.items[0].val === 'ok') {
     return { ok: true };
+  }
+  if (
+    s.kind === 'list' &&
+    s.items.length === 2 &&
+    s.items[0].kind === 'atom' &&
+    s.items[0].val === 'err' &&
+    s.items[1].kind === 'str'
+  ) {
+    return { ok: false, error: s.items[1].val };
+  }
+  return { ok: false, error: raw };
+}
+
+export function decodeRegisterModuleResponse(raw: string): { ok: true; index: number } | { ok: false; error: string } {
+  const s = parseWireSExp(raw);
+  if (
+    s.kind === 'list' &&
+    s.items.length === 2 &&
+    s.items[0].kind === 'atom' &&
+    s.items[0].val === 'ok' &&
+    s.items[1].kind === 'atom'
+  ) {
+    const idx = parseInt(s.items[1].val, 10);
+    if (!Number.isNaN(idx)) {
+      return { ok: true, index: idx };
+    }
   }
   if (
     s.kind === 'list' &&
