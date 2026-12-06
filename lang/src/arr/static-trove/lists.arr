@@ -889,8 +889,8 @@ fun num-random-seed(seed :: Number) -> Nothing:
 end
 
 fun num-random(max :: Number) -> Number:
-  if not(num-is-integer(max)) or num-is-roughnum(max) or (max <= 0):
-    raise("num-random: expected positive exact integer")
+  if max <= 0:
+    raise("num-random: expected positive number, got " + to-string(max))
   else:
     block:
       when not(_rng-seeded):
@@ -899,7 +899,11 @@ fun num-random(max :: Number) -> Number:
       end
       next-st = num-modulo((_rng-state * 48271) + 12345, 2147483647)
       _rng-state := next-st
-      num-modulo(next-st, max)
+      if num-is-integer(max) and not(num-is-roughnum(max)):
+        num-modulo(next-st, max)
+      else:
+        num-floor(num-exact(max) * (next-st / 2147483647))
+      end
     end
   end
 end

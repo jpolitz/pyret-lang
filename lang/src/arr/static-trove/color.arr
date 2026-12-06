@@ -1,6 +1,8 @@
 provide *
 provide-types *
 
+include option
+
 data Color:
   | color(
       red :: Number,
@@ -311,4 +313,10 @@ fun color-named(name :: String) -> Color:
   else if k == "rebeccapurple": rebecca-purple
   else: raise("Unknown color name: " + name)
   end
+end
+
+fun name-to-color(name :: String) -> Option<Color>:
+  prim-try-catch(
+    lam() -> Option<Color>: some(color-named(name)) end,
+    lam(_tag :: String, _payload :: Any) -> Option<Color>: none end)
 end

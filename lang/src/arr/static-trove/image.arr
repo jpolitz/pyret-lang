@@ -48,6 +48,52 @@ fun is-step-count(x :: Any) -> Boolean:
   end
 end
 
+fun is-image-color(x :: Any) -> Boolean:
+  if is-Color(x):
+    true
+  else if is-string(x):
+    is-some(name-to-color(to-string(x)))
+  else:
+    false
+  end
+end
+
+fun is-mode(x :: Any) -> Boolean:
+  if is-FillMode(x):
+    true
+  else if is-string(x):
+    ms = string-to-lower(to-string(x))
+    (ms == "solid") or (ms == "outline")
+  else if is-number(x):
+    v = str-parse-num(to-string(x))
+    (v >= 0) and (v <= 255)
+  else:
+    false
+  end
+end
+
+fun is-x-place(x :: Any) -> Boolean:
+  if is-XPlace(x):
+    true
+  else if is-string(x):
+    s = string-to-lower(to-string(x))
+    (s == "left") or (s == "right") or (s == "middle") or (s == "center") or (s == "pinhole")
+  else:
+    false
+  end
+end
+
+fun is-y-place(x :: Any) -> Boolean:
+  if is-YPlace(x):
+    true
+  else if is-string(x):
+    s = string-to-lower(to-string(x))
+    (s == "top") or (s == "bottom") or (s == "middle") or (s == "center") or (s == "pinhole") or (s == "baseline")
+  else:
+    false
+  end
+end
+
 fun resolve-color-str(name :: String) -> Color:
   color-named(name)
 end
@@ -630,6 +676,45 @@ end
 
 fun overlay-align-offset(xp :: ImageXPlace, yp :: ImageYPlace, img1 :: Image, dx :: Number, dy :: Number, img2 :: Image) -> Image:
   overlay-core(img1, img2, normalize-xplace(xp), normalize-yplace(yp), dx, dy)
+end
+
+fun overlay-onto-offset(
+  img1 :: Image,
+  xp1 :: ImageXPlace,
+  yp1 :: ImageYPlace,
+  dx :: Number,
+  dy :: Number,
+  img2 :: Image,
+  xp2 :: ImageXPlace,
+  yp2 :: ImageYPlace) -> Image:
+  if is-img-empty(img1):
+    img2
+  else if is-img-empty(img2):
+    img1
+  else:
+    nx1 = normalize-xplace(xp1)
+    ny1 = normalize-yplace(yp1)
+    nx2 = normalize-xplace(xp2)
+    ny2 = normalize-yplace(yp2)
+    tw = image-width(img1)
+    th = image-height(img1)
+    bw = image-width(img2)
+    bh = image-height(img2)
+    relTopX = (anchor-x(img2, nx2) - anchor-x(img1, nx1)) - dx
+    relTopY = (anchor-y(img2, ny2) - anchor-y(img1, ny1)) - dy
+    minX = num-min(0, relTopX)
+    minY = num-min(0, relTopY)
+    maxX = num-max(bw, relTopX + tw)
+    maxY = num-max(bh, relTopY + th)
+    w = maxX - minX
+    h = maxY - minY
+    botDx = 0 - minX
+    botDy = 0 - minY
+    topDx = relTopX - minX
+    topDy = relTopY - minY
+    base = num-max(botDy + image-baseline(img2), topDy + image-baseline(img1))
+    img-overlay(w, h, w / 2, h / 2, base, img1, topDx, topDy, img2, botDx, botDy, false)
+  end
 end
 
 fun overlay-list(imgs :: List<Image>) -> Image:

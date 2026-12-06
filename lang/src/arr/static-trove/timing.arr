@@ -1,9 +1,11 @@
 provide *
 provide-types *
 
-fun time-now() -> Number:
+fun _timing-now() -> Number:
   prim-time-now()
 end
+
+shadow time-now = _timing-now
 
 fun time-only<T>(f :: ( -> T)) -> Number:
   start = prim-time-now()

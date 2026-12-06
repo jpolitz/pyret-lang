@@ -3689,14 +3689,13 @@
           function() {
             const m = getField(v, '_output');
             return m();
-          },
-          { gasPerSlice: 200 }
+          }
         );
       }
       if (isAdtVal(v) && !isImageVal(v)) {
         const hk = adtOutputHooks.get(v.$adt);
         if (hk !== undefined) {
-          return await rt.runAsync(function() { return hk(v); }, { gasPerSlice: 200 });
+          return await rt.runAsync(function() { return hk(v); });
         }
       }
       return undefined;
@@ -3707,8 +3706,7 @@
       return await rt.runAsync(
         function() {
           return formatValuePausableInner(v, true, [], { next: 1 }, false);
-        },
-        { gasPerSlice: 200 }
+        }
       );
     }
 
@@ -3958,10 +3956,13 @@
       },
       runAsync: async function(entryResumeFn, runOpts) {
         const rOpts = runOpts || {};
-        const defaultGas = typeof rOpts.gasPerSlice === 'number' && rOpts.gasPerSlice >= 1
+        const explicitGas = typeof rOpts.gasPerSlice === 'number' && rOpts.gasPerSlice >= 1;
+        const defaultGas = explicitGas
           ? Math.floor(rOpts.gasPerSlice)
-          : 2000;
+          : 5000;
         const schedule = rOpts.pauseSchedule || opts.pauseSchedule || null;
+        const timeBudgetYield = !explicitGas && !schedule && typeof setImmediate !== 'function';
+        let lastMacroYieldMs = Date.now();
         const nextSliceGas = function() {
           if (schedule && typeof schedule.initialGas === 'function') {
             return Math.max(1, Math.floor(schedule.initialGas()));
@@ -3985,18 +3986,21 @@
               throw new StaticPyretError('user-break', 'Execution stopped by user');
             }
             if (rt.gas <= 0) {
-              if (onYield) {
-                await onYield();
-              }
-              await new Promise(function(resolve) {
-                if (typeof setImmediate === 'function') {
-                  setImmediate(resolve);
-                } else {
-                  setTimeout(resolve, 0);
+              if (!timeBudgetYield || (Date.now() - lastMacroYieldMs) >= 12 || Boolean(onYield)) {
+                if (onYield) {
+                  await onYield();
                 }
-              });
-              if (rt.breakRequested || (shouldStop && shouldStop())) {
-                throw new StaticPyretError('user-break', 'Execution stopped by user');
+                await new Promise(function(resolve) {
+                  if (typeof setImmediate === 'function') {
+                    setImmediate(resolve);
+                  } else {
+                    setTimeout(resolve, 0);
+                  }
+                });
+                lastMacroYieldMs = Date.now();
+                if (rt.breakRequested || (shouldStop && shouldStop())) {
+                  throw new StaticPyretError('user-break', 'Execution stopped by user');
+                }
               }
               rt.gas = nextSliceGas();
             }

@@ -111,6 +111,16 @@ fun trace-value<A>(lbl :: Any, v :: A) -> A:
   end
 end
 
+var _gensym-cnt :: Number = 0
+
+fun gensym(base :: String) -> String:
+  block:
+    id = _gensym-cnt
+    _gensym-cnt := id + 1
+    base + to-string(id)
+  end
+end
+
 fun exn-unwrap(v :: _Err.ExnBox) -> _Err.RuntimeError:
   v.err
 end

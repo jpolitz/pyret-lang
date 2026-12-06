@@ -5297,6 +5297,20 @@ export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): I
 
   function exprCallsListOnlyMethodOnId(e: A.Expr, targetName: string): boolean {
     if (!e || typeof e !== 'object') return false;
+    if (A.isSDot(e) && (e.field === 'first' || e.field === 'rest')) {
+      const inner = unwrapParens(e.obj);
+      if (A.isSDot(inner) && inner.field === 'rest') {
+        const root = unwrapParens(inner.obj);
+        if (A.isSId(root) && root.id.toname() === targetName) return true;
+      }
+    }
+    if (A.isSApp(e)) {
+      const fnUnw = unwrapParens(e._fun);
+      if (A.isSId(fnUnw) && (fnUnw.id.toname() === 'is-empty' || fnUnw.id.toname() === 'is-link') && e.args.length === 1) {
+        const a0 = unwrapParens(e.args[0]);
+        if (A.isSId(a0) && a0.id.toname() === targetName) return true;
+      }
+    }
     if (A.isSApp(e) && A.isSDot(e._fun)) {
       const f = e._fun.field;
       const obj = unwrapParens(e._fun.obj);

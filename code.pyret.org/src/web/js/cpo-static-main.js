@@ -582,7 +582,7 @@ function bootStaticPyretCPO(deps) {
     }
     const reprStr = rt.formatReprAsync
       ? await rt.formatReprAsync(val)
-      : await rt.runAsync(() => rt.toReprVal(val), { gasPerSlice: 200 });
+      : await rt.runAsync(() => rt.toReprVal(val));
     return document.createTextNode(String(reprStr));
   }
 
@@ -1407,7 +1407,7 @@ function bootStaticPyretCPO(deps) {
     activeRuntime = rt;
     window.THE_RUNTIME = rt;
     const entry = staticPyret.instantiateProgram(js, rt);
-    const rawValue = await rt.runAsync(entry, { gasPerSlice: 200 });
+    const rawValue = await rt.runAsync(entry);
     const checkSummary = staticPyret.extractCheckResultsFromRuntime(rt, 'text');
     const topOutputs = opts.emitTopLevelOutputs && typeof staticPyret.extractTopOutputsFromRuntime === 'function'
       ? staticPyret.extractTopOutputsFromRuntime(rt)
