@@ -168,7 +168,7 @@ theorem isPolySafe_renameAllExpr :
   | _, _, _, .bvar _ | _, _, _, .gvar _ | _, _, _, .letrec _ _ _
   | _, _, _, .tyApp _ _ | _, _, _, .keyApp _ _ | _, _, _, .rowApp _ _ | _, _, _, .unfold _
   | _, _, _, .tuple _ _ | _, _, _, .tupleGet _ _
-  | _, _, _, .record _ _ | _, _, _, .recExtend _ _ | _, _, _, .getField _ _
+  | _, _, _, .record _ _ | _, _, _, .recExtend _ _ _ | _, _, _, .getField _ _
   | _, _, _, .rowLit _ _ | _, _, _, .rowLit1 _ _ | _, _, _, .rowGet _ _
   | _, _, _, .rowHas _ _ | _, _, _, .rowColCount _ | _, _, _, .rowColNameN _ _
   | _, _, _, .tableLit _ _ _ _ | _, _, _, .tableEmpty1 _ _ | _, _, _, .tableEmptyFromRow _
@@ -201,7 +201,7 @@ theorem isPolySafe_substAllExpr :
   | _, _, _, .bvar _ | _, _, _, .gvar _ | _, _, _, .letrec _ _ _
   | _, _, _, .tyApp _ _ | _, _, _, .keyApp _ _ | _, _, _, .rowApp _ _ | _, _, _, .unfold _
   | _, _, _, .tuple _ _ | _, _, _, .tupleGet _ _
-  | _, _, _, .record _ _ | _, _, _, .recExtend _ _ | _, _, _, .getField _ _
+  | _, _, _, .record _ _ | _, _, _, .recExtend _ _ _ | _, _, _, .getField _ _
   | _, _, _, .rowLit _ _ | _, _, _, .rowLit1 _ _ | _, _, _, .rowGet _ _
   | _, _, _, .rowHas _ _ | _, _, _, .rowColCount _ | _, _, _, .rowColNameN _ _
   | _, _, _, .tableLit _ _ _ _ | _, _, _, .tableEmpty1 _ _ | _, _, _, .tableEmptyFromRow _
@@ -596,7 +596,7 @@ theorem hasType_sepTy {Δ : Adts} {D : Defs} {ST : StoreTy} :
     intro _ _ _ _ _ _ _ _ _ hlk _ ihe hwfK hsΓ
     exact sepTy_of_lookupField (ihe hwfK hsΓ) hlk
   case t_recExtend_rec =>
-    intro _ _ _ _ _ _ _ _ _ _ _ _ ihBase ihUpds hwfK hsΓ
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihBase ihUpds hwfK hsΓ
     exact sepTyFields_recExtend (ihBase hwfK hsΓ) (ihUpds hwfK hsΓ)
   case t_recExtend_open =>
     intro _ _ _ _ _ _ _ _ _ _ hdist hnmU hsepS hsepU hap _ hupds _ _ _ _
@@ -1131,16 +1131,32 @@ private theorem recExtendFields_renameAll (ρT ρK ρR : Nat → Nat)
     intro a b; induction a with | nil => rfl | cons _ _ ih => simp [renameAllFields, ih]
   rw [recExtendFields, hmrg, hrep, happ]; rfl
 
-private theorem checkKeptNonMeth_renameAll (ρT ρK ρR : Nat → Nat)
-    (updTys : List (String × Ty)) :
+private theorem isMethTy_renameAll (ρT ρK ρR : Nat → Nat) :
+    ∀ (t : Ty), isMethTy (renameAll ρT ρK ρR t) = isMethTy t
+  | .num | .str | .singStr _ | .bool | .nothing | .top | .bot | .tvar _
+  | .arrow _ _ | .meth _ _ _ | .forall_ _ | .forallKey _ _ | .forallRow _ _
+  | .mu _ | .tuple _ | .ref _ | .rawArray _ | .record _ | .openRec _
+  | .table _ | .row _ | .data _ _ | .union _ _ => rfl
+
+private theorem checkLateMethsInBase_renameAll (ρT ρK ρR : Nat → Nat)
+    (lateMeths : List String) (updTys baseFs : List (String × Ty)) :
+    checkLateMethsInBase lateMeths (renameAllFields ρT ρK ρR updTys) (renameAllFields ρT ρK ρR baseFs) =
+      checkLateMethsInBase lateMeths updTys baseFs := by
+  unfold checkLateMethsInBase
+  refine congrArg lateMeths.all (funext fun m => ?_)
+  rw [lookupField_renameAllFields, lookupField_renameAllFields]
+  cases lookupField updTys m <;> cases lookupField baseFs m <;> simp [isMethTy_renameAll]
+
+private theorem checkKeptRecExtend_renameAll (ρT ρK ρR : Nat → Nat)
+    (lateMeths : List String) (updTys : List (String × Ty)) :
     ∀ (baseFs : List (String × Ty)),
-      checkKeptNonMeth (renameAllFields ρT ρK ρR updTys) (renameAllFields ρT ρK ρR baseFs) =
-        checkKeptNonMeth updTys baseFs
+      checkKeptRecExtend lateMeths (renameAllFields ρT ρK ρR updTys) (renameAllFields ρT ρK ρR baseFs) =
+        checkKeptRecExtend lateMeths updTys baseFs
   | [] => rfl
   | (k, t) :: rest => by
-    simp only [renameAllFields, checkKeptNonMeth, lookupField_renameAllFields,
-      noSurfaceMeth_renameAll, checkKeptNonMeth_renameAll ρT ρK ρR updTys rest]
-    cases lookupField updTys k <;> rfl
+    simp only [renameAllFields, checkKeptRecExtend, lookupField_renameAllFields,
+      isMethTy_renameAll, noSurfaceMeth_renameAll, checkKeptRecExtend_renameAll ρT ρK ρR lateMeths updTys rest]
+    cases lookupField updTys k <;> cases lateMeths.contains k <;> rfl
 
 private theorem openRecExtendEntries_renameAll {ρT ρK ρR : Nat → Nat}
     (hinj : ∀ i j, ρK i = ρK j → i = j)
@@ -1460,10 +1476,11 @@ theorem typing_renameAll {Δ : Adts} {D : Defs} {ST : StoreTy}
       rw [lookupField_renameAllFields, hlk]; rfl
     exact .t_getField (ihe hv) hlk' (by rw [noSurfaceMeth_renameAll]; exact hnm)
   case t_recExtend_rec =>
-    intro _ _ _ _ _ updates baseFs updTys hdist hkept _ _ ihBase ihUpds _ _ _ ρT ρK ρR hv
+    intro _ _ _ _ lateMeths _ updates baseFs updTys hdistL hdistU hlate hkept _ _ ihBase ihUpds _ _ _ ρT ρK ρR hv
     simp only [renameAll, renameAllExpr, recExtendFields_renameAll]
-    exact .t_recExtend_rec (by rw [renameAllExprFields_fst]; exact hdist)
-      (by rw [checkKeptNonMeth_renameAll]; exact hkept) (ihBase hv) (ihUpds hv)
+    exact .t_recExtend_rec hdistL (by rw [renameAllExprFields_fst]; exact hdistU)
+      (by rw [checkLateMethsInBase_renameAll]; exact hlate)
+      (by rw [checkKeptRecExtend_renameAll]; exact hkept) (ihBase hv) (ihUpds hv)
   case t_recExtend_open =>
     intro _ _ _ _ _ updates es tl ord updTys hdist hnmU hsepS hsepU hap _ _ ihBase ihUpds _ _ _ ρT ρK ρR hv
     simp only [renameAll, renameAllSchema, renameAllExpr, openRecExtendEntries_renameAll hv.allRen.1]
@@ -2166,20 +2183,46 @@ private theorem recExtendFields_substAll (σT : Nat → Ty) (σK : Nat → ColKe
     intro a b; induction a with | nil => rfl | cons _ _ ih => simp [substAllFields, ih]
   rw [recExtendFields, hmrg, hrep, happ]; rfl
 
-private theorem checkKeptNonMeth_substAll {σT : Nat → Ty} (σK : Nat → ColKey) (σR : Nat → Schema)
+private theorem isMethTy_substAll {σT : Nat → Ty} (σK : Nat → ColKey) (σR : Nat → Schema)
+    (hT : ∀ i, noSurfaceMeth (σT i) = true) :
+    ∀ (t : Ty), isMethTy (substAll σT σK σR t) = isMethTy t
+  | .tvar i => by
+    have hi := hT i
+    dsimp only [substAll]
+    cases hσ : σT i <;> rw [hσ] at hi <;> first | rfl | cases hi
+  | .num | .str | .singStr _ | .bool | .nothing | .top | .bot
+  | .arrow _ _ | .meth _ _ _ | .forall_ _ | .forallKey _ _ | .forallRow _ _
+  | .mu _ | .tuple _ | .ref _ | .rawArray _ | .record _ | .openRec _
+  | .table _ | .row _ | .data _ _ | .union _ _ => rfl
+
+private theorem checkLateMethsInBase_substAll {σT : Nat → Ty} (σK : Nat → ColKey) (σR : Nat → Schema)
     (hT : ∀ i, noSurfaceMeth (σT i) = true)
-    (updTys : List (String × Ty)) :
+    (lateMeths : List String) (updTys baseFs : List (String × Ty)) :
+    checkLateMethsInBase lateMeths (substAllFields σT σK σR updTys) (substAllFields σT σK σR baseFs) =
+      checkLateMethsInBase lateMeths updTys baseFs := by
+  unfold checkLateMethsInBase
+  refine congrArg lateMeths.all (funext fun m => ?_)
+  rw [lookupField_substAllFields, lookupField_substAllFields]
+  cases lookupField updTys m <;> cases lookupField baseFs m <;> simp [isMethTy_substAll σK σR hT]
+
+private theorem checkKeptRecExtend_substAll {σT : Nat → Ty} (σK : Nat → ColKey) (σR : Nat → Schema)
+    (hT : ∀ i, noSurfaceMeth (σT i) = true)
+    (lateMeths : List String) (updTys : List (String × Ty)) :
     ∀ {baseFs : List (String × Ty)},
-      checkKeptNonMeth updTys baseFs = true →
-      checkKeptNonMeth (substAllFields σT σK σR updTys) (substAllFields σT σK σR baseFs) = true
+      checkKeptRecExtend lateMeths updTys baseFs = true →
+      checkKeptRecExtend lateMeths (substAllFields σT σK σR updTys) (substAllFields σT σK σR baseFs) = true
   | [], _ => rfl
   | (k, _) :: rest, h => by
-    simp only [checkKeptNonMeth, Bool.and_eq_true] at h
-    simp only [substAllFields, checkKeptNonMeth, lookupField_substAllFields, Bool.and_eq_true]
-    refine ⟨?_, checkKeptNonMeth_substAll σK σR hT updTys h.2⟩
+    simp only [checkKeptRecExtend, Bool.and_eq_true] at h
+    simp only [substAllFields, checkKeptRecExtend, lookupField_substAllFields, Bool.and_eq_true]
+    refine ⟨?_, checkKeptRecExtend_substAll σK σR hT lateMeths updTys h.2⟩
     cases hlk : lookupField updTys k with
     | some _ => rfl
-    | none => rw [hlk] at h; exact noSurfaceMeth_substAll σK σR hT h.1
+    | none =>
+      rw [hlk] at h
+      cases hc : lateMeths.contains k with
+      | true => simp only [Option.map, hc, ↓reduceIte, isMethTy_substAll σK σR hT] at h ⊢; exact h.1
+      | false => simp only [Option.map, hc, Bool.false_eq_true, ↓reduceIte] at h ⊢; exact noSurfaceMeth_substAll σK σR hT h.1
 
 private theorem pairwise_ne_substColKey {ΓK ΓR ΓK' ΓR' : List (List ColKey)}
     {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema}
@@ -2711,10 +2754,11 @@ theorem typing_substAll {Δ : Adts} {D : Defs} {ST : StoreTy}
     exact .t_getField (ihe hfΓ hv) hlk'
       (noSurfaceMeth_substAll σK σR (fun i => (hv.allSubst.2.1 i).2) hnm)
   case t_recExtend_rec =>
-    intro _ _ _ _ _ updates baseFs updTys hdist hkept _ _ ihBase ihUpds hfΓ _ _ _ σT σK σR hv
+    intro _ _ _ _ lateMeths _ updates baseFs updTys hdistL hdistU hlate hkept _ _ ihBase ihUpds hfΓ _ _ _ σT σK σR hv
     simp only [substAll, substAllExpr, recExtendFields_substAll]
-    exact .t_recExtend_rec (by rw [substAllExprFields_fst]; exact hdist)
-      (checkKeptNonMeth_substAll σK σR (fun i => (hv.allSubst.2.1 i).2) updTys hkept)
+    exact .t_recExtend_rec hdistL (by rw [substAllExprFields_fst]; exact hdistU)
+      (by rw [checkLateMethsInBase_substAll σK σR (fun i => (hv.allSubst.2.1 i).2)]; exact hlate)
+      (checkKeptRecExtend_substAll σK σR (fun i => (hv.allSubst.2.1 i).2) lateMeths updTys hkept)
       (ihBase hfΓ hv) (ihUpds hfΓ hv)
   case t_recExtend_open =>
     intro tvars0 ΓK0 ΓR0 Γ0 base updates es tl ord updTys hdist hnmU hsepS hsepU hap hbase hupds ihBase ihUpds hfΓ tvars' ΓK' ΓR' σT σK σR hv
@@ -3833,7 +3877,7 @@ theorem isPolySafe_rename (Δ : Adts) : ∀ (ρ : Nat → Nat) (e : Expr), isPol
   | _, .adtCtor _ _ _ _ (_ :: _) => rfl
   | _, .bvar _ | _, .gvar _ | _, .letrec _ _ _
   | _, .tyApp _ _ | _, .keyApp _ _ | _, .rowApp _ _ | _, .unfold _
-  | _, .tuple _ _ | _, .tupleGet _ _ | _, .record _ _ | _, .recExtend _ _ | _, .getField _ _
+  | _, .tuple _ _ | _, .tupleGet _ _ | _, .record _ _ | _, .recExtend _ _ _ | _, .getField _ _
   | _, .rowLit _ _ | _, .rowLit1 _ _ | _, .rowGet _ _
   | _, .rowHas _ _ | _, .rowColCount _ | _, .rowColNameN _ _
   | _, .tableLit _ _ _ _ | _, .tableEmpty1 _ _ | _, .tableEmptyFromRow _
@@ -3860,7 +3904,7 @@ theorem isPolySafe_subst (Δ : Adts) :
   | _, .adtCtor _ _ _ _ (_ :: _), h => by simp [isPolySafe] at h
   | _, .bvar _, h | _, .gvar _, h | _, .letrec _ _ _, h
   | _, .tyApp _ _, h | _, .keyApp _ _, h | _, .rowApp _ _, h | _, .unfold _, h
-  | _, .tuple _ _, h | _, .tupleGet _ _, h | _, .record _ _, h | _, .recExtend _ _, h | _, .getField _ _, h
+  | _, .tuple _ _, h | _, .tupleGet _ _, h | _, .record _ _, h | _, .recExtend _ _ _, h | _, .getField _ _, h
   | _, .rowLit _ _, h | _, .rowLit1 _ _, h | _, .rowGet _ _, h
   | _, .rowHas _ _, h | _, .rowColCount _, h | _, .rowColNameN _ _, h
   | _, .tableLit _ _ _ _, h | _, .tableEmpty1 _ _, h | _, .tableEmptyFromRow _, h
@@ -4047,8 +4091,8 @@ theorem typing_rename {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ _ _ _ _ hlk hnm ihe _ _ hρ
     exact .t_getField (ihe hρ) hlk hnm
   case t_recExtend_rec =>
-    intro _ _ _ _ _ _ _ _ hdist hkept _ _ ihBase ihUpds _ _ hρ
-    exact .t_recExtend_rec (by rw [renameFields_fst]; exact hdist) hkept (ihBase hρ) (ihUpds hρ)
+    intro _ _ _ _ _ _ _ _ _ hdistL hdistU hlate hkept _ _ ihBase ihUpds _ _ hρ
+    exact .t_recExtend_rec hdistL (by rw [renameFields_fst]; exact hdistU) hlate hkept (ihBase hρ) (ihUpds hρ)
   case t_recExtend_open =>
     intro _ _ _ _ _ _ _ _ _ _ hdist hnmU hsepS hsepU hap _ _ ihBase ihUpds _ _ hρ
     exact .t_recExtend_open (by rw [renameFields_fst]; exact hdist) hnmU hsepS hsepU hap (ihBase hρ) (ihUpds hρ)
@@ -4522,8 +4566,8 @@ theorem typing_subst {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ _ _ _ _ hlk hnm ihe hwfK _ _ hσ
     exact .t_getField (ihe hwfK hσ) hlk hnm
   case t_recExtend_rec =>
-    intro _ _ _ _ _ _ _ _ hdist hkept _ _ ihBase ihUpds hwfK _ _ hσ
-    exact .t_recExtend_rec (by rw [substFields_fst]; exact hdist) hkept (ihBase hwfK hσ) (ihUpds hwfK hσ)
+    intro _ _ _ _ _ _ _ _ _ hdistL hdistU hlate hkept _ _ ihBase ihUpds hwfK _ _ hσ
+    exact .t_recExtend_rec hdistL (by rw [substFields_fst]; exact hdistU) hlate hkept (ihBase hwfK hσ) (ihUpds hwfK hσ)
   case t_recExtend_open =>
     intro _ _ _ _ _ _ _ _ _ _ hdist hnmU hsepS hsepU hap _ _ ihBase ihUpds hwfK _ _ hσ
     exact .t_recExtend_open (by rw [substFields_fst]; exact hdist) hnmU hsepS hsepU hap
@@ -8215,10 +8259,10 @@ private theorem distinctStrings_append {l1 l2 : List String}
       have hm : x ∈ l2 := List.contains_iff_mem.mp hc
       exact False.elim (hdisj x hm List.mem_cons_self)
 
-private theorem replaceRecExtendFields_fst (Δ : Adts) (D : Defs) (baseRec : Expr) (uvs : List (String × Expr)) :
-    ∀ (vfs : List (String × Expr)), (replaceRecExtendFields Δ D baseRec uvs vfs).map Prod.fst = vfs.map Prod.fst
+private theorem replaceRecExtendFields_fst (Δ : Adts) (D : Defs) (lateMeths : List String) (baseRec : Expr) (uvs : List (String × Expr)) :
+    ∀ (vfs : List (String × Expr)), (replaceRecExtendFields Δ D lateMeths baseRec uvs vfs).map Prod.fst = vfs.map Prod.fst
   | [] => rfl
-  | (k, _) :: rest => congrArg (k :: ·) (replaceRecExtendFields_fst Δ D baseRec uvs rest)
+  | (k, _) :: rest => congrArg (k :: ·) (replaceRecExtendFields_fst Δ D lateMeths baseRec uvs rest)
 
 private theorem appendRecExtendFields_fst_props (vfs : List (String × Expr)) :
     ∀ {uvs : List (String × Expr)},
@@ -8255,6 +8299,7 @@ private def SepFieldOrMeth (fts : List (String × Ty)) (k : String) (bt : Ty) : 
 
 private theorem replaceRecExtend_spec {Δ : Adts} {D : Defs} {ST : StoreTy}
     (hwfAdts : WfAdts Δ)
+    (lateMeths : List String)
     (baseRec : Expr)
     {ftsBase : List (String × Ty)}
     (hvBase : isVal baseRec = true)
@@ -8266,29 +8311,33 @@ private theorem replaceRecExtend_spec {Δ : Adts} {D : Defs} {ST : StoreTy}
       HasTypeFields Δ D ST 0 [] [] [] vfs0 fts0 →
       ∃ repFts,
         repFts.map Prod.fst = fts0.map Prod.fst ∧
-        HasTypeFields Δ D ST 0 [] [] [] (replaceRecExtendFields Δ D baseRec uvs vfs0) repFts ∧
+        HasTypeFields Δ D ST 0 [] [] [] (replaceRecExtendFields Δ D lateMeths baseRec uvs vfs0) repFts ∧
         (∀ k ut, k ∈ fts0.map Prod.fst → lookupField updTys k = some ut → lookupField repFts k = some ut) ∧
-        (∀ k bt, lookupField updTys k = none → noSurfaceMeth bt = true → SepTy [] [] bt = true →
-          SepFieldOrMeth fts0 k bt → ∃ t_r, lookupField repFts k = some t_r ∧ SepSub [] [] t_r bt)
+        (∀ k bt, lookupField updTys k = none → lateMeths.contains k = false →
+          noSurfaceMeth bt = true → SepTy [] [] bt = true →
+          SepFieldOrMeth fts0 k bt → ∃ t_r, lookupField repFts k = some t_r ∧ SepSub [] [] t_r bt) ∧
+        (∀ k, lookupField updTys k = none → lateMeths.contains k = true → lookupField repFts k = lookupField fts0 k)
   | [], [], _, .nil =>
     ⟨[], rfl, .nil, (fun _ _ hm _ => by cases hm),
-      (fun _ _ _ _ _ hr => by obtain ⟨_, hlk, _⟩ := hr; simp [lookupField] at hlk)⟩
+      (fun _ _ _ _ _ _ hr => by obtain ⟨_, hlk, _⟩ := hr; simp [lookupField] at hlk),
+      (fun _ _ _ => rfl)⟩
   | (k0, fv0) :: vrest, (_, ft0) :: frest, hvs0, .cons hfv0 hfrest => by
-    obtain ⟨rFts, hrFst, hrTyped, hrUpd, hrKept⟩ :=
-      replaceRecExtend_spec hwfAdts baseRec hvBase hbaseRec hupds (fun p hp => hvs0 p (List.mem_cons_of_mem _ hp)) hfrest
+    obtain ⟨rFts, hrFst, hrTyped, hrUpd, hrKept, hrLate⟩ :=
+      replaceRecExtend_spec hwfAdts lateMeths baseRec hvBase hbaseRec hupds
+        (fun p hp => hvs0 p (List.mem_cons_of_mem _ hp)) hfrest
     have hv0 : isVal fv0 = true := hvs0 (k0, fv0) List.mem_cons_self
     have hkeptRest : ∀ k bt, (k0 == k) = false → lookupField updTys k = none →
-        noSurfaceMeth bt = true → SepTy [] [] bt = true →
+        lateMeths.contains k = false → noSurfaceMeth bt = true → SepTy [] [] bt = true →
         SepFieldOrMeth ((k0, ft0) :: frest) k bt →
         ∃ t_r, lookupField rFts k = some t_r ∧ SepSub [] [] t_r bt := by
-      intro k bt hne hnoneU hnmBt hsepBt ⟨t1, hlk1, hcase⟩
+      intro k bt hne hnoneU hnotLate hnmBt hsepBt ⟨t1, hlk1, hcase⟩
       simp [lookupField, hne] at hlk1
-      exact hrKept k bt hnoneU hnmBt hsepBt ⟨t1, hlk1, hcase⟩
+      exact hrKept k bt hnoneU hnotLate hnmBt hsepBt ⟨t1, hlk1, hcase⟩
     cases hlu : lookupFieldExpr uvs k0 with
     | some uv =>
       obtain ⟨ut0, hlut0, huv⟩ := hasTypeFields_lookup_rev hupds hlu
       refine ⟨(k0, ut0) :: rFts, congrArg (k0 :: ·) hrFst,
-        by simp [replaceRecExtendFields, hlu]; exact .cons huv hrTyped, ?_, ?_⟩
+        by simp [replaceRecExtendFields, hlu]; exact .cons huv hrTyped, ?_, ?_, ?_⟩
       · intro k ut hmem hlkU
         simp only [lookupField]
         cases heq : (k0 == k) with
@@ -8298,51 +8347,22 @@ private theorem replaceRecExtend_spec {Δ : Adts} {D : Defs} {ST : StoreTy}
           cases List.mem_cons.mp hmem with
           | inl hk => subst hk; simp at heq
           | inr hm => exact hrUpd k ut hm hlkU
-      · intro k bt hnoneU hnmBt hsepBt hrel0
+      · intro k bt hnoneU hnotLate hnmBt hsepBt hrel0
         cases heq : (k0 == k) with
         | true => have hk := LawfulBEq.eq_of_beq heq; subst hk; rw [hlut0] at hnoneU; cases hnoneU
         | false =>
-          obtain ⟨t_r, hlkr, hsub_r⟩ := hkeptRest k bt heq hnoneU hnmBt hsepBt hrel0
+          obtain ⟨t_r, hlkr, hsub_r⟩ := hkeptRest k bt heq hnoneU hnotLate hnmBt hsepBt hrel0
           exact ⟨t_r, by simp [lookupField, heq, hlkr], hsub_r⟩
+      · intro k hnoneU hlateK
+        cases heq : (k0 == k) with
+        | true => have hk := LawfulBEq.eq_of_beq heq; subst hk; rw [hlut0] at hnoneU; cases hnoneU
+        | false => simp [lookupField, heq, hrLate k hnoneU hlateK]
     | none =>
       have hnoneU0 : lookupField updTys k0 = none := hasTypeFields_lookup_none hupds hlu
-      by_cases hmv : ∃ s ps b, fv0 = .methVal s ps b
-      · obtain ⟨mSelf, mPs, mBody, rfl⟩ := hmv
-        cases val_typing_inv rfl hfv0 with
-        | @cvi_meth _ _ _ mRet _ hsepS hsepP hfS hfP hbody hm_ft0 =>
-          have hbind := bindMethodSelf_typed hwfAdts hsepS hsepP hfS hfP hbody hvBase hbaseRec
-          have hsepArr : SepTy [] [] (.arrow mPs mRet) = true := hasType_sepTy hbind rfl rfl
-          refine ⟨(k0, .arrow mPs mRet) :: rFts, congrArg (k0 :: ·) hrFst,
-            by simp [replaceRecExtendFields, hlu]; exact .cons hbind hrTyped, ?_, ?_⟩
-          · intro k ut hmem hlkU
-            simp only [lookupField]
-            cases heq : (k0 == k) with
-            | true => have hk := LawfulBEq.eq_of_beq heq; subst hk; rw [hnoneU0] at hlkU; cases hlkU
-            | false =>
-              simp only [Bool.false_eq_true, ↓reduceIte]
-              cases List.mem_cons.mp hmem with
-              | inl hk => subst hk; simp at heq
-              | inr hm => exact hrUpd k ut hm hlkU
-          · intro k bt hnoneU hnmBt hsepBt hrel0
-            cases heq : (k0 == k) with
-            | true =>
-              have hk := LawfulBEq.eq_of_beq heq; subst hk
-              obtain ⟨t1, hlk1, hcase⟩ := hrel0
-              simp [lookupField] at hlk1; subst hlk1
-              refine ⟨.arrow mPs mRet, by simp [lookupField], ?_⟩
-              rcases hcase with hsub0 | ⟨selfTy, ps, r, hm1, ha1⟩
-              · have htop := sepSub_top_of_meth_noSurfaceMeth
-                  (sepSub_to_sub (.sep_trans hm_ft0 hsub0)) hsepBt hnmBt
-                exact .sep_trans (.sep_top hsepArr) htop
-              · obtain ⟨_, hps, hr_sub, _⟩ := sepSub_meth_inv (.sep_trans hm_ft0 hm1)
-                exact .sep_trans (.sep_arrow hps hr_sub) ha1
-            | false =>
-              obtain ⟨t_r, hlkr, hsub_r⟩ := hkeptRest k bt heq hnoneU hnmBt hsepBt hrel0
-              exact ⟨t_r, by simp [lookupField, heq, hlkr], hsub_r⟩
-      · have hnmv : ∀ s ps b, fv0 ≠ .methVal s ps b := fun s ps b he => hmv ⟨s, ps, b, he⟩
+      cases hlc0 : lateMeths.contains k0 with
+      | true =>
         refine ⟨(k0, ft0) :: rFts, congrArg (k0 :: ·) hrFst,
-          by simp only [replaceRecExtendFields, hlu]
-             cases fv0 <;> first | exact .cons hfv0 hrTyped | exact False.elim (hnmv _ _ _ rfl), ?_, ?_⟩
+          by simp only [replaceRecExtendFields, hlu, hlc0, ↓reduceIte]; exact .cons hfv0 hrTyped, ?_, ?_, ?_⟩
         · intro k ut hmem hlkU
           simp only [lookupField]
           cases heq : (k0 == k) with
@@ -8352,18 +8372,83 @@ private theorem replaceRecExtend_spec {Δ : Adts} {D : Defs} {ST : StoreTy}
             cases List.mem_cons.mp hmem with
             | inl hk => subst hk; simp at heq
             | inr hm => exact hrUpd k ut hm hlkU
-        · intro k bt hnoneU hnmBt hsepBt hrel0
+        · intro k bt hnoneU hnotLate hnmBt hsepBt hrel0
           cases heq : (k0 == k) with
-          | true =>
-            have hk := LawfulBEq.eq_of_beq heq; subst hk
-            obtain ⟨t1, hlk1, hcase⟩ := hrel0
-            simp [lookupField] at hlk1; subst hlk1
-            rcases hcase with hsub0 | ⟨selfTy, ps, r, hm1, _⟩
-            · exact ⟨ft0, by simp [lookupField], hsub0⟩
-            · exact False.elim (nonMethVal_not_sub_meth hv0 hnmv hfv0 hm1)
+          | true => have hk := LawfulBEq.eq_of_beq heq; subst hk; rw [hlc0] at hnotLate; cases hnotLate
           | false =>
-            obtain ⟨t_r, hlkr, hsub_r⟩ := hkeptRest k bt heq hnoneU hnmBt hsepBt hrel0
+            obtain ⟨t_r, hlkr, hsub_r⟩ := hkeptRest k bt heq hnoneU hnotLate hnmBt hsepBt hrel0
             exact ⟨t_r, by simp [lookupField, heq, hlkr], hsub_r⟩
+        · intro k hnoneU hlateK
+          cases heq : (k0 == k) with
+          | true => simp [lookupField, heq]
+          | false => simp [lookupField, heq, hrLate k hnoneU hlateK]
+      | false =>
+        by_cases hmv : ∃ s ps b, fv0 = .methVal s ps b
+        · obtain ⟨mSelf, mPs, mBody, rfl⟩ := hmv
+          cases val_typing_inv rfl hfv0 with
+          | @cvi_meth _ _ _ mRet _ hsepS hsepP hfS hfP hbody hm_ft0 =>
+            have hbind := bindMethodSelf_typed hwfAdts hsepS hsepP hfS hfP hbody hvBase hbaseRec
+            have hsepArr : SepTy [] [] (.arrow mPs mRet) = true := hasType_sepTy hbind rfl rfl
+            refine ⟨(k0, .arrow mPs mRet) :: rFts, congrArg (k0 :: ·) hrFst,
+              by simp only [replaceRecExtendFields, hlu, hlc0, Bool.false_eq_true, ↓reduceIte]; exact .cons hbind hrTyped, ?_, ?_, ?_⟩
+            · intro k ut hmem hlkU
+              simp only [lookupField]
+              cases heq : (k0 == k) with
+              | true => have hk := LawfulBEq.eq_of_beq heq; subst hk; rw [hnoneU0] at hlkU; cases hlkU
+              | false =>
+                simp only [Bool.false_eq_true, ↓reduceIte]
+                cases List.mem_cons.mp hmem with
+                | inl hk => subst hk; simp at heq
+                | inr hm => exact hrUpd k ut hm hlkU
+            · intro k bt hnoneU hnotLate hnmBt hsepBt hrel0
+              cases heq : (k0 == k) with
+              | true =>
+                have hk := LawfulBEq.eq_of_beq heq; subst hk
+                obtain ⟨t1, hlk1, hcase⟩ := hrel0
+                simp [lookupField] at hlk1; subst hlk1
+                refine ⟨.arrow mPs mRet, by simp [lookupField], ?_⟩
+                rcases hcase with hsub0 | ⟨selfTy, ps, r, hm1, ha1⟩
+                · have htop := sepSub_top_of_meth_noSurfaceMeth
+                    (sepSub_to_sub (.sep_trans hm_ft0 hsub0)) hsepBt hnmBt
+                  exact .sep_trans (.sep_top hsepArr) htop
+                · obtain ⟨_, hps, hr_sub, _⟩ := sepSub_meth_inv (.sep_trans hm_ft0 hm1)
+                  exact .sep_trans (.sep_arrow hps hr_sub) ha1
+              | false =>
+                obtain ⟨t_r, hlkr, hsub_r⟩ := hkeptRest k bt heq hnoneU hnotLate hnmBt hsepBt hrel0
+                exact ⟨t_r, by simp [lookupField, heq, hlkr], hsub_r⟩
+            · intro k hnoneU hlateK
+              cases heq : (k0 == k) with
+              | true => have hk := LawfulBEq.eq_of_beq heq; subst hk; rw [hlc0] at hlateK; cases hlateK
+              | false => simp [lookupField, heq, hrLate k hnoneU hlateK]
+        · have hnmv : ∀ s ps b, fv0 ≠ .methVal s ps b := fun s ps b he => hmv ⟨s, ps, b, he⟩
+          refine ⟨(k0, ft0) :: rFts, congrArg (k0 :: ·) hrFst,
+            by simp only [replaceRecExtendFields, hlu, hlc0, Bool.false_eq_true, ↓reduceIte]
+               cases fv0 <;> first | exact .cons hfv0 hrTyped | exact False.elim (hnmv _ _ _ rfl), ?_, ?_, ?_⟩
+          · intro k ut hmem hlkU
+            simp only [lookupField]
+            cases heq : (k0 == k) with
+            | true => have hk := LawfulBEq.eq_of_beq heq; subst hk; rw [hnoneU0] at hlkU; cases hlkU
+            | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte]
+              cases List.mem_cons.mp hmem with
+              | inl hk => subst hk; simp at heq
+              | inr hm => exact hrUpd k ut hm hlkU
+          · intro k bt hnoneU hnotLate hnmBt hsepBt hrel0
+            cases heq : (k0 == k) with
+            | true =>
+              have hk := LawfulBEq.eq_of_beq heq; subst hk
+              obtain ⟨t1, hlk1, hcase⟩ := hrel0
+              simp [lookupField] at hlk1; subst hlk1
+              rcases hcase with hsub0 | ⟨selfTy, ps, r, hm1, _⟩
+              · exact ⟨ft0, by simp [lookupField], hsub0⟩
+              · exact False.elim (nonMethVal_not_sub_meth hv0 hnmv hfv0 hm1)
+            | false =>
+              obtain ⟨t_r, hlkr, hsub_r⟩ := hkeptRest k bt heq hnoneU hnotLate hnmBt hsepBt hrel0
+              exact ⟨t_r, by simp [lookupField, heq, hlkr], hsub_r⟩
+          · intro k hnoneU hlateK
+            cases heq : (k0 == k) with
+            | true => have hk := LawfulBEq.eq_of_beq heq; subst hk; rw [hlc0] at hlateK; cases hlateK
+            | false => simp [lookupField, heq, hrLate k hnoneU hlateK]
 
 private theorem appendRecExtend_spec {Δ : Adts} {D : Defs} {ST : StoreTy}
     (vfs : List (String × Expr)) :
@@ -8403,6 +8488,7 @@ private theorem hasTypeFields_append_both {Δ : Adts} {D : Defs} {ST : StoreTy} 
 
 private theorem mergeRecExtend_spec {Δ : Adts} {D : Defs} {ST : StoreTy}
     (hwfAdts : WfAdts Δ)
+    (lateMeths : List String)
     (id : Nat)
     {vfs uvs : List (String × Expr)} {fts0 updTys : List (String × Ty)}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
@@ -8411,24 +8497,28 @@ private theorem mergeRecExtend_spec {Δ : Adts} {D : Defs} {ST : StoreTy}
     (hdistU : distinctStrings (uvs.map Prod.fst) = true)
     (hupds : HasTypeFields Δ D ST 0 [] [] [] uvs updTys) :
     ∃ outFts,
-      distinctStrings ((mergeRecExtend Δ D (.record (some id) vfs) vfs uvs).map Prod.fst) = true ∧
-      HasTypeFields Δ D ST 0 [] [] [] (mergeRecExtend Δ D (.record (some id) vfs) vfs uvs) outFts ∧
+      distinctStrings ((mergeRecExtend Δ D lateMeths (.record (some id) vfs) vfs uvs).map Prod.fst) = true ∧
+      HasTypeFields Δ D ST 0 [] [] [] (mergeRecExtend Δ D lateMeths (.record (some id) vfs) vfs uvs) outFts ∧
       SepTyFields [] [] outFts = true ∧
       (∀ k ut, lookupField updTys k = some ut → lookupField outFts k = some ut) ∧
-      (∀ k bt, lookupField updTys k = none → noSurfaceMeth bt = true → SepTy [] [] bt = true →
-        SepRecFieldRel [] [] fts0 k bt → SepRecFieldRel [] [] outFts k bt) := by
+      (∀ k bt, lookupField updTys k = none → lateMeths.contains k = false →
+        noSurfaceMeth bt = true → SepTy [] [] bt = true →
+        SepRecFieldRel [] [] fts0 k bt → SepRecFieldRel [] [] outFts k bt) ∧
+      (∀ k t1, lookupField updTys k = none → lateMeths.contains k = true →
+        lookupField fts0 k = some t1 → lookupField outFts k = some t1) := by
   have hvBase0 : isVal (.record (some id) vfs) = true := by simp [isVal, forall_to_isValFields hvs]
   have hbaseRec0 : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.record fts0) := .t_record hdistV hfs0
-  obtain ⟨repFts, hrFst, hrTyped, hrUpd, hrKept⟩ := replaceRecExtend_spec hwfAdts (.record (some id) vfs) hvBase0 hbaseRec0 hupds hvs hfs0
+  obtain ⟨repFts, hrFst, hrTyped, hrUpd, hrKept, hrLate⟩ :=
+    replaceRecExtend_spec hwfAdts lateMeths (.record (some id) vfs) hvBase0 hbaseRec0 hupds hvs hfs0
   obtain ⟨appFts, _, haTyped, haLk⟩ := appendRecExtend_spec vfs hupds
   obtain ⟨hdistApp, hmemApp⟩ := appendRecExtendFields_fst_props vfs hdistU
   have hfstV : vfs.map Prod.fst = fts0.map Prod.fst := hasTypeFields_fst_eq hfs0
-  have hdistMerge : distinctStrings ((mergeRecExtend Δ D (.record (some id) vfs) vfs uvs).map Prod.fst) = true := by
+  have hdistMerge : distinctStrings ((mergeRecExtend Δ D lateMeths (.record (some id) vfs) vfs uvs).map Prod.fst) = true := by
     unfold mergeRecExtend
     rw [List.map_append, replaceRecExtendFields_fst]
     exact distinctStrings_append hdistV hdistApp (fun x hx => (hmemApp x hx).2)
   have htypedMerge := hasTypeFields_append_both hrTyped haTyped
-  refine ⟨repFts ++ appFts, hdistMerge, htypedMerge, hasTypeFields_sepTy htypedMerge rfl rfl, ?_, ?_⟩
+  refine ⟨repFts ++ appFts, hdistMerge, htypedMerge, hasTypeFields_sepTy htypedMerge rfl rfl, ?_, ?_, ?_⟩
   · intro k ut hlkU
     rw [lookupField_append_eq]
     by_cases hmem : k ∈ fts0.map Prod.fst
@@ -8436,36 +8526,42 @@ private theorem mergeRecExtend_spec {Δ : Adts} {D : Defs} {ST : StoreTy}
     · have hnm_rep : k ∉ repFts.map Prod.fst := hrFst ▸ hmem
       rw [lookupField_none_of_not_mem hnm_rep]
       exact haLk k ut (hfstV ▸ hmem) hlkU
-  · intro k bt hnoneU hnmBt hsepBt ⟨t1, hlk1, hc⟩
+  · intro k bt hnoneU hnotLate hnmBt hsepBt ⟨t1, hlk1, hc⟩
     have hfm : SepFieldOrMeth fts0 k bt :=
       ⟨t1, hlk1, hc.elim Or.inl (fun ⟨s, p, r, hm, _, ha⟩ => Or.inr ⟨s, p, r, hm, ha⟩)⟩
-    obtain ⟨t_r, hlkr, hsub_r⟩ := hrKept k bt hnoneU hnmBt hsepBt hfm
+    obtain ⟨t_r, hlkr, hsub_r⟩ := hrKept k bt hnoneU hnotLate hnmBt hsepBt hfm
     exact ⟨t_r, by rw [lookupField_append_eq, hlkr], Or.inl hsub_r⟩
+  · intro k t1 hnoneU hlateK hlk0
+    have hlkr : lookupField repFts k = some t1 := (hrLate k hnoneU hlateK).trans hlk0
+    rw [lookupField_append_eq, hlkr]
 
 theorem mergeRecExtend_rec_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
+    {lateMeths : List String}
     {id alloc : Nat} {vfs uvs : List (String × Expr)} {baseFs updTys : List (String × Ty)}
     (hwfAdts : WfAdts Δ)
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
+    (hdistL : distinctStrings lateMeths = true)
     (hdistU : distinctStrings (uvs.map Prod.fst) = true)
-    (hkept : checkKeptNonMeth updTys baseFs = true)
+    (hlate : checkLateMethsInBase lateMeths updTys baseFs = true)
+    (hkept : checkKeptRecExtend lateMeths updTys baseFs = true)
     (hbase : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.record baseFs))
     (hupds : HasTypeFields Δ D ST 0 [] [] [] uvs updTys) :
     HasType Δ D ST 0 [] [] []
-      (.record (some alloc) (mergeRecExtend Δ D (.record (some id) vfs) vfs uvs))
+      (.record (some alloc) (mergeRecExtend Δ D lateMeths (.record (some id) vfs) vfs uvs))
       (.record (recExtendFields baseFs updTys)) := by
   have hdistTysU : distinctStrings (updTys.map Prod.fst) = true :=
     (hasTypeFields_fst_eq hupds) ▸ hdistU
   have hsepBase : SepTyFields [] [] baseFs = true := hasType_sepTy hbase rfl rfl
   have hsepUpd : SepTyFields [] [] updTys = true := hasTypeFields_sepTy hupds rfl rfl
   have hfTarget : freeFrom 0 0 0 (.record (recExtendFields baseFs updTys)) = true :=
-    hasType_freeFrom (.t_recExtend_rec hdistU hkept hbase hupds) rfl
+    hasType_freeFrom (.t_recExtend_rec hdistL hdistU hlate hkept hbase hupds) rfl
   have hvBase : isVal (.record (some id) vfs) = true := by
     simp [isVal, forall_to_isValFields hvs]
   cases val_typing_inv hvBase hbase with
   | @cvi_record _ _ fts0 _ _ hdistV hfs0 hsubBase =>
     have hdist0 : distinctStrings (fts0.map Prod.fst) = true := (hasTypeFields_fst_eq hfs0) ▸ hdistV
-    obtain ⟨outFts, hdistOut, htypedOut, hsepOut, houtUpd, houtKept⟩ :=
-      mergeRecExtend_spec hwfAdts id hvs hdistV hfs0 hdistU hupds
+    obtain ⟨outFts, hdistOut, htypedOut, hsepOut, houtUpd, houtKept, houtLate⟩ :=
+      mergeRecExtend_spec hwfAdts lateMeths id hvs hdistV hfs0 hdistU hupds
     have hmemBase := sepSub_record_mem_inv hdist0 hsubBase
     have hrf : SepRecFields [] [] outFts (recExtendFields baseFs updTys) := by
       refine list_rel_to_sepRecFields outFts (recExtendFields baseFs updTys) (fun p hp => ?_)
@@ -8475,7 +8571,7 @@ theorem mergeRecExtend_rec_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
       | inl hrep =>
         have haux : ∀ {bfs : List (String × Ty)},
             SepTyFields [] [] bfs = true →
-            checkKeptNonMeth updTys bfs = true →
+            checkKeptRecExtend lateMeths updTys bfs = true →
             (∀ q ∈ bfs, SepRecFieldRel [] [] fts0 q.1 q.2) →
             (k, t_target) ∈ replaceRecordFields updTys bfs →
             SepRecFieldRel [] [] outFts k t_target := by
@@ -8485,7 +8581,7 @@ theorem mergeRecExtend_rec_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
           | cons hd tl ih =>
             rcases hd with ⟨kb, tb⟩
             simp only [SepTyFields, Bool.and_eq_true] at hsB
-            simp only [checkKeptNonMeth, Bool.and_eq_true] at hkB
+            simp only [checkKeptRecExtend, Bool.and_eq_true] at hkB
             simp only [replaceRecordFields] at hrp
             cases hlu : lookupField updTys kb with
             | some u =>
@@ -8501,7 +8597,16 @@ theorem mergeRecExtend_rec_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
               cases List.mem_cons.mp hrp with
               | inl heq =>
                 cases heq
-                exact houtKept k t_target hlu hkB.1 hsB.1 (hmB (k, t_target) List.mem_cons_self)
+                cases hlc : lateMeths.contains k with
+                | true =>
+                  simp only [hlc, ↓reduceIte] at hkB
+                  cases t_target <;> try cases hkB.1
+                  obtain ⟨t1, hlk1, hsub1 | ⟨_, _, _, _, _, ha⟩⟩ := hmB (k, _) List.mem_cons_self
+                  · exact ⟨t1, houtLate k t1 hlu hlc hlk1, Or.inl hsub1⟩
+                  · cases sub_to_subHead (sepSub_to_sub ha)
+                | false =>
+                  simp only [hlc, Bool.false_eq_true, ↓reduceIte] at hkB
+                  exact houtKept k t_target hlu hlc hkB.1 hsB.1 (hmB (k, t_target) List.mem_cons_self)
               | inr hm =>
                 exact ih hsB.2 hkB.2 (fun q hq => hmB q (List.mem_cons_of_mem _ hq)) hm
         exact haux hsepBase hkept hmemBase hrep
@@ -8539,7 +8644,7 @@ theorem mergeRecExtend_open_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     (hbase : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.openRec (.mk es tl ord)))
     (hupds : HasTypeFields Δ D ST 0 [] [] [] uvs updTys) :
     HasType Δ D ST 0 [] [] []
-      (.record (some alloc) (mergeRecExtend Δ D (.record (some id) vfs) vfs uvs))
+      (.record (some alloc) (mergeRecExtend Δ D [] (.record (some id) vfs) vfs uvs))
       (.openRec (.mk (openRecExtendEntries es updTys) tl false)) := by
   have hdistTysU : distinctStrings (updTys.map Prod.fst) = true :=
     (hasTypeFields_fst_eq hupds) ▸ hdistU
@@ -8558,8 +8663,8 @@ theorem mergeRecExtend_open_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
   cases val_typing_inv hvBase hbase with
   | cvi_record _ hdistV hfs0 hsubBase =>
     obtain ⟨_, hlkOpen⟩ := sepSub_rec_to_open_inv hsubBase
-    obtain ⟨outFts, hdistOut, htypedOut, hsepOut, houtUpd, houtKept⟩ :=
-      mergeRecExtend_spec hwfAdts id hvs hdistV hfs0 hdistU hupds
+    obtain ⟨outFts, hdistOut, htypedOut, hsepOut, houtUpd, houtKept, _⟩ :=
+      mergeRecExtend_spec hwfAdts [] id hvs hdistV hfs0 hdistU hupds
     have hsubOut : SepSub [] [] (.record outFts) (.openRec (.mk (openRecExtendEntries es updTys) tl false)) := by
       refine sepSub_record_to_open_closed hsepOut hsepOutSch hfTarget (fun k t2 hlkOut => ?_)
       have hm_out := lookupColKey_mem hlkOut
@@ -8600,7 +8705,7 @@ theorem mergeRecExtend_open_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
                   have hlk_es := lookupColKey_of_mem_pairwise rfl hpw_es hmem_es
                   obtain ⟨sk', hkeq, hrel0⟩ := hlkOpen (.lit k) t2 hlk_es
                   cases hkeq
-                  exact houtKept k t2 hlu (noSurfaceMeth_of_lookupColKey hnm_es hlk_es)
+                  exact houtKept k t2 hlu rfl (noSurfaceMeth_of_lookupColKey hnm_es hlk_es)
                     (sepTy_of_lookupColKey hkf_es hlk_es) hrel0
                 | inr hm => exact ih (fun q hq => hsub_l q (List.mem_cons_of_mem _ hq)) hm
         exact haux (fun _ hq => hq) hrep
@@ -11399,7 +11504,7 @@ private theorem step_err_some_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with | s_getField_err hse => exact ihe rfl rfl rfl rfl hse
   case t_recExtend_rec =>
-    intro _ _ _ _ _ _ _ _ _ _ _ _ ihBase ihUpds htv hgk hgr hg _ _ _ _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihBase ihUpds htv hgk hgr hg _ _ _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_recExtend_base_err hsb => exact ihBase rfl rfl rfl rfl hsb
@@ -12019,17 +12124,17 @@ theorem preservation_step {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store}
     | s_getField_val hvs hlkv hnmv =>
       exact ⟨ST, storeTyExt_refl ST, hwt, getField_val_typed hvs he hlk hlkv hnmv⟩
   case t_recExtend_rec =>
-    intro _ _ _ _ _ _ _ _ hdist hkept hbase hupds ihBase ihUpds htv hgk hgr hg _ _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ hdistL hdistU hlate hkept hbase hupds ihBase ihUpds htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_recExtend_base_step hsb =>
       obtain ⟨ST', hExt, hwt', hbase'⟩ := ihBase rfl rfl rfl rfl hsb
-      exact ⟨ST', hExt, hwt', .t_recExtend_rec hdist hkept hbase' (hasTypeFields_storeExt hExt hupds)⟩
+      exact ⟨ST', hExt, hwt', .t_recExtend_rec hdistL hdistU hlate hkept hbase' (hasTypeFields_storeExt hExt hupds)⟩
     | s_recExtend_upd_step _ _ hsu =>
       obtain ⟨ST', hExt, hwt', hupds'⟩ := ihUpds rfl rfl rfl rfl rfl hsu
-      exact ⟨ST', hExt, hwt', .t_recExtend_rec (by simpa [List.map_append] using hdist) hkept (hasType_storeExt hExt hbase) hupds'⟩
+      exact ⟨ST', hExt, hwt', .t_recExtend_rec hdistL (by simpa [List.map_append] using hdistU) hlate hkept (hasType_storeExt hExt hbase) hupds'⟩
     | s_recExtend_val hvs _ =>
-      exact ⟨ST, storeTyExt_refl ST, hwt, mergeRecExtend_rec_typed hwfAdts hvs hdist hkept hbase hupds⟩
+      exact ⟨ST, storeTyExt_refl ST, hwt, mergeRecExtend_rec_typed hwfAdts hvs hdistL hdistU hlate hkept hbase hupds⟩
   case t_recExtend_open =>
     intro _ _ _ _ _ _ _ _ _ _ hdist hnmU hsepS hsepU hap hbase hupds ihBase ihUpds htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
@@ -12972,18 +13077,18 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
       | step e' => exact Or.inr ⟨σ', alloc', .step (.getField e' k), .s_getField_step hsE⟩
       | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_getField_err hsE⟩
   case t_recExtend_rec =>
-    intro _ _ _ _ base updates _ _ _ _ hbase _ ihBase ihUpds htv hgk hgr hg
+    intro _ _ _ _ lateMeths base updates _ _ _ _ _ _ hbase _ ihBase ihUpds htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
     rcases ihBase rfl rfl rfl rfl with hvB | ⟨σ', alloc', outB, hsB⟩
     · rcases ihUpds rfl rfl rfl rfl with hvU | ⟨σ', alloc', uvs, uk, e1, rest, outU, rfl, huvs, hsU⟩
       · obtain ⟨id, vfs, rfl, hvf⟩ := canonical_record hvB hbase
-        exact Or.inr ⟨σ, alloc + 1, .step (.record (some alloc) (mergeRecExtend Δ D (.record (some id) vfs) vfs updates)),
+        exact Or.inr ⟨σ, alloc + 1, .step (.record (some alloc) (mergeRecExtend Δ D lateMeths (.record (some id) vfs) vfs updates)),
           .s_recExtend_val (isValFields_to_forall_val hvf) hvU⟩
       · cases outU with
-        | step e' => exact Or.inr ⟨σ', alloc', .step (.recExtend base (uvs ++ (uk, e') :: rest)), .s_recExtend_upd_step hvB huvs hsU⟩
+        | step e' => exact Or.inr ⟨σ', alloc', .step (.recExtend lateMeths base (uvs ++ (uk, e') :: rest)), .s_recExtend_upd_step hvB huvs hsU⟩
         | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_recExtend_upd_err hvB huvs hsU⟩
     · cases outB with
-      | step b' => exact Or.inr ⟨σ', alloc', .step (.recExtend b' updates), .s_recExtend_base_step hsB⟩
+      | step b' => exact Or.inr ⟨σ', alloc', .step (.recExtend lateMeths b' updates), .s_recExtend_base_step hsB⟩
       | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_recExtend_base_err hsB⟩
   case t_recExtend_open =>
     intro _ _ _ _ base updates _ _ _ _ _ _ _ _ _ hbase _ ihBase ihUpds htv hgk hgr hg
@@ -12991,13 +13096,13 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
     rcases ihBase rfl rfl rfl rfl with hvB | ⟨σ', alloc', outB, hsB⟩
     · rcases ihUpds rfl rfl rfl rfl with hvU | ⟨σ', alloc', uvs, uk, e1, rest, outU, rfl, huvs, hsU⟩
       · obtain ⟨id, vfs, rfl, hvf⟩ := canonical_openRec hvB hbase
-        exact Or.inr ⟨σ, alloc + 1, .step (.record (some alloc) (mergeRecExtend Δ D (.record (some id) vfs) vfs updates)),
+        exact Or.inr ⟨σ, alloc + 1, .step (.record (some alloc) (mergeRecExtend Δ D [] (.record (some id) vfs) vfs updates)),
           .s_recExtend_val (isValFields_to_forall_val hvf) hvU⟩
       · cases outU with
-        | step e' => exact Or.inr ⟨σ', alloc', .step (.recExtend base (uvs ++ (uk, e') :: rest)), .s_recExtend_upd_step hvB huvs hsU⟩
+        | step e' => exact Or.inr ⟨σ', alloc', .step (.recExtend [] base (uvs ++ (uk, e') :: rest)), .s_recExtend_upd_step hvB huvs hsU⟩
         | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_recExtend_upd_err hvB huvs hsU⟩
     · cases outB with
-      | step b' => exact Or.inr ⟨σ', alloc', .step (.recExtend b' updates), .s_recExtend_base_step hsB⟩
+      | step b' => exact Or.inr ⟨σ', alloc', .step (.recExtend [] b' updates), .s_recExtend_base_step hsB⟩
       | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_recExtend_base_err hsB⟩
   case t_rowLit =>
     intro _ _ _ _ optId fs _ _ _ _ ihFs htv hgk hgr hg

@@ -294,10 +294,10 @@ export function fetchCsvSourceSync(
   urlFileMode: UrlFileMode = 'local-if-present',
   baseDir?: string
 ): string {
-  if (urlFileMode !== 'all-remote') {
-    if (overrideMap && Object.prototype.hasOwnProperty.call(overrideMap, target)) {
-      return overrideMap[target];
-    }
+  if (overrideMap && Object.prototype.hasOwnProperty.call(overrideMap, target)) {
+    return overrideMap[target];
+  }
+  if (urlFileMode !== 'all-remote' || !(typeof process !== 'undefined' && process.versions && process.versions.node)) {
     const reg = registeredCsvResources.get(target);
     if (reg !== undefined) return reg;
   }

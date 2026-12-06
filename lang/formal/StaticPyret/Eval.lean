@@ -145,23 +145,23 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     | .stepped σ' alloc' vfs k e' rest => some (σ', alloc', .step (.record optId (vfs ++ (k, e') :: rest)))
     | .errored σ' alloc' err optV => some (σ', alloc', .err err optV)
     | .stuck => none
-  | .recExtend base updates =>
+  | .recExtend lateMeths base updates =>
     if isVal base then
       match stepFieldList Δ D σ alloc updates with
       | .allVals =>
         match base with
         | .record (some id) vfs =>
           if isValFields vfs then
-            some (σ, alloc + 1, .step (.record (some alloc) (mergeRecExtend Δ D (.record (some id) vfs) vfs updates)))
+            some (σ, alloc + 1, .step (.record (some alloc) (mergeRecExtend Δ D lateMeths (.record (some id) vfs) vfs updates)))
           else none
         | _ => none
       | .stepped σ' alloc' uvs k e' rest =>
-        some (σ', alloc', .step (.recExtend base (uvs ++ (k, e') :: rest)))
+        some (σ', alloc', .step (.recExtend lateMeths base (uvs ++ (k, e') :: rest)))
       | .errored σ' alloc' err optV => some (σ', alloc', .err err optV)
       | .stuck => none
     else
       match stepFn Δ D σ alloc base with
-      | some (σ', alloc', .step base') => some (σ', alloc', .step (.recExtend base' updates))
+      | some (σ', alloc', .step base') => some (σ', alloc', .step (.recExtend lateMeths base' updates))
       | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .getField e k =>
@@ -1247,7 +1247,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
       obtain ⟨vfs, k, e0, rest, rfl, hvfs, hs0⟩ := hspec
       exact .s_record_field_err hvfs hs0
     | stuck => rw [hres] at h; cases h
-  | σ, alloc, .recExtend base updates, _, _, _, h => by
+  | σ, alloc, .recExtend _ base updates, _, _, _, h => by
     unfold stepFn at h
     split at h
     · rename_i hvBase

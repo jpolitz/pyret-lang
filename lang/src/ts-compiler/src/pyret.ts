@@ -174,6 +174,7 @@ export async function main(args: string[]): Promise<number> {
       checkAll: r.has('check-all'),
       checkMode: !(r.has('no-check-mode') || r.has('library')),
       checksFormat: checksFormat,
+      allowShadow: allowShadowed,
       pauseSchedulePath: r.has('pause-schedule') ? r.get('pause-schedule') : undefined,
     };
     if (r.has('checks') && r.has('no-check-mode') && !(r.get('checks') === 'none')) {

@@ -60,8 +60,8 @@ def renameAllExpr (ρT ρK ρR : Nat → Nat) : Expr → Expr
   | .tuple alloc es => .tuple alloc (renameAllExprList ρT ρK ρR es)
   | .tupleGet e idx => .tupleGet (renameAllExpr ρT ρK ρR e) idx
   | .record alloc fs => .record alloc (renameAllExprFields ρT ρK ρR fs)
-  | .recExtend base updates =>
-    .recExtend (renameAllExpr ρT ρK ρR base) (renameAllExprFields ρT ρK ρR updates)
+  | .recExtend lm base updates =>
+    .recExtend lm (renameAllExpr ρT ρK ρR base) (renameAllExprFields ρT ρK ρR updates)
   | .getField e k => .getField (renameAllExpr ρT ρK ρR e) k
   | .rowLit alloc fs => .rowLit alloc (renameAllExprFields ρT ρK ρR fs)
   | .rowLit1 col val =>
@@ -232,8 +232,8 @@ def substAllExpr (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema
   | .tuple alloc es => .tuple alloc (substAllExprList σT σK σR es)
   | .tupleGet e idx => .tupleGet (substAllExpr σT σK σR e) idx
   | .record alloc fs => .record alloc (substAllExprFields σT σK σR fs)
-  | .recExtend base updates =>
-    .recExtend (substAllExpr σT σK σR base) (substAllExprFields σT σK σR updates)
+  | .recExtend lm base updates =>
+    .recExtend lm (substAllExpr σT σK σR base) (substAllExprFields σT σK σR updates)
   | .getField e k => .getField (substAllExpr σT σK σR e) k
   | .rowLit alloc fs => .rowLit alloc (substAllExprFields σT σK σR fs)
   | .rowLit1 col val =>
@@ -405,7 +405,7 @@ def rename (Δ : Adts) (ρ : Nat → Nat) : Expr → Expr
   | .tuple alloc es => .tuple alloc (renameExprs Δ ρ es)
   | .tupleGet e idx => .tupleGet (rename Δ ρ e) idx
   | .record alloc fs => .record alloc (renameFields Δ ρ fs)
-  | .recExtend base updates => .recExtend (rename Δ ρ base) (renameFields Δ ρ updates)
+  | .recExtend lm base updates => .recExtend lm (rename Δ ρ base) (renameFields Δ ρ updates)
   | .getField e k => .getField (rename Δ ρ e) k
   | .rowLit alloc fs => .rowLit alloc (renameFields Δ ρ fs)
   | .rowLit1 col val => .rowLit1 (rename Δ ρ col) (rename Δ ρ val)
@@ -526,7 +526,7 @@ def subst (Δ : Adts) (σ : Nat → Expr) : Expr → Expr
   | .tuple alloc es => .tuple alloc (substExprs Δ σ es)
   | .tupleGet e idx => .tupleGet (subst Δ σ e) idx
   | .record alloc fs => .record alloc (substFields Δ σ fs)
-  | .recExtend base updates => .recExtend (subst Δ σ base) (substFields Δ σ updates)
+  | .recExtend lm base updates => .recExtend lm (subst Δ σ base) (substFields Δ σ updates)
   | .getField e k => .getField (subst Δ σ e) k
   | .rowLit alloc fs => .rowLit alloc (substFields Δ σ fs)
   | .rowLit1 col val => .rowLit1 (subst Δ σ col) (subst Δ σ val)
@@ -667,7 +667,7 @@ def bindMethodSelf (Δ : Adts) (D : Defs) (recVal : Expr) (selfTy : Ty) (ps : Li
   | none =>
     .lam ps (.raise (.lit (.str "incompatible-self")))
 
-def replaceRecExtendFields (Δ : Adts) (D : Defs) (baseRec : Expr) (uvs : List (String × Expr)) :
+def replaceRecExtendFields (Δ : Adts) (D : Defs) (lateMeths : List String) (baseRec : Expr) (uvs : List (String × Expr)) :
     List (String × Expr) → List (String × Expr)
   | [] => []
   | (k, fv) :: rest =>
@@ -675,10 +675,12 @@ def replaceRecExtendFields (Δ : Adts) (D : Defs) (baseRec : Expr) (uvs : List (
       match lookupFieldExpr uvs k with
       | some uv => uv
       | none =>
-        match fv with
-        | .methVal selfTy ps body => bindMethodSelf Δ D baseRec selfTy ps body
-        | _ => fv
-    (k, fv') :: replaceRecExtendFields Δ D baseRec uvs rest
+        if lateMeths.contains k then fv
+        else
+          match fv with
+          | .methVal selfTy ps body => bindMethodSelf Δ D baseRec selfTy ps body
+          | _ => fv
+    (k, fv') :: replaceRecExtendFields Δ D lateMeths baseRec uvs rest
 
 def appendRecExtendFields (vfs : List (String × Expr)) :
     List (String × Expr) → List (String × Expr)
@@ -688,9 +690,9 @@ def appendRecExtendFields (vfs : List (String × Expr)) :
     | some _ => appendRecExtendFields vfs rest
     | none => (k, uv) :: appendRecExtendFields vfs rest
 
-def mergeRecExtend (Δ : Adts) (D : Defs) (baseRec : Expr) (vfs uvs : List (String × Expr)) :
+def mergeRecExtend (Δ : Adts) (D : Defs) (lateMeths : List String) (baseRec : Expr) (vfs uvs : List (String × Expr)) :
     List (String × Expr) :=
-  replaceRecExtendFields Δ D baseRec uvs vfs ++ appendRecExtendFields vfs uvs
+  replaceRecExtendFields Δ D lateMeths baseRec uvs vfs ++ appendRecExtendFields vfs uvs
 
 def checkExactIndex (nv : NumVal) (len : Nat) : Except DynErr Nat :=
   match nv with
@@ -1014,28 +1016,28 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
   | s_record_alloc {σ alloc vfs} :
       (∀ p ∈ vfs, isVal p.2 = true) →
       Step Δ D σ alloc (.record none vfs) σ (alloc + 1) (.step (.record (some alloc) vfs))
-  | s_recExtend_base_step {σ σ' alloc alloc' base base' updates} :
+  | s_recExtend_base_step {σ σ' alloc alloc' lateMeths base base' updates} :
       Step Δ D σ alloc base σ' alloc' (.step base') →
-      Step Δ D σ alloc (.recExtend base updates) σ' alloc' (.step (.recExtend base' updates))
-  | s_recExtend_base_err {σ σ' alloc alloc' base updates err optV} :
+      Step Δ D σ alloc (.recExtend lateMeths base updates) σ' alloc' (.step (.recExtend lateMeths base' updates))
+  | s_recExtend_base_err {σ σ' alloc alloc' lateMeths base updates err optV} :
       Step Δ D σ alloc base σ' alloc' (.err err optV) →
-      Step Δ D σ alloc (.recExtend base updates) σ' alloc' (.err err optV)
-  | s_recExtend_upd_step {σ σ' alloc alloc' base uvs k e e' rest} :
+      Step Δ D σ alloc (.recExtend lateMeths base updates) σ' alloc' (.err err optV)
+  | s_recExtend_upd_step {σ σ' alloc alloc' lateMeths base uvs k e e' rest} :
       isVal base = true →
       (∀ p ∈ uvs, isVal p.2 = true) →
       Step Δ D σ alloc e σ' alloc' (.step e') →
-      Step Δ D σ alloc (.recExtend base (uvs ++ (k, e) :: rest))
-        σ' alloc' (.step (.recExtend base (uvs ++ (k, e') :: rest)))
-  | s_recExtend_upd_err {σ σ' alloc alloc' base uvs k e rest err optV} :
+      Step Δ D σ alloc (.recExtend lateMeths base (uvs ++ (k, e) :: rest))
+        σ' alloc' (.step (.recExtend lateMeths base (uvs ++ (k, e') :: rest)))
+  | s_recExtend_upd_err {σ σ' alloc alloc' lateMeths base uvs k e rest err optV} :
       isVal base = true →
       (∀ p ∈ uvs, isVal p.2 = true) →
       Step Δ D σ alloc e σ' alloc' (.err err optV) →
-      Step Δ D σ alloc (.recExtend base (uvs ++ (k, e) :: rest)) σ' alloc' (.err err optV)
-  | s_recExtend_val {σ alloc id vfs uvs} :
+      Step Δ D σ alloc (.recExtend lateMeths base (uvs ++ (k, e) :: rest)) σ' alloc' (.err err optV)
+  | s_recExtend_val {σ alloc lateMeths id vfs uvs} :
       (∀ p ∈ vfs, isVal p.2 = true) →
       (∀ p ∈ uvs, isVal p.2 = true) →
-      Step Δ D σ alloc (.recExtend (.record (some id) vfs) uvs)
-        σ (alloc + 1) (.step (.record (some alloc) (mergeRecExtend Δ D (.record (some id) vfs) vfs uvs)))
+      Step Δ D σ alloc (.recExtend lateMeths (.record (some id) vfs) uvs)
+        σ (alloc + 1) (.step (.record (some alloc) (mergeRecExtend Δ D lateMeths (.record (some id) vfs) vfs uvs)))
   | s_getField_step {σ σ' alloc alloc' e e' k} :
       Step Δ D σ alloc e σ' alloc' (.step e') →
       Step Δ D σ alloc (.getField e k) σ' alloc' (.step (.getField e' k))

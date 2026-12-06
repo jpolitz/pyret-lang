@@ -35,7 +35,7 @@ def checkInputAllocs (Δ : Adts) : Expr → Bool
   | .tupleGet e _ => checkInputAllocs Δ e
   | .record (some _) _ => false
   | .record none fs => checkInputAllocsFields Δ fs
-  | .recExtend base updates => checkInputAllocs Δ base && checkInputAllocsFields Δ updates
+  | .recExtend _ base updates => checkInputAllocs Δ base && checkInputAllocsFields Δ updates
   | .getField e _ => checkInputAllocs Δ e
   | .rowLit (some _) _ => false
   | .rowLit none fs => checkInputAllocsFields Δ fs
@@ -249,17 +249,19 @@ def synthExpr (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)
       let fts ← synthFieldList Δ D tvars ΓK ΓR Γ fs
       .ok (.record fts)
     else .error "duplicate field in record literal"
-  | .recExtend base updates =>
+  | .recExtend lateMeths base updates =>
     if distinctStrings (updates.map Prod.fst) then do
       let baseTy ← synthExpr Δ D tvars ΓK ΓR Γ base
       let updTys ← synthFieldList Δ D tvars ΓK ΓR Γ updates
       match baseTy with
       | .record baseFs =>
-        if checkKeptNonMeth updTys baseFs then
+        if distinctStrings lateMeths &&
+           checkLateMethsInBase lateMeths updTys baseFs &&
+           checkKeptRecExtend lateMeths updTys baseFs then
           .ok (.record (recExtendFields baseFs updTys))
         else .error "rec-extend cannot preserve unoverridden method field"
       | .openRec (.mk es tl ord) =>
-        if noSurfaceMethFields updTys && !isSlushTail tl &&
+        if lateMeths.isEmpty && noSurfaceMethFields updTys && !isSlushTail tl &&
            checkNewOpenApart ΓK ΓR (.mk es tl ord) updTys then
           .ok (.openRec (.mk (openRecExtendEntries es updTys) tl false))
         else .error "invalid rec-extend on open record"
@@ -2065,7 +2067,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
       obtain ⟨htFs, hsepFts⟩ := synthFieldList_sound hwfΔ hwfK hsepΓ hfΓ hfs
       exact ⟨.t_record hdist htFs, hsepFts⟩
     · cases h
-  | _, ΓK, ΓR, _, .recExtend base updates, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+  | _, ΓK, ΓR, _, .recExtend lateMeths base updates, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr at h
     split at h
     · rename_i hdist
@@ -2080,8 +2082,9 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
         simp only at hrest2
         split at hrest2
         · rename_i hkept
+          simp only [Bool.and_eq_true] at hkept
           cases hrest2
-          exact ⟨.t_recExtend_rec hdist hkept htBase htUpds,
+          exact ⟨.t_recExtend_rec hkept.1.1 hdist hkept.1.2 hkept.2 htBase htUpds,
             sepTyFields_recExtend hsepBase hsepUpds⟩
         · cases hrest2
       | openRec s =>
@@ -2091,8 +2094,11 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
         · rename_i hc
           simp only [Bool.and_eq_true] at hc
           cases hrest2
-          exact ⟨.t_recExtend_open hdist hc.1.1 hsepBase hsepUpds hc.2 htBase htUpds,
-            sepSchema_openRecExtend hsepBase hc.1.2 hdistU hc.1.1 hsepUpds hc.2⟩
+          cases lateMeths with
+          | cons _ _ => cases hc.1.1.1
+          | nil =>
+            exact ⟨.t_recExtend_open hdist hc.1.1.2 hsepBase hsepUpds hc.2 htBase htUpds,
+              sepSchema_openRecExtend hsepBase hc.1.2 hdistU hc.1.1.2 hsepUpds hc.2⟩
         · cases hrest2
       | _ => cases hrest2
     · cases h

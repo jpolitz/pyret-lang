@@ -604,7 +604,7 @@ function collectMuCandidatesFromSelf(selfTy: Ty): Extract<Ty, { tag: 'mu' }>[] {
   return out;
 }
 
-function validSelfCheck(recTy: Ty, selfTy: Ty): boolean {
+export function validSelfCheck(recTy: Ty, selfTy: Ty): boolean {
   if (isSubtype(recTy, selfTy)) return true;
   const mus = collectMuCandidatesFromSelf(selfTy);
   for (const m of mus) {

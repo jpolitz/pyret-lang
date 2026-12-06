@@ -57,6 +57,9 @@ export interface CheckTestEntry {
   readonly loc: string;
   readonly passed: boolean;
   readonly message: string;
+  readonly opTag?: string;
+  readonly leftVal?: any;
+  readonly rightVal?: any;
 }
 
 export interface CheckBlockSummary {
@@ -94,12 +97,15 @@ export function extractCheckResultsFromRuntime(
       }
       if (cur.elems.length === 2) {
         const rec = cur.elems[0];
-        if (rec && rec.$tuple === true && rec.elems.length === 4) {
+        if (rec && rec.$tuple === true && (rec.elems.length === 4 || rec.elems.length === 7)) {
           rev.push({
             blockName: String(rec.elems[0]),
             loc: String(rec.elems[1]),
             passed: Boolean(rec.elems[2]),
             message: String(rec.elems[3]),
+            opTag: rec.elems.length === 7 ? String(rec.elems[4]) : undefined,
+            leftVal: rec.elems.length === 7 ? rec.elems[5] : undefined,
+            rightVal: rec.elems.length === 7 ? rec.elems[6] : undefined,
           });
           cur = cur.elems[1];
           continue;
@@ -135,7 +141,18 @@ export function extractCheckResultsFromRuntime(
   const total = passed + failed;
   let message = '';
   if (checksFormat === 'json') {
-    message = JSON.stringify({ total, passed, failed, blocks: blockOrder });
+    const cleanBlocks = blockOrder.map((b) => ({
+      name: b.name,
+      passed: b.passed,
+      failed: b.failed,
+      tests: b.tests.map((t) => ({
+        blockName: t.blockName,
+        loc: t.loc,
+        passed: t.passed,
+        message: t.message,
+      })),
+    }));
+    message = JSON.stringify({ total, passed, failed, blocks: cleanBlocks });
   } else if (total > 0) {
     if (failed === 0) {
       message =
@@ -164,6 +181,38 @@ export function extractCheckResultsFromRuntime(
     blocks: blockOrder,
     message,
   };
+}
+
+export function extractTopOutputsFromRuntime(rt: any): any[] {
+  if (!rt || typeof rt.getStoreCells !== 'function') return [];
+  const cells: any[] = rt.getStoreCells();
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i];
+    if (!cell || cell.$ref !== true || !cell.hasVal) continue;
+    let cur = cell.val;
+    const rev: any[] = [];
+    let isSentinel = false;
+    while (cur && cur.$tuple === true) {
+      if (cur.elems.length === 1 && cur.elems[0] === '__pyret_top_outputs_sentinel__') {
+        isSentinel = true;
+        break;
+      }
+      if (cur.elems.length === 2) {
+        const val = cur.elems[0];
+        if (val !== undefined && val !== rt.NOTHING) {
+          rev.push(val);
+        }
+        cur = cur.elems[1];
+        continue;
+      }
+      break;
+    }
+    if (isSentinel) {
+      rev.reverse();
+      return rev;
+    }
+  }
+  return [];
 }
 
 export interface CompileStaticOptions extends InferOptions {
@@ -200,7 +249,7 @@ function verifyIrWithLean(ir: CoreProgram, skipLeanCheck?: boolean): void {
 export function compileStatic(src: string, opts?: CompileStaticOptions): CompileStaticResult {
   const cacheDir = opts?.compiledDir ?? opts?.compiledCache;
   const entryFile = opts?.filePath ?? opts?.uri;
-  const flagsKey = `${opts?.checks ?? ''}|${Boolean(opts?.checkAll)}|${opts?.checkMode !== false}|${opts?.urlFileMode ?? 'local-if-present'}|${Boolean(opts?.noPrelude)}`;
+  const flagsKey = `${opts?.checks ?? ''}|${Boolean(opts?.checkAll)}|${opts?.checkMode !== false}|${opts?.urlFileMode ?? 'local-if-present'}|${Boolean(opts?.noPrelude)}|${Boolean(opts?.allowShadow)}|${Boolean(opts?.emitTopLevelOutputs)}`;
 
   if (cacheDir && entryFile && typeof process !== 'undefined' && process.versions && process.versions.node) {
     const fsMod = require('fs');
@@ -540,6 +589,7 @@ export interface StaticCliOptions {
   readonly checkAll?: boolean;
   readonly checkMode?: boolean;
   readonly checksFormat?: string;
+  readonly allowShadow?: boolean;
   readonly pauseSchedulePath?: string;
   readonly stdinText?: string;
 }
@@ -582,6 +632,7 @@ export async function runStaticFileCli(
       checks: cliOpts?.checks,
       checkAll: cliOpts?.checkAll,
       checkMode: cliOpts?.checkMode,
+      allowShadow: cliOpts?.allowShadow,
       requireContextHeader: true,
       staticFlagEnabled: true,
     });
@@ -633,6 +684,7 @@ export async function compileStaticCheckOnly(
       checks: cliOpts?.checks ?? 'none',
       checkAll: cliOpts?.checkAll,
       checkMode: cliOpts?.checkMode ?? false,
+      allowShadow: cliOpts?.allowShadow,
       requireContextHeader: true,
       staticFlagEnabled: true,
     });
@@ -662,6 +714,7 @@ export function buildStaticStandaloneFile(
     checks: cliOpts?.checks,
     checkAll: cliOpts?.checkAll,
     checkMode: cliOpts?.checkMode,
+    allowShadow: cliOpts?.allowShadow,
     requireContextHeader: true,
     staticFlagEnabled: true,
   });
@@ -723,7 +776,7 @@ export function buildStaticStandaloneFile(
     '      let ok = false;',
     '      while (cur && cur.$tuple === true) {',
     '        if (cur.elems.length === 1 && cur.elems[0] === "__pyret_check_log_sentinel__") { ok = true; break; }',
-    '        if (cur.elems.length === 2 && cur.elems[0] && cur.elems[0].$tuple === true && cur.elems[0].elems.length === 4) {',
+    '        if (cur.elems.length === 2 && cur.elems[0] && cur.elems[0].$tuple === true && (cur.elems[0].elems.length === 4 || cur.elems[0].elems.length === 7)) {',
     '          const r = cur.elems[0].elems;',
     '          rev.push({ blockName: String(r[0]), loc: String(r[1]), passed: Boolean(r[2]), message: String(r[3]) });',
     '          cur = cur.elems[1]; continue;',

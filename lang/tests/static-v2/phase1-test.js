@@ -31,7 +31,7 @@ const POSITIVE_CASES = [
   ['ask-pipe-branch', 'ask:\n  | 1 == 2 then: "a"\n  | 3 < 5 then: "b"\n  | otherwise: "c"\nend'],
   ['when-stmt', 'block:\n  when true:\n    1 + 2\n  end\nend'],
   ['block-seq-let', 'block:\n  x = 10\n  y = x * 3\n  y + 5\nend'],
-  ['let-expr-shadow', 'let x = 5: (let x = x + 3: x * 2 end) + x end'],
+  ['let-expr-shadow', 'let x = 5: (let shadow x = x + 3: x * 2 end) + x end'],
   ['lam-multi-arg', 'block:\n  f = lam(a, b, c): (a - b) * c end\n  f(10, 3, 4)\nend'],
   ['higher-order-unannotated', 'block:\n  apply2 = lam(f, x): f(f(x)) end\n  apply2(lam(n): n + 5 end, 7)\nend'],
   ['arrow-contravariant-sub', 'block:\n  fun takes-num-fn(g :: (Number -> String)) -> String: g(99) end\n  fun any-to-str(x :: Any) -> String: to-string(x) end\n  takes-num-fn(any-to-str)\nend'],

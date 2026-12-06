@@ -389,13 +389,26 @@ def appendNewRecordFields (baseFs : List (String × Ty)) : List (String × Ty) �
 def recExtendFields (baseFs updTys : List (String × Ty)) : List (String × Ty) :=
   replaceRecordFields updTys baseFs ++ appendNewRecordFields baseFs updTys
 
-def checkKeptNonMeth (updTys : List (String × Ty)) : List (String × Ty) → Bool
+def isMethTy : Ty → Bool
+  | .meth _ _ _ => true
+  | _ => false
+
+def checkLateMethsInBase (lateMeths : List String) (updTys baseFs : List (String × Ty)) : Bool :=
+  lateMeths.all (fun m =>
+    (lookupField updTys m).isNone &&
+    match lookupField baseFs m with
+    | some t => isMethTy t
+    | none => false)
+
+def checkKeptRecExtend (lateMeths : List String) (updTys : List (String × Ty)) : List (String × Ty) → Bool
   | [] => true
   | (k, t) :: rest =>
     (match lookupField updTys k with
      | some _ => true
-     | none => noSurfaceMeth t) &&
-    checkKeptNonMeth updTys rest
+     | none =>
+       if lateMeths.contains k then isMethTy t
+       else noSurfaceMeth t) &&
+    checkKeptRecExtend lateMeths updTys rest
 
 def replaceOpenEntries (updTys : List (String × Ty)) : List (ColKey × Ty) → List (ColKey × Ty)
   | [] => []
@@ -587,12 +600,14 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
       lookupField fts k = some t →
       noSurfaceMeth t = true →
       HasType Δ D ST tvars ΓK ΓR Γ (.getField e k) t
-  | t_recExtend_rec {tvars ΓK ΓR Γ base updates baseFs updTys} :
+  | t_recExtend_rec {tvars ΓK ΓR Γ lateMeths base updates baseFs updTys} :
+      distinctStrings lateMeths = true →
       distinctStrings (updates.map Prod.fst) = true →
-      checkKeptNonMeth updTys baseFs = true →
+      checkLateMethsInBase lateMeths updTys baseFs = true →
+      checkKeptRecExtend lateMeths updTys baseFs = true →
       HasType Δ D ST tvars ΓK ΓR Γ base (.record baseFs) →
       HasTypeFields Δ D ST tvars ΓK ΓR Γ updates updTys →
-      HasType Δ D ST tvars ΓK ΓR Γ (.recExtend base updates) (.record (recExtendFields baseFs updTys))
+      HasType Δ D ST tvars ΓK ΓR Γ (.recExtend lateMeths base updates) (.record (recExtendFields baseFs updTys))
   | t_recExtend_open {tvars ΓK ΓR Γ base updates es tl ord updTys} :
       distinctStrings (updates.map Prod.fst) = true →
       noSurfaceMethFields updTys = true →
@@ -601,7 +616,7 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
       checkNewOpenApart ΓK ΓR (.mk es tl ord) updTys = true →
       HasType Δ D ST tvars ΓK ΓR Γ base (.openRec (.mk es tl ord)) →
       HasTypeFields Δ D ST tvars ΓK ΓR Γ updates updTys →
-      HasType Δ D ST tvars ΓK ΓR Γ (.recExtend base updates)
+      HasType Δ D ST tvars ΓK ΓR Γ (.recExtend [] base updates)
         (.openRec (.mk (openRecExtendEntries es updTys) tl false))
   | t_rowLit {tvars ΓK ΓR Γ alloc fs fts} :
       distinctStrings (fs.map Prod.fst) = true →
@@ -1880,7 +1895,7 @@ theorem hasType_freeFrom {Δ : Adts} {D : Defs} {ST : StoreTy} :
     (fun _ hget ih hfΓ => freeFrom_of_getElem (ih hfΓ) hget)
     (fun _ _ ih hfΓ => ih hfΓ)
     (fun _ hlk _ ih hfΓ => freeFrom_of_lookupField (ih hfΓ) hlk)
-    (fun _ _ _ _ ihb ihu hfΓ => freeFromFields_recExtend (ihb hfΓ) (ihu hfΓ))
+    (fun _ _ _ _ _ _ ihb ihu hfΓ => freeFromFields_recExtend (ihb hfΓ) (ihu hfΓ))
     (fun _ _ _ _ _ _ _ ihb ihu hfΓ => by
       have hb := ihb hfΓ
       simp [freeFrom, freeFromSchema] at hb ⊢
@@ -2066,7 +2081,7 @@ theorem hasType_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
   case t_tupleGet => intro _ _ _ _ _ _ _ _ _ hg ih; exact .t_tupleGet ih hg
   case t_record => intro _ _ _ _ _ _ _ hd _ ih; exact .t_record hd ih
   case t_getField => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField ih h1 h2
-  case t_recExtend_rec => intro _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_recExtend_rec h1 h2 ih1 ih2
+  case t_recExtend_rec => intro _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ ih1 ih2; exact .t_recExtend_rec h1 h2 h3 h4 ih1 ih2
   case t_recExtend_open => intro _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 _ _ ih1 ih2; exact .t_recExtend_open h1 h2 h3 h4 h5 ih1 ih2
   case t_rowLit => intro _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_rowLit h1 h2 ih
   case t_rowLit1_static => intro _ _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowLit1_static h1 ih1 ih2

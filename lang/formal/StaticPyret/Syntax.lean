@@ -58,7 +58,7 @@ inductive Expr where
   | tuple             : Option Nat → List Expr → Expr
   | tupleGet          : Expr → Nat → Expr
   | record            : Option Nat → List (String × Expr) → Expr
-  | recExtend         : Expr → List (String × Expr) → Expr
+  | recExtend         : List String → Expr → List (String × Expr) → Expr
   | getField          : Expr → String → Expr
   | rowLit            : Option Nat → List (String × Expr) → Expr
   | rowLit1           : Expr → Expr → Expr

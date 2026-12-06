@@ -1,6 +1,8 @@
 provide *
 provide-types *
 
+import valueskeleton as VS
+
 data Srcloc:
   | builtin(module-name :: String) with:
     method format(self :: Srcloc, show-file :: Boolean) -> String:
@@ -119,5 +121,8 @@ data Srcloc:
 sharing:
   method after(self :: Srcloc, other :: Srcloc) -> Boolean:
     other.before(self)
+  end,
+  method _output(self :: Srcloc) -> VS.ValueSkeleton:
+    VS.vs-str(self.format(true))
   end
 end

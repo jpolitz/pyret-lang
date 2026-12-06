@@ -197,7 +197,7 @@ export function encodeExpr(e: Expr): string {
     case 'record':
       return `(record ${encodeAlloc(e.allocId)} (${e.fields.map((f) => `(${escapeWireString(f.name)} ${encodeExpr(f.expr)})`).join(' ')}))`;
     case 'rec-extend':
-      return `(rec-extend ${encodeExpr(e.base)} (${e.updates.map((f) => `(${escapeWireString(f.name)} ${encodeExpr(f.expr)})`).join(' ')}))`;
+      return `(rec-extend (${e.lateMeths.map(escapeWireString).join(' ')}) ${encodeExpr(e.base)} (${e.updates.map((f) => `(${escapeWireString(f.name)} ${encodeExpr(f.expr)})`).join(' ')}))`;
     case 'get-field':
       return `(get-field ${encodeExpr(e.expr)} ${escapeWireString(e.field)})`;
     case 'row-lit':

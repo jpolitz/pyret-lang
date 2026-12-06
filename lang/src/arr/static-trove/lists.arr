@@ -217,33 +217,39 @@ sharing:
     self.split-at(n).suffix
   end,
   method get(self :: List<A>, n :: Number) -> A:
-    if (n < 0) or not(num-is-integer(n)):
+    if (n < 0) or not(num-is-integer(n)) or num-is-roughnum(n):
       raise("get: invalid argument: " + tostring(n))
     else:
-      cases(List<A>) self:
-        | empty => raise("get: n too large " + tostring(n))
-        | link(hd, tl) =>
-          if n == 0:
-            hd
-          else:
-            tl.get(n - 1)
-          end
+      fun loop(cur :: List<A>, rem :: Number) -> A:
+        cases(List<A>) cur:
+          | empty => raise("get: n too large " + tostring(n))
+          | link(hd, tl) =>
+            if rem == 0:
+              hd
+            else:
+              loop(tl, rem - 1)
+            end
+        end
       end
+      loop(self, n)
     end
   end,
   method set(self :: List<A>, n :: Number, e :: A) -> List<A>:
-    if (n < 0) or not(num-is-integer(n)):
+    if (n < 0) or not(num-is-integer(n)) or num-is-roughnum(n):
       raise("set: invalid argument: " + tostring(n))
     else:
-      cases(List<A>) self:
-        | empty => raise("set: n too large " + tostring(n))
-        | link(hd, tl) =>
-          if n == 0:
-            link(e, tl)
-          else:
-            link(hd, tl.set(n - 1, e))
-          end
+      fun loop(cur :: List<A>, rem :: Number) -> List<A>:
+        cases(List<A>) cur:
+          | empty => raise("set: n too large " + tostring(n))
+          | link(hd, tl) =>
+            if rem == 0:
+              link(e, tl)
+            else:
+              link(hd, loop(tl, rem - 1))
+            end
+        end
       end
+      loop(self, n)
     end
   end,
   method remove(self :: List<A>, e :: A) -> List<A>:

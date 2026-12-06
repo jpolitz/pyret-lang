@@ -52,18 +52,24 @@ sharing:
       | user-exception(v) => to-string(v)
       | row-length-mismatch(cols, vals) => "row-length-mismatch: expected " + to-string(raw-array-length(cols)) + ", got " + to-string(raw-array-length(vals))
       | col-length-mismatch(col, exp, act, _) => "col-length-mismatch on " + col + ": expected " + to-string(exp) + ", got " + to-string(act)
-      | template-not-finished(_) => "template-not-finished"
+      | template-not-finished(loc) =>
+        to-string(loc) + ": Evaluating unfinished template expression (...): Template expressions cannot be evaluated."
       | else => to-repr(self)
     end
+  end,
+  method _output(self) -> VS.ValueSkeleton:
+    VS.vs-str(self.render-reason())
   end
 end
 
 var _last-rt-err :: O.Option<RuntimeError> = O.none
+var _has-rt-err :: Boolean = false
 
 fun raise-runtime-error(e :: RuntimeError) -> Bot:
   block:
     _last-rt-err := O.some(e)
-    raise("__pyret_rt_err__:" + e.render-reason())
+    _has-rt-err := true
+    raise(e.render-reason())
   end
 end
 
@@ -76,7 +82,21 @@ sharing:
 end
 
 fun runtime-error-from-catch(tag :: String, payload :: Any) -> RuntimeError:
-  if tag == "user-raise":
+  if (tag == "user-raise") and _has-rt-err:
+    cases(O.Option<RuntimeError>) _last-rt-err:
+      | some(saved) =>
+        block:
+          _last-rt-err := O.none
+          _has-rt-err := false
+          saved
+        end
+      | none =>
+        block:
+          _has-rt-err := false
+          message-exception(to-string(payload))
+        end
+    end
+  else if tag == "user-raise":
     if is-string(payload):
       s = to-string(payload)
       if string-starts-with(s, "__pyret_rt_err__:"):
@@ -124,7 +144,9 @@ fun runtime-error-from-catch(tag :: String, payload :: Any) -> RuntimeError:
 end
 
 fun raises-satisfies-from-catch(tag :: String, payload :: Any) -> Any:
-  if tag == "user-raise":
+  if (tag == "user-raise") and _has-rt-err:
+    runtime-error-from-catch(tag, payload)
+  else if tag == "user-raise":
     if is-string(payload):
       s = to-string(payload)
       if string-starts-with(s, "__pyret_rt_err__:") or string-starts-with(s, "__pyret_exit__:") or string-starts-with(s, "__pyret_exit_quiet__:"):

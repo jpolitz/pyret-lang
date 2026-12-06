@@ -3,6 +3,7 @@ provide-types *
 
 include prelude
 import math as M
+import valueskeleton as VS
 
 fun check-exact-int(n :: Number, label :: String) -> Number:
   if num-is-roughnum(n) or not(num-is-integer(n)):
@@ -254,6 +255,9 @@ sharing:
   end,
   method _times(self, k :: Number) -> Vector:
     self.scale(k)
+  end,
+  method _output(self) -> VS.ValueSkeleton:
+    VS.vs-collection("vector", self.vals.map(VS.vs-value))
   end
 end
 
@@ -699,6 +703,9 @@ sharing:
   end,
   method to-vectors(self) -> List<Vector>:
     self.col-list().map(lam(cm :: Matrix) -> Vector: vec-internal(flatten-grid(cm.grid)) end)
+  end,
+  method _output(self) -> VS.ValueSkeleton:
+    VS.vs-matrix(self.rows, self.cols, flatten-grid(self.grid).map(VS.vs-value))
   end
 end
 

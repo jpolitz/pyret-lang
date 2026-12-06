@@ -121,9 +121,13 @@ export const PRIM_TYPES: Readonly<Record<PrimName, PrimSig>> = {
   'equal-now': { params: [tyTop, tyTop], ret: tyBool },
   'identical': { params: [tyTop, tyTop], ret: tyBool },
   'roughly-equal': { params: [tyTop, tyTop], ret: tyBool },
+  'roughly-equal-now': { params: [tyTop, tyTop], ret: tyBool },
   'within3': { params: [tyNum, tyTop, tyTop], ret: tyBool },
   'within-abs3': { params: [tyNum, tyTop, tyTop], ret: tyBool },
   'within-rel3': { params: [tyNum, tyTop, tyTop], ret: tyBool },
+  'within-now3': { params: [tyNum, tyTop, tyTop], ret: tyBool },
+  'within-abs-now3': { params: [tyNum, tyTop, tyTop], ret: tyBool },
+  'within-rel-now3': { params: [tyNum, tyTop, tyTop], ret: tyBool },
   'to-string': { params: [tyTop], ret: tyStr },
   'to-repr': { params: [tyTop], ret: tyStr },
   'is-boolean': { params: [tyTop], ret: tyBool },
@@ -210,7 +214,7 @@ const BASE_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, Builtin
   ['identical', p('identical')],
   ['roughly-equal', p('roughly-equal')],
   ['roughly-equal-always', p('roughly-equal')],
-  ['roughly-equal-now', p('roughly-equal')],
+  ['roughly-equal-now', p('roughly-equal-now')],
   ['is-boolean', p('is-boolean')],
   ['is-number', p('is-number')],
   ['is-string', p('is-string')],
@@ -262,11 +266,11 @@ const BASE_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, Builtin
   ['prim-host-reactor-step', p('host-reactor-step')],
   ['has-field', p('has-field')],
   ['within', { kind: 'within', prim3: 'within3', elemTy: tyTop }],
-  ['within-now', { kind: 'within', prim3: 'within3', elemTy: tyTop }],
+  ['within-now', { kind: 'within', prim3: 'within-now3', elemTy: tyTop }],
   ['within-abs', { kind: 'within', prim3: 'within-abs3', elemTy: tyTop }],
-  ['within-abs-now', { kind: 'within', prim3: 'within-abs3', elemTy: tyTop }],
+  ['within-abs-now', { kind: 'within', prim3: 'within-abs-now3', elemTy: tyTop }],
   ['within-rel', { kind: 'within', prim3: 'within-rel3', elemTy: tyTop }],
-  ['within-rel-now', { kind: 'within', prim3: 'within-rel3', elemTy: tyTop }],
+  ['within-rel-now', { kind: 'within', prim3: 'within-rel-now3', elemTy: tyTop }],
   ['num-within', { kind: 'within', prim3: 'num-within3', elemTy: tyNum }],
   ['num-within-abs', { kind: 'within', prim3: 'num-within-abs3', elemTy: tyNum }],
   ['num-within-rel', { kind: 'within', prim3: 'num-within-rel3', elemTy: tyNum }],
@@ -364,6 +368,19 @@ export function lookupBuiltin(name: string, contextName?: string): BuiltinEntry 
     return STARTER2024_EXTRAS.get(name);
   }
   return undefined;
+}
+
+export function getBuiltinValueNames(contextName?: string): string[] {
+  const out: string[] = [];
+  for (const k of BASE_BUILTINS.keys()) {
+    if (!k.startsWith('prim-')) out.push(k);
+  }
+  if (contextName === 'starter2024') {
+    for (const k of STARTER2024_EXTRAS.keys()) {
+      if (!k.startsWith('prim-')) out.push(k);
+    }
+  }
+  return out;
 }
 
 export function elaborateBuiltinValue(entry: BuiltinEntry, loc: Loc): { expr: Expr; ty: Ty } {

@@ -54,9 +54,9 @@ def δ_ty : Prim → (List Ty × Ty)
     ([.num], .str)
   | .boolNot =>
     ([.bool], .bool)
-  | .equalAlways | .notEqualAlways | .equalNow | .identical | .roughlyEqual =>
+  | .equalAlways | .notEqualAlways | .equalNow | .identical | .roughlyEqual | .roughlyEqualNow =>
     ([.top, .top], .bool)
-  | .within3 | .withinAbs3 | .withinRel3 =>
+  | .within3 | .withinAbs3 | .withinRel3 | .withinNow3 | .withinAbsNow3 | .withinRelNow3 =>
     ([.num, .top, .top], .bool)
   | .toString | .toRepr =>
     ([.top], .str)
@@ -1332,6 +1332,19 @@ private def equalNowFn (σ : Store) (v1 v2 : Expr) : Except DynErr Bool := do
   let ans ← eqValNowLoop σ equalAlwaysLeaf (nowEqFuel σ v1 v2) [] v1 v2
   eqAnsToBool ans
 
+private def withinAlwaysValWith (numCmp : NumVal → NumVal → NumVal → Except DynErr Bool)
+    (tol : NumVal) (v1 v2 : Expr) : Except DynErr Bool := do
+  if numIsNeg tol then .error .domainError
+  else
+    let leaf (n1 n2 : NumVal) : Except DynErr EqAns :=
+      match numCmp tol n1 n2 with
+      | .ok true => .ok .eqTrue
+      | .ok false => .ok .eqFalse
+      | .error .equalityFailure => .ok .eqUnknown
+      | .error e => .error e
+    let ans ← eqValLoop leaf (valDepth v1 + valDepth v2 + 2) v1 v2
+    eqAnsToBool ans
+
 private def withinValWith (σ : Store) (numCmp : NumVal → NumVal → NumVal → Except DynErr Bool)
     (tol : NumVal) (v1 v2 : Expr) : Except DynErr Bool := do
   if numIsNeg tol then .error .domainError
@@ -1598,10 +1611,14 @@ def δ_step (Δ : Adts) (σ : Store) : Prim → List Expr → Option (Except Dyn
   | .notEqualAlways => binTopBool (fun v1 v2 => (equalAlwaysFn v1 v2).map (!·))
   | .equalNow => binTopBool (equalNowFn σ)
   | .identical => binTopBool (identicalFn Δ)
-  | .roughlyEqual => binTopBool (withinValWith σ (numWithinRelCore true) (mkExact 1 1000000))
-  | .within3 => numTopTopBool (withinValWith σ (numWithinRelCore true))
-  | .withinAbs3 => numTopTopBool (withinValWith σ numWithinAbs3Fn)
-  | .withinRel3 => numTopTopBool (withinValWith σ (numWithinRelCore false))
+  | .roughlyEqual => binTopBool (withinAlwaysValWith (numWithinRelCore true) (mkExact 1 1000000))
+  | .roughlyEqualNow => binTopBool (withinValWith σ (numWithinRelCore true) (mkExact 1 1000000))
+  | .within3 => numTopTopBool (withinAlwaysValWith (numWithinRelCore true))
+  | .withinAbs3 => numTopTopBool (withinAlwaysValWith numWithinAbs3Fn)
+  | .withinRel3 => numTopTopBool (withinAlwaysValWith (numWithinRelCore false))
+  | .withinNow3 => numTopTopBool (withinValWith σ (numWithinRelCore true))
+  | .withinAbsNow3 => numTopTopBool (withinValWith σ numWithinAbs3Fn)
+  | .withinRelNow3 => numTopTopBool (withinValWith σ (numWithinRelCore false))
   | .toString => unaryTopStr (fun v => .ok (fmtVal Δ σ false v))
   | .toRepr => unaryTopStr (fun v => .ok (fmtVal Δ σ true v))
   | .isBoolean => unaryTopBool (fun v => .ok (match peelWrappers v with | .lit (.bool _) => true | _ => false))
@@ -2005,6 +2022,10 @@ theorem δ_step_typed (Δ : Adts) (σ : Store) (p : Prim) {vs : List Expr}
   · exact spec_binTopBool _ hargs
   · exact spec_binTopBool _ hargs
   · exact spec_binTopBool _ hargs
+  · exact spec_binTopBool _ hargs
+  · exact spec_numTopTopBool _ hargs
+  · exact spec_numTopTopBool _ hargs
+  · exact spec_numTopTopBool _ hargs
   · exact spec_numTopTopBool _ hargs
   · exact spec_numTopTopBool _ hargs
   · exact spec_numTopTopBool _ hargs

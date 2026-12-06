@@ -295,7 +295,21 @@ export function maybeStaticSurfaceParse(code: string, uri: string): Either<Parse
 export function staticSurfaceParse(code: string, uri: string): A.Program {
   const res = maybeStaticSurfaceParse(code, uri);
   if (res.$name === 'left') {
-    throw res.v.exn;
+    const exn = res.v.exn as any;
+    if (exn && typeof exn.message === 'string') {
+      const lineNo = exn.loc && typeof exn.loc.startLine === 'number' ? exn.loc.startLine : -1;
+      const lines = code.split(/\r?\n/);
+      const srcLine = lineNo >= 1 && lineNo <= lines.length ? lines[lineNo - 1] : '';
+      const isIfLine = /^\s*(?:else\s+)?if\b/.test(srcLine);
+      const aroundEq =
+        exn.nextToken === '=' ||
+        exn.message.includes('"="') ||
+        (isIfLine && /(?:^|[^=!<>:])=(?!=)/.test(srcLine));
+      if (isIfLine && aroundEq && !exn.message.includes("use '=='")) {
+        exn.message += " (Hint: '=' defines a name; use '==' to compare values)";
+      }
+    }
+    throw exn;
   }
   return res.v;
 }

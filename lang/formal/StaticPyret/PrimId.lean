@@ -35,8 +35,8 @@ inductive Prim where
   | strToUpper | strToLower
   | strIsNumber | strParseNum | strToCodePoint | strFromCodePoint
   | boolNot
-  | equalAlways | notEqualAlways | equalNow | identical | roughlyEqual
-  | within3 | withinAbs3 | withinRel3
+  | equalAlways | notEqualAlways | equalNow | identical | roughlyEqual | roughlyEqualNow
+  | within3 | withinAbs3 | withinRel3 | withinNow3 | withinAbsNow3 | withinRelNow3
   | toString | toRepr
   | isBoolean | isNumber | isString | isNothing | isFunction | isTuple | isObject | isTable | isRow | isRawArray | isRef
   | hasField
@@ -136,9 +136,13 @@ def Prim.toWireName : Prim → String
   | .equalNow => "equal-now"
   | .identical => "identical"
   | .roughlyEqual => "roughly-equal"
+  | .roughlyEqualNow => "roughly-equal-now"
   | .within3 => "within3"
   | .withinAbs3 => "within-abs3"
   | .withinRel3 => "within-rel3"
+  | .withinNow3 => "within-now3"
+  | .withinAbsNow3 => "within-abs-now3"
+  | .withinRelNow3 => "within-rel-now3"
   | .toString => "to-string"
   | .toRepr => "to-repr"
   | .isBoolean => "is-boolean"
@@ -272,9 +276,13 @@ def Prim.fromWireName? : String → Option Prim
   | "equal-now" => some .equalNow
   | "identical" => some .identical
   | "roughly-equal" => some .roughlyEqual
+  | "roughly-equal-now" => some .roughlyEqualNow
   | "within3" => some .within3
   | "within-abs3" => some .withinAbs3
   | "within-rel3" => some .withinRel3
+  | "within-now3" => some .withinNow3
+  | "within-abs-now3" => some .withinAbsNow3
+  | "within-rel-now3" => some .withinRelNow3
   | "to-string" => some .toString
   | "to-repr" => some .toRepr
   | "is-boolean" => some .isBoolean

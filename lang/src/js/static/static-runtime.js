@@ -351,10 +351,11 @@
       return val;
     }
 
-    function recExtend(baseVal, updates) {
+    function recExtend(baseVal, updates, lateMeths) {
       if (!baseVal || baseVal.$record !== true) {
         throw new StaticPyretError('domain-error', 'Record extension requires a record');
       }
+      const lateSet = lateMeths && lateMeths.length > 0 ? new Set(lateMeths) : null;
       const updDict = Object.create(null);
       const updKeys = new Array(updates.length);
       for (let i = 0; i < updates.length; i++) {
@@ -374,7 +375,11 @@
           newDict[bk] = updDict[bk];
         } else {
           const orig = baseVal.dict[bk];
-          newDict[bk] = isMethVal(orig) ? bindMethodToSelf(orig, baseVal) : orig;
+          if (lateSet && lateSet.has(bk)) {
+            newDict[bk] = orig;
+          } else {
+            newDict[bk] = isMethVal(orig) ? bindMethodToSelf(orig, baseVal) : orig;
+          }
         }
       }
       for (let i = 0; i < updKeys.length; i++) {
@@ -541,8 +546,14 @@
         throw new StaticPyretError('domain-error', 'table-row-n: expected a Table');
       }
       const i = toExactIndex(idx, 'table-row-n');
-      if (i < 0 || i >= tbl.rows.length) {
-        throw new StaticPyretError('index-out-of-bounds', 'table-row-n: row index out of bounds');
+      if (i < 0) {
+        throw new StaticPyretError('index-out-of-bounds', 'row-n: index ' + String(idx) + ' cannot be negative (NumNonNegative)');
+      }
+      if (i >= tbl.rows.length) {
+        throw new StaticPyretError(
+          'index-out-of-bounds',
+          'row-n: index ' + String(idx) + ' out of bounds (table has ' + tbl.rows.length + ' row' + (tbl.rows.length === 1 ? '' : 's') + ') (row-n-too-large)'
+        );
       }
       return mkRowFromColsVals(tbl.cols.slice(), tbl.rows[i].slice());
     }
@@ -820,7 +831,6 @@
     const adtOutputHooks = new Map();
     const adtEqualsHooks = new Map();
     let eqCtors = null;
-    let withinAlwaysCell = null;
     let hasHooksActive = false;
 
     function syncHooksFromStore() {
@@ -842,8 +852,6 @@
         } else if (elems.length === 4 && elems[0] === '__pyret_eq_ctors__') {
           eqCtors = { Equal: elems[1], NotEqual: elems[2], Unknown: elems[3] };
           hasHooksActive = true;
-        } else if (elems.length === 2 && elems[0] === '__pyret_within_always_flag__') {
-          withinAlwaysCell = c;
         }
       }
     }
@@ -915,6 +923,12 @@
       return items;
     }
 
+    function unrollSeqItems(seqVal) {
+      if (isRawArrayVal(seqVal)) return seqVal.arr;
+      if (Array.isArray(seqVal)) return seqVal;
+      return unrollPyretList(seqVal);
+    }
+
     function findActiveCycleEntry(active, ns, id) {
       for (let i = 0; i < active.length; i++) {
         if (active[i].ns === ns && active[i].id === id) {
@@ -931,7 +945,7 @@
       }
       if (typeof v === 'boolean') return v ? 'true' : 'false';
       if (v === NOTHING) return 'nothing';
-      if (typeof v === 'function') return '<function>';
+      if (typeof v === 'function') return v.$name ? ('<function:' + v.$name + '>') : '<function>';
       if (isMethVal(v)) return '<method>';
       if (isNum(v)) return String(v);
       if (isRefVal(v)) {
@@ -1024,7 +1038,7 @@
       }
       if (vName === 'vs-collection') {
         const nm = String(skel.fields[0]);
-        const items = unrollPyretList(skel.fields[1]);
+        const items = unrollSeqItems(skel.fields[1]);
         return rtMapArray(
           items,
           function(it) { return renderSkeletonPausable(it, true, active, cycleState); },
@@ -1033,7 +1047,7 @@
       }
       if (vName === 'vs-constr') {
         const nm = String(skel.fields[0]);
-        const args = unrollPyretList(skel.fields[1]);
+        const args = unrollSeqItems(skel.fields[1]);
         return rtMapArray(
           args,
           function(it) { return renderSkeletonPausable(it, true, active, cycleState); },
@@ -1041,11 +1055,58 @@
         );
       }
       if (vName === 'vs-seq') {
-        const items = unrollPyretList(skel.fields[0]);
+        const items = unrollSeqItems(skel.fields[0]);
         return rtMapArray(
           items,
           function(it) { return renderSkeletonPausable(it, isRepr, active, cycleState); },
           function(parts) { return parts.join(''); }
+        );
+      }
+      if (vName === 'vs-matrix') {
+        const rCnt = isNum(skel.fields[0]) ? jsnums.toFixnum(skel.fields[0], errbacks) : Number(skel.fields[0]);
+        const cCnt = isNum(skel.fields[1]) ? jsnums.toFixnum(skel.fields[1], errbacks) : Number(skel.fields[1]);
+        const items = unrollSeqItems(skel.fields[2]);
+        return rtMapArray(
+          items,
+          function(it) { return renderSkeletonPausable(it, true, active, cycleState); },
+          function(parts) { return '[matrix(' + String(rCnt) + ', ' + String(cCnt) + '): ' + parts.join(', ') + ']'; }
+        );
+      }
+      if (vName === 'vs-row') {
+        const hdrs = unrollSeqItems(skel.fields[0]);
+        const vals = unrollSeqItems(skel.fields[1]);
+        return rtMapArray(
+          vals,
+          function(it) { return renderSkeletonPausable(it, true, active, cycleState); },
+          function(parts) {
+            const pairs = hdrs.map(function(h, idx) {
+              return String(h) + ': ' + (parts[idx] !== undefined ? parts[idx] : '');
+            });
+            return 'row: ' + pairs.join(', ');
+          }
+        );
+      }
+      if (vName === 'vs-table' || vName === 'vs-table-truncated') {
+        const hdrs = unrollSeqItems(skel.fields[0]).map(String);
+        const rowsSeq = unrollSeqItems(skel.fields[1]);
+        const header = 'table: ' + hdrs.join(', ');
+        if (rowsSeq.length === 0) {
+          return header + ' end';
+        }
+        return rtMapArray(
+          rowsSeq,
+          function(rwVal) {
+            const rwCells = unrollSeqItems(rwVal);
+            return rtMapArray(
+              rwCells,
+              function(cell) { return renderSkeletonPausable(cell, true, active, cycleState); },
+              function(cells) { return '  row: ' + cells.join(', '); }
+            );
+          },
+          function(rowLines) {
+            const trunc = vName === 'vs-table-truncated' ? '\n  ...' : '';
+            return header + '\n' + rowLines.join('\n') + trunc + '\nend';
+          }
         );
       }
       return formatValueSync(skel, isRepr, [], false);
@@ -1057,7 +1118,7 @@
       }
       if (typeof v === 'boolean') return v ? 'true' : 'false';
       if (v === NOTHING) return 'nothing';
-      if (typeof v === 'function') return '<function>';
+      if (typeof v === 'function') return v.$name ? ('<function:' + v.$name + '>') : '<function>';
       if (isMethVal(v)) return '<method>';
       if (isNum(v)) return String(v);
       if (isRefVal(v)) {
@@ -1521,17 +1582,35 @@
     }
 
     function exactNumLeaf(a, b) {
-      if (jsnums.isRoughnum(a) || jsnums.isRoughnum(b)) return K_UNK_ROUGH;
+      const aR = jsnums.isRoughnum(a);
+      const bR = jsnums.isRoughnum(b);
+      if (aR && bR) {
+        return {
+          code: -1,
+          reason:
+            'Attempted to compare two Roughnums for exact equality (' +
+            formatValueSync(a, true, [], false) +
+            ' and ' +
+            formatValueSync(b, true, [], false) +
+            "), which is not allowed. Consider using 'is-roughly' or 'within' instead.",
+        };
+      }
+      if (aR || bR) {
+        return {
+          code: -1,
+          reason:
+            'Attempted to compare a Roughnum and an Exactnum for exact equality (' +
+            formatValueSync(a, true, [], false) +
+            ' and ' +
+            formatValueSync(b, true, [], false) +
+            "), which is not allowed. Consider using 'is-roughly' or 'within' instead.",
+        };
+      }
       return jsnums.equals(a, b, errbacks) ? K_TRUE : K_FALSE;
     }
 
-    function withinGeneric(tol, a, b, numCmpBool) {
+    function withinGeneric(tol, a, b, numCmpBool, mode) {
       syncHooksFromStore();
-      let mode = 'now';
-      if (hasHooksActive && withinAlwaysCell !== null && isTupleVal(withinAlwaysCell.val) && withinAlwaysCell.val.elems[1] === true) {
-        mode = 'always';
-        withinAlwaysCell.val = mkTuple(['__pyret_within_always_flag__', false]);
-      }
       checkNonNegTol(tol);
       const leaf = function(x, y) {
         try {
@@ -2717,16 +2796,28 @@
       'equal-now': equalNow,
       'identical': identical,
       'roughly-equal': function(a, b) {
-        return withinGeneric(ROUGH_TOL, a, b, numWithinSmooth);
+        return withinGeneric(ROUGH_TOL, a, b, numWithinSmooth, 'always');
+      },
+      'roughly-equal-now': function(a, b) {
+        return withinGeneric(ROUGH_TOL, a, b, numWithinSmooth, 'now');
       },
       'within3': function(tol, a, b) {
-        return withinGeneric(tol, a, b, numWithinSmooth);
+        return withinGeneric(tol, a, b, numWithinSmooth, 'always');
       },
       'within-abs3': function(tol, a, b) {
-        return withinGeneric(tol, a, b, numWithinAbs);
+        return withinGeneric(tol, a, b, numWithinAbs, 'always');
       },
       'within-rel3': function(tol, a, b) {
-        return withinGeneric(tol, a, b, numWithinRel);
+        return withinGeneric(tol, a, b, numWithinRel, 'always');
+      },
+      'within-now3': function(tol, a, b) {
+        return withinGeneric(tol, a, b, numWithinSmooth, 'now');
+      },
+      'within-abs-now3': function(tol, a, b) {
+        return withinGeneric(tol, a, b, numWithinAbs, 'now');
+      },
+      'within-rel-now3': function(tol, a, b) {
+        return withinGeneric(tol, a, b, numWithinRel, 'now');
       },
       'to-string': toStringPausable,
       'to-repr': toReprPausable,
@@ -3553,15 +3644,86 @@
       return val;
     }
 
+    function attachRuntimeTrace(err) {
+      if (!err || typeof err !== 'object') return err;
+      if (!err.loc && rt.curLoc) {
+        err.loc = rt.curLoc;
+      }
+      if (!Array.isArray(err.pyretStack)) {
+        const trace = [];
+        const pushLocUnique = function(ls) {
+          if (!ls || trace.length >= 32) return;
+          if (trace.length === 0 || trace[trace.length - 1] !== ls) {
+            trace.push(ls);
+          }
+        };
+        pushLocUnique(rt.curLoc);
+        for (let i = rt.syncTrace.length - 1; i >= 0; i--) {
+          pushLocUnique(rt.syncTrace[i]);
+        }
+        for (let i = rt.kstack.length - 1; i >= 0; i--) {
+          if (rt.kstack[i] && rt.kstack[i].loc) {
+            pushLocUnique(rt.kstack[i].loc);
+          }
+        }
+        err.pyretStack = trace;
+      }
+      return err;
+    }
+
+    function hasOutputHook(v) {
+      syncHooksFromStore();
+      if (isRecordVal(v) && Object.prototype.hasOwnProperty.call(v.dict, '_output')) {
+        return true;
+      }
+      if (isAdtVal(v) && !isImageVal(v) && adtOutputHooks.has(v.$adt)) {
+        return true;
+      }
+      return false;
+    }
+
+    async function evalOutputSkeletonAsync(v) {
+      syncHooksFromStore();
+      if (isRecordVal(v) && Object.prototype.hasOwnProperty.call(v.dict, '_output')) {
+        return await rt.runAsync(
+          function() {
+            const m = getField(v, '_output');
+            return m();
+          },
+          { gasPerSlice: 200 }
+        );
+      }
+      if (isAdtVal(v) && !isImageVal(v)) {
+        const hk = adtOutputHooks.get(v.$adt);
+        if (hk !== undefined) {
+          return await rt.runAsync(function() { return hk(v); }, { gasPerSlice: 200 });
+        }
+      }
+      return undefined;
+    }
+
+    async function formatReprAsync(v) {
+      syncHooksFromStore();
+      return await rt.runAsync(
+        function() {
+          return formatValuePausableInner(v, true, [], { next: 1 }, false);
+        },
+        { gasPerSlice: 200 }
+      );
+    }
+
     function runTryCatch(bodyThunk, handlerFn) {
       const baseKLen = rt.kstack.length;
       const savedDepth = rt.depth;
+      const baseSyncLen = rt.syncTrace.length;
       let res;
       try {
         res = bodyThunk();
       } catch (err) {
+        attachRuntimeTrace(err);
         rt.unwind.length = 0;
         rt.kstack.length = baseKLen;
+        rt.syncTrace.length = baseSyncLen;
         rt.depth = savedDepth;
         if (!isCatchableError(err)) {
           throw err;
@@ -3586,6 +3748,18 @@
       gas: typeof opts.initialGas === 'number' ? opts.initialGas : 1000000000,
       depth: 0,
       maxDepth: typeof opts.maxDepth === 'number' ? opts.maxDepth : 200,
+      curLoc: '',
+      syncTrace: [],
+      pushCall: function(locStr) {
+        if (rt.syncTrace.length < 64) {
+          rt.syncTrace.push(locStr);
+        }
+      },
+      popCall: function() {
+        if (rt.syncTrace.length > 0) {
+          rt.syncTrace.pop();
+        }
+      },
       unwind: [],
       kstack: [],
       stack: [],
@@ -3645,6 +3819,18 @@
       isVariant: isVariant,
       toStringVal: toStringVal,
       toReprVal: toReprVal,
+      formatReprAsync: formatReprAsync,
+      hasOutputHook: hasOutputHook,
+      evalOutputSkeletonAsync: evalOutputSkeletonAsync,
+      unrollSeqItems: unrollSeqItems,
+      isRecordVal: isRecordVal,
+      isTupleVal: isTupleVal,
+      isAdtVal: isAdtVal,
+      isRowVal: isRowVal,
+      isTableVal: isTableVal,
+      isRefVal: isRefVal,
+      isRawArrayVal: isRawArrayVal,
+      isMethVal: isMethVal,
       runTryCatch: runTryCatch,
       setStdout: function(fn) {
         stdoutFn = fn;
@@ -3670,6 +3856,8 @@
         rt.pendingPause = null;
         rt.activePauseCancel = null;
         rt.depth = 0;
+        rt.curLoc = '';
+        rt.syncTrace.length = 0;
         rt.unwind.length = 0;
         rt.kstack.length = 0;
       },
@@ -3712,6 +3900,8 @@
             const frame = rt.kstack.pop();
             rt.gas--;
             rt.depth = 1;
+            rt.syncTrace.length = 0;
+            if (frame.loc) rt.curLoc = frame.loc;
             try {
               const res = frame.fn(frame, ans);
               if (res === SUSPEND) {
@@ -3724,7 +3914,9 @@
                 ans = res;
               }
             } catch (stepErr) {
+              attachRuntimeTrace(stepErr);
               rt.unwind.length = 0;
+              rt.syncTrace.length = 0;
               rt.pendingPause = null;
               rt.activePauseCancel = null;
               rt.depth = 0;
@@ -3811,6 +4003,8 @@
             const frame = rt.kstack.pop();
             rt.gas--;
             rt.depth = 1;
+            rt.syncTrace.length = 0;
+            if (frame.loc) rt.curLoc = frame.loc;
             try {
               const res = frame.fn(frame, ans);
               if (res === SUSPEND) {
@@ -3863,7 +4057,9 @@
                 ans = res;
               }
             } catch (stepErr) {
+              attachRuntimeTrace(stepErr);
               rt.unwind.length = 0;
+              rt.syncTrace.length = 0;
               rt.pendingPause = null;
               rt.activePauseCancel = null;
               rt.depth = 0;

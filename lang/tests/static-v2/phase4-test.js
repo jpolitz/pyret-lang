@@ -42,7 +42,7 @@ const POSITIVE_6WAY_CASES = [
   ],
   [
     'raw-array-equal-always-vs-equal-now-and-within',
-    'block:\n  a1 = [raw-array: 1, 2, 3]\n  a2 = [raw-array: 1, 2, 3]\n  r1 = [raw-array: ~1.0, ~2.0]\n  r2 = [raw-array: ~1.02, ~1.99]\n  {not(a1 == a2); equal-now(a1, a2); within-abs(0.05)(r1, r2); to-repr(a1); raw-array-to-list(a1)}\nend',
+    'block:\n  a1 = [raw-array: 1, 2, 3]\n  a2 = [raw-array: 1, 2, 3]\n  r1 = [raw-array: ~1.0, ~2.0]\n  r2 = [raw-array: ~1.02, ~1.99]\n  {not(a1 == a2); equal-now(a1, a2); not(within-abs(0.05)(r1, r2)); within-abs-now(0.05)(r1, r2); to-repr(a1); raw-array-to-list(a1)}\nend',
   ],
   [
     'raw-array-oob-dyn-err',
@@ -58,7 +58,7 @@ const POSITIVE_6WAY_CASES = [
   ],
   [
     'string-dict-immutable-mutable-seal-freeze',
-    'import string-dict as SD\nblock:\n  d1 = [SD.string-dict: "a", 15, "b", 10]\n  d2 = [SD.string-dict: "b", 10, "a", 15]\n  d3 = d1.set("c", 99).remove("a")\n  msd = [SD.mutable-string-dict: "a", 1, "b", 2]\n  frz = msd.freeze()\n  sealed = msd.seal()\n  _ = msd.set-now("b", 20)\n  {d1 == d2; d3.count(); d3.get-value("c"); d3.get("a"); sealed.get-value-now("b"); frz.get-value("b"); equal-now(msd, [SD.mutable-string-dict: "b", 20, "a", 1]); not(msd == [SD.mutable-string-dict: "b", 20, "a", 1])}\nend',
+    'import string-dict as SD\nblock:\n  d1 = [SD.string-dict: "a", 15, "b", 10]\n  d2 = [SD.string-dict: "b", 10, "a", 15]\n  d3 = d1.set("c", 99).remove("a")\n  msd = [SD.mutable-string-dict: "a", 1, "b", 2]\n  frz = msd.freeze()\n  sealed = msd.seal()\n  _ = msd.set-now("b", 20)\n  {d1 == d2; d3.count(); d3.get-value("c"); d3.get("a"); sealed.get-value-now("b"); frz.get-value("b"); equal-now(msd, [SD.mutable-string-dict: "b", 20, "a", 1]); not(msd <=> [SD.mutable-string-dict: "b", 20, "a", 1])}\nend',
   ],
   [
     'sealed-string-dict-mutation-dyn-err',

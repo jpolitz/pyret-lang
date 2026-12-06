@@ -186,8 +186,6 @@ fun check-row(x :: Any) -> Row:
   end
 end
 
-var _within-always-sentinel :: {String; Boolean} = {"__pyret_within_always_flag__"; false}
-
 fun _check-rel-tol(tol :: Number) -> Number:
   if tol < 0:
     raise("negative relative tolerance " + to-string(tol))
@@ -197,33 +195,18 @@ fun _check-rel-tol(tol :: Number) -> Number:
 end
 
 _orig-within = within
-_orig-within-abs = within-abs
 _orig-within-rel = within-rel
 _orig-within-now = within-now
 _orig-within-rel-now = within-rel-now
 _orig-num-within = num-within
 _orig-num-within-rel = num-within-rel
-_orig-roughly-equal = roughly-equal
-
-fun _mk-within-always(f :: (Any, Any -> Boolean)) -> (Any, Any -> Boolean):
-  lam(a :: Any, b :: Any) -> Boolean:
-    block:
-      _within-always-sentinel := {"__pyret_within_always_flag__"; true}
-      f(a, b)
-    end
-  end
-end
 
 shadow within = lam(tol :: Number) -> (Any, Any -> Boolean):
-  _mk-within-always(_orig-within(_check-rel-tol(tol)))
-end
-
-shadow within-abs = lam(tol :: Number) -> (Any, Any -> Boolean):
-  _mk-within-always(_orig-within-abs(tol))
+  _orig-within(_check-rel-tol(tol))
 end
 
 shadow within-rel = lam(tol :: Number) -> (Any, Any -> Boolean):
-  _mk-within-always(_orig-within-rel(_check-rel-tol(tol)))
+  _orig-within-rel(_check-rel-tol(tol))
 end
 
 shadow within-now = lam(tol :: Number) -> (Any, Any -> Boolean):
@@ -240,13 +223,6 @@ end
 
 shadow num-within-rel = lam(tol :: Number) -> (Number, Number -> Boolean):
   _orig-num-within-rel(_check-rel-tol(tol))
-end
-
-shadow roughly-equal-always = lam(a :: Any, b :: Any) -> Boolean:
-  block:
-    _within-always-sentinel := {"__pyret_within_always_flag__"; true}
-    _orig-roughly-equal(a, b)
-  end
 end
 
 fun _wrap-eq3(cmp :: (Any, Any -> Boolean), a :: Any, b :: Any) -> _EQ.EqualityResult:

@@ -1,5 +1,7 @@
 import { Loc } from '../srcloc';
 
+export type { Loc };
+
 export type Variance = 'cov' | 'contra' | 'inv' | 'bivar';
 
 export type ColKey =
@@ -128,8 +130,8 @@ export type PrimName =
   | 'str-to-upper' | 'str-to-lower'
   | 'str-is-number' | 'str-parse-num' | 'str-to-code-point' | 'str-from-code-point'
   | 'bool-not'
-  | 'equal-always' | 'not-equal-always' | 'equal-now' | 'identical' | 'roughly-equal'
-  | 'within3' | 'within-abs3' | 'within-rel3'
+  | 'equal-always' | 'not-equal-always' | 'equal-now' | 'identical' | 'roughly-equal' | 'roughly-equal-now'
+  | 'within3' | 'within-abs3' | 'within-rel3' | 'within-now3' | 'within-abs-now3' | 'within-rel-now3'
   | 'to-string' | 'to-repr'
   | 'is-boolean' | 'is-number' | 'is-string' | 'is-nothing' | 'is-function' | 'is-tuple' | 'is-object' | 'is-table' | 'is-row' | 'is-raw-array' | 'is-ref'
   | 'has-field'
@@ -142,6 +144,7 @@ export type PrimName =
   | 'host-image-url' | 'host-image-file' | 'host-save-image' | 'host-render-image' | 'host-reactor-open' | 'host-reactor-step';
 
 export interface FixSig {
+  readonly name?: string;
   readonly tyArity?: number;
   readonly binders?: readonly PolyBinder[];
   readonly params: readonly Ty[];
@@ -197,7 +200,7 @@ export type Expr =
   | { readonly tag: 'tuple'; readonly allocId?: number; readonly elems: readonly Expr[]; readonly loc?: Loc }
   | { readonly tag: 'tuple-get'; readonly tup: Expr; readonly idx: number; readonly loc?: Loc }
   | { readonly tag: 'record'; readonly allocId?: number; readonly fields: readonly RecordFieldExpr[]; readonly loc?: Loc }
-  | { readonly tag: 'rec-extend'; readonly base: Expr; readonly updates: readonly RecordFieldExpr[]; readonly loc?: Loc }
+  | { readonly tag: 'rec-extend'; readonly lateMeths: readonly string[]; readonly base: Expr; readonly updates: readonly RecordFieldExpr[]; readonly loc?: Loc }
   | { readonly tag: 'get-field'; readonly expr: Expr; readonly field: string; readonly loc?: Loc }
   | { readonly tag: 'row-lit'; readonly allocId?: number; readonly fields: readonly RecordFieldExpr[]; readonly loc?: Loc }
   | { readonly tag: 'row-lit1'; readonly col: Expr; readonly val: Expr; readonly loc?: Loc }

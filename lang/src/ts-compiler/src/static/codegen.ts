@@ -17,9 +17,13 @@ const PAUSABLE_PRIMS: ReadonlySet<PrimName> = new Set<PrimName>([
   'not-equal-always',
   'equal-now',
   'roughly-equal',
+  'roughly-equal-now',
   'within3',
   'within-abs3',
   'within-rel3',
+  'within-now3',
+  'within-abs-now3',
+  'within-rel-now3',
 ]);
 
 export interface CodegenOptions {
@@ -27,21 +31,32 @@ export interface CodegenOptions {
 }
 
 type Stmt =
+  | { readonly tag: 'loc'; readonly locStr: string }
   | { readonly tag: 'assign'; readonly lhs: string; readonly rhs: string }
   | { readonly tag: 'letrec-init'; readonly slots: readonly string[]; readonly factoryCall: string }
-  | { readonly tag: 'call'; readonly lhs: string; readonly callExpr: string; readonly resumePc: number }
+  | { readonly tag: 'call'; readonly lhs: string; readonly callExpr: string; readonly resumePc: number; readonly callLoc?: string }
   | { readonly tag: 'branch'; readonly cond: string; readonly thenPc: number; readonly elsePc: number }
   | { readonly tag: 'cases-switch'; readonly scrutVar: string; readonly cases: readonly { readonly varIdx: number; readonly pc: number }[]; readonly defaultPc: number }
   | { readonly tag: 'jump'; readonly pc: number }
   | { readonly tag: 'inline-if'; readonly cond: string; readonly thenStmts: readonly Stmt[]; readonly elseStmts: readonly Stmt[] }
   | { readonly tag: 'inline-cases'; readonly scrutVar: string; readonly cases: readonly { readonly varIdx: number; readonly stmts: readonly Stmt[] }[]; readonly defaultStmts: readonly Stmt[] }
-  | { readonly tag: 'raise'; readonly valAtom: string }
+  | { readonly tag: 'raise'; readonly valAtom: string; readonly raiseLoc?: string }
   | { readonly tag: 'ret'; readonly expr: string };
 
 function escapeJsString(s: string): string {
   return JSON.stringify(s)
     .replace(/\u2028/g, '\\u2028')
     .replace(/\u2029/g, '\\u2029');
+}
+
+function formatLoc(loc?: Expr['loc']): string | undefined {
+  if (!loc || loc.$name !== 'srcloc') return undefined;
+  return `${loc.source}:${loc.startLine}:${loc.startColumn}-${loc.endLine}:${loc.endColumn}`;
+}
+
+function cleanFnName(raw?: string): string | undefined {
+  if (!raw || raw.startsWith('$') || raw.startsWith('__pyret_')) return undefined;
+  return raw;
 }
 
 function canSuspend(root: Expr): boolean {
@@ -463,6 +478,13 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
         }
       };
 
+      const pushLoc = (loc?: Expr['loc']): void => {
+        const ls = formatLoc(loc);
+        if (ls !== undefined) {
+          push({ tag: 'loc', locStr: ls });
+        }
+      };
+
       switch (e.tag) {
         case 'sub':
         case 'ty-app':
@@ -546,13 +568,16 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
             const fAtom = lowerInto(f.expr, env, inlineBuf);
             return `[${escapeJsString(f.name)}, ${fAtom}]`;
           });
+          const lateJs = `[${e.lateMeths.map(escapeJsString).join(', ')}]`;
           const slot = allocLocal();
-          push({ tag: 'assign', lhs: slot, rhs: `$rt.recExtend(${baseAtom}, [${updatePairs.join(', ')}])` });
+          pushLoc(e.loc);
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.recExtend(${baseAtom}, [${updatePairs.join(', ')}], ${lateJs})` });
           return slot;
         }
         case 'get-field': {
           const objAtom = lowerInto(e.expr, env, inlineBuf);
           const slot = allocLocal();
+          pushLoc(e.loc);
           push({ tag: 'assign', lhs: slot, rhs: `$rt.getField(${objAtom}, ${escapeJsString(e.field)})` });
           return slot;
         }
@@ -576,6 +601,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
           const rowAtom = lowerInto(e.row, env, inlineBuf);
           const colAtom = lowerInto(e.col, env, inlineBuf);
           const slot = allocLocal();
+          pushLoc(e.loc);
           push({ tag: 'assign', lhs: slot, rhs: `$rt.rowGet(${rowAtom}, ${colAtom})` });
           return slot;
         }
@@ -637,6 +663,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
           const tblAtom = lowerInto(e.tbl, env, inlineBuf);
           const idxAtom = lowerInto(e.idx, env, inlineBuf);
           const slot = allocLocal();
+          pushLoc(e.loc);
           push({ tag: 'assign', lhs: slot, rhs: `$rt.tableColNameN(${tblAtom}, ${idxAtom})` });
           return slot;
         }
@@ -644,6 +671,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
           const tblAtom = lowerInto(e.tbl, env, inlineBuf);
           const idxAtom = lowerInto(e.idx, env, inlineBuf);
           const slot = allocLocal();
+          pushLoc(e.loc);
           push({ tag: 'assign', lhs: slot, rhs: `$rt.tableRowN(${tblAtom}, ${idxAtom})` });
           return slot;
         }
@@ -652,6 +680,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
           const rIdxAtom = lowerInto(e.rowIdx, env, inlineBuf);
           const colAtom = lowerInto(e.col, env, inlineBuf);
           const slot = allocLocal();
+          pushLoc(e.loc);
           push({ tag: 'assign', lhs: slot, rhs: `$rt.tableCell(${tblAtom}, ${rIdxAtom}, ${colAtom})` });
           return slot;
         }
@@ -660,6 +689,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
           const rIdxAtom = lowerInto(e.rowIdx, env, inlineBuf);
           const cIdxAtom = lowerInto(e.colIdx, env, inlineBuf);
           const slot = allocLocal();
+          pushLoc(e.loc);
           push({ tag: 'assign', lhs: slot, rhs: `$rt.tableCellIndex(${tblAtom}, ${rIdxAtom}, ${cIdxAtom})` });
           return slot;
         }
@@ -746,6 +776,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
         case 'deref': {
           const rAtom = lowerInto(e.refExpr, env, inlineBuf);
           const slot = allocLocal();
+          pushLoc(e.loc);
           push({ tag: 'assign', lhs: slot, rhs: `$rt.deref(${rAtom})` });
           return slot;
         }
@@ -771,6 +802,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
           const initAtom = lowerInto(e.init, env, inlineBuf);
           const cntAtom = lowerInto(e.count, env, inlineBuf);
           const slot = allocLocal();
+          pushLoc(e.loc);
           push({ tag: 'assign', lhs: slot, rhs: `$rt.rawArrayOf(${initAtom}, ${cntAtom})` });
           return slot;
         }
@@ -778,6 +810,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
           const arrAtom = lowerInto(e.arr, env, inlineBuf);
           const idxAtom = lowerInto(e.idx, env, inlineBuf);
           const slot = allocLocal();
+          pushLoc(e.loc);
           push({ tag: 'assign', lhs: slot, rhs: `$rt.rawArrayGet(${arrAtom}, ${idxAtom})` });
           return slot;
         }
@@ -786,6 +819,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
           const idxAtom = lowerInto(e.idx, env, inlineBuf);
           const valAtom = lowerInto(e.val, env, inlineBuf);
           const slot = allocLocal();
+          pushLoc(e.loc);
           push({ tag: 'assign', lhs: slot, rhs: `$rt.rawArraySet(${arrAtom}, ${idxAtom}, ${valAtom})` });
           return slot;
         }
@@ -970,6 +1004,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
           return resSlot;
         }
         case 'prim': {
+          const pLoc = formatLoc(e.loc);
           if (PAUSABLE_PRIMS.has(e.prim)) {
             hasCalls = true;
             const argAtoms = e.args.map((a) => lowerInto(a, env));
@@ -980,12 +1015,14 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
               lhs: resSlot,
               callExpr: `$prims[${escapeJsString(e.prim)}](${argAtoms.join(', ')})`,
               resumePc,
+              callLoc: pLoc,
             });
             curBlock = resumePc;
             return resSlot;
           }
           const argAtoms = e.args.map((a) => lowerInto(a, env, inlineBuf));
           const resSlot = allocLocal();
+          pushLoc(e.loc);
           push({
             tag: 'assign',
             lhs: resSlot,
@@ -1004,6 +1041,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
             lhs: resSlot,
             callExpr: `${fnAtom}(${argAtoms.join(', ')})`,
             resumePc,
+            callLoc: formatLoc(e.loc),
           });
           curBlock = resumePc;
           return resSlot;
@@ -1030,7 +1068,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
         case 'raise': {
           const valAtom = lowerInto(e.expr, env, inlineBuf);
           const resSlot = allocLocal();
-          push({ tag: 'raise', valAtom });
+          push({ tag: 'raise', valAtom, raiseLoc: formatLoc(e.loc) });
           return resSlot;
         }
       }
@@ -1049,6 +1087,9 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
       const lines: string[] = [];
       for (const s of stmts) {
         switch (s.tag) {
+          case 'loc':
+            lines.push(`${indent}$rt.curLoc = ${escapeJsString(s.locStr)};`);
+            break;
           case 'assign':
             lines.push(`${indent}${s.lhs} = ${s.rhs};`);
             break;
@@ -1056,11 +1097,19 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
             lines.push(`${indent}{ const $rg = ${s.factoryCall}; ${s.slots.map((sl, idx) => `${sl} = $rg[${idx}];`).join(' ')} }`);
             break;
           }
-          case 'call':
+          case 'call': {
+            const locJs = s.callLoc !== undefined ? escapeJsString(s.callLoc) : undefined;
+            if (locJs !== undefined) {
+              lines.push(`${indent}$rt.curLoc = ${locJs};`);
+              lines.push(`${indent}$rt.pushCall(${locJs});`);
+            }
             lines.push(`${indent}${s.lhs} = ${s.callExpr};`);
+            if (locJs !== undefined) {
+              lines.push(`${indent}$rt.popCall();`);
+            }
             lines.push(`${indent}if (${s.lhs} === $SUSPEND) {`);
             lines.push(`${indent}  $rt.depth--;`);
-            lines.push(`${indent}  $rt.unwind.push({ fn: ${resumeName}, pc: ${s.resumePc}, l: [${allLocals.join(', ')}] });`);
+            lines.push(`${indent}  $rt.unwind.push({ fn: ${resumeName}, pc: ${s.resumePc}, loc: ${locJs ?? '""'}, l: [${allLocals.join(', ')}] });`);
             lines.push(`${indent}  return $SUSPEND;`);
             lines.push(`${indent}}`);
             lines.push(`${indent}$ans = ${s.lhs};`);
@@ -1069,6 +1118,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
               lines.push(`${indent}break;`);
             }
             break;
+          }
           case 'branch':
             lines.push(`${indent}if (${s.cond}) { $pc = ${s.thenPc}; break; } else { $pc = ${s.elsePc}; break; }`);
             break;
@@ -1108,6 +1158,9 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
             break;
           }
           case 'raise':
+            if (s.raiseLoc !== undefined) {
+              lines.push(`${indent}$rt.curLoc = ${escapeJsString(s.raiseLoc)};`);
+            }
             lines.push(`${indent}return $rt.raiseUser(${s.valAtom});`);
             break;
           case 'ret':
@@ -1377,6 +1430,10 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
         [...recVars, ...mappedOuter]
       );
       innerUnits.push(unit.code);
+      const dispName = cleanFnName(sigs[j].name);
+      if (dispName !== undefined) {
+        innerUnits.push(`${recVars[j]}.$name = ${escapeJsString(dispName)};`);
+      }
     }
     const factoryName = `$mk_rec${groupId}`;
     hoistedDecls.push(
@@ -1435,6 +1492,10 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
   for (let i = 0; i < program.defs.length; i++) {
     const rhs = compileClosedValueExpr(program.defs[i].body, i);
     defAssigns.push(`$defs[${i}] = ${rhs};`);
+    const dispName = cleanFnName(program.defs[i].name);
+    if (dispName !== undefined) {
+      defAssigns.push(`if (typeof $defs[${i}] === "function" && !$defs[${i}].$name) { $defs[${i}].$name = ${escapeJsString(dispName)}; }`);
+    }
   }
 
   const mainUnit = buildFunctionUnit('$main', 0, program.main, []);

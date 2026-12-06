@@ -5,6 +5,7 @@ include lists
 include option
 include image-structs
 import arrays as A
+import valueskeleton as VS
 
 type ImageColor = Any
 type ImageMode = Union<FillMode, Union<String, Number>>
@@ -216,6 +217,10 @@ data Image:
   | img-frame(w :: Number, h :: Number, px :: Number, py :: Number, inner :: Image)
   | img-pinhole(w :: Number, h :: Number, px :: Number, py :: Number, base :: Number, drawMark :: Boolean, inner :: Image)
   | img-bitmap(w :: Number, h :: Number, px :: Number, py :: Number, pixels :: RawArray<Number>)
+sharing:
+  method _output(self) -> VS.ValueSkeleton:
+    VS.vs-str("<image>")
+  end
 end
 
 is-image = is-Image

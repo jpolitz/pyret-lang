@@ -507,6 +507,15 @@ partial def decodeExpr : SExp → Option Expr
         pure (k, ev)
       | _ => none) fs
     pure (.record alloc fields)
+  | .list [.atom "rec-extend", .list lmS, baseS, .list fs] => do
+    let lateMeths ← decodeStrList lmS
+    let base ← decodeExpr baseS
+    let updates ← mapOpt (fun
+      | .list [.str k, v] => do
+        let ev ← decodeExpr v
+        pure (k, ev)
+      | _ => none) fs
+    pure (.recExtend lateMeths base updates)
   | .list [.atom "rec-extend", baseS, .list fs] => do
     let base ← decodeExpr baseS
     let updates ← mapOpt (fun
@@ -514,7 +523,7 @@ partial def decodeExpr : SExp → Option Expr
         let ev ← decodeExpr v
         pure (k, ev)
       | _ => none) fs
-    pure (.recExtend base updates)
+    pure (.recExtend [] base updates)
   | .list [.atom "get-field", e, .str k] => do
     let ev ← decodeExpr e
     pure (.getField ev k)
