@@ -124,12 +124,16 @@ fact(6)</textarea>
           if (trimmed.startsWith('use ')) {
             continue;
           }
-          if (!inDef && (trimmed.startsWith('fun ') || trimmed.startsWith('type ') || /^[A-Za-z_][A-Za-z0-9_-]*(\s*::[^=]+)?\s*=/.test(trimmed))) {
+          if (!inDef && (trimmed.startsWith('import ') || trimmed.startsWith('include ') || trimmed.startsWith('resource '))) {
+            kept.push(line);
+            continue;
+          }
+          if (!inDef && (trimmed.startsWith('fun ') || trimmed.startsWith('data ') || trimmed.startsWith('type ') || /^[A-Za-z_][A-Za-z0-9_-]*(\s*::[^=]+)?\s*=/.test(trimmed))) {
             inDef = true;
           }
           if (inDef) {
             kept.push(line);
-            const opens = (trimmed.match(/\b(fun|lam|if|ask|block|when)\b/g) || []).length;
+            const opens = (trimmed.match(/\b(fun|lam|if|ask|block|when|data|cases|for|table:|load-table:|extend|sieve|order|select|extract|transform)\b/g) || []).length;
             const closes = (trimmed.match(/\bend\b/g) || []).length;
             depth += opens - closes;
             if (depth <= 0) {

@@ -2,6 +2,7 @@ import {
   AdtDecl,
   CanonicalOutcome,
   CanonicalValue,
+  ColKey,
   CoreProgram,
   DefEntry,
   DynErrTag,
@@ -9,6 +10,10 @@ import {
   FixSig,
   Lit,
   NumVal,
+  PolyArg,
+  PolyBinder,
+  RowTail,
+  Schema,
   Ty,
   VariantDecl,
 } from './ir';
@@ -28,6 +33,49 @@ export function escapeWireString(s: string): string {
   return out + '"';
 }
 
+export function encodeColKey(k: ColKey): string {
+  if (k.tag === 'lit') return `(klit ${escapeWireString(k.name)})`;
+  return `(kvar ${k.idx})`;
+}
+
+export function encodeRowTail(tl: RowTail): string {
+  switch (tl.tag) {
+    case 'closed':
+      return 'rclosed';
+    case 'slush':
+      return `(rslush ${encodeTy(tl.ty)})`;
+    case 'rvar':
+      return `(rvar ${tl.idx})`;
+  }
+}
+
+export function encodeSchema(s: Schema): string {
+  const es = s.entries.map((e) => `(${encodeColKey(e.key)} ${encodeTy(e.ty)})`).join(' ');
+  return `(schema (${es}) ${encodeRowTail(s.tail)} ${s.ordered ? 'true' : 'false'})`;
+}
+
+export function encodePolyBinder(b: PolyBinder): string {
+  switch (b.tag) {
+    case 'ty':
+      return 'pb-ty';
+    case 'key':
+      return `(pb-key (${b.avoid.map(encodeColKey).join(' ')}))`;
+    case 'row':
+      return `(pb-row (${b.avoid.map(encodeColKey).join(' ')}))`;
+  }
+}
+
+export function encodePolyArg(a: PolyArg): string {
+  switch (a.tag) {
+    case 'ty':
+      return `(pa-ty ${encodeTy(a.ty)})`;
+    case 'key':
+      return `(pa-key ${encodeColKey(a.key)})`;
+    case 'row':
+      return `(pa-row ${encodeSchema(a.schema)})`;
+  }
+}
+
 export function encodeTy(t: Ty): string {
   switch (t.tag) {
     case 'num':
@@ -37,6 +85,8 @@ export function encodeTy(t: Ty): string {
     case 'top':
     case 'bot':
       return t.tag;
+    case 'sing-str':
+      return `(sing-str ${encodeColKey(t.key)})`;
     case 'tvar':
       return `(tvar ${t.idx})`;
     case 'arrow':
@@ -45,12 +95,22 @@ export function encodeTy(t: Ty): string {
       return `(meth ${encodeTy(t.selfTy)} (${t.params.map(encodeTy).join(' ')}) ${encodeTy(t.ret)})`;
     case 'forall':
       return `(forall ${encodeTy(t.body)})`;
+    case 'forall-key':
+      return `(forall-key (${t.avoid.map(encodeColKey).join(' ')}) ${encodeTy(t.body)})`;
+    case 'forall-row':
+      return `(forall-row (${t.avoid.map(encodeColKey).join(' ')}) ${encodeTy(t.body)})`;
     case 'mu':
       return `(mu ${encodeTy(t.body)})`;
     case 'tuple':
       return `(tuple (${t.elems.map(encodeTy).join(' ')}))`;
     case 'record':
       return `(record (${t.fields.map((f) => `(${escapeWireString(f.name)} ${encodeTy(f.ty)})`).join(' ')}))`;
+    case 'open-rec':
+      return `(open-rec ${encodeSchema(t.schema)})`;
+    case 'table':
+      return `(table ${encodeSchema(t.schema)})`;
+    case 'row':
+      return `(row ${encodeSchema(t.schema)})`;
     case 'data':
       return `(data ${t.adtId} (${t.args.map((a) => `(${a.variance} ${encodeTy(a.ty)})`).join(' ')}))`;
     case 'union':
@@ -79,6 +139,9 @@ export function encodeLit(lit: Lit): string {
 }
 
 function encodeFixSig(s: FixSig): string {
+  if (s.binders !== undefined) {
+    return `((${s.binders.map(encodePolyBinder).join(' ')}) (${s.params.map(encodeTy).join(' ')}) ${encodeTy(s.ret)})`;
+  }
   const ar = s.tyArity ?? 0;
   return `(${ar} (${s.params.map(encodeTy).join(' ')}) ${encodeTy(s.ret)})`;
 }
@@ -98,8 +161,10 @@ export function encodeExpr(e: Expr): string {
     case 'lam':
       return `(lam (${e.params.map(encodeTy).join(' ')}) ${encodeExpr(e.body)})`;
     case 'rec-lam': {
-      const targs = e.tyArgs ?? [];
-      return `(rec-lam (${e.sigs.map(encodeFixSig).join(' ')}) (${e.bodies.map(encodeExpr).join(' ')}) ${e.idx} (${targs.map(encodeTy).join(' ')}))`;
+      const pasStr = e.polyArgs
+        ? e.polyArgs.map(encodePolyArg).join(' ')
+        : (e.tyArgs ?? []).map(encodeTy).join(' ');
+      return `(rec-lam (${e.sigs.map(encodeFixSig).join(' ')}) (${e.bodies.map(encodeExpr).join(' ')}) ${e.idx} (${pasStr}))`;
     }
     case 'letrec':
       return `(letrec (${e.sigs.map(encodeFixSig).join(' ')}) (${e.bodies.map(encodeExpr).join(' ')}) ${encodeExpr(e.body)})`;
@@ -109,6 +174,14 @@ export function encodeExpr(e: Expr): string {
       return `(ty-lam ${encodeExpr(e.body)})`;
     case 'ty-app':
       return `(ty-app ${encodeExpr(e.expr)} ${encodeTy(e.ty)})`;
+    case 'key-lam':
+      return `(key-lam (${e.avoid.map(encodeColKey).join(' ')}) ${encodeExpr(e.body)})`;
+    case 'key-app':
+      return `(key-app ${encodeExpr(e.expr)} ${encodeColKey(e.key)})`;
+    case 'row-lam':
+      return `(row-lam (${e.avoid.map(encodeColKey).join(' ')}) ${encodeExpr(e.body)})`;
+    case 'row-app':
+      return `(row-app ${encodeExpr(e.expr)} ${encodeSchema(e.schema)})`;
     case 'fold':
       return `(fold ${encodeTy(e.ty)} ${encodeExpr(e.expr)})`;
     case 'unfold':
@@ -119,8 +192,58 @@ export function encodeExpr(e: Expr): string {
       return `(tuple-get ${encodeExpr(e.tup)} ${e.idx})`;
     case 'record':
       return `(record ${encodeAlloc(e.allocId)} (${e.fields.map((f) => `(${escapeWireString(f.name)} ${encodeExpr(f.expr)})`).join(' ')}))`;
+    case 'rec-extend':
+      return `(rec-extend ${encodeExpr(e.base)} (${e.updates.map((f) => `(${escapeWireString(f.name)} ${encodeExpr(f.expr)})`).join(' ')}))`;
     case 'get-field':
       return `(get-field ${encodeExpr(e.expr)} ${escapeWireString(e.field)})`;
+    case 'row-lit':
+      return `(row-lit ${encodeAlloc(e.allocId)} (${e.fields.map((f) => `(${escapeWireString(f.name)} ${encodeExpr(f.expr)})`).join(' ')}))`;
+    case 'row-lit1':
+      return `(row-lit1 ${encodeExpr(e.col)} ${encodeExpr(e.val)})`;
+    case 'row-get':
+      return `(row-get ${encodeExpr(e.row)} ${encodeExpr(e.col)})`;
+    case 'row-has':
+      return `(row-has ${encodeExpr(e.row)} ${encodeExpr(e.col)})`;
+    case 'row-col-count':
+      return `(row-col-count ${encodeExpr(e.row)})`;
+    case 'row-col-name-n':
+      return `(row-col-name-n ${encodeExpr(e.row)} ${encodeExpr(e.idx)})`;
+    case 'table-lit':
+      return `(table-lit ${encodeAlloc(e.allocId)} (${e.cols.map(escapeWireString).join(' ')}) (${e.colTys.map(encodeTy).join(' ')}) (${e.rows.map((r) => `(${r.map(encodeExpr).join(' ')})`).join(' ')}))`;
+    case 'table-empty1':
+      return `(table-empty1 ${encodeExpr(e.col)} ${encodeTy(e.valTy)})`;
+    case 'table-empty-from-row':
+      return `(table-empty-from-row ${encodeExpr(e.row)})`;
+    case 'table-len':
+      return `(table-len ${encodeExpr(e.tbl)})`;
+    case 'table-col-count':
+      return `(table-col-count ${encodeExpr(e.tbl)})`;
+    case 'table-col-name-n':
+      return `(table-col-name-n ${encodeExpr(e.tbl)} ${encodeExpr(e.idx)})`;
+    case 'table-row-n':
+      return `(table-row-n ${encodeExpr(e.tbl)} ${encodeExpr(e.idx)})`;
+    case 'table-cell':
+      return `(table-cell ${encodeExpr(e.tbl)} ${encodeExpr(e.rowIdx)} ${encodeExpr(e.col)})`;
+    case 'table-cell-index':
+      return `(table-cell-index ${encodeExpr(e.tbl)} ${encodeExpr(e.rowIdx)} ${encodeExpr(e.colIdx)})`;
+    case 'table-row':
+      return `(table-row ${encodeExpr(e.tbl)} (${e.args.map(encodeExpr).join(' ')}))`;
+    case 'table-empty':
+      return `(table-empty ${encodeExpr(e.tbl)})`;
+    case 'table-add-row':
+      return `(table-add-row ${encodeExpr(e.tbl)} ${encodeExpr(e.row)})`;
+    case 'table-stack':
+      return `(table-stack ${encodeExpr(e.t1)} ${encodeExpr(e.t2)})`;
+    case 'table-hconcat':
+      return `(table-hconcat ${encodeExpr(e.t1)} ${encodeExpr(e.t2)})`;
+    case 'table-replace-col':
+      return `(table-replace-col ${encodeExpr(e.tbl)} ${encodeExpr(e.col)} ${encodeExpr(e.valsTbl)})`;
+    case 'table-drop':
+      return `(table-drop ${encodeExpr(e.tbl)} ${encodeExpr(e.col)})`;
+    case 'table-rename':
+      return `(table-rename ${encodeExpr(e.tbl)} ${encodeExpr(e.oldCol)} ${encodeExpr(e.newCol)})`;
+    case 'table-select':
+      return `(table-select ${encodeExpr(e.tbl)} (${e.cols.map(encodeExpr).join(' ')}))`;
     case 'adt-ctor':
       return `(adt-ctor ${e.adtId} ${e.varIdx} (${e.tyArgs.map(encodeTy).join(' ')}) ${encodeAlloc(e.allocId)} (${e.args.map(encodeExpr).join(' ')}))`;
     case 'cases': {
@@ -299,6 +422,31 @@ function decodeCanonicalValue(s: WireSExp): CanonicalValue {
       throw new Error('Malformed vrec field in canonical value');
     });
     return { kind: 'record', fields };
+  }
+  if (tag === 'vrow' && s.items.length === 2 && s.items[1].kind === 'list') {
+    const fields = s.items[1].items.map((entry) => {
+      if (entry.kind === 'list' && entry.items.length === 2 && entry.items[0].kind === 'str') {
+        return { name: entry.items[0].val, val: decodeCanonicalValue(entry.items[1]) };
+      }
+      throw new Error('Malformed vrow field in canonical value');
+    });
+    return { kind: 'row', fields };
+  }
+  if (
+    tag === 'vtbl' &&
+    s.items.length === 3 &&
+    s.items[1].kind === 'list' &&
+    s.items[2].kind === 'list'
+  ) {
+    const cols = s.items[1].items.map((c) => {
+      if (c.kind === 'str') return c.val;
+      throw new Error('Malformed vtbl column name in canonical value');
+    });
+    const rows = s.items[2].items.map((r) => {
+      if (r.kind === 'list') return r.items.map(decodeCanonicalValue);
+      throw new Error('Malformed vtbl row in canonical value');
+    });
+    return { kind: 'table', cols, rows };
   }
   if (
     tag === 'vadt' &&

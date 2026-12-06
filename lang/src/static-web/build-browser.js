@@ -11,6 +11,7 @@ const amdSources = {
   'pyret-base/js/type-util': fs.readFileSync(path.join(langRoot, 'src', 'js', 'base', 'type-util.js'), 'utf8'),
   'pyret-base/js/pyret-tokenizer': fs.readFileSync(path.join(langRoot, 'src', 'js', 'base', 'pyret-tokenizer.js'), 'utf8'),
   'pyret-base/js/pyret-parser': fs.readFileSync(path.join(langRoot, 'build', 'ts-compiler', 'js', 'pyret-parser.js'), 'utf8'),
+  'pyret-base/js/static-pyret-parser': fs.readFileSync(path.join(langRoot, 'build', 'ts-compiler', 'js', 'static-pyret-parser.js'), 'utf8'),
   'jglr/jglr': fs.readFileSync(path.join(langRoot, 'lib', 'jglr', 'jglr.js'), 'utf8'),
   'jglr/rnglr': fs.readFileSync(path.join(langRoot, 'lib', 'jglr', 'rnglr.js'), 'utf8'),
   'jglr/cyclicJSON': fs.readFileSync(path.join(langRoot, 'lib', 'jglr', 'cyclicJSON.js'), 'utf8'),

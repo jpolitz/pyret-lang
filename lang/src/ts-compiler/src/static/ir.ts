@@ -2,6 +2,29 @@ import { Loc } from '../srcloc';
 
 export type Variance = 'cov' | 'contra' | 'inv' | 'bivar';
 
+export type ColKey =
+  | { readonly tag: 'lit'; readonly name: string }
+  | { readonly tag: 'kvar'; readonly idx: number };
+
+export const colKeyLit = (name: string): ColKey => ({ tag: 'lit', name });
+export const colKeyVar = (idx: number): ColKey => ({ tag: 'kvar', idx });
+
+export interface SchemaEntry {
+  readonly key: ColKey;
+  readonly ty: Ty;
+}
+
+export type RowTail =
+  | { readonly tag: 'closed' }
+  | { readonly tag: 'slush'; readonly ty: Ty }
+  | { readonly tag: 'rvar'; readonly idx: number };
+
+export interface Schema {
+  readonly entries: readonly SchemaEntry[];
+  readonly tail: RowTail;
+  readonly ordered: boolean;
+}
+
 export interface RecordFieldTy {
   readonly name: string;
   readonly ty: Ty;
@@ -12,9 +35,20 @@ export interface DataTypeArg {
   readonly ty: Ty;
 }
 
+export type PolyBinder =
+  | { readonly tag: 'ty' }
+  | { readonly tag: 'key'; readonly avoid: readonly ColKey[] }
+  | { readonly tag: 'row'; readonly avoid: readonly ColKey[] };
+
+export type PolyArg =
+  | { readonly tag: 'ty'; readonly ty: Ty }
+  | { readonly tag: 'key'; readonly key: ColKey }
+  | { readonly tag: 'row'; readonly schema: Schema };
+
 export type Ty =
   | { readonly tag: 'num' }
   | { readonly tag: 'str' }
+  | { readonly tag: 'sing-str'; readonly key: ColKey }
   | { readonly tag: 'bool' }
   | { readonly tag: 'nothing' }
   | { readonly tag: 'top' }
@@ -23,14 +57,20 @@ export type Ty =
   | { readonly tag: 'arrow'; readonly params: readonly Ty[]; readonly ret: Ty }
   | { readonly tag: 'meth'; readonly selfTy: Ty; readonly params: readonly Ty[]; readonly ret: Ty }
   | { readonly tag: 'forall'; readonly body: Ty }
+  | { readonly tag: 'forall-key'; readonly avoid: readonly ColKey[]; readonly body: Ty }
+  | { readonly tag: 'forall-row'; readonly avoid: readonly ColKey[]; readonly body: Ty }
   | { readonly tag: 'mu'; readonly body: Ty }
   | { readonly tag: 'tuple'; readonly elems: readonly Ty[] }
   | { readonly tag: 'record'; readonly fields: readonly RecordFieldTy[] }
+  | { readonly tag: 'open-rec'; readonly schema: Schema }
+  | { readonly tag: 'table'; readonly schema: Schema }
+  | { readonly tag: 'row'; readonly schema: Schema }
   | { readonly tag: 'data'; readonly adtId: number; readonly args: readonly DataTypeArg[] }
   | { readonly tag: 'union'; readonly left: Ty; readonly right: Ty };
 
 export const tyNum: Ty = { tag: 'num' };
 export const tyStr: Ty = { tag: 'str' };
+export const tySingStr = (key: ColKey): Ty => ({ tag: 'sing-str', key });
 export const tyBool: Ty = { tag: 'bool' };
 export const tyNothing: Ty = { tag: 'nothing' };
 export const tyTop: Ty = { tag: 'top' };
@@ -39,9 +79,14 @@ export const tyVar = (idx: number): Ty => ({ tag: 'tvar', idx });
 export const tyArrow = (params: readonly Ty[], ret: Ty): Ty => ({ tag: 'arrow', params, ret });
 export const tyMeth = (selfTy: Ty, params: readonly Ty[], ret: Ty): Ty => ({ tag: 'meth', selfTy, params, ret });
 export const tyForall = (body: Ty): Ty => ({ tag: 'forall', body });
+export const tyForallKey = (avoid: readonly ColKey[], body: Ty): Ty => ({ tag: 'forall-key', avoid, body });
+export const tyForallRow = (avoid: readonly ColKey[], body: Ty): Ty => ({ tag: 'forall-row', avoid, body });
 export const tyMu = (body: Ty): Ty => ({ tag: 'mu', body });
 export const tyTuple = (elems: readonly Ty[]): Ty => ({ tag: 'tuple', elems });
 export const tyRecord = (fields: readonly RecordFieldTy[]): Ty => ({ tag: 'record', fields });
+export const tyOpenRec = (schema: Schema): Ty => ({ tag: 'open-rec', schema });
+export const tyTable = (schema: Schema): Ty => ({ tag: 'table', schema });
+export const tyRow = (schema: Schema): Ty => ({ tag: 'row', schema });
 export const tyData = (adtId: number, args: readonly DataTypeArg[]): Ty => ({ tag: 'data', adtId, args });
 export const tyUnion = (left: Ty, right: Ty): Ty => ({ tag: 'union', left, right });
 
@@ -82,12 +127,13 @@ export type PrimName =
   | 'equal-always' | 'not-equal-always' | 'identical' | 'roughly-equal'
   | 'within3' | 'within-abs3' | 'within-rel3'
   | 'to-string' | 'to-repr'
-  | 'is-boolean' | 'is-number' | 'is-string' | 'is-nothing' | 'is-function' | 'is-tuple' | 'is-object'
+  | 'is-boolean' | 'is-number' | 'is-string' | 'is-nothing' | 'is-function' | 'is-tuple' | 'is-object' | 'is-table' | 'is-row'
   | 'has-field'
   | 'print-val';
 
 export interface FixSig {
   readonly tyArity?: number;
+  readonly binders?: readonly PolyBinder[];
   readonly params: readonly Ty[];
   readonly ret: Ty;
 }
@@ -125,18 +171,55 @@ export type Expr =
       readonly bodies: readonly Expr[];
       readonly idx: number;
       readonly tyArgs?: readonly Ty[];
+      readonly polyArgs?: readonly PolyArg[];
       readonly loc?: Loc;
     }
   | { readonly tag: 'letrec'; readonly sigs: readonly FixSig[]; readonly bodies: readonly Expr[]; readonly body: Expr; readonly loc?: Loc }
   | { readonly tag: 'meth-val'; readonly selfTy: Ty; readonly params: readonly Ty[]; readonly body: Expr; readonly loc?: Loc }
   | { readonly tag: 'ty-lam'; readonly body: Expr; readonly loc?: Loc }
   | { readonly tag: 'ty-app'; readonly expr: Expr; readonly ty: Ty; readonly loc?: Loc }
+  | { readonly tag: 'key-lam'; readonly avoid: readonly ColKey[]; readonly body: Expr; readonly loc?: Loc }
+  | { readonly tag: 'key-app'; readonly expr: Expr; readonly key: ColKey; readonly loc?: Loc }
+  | { readonly tag: 'row-lam'; readonly avoid: readonly ColKey[]; readonly body: Expr; readonly loc?: Loc }
+  | { readonly tag: 'row-app'; readonly expr: Expr; readonly schema: Schema; readonly loc?: Loc }
   | { readonly tag: 'fold'; readonly ty: Ty; readonly expr: Expr; readonly loc?: Loc }
   | { readonly tag: 'unfold'; readonly expr: Expr; readonly loc?: Loc }
   | { readonly tag: 'tuple'; readonly allocId?: number; readonly elems: readonly Expr[]; readonly loc?: Loc }
   | { readonly tag: 'tuple-get'; readonly tup: Expr; readonly idx: number; readonly loc?: Loc }
   | { readonly tag: 'record'; readonly allocId?: number; readonly fields: readonly RecordFieldExpr[]; readonly loc?: Loc }
+  | { readonly tag: 'rec-extend'; readonly base: Expr; readonly updates: readonly RecordFieldExpr[]; readonly loc?: Loc }
   | { readonly tag: 'get-field'; readonly expr: Expr; readonly field: string; readonly loc?: Loc }
+  | { readonly tag: 'row-lit'; readonly allocId?: number; readonly fields: readonly RecordFieldExpr[]; readonly loc?: Loc }
+  | { readonly tag: 'row-lit1'; readonly col: Expr; readonly val: Expr; readonly loc?: Loc }
+  | { readonly tag: 'row-get'; readonly row: Expr; readonly col: Expr; readonly loc?: Loc }
+  | { readonly tag: 'row-has'; readonly row: Expr; readonly col: Expr; readonly loc?: Loc }
+  | { readonly tag: 'row-col-count'; readonly row: Expr; readonly loc?: Loc }
+  | { readonly tag: 'row-col-name-n'; readonly row: Expr; readonly idx: Expr; readonly loc?: Loc }
+  | {
+      readonly tag: 'table-lit';
+      readonly allocId?: number;
+      readonly cols: readonly string[];
+      readonly colTys: readonly Ty[];
+      readonly rows: readonly (readonly Expr[])[];
+      readonly loc?: Loc;
+    }
+  | { readonly tag: 'table-empty1'; readonly col: Expr; readonly valTy: Ty; readonly loc?: Loc }
+  | { readonly tag: 'table-empty-from-row'; readonly row: Expr; readonly loc?: Loc }
+  | { readonly tag: 'table-len'; readonly tbl: Expr; readonly loc?: Loc }
+  | { readonly tag: 'table-col-count'; readonly tbl: Expr; readonly loc?: Loc }
+  | { readonly tag: 'table-col-name-n'; readonly tbl: Expr; readonly idx: Expr; readonly loc?: Loc }
+  | { readonly tag: 'table-row-n'; readonly tbl: Expr; readonly idx: Expr; readonly loc?: Loc }
+  | { readonly tag: 'table-cell'; readonly tbl: Expr; readonly rowIdx: Expr; readonly col: Expr; readonly loc?: Loc }
+  | { readonly tag: 'table-cell-index'; readonly tbl: Expr; readonly rowIdx: Expr; readonly colIdx: Expr; readonly loc?: Loc }
+  | { readonly tag: 'table-row'; readonly tbl: Expr; readonly args: readonly Expr[]; readonly loc?: Loc }
+  | { readonly tag: 'table-empty'; readonly tbl: Expr; readonly loc?: Loc }
+  | { readonly tag: 'table-add-row'; readonly tbl: Expr; readonly row: Expr; readonly loc?: Loc }
+  | { readonly tag: 'table-stack'; readonly t1: Expr; readonly t2: Expr; readonly loc?: Loc }
+  | { readonly tag: 'table-hconcat'; readonly t1: Expr; readonly t2: Expr; readonly loc?: Loc }
+  | { readonly tag: 'table-replace-col'; readonly tbl: Expr; readonly col: Expr; readonly valsTbl: Expr; readonly loc?: Loc }
+  | { readonly tag: 'table-drop'; readonly tbl: Expr; readonly col: Expr; readonly loc?: Loc }
+  | { readonly tag: 'table-rename'; readonly tbl: Expr; readonly oldCol: Expr; readonly newCol: Expr; readonly loc?: Loc }
+  | { readonly tag: 'table-select'; readonly tbl: Expr; readonly cols: readonly Expr[]; readonly loc?: Loc }
   | {
       readonly tag: 'adt-ctor';
       readonly adtId: number;
@@ -200,4 +283,6 @@ export type CanonicalValue =
   | { readonly kind: 'meth' }
   | { readonly kind: 'tuple'; readonly elems: readonly CanonicalValue[] }
   | { readonly kind: 'record'; readonly fields: readonly { readonly name: string; readonly val: CanonicalValue }[] }
+  | { readonly kind: 'row'; readonly fields: readonly { readonly name: string; readonly val: CanonicalValue }[] }
+  | { readonly kind: 'table'; readonly cols: readonly string[]; readonly rows: readonly (readonly CanonicalValue[])[] }
   | { readonly kind: 'adt'; readonly adtId: number; readonly varIdx: number; readonly fields: readonly CanonicalValue[] };

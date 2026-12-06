@@ -10,38 +10,240 @@ def distinctStrings : List String → Bool
   | [] => true
   | s :: ss => !(ss.contains s) && distinctStrings ss
 
-def noSurfaceMethList : List Ty → Bool
+def WfColKeyList (kvars : Nat) : List ColKey → Bool
   | [] => true
-  | t :: ts => noSurfaceMeth t && noSurfaceMethList ts
+  | k :: ks => WfColKey kvars k && WfColKeyList kvars ks
+
+theorem wfColKey_eq_freeColKey (nk : Nat) : ∀ (k : ColKey), WfColKey nk k = freeColKey nk k
+  | .lit _ => rfl
+  | .kvar _ => rfl
+
+theorem wfColKeyList_eq_freeColKeyList (nk : Nat) :
+    ∀ (ks : List ColKey), WfColKeyList nk ks = freeColKeyList nk ks
+  | [] => rfl
+  | k :: ks => by
+    simp [WfColKeyList, freeColKeyList, wfColKey_eq_freeColKey, wfColKeyList_eq_freeColKeyList nk ks]
+
+theorem all_wfColKey_iff (nk : Nat) :
+    ∀ (ks : List ColKey), ks.all (WfColKey nk) = WfColKeyList nk ks
+  | [] => rfl
+  | k :: ks => by simp [WfColKeyList, all_wfColKey_iff nk ks]
 
 mutual
-def WfTy (Δ : Adts) (tvars : Nat) : Ty → Bool
+def WfTy (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey)) : Ty → Bool
   | .num | .str | .bool | .nothing | .top | .bot => true
+  | .singStr k => WfColKey ΓK.length k
   | .tvar i => i < tvars
-  | .arrow ps r => WfTyList Δ tvars ps && WfTy Δ tvars r
-  | .meth s ps r => WfTy Δ tvars s && WfTyList Δ tvars ps && WfTy Δ tvars r
-  | .forall_ b => WfTy Δ (tvars + 1) b
-  | .mu b => WfTy Δ (tvars + 1) b
-  | .tuple ts => WfTyList Δ tvars ts
-  | .record fs => distinctStrings (fs.map Prod.fst) && WfTyFields Δ tvars fs
+  | .arrow ps r => WfTyList Δ tvars ΓK ΓR ps && WfTy Δ tvars ΓK ΓR r
+  | .meth s ps r => WfTy Δ tvars ΓK ΓR s && WfTyList Δ tvars ΓK ΓR ps && WfTy Δ tvars ΓK ΓR r
+  | .forall_ b => WfTy Δ (tvars + 1) ΓK ΓR b
+  | .forallKey avoid b =>
+    WfColKeyList ΓK.length avoid &&
+    WfTy Δ tvars ((shiftKeyList 1 avoid) :: ΓK.map (shiftKeyList 1)) (ΓR.map (shiftKeyList 1)) b
+  | .forallRow avoid b =>
+    WfColKeyList ΓK.length avoid &&
+    WfTy Δ tvars ΓK (avoid :: ΓR) b
+  | .mu b => WfTy Δ (tvars + 1) ΓK ΓR b
+  | .tuple ts => WfTyList Δ tvars ΓK ΓR ts
+  | .record fs => distinctStrings (fs.map Prod.fst) && WfTyFields Δ tvars ΓK ΓR fs
+  | .openRec s => WfSchema Δ tvars ΓK ΓR s && !s.ordered && !isSlushTail s.tail
+  | .table s => WfSchema Δ tvars ΓK ΓR s
+  | .row s => WfSchema Δ tvars ΓK ΓR s && !s.ordered
   | .data id args =>
     (match Δ[id]? with
      | some adt => args.map Prod.fst == adt.variances
      | none => false) &&
-    WfTyVars Δ tvars args
-  | .union a b => WfTy Δ tvars a && WfTy Δ tvars b
+    WfTyVars Δ tvars ΓK ΓR args
+  | .union a b => WfTy Δ tvars ΓK ΓR a && WfTy Δ tvars ΓK ΓR b
 
-def WfTyList (Δ : Adts) (tvars : Nat) : List Ty → Bool
-  | [] => true
-  | t :: ts => WfTy Δ tvars t && WfTyList Δ tvars ts
+def WfSchema (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey)) : Schema → Bool
+  | .mk es tl ord =>
+    pairwiseKeyApart ΓK (es.map Prod.fst) &&
+    noSurfaceMethKeyFields es &&
+    WfKeyFields Δ tvars ΓK ΓR es &&
+    match tl with
+    | .closed => true
+    | .slush t => !ord && WfTy Δ tvars ΓK ΓR t && noSurfaceMeth t
+    | .rvar r => !ord && decide (r < ΓR.length) && es.all (fun (k, _) => RowApart ΓR r k)
 
-def WfTyFields (Δ : Adts) (tvars : Nat) : List (String × Ty) → Bool
+def WfKeyFields (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey)) : List (ColKey × Ty) → Bool
   | [] => true
-  | (_, t) :: rest => WfTy Δ tvars t && WfTyFields Δ tvars rest
+  | (k, t) :: rest => WfColKey ΓK.length k && WfTy Δ tvars ΓK ΓR t && WfKeyFields Δ tvars ΓK ΓR rest
 
-def WfTyVars (Δ : Adts) (tvars : Nat) : List (Variance × Ty) → Bool
+def WfTyList (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey)) : List Ty → Bool
   | [] => true
-  | (_, t) :: rest => WfTy Δ tvars t && WfTyVars Δ tvars rest
+  | t :: ts => WfTy Δ tvars ΓK ΓR t && WfTyList Δ tvars ΓK ΓR ts
+
+def WfTyFields (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey)) : List (String × Ty) → Bool
+  | [] => true
+  | (_, t) :: rest => WfTy Δ tvars ΓK ΓR t && WfTyFields Δ tvars ΓK ΓR rest
+
+def WfTyVars (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey)) : List (Variance × Ty) → Bool
+  | [] => true
+  | (_, t) :: rest => WfTy Δ tvars ΓK ΓR t && WfTyVars Δ tvars ΓK ΓR rest
+end
+
+mutual
+theorem wfTy_to_sepTy {Δ : Adts} :
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {t : Ty},
+      WfTy Δ tvars ΓK ΓR t = true → SepTy ΓK ΓR t = true
+  | _, _, _, .num, _ | _, _, _, .str, _ | _, _, _, .singStr _, _
+  | _, _, _, .bool, _ | _, _, _, .nothing, _ | _, _, _, .top, _
+  | _, _, _, .bot, _ | _, _, _, .tvar _, _ => rfl
+  | _, _, _, .arrow ps r, h => by
+    simp [WfTy] at h
+    simp [SepTy, wfTyList_to_sepTyList (l := ps) h.1, wfTy_to_sepTy (t := r) h.2]
+  | _, _, _, .meth s ps r, h => by
+    simp [WfTy] at h
+    simp [SepTy, wfTy_to_sepTy (t := s) h.1.1, wfTyList_to_sepTyList (l := ps) h.1.2, wfTy_to_sepTy (t := r) h.2]
+  | _, _, _, .forall_ b, h => by simp [WfTy] at h; exact wfTy_to_sepTy (t := b) h
+  | _, _, _, .forallKey _ b, h => by simp [WfTy] at h; exact wfTy_to_sepTy (t := b) h.2
+  | _, _, _, .forallRow _ b, h => by simp [WfTy] at h; exact wfTy_to_sepTy (t := b) h.2
+  | _, _, _, .mu b, h => by simp [WfTy] at h; exact wfTy_to_sepTy (t := b) h
+  | _, _, _, .tuple ts, h => by simp [WfTy] at h; exact wfTyList_to_sepTyList (l := ts) h
+  | _, _, _, .record fs, h => by simp [WfTy] at h; exact wfTyFields_to_sepTyFields (f := fs) h.2
+  | _, _, _, .openRec s, h => by simp [WfTy] at h; exact wfSchema_to_sepSchema (s := s) h.1.1
+  | _, _, _, .table s, h => by simp [WfTy] at h; exact wfSchema_to_sepSchema (s := s) h
+  | _, _, _, .row s, h => by simp [WfTy] at h; exact wfSchema_to_sepSchema (s := s) h.1
+  | _, _, _, .data _ vs, h => by simp [WfTy] at h; exact wfTyVars_to_sepTyVars (v := vs) h.2
+  | _, _, _, .union a b, h => by
+    simp [WfTy] at h
+    simp [SepTy, wfTy_to_sepTy (t := a) h.1, wfTy_to_sepTy (t := b) h.2]
+
+theorem wfSchema_to_sepSchema {Δ : Adts} :
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {s : Schema},
+      WfSchema Δ tvars ΓK ΓR s = true → SepSchema ΓK ΓR s = true
+  | _, _, _, .mk es tl ord, h => by
+    cases tl with
+    | closed =>
+      simp [WfSchema] at h
+      simp [SepSchema, SepRowTail, h.1.1, h.1.2, wfKeyFields_to_sepKeyFields (es := es) h.2]
+    | slush t =>
+      simp [WfSchema] at h
+      simp [SepSchema, SepRowTail, h.1.1.1, h.1.1.2, wfKeyFields_to_sepKeyFields (es := es) h.1.2,
+        h.2.1.1, wfTy_to_sepTy (t := t) h.2.1.2, h.2.2]
+    | rvar r =>
+      simp only [WfSchema, Bool.and_eq_true] at h
+      simp only [SepSchema, SepRowTail, Bool.and_eq_true]
+      exact ⟨⟨⟨⟨h.1.1.1, h.1.1.2⟩, wfKeyFields_to_sepKeyFields (es := es) h.1.2⟩, trivial⟩, h.2.1.1, h.2.2⟩
+
+theorem wfKeyFields_to_sepKeyFields {Δ : Adts} :
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {es : List (ColKey × Ty)},
+      WfKeyFields Δ tvars ΓK ΓR es = true → SepKeyFields ΓK ΓR es = true
+  | _, _, _, [], _ => rfl
+  | _, _, _, (_, t) :: rest, h => by
+    simp [WfKeyFields] at h
+    simp [SepKeyFields, wfTy_to_sepTy (t := t) h.1.2, wfKeyFields_to_sepKeyFields (es := rest) h.2]
+
+theorem wfTyList_to_sepTyList {Δ : Adts} :
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {l : List Ty},
+      WfTyList Δ tvars ΓK ΓR l = true → SepTyList ΓK ΓR l = true
+  | _, _, _, [], _ => rfl
+  | _, _, _, t :: ts, h => by
+    simp [WfTyList] at h
+    simp [SepTyList, wfTy_to_sepTy (t := t) h.1, wfTyList_to_sepTyList (l := ts) h.2]
+
+theorem wfTyFields_to_sepTyFields {Δ : Adts} :
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {f : List (String × Ty)},
+      WfTyFields Δ tvars ΓK ΓR f = true → SepTyFields ΓK ΓR f = true
+  | _, _, _, [], _ => rfl
+  | _, _, _, (_, t) :: fs, h => by
+    simp [WfTyFields] at h
+    simp [SepTyFields, wfTy_to_sepTy (t := t) h.1, wfTyFields_to_sepTyFields (f := fs) h.2]
+
+theorem wfTyVars_to_sepTyVars {Δ : Adts} :
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {v : List (Variance × Ty)},
+      WfTyVars Δ tvars ΓK ΓR v = true → SepTyVars ΓK ΓR v = true
+  | _, _, _, [], _ => rfl
+  | _, _, _, (_, t) :: vs, h => by
+    simp [WfTyVars] at h
+    simp [SepTyVars, wfTy_to_sepTy (t := t) h.1, wfTyVars_to_sepTyVars (v := vs) h.2]
+end
+
+mutual
+theorem wfTy_to_freeFrom {Δ : Adts} :
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {t : Ty},
+      WfTy Δ tvars ΓK ΓR t = true → freeFrom tvars ΓK.length ΓR.length t = true
+  | _, _, _, .num, _ | _, _, _, .str, _ | _, _, _, .bool, _
+  | _, _, _, .nothing, _ | _, _, _, .top, _ | _, _, _, .bot, _ => rfl
+  | _, _, _, .singStr k, h => by simp [WfTy, freeFrom, ← wfColKey_eq_freeColKey] at h ⊢; exact h
+  | _, _, _, .tvar _, h => h
+  | _, _, _, .arrow ps r, h => by
+    simp [WfTy] at h
+    simp [freeFrom, wfTyList_to_freeFrom (l := ps) h.1, wfTy_to_freeFrom (t := r) h.2]
+  | _, _, _, .meth s ps r, h => by
+    simp [WfTy] at h
+    simp [freeFrom, wfTy_to_freeFrom (t := s) h.1.1, wfTyList_to_freeFrom (l := ps) h.1.2, wfTy_to_freeFrom (t := r) h.2]
+  | _, _, _, .forall_ b, h => by simp [WfTy] at h; exact wfTy_to_freeFrom (t := b) h
+  | _, ΓK, ΓR, .forallKey av b, h => by
+    simp [WfTy] at h
+    have hb := wfTy_to_freeFrom (t := b) h.2
+    simp only [List.length_cons, List.length_map] at hb
+    simp [freeFrom, ← wfColKeyList_eq_freeColKeyList, h.1, hb]
+  | _, ΓK, ΓR, .forallRow av b, h => by
+    simp [WfTy] at h
+    have hb := wfTy_to_freeFrom (t := b) h.2
+    simp only [List.length_cons] at hb
+    simp [freeFrom, ← wfColKeyList_eq_freeColKeyList, h.1, hb]
+  | _, _, _, .mu b, h => by simp [WfTy] at h; exact wfTy_to_freeFrom (t := b) h
+  | _, _, _, .tuple ts, h => by simp [WfTy] at h; exact wfTyList_to_freeFrom (l := ts) h
+  | _, _, _, .record fs, h => by simp [WfTy] at h; exact wfTyFields_to_freeFrom (f := fs) h.2
+  | _, _, _, .openRec s, h => by simp [WfTy] at h; exact wfSchema_to_freeFromSchema (s := s) h.1.1
+  | _, _, _, .table s, h => by simp [WfTy] at h; exact wfSchema_to_freeFromSchema (s := s) h
+  | _, _, _, .row s, h => by simp [WfTy] at h; exact wfSchema_to_freeFromSchema (s := s) h.1
+  | _, _, _, .data _ vs, h => by simp [WfTy] at h; exact wfTyVars_to_freeFrom (v := vs) h.2
+  | _, _, _, .union a b, h => by
+    simp [WfTy] at h
+    simp [freeFrom, wfTy_to_freeFrom (t := a) h.1, wfTy_to_freeFrom (t := b) h.2]
+
+theorem wfSchema_to_freeFromSchema {Δ : Adts} :
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {s : Schema},
+      WfSchema Δ tvars ΓK ΓR s = true → freeFromSchema tvars ΓK.length ΓR.length s = true
+  | _, _, _, .mk es tl ord, h => by
+    cases tl with
+    | closed =>
+      simp [WfSchema] at h
+      simp [freeFromSchema, freeFromRowTail, wfKeyFields_to_freeFromKeyFields (es := es) h.2]
+    | slush t =>
+      simp [WfSchema] at h
+      simp [freeFromSchema, freeFromRowTail, wfKeyFields_to_freeFromKeyFields (es := es) h.1.2,
+        wfTy_to_freeFrom (t := t) h.2.1.2]
+    | rvar r =>
+      simp only [WfSchema, Bool.and_eq_true, decide_eq_true_eq] at h
+      simp [freeFromSchema, freeFromRowTail, wfKeyFields_to_freeFromKeyFields (es := es) h.1.2, h.2.1.2]
+
+theorem wfKeyFields_to_freeFromKeyFields {Δ : Adts} :
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {es : List (ColKey × Ty)},
+      WfKeyFields Δ tvars ΓK ΓR es = true → freeFromKeyFields tvars ΓK.length ΓR.length es = true
+  | _, _, _, [], _ => rfl
+  | _, _, _, (k, t) :: rest, h => by
+    simp [WfKeyFields] at h
+    simp [freeFromKeyFields, ← wfColKey_eq_freeColKey, h.1.1,
+      wfTy_to_freeFrom (t := t) h.1.2, wfKeyFields_to_freeFromKeyFields (es := rest) h.2]
+
+theorem wfTyList_to_freeFrom {Δ : Adts} :
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {l : List Ty},
+      WfTyList Δ tvars ΓK ΓR l = true → freeFromList tvars ΓK.length ΓR.length l = true
+  | _, _, _, [], _ => rfl
+  | _, _, _, t :: ts, h => by
+    simp [WfTyList] at h
+    simp [freeFromList, wfTy_to_freeFrom (t := t) h.1, wfTyList_to_freeFrom (l := ts) h.2]
+
+theorem wfTyFields_to_freeFrom {Δ : Adts} :
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {f : List (String × Ty)},
+      WfTyFields Δ tvars ΓK ΓR f = true → freeFromFields tvars ΓK.length ΓR.length f = true
+  | _, _, _, [], _ => rfl
+  | _, _, _, (_, t) :: fs, h => by
+    simp [WfTyFields] at h
+    simp [freeFromFields, wfTy_to_freeFrom (t := t) h.1, wfTyFields_to_freeFrom (f := fs) h.2]
+
+theorem wfTyVars_to_freeFrom {Δ : Adts} :
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {v : List (Variance × Ty)},
+      WfTyVars Δ tvars ΓK ΓR v = true → freeFromVars tvars ΓK.length ΓR.length v = true
+  | _, _, _, [], _ => rfl
+  | _, _, _, (_, t) :: vs, h => by
+    simp [WfTyVars] at h
+    simp [freeFromVars, wfTy_to_freeFrom (t := t) h.1, wfTyVars_to_freeFrom (v := vs) h.2]
 end
 
 def checkFieldVariances (vars : List Variance) (ft : Ty) : Bool :=
@@ -54,7 +256,7 @@ def checkVariantWf (Δ : Adts) (vars : List Variance) (vd : VariantDecl) : Bool 
   distinctStrings (vd.fields.map Prod.fst) &&
   (!vd.isSingleton || vd.fields.isEmpty) &&
   vd.fields.all (fun (_, ft) =>
-    WfTy Δ vars.length ft &&
+    WfTy Δ vars.length [] [] ft &&
     noSurfaceMeth ft &&
     checkFieldVariances vars ft)
 
@@ -68,15 +270,96 @@ def checkWfAdts (Δ : Adts) : Bool :=
 def WfAdts (Δ : Adts) : Prop :=
   checkWfAdts Δ = true
 
-abbrev RecSig := Nat × List Ty × Ty
+def checkPolyBindersWf (kvars : Nat) : List PolyBinder → Bool
+  | [] => true
+  | .ty :: bs => checkPolyBindersWf kvars bs
+  | .key avoid :: bs => WfColKeyList kvars avoid && checkPolyBindersWf (kvars + 1) bs
+  | .row avoid :: bs => WfColKeyList kvars avoid && checkPolyBindersWf kvars bs
+
+def enterPolyBinders (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) :
+    List PolyBinder → Nat × List (List ColKey) × List (List ColKey) × List Ty
+  | [] => (tvars, ΓK, ΓR, Γ)
+  | .ty :: bs =>
+    enterPolyBinders (tvars + 1) ΓK ΓR (Γ.map (shiftAll 1 0 0)) bs
+  | .key avoid :: bs =>
+    enterPolyBinders tvars
+      ((shiftKeyList 1 avoid) :: ΓK.map (shiftKeyList 1))
+      (ΓR.map (shiftKeyList 1))
+      (Γ.map (shiftAll 0 1 0)) bs
+  | .row avoid :: bs =>
+    enterPolyBinders tvars ΓK (avoid :: ΓR) (Γ.map (shiftAll 0 0 1)) bs
 
 def sigRecTys (sig : List RecSig) : List Ty :=
-  sig.map (fun (ar, ps, rt) => wrapForall ar (.arrow ps rt))
+  sig.map (fun (pbs, ps, rt) => wrapPolyBinders pbs (.arrow ps rt))
 
-def applyForallArgs : List Ty → Ty → Option Ty
+def applyPolyArgs (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey)) :
+    List PolyArg → Ty → Option Ty
   | [], t => some t
-  | a :: as_, .forall_ b => applyForallArgs as_ (substTy0 a b)
+  | .ty argTy :: rest, .forall_ b =>
+    if WfTy Δ tvars ΓK ΓR argTy && noSurfaceMeth argTy then
+      applyPolyArgs Δ tvars ΓK ΓR rest (substTy0 argTy b)
+    else none
+  | .key k :: rest, .forallKey avoid b =>
+    if WfColKey ΓK.length k && avoid.all (KeyApart ΓK k) then
+      applyPolyArgs Δ tvars ΓK ΓR rest (substKey0 k b)
+    else none
+  | .row sch :: rest, .forallRow avoid b =>
+    if WfSchema Δ tvars ΓK ΓR sch && !sch.ordered &&
+       avoid.all (fun ak => KeyApartFromSchema ΓK ΓR ak sch) then
+      applyPolyArgs Δ tvars ΓK ΓR rest (substRow0 sch b)
+    else none
   | _ :: _, _ => none
+
+def applyPolyArgsRel (tvars : Nat) (ΓK ΓR : List (List ColKey)) :
+    List PolyArg → Ty → Option Ty
+  | [], t => some t
+  | .ty argTy :: rest, .forall_ b =>
+    if SepTy ΓK ΓR argTy && freeFrom tvars ΓK.length ΓR.length argTy && noSurfaceMeth argTy then
+      applyPolyArgsRel tvars ΓK ΓR rest (substTy0 argTy b)
+    else none
+  | .key k :: rest, .forallKey avoid b =>
+    if WfColKey ΓK.length k && avoid.all (KeyApart ΓK k) then
+      applyPolyArgsRel tvars ΓK ΓR rest (substKey0 k b)
+    else none
+  | .row sch :: rest, .forallRow avoid b =>
+    if SepSchema ΓK ΓR sch && freeFromSchema tvars ΓK.length ΓR.length sch && !sch.ordered &&
+       avoid.all (fun ak => KeyApartFromSchema ΓK ΓR ak sch) then
+      applyPolyArgsRel tvars ΓK ΓR rest (substRow0 sch b)
+    else none
+  | _ :: _, _ => none
+
+theorem applyPolyArgs_to_rel {Δ : Adts} {tvars : Nat} {ΓK ΓR : List (List ColKey)} :
+    ∀ {args : List PolyArg} {u res : Ty},
+      applyPolyArgs Δ tvars ΓK ΓR args u = some res →
+      applyPolyArgsRel tvars ΓK ΓR args u = some res
+  | [], _, _, h => h
+  | arg :: rest, u, _, h => by
+    cases arg with
+    | ty argTy =>
+      cases u <;> simp only [applyPolyArgs] at h <;> try cases h
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true] at hc
+        simp only [applyPolyArgsRel, wfTy_to_sepTy hc.1, wfTy_to_freeFrom hc.1, hc.2,
+          Bool.and_self, ↓reduceIte]
+        exact applyPolyArgs_to_rel h
+      · cases h
+    | key k =>
+      cases u <;> simp only [applyPolyArgs] at h <;> try cases h
+      split at h
+      · rename_i hc
+        simp only [applyPolyArgsRel, hc, ↓reduceIte]
+        exact applyPolyArgs_to_rel h
+      · cases h
+    | row sch =>
+      cases u <;> simp only [applyPolyArgs] at h <;> try cases h
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true] at hc
+        simp only [applyPolyArgsRel, wfSchema_to_sepSchema hc.1.1,
+          wfSchema_to_freeFromSchema hc.1.1, hc.1.2, hc.2, Bool.and_self, ↓reduceIte]
+        exact applyPolyArgs_to_rel h
+      · cases h
 
 def branchesCoverAll (numVars : Nat) (branches : List (Nat × Expr)) : Bool :=
   (List.range numVars).all (fun vIdx => branches.any (fun b => b.1 == vIdx))
@@ -84,206 +367,1566 @@ def branchesCoverAll (numVars : Nat) (branches : List (Nat × Expr)) : Bool :=
 def instantiateVariantFields (vdecl : VariantDecl) (tyArgs : List Ty) : List Ty :=
   vdecl.fields.map (fun (_, ft) => substTyList tyArgs ft)
 
+def replaceRecordFields (updTys : List (String × Ty)) : List (String × Ty) → List (String × Ty)
+  | [] => []
+  | (k, t) :: rest =>
+    match lookupField updTys k with
+    | some u => (k, u) :: replaceRecordFields updTys rest
+    | none => (k, t) :: replaceRecordFields updTys rest
+
+def appendNewRecordFields (baseFs : List (String × Ty)) : List (String × Ty) → List (String × Ty)
+  | [] => []
+  | (k, u) :: rest =>
+    match lookupField baseFs k with
+    | some _ => appendNewRecordFields baseFs rest
+    | none => (k, u) :: appendNewRecordFields baseFs rest
+
+def recExtendFields (baseFs updTys : List (String × Ty)) : List (String × Ty) :=
+  replaceRecordFields updTys baseFs ++ appendNewRecordFields baseFs updTys
+
+def checkKeptNonMeth (updTys : List (String × Ty)) : List (String × Ty) → Bool
+  | [] => true
+  | (k, t) :: rest =>
+    (match lookupField updTys k with
+     | some _ => true
+     | none => noSurfaceMeth t) &&
+    checkKeptNonMeth updTys rest
+
+def replaceOpenEntries (updTys : List (String × Ty)) : List (ColKey × Ty) → List (ColKey × Ty)
+  | [] => []
+  | (ck, t) :: rest =>
+    match ck with
+    | .lit k =>
+      match lookupField updTys k with
+      | some u => (.lit k, u) :: replaceOpenEntries updTys rest
+      | none => (.lit k, t) :: replaceOpenEntries updTys rest
+    | .kvar i => (.kvar i, t) :: replaceOpenEntries updTys rest
+
+def appendNewOpenEntries (es : List (ColKey × Ty)) : List (String × Ty) → List (ColKey × Ty)
+  | [] => []
+  | (k, u) :: rest =>
+    match lookupColKey es (.lit k) with
+    | some _ => appendNewOpenEntries es rest
+    | none => (.lit k, u) :: appendNewOpenEntries es rest
+
+def openRecExtendEntries (es : List (ColKey × Ty)) (updTys : List (String × Ty)) : List (ColKey × Ty) :=
+  replaceOpenEntries updTys es ++ appendNewOpenEntries es updTys
+
+def checkNewOpenApart (ΓK ΓR : List (List ColKey)) (s : Schema) : List (String × Ty) → Bool
+  | [] => true
+  | (k, _) :: rest =>
+    (match lookupColKey s.entries (.lit k) with
+     | some _ => true
+     | none => KeyApartFromSchema ΓK ΓR (.lit k) (s.withOrdered false)) &&
+    checkNewOpenApart ΓK ΓR s rest
+
+def replaceColEntries (target : ColKey) (vTy : Ty) : List (ColKey × Ty) → List (ColKey × Ty)
+  | [] => []
+  | (ek, et) :: rest =>
+    if ek == target then (ek, vTy) :: replaceColEntries target vTy rest
+    else (ek, et) :: replaceColEntries target vTy rest
+
+def dropColEntries (target : ColKey) : List (ColKey × Ty) → List (ColKey × Ty)
+  | [] => []
+  | (ek, et) :: rest =>
+    if ek == target then dropColEntries target rest
+    else (ek, et) :: dropColEntries target rest
+
+def renameColEntries (kOld kNew : ColKey) : List (ColKey × Ty) → List (ColKey × Ty)
+  | [] => []
+  | (ek, et) :: rest =>
+    if ek == kOld then (kNew, et) :: renameColEntries kOld kNew rest
+    else (ek, et) :: renameColEntries kOld kNew rest
+
+def selectLookupCols (es : List (ColKey × Ty)) : List ColKey → Option (List (ColKey × Ty))
+  | [] => some []
+  | k :: ks =>
+    match lookupColKey es k, selectLookupCols es ks with
+    | some t, some rest => some ((k, t) :: rest)
+    | _, _ => none
+
 mutual
-inductive HasType (Δ : Adts) (D : Defs) : Nat → List Ty → Expr → Ty → Prop where
-  | t_bvar {tvars Γ i t} :
+inductive HasType (Δ : Adts) (D : Defs) :
+    Nat → List (List ColKey) → List (List ColKey) → List Ty → Expr → Ty → Prop where
+  | t_bvar {tvars ΓK ΓR Γ i t} :
       Γ[i]? = some t →
-      HasType Δ D tvars Γ (.bvar i) t
-  | t_gvar {tvars Γ i d} :
+      HasType Δ D tvars ΓK ΓR Γ (.bvar i) t
+  | t_gvar {tvars ΓK ΓR Γ i d} :
       D[i]? = some d →
-      tvarFreeFrom 0 d.ty = true →
-      HasType Δ D tvars Γ (.gvar i) d.ty
-  | t_lit_num {tvars Γ nv} :
-      HasType Δ D tvars Γ (.lit (.num nv)) .num
-  | t_lit_str {tvars Γ s} :
-      HasType Δ D tvars Γ (.lit (.str s)) .str
-  | t_lit_bool {tvars Γ b} :
-      HasType Δ D tvars Γ (.lit (.bool b)) .bool
-  | t_lit_nothing {tvars Γ} :
-      HasType Δ D tvars Γ (.lit .nothing) .nothing
-  | t_lam {tvars Γ paramTys body retTy} :
-      HasType Δ D tvars (paramTys ++ Γ) body retTy →
-      HasType Δ D tvars Γ (.lam paramTys body) (.arrow paramTys retTy)
-  | t_recLam {tvars Γ sig bodies idx tyArgs ar ps rt resTy} :
+      freeFrom 0 0 0 d.ty = true →
+      SepTy [] [] d.ty = true →
+      HasType Δ D tvars ΓK ΓR Γ (.gvar i) d.ty
+  | t_lit_num {tvars ΓK ΓR Γ nv} :
+      HasType Δ D tvars ΓK ΓR Γ (.lit (.num nv)) .num
+  | t_lit_str {tvars ΓK ΓR Γ s} :
+      HasType Δ D tvars ΓK ΓR Γ (.lit (.str s)) (.singStr (.lit s))
+  | t_lit_bool {tvars ΓK ΓR Γ b} :
+      HasType Δ D tvars ΓK ΓR Γ (.lit (.bool b)) .bool
+  | t_lit_nothing {tvars ΓK ΓR Γ} :
+      HasType Δ D tvars ΓK ΓR Γ (.lit .nothing) .nothing
+  | t_lam {tvars ΓK ΓR Γ paramTys body retTy} :
+      SepTyList ΓK ΓR paramTys = true →
+      freeFromList tvars ΓK.length ΓR.length paramTys = true →
+      HasType Δ D tvars ΓK ΓR (paramTys ++ Γ) body retTy →
+      HasType Δ D tvars ΓK ΓR Γ (.lam paramTys body) (.arrow paramTys retTy)
+  | t_recLam {tvars ΓK ΓR Γ sig bodies idx pArgs pbs ps rt resTy} :
       sig.length = bodies.length →
-      sig[idx]? = some (ar, ps, rt) →
-      WfTyList Δ tvars tyArgs = true →
-      noSurfaceMethList tyArgs = true →
-      applyForallArgs tyArgs (wrapForall ar (.arrow ps rt)) = some resTy →
-      HasTypeBodies Δ D tvars (sigRecTys sig ++ Γ) sig bodies →
-      HasType Δ D tvars Γ (.recLam sig bodies idx tyArgs) resTy
-  | t_letrec {tvars Γ sig bodies body T} :
+      sig[idx]? = some (pbs, ps, rt) →
+      SepTyList ΓK ΓR (sigRecTys sig) = true →
+      freeFromList tvars ΓK.length ΓR.length (sigRecTys sig) = true →
+      SepTy ΓK ΓR resTy = true →
+      freeFrom tvars ΓK.length ΓR.length resTy = true →
+      applyPolyArgsRel tvars ΓK ΓR pArgs (wrapPolyBinders pbs (.arrow ps rt)) = some resTy →
+      HasTypeBodies Δ D tvars ΓK ΓR (sigRecTys sig ++ Γ) sig bodies →
+      HasType Δ D tvars ΓK ΓR Γ (.recLam sig bodies idx pArgs) resTy
+  | t_letrec {tvars ΓK ΓR Γ sig bodies body T} :
       sig.length = bodies.length →
-      HasTypeBodies Δ D tvars (sigRecTys sig ++ Γ) sig bodies →
-      HasType Δ D tvars (sigRecTys sig ++ Γ) body T →
-      HasType Δ D tvars Γ (.letrec sig bodies body) T
-  | t_methVal {tvars Γ selfTy ps body retTy} :
-      WfTy Δ tvars selfTy = true →
-      WfTyList Δ tvars ps = true →
-      HasType Δ D tvars (ps ++ [selfTy] ++ Γ) body retTy →
-      HasType Δ D tvars Γ (.methVal selfTy ps body) (.meth selfTy ps retTy)
-  | t_tyLam {tvars Γ body bodyTy} :
+      SepTyList ΓK ΓR (sigRecTys sig) = true →
+      freeFromList tvars ΓK.length ΓR.length (sigRecTys sig) = true →
+      HasTypeBodies Δ D tvars ΓK ΓR (sigRecTys sig ++ Γ) sig bodies →
+      HasType Δ D tvars ΓK ΓR (sigRecTys sig ++ Γ) body T →
+      HasType Δ D tvars ΓK ΓR Γ (.letrec sig bodies body) T
+  | t_methVal {tvars ΓK ΓR Γ selfTy ps body retTy} :
+      SepTy ΓK ΓR selfTy = true →
+      SepTyList ΓK ΓR ps = true →
+      freeFrom tvars ΓK.length ΓR.length selfTy = true →
+      freeFromList tvars ΓK.length ΓR.length ps = true →
+      HasType Δ D tvars ΓK ΓR (ps ++ [selfTy] ++ Γ) body retTy →
+      HasType Δ D tvars ΓK ΓR Γ (.methVal selfTy ps body) (.meth selfTy ps retTy)
+  | t_tyLam {tvars ΓK ΓR Γ body bodyTy} :
       isPolySafe body = true →
-      HasType Δ D (tvars + 1) (Γ.map (shiftTy 1)) body bodyTy →
-      HasType Δ D tvars Γ (.tyLam body) (.forall_ bodyTy)
-  | t_tyApp {tvars Γ e bodyTy argTy} :
-      HasType Δ D tvars Γ e (.forall_ bodyTy) →
-      WfTy Δ tvars argTy = true →
+      HasType Δ D (tvars + 1) ΓK ΓR (Γ.map (shiftAll 1 0 0)) body bodyTy →
+      HasType Δ D tvars ΓK ΓR Γ (.tyLam body) (.forall_ bodyTy)
+  | t_tyApp {tvars ΓK ΓR Γ e bodyTy argTy} :
+      HasType Δ D tvars ΓK ΓR Γ e (.forall_ bodyTy) →
+      SepTy ΓK ΓR argTy = true →
+      freeFrom tvars ΓK.length ΓR.length argTy = true →
       noSurfaceMeth argTy = true →
-      HasType Δ D tvars Γ (.tyApp e argTy) (substTy0 argTy bodyTy)
-  | t_fold {tvars Γ body e} :
-      WfTy Δ tvars (.mu body) = true →
-      HasType Δ D tvars Γ e (substTy0 (.mu body) body) →
-      HasType Δ D tvars Γ (.fold (.mu body) e) (.mu body)
-  | t_unfold {tvars Γ body e} :
-      HasType Δ D tvars Γ e (.mu body) →
-      HasType Δ D tvars Γ (.unfold e) (substTy0 (.mu body) body)
-  | t_tuple {tvars Γ alloc es ts} :
-      HasTypeArgs Δ D tvars Γ es ts →
-      HasType Δ D tvars Γ (.tuple alloc es) (.tuple ts)
-  | t_tupleGet {tvars Γ e idx ts t} :
-      HasType Δ D tvars Γ e (.tuple ts) →
+      HasType Δ D tvars ΓK ΓR Γ (.tyApp e argTy) (substTy0 argTy bodyTy)
+  | t_keyLam {tvars ΓK ΓR Γ avoid body bodyTy} :
+      isPolySafe body = true →
+      WfColKeyList ΓK.length avoid = true →
+      HasType Δ D tvars
+        ((shiftKeyList 1 avoid) :: ΓK.map (shiftKeyList 1))
+        (ΓR.map (shiftKeyList 1))
+        (Γ.map (shiftAll 0 1 0)) body bodyTy →
+      HasType Δ D tvars ΓK ΓR Γ (.keyLam avoid body) (.forallKey avoid bodyTy)
+  | t_keyApp {tvars ΓK ΓR Γ e avoid bodyTy k} :
+      HasType Δ D tvars ΓK ΓR Γ e (.forallKey avoid bodyTy) →
+      WfColKey ΓK.length k = true →
+      avoid.all (KeyApart ΓK k) = true →
+      HasType Δ D tvars ΓK ΓR Γ (.keyApp e k) (substKey0 k bodyTy)
+  | t_rowLam {tvars ΓK ΓR Γ avoid body bodyTy} :
+      isPolySafe body = true →
+      WfColKeyList ΓK.length avoid = true →
+      HasType Δ D tvars ΓK (avoid :: ΓR) (Γ.map (shiftAll 0 0 1)) body bodyTy →
+      HasType Δ D tvars ΓK ΓR Γ (.rowLam avoid body) (.forallRow avoid bodyTy)
+  | t_rowApp {tvars ΓK ΓR Γ e avoid bodyTy sch} :
+      HasType Δ D tvars ΓK ΓR Γ e (.forallRow avoid bodyTy) →
+      SepSchema ΓK ΓR sch = true →
+      freeFromSchema tvars ΓK.length ΓR.length sch = true →
+      sch.ordered = false →
+      avoid.all (fun ak => KeyApartFromSchema ΓK ΓR ak sch) = true →
+      HasType Δ D tvars ΓK ΓR Γ (.rowApp e sch) (substRow0 sch bodyTy)
+  | t_fold {tvars ΓK ΓR Γ body e} :
+      SepTy ΓK ΓR (.mu body) = true →
+      freeFrom tvars ΓK.length ΓR.length (.mu body) = true →
+      HasType Δ D tvars ΓK ΓR Γ e (substTy0 (.mu body) body) →
+      HasType Δ D tvars ΓK ΓR Γ (.fold (.mu body) e) (.mu body)
+  | t_unfold {tvars ΓK ΓR Γ body e} :
+      HasType Δ D tvars ΓK ΓR Γ e (.mu body) →
+      HasType Δ D tvars ΓK ΓR Γ (.unfold e) (substTy0 (.mu body) body)
+  | t_tuple {tvars ΓK ΓR Γ alloc es ts} :
+      HasTypeArgs Δ D tvars ΓK ΓR Γ es ts →
+      HasType Δ D tvars ΓK ΓR Γ (.tuple alloc es) (.tuple ts)
+  | t_tupleGet {tvars ΓK ΓR Γ e idx ts t} :
+      HasType Δ D tvars ΓK ΓR Γ e (.tuple ts) →
       ts[idx]? = some t →
-      HasType Δ D tvars Γ (.tupleGet e idx) t
-  | t_record {tvars Γ alloc fs fts} :
+      HasType Δ D tvars ΓK ΓR Γ (.tupleGet e idx) t
+  | t_record {tvars ΓK ΓR Γ alloc fs fts} :
       distinctStrings (fs.map Prod.fst) = true →
-      HasTypeFields Δ D tvars Γ fs fts →
-      HasType Δ D tvars Γ (.record alloc fs) (.record fts)
-  | t_getField {tvars Γ e k fts t} :
-      HasType Δ D tvars Γ e (.record fts) →
+      HasTypeFields Δ D tvars ΓK ΓR Γ fs fts →
+      HasType Δ D tvars ΓK ΓR Γ (.record alloc fs) (.record fts)
+  | t_getField {tvars ΓK ΓR Γ e k fts t} :
+      HasType Δ D tvars ΓK ΓR Γ e (.record fts) →
       lookupField fts k = some t →
       noSurfaceMeth t = true →
-      HasType Δ D tvars Γ (.getField e k) t
-  | t_adtCtor {tvars Γ adtId varIdx tyArgs alloc args adt vdecl} :
+      HasType Δ D tvars ΓK ΓR Γ (.getField e k) t
+  | t_recExtend_rec {tvars ΓK ΓR Γ base updates baseFs updTys} :
+      distinctStrings (updates.map Prod.fst) = true →
+      checkKeptNonMeth updTys baseFs = true →
+      HasType Δ D tvars ΓK ΓR Γ base (.record baseFs) →
+      HasTypeFields Δ D tvars ΓK ΓR Γ updates updTys →
+      HasType Δ D tvars ΓK ΓR Γ (.recExtend base updates) (.record (recExtendFields baseFs updTys))
+  | t_recExtend_open {tvars ΓK ΓR Γ base updates es tl ord updTys} :
+      distinctStrings (updates.map Prod.fst) = true →
+      noSurfaceMethFields updTys = true →
+      SepSchema ΓK ΓR (.mk es tl ord) = true →
+      SepTyFields ΓK ΓR updTys = true →
+      checkNewOpenApart ΓK ΓR (.mk es tl ord) updTys = true →
+      HasType Δ D tvars ΓK ΓR Γ base (.openRec (.mk es tl ord)) →
+      HasTypeFields Δ D tvars ΓK ΓR Γ updates updTys →
+      HasType Δ D tvars ΓK ΓR Γ (.recExtend base updates)
+        (.openRec (.mk (openRecExtendEntries es updTys) tl false))
+  | t_rowLit {tvars ΓK ΓR Γ alloc fs fts} :
+      distinctStrings (fs.map Prod.fst) = true →
+      noSurfaceMethFields fts = true →
+      HasTypeFields Δ D tvars ΓK ΓR Γ fs fts →
+      HasType Δ D tvars ΓK ΓR Γ (.rowLit alloc fs)
+        (.row (.mk (fts.map (fun (k, t) => (.lit k, t))) .closed false))
+  | t_rowLit1_static {tvars ΓK ΓR Γ col val k valTy} :
+      noSurfaceMeth valTy = true →
+      HasType Δ D tvars ΓK ΓR Γ col (.singStr k) →
+      HasType Δ D tvars ΓK ΓR Γ val valTy →
+      HasType Δ D tvars ΓK ΓR Γ (.rowLit1 col val) (.row (.mk [(k, valTy)] .closed false))
+  | t_rowLit1_slush {tvars ΓK ΓR Γ col val valTy} :
+      noSurfaceMeth valTy = true →
+      HasType Δ D tvars ΓK ΓR Γ col .str →
+      HasType Δ D tvars ΓK ΓR Γ val valTy →
+      HasType Δ D tvars ΓK ΓR Γ (.rowLit1 col val) (.row (.mk [] (.slush valTy) false))
+  | t_rowGet_static {tvars ΓK ΓR Γ row col s k t} :
+      SepSchema ΓK ΓR s = true →
+      lookupColKey s.entries k = some t →
+      HasType Δ D tvars ΓK ΓR Γ row (.row s) →
+      HasType Δ D tvars ΓK ΓR Γ col (.singStr k) →
+      HasType Δ D tvars ΓK ΓR Γ (.rowGet row col) t
+  | t_rowGet_slush {tvars ΓK ΓR Γ row col u} :
+      HasType Δ D tvars ΓK ΓR Γ row (.row (.mk [] (.slush u) false)) →
+      HasType Δ D tvars ΓK ΓR Γ col .str →
+      HasType Δ D tvars ΓK ΓR Γ (.rowGet row col) u
+  | t_rowHas {tvars ΓK ΓR Γ row col s} :
+      HasType Δ D tvars ΓK ΓR Γ row (.row s) →
+      HasType Δ D tvars ΓK ΓR Γ col .str →
+      HasType Δ D tvars ΓK ΓR Γ (.rowHas row col) .bool
+  | t_rowColCount {tvars ΓK ΓR Γ row s} :
+      HasType Δ D tvars ΓK ΓR Γ row (.row s) →
+      HasType Δ D tvars ΓK ΓR Γ (.rowColCount row) .num
+  | t_rowColNameN {tvars ΓK ΓR Γ row idx s} :
+      HasType Δ D tvars ΓK ΓR Γ row (.row s) →
+      HasType Δ D tvars ΓK ΓR Γ idx .num →
+      HasType Δ D tvars ΓK ΓR Γ (.rowColNameN row idx) .str
+  | t_tableLit {tvars ΓK ΓR Γ alloc cols hintTys rows colTys} :
+      distinctStrings cols = true →
+      cols.length = colTys.length →
+      SepTyList ΓK ΓR colTys = true →
+      freeFromList tvars ΓK.length ΓR.length colTys = true →
+      noSurfaceMethList colTys = true →
+      HasTypeRows Δ D tvars ΓK ΓR Γ rows colTys →
+      HasType Δ D tvars ΓK ΓR Γ (.tableLit alloc cols hintTys rows)
+        (.table (.mk ((cols.zip colTys).map (fun (c, t) => (.lit c, t))) .closed true))
+  | t_tableEmpty1_static {tvars ΓK ΓR Γ col k valTy} :
+      SepTy ΓK ΓR valTy = true →
+      freeFrom tvars ΓK.length ΓR.length valTy = true →
+      noSurfaceMeth valTy = true →
+      HasType Δ D tvars ΓK ΓR Γ col (.singStr k) →
+      HasType Δ D tvars ΓK ΓR Γ (.tableEmpty1 col valTy) (.table (.mk [(k, valTy)] .closed true))
+  | t_tableEmpty1_slush {tvars ΓK ΓR Γ col valTy} :
+      SepTy ΓK ΓR valTy = true →
+      freeFrom tvars ΓK.length ΓR.length valTy = true →
+      noSurfaceMeth valTy = true →
+      HasType Δ D tvars ΓK ΓR Γ col .str →
+      HasType Δ D tvars ΓK ΓR Γ (.tableEmpty1 col valTy) (.table (.mk [] (.slush valTy) false))
+  | t_tableEmptyFromRow {tvars ΓK ΓR Γ row s} :
+      HasType Δ D tvars ΓK ΓR Γ row (.row s) →
+      HasType Δ D tvars ΓK ΓR Γ (.tableEmptyFromRow row) (.table (s.withOrdered false))
+  | t_tableLen {tvars ΓK ΓR Γ tbl s} :
+      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D tvars ΓK ΓR Γ (.tableLen tbl) .num
+  | t_tableColCount {tvars ΓK ΓR Γ tbl s} :
+      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D tvars ΓK ΓR Γ (.tableColCount tbl) .num
+  | t_tableColNameN {tvars ΓK ΓR Γ tbl idx s} :
+      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D tvars ΓK ΓR Γ idx .num →
+      HasType Δ D tvars ΓK ΓR Γ (.tableColNameN tbl idx) .str
+  | t_tableRowN {tvars ΓK ΓR Γ tbl idx s} :
+      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D tvars ΓK ΓR Γ idx .num →
+      HasType Δ D tvars ΓK ΓR Γ (.tableRowN tbl idx) (.row (s.withOrdered false))
+  | t_tableCell_static {tvars ΓK ΓR Γ tbl rowIdx col s k t} :
+      SepSchema ΓK ΓR s = true →
+      lookupColKey s.entries k = some t →
+      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D tvars ΓK ΓR Γ rowIdx .num →
+      HasType Δ D tvars ΓK ΓR Γ col (.singStr k) →
+      HasType Δ D tvars ΓK ΓR Γ (.tableCell tbl rowIdx col) t
+  | t_tableCell_slush {tvars ΓK ΓR Γ tbl rowIdx col u} :
+      HasType Δ D tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
+      HasType Δ D tvars ΓK ΓR Γ rowIdx .num →
+      HasType Δ D tvars ΓK ΓR Γ col .str →
+      HasType Δ D tvars ΓK ΓR Γ (.tableCell tbl rowIdx col) u
+  | t_tableCellIndex {tvars ΓK ΓR Γ tbl rowIdx colIdx u} :
+      HasType Δ D tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
+      HasType Δ D tvars ΓK ΓR Γ rowIdx .num →
+      HasType Δ D tvars ΓK ΓR Γ colIdx .num →
+      HasType Δ D tvars ΓK ΓR Γ (.tableCellIndex tbl rowIdx colIdx) u
+  | t_tableRow {tvars ΓK ΓR Γ tbl args es} :
+      HasType Δ D tvars ΓK ΓR Γ tbl (.table (.mk es .closed true)) →
+      HasTypeArgs Δ D tvars ΓK ΓR Γ args (es.map Prod.snd) →
+      HasType Δ D tvars ΓK ΓR Γ (.tableRow tbl args) (.row (.mk es .closed false))
+  | t_tableEmpty {tvars ΓK ΓR Γ tbl s} :
+      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D tvars ΓK ΓR Γ (.tableEmpty tbl) (.table s)
+  | t_tableAddRow {tvars ΓK ΓR Γ tbl row s} :
+      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D tvars ΓK ΓR Γ row (.row (s.withOrdered false)) →
+      HasType Δ D tvars ΓK ΓR Γ (.tableAddRow tbl row) (.table s)
+  | t_tableStack {tvars ΓK ΓR Γ e1 e2 s} :
+      HasType Δ D tvars ΓK ΓR Γ e1 (.table s) →
+      HasType Δ D tvars ΓK ΓR Γ e2 (.table s) →
+      HasType Δ D tvars ΓK ΓR Γ (.tableStack e1 e2) (.table s)
+  | t_tableHConcat_static {tvars ΓK ΓR Γ e1 e2 s1 es2 ord2} :
+      SepSchema ΓK ΓR s1 = true →
+      SepSchema ΓK ΓR (.mk es2 .closed ord2) = true →
+      es2.all (fun (k2, _) => KeyApartFromSchema ΓK ΓR k2 s1) = true →
+      HasType Δ D tvars ΓK ΓR Γ e1 (.table s1) →
+      HasType Δ D tvars ΓK ΓR Γ e2 (.table (.mk es2 .closed ord2)) →
+      HasType Δ D tvars ΓK ΓR Γ (.tableHConcat e1 e2)
+        (.table (.mk (s1.entries ++ es2) s1.tail (s1.ordered && ord2)))
+  | t_tableHConcat_slush {tvars ΓK ΓR Γ e1 e2 es1 u} :
+      SepSchema ΓK ΓR (.mk es1 (.slush u) false) = true →
+      HasType Δ D tvars ΓK ΓR Γ e1 (.table (.mk es1 (.slush u) false)) →
+      HasType Δ D tvars ΓK ΓR Γ e2 (.table (.mk [] (.slush u) false)) →
+      HasType Δ D tvars ΓK ΓR Γ (.tableHConcat e1 e2) (.table (.mk es1 (.slush u) false))
+  | t_tableReplaceCol_static {tvars ΓK ΓR Γ tbl col valsTbl s k kv vTy ordv} :
+      SepSchema ΓK ΓR s = true →
+      (lookupColKey s.entries k).isSome = true →
+      noSurfaceMeth vTy = true →
+      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D tvars ΓK ΓR Γ col (.singStr k) →
+      HasType Δ D tvars ΓK ΓR Γ valsTbl (.table (.mk [(kv, vTy)] .closed ordv)) →
+      HasType Δ D tvars ΓK ΓR Γ (.tableReplaceCol tbl col valsTbl)
+        (.table (.mk (replaceColEntries k vTy s.entries) s.tail s.ordered))
+  | t_tableReplaceCol_slush {tvars ΓK ΓR Γ tbl col valsTbl u} :
+      SepTy ΓK ΓR u = true →
+      noSurfaceMeth u = true →
+      HasType Δ D tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
+      HasType Δ D tvars ΓK ΓR Γ col .str →
+      HasType Δ D tvars ΓK ΓR Γ valsTbl (.table (.mk [] (.slush u) false)) →
+      HasType Δ D tvars ΓK ΓR Γ (.tableReplaceCol tbl col valsTbl) (.table (.mk [] (.slush u) false))
+  | t_tableDrop_static {tvars ΓK ΓR Γ tbl col s k} :
+      SepSchema ΓK ΓR s = true →
+      (lookupColKey s.entries k).isSome = true →
+      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D tvars ΓK ΓR Γ col (.singStr k) →
+      HasType Δ D tvars ΓK ΓR Γ (.tableDrop tbl col)
+        (.table (.mk (dropColEntries k s.entries) s.tail s.ordered))
+  | t_tableDrop_slush {tvars ΓK ΓR Γ tbl col u} :
+      SepTy ΓK ΓR u = true →
+      noSurfaceMeth u = true →
+      HasType Δ D tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
+      HasType Δ D tvars ΓK ΓR Γ col .str →
+      HasType Δ D tvars ΓK ΓR Γ (.tableDrop tbl col) (.table (.mk [] (.slush u) false))
+  | t_tableRename_static {tvars ΓK ΓR Γ tbl oldCol newCol s kOld kNew} :
+      SepSchema ΓK ΓR s = true →
+      (lookupColKey s.entries kOld).isSome = true →
+      KeyApartFromSchema ΓK ΓR kNew s = true →
+      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D tvars ΓK ΓR Γ oldCol (.singStr kOld) →
+      HasType Δ D tvars ΓK ΓR Γ newCol (.singStr kNew) →
+      HasType Δ D tvars ΓK ΓR Γ (.tableRename tbl oldCol newCol)
+        (.table (.mk (renameColEntries kOld kNew s.entries) s.tail s.ordered))
+  | t_tableRename_slush {tvars ΓK ΓR Γ tbl oldCol newCol u} :
+      SepTy ΓK ΓR u = true →
+      noSurfaceMeth u = true →
+      HasType Δ D tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
+      HasType Δ D tvars ΓK ΓR Γ oldCol .str →
+      HasType Δ D tvars ΓK ΓR Γ newCol .str →
+      HasType Δ D tvars ΓK ΓR Γ (.tableRename tbl oldCol newCol) (.table (.mk [] (.slush u) false))
+  | t_tableSelect_static {tvars ΓK ΓR Γ tbl colsExprs s ks outEs} :
+      SepSchema ΓK ΓR s = true →
+      colsExprs ≠ [] →
+      pairwiseKeyApart ΓK ks = true →
+      selectLookupCols s.entries ks = some outEs →
+      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
+      HasTypeSelectCols Δ D tvars ΓK ΓR Γ colsExprs ks →
+      HasType Δ D tvars ΓK ΓR Γ (.tableSelect tbl colsExprs) (.table (.mk outEs .closed true))
+  | t_tableSelect_slush {tvars ΓK ΓR Γ tbl colsExprs u} :
+      colsExprs ≠ [] →
+      SepTy ΓK ΓR u = true →
+      noSurfaceMeth u = true →
+      HasType Δ D tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
+      HasTypeArgs Δ D tvars ΓK ΓR Γ colsExprs (List.replicate colsExprs.length .str) →
+      HasType Δ D tvars ΓK ΓR Γ (.tableSelect tbl colsExprs) (.table (.mk [] (.slush u) false))
+  | t_adtCtor {tvars ΓK ΓR Γ adtId varIdx tyArgs alloc args adt vdecl} :
       Δ[adtId]? = some adt →
       adt.variants[varIdx]? = some vdecl →
       tyArgs.length = adt.variances.length →
-      WfTyList Δ tvars tyArgs = true →
+      SepTyList ΓK ΓR tyArgs = true →
+      freeFromList tvars ΓK.length ΓR.length tyArgs = true →
       noSurfaceMethList tyArgs = true →
-      HasTypeArgs Δ D tvars Γ args (instantiateVariantFields vdecl tyArgs) →
-      HasType Δ D tvars Γ (.adtCtor adtId varIdx tyArgs alloc args) (.data adtId (adt.variances.zip tyArgs))
-  | t_cases_exhaustive {tvars Γ adtId tyArgs retTy scrut branches adt} :
+      HasTypeArgs Δ D tvars ΓK ΓR Γ args (instantiateVariantFields vdecl tyArgs) →
+      HasType Δ D tvars ΓK ΓR Γ (.adtCtor adtId varIdx tyArgs alloc args)
+        (.data adtId (adt.variances.zip tyArgs))
+  | t_cases_exhaustive {tvars ΓK ΓR Γ adtId tyArgs retTy scrut branches adt} :
       Δ[adtId]? = some adt →
       tyArgs.length = adt.variances.length →
-      WfTyList Δ tvars tyArgs = true →
+      SepTyList ΓK ΓR tyArgs = true →
+      freeFromList tvars ΓK.length ΓR.length tyArgs = true →
       noSurfaceMethList tyArgs = true →
-      WfTy Δ tvars retTy = true →
-      HasType Δ D tvars Γ scrut (.data adtId (adt.variances.zip tyArgs)) →
-      HasTypeBranches Δ D tvars Γ adt tyArgs retTy branches →
+      SepTy ΓK ΓR retTy = true →
+      freeFrom tvars ΓK.length ΓR.length retTy = true →
+      HasType Δ D tvars ΓK ΓR Γ scrut (.data adtId (adt.variances.zip tyArgs)) →
+      HasTypeBranches Δ D tvars ΓK ΓR Γ adt tyArgs retTy branches →
       branchesCoverAll adt.variants.length branches = true →
-      HasType Δ D tvars Γ (.cases_ adtId tyArgs retTy scrut branches none) retTy
-  | t_cases_else {tvars Γ adtId tyArgs retTy scrut branches elseE adt} :
+      HasType Δ D tvars ΓK ΓR Γ (.cases_ adtId tyArgs retTy scrut branches none) retTy
+  | t_cases_else {tvars ΓK ΓR Γ adtId tyArgs retTy scrut branches elseE adt} :
       Δ[adtId]? = some adt →
       tyArgs.length = adt.variances.length →
-      WfTyList Δ tvars tyArgs = true →
+      SepTyList ΓK ΓR tyArgs = true →
+      freeFromList tvars ΓK.length ΓR.length tyArgs = true →
       noSurfaceMethList tyArgs = true →
-      WfTy Δ tvars retTy = true →
-      HasType Δ D tvars Γ scrut (.data adtId (adt.variances.zip tyArgs)) →
-      HasTypeBranches Δ D tvars Γ adt tyArgs retTy branches →
-      HasType Δ D tvars Γ elseE retTy →
-      HasType Δ D tvars Γ (.cases_ adtId tyArgs retTy scrut branches (some elseE)) retTy
-  | t_isAdt {tvars Γ adtId e} :
+      SepTy ΓK ΓR retTy = true →
+      freeFrom tvars ΓK.length ΓR.length retTy = true →
+      HasType Δ D tvars ΓK ΓR Γ scrut (.data adtId (adt.variances.zip tyArgs)) →
+      HasTypeBranches Δ D tvars ΓK ΓR Γ adt tyArgs retTy branches →
+      HasType Δ D tvars ΓK ΓR Γ elseE retTy →
+      HasType Δ D tvars ΓK ΓR Γ (.cases_ adtId tyArgs retTy scrut branches (some elseE)) retTy
+  | t_isAdt {tvars ΓK ΓR Γ adtId e} :
       adtId < Δ.length →
-      HasType Δ D tvars Γ e .top →
-      HasType Δ D tvars Γ (.isAdt adtId e) .bool
-  | t_isVariant {tvars Γ adtId varIdx e adt} :
+      HasType Δ D tvars ΓK ΓR Γ e .top →
+      HasType Δ D tvars ΓK ΓR Γ (.isAdt adtId e) .bool
+  | t_isVariant {tvars ΓK ΓR Γ adtId varIdx e adt} :
       Δ[adtId]? = some adt →
       varIdx < adt.variants.length →
-      HasType Δ D tvars Γ e .top →
-      HasType Δ D tvars Γ (.isVariant adtId varIdx e) .bool
-  | t_app {tvars Γ fn args paramTys retTy} :
-      HasType Δ D tvars Γ fn (.arrow paramTys retTy) →
-      HasTypeArgs Δ D tvars Γ args paramTys →
-      HasType Δ D tvars Γ (.app fn args) retTy
-  | t_primApp {tvars Γ p args paramTys retTy} :
+      HasType Δ D tvars ΓK ΓR Γ e .top →
+      HasType Δ D tvars ΓK ΓR Γ (.isVariant adtId varIdx e) .bool
+  | t_app {tvars ΓK ΓR Γ fn args paramTys retTy} :
+      HasType Δ D tvars ΓK ΓR Γ fn (.arrow paramTys retTy) →
+      HasTypeArgs Δ D tvars ΓK ΓR Γ args paramTys →
+      HasType Δ D tvars ΓK ΓR Γ (.app fn args) retTy
+  | t_primApp {tvars ΓK ΓR Γ p args paramTys retTy} :
       δ_ty p = (paramTys, retTy) →
-      HasTypeArgs Δ D tvars Γ args paramTys →
-      HasType Δ D tvars Γ (.primApp p args) retTy
-  | t_let {tvars Γ ty val body resTy} :
-      HasType Δ D tvars Γ val ty →
-      HasType Δ D tvars (ty :: Γ) body resTy →
-      HasType Δ D tvars Γ (.let_ ty val body) resTy
-  | t_if {tvars Γ cond tBr eBr T} :
-      HasType Δ D tvars Γ cond .bool →
-      HasType Δ D tvars Γ tBr T →
-      HasType Δ D tvars Γ eBr T →
-      HasType Δ D tvars Γ (.if_ cond tBr eBr) T
-  | t_seq {tvars Γ e1 e2 T1 T2} :
-      HasType Δ D tvars Γ e1 T1 →
-      HasType Δ D tvars Γ e2 T2 →
-      HasType Δ D tvars Γ (.seq e1 e2) T2
-  | t_sub {tvars Γ e S T} :
-      HasType Δ D tvars Γ e S →
-      Sub S T →
-      HasType Δ D tvars Γ (.sub e T) T
-  | t_raise {tvars Γ e} :
-      HasType Δ D tvars Γ e .top →
-      HasType Δ D tvars Γ (.raise e) .bot
-  | t_subsumption {tvars Γ e S T} :
-      HasType Δ D tvars Γ e S →
-      Sub S T →
-      HasType Δ D tvars Γ e T
+      HasTypeArgs Δ D tvars ΓK ΓR Γ args paramTys →
+      HasType Δ D tvars ΓK ΓR Γ (.primApp p args) retTy
+  | t_let {tvars ΓK ΓR Γ ty val body resTy} :
+      SepTy ΓK ΓR ty = true →
+      freeFrom tvars ΓK.length ΓR.length ty = true →
+      HasType Δ D tvars ΓK ΓR Γ val ty →
+      HasType Δ D tvars ΓK ΓR (ty :: Γ) body resTy →
+      HasType Δ D tvars ΓK ΓR Γ (.let_ ty val body) resTy
+  | t_if {tvars ΓK ΓR Γ cond tBr eBr T} :
+      HasType Δ D tvars ΓK ΓR Γ cond .bool →
+      HasType Δ D tvars ΓK ΓR Γ tBr T →
+      HasType Δ D tvars ΓK ΓR Γ eBr T →
+      HasType Δ D tvars ΓK ΓR Γ (.if_ cond tBr eBr) T
+  | t_seq {tvars ΓK ΓR Γ e1 e2 T1 T2} :
+      HasType Δ D tvars ΓK ΓR Γ e1 T1 →
+      HasType Δ D tvars ΓK ΓR Γ e2 T2 →
+      HasType Δ D tvars ΓK ΓR Γ (.seq e1 e2) T2
+  | t_sub {tvars ΓK ΓR Γ e S T} :
+      HasType Δ D tvars ΓK ΓR Γ e S →
+      freeFrom tvars ΓK.length ΓR.length T = true →
+      ContextualSub ΓK ΓR S T →
+      HasType Δ D tvars ΓK ΓR Γ (.sub e T) T
+  | t_raise {tvars ΓK ΓR Γ e} :
+      HasType Δ D tvars ΓK ΓR Γ e .top →
+      HasType Δ D tvars ΓK ΓR Γ (.raise e) .bot
+  | t_subsumption {tvars ΓK ΓR Γ e S T} :
+      HasType Δ D tvars ΓK ΓR Γ e S →
+      freeFrom tvars ΓK.length ΓR.length T = true →
+      ContextualSub ΓK ΓR S T →
+      HasType Δ D tvars ΓK ΓR Γ e T
 
-inductive HasTypeArgs (Δ : Adts) (D : Defs) : Nat → List Ty → List Expr → List Ty → Prop where
-  | nil {tvars Γ} : HasTypeArgs Δ D tvars Γ [] []
-  | cons {tvars Γ e es t ts} :
-      HasType Δ D tvars Γ e t →
-      HasTypeArgs Δ D tvars Γ es ts →
-      HasTypeArgs Δ D tvars Γ (e :: es) (t :: ts)
+inductive HasTypeArgs (Δ : Adts) (D : Defs) :
+    Nat → List (List ColKey) → List (List ColKey) → List Ty → List Expr → List Ty → Prop where
+  | nil {tvars ΓK ΓR Γ} : HasTypeArgs Δ D tvars ΓK ΓR Γ [] []
+  | cons {tvars ΓK ΓR Γ e es t ts} :
+      HasType Δ D tvars ΓK ΓR Γ e t →
+      HasTypeArgs Δ D tvars ΓK ΓR Γ es ts →
+      HasTypeArgs Δ D tvars ΓK ΓR Γ (e :: es) (t :: ts)
 
 inductive HasTypeFields (Δ : Adts) (D : Defs) :
-    Nat → List Ty → List (String × Expr) → List (String × Ty) → Prop where
-  | nil {tvars Γ} : HasTypeFields Δ D tvars Γ [] []
-  | cons {tvars Γ k e fs t fts} :
-      HasType Δ D tvars Γ e t →
-      HasTypeFields Δ D tvars Γ fs fts →
-      HasTypeFields Δ D tvars Γ ((k, e) :: fs) ((k, t) :: fts)
+    Nat → List (List ColKey) → List (List ColKey) → List Ty →
+    List (String × Expr) → List (String × Ty) → Prop where
+  | nil {tvars ΓK ΓR Γ} : HasTypeFields Δ D tvars ΓK ΓR Γ [] []
+  | cons {tvars ΓK ΓR Γ k e fs t fts} :
+      HasType Δ D tvars ΓK ΓR Γ e t →
+      HasTypeFields Δ D tvars ΓK ΓR Γ fs fts →
+      HasTypeFields Δ D tvars ΓK ΓR Γ ((k, e) :: fs) ((k, t) :: fts)
+
+inductive HasTypeRows (Δ : Adts) (D : Defs) :
+    Nat → List (List ColKey) → List (List ColKey) → List Ty →
+    List (List Expr) → List Ty → Prop where
+  | nil {tvars ΓK ΓR Γ colTys} : HasTypeRows Δ D tvars ΓK ΓR Γ [] colTys
+  | cons {tvars ΓK ΓR Γ r rs colTys} :
+      HasTypeArgs Δ D tvars ΓK ΓR Γ r colTys →
+      HasTypeRows Δ D tvars ΓK ΓR Γ rs colTys →
+      HasTypeRows Δ D tvars ΓK ΓR Γ (r :: rs) colTys
+
+inductive HasTypeSelectCols (Δ : Adts) (D : Defs) :
+    Nat → List (List ColKey) → List (List ColKey) → List Ty →
+    List Expr → List ColKey → Prop where
+  | nil {tvars ΓK ΓR Γ} : HasTypeSelectCols Δ D tvars ΓK ΓR Γ [] []
+  | cons {tvars ΓK ΓR Γ e es k ks} :
+      HasType Δ D tvars ΓK ΓR Γ e (.singStr k) →
+      HasTypeSelectCols Δ D tvars ΓK ΓR Γ es ks →
+      HasTypeSelectCols Δ D tvars ΓK ΓR Γ (e :: es) (k :: ks)
 
 inductive HasTypeBodies (Δ : Adts) (D : Defs) :
-    Nat → List Ty → List RecSig → List Expr → Prop where
-  | nil {tvars Γ_rec} : HasTypeBodies Δ D tvars Γ_rec [] []
-  | cons {tvars Γ_rec ar ps rt ss b bs} :
-      HasType Δ D (tvars + ar) (ps ++ Γ_rec.map (shiftTy ar)) b rt →
-      HasTypeBodies Δ D tvars Γ_rec ss bs →
-      HasTypeBodies Δ D tvars Γ_rec ((ar, ps, rt) :: ss) (b :: bs)
+    Nat → List (List ColKey) → List (List ColKey) → List Ty →
+    List RecSig → List Expr → Prop where
+  | nil {tvars ΓK ΓR Γ_rec} : HasTypeBodies Δ D tvars ΓK ΓR Γ_rec [] []
+  | cons {tvars ΓK ΓR Γ_rec pbs ps rt ss b bs} :
+      checkPolyBindersWf ΓK.length pbs = true →
+      HasType Δ D
+        (enterPolyBinders tvars ΓK ΓR Γ_rec pbs).1
+        (enterPolyBinders tvars ΓK ΓR Γ_rec pbs).2.1
+        (enterPolyBinders tvars ΓK ΓR Γ_rec pbs).2.2.1
+        (ps ++ (enterPolyBinders tvars ΓK ΓR Γ_rec pbs).2.2.2) b rt →
+      HasTypeBodies Δ D tvars ΓK ΓR Γ_rec ss bs →
+      HasTypeBodies Δ D tvars ΓK ΓR Γ_rec ((pbs, ps, rt) :: ss) (b :: bs)
 
 inductive HasTypeBranches (Δ : Adts) (D : Defs) :
-    Nat → List Ty → AdtDecl → List Ty → Ty → List (Nat × Expr) → Prop where
-  | nil {tvars Γ adt tyArgs retTy} :
-      HasTypeBranches Δ D tvars Γ adt tyArgs retTy []
-  | cons {tvars Γ adt tyArgs retTy vIdx body rest vdecl} :
+    Nat → List (List ColKey) → List (List ColKey) → List Ty →
+    AdtDecl → List Ty → Ty → List (Nat × Expr) → Prop where
+  | nil {tvars ΓK ΓR Γ adt tyArgs retTy} :
+      HasTypeBranches Δ D tvars ΓK ΓR Γ adt tyArgs retTy []
+  | cons {tvars ΓK ΓR Γ adt tyArgs retTy vIdx body rest vdecl} :
       adt.variants[vIdx]? = some vdecl →
-      HasType Δ D tvars (instantiateVariantFields vdecl tyArgs ++ Γ) body retTy →
-      HasTypeBranches Δ D tvars Γ adt tyArgs retTy rest →
-      HasTypeBranches Δ D tvars Γ adt tyArgs retTy ((vIdx, body) :: rest)
+      HasType Δ D tvars ΓK ΓR (instantiateVariantFields vdecl tyArgs ++ Γ) body retTy →
+      HasTypeBranches Δ D tvars ΓK ΓR Γ adt tyArgs retTy rest →
+      HasTypeBranches Δ D tvars ΓK ΓR Γ adt tyArgs retTy ((vIdx, body) :: rest)
 end
 
-theorem t_getField_meth {Δ : Adts} {D : Defs} {tvars : Nat} {Γ : List Ty}
+theorem t_getField_meth {Δ : Adts} {D : Defs}
+    {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
     {e : Expr} {k : String} {fts : List (String × Ty)} {selfTy : Ty} {ps : List Ty} {r : Ty}
-    (he : HasType Δ D tvars Γ e (.record fts))
+    (hwfK : WfKeyCtx ΓK = true)
+    (hsepFts : SepTyFields ΓK ΓR fts = true)
+    (hfreeArr : freeFrom tvars ΓK.length ΓR.length (.arrow ps r) = true)
+    (he : HasType Δ D tvars ΓK ΓR Γ e (.record fts))
     (hlk : lookupField fts k = some (.meth selfTy ps r))
-    (hvself : ValidSelf (.record fts) selfTy) :
-    HasType Δ D tvars Γ (.getField e k) (.arrow ps r) := by
-  have hrf : SubRecFields fts [(k, .arrow ps r)] := by
-    rcases hvself with hdir | ⟨muBody, hmu, hunf⟩
-    · exact .cons_erase_direct hlk .sub_refl hdir .sub_refl .nil
-    · exact .cons_erase_mu hlk .sub_refl hmu hunf .sub_refl .nil
-  have he' : HasType Δ D tvars Γ e (.record [(k, .arrow ps r)]) :=
-    .t_subsumption he (.sub_record hrf)
-  have hlk' : lookupField [(k, .arrow ps r)] k = some (.arrow ps r) := by
-    simp [lookupField]
+    (hvself : validSelfCheck subCheckFuel (.record fts) selfTy = true) :
+    HasType Δ D tvars ΓK ΓR Γ (.getField e k) (.arrow ps r) := by
+  have hm_sep : SepTy ΓK ΓR (.meth selfTy ps r) = true := sepTy_of_lookupField hsepFts hlk
+  have hself_sep : SepTy ΓK ΓR selfTy = true := by simp [SepTy] at hm_sep; exact hm_sep.1.1
+  have hps_sep : SepTyList ΓK ΓR ps = true := by simp [SepTy] at hm_sep; exact hm_sep.1.2
+  have hr_sep : SepTy ΓK ΓR r = true := by simp [SepTy] at hm_sep; exact hm_sep.2
+  have harr_sep : SepTy ΓK ΓR (.arrow ps r) = true := by simp [SepTy, hps_sep, hr_sep]
+  have hrec_sep : SepTy ΓK ΓR (.record fts) = true := hsepFts
+  have hrf : SepRecFields ΓK ΓR fts [(k, .arrow ps r)] := by
+    simp [validSelfCheck] at hvself
+    rcases hvself with hdir | hmu
+    · exact .cons_erase_direct hlk (.sep_refl hm_sep)
+        (subCheck_sepSub hwfK hrec_sep hself_sep hdir)
+        (.sep_refl harr_sep) .nil
+    · have hmu_loop : ∀ {mus : List Ty},
+          (∀ mb ∈ mus, SepTy ΓK ΓR (.mu mb) = true) →
+          scMuSelf (subCheck subCheckFuel) (.record fts) selfTy mus = true →
+          ∃ muBody, SepSub ΓK ΓR (.mu muBody) selfTy ∧
+            SepSub ΓK ΓR (.record fts) (substTy0 (.mu muBody) muBody) := by
+        intro mus
+        induction mus with
+        | nil => intro _ hm; simp [scMuSelf] at hm
+        | cons mb rest ihm =>
+          intro hall hm
+          simp [scMuSelf] at hm
+          rcases hm with ⟨h1, h2⟩ | hrest
+          · have hmb_sep : SepTy ΓK ΓR (.mu mb) = true := hall mb List.mem_cons_self
+            have hunf_sep : SepTy ΓK ΓR (substTy0 (.mu mb) mb) = true :=
+              sepTy_substTy0 hwfK hmb_sep rfl hmb_sep
+            exact ⟨mb, subCheck_sepSub hwfK hmb_sep hself_sep h1,
+              subCheck_sepSub hwfK hrec_sep hunf_sep h2⟩
+          · exact ihm (fun x hx => hall x (List.mem_cons_of_mem _ hx)) hrest
+      obtain ⟨muBody, hmuSub, hunfSub⟩ :=
+        hmu_loop (fun _ hmb => sepTy_extractMuBodies hself_sep hmb) hmu
+      exact .cons_erase_mu hlk (.sep_refl hm_sep) hmuSub hunfSub (.sep_refl harr_sep) .nil
+  have hfreeRec : freeFrom tvars ΓK.length ΓR.length (.record [(k, .arrow ps r)]) = true := by
+    simp [freeFrom] at hfreeArr
+    simp [freeFrom, freeFromFields, hfreeArr.1, hfreeArr.2]
+  have he' : HasType Δ D tvars ΓK ΓR Γ e (.record [(k, .arrow ps r)]) :=
+    .t_subsumption he hfreeRec (.sep_record hsepFts hrf)
+  have hlk' : lookupField [(k, .arrow ps r)] k = some (.arrow ps r) := by simp [lookupField]
   exact .t_getField he' hlk' rfl
+
+theorem t_getField_open {Δ : Adts} {D : Defs}
+    {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
+    {e : Expr} {k : String} {s : Schema} {t : Ty}
+    (hsepS : SepSchema ΓK ΓR s = true)
+    (hfreeT : freeFrom tvars ΓK.length ΓR.length t = true)
+    (he : HasType Δ D tvars ΓK ΓR Γ e (.openRec s))
+    (hlk : lookupColKey s.entries (.lit k) = some t)
+    (hnm : noSurfaceMeth t = true) :
+    HasType Δ D tvars ΓK ΓR Γ (.getField e k) t := by
+  have hkf : SepKeyFields ΓK ΓR s.entries = true := by
+    cases s; simp only [SepSchema, Bool.and_eq_true] at hsepS; exact hsepS.1.1.2
+  have ht_sep : SepTy ΓK ΓR t = true := sepTy_of_lookupColKey hkf hlk
+  have hfreeRec : freeFrom tvars ΓK.length ΓR.length (.record [(k, t)]) = true := by
+    simp [freeFrom, freeFromFields, hfreeT]
+  have he' : HasType Δ D tvars ΓK ΓR Γ e (.record [(k, t)]) :=
+    .t_subsumption he hfreeRec (.sep_open_to_rec hsepS (.cons hlk (.sep_refl ht_sep) .nil))
+  have hlk' : lookupField [(k, t)] k = some t := by simp [lookupField]
+  exact .t_getField he' hlk' hnm
+
+private theorem mem_snd_of_lookupColKey :
+    ∀ {es : List (ColKey × Ty)} {k : ColKey} {t : Ty},
+      lookupColKey es k = some t → t ∈ es.map Prod.snd
+  | [], _, _, h => by simp [lookupColKey] at h
+  | (_, t0) :: rest, k, t, h => by
+    simp only [lookupColKey] at h
+    split at h
+    · cases h; exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (mem_snd_of_lookupColKey h)
+
+private theorem sepSlushDropped_empty_es2_sub {ΓK ΓR : List (List ColKey)}
+    {es1 : List (ColKey × Ty)} {u2 : Ty}
+    (hsub : ∀ t ∈ es1.map Prod.snd, SepSub ΓK ΓR t u2) :
+    ∀ {rem : List (ColKey × Ty)}, (∀ p ∈ rem, p ∈ es1) → SepSlushDropped ΓK ΓR es1 [] u2 rem
+  | [], _ => .nil
+  | (k1, t0) :: rest, hmem => by
+    have hp : (k1, t0) ∈ es1 := hmem (k1, t0) List.mem_cons_self
+    have his : (lookupColKey es1 k1).isSome = true := isSome_lookupColKey_of_mem hp
+    cases hlk : lookupColKey es1 k1 with
+    | none => simp [hlk] at his
+    | some t1 =>
+      exact .cons_dropped rfl hlk (hsub t1 (mem_snd_of_lookupColKey hlk))
+        (sepSlushDropped_empty_es2_sub hsub (fun q hq => hmem q (List.mem_cons_of_mem _ hq)))
+
+theorem sepSchemaSub_to_empty_slush {ΓK ΓR : List (List ColKey)}
+    {s : Schema} {u : Ty}
+    (hs : SepSchema ΓK ΓR s = true)
+    (hu : SepTy ΓK ΓR u = true)
+    (hnm : noSurfaceMeth u = true)
+    (hcols : ∀ t ∈ s.entries.map Prod.snd, SepSub ΓK ΓR t u)
+    (htl : SepTailSlush ΓK ΓR s.tail u) :
+    SepSchemaSub ΓK ΓR s (.mk [] (.slush u) false) := by
+  cases s with
+  | mk es tl ord =>
+    have hs2 : SepSchema ΓK ΓR (.mk [] (.slush u) false) = true := by
+      simp [SepSchema, pairwiseKeyApart, noSurfaceMethKeyFields, SepKeyFields, SepRowTail, hu, hnm]
+    exact .unordered_slush hs hs2 .nil
+      (sepSlushDropped_empty_es2_sub hcols (fun _ hp => hp)) htl
+
+theorem sepSchemaSub_withOrdered_false {ΓK ΓR : List (List ColKey)}
+    (hwfK : WfKeyCtx ΓK = true) {s : Schema} (hs : SepSchema ΓK ΓR s = true) :
+    SepSchemaSub ΓK ΓR s (s.withOrdered false) := by
+  cases s with
+  | mk es tl ord =>
+    cases ord with
+    | false => exact .refl hs
+    | true =>
+      have hs' : SepSchema ΓK ΓR (.mk es tl false) = true := sepSchema_withOrdered hs
+      cases tl with
+      | slush _ =>
+        simp only [SepSchema, Bool.and_eq_true] at hs
+        cases hs.2
+      | rvar _ =>
+        simp only [SepSchema, Bool.and_eq_true] at hs
+        cases hs.2.1
+      | closed =>
+        have hpw : pairwiseKeyApart ΓK (es.map Prod.fst) = true := by
+          simp only [SepSchema, Bool.and_eq_true] at hs; exact hs.1.1.1.1
+        have hkf : SepKeyFields ΓK ΓR es = true := by
+          simp only [SepSchema, Bool.and_eq_true] at hs; exact hs.1.1.2
+        have hkl : ∀ {rem : List (ColKey × Ty)}, (∀ p ∈ rem, p ∈ es) → SepKeyLookup ΓK ΓR es rem := by
+          intro rem
+          induction rem with
+          | nil => intro _; exact .nil
+          | cons p rest ih =>
+            intro hmem
+            rcases p with ⟨k, t⟩
+            have hp := hmem (k, t) List.mem_cons_self
+            have hlk := lookupColKey_of_mem_pairwise hwfK hpw hp
+            have ht := sepTy_of_lookupColKey hkf hlk
+            exact .cons hlk (.sep_refl ht) (ih (fun q hq => hmem q (List.mem_cons_of_mem _ hq)))
+        exact .unordered_closed hs hs' (fun _ hp => isSome_lookupColKey_of_mem hp) (hkl (fun _ hp => hp))
+
+theorem sepSchemaSub_keep_entries_slush {ΓK ΓR : List (List ColKey)}
+    (hwfK : WfKeyCtx ΓK = true) {s : Schema} {u : Ty}
+    (hs : SepSchema ΓK ΓR s = true)
+    (hu : SepTy ΓK ΓR u = true)
+    (hnm : noSurfaceMeth u = true)
+    (htl : SepTailSlush ΓK ΓR s.tail u) :
+    SepSchemaSub ΓK ΓR s (.mk s.entries (.slush u) false) := by
+  cases s with
+  | mk es tl ord =>
+    have hpw : pairwiseKeyApart ΓK (es.map Prod.fst) = true := by
+      simp only [SepSchema, Bool.and_eq_true] at hs; exact hs.1.1.1.1
+    have hnmk : noSurfaceMethKeyFields es = true := by
+      simp only [SepSchema, Bool.and_eq_true] at hs; exact hs.1.1.1.2
+    have hkf : SepKeyFields ΓK ΓR es = true := by
+      simp only [SepSchema, Bool.and_eq_true] at hs; exact hs.1.1.2
+    have hs2 : SepSchema ΓK ΓR (.mk es (.slush u) false) = true := by
+      simp [SepSchema, SepRowTail, hpw, hnmk, hkf, hu, hnm]
+    have hkl : ∀ {rem : List (ColKey × Ty)}, (∀ p ∈ rem, p ∈ es) → SepKeyLookup ΓK ΓR es rem := by
+      intro rem
+      induction rem with
+      | nil => intro _; exact .nil
+      | cons p rest ih =>
+        intro hmem
+        rcases p with ⟨k, t⟩
+        have hp := hmem (k, t) List.mem_cons_self
+        have hlk := lookupColKey_of_mem_pairwise hwfK hpw hp
+        have ht := sepTy_of_lookupColKey hkf hlk
+        exact .cons hlk (.sep_refl ht) (ih (fun q hq => hmem q (List.mem_cons_of_mem _ hq)))
+    have hd : ∀ {rem : List (ColKey × Ty)}, (∀ p ∈ rem, p ∈ es) → SepSlushDropped ΓK ΓR es es u rem := by
+      intro rem
+      induction rem with
+      | nil => intro _; exact .nil
+      | cons p rest ih =>
+        intro hmem
+        rcases p with ⟨k, t⟩
+        exact .cons_present (isSome_lookupColKey_of_mem (hmem (k, t) List.mem_cons_self))
+          (ih (fun q hq => hmem q (List.mem_cons_of_mem _ hq)))
+    exact .unordered_slush hs hs2 (hkl (fun _ hp => hp)) (hd (fun _ hp => hp)) htl
+
+theorem freeColKey_rename {nk nk' : Nat} {ρK : Nat → Nat}
+    (hρ : ∀ i < nk, ρK i < nk') :
+    ∀ {k : ColKey}, freeColKey nk k = true → freeColKey nk' (renameColKey ρK k) = true
+  | .lit _, _ => rfl
+  | .kvar i, h => by
+    simp [freeColKey, renameColKey, decide_eq_true_eq] at h ⊢
+    exact hρ i h
+
+theorem freeColKeyList_rename {nk nk' : Nat} {ρK : Nat → Nat}
+    (hρ : ∀ i < nk, ρK i < nk') :
+    ∀ {ks : List ColKey}, freeColKeyList nk ks = true → freeColKeyList nk' (renameColKeyList ρK ks) = true
+  | [], _ => rfl
+  | k :: ks, h => by
+    simp [freeColKeyList, renameColKeyList] at h ⊢
+    exact ⟨freeColKey_rename hρ h.1, freeColKeyList_rename hρ h.2⟩
+
+private theorem liftTyRen_bound {n n' : Nat} {ρ : Nat → Nat}
+    (hρ : ∀ i < n, ρ i < n') : ∀ i < n + 1, liftTyRen 1 ρ i < n' + 1 := by
+  intro i hi
+  cases i with
+  | zero => simp [liftTyRen]
+  | succ j =>
+    have hj : j < n := Nat.lt_of_succ_lt_succ hi
+    have hnl : ¬ (j + 1 < 1) := by omega
+    have hlt := hρ j hj
+    simp only [liftTyRen, hnl, ↓reduceIte, Nat.add_sub_cancel]
+    omega
+
+mutual
+theorem freeFrom_renameAll :
+    ∀ {t : Ty} {nt nk nr nt' nk' nr' : Nat} {ρT ρK ρR : Nat → Nat},
+      freeFrom nt nk nr t = true →
+      (∀ i < nt, ρT i < nt') → (∀ i < nk, ρK i < nk') → (∀ i < nr, ρR i < nr') →
+      freeFrom nt' nk' nr' (renameAll ρT ρK ρR t) = true
+  | .num, _, _, _, _, _, _, _, _, _, _, _, _, _
+  | .str, _, _, _, _, _, _, _, _, _, _, _, _, _
+  | .bool, _, _, _, _, _, _, _, _, _, _, _, _, _
+  | .nothing, _, _, _, _, _, _, _, _, _, _, _, _, _
+  | .top, _, _, _, _, _, _, _, _, _, _, _, _, _
+  | .bot, _, _, _, _, _, _, _, _, _, _, _, _, _ => rfl
+  | .singStr k, _, _, _, _, _, _, _, _, _, h, _, hK, _ => freeColKey_rename hK h
+  | .tvar i, _, _, _, _, _, _, _, _, _, h, hT, _, _ => by
+    simp [freeFrom, renameAll, decide_eq_true_eq] at h ⊢
+    exact hT i h
+  | .arrow ps r, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+    simp [freeFrom, renameAll] at h ⊢
+    exact ⟨freeFromList_renameAll h.1 hT hK hR, freeFrom_renameAll h.2 hT hK hR⟩
+  | .meth s ps r, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+    simp [freeFrom, renameAll] at h ⊢
+    exact ⟨⟨freeFrom_renameAll h.1.1 hT hK hR, freeFromList_renameAll h.1.2 hT hK hR⟩,
+      freeFrom_renameAll h.2 hT hK hR⟩
+  | .forall_ b, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
+    freeFrom_renameAll (t := b) h (liftTyRen_bound hT) hK hR
+  | .forallKey av b, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+    simp [freeFrom, renameAll] at h ⊢
+    exact ⟨freeColKeyList_rename hK h.1, freeFrom_renameAll h.2 hT (liftTyRen_bound hK) hR⟩
+  | .forallRow av b, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+    simp [freeFrom, renameAll] at h ⊢
+    exact ⟨freeColKeyList_rename hK h.1, freeFrom_renameAll h.2 hT hK (liftTyRen_bound hR)⟩
+  | .mu b, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
+    freeFrom_renameAll (t := b) h (liftTyRen_bound hT) hK hR
+  | .tuple ts, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
+    freeFromList_renameAll (l := ts) h hT hK hR
+  | .record fs, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
+    freeFromFields_renameAll (f := fs) h hT hK hR
+  | .openRec s, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
+    freeFromSchema_renameAll (s := s) h hT hK hR
+  | .table s, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
+    freeFromSchema_renameAll (s := s) h hT hK hR
+  | .row s, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
+    freeFromSchema_renameAll (s := s) h hT hK hR
+  | .data _ vs, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
+    freeFromVars_renameAll (v := vs) h hT hK hR
+  | .union a b, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+    simp [freeFrom, renameAll] at h ⊢
+    exact ⟨freeFrom_renameAll h.1 hT hK hR, freeFrom_renameAll h.2 hT hK hR⟩
+
+theorem freeFromRowTail_renameAll :
+    ∀ {tl : RowTail} {nt nk nr nt' nk' nr' : Nat} {ρT ρK ρR : Nat → Nat},
+      freeFromRowTail nt nk nr tl = true →
+      (∀ i < nt, ρT i < nt') → (∀ i < nk, ρK i < nk') → (∀ i < nr, ρR i < nr') →
+      freeFromRowTail nt' nk' nr' (renameAllRowTail ρT ρK ρR tl) = true
+  | .closed, _, _, _, _, _, _, _, _, _, _, _, _, _ => rfl
+  | .slush t, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => freeFrom_renameAll (t := t) h hT hK hR
+  | .rvar r, _, _, _, _, _, _, _, _, _, h, _, _, hR => by
+    simp [freeFromRowTail, renameAllRowTail, decide_eq_true_eq] at h ⊢
+    exact hR r h
+
+theorem freeFromSchema_renameAll :
+    ∀ {s : Schema} {nt nk nr nt' nk' nr' : Nat} {ρT ρK ρR : Nat → Nat},
+      freeFromSchema nt nk nr s = true →
+      (∀ i < nt, ρT i < nt') → (∀ i < nk, ρK i < nk') → (∀ i < nr, ρR i < nr') →
+      freeFromSchema nt' nk' nr' (renameAllSchema ρT ρK ρR s) = true
+  | .mk es tl _, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+    simp [freeFromSchema, renameAllSchema] at h ⊢
+    exact ⟨freeFromKeyFields_renameAll h.1 hT hK hR, freeFromRowTail_renameAll h.2 hT hK hR⟩
+
+theorem freeFromKeyFields_renameAll :
+    ∀ {es : List (ColKey × Ty)} {nt nk nr nt' nk' nr' : Nat} {ρT ρK ρR : Nat → Nat},
+      freeFromKeyFields nt nk nr es = true →
+      (∀ i < nt, ρT i < nt') → (∀ i < nk, ρK i < nk') → (∀ i < nr, ρR i < nr') →
+      freeFromKeyFields nt' nk' nr' (renameAllKeyFields ρT ρK ρR es) = true
+  | [], _, _, _, _, _, _, _, _, _, _, _, _, _ => rfl
+  | (k, t) :: rest, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+    simp [freeFromKeyFields, renameAllKeyFields] at h ⊢
+    exact ⟨⟨freeColKey_rename hK h.1.1, freeFrom_renameAll h.1.2 hT hK hR⟩,
+      freeFromKeyFields_renameAll h.2 hT hK hR⟩
+
+theorem freeFromList_renameAll :
+    ∀ {l : List Ty} {nt nk nr nt' nk' nr' : Nat} {ρT ρK ρR : Nat → Nat},
+      freeFromList nt nk nr l = true →
+      (∀ i < nt, ρT i < nt') → (∀ i < nk, ρK i < nk') → (∀ i < nr, ρR i < nr') →
+      freeFromList nt' nk' nr' (renameAllList ρT ρK ρR l) = true
+  | [], _, _, _, _, _, _, _, _, _, _, _, _, _ => rfl
+  | t :: ts, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+    simp [freeFromList, renameAllList] at h ⊢
+    exact ⟨freeFrom_renameAll h.1 hT hK hR, freeFromList_renameAll h.2 hT hK hR⟩
+
+theorem freeFromFields_renameAll :
+    ∀ {f : List (String × Ty)} {nt nk nr nt' nk' nr' : Nat} {ρT ρK ρR : Nat → Nat},
+      freeFromFields nt nk nr f = true →
+      (∀ i < nt, ρT i < nt') → (∀ i < nk, ρK i < nk') → (∀ i < nr, ρR i < nr') →
+      freeFromFields nt' nk' nr' (renameAllFields ρT ρK ρR f) = true
+  | [], _, _, _, _, _, _, _, _, _, _, _, _, _ => rfl
+  | (_, t) :: fs, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+    simp [freeFromFields, renameAllFields] at h ⊢
+    exact ⟨freeFrom_renameAll h.1 hT hK hR, freeFromFields_renameAll h.2 hT hK hR⟩
+
+theorem freeFromVars_renameAll :
+    ∀ {v : List (Variance × Ty)} {nt nk nr nt' nk' nr' : Nat} {ρT ρK ρR : Nat → Nat},
+      freeFromVars nt nk nr v = true →
+      (∀ i < nt, ρT i < nt') → (∀ i < nk, ρK i < nk') → (∀ i < nr, ρR i < nr') →
+      freeFromVars nt' nk' nr' (renameAllVarList ρT ρK ρR v) = true
+  | [], _, _, _, _, _, _, _, _, _, _, _, _, _ => rfl
+  | (_, t) :: vs, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+    simp [freeFromVars, renameAllVarList] at h ⊢
+    exact ⟨freeFrom_renameAll h.1 hT hK hR, freeFromVars_renameAll h.2 hT hK hR⟩
+end
+
+theorem freeFrom_mono {nt nk nr nt' nk' nr' : Nat} {t : Ty}
+    (h : freeFrom nt nk nr t = true) (ht : nt ≤ nt') (hk : nk ≤ nk') (hr : nr ≤ nr') :
+    freeFrom nt' nk' nr' t = true := by
+  have h1 := freeFrom_renameAll (nt' := nt') (nk' := nk') (nr' := nr')
+    (ρT := fun i => i) (ρK := fun i => i) (ρR := fun i => i)
+    h (fun i hi => by omega) (fun i hi => by omega) (fun i hi => by omega)
+  rwa [renameAll_id] at h1
+
+theorem freeFrom_of_closed {nt nk nr : Nat} {t : Ty}
+    (h : freeFrom 0 0 0 t = true) : freeFrom nt nk nr t = true :=
+  freeFrom_mono h (Nat.zero_le _) (Nat.zero_le _) (Nat.zero_le _)
+
+theorem freeFrom_shiftAll {nt nk nr dt dk dr : Nat} {t : Ty}
+    (h : freeFrom nt nk nr t = true) :
+    freeFrom (nt + dt) (nk + dk) (nr + dr) (shiftAll dt dk dr t) = true :=
+  freeFrom_renameAll h (fun i hi => by omega) (fun i hi => by omega) (fun i hi => by omega)
+
+theorem freeFromSchema_shiftSchemaAll {nt nk nr dt dk dr : Nat} {s : Schema}
+    (h : freeFromSchema nt nk nr s = true) :
+    freeFromSchema (nt + dt) (nk + dk) (nr + dr) (shiftSchemaAll dt dk dr s) = true :=
+  freeFromSchema_renameAll h (fun i hi => by omega) (fun i hi => by omega) (fun i hi => by omega)
+
+theorem freeFromList_map_shiftAll {nt nk nr dt dk dr : Nat} :
+    ∀ {l : List Ty}, freeFromList nt nk nr l = true →
+      freeFromList (nt + dt) (nk + dk) (nr + dr) (l.map (shiftAll dt dk dr)) = true
+  | [], _ => rfl
+  | t :: ts, h => by
+    simp [freeFromList] at h ⊢
+    exact ⟨freeFrom_shiftAll h.1, freeFromList_map_shiftAll h.2⟩
+
+theorem freeColKey_subst {nk nk' : Nat} {σK : Nat → ColKey}
+    (hσ : ∀ i < nk, freeColKey nk' (σK i) = true) :
+    ∀ {k : ColKey}, freeColKey nk k = true → freeColKey nk' (substColKey σK k) = true
+  | .lit _, _ => rfl
+  | .kvar i, h => by simp [freeColKey] at h; exact hσ i h
+
+theorem freeColKeyList_subst {nk nk' : Nat} {σK : Nat → ColKey}
+    (hσ : ∀ i < nk, freeColKey nk' (σK i) = true) :
+    ∀ {ks : List ColKey}, freeColKeyList nk ks = true → freeColKeyList nk' (substColKeyList σK ks) = true
+  | [], _ => rfl
+  | k :: ks, h => by
+    simp [freeColKeyList, substColKeyList] at h ⊢
+    exact ⟨freeColKey_subst hσ h.1, freeColKeyList_subst hσ h.2⟩
+
+theorem freeFromKeyFields_append {nt nk nr : Nat} :
+    ∀ {es1 es2 : List (ColKey × Ty)},
+      freeFromKeyFields nt nk nr es1 = true →
+      freeFromKeyFields nt nk nr es2 = true →
+      freeFromKeyFields nt nk nr (es1 ++ es2) = true
+  | [], _, _, h2 => h2
+  | (_, _) :: _, _, h1, h2 => by
+    simp [freeFromKeyFields] at h1 ⊢
+    exact ⟨h1.1, freeFromKeyFields_append h1.2 h2⟩
+
+mutual
+theorem freeFrom_substAll :
+    ∀ {t : Ty} {nt nk nr nt' nk' nr' : Nat}
+      {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      freeFrom nt nk nr t = true →
+      (∀ i < nt, freeFrom nt' nk' nr' (σT i) = true) →
+      (∀ i < nk, freeColKey nk' (σK i) = true) →
+      (∀ i < nr, freeFromSchema nt' nk' nr' (σR i) = true) →
+      freeFrom nt' nk' nr' (substAll σT σK σR t) = true
+  | .num, _, _, _, _, _, _, _, _, _, _, _, _, _
+  | .str, _, _, _, _, _, _, _, _, _, _, _, _, _
+  | .bool, _, _, _, _, _, _, _, _, _, _, _, _, _
+  | .nothing, _, _, _, _, _, _, _, _, _, _, _, _, _
+  | .top, _, _, _, _, _, _, _, _, _, _, _, _, _
+  | .bot, _, _, _, _, _, _, _, _, _, _, _, _, _ => rfl
+  | .singStr k, _, _, _, _, _, _, _, _, _, h, _, hK, _ => freeColKey_subst hK h
+  | .tvar i, _, _, _, _, _, _, _, _, _, h, hT, _, _ => by simp [freeFrom] at h; exact hT i h
+  | .arrow ps r, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+    simp [freeFrom, substAll] at h ⊢
+    exact ⟨freeFromList_substAll h.1 hT hK hR, freeFrom_substAll h.2 hT hK hR⟩
+  | .meth s ps r, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+    simp [freeFrom, substAll] at h ⊢
+    exact ⟨⟨freeFrom_substAll h.1.1 hT hK hR, freeFromList_substAll h.1.2 hT hK hR⟩,
+      freeFrom_substAll h.2 hT hK hR⟩
+  | .forall_ b, _, _, _, nt', nk', nr', σT, σK, σR, h, hT, hK, hR => by
+    refine freeFrom_substAll (t := b) h ?_ hK ?_
+    · intro i hi
+      cases i with
+      | zero => simp [liftTySubstAll, freeFrom]
+      | succ j =>
+        have hnl : ¬ (j + 1 < 1) := by omega
+        simp only [liftTySubstAll, hnl, ↓reduceIte, Nat.add_sub_cancel]
+        simpa using freeFrom_shiftAll (dt := 1) (dk := 0) (dr := 0) (hT j (Nat.lt_of_succ_lt_succ hi))
+    · intro i hi
+      have hs := freeFromSchema_shiftSchemaAll (dt := 1) (dk := 0) (dr := 0) (hR i hi)
+      simpa [liftRowSubstAll] using hs
+  | .forallKey av b, _, _, _, nt', nk', nr', σT, σK, σR, h, hT, hK, hR => by
+    simp [freeFrom, substAll] at h ⊢
+    refine ⟨freeColKeyList_subst hK h.1, freeFrom_substAll (t := b) h.2 ?_ ?_ ?_⟩
+    · intro i hi
+      simpa [liftTySubstAll] using freeFrom_shiftAll (dt := 0) (dk := 1) (dr := 0) (hT i hi)
+    · intro i hi
+      cases i with
+      | zero => simp [liftKeySubstAll, freeColKey]
+      | succ j =>
+        have hnl : ¬ (j + 1 < 1) := by omega
+        simp only [liftKeySubstAll, hnl, ↓reduceIte, Nat.add_sub_cancel, shiftKey]
+        exact freeColKey_rename (fun m hm => by omega) (hK j (Nat.lt_of_succ_lt_succ hi))
+    · intro i hi
+      simpa [liftRowSubstAll] using freeFromSchema_shiftSchemaAll (dt := 0) (dk := 1) (dr := 0) (hR i hi)
+  | .forallRow av b, _, _, _, nt', nk', nr', σT, σK, σR, h, hT, hK, hR => by
+    simp [freeFrom, substAll] at h ⊢
+    refine ⟨freeColKeyList_subst hK h.1, freeFrom_substAll (t := b) h.2 ?_ hK ?_⟩
+    · intro i hi
+      simpa [liftTySubstAll] using freeFrom_shiftAll (dt := 0) (dk := 0) (dr := 1) (hT i hi)
+    · intro i hi
+      cases i with
+      | zero => simp [liftRowSubstAll, freeFromSchema, freeFromKeyFields, freeFromRowTail]
+      | succ j =>
+        have hnl : ¬ (j + 1 < 1) := by omega
+        simp only [liftRowSubstAll, hnl, ↓reduceIte, Nat.add_sub_cancel]
+        simpa using freeFromSchema_shiftSchemaAll (dt := 0) (dk := 0) (dr := 1) (hR j (Nat.lt_of_succ_lt_succ hi))
+  | .mu b, _, _, _, nt', nk', nr', σT, σK, σR, h, hT, hK, hR => by
+    refine freeFrom_substAll (t := b) h ?_ hK ?_
+    · intro i hi
+      cases i with
+      | zero => simp [liftTySubstAll, freeFrom]
+      | succ j =>
+        have hnl : ¬ (j + 1 < 1) := by omega
+        simp only [liftTySubstAll, hnl, ↓reduceIte, Nat.add_sub_cancel]
+        simpa using freeFrom_shiftAll (dt := 1) (dk := 0) (dr := 0) (hT j (Nat.lt_of_succ_lt_succ hi))
+    · intro i hi
+      simpa [liftRowSubstAll] using freeFromSchema_shiftSchemaAll (dt := 1) (dk := 0) (dr := 0) (hR i hi)
+  | .tuple ts, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
+    freeFromList_substAll (l := ts) h hT hK hR
+  | .record fs, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
+    freeFromFields_substAll (f := fs) h hT hK hR
+  | .openRec s, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
+    freeFromSchema_substAll (s := s) h hT hK hR
+  | .table s, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
+    freeFromSchema_substAll (s := s) h hT hK hR
+  | .row s, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
+    freeFromSchema_substAll (s := s) h hT hK hR
+  | .data _ vs, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
+    freeFromVars_substAll (v := vs) h hT hK hR
+  | .union a b, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+    simp [freeFrom, substAll] at h ⊢
+    exact ⟨freeFrom_substAll h.1 hT hK hR, freeFrom_substAll h.2 hT hK hR⟩
+
+theorem freeFromSchema_substAll :
+    ∀ {s : Schema} {nt nk nr nt' nk' nr' : Nat}
+      {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      freeFromSchema nt nk nr s = true →
+      (∀ i < nt, freeFrom nt' nk' nr' (σT i) = true) →
+      (∀ i < nk, freeColKey nk' (σK i) = true) →
+      (∀ i < nr, freeFromSchema nt' nk' nr' (σR i) = true) →
+      freeFromSchema nt' nk' nr' (substAllSchema σT σK σR s) = true
+  | .mk es tl ord, _, _, _, _, _, _, σT, σK, σR, h, hT, hK, hR => by
+    simp [freeFromSchema] at h
+    have hes := freeFromKeyFields_substAll h.1 hT hK hR
+    cases tl with
+    | closed => simp [substAllSchema, freeFromSchema, freeFromRowTail, hes]
+    | slush t =>
+      simp [substAllSchema, freeFromSchema, freeFromRowTail, hes,
+        freeFrom_substAll (t := t) h.2 hT hK hR]
+    | rvar r =>
+      simp [freeFromRowTail] at h
+      have hsr := hR r h.2
+      cases hσ : σR r with
+      | mk res rtl _ =>
+        rw [hσ] at hsr
+        simp [freeFromSchema] at hsr
+        simp [substAllSchema, hσ, freeFromSchema, freeFromKeyFields_append hes hsr.1, hsr.2]
+
+theorem freeFromKeyFields_substAll :
+    ∀ {es : List (ColKey × Ty)} {nt nk nr nt' nk' nr' : Nat}
+      {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      freeFromKeyFields nt nk nr es = true →
+      (∀ i < nt, freeFrom nt' nk' nr' (σT i) = true) →
+      (∀ i < nk, freeColKey nk' (σK i) = true) →
+      (∀ i < nr, freeFromSchema nt' nk' nr' (σR i) = true) →
+      freeFromKeyFields nt' nk' nr' (substAllKeyFields σT σK σR es) = true
+  | [], _, _, _, _, _, _, _, _, _, _, _, _, _ => rfl
+  | (k, t) :: rest, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+    simp [freeFromKeyFields, substAllKeyFields] at h ⊢
+    exact ⟨⟨freeColKey_subst hK h.1.1, freeFrom_substAll h.1.2 hT hK hR⟩,
+      freeFromKeyFields_substAll h.2 hT hK hR⟩
+
+theorem freeFromList_substAll :
+    ∀ {l : List Ty} {nt nk nr nt' nk' nr' : Nat}
+      {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      freeFromList nt nk nr l = true →
+      (∀ i < nt, freeFrom nt' nk' nr' (σT i) = true) →
+      (∀ i < nk, freeColKey nk' (σK i) = true) →
+      (∀ i < nr, freeFromSchema nt' nk' nr' (σR i) = true) →
+      freeFromList nt' nk' nr' (substAllList σT σK σR l) = true
+  | [], _, _, _, _, _, _, _, _, _, _, _, _, _ => rfl
+  | t :: ts, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+    simp [freeFromList, substAllList] at h ⊢
+    exact ⟨freeFrom_substAll h.1 hT hK hR, freeFromList_substAll h.2 hT hK hR⟩
+
+theorem freeFromFields_substAll :
+    ∀ {f : List (String × Ty)} {nt nk nr nt' nk' nr' : Nat}
+      {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      freeFromFields nt nk nr f = true →
+      (∀ i < nt, freeFrom nt' nk' nr' (σT i) = true) →
+      (∀ i < nk, freeColKey nk' (σK i) = true) →
+      (∀ i < nr, freeFromSchema nt' nk' nr' (σR i) = true) →
+      freeFromFields nt' nk' nr' (substAllFields σT σK σR f) = true
+  | [], _, _, _, _, _, _, _, _, _, _, _, _, _ => rfl
+  | (_, t) :: fs, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+    simp [freeFromFields, substAllFields] at h ⊢
+    exact ⟨freeFrom_substAll h.1 hT hK hR, freeFromFields_substAll h.2 hT hK hR⟩
+
+theorem freeFromVars_substAll :
+    ∀ {v : List (Variance × Ty)} {nt nk nr nt' nk' nr' : Nat}
+      {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      freeFromVars nt nk nr v = true →
+      (∀ i < nt, freeFrom nt' nk' nr' (σT i) = true) →
+      (∀ i < nk, freeColKey nk' (σK i) = true) →
+      (∀ i < nr, freeFromSchema nt' nk' nr' (σR i) = true) →
+      freeFromVars nt' nk' nr' (substAllVarList σT σK σR v) = true
+  | [], _, _, _, _, _, _, _, _, _, _, _, _, _ => rfl
+  | (_, t) :: vs, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+    simp [freeFromVars, substAllVarList] at h ⊢
+    exact ⟨freeFrom_substAll h.1 hT hK hR, freeFromVars_substAll h.2 hT hK hR⟩
+end
+
+theorem freeFrom_substTy0 {nt nk nr : Nat} {u b : Ty}
+    (hu : freeFrom nt nk nr u = true)
+    (hb : freeFrom (nt + 1) nk nr b = true) :
+    freeFrom nt nk nr (substTy0 u b) = true := by
+  refine freeFrom_substAll hb ?_ ?_ ?_
+  · intro i hi
+    cases i with
+    | zero => exact hu
+    | succ j => simp [freeFrom]; omega
+  · intro i hi; simp [freeColKey, hi]
+  · intro i hi; simp [idRowSubst, freeFromSchema, freeFromKeyFields, freeFromRowTail, hi]
+
+theorem freeFrom_substKey0 {nt nk nr : Nat} {k : ColKey} {b : Ty}
+    (hk : freeColKey nk k = true)
+    (hb : freeFrom nt (nk + 1) nr b = true) :
+    freeFrom nt nk nr (substKey0 k b) = true := by
+  refine freeFrom_substAll hb ?_ ?_ ?_
+  · intro i hi; simp [freeFrom, hi]
+  · intro i hi
+    cases i with
+    | zero => exact hk
+    | succ j => simp [substKeyEnv0, freeColKey]; omega
+  · intro i hi; simp [idRowSubst, freeFromSchema, freeFromKeyFields, freeFromRowTail, hi]
+
+theorem freeFrom_substRow0 {nt nk nr : Nat} {s : Schema} {b : Ty}
+    (hs : freeFromSchema nt nk nr s = true)
+    (hb : freeFrom nt nk (nr + 1) b = true) :
+    freeFrom nt nk nr (substRow0 s b) = true := by
+  refine freeFrom_substAll hb ?_ ?_ ?_
+  · intro i hi; simp [freeFrom, hi]
+  · intro i hi; simp [freeColKey, hi]
+  · intro i hi
+    cases i with
+    | zero => cases s; exact hs
+    | succ j => simp [substRowEnv0, freeFromSchema, freeFromKeyFields, freeFromRowTail]; omega
+
+theorem freeFrom_applyPolyArgsRel {tvars : Nat} {ΓK ΓR : List (List ColKey)} :
+    ∀ {args : List PolyArg} {u res : Ty},
+      freeFrom tvars ΓK.length ΓR.length u = true →
+      applyPolyArgsRel tvars ΓK ΓR args u = some res →
+      freeFrom tvars ΓK.length ΓR.length res = true
+  | [], _, _, hu, h => by cases h; exact hu
+  | arg :: rest, u, _, hu, h => by
+    cases arg with
+    | ty argTy =>
+      cases u <;> simp only [applyPolyArgsRel] at h <;> try cases h
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true] at hc
+        exact freeFrom_applyPolyArgsRel (freeFrom_substTy0 hc.1.2 hu) h
+      · cases h
+    | key k =>
+      cases u <;> simp only [applyPolyArgsRel] at h <;> try cases h
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true] at hc
+        simp [freeFrom] at hu
+        rw [wfColKey_eq_freeColKey] at hc
+        exact freeFrom_applyPolyArgsRel (freeFrom_substKey0 hc.1 hu.2) h
+      · cases h
+    | row sch =>
+      cases u <;> simp only [applyPolyArgsRel] at h <;> try cases h
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true] at hc
+        simp [freeFrom] at hu
+        exact freeFrom_applyPolyArgsRel (freeFrom_substRow0 hc.1.1.2 hu.2) h
+      · cases h
+
+theorem freeFrom_of_getElem {nt nk nr : Nat} :
+    ∀ {l : List Ty} {i : Nat} {t : Ty},
+      freeFromList nt nk nr l = true → l[i]? = some t → freeFrom nt nk nr t = true
+  | [], _, _, _, h => by simp at h
+  | _ :: _, 0, _, hf, h => by simp [freeFromList] at hf; cases h; exact hf.1
+  | _ :: rest, i + 1, _, hf, h => by
+    simp [freeFromList] at hf
+    exact freeFrom_of_getElem (l := rest) hf.2 h
+
+theorem freeFromList_append {nt nk nr : Nat} :
+    ∀ {l1 l2 : List Ty},
+      freeFromList nt nk nr l1 = true →
+      freeFromList nt nk nr l2 = true →
+      freeFromList nt nk nr (l1 ++ l2) = true
+  | [], _, _, h2 => h2
+  | _ :: _, _, h1, h2 => by
+    simp [freeFromList] at h1 ⊢
+    exact ⟨h1.1, freeFromList_append h1.2 h2⟩
+
+theorem freeFrom_of_lookupField {nt nk nr : Nat} :
+    ∀ {fs : List (String × Ty)} {k : String} {t : Ty},
+      freeFromFields nt nk nr fs = true → lookupField fs k = some t → freeFrom nt nk nr t = true
+  | [], _, _, _, h => by simp [lookupField] at h
+  | (_, _) :: rest, _, _, hf, h => by
+    simp [freeFromFields] at hf
+    simp [lookupField] at h
+    split at h
+    · cases h; exact hf.1
+    · exact freeFrom_of_lookupField hf.2 h
+
+theorem freeFrom_of_lookupColKey {nt nk nr : Nat} :
+    ∀ {es : List (ColKey × Ty)} {k : ColKey} {t : Ty},
+      freeFromKeyFields nt nk nr es = true → lookupColKey es k = some t → freeFrom nt nk nr t = true
+  | [], _, _, _, h => by simp [lookupColKey] at h
+  | (_, _) :: rest, _, _, hf, h => by
+    simp [freeFromKeyFields] at hf
+    simp [lookupColKey] at h
+    split at h
+    · cases h; exact hf.1.2
+    · exact freeFrom_of_lookupColKey hf.2 h
+
+theorem freeFromFields_recExtend {nt nk nr : Nat} {baseFs updTys : List (String × Ty)}
+    (hb : freeFromFields nt nk nr baseFs = true)
+    (hu : freeFromFields nt nk nr updTys = true) :
+    freeFromFields nt nk nr (recExtendFields baseFs updTys) = true := by
+  have hrep : ∀ {l : List (String × Ty)}, freeFromFields nt nk nr l = true →
+      freeFromFields nt nk nr (replaceRecordFields updTys l) = true := by
+    intro l hl
+    induction l with
+    | nil => rfl
+    | cons p rest ih =>
+      rcases p with ⟨k, t⟩
+      simp [freeFromFields] at hl
+      simp only [replaceRecordFields]
+      cases hlk : lookupField updTys k with
+      | some u => simp [freeFromFields, freeFrom_of_lookupField hu hlk, ih hl.2]
+      | none => simp [freeFromFields, hl.1, ih hl.2]
+  have happ : ∀ {l : List (String × Ty)}, freeFromFields nt nk nr l = true →
+      freeFromFields nt nk nr (appendNewRecordFields baseFs l) = true := by
+    intro l hl
+    induction l with
+    | nil => rfl
+    | cons p rest ih =>
+      rcases p with ⟨k, u⟩
+      simp [freeFromFields] at hl
+      simp only [appendNewRecordFields]
+      cases lookupField baseFs k with
+      | some _ => exact ih hl.2
+      | none => simp [freeFromFields, hl.1, ih hl.2]
+  have hmrg : ∀ {l1 l2 : List (String × Ty)},
+      freeFromFields nt nk nr l1 = true → freeFromFields nt nk nr l2 = true →
+      freeFromFields nt nk nr (l1 ++ l2) = true := by
+    intro l1 l2 h1 h2
+    induction l1 with
+    | nil => exact h2
+    | cons p rest ih =>
+      simp [freeFromFields] at h1 ⊢
+      exact ⟨h1.1, ih h1.2⟩
+  exact hmrg (hrep hb) (happ hu)
+
+theorem freeFromKeyFields_openRecExtend {nt nk nr : Nat}
+    {es : List (ColKey × Ty)} {updTys : List (String × Ty)}
+    (hes : freeFromKeyFields nt nk nr es = true)
+    (hu : freeFromFields nt nk nr updTys = true) :
+    freeFromKeyFields nt nk nr (openRecExtendEntries es updTys) = true := by
+  have hrep : ∀ {l : List (ColKey × Ty)}, freeFromKeyFields nt nk nr l = true →
+      freeFromKeyFields nt nk nr (replaceOpenEntries updTys l) = true := by
+    intro l hl
+    induction l with
+    | nil => rfl
+    | cons p rest ih =>
+      rcases p with ⟨ck, t⟩
+      simp [freeFromKeyFields] at hl
+      cases ck with
+      | lit k =>
+        simp only [replaceOpenEntries]
+        cases hlk : lookupField updTys k with
+        | some u => simp [freeFromKeyFields, freeColKey, freeFrom_of_lookupField hu hlk, ih hl.2]
+        | none => simp [freeFromKeyFields, freeColKey, hl.1.2, ih hl.2]
+      | kvar i =>
+        simp [replaceOpenEntries, freeFromKeyFields, hl.1.1, hl.1.2, ih hl.2]
+  have happ : ∀ {l : List (String × Ty)}, freeFromFields nt nk nr l = true →
+      freeFromKeyFields nt nk nr (appendNewOpenEntries es l) = true := by
+    intro l hl
+    induction l with
+    | nil => rfl
+    | cons p rest ih =>
+      rcases p with ⟨k, u⟩
+      simp [freeFromFields] at hl
+      simp only [appendNewOpenEntries]
+      cases lookupColKey es (.lit k) with
+      | some _ => exact ih hl.2
+      | none => simp [freeFromKeyFields, freeColKey, hl.1, ih hl.2]
+  exact freeFromKeyFields_append (hrep hes) (happ hu)
+
+theorem freeFromKeyFields_of_fields {nt nk nr : Nat} :
+    ∀ {fts : List (String × Ty)},
+      freeFromFields nt nk nr fts = true →
+      freeFromKeyFields nt nk nr (fts.map (fun (k, t) => (.lit k, t))) = true
+  | [], _ => rfl
+  | (_, _) :: _, h => by
+    simp [freeFromFields] at h
+    simp [freeFromKeyFields, freeColKey, h.1, freeFromKeyFields_of_fields h.2]
+
+theorem freeFromKeyFields_zip_lit {nt nk nr : Nat} :
+    ∀ {cols : List String} {ts : List Ty},
+      freeFromList nt nk nr ts = true →
+      freeFromKeyFields nt nk nr ((cols.zip ts).map (fun (c, t) => (.lit c, t))) = true
+  | [], _, _ => rfl
+  | _ :: _, [], _ => rfl
+  | _ :: _, _ :: _, h => by
+    simp [freeFromList] at h
+    simp [freeFromKeyFields, freeColKey, h.1, freeFromKeyFields_zip_lit h.2]
+
+theorem freeFromKeyFields_replaceCol {nt nk nr : Nat} {k : ColKey} {vTy : Ty}
+    (hv : freeFrom nt nk nr vTy = true) :
+    ∀ {es : List (ColKey × Ty)},
+      freeFromKeyFields nt nk nr es = true →
+      freeFromKeyFields nt nk nr (replaceColEntries k vTy es) = true
+  | [], _ => rfl
+  | (ek, _) :: rest, h => by
+    simp [freeFromKeyFields] at h
+    simp only [replaceColEntries]
+    split
+    · simp [freeFromKeyFields, h.1.1, hv, freeFromKeyFields_replaceCol hv h.2]
+    · simp [freeFromKeyFields, h.1.1, h.1.2, freeFromKeyFields_replaceCol hv h.2]
+
+theorem freeFromKeyFields_dropCol {nt nk nr : Nat} {k : ColKey} :
+    ∀ {es : List (ColKey × Ty)},
+      freeFromKeyFields nt nk nr es = true →
+      freeFromKeyFields nt nk nr (dropColEntries k es) = true
+  | [], _ => rfl
+  | (_, _) :: rest, h => by
+    simp [freeFromKeyFields] at h
+    simp only [dropColEntries]
+    split
+    · exact freeFromKeyFields_dropCol h.2
+    · simp [freeFromKeyFields, h.1.1, h.1.2, freeFromKeyFields_dropCol h.2]
+
+theorem freeFromKeyFields_renameCol {nt nk nr : Nat} {kOld kNew : ColKey}
+    (hk : freeColKey nk kNew = true) :
+    ∀ {es : List (ColKey × Ty)},
+      freeFromKeyFields nt nk nr es = true →
+      freeFromKeyFields nt nk nr (renameColEntries kOld kNew es) = true
+  | [], _ => rfl
+  | (_, _) :: rest, h => by
+    simp [freeFromKeyFields] at h
+    simp only [renameColEntries]
+    split
+    · simp [freeFromKeyFields, hk, h.1.2, freeFromKeyFields_renameCol hk h.2]
+    · simp [freeFromKeyFields, h.1.1, h.1.2, freeFromKeyFields_renameCol hk h.2]
+
+theorem freeFromKeyFields_selectLookup {nt nk nr : Nat} {es : List (ColKey × Ty)}
+    (hes : freeFromKeyFields nt nk nr es = true) :
+    ∀ {ks : List ColKey} {outEs : List (ColKey × Ty)},
+      freeColKeyList nk ks = true →
+      selectLookupCols es ks = some outEs →
+      freeFromKeyFields nt nk nr outEs = true
+  | [], _, _, h => by simp [selectLookupCols] at h; subst h; rfl
+  | k :: ks, _, hks, h => by
+    simp [freeColKeyList] at hks
+    simp only [selectLookupCols] at h
+    cases hlk : lookupColKey es k with
+    | none => simp [hlk] at h
+    | some t =>
+      cases hrest : selectLookupCols es ks with
+      | none => simp [hlk, hrest] at h
+      | some rest =>
+        simp [hlk, hrest] at h
+        subst h
+        simp [freeFromKeyFields, hks.1, freeFrom_of_lookupColKey hes hlk,
+          freeFromKeyFields_selectLookup hes hks.2 hrest]
+
+theorem freeFromVars_zip {nt nk nr : Nat} :
+    ∀ {vs : List Variance} {ts : List Ty},
+      freeFromList nt nk nr ts = true →
+      freeFromVars nt nk nr (vs.zip ts) = true
+  | [], _, _ => rfl
+  | _ :: _, [], _ => rfl
+  | _ :: _, _ :: _, h => by
+    simp [freeFromList] at h
+    simp [freeFromVars, h.1, freeFromVars_zip h.2]
+
+theorem hasType_freeFrom {Δ : Adts} {D : Defs} :
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {e : Expr} {T : Ty},
+      HasType Δ D tvars ΓK ΓR Γ e T →
+      freeFromList tvars ΓK.length ΓR.length Γ = true →
+      freeFrom tvars ΓK.length ΓR.length T = true := by
+  intro tvars ΓK ΓR Γ e T h
+  exact HasType.rec
+    (motive_1 := fun tvars ΓK ΓR Γ _ T _ =>
+      freeFromList tvars ΓK.length ΓR.length Γ = true →
+      freeFrom tvars ΓK.length ΓR.length T = true)
+    (motive_2 := fun tvars ΓK ΓR Γ _ ts _ =>
+      freeFromList tvars ΓK.length ΓR.length Γ = true →
+      freeFromList tvars ΓK.length ΓR.length ts = true)
+    (motive_3 := fun tvars ΓK ΓR Γ _ fts _ =>
+      freeFromList tvars ΓK.length ΓR.length Γ = true →
+      freeFromFields tvars ΓK.length ΓR.length fts = true)
+    (motive_4 := fun _ _ _ _ _ _ _ => True)
+    (motive_5 := fun tvars ΓK ΓR Γ _ ks _ =>
+      freeFromList tvars ΓK.length ΓR.length Γ = true →
+      freeColKeyList ΓK.length ks = true)
+    (motive_6 := fun _ _ _ _ _ _ _ => True)
+    (motive_7 := fun _ _ _ _ _ _ _ _ _ => True)
+    (fun hget hfΓ => freeFrom_of_getElem hfΓ hget)
+    (fun _ hfd _ _ => freeFrom_of_closed hfd)
+    (fun _ => rfl)
+    (fun _ => rfl)
+    (fun _ => rfl)
+    (fun _ => rfl)
+    (fun _ hfp _ ih hfΓ => by
+      simp [freeFrom, hfp, ih (freeFromList_append hfp hfΓ)])
+    (fun _ _ _ _ _ hfr _ _ _ _ => hfr)
+    (fun _ _ hfs _ _ _ ihb hfΓ => ihb (freeFromList_append hfs hfΓ))
+    (fun {tvars0 ΓK0 ΓR0 Γ0 selfTy ps _ _} _ _ hfs hfp _ ih hfΓ => by
+      have hfΓ' : freeFromList tvars0 ΓK0.length ΓR0.length (ps ++ [selfTy] ++ Γ0) = true :=
+        freeFromList_append (freeFromList_append hfp (by simp [freeFromList, hfs])) hfΓ
+      simp [freeFrom, hfs, hfp, ih hfΓ'])
+    (fun _ _ ih hfΓ => by
+      have hsh := freeFromList_map_shiftAll (dt := 1) (dk := 0) (dr := 0) hfΓ
+      simpa [freeFrom] using ih hsh)
+    (fun _ _ hfa _ ih hfΓ => freeFrom_substTy0 hfa (ih hfΓ))
+    (fun {tvars0 ΓK0 ΓR0 Γ0 avoid _ bodyTy} _ hwav _ ih hfΓ => by
+      have hsh := freeFromList_map_shiftAll (dt := 0) (dk := 1) (dr := 0) hfΓ
+      simp only [Nat.add_zero] at hsh
+      have hlenK : (shiftKeyList 1 avoid :: ΓK0.map (shiftKeyList 1)).length = ΓK0.length + 1 := by simp
+      have hlenR : (ΓR0.map (shiftKeyList 1)).length = ΓR0.length := by simp
+      rw [hlenK, hlenR] at ih
+      have ih' : freeFrom tvars0 (ΓK0.length + 1) ΓR0.length bodyTy = true := ih hsh
+      rw [wfColKeyList_eq_freeColKeyList] at hwav
+      simp [freeFrom, hwav, ih'])
+    (fun _ hwk _ ih hfΓ => by
+      have hb := ih hfΓ
+      simp [freeFrom] at hb
+      rw [wfColKey_eq_freeColKey] at hwk
+      exact freeFrom_substKey0 hwk hb.2)
+    (fun {tvars0 ΓK0 ΓR0 Γ0 avoid _ bodyTy} _ hwav _ ih hfΓ => by
+      have hsh := freeFromList_map_shiftAll (dt := 0) (dk := 0) (dr := 1) hfΓ
+      simp only [Nat.add_zero] at hsh
+      have hlenR : (avoid :: ΓR0).length = ΓR0.length + 1 := by simp
+      rw [hlenR] at ih
+      have ih' : freeFrom tvars0 ΓK0.length (ΓR0.length + 1) bodyTy = true := ih hsh
+      rw [wfColKeyList_eq_freeColKeyList] at hwav
+      simp [freeFrom, hwav, ih'])
+    (fun _ _ hfsch _ _ ih hfΓ => by
+      have hb := ih hfΓ
+      simp [freeFrom] at hb
+      exact freeFrom_substRow0 hfsch hb.2)
+    (fun _ hfm _ _ _ => hfm)
+    (fun _ ih hfΓ => by
+      have hm := ih hfΓ
+      exact freeFrom_substTy0 hm hm)
+    (fun _ ih hfΓ => ih hfΓ)
+    (fun _ hget ih hfΓ => freeFrom_of_getElem (ih hfΓ) hget)
+    (fun _ _ ih hfΓ => ih hfΓ)
+    (fun _ hlk _ ih hfΓ => freeFrom_of_lookupField (ih hfΓ) hlk)
+    (fun _ _ _ _ ihb ihu hfΓ => freeFromFields_recExtend (ihb hfΓ) (ihu hfΓ))
+    (fun _ _ _ _ _ _ _ ihb ihu hfΓ => by
+      have hb := ihb hfΓ
+      simp [freeFrom, freeFromSchema] at hb ⊢
+      exact ⟨freeFromKeyFields_openRecExtend hb.1 (ihu hfΓ), hb.2⟩)
+    (fun _ _ _ ih hfΓ => by
+      simp [freeFrom, freeFromSchema, freeFromRowTail, freeFromKeyFields_of_fields (ih hfΓ)])
+    (fun _ _ _ ihc ihv hfΓ => by
+      have hc := ihc hfΓ
+      simp [freeFrom] at hc
+      simp [freeFrom, freeFromSchema, freeFromKeyFields, freeFromRowTail, hc, ihv hfΓ])
+    (fun _ _ _ _ ihv hfΓ => by
+      simp [freeFrom, freeFromSchema, freeFromKeyFields, freeFromRowTail, ihv hfΓ])
+    (fun {tvars0 ΓK0 ΓR0 Γ0 _ _ s _ _} _ hlk _ _ ihr _ hfΓ => by
+      have hr := ihr hfΓ
+      cases s with
+      | mk es tl ord =>
+        simp [freeFrom, freeFromSchema] at hr
+        exact freeFrom_of_lookupColKey hr.1 hlk)
+    (fun _ _ ihr _ hfΓ => by
+      have hr := ihr hfΓ
+      simpa [freeFrom, freeFromSchema, freeFromKeyFields, freeFromRowTail] using hr)
+    (fun _ _ _ _ _ => rfl)
+    (fun _ _ _ => rfl)
+    (fun _ _ _ _ _ => rfl)
+    (fun _ _ _ hfc _ _ _ _ => by
+      simp [freeFrom, freeFromSchema, freeFromRowTail, freeFromKeyFields_zip_lit hfc])
+    (fun _ hfv _ _ ihc hfΓ => by
+      have hc := ihc hfΓ
+      simp [freeFrom] at hc
+      simp [freeFrom, freeFromSchema, freeFromKeyFields, freeFromRowTail, hc, hfv])
+    (fun _ hfv _ _ _ _ => by
+      simp [freeFrom, freeFromSchema, freeFromKeyFields, freeFromRowTail, hfv])
+    (fun {tvars0 ΓK0 ΓR0 Γ0 _ s} _ ihr hfΓ => by
+      have hr := ihr hfΓ
+      cases s
+      exact hr)
+    (fun _ _ _ => rfl)
+    (fun _ _ _ => rfl)
+    (fun _ _ _ _ _ => rfl)
+    (fun {tvars0 ΓK0 ΓR0 Γ0 _ _ s} _ _ iht _ hfΓ => by
+      have ht := iht hfΓ
+      cases s
+      exact ht)
+    (fun {tvars0 ΓK0 ΓR0 Γ0 _ _ _ s _ _} _ hlk _ _ _ iht _ _ hfΓ => by
+      have ht := iht hfΓ
+      cases s with
+      | mk es tl ord =>
+        simp [freeFrom, freeFromSchema] at ht
+        exact freeFrom_of_lookupColKey ht.1 hlk)
+    (fun _ _ _ iht _ _ hfΓ => by
+      have ht := iht hfΓ
+      simpa [freeFrom, freeFromSchema, freeFromKeyFields, freeFromRowTail] using ht)
+    (fun _ _ _ iht _ _ hfΓ => by
+      have ht := iht hfΓ
+      simpa [freeFrom, freeFromSchema, freeFromKeyFields, freeFromRowTail] using ht)
+    (fun _ _ iht _ hfΓ => by
+      have ht := iht hfΓ
+      simpa [freeFrom, freeFromSchema] using ht)
+    (fun _ iht hfΓ => iht hfΓ)
+    (fun _ _ iht _ hfΓ => iht hfΓ)
+    (fun _ _ iht _ hfΓ => iht hfΓ)
+    (fun {tvars0 ΓK0 ΓR0 Γ0 _ _ s1 es2 ord2} _ _ _ _ _ ih1 ih2 hfΓ => by
+      have h1 := ih1 hfΓ
+      have h2 := ih2 hfΓ
+      cases s1 with
+      | mk es1 tl1 ord1 =>
+        simp [freeFrom, freeFromSchema, freeFromRowTail] at h1 h2 ⊢
+        exact ⟨freeFromKeyFields_append h1.1 h2, h1.2⟩)
+    (fun _ _ _ ih1 _ hfΓ => ih1 hfΓ)
+    (fun {tvars0 ΓK0 ΓR0 Γ0 _ _ _ s k kv vTy ordv} _ _ _ _ _ _ iht _ ihv hfΓ => by
+      have ht := iht hfΓ
+      have hv := ihv hfΓ
+      cases s with
+      | mk es tl ord =>
+        simp [freeFrom, freeFromSchema, freeFromKeyFields, freeFromRowTail] at ht hv ⊢
+        exact ⟨freeFromKeyFields_replaceCol hv.2 ht.1, ht.2⟩)
+    (fun _ _ _ _ _ iht _ _ hfΓ => iht hfΓ)
+    (fun {tvars0 ΓK0 ΓR0 Γ0 _ _ s k} _ _ _ _ iht _ hfΓ => by
+      have ht := iht hfΓ
+      cases s with
+      | mk es tl ord =>
+        simp [freeFrom, freeFromSchema] at ht ⊢
+        exact ⟨freeFromKeyFields_dropCol ht.1, ht.2⟩)
+    (fun _ _ _ _ iht _ hfΓ => iht hfΓ)
+    (fun {tvars0 ΓK0 ΓR0 Γ0 _ _ _ s kOld kNew} _ _ _ _ _ _ iht _ ihn hfΓ => by
+      have ht := iht hfΓ
+      have hn := ihn hfΓ
+      cases s with
+      | mk es tl ord =>
+        simp [freeFrom, freeFromSchema] at ht hn ⊢
+        exact ⟨freeFromKeyFields_renameCol hn ht.1, ht.2⟩)
+    (fun _ _ _ _ _ iht _ _ hfΓ => iht hfΓ)
+    (fun {tvars0 ΓK0 ΓR0 Γ0 _ _ s ks outEs} _ _ _ hsel _ _ iht ihcs hfΓ => by
+      have ht := iht hfΓ
+      cases s with
+      | mk es tl ord =>
+        simp [freeFrom, freeFromSchema, freeFromRowTail] at ht ⊢
+        exact freeFromKeyFields_selectLookup ht.1 (ihcs hfΓ) hsel)
+    (fun _ _ _ _ _ iht _ hfΓ => iht hfΓ)
+    (fun _ _ _ _ hfa _ _ _ _ => freeFromVars_zip hfa)
+    (fun _ _ _ _ _ _ hfr _ _ _ _ _ _ => hfr)
+    (fun _ _ _ _ _ _ hfr _ _ _ _ _ _ _ => hfr)
+    (fun _ _ _ _ => rfl)
+    (fun _ _ _ _ _ => rfl)
+    (fun _ _ ihf _ hfΓ => by
+      have hf := ihf hfΓ
+      simp [freeFrom] at hf
+      exact hf.2)
+    (fun {tvars0 ΓK0 ΓR0 _ p _ paramTys retTy} hδ _ _ _ => by
+      have hc : freeFrom 0 0 0 retTy = true := by
+        cases p <;> cases hδ <;> rfl
+      exact freeFrom_of_closed hc)
+    (fun _ hft _ _ _ ihb hfΓ => ihb (by simp [freeFromList, hft, hfΓ]))
+    (fun _ _ _ _ iht _ hfΓ => iht hfΓ)
+    (fun _ _ _ ih2 hfΓ => ih2 hfΓ)
+    (fun _ hft _ _ _ => hft)
+    (fun _ _ _ => rfl)
+    (fun _ hft _ _ _ => hft)
+    (fun _ => rfl)
+    (fun _ _ ihe ihts hfΓ => by simp [freeFromList, ihe hfΓ, ihts hfΓ])
+    (fun _ => rfl)
+    (fun _ _ ihe ihfs hfΓ => by simp [freeFromFields, ihe hfΓ, ihfs hfΓ])
+    trivial
+    (fun _ _ _ _ => trivial)
+    (fun _ => rfl)
+    (fun _ _ ihe ihks hfΓ => by
+      have he := ihe hfΓ
+      simp [freeFrom] at he
+      simp [freeColKeyList, he, ihks hfΓ])
+    trivial
+    (fun _ _ _ _ _ => trivial)
+    trivial
+    (fun _ _ _ _ _ => trivial)
+    h
+
 
 def WfDefs (Δ : Adts) (D : Defs) : Prop :=
   ∀ d ∈ D,
     isVal d.body = true ∧
-    tvarFreeFrom 0 d.ty = true ∧
-    WfTy Δ 0 d.ty = true ∧
-    HasType Δ D 0 [] d.body d.ty
+    freeFrom 0 0 0 d.ty = true ∧
+    WfTy Δ 0 [] [] d.ty = true ∧
+    HasType Δ D 0 [] [] [] d.body d.ty
 
 def WfProgram (p : Program) : Prop :=
   WfAdts p.adts ∧
   WfDefs p.adts p.defs ∧
-  HasType p.adts p.defs 0 [] p.main p.mainTy
+  freeFrom 0 0 0 p.mainTy = true ∧
+  WfTy p.adts 0 [] [] p.mainTy = true ∧
+  HasType p.adts p.defs 0 [] [] [] p.main p.mainTy
 
 end StaticPyret

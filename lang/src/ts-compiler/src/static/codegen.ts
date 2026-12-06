@@ -32,9 +32,13 @@ function canSuspend(e: Expr): boolean {
     case 'meth-val':
       return false;
     case 'ty-lam':
+    case 'key-lam':
+    case 'row-lam':
       return canSuspend(e.body);
     case 'sub':
     case 'ty-app':
+    case 'key-app':
+    case 'row-app':
     case 'fold':
     case 'unfold':
     case 'get-field':
@@ -48,6 +52,51 @@ function canSuspend(e: Expr): boolean {
       return canSuspend(e.tup);
     case 'record':
       return e.fields.some((f) => canSuspend(f.expr));
+    case 'rec-extend':
+      return canSuspend(e.base) || e.updates.some((f) => canSuspend(f.expr));
+    case 'row-lit':
+      return e.fields.some((f) => canSuspend(f.expr));
+    case 'row-lit1':
+      return canSuspend(e.col) || canSuspend(e.val);
+    case 'row-get':
+    case 'row-has':
+      return canSuspend(e.row) || canSuspend(e.col);
+    case 'row-col-count':
+      return canSuspend(e.row);
+    case 'row-col-name-n':
+      return canSuspend(e.row) || canSuspend(e.idx);
+    case 'table-lit':
+      return e.rows.some((r) => r.some(canSuspend));
+    case 'table-empty1':
+      return canSuspend(e.col);
+    case 'table-empty-from-row':
+      return canSuspend(e.row);
+    case 'table-len':
+    case 'table-col-count':
+    case 'table-empty':
+      return canSuspend(e.tbl);
+    case 'table-col-name-n':
+    case 'table-row-n':
+      return canSuspend(e.tbl) || canSuspend(e.idx);
+    case 'table-cell':
+      return canSuspend(e.tbl) || canSuspend(e.rowIdx) || canSuspend(e.col);
+    case 'table-cell-index':
+      return canSuspend(e.tbl) || canSuspend(e.rowIdx) || canSuspend(e.colIdx);
+    case 'table-row':
+      return canSuspend(e.tbl) || e.args.some(canSuspend);
+    case 'table-add-row':
+      return canSuspend(e.tbl) || canSuspend(e.row);
+    case 'table-stack':
+    case 'table-hconcat':
+      return canSuspend(e.t1) || canSuspend(e.t2);
+    case 'table-replace-col':
+      return canSuspend(e.tbl) || canSuspend(e.col) || canSuspend(e.valsTbl);
+    case 'table-drop':
+      return canSuspend(e.tbl) || canSuspend(e.col);
+    case 'table-rename':
+      return canSuspend(e.tbl) || canSuspend(e.oldCol) || canSuspend(e.newCol);
+    case 'table-select':
+      return canSuspend(e.tbl) || e.cols.some(canSuspend);
     case 'adt-ctor':
       return e.args.some(canSuspend);
     case 'cases':
@@ -82,10 +131,14 @@ function collectFreeBvars(e: Expr, depth: number, adts: readonly AdtDecl[], out:
     case 'lit':
       break;
     case 'ty-lam':
+    case 'key-lam':
+    case 'row-lam':
       collectFreeBvars(e.body, depth, adts, out);
       break;
     case 'sub':
     case 'ty-app':
+    case 'key-app':
+    case 'row-app':
     case 'fold':
     case 'unfold':
     case 'get-field':
@@ -101,7 +154,88 @@ function collectFreeBvars(e: Expr, depth: number, adts: readonly AdtDecl[], out:
       collectFreeBvars(e.tup, depth, adts, out);
       break;
     case 'record':
+    case 'row-lit':
       for (const f of e.fields) collectFreeBvars(f.expr, depth, adts, out);
+      break;
+    case 'rec-extend':
+      collectFreeBvars(e.base, depth, adts, out);
+      for (const f of e.updates) collectFreeBvars(f.expr, depth, adts, out);
+      break;
+    case 'row-lit1':
+      collectFreeBvars(e.col, depth, adts, out);
+      collectFreeBvars(e.val, depth, adts, out);
+      break;
+    case 'row-get':
+    case 'row-has':
+      collectFreeBvars(e.row, depth, adts, out);
+      collectFreeBvars(e.col, depth, adts, out);
+      break;
+    case 'row-col-count':
+    case 'table-empty-from-row':
+      collectFreeBvars(e.row, depth, adts, out);
+      break;
+    case 'row-col-name-n':
+      collectFreeBvars(e.row, depth, adts, out);
+      collectFreeBvars(e.idx, depth, adts, out);
+      break;
+    case 'table-lit':
+      for (const r of e.rows) {
+        for (const c of r) collectFreeBvars(c, depth, adts, out);
+      }
+      break;
+    case 'table-empty1':
+      collectFreeBvars(e.col, depth, adts, out);
+      break;
+    case 'table-len':
+    case 'table-col-count':
+    case 'table-empty':
+      collectFreeBvars(e.tbl, depth, adts, out);
+      break;
+    case 'table-col-name-n':
+    case 'table-row-n':
+      collectFreeBvars(e.tbl, depth, adts, out);
+      collectFreeBvars(e.idx, depth, adts, out);
+      break;
+    case 'table-cell':
+      collectFreeBvars(e.tbl, depth, adts, out);
+      collectFreeBvars(e.rowIdx, depth, adts, out);
+      collectFreeBvars(e.col, depth, adts, out);
+      break;
+    case 'table-cell-index':
+      collectFreeBvars(e.tbl, depth, adts, out);
+      collectFreeBvars(e.rowIdx, depth, adts, out);
+      collectFreeBvars(e.colIdx, depth, adts, out);
+      break;
+    case 'table-row':
+      collectFreeBvars(e.tbl, depth, adts, out);
+      for (const a of e.args) collectFreeBvars(a, depth, adts, out);
+      break;
+    case 'table-add-row':
+      collectFreeBvars(e.tbl, depth, adts, out);
+      collectFreeBvars(e.row, depth, adts, out);
+      break;
+    case 'table-stack':
+    case 'table-hconcat':
+      collectFreeBvars(e.t1, depth, adts, out);
+      collectFreeBvars(e.t2, depth, adts, out);
+      break;
+    case 'table-replace-col':
+      collectFreeBvars(e.tbl, depth, adts, out);
+      collectFreeBvars(e.col, depth, adts, out);
+      collectFreeBvars(e.valsTbl, depth, adts, out);
+      break;
+    case 'table-drop':
+      collectFreeBvars(e.tbl, depth, adts, out);
+      collectFreeBvars(e.col, depth, adts, out);
+      break;
+    case 'table-rename':
+      collectFreeBvars(e.tbl, depth, adts, out);
+      collectFreeBvars(e.oldCol, depth, adts, out);
+      collectFreeBvars(e.newCol, depth, adts, out);
+      break;
+    case 'table-select':
+      collectFreeBvars(e.tbl, depth, adts, out);
+      for (const c of e.cols) collectFreeBvars(c, depth, adts, out);
       break;
     case 'adt-ctor':
       for (const a of e.args) collectFreeBvars(a, depth, adts, out);
@@ -236,10 +370,14 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
       switch (e.tag) {
         case 'sub':
         case 'ty-app':
+        case 'key-app':
+        case 'row-app':
         case 'fold':
         case 'unfold':
           return lowerInto(e.expr, env, inlineBuf);
         case 'ty-lam':
+        case 'key-lam':
+        case 'row-lam':
           return lowerInto(e.body, env, inlineBuf);
         case 'bvar':
           return env[e.idx];
@@ -306,10 +444,191 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
           push({ tag: 'assign', lhs: slot, rhs: `$rt.mkRecord([${fieldPairs.join(', ')}])` });
           return slot;
         }
+        case 'rec-extend': {
+          const baseAtom = lowerInto(e.base, env, inlineBuf);
+          const updatePairs = e.updates.map((f) => {
+            const fAtom = lowerInto(f.expr, env, inlineBuf);
+            return `[${escapeJsString(f.name)}, ${fAtom}]`;
+          });
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.recExtend(${baseAtom}, [${updatePairs.join(', ')}])` });
+          return slot;
+        }
         case 'get-field': {
           const objAtom = lowerInto(e.expr, env, inlineBuf);
           const slot = allocLocal();
           push({ tag: 'assign', lhs: slot, rhs: `$rt.getField(${objAtom}, ${escapeJsString(e.field)})` });
+          return slot;
+        }
+        case 'row-lit': {
+          const fieldPairs = e.fields.map((f) => {
+            const fAtom = lowerInto(f.expr, env, inlineBuf);
+            return `[${escapeJsString(f.name)}, ${fAtom}]`;
+          });
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.mkRow([${fieldPairs.join(', ')}])` });
+          return slot;
+        }
+        case 'row-lit1': {
+          const colAtom = lowerInto(e.col, env, inlineBuf);
+          const valAtom = lowerInto(e.val, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.mkRow1(${colAtom}, ${valAtom})` });
+          return slot;
+        }
+        case 'row-get': {
+          const rowAtom = lowerInto(e.row, env, inlineBuf);
+          const colAtom = lowerInto(e.col, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.rowGet(${rowAtom}, ${colAtom})` });
+          return slot;
+        }
+        case 'row-has': {
+          const rowAtom = lowerInto(e.row, env, inlineBuf);
+          const colAtom = lowerInto(e.col, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.rowHas(${rowAtom}, ${colAtom})` });
+          return slot;
+        }
+        case 'row-col-count': {
+          const rowAtom = lowerInto(e.row, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.rowColCount(${rowAtom})` });
+          return slot;
+        }
+        case 'row-col-name-n': {
+          const rowAtom = lowerInto(e.row, env, inlineBuf);
+          const idxAtom = lowerInto(e.idx, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.rowColNameN(${rowAtom}, ${idxAtom})` });
+          return slot;
+        }
+        case 'table-lit': {
+          const colJs = `[${e.cols.map(escapeJsString).join(', ')}]`;
+          const rowArrays = e.rows.map((r) => {
+            const cellAtoms = r.map((c) => lowerInto(c, env, inlineBuf));
+            return `[${cellAtoms.join(', ')}]`;
+          });
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.mkTable(${colJs}, [${rowArrays.join(', ')}])` });
+          return slot;
+        }
+        case 'table-empty1': {
+          const colAtom = lowerInto(e.col, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.tableEmpty1(${colAtom})` });
+          return slot;
+        }
+        case 'table-empty-from-row': {
+          const rowAtom = lowerInto(e.row, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.tableEmptyFromRow(${rowAtom})` });
+          return slot;
+        }
+        case 'table-len': {
+          const tblAtom = lowerInto(e.tbl, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.tableLen(${tblAtom})` });
+          return slot;
+        }
+        case 'table-col-count': {
+          const tblAtom = lowerInto(e.tbl, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.tableColCount(${tblAtom})` });
+          return slot;
+        }
+        case 'table-col-name-n': {
+          const tblAtom = lowerInto(e.tbl, env, inlineBuf);
+          const idxAtom = lowerInto(e.idx, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.tableColNameN(${tblAtom}, ${idxAtom})` });
+          return slot;
+        }
+        case 'table-row-n': {
+          const tblAtom = lowerInto(e.tbl, env, inlineBuf);
+          const idxAtom = lowerInto(e.idx, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.tableRowN(${tblAtom}, ${idxAtom})` });
+          return slot;
+        }
+        case 'table-cell': {
+          const tblAtom = lowerInto(e.tbl, env, inlineBuf);
+          const rIdxAtom = lowerInto(e.rowIdx, env, inlineBuf);
+          const colAtom = lowerInto(e.col, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.tableCell(${tblAtom}, ${rIdxAtom}, ${colAtom})` });
+          return slot;
+        }
+        case 'table-cell-index': {
+          const tblAtom = lowerInto(e.tbl, env, inlineBuf);
+          const rIdxAtom = lowerInto(e.rowIdx, env, inlineBuf);
+          const cIdxAtom = lowerInto(e.colIdx, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.tableCellIndex(${tblAtom}, ${rIdxAtom}, ${cIdxAtom})` });
+          return slot;
+        }
+        case 'table-row': {
+          const tblAtom = lowerInto(e.tbl, env, inlineBuf);
+          const argAtoms = e.args.map((a) => lowerInto(a, env, inlineBuf));
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.tableRow(${tblAtom}, [${argAtoms.join(', ')}])` });
+          return slot;
+        }
+        case 'table-empty': {
+          const tblAtom = lowerInto(e.tbl, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.tableEmpty(${tblAtom})` });
+          return slot;
+        }
+        case 'table-add-row': {
+          const tblAtom = lowerInto(e.tbl, env, inlineBuf);
+          const rowAtom = lowerInto(e.row, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.tableAddRow(${tblAtom}, ${rowAtom})` });
+          return slot;
+        }
+        case 'table-stack': {
+          const t1Atom = lowerInto(e.t1, env, inlineBuf);
+          const t2Atom = lowerInto(e.t2, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.tableStack(${t1Atom}, ${t2Atom})` });
+          return slot;
+        }
+        case 'table-hconcat': {
+          const t1Atom = lowerInto(e.t1, env, inlineBuf);
+          const t2Atom = lowerInto(e.t2, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.tableHConcat(${t1Atom}, ${t2Atom})` });
+          return slot;
+        }
+        case 'table-replace-col': {
+          const tblAtom = lowerInto(e.tbl, env, inlineBuf);
+          const colAtom = lowerInto(e.col, env, inlineBuf);
+          const vtAtom = lowerInto(e.valsTbl, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.tableReplaceCol(${tblAtom}, ${colAtom}, ${vtAtom})` });
+          return slot;
+        }
+        case 'table-drop': {
+          const tblAtom = lowerInto(e.tbl, env, inlineBuf);
+          const colAtom = lowerInto(e.col, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.tableDrop(${tblAtom}, ${colAtom})` });
+          return slot;
+        }
+        case 'table-rename': {
+          const tblAtom = lowerInto(e.tbl, env, inlineBuf);
+          const oldAtom = lowerInto(e.oldCol, env, inlineBuf);
+          const newAtom = lowerInto(e.newCol, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.tableRename(${tblAtom}, ${oldAtom}, ${newAtom})` });
+          return slot;
+        }
+        case 'table-select': {
+          const tblAtom = lowerInto(e.tbl, env, inlineBuf);
+          const colAtoms = e.cols.map((c) => lowerInto(c, env, inlineBuf));
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.tableSelect(${tblAtom}, [${colAtoms.join(', ')}])` });
           return slot;
         }
         case 'adt-ctor': {
@@ -756,10 +1075,10 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
   }
 
   function compileClosedValueExpr(e: Expr, defIdx: number): string {
-    if (e.tag === 'sub' || e.tag === 'ty-app' || e.tag === 'fold' || e.tag === 'unfold') {
+    if (e.tag === 'sub' || e.tag === 'ty-app' || e.tag === 'key-app' || e.tag === 'row-app' || e.tag === 'fold' || e.tag === 'unfold') {
       return compileClosedValueExpr(e.expr, defIdx);
     }
-    if (e.tag === 'ty-lam') {
+    if (e.tag === 'ty-lam' || e.tag === 'key-lam' || e.tag === 'row-lam') {
       return compileClosedValueExpr(e.body, defIdx);
     }
     if (e.tag === 'lam') {

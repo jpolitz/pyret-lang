@@ -4,6 +4,7 @@ provide-types *
 include option
 include either
 include lists
+include tables
 
 fun string-to-number(s :: String) -> Option<Number>:
   if string-is-number(s):

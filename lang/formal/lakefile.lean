@@ -8,5 +8,6 @@ package «static-pyret» where
 lean_lib «StaticPyret» where
   roots := #[`StaticPyret]
 
+@[default_target]
 lean_exe «sp-cli» where
   root := `Main

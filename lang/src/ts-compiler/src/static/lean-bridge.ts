@@ -191,6 +191,31 @@ export function canonicalValuesMatch(va: CanonicalValue, vb: CanonicalValue): bo
       }
       return true;
     }
+    case 'row': {
+      const rb = vb as typeof va;
+      if (va.fields.length !== rb.fields.length) return false;
+      for (let i = 0; i < va.fields.length; i++) {
+        if (va.fields[i].name !== rb.fields[i].name) return false;
+        if (!canonicalValuesMatch(va.fields[i].val, rb.fields[i].val)) return false;
+      }
+      return true;
+    }
+    case 'table': {
+      const tb = vb as typeof va;
+      if (va.cols.length !== tb.cols.length || va.rows.length !== tb.rows.length) return false;
+      for (let i = 0; i < va.cols.length; i++) {
+        if (va.cols[i] !== tb.cols[i]) return false;
+      }
+      for (let r = 0; r < va.rows.length; r++) {
+        const ra = va.rows[r];
+        const rb = tb.rows[r];
+        if (ra.length !== rb.length) return false;
+        for (let c = 0; c < ra.length; c++) {
+          if (!canonicalValuesMatch(ra[c], rb[c])) return false;
+        }
+      }
+      return true;
+    }
     case 'adt': {
       const ab = vb as typeof va;
       if (va.adtId !== ab.adtId || va.varIdx !== ab.varIdx || va.fields.length !== ab.fields.length) return false;

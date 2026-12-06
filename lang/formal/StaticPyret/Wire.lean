@@ -56,6 +56,7 @@ private def scanString (bs : ByteArray) : Nat → ByteArray → Nat → Option (
           if esc == 34 then scanString bs fuel (acc.push 34) (i + 2)
           else if esc == 92 then scanString bs fuel (acc.push 92) (i + 2)
           else if esc == 110 then scanString bs fuel (acc.push 10) (i + 2)
+          else if esc == 13 then scanString bs fuel (acc.push 13) (i + 2)
           else if esc == 114 then scanString bs fuel (acc.push 13) (i + 2)
           else if esc == 116 then scanString bs fuel (acc.push 9) (i + 2)
           else if esc == 117 then
@@ -240,9 +241,48 @@ def decodeVariance : SExp → Option Variance
   | .atom "bivar" => some .bivar
   | _ => none
 
+def decodeColKey : SExp → Option ColKey
+  | .list [.atom "klit", .str s] => some (.lit s)
+  | .list [.atom "kvar", .atom i] => do
+    let idx ← parseNatDec? i
+    pure (.kvar idx)
+  | _ => none
+
+def decodeBoolAtom : SExp → Option Bool
+  | .atom "true" => some true
+  | .atom "false" => some false
+  | _ => none
+
+mutual
+partial def decodeRowTail : SExp → Option RowTail
+  | .atom "rclosed" => some .closed
+  | .list [.atom "rslush", t] => do
+    let ty ← decodeTy t
+    pure (.slush ty)
+  | .list [.atom "rvar", .atom i] => do
+    let idx ← parseNatDec? i
+    pure (.rvar idx)
+  | _ => none
+
+partial def decodeSchema : SExp → Option Schema
+  | .list [.atom "schema", .list es, tlS, ordS] => do
+    let entries ← mapOpt (fun
+      | .list [kS, tS] => do
+        let k ← decodeColKey kS
+        let t ← decodeTy tS
+        pure (k, t)
+      | _ => none) es
+    let tl ← decodeRowTail tlS
+    let ord ← decodeBoolAtom ordS
+    pure (.mk entries tl ord)
+  | _ => none
+
 partial def decodeTy : SExp → Option Ty
   | .atom "num" => some .num
   | .atom "str" => some .str
+  | .list [.atom "sing-str", kS] => do
+    let k ← decodeColKey kS
+    pure (.singStr k)
   | .atom "bool" => some .bool
   | .atom "nothing" => some .nothing
   | .atom "top" => some .top
@@ -262,6 +302,14 @@ partial def decodeTy : SExp → Option Ty
   | .list [.atom "forall", b] => do
     let body ← decodeTy b
     pure (.forall_ body)
+  | .list [.atom "forall-key", .list avS, b] => do
+    let avoid ← mapOpt decodeColKey avS
+    let body ← decodeTy b
+    pure (.forallKey avoid body)
+  | .list [.atom "forall-row", .list avS, b] => do
+    let avoid ← mapOpt decodeColKey avS
+    let body ← decodeTy b
+    pure (.forallRow avoid body)
   | .list [.atom "mu", b] => do
     let body ← decodeTy b
     pure (.mu body)
@@ -275,6 +323,15 @@ partial def decodeTy : SExp → Option Ty
         pure (k, ty)
       | _ => none) fs
     pure (.record fields)
+  | .list [.atom "open-rec", sS] => do
+    let s ← decodeSchema sS
+    pure (.openRec s)
+  | .list [.atom "table", sS] => do
+    let s ← decodeSchema sS
+    pure (.table s)
+  | .list [.atom "row", sS] => do
+    let s ← decodeSchema sS
+    pure (.row s)
   | .list [.atom "data", .atom idS, .list as_] => do
     let id ← parseNatDec? idS
     let args ← mapOpt (fun
@@ -289,6 +346,31 @@ partial def decodeTy : SExp → Option Ty
     let b ← decodeTy t2
     pure (.union a b)
   | _ => none
+end
+
+def decodePolyBinder : SExp → Option PolyBinder
+  | .atom "pb-ty" => some .ty
+  | .list [.atom "pb-key", .list avS] => do
+    let av ← mapOpt decodeColKey avS
+    pure (.key av)
+  | .list [.atom "pb-row", .list avS] => do
+    let av ← mapOpt decodeColKey avS
+    pure (.row av)
+  | _ => none
+
+def decodePolyArg : SExp → Option PolyArg
+  | .list [.atom "pa-ty", tS] => do
+    let t ← decodeTy tS
+    pure (.ty t)
+  | .list [.atom "pa-key", kS] => do
+    let k ← decodeColKey kS
+    pure (.key k)
+  | .list [.atom "pa-row", sS] => do
+    let s ← decodeSchema sS
+    pure (.row s)
+  | tS => do
+    let t ← decodeTy tS
+    pure (.ty t)
 
 def decodeNumVal : SExp → Option NumVal
   | .list [.atom "exact", .atom ns, .atom ds] => do
@@ -311,16 +393,21 @@ def decodeLit : SExp → Option Lit
   | .list [.atom "lnothing"] => some .nothing
   | _ => none
 
-private def decodeSigEntry : SExp → Option (Nat × List Ty × Ty)
+private def decodeSigEntry : SExp → Option RecSig
   | .list [.atom arS, .list ps, r] => do
     let ar ← parseNatDec? arS
     let dom ← mapOpt decodeTy ps
     let cod ← decodeTy r
-    pure (ar, dom, cod)
+    pure (List.replicate ar .ty, dom, cod)
+  | .list [.list pbsS, .list ps, r] => do
+    let pbs ← mapOpt decodePolyBinder pbsS
+    let dom ← mapOpt decodeTy ps
+    let cod ← decodeTy r
+    pure (pbs, dom, cod)
   | .list [.list ps, r] => do
     let dom ← mapOpt decodeTy ps
     let cod ← decodeTy r
-    pure (0, dom, cod)
+    pure ([], dom, cod)
   | _ => none
 
 private def decodeOptAlloc : SExp → Option (Option Nat)
@@ -329,6 +416,9 @@ private def decodeOptAlloc : SExp → Option (Option Nat)
     let n ← parseNatDec? i
     pure (some n)
   | _ => none
+
+private def decodeStrList : List SExp → Option (List String) :=
+  mapOpt (fun | .str s => some s | _ => none)
 
 partial def decodeExpr : SExp → Option Expr
   | .list [.atom "bvar", .atom i] => do
@@ -348,8 +438,8 @@ partial def decodeExpr : SExp → Option Expr
     let sig ← mapOpt decodeSigEntry sigs
     let bodies ← mapOpt decodeExpr bs
     let idx ← parseNatDec? idxS
-    let ts ← mapOpt decodeTy targs
-    pure (.recLam sig bodies idx ts)
+    let pas ← mapOpt decodePolyArg targs
+    pure (.recLam sig bodies idx pas)
   | .list [.atom "rec-lam", .list sigs, .list bs, .atom idxS] => do
     let sig ← mapOpt decodeSigEntry sigs
     let bodies ← mapOpt decodeExpr bs
@@ -372,6 +462,22 @@ partial def decodeExpr : SExp → Option Expr
     let ev ← decodeExpr e
     let ty ← decodeTy t
     pure (.tyApp ev ty)
+  | .list [.atom "key-lam", .list avS, body] => do
+    let av ← mapOpt decodeColKey avS
+    let b ← decodeExpr body
+    pure (.keyLam av b)
+  | .list [.atom "key-app", e, kS] => do
+    let ev ← decodeExpr e
+    let k ← decodeColKey kS
+    pure (.keyApp ev k)
+  | .list [.atom "row-lam", .list avS, body] => do
+    let av ← mapOpt decodeColKey avS
+    let b ← decodeExpr body
+    pure (.rowLam av b)
+  | .list [.atom "row-app", e, sS] => do
+    let ev ← decodeExpr e
+    let s ← decodeSchema sS
+    pure (.rowApp ev s)
   | .list [.atom "fold", t, e] => do
     let ty ← decodeTy t
     let ev ← decodeExpr e
@@ -395,9 +501,120 @@ partial def decodeExpr : SExp → Option Expr
         pure (k, ev)
       | _ => none) fs
     pure (.record alloc fields)
+  | .list [.atom "rec-extend", baseS, .list fs] => do
+    let base ← decodeExpr baseS
+    let updates ← mapOpt (fun
+      | .list [.str k, v] => do
+        let ev ← decodeExpr v
+        pure (k, ev)
+      | _ => none) fs
+    pure (.recExtend base updates)
   | .list [.atom "get-field", e, .str k] => do
     let ev ← decodeExpr e
     pure (.getField ev k)
+  | .list [.atom "row-lit", al, .list fs] => do
+    let alloc ← decodeOptAlloc al
+    let fields ← mapOpt (fun
+      | .list [.str k, v] => do
+        let ev ← decodeExpr v
+        pure (k, ev)
+      | _ => none) fs
+    pure (.rowLit alloc fields)
+  | .list [.atom "row-lit1", cS, vS] => do
+    let c ← decodeExpr cS
+    let v ← decodeExpr vS
+    pure (.rowLit1 c v)
+  | .list [.atom "row-get", rS, cS] => do
+    let r ← decodeExpr rS
+    let c ← decodeExpr cS
+    pure (.rowGet r c)
+  | .list [.atom "row-has", rS, cS] => do
+    let r ← decodeExpr rS
+    let c ← decodeExpr cS
+    pure (.rowHas r c)
+  | .list [.atom "row-col-count", rS] => do
+    let r ← decodeExpr rS
+    pure (.rowColCount r)
+  | .list [.atom "row-col-name-n", rS, iS] => do
+    let r ← decodeExpr rS
+    let i ← decodeExpr iS
+    pure (.rowColNameN r i)
+  | .list [.atom "table-lit", al, .list csS, .list tsS, .list rsS] => do
+    let alloc ← decodeOptAlloc al
+    let cols ← decodeStrList csS
+    let tys ← mapOpt decodeTy tsS
+    let rows ← mapOpt (fun
+      | .list cellS => mapOpt decodeExpr cellS
+      | _ => none) rsS
+    pure (.tableLit alloc cols tys rows)
+  | .list [.atom "table-empty1", cS, tS] => do
+    let c ← decodeExpr cS
+    let t ← decodeTy tS
+    pure (.tableEmpty1 c t)
+  | .list [.atom "table-empty-from-row", rS] => do
+    let r ← decodeExpr rS
+    pure (.tableEmptyFromRow r)
+  | .list [.atom "table-len", tS] => do
+    let t ← decodeExpr tS
+    pure (.tableLen t)
+  | .list [.atom "table-col-count", tS] => do
+    let t ← decodeExpr tS
+    pure (.tableColCount t)
+  | .list [.atom "table-col-name-n", tS, iS] => do
+    let t ← decodeExpr tS
+    let i ← decodeExpr iS
+    pure (.tableColNameN t i)
+  | .list [.atom "table-row-n", tS, iS] => do
+    let t ← decodeExpr tS
+    let i ← decodeExpr iS
+    pure (.tableRowN t i)
+  | .list [.atom "table-cell", tS, iS, cS] => do
+    let t ← decodeExpr tS
+    let i ← decodeExpr iS
+    let c ← decodeExpr cS
+    pure (.tableCell t i c)
+  | .list [.atom "table-cell-index", tS, iS, jS] => do
+    let t ← decodeExpr tS
+    let i ← decodeExpr iS
+    let j ← decodeExpr jS
+    pure (.tableCellIndex t i j)
+  | .list [.atom "table-row", tS, .list asS] => do
+    let t ← decodeExpr tS
+    let as_ ← mapOpt decodeExpr asS
+    pure (.tableRow t as_)
+  | .list [.atom "table-empty", tS] => do
+    let t ← decodeExpr tS
+    pure (.tableEmpty t)
+  | .list [.atom "table-add-row", tS, rS] => do
+    let t ← decodeExpr tS
+    let r ← decodeExpr rS
+    pure (.tableAddRow t r)
+  | .list [.atom "table-stack", t1S, t2S] => do
+    let t1 ← decodeExpr t1S
+    let t2 ← decodeExpr t2S
+    pure (.tableStack t1 t2)
+  | .list [.atom "table-hconcat", t1S, t2S] => do
+    let t1 ← decodeExpr t1S
+    let t2 ← decodeExpr t2S
+    pure (.tableHConcat t1 t2)
+  | .list [.atom "table-replace-col", tS, cS, vtS] => do
+    let t ← decodeExpr tS
+    let c ← decodeExpr cS
+    let vt ← decodeExpr vtS
+    pure (.tableReplaceCol t c vt)
+  | .list [.atom "table-drop", tS, cS] => do
+    let t ← decodeExpr tS
+    let c ← decodeExpr cS
+    pure (.tableDrop t c)
+  | .list [.atom "table-rename", tS, oS, nS] => do
+    let t ← decodeExpr tS
+    let o ← decodeExpr oS
+    let n ← decodeExpr nS
+    pure (.tableRename t o n)
+  | .list [.atom "table-select", tS, .list csS] => do
+    let t ← decodeExpr tS
+    let cs ← mapOpt decodeExpr csS
+    pure (.tableSelect t cs)
   | .list [.atom "adt-ctor", .atom aS, .atom vS, .list ts, al, .list es] => do
     let adtId ← parseNatDec? aS
     let varIdx ← parseNatDec? vS
@@ -529,12 +746,21 @@ partial def encodeValueSummary : Expr → String
   | .recLam _ _ _ _ => "(vfun)"
   | .methVal _ _ _ => "(vmeth)"
   | .tyLam body => encodeValueSummary body
+  | .keyLam _ body => encodeValueSummary body
+  | .rowLam _ body => encodeValueSummary body
   | .fold _ e => encodeValueSummary e
   | .tuple _ es =>
     "(vtuple (" ++ String.intercalate " " (es.map encodeValueSummary) ++ "))"
   | .record _ fs =>
     let pairs := sortEncodedFields (fs.map (fun (k, v) => (k, "(" ++ escapeWireString k ++ " " ++ encodeValueSummary v ++ ")")))
     "(vrec (" ++ String.intercalate " " (pairs.map Prod.snd) ++ "))"
+  | .rowLit _ fs =>
+    let enc := fs.map (fun (k, v) => "(" ++ escapeWireString k ++ " " ++ encodeValueSummary v ++ ")")
+    "(vrow (" ++ String.intercalate " " enc ++ "))"
+  | .tableLit _ cols _ rows =>
+    let encCols := cols.map escapeWireString
+    let encRows := rows.map (fun r => "(" ++ String.intercalate " " (r.map encodeValueSummary) ++ ")")
+    "(vtbl (" ++ String.intercalate " " encCols ++ ") (" ++ String.intercalate " " encRows ++ "))"
   | .adtCtor adtId varIdx _ _ es =>
     "(vadt " ++ toString adtId ++ " " ++ toString varIdx ++ " (" ++ String.intercalate " " (es.map encodeValueSummary) ++ "))"
   | _ => "(vother)"

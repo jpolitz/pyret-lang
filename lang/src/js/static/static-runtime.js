@@ -140,6 +140,14 @@
       return Boolean(v && typeof v.$adt === 'number');
     }
 
+    function isRowVal(v) {
+      return Boolean(v && v.$row === true);
+    }
+
+    function isTableVal(v) {
+      return Boolean(v && v.$table === true);
+    }
+
     function mkTuple(elems) {
       return {
         $tuple: true,
@@ -212,6 +220,402 @@
         return bindMethodToSelf(val, obj);
       }
       return val;
+    }
+
+    function recExtend(baseVal, updates) {
+      if (!baseVal || baseVal.$record !== true) {
+        throw new StaticPyretError('domain-error', 'Record extension requires a record');
+      }
+      const updDict = Object.create(null);
+      const updKeys = new Array(updates.length);
+      for (let i = 0; i < updates.length; i++) {
+        const uk = updates[i][0];
+        if (Object.prototype.hasOwnProperty.call(updDict, uk)) {
+          throw new StaticPyretError('domain-error', 'Duplicate field in record extension: ' + uk);
+        }
+        updKeys[i] = uk;
+        updDict[uk] = updates[i][1];
+      }
+      const newDict = Object.create(null);
+      const newKeys = [];
+      for (let i = 0; i < baseVal.keys.length; i++) {
+        const bk = baseVal.keys[i];
+        newKeys.push(bk);
+        if (Object.prototype.hasOwnProperty.call(updDict, bk)) {
+          newDict[bk] = updDict[bk];
+        } else {
+          const orig = baseVal.dict[bk];
+          newDict[bk] = isMethVal(orig) ? bindMethodToSelf(orig, baseVal) : orig;
+        }
+      }
+      for (let i = 0; i < updKeys.length; i++) {
+        const uk = updKeys[i];
+        if (!Object.prototype.hasOwnProperty.call(baseVal.dict, uk)) {
+          newKeys.push(uk);
+          newDict[uk] = updDict[uk];
+        }
+      }
+      return {
+        $record: true,
+        $id: nextAllocId++,
+        keys: newKeys,
+        dict: newDict,
+      };
+    }
+
+    function toExactIndex(v, who) {
+      if (!isNum(v) || !jsnums.isInteger(v) || jsnums.isRoughnum(v)) {
+        throw new StaticPyretError('domain-error', who + ': expected an exact integer index');
+      }
+      if (jsnums.lessThan(v, -9000000000000000, errbacks) || jsnums.greaterThan(v, 9000000000000000, errbacks)) {
+        throw new StaticPyretError('index-out-of-bounds', who + ': index out of bounds');
+      }
+      return jsnums.toFixnum(v, errbacks);
+    }
+
+    function mkRowFromColsVals(cols, vals) {
+      const dict = Object.create(null);
+      for (let i = 0; i < cols.length; i++) {
+        const c = cols[i];
+        if (typeof c !== 'string' || Object.prototype.hasOwnProperty.call(dict, c)) {
+          throw new StaticPyretError('domain-error', 'Invalid or duplicate row column: ' + String(c));
+        }
+        dict[c] = vals[i];
+      }
+      return {
+        $row: true,
+        $id: nextAllocId++,
+        cols: cols,
+        vals: vals,
+        dict: dict,
+      };
+    }
+
+    function mkRow(entries) {
+      const cols = new Array(entries.length);
+      const vals = new Array(entries.length);
+      for (let i = 0; i < entries.length; i++) {
+        cols[i] = entries[i][0];
+        vals[i] = entries[i][1];
+      }
+      return mkRowFromColsVals(cols, vals);
+    }
+
+    function mkRow1(col, val) {
+      if (typeof col !== 'string') {
+        throw new StaticPyretError('domain-error', 'row-lit1: column name must be a string');
+      }
+      return mkRowFromColsVals([col], [val]);
+    }
+
+    function rowGet(row, col) {
+      if (!isRowVal(row) || typeof col !== 'string') {
+        throw new StaticPyretError('domain-error', 'row-get: invalid row or column name');
+      }
+      if (!Object.prototype.hasOwnProperty.call(row.dict, col)) {
+        throw new StaticPyretError('field-not-found', 'Row does not have column: ' + col);
+      }
+      return row.dict[col];
+    }
+
+    function rowHas(row, col) {
+      if (!isRowVal(row) || typeof col !== 'string') {
+        throw new StaticPyretError('domain-error', 'row-has: invalid row or column name');
+      }
+      return Object.prototype.hasOwnProperty.call(row.dict, col);
+    }
+
+    function rowColCount(row) {
+      if (!isRowVal(row)) {
+        throw new StaticPyretError('domain-error', 'row-col-count: expected a Row');
+      }
+      return row.cols.length;
+    }
+
+    function rowColNameN(row, idx) {
+      if (!isRowVal(row)) {
+        throw new StaticPyretError('domain-error', 'row-col-name-n: expected a Row');
+      }
+      const i = toExactIndex(idx, 'row-col-name-n');
+      if (i < 0 || i >= row.cols.length) {
+        throw new StaticPyretError('index-out-of-bounds', 'row-col-name-n: column index out of bounds');
+      }
+      return row.cols[i];
+    }
+
+    function mkTable(cols, rows) {
+      const index = Object.create(null);
+      for (let c = 0; c < cols.length; c++) {
+        const cn = cols[c];
+        if (typeof cn !== 'string' || Object.prototype.hasOwnProperty.call(index, cn)) {
+          throw new StaticPyretError('domain-error', 'Invalid or duplicate table column: ' + String(cn));
+        }
+        index[cn] = c;
+      }
+      const finalRows = new Array(rows.length);
+      for (let r = 0; r < rows.length; r++) {
+        if (rows[r].length !== cols.length) {
+          throw new StaticPyretError('domain-error', 'Table row width mismatch');
+        }
+        finalRows[r] = rows[r];
+      }
+      return {
+        $table: true,
+        $id: nextAllocId++,
+        cols: cols,
+        index: index,
+        rows: finalRows,
+      };
+    }
+
+    function tableEmpty1(col) {
+      if (typeof col !== 'string') {
+        throw new StaticPyretError('domain-error', 'table-empty1: column name must be a string');
+      }
+      return mkTable([col], []);
+    }
+
+    function tableEmptyFromRow(row) {
+      if (!isRowVal(row)) {
+        throw new StaticPyretError('domain-error', 'table-empty-from-row: expected a Row');
+      }
+      return mkTable(row.cols.slice(), []);
+    }
+
+    function tableLen(tbl) {
+      if (!isTableVal(tbl)) {
+        throw new StaticPyretError('domain-error', 'table-len: expected a Table');
+      }
+      return tbl.rows.length;
+    }
+
+    function tableColCount(tbl) {
+      if (!isTableVal(tbl)) {
+        throw new StaticPyretError('domain-error', 'table-col-count: expected a Table');
+      }
+      return tbl.cols.length;
+    }
+
+    function tableColNameN(tbl, idx) {
+      if (!isTableVal(tbl)) {
+        throw new StaticPyretError('domain-error', 'table-col-name-n: expected a Table');
+      }
+      const i = toExactIndex(idx, 'table-col-name-n');
+      if (i < 0 || i >= tbl.cols.length) {
+        throw new StaticPyretError('index-out-of-bounds', 'table-col-name-n: column index out of bounds');
+      }
+      return tbl.cols[i];
+    }
+
+    function tableRowN(tbl, idx) {
+      if (!isTableVal(tbl)) {
+        throw new StaticPyretError('domain-error', 'table-row-n: expected a Table');
+      }
+      const i = toExactIndex(idx, 'table-row-n');
+      if (i < 0 || i >= tbl.rows.length) {
+        throw new StaticPyretError('index-out-of-bounds', 'table-row-n: row index out of bounds');
+      }
+      return mkRowFromColsVals(tbl.cols.slice(), tbl.rows[i].slice());
+    }
+
+    function tableCell(tbl, rowIdx, col) {
+      if (!isTableVal(tbl) || typeof col !== 'string') {
+        throw new StaticPyretError('domain-error', 'table-cell: invalid table or column');
+      }
+      const r = toExactIndex(rowIdx, 'table-cell');
+      if (!Object.prototype.hasOwnProperty.call(tbl.index, col)) {
+        throw new StaticPyretError('field-not-found', 'Table does not have column: ' + col);
+      }
+      if (r < 0 || r >= tbl.rows.length) {
+        throw new StaticPyretError('index-out-of-bounds', 'table-cell: row index out of bounds');
+      }
+      return tbl.rows[r][tbl.index[col]];
+    }
+
+    function tableCellIndex(tbl, rowIdx, colIdx) {
+      if (!isTableVal(tbl)) {
+        throw new StaticPyretError('domain-error', 'table-cell-index: expected a Table');
+      }
+      const r = toExactIndex(rowIdx, 'table-cell-index');
+      const c = toExactIndex(colIdx, 'table-cell-index');
+      if (r < 0 || r >= tbl.rows.length || c < 0 || c >= tbl.cols.length) {
+        throw new StaticPyretError('index-out-of-bounds', 'table-cell-index: index out of bounds');
+      }
+      return tbl.rows[r][c];
+    }
+
+    function tableRow(tbl, args) {
+      if (!isTableVal(tbl)) {
+        throw new StaticPyretError('domain-error', 'table-row: expected a Table');
+      }
+      if (args.length !== tbl.cols.length) {
+        throw new StaticPyretError('domain-error', 'table-row: argument count mismatch');
+      }
+      return mkRowFromColsVals(tbl.cols.slice(), args);
+    }
+
+    function tableEmpty(tbl) {
+      if (!isTableVal(tbl)) {
+        throw new StaticPyretError('domain-error', 'table-empty: expected a Table');
+      }
+      return mkTable(tbl.cols.slice(), []);
+    }
+
+    function tableAddRow(tbl, row) {
+      if (!isTableVal(tbl) || !isRowVal(row)) {
+        throw new StaticPyretError('domain-error', 'table-add-row: expected Table and Row');
+      }
+      if (row.cols.length !== tbl.cols.length) {
+        throw new StaticPyretError('domain-error', 'table-add-row: column count mismatch');
+      }
+      for (let c = 0; c < tbl.cols.length; c++) {
+        if (row.cols[c] !== tbl.cols[c]) {
+          throw new StaticPyretError('domain-error', 'table-add-row: column order mismatch at ' + tbl.cols[c]);
+        }
+      }
+      const nextRows = tbl.rows.concat([row.vals.slice()]);
+      return mkTable(tbl.cols.slice(), nextRows);
+    }
+
+    function tableStack(t1, t2) {
+      if (!isTableVal(t1) || !isTableVal(t2)) {
+        throw new StaticPyretError('domain-error', 'table-stack: expected two Tables');
+      }
+      if (t1.cols.length !== t2.cols.length) {
+        throw new StaticPyretError('domain-error', 'table-stack: column count mismatch');
+      }
+      const colPerm = new Array(t1.cols.length);
+      for (let c = 0; c < t1.cols.length; c++) {
+        const cn = t1.cols[c];
+        if (!Object.prototype.hasOwnProperty.call(t2.index, cn)) {
+          throw new StaticPyretError('field-not-found', 'table-stack: second table missing column ' + cn);
+        }
+        colPerm[c] = t2.index[cn];
+      }
+      const nextRows = new Array(t1.rows.length + t2.rows.length);
+      for (let r = 0; r < t1.rows.length; r++) {
+        nextRows[r] = t1.rows[r];
+      }
+      for (let r = 0; r < t2.rows.length; r++) {
+        const srcRow = t2.rows[r];
+        const mapped = new Array(t1.cols.length);
+        for (let c = 0; c < t1.cols.length; c++) {
+          mapped[c] = srcRow[colPerm[c]];
+        }
+        nextRows[t1.rows.length + r] = mapped;
+      }
+      return mkTable(t1.cols.slice(), nextRows);
+    }
+
+    function tableHConcat(t1, t2) {
+      if (!isTableVal(t1) || !isTableVal(t2)) {
+        throw new StaticPyretError('domain-error', 'table-hconcat: expected two Tables');
+      }
+      for (let c = 0; c < t2.cols.length; c++) {
+        if (Object.prototype.hasOwnProperty.call(t1.index, t2.cols[c])) {
+          throw new StaticPyretError('domain-error', 'table-hconcat: duplicate column ' + t2.cols[c]);
+        }
+      }
+      if (t1.cols.length === 0 && t1.rows.length === 0 && t2.rows.length === 0) {
+        return mkTable(t2.cols.slice(), []);
+      }
+      if (t1.rows.length !== t2.rows.length) {
+        throw new StaticPyretError('domain-error', 'table-hconcat: row count mismatch');
+      }
+      const nextCols = t1.cols.concat(t2.cols);
+      const nextRows = new Array(t1.rows.length);
+      for (let r = 0; r < t1.rows.length; r++) {
+        nextRows[r] = t1.rows[r].concat(t2.rows[r]);
+      }
+      return mkTable(nextCols, nextRows);
+    }
+
+    function tableReplaceCol(tbl, col, valsTbl) {
+      if (!isTableVal(tbl) || typeof col !== 'string' || !isTableVal(valsTbl)) {
+        throw new StaticPyretError('domain-error', 'table-replace-col: invalid arguments');
+      }
+      if (!Object.prototype.hasOwnProperty.call(tbl.index, col)) {
+        throw new StaticPyretError('field-not-found', 'table-replace-col: missing column ' + col);
+      }
+      if (valsTbl.cols.length !== 1 || valsTbl.rows.length !== tbl.rows.length) {
+        throw new StaticPyretError('domain-error', 'table-replace-col: replacement column shape mismatch');
+      }
+      const targetIdx = tbl.index[col];
+      const nextRows = new Array(tbl.rows.length);
+      for (let r = 0; r < tbl.rows.length; r++) {
+        const copy = tbl.rows[r].slice();
+        copy[targetIdx] = valsTbl.rows[r][0];
+        nextRows[r] = copy;
+      }
+      return mkTable(tbl.cols.slice(), nextRows);
+    }
+
+    function tableDrop(tbl, col) {
+      if (!isTableVal(tbl) || typeof col !== 'string') {
+        throw new StaticPyretError('domain-error', 'table-drop: invalid arguments');
+      }
+      if (!Object.prototype.hasOwnProperty.call(tbl.index, col)) {
+        throw new StaticPyretError('field-not-found', 'table-drop: missing column ' + col);
+      }
+      const dropIdx = tbl.index[col];
+      const nextCols = tbl.cols.slice(0, dropIdx).concat(tbl.cols.slice(dropIdx + 1));
+      const nextRows = new Array(tbl.rows.length);
+      for (let r = 0; r < tbl.rows.length; r++) {
+        const rw = tbl.rows[r];
+        nextRows[r] = rw.slice(0, dropIdx).concat(rw.slice(dropIdx + 1));
+      }
+      return mkTable(nextCols, nextRows);
+    }
+
+    function tableRename(tbl, oldCol, newCol) {
+      if (!isTableVal(tbl) || typeof oldCol !== 'string' || typeof newCol !== 'string') {
+        throw new StaticPyretError('domain-error', 'table-rename: invalid arguments');
+      }
+      if (!Object.prototype.hasOwnProperty.call(tbl.index, oldCol)) {
+        throw new StaticPyretError('field-not-found', 'table-rename: missing column ' + oldCol);
+      }
+      const idx = tbl.index[oldCol];
+      if (Object.prototype.hasOwnProperty.call(tbl.index, newCol)) {
+        throw new StaticPyretError('domain-error', 'table-rename: target column already exists: ' + newCol);
+      }
+      const nextCols = tbl.cols.slice();
+      nextCols[idx] = newCol;
+      return mkTable(nextCols, tbl.rows.slice());
+    }
+
+    function tableSelect(tbl, cols) {
+      if (!isTableVal(tbl)) {
+        throw new StaticPyretError('domain-error', 'table-select: expected a Table');
+      }
+      const seen = Object.create(null);
+      const colIdxs = new Array(cols.length);
+      for (let c = 0; c < cols.length; c++) {
+        const cn = cols[c];
+        if (typeof cn !== 'string') {
+          throw new StaticPyretError('domain-error', 'table-select: column name must be a string');
+        }
+        if (Object.prototype.hasOwnProperty.call(seen, cn)) {
+          throw new StaticPyretError('domain-error', 'table-select: duplicate column ' + cn);
+        }
+        seen[cn] = true;
+        if (!Object.prototype.hasOwnProperty.call(tbl.index, cn)) {
+          throw new StaticPyretError('field-not-found', 'table-select: missing column ' + cn);
+        }
+        colIdxs[c] = tbl.index[cn];
+      }
+      if (cols.length === 0) {
+        return mkTable([], []);
+      }
+      const nextRows = new Array(tbl.rows.length);
+      for (let r = 0; r < tbl.rows.length; r++) {
+        const src = tbl.rows[r];
+        const proj = new Array(cols.length);
+        for (let c = 0; c < cols.length; c++) {
+          proj[c] = src[colIdxs[c]];
+        }
+        nextRows[r] = proj;
+      }
+      return mkTable(cols.slice(), nextRows);
     }
 
     function initAdtSingletons(adtsMeta) {
@@ -307,6 +711,29 @@
         }
         return '{' + parts.join(', ') + '}';
       }
+      if (isRowVal(v)) {
+        const parts = new Array(v.cols.length);
+        for (let i = 0; i < v.cols.length; i++) {
+          parts[i] = v.cols[i] + ': ' + formatValue(v.vals[i], true);
+        }
+        return 'row: ' + parts.join(', ');
+      }
+      if (isTableVal(v)) {
+        const header = 'table: ' + v.cols.join(', ');
+        if (v.rows.length === 0) {
+          return header + ' end';
+        }
+        const rowLines = new Array(v.rows.length);
+        for (let r = 0; r < v.rows.length; r++) {
+          const rw = v.rows[r];
+          const cells = new Array(rw.length);
+          for (let c = 0; c < rw.length; c++) {
+            cells[c] = formatValue(rw[c], true);
+          }
+          rowLines[r] = '  row: ' + cells.join(', ');
+        }
+        return header + '\n' + rowLines.join('\n') + '\nend';
+      }
       if (isAdtVal(v)) {
         if (v.$singleton) {
           return v.$name;
@@ -395,6 +822,32 @@
         }
         return acc;
       }
+      if (isRowVal(a) && isRowVal(b)) {
+        if (a.cols.length !== b.cols.length) return 0;
+        for (let i = 0; i < a.cols.length; i++) {
+          if (a.cols[i] !== b.cols[i]) return 0;
+        }
+        let acc = 1;
+        for (let i = 0; i < a.vals.length; i++) {
+          acc = kleeneAnd(acc, compare3(a.vals[i], b.vals[i], numCmp3));
+        }
+        return acc;
+      }
+      if (isTableVal(a) && isTableVal(b)) {
+        if (a.cols.length !== b.cols.length || a.rows.length !== b.rows.length) return 0;
+        for (let c = 0; c < a.cols.length; c++) {
+          if (a.cols[c] !== b.cols[c]) return 0;
+        }
+        let acc = 1;
+        for (let r = 0; r < a.rows.length; r++) {
+          const ra = a.rows[r];
+          const rb = b.rows[r];
+          for (let c = 0; c < ra.length; c++) {
+            acc = kleeneAnd(acc, compare3(ra[c], rb[c], numCmp3));
+          }
+        }
+        return acc;
+      }
       return 0;
     }
 
@@ -445,6 +898,8 @@
       if (a === NOTHING && b === NOTHING) return true;
       if (isTupleVal(a) && isTupleVal(b)) return a.$id === b.$id;
       if (isRecordVal(a) && isRecordVal(b)) return a.$id === b.$id;
+      if (isRowVal(a) && isRowVal(b)) return a.$id === b.$id;
+      if (isTableVal(a) && isTableVal(b)) return a.$id === b.$id;
       if (isAdtVal(a) && isAdtVal(b)) {
         if (a.$adt !== b.$adt || a.$var !== b.$var) return false;
         if (a.$singleton && b.$singleton) return true;
@@ -659,6 +1114,8 @@
       'is-function': function(v) { return typeof v === 'function'; },
       'is-tuple': isTupleVal,
       'is-object': function(v) { return isRecordVal(v) || isAdtVal(v); },
+      'is-table': isTableVal,
+      'is-row': isRowVal,
       'has-field': function(v, field) {
         if (!isRecordVal(v)) {
           throw new StaticPyretError('domain-error', 'has-field: expected an object');
@@ -706,6 +1163,23 @@
           }),
         };
       }
+      if (isRowVal(v)) {
+        return {
+          kind: 'row',
+          fields: v.cols.map(function(name, i) {
+            return { name: name, val: toCanonicalValue(v.vals[i]) };
+          }),
+        };
+      }
+      if (isTableVal(v)) {
+        return {
+          kind: 'table',
+          cols: v.cols.slice(),
+          rows: v.rows.map(function(r) {
+            return r.map(toCanonicalValue);
+          }),
+        };
+      }
       if (isAdtVal(v)) {
         return {
           kind: 'adt',
@@ -735,8 +1209,33 @@
       roughLit: roughLit,
       mkTuple: mkTuple,
       mkRecord: mkRecord,
+      recExtend: recExtend,
       mkMeth: mkMeth,
       getField: getField,
+      mkRow: mkRow,
+      mkRow1: mkRow1,
+      rowGet: rowGet,
+      rowHas: rowHas,
+      rowColCount: rowColCount,
+      rowColNameN: rowColNameN,
+      mkTable: mkTable,
+      tableEmpty1: tableEmpty1,
+      tableEmptyFromRow: tableEmptyFromRow,
+      tableLen: tableLen,
+      tableColCount: tableColCount,
+      tableColNameN: tableColNameN,
+      tableRowN: tableRowN,
+      tableCell: tableCell,
+      tableCellIndex: tableCellIndex,
+      tableRow: tableRow,
+      tableEmpty: tableEmpty,
+      tableAddRow: tableAddRow,
+      tableStack: tableStack,
+      tableHConcat: tableHConcat,
+      tableReplaceCol: tableReplaceCol,
+      tableDrop: tableDrop,
+      tableRename: tableRename,
+      tableSelect: tableSelect,
       initAdtSingletons: initAdtSingletons,
       mkAdt: mkAdt,
       isAdt: isAdt,

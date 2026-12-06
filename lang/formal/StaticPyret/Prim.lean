@@ -60,7 +60,7 @@ def δ_ty : Prim → (List Ty × Ty)
     ([.num, .top, .top], .bool)
   | .toString | .toRepr =>
     ([.top], .str)
-  | .isBoolean | .isNumber | .isString | .isNothing | .isFunction | .isTuple | .isObject =>
+  | .isBoolean | .isNumber | .isString | .isNothing | .isFunction | .isTuple | .isObject | .isTable | .isRow =>
     ([.top], .bool)
   | .hasField =>
     ([.record [], .str], .bool)
@@ -1057,6 +1057,8 @@ private def strParseNumFn (s : String) : Except DynErr NumVal :=
 def peelWrappers : Expr → Expr
   | .fold _ e => peelWrappers e
   | .tyLam e => peelWrappers e
+  | .keyLam _ e => peelWrappers e
+  | .rowLam _ e => peelWrappers e
   | e => e
 
 private def isFuncVal (v : Expr) : Bool :=
@@ -1085,6 +1087,8 @@ private def identicalFn (Δ : Adts) (v1 v2 : Expr) : Except DynErr Bool :=
     | .lit .nothing, .lit .nothing => .ok true
     | .tuple (some id1) _, .tuple (some id2) _ => .ok (id1 == id2)
     | .record (some id1) _, .record (some id2) _ => .ok (id1 == id2)
+    | .rowLit (some id1) _, .rowLit (some id2) _ => .ok (id1 == id2)
+    | .tableLit (some id1) _ _ _, .tableLit (some id2) _ _ _ => .ok (id1 == id2)
     | .adtCtor a1 c1 _ (some id1) _, .adtCtor a2 c2 _ (some id2) _ =>
       if a1 != a2 || c1 != c2 then .ok false
       else if ((Δ[a1]?.bind (fun d => d.variants[c1]?)).map (·.isSingleton)) == some true then .ok true
@@ -1152,6 +1156,21 @@ private def eqValLoop (numLeaf : NumVal → NumVal → Except DynErr EqAns) :
           (args1.zip args2).foldlM (fun acc (a, b) => do
             let r ← eqValLoop numLeaf fuel a b
             pure (combineEq acc r)) .eqTrue
+      | .rowLit _ fs1, .rowLit _ fs2 =>
+        if fs1.map Prod.fst != fs2.map Prod.fst then .ok .eqFalse
+        else
+          (fs1.zip fs2).foldlM (fun acc ((_, a), (_, b)) => do
+            let r ← eqValLoop numLeaf fuel a b
+            pure (combineEq acc r)) .eqTrue
+      | .tableLit _ cols1 _ rows1, .tableLit _ cols2 _ rows2 =>
+        if cols1 != cols2 || rows1.length != rows2.length then .ok .eqFalse
+        else
+          (rows1.zip rows2).foldlM (fun acc (r1, r2) =>
+            if r1.length != r2.length then .ok .eqFalse
+            else
+              (r1.zip r2).foldlM (fun racc (a, b) => do
+                let r ← eqValLoop numLeaf fuel a b
+                pure (combineEq racc r)) acc) .eqTrue
       | _, _ => .ok .eqFalse
 
 private def equalAlwaysLeaf : NumVal → NumVal → Except DynErr EqAns
@@ -1163,8 +1182,12 @@ mutual
 private def valDepth : Expr → Nat
   | .fold _ e => valDepth e + 1
   | .tyLam e => valDepth e + 1
+  | .keyLam _ e => valDepth e + 1
+  | .rowLam _ e => valDepth e + 1
   | .tuple _ es => valDepthList es + 1
   | .record _ fs => valDepthFields fs + 1
+  | .rowLit _ fs => valDepthFields fs + 1
+  | .tableLit _ _ _ rs => valDepthRows rs + 1
   | .adtCtor _ _ _ _ es => valDepthList es + 1
   | _ => 1
 
@@ -1175,6 +1198,10 @@ private def valDepthList : List Expr → Nat
 private def valDepthFields : List (String × Expr) → Nat
   | [] => 1
   | (_, e) :: fs => Nat.max (valDepth e) (valDepthFields fs)
+
+private def valDepthRows : List (List Expr) → Nat
+  | [] => 1
+  | r :: rs => Nat.max (valDepthList r) (valDepthRows rs)
 end
 
 private def equalAlwaysFn (v1 v2 : Expr) : Except DynErr Bool := do
@@ -1210,6 +1237,13 @@ private def fmtValLoop (Δ : Adts) (isRepr : Bool) : Nat → Expr → String
       "{ " ++ String.intercalate "; " (es.map (fmtValLoop Δ isRepr fuel)) ++ " }"
     | .record _ fs =>
       "{" ++ String.intercalate ", " (fs.map (fun (k, fv) => k ++ ": " ++ fmtValLoop Δ isRepr fuel fv)) ++ "}"
+    | .rowLit _ fs =>
+      "row: " ++ String.intercalate ", " (fs.map (fun (k, fv) => k ++ ": " ++ fmtValLoop Δ true fuel fv))
+    | .tableLit _ cols _ rows =>
+      "table: " ++ String.intercalate ", " cols ++
+        (if rows.isEmpty then " end"
+         else "\n" ++ String.intercalate "\n"
+           (rows.map (fun r => "  row: " ++ String.intercalate ", " (r.map (fmtValLoop Δ true fuel)))) ++ "\nend")
     | .adtCtor aIdx vIdx _ _ es =>
       let (vname, isSing) :=
         match Δ[aIdx]?.bind (fun d => d.variants[vIdx]?) with
@@ -1431,6 +1465,8 @@ def δ_step (Δ : Adts) : Prim → List Expr → Option (Except DynErr Expr)
   | .isFunction => unaryTopBool (fun v => .ok (isFuncVal v))
   | .isTuple => unaryTopBool (fun v => .ok (match peelWrappers v with | .tuple (some _) _ => true | _ => false))
   | .isObject => unaryTopBool (fun v => .ok (match peelWrappers v with | .record (some _) _ => true | .adtCtor _ _ _ (some _) _ => true | _ => false))
+  | .isTable => unaryTopBool (fun v => .ok (match peelWrappers v with | .tableLit (some _) _ _ _ => true | _ => false))
+  | .isRow => unaryTopBool (fun v => .ok (match peelWrappers v with | .rowLit (some _) _ => true | _ => false))
   | .hasField => recStrBool (fun fs k => .ok (fs.any (fun (fk, _) => fk == k)))
   | .printVal => unaryTopNothing
 
@@ -1796,6 +1832,8 @@ theorem δ_step_typed (Δ : Adts) (p : Prim) {vs : List Expr}
   · exact spec_numTopTopBool _ hargs
   · exact spec_unaryTopStr _ hargs
   · exact spec_unaryTopStr _ hargs
+  · exact spec_unaryTopBool _ hargs
+  · exact spec_unaryTopBool _ hargs
   · exact spec_unaryTopBool _ hargs
   · exact spec_unaryTopBool _ hargs
   · exact spec_unaryTopBool _ hargs

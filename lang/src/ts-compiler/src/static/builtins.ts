@@ -9,7 +9,9 @@ import {
   tyNothing,
   tyNum,
   tyRecord,
+  tyRow,
   tyStr,
+  tyTable,
   tyTop,
 } from './ir';
 import { floatToBits } from './wire';
@@ -125,6 +127,8 @@ export const PRIM_TYPES: Readonly<Record<PrimName, PrimSig>> = {
   'is-function': { params: [tyTop], ret: tyBool },
   'is-tuple': { params: [tyTop], ret: tyBool },
   'is-object': { params: [tyTop], ret: tyBool },
+  'is-table': { params: [tyTop], ret: tyBool },
+  'is-row': { params: [tyTop], ret: tyBool },
   'has-field': { params: [tyRecord([]), tyStr], ret: tyBool },
   'print-val': { params: [tyTop], ret: tyNothing },
 };
@@ -165,6 +169,8 @@ const BASE_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, Builtin
   ['is-function', p('is-function')],
   ['is-tuple', p('is-tuple')],
   ['is-object', p('is-object')],
+  ['is-table', p('is-table')],
+  ['is-row', p('is-row')],
   ['has-field', p('has-field')],
   ['within', { kind: 'within', prim3: 'within3', elemTy: tyTop }],
   ['within-now', { kind: 'within', prim3: 'within3', elemTy: tyTop }],
@@ -390,4 +396,6 @@ export const BUILTIN_TYPE_NAMES: ReadonlyMap<string, Ty> = new Map<string, Ty>([
   ['Nothing', tyNothing],
   ['Any', tyTop],
   ['Bot', tyBot],
+  ['Table', tyTable({ entries: [], tail: { tag: 'slush', ty: tyTop }, ordered: false })],
+  ['Row', tyRow({ entries: [], tail: { tag: 'slush', ty: tyTop }, ordered: false })],
 ]);

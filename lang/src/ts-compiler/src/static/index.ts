@@ -4,6 +4,8 @@ export * from './errors';
 export * from './types';
 export * from './builtins';
 export * from './stdlib';
+export * from './resource-loader';
+export * from './parse';
 export * from './infer';
 export * from './codegen';
 export * from './lean-bridge';

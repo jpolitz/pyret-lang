@@ -36,7 +36,7 @@ inductive Prim where
   | equalAlways | notEqualAlways | identical | roughlyEqual
   | within3 | withinAbs3 | withinRel3
   | toString | toRepr
-  | isBoolean | isNumber | isString | isNothing | isFunction | isTuple | isObject
+  | isBoolean | isNumber | isString | isNothing | isFunction | isTuple | isObject | isTable | isRow
   | hasField
   | printVal
   deriving Repr, DecidableEq, BEq, Inhabited
@@ -139,6 +139,8 @@ def Prim.toWireName : Prim → String
   | .isFunction => "is-function"
   | .isTuple => "is-tuple"
   | .isObject => "is-object"
+  | .isTable => "is-table"
+  | .isRow => "is-row"
   | .hasField => "has-field"
   | .printVal => "print-val"
 
@@ -240,6 +242,8 @@ def Prim.fromWireName? : String → Option Prim
   | "is-function" => some .isFunction
   | "is-tuple" => some .isTuple
   | "is-object" => some .isObject
+  | "is-table" => some .isTable
+  | "is-row" => some .isRow
   | "has-field" => some .hasField
   | "print-val" => some .printVal
   | _ => none

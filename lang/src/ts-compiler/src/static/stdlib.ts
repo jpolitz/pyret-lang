@@ -12,6 +12,10 @@ export const STATIC_TROVE_MODULE_NAMES: readonly string[] = [
   'lists',
   'math',
   'format',
+  'tables',
+  'data-source',
+  'matrices',
+  'statistics',
   'prelude',
 ];
 
