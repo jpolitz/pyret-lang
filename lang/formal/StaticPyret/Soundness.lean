@@ -177,6 +177,9 @@ theorem isPolySafe_renameAllExpr :
   | _, _, _, .tableRow _ _ | _, _, _, .tableEmpty _ | _, _, _, .tableAddRow _ _
   | _, _, _, .tableStack _ _ | _, _, _, .tableHConcat _ _ | _, _, _, .tableReplaceCol _ _ _
   | _, _, _, .tableDrop _ _ | _, _, _, .tableRename _ _ _ | _, _, _, .tableSelect _ _
+  | _, _, _, .refVal _ | _, _, _, .allocRef _ _ | _, _, _, .allocUninit _ | _, _, _, .deref _ | _, _, _, .setRef _ _
+  | _, _, _, .arrVal _ | _, _, _, .rawArrayLit _ _ | _, _, _, .rawArrayOf _ _ _ | _, _, _, .rawArrayGet _ _
+  | _, _, _, .rawArraySet _ _ _ | _, _, _, .rawArrayLen _
   | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _ | _, _, _, .isVariant _ _ _
   | _, _, _, .app _ _ | _, _, _, .primApp _ _ | _, _, _, .let_ _ _ _
   | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _ | _, _, _, .raise _ => rfl
@@ -207,6 +210,9 @@ theorem isPolySafe_substAllExpr :
   | _, _, _, .tableRow _ _ | _, _, _, .tableEmpty _ | _, _, _, .tableAddRow _ _
   | _, _, _, .tableStack _ _ | _, _, _, .tableHConcat _ _ | _, _, _, .tableReplaceCol _ _ _
   | _, _, _, .tableDrop _ _ | _, _, _, .tableRename _ _ _ | _, _, _, .tableSelect _ _
+  | _, _, _, .refVal _ | _, _, _, .allocRef _ _ | _, _, _, .allocUninit _ | _, _, _, .deref _ | _, _, _, .setRef _ _
+  | _, _, _, .arrVal _ | _, _, _, .rawArrayLit _ _ | _, _, _, .rawArrayOf _ _ _ | _, _, _, .rawArrayGet _ _
+  | _, _, _, .rawArraySet _ _ _ | _, _, _, .rawArrayLen _
   | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _ | _, _, _, .isVariant _ _ _
   | _, _, _, .app _ _ | _, _, _, .primApp _ _ | _, _, _, .let_ _ _ _
   | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _ | _, _, _, .raise _ => rfl
@@ -290,7 +296,7 @@ private theorem δ_ty_closed (p : Prim) :
     freeFrom 0 0 0 (δ_ty p).2 = true ∧
     SepTy [] [] (δ_ty p).2 = true := by
   refine ⟨?_, ?_, ?_⟩
-  · cases p <;> intro t ht <;> simp [δ_ty] at ht <;> rcases ht with rfl | rfl | rfl <;> rfl
+  · cases p <;> intro t ht <;> simp [δ_ty] at ht <;> rcases ht with rfl | rfl | rfl | rfl | rfl <;> rfl
   · cases p <;> rfl
   · cases p <;> rfl
 
@@ -517,21 +523,21 @@ theorem sepSchema_hconcat_static_any {ΓK ΓR : List (List ColKey)}
         simp only [KeyApartFromSchema, Schema.tail, Bool.and_eq_true] at hka
         exact hka.2
 
-theorem hasTypeFields_fst_eq {Δ : Adts} {D : Defs}
+theorem hasTypeFields_fst_eq {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
     ∀ {fs : List (String × Expr)} {fts : List (String × Ty)},
-      HasTypeFields Δ D tvars ΓK ΓR Γ fs fts → fs.map Prod.fst = fts.map Prod.fst
+      HasTypeFields Δ D ST tvars ΓK ΓR Γ fs fts → fs.map Prod.fst = fts.map Prod.fst
   | _, _, .nil => rfl
   | _, _, .cons _ hrest => congrArg _ (hasTypeFields_fst_eq hrest)
 
-theorem hasType_sepTy {Δ : Adts} {D : Defs} :
+theorem hasType_sepTy {Δ : Adts} {D : Defs} {ST : StoreTy} :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {e : Expr} {T : Ty},
-      HasType Δ D tvars ΓK ΓR Γ e T →
+      HasType Δ D ST tvars ΓK ΓR Γ e T →
       WfKeyCtx ΓK = true →
       SepTyList ΓK ΓR Γ = true →
       SepTy ΓK ΓR T = true := by
   intro tvars ΓK ΓR Γ e T ht
-  have hrec := @HasType.rec Δ D
+  have hrec := @HasType.rec Δ D ST
     (fun _ ΓK ΓR Γ _ T _ => WfKeyCtx ΓK = true → SepTyList ΓK ΓR Γ = true → SepTy ΓK ΓR T = true)
     (fun _ ΓK ΓR Γ _ ts _ => WfKeyCtx ΓK = true → SepTyList ΓK ΓR Γ = true → SepTyList ΓK ΓR ts = true)
     (fun _ ΓK ΓR Γ _ fts _ => WfKeyCtx ΓK = true → SepTyList ΓK ΓR Γ = true → SepTyFields ΓK ΓR fts = true)
@@ -728,6 +734,17 @@ theorem hasType_sepTy {Δ : Adts} {D : Defs} :
     intro _ _ _ _ _ _ _ _ hsepU hnmU _ _ _ _ _ _
     simp only [SepTy, SepSchema, SepRowTail, Bool.and_eq_true]
     exact ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, hsepU, hnmU⟩, rfl⟩
+  case t_refVal => intro _ _ _ _ _ _ _ hs _ _ _ _; exact sepTy_from_empty hs
+  case t_allocRef => intro _ _ _ _ _ _ hsepT _ _ _ _ _ _; exact hsepT
+  case t_allocUninit => intro _ _ _ _ _ hsepT _ _ _ _; exact hsepT
+  case t_deref => intro _ _ _ _ _ _ _ ihe hwfK hsΓ; exact ihe hwfK hsΓ
+  case t_setRef => intros; rfl
+  case t_arrVal => intro _ _ _ _ _ _ _ hs _ _ _ _; exact sepTy_from_empty hs
+  case t_rawArrayLit => intro _ _ _ _ _ _ hsepT _ _ _ _ _ _; exact hsepT
+  case t_rawArrayOf => intro _ _ _ _ _ _ _ hsepT _ _ _ _ _ _ _ _; exact hsepT
+  case t_rawArrayGet => intro _ _ _ _ _ _ _ _ _ iha _ hwfK hsΓ; exact iha hwfK hsΓ
+  case t_rawArraySet => intro _ _ _ _ _ _ _ _ _ _ _ iha _ _ hwfK hsΓ; exact iha hwfK hsΓ
+  case t_rawArrayLen => intros; rfl
   case t_adtCtor =>
     intro _ ΓK0 ΓR0 _ _ _ tyArgs _ _ adt _ _ _ _ hsepA _ _ _ _ _ _
     have hzip : ∀ (vs : List Variance) {ts : List Ty}, SepTyList ΓK0 ΓR0 ts = true →
@@ -786,10 +803,10 @@ theorem hasType_sepTy {Δ : Adts} {D : Defs} :
   case cons => intros; trivial
   exact ht
 
-theorem hasTypeFields_sepTy {Δ : Adts} {D : Defs}
+theorem hasTypeFields_sepTy {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
     ∀ {fs : List (String × Expr)} {fts : List (String × Ty)},
-      HasTypeFields Δ D tvars ΓK ΓR Γ fs fts →
+      HasTypeFields Δ D ST tvars ΓK ΓR Γ fs fts →
       WfKeyCtx ΓK = true →
       SepTyList ΓK ΓR Γ = true →
       SepTyFields ΓK ΓR fts = true
@@ -1237,52 +1254,52 @@ private theorem zip_lit_renameAll (ρT ρK ρR : Nat → Nat) :
   | c :: cs, t :: ts => by
     simp [renameAllList, renameAllKeyFields, renameColKey, zip_lit_renameAll ρT ρK ρR cs ts]
 
-theorem typing_renameAll {Δ : Adts} {D : Defs}
+theorem typing_renameAll {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars tvars' : Nat} {ΓK ΓR ΓK' ΓR' : List (List ColKey)} {Γ : List Ty}
     {e : Expr} {T : Ty} {ρT ρK ρR : Nat → Nat}
     (hwfAdts : WfAdts Δ)
-    (ht : HasType Δ D tvars ΓK ΓR Γ e T)
+    (ht : HasType Δ D ST tvars ΓK ΓR Γ e T)
     (hv : FullRenValid tvars tvars' ΓK ΓR ΓK' ΓR' ρT ρK ρR) :
-    HasType Δ D tvars' ΓK' ΓR' (Γ.map (renameAll ρT ρK ρR))
+    HasType Δ D ST tvars' ΓK' ΓR' (Γ.map (renameAll ρT ρK ρR))
       (renameAllExpr ρT ρK ρR e) (renameAll ρT ρK ρR T) := by
   revert tvars' ΓK' ΓR' ρT ρK ρR
-  have hrec := @HasType.rec Δ D
+  have hrec := @HasType.rec Δ D ST
     (fun tvars ΓK ΓR Γ e T _ =>
       ∀ {tvars' : Nat} {ΓK' ΓR' : List (List ColKey)} {ρT ρK ρR : Nat → Nat},
         FullRenValid tvars tvars' ΓK ΓR ΓK' ΓR' ρT ρK ρR →
-        HasType Δ D tvars' ΓK' ΓR' (Γ.map (renameAll ρT ρK ρR))
+        HasType Δ D ST tvars' ΓK' ΓR' (Γ.map (renameAll ρT ρK ρR))
           (renameAllExpr ρT ρK ρR e) (renameAll ρT ρK ρR T))
     (fun tvars ΓK ΓR Γ es ts _ =>
       ∀ {tvars' : Nat} {ΓK' ΓR' : List (List ColKey)} {ρT ρK ρR : Nat → Nat},
         FullRenValid tvars tvars' ΓK ΓR ΓK' ΓR' ρT ρK ρR →
-        HasTypeArgs Δ D tvars' ΓK' ΓR' (Γ.map (renameAll ρT ρK ρR))
+        HasTypeArgs Δ D ST tvars' ΓK' ΓR' (Γ.map (renameAll ρT ρK ρR))
           (renameAllExprList ρT ρK ρR es) (ts.map (renameAll ρT ρK ρR)))
     (fun tvars ΓK ΓR Γ fs fts _ =>
       ∀ {tvars' : Nat} {ΓK' ΓR' : List (List ColKey)} {ρT ρK ρR : Nat → Nat},
         FullRenValid tvars tvars' ΓK ΓR ΓK' ΓR' ρT ρK ρR →
-        HasTypeFields Δ D tvars' ΓK' ΓR' (Γ.map (renameAll ρT ρK ρR))
+        HasTypeFields Δ D ST tvars' ΓK' ΓR' (Γ.map (renameAll ρT ρK ρR))
           (renameAllExprFields ρT ρK ρR fs) (renameAllFields ρT ρK ρR fts))
     (fun tvars ΓK ΓR Γ rows colTys _ =>
       ∀ {tvars' : Nat} {ΓK' ΓR' : List (List ColKey)} {ρT ρK ρR : Nat → Nat},
         FullRenValid tvars tvars' ΓK ΓR ΓK' ΓR' ρT ρK ρR →
-        HasTypeRows Δ D tvars' ΓK' ΓR' (Γ.map (renameAll ρT ρK ρR))
+        HasTypeRows Δ D ST tvars' ΓK' ΓR' (Γ.map (renameAll ρT ρK ρR))
           (renameAllExprRows ρT ρK ρR rows) (renameAllList ρT ρK ρR colTys))
     (fun tvars ΓK ΓR Γ es ks _ =>
       ∀ {tvars' : Nat} {ΓK' ΓR' : List (List ColKey)} {ρT ρK ρR : Nat → Nat},
         FullRenValid tvars tvars' ΓK ΓR ΓK' ΓR' ρT ρK ρR →
-        HasTypeSelectCols Δ D tvars' ΓK' ΓR' (Γ.map (renameAll ρT ρK ρR))
+        HasTypeSelectCols Δ D ST tvars' ΓK' ΓR' (Γ.map (renameAll ρT ρK ρR))
           (renameAllExprList ρT ρK ρR es) (renameColKeyList ρK ks))
     (fun tvars ΓK ΓR Γ_rec ss bs _ =>
       ∀ {tvars' : Nat} {ΓK' ΓR' : List (List ColKey)} {ρT ρK ρR : Nat → Nat},
         FullRenValid tvars tvars' ΓK ΓR ΓK' ΓR' ρT ρK ρR →
-        HasTypeBodies Δ D tvars' ΓK' ΓR' (Γ_rec.map (renameAll ρT ρK ρR))
+        HasTypeBodies Δ D ST tvars' ΓK' ΓR' (Γ_rec.map (renameAll ρT ρK ρR))
           (renameAllSig ρT ρK ρR ss) (renameAllBodies ss ρT ρK ρR bs))
     (fun tvars ΓK ΓR Γ adt tyArgs retTy branches _ =>
       tyArgs.length = adt.variances.length →
       adt ∈ Δ →
       ∀ {tvars' : Nat} {ΓK' ΓR' : List (List ColKey)} {ρT ρK ρR : Nat → Nat},
         FullRenValid tvars tvars' ΓK ΓR ΓK' ΓR' ρT ρK ρR →
-        HasTypeBranches Δ D tvars' ΓK' ΓR' (Γ.map (renameAll ρT ρK ρR)) adt
+        HasTypeBranches Δ D ST tvars' ΓK' ΓR' (Γ.map (renameAll ρT ρK ρR)) adt
           (renameAllList ρT ρK ρR tyArgs) (renameAll ρT ρK ρR retTy)
           (renameAllExprBranches ρT ρK ρR branches))
   apply hrec
@@ -1642,6 +1659,51 @@ theorem typing_renameAll {Δ : Adts} {D : Defs}
     rw [hrep] at hc
     exact .t_tableSelect_slush hne' (sepTy_renameAll hv.allRen hsepU)
       (by rw [noSurfaceMeth_renameAll]; exact hnmU) (ihTbl hv) hc
+  case t_refVal =>
+    intro _ _ _ _ _ _ hloc hsep hf hnm _ _ _ ρT ρK ρR _
+    simp only [renameAll, renameAllExpr, renameAll_closed hf ρT ρK ρR]
+    exact .t_refVal hloc hsep hf hnm
+  case t_allocRef =>
+    intro _ _ _ _ _ _ hsepT hfT hnmT _ ih _ _ _ ρT ρK ρR hv
+    exact .t_allocRef (sepTy_renameAll hv.allRen hsepT)
+      (freeFrom_renameAll hfT hv.tyRen hv.keyRen hv.rowRen)
+      (by rw [noSurfaceMeth_renameAll]; exact hnmT) (ih hv)
+  case t_allocUninit =>
+    intro _ _ _ _ _ hsepT hfT hnmT _ _ _ ρT ρK ρR hv
+    exact .t_allocUninit (sepTy_renameAll hv.allRen hsepT)
+      (freeFrom_renameAll hfT hv.tyRen hv.keyRen hv.rowRen)
+      (by rw [noSurfaceMeth_renameAll]; exact hnmT)
+  case t_deref =>
+    intro _ _ _ _ _ _ _ ihe _ _ _ _ _ _ hv
+    exact .t_deref (ihe hv)
+  case t_setRef =>
+    intro _ _ _ _ _ _ _ _ _ ihr ihv _ _ _ _ _ _ hv
+    exact .t_setRef (ihr hv) (ihv hv)
+  case t_arrVal =>
+    intro _ _ _ _ _ _ hloc hsep hf hnm _ _ _ ρT ρK ρR _
+    simp only [renameAll, renameAllExpr, renameAll_closed hf ρT ρK ρR]
+    exact .t_arrVal hloc hsep hf hnm
+  case t_rawArrayLit =>
+    intro _ _ _ _ elemTy elems hsepT hfT hnmT _ ihArgs _ _ _ ρT ρK ρR hv
+    have ha := ihArgs hv
+    rw [List.map_replicate, ← renameAllExprList_length ρT ρK ρR elems] at ha
+    exact .t_rawArrayLit (sepTy_renameAll hv.allRen hsepT)
+      (freeFrom_renameAll hfT hv.tyRen hv.keyRen hv.rowRen)
+      (by rw [noSurfaceMeth_renameAll]; exact hnmT) ha
+  case t_rawArrayOf =>
+    intro _ _ _ _ _ _ _ hsepT hfT hnmT _ _ ihI ihC _ _ _ ρT ρK ρR hv
+    exact .t_rawArrayOf (sepTy_renameAll hv.allRen hsepT)
+      (freeFrom_renameAll hfT hv.tyRen hv.keyRen hv.rowRen)
+      (by rw [noSurfaceMeth_renameAll]; exact hnmT) (ihI hv) (ihC hv)
+  case t_rawArrayGet =>
+    intro _ _ _ _ _ _ _ _ _ iha ihi _ _ _ _ _ _ hv
+    exact .t_rawArrayGet (iha hv) (ihi hv)
+  case t_rawArraySet =>
+    intro _ _ _ _ _ _ _ _ _ _ _ iha ihi ihv _ _ _ _ _ _ hv
+    exact .t_rawArraySet (iha hv) (ihi hv) (ihv hv)
+  case t_rawArrayLen =>
+    intro _ _ _ _ _ _ _ iha _ _ _ _ _ _ hv
+    exact .t_rawArrayLen (iha hv)
   case t_adtCtor =>
     intro _ _ _ _ _ _ tyArgs _ _ adt vdecl hadt hvar hlen hsepA hfA hnmA _ ihArgs _ _ _ ρT ρK ρR hv
     have ha := ihArgs hv
@@ -2402,56 +2464,56 @@ private theorem zip_lit_substAll (σT : Nat → Ty) (σK : Nat → ColKey) (σR 
   | c :: cs, t :: ts => by
     simp [substAllList, substAllKeyFields, substColKey, zip_lit_substAll σT σK σR cs ts]
 
-theorem typing_substAll {Δ : Adts} {D : Defs}
+theorem typing_substAll {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars tvars' : Nat} {ΓK ΓR ΓK' ΓR' : List (List ColKey)} {Γ : List Ty}
     {e : Expr} {T : Ty} {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema}
     (hwfAdts : WfAdts Δ)
-    (ht : HasType Δ D tvars ΓK ΓR Γ e T)
+    (ht : HasType Δ D ST tvars ΓK ΓR Γ e T)
     (hfΓ : freeFromList tvars ΓK.length ΓR.length Γ = true)
     (hv : FullSubstValid tvars tvars' ΓK ΓR ΓK' ΓR' σT σK σR) :
-    HasType Δ D tvars' ΓK' ΓR' (Γ.map (substAll σT σK σR))
+    HasType Δ D ST tvars' ΓK' ΓR' (Γ.map (substAll σT σK σR))
       (substAllExpr σT σK σR e) (substAll σT σK σR T) := by
   suffices hmain : freeFromList tvars ΓK.length ΓR.length Γ = true →
       ∀ {tvars' : Nat} {ΓK' ΓR' : List (List ColKey)}
         {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
         FullSubstValid tvars tvars' ΓK ΓR ΓK' ΓR' σT σK σR →
-        HasType Δ D tvars' ΓK' ΓR' (Γ.map (substAll σT σK σR))
+        HasType Δ D ST tvars' ΓK' ΓR' (Γ.map (substAll σT σK σR))
           (substAllExpr σT σK σR e) (substAll σT σK σR T) from hmain hfΓ hv
-  have hrec := @HasType.rec Δ D
+  have hrec := @HasType.rec Δ D ST
     (fun tvars ΓK ΓR Γ e T _ =>
       freeFromList tvars ΓK.length ΓR.length Γ = true →
       ∀ {tvars' : Nat} {ΓK' ΓR' : List (List ColKey)}
         {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
         FullSubstValid tvars tvars' ΓK ΓR ΓK' ΓR' σT σK σR →
-        HasType Δ D tvars' ΓK' ΓR' (Γ.map (substAll σT σK σR))
+        HasType Δ D ST tvars' ΓK' ΓR' (Γ.map (substAll σT σK σR))
           (substAllExpr σT σK σR e) (substAll σT σK σR T))
     (fun tvars ΓK ΓR Γ es ts _ =>
       freeFromList tvars ΓK.length ΓR.length Γ = true →
       ∀ {tvars' : Nat} {ΓK' ΓR' : List (List ColKey)}
         {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
         FullSubstValid tvars tvars' ΓK ΓR ΓK' ΓR' σT σK σR →
-        HasTypeArgs Δ D tvars' ΓK' ΓR' (Γ.map (substAll σT σK σR))
+        HasTypeArgs Δ D ST tvars' ΓK' ΓR' (Γ.map (substAll σT σK σR))
           (substAllExprList σT σK σR es) (ts.map (substAll σT σK σR)))
     (fun tvars ΓK ΓR Γ fs fts _ =>
       freeFromList tvars ΓK.length ΓR.length Γ = true →
       ∀ {tvars' : Nat} {ΓK' ΓR' : List (List ColKey)}
         {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
         FullSubstValid tvars tvars' ΓK ΓR ΓK' ΓR' σT σK σR →
-        HasTypeFields Δ D tvars' ΓK' ΓR' (Γ.map (substAll σT σK σR))
+        HasTypeFields Δ D ST tvars' ΓK' ΓR' (Γ.map (substAll σT σK σR))
           (substAllExprFields σT σK σR fs) (substAllFields σT σK σR fts))
     (fun tvars ΓK ΓR Γ rows colTys _ =>
       freeFromList tvars ΓK.length ΓR.length Γ = true →
       ∀ {tvars' : Nat} {ΓK' ΓR' : List (List ColKey)}
         {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
         FullSubstValid tvars tvars' ΓK ΓR ΓK' ΓR' σT σK σR →
-        HasTypeRows Δ D tvars' ΓK' ΓR' (Γ.map (substAll σT σK σR))
+        HasTypeRows Δ D ST tvars' ΓK' ΓR' (Γ.map (substAll σT σK σR))
           (substAllExprRows σT σK σR rows) (substAllList σT σK σR colTys))
     (fun tvars ΓK ΓR Γ es ks _ =>
       freeFromList tvars ΓK.length ΓR.length Γ = true →
       ∀ {tvars' : Nat} {ΓK' ΓR' : List (List ColKey)}
         {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
         FullSubstValid tvars tvars' ΓK ΓR ΓK' ΓR' σT σK σR →
-        HasTypeSelectCols Δ D tvars' ΓK' ΓR' (Γ.map (substAll σT σK σR))
+        HasTypeSelectCols Δ D ST tvars' ΓK' ΓR' (Γ.map (substAll σT σK σR))
           (substAllExprList σT σK σR es) (substColKeyList σK ks))
     (fun tvars ΓK ΓR Γ_rec ss bs _ =>
       freeFromList tvars ΓK.length ΓR.length Γ_rec = true →
@@ -2459,7 +2521,7 @@ theorem typing_substAll {Δ : Adts} {D : Defs}
       ∀ {tvars' : Nat} {ΓK' ΓR' : List (List ColKey)}
         {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
         FullSubstValid tvars tvars' ΓK ΓR ΓK' ΓR' σT σK σR →
-        HasTypeBodies Δ D tvars' ΓK' ΓR' (Γ_rec.map (substAll σT σK σR))
+        HasTypeBodies Δ D ST tvars' ΓK' ΓR' (Γ_rec.map (substAll σT σK σR))
           (substAllSig σT σK σR ss) (substAllBodies ss σT σK σR bs))
     (fun tvars ΓK ΓR Γ adt tyArgs retTy branches _ =>
       freeFromList tvars ΓK.length ΓR.length Γ = true →
@@ -2469,7 +2531,7 @@ theorem typing_substAll {Δ : Adts} {D : Defs}
       ∀ {tvars' : Nat} {ΓK' ΓR' : List (List ColKey)}
         {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
         FullSubstValid tvars tvars' ΓK ΓR ΓK' ΓR' σT σK σR →
-        HasTypeBranches Δ D tvars' ΓK' ΓR' (Γ.map (substAll σT σK σR)) adt
+        HasTypeBranches Δ D ST tvars' ΓK' ΓR' (Γ.map (substAll σT σK σR)) adt
           (substAllList σT σK σR tyArgs) (substAll σT σK σR retTy)
           (substAllExprBranches σT σK σR branches))
   apply hrec
@@ -3234,6 +3296,51 @@ theorem typing_substAll {Δ : Adts} {D : Defs}
     rw [hrep] at hc
     exact .t_tableSelect_slush hne' (sepTy_substAll hv.allSubst hsepU)
       (noSurfaceMeth_substAll σK σR (fun i => (hv.allSubst.2.1 i).2) hnmU) (ihTbl hfΓ hv) hc
+  case t_refVal =>
+    intro _ _ _ _ _ _ hloc hsep hf hnm _ _ _ _ σT σK σR _
+    simp only [substAll, substAllExpr, substAll_closed hf σT σK σR]
+    exact .t_refVal hloc hsep hf hnm
+  case t_allocRef =>
+    intro _ _ _ _ _ _ hsepT hfT hnmT _ ih hfΓ _ _ _ σT σK σR hv
+    exact .t_allocRef (sepTy_substAll hv.allSubst hsepT)
+      (freeFrom_substAll hfT hv.tyFree hv.keyFree hv.rowFree)
+      (noSurfaceMeth_substAll σK σR (fun i => (hv.allSubst.2.1 i).2) hnmT) (ih hfΓ hv)
+  case t_allocUninit =>
+    intro _ _ _ _ _ hsepT hfT hnmT _ _ _ _ σT σK σR hv
+    exact .t_allocUninit (sepTy_substAll hv.allSubst hsepT)
+      (freeFrom_substAll hfT hv.tyFree hv.keyFree hv.rowFree)
+      (noSurfaceMeth_substAll σK σR (fun i => (hv.allSubst.2.1 i).2) hnmT)
+  case t_deref =>
+    intro _ _ _ _ _ _ _ ihe hfΓ _ _ _ _ _ _ hv
+    exact .t_deref (ihe hfΓ hv)
+  case t_setRef =>
+    intro _ _ _ _ _ _ _ _ _ ihr ihv hfΓ _ _ _ _ _ _ hv
+    exact .t_setRef (ihr hfΓ hv) (ihv hfΓ hv)
+  case t_arrVal =>
+    intro _ _ _ _ _ _ hloc hsep hf hnm _ _ _ _ σT σK σR _
+    simp only [substAll, substAllExpr, substAll_closed hf σT σK σR]
+    exact .t_arrVal hloc hsep hf hnm
+  case t_rawArrayLit =>
+    intro _ _ _ _ elemTy elems hsepT hfT hnmT _ ihArgs hfΓ _ _ _ σT σK σR hv
+    have ha := ihArgs hfΓ hv
+    rw [List.map_replicate, ← substAllExprList_length σT σK σR elems] at ha
+    exact .t_rawArrayLit (sepTy_substAll hv.allSubst hsepT)
+      (freeFrom_substAll hfT hv.tyFree hv.keyFree hv.rowFree)
+      (noSurfaceMeth_substAll σK σR (fun i => (hv.allSubst.2.1 i).2) hnmT) ha
+  case t_rawArrayOf =>
+    intro _ _ _ _ _ _ _ hsepT hfT hnmT _ _ ihI ihC hfΓ _ _ _ σT σK σR hv
+    exact .t_rawArrayOf (sepTy_substAll hv.allSubst hsepT)
+      (freeFrom_substAll hfT hv.tyFree hv.keyFree hv.rowFree)
+      (noSurfaceMeth_substAll σK σR (fun i => (hv.allSubst.2.1 i).2) hnmT) (ihI hfΓ hv) (ihC hfΓ hv)
+  case t_rawArrayGet =>
+    intro _ _ _ _ _ _ _ _ _ iha ihi hfΓ _ _ _ _ _ _ hv
+    exact .t_rawArrayGet (iha hfΓ hv) (ihi hfΓ hv)
+  case t_rawArraySet =>
+    intro _ _ _ _ _ _ _ _ _ _ _ iha ihi ihv hfΓ _ _ _ _ _ _ hv
+    exact .t_rawArraySet (iha hfΓ hv) (ihi hfΓ hv) (ihv hfΓ hv)
+  case t_rawArrayLen =>
+    intro _ _ _ _ _ _ _ iha hfΓ _ _ _ _ _ _ hv
+    exact .t_rawArrayLen (iha hfΓ hv)
   case t_adtCtor =>
     intro _ _ _ _ _ _ tyArgs _ _ adt vdecl hadt hvar hlen hsepA hfA hnmA _ ihArgs hfΓ _ _ _ σT σK σR hv
     have ha := ihArgs hfΓ hv
@@ -3434,30 +3541,30 @@ theorem fullSubstValid_row0 {av : List ColKey} {s0 : Schema}
     rcases s0 with ⟨es, tl, ord⟩
     exact hf
 
-theorem typing_substTy0 {Δ : Adts} {D : Defs} {body : Expr} {bodyTy argTy : Ty}
+theorem typing_substTy0 {Δ : Adts} {D : Defs} {ST : StoreTy} {body : Expr} {bodyTy argTy : Ty}
     (hwfAdts : WfAdts Δ)
-    (hbody : HasType Δ D 1 [] [] [] body bodyTy)
+    (hbody : HasType Δ D ST 1 [] [] [] body bodyTy)
     (hsepArg : SepTy [] [] argTy = true)
     (hfArg : freeFrom 0 0 0 argTy = true)
     (hnmArg : noSurfaceMeth argTy = true) :
-    HasType Δ D 0 [] [] [] (substTyExpr0 argTy body) (substTy0 argTy bodyTy) :=
+    HasType Δ D ST 0 [] [] [] (substTyExpr0 argTy body) (substTy0 argTy bodyTy) :=
   typing_substAll hwfAdts hbody rfl (fullSubstValid_ty0 hsepArg hfArg hnmArg)
 
-theorem typing_substKey0 {Δ : Adts} {D : Defs} {avoid : List ColKey} {body : Expr} {bodyTy : Ty} {k : ColKey}
+theorem typing_substKey0 {Δ : Adts} {D : Defs} {ST : StoreTy} {avoid : List ColKey} {body : Expr} {bodyTy : Ty} {k : ColKey}
     (hwfAdts : WfAdts Δ)
-    (hbody : HasType Δ D 0 [shiftKeyList 1 avoid] [] [] body bodyTy)
+    (hbody : HasType Δ D ST 0 [shiftKeyList 1 avoid] [] [] body bodyTy)
     (hwk : WfColKey 0 k = true)
     (hap : avoid.all (KeyApart [] k) = true) :
-    HasType Δ D 0 [] [] [] (substKeyExpr0 k body) (substKey0 k bodyTy) :=
+    HasType Δ D ST 0 [] [] [] (substKeyExpr0 k body) (substKey0 k bodyTy) :=
   typing_substAll hwfAdts hbody rfl (fullSubstValid_key0 hwk hap)
 
-theorem typing_substRow0 {Δ : Adts} {D : Defs} {avoid : List ColKey} {body : Expr} {bodyTy : Ty} {sch : Schema}
+theorem typing_substRow0 {Δ : Adts} {D : Defs} {ST : StoreTy} {avoid : List ColKey} {body : Expr} {bodyTy : Ty} {sch : Schema}
     (hwfAdts : WfAdts Δ)
-    (hbody : HasType Δ D 0 [] [avoid] [] body bodyTy)
+    (hbody : HasType Δ D ST 0 [] [avoid] [] body bodyTy)
     (hsepSch : SepSchema [] [] sch = true)
     (hfSch : freeFromSchema 0 0 0 sch = true)
     (hap : avoid.all (fun ak => KeyApartFromSchema [] [] ak sch) = true) :
-    HasType Δ D 0 [] [] [] (substRowExpr0 sch body) (substRow0 sch bodyTy) :=
+    HasType Δ D ST 0 [] [] [] (substRowExpr0 sch body) (substRow0 sch bodyTy) :=
   typing_substAll hwfAdts hbody rfl (fullSubstValid_row0 hsepSch hfSch hap)
 
 private theorem enterPolyBinders_freeFrom_ps {ps : List Ty} {rt : Ty} :
@@ -3499,7 +3606,7 @@ private theorem substPolyBinders_length :
   | σK, .key _ :: bs => congrArg (· + 1) (substPolyBinders_length (liftKeySubstAll 1 σK) bs)
   | σK, .row _ :: bs => congrArg (· + 1) (substPolyBinders_length σK bs)
 
-theorem applyPolyArgsExpr_typed {Δ : Adts} {D : Defs} {R : List Ty}
+theorem applyPolyArgsExpr_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {R : List Ty}
     (hwfAdts : WfAdts Δ)
     (hfR : freeFromList 0 0 0 R = true) :
     ∀ {pArgs : List PolyArg} {pbs : List PolyBinder} {ps : List Ty} {rt resTy : Ty} {fbody : Expr},
@@ -3508,10 +3615,10 @@ theorem applyPolyArgsExpr_typed {Δ : Adts} {D : Defs} {R : List Ty}
       freeFrom 0 0 0 (wrapPolyBinders pbs (.arrow ps rt)) = true →
       applyPolyArgsRel 0 [] [] pArgs (wrapPolyBinders pbs (.arrow ps rt)) = some resTy →
       (let (tvars1, ΓK1, ΓR1, R1) := enterPolyBinders 0 [] [] R pbs
-       HasType Δ D tvars1 ΓK1 ΓR1 (ps ++ R1) fbody rt) →
+       HasType Δ D ST tvars1 ΓK1 ΓR1 (ps ++ R1) fbody rt) →
       ∃ ps' rt',
         resTy = .arrow ps' rt' ∧
-        HasType Δ D 0 [] [] (ps' ++ R) (applyPolyArgsExpr pbs pArgs fbody) rt'
+        HasType Δ D ST 0 [] [] (ps' ++ R) (applyPolyArgsExpr pbs pArgs fbody) rt'
   | [], [], ps, rt, _, fbody, _, _, _, happ, hfbody => by
     simp [wrapPolyBinders, applyPolyArgsRel, enterPolyBinders, applyPolyArgsExpr] at happ hfbody ⊢
     subst happ
@@ -3728,6 +3835,9 @@ theorem isPolySafe_rename (Δ : Adts) : ∀ (ρ : Nat → Nat) (e : Expr), isPol
   | _, .tableRow _ _ | _, .tableEmpty _ | _, .tableAddRow _ _
   | _, .tableStack _ _ | _, .tableHConcat _ _ | _, .tableReplaceCol _ _ _
   | _, .tableDrop _ _ | _, .tableRename _ _ _ | _, .tableSelect _ _
+  | _, .refVal _ | _, .allocRef _ _ | _, .allocUninit _ | _, .deref _ | _, .setRef _ _
+  | _, .arrVal _ | _, .rawArrayLit _ _ | _, .rawArrayOf _ _ _ | _, .rawArrayGet _ _
+  | _, .rawArraySet _ _ _ | _, .rawArrayLen _
   | _, .cases_ _ _ _ _ _ _ | _, .isAdt _ _ | _, .isVariant _ _ _
   | _, .app _ _ | _, .primApp _ _ | _, .let_ _ _ _ | _, .if_ _ _ _ | _, .seq _ _ | _, .raise _ => rfl
 
@@ -3752,6 +3862,9 @@ theorem isPolySafe_subst (Δ : Adts) :
   | _, .tableRow _ _, h | _, .tableEmpty _, h | _, .tableAddRow _ _, h
   | _, .tableStack _ _, h | _, .tableHConcat _ _, h | _, .tableReplaceCol _ _ _, h
   | _, .tableDrop _ _, h | _, .tableRename _ _ _, h | _, .tableSelect _ _, h
+  | _, .refVal _, h | _, .allocRef _ _, h | _, .allocUninit _, h | _, .deref _, h | _, .setRef _ _, h
+  | _, .arrVal _, h | _, .rawArrayLit _ _, h | _, .rawArrayOf _ _ _, h | _, .rawArrayGet _ _, h
+  | _, .rawArraySet _ _ _, h | _, .rawArrayLen _, h
   | _, .cases_ _ _ _ _ _ _, h | _, .isAdt _ _, h | _, .isVariant _ _ _, h
   | _, .app _ _, h | _, .primApp _ _, h | _, .let_ _ _ _, h | _, .if_ _ _ _, h | _, .seq _ _, h | _, .raise _, h => by
     simp [isPolySafe] at h
@@ -3835,32 +3948,32 @@ private theorem enterPolyBinders_renValid (pbs : List PolyBinder) :
       obtain ⟨ht, hk, hr, R1, G0, G', he1, he2, hl, hrv⟩ := h
       exact ⟨ht, hk, hr, R1, G0, G', he1, he2, hl.trans (List.length_map _), hrv⟩
 
-theorem typing_rename {Δ : Adts} {D : Defs}
+theorem typing_rename {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ Γ' : List Ty}
     {e : Expr} {T : Ty} {ρ : Nat → Nat}
-    (ht : HasType Δ D tvars ΓK ΓR Γ e T) (hρ : RenValid Γ Γ' ρ) :
-    HasType Δ D tvars ΓK ΓR Γ' (rename Δ ρ e) T := by
+    (ht : HasType Δ D ST tvars ΓK ΓR Γ e T) (hρ : RenValid Γ Γ' ρ) :
+    HasType Δ D ST tvars ΓK ΓR Γ' (rename Δ ρ e) T := by
   revert Γ' ρ
-  have hrec := @HasType.rec Δ D
+  have hrec := @HasType.rec Δ D ST
     (fun tvars ΓK ΓR Γ e T _ =>
-      ∀ {Γ' : List Ty} {ρ : Nat → Nat}, RenValid Γ Γ' ρ → HasType Δ D tvars ΓK ΓR Γ' (rename Δ ρ e) T)
+      ∀ {Γ' : List Ty} {ρ : Nat → Nat}, RenValid Γ Γ' ρ → HasType Δ D ST tvars ΓK ΓR Γ' (rename Δ ρ e) T)
     (fun tvars ΓK ΓR Γ es ts _ =>
-      ∀ {Γ' : List Ty} {ρ : Nat → Nat}, RenValid Γ Γ' ρ → HasTypeArgs Δ D tvars ΓK ΓR Γ' (renameExprs Δ ρ es) ts)
+      ∀ {Γ' : List Ty} {ρ : Nat → Nat}, RenValid Γ Γ' ρ → HasTypeArgs Δ D ST tvars ΓK ΓR Γ' (renameExprs Δ ρ es) ts)
     (fun tvars ΓK ΓR Γ fs fts _ =>
-      ∀ {Γ' : List Ty} {ρ : Nat → Nat}, RenValid Γ Γ' ρ → HasTypeFields Δ D tvars ΓK ΓR Γ' (renameFields Δ ρ fs) fts)
+      ∀ {Γ' : List Ty} {ρ : Nat → Nat}, RenValid Γ Γ' ρ → HasTypeFields Δ D ST tvars ΓK ΓR Γ' (renameFields Δ ρ fs) fts)
     (fun tvars ΓK ΓR Γ rows colTys _ =>
-      ∀ {Γ' : List Ty} {ρ : Nat → Nat}, RenValid Γ Γ' ρ → HasTypeRows Δ D tvars ΓK ΓR Γ' (renameRows Δ ρ rows) colTys)
+      ∀ {Γ' : List Ty} {ρ : Nat → Nat}, RenValid Γ Γ' ρ → HasTypeRows Δ D ST tvars ΓK ΓR Γ' (renameRows Δ ρ rows) colTys)
     (fun tvars ΓK ΓR Γ es ks _ =>
-      ∀ {Γ' : List Ty} {ρ : Nat → Nat}, RenValid Γ Γ' ρ → HasTypeSelectCols Δ D tvars ΓK ΓR Γ' (renameExprs Δ ρ es) ks)
+      ∀ {Γ' : List Ty} {ρ : Nat → Nat}, RenValid Γ Γ' ρ → HasTypeSelectCols Δ D ST tvars ΓK ΓR Γ' (renameExprs Δ ρ es) ks)
     (fun tvars ΓK ΓR Γ_rec ss bs _ =>
       ∀ (R Γ0 Γ' : List Ty) (ρ : Nat → Nat),
         Γ_rec = R ++ Γ0 → RenValid Γ0 Γ' ρ →
-        HasTypeBodies Δ D tvars ΓK ΓR (R ++ Γ') ss (renameBodies Δ ss R.length ρ bs))
+        HasTypeBodies Δ D ST tvars ΓK ΓR (R ++ Γ') ss (renameBodies Δ ss R.length ρ bs))
     (fun tvars ΓK ΓR Γ adt tyArgs retTy branches _ =>
       ∀ (adtId : Nat), Δ[adtId]? = some adt →
         ∀ {Γ' : List Ty} {ρ : Nat → Nat},
           RenValid Γ Γ' ρ →
-          HasTypeBranches Δ D tvars ΓK ΓR Γ' adt tyArgs retTy (renameBranches Δ adtId ρ branches))
+          HasTypeBranches Δ D ST tvars ΓK ΓR Γ' adt tyArgs retTy (renameBranches Δ adtId ρ branches))
   apply hrec
   case t_bvar => intro _ _ _ _ i t hi _ _ hρ; exact .t_bvar (hρ i t hi)
   case t_gvar => intro _ _ _ _ _ _ hd hfree hsep _ _ _; exact .t_gvar hd hfree hsep
@@ -4037,6 +4150,41 @@ theorem typing_rename {Δ : Adts} {D : Defs}
     have hc := ihCols hρ
     rw [← renameExprs_length Δ ρ colsExprs] at hc
     exact .t_tableSelect_slush hne' hsepU hnmU (ihTbl hρ) hc
+  case t_refVal =>
+    intro _ _ _ _ _ _ hloc hsep hf hnm _ _ _
+    exact .t_refVal hloc hsep hf hnm
+  case t_allocRef =>
+    intro _ _ _ _ _ _ hsepT hfT hnmT _ ih _ _ hρ
+    exact .t_allocRef hsepT hfT hnmT (ih hρ)
+  case t_allocUninit =>
+    intro _ _ _ _ _ hsepT hfT hnmT _ _ _
+    exact .t_allocUninit hsepT hfT hnmT
+  case t_deref =>
+    intro _ _ _ _ _ _ _ ihe _ _ hρ
+    exact .t_deref (ihe hρ)
+  case t_setRef =>
+    intro _ _ _ _ _ _ _ _ _ ihr ihv _ _ hρ
+    exact .t_setRef (ihr hρ) (ihv hρ)
+  case t_arrVal =>
+    intro _ _ _ _ _ _ hloc hsep hf hnm _ _ _
+    exact .t_arrVal hloc hsep hf hnm
+  case t_rawArrayLit =>
+    intro _ _ _ _ _ elems hsepT hfT hnmT _ ihArgs _ ρ hρ
+    have ha := ihArgs hρ
+    rw [← renameExprs_length Δ ρ elems] at ha
+    exact .t_rawArrayLit hsepT hfT hnmT ha
+  case t_rawArrayOf =>
+    intro _ _ _ _ _ _ _ hsepT hfT hnmT _ _ ihI ihC _ _ hρ
+    exact .t_rawArrayOf hsepT hfT hnmT (ihI hρ) (ihC hρ)
+  case t_rawArrayGet =>
+    intro _ _ _ _ _ _ _ _ _ iha ihi _ _ hρ
+    exact .t_rawArrayGet (iha hρ) (ihi hρ)
+  case t_rawArraySet =>
+    intro _ _ _ _ _ _ _ _ _ _ _ iha ihi ihv _ _ hρ
+    exact .t_rawArraySet (iha hρ) (ihi hρ) (ihv hρ)
+  case t_rawArrayLen =>
+    intro _ _ _ _ _ _ _ iha _ _ hρ
+    exact .t_rawArrayLen (iha hρ)
   case t_adtCtor =>
     intro _ _ _ _ _ _ _ _ _ _ _ hadt hvar hlen hsepA hfA hnmA _ ihArgs _ _ hρ
     exact .t_adtCtor hadt hvar hlen hsepA hfA hnmA (ihArgs hρ)
@@ -4118,14 +4266,14 @@ theorem typing_rename {Δ : Adts} {D : Defs}
     exact .cons hvar (ihb (renValid_liftRen (instantiateVariantFields vdecl tyArgs) hρ)) (ihr adtId hadt hρ)
   exact ht
 
-def SubstValid (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey))
+def SubstValid (Δ : Adts) (D : Defs) (ST : StoreTy) (tvars : Nat) (ΓK ΓR : List (List ColKey))
     (Γ Γ' : List Ty) (σ : Nat → Expr) : Prop :=
-  ∀ i t, Γ[i]? = some t → HasType Δ D tvars ΓK ΓR Γ' (σ i) t
+  ∀ i t, Γ[i]? = some t → HasType Δ D ST tvars ΓK ΓR Γ' (σ i) t
 
-theorem substValid_liftN {Δ : Adts} {D : Defs}
+theorem substValid_liftN {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ Γ' : List Ty} {σ : Nat → Expr}
-    (P : List Ty) (hσ : SubstValid Δ D tvars ΓK ΓR Γ Γ' σ) :
-    SubstValid Δ D tvars ΓK ΓR (P ++ Γ) (P ++ Γ') (liftN Δ P.length σ) := by
+    (P : List Ty) (hσ : SubstValid Δ D ST tvars ΓK ΓR Γ Γ' σ) :
+    SubstValid Δ D ST tvars ΓK ΓR (P ++ Γ) (P ++ Γ') (liftN Δ P.length σ) := by
   intro i t hi
   rw [List.getElem?_append] at hi
   unfold liftN
@@ -4141,11 +4289,11 @@ theorem substValid_liftN {Δ : Adts} {D : Defs}
     rw [List.getElem?_append_right hle, Nat.add_sub_cancel]
     exact hj
 
-theorem substValid_shiftTy {Δ : Adts} {D : Defs}
+theorem substValid_shiftTy {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ Γ' : List Ty} {σ : Nat → Expr}
     (hwfAdts : WfAdts Δ) (hwfK : WfKeyCtx ΓK = true) (dt : Nat)
-    (hσ : SubstValid Δ D tvars ΓK ΓR Γ Γ' σ) :
-    SubstValid Δ D (tvars + dt) ΓK ΓR (Γ.map (shiftAll dt 0 0)) (Γ'.map (shiftAll dt 0 0))
+    (hσ : SubstValid Δ D ST tvars ΓK ΓR Γ Γ' σ) :
+    SubstValid Δ D ST (tvars + dt) ΓK ΓR (Γ.map (shiftAll dt 0 0)) (Γ'.map (shiftAll dt 0 0))
       (shiftAllSubstEnv dt 0 0 σ) := by
   intro i t hi
   simp only [List.getElem?_map] at hi
@@ -4160,11 +4308,11 @@ theorem substValid_shiftTy {Δ : Adts} {D : Defs}
         fun _ k0 hr => by cases k0 <;> simpa [renameColKey] using hr⟩⟩
     exact typing_renameAll hwfAdts (hσ i u hg) hv
 
-theorem substValid_shiftKey1 {Δ : Adts} {D : Defs}
+theorem substValid_shiftKey1 {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ Γ' : List Ty} {σ : Nat → Expr}
     (hwfAdts : WfAdts Δ) (hwfK : WfKeyCtx ΓK = true) (avoid : List ColKey)
-    (hσ : SubstValid Δ D tvars ΓK ΓR Γ Γ' σ) :
-    SubstValid Δ D tvars
+    (hσ : SubstValid Δ D ST tvars ΓK ΓR Γ Γ' σ) :
+    SubstValid Δ D ST tvars
       ((shiftKeyList 1 avoid) :: ΓK.map (shiftKeyList 1)) (ΓR.map (shiftKeyList 1))
       (Γ.map (shiftAll 0 1 0)) (Γ'.map (shiftAll 0 1 0))
       (shiftAllSubstEnv 0 1 0 σ) := by
@@ -4185,11 +4333,11 @@ theorem substValid_shiftKey1 {Δ : Adts} {D : Defs}
       simpa using hall.2.2 r k0 hr
     exact typing_renameAll hwfAdts (hσ i u hg) hv
 
-theorem substValid_shiftRow1 {Δ : Adts} {D : Defs}
+theorem substValid_shiftRow1 {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ Γ' : List Ty} {σ : Nat → Expr}
     (hwfAdts : WfAdts Δ) (hwfK : WfKeyCtx ΓK = true) (avoid : List ColKey)
-    (hσ : SubstValid Δ D tvars ΓK ΓR Γ Γ' σ) :
-    SubstValid Δ D tvars ΓK (avoid :: ΓR)
+    (hσ : SubstValid Δ D ST tvars ΓK ΓR Γ Γ' σ) :
+    SubstValid Δ D ST tvars ΓK (avoid :: ΓR)
       (Γ.map (shiftAll 0 0 1)) (Γ'.map (shiftAll 0 0 1))
       (shiftAllSubstEnv 0 0 1 σ) := by
   intro i t hi
@@ -4209,16 +4357,16 @@ theorem substValid_shiftRow1 {Δ : Adts} {D : Defs}
       cases k0 <;> simpa [renameColKey] using hr0
     exact typing_renameAll hwfAdts (hσ i u hg) hv
 
-private theorem enterPolyBinders_substValid {Δ : Adts} {D : Defs} (hwfAdts : WfAdts Δ) (pbs : List PolyBinder) :
+private theorem enterPolyBinders_substValid {Δ : Adts} {D : Defs} {ST : StoreTy} (hwfAdts : WfAdts Δ) (pbs : List PolyBinder) :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)}
       (R Γ0 Γ' : List Ty) {σ : Nat → Expr},
       WfKeyCtx ΓK = true →
-      SubstValid Δ D tvars ΓK ΓR Γ0 Γ' σ →
+      SubstValid Δ D ST tvars ΓK ΓR Γ0 Γ' σ →
       let (tv1, gk1, gr1, rec0) := enterPolyBinders tvars ΓK ΓR (R ++ Γ0) pbs
       let (tv1', gk1', gr1', rec') := enterPolyBinders tvars ΓK ΓR (R ++ Γ') pbs
       tv1 = tv1' ∧ gk1 = gk1' ∧ gr1 = gr1' ∧ WfKeyCtx gk1 = true ∧
       ∃ R1 G0 G', rec0 = R1 ++ G0 ∧ rec' = R1 ++ G' ∧ R1.length = R.length ∧
-        SubstValid Δ D tv1 gk1 gr1 G0 G' (shiftEnvByBinders pbs σ) := by
+        SubstValid Δ D ST tv1 gk1 gr1 G0 G' (shiftEnvByBinders pbs σ) := by
   induction pbs with
   | nil => intro _ _ _ R Γ0 Γ' _ hwfK hσ; exact ⟨rfl, rfl, rfl, hwfK, R, Γ0, Γ', rfl, rfl, rfl, hσ⟩
   | cons b bs ih =>
@@ -4252,49 +4400,49 @@ private theorem enterPolyBinders_substValid {Δ : Adts} {D : Defs} (hwfAdts : Wf
       obtain ⟨ht, hk, hr, hwk1, R1, G0, G', he1, he2, hl, hsv⟩ := h
       exact ⟨ht, hk, hr, hwk1, R1, G0, G', he1, he2, hl.trans (List.length_map _), hsv⟩
 
-theorem typing_subst {Δ : Adts} {D : Defs}
+theorem typing_subst {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ Γ' : List Ty}
     {e : Expr} {T : Ty} {σ : Nat → Expr}
     (hwfAdts : WfAdts Δ)
     (hwfK : WfKeyCtx ΓK = true)
-    (ht : HasType Δ D tvars ΓK ΓR Γ e T)
-    (hσ : SubstValid Δ D tvars ΓK ΓR Γ Γ' σ) :
-    HasType Δ D tvars ΓK ΓR Γ' (subst Δ σ e) T := by
+    (ht : HasType Δ D ST tvars ΓK ΓR Γ e T)
+    (hσ : SubstValid Δ D ST tvars ΓK ΓR Γ Γ' σ) :
+    HasType Δ D ST tvars ΓK ΓR Γ' (subst Δ σ e) T := by
   suffices hmain : WfKeyCtx ΓK = true →
-      ∀ {Γ' : List Ty} {σ : Nat → Expr}, SubstValid Δ D tvars ΓK ΓR Γ Γ' σ →
-        HasType Δ D tvars ΓK ΓR Γ' (subst Δ σ e) T from hmain hwfK hσ
-  have hrec := @HasType.rec Δ D
+      ∀ {Γ' : List Ty} {σ : Nat → Expr}, SubstValid Δ D ST tvars ΓK ΓR Γ Γ' σ →
+        HasType Δ D ST tvars ΓK ΓR Γ' (subst Δ σ e) T from hmain hwfK hσ
+  have hrec := @HasType.rec Δ D ST
     (fun tvars ΓK ΓR Γ e T _ =>
       WfKeyCtx ΓK = true →
-      ∀ {Γ' : List Ty} {σ : Nat → Expr}, SubstValid Δ D tvars ΓK ΓR Γ Γ' σ →
-        HasType Δ D tvars ΓK ΓR Γ' (subst Δ σ e) T)
+      ∀ {Γ' : List Ty} {σ : Nat → Expr}, SubstValid Δ D ST tvars ΓK ΓR Γ Γ' σ →
+        HasType Δ D ST tvars ΓK ΓR Γ' (subst Δ σ e) T)
     (fun tvars ΓK ΓR Γ es ts _ =>
       WfKeyCtx ΓK = true →
-      ∀ {Γ' : List Ty} {σ : Nat → Expr}, SubstValid Δ D tvars ΓK ΓR Γ Γ' σ →
-        HasTypeArgs Δ D tvars ΓK ΓR Γ' (substExprs Δ σ es) ts)
+      ∀ {Γ' : List Ty} {σ : Nat → Expr}, SubstValid Δ D ST tvars ΓK ΓR Γ Γ' σ →
+        HasTypeArgs Δ D ST tvars ΓK ΓR Γ' (substExprs Δ σ es) ts)
     (fun tvars ΓK ΓR Γ fs fts _ =>
       WfKeyCtx ΓK = true →
-      ∀ {Γ' : List Ty} {σ : Nat → Expr}, SubstValid Δ D tvars ΓK ΓR Γ Γ' σ →
-        HasTypeFields Δ D tvars ΓK ΓR Γ' (substFields Δ σ fs) fts)
+      ∀ {Γ' : List Ty} {σ : Nat → Expr}, SubstValid Δ D ST tvars ΓK ΓR Γ Γ' σ →
+        HasTypeFields Δ D ST tvars ΓK ΓR Γ' (substFields Δ σ fs) fts)
     (fun tvars ΓK ΓR Γ rows colTys _ =>
       WfKeyCtx ΓK = true →
-      ∀ {Γ' : List Ty} {σ : Nat → Expr}, SubstValid Δ D tvars ΓK ΓR Γ Γ' σ →
-        HasTypeRows Δ D tvars ΓK ΓR Γ' (substRows Δ σ rows) colTys)
+      ∀ {Γ' : List Ty} {σ : Nat → Expr}, SubstValid Δ D ST tvars ΓK ΓR Γ Γ' σ →
+        HasTypeRows Δ D ST tvars ΓK ΓR Γ' (substRows Δ σ rows) colTys)
     (fun tvars ΓK ΓR Γ es ks _ =>
       WfKeyCtx ΓK = true →
-      ∀ {Γ' : List Ty} {σ : Nat → Expr}, SubstValid Δ D tvars ΓK ΓR Γ Γ' σ →
-        HasTypeSelectCols Δ D tvars ΓK ΓR Γ' (substExprs Δ σ es) ks)
+      ∀ {Γ' : List Ty} {σ : Nat → Expr}, SubstValid Δ D ST tvars ΓK ΓR Γ Γ' σ →
+        HasTypeSelectCols Δ D ST tvars ΓK ΓR Γ' (substExprs Δ σ es) ks)
     (fun tvars ΓK ΓR Γ_rec ss bs _ =>
       WfKeyCtx ΓK = true →
       ∀ (R Γ0 Γ' : List Ty) (σ : Nat → Expr),
-        Γ_rec = R ++ Γ0 → SubstValid Δ D tvars ΓK ΓR Γ0 Γ' σ →
-        HasTypeBodies Δ D tvars ΓK ΓR (R ++ Γ') ss (substBodies Δ ss R.length σ bs))
+        Γ_rec = R ++ Γ0 → SubstValid Δ D ST tvars ΓK ΓR Γ0 Γ' σ →
+        HasTypeBodies Δ D ST tvars ΓK ΓR (R ++ Γ') ss (substBodies Δ ss R.length σ bs))
     (fun tvars ΓK ΓR Γ adt tyArgs retTy branches _ =>
       WfKeyCtx ΓK = true →
       ∀ (adtId : Nat), Δ[adtId]? = some adt →
         ∀ {Γ' : List Ty} {σ : Nat → Expr},
-          SubstValid Δ D tvars ΓK ΓR Γ Γ' σ →
-          HasTypeBranches Δ D tvars ΓK ΓR Γ' adt tyArgs retTy (substBranches Δ adtId σ branches))
+          SubstValid Δ D ST tvars ΓK ΓR Γ Γ' σ →
+          HasTypeBranches Δ D ST tvars ΓK ΓR Γ' adt tyArgs retTy (substBranches Δ adtId σ branches))
   apply hrec
   case t_bvar => intro _ _ _ _ i t hi _ _ _ hσ; exact hσ i t hi
   case t_gvar => intro _ _ _ _ _ _ hd hfree hsep _ _ _ _; exact .t_gvar hd hfree hsep
@@ -4319,7 +4467,7 @@ theorem typing_subst {Δ : Adts} {D : Defs}
     exact .t_letrec (by rw [substBodies_length]; exact hlen) hsepSig hfSig hb hbody
   case t_methVal =>
     intro tvars0 ΓK0 ΓR0 Γ0 selfTy ps _ _ hsepS hsepP hfS hfP _ ih hwfK Γ' σ hσ
-    have hlift : SubstValid Δ D tvars0 ΓK0 ΓR0 ((ps ++ [selfTy]) ++ Γ0) ((ps ++ [selfTy]) ++ Γ') (liftN Δ (ps.length + 1) σ) := by
+    have hlift : SubstValid Δ D ST tvars0 ΓK0 ΓR0 ((ps ++ [selfTy]) ++ Γ0) ((ps ++ [selfTy]) ++ Γ') (liftN Δ (ps.length + 1) σ) := by
       have hlenP : (ps ++ [selfTy]).length = ps.length + 1 := by simp
       rw [← hlenP]
       exact substValid_liftN (ps ++ [selfTy]) hσ
@@ -4475,6 +4623,41 @@ theorem typing_subst {Δ : Adts} {D : Defs}
     have hc := ihCols hwfK hσ
     rw [← substExprs_length Δ σ colsExprs] at hc
     exact .t_tableSelect_slush hne' hsepU hnmU (ihTbl hwfK hσ) hc
+  case t_refVal =>
+    intro _ _ _ _ _ _ hloc hsep hf hnm _ _ _ _
+    exact .t_refVal hloc hsep hf hnm
+  case t_allocRef =>
+    intro _ _ _ _ _ _ hsepT hfT hnmT _ ih hwfK _ _ hσ
+    exact .t_allocRef hsepT hfT hnmT (ih hwfK hσ)
+  case t_allocUninit =>
+    intro _ _ _ _ _ hsepT hfT hnmT _ _ _ _
+    exact .t_allocUninit hsepT hfT hnmT
+  case t_deref =>
+    intro _ _ _ _ _ _ _ ihe hwfK _ _ hσ
+    exact .t_deref (ihe hwfK hσ)
+  case t_setRef =>
+    intro _ _ _ _ _ _ _ _ _ ihr ihv hwfK _ _ hσ
+    exact .t_setRef (ihr hwfK hσ) (ihv hwfK hσ)
+  case t_arrVal =>
+    intro _ _ _ _ _ _ hloc hsep hf hnm _ _ _ _
+    exact .t_arrVal hloc hsep hf hnm
+  case t_rawArrayLit =>
+    intro _ _ _ _ _ elems hsepT hfT hnmT _ ihArgs hwfK _ σ hσ
+    have ha := ihArgs hwfK hσ
+    rw [← substExprs_length Δ σ elems] at ha
+    exact .t_rawArrayLit hsepT hfT hnmT ha
+  case t_rawArrayOf =>
+    intro _ _ _ _ _ _ _ hsepT hfT hnmT _ _ ihI ihC hwfK _ _ hσ
+    exact .t_rawArrayOf hsepT hfT hnmT (ihI hwfK hσ) (ihC hwfK hσ)
+  case t_rawArrayGet =>
+    intro _ _ _ _ _ _ _ _ _ iha ihi hwfK _ _ hσ
+    exact .t_rawArrayGet (iha hwfK hσ) (ihi hwfK hσ)
+  case t_rawArraySet =>
+    intro _ _ _ _ _ _ _ _ _ _ _ iha ihi ihv hwfK _ _ hσ
+    exact .t_rawArraySet (iha hwfK hσ) (ihi hwfK hσ) (ihv hwfK hσ)
+  case t_rawArrayLen =>
+    intro _ _ _ _ _ _ _ iha hwfK _ _ hσ
+    exact .t_rawArrayLen (iha hwfK hσ)
   case t_adtCtor =>
     intro _ _ _ _ _ _ _ _ _ _ _ hadt hvar hlen hsepA hfA hnmA _ ihArgs hwfK _ _ hσ
     exact .t_adtCtor hadt hvar hlen hsepA hfA hnmA (ihArgs hwfK hσ)
@@ -4558,35 +4741,35 @@ theorem typing_subst {Δ : Adts} {D : Defs}
       (ihr hwfK adtId hadt hσ)
   exact ht
 
-theorem hasTypeArgs_length {Δ : Adts} {D : Defs}
+theorem hasTypeArgs_length {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
-    ∀ {es : List Expr} {ts : List Ty}, HasTypeArgs Δ D tvars ΓK ΓR Γ es ts → es.length = ts.length
+    ∀ {es : List Expr} {ts : List Ty}, HasTypeArgs Δ D ST tvars ΓK ΓR Γ es ts → es.length = ts.length
   | [], [], .nil => rfl
   | _ :: _, _ :: _, .cons _ hs => congrArg (· + 1) (hasTypeArgs_length hs)
 
-theorem hasTypeArgs_get {Δ : Adts} {D : Defs}
+theorem hasTypeArgs_get {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
     ∀ {es : List Expr} {ts : List Ty} {i : Nat} {t : Ty},
-      HasTypeArgs Δ D tvars ΓK ΓR Γ es ts → (hlt : i < es.length) → ts[i]? = some t →
-      HasType Δ D tvars ΓK ΓR Γ es[i] t
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ es ts → (hlt : i < es.length) → ts[i]? = some t →
+      HasType Δ D ST tvars ΓK ΓR Γ es[i] t
   | [], _, _, _, _, hlt, _ => absurd hlt (Nat.not_lt_zero _)
   | _ :: _, _ :: _, 0, _, .cons he _, _, ht => by cases ht; exact he
   | _ :: _, _ :: _, _ + 1, _, .cons _ hs, hlt, ht =>
     hasTypeArgs_get hs (Nat.lt_of_succ_lt_succ hlt) ht
 
-theorem hasTypeArgs_get? {Δ : Adts} {D : Defs}
+theorem hasTypeArgs_get? {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
     ∀ {es : List Expr} {ts : List Ty} {i : Nat} {e : Expr} {t : Ty},
-      HasTypeArgs Δ D tvars ΓK ΓR Γ es ts → es[i]? = some e → ts[i]? = some t →
-      HasType Δ D tvars ΓK ΓR Γ e t
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ es ts → es[i]? = some e → ts[i]? = some t →
+      HasType Δ D ST tvars ΓK ΓR Γ e t
   | [], _, _, _, _, .nil, he, _ => by simp at he
   | _ :: _, _ :: _, 0, _, _, .cons hhead _, he, ht => by cases he; cases ht; exact hhead
   | _ :: _, _ :: _, _ + 1, _, _, .cons _ hs, he, ht => hasTypeArgs_get? hs he ht
 
-theorem substValid_env {Δ : Adts} {D : Defs}
+theorem substValid_env {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {vs : List Expr} {V : List Ty}
-    (hvs : HasTypeArgs Δ D tvars ΓK ΓR Γ vs V) :
-    SubstValid Δ D tvars ΓK ΓR (V ++ Γ) Γ (substEnv vs) := by
+    (hvs : HasTypeArgs Δ D ST tvars ΓK ΓR Γ vs V) :
+    SubstValid Δ D ST tvars ΓK ΓR (V ++ Γ) Γ (substEnv vs) := by
   intro i t hi
   rw [List.getElem?_append] at hi
   have hlen : vs.length = V.length := hasTypeArgs_length hvs
@@ -4602,27 +4785,27 @@ theorem substValid_env {Δ : Adts} {D : Defs}
     rw [hlen]
     exact .t_bvar hi
 
-theorem typing_substList {Δ : Adts} {D : Defs}
+theorem typing_substList {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
     {vs : List Expr} {V : List Ty} {e : Expr} {T : Ty}
     (hwfAdts : WfAdts Δ)
     (hwfK : WfKeyCtx ΓK = true)
-    (hvs : HasTypeArgs Δ D tvars ΓK ΓR Γ vs V)
-    (he : HasType Δ D tvars ΓK ΓR (V ++ Γ) e T) :
-    HasType Δ D tvars ΓK ΓR Γ (substList Δ vs e) T :=
+    (hvs : HasTypeArgs Δ D ST tvars ΓK ΓR Γ vs V)
+    (he : HasType Δ D ST tvars ΓK ΓR (V ++ Γ) e T) :
+    HasType Δ D ST tvars ΓK ΓR Γ (substList Δ vs e) T :=
   typing_subst hwfAdts hwfK he (substValid_env hvs)
 
-private theorem mkRecLams_typed_aux {Δ : Adts} {D : Defs}
+private theorem mkRecLams_typed_aux {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
     {sig : List RecSig} {bodies : List Expr}
     (hlen : sig.length = bodies.length)
     (hsepSig : SepTyList ΓK ΓR (sigRecTys sig) = true)
     (hfSig : freeFromList tvars ΓK.length ΓR.length (sigRecTys sig) = true)
-    (hbodies : HasTypeBodies Δ D tvars ΓK ΓR (sigRecTys sig ++ Γ) sig bodies) :
+    (hbodies : HasTypeBodies Δ D ST tvars ΓK ΓR (sigRecTys sig ++ Γ) sig bodies) :
     ∀ (k : Nat) (ss : List RecSig),
       k + ss.length = sig.length →
       (∀ j s, ss[j]? = some s → sig[k + j]? = some s) →
-      HasTypeArgs Δ D tvars ΓK ΓR Γ
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ
         ((List.range ss.length).map (fun j => Expr.recLam sig bodies (k + j) []))
         (sigRecTys ss)
   | _, [], _, _ => .nil
@@ -4632,7 +4815,7 @@ private theorem mkRecLams_typed_aux {Δ : Adts} {D : Defs}
       simpa using h0
     have hgetRec : (sigRecTys sig)[k]? = some (wrapPolyBinders pbs (.arrow ps rt)) := by
       simp [sigRecTys, hk]
-    have hhead : HasType Δ D tvars ΓK ΓR Γ (.recLam sig bodies k [])
+    have hhead : HasType Δ D ST tvars ΓK ΓR Γ (.recLam sig bodies k [])
         (wrapPolyBinders pbs (.arrow ps rt)) :=
       .t_recLam hlen hk hsepSig hfSig
         (sepTy_of_getElem hsepSig hgetRec) (freeFrom_of_getElem hfSig hgetRec) rfl hbodies
@@ -4651,14 +4834,14 @@ private theorem mkRecLams_typed_aux {Δ : Adts} {D : Defs}
     rw [hfn]
     exact .cons hhead htail
 
-theorem mkRecLams_typed {Δ : Adts} {D : Defs}
+theorem mkRecLams_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
     {sig : List RecSig} {bodies : List Expr}
     (hlen : sig.length = bodies.length)
     (hsepSig : SepTyList ΓK ΓR (sigRecTys sig) = true)
     (hfSig : freeFromList tvars ΓK.length ΓR.length (sigRecTys sig) = true)
-    (hbodies : HasTypeBodies Δ D tvars ΓK ΓR (sigRecTys sig ++ Γ) sig bodies) :
-    HasTypeArgs Δ D tvars ΓK ΓR Γ (mkRecLams sig bodies) (sigRecTys sig) := by
+    (hbodies : HasTypeBodies Δ D ST tvars ΓK ΓR (sigRecTys sig ++ Γ) sig bodies) :
+    HasTypeArgs Δ D ST tvars ΓK ΓR Γ (mkRecLams sig bodies) (sigRecTys sig) := by
   have h := mkRecLams_typed_aux hlen hsepSig hfSig hbodies 0 sig (Nat.zero_add _) (fun _ _ hj => by simpa using hj)
   simpa [mkRecLams] using h
 
@@ -4671,7 +4854,7 @@ theorem sepSub_to_bot_of_sub_bot {ΓK ΓR : List (List ColKey)} :
       (sepSub_to_bot_of_sub_bot (.sub_trans (.sub_union_r .sub_refl) h))
   | .num, h | .str, h | .singStr _, h | .bool, h | .nothing, h | .top, h
   | .tvar _, h | .arrow _ _, h | .meth _ _ _, h | .forall_ _, h | .forallKey _ _, h | .forallRow _ _, h
-  | .mu _, h | .tuple _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .data _ _, h => by
+  | .mu _, h | .tuple _, h | .ref _, h | .rawArray _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .data _ _, h => by
     cases sub_to_subHead h
 
 private theorem subHead_meth_sub {s : Ty} {ps : List Ty} {r : Ty} :
@@ -4682,7 +4865,7 @@ private theorem subHead_meth_sub {s : Ty} {ps : List Ty} {r : Ty} :
   | .union _ _, .sh_union_r hr => .sub_union_r (subHead_meth_sub hr)
   | .num, h | .str, h | .singStr _, h | .bool, h | .nothing, h | .bot, h
   | .tvar _, h | .arrow _ _, h | .forall_ _, h | .forallKey _ _, h | .forallRow _ _, h
-  | .mu _, h | .tuple _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .data _ _, h => by
+  | .mu _, h | .tuple _, h | .ref _, h | .rawArray _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .data _ _, h => by
     cases h
 
 theorem sepSub_top_of_meth_noSurfaceMeth {ΓK ΓR : List (List ColKey)} {s : Ty} {ps : List Ty} {r : Ty} :
@@ -4700,7 +4883,7 @@ theorem sepSub_top_of_meth_noSurfaceMeth {ΓK ΓR : List (List ColKey)} {s : Ty}
   | .num, h, _, _ | .str, h, _, _ | .singStr _, h, _, _ | .bool, h, _, _ | .nothing, h, _, _ | .bot, h, _, _
   | .tvar _, h, _, _ | .arrow _ _, h, _, _ | .forall_ _, h, _, _ | .forallKey _ _, h, _, _ | .forallRow _ _, h, _, _
   | .mu _, h, _, _ | .tuple _, h, _, _ | .record _, h, _, _ | .openRec _, h, _, _ | .table _, h, _, _
-  | .row _, h, _, _ | .data _ _, h, _, _ => by
+  | .row _, h, _, _ | .ref _, h, _, _ | .rawArray _, h, _, _ | .data _ _, h, _, _ => by
     cases sub_to_subHead h
 
 def SepRecFieldRel (ΓK ΓR : List (List ColKey)) (fs1 : List (String × Ty)) (k : String) (t2 : Ty) : Prop :=
@@ -5002,6 +5185,14 @@ inductive SepSubHead (ΓK ΓR : List (List ColKey)) : Ty → Ty → Prop where
   | ssh_tuple {ts1 ts2} :
       SepCovList ΓK ΓR ts1 ts2 →
       SepSubHead ΓK ΓR (.tuple ts1) (.tuple ts2)
+  | ssh_ref {t1 t2} :
+      SepSub ΓK ΓR t1 t2 →
+      SepSub ΓK ΓR t2 t1 →
+      SepSubHead ΓK ΓR (.ref t1) (.ref t2)
+  | ssh_rawArray {t1 t2} :
+      SepSub ΓK ΓR t1 t2 →
+      SepSub ΓK ΓR t2 t1 →
+      SepSubHead ΓK ΓR (.rawArray t1) (.rawArray t2)
   | ssh_data {id args1 args2} :
       SepDataArgs ΓK ΓR args1 args2 →
       SepSubHead ΓK ΓR (.data id args1) (.data id args2)
@@ -5094,6 +5285,8 @@ theorem sepSubHead_sepTy {ΓK ΓR : List (List ColKey)} :
   | _, _, .ssh_forallRow hb => sepSub_sepTy (.sep_forallRow hb)
   | _, _, .ssh_mu hm => ⟨hm, hm⟩
   | _, _, .ssh_tuple hts => sepSub_sepTy (.sep_tuple hts)
+  | _, _, .ssh_ref h12 h21 => sepSub_sepTy (.sep_ref h12 h21)
+  | _, _, .ssh_rawArray h12 h21 => sepSub_sepTy (.sep_rawArray h12 h21)
   | _, _, .ssh_data has => sepSub_sepTy (.sep_data has)
   | _, _, .ssh_record hsub _ _ => sepSub_sepTy hsub
   | _, _, .ssh_table hrel => ⟨hrel.1, hrel.2.1⟩
@@ -5133,6 +5326,8 @@ theorem sepSubHead_refl {ΓK ΓR : List (List ColKey)} :
   | .forallRow _ _, hs => .ssh_forallRow (.sep_refl hs)
   | .mu _, hs => .ssh_mu hs
   | .tuple _, hs => .ssh_tuple (sepCovList_refl hs)
+  | .ref _, hs => .ssh_ref (.sep_refl hs) (.sep_refl hs)
+  | .rawArray _, hs => .ssh_rawArray (.sep_refl hs) (.sep_refl hs)
   | .data _ _, hs => .ssh_data (sepDataArgs_refl hs)
   | .record fs, hs =>
     .ssh_record (.sep_refl hs)
@@ -5162,7 +5357,7 @@ private theorem sepSubHead_union_r1 {ΓK ΓR : List (List ColKey)} {u1 u2 : Ty} 
   | .union _ _, .ssh_top ht => .ssh_union_l hu2 (.ssh_top ht)
   | .num, h | .str, h | .singStr _, h | .bool, h | .nothing, h | .top, h | .bot, h
   | .tvar _, h | .arrow _ _, h | .meth _ _ _, h | .forall_ _, h | .forallKey _ _, h | .forallRow _ _, h
-  | .mu _, h | .tuple _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .data _ _, h =>
+  | .mu _, h | .tuple _, h | .ref _, h | .rawArray _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .data _ _, h =>
     .ssh_union_l hu2 h
 
 private theorem sepSubHead_union_r2 {ΓK ΓR : List (List ColKey)} {u1 u2 : Ty} (hu1 : SepTy ΓK ΓR u1 = true) :
@@ -5173,7 +5368,7 @@ private theorem sepSubHead_union_r2 {ΓK ΓR : List (List ColKey)} {u1 u2 : Ty} 
   | .union _ _, .ssh_top ht => .ssh_union_r hu1 (.ssh_top ht)
   | .num, h | .str, h | .singStr _, h | .bool, h | .nothing, h | .top, h | .bot, h
   | .tvar _, h | .arrow _ _, h | .meth _ _ _, h | .forall_ _, h | .forallKey _ _, h | .forallRow _ _, h
-  | .mu _, h | .tuple _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .data _ _, h =>
+  | .mu _, h | .tuple _, h | .ref _, h | .rawArray _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .data _ _, h =>
     .ssh_union_r hu1 h
 
 private theorem open_via_rec_sepLookup {ΓK ΓR : List (List ColKey)} {s1 : Schema} {fs2 : List (String × Ty)}
@@ -5295,6 +5490,14 @@ private theorem sepSubHead_trans_aux {ΓK ΓR : List (List ColKey)} :
       | ssh_tuple hts23 =>
         cases h12 with
         | ssh_tuple hts12 => exact .ssh_tuple (sepCovList_trans hts12 hts23)
+        | _ => simp [isNonBotNonUnionS] at hnb1
+      | ssh_ref h23a h23b =>
+        cases h12 with
+        | ssh_ref h12a h12b => exact .ssh_ref (.sep_trans h12a h23a) (.sep_trans h23b h12b)
+        | _ => simp [isNonBotNonUnionS] at hnb1
+      | ssh_rawArray h23a h23b =>
+        cases h12 with
+        | ssh_rawArray h12a h12b => exact .ssh_rawArray (.sep_trans h12a h23a) (.sep_trans h23b h12b)
         | _ => simp [isNonBotNonUnionS] at hnb1
       | ssh_data has23 =>
         cases h12 with
@@ -5465,6 +5668,8 @@ theorem sepSub_to_sepSubHead {ΓK ΓR : List (List ColKey)} {t u : Ty} (h : SepS
     (fun hb _ => .ssh_forallKey hb)
     (fun hb _ => .ssh_forallRow hb)
     (fun hts _ => .ssh_tuple hts)
+    (fun h12 h21 _ _ => .ssh_ref h12 h21)
+    (fun h12 h21 _ _ => .ssh_rawArray h12 h21)
     (fun has _ => .ssh_data has)
     (fun hfs1 hrf _ =>
       .ssh_record (.sep_record hfs1 hrf) (sepRecFields_to_forall hrf) (fun p hp => Or.inr (sepRecFields_mem hrf p hp)))
@@ -5535,6 +5740,18 @@ theorem sepSub_tuple_inv {ΓK ΓR : List (List ColKey)} {ts1 ts2 : List Ty}
     SepCovList ΓK ΓR ts1 ts2 ∧ ts1.length = ts2.length := by
   cases sepSub_to_sepSubHead h with
   | ssh_tuple hts => exact ⟨hts, (sub_tuple_inv (sepSub_to_sub h)).2⟩
+
+theorem sepSub_ref_inv {ΓK ΓR : List (List ColKey)} {t1 t2 : Ty}
+    (h : SepSub ΓK ΓR (.ref t1) (.ref t2)) :
+    SepSub ΓK ΓR t1 t2 ∧ SepSub ΓK ΓR t2 t1 := by
+  cases sepSub_to_sepSubHead h with
+  | ssh_ref h12 h21 => exact ⟨h12, h21⟩
+
+theorem sepSub_rawArray_inv {ΓK ΓR : List (List ColKey)} {t1 t2 : Ty}
+    (h : SepSub ΓK ΓR (.rawArray t1) (.rawArray t2)) :
+    SepSub ΓK ΓR t1 t2 ∧ SepSub ΓK ΓR t2 t1 := by
+  cases sepSub_to_sepSubHead h with
+  | ssh_rawArray h12 h21 => exact ⟨h12, h21⟩
 
 theorem sepSub_data_inv {ΓK ΓR : List (List ColKey)} {id1 id2 : Nat} {args1 args2 : List (Variance × Ty)}
     (h : SepSub ΓK ΓR (.data id1 args1) (.data id2 args2)) :
@@ -6198,6 +6415,20 @@ theorem variance_sepSub {Δ : Adts} :
     have hts := variance_sepSub_list (Δ := Δ) ts pol depth vars ΓK ΓR σ1 σ2 hwf hrel
       (fun k hk => by have h := hchk k hk; simp [checkVariance] at h; exact h)
     cases pol <;> simp [substTy, substAll] at hts ⊢ <;> exact .sep_tuple hts
+  | .ref t, pol, depth, vars, ΓK, ΓR, σ1, σ2, hwf, hrel, hchk => by
+    simp [WfTy] at hwf
+    have ht1 := variance_sepSub (Δ := Δ) t pol depth vars ΓK ΓR σ1 σ2 hwf.1 hrel
+      (fun k hk => by have h := hchk k hk; simp [checkVariance] at h; exact h.1)
+    have ht2 := variance_sepSub (Δ := Δ) t (!pol) depth vars ΓK ΓR σ1 σ2 hwf.1 hrel
+      (fun k hk => by have h := hchk k hk; simp [checkVariance] at h; exact h.2)
+    cases pol <;> simp [substTy, substAll] at ht1 ht2 ⊢ <;> exact .sep_ref ht1 ht2
+  | .rawArray t, pol, depth, vars, ΓK, ΓR, σ1, σ2, hwf, hrel, hchk => by
+    simp [WfTy] at hwf
+    have ht1 := variance_sepSub (Δ := Δ) t pol depth vars ΓK ΓR σ1 σ2 hwf.1 hrel
+      (fun k hk => by have h := hchk k hk; simp [checkVariance] at h; exact h.1)
+    have ht2 := variance_sepSub (Δ := Δ) t (!pol) depth vars ΓK ΓR σ1 σ2 hwf.1 hrel
+      (fun k hk => by have h := hchk k hk; simp [checkVariance] at h; exact h.2)
+    cases pol <;> simp [substTy, substAll] at ht1 ht2 ⊢ <;> exact .sep_rawArray ht1 ht2
   | .record fs, pol, depth, vars, ΓK, ΓR, σ1, σ2, hwf, hrel, hchk => by
     have hsep1 : SepTyFields ΓK ΓR (substAllFields σ1 ColKey.kvar idRowSubst fs) = true :=
       sepTy_substAll (allSubstValid_tyOnly hrel.1 (fun i => ⟨(hrel.2.2.2.2 i).1, (hrel.2.2.2.2 i).2.2.1⟩))
@@ -6592,25 +6823,25 @@ theorem isValRows_to_forall_val : ∀ {rs : List (List Expr)}, isValRows rs = tr
     | inl h => subst h; exact isValList_to_forall hv.1 v hvm
     | inr h => exact isValRows_to_forall_val hv.2 _ h v hvm
 
-inductive ClosedValInv (Δ : Adts) (D : Defs) : Expr → Ty → Prop where
+inductive ClosedValInv (Δ : Adts) (D : Defs) (ST : StoreTy) : Expr → Ty → Prop where
   | cvi_num {nv T} :
       SepSub [] [] .num T →
-      ClosedValInv Δ D (.lit (.num nv)) T
+      ClosedValInv Δ D ST (.lit (.num nv)) T
   | cvi_str {s T} :
       SepSub [] [] (.singStr (.lit s)) T →
-      ClosedValInv Δ D (.lit (.str s)) T
+      ClosedValInv Δ D ST (.lit (.str s)) T
   | cvi_bool {b T} :
       SepSub [] [] .bool T →
-      ClosedValInv Δ D (.lit (.bool b)) T
+      ClosedValInv Δ D ST (.lit (.bool b)) T
   | cvi_nothing {T} :
       SepSub [] [] .nothing T →
-      ClosedValInv Δ D (.lit .nothing) T
+      ClosedValInv Δ D ST (.lit .nothing) T
   | cvi_lam {ps body retTy T} :
       SepTyList [] [] ps = true →
       freeFromList 0 0 0 ps = true →
-      HasType Δ D 0 [] [] ps body retTy →
+      HasType Δ D ST 0 [] [] ps body retTy →
       SepSub [] [] (.arrow ps retTy) T →
-      ClosedValInv Δ D (.lam ps body) T
+      ClosedValInv Δ D ST (.lam ps body) T
   | cvi_recLam {sig bodies idx pArgs pbs ps rt resTy T} :
       sig.length = bodies.length →
       sig[idx]? = some (pbs, ps, rt) →
@@ -6619,59 +6850,59 @@ inductive ClosedValInv (Δ : Adts) (D : Defs) : Expr → Ty → Prop where
       SepTy [] [] resTy = true →
       freeFrom 0 0 0 resTy = true →
       applyPolyArgsRel 0 [] [] pArgs (wrapPolyBinders pbs (.arrow ps rt)) = some resTy →
-      HasTypeBodies Δ D 0 [] [] (sigRecTys sig) sig bodies →
+      HasTypeBodies Δ D ST 0 [] [] (sigRecTys sig) sig bodies →
       SepSub [] [] resTy T →
-      ClosedValInv Δ D (.recLam sig bodies idx pArgs) T
+      ClosedValInv Δ D ST (.recLam sig bodies idx pArgs) T
   | cvi_meth {selfTy ps body retTy T} :
       SepTy [] [] selfTy = true →
       SepTyList [] [] ps = true →
       freeFrom 0 0 0 selfTy = true →
       freeFromList 0 0 0 ps = true →
-      HasType Δ D 0 [] [] (ps ++ [selfTy]) body retTy →
+      HasType Δ D ST 0 [] [] (ps ++ [selfTy]) body retTy →
       SepSub [] [] (.meth selfTy ps retTy) T →
-      ClosedValInv Δ D (.methVal selfTy ps body) T
+      ClosedValInv Δ D ST (.methVal selfTy ps body) T
   | cvi_tyLam {body bodyTy T} :
       isPolySafe body = true →
-      HasType Δ D 1 [] [] [] body bodyTy →
+      HasType Δ D ST 1 [] [] [] body bodyTy →
       SepSub [] [] (.forall_ bodyTy) T →
-      ClosedValInv Δ D (.tyLam body) T
+      ClosedValInv Δ D ST (.tyLam body) T
   | cvi_keyLam {avoid body bodyTy T} :
       isPolySafe body = true →
       WfColKeyList 0 avoid = true →
-      HasType Δ D 0 [shiftKeyList 1 avoid] [] [] body bodyTy →
+      HasType Δ D ST 0 [shiftKeyList 1 avoid] [] [] body bodyTy →
       SepSub [] [] (.forallKey avoid bodyTy) T →
-      ClosedValInv Δ D (.keyLam avoid body) T
+      ClosedValInv Δ D ST (.keyLam avoid body) T
   | cvi_rowLam {avoid body bodyTy T} :
       isPolySafe body = true →
       WfColKeyList 0 avoid = true →
-      HasType Δ D 0 [] [avoid] [] body bodyTy →
+      HasType Δ D ST 0 [] [avoid] [] body bodyTy →
       SepSub [] [] (.forallRow avoid bodyTy) T →
-      ClosedValInv Δ D (.rowLam avoid body) T
+      ClosedValInv Δ D ST (.rowLam avoid body) T
   | cvi_fold {body v T} :
       isVal v = true →
       SepTy [] [] (.mu body) = true →
       freeFrom 0 0 0 (.mu body) = true →
-      HasType Δ D 0 [] [] [] v (substTy0 (.mu body) body) →
+      HasType Δ D ST 0 [] [] [] v (substTy0 (.mu body) body) →
       SepSub [] [] (.mu body) T →
-      ClosedValInv Δ D (.fold (.mu body) v) T
+      ClosedValInv Δ D ST (.fold (.mu body) v) T
   | cvi_tuple {id vs ts T} :
       isValList vs = true →
-      HasTypeArgs Δ D 0 [] [] [] vs ts →
+      HasTypeArgs Δ D ST 0 [] [] [] vs ts →
       SepSub [] [] (.tuple ts) T →
-      ClosedValInv Δ D (.tuple (some id) vs) T
+      ClosedValInv Δ D ST (.tuple (some id) vs) T
   | cvi_record {id vfs fts T} :
       isValFields vfs = true →
       distinctStrings (vfs.map Prod.fst) = true →
-      HasTypeFields Δ D 0 [] [] [] vfs fts →
+      HasTypeFields Δ D ST 0 [] [] [] vfs fts →
       SepSub [] [] (.record fts) T →
-      ClosedValInv Δ D (.record (some id) vfs) T
+      ClosedValInv Δ D ST (.record (some id) vfs) T
   | cvi_rowLit {id vfs fts T} :
       isValFields vfs = true →
       distinctStrings (vfs.map Prod.fst) = true →
       noSurfaceMethFields fts = true →
-      HasTypeFields Δ D 0 [] [] [] vfs fts →
+      HasTypeFields Δ D ST 0 [] [] [] vfs fts →
       SepSub [] [] (.row (.mk (fts.map (fun (k, t) => (.lit k, t))) .closed false)) T →
-      ClosedValInv Δ D (.rowLit (some id) vfs) T
+      ClosedValInv Δ D ST (.rowLit (some id) vfs) T
   | cvi_tableLit {id cols hintTys rows colTys T} :
       isValRows rows = true →
       distinctStrings cols = true →
@@ -6679,9 +6910,9 @@ inductive ClosedValInv (Δ : Adts) (D : Defs) : Expr → Ty → Prop where
       SepTyList [] [] colTys = true →
       freeFromList 0 0 0 colTys = true →
       noSurfaceMethList colTys = true →
-      HasTypeRows Δ D 0 [] [] [] rows colTys →
+      HasTypeRows Δ D ST 0 [] [] [] rows colTys →
       SepSub [] [] (.table (.mk ((cols.zip colTys).map (fun (c, t) => (.lit c, t))) .closed true)) T →
-      ClosedValInv Δ D (.tableLit (some id) cols hintTys rows) T
+      ClosedValInv Δ D ST (.tableLit (some id) cols hintTys rows) T
   | cvi_adtCtor {adtId varIdx tyArgs id vs adt vdecl T} :
       isValList vs = true →
       Δ[adtId]? = some adt →
@@ -6690,12 +6921,26 @@ inductive ClosedValInv (Δ : Adts) (D : Defs) : Expr → Ty → Prop where
       SepTyList [] [] tyArgs = true →
       freeFromList 0 0 0 tyArgs = true →
       noSurfaceMethList tyArgs = true →
-      HasTypeArgs Δ D 0 [] [] [] vs (instantiateVariantFields vdecl tyArgs) →
+      HasTypeArgs Δ D ST 0 [] [] [] vs (instantiateVariantFields vdecl tyArgs) →
       SepSub [] [] (.data adtId (adt.variances.zip tyArgs)) T →
-      ClosedValInv Δ D (.adtCtor adtId varIdx tyArgs (some id) vs) T
+      ClosedValInv Δ D ST (.adtCtor adtId varIdx tyArgs (some id) vs) T
+  | cvi_refVal {loc t0 T} :
+      ST[loc]? = some (.refTy t0) →
+      SepTy [] [] t0 = true →
+      freeFrom 0 0 0 t0 = true →
+      noSurfaceMeth t0 = true →
+      SepSub [] [] (.ref t0) T →
+      ClosedValInv Δ D ST (.refVal loc) T
+  | cvi_arrVal {loc t0 T} :
+      ST[loc]? = some (.arrTy t0) →
+      SepTy [] [] t0 = true →
+      freeFrom 0 0 0 t0 = true →
+      noSurfaceMeth t0 = true →
+      SepSub [] [] (.rawArray t0) T →
+      ClosedValInv Δ D ST (.arrVal loc) T
 
-theorem ClosedValInv.sub {Δ : Adts} {D : Defs} {v : Expr} {S T : Ty}
-    (h : ClosedValInv Δ D v S) (hsub : SepSub [] [] S T) : ClosedValInv Δ D v T := by
+theorem ClosedValInv.sub {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {S T : Ty}
+    (h : ClosedValInv Δ D ST v S) (hsub : SepSub [] [] S T) : ClosedValInv Δ D ST v T := by
   cases h with
   | cvi_num hs => exact .cvi_num (.sep_trans hs hsub)
   | cvi_str hs => exact .cvi_str (.sep_trans hs hsub)
@@ -6713,18 +6958,20 @@ theorem ClosedValInv.sub {Δ : Adts} {D : Defs} {v : Expr} {S T : Ty}
   | cvi_rowLit a b c d hs => exact .cvi_rowLit a b c d (.sep_trans hs hsub)
   | cvi_tableLit a b c d e f g hs => exact .cvi_tableLit a b c d e f g (.sep_trans hs hsub)
   | cvi_adtCtor a b c d e f g ha hs => exact .cvi_adtCtor a b c d e f g ha (.sep_trans hs hsub)
+  | cvi_refVal a b c d hs => exact .cvi_refVal a b c d (.sep_trans hs hsub)
+  | cvi_arrVal a b c d hs => exact .cvi_arrVal a b c d (.sep_trans hs hsub)
 
-theorem val_typing_inv {Δ : Adts} {D : Defs} {v : Expr} {T : Ty}
-    (hv : isVal v = true) (ht : HasType Δ D 0 [] [] [] v T) :
-    ClosedValInv Δ D v T := by
+theorem val_typing_inv {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {T : Ty}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v T) :
+    ClosedValInv Δ D ST v T := by
   suffices hmain : ∀ {tvars ΓK ΓR Γ e U},
-      HasType Δ D tvars ΓK ΓR Γ e U →
-      isVal e = true → tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] → ClosedValInv Δ D e U from
+      HasType Δ D ST tvars ΓK ΓR Γ e U →
+      isVal e = true → tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] → ClosedValInv Δ D ST e U from
     hmain ht hv rfl rfl rfl rfl
   intro tvars ΓK ΓR Γ e U h
-  have hrec := @HasType.rec Δ D
+  have hrec := @HasType.rec Δ D ST
     (fun tvars ΓK ΓR Γ e U _ =>
-      isVal e = true → tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] → ClosedValInv Δ D e U)
+      isVal e = true → tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] → ClosedValInv Δ D ST e U)
     (fun _ _ _ _ _ _ _ => True)
     (fun _ _ _ _ _ _ _ => True)
     (fun _ _ _ _ _ _ _ => True)
@@ -6804,6 +7051,14 @@ theorem val_typing_inv {Δ : Adts} {D : Defs} {v : Expr} {T : Ty}
     | some id =>
       exact .cvi_tableLit hval hdist hlen hsepC hfC hnmC hrows
         (.sep_refl (hasType_sepTy (HasType.t_tableLit (alloc := some id) (hintTys := hintTys) hdist hlen hsepC hfC hnmC hrows) rfl rfl))
+  case t_refVal =>
+    intro _ _ _ _ _ _ hloc hsep hf hnm _ htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    exact .cvi_refVal hloc hsep hf hnm (.sep_refl hsep)
+  case t_arrVal =>
+    intro _ _ _ _ _ _ hloc hsep hf hnm _ htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    exact .cvi_arrVal hloc hsep hf hnm (.sep_refl hsep)
   case t_adtCtor =>
     intro _ _ _ _ _ _ _ alloc _ _ _ hadt hvar hlen hsepA hfA hnmA hargs _ hval htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -7003,8 +7258,8 @@ private theorem recLam_resTy_not_nonFn {pArgs : List PolyArg} {pbs : List PolyBi
   · cases T <;> simp [isQuantOrArrow] at hnot <;> cases hsh
   · cases T <;> simp [isQuantOrArrow] at hnot <;> cases hsh
 
-theorem canonical_num {Δ : Adts} {D : Defs} {v : Expr}
-    (hv : isVal v = true) (ht : HasType Δ D 0 [] [] [] v .num) :
+theorem canonical_num {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v .num) :
     ∃ nv, v = .lit (.num nv) := by
   cases val_typing_inv hv ht with
   | cvi_num _ => exact ⟨_, rfl⟩
@@ -7012,10 +7267,10 @@ theorem canonical_num {Δ : Adts} {D : Defs} {v : Expr}
   | cvi_str hs | cvi_bool hs | cvi_nothing hs | cvi_lam _ _ _ hs | cvi_meth _ _ _ _ _ hs
   | cvi_tyLam _ _ hs | cvi_keyLam _ _ _ hs | cvi_rowLam _ _ _ hs | cvi_fold _ _ _ _ hs
   | cvi_tuple _ _ hs | cvi_record _ _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
-  | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
+  | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
 
-theorem canonical_str {Δ : Adts} {D : Defs} {v : Expr}
-    (hv : isVal v = true) (ht : HasType Δ D 0 [] [] [] v .str) :
+theorem canonical_str {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v .str) :
     ∃ s, v = .lit (.str s) := by
   cases val_typing_inv hv ht with
   | cvi_str _ => exact ⟨_, rfl⟩
@@ -7023,10 +7278,10 @@ theorem canonical_str {Δ : Adts} {D : Defs} {v : Expr}
   | cvi_num hs | cvi_bool hs | cvi_nothing hs | cvi_lam _ _ _ hs | cvi_meth _ _ _ _ _ hs
   | cvi_tyLam _ _ hs | cvi_keyLam _ _ _ hs | cvi_rowLam _ _ _ hs | cvi_fold _ _ _ _ hs
   | cvi_tuple _ _ hs | cvi_record _ _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
-  | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
+  | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
 
-theorem canonical_singStr {Δ : Adts} {D : Defs} {v : Expr} {k : ColKey}
-    (hv : isVal v = true) (ht : HasType Δ D 0 [] [] [] v (.singStr k)) :
+theorem canonical_singStr {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {k : ColKey}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v (.singStr k)) :
     ∃ s, k = .lit s ∧ v = .lit (.str s) := by
   cases val_typing_inv hv ht with
   | @cvi_str s _ hs =>
@@ -7036,10 +7291,10 @@ theorem canonical_singStr {Δ : Adts} {D : Defs} {v : Expr} {k : ColKey}
   | cvi_num hs | cvi_bool hs | cvi_nothing hs | cvi_lam _ _ _ hs | cvi_meth _ _ _ _ _ hs
   | cvi_tyLam _ _ hs | cvi_keyLam _ _ _ hs | cvi_rowLam _ _ _ hs | cvi_fold _ _ _ _ hs
   | cvi_tuple _ _ hs | cvi_record _ _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
-  | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
+  | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
 
-theorem canonical_bool {Δ : Adts} {D : Defs} {v : Expr}
-    (hv : isVal v = true) (ht : HasType Δ D 0 [] [] [] v .bool) :
+theorem canonical_bool {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v .bool) :
     ∃ b, v = .lit (.bool b) := by
   cases val_typing_inv hv ht with
   | cvi_bool _ => exact ⟨_, rfl⟩
@@ -7047,10 +7302,10 @@ theorem canonical_bool {Δ : Adts} {D : Defs} {v : Expr}
   | cvi_num hs | cvi_str hs | cvi_nothing hs | cvi_lam _ _ _ hs | cvi_meth _ _ _ _ _ hs
   | cvi_tyLam _ _ hs | cvi_keyLam _ _ _ hs | cvi_rowLam _ _ _ hs | cvi_fold _ _ _ _ hs
   | cvi_tuple _ _ hs | cvi_record _ _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
-  | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
+  | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
 
-theorem canonical_nothing {Δ : Adts} {D : Defs} {v : Expr}
-    (hv : isVal v = true) (ht : HasType Δ D 0 [] [] [] v .nothing) :
+theorem canonical_nothing {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v .nothing) :
     v = .lit .nothing := by
   cases val_typing_inv hv ht with
   | cvi_nothing _ => rfl
@@ -7058,17 +7313,17 @@ theorem canonical_nothing {Δ : Adts} {D : Defs} {v : Expr}
   | cvi_num hs | cvi_str hs | cvi_bool hs | cvi_lam _ _ _ hs | cvi_meth _ _ _ _ _ hs
   | cvi_tyLam _ _ hs | cvi_keyLam _ _ _ hs | cvi_rowLam _ _ _ hs | cvi_fold _ _ _ _ hs
   | cvi_tuple _ _ hs | cvi_record _ _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
-  | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
+  | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
 
-private theorem hasTypeBodies_get_body {Δ : Adts} {D : Defs}
+private theorem hasTypeBodies_get_body {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ_rec : List Ty} :
     ∀ {sig : List RecSig} {bodies : List Expr} {idx : Nat} {pbs : List PolyBinder} {ps : List Ty} {rt : Ty},
       sig.length = bodies.length →
       sig[idx]? = some (pbs, ps, rt) →
-      HasTypeBodies Δ D tvars ΓK ΓR Γ_rec sig bodies →
+      HasTypeBodies Δ D ST tvars ΓK ΓR Γ_rec sig bodies →
       ∃ fbody, bodies[idx]? = some fbody ∧
         checkPolyBindersWf ΓK.length pbs = true ∧
-        HasType Δ D
+        HasType Δ D ST
           (enterPolyBinders tvars ΓK ΓR Γ_rec pbs).1
           (enterPolyBinders tvars ΓK ΓR Γ_rec pbs).2.1
           (enterPolyBinders tvars ΓK ΓR Γ_rec pbs).2.2.1
@@ -7080,8 +7335,8 @@ private theorem hasTypeBodies_get_body {Δ : Adts} {D : Defs}
   | _ :: ss, _ :: bs, _ + 1, _, _, _, hlen, hsig, .cons _ _ hbs =>
     hasTypeBodies_get_body (sig := ss) (bodies := bs) (by simp at hlen; exact hlen) hsig hbs
 
-theorem canonical_arrow {Δ : Adts} {D : Defs} {v : Expr} {paramTys : List Ty} {retTy : Ty}
-    (hv : isVal v = true) (ht : HasType Δ D 0 [] [] [] v (.arrow paramTys retTy)) :
+theorem canonical_arrow {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {paramTys : List Ty} {retTy : Ty}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v (.arrow paramTys retTy)) :
     (∃ ps body, v = .lam ps body ∧ ps.length = paramTys.length) ∨
     (∃ sig bodies idx pArgs pbs ps rt fbody,
       v = .recLam sig bodies idx pArgs ∧
@@ -7159,10 +7414,10 @@ theorem canonical_arrow {Δ : Adts} {D : Defs} {v : Expr} {paramTys : List Ty} {
   | cvi_num hs | cvi_str hs | cvi_bool hs | cvi_nothing hs | cvi_meth _ _ _ _ _ hs
   | cvi_tyLam _ _ hs | cvi_keyLam _ _ _ hs | cvi_rowLam _ _ _ hs | cvi_fold _ _ _ _ hs
   | cvi_tuple _ _ hs | cvi_record _ _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
-  | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
+  | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
 
-theorem canonical_forall {Δ : Adts} {D : Defs} {v : Expr} {bodyTy : Ty}
-    (hv : isVal v = true) (ht : HasType Δ D 0 [] [] [] v (.forall_ bodyTy)) :
+theorem canonical_forall {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {bodyTy : Ty}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v (.forall_ bodyTy)) :
     (∃ body, v = .tyLam body) ∨
     (∃ sig bodies idx pArgs pbs ps rt,
       v = .recLam sig bodies idx pArgs ∧
@@ -7179,10 +7434,10 @@ theorem canonical_forall {Δ : Adts} {D : Defs} {v : Expr} {bodyTy : Ty}
   | cvi_num hs | cvi_str hs | cvi_bool hs | cvi_nothing hs | cvi_lam _ _ _ hs | cvi_meth _ _ _ _ _ hs
   | cvi_keyLam _ _ _ hs | cvi_rowLam _ _ _ hs | cvi_fold _ _ _ _ hs
   | cvi_tuple _ _ hs | cvi_record _ _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
-  | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
+  | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
 
-theorem canonical_forallKey {Δ : Adts} {D : Defs} {v : Expr} {avoid : List ColKey} {bodyTy : Ty}
-    (hv : isVal v = true) (ht : HasType Δ D 0 [] [] [] v (.forallKey avoid bodyTy)) :
+theorem canonical_forallKey {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {avoid : List ColKey} {bodyTy : Ty}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v (.forallKey avoid bodyTy)) :
     (∃ av body, v = .keyLam av body) ∨
     (∃ sig bodies idx pArgs pbs ps rt,
       v = .recLam sig bodies idx pArgs ∧
@@ -7199,10 +7454,10 @@ theorem canonical_forallKey {Δ : Adts} {D : Defs} {v : Expr} {avoid : List ColK
   | cvi_num hs | cvi_str hs | cvi_bool hs | cvi_nothing hs | cvi_lam _ _ _ hs | cvi_meth _ _ _ _ _ hs
   | cvi_tyLam _ _ hs | cvi_rowLam _ _ _ hs | cvi_fold _ _ _ _ hs
   | cvi_tuple _ _ hs | cvi_record _ _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
-  | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
+  | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
 
-theorem canonical_forallRow {Δ : Adts} {D : Defs} {v : Expr} {avoid : List ColKey} {bodyTy : Ty}
-    (hv : isVal v = true) (ht : HasType Δ D 0 [] [] [] v (.forallRow avoid bodyTy)) :
+theorem canonical_forallRow {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {avoid : List ColKey} {bodyTy : Ty}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v (.forallRow avoid bodyTy)) :
     (∃ av body, v = .rowLam av body) ∨
     (∃ sig bodies idx pArgs pbs ps rt,
       v = .recLam sig bodies idx pArgs ∧
@@ -7219,10 +7474,10 @@ theorem canonical_forallRow {Δ : Adts} {D : Defs} {v : Expr} {avoid : List ColK
   | cvi_num hs | cvi_str hs | cvi_bool hs | cvi_nothing hs | cvi_lam _ _ _ hs | cvi_meth _ _ _ _ _ hs
   | cvi_tyLam _ _ hs | cvi_keyLam _ _ _ hs | cvi_fold _ _ _ _ hs
   | cvi_tuple _ _ hs | cvi_record _ _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
-  | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
+  | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
 
-theorem canonical_mu {Δ : Adts} {D : Defs} {v : Expr} {body : Ty}
-    (hv : isVal v = true) (ht : HasType Δ D 0 [] [] [] v (.mu body)) :
+theorem canonical_mu {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {body : Ty}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v (.mu body)) :
     ∃ muTy inner, v = .fold muTy inner ∧ isVal inner = true := by
   cases val_typing_inv hv ht with
   | cvi_fold hvIn _ _ _ _ => exact ⟨_, _, rfl, hvIn⟩
@@ -7231,10 +7486,10 @@ theorem canonical_mu {Δ : Adts} {D : Defs} {v : Expr} {body : Ty}
   | cvi_num hs | cvi_str hs | cvi_bool hs | cvi_nothing hs | cvi_lam _ _ _ hs | cvi_meth _ _ _ _ _ hs
   | cvi_tyLam _ _ hs | cvi_keyLam _ _ _ hs | cvi_rowLam _ _ _ hs
   | cvi_tuple _ _ hs | cvi_record _ _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
-  | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
+  | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
 
-theorem canonical_tuple {Δ : Adts} {D : Defs} {v : Expr} {ts : List Ty}
-    (hv : isVal v = true) (ht : HasType Δ D 0 [] [] [] v (.tuple ts)) :
+theorem canonical_tuple {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {ts : List Ty}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v (.tuple ts)) :
     ∃ id vs, v = .tuple (some id) vs ∧ (∀ x ∈ vs, isVal x = true) ∧ vs.length = ts.length := by
   cases val_typing_inv hv ht with
   | cvi_tuple hvl hargs hs =>
@@ -7244,10 +7499,10 @@ theorem canonical_tuple {Δ : Adts} {D : Defs} {v : Expr} {ts : List Ty}
   | cvi_num hs | cvi_str hs | cvi_bool hs | cvi_nothing hs | cvi_lam _ _ _ hs | cvi_meth _ _ _ _ _ hs
   | cvi_tyLam _ _ hs | cvi_keyLam _ _ _ hs | cvi_rowLam _ _ _ hs | cvi_fold _ _ _ _ hs
   | cvi_record _ _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
-  | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
+  | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
 
-theorem canonical_record {Δ : Adts} {D : Defs} {v : Expr} {fts : List (String × Ty)}
-    (hv : isVal v = true) (ht : HasType Δ D 0 [] [] [] v (.record fts)) :
+theorem canonical_record {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {fts : List (String × Ty)}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v (.record fts)) :
     ∃ id vfs, v = .record (some id) vfs ∧ isValFields vfs = true := by
   cases val_typing_inv hv ht with
   | cvi_record hvf _ _ _ => exact ⟨_, _, rfl, hvf⟩
@@ -7256,10 +7511,10 @@ theorem canonical_record {Δ : Adts} {D : Defs} {v : Expr} {fts : List (String �
   | cvi_num hs | cvi_str hs | cvi_bool hs | cvi_nothing hs | cvi_lam _ _ _ hs | cvi_meth _ _ _ _ _ hs
   | cvi_tyLam _ _ hs | cvi_keyLam _ _ _ hs | cvi_rowLam _ _ _ hs | cvi_fold _ _ _ _ hs
   | cvi_tuple _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
-  | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
+  | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
 
-theorem canonical_openRec {Δ : Adts} {D : Defs} {v : Expr} {s : Schema}
-    (hv : isVal v = true) (ht : HasType Δ D 0 [] [] [] v (.openRec s)) :
+theorem canonical_openRec {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {s : Schema}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v (.openRec s)) :
     ∃ id vfs, v = .record (some id) vfs ∧ isValFields vfs = true := by
   cases val_typing_inv hv ht with
   | cvi_record hvf _ _ _ => exact ⟨_, _, rfl, hvf⟩
@@ -7268,10 +7523,10 @@ theorem canonical_openRec {Δ : Adts} {D : Defs} {v : Expr} {s : Schema}
   | cvi_num hs | cvi_str hs | cvi_bool hs | cvi_nothing hs | cvi_lam _ _ _ hs | cvi_meth _ _ _ _ _ hs
   | cvi_tyLam _ _ hs | cvi_keyLam _ _ _ hs | cvi_rowLam _ _ _ hs | cvi_fold _ _ _ _ hs
   | cvi_tuple _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
-  | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
+  | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
 
-theorem canonical_row {Δ : Adts} {D : Defs} {v : Expr} {s : Schema}
-    (hv : isVal v = true) (ht : HasType Δ D 0 [] [] [] v (.row s)) :
+theorem canonical_row {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {s : Schema}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v (.row s)) :
     ∃ id vfs, v = .rowLit (some id) vfs ∧ isValFields vfs = true := by
   cases val_typing_inv hv ht with
   | cvi_rowLit hvf _ _ _ _ => exact ⟨_, _, rfl, hvf⟩
@@ -7280,10 +7535,10 @@ theorem canonical_row {Δ : Adts} {D : Defs} {v : Expr} {s : Schema}
   | cvi_num hs | cvi_str hs | cvi_bool hs | cvi_nothing hs | cvi_lam _ _ _ hs | cvi_meth _ _ _ _ _ hs
   | cvi_tyLam _ _ hs | cvi_keyLam _ _ _ hs | cvi_rowLam _ _ _ hs | cvi_fold _ _ _ _ hs
   | cvi_tuple _ _ hs | cvi_record _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
-  | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
+  | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
 
-theorem canonical_table {Δ : Adts} {D : Defs} {v : Expr} {s : Schema}
-    (hv : isVal v = true) (ht : HasType Δ D 0 [] [] [] v (.table s)) :
+theorem canonical_table {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {s : Schema}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v (.table s)) :
     ∃ id cols hintTys rows, v = .tableLit (some id) cols hintTys rows ∧ isValRows rows = true := by
   cases val_typing_inv hv ht with
   | cvi_tableLit hvr _ _ _ _ _ _ _ => exact ⟨_, _, _, _, rfl, hvr⟩
@@ -7292,10 +7547,10 @@ theorem canonical_table {Δ : Adts} {D : Defs} {v : Expr} {s : Schema}
   | cvi_num hs | cvi_str hs | cvi_bool hs | cvi_nothing hs | cvi_lam _ _ _ hs | cvi_meth _ _ _ _ _ hs
   | cvi_tyLam _ _ hs | cvi_keyLam _ _ _ hs | cvi_rowLam _ _ _ hs | cvi_fold _ _ _ _ hs
   | cvi_tuple _ _ hs | cvi_record _ _ _ hs | cvi_rowLit _ _ _ _ hs
-  | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
+  | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
 
-theorem canonical_data {Δ : Adts} {D : Defs} {v : Expr} {adtId : Nat} {args : List (Variance × Ty)}
-    (hv : isVal v = true) (ht : HasType Δ D 0 [] [] [] v (.data adtId args)) :
+theorem canonical_data {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {adtId : Nat} {args : List (Variance × Ty)}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v (.data adtId args)) :
     ∃ varIdx cTyArgs id vs adt vdecl,
       v = .adtCtor adtId varIdx cTyArgs (some id) vs ∧
       isValList vs = true ∧
@@ -7309,11 +7564,42 @@ theorem canonical_data {Δ : Adts} {D : Defs} {v : Expr} {adtId : Nat} {args : L
     exact False.elim (recLam_resTy_not_nonFn happ hs rfl)
   | cvi_num hs | cvi_str hs | cvi_bool hs | cvi_nothing hs | cvi_lam _ _ _ hs | cvi_meth _ _ _ _ _ hs
   | cvi_tyLam _ _ hs | cvi_keyLam _ _ _ hs | cvi_rowLam _ _ _ hs | cvi_fold _ _ _ _ hs
-  | cvi_tuple _ _ hs | cvi_record _ _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs =>
+  | cvi_tuple _ _ hs | cvi_record _ _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
+  | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs =>
     cases sub_to_subHead (sepSub_to_sub hs)
 
-private theorem primArgMatch_of_typed {Δ : Adts} {D : Defs} {v : Expr} {t : Ty}
-    (hv : isVal v = true) (ht : HasType Δ D 0 [] [] [] v t)
+theorem canonical_ref {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {t : Ty}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v (.ref t)) :
+    ∃ loc t0, v = .refVal loc ∧ ST[loc]? = some (.refTy t0) ∧ SepSub [] [] t0 t ∧ SepSub [] [] t t0 := by
+  cases val_typing_inv hv ht with
+  | cvi_refVal hloc _ _ _ hs =>
+    obtain ⟨h1, h2⟩ := sepSub_ref_inv hs
+    exact ⟨_, _, rfl, hloc, h1, h2⟩
+  | cvi_recLam _ _ _ _ _ _ happ _ hs =>
+    exact False.elim (recLam_resTy_not_nonFn happ hs rfl)
+  | cvi_num hs | cvi_str hs | cvi_bool hs | cvi_nothing hs | cvi_lam _ _ _ hs | cvi_meth _ _ _ _ _ hs
+  | cvi_tyLam _ _ hs | cvi_keyLam _ _ _ hs | cvi_rowLam _ _ _ hs | cvi_fold _ _ _ _ hs
+  | cvi_tuple _ _ hs | cvi_record _ _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
+  | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs =>
+    cases sub_to_subHead (sepSub_to_sub hs)
+
+theorem canonical_rawArray {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {t : Ty}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v (.rawArray t)) :
+    ∃ loc t0, v = .arrVal loc ∧ ST[loc]? = some (.arrTy t0) ∧ SepSub [] [] t0 t ∧ SepSub [] [] t t0 := by
+  cases val_typing_inv hv ht with
+  | cvi_arrVal hloc _ _ _ hs =>
+    obtain ⟨h1, h2⟩ := sepSub_rawArray_inv hs
+    exact ⟨_, _, rfl, hloc, h1, h2⟩
+  | cvi_recLam _ _ _ _ _ _ happ _ hs =>
+    exact False.elim (recLam_resTy_not_nonFn happ hs rfl)
+  | cvi_num hs | cvi_str hs | cvi_bool hs | cvi_nothing hs | cvi_lam _ _ _ hs | cvi_meth _ _ _ _ _ hs
+  | cvi_tyLam _ _ hs | cvi_keyLam _ _ _ hs | cvi_rowLam _ _ _ hs | cvi_fold _ _ _ _ hs
+  | cvi_tuple _ _ hs | cvi_record _ _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
+  | cvi_refVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs =>
+    cases sub_to_subHead (sepSub_to_sub hs)
+
+private theorem primArgMatch_of_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {t : Ty}
+    (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v t)
     (ht_in : t = .num ∨ t = .str ∨ t = .bool ∨ t = .record [] ∨ t = .top) :
     PrimArgMatch v t := by
   rcases ht_in with rfl | rfl | rfl | rfl | rfl
@@ -7325,13 +7611,13 @@ private theorem primArgMatch_of_typed {Δ : Adts} {D : Defs} {v : Expr} {t : Ty}
 
 private theorem δ_ty_arg_shapes (p : Prim) :
     ∀ t ∈ (δ_ty p).1, t = .num ∨ t = .str ∨ t = .bool ∨ t = .record [] ∨ t = .top := by
-  cases p <;> intro t ht <;> simp [δ_ty] at ht <;> rcases ht with rfl | rfl | rfl <;> simp
+  cases p <;> intro t ht <;> simp [δ_ty] at ht <;> rcases ht with rfl | rfl | rfl | rfl | rfl <;> simp
 
-private theorem hasTypeArgs_to_primArgMatch {Δ : Adts} {D : Defs} :
+private theorem hasTypeArgs_to_primArgMatch {Δ : Adts} {D : Defs} {ST : StoreTy} :
     ∀ {vs : List Expr} {ts : List Ty},
       (∀ v ∈ vs, isVal v = true) →
       (∀ t ∈ ts, t = .num ∨ t = .str ∨ t = .bool ∨ t = .record [] ∨ t = .top) →
-      HasTypeArgs Δ D 0 [] [] [] vs ts →
+      HasTypeArgs Δ D ST 0 [] [] [] vs ts →
       List.Forall₂ PrimArgMatch vs ts
   | [], [], _, _, .nil => .nil
   | v :: _, t :: _, hvs, hts, .cons hv hrest =>
@@ -7339,17 +7625,17 @@ private theorem hasTypeArgs_to_primArgMatch {Δ : Adts} {D : Defs} :
       (hasTypeArgs_to_primArgMatch (fun x hx => hvs x (List.mem_cons_of_mem _ hx))
         (fun u hu => hts u (List.mem_cons_of_mem _ hu)) hrest)
 
-theorem δ_sound {Δ : Adts} {D : Defs} (p : Prim) {vs : List Expr} {paramTys : List Ty} {retTy : Ty}
+theorem δ_sound {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (p : Prim) {vs : List Expr} {paramTys : List Ty} {retTy : Ty}
     (hδ : δ_ty p = (paramTys, retTy))
     (hvs : ∀ v ∈ vs, isVal v = true)
-    (ht : HasTypeArgs Δ D 0 [] [] [] vs paramTys) :
-    ∃ res, δ_step Δ p vs = some res ∧
-      (∀ v', res = .ok v' → isVal v' = true ∧ HasType Δ D 0 [] [] [] v' retTy) := by
+    (ht : HasTypeArgs Δ D ST 0 [] [] [] vs paramTys) :
+    ∃ res, δ_step Δ σ p vs = some res ∧
+      (∀ v', res = .ok v' → isVal v' = true ∧ HasType Δ D ST 0 [] [] [] v' retTy) := by
   have hp1 : (δ_ty p).1 = paramTys := by rw [hδ]
   have hp2 : (δ_ty p).2 = retTy := by rw [hδ]
   have hmatch := hasTypeArgs_to_primArgMatch hvs (by rw [← hp1]; exact δ_ty_arg_shapes p) ht
   rw [← hp1] at hmatch
-  obtain ⟨res, hstep, hok⟩ := δ_step_typed Δ p hmatch
+  obtain ⟨res, hstep, hok⟩ := δ_step_typed Δ σ p hmatch
   refine ⟨res, hstep, fun v' hr => ?_⟩
   obtain ⟨hval', hret⟩ := hok v' hr
   rw [hp2] at hret
@@ -7360,8 +7646,8 @@ theorem δ_sound {Δ : Adts} {D : Defs} (p : Prim) {vs : List Expr} {paramTys : 
   | bool b => exact .t_lit_bool
   | nothing => exact .t_lit_nothing
 
-theorem val_no_step {Δ : Adts} {D : Defs} {alloc alloc' : Nat} {e : Expr} {out : StepOutcome}
-    (hs : Step Δ D alloc e alloc' out) : isVal e = false := by
+theorem val_no_step {Δ : Adts} {D : Defs} {σ σ' : Store} {alloc alloc' : Nat} {e : Expr} {out : StepOutcome}
+    (hs : Step Δ D σ alloc e σ' alloc' out) : isVal e = false := by
   induction hs <;> try rfl
   case s_fold_step ih => simpa [isVal] using ih
   case s_fold_err ih => simpa [isVal] using ih
@@ -7458,38 +7744,38 @@ theorem val_no_step {Δ : Adts} {D : Defs} {alloc alloc' : Nat} {e : Expr} {out 
         rw [ih] at hve; cases hve
 
 
-theorem hasTypeArgs_focus {Δ : Adts} {D : Defs}
+theorem hasTypeArgs_focus {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
     ∀ {vs : List Expr} {e : Expr} {rest : List Expr} {ts : List Ty},
-      HasTypeArgs Δ D tvars ΓK ΓR Γ (vs ++ e :: rest) ts →
-      ∃ t, HasType Δ D tvars ΓK ΓR Γ e t ∧
-        ∀ e', HasType Δ D tvars ΓK ΓR Γ e' t → HasTypeArgs Δ D tvars ΓK ΓR Γ (vs ++ e' :: rest) ts
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ (vs ++ e :: rest) ts →
+      ∃ t, HasType Δ D ST tvars ΓK ΓR Γ e t ∧
+        ∀ e', HasType Δ D ST tvars ΓK ΓR Γ e' t → HasTypeArgs Δ D ST tvars ΓK ΓR Γ (vs ++ e' :: rest) ts
   | [], _, _, _ :: _, .cons he hrest =>
     ⟨_, he, fun _ he' => .cons he' hrest⟩
   | _ :: _, _, _, _ :: _, .cons hv htail => by
     obtain ⟨t, he, hplug⟩ := hasTypeArgs_focus htail
     exact ⟨t, he, fun e' he' => .cons hv (hplug e' he')⟩
 
-theorem hasTypeFields_focus {Δ : Adts} {D : Defs}
+theorem hasTypeFields_focus {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
     ∀ {vfs : List (String × Expr)} {k : String} {e : Expr} {rest : List (String × Expr)} {fts : List (String × Ty)},
-      HasTypeFields Δ D tvars ΓK ΓR Γ (vfs ++ (k, e) :: rest) fts →
-      ∃ t, HasType Δ D tvars ΓK ΓR Γ e t ∧
-        ∀ e', HasType Δ D tvars ΓK ΓR Γ e' t → HasTypeFields Δ D tvars ΓK ΓR Γ (vfs ++ (k, e') :: rest) fts
+      HasTypeFields Δ D ST tvars ΓK ΓR Γ (vfs ++ (k, e) :: rest) fts →
+      ∃ t, HasType Δ D ST tvars ΓK ΓR Γ e t ∧
+        ∀ e', HasType Δ D ST tvars ΓK ΓR Γ e' t → HasTypeFields Δ D ST tvars ΓK ΓR Γ (vfs ++ (k, e') :: rest) fts
   | [], _, _, _, (_, _) :: _, .cons he hrest =>
     ⟨_, he, fun _ he' => .cons he' hrest⟩
   | (_, _) :: _, _, _, _, (_, _) :: _, .cons hv htail => by
     obtain ⟨t, he, hplug⟩ := hasTypeFields_focus htail
     exact ⟨t, he, fun e' he' => .cons hv (hplug e' he')⟩
 
-theorem hasTypeRows_focus {Δ : Adts} {D : Defs}
+theorem hasTypeRows_focus {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
     ∀ {vrows : List (List Expr)} {vs : List Expr} {e : Expr} {restCells : List Expr}
       {restRows : List (List Expr)} {colTys : List Ty},
-      HasTypeRows Δ D tvars ΓK ΓR Γ (vrows ++ (vs ++ e :: restCells) :: restRows) colTys →
-      ∃ t, HasType Δ D tvars ΓK ΓR Γ e t ∧
-        ∀ e', HasType Δ D tvars ΓK ΓR Γ e' t →
-          HasTypeRows Δ D tvars ΓK ΓR Γ (vrows ++ (vs ++ e' :: restCells) :: restRows) colTys
+      HasTypeRows Δ D ST tvars ΓK ΓR Γ (vrows ++ (vs ++ e :: restCells) :: restRows) colTys →
+      ∃ t, HasType Δ D ST tvars ΓK ΓR Γ e t ∧
+        ∀ e', HasType Δ D ST tvars ΓK ΓR Γ e' t →
+          HasTypeRows Δ D ST tvars ΓK ΓR Γ (vrows ++ (vs ++ e' :: restCells) :: restRows) colTys
   | [], _, _, _, _, _, .cons hrow hrest => by
     obtain ⟨t, he, hplug⟩ := hasTypeArgs_focus hrow
     exact ⟨t, he, fun e' he' => .cons (hplug e' he') hrest⟩
@@ -7497,82 +7783,82 @@ theorem hasTypeRows_focus {Δ : Adts} {D : Defs}
     obtain ⟨t, he, hplug⟩ := hasTypeRows_focus htail
     exact ⟨t, he, fun e' he' => .cons hv (hplug e' he')⟩
 
-theorem hasTypeSelectCols_focus {Δ : Adts} {D : Defs}
+theorem hasTypeSelectCols_focus {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
     ∀ {vs : List Expr} {e : Expr} {rest : List Expr} {ks : List ColKey},
-      HasTypeSelectCols Δ D tvars ΓK ΓR Γ (vs ++ e :: rest) ks →
-      ∃ k, HasType Δ D tvars ΓK ΓR Γ e (.singStr k) ∧
-        ∀ e', HasType Δ D tvars ΓK ΓR Γ e' (.singStr k) →
-          HasTypeSelectCols Δ D tvars ΓK ΓR Γ (vs ++ e' :: rest) ks
+      HasTypeSelectCols Δ D ST tvars ΓK ΓR Γ (vs ++ e :: rest) ks →
+      ∃ k, HasType Δ D ST tvars ΓK ΓR Γ e (.singStr k) ∧
+        ∀ e', HasType Δ D ST tvars ΓK ΓR Γ e' (.singStr k) →
+          HasTypeSelectCols Δ D ST tvars ΓK ΓR Γ (vs ++ e' :: rest) ks
   | [], _, _, _ :: _, .cons he hrest =>
     ⟨_, he, fun _ he' => .cons he' hrest⟩
   | _ :: _, _, _, _ :: _, .cons hv htail => by
     obtain ⟨k, he, hplug⟩ := hasTypeSelectCols_focus htail
     exact ⟨k, he, fun e' he' => .cons hv (hplug e' he')⟩
 
-theorem hasTypeArgs_append {Δ : Adts} {D : Defs}
+theorem hasTypeArgs_append {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
     ∀ {es1 es2 : List Expr} {ts1 ts2 : List Ty},
-      HasTypeArgs Δ D tvars ΓK ΓR Γ es1 ts1 →
-      HasTypeArgs Δ D tvars ΓK ΓR Γ es2 ts2 →
-      HasTypeArgs Δ D tvars ΓK ΓR Γ (es1 ++ es2) (ts1 ++ ts2)
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ es1 ts1 →
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ es2 ts2 →
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ (es1 ++ es2) (ts1 ++ ts2)
   | [], _, [], _, .nil, h2 => h2
   | _ :: _, _, _ :: _, _, .cons h hs, h2 => .cons h (hasTypeArgs_append hs h2)
 
-theorem hasTypeRows_append {Δ : Adts} {D : Defs}
+theorem hasTypeRows_append {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {colTys : List Ty} :
     ∀ {r1 r2 : List (List Expr)},
-      HasTypeRows Δ D tvars ΓK ΓR Γ r1 colTys →
-      HasTypeRows Δ D tvars ΓK ΓR Γ r2 colTys →
-      HasTypeRows Δ D tvars ΓK ΓR Γ (r1 ++ r2) colTys
+      HasTypeRows Δ D ST tvars ΓK ΓR Γ r1 colTys →
+      HasTypeRows Δ D ST tvars ΓK ΓR Γ r2 colTys →
+      HasTypeRows Δ D ST tvars ΓK ΓR Γ (r1 ++ r2) colTys
   | [], _, .nil, h2 => h2
   | _ :: _, _, .cons h hs, h2 => .cons h (hasTypeRows_append hs h2)
 
-theorem hasTypeArgs_cov {Δ : Adts} {D : Defs} :
+theorem hasTypeArgs_cov {Δ : Adts} {D : Defs} {ST : StoreTy} :
     ∀ {es : List Expr} {ts1 ts2 : List Ty},
       freeFromList 0 0 0 ts2 = true →
       SepCovList [] [] ts1 ts2 →
-      HasTypeArgs Δ D 0 [] [] [] es ts1 →
-      HasTypeArgs Δ D 0 [] [] [] es ts2
+      HasTypeArgs Δ D ST 0 [] [] [] es ts1 →
+      HasTypeArgs Δ D ST 0 [] [] [] es ts2
   | [], [], [], _, .nil, .nil => .nil
   | _ :: _, _ :: _, _ :: _, hf, .cons hsub hcov, .cons he hes => by
     simp [freeFromList] at hf
     exact .cons (.t_subsumption he hf.1 hsub) (hasTypeArgs_cov hf.2 hcov hes)
 
-theorem hasTypeArgs_contra {Δ : Adts} {D : Defs} :
+theorem hasTypeArgs_contra {Δ : Adts} {D : Defs} {ST : StoreTy} :
     ∀ {es : List Expr} {ps1 ps2 : List Ty},
       freeFromList 0 0 0 ps1 = true →
       SepContraList [] [] ps1 ps2 →
-      HasTypeArgs Δ D 0 [] [] [] es ps2 →
-      HasTypeArgs Δ D 0 [] [] [] es ps1
+      HasTypeArgs Δ D ST 0 [] [] [] es ps2 →
+      HasTypeArgs Δ D ST 0 [] [] [] es ps1
   | _, [], [], _, .nil, .nil => .nil
   | _, _ :: _, _ :: _, hf, .cons hsub hcon, .cons he hes => by
     simp [freeFromList] at hf
     exact .cons (.t_subsumption he hf.1 hsub) (hasTypeArgs_contra hf.2 hcon hes)
 
-theorem hasTypeRows_cov {Δ : Adts} {D : Defs} {ts1 ts2 : List Ty}
+theorem hasTypeRows_cov {Δ : Adts} {D : Defs} {ST : StoreTy} {ts1 ts2 : List Ty}
     (hf : freeFromList 0 0 0 ts2 = true)
     (hcov : SepCovList [] [] ts1 ts2) :
     ∀ {rows : List (List Expr)},
-      HasTypeRows Δ D 0 [] [] [] rows ts1 →
-      HasTypeRows Δ D 0 [] [] [] rows ts2
+      HasTypeRows Δ D ST 0 [] [] [] rows ts1 →
+      HasTypeRows Δ D ST 0 [] [] [] rows ts2
   | [], .nil => .nil
   | _ :: _, .cons hr hrs => .cons (hasTypeArgs_cov hf hcov hr) (hasTypeRows_cov hf hcov hrs)
 
-private theorem hasTypeFields_snd_args {Δ : Adts} {D : Defs}
+private theorem hasTypeFields_snd_args {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
     ∀ {fs : List (String × Expr)} {fts : List (String × Ty)},
-      HasTypeFields Δ D tvars ΓK ΓR Γ fs fts →
-      HasTypeArgs Δ D tvars ΓK ΓR Γ (fs.map Prod.snd) (fts.map Prod.snd)
+      HasTypeFields Δ D ST tvars ΓK ΓR Γ fs fts →
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ (fs.map Prod.snd) (fts.map Prod.snd)
   | [], [], .nil => .nil
   | (_, _) :: _, (_, _) :: _, .cons h hs => .cons h (hasTypeFields_snd_args hs)
 
-theorem hasTypeFields_lookup {Δ : Adts} {D : Defs}
+theorem hasTypeFields_lookup {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
     ∀ {fs : List (String × Expr)} {fts : List (String × Ty)} {k : String} {ft : Ty},
-      HasTypeFields Δ D tvars ΓK ΓR Γ fs fts →
+      HasTypeFields Δ D ST tvars ΓK ΓR Γ fs fts →
       lookupField fts k = some ft →
-      ∃ fv, lookupFieldExpr fs k = some fv ∧ HasType Δ D tvars ΓK ΓR Γ fv ft
+      ∃ fv, lookupFieldExpr fs k = some fv ∧ HasType Δ D ST tvars ΓK ΓR Γ fv ft
   | [], [], _, _, .nil, hlk => by simp [lookupField] at hlk
   | (k', e) :: _, (_, _) :: _, k, _, .cons he hrest, hlk => by
     simp only [lookupField] at hlk
@@ -7581,12 +7867,12 @@ theorem hasTypeFields_lookup {Δ : Adts} {D : Defs}
     · rename_i heq; simp [heq]; cases hlk; exact he
     · rename_i hne; simp [hne]; exact hasTypeFields_lookup hrest hlk
 
-theorem hasTypeFields_lookup_rev {Δ : Adts} {D : Defs}
+theorem hasTypeFields_lookup_rev {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
     ∀ {fs : List (String × Expr)} {fts : List (String × Ty)} {k : String} {fv : Expr},
-      HasTypeFields Δ D tvars ΓK ΓR Γ fs fts →
+      HasTypeFields Δ D ST tvars ΓK ΓR Γ fs fts →
       lookupFieldExpr fs k = some fv →
-      ∃ ft, lookupField fts k = some ft ∧ HasType Δ D tvars ΓK ΓR Γ fv ft
+      ∃ ft, lookupField fts k = some ft ∧ HasType Δ D ST tvars ΓK ΓR Γ fv ft
   | [], [], _, _, .nil, hlk => by simp [lookupFieldExpr] at hlk
   | (k', _) :: _, (_, t) :: _, k, _, .cons he hrest, hlk => by
     simp only [lookupFieldExpr] at hlk
@@ -7595,10 +7881,10 @@ theorem hasTypeFields_lookup_rev {Δ : Adts} {D : Defs}
     · rename_i heq; simp [heq]; cases hlk; exact he
     · rename_i hne; simp [hne]; exact hasTypeFields_lookup_rev hrest hlk
 
-theorem hasTypeFields_lookup_none {Δ : Adts} {D : Defs}
+theorem hasTypeFields_lookup_none {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
     ∀ {fs : List (String × Expr)} {fts : List (String × Ty)} {k : String},
-      HasTypeFields Δ D tvars ΓK ΓR Γ fs fts →
+      HasTypeFields Δ D ST tvars ΓK ΓR Γ fs fts →
       lookupFieldExpr fs k = none →
       lookupField fts k = none
   | [], [], _, .nil, _ => rfl
@@ -7609,13 +7895,13 @@ theorem hasTypeFields_lookup_none {Δ : Adts} {D : Defs}
     · cases hlk
     · rename_i hne; simp [hne]; exact hasTypeFields_lookup_none hrest hlk
 
-theorem hasTypeBranches_find {Δ : Adts} {D : Defs}
+theorem hasTypeBranches_find {Δ : Adts} {D : Defs} {ST : StoreTy}
     {adt : AdtDecl} {tyArgs : List Ty} {retTy : Ty} :
     ∀ {branches : List (Nat × Expr)} {varIdx : Nat} {body : Expr},
-      HasTypeBranches Δ D 0 [] [] [] adt tyArgs retTy branches →
+      HasTypeBranches Δ D ST 0 [] [] [] adt tyArgs retTy branches →
       findCasesBranch branches varIdx = some body →
       ∃ vdecl, adt.variants[varIdx]? = some vdecl ∧
-        HasType Δ D 0 [] [] (instantiateVariantFields vdecl tyArgs) body retTy
+        HasType Δ D ST 0 [] [] (instantiateVariantFields vdecl tyArgs) body retTy
   | [], _, _, .nil, hf => by simp [findCasesBranch] at hf
   | (vIdx, _) :: _, target, _, .cons hvar hb hrest, hf => by
     simp only [findCasesBranch] at hf
@@ -7643,10 +7929,10 @@ theorem branchesCoverAll_find_some {numVars varIdx : Nat} {branches : List (Nat 
       simp only [heq, Bool.false_or] at hany
       exact ih hany
 
-private theorem nonMethVal_not_sub_meth {Δ : Adts} {D : Defs} {fv : Expr} {ft0 selfTy : Ty} {ps : List Ty} {r : Ty}
+private theorem nonMethVal_not_sub_meth {Δ : Adts} {D : Defs} {ST : StoreTy} {fv : Expr} {ft0 selfTy : Ty} {ps : List Ty} {r : Ty}
     (hv : isVal fv = true)
     (hnmv : ∀ s p b, fv ≠ .methVal s p b)
-    (hft : HasType Δ D 0 [] [] [] fv ft0)
+    (hft : HasType Δ D ST 0 [] [] [] fv ft0)
     (hsub : SepSub [] [] ft0 (.meth selfTy ps r)) : False := by
   cases val_typing_inv hv hft with
   | cvi_meth _ _ _ _ _ _ => exact hnmv _ _ _ rfl
@@ -7655,7 +7941,7 @@ private theorem nonMethVal_not_sub_meth {Δ : Adts} {D : Defs} {fv : Expr} {ft0 
   | cvi_num hs | cvi_str hs | cvi_bool hs | cvi_nothing hs | cvi_lam _ _ _ hs
   | cvi_tyLam _ _ hs | cvi_keyLam _ _ _ hs | cvi_rowLam _ _ _ hs | cvi_fold _ _ _ _ hs
   | cvi_tuple _ _ hs | cvi_record _ _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
-  | cvi_adtCtor _ _ _ _ _ _ _ _ hs =>
+  | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs =>
     cases sub_to_subHead (sepSub_to_sub (.sep_trans hs hsub))
 
 private theorem findMuBody_spec {Δ : Adts} {recTy selfTy : Ty} :
@@ -7675,59 +7961,97 @@ private theorem findMuBody_spec {Δ : Adts} {recTy selfTy : Ty} :
       exact ⟨b, rfl, hc.1.1, hc.1.2, hc.2⟩
     · exact findMuBody_spec h
 
-theorem bindMethodSelf_typed {Δ : Adts} {D : Defs}
+private theorem synthRecValFields_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
+    (hwfAdts : WfAdts Δ) :
+    ∀ {vfs : List (String × Expr)} {fts0 : List (String × Ty)},
+      HasTypeFields Δ D ST 0 [] [] [] vfs fts0 →
+      HasTypeFields Δ D ST 0 [] [] [] vfs
+        (vfs.map (fun (k, fv) =>
+          match synthExpr Δ D 0 [] [] [] fv with
+          | .ok ft => (k, ft)
+          | .error _ => (k, .top)))
+  | [], [], .nil => .nil
+  | (k, fv) :: _, (_, _) :: _, .cons hfv hrest => by
+    simp only [List.map_cons]
+    cases hsyn : synthExpr Δ D 0 [] [] [] fv with
+    | ok ft =>
+      obtain ⟨ht0, _⟩ := synthExpr_sound hwfAdts rfl rfl rfl hsyn
+      exact .cons (hasType_storeExt (storeTyExt_empty ST) ht0) (synthRecValFields_typed hwfAdts hrest)
+    | error _ =>
+      exact .cons (.t_subsumption hfv rfl (.sep_top (hasType_sepTy hfv rfl rfl)))
+        (synthRecValFields_typed hwfAdts hrest)
+
+theorem bindMethodSelf_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {mSelf : Ty} {mPs : List Ty} {mBody : Expr} {mRet : Ty}
+    {recVal : Expr} {ftsBase : List (String × Ty)}
     (hwfAdts : WfAdts Δ)
     (hsepS : SepTy [] [] mSelf = true)
     (hsepP : SepTyList [] [] mPs = true)
     (hfS : freeFrom 0 0 0 mSelf = true)
     (hfP : freeFromList 0 0 0 mPs = true)
-    (hbody : HasType Δ D 0 [] [] (mPs ++ [mSelf]) mBody mRet)
-    (recVal : Expr) :
-    HasType Δ D 0 [] [] [] (bindMethodSelf Δ D recVal mSelf mPs mBody) (.arrow mPs mRet) := by
+    (hbody : HasType Δ D ST 0 [] [] (mPs ++ [mSelf]) mBody mRet)
+    (hvRec : isVal recVal = true)
+    (hrecBase : HasType Δ D ST 0 [] [] [] recVal (.record ftsBase)) :
+    HasType Δ D ST 0 [] [] [] (bindMethodSelf Δ D recVal mSelf mPs mBody) (.arrow mPs mRet) := by
   have hsepCtx : SepTyList [] [] (mPs ++ [mSelf]) = true :=
     sepTyList_append hsepP (by simp [SepTyList, hsepS])
   have hfCtx : freeFromList 0 0 0 (mPs ++ [mSelf]) = true :=
     freeFromList_append hfP (by simp [freeFromList, hfS])
   have hsepR : SepTy [] [] mRet = true := hasType_sepTy hbody rfl hsepCtx
   have hfR : freeFrom 0 0 0 mRet = true := hasType_freeFrom hbody hfCtx
-  have hfallback : HasType Δ D 0 [] [] [] (.lam mPs (.raise (.lit (.str "incompatible-self")))) (.arrow mPs mRet) := by
-    have hstr : HasType Δ D 0 [] [] (mPs ++ []) (.lit (.str "incompatible-self")) .top :=
+  have hfallback : HasType Δ D ST 0 [] [] [] (.lam mPs (.raise (.lit (.str "incompatible-self")))) (.arrow mPs mRet) := by
+    have hstr : HasType Δ D ST 0 [] [] (mPs ++ []) (.lit (.str "incompatible-self")) .top :=
       .t_subsumption .t_lit_str rfl (.sep_top rfl)
     exact .t_lam hsepP hfP (.t_subsumption (.t_raise hstr) hfR (.sep_bot hsepR))
-  have hsubstSelf : ∀ {sv : Expr}, HasType Δ D 0 [] [] [] sv mSelf →
-      HasType Δ D 0 [] [] [] (.lam mPs (substSelf Δ sv mPs.length mBody)) (.arrow mPs mRet) := by
+  have hsubstSelf : ∀ {sv : Expr}, HasType Δ D ST 0 [] [] [] sv mSelf →
+      HasType Δ D ST 0 [] [] [] (.lam mPs (substSelf Δ sv mPs.length mBody)) (.arrow mPs mRet) := by
     intro sv hsv
-    have henv : SubstValid Δ D 0 [] [] ([mSelf] ++ []) [] (substEnv [sv]) :=
+    have henv : SubstValid Δ D ST 0 [] [] ([mSelf] ++ []) [] (substEnv [sv]) :=
       substValid_env (.cons hsv .nil)
-    have hlift : SubstValid Δ D 0 [] [] (mPs ++ ([mSelf] ++ [])) (mPs ++ []) (liftN Δ mPs.length (substEnv [sv])) :=
+    have hlift : SubstValid Δ D ST 0 [] [] (mPs ++ ([mSelf] ++ [])) (mPs ++ []) (liftN Δ mPs.length (substEnv [sv])) :=
       substValid_liftN mPs henv
-    have hbody' : HasType Δ D 0 [] [] (mPs ++ ([mSelf] ++ [])) mBody mRet := by
+    have hbody' : HasType Δ D ST 0 [] [] (mPs ++ ([mSelf] ++ [])) mBody mRet := by
       simpa using hbody
     exact .t_lam hsepP hfP (typing_subst hwfAdts rfl hbody' hlift)
+  have hrecInv : ∃ id vfs fts0, recVal = .record (some id) vfs ∧
+      distinctStrings (vfs.map Prod.fst) = true ∧ HasTypeFields Δ D ST 0 [] [] [] vfs fts0 := by
+    cases val_typing_inv hvRec hrecBase with
+    | cvi_record _ hd hf0 _ => exact ⟨_, _, _, rfl, hd, hf0⟩
+    | cvi_recLam _ _ _ _ _ _ happ _ hs => exact False.elim (recLam_resTy_not_nonFn happ hs rfl)
+    | cvi_num hs | cvi_str hs | cvi_bool hs | cvi_nothing hs | cvi_lam _ _ _ hs | cvi_meth _ _ _ _ _ hs
+    | cvi_tyLam _ _ hs | cvi_keyLam _ _ _ hs | cvi_rowLam _ _ _ hs | cvi_fold _ _ _ _ hs
+    | cvi_tuple _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
+    | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs =>
+      cases sub_to_subHead (sepSub_to_sub hs)
+  obtain ⟨id, vfs, _, rfl, hdistV, hfs0⟩ := hrecInv
+  let mappedFts := vfs.map (fun (k, fv) =>
+    match synthExpr Δ D 0 [] [] [] fv with
+    | .ok ft => (k, ft)
+    | .error _ => (k, .top))
+  have htRec : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.record mappedFts) :=
+    .t_record hdistV (synthRecValFields_typed hwfAdts hfs0)
+  have hsepRec : SepTy [] [] (.record mappedFts) = true := hasType_sepTy htRec rfl rfl
+  have hsynRec : synthRecValTy Δ D (.record (some id) vfs) = some (.record mappedFts) := rfl
   unfold bindMethodSelf
-  cases hsyn : synthExpr Δ D 0 [] [] [] recVal with
-  | error _ => exact hfallback
-  | ok recTy =>
-    obtain ⟨htRec, hsepRec⟩ := synthExpr_sound hwfAdts rfl rfl rfl hsyn
-    dsimp only
-    split
-    · rename_i hsc
-      exact hsubstSelf (.t_subsumption htRec hfS (subCheck_sepSub rfl hsepRec hsepS hsc))
-    · cases hfm : findMuBody Δ recTy mSelf (extractMuBodies mSelf) with
-      | none => exact hfallback
-      | some muTy =>
-        obtain ⟨b, rfl, hwfMu, hscMu, hscUnf⟩ := findMuBody_spec hfm
-        have hsepMu : SepTy [] [] (.mu b) = true := wfTy_to_sepTy hwfMu
-        have hfMu : freeFrom 0 0 0 (.mu b) = true := wfTy_to_freeFrom hwfMu
-        have hsepUnf : SepTy [] [] (substTy0 (.mu b) b) = true := sepTy_substTy0 rfl hsepMu rfl hsepMu
-        have hfUnf : freeFrom 0 0 0 (substTy0 (.mu b) b) = true :=
-          freeFrom_substTy0 (by simpa [freeFrom] using hfMu) hfMu
-        have htUnf : HasType Δ D 0 [] [] [] recVal (substTy0 (.mu b) b) :=
-          .t_subsumption htRec hfUnf (subCheck_sepSub rfl hsepRec hsepUnf hscUnf)
-        have htFold : HasType Δ D 0 [] [] [] (.fold (.mu b) recVal) mSelf :=
-          .t_subsumption (.t_fold hsepMu hfMu htUnf) hfS (subCheck_sepSub rfl hsepMu hsepS hscMu)
-        exact hsubstSelf htFold
+  rw [hsynRec]
+  dsimp only
+  split
+  · rename_i hsc
+    exact hsubstSelf (.t_subsumption htRec hfS (subCheck_sepSub rfl hsepRec hsepS hsc))
+  · cases hfm : findMuBody Δ (.record mappedFts) mSelf (extractMuBodies mSelf) with
+    | none => exact hfallback
+    | some muTy =>
+      obtain ⟨b, rfl, hwfMu, hscMu, hscUnf⟩ := findMuBody_spec hfm
+      have hsepMu : SepTy [] [] (.mu b) = true := wfTy_to_sepTy hwfMu
+      have hfMu : freeFrom 0 0 0 (.mu b) = true := wfTy_to_freeFrom hwfMu
+      have hsepUnf : SepTy [] [] (substTy0 (.mu b) b) = true := sepTy_substTy0 rfl hsepMu rfl hsepMu
+      have hfUnf : freeFrom 0 0 0 (substTy0 (.mu b) b) = true :=
+        freeFrom_substTy0 (by simpa [freeFrom] using hfMu) hfMu
+      have htUnf : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (substTy0 (.mu b) b) :=
+        .t_subsumption htRec hfUnf (subCheck_sepSub rfl hsepRec hsepUnf hscUnf)
+      have htFold : HasType Δ D ST 0 [] [] [] (.fold (.mu b) (.record (some id) vfs)) mSelf :=
+        .t_subsumption (.t_fold hsepMu hfMu htUnf) hfS (subCheck_sepSub rfl hsepMu hsepS hscMu)
+      exact hsubstSelf htFold
 
 private theorem lookupFieldExpr_mem :
     ∀ {fs : List (String × Expr)} {k : String} {v : Expr},
@@ -7739,14 +8063,14 @@ private theorem lookupFieldExpr_mem :
     · rename_i heq; have hk := LawfulBEq.eq_of_beq heq; subst hk; cases h; exact List.mem_cons_self
     · exact List.mem_cons_of_mem _ (lookupFieldExpr_mem h)
 
-theorem getField_val_typed {Δ : Adts} {D : Defs}
+theorem getField_val_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id : Nat} {vfs : List (String × Expr)} {fts : List (String × Ty)} {k : String} {t : Ty} {fv : Expr}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
-    (hrec : HasType Δ D 0 [] [] [] (.record (some id) vfs) (.record fts))
+    (hrec : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.record fts))
     (hlk_fts : lookupField fts k = some t)
     (hlk_vfs : lookupFieldExpr vfs k = some fv)
     (hnmv : ∀ s ps body, fv ≠ .methVal s ps body) :
-    HasType Δ D 0 [] [] [] fv t := by
+    HasType Δ D ST 0 [] [] [] fv t := by
   have hfRec : freeFrom 0 0 0 (.record fts) = true := hasType_freeFrom hrec rfl
   have hfT : freeFrom 0 0 0 t = true := by
     have haux : ∀ {l : List (String × Ty)}, freeFromFields 0 0 0 l = true → lookupField l k = some t → freeFrom 0 0 0 t = true := by
@@ -7773,16 +8097,16 @@ theorem getField_val_typed {Δ : Adts} {D : Defs}
     · exact .t_subsumption hft0 hfT hsub0
     · exact False.elim (nonMethVal_not_sub_meth hvFv hnmv hft0 hmeth)
 
-theorem getField_meth_typed {Δ : Adts} {D : Defs}
+theorem getField_meth_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id : Nat} {vfs : List (String × Expr)} {fts : List (String × Ty)} {k : String} {t : Ty}
     {mSelf : Ty} {mPs : List Ty} {mBody : Expr}
     (hwfAdts : WfAdts Δ)
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
-    (hrec : HasType Δ D 0 [] [] [] (.record (some id) vfs) (.record fts))
+    (hrec : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.record fts))
     (hlk_fts : lookupField fts k = some t)
     (hnm_t : noSurfaceMeth t = true)
     (hlk_vfs : lookupFieldExpr vfs k = some (.methVal mSelf mPs mBody)) :
-    HasType Δ D 0 [] [] [] (bindMethodSelf Δ D (.record (some id) vfs) mSelf mPs mBody) t := by
+    HasType Δ D ST 0 [] [] [] (bindMethodSelf Δ D (.record (some id) vfs) mSelf mPs mBody) t := by
   have hsepRec : SepTy [] [] (.record fts) = true := hasType_sepTy hrec rfl rfl
   have hsepT : SepTy [] [] t = true := sepTy_of_lookupField hsepRec hlk_fts
   have hfRec : freeFrom 0 0 0 (.record fts) = true := hasType_freeFrom hrec rfl
@@ -7807,7 +8131,7 @@ theorem getField_meth_typed {Δ : Adts} {D : Defs}
     rw [hlk_vfs] at hlkv0; cases hlkv0
     cases val_typing_inv rfl hft0 with
     | cvi_meth hsepS hsepP hfS hfP hbody hm_ft0 =>
-      have hbind := bindMethodSelf_typed hwfAdts hsepS hsepP hfS hfP hbody (.record (some id) vfs)
+      have hbind := bindMethodSelf_typed hwfAdts hsepS hsepP hfS hfP hbody hvRec hrec
       have hsepArr : SepTy [] [] (.arrow mPs _) = true := hasType_sepTy hbind rfl rfl
       rcases hcase with hsub0 | ⟨selfTy, ps, r, hmeth, _, harr⟩
       · have htop : SepSub [] [] .top t :=
@@ -7916,17 +8240,20 @@ private def SepFieldOrMeth (fts : List (String × Ty)) (k : String) (bt : Ty) : 
   ∃ t1, lookupField fts k = some t1 ∧
     (SepSub [] [] t1 bt ∨ ∃ selfTy ps r, SepSub [] [] t1 (.meth selfTy ps r) ∧ SepSub [] [] (.arrow ps r) bt)
 
-private theorem replaceRecExtend_spec {Δ : Adts} {D : Defs}
+private theorem replaceRecExtend_spec {Δ : Adts} {D : Defs} {ST : StoreTy}
     (hwfAdts : WfAdts Δ)
     (baseRec : Expr)
+    {ftsBase : List (String × Ty)}
+    (hvBase : isVal baseRec = true)
+    (hbaseRec : HasType Δ D ST 0 [] [] [] baseRec (.record ftsBase))
     {uvs : List (String × Expr)} {updTys : List (String × Ty)}
-    (hupds : HasTypeFields Δ D 0 [] [] [] uvs updTys) :
+    (hupds : HasTypeFields Δ D ST 0 [] [] [] uvs updTys) :
     ∀ {vfs0 : List (String × Expr)} {fts0 : List (String × Ty)},
       (∀ p ∈ vfs0, isVal p.2 = true) →
-      HasTypeFields Δ D 0 [] [] [] vfs0 fts0 →
+      HasTypeFields Δ D ST 0 [] [] [] vfs0 fts0 →
       ∃ repFts,
         repFts.map Prod.fst = fts0.map Prod.fst ∧
-        HasTypeFields Δ D 0 [] [] [] (replaceRecExtendFields Δ D baseRec uvs vfs0) repFts ∧
+        HasTypeFields Δ D ST 0 [] [] [] (replaceRecExtendFields Δ D baseRec uvs vfs0) repFts ∧
         (∀ k ut, k ∈ fts0.map Prod.fst → lookupField updTys k = some ut → lookupField repFts k = some ut) ∧
         (∀ k bt, lookupField updTys k = none → noSurfaceMeth bt = true → SepTy [] [] bt = true →
           SepFieldOrMeth fts0 k bt → ∃ t_r, lookupField repFts k = some t_r ∧ SepSub [] [] t_r bt)
@@ -7935,7 +8262,7 @@ private theorem replaceRecExtend_spec {Δ : Adts} {D : Defs}
       (fun _ _ _ _ _ hr => by obtain ⟨_, hlk, _⟩ := hr; simp [lookupField] at hlk)⟩
   | (k0, fv0) :: vrest, (_, ft0) :: frest, hvs0, .cons hfv0 hfrest => by
     obtain ⟨rFts, hrFst, hrTyped, hrUpd, hrKept⟩ :=
-      replaceRecExtend_spec hwfAdts baseRec hupds (fun p hp => hvs0 p (List.mem_cons_of_mem _ hp)) hfrest
+      replaceRecExtend_spec hwfAdts baseRec hvBase hbaseRec hupds (fun p hp => hvs0 p (List.mem_cons_of_mem _ hp)) hfrest
     have hv0 : isVal fv0 = true := hvs0 (k0, fv0) List.mem_cons_self
     have hkeptRest : ∀ k bt, (k0 == k) = false → lookupField updTys k = none →
         noSurfaceMeth bt = true → SepTy [] [] bt = true →
@@ -7970,7 +8297,7 @@ private theorem replaceRecExtend_spec {Δ : Adts} {D : Defs}
       · obtain ⟨mSelf, mPs, mBody, rfl⟩ := hmv
         cases val_typing_inv rfl hfv0 with
         | @cvi_meth _ _ _ mRet _ hsepS hsepP hfS hfP hbody hm_ft0 =>
-          have hbind := bindMethodSelf_typed hwfAdts hsepS hsepP hfS hfP hbody baseRec
+          have hbind := bindMethodSelf_typed hwfAdts hsepS hsepP hfS hfP hbody hvBase hbaseRec
           have hsepArr : SepTy [] [] (.arrow mPs mRet) = true := hasType_sepTy hbind rfl rfl
           refine ⟨(k0, .arrow mPs mRet) :: rFts, congrArg (k0 :: ·) hrFst,
             by simp [replaceRecExtendFields, hlu]; exact .cons hbind hrTyped, ?_, ?_⟩
@@ -8025,13 +8352,13 @@ private theorem replaceRecExtend_spec {Δ : Adts} {D : Defs}
             obtain ⟨t_r, hlkr, hsub_r⟩ := hkeptRest k bt heq hnoneU hnmBt hsepBt hrel0
             exact ⟨t_r, by simp [lookupField, heq, hlkr], hsub_r⟩
 
-private theorem appendRecExtend_spec {Δ : Adts} {D : Defs}
+private theorem appendRecExtend_spec {Δ : Adts} {D : Defs} {ST : StoreTy}
     (vfs : List (String × Expr)) :
     ∀ {uvs0 : List (String × Expr)} {updTys0 : List (String × Ty)},
-      HasTypeFields Δ D 0 [] [] [] uvs0 updTys0 →
+      HasTypeFields Δ D ST 0 [] [] [] uvs0 updTys0 →
       ∃ appFts,
         appFts.map Prod.fst = (appendRecExtendFields vfs uvs0).map Prod.fst ∧
-        HasTypeFields Δ D 0 [] [] [] (appendRecExtendFields vfs uvs0) appFts ∧
+        HasTypeFields Δ D ST 0 [] [] [] (appendRecExtendFields vfs uvs0) appFts ∧
         (∀ k ut, k ∉ vfs.map Prod.fst → lookupField updTys0 k = some ut → lookupField appFts k = some ut)
   | [], [], .nil =>
     ⟨[], rfl, .nil, fun _ _ _ hlk => by simp [lookupField] at hlk⟩
@@ -8053,35 +8380,37 @@ private theorem appendRecExtend_spec {Δ : Adts} {D : Defs}
       · simp [heq] at hlk ⊢; exact hlk
       · simp [heq] at hlk ⊢; exact haLk k ut hnm hlk
 
-private theorem hasTypeFields_append_both {Δ : Adts} {D : Defs} :
+private theorem hasTypeFields_append_both {Δ : Adts} {D : Defs} {ST : StoreTy} :
     ∀ {fs1 fs2 : List (String × Expr)} {fts1 fts2 : List (String × Ty)},
-      HasTypeFields Δ D 0 [] [] [] fs1 fts1 →
-      HasTypeFields Δ D 0 [] [] [] fs2 fts2 →
-      HasTypeFields Δ D 0 [] [] [] (fs1 ++ fs2) (fts1 ++ fts2)
+      HasTypeFields Δ D ST 0 [] [] [] fs1 fts1 →
+      HasTypeFields Δ D ST 0 [] [] [] fs2 fts2 →
+      HasTypeFields Δ D ST 0 [] [] [] (fs1 ++ fs2) (fts1 ++ fts2)
   | [], _, [], _, .nil, h2 => h2
   | _ :: _, _, _ :: _, _, .cons h hs, h2 => .cons h (hasTypeFields_append_both hs h2)
 
-private theorem mergeRecExtend_spec {Δ : Adts} {D : Defs}
+private theorem mergeRecExtend_spec {Δ : Adts} {D : Defs} {ST : StoreTy}
     (hwfAdts : WfAdts Δ)
-    (baseRec : Expr)
+    (id : Nat)
     {vfs uvs : List (String × Expr)} {fts0 updTys : List (String × Ty)}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
     (hdistV : distinctStrings (vfs.map Prod.fst) = true)
-    (hfs0 : HasTypeFields Δ D 0 [] [] [] vfs fts0)
+    (hfs0 : HasTypeFields Δ D ST 0 [] [] [] vfs fts0)
     (hdistU : distinctStrings (uvs.map Prod.fst) = true)
-    (hupds : HasTypeFields Δ D 0 [] [] [] uvs updTys) :
+    (hupds : HasTypeFields Δ D ST 0 [] [] [] uvs updTys) :
     ∃ outFts,
-      distinctStrings ((mergeRecExtend Δ D baseRec vfs uvs).map Prod.fst) = true ∧
-      HasTypeFields Δ D 0 [] [] [] (mergeRecExtend Δ D baseRec vfs uvs) outFts ∧
+      distinctStrings ((mergeRecExtend Δ D (.record (some id) vfs) vfs uvs).map Prod.fst) = true ∧
+      HasTypeFields Δ D ST 0 [] [] [] (mergeRecExtend Δ D (.record (some id) vfs) vfs uvs) outFts ∧
       SepTyFields [] [] outFts = true ∧
       (∀ k ut, lookupField updTys k = some ut → lookupField outFts k = some ut) ∧
       (∀ k bt, lookupField updTys k = none → noSurfaceMeth bt = true → SepTy [] [] bt = true →
         SepRecFieldRel [] [] fts0 k bt → SepRecFieldRel [] [] outFts k bt) := by
-  obtain ⟨repFts, hrFst, hrTyped, hrUpd, hrKept⟩ := replaceRecExtend_spec hwfAdts baseRec hupds hvs hfs0
+  have hvBase0 : isVal (.record (some id) vfs) = true := by simp [isVal, forall_to_isValFields hvs]
+  have hbaseRec0 : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.record fts0) := .t_record hdistV hfs0
+  obtain ⟨repFts, hrFst, hrTyped, hrUpd, hrKept⟩ := replaceRecExtend_spec hwfAdts (.record (some id) vfs) hvBase0 hbaseRec0 hupds hvs hfs0
   obtain ⟨appFts, _, haTyped, haLk⟩ := appendRecExtend_spec vfs hupds
   obtain ⟨hdistApp, hmemApp⟩ := appendRecExtendFields_fst_props vfs hdistU
   have hfstV : vfs.map Prod.fst = fts0.map Prod.fst := hasTypeFields_fst_eq hfs0
-  have hdistMerge : distinctStrings ((mergeRecExtend Δ D baseRec vfs uvs).map Prod.fst) = true := by
+  have hdistMerge : distinctStrings ((mergeRecExtend Δ D (.record (some id) vfs) vfs uvs).map Prod.fst) = true := by
     unfold mergeRecExtend
     rw [List.map_append, replaceRecExtendFields_fst]
     exact distinctStrings_append hdistV hdistApp (fun x hx => (hmemApp x hx).2)
@@ -8100,15 +8429,15 @@ private theorem mergeRecExtend_spec {Δ : Adts} {D : Defs}
     obtain ⟨t_r, hlkr, hsub_r⟩ := hrKept k bt hnoneU hnmBt hsepBt hfm
     exact ⟨t_r, by rw [lookupField_append_eq, hlkr], Or.inl hsub_r⟩
 
-theorem mergeRecExtend_rec_typed {Δ : Adts} {D : Defs}
+theorem mergeRecExtend_rec_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id alloc : Nat} {vfs uvs : List (String × Expr)} {baseFs updTys : List (String × Ty)}
     (hwfAdts : WfAdts Δ)
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
     (hdistU : distinctStrings (uvs.map Prod.fst) = true)
     (hkept : checkKeptNonMeth updTys baseFs = true)
-    (hbase : HasType Δ D 0 [] [] [] (.record (some id) vfs) (.record baseFs))
-    (hupds : HasTypeFields Δ D 0 [] [] [] uvs updTys) :
-    HasType Δ D 0 [] [] []
+    (hbase : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.record baseFs))
+    (hupds : HasTypeFields Δ D ST 0 [] [] [] uvs updTys) :
+    HasType Δ D ST 0 [] [] []
       (.record (some alloc) (mergeRecExtend Δ D (.record (some id) vfs) vfs uvs))
       (.record (recExtendFields baseFs updTys)) := by
   have hdistTysU : distinctStrings (updTys.map Prod.fst) = true :=
@@ -8123,7 +8452,7 @@ theorem mergeRecExtend_rec_typed {Δ : Adts} {D : Defs}
   | @cvi_record _ _ fts0 _ _ hdistV hfs0 hsubBase =>
     have hdist0 : distinctStrings (fts0.map Prod.fst) = true := (hasTypeFields_fst_eq hfs0) ▸ hdistV
     obtain ⟨outFts, hdistOut, htypedOut, hsepOut, houtUpd, houtKept⟩ :=
-      mergeRecExtend_spec hwfAdts (.record (some id) vfs) hvs hdistV hfs0 hdistU hupds
+      mergeRecExtend_spec hwfAdts id hvs hdistV hfs0 hdistU hupds
     have hmemBase := sepSub_record_mem_inv hdist0 hsubBase
     have hrf : SepRecFields [] [] outFts (recExtendFields baseFs updTys) := by
       refine list_rel_to_sepRecFields outFts (recExtendFields baseFs updTys) (fun p hp => ?_)
@@ -8184,7 +8513,7 @@ theorem mergeRecExtend_rec_typed {Δ : Adts} {D : Defs}
         exact ⟨t_target, houtUpd k t_target hlkU, Or.inl (.sep_refl (sepTy_of_lookupField hsepUpd hlkU))⟩
     exact .t_subsumption (.t_record hdistOut htypedOut) hfTarget (.sep_record hsepOut hrf)
 
-theorem mergeRecExtend_open_typed {Δ : Adts} {D : Defs}
+theorem mergeRecExtend_open_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id alloc : Nat} {vfs uvs : List (String × Expr)}
     {es : List (ColKey × Ty)} {tl : RowTail} {ord : Bool} {updTys : List (String × Ty)}
     (hwfAdts : WfAdts Δ)
@@ -8194,9 +8523,9 @@ theorem mergeRecExtend_open_typed {Δ : Adts} {D : Defs}
     (hsepS : SepSchema [] [] (.mk es tl ord) = true)
     (hsepU : SepTyFields [] [] updTys = true)
     (hap : checkNewOpenApart [] [] (.mk es tl ord) updTys = true)
-    (hbase : HasType Δ D 0 [] [] [] (.record (some id) vfs) (.openRec (.mk es tl ord)))
-    (hupds : HasTypeFields Δ D 0 [] [] [] uvs updTys) :
-    HasType Δ D 0 [] [] []
+    (hbase : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.openRec (.mk es tl ord)))
+    (hupds : HasTypeFields Δ D ST 0 [] [] [] uvs updTys) :
+    HasType Δ D ST 0 [] [] []
       (.record (some alloc) (mergeRecExtend Δ D (.record (some id) vfs) vfs uvs))
       (.openRec (.mk (openRecExtendEntries es updTys) tl false)) := by
   have hdistTysU : distinctStrings (updTys.map Prod.fst) = true :=
@@ -8217,7 +8546,7 @@ theorem mergeRecExtend_open_typed {Δ : Adts} {D : Defs}
   | cvi_record _ hdistV hfs0 hsubBase =>
     obtain ⟨_, hlkOpen⟩ := sepSub_rec_to_open_inv hsubBase
     obtain ⟨outFts, hdistOut, htypedOut, hsepOut, houtUpd, houtKept⟩ :=
-      mergeRecExtend_spec hwfAdts (.record (some id) vfs) hvs hdistV hfs0 hdistU hupds
+      mergeRecExtend_spec hwfAdts id hvs hdistV hfs0 hdistU hupds
     have hsubOut : SepSub [] [] (.record outFts) (.openRec (.mk (openRecExtendEntries es updTys) tl false)) := by
       refine sepSub_record_to_open_closed hsepOut hsepOutSch hfTarget (fun k t2 hlkOut => ?_)
       have hm_out := lookupColKey_mem hlkOut
@@ -8345,20 +8674,20 @@ theorem sepSchemaRel_closed_spec
     | unordered_closed hpres _ => exact hpres p hp
     | unordered_slush _ _ _ => cases ‹Schema.tail _ = .closed›
 
-private theorem hasTypeRows_get? {Δ : Adts} {D : Defs} {colTys : List Ty} :
+private theorem hasTypeRows_get? {Δ : Adts} {D : Defs} {ST : StoreTy} {colTys : List Ty} :
     ∀ {rows : List (List Expr)} {i : Nat} {r : List Expr},
-      HasTypeRows Δ D 0 [] [] [] rows colTys →
+      HasTypeRows Δ D ST 0 [] [] [] rows colTys →
       rows[i]? = some r →
-      HasTypeArgs Δ D 0 [] [] [] r colTys
+      HasTypeArgs Δ D ST 0 [] [] [] r colTys
   | [], _, _, .nil, hg => by simp at hg
   | _ :: _, 0, _, .cons hr _, hg => by cases hg; exact hr
   | _ :: _, _ + 1, _, .cons _ hrs, hg => hasTypeRows_get? hrs hg
 
-private theorem zip_typed_fields {Δ : Adts} {D : Defs} :
+private theorem zip_typed_fields {Δ : Adts} {D : Defs} {ST : StoreTy} :
     ∀ {cols : List String} {r : List Expr} {colTys : List Ty},
       cols.length = colTys.length →
-      HasTypeArgs Δ D 0 [] [] [] r colTys →
-      HasTypeFields Δ D 0 [] [] [] (cols.zip r) (cols.zip colTys)
+      HasTypeArgs Δ D ST 0 [] [] [] r colTys →
+      HasTypeFields Δ D ST 0 [] [] [] (cols.zip r) (cols.zip colTys)
   | [], [], [], _, .nil => .nil
   | [], _ :: _, _ :: _, hlen, _ => by simp at hlen
   | _ :: _, _, [], hlen, _ => by simp at hlen
@@ -8585,13 +8914,13 @@ private def projectTys (colTys : List Ty) : List Nat → Option (List Ty)
     | some ct, some cts => some (ct :: cts)
     | _, _ => none
 
-private theorem projectRow_typed {Δ : Adts} {D : Defs}
+private theorem projectRow_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {row : List Expr} {colTys : List Ty}
-    (hrow : HasTypeArgs Δ D 0 [] [] [] row colTys) :
+    (hrow : HasTypeArgs Δ D ST 0 [] [] [] row colTys) :
     ∀ {idxs : List Nat} {outRow : List Expr} {outTys : List Ty},
       projectRow row idxs = some outRow →
       projectTys colTys idxs = some outTys →
-      HasTypeArgs Δ D 0 [] [] [] outRow outTys
+      HasTypeArgs Δ D ST 0 [] [] [] outRow outTys
   | [], _, _, hr, ht => by
     simp [projectRow] at hr; simp [projectTys] at ht
     subst hr; subst ht; exact .nil
@@ -8614,13 +8943,13 @@ private theorem projectRow_typed {Δ : Adts} {D : Defs}
             subst hr; subst ht
             exact .cons (hasTypeArgs_get? hrow hrj htj) (projectRow_typed hrow hrr htr)
 
-private theorem projectRows_typed {Δ : Adts} {D : Defs}
+private theorem projectRows_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {colTys outTys : List Ty} {idxs : List Nat}
     (ht : projectTys colTys idxs = some outTys) :
     ∀ {rows outRows : List (List Expr)},
-      HasTypeRows Δ D 0 [] [] [] rows colTys →
+      HasTypeRows Δ D ST 0 [] [] [] rows colTys →
       projectRows rows idxs = some outRows →
-      HasTypeRows Δ D 0 [] [] [] outRows outTys
+      HasTypeRows Δ D ST 0 [] [] [] outRows outTys
   | [], _, .nil, hp => by simp [projectRows] at hp; subst hp; exact .nil
   | r :: rs, _, .cons hr hrs, hp => by
     simp only [projectRows] at hp
@@ -8736,7 +9065,7 @@ private theorem lookupColKey_zip_union :
     · simp [heq]
     · simp [heq, lookupColKey_zip_union (Nat.succ.inj hl1) (Nat.succ.inj hl2)]
 
-private theorem tableLit_union_typed {Δ : Adts} {D : Defs}
+private theorem tableLit_union_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {alloc : Nat} {cols : List String} {hintTys colTys1 colTys2 : List Ty}
     {rows1 rows2 : List (List Expr)} {s : Schema}
     (hdist : distinctStrings cols = true)
@@ -8748,19 +9077,19 @@ private theorem tableLit_union_typed {Δ : Adts} {D : Defs}
     (hf2 : freeFromList 0 0 0 colTys2 = true)
     (hnm1 : noSurfaceMethList colTys1 = true)
     (hnm2 : noSurfaceMethList colTys2 = true)
-    (hr1 : HasTypeRows Δ D 0 [] [] [] rows1 colTys1)
-    (hr2 : HasTypeRows Δ D 0 [] [] [] rows2 colTys2)
+    (hr1 : HasTypeRows Δ D ST 0 [] [] [] rows1 colTys1)
+    (hr2 : HasTypeRows Δ D ST 0 [] [] [] rows2 colTys2)
     (hsepS : SepSchema [] [] s = true)
     (hfS : freeFromSchema 0 0 0 s = true)
     (hrel1 : SepSchemaRel [] [] (.mk ((cols.zip colTys1).map (fun (c, t) => (.lit c, t))) .closed true) s)
     (hrel2 : SepSchemaRel [] [] (.mk ((cols.zip colTys2).map (fun (c, t) => (.lit c, t))) .closed false) (s.withOrdered false)) :
-    HasType Δ D 0 [] [] [] (.tableLit (some alloc) cols hintTys (rows1 ++ rows2)) (.table s) := by
+    HasType Δ D ST 0 [] [] [] (.tableLit (some alloc) cols hintTys (rows1 ++ rows2)) (.table s) := by
   obtain ⟨hlU, hsU, hfU, hnU, hcov1, hcov2⟩ :=
     zipWith_union_props (hlen1.symm.trans hlen2) hsep1 hsep2 hf1 hf2 hnm1 hnm2
   have hlenU : cols.length = (List.zipWith Ty.union colTys1 colTys2).length := hlen1.trans hlU.symm
-  have hrowsU : HasTypeRows Δ D 0 [] [] [] (rows1 ++ rows2) (List.zipWith Ty.union colTys1 colTys2) :=
+  have hrowsU : HasTypeRows Δ D ST 0 [] [] [] (rows1 ++ rows2) (List.zipWith Ty.union colTys1 colTys2) :=
     hasTypeRows_append (hasTypeRows_cov hfU hcov1 hr1) (hasTypeRows_cov hfU hcov2 hr2)
-  have htRaw : HasType Δ D 0 [] [] [] (.tableLit (some alloc) cols hintTys (rows1 ++ rows2))
+  have htRaw : HasType Δ D ST 0 [] [] [] (.tableLit (some alloc) cols hintTys (rows1 ++ rows2))
       (.table (.mk ((cols.zip (List.zipWith Ty.union colTys1 colTys2)).map (fun (c, t) => (.lit c, t))) .closed true)) :=
     .t_tableLit (hintTys := hintTys) hdist hlenU hsU hfU hnU hrowsU
   obtain ⟨hord1, hpres1, hlk1, hsl1⟩ := sepSchemaRel_closed_spec hrel1
@@ -8837,63 +9166,63 @@ private theorem dropIdxList_subset {α : Type} :
     | inl h => subst h; exact List.mem_cons_self
     | inr h => exact List.mem_cons_of_mem _ (dropIdxList_subset j h)
 
-private theorem hasTypeFields_freeFrom0 {Δ : Adts} {D : Defs} :
+private theorem hasTypeFields_freeFrom0 {Δ : Adts} {D : Defs} {ST : StoreTy} :
     ∀ {fs : List (String × Expr)} {fts : List (String × Ty)},
-      HasTypeFields Δ D 0 [] [] [] fs fts →
+      HasTypeFields Δ D ST 0 [] [] [] fs fts →
       freeFromFields 0 0 0 fts = true
   | [], [], .nil => rfl
   | (_, _) :: _, (_, t) :: _, .cons h hs => by
     have ht : freeFrom 0 0 0 t = true := hasType_freeFrom h rfl
     simp [freeFromFields, ht, hasTypeFields_freeFrom0 hs]
 
-private theorem rowLit_val_inv {Δ : Adts} {D : Defs}
+private theorem rowLit_val_inv {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id : Nat} {vfs : List (String × Expr)} {T : Ty}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
-    (ht : HasType Δ D 0 [] [] [] (.rowLit (some id) vfs) T) :
+    (ht : HasType Δ D ST 0 [] [] [] (.rowLit (some id) vfs) T) :
     ∃ fts0,
       distinctStrings (vfs.map Prod.fst) = true ∧
       noSurfaceMethFields fts0 = true ∧
-      HasTypeFields Δ D 0 [] [] [] vfs fts0 ∧
+      HasTypeFields Δ D ST 0 [] [] [] vfs fts0 ∧
       SepSub [] [] (.row (.mk (fts0.map (fun (k, t) => (.lit k, t))) .closed false)) T := by
   have hv : isVal (.rowLit (some id) vfs) = true := by simp [isVal, forall_to_isValFields hvs]
   cases val_typing_inv hv ht with
   | cvi_rowLit _ hdist hnm hfs hsub => exact ⟨_, hdist, hnm, hfs, hsub⟩
 
-private theorem tableLit_val_inv {Δ : Adts} {D : Defs}
+private theorem tableLit_val_inv {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id : Nat} {cols : List String} {hintTys : List Ty} {rows : List (List Expr)} {T : Ty}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
-    (ht : HasType Δ D 0 [] [] [] (.tableLit (some id) cols hintTys rows) T) :
+    (ht : HasType Δ D ST 0 [] [] [] (.tableLit (some id) cols hintTys rows) T) :
     ∃ colTys,
       distinctStrings cols = true ∧
       cols.length = colTys.length ∧
       SepTyList [] [] colTys = true ∧
       freeFromList 0 0 0 colTys = true ∧
       noSurfaceMethList colTys = true ∧
-      HasTypeRows Δ D 0 [] [] [] rows colTys ∧
+      HasTypeRows Δ D ST 0 [] [] [] rows colTys ∧
       SepSub [] [] (.table (.mk ((cols.zip colTys).map (fun (c, t) => (.lit c, t))) .closed true)) T := by
   have hv : isVal (.tableLit (some id) cols hintTys rows) = true := by simp [isVal, forall_to_isValRows hrowsV]
   cases val_typing_inv hv ht with
   | cvi_tableLit _ hdist hlen hsC hfC hnC hrows hsub =>
     exact ⟨_, hdist, hlen, hsC, hfC, hnC, hrows, hsub⟩
 
-theorem rowLit1_alloc_static_typed {Δ : Adts} {D : Defs}
+theorem rowLit1_alloc_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {alloc : Nat} {s : String} {v : Expr} {k : ColKey} {valTy : Ty}
     (hnm : noSurfaceMeth valTy = true)
-    (hcol : HasType Δ D 0 [] [] [] (.lit (.str s)) (.singStr k))
-    (hval : HasType Δ D 0 [] [] [] v valTy) :
-    HasType Δ D 0 [] [] [] (.rowLit (some alloc) [(s, v)]) (.row (.mk [(k, valTy)] .closed false)) := by
+    (hcol : HasType Δ D ST 0 [] [] [] (.lit (.str s)) (.singStr k))
+    (hval : HasType Δ D ST 0 [] [] [] v valTy) :
+    HasType Δ D ST 0 [] [] [] (.rowLit (some alloc) [(s, v)]) (.row (.mk [(k, valTy)] .closed false)) := by
   obtain ⟨s', hkeq, hveq⟩ := canonical_singStr rfl hcol
   cases hveq; subst hkeq
   exact .t_rowLit rfl (by simp [noSurfaceMethFields, hnm]) (.cons hval .nil)
 
-theorem rowLit1_alloc_slush_typed {Δ : Adts} {D : Defs}
+theorem rowLit1_alloc_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {alloc : Nat} {s : String} {v : Expr} {valTy : Ty}
     (hnm : noSurfaceMeth valTy = true)
-    (hval : HasType Δ D 0 [] [] [] v valTy) :
-    HasType Δ D 0 [] [] [] (.rowLit (some alloc) [(s, v)]) (.row (.mk [] (.slush valTy) false)) := by
+    (hval : HasType Δ D ST 0 [] [] [] v valTy) :
+    HasType Δ D ST 0 [] [] [] (.rowLit (some alloc) [(s, v)]) (.row (.mk [] (.slush valTy) false)) := by
   have hsepV : SepTy [] [] valTy = true := hasType_sepTy hval rfl rfl
   have hfV : freeFrom 0 0 0 valTy = true := hasType_freeFrom hval rfl
-  have ht0 : HasType Δ D 0 [] [] [] (.rowLit (some alloc) [(s, v)])
+  have ht0 : HasType Δ D ST 0 [] [] [] (.rowLit (some alloc) [(s, v)])
       (.row (.mk [(.lit s, valTy)] .closed false)) :=
     .t_rowLit rfl (by simp [noSurfaceMethFields, hnm]) (.cons hval .nil)
   have hs0 : SepSchema [] [] (.mk [(.lit s, valTy)] .closed false) = true := hasType_sepTy ht0 rfl rfl
@@ -8904,16 +9233,16 @@ theorem rowLit1_alloc_slush_typed {Δ : Adts} {D : Defs}
   exact .t_subsumption ht0 (by simp [freeFrom, freeFromSchema, freeFromKeyFields, freeFromRowTail, hfV])
     (.sep_row hs0 hs1 hsch)
 
-theorem rowGet_static_typed {Δ : Adts} {D : Defs}
+theorem rowGet_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id : Nat} {vfs : List (String × Expr)} {k : String} {fv : Expr}
     {s : Schema} {ck : ColKey} {t : Ty}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
     (hlkv : lookupFieldExpr vfs k = some fv)
     (hsepS : SepSchema [] [] s = true)
     (hlkS : lookupColKey s.entries ck = some t)
-    (hrow : HasType Δ D 0 [] [] [] (.rowLit (some id) vfs) (.row s))
-    (hcol : HasType Δ D 0 [] [] [] (.lit (.str k)) (.singStr ck)) :
-    HasType Δ D 0 [] [] [] fv t := by
+    (hrow : HasType Δ D ST 0 [] [] [] (.rowLit (some id) vfs) (.row s))
+    (hcol : HasType Δ D ST 0 [] [] [] (.lit (.str k)) (.singStr ck)) :
+    HasType Δ D ST 0 [] [] [] fv t := by
   obtain ⟨k', hck, hveq⟩ := canonical_singStr rfl hcol
   cases hveq; subst hck
   have hfRow : freeFrom 0 0 0 (.row s) = true := hasType_freeFrom hrow rfl
@@ -8929,12 +9258,12 @@ theorem rowGet_static_typed {Δ : Adts} {D : Defs}
   rw [hlkv] at hlkv0; cases hlkv0
   exact .t_subsumption hft0 hfT hsub0
 
-theorem rowGet_slush_typed {Δ : Adts} {D : Defs}
+theorem rowGet_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id : Nat} {vfs : List (String × Expr)} {k : String} {fv : Expr} {u : Ty}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
     (hlkv : lookupFieldExpr vfs k = some fv)
-    (hrow : HasType Δ D 0 [] [] [] (.rowLit (some id) vfs) (.row (.mk [] (.slush u) false))) :
-    HasType Δ D 0 [] [] [] fv u := by
+    (hrow : HasType Δ D ST 0 [] [] [] (.rowLit (some id) vfs) (.row (.mk [] (.slush u) false))) :
+    HasType Δ D ST 0 [] [] [] fv u := by
   have hfRow : freeFrom 0 0 0 (.row (.mk [] (.slush u) false)) = true := hasType_freeFrom hrow rfl
   have hfU : freeFrom 0 0 0 u = true := by simpa [freeFrom, freeFromSchema, freeFromKeyFields, freeFromRowTail] using hfRow
   obtain ⟨fts0, _, _, hfs0, hsub⟩ := rowLit_val_inv hvs hrow
@@ -8945,25 +9274,25 @@ theorem rowGet_slush_typed {Δ : Adts} {D : Defs}
   have hsl := (hrel.2.2.2.2 u rfl).1 (.lit k) ft0 rfl hlk0_ck
   exact .t_subsumption hft0 hfU hsl
 
-theorem tableEmpty1_static_typed {Δ : Adts} {D : Defs}
+theorem tableEmpty1_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {alloc : Nat} {s : String} {k : ColKey} {valTy : Ty}
     (hsepV : SepTy [] [] valTy = true)
     (hfV : freeFrom 0 0 0 valTy = true)
     (hnmV : noSurfaceMeth valTy = true)
-    (hcol : HasType Δ D 0 [] [] [] (.lit (.str s)) (.singStr k)) :
-    HasType Δ D 0 [] [] [] (.tableLit (some alloc) [s] [valTy] []) (.table (.mk [(k, valTy)] .closed true)) := by
+    (hcol : HasType Δ D ST 0 [] [] [] (.lit (.str s)) (.singStr k)) :
+    HasType Δ D ST 0 [] [] [] (.tableLit (some alloc) [s] [valTy] []) (.table (.mk [(k, valTy)] .closed true)) := by
   obtain ⟨s', hkeq, hveq⟩ := canonical_singStr rfl hcol
   cases hveq; subst hkeq
   exact .t_tableLit (colTys := [valTy]) rfl rfl (by simp [SepTyList, hsepV]) (by simp [freeFromList, hfV])
     (by simp [noSurfaceMethList, hnmV]) .nil
 
-theorem tableEmpty1_slush_typed {Δ : Adts} {D : Defs}
+theorem tableEmpty1_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {alloc : Nat} {s : String} {valTy : Ty}
     (hsepV : SepTy [] [] valTy = true)
     (hfV : freeFrom 0 0 0 valTy = true)
     (hnmV : noSurfaceMeth valTy = true) :
-    HasType Δ D 0 [] [] [] (.tableLit (some alloc) [s] [valTy] []) (.table (.mk [] (.slush valTy) false)) := by
-  have ht0 : HasType Δ D 0 [] [] [] (.tableLit (some alloc) [s] [valTy] [])
+    HasType Δ D ST 0 [] [] [] (.tableLit (some alloc) [s] [valTy] []) (.table (.mk [] (.slush valTy) false)) := by
+  have ht0 : HasType Δ D ST 0 [] [] [] (.tableLit (some alloc) [s] [valTy] [])
       (.table (.mk [(.lit s, valTy)] .closed true)) :=
     .t_tableLit (colTys := [valTy]) rfl rfl (by simp [SepTyList, hsepV]) (by simp [freeFromList, hfV])
       (by simp [noSurfaceMethList, hnmV]) .nil
@@ -8987,11 +9316,11 @@ private theorem fields_snd_props :
     obtain ⟨s2, f2, n2⟩ := fields_snd_props hs.2 hf.2 hn.2
     exact ⟨by simp [SepTyList, hs.1, s2], by simp [freeFromList, hf.1, f2], by simp [noSurfaceMethList, hn.1, n2]⟩
 
-theorem tableEmptyFromRow_typed {Δ : Adts} {D : Defs}
+theorem tableEmptyFromRow_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id alloc : Nat} {vfs : List (String × Expr)} {s : Schema}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
-    (hrow : HasType Δ D 0 [] [] [] (.rowLit (some id) vfs) (.row s)) :
-    HasType Δ D 0 [] [] []
+    (hrow : HasType Δ D ST 0 [] [] [] (.rowLit (some id) vfs) (.row s)) :
+    HasType Δ D ST 0 [] [] []
       (.tableLit (some alloc) (vfs.map Prod.fst) (List.replicate vfs.length .top) [])
       (.table (s.withOrdered false)) := by
   have hsepS : SepSchema [] [] (s.withOrdered false) = true := sepSchema_withOrdered (hasType_sepTy hrow rfl rfl)
@@ -9006,10 +9335,10 @@ theorem tableEmptyFromRow_typed {Δ : Adts} {D : Defs}
     rw [hfst, List.length_map, List.length_map]
   have hzipEq : (vfs.map Prod.fst).zip (fts0.map Prod.snd) = fts0 := by
     rw [hfst]; exact zip_fst_snd_self fts0
-  have ht0 : HasType Δ D 0 [] [] []
+  have ht0 : HasType Δ D ST 0 [] [] []
       (.tableLit (some alloc) (vfs.map Prod.fst) (List.replicate vfs.length .top) [])
       (.table (.mk (fts0.map (fun (k, t) => (.lit k, t))) .closed true)) := by
-    have ht := HasType.t_tableLit (Δ := Δ) (D := D) (tvars := 0) (ΓK := []) (ΓR := []) (Γ := [])
+    have ht := HasType.t_tableLit (Δ := Δ) (D := D) (ST := ST) (tvars := 0) (ΓK := []) (ΓR := []) (Γ := [])
       (alloc := some alloc) (cols := vfs.map Prod.fst) (hintTys := List.replicate vfs.length .top)
       (rows := []) (colTys := fts0.map Prod.snd) hdistV hlenC hsC hfC hnC .nil
     rwa [hzipEq] at ht
@@ -9023,22 +9352,22 @@ theorem tableEmptyFromRow_typed {Δ : Adts} {D : Defs}
     hpres1 hlk1 hsl1
   exact .t_subsumption ht0 hfOut (.sep_table hsch)
 
-theorem tableEmpty_typed {Δ : Adts} {D : Defs}
+theorem tableEmpty_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id alloc : Nat} {cols : List String} {hintTys : List Ty} {rows : List (List Expr)} {s : Schema}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
-    (htbl : HasType Δ D 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table s)) :
-    HasType Δ D 0 [] [] [] (.tableLit (some alloc) cols hintTys []) (.table s) := by
+    (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table s)) :
+    HasType Δ D ST 0 [] [] [] (.tableLit (some alloc) cols hintTys []) (.table s) := by
   have hfS : freeFrom 0 0 0 (.table s) = true := hasType_freeFrom htbl rfl
   obtain ⟨colTys, hdist, hlen, hsepC, hfC, hnmC, _, hsub⟩ := tableLit_val_inv hrowsV htbl
   exact .t_subsumption (.t_tableLit (hintTys := hintTys) (colTys := colTys) hdist hlen hsepC hfC hnmC .nil) hfS hsub
 
-theorem tableRowN_typed {Δ : Adts} {D : Defs}
+theorem tableRowN_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id alloc : Nat} {cols : List String} {hintTys : List Ty} {rows : List (List Expr)}
     {nv : NumVal} {outFs : List (String × Expr)} {s : Schema}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableRowN cols rows nv = .ok outFs)
-    (htbl : HasType Δ D 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table s)) :
-    HasType Δ D 0 [] [] [] (.rowLit (some alloc) outFs) (.row (s.withOrdered false)) := by
+    (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table s)) :
+    HasType Δ D ST 0 [] [] [] (.rowLit (some alloc) outFs) (.row (s.withOrdered false)) := by
   have hsepS : SepSchema [] [] (s.withOrdered false) = true := sepSchema_withOrdered (hasType_sepTy htbl rfl rfl)
   have hfTbl : freeFromSchema 0 0 0 s = true := hasType_freeFrom htbl rfl
   have hfOut : freeFromSchema 0 0 0 (s.withOrdered false) = true := by cases s; exact hfTbl
@@ -9057,7 +9386,7 @@ theorem tableRowN_typed {Δ : Adts} {D : Defs}
       have hdistOut : distinctStrings ((cols.zip r).map Prod.fst) = true := by
         rw [zip_fst_eq_of_len hlenR]; exact hdist
       have hfsTyped := zip_typed_fields hlen hrTyped
-      have htRow0 : HasType Δ D 0 [] [] [] (.rowLit (some alloc) (cols.zip r))
+      have htRow0 : HasType Δ D ST 0 [] [] [] (.rowLit (some alloc) (cols.zip r))
           (.row (.mk ((cols.zip colTys).map (fun (k, t) => (.lit k, t))) .closed false)) :=
         .t_rowLit hdistOut (noSurfaceMethFields_zip hnmC) hfsTyped
       have hrel := sepSub_table_inv hsub
@@ -9070,15 +9399,15 @@ theorem tableRowN_typed {Δ : Adts} {D : Defs}
         (fun u2 htl2 k1 t1 hn2 hl1 => by cases s; exact hsl1 u2 htl2 k1 t1 hn2 hl1)
       exact .t_subsumption htRow0 hfOut (.sep_row hs0 hsepS (by cases s; exact hsch))
 
-theorem tableCell_static_typed {Δ : Adts} {D : Defs}
+theorem tableCell_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id : Nat} {cols : List String} {hintTys : List Ty} {rows : List (List Expr)}
     {nv : NumVal} {k : String} {cell : Expr} {s : Schema} {ck : ColKey} {t : Ty}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableCell cols rows nv k = .ok cell)
     (hlkS : lookupColKey s.entries ck = some t)
-    (htbl : HasType Δ D 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table s))
-    (hcol : HasType Δ D 0 [] [] [] (.lit (.str k)) (.singStr ck)) :
-    HasType Δ D 0 [] [] [] cell t := by
+    (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table s))
+    (hcol : HasType Δ D ST 0 [] [] [] (.lit (.str k)) (.singStr ck)) :
+    HasType Δ D ST 0 [] [] [] cell t := by
   obtain ⟨k', hck, hveq⟩ := canonical_singStr rfl hcol
   cases hveq; subst hck
   have hfTbl : freeFrom 0 0 0 (.table s) = true := hasType_freeFrom htbl rfl
@@ -9109,13 +9438,13 @@ theorem tableCell_static_typed {Δ : Adts} {D : Defs}
           rw [hlk0] at hlk1_k; cases hlk1_k
           exact .t_subsumption hcell0 hfT hsub1
 
-theorem tableCell_slush_typed {Δ : Adts} {D : Defs}
+theorem tableCell_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id : Nat} {cols : List String} {hintTys : List Ty} {rows : List (List Expr)}
     {nv : NumVal} {k : String} {cell : Expr} {u : Ty}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableCell cols rows nv k = .ok cell)
-    (htbl : HasType Δ D 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table (.mk [] (.slush u) false))) :
-    HasType Δ D 0 [] [] [] cell u := by
+    (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table (.mk [] (.slush u) false))) :
+    HasType Δ D ST 0 [] [] [] cell u := by
   have hfTbl : freeFrom 0 0 0 (.table (.mk [] (.slush u) false)) = true := hasType_freeFrom htbl rfl
   have hfU : freeFrom 0 0 0 u = true := by simpa [freeFrom, freeFromSchema, freeFromKeyFields, freeFromRowTail] using hfTbl
   unfold evalTableCell at hev
@@ -9141,13 +9470,13 @@ theorem tableCell_slush_typed {Δ : Adts} {D : Defs}
           have hsl := hsl1 u rfl (.lit k) ct0 rfl hlk0
           exact .t_subsumption hcell0 hfU hsl
 
-theorem tableCellIndex_typed {Δ : Adts} {D : Defs}
+theorem tableCellIndex_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id : Nat} {cols : List String} {hintTys : List Ty} {rows : List (List Expr)}
     {rnv cnv : NumVal} {cell : Expr} {u : Ty}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableCellIndex cols rows rnv cnv = .ok cell)
-    (htbl : HasType Δ D 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table (.mk [] (.slush u) false))) :
-    HasType Δ D 0 [] [] [] cell u := by
+    (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table (.mk [] (.slush u) false))) :
+    HasType Δ D ST 0 [] [] [] cell u := by
   have hfTbl : freeFrom 0 0 0 (.table (.mk [] (.slush u) false)) = true := hasType_freeFrom htbl rfl
   have hfU : freeFrom 0 0 0 u = true := by simpa [freeFrom, freeFromSchema, freeFromKeyFields, freeFromRowTail] using hfTbl
   have hj_bound : ∀ {nv : NumVal} {len j : Nat}, checkExactIndex nv len = .ok j → j < len := by
@@ -9189,14 +9518,14 @@ theorem tableCellIndex_typed {Δ : Adts} {D : Defs}
           have hsl := hsl1 u rfl (.lit cols[j]) _ rfl hlk0
           exact .t_subsumption hcell0 hfU hsl
 
-theorem tableRow_typed {Δ : Adts} {D : Defs}
+theorem tableRow_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id alloc : Nat} {cols : List String} {hintTys : List Ty} {rows : List (List Expr)}
     {vs : List Expr} {outFs : List (String × Expr)} {es : List (ColKey × Ty)}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableRow cols vs = .ok outFs)
-    (htbl : HasType Δ D 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table (.mk es .closed true)))
-    (hargs : HasTypeArgs Δ D 0 [] [] [] vs (es.map Prod.snd)) :
-    HasType Δ D 0 [] [] [] (.rowLit (some alloc) outFs) (.row (.mk es .closed false)) := by
+    (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table (.mk es .closed true)))
+    (hargs : HasTypeArgs Δ D ST 0 [] [] [] vs (es.map Prod.snd)) :
+    HasType Δ D ST 0 [] [] [] (.rowLit (some alloc) outFs) (.row (.mk es .closed false)) := by
   unfold evalTableRow at hev
   split at hev
   · rename_i hlen_beq
@@ -9239,15 +9568,15 @@ theorem tableRow_typed {Δ : Adts} {D : Defs}
     rwa [hmap_eq] at ht
   · cases hev
 
-theorem tableAddRow_typed {Δ : Adts} {D : Defs}
+theorem tableAddRow_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id1 id2 alloc : Nat} {cols : List String} {hintTys : List Ty} {rows outRows : List (List Expr)}
     {vfs : List (String × Expr)} {s : Schema}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hvfsV : ∀ p ∈ vfs, isVal p.2 = true)
     (hev : evalTableAddRow cols rows vfs = .ok outRows)
-    (htbl : HasType Δ D 0 [] [] [] (.tableLit (some id1) cols hintTys rows) (.table s))
-    (hrow : HasType Δ D 0 [] [] [] (.rowLit (some id2) vfs) (.row (s.withOrdered false))) :
-    HasType Δ D 0 [] [] [] (.tableLit (some alloc) cols hintTys outRows) (.table s) := by
+    (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id1) cols hintTys rows) (.table s))
+    (hrow : HasType Δ D ST 0 [] [] [] (.rowLit (some id2) vfs) (.row (s.withOrdered false))) :
+    HasType Δ D ST 0 [] [] [] (.tableLit (some alloc) cols hintTys outRows) (.table s) := by
   unfold evalTableAddRow at hev
   split at hev
   · rename_i hcols_eq
@@ -9263,7 +9592,7 @@ theorem tableAddRow_typed {Δ : Adts} {D : Defs}
     obtain ⟨hsep2, hf2, hnm2L⟩ := fields_snd_props hsepFts2 hfFts2 hnm2
     have hlen2 : cols.length = (fts2.map Prod.snd).length := by
       rw [← hfts2_fst, List.length_map, List.length_map]
-    have hr2 : HasTypeRows Δ D 0 [] [] [] [vfs.map Prod.snd] (fts2.map Prod.snd) :=
+    have hr2 : HasTypeRows Δ D ST 0 [] [] [] [vfs.map Prod.snd] (fts2.map Prod.snd) :=
       .cons (hasTypeFields_snd_args hfs2) .nil
     have hzip2 : cols.zip (fts2.map Prod.snd) = fts2 := by
       rw [← hfts2_fst]; exact zip_fst_snd_self fts2
@@ -9275,15 +9604,15 @@ theorem tableAddRow_typed {Δ : Adts} {D : Defs}
       (sepSub_table_inv hsub1) hrel2
   · cases hev
 
-theorem tableStack_typed {Δ : Adts} {D : Defs}
+theorem tableStack_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id1 id2 alloc : Nat} {cols1 cols2 : List String} {hint1 hint2 : List Ty}
     {rows1 rows2 outRows : List (List Expr)} {s : Schema}
     (hrows1V : ∀ r ∈ rows1, ∀ v ∈ r, isVal v = true)
     (hrows2V : ∀ r ∈ rows2, ∀ v ∈ r, isVal v = true)
     (hev : evalTableStack cols1 rows1 cols2 rows2 = .ok outRows)
-    (ht1 : HasType Δ D 0 [] [] [] (.tableLit (some id1) cols1 hint1 rows1) (.table s))
-    (ht2 : HasType Δ D 0 [] [] [] (.tableLit (some id2) cols2 hint2 rows2) (.table s)) :
-    HasType Δ D 0 [] [] [] (.tableLit (some alloc) cols1 hint1 outRows) (.table s) := by
+    (ht1 : HasType Δ D ST 0 [] [] [] (.tableLit (some id1) cols1 hint1 rows1) (.table s))
+    (ht2 : HasType Δ D ST 0 [] [] [] (.tableLit (some id2) cols2 hint2 rows2) (.table s)) :
+    HasType Δ D ST 0 [] [] [] (.tableLit (some alloc) cols1 hint1 outRows) (.table s) := by
   unfold evalTableStack at hev
   split at hev
   · cases hev
@@ -9367,12 +9696,12 @@ private theorem zip_append_eq_of_len {α β : Type} :
   | _ :: _, _, _ :: _, _, hlen =>
     congrArg (_ :: ·) (zip_append_eq_of_len (Nat.succ.inj hlen))
 
-private theorem hconcatRows_typed {Δ : Adts} {D : Defs} {ts1 ts2 : List Ty} :
+private theorem hconcatRows_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {ts1 ts2 : List Ty} :
     ∀ {rs1 rs2 outRows : List (List Expr)},
-      HasTypeRows Δ D 0 [] [] [] rs1 ts1 →
-      HasTypeRows Δ D 0 [] [] [] rs2 ts2 →
+      HasTypeRows Δ D ST 0 [] [] [] rs1 ts1 →
+      HasTypeRows Δ D ST 0 [] [] [] rs2 ts2 →
       hconcatRows rs1 rs2 = some outRows →
-      HasTypeRows Δ D 0 [] [] [] outRows (ts1 ++ ts2)
+      HasTypeRows Δ D ST 0 [] [] [] outRows (ts1 ++ ts2)
   | [], [], _, .nil, .nil, hh => by simp [hconcatRows] at hh; subst hh; exact .nil
   | _ :: _, [], _, _, _, hh => by simp [hconcatRows] at hh
   | [], _ :: _, _, _, _, hh => by simp [hconcatRows] at hh
@@ -9384,7 +9713,7 @@ private theorem hconcatRows_typed {Δ : Adts} {D : Defs} {ts1 ts2 : List Ty} :
       simp [hrest] at hh; subst hh
       exact .cons (hasTypeArgs_append hr1 hr2) (hconcatRows_typed hrs1 hrs2 hrest)
 
-theorem tableHConcat_static_typed {Δ : Adts} {D : Defs}
+theorem tableHConcat_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id1 id2 alloc : Nat} {cols1 cols2 : List String} {hint1 hint2 : List Ty}
     {rows1 rows2 outRows : List (List Expr)} {s1 : Schema} {es2 : List (ColKey × Ty)} {ord2 : Bool}
     (hrows1V : ∀ r ∈ rows1, ∀ v ∈ r, isVal v = true)
@@ -9393,9 +9722,9 @@ theorem tableHConcat_static_typed {Δ : Adts} {D : Defs}
     (hsep1 : SepSchema [] [] s1 = true)
     (hsep2 : SepSchema [] [] (.mk es2 .closed ord2) = true)
     (hap : es2.all (fun (k2, _) => KeyApartFromSchema [] [] k2 s1) = true)
-    (ht1 : HasType Δ D 0 [] [] [] (.tableLit (some id1) cols1 hint1 rows1) (.table s1))
-    (ht2 : HasType Δ D 0 [] [] [] (.tableLit (some id2) cols2 hint2 rows2) (.table (.mk es2 .closed ord2))) :
-    HasType Δ D 0 [] [] []
+    (ht1 : HasType Δ D ST 0 [] [] [] (.tableLit (some id1) cols1 hint1 rows1) (.table s1))
+    (ht2 : HasType Δ D ST 0 [] [] [] (.tableLit (some id2) cols2 hint2 rows2) (.table (.mk es2 .closed ord2))) :
+    HasType Δ D ST 0 [] [] []
       (.tableLit (some alloc) (cols1 ++ cols2) (hint1 ++ hint2) outRows)
       (.table (.mk (s1.entries ++ es2) s1.tail (s1.ordered && ord2))) := by
   rcases s1 with ⟨es1, tl1, ord1⟩
@@ -9426,11 +9755,11 @@ theorem tableHConcat_static_typed {Δ : Adts} {D : Defs}
       have hfC12 := freeFromList_append hfC1 hfC2
       have hnC12 := noSurfaceMethList_append hnC1 hnC2
       have hr12 := hconcatRows_typed hr1 hr2 hhc
-      have htRaw : HasType Δ D 0 [] [] []
+      have htRaw : HasType Δ D ST 0 [] [] []
           (.tableLit (some alloc) (cols1 ++ cols2) (hint1 ++ hint2) outRs)
           (.table (.mk (((cols1.zip colTys1).map (fun (c, t) => (.lit c, t))) ++
             ((cols2.zip colTys2).map (fun (c, t) => (.lit c, t)))) .closed true)) := by
-        have ht := HasType.t_tableLit (Δ := Δ) (D := D) (tvars := 0) (ΓK := []) (ΓR := []) (Γ := [])
+        have ht := HasType.t_tableLit (Δ := Δ) (D := D) (ST := ST) (tvars := 0) (ΓK := []) (ΓR := []) (Γ := [])
           (alloc := some alloc) (cols := cols1 ++ cols2) (hintTys := hint1 ++ hint2)
           (rows := outRs) (colTys := colTys1 ++ colTys2) hdist12 hlen12 hsC12 hfC12 hnC12 hr12
         rwa [zip_append_eq_of_len hlen1, List.map_append] at ht
@@ -9496,16 +9825,16 @@ theorem tableHConcat_static_typed {Δ : Adts} {D : Defs}
             have his2 := hpres2 rfl (k1, t1) (lookupColKey_mem hlk12)
             simp [Schema.entries, hnoneOut] at his2
 
-theorem tableHConcat_slush_typed {Δ : Adts} {D : Defs}
+theorem tableHConcat_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id1 id2 alloc : Nat} {cols1 cols2 : List String} {hint1 hint2 : List Ty}
     {rows1 rows2 outRows : List (List Expr)} {es1 : List (ColKey × Ty)} {u : Ty}
     (hrows1V : ∀ r ∈ rows1, ∀ v ∈ r, isVal v = true)
     (hrows2V : ∀ r ∈ rows2, ∀ v ∈ r, isVal v = true)
     (hev : evalTableHConcat cols1 rows1 cols2 rows2 = .ok outRows)
     (hsep1 : SepSchema [] [] (.mk es1 (.slush u) false) = true)
-    (ht1 : HasType Δ D 0 [] [] [] (.tableLit (some id1) cols1 hint1 rows1) (.table (.mk es1 (.slush u) false)))
-    (ht2 : HasType Δ D 0 [] [] [] (.tableLit (some id2) cols2 hint2 rows2) (.table (.mk [] (.slush u) false))) :
-    HasType Δ D 0 [] [] []
+    (ht1 : HasType Δ D ST 0 [] [] [] (.tableLit (some id1) cols1 hint1 rows1) (.table (.mk es1 (.slush u) false)))
+    (ht2 : HasType Δ D ST 0 [] [] [] (.tableLit (some id2) cols2 hint2 rows2) (.table (.mk [] (.slush u) false))) :
+    HasType Δ D ST 0 [] [] []
       (.tableLit (some alloc) (cols1 ++ cols2) (hint1 ++ hint2) outRows)
       (.table (.mk es1 (.slush u) false)) := by
   have hfOut : freeFrom 0 0 0 (.table (.mk es1 (.slush u) false)) = true := hasType_freeFrom ht1 rfl
@@ -9531,11 +9860,11 @@ theorem tableHConcat_slush_typed {Δ : Adts} {D : Defs}
       have hfC12 := freeFromList_append hfC1 hfC2
       have hnC12 := noSurfaceMethList_append hnC1 hnC2
       have hr12 := hconcatRows_typed hr1 hr2 hhc
-      have htRaw : HasType Δ D 0 [] [] []
+      have htRaw : HasType Δ D ST 0 [] [] []
           (.tableLit (some alloc) (cols1 ++ cols2) (hint1 ++ hint2) outRs)
           (.table (.mk (((cols1.zip colTys1).map (fun (c, t) => (.lit c, t))) ++
             ((cols2.zip colTys2).map (fun (c, t) => (.lit c, t)))) .closed true)) := by
-        have ht := HasType.t_tableLit (Δ := Δ) (D := D) (tvars := 0) (ΓK := []) (ΓR := []) (Γ := [])
+        have ht := HasType.t_tableLit (Δ := Δ) (D := D) (ST := ST) (tvars := 0) (ΓK := []) (ΓR := []) (Γ := [])
           (alloc := some alloc) (cols := cols1 ++ cols2) (hintTys := hint1 ++ hint2)
           (rows := outRs) (colTys := colTys1 ++ colTys2) hdist12 hlen12 hsC12 hfC12 hnC12 hr12
         rwa [zip_append_eq_of_len hlen1, List.map_append] at ht
@@ -9602,12 +9931,12 @@ private theorem replaceAtIdx_props {vt : Ty}
           | inl hv => exact Or.inl hv
           | inr hm0 => exact Or.inr (List.mem_cons_of_mem _ hm0)⟩
 
-private theorem replaceColInRow_typed {Δ : Adts} {D : Defs} {v : Expr} {vt : Ty}
-    (hv : HasType Δ D 0 [] [] [] v vt) :
+private theorem replaceColInRow_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {vt : Ty}
+    (hv : HasType Δ D ST 0 [] [] [] v vt) :
     ∀ {j : Nat} {r outR : List Expr} {ts : List Ty},
-      HasTypeArgs Δ D 0 [] [] [] r ts →
+      HasTypeArgs Δ D ST 0 [] [] [] r ts →
       replaceColInRow j v r = some outR →
-      HasTypeArgs Δ D 0 [] [] [] outR (replaceAtIdx j vt ts)
+      HasTypeArgs Δ D ST 0 [] [] [] outR (replaceAtIdx j vt ts)
   | _, [], _, [], .nil, hr => by simp [replaceColInRow] at hr
   | 0, _ :: _, _, _ :: _, .cons _ hrest, hr => by
     simp [replaceColInRow] at hr; subst hr
@@ -9620,12 +9949,12 @@ private theorem replaceColInRow_typed {Δ : Adts} {D : Defs} {v : Expr} {vt : Ty
       simp [hsub] at hr; subst hr
       exact .cons hc (replaceColInRow_typed hv hrest hsub)
 
-private theorem replaceColInRows_typed {Δ : Adts} {D : Defs} {j : Nat} {vt : Ty} {colTys : List Ty} :
+private theorem replaceColInRows_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {j : Nat} {vt : Ty} {colTys : List Ty} :
     ∀ {rows vRows outRows : List (List Expr)},
-      HasTypeRows Δ D 0 [] [] [] rows colTys →
-      HasTypeRows Δ D 0 [] [] [] vRows [vt] →
+      HasTypeRows Δ D ST 0 [] [] [] rows colTys →
+      HasTypeRows Δ D ST 0 [] [] [] vRows [vt] →
       replaceColInRows j rows vRows = some outRows →
-      HasTypeRows Δ D 0 [] [] [] outRows (replaceAtIdx j vt colTys)
+      HasTypeRows Δ D ST 0 [] [] [] outRows (replaceAtIdx j vt colTys)
   | [], [], _, .nil, .nil, hr => by simp [replaceColInRows] at hr; subst hr; exact .nil
   | [], _ :: _, _, .nil, .cons _ _, hr => by simp [replaceColInRows] at hr
   | _ :: _, [], _, .cons _ _, .nil, hr => by simp [replaceColInRows] at hr
@@ -9726,7 +10055,7 @@ private theorem replaceColEntries_fst (target : ColKey) (vTy : Ty) :
     simp only [replaceColEntries]
     split <;> simp [replaceColEntries_fst target vTy rest]
 
-theorem tableReplaceCol_static_typed {Δ : Adts} {D : Defs}
+theorem tableReplaceCol_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id1 id2 alloc : Nat} {cols vCols : List String} {hintTys vHints : List Ty}
     {rows vRows outRows : List (List Expr)} {k : String}
     {s : Schema} {ck kv : ColKey} {vTy : Ty} {ordv : Bool}
@@ -9736,10 +10065,10 @@ theorem tableReplaceCol_static_typed {Δ : Adts} {D : Defs}
     (hsepS : SepSchema [] [] s = true)
     (his : (lookupColKey s.entries ck).isSome = true)
     (hnmV : noSurfaceMeth vTy = true)
-    (htbl : HasType Δ D 0 [] [] [] (.tableLit (some id1) cols hintTys rows) (.table s))
-    (hcol : HasType Δ D 0 [] [] [] (.lit (.str k)) (.singStr ck))
-    (hvals : HasType Δ D 0 [] [] [] (.tableLit (some id2) vCols vHints vRows) (.table (.mk [(kv, vTy)] .closed ordv))) :
-    HasType Δ D 0 [] [] []
+    (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id1) cols hintTys rows) (.table s))
+    (hcol : HasType Δ D ST 0 [] [] [] (.lit (.str k)) (.singStr ck))
+    (hvals : HasType Δ D ST 0 [] [] [] (.tableLit (some id2) vCols vHints vRows) (.table (.mk [(kv, vTy)] .closed ordv))) :
+    HasType Δ D ST 0 [] [] []
       (.tableLit (some alloc) cols hintTys outRows)
       (.table (.mk (replaceColEntries ck vTy s.entries) s.tail s.ordered)) := by
   rcases s with ⟨es, tl, ord⟩
@@ -9780,10 +10109,10 @@ theorem tableReplaceCol_static_typed {Δ : Adts} {D : Defs}
                 simp [SepTyList] at hsVC; simp [freeFromList] at hfVC; simp [noSurfaceMethList] at hnVC
                 obtain ⟨hlR, hsR, hfR, hnR, _⟩ := replaceAtIdx_props hsVC hfVC hnVC j hsC hfC hnC
                 have houtRowsTyped := replaceColInRows_typed hrows hvrows hrcr
-                have htRaw : HasType Δ D 0 [] [] []
+                have htRaw : HasType Δ D ST 0 [] [] []
                     (.tableLit (some alloc) cols hintTys outRs)
                     (.table (.mk (replaceColEntries (.lit k) vt0 ((cols.zip colTys).map (fun (c, t) => (.lit c, t)))) .closed true)) := by
-                  have ht := HasType.t_tableLit (Δ := Δ) (D := D) (tvars := 0) (ΓK := []) (ΓR := []) (Γ := [])
+                  have ht := HasType.t_tableLit (Δ := Δ) (D := D) (ST := ST) (tvars := 0) (ΓK := []) (ΓR := []) (Γ := [])
                     (alloc := some alloc) (cols := cols) (hintTys := hintTys) (rows := outRs)
                     (colTys := replaceAtIdx j vt0 colTys) hdist (hlen.trans hlR.symm) hsR hfR hnR houtRowsTyped
                   rwa [zip_replaceAtIdx_eq hdist hlen hfc] at ht
@@ -9837,7 +10166,7 @@ theorem tableReplaceCol_static_typed {Δ : Adts} {D : Defs}
                     simp [heq] at hnoneOut hlkRep
                     exact hsl1 u2 htlS k1 t1 hnoneOut hlkRep
 
-theorem tableReplaceCol_slush_typed {Δ : Adts} {D : Defs}
+theorem tableReplaceCol_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id1 id2 alloc : Nat} {cols vCols : List String} {hintTys vHints : List Ty}
     {rows vRows outRows : List (List Expr)} {k : String} {u : Ty}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
@@ -9845,9 +10174,9 @@ theorem tableReplaceCol_slush_typed {Δ : Adts} {D : Defs}
     (hev : evalTableReplaceCol cols rows k vCols vRows = .ok outRows)
     (hsepU : SepTy [] [] u = true)
     (hnmU : noSurfaceMeth u = true)
-    (htbl : HasType Δ D 0 [] [] [] (.tableLit (some id1) cols hintTys rows) (.table (.mk [] (.slush u) false)))
-    (hvals : HasType Δ D 0 [] [] [] (.tableLit (some id2) vCols vHints vRows) (.table (.mk [] (.slush u) false))) :
-    HasType Δ D 0 [] [] [] (.tableLit (some alloc) cols hintTys outRows) (.table (.mk [] (.slush u) false)) := by
+    (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id1) cols hintTys rows) (.table (.mk [] (.slush u) false)))
+    (hvals : HasType Δ D ST 0 [] [] [] (.tableLit (some id2) vCols vHints vRows) (.table (.mk [] (.slush u) false))) :
+    HasType Δ D ST 0 [] [] [] (.tableLit (some alloc) cols hintTys outRows) (.table (.mk [] (.slush u) false)) := by
   have hfOut : freeFrom 0 0 0 (.table (.mk [] (.slush u) false)) = true := hasType_freeFrom htbl rfl
   unfold evalTableReplaceCol at hev
   cases hfc : findColIdx cols k with
@@ -9880,7 +10209,7 @@ theorem tableReplaceCol_slush_typed {Δ : Adts} {D : Defs}
                 simp [SepTyList] at hsVC; simp [freeFromList] at hfVC; simp [noSurfaceMethList] at hnVC
                 obtain ⟨hlR, hsR, hfR, hnR, hmR⟩ := replaceAtIdx_props hsVC hfVC hnVC j hsC hfC hnC
                 have houtRowsTyped := replaceColInRows_typed hrows hvrows hrcr
-                have htRaw : HasType Δ D 0 [] [] [] (.tableLit (some alloc) cols hintTys outRs)
+                have htRaw : HasType Δ D ST 0 [] [] [] (.tableLit (some alloc) cols hintTys outRs)
                     (.table (.mk ((cols.zip (replaceAtIdx j vt0 colTys)).map (fun (c, t) => (.lit c, t))) .closed true)) :=
                   .t_tableLit hdist (hlen.trans hlR.symm) hsR hfR hnR houtRowsTyped
                 have hsRaw := hasType_sepTy htRaw rfl rfl
@@ -9952,18 +10281,18 @@ private theorem dropIdxList_props :
         | inl h => subst h; exact List.mem_cons_self
         | inr h => exact List.mem_cons_of_mem _ (hm' t h)⟩
 
-private theorem dropIdxList_row_typed {Δ : Adts} {D : Defs} :
+private theorem dropIdxList_row_typed {Δ : Adts} {D : Defs} {ST : StoreTy} :
     ∀ (j : Nat) {r : List Expr} {ts : List Ty},
-      HasTypeArgs Δ D 0 [] [] [] r ts →
-      HasTypeArgs Δ D 0 [] [] [] (dropIdxList j r) (dropIdxList j ts)
+      HasTypeArgs Δ D ST 0 [] [] [] r ts →
+      HasTypeArgs Δ D ST 0 [] [] [] (dropIdxList j r) (dropIdxList j ts)
   | _, [], [], .nil => by simp [dropIdxList]; exact .nil
   | 0, _ :: _, _ :: _, .cons _ hs => hs
   | j + 1, _ :: _, _ :: _, .cons h hs => .cons h (dropIdxList_row_typed j hs)
 
-private theorem dropIdxList_rows_typed {Δ : Adts} {D : Defs} (j : Nat) {colTys : List Ty} :
+private theorem dropIdxList_rows_typed {Δ : Adts} {D : Defs} {ST : StoreTy} (j : Nat) {colTys : List Ty} :
     ∀ {rows : List (List Expr)},
-      HasTypeRows Δ D 0 [] [] [] rows colTys →
-      HasTypeRows Δ D 0 [] [] [] (rows.map (dropIdxList j)) (dropIdxList j colTys)
+      HasTypeRows Δ D ST 0 [] [] [] rows colTys →
+      HasTypeRows Δ D ST 0 [] [] [] (rows.map (dropIdxList j)) (dropIdxList j colTys)
   | [], .nil => .nil
   | _ :: _, .cons hr hrs => .cons (dropIdxList_row_typed j hr) (dropIdxList_rows_typed j hrs)
 
@@ -10045,16 +10374,16 @@ private theorem dropColEntries_fst_eq_filter (target : ColKey) :
     · simp [h, dropColEntries_fst_eq_filter target rest]
     · simp [h, dropColEntries_fst_eq_filter target rest]
 
-theorem tableDrop_static_typed {Δ : Adts} {D : Defs}
+theorem tableDrop_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id alloc : Nat} {cols outCols : List String} {hintTys outHints : List Ty}
     {rows outRows : List (List Expr)} {k : String} {s : Schema} {ck : ColKey}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableDrop cols hintTys rows k = .ok (outCols, outHints, outRows))
     (hsepS : SepSchema [] [] s = true)
     (his : (lookupColKey s.entries ck).isSome = true)
-    (htbl : HasType Δ D 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table s))
-    (hcol : HasType Δ D 0 [] [] [] (.lit (.str k)) (.singStr ck)) :
-    HasType Δ D 0 [] [] []
+    (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table s))
+    (hcol : HasType Δ D ST 0 [] [] [] (.lit (.str k)) (.singStr ck)) :
+    HasType Δ D ST 0 [] [] []
       (.tableLit (some alloc) outCols outHints outRows)
       (.table (.mk (dropColEntries ck s.entries) s.tail s.ordered)) := by
   rcases s with ⟨es, tl, ord⟩
@@ -10072,10 +10401,10 @@ theorem tableDrop_static_typed {Δ : Adts} {D : Defs}
     obtain ⟨rfl, rfl, rfl⟩ := hev
     obtain ⟨colTys, hdist, hlen, hsC, hfC, hnC, hrows, hsub1⟩ := tableLit_val_inv hrowsV htbl
     obtain ⟨hdD, hlD, hsD, hfD, hnD, _⟩ := dropIdxList_props j hdist hlen hsC hfC hnC
-    have htRaw : HasType Δ D 0 [] [] []
+    have htRaw : HasType Δ D ST 0 [] [] []
         (.tableLit (some alloc) (dropIdxList j cols) (dropIdxList j hintTys) (rows.map (dropIdxList j)))
         (.table (.mk (dropColEntries (.lit k) ((cols.zip colTys).map (fun (c, t) => (.lit c, t)))) .closed true)) := by
-      have ht := HasType.t_tableLit (Δ := Δ) (D := D) (tvars := 0) (ΓK := []) (ΓR := []) (Γ := [])
+      have ht := HasType.t_tableLit (Δ := Δ) (D := D) (ST := ST) (tvars := 0) (ΓK := []) (ΓR := []) (Γ := [])
         (alloc := some alloc) (cols := dropIdxList j cols) (hintTys := dropIdxList j hintTys)
         (rows := rows.map (dropIdxList j)) (colTys := dropIdxList j colTys)
         hdD hlD hsD hfD hnD (dropIdxList_rows_typed j hrows)
@@ -10134,15 +10463,15 @@ theorem tableDrop_static_typed {Δ : Adts} {D : Defs}
         simp [heq] at hnoneOut hlkDrop
         exact hsl1 u2 htlS k1 t1 hnoneOut hlkDrop
 
-theorem tableDrop_slush_typed {Δ : Adts} {D : Defs}
+theorem tableDrop_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id alloc : Nat} {cols outCols : List String} {hintTys outHints : List Ty}
     {rows outRows : List (List Expr)} {k : String} {u : Ty}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableDrop cols hintTys rows k = .ok (outCols, outHints, outRows))
     (hsepU : SepTy [] [] u = true)
     (hnmU : noSurfaceMeth u = true)
-    (htbl : HasType Δ D 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table (.mk [] (.slush u) false))) :
-    HasType Δ D 0 [] [] [] (.tableLit (some alloc) outCols outHints outRows) (.table (.mk [] (.slush u) false)) := by
+    (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table (.mk [] (.slush u) false))) :
+    HasType Δ D ST 0 [] [] [] (.tableLit (some alloc) outCols outHints outRows) (.table (.mk [] (.slush u) false)) := by
   have hfOut : freeFrom 0 0 0 (.table (.mk [] (.slush u) false)) = true := hasType_freeFrom htbl rfl
   unfold evalTableDrop at hev
   cases hfc : findColIdx cols k with
@@ -10152,7 +10481,7 @@ theorem tableDrop_slush_typed {Δ : Adts} {D : Defs}
     obtain ⟨rfl, rfl, rfl⟩ := hev
     obtain ⟨colTys, hdist, hlen, hsC, hfC, hnC, hrows, hsub1⟩ := tableLit_val_inv hrowsV htbl
     obtain ⟨hdD, hlD, hsD, hfD, hnD, hmD⟩ := dropIdxList_props j hdist hlen hsC hfC hnC
-    have htRaw : HasType Δ D 0 [] [] []
+    have htRaw : HasType Δ D ST 0 [] [] []
         (.tableLit (some alloc) (dropIdxList j cols) (dropIdxList j hintTys) (rows.map (dropIdxList j)))
         (.table (.mk (((dropIdxList j cols).zip (dropIdxList j colTys)).map (fun (c, t) => (.lit c, t))) .closed true)) :=
       .t_tableLit hdD hlD hsD hfD hnD (dropIdxList_rows_typed j hrows)
@@ -10304,7 +10633,7 @@ private theorem renameColEntries_fst (kOld kNew : ColKey) :
     by_cases h : (ek == kOld) = true <;>
       simp only [renameColEntries, List.map_cons, h, Bool.false_eq_true, ↓reduceIte, renameColEntries_fst kOld kNew rest]
 
-theorem tableRename_static_typed {Δ : Adts} {D : Defs}
+theorem tableRename_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id alloc : Nat} {cols outCols : List String} {hintTys : List Ty} {rows : List (List Expr)}
     {kOld kNew : String} {s : Schema} {ckOld ckNew : ColKey}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
@@ -10312,10 +10641,10 @@ theorem tableRename_static_typed {Δ : Adts} {D : Defs}
     (hsepS : SepSchema [] [] s = true)
     (his : (lookupColKey s.entries ckOld).isSome = true)
     (hap : KeyApartFromSchema [] [] ckNew s = true)
-    (htbl : HasType Δ D 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table s))
-    (hold : HasType Δ D 0 [] [] [] (.lit (.str kOld)) (.singStr ckOld))
-    (hnew : HasType Δ D 0 [] [] [] (.lit (.str kNew)) (.singStr ckNew)) :
-    HasType Δ D 0 [] [] []
+    (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table s))
+    (hold : HasType Δ D ST 0 [] [] [] (.lit (.str kOld)) (.singStr ckOld))
+    (hnew : HasType Δ D ST 0 [] [] [] (.lit (.str kNew)) (.singStr ckNew)) :
+    HasType Δ D ST 0 [] [] []
       (.tableLit (some alloc) outCols hintTys rows)
       (.table (.mk (renameColEntries ckOld ckNew s.entries) s.tail s.ordered)) := by
   rcases s with ⟨es, tl, ord⟩
@@ -10338,10 +10667,10 @@ theorem tableRename_static_typed {Δ : Adts} {D : Defs}
         | true => exact False.elim (hnNew hb)
       obtain ⟨colTys, hdist, hlen, hsC, hfC, hnC, hrows, hsub1⟩ := tableLit_val_inv hrowsV htbl
       obtain ⟨hdR, hlR, _⟩ := renameColNames_props kOld kNew hdist hnotNew
-      have htRaw : HasType Δ D 0 [] [] []
+      have htRaw : HasType Δ D ST 0 [] [] []
           (.tableLit (some alloc) (renameColNames kOld kNew cols) hintTys rows)
           (.table (.mk (renameColEntries (.lit kOld) (.lit kNew) ((cols.zip colTys).map (fun (c, t) => (.lit c, t)))) .closed true)) := by
-        have ht := HasType.t_tableLit (Δ := Δ) (D := D) (tvars := 0) (ΓK := []) (ΓR := []) (Γ := [])
+        have ht := HasType.t_tableLit (Δ := Δ) (D := D) (ST := ST) (tvars := 0) (ΓK := []) (ΓR := []) (Γ := [])
           (alloc := some alloc) (cols := renameColNames kOld kNew cols) (hintTys := hintTys)
           (rows := rows) (colTys := colTys) hdR (hlR.trans hlen) hsC hfC hnC hrows
         rwa [zip_renameColNames_eq] at ht
@@ -10446,15 +10775,15 @@ theorem tableRename_static_typed {Δ : Adts} {D : Defs}
             simp [hnk, hok] at hnoneOut hlkRen
             exact hsl1 u2 htlS k1 t1 hnoneOut hlkRen
 
-theorem tableRename_slush_typed {Δ : Adts} {D : Defs}
+theorem tableRename_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id alloc : Nat} {cols outCols : List String} {hintTys : List Ty} {rows : List (List Expr)}
     {kOld kNew : String} {u : Ty}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableRename cols kOld kNew = .ok outCols)
     (hsepU : SepTy [] [] u = true)
     (hnmU : noSurfaceMeth u = true)
-    (htbl : HasType Δ D 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table (.mk [] (.slush u) false))) :
-    HasType Δ D 0 [] [] [] (.tableLit (some alloc) outCols hintTys rows) (.table (.mk [] (.slush u) false)) := by
+    (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table (.mk [] (.slush u) false))) :
+    HasType Δ D ST 0 [] [] [] (.tableLit (some alloc) outCols hintTys rows) (.table (.mk [] (.slush u) false)) := by
   have hfOut : freeFrom 0 0 0 (.table (.mk [] (.slush u) false)) = true := hasType_freeFrom htbl rfl
   unfold evalTableRename at hev
   split at hev
@@ -10469,7 +10798,7 @@ theorem tableRename_slush_typed {Δ : Adts} {D : Defs}
         | true => exact False.elim (hnNew hb)
       obtain ⟨colTys, hdist, hlen, hsC, hfC, hnC, hrows, hsub1⟩ := tableLit_val_inv hrowsV htbl
       obtain ⟨hdR, hlR, _⟩ := renameColNames_props kOld kNew hdist hnotNew
-      have htRaw : HasType Δ D 0 [] [] []
+      have htRaw : HasType Δ D ST 0 [] [] []
           (.tableLit (some alloc) (renameColNames kOld kNew cols) hintTys rows)
           (.table (.mk (((renameColNames kOld kNew cols).zip colTys).map (fun (c, t) => (.lit c, t))) .closed true)) :=
         .t_tableLit hdR (hlR.trans hlen) hsC hfC hnC hrows
@@ -10497,9 +10826,9 @@ theorem tableRename_slush_typed {Δ : Adts} {D : Defs}
         .closed
       exact .t_subsumption htRaw hfOut (.sep_table hsch)
 
-private theorem extractStrList_selectCols {Δ : Adts} {D : Defs} :
+private theorem extractStrList_selectCols {Δ : Adts} {D : Defs} {ST : StoreTy} :
     ∀ {vs : List Expr} {ks : List ColKey} {cs : List String},
-      HasTypeSelectCols Δ D 0 [] [] [] vs ks →
+      HasTypeSelectCols Δ D ST 0 [] [] [] vs ks →
       extractStrList vs = some cs →
       ks = cs.map ColKey.lit
   | [], [], _, .nil, hex => by simp [extractStrList] at hex; subst hex; rfl
@@ -10544,7 +10873,7 @@ private theorem selectLookupCols_spec {es : List (ColKey × Ty)} :
         | inl he => cases he; exact hlk
         | inr hr => exact hmem k' t' hr
 
-theorem tableSelect_static_typed {Δ : Adts} {D : Defs}
+theorem tableSelect_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id alloc : Nat} {cols outCols : List String} {hintTys : List Ty}
     {rows outRows : List (List Expr)} {vs : List Expr}
     {s : Schema} {ks : List ColKey} {outEs : List (ColKey × Ty)}
@@ -10554,9 +10883,9 @@ theorem tableSelect_static_typed {Δ : Adts} {D : Defs}
     (hne : vs ≠ [])
     (hpw : pairwiseKeyApart [] ks = true)
     (hsel : selectLookupCols s.entries ks = some outEs)
-    (htbl : HasType Δ D 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table s))
-    (hcols : HasTypeSelectCols Δ D 0 [] [] [] vs ks) :
-    HasType Δ D 0 [] [] []
+    (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table s))
+    (hcols : HasTypeSelectCols Δ D ST 0 [] [] [] vs ks) :
+    HasType Δ D ST 0 [] [] []
       (.tableLit (some alloc) outCols (List.replicate outCols.length .top) outRows)
       (.table (.mk outEs .closed true)) := by
   have hsepOut : SepSchema [] [] (.mk outEs .closed true) = true :=
@@ -10592,7 +10921,7 @@ theorem tableSelect_static_typed {Δ : Adts} {D : Defs}
           obtain ⟨outTys, hprojT, hlenOut, hsOut, hfOutT, hnOut, _, _, hlkProj⟩ :=
             evalTableColIdxs_projectTys hlen hsC hfC hnC hevc
           have houtRowsTyped := projectRows_typed hprojT hrows hpr
-          have htRaw : HasType Δ D 0 [] [] []
+          have htRaw : HasType Δ D ST 0 [] [] []
               (.tableLit (some alloc) cs (List.replicate cs.length .top) outRs)
               (.table (.mk ((cs.zip outTys).map (fun (c, t) => (.lit c, t))) .closed true)) :=
             .t_tableLit hdistCs hlenOut hsOut hfOutT hnOut houtRowsTyped
@@ -10628,15 +10957,15 @@ theorem tableSelect_static_typed {Δ : Adts} {D : Defs}
             (fun _ htl => by cases htl)
           exact .t_subsumption htRaw hfOut (.sep_table hsch)
 
-theorem tableSelect_slush_typed {Δ : Adts} {D : Defs}
+theorem tableSelect_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id alloc : Nat} {cols outCols : List String} {hintTys : List Ty}
     {rows outRows : List (List Expr)} {vs : List Expr} {u : Ty}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableSelect cols rows vs = .ok (outCols, outRows))
     (hsepU : SepTy [] [] u = true)
     (hnmU : noSurfaceMeth u = true)
-    (htbl : HasType Δ D 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table (.mk [] (.slush u) false))) :
-    HasType Δ D 0 [] [] []
+    (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table (.mk [] (.slush u) false))) :
+    HasType Δ D ST 0 [] [] []
       (.tableLit (some alloc) outCols (List.replicate outCols.length .top) outRows)
       (.table (.mk [] (.slush u) false)) := by
   have hfOut : freeFrom 0 0 0 (.table (.mk [] (.slush u) false)) = true := hasType_freeFrom htbl rfl
@@ -10666,7 +10995,7 @@ theorem tableSelect_slush_typed {Δ : Adts} {D : Defs}
           obtain ⟨outTys, hprojT, hlenOut, hsOut, hfOutT, hnOut, _, hmOutTys, _⟩ :=
             evalTableColIdxs_projectTys hlen hsC hfC hnC hevc
           have houtRowsTyped := projectRows_typed hprojT hrows hpr
-          have htRaw : HasType Δ D 0 [] [] []
+          have htRaw : HasType Δ D ST 0 [] [] []
               (.tableLit (some alloc) cs (List.replicate cs.length .top) outRs)
               (.table (.mk ((cs.zip outTys).map (fun (c, t) => (.lit c, t))) .closed true)) :=
             .t_tableLit hdistCs hlenOut hsOut hfOutT hnOut houtRowsTyped
@@ -10762,49 +11091,254 @@ private theorem sigRecTys_getElem? {sig : List RecSig} {idx : Nat}
     (sigRecTys sig)[idx]? = some (wrapPolyBinders pbs (.arrow ps rt)) := by
   simp [sigRecTys, h]
 
-theorem preservation {Δ : Adts} {D : Defs} {alloc alloc' : Nat} {e e' : Expr} {T : Ty}
+inductive WellTypedCell (Δ : Adts) (D : Defs) (ST : StoreTy) : CellTy → StoreCell → Prop where
+  | wt_ref_none {t} :
+      SepTy [] [] t = true →
+      freeFrom 0 0 0 t = true →
+      noSurfaceMeth t = true →
+      WellTypedCell Δ D ST (.refTy t) (.refCell none)
+  | wt_ref_some {t v} :
+      SepTy [] [] t = true →
+      freeFrom 0 0 0 t = true →
+      noSurfaceMeth t = true →
+      isVal v = true →
+      HasType Δ D ST 0 [] [] [] v t →
+      WellTypedCell Δ D ST (.refTy t) (.refCell (some v))
+  | wt_arr {t vs} :
+      SepTy [] [] t = true →
+      freeFrom 0 0 0 t = true →
+      noSurfaceMeth t = true →
+      (∀ v ∈ vs, isVal v = true) →
+      HasTypeArgs Δ D ST 0 [] [] [] vs (List.replicate vs.length t) →
+      WellTypedCell Δ D ST (.arrTy t) (.arrCell vs)
+
+def WellTypedStore (Δ : Adts) (D : Defs) (ST : StoreTy) (σ : Store) : Prop :=
+  ST.length = σ.length ∧
+  ∀ (loc : Nat) (ct : CellTy),
+    ST[loc]? = some ct →
+    ∃ cell, σ[loc]? = some cell ∧ WellTypedCell Δ D ST ct cell
+
+theorem wellTypedStore_empty {Δ : Adts} {D : Defs} : WellTypedStore Δ D [] [] :=
+  ⟨rfl, fun _ _ h => by simp at h⟩
+
+private theorem wellTypedCell_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
+    (hext : StoreTyExt ST ST') {ct : CellTy} {cell : StoreCell}
+    (hc : WellTypedCell Δ D ST ct cell) : WellTypedCell Δ D ST' ct cell := by
+  cases hc with
+  | wt_ref_none h1 h2 h3 => exact .wt_ref_none h1 h2 h3
+  | wt_ref_some h1 h2 h3 hv ht => exact .wt_ref_some h1 h2 h3 hv (hasType_storeExt hext ht)
+  | wt_arr h1 h2 h3 hvs hts => exact .wt_arr h1 h2 h3 hvs (hasTypeArgs_storeExt hext hts)
+
+private theorem getElem?_append_singleton_self {α : Type} (xs : List α) (x : α) :
+    (xs ++ [x])[xs.length]? = some x := by
+  rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]
+  rfl
+
+private theorem wellTypedStore_append {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store}
+    {ct0 : CellTy} {cell0 : StoreCell}
+    (hwt : WellTypedStore Δ D ST σ)
+    (hc0 : WellTypedCell Δ D (ST ++ [ct0]) ct0 cell0) :
+    WellTypedStore Δ D (ST ++ [ct0]) (σ ++ [cell0]) := by
+  refine ⟨by simp [hwt.1], fun loc ct hloc => ?_⟩
+  rw [List.getElem?_append] at hloc
+  split at hloc
+  · rename_i hlt
+    obtain ⟨cell, hσloc, hwtc⟩ := hwt.2 loc ct hloc
+    have hltσ : loc < σ.length := hwt.1 ▸ hlt
+    exact ⟨cell, by rw [List.getElem?_append_left hltσ]; exact hσloc,
+      wellTypedCell_storeExt (storeTyExt_append ST [ct0]) hwtc⟩
+  · rename_i hge
+    cases hd : loc - ST.length with
+    | zero =>
+      have heqLoc : loc = ST.length := by omega
+      subst heqLoc
+      rw [hd] at hloc; simp at hloc; subst hloc
+      exact ⟨cell0, by rw [hwt.1, getElem?_append_singleton_self], hc0⟩
+    | succ m =>
+      rw [hd] at hloc; simp at hloc
+
+private theorem wellTypedStore_set {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store}
+    {loc : Nat} {ct0 : CellTy} {cell0 : StoreCell}
+    (hwt : WellTypedStore Δ D ST σ)
+    (hloc0 : ST[loc]? = some ct0)
+    (hc0 : WellTypedCell Δ D ST ct0 cell0) :
+    WellTypedStore Δ D ST (σ.set loc cell0) := by
+  have hltST : loc < ST.length := by
+    cases h : decide (loc < ST.length) with
+    | true => exact of_decide_eq_true h
+    | false =>
+      rw [List.getElem?_eq_none (Nat.le_of_not_lt (of_decide_eq_false h))] at hloc0
+      cases hloc0
+  have hltσ : loc < σ.length := hwt.1 ▸ hltST
+  refine ⟨by rw [List.length_set, hwt.1], fun i ct hi => ?_⟩
+  by_cases heq : loc = i
+  · subst heq
+    rw [hloc0] at hi; cases hi
+    exact ⟨cell0, List.getElem?_set_self hltσ, hc0⟩
+  · obtain ⟨cell, hσi, hci⟩ := hwt.2 i ct hi
+    exact ⟨cell, by rw [List.getElem?_set_ne heq]; exact hσi, hci⟩
+
+private theorem hasTypeFields_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
+    (hext : StoreTyExt ST ST') :
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
+      {fs : List (String × Expr)} {fts : List (String × Ty)},
+      HasTypeFields Δ D ST tvars ΓK ΓR Γ fs fts →
+      HasTypeFields Δ D ST' tvars ΓK ΓR Γ fs fts
+  | _, _, _, _, [], [], .nil => .nil
+  | _, _, _, _, _ :: _, _ :: _, .cons h hs => .cons (hasType_storeExt hext h) (hasTypeFields_storeExt hext hs)
+
+private theorem hasTypeRows_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
+    (hext : StoreTyExt ST ST') :
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
+      {rows : List (List Expr)} {colTys : List Ty},
+      HasTypeRows Δ D ST tvars ΓK ΓR Γ rows colTys →
+      HasTypeRows Δ D ST' tvars ΓK ΓR Γ rows colTys
+  | _, _, _, _, [], _, .nil => .nil
+  | _, _, _, _, _ :: _, _, .cons h hs => .cons (hasTypeArgs_storeExt hext h) (hasTypeRows_storeExt hext hs)
+
+private theorem hasTypeSelectCols_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
+    (hext : StoreTyExt ST ST') :
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
+      {es : List Expr} {ks : List ColKey},
+      HasTypeSelectCols Δ D ST tvars ΓK ΓR Γ es ks →
+      HasTypeSelectCols Δ D ST' tvars ΓK ΓR Γ es ks
+  | _, _, _, _, [], [], .nil => .nil
+  | _, _, _, _, _ :: _, _ :: _, .cons h hs => .cons (hasType_storeExt hext h) (hasTypeSelectCols_storeExt hext hs)
+
+private theorem hasTypeBranches_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
+    (hext : StoreTyExt ST ST') :
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
+      {adt : AdtDecl} {tyArgs : List Ty} {retTy : Ty} {branches : List (Nat × Expr)},
+      HasTypeBranches Δ D ST tvars ΓK ΓR Γ adt tyArgs retTy branches →
+      HasTypeBranches Δ D ST' tvars ΓK ΓR Γ adt tyArgs retTy branches
+  | _, _, _, _, _, _, _, [], .nil => .nil
+  | _, _, _, _, _, _, _, _ :: _, .cons hvar hb hbs =>
+    .cons hvar (hasType_storeExt hext hb) (hasTypeBranches_storeExt hext hbs)
+
+private theorem hasTypeArgs_replicate {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {t : Ty}
+    (hv : HasType Δ D ST 0 [] [] [] v t) :
+    ∀ (cnt : Nat),
+      HasTypeArgs Δ D ST 0 [] [] [] (List.replicate cnt v) (List.replicate (List.replicate cnt v).length t)
+  | 0 => .nil
+  | n + 1 => by
+    simp only [List.replicate, List.length_cons, List.length_replicate]
+    have ih := hasTypeArgs_replicate hv n
+    rw [List.length_replicate] at ih
+    exact .cons hv ih
+
+private theorem isVal_replicate {v : Expr} (hv : isVal v = true) :
+    ∀ {cnt : Nat} {x : Expr}, x ∈ List.replicate cnt v → isVal x = true
+  | 0, _, hm => by simp at hm
+  | _ + 1, _, hm => by
+    cases List.mem_cons.mp hm with
+    | inl h => subst h; exact hv
+    | inr h => exact isVal_replicate hv h
+
+private theorem isVal_list_set {v : Expr} (hv : isVal v = true) :
+    ∀ {vs : List Expr} (i : Nat), (∀ x ∈ vs, isVal x = true) → ∀ x ∈ vs.set i v, isVal x = true
+  | [], _, _, _, hm => by simp at hm
+  | _ :: rest, 0, hvs, x, hm => by
+    cases List.mem_cons.mp hm with
+    | inl h => subst h; exact hv
+    | inr h => exact hvs x (List.mem_cons_of_mem _ h)
+  | u :: rest, j + 1, hvs, x, hm => by
+    cases List.mem_cons.mp hm with
+    | inl h => rw [h]; exact hvs u List.mem_cons_self
+    | inr h => exact isVal_list_set hv j (fun y hy => hvs y (List.mem_cons_of_mem _ hy)) x h
+
+private theorem hasTypeArgs_list_set {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {t0 : Ty}
+    (hv : HasType Δ D ST 0 [] [] [] v t0) :
+    ∀ {vs : List Expr} (i : Nat),
+      HasTypeArgs Δ D ST 0 [] [] [] vs (List.replicate vs.length t0) →
+      HasTypeArgs Δ D ST 0 [] [] [] (vs.set i v) (List.replicate (vs.set i v).length t0)
+  | [], _, .nil => .nil
+  | _ :: rest, 0, .cons _ hrest => by
+    simp only [List.set, List.length_cons, List.replicate]
+    exact .cons hv hrest
+  | _ :: rest, j + 1, .cons hx hrest => by
+    simp only [List.set, List.length_cons, List.replicate]
+    have ih := hasTypeArgs_list_set hv j hrest
+    exact .cons hx ih
+
+private theorem replicate_getElem? {α : Type} (a : α) :
+    ∀ (n i : Nat), i < n → (List.replicate n a)[i]? = some a
+  | 0, _, h => absurd h (Nat.not_lt_zero _)
+  | _ + 1, 0, _ => rfl
+  | m + 1, j + 1, h => replicate_getElem? a m j (Nat.lt_of_succ_lt_succ h)
+
+private theorem evalRawArrayGet_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {t0 : Ty}
+    {vs : List Expr} {nv : NumVal} {v : Expr}
+    (hvsTy : HasTypeArgs Δ D ST 0 [] [] [] vs (List.replicate vs.length t0))
+    (hev : evalRawArrayGet vs nv = .ok v) :
+    HasType Δ D ST 0 [] [] [] v t0 := by
+  unfold evalRawArrayGet at hev
+  cases hchk : checkExactIndex nv vs.length with
+  | error _ => rw [hchk] at hev; cases hev
+  | ok i =>
+    rw [hchk] at hev; simp only at hev
+    cases hget : vs[i]? with
+    | none => rw [hget] at hev; cases hev
+    | some w =>
+      rw [hget] at hev; cases hev
+      have hlt : i < vs.length := by
+        cases h : decide (i < vs.length) with
+        | true => exact of_decide_eq_true h
+        | false =>
+          rw [List.getElem?_eq_none (Nat.le_of_not_lt (of_decide_eq_false h))] at hget
+          cases hget
+      exact hasTypeArgs_get? hvsTy hget (replicate_getElem? t0 vs.length i hlt)
+
+set_option maxHeartbeats 2000000 in
+theorem preservation {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {alloc alloc' : Nat} {e e' : Expr} {T : Ty}
     (hwfAdts : WfAdts Δ) (hwfDefs : WfDefs Δ D)
-    (ht : HasType Δ D 0 [] [] [] e T)
-    (hs : Step Δ D alloc e alloc' (.step e')) :
-    HasType Δ D 0 [] [] [] e' T := by
+    (hwt : WellTypedStore Δ D ST σ)
+    (ht : HasType Δ D ST 0 [] [] [] e T)
+    (hs : Step Δ D σ alloc e σ' alloc' (.step e')) :
+    ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σ' ∧ HasType Δ D ST' 0 [] [] [] e' T := by
   suffices hmain : ∀ {tvars ΓK ΓR Γ e0 U},
-      HasType Δ D tvars ΓK ΓR Γ e0 U →
+      HasType Δ D ST tvars ΓK ΓR Γ e0 U →
       tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
-      ∀ {a1 a2 e1}, Step Δ D a1 e0 a2 (.step e1) → HasType Δ D 0 [] [] [] e1 U from
+      ∀ {σ2 a1 a2 e1}, Step Δ D σ a1 e0 σ2 a2 (.step e1) →
+        ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σ2 ∧ HasType Δ D ST' 0 [] [] [] e1 U from
     hmain ht rfl rfl rfl rfl hs
   intro tvars ΓK ΓR Γ e0 U h
-  have hrec := @HasType.rec Δ D
+  have hrec := @HasType.rec Δ D ST
     (fun tvars ΓK ΓR Γ e0 U _ =>
       tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
-      ∀ {a1 a2 e1}, Step Δ D a1 e0 a2 (.step e1) → HasType Δ D 0 [] [] [] e1 U)
+      ∀ {σ2 a1 a2 e1}, Step Δ D σ a1 e0 σ2 a2 (.step e1) →
+        ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σ2 ∧ HasType Δ D ST' 0 [] [] [] e1 U)
     (fun tvars ΓK ΓR Γ es ts _ =>
       tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
-      ∀ {a1 a2 vs e0 e1 rest}, es = vs ++ e0 :: rest →
-        Step Δ D a1 e0 a2 (.step e1) → HasTypeArgs Δ D 0 [] [] [] (vs ++ e1 :: rest) ts)
+      ∀ {σ2 a1 a2 vs e0 e1 rest}, es = vs ++ e0 :: rest →
+        Step Δ D σ a1 e0 σ2 a2 (.step e1) →
+        ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σ2 ∧ HasTypeArgs Δ D ST' 0 [] [] [] (vs ++ e1 :: rest) ts)
     (fun tvars ΓK ΓR Γ fs fts _ =>
       tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
-      ∀ {a1 a2 vfs k e0 e1 rest}, fs = vfs ++ (k, e0) :: rest →
-        Step Δ D a1 e0 a2 (.step e1) → HasTypeFields Δ D 0 [] [] [] (vfs ++ (k, e1) :: rest) fts)
+      ∀ {σ2 a1 a2 vfs k e0 e1 rest}, fs = vfs ++ (k, e0) :: rest →
+        Step Δ D σ a1 e0 σ2 a2 (.step e1) →
+        ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σ2 ∧ HasTypeFields Δ D ST' 0 [] [] [] (vfs ++ (k, e1) :: rest) fts)
     (fun tvars ΓK ΓR Γ rows colTys _ =>
       tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
-      ∀ {a1 a2 vrows vs e0 e1 restCells restRows},
+      ∀ {σ2 a1 a2 vrows vs e0 e1 restCells restRows},
         rows = vrows ++ (vs ++ e0 :: restCells) :: restRows →
-        Step Δ D a1 e0 a2 (.step e1) →
-        HasTypeRows Δ D 0 [] [] [] (vrows ++ (vs ++ e1 :: restCells) :: restRows) colTys)
+        Step Δ D σ a1 e0 σ2 a2 (.step e1) →
+        ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σ2 ∧
+          HasTypeRows Δ D ST' 0 [] [] [] (vrows ++ (vs ++ e1 :: restCells) :: restRows) colTys)
     (fun tvars ΓK ΓR Γ es ks _ =>
       tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
-      ∀ {a1 a2 vs e0 e1 rest}, es = vs ++ e0 :: rest →
-        Step Δ D a1 e0 a2 (.step e1) → HasTypeSelectCols Δ D 0 [] [] [] (vs ++ e1 :: rest) ks)
+      ∀ {σ2 a1 a2 vs e0 e1 rest}, es = vs ++ e0 :: rest →
+        Step Δ D σ a1 e0 σ2 a2 (.step e1) →
+        ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σ2 ∧ HasTypeSelectCols Δ D ST' 0 [] [] [] (vs ++ e1 :: rest) ks)
     (fun _ _ _ _ _ _ _ => True)
     (fun _ _ _ _ _ _ _ _ _ => True)
   apply hrec
   case t_bvar => intros; rename_i hs0; cases hs0
   case t_gvar =>
-    intro _ _ _ _ _ d hd _ _ _ _ _ _ _ _ _ hs0
+    intro _ _ _ _ _ d hd _ _ _ _ _ _ _ _ _ _ hs0
     cases hs0 with
     | s_gvar hd' =>
       rw [hd] at hd'; cases hd'
-      exact (hwfDefs d (List.mem_of_getElem? hd)).2.2.2
+      exact ⟨ST, storeTyExt_refl ST, hwt, hasType_storeExt (storeTyExt_empty ST) (hwfDefs d (List.mem_of_getElem? hd)).2.2.2⟩
   case t_lit_num => intros; rename_i hs0; cases hs0
   case t_lit_str => intros; rename_i hs0; cases hs0
   case t_lit_bool => intros; rename_i hs0; cases hs0
@@ -10812,29 +11346,30 @@ theorem preservation {Δ : Adts} {D : Defs} {alloc alloc' : Nat} {e e' : Expr} {
   case t_lam => intros; rename_i hs0; cases hs0
   case t_recLam => intros; rename_i hs0; cases hs0
   case t_letrec =>
-    intro _ _ _ _ sig bodies body _ hlen hsepSig hfSig hbodies hbody _ _ htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ sig bodies body _ hlen hsepSig hfSig hbodies hbody _ _ htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_letrec =>
-      exact typing_substList hwfAdts rfl (mkRecLams_typed hlen hsepSig hfSig hbodies) hbody
+      exact ⟨ST, storeTyExt_refl ST, hwt, typing_substList hwfAdts rfl (mkRecLams_typed hlen hsepSig hfSig hbodies) hbody⟩
   case t_methVal => intros; rename_i hs0; cases hs0
   case t_tyLam => intros; rename_i hs0; cases hs0
   case t_tyApp =>
-    intro _ _ _ _ e bodyTy argTy he hsepA hfA hnmA ihe htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ e bodyTy argTy he hsepA hfA hnmA ihe htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     have hfForall : freeFrom 0 0 0 (.forall_ bodyTy) = true := hasType_freeFrom he rfl
     have hfSubOut : freeFrom 0 0 0 (substTy0 argTy bodyTy) = true :=
       freeFrom_substTy0 hfA (by simpa [freeFrom] using hfForall)
     cases hs0 with
     | s_tyApp_step hse =>
-      exact .t_tyApp (ihe rfl rfl rfl rfl hse) hsepA hfA hnmA
+      obtain ⟨ST', hExt, hwt', he'⟩ := ihe rfl rfl rfl rfl hse
+      exact ⟨ST', hExt, hwt', .t_tyApp he' hsepA hfA hnmA⟩
     | s_tyApp_tyLam =>
       cases val_typing_inv rfl he with
       | cvi_tyLam _ hbody hsub =>
-        exact .t_subsumption
+        exact ⟨ST, storeTyExt_refl ST, hwt, .t_subsumption
           (typing_substTy0 hwfAdts hbody hsepA hfA hnmA)
           hfSubOut
-          (sepSub_substTy0 hsepA hnmA (sepSub_forall_inv hsub))
+          (sepSub_substTy0 hsepA hnmA (sepSub_forall_inv hsub))⟩
     | s_tyApp_recLam _ _ =>
       cases val_typing_inv rfl he with
       | cvi_recLam hlen hsig hsepSig hfSig hsepRes hfRes happ hbodies hsub =>
@@ -10846,15 +11381,15 @@ theorem preservation {Δ : Adts} {D : Defs} {alloc alloc' : Nat} {e e' : Expr} {
             sepTy_substTy0 rfl hsepA hnmA (by simpa [SepTy] using hsepRes)
           have hfNext : freeFrom 0 0 0 (substTy0 argTy b0) = true :=
             freeFrom_substTy0 hfA (by simpa [freeFrom] using hfRes)
-          exact .t_subsumption
+          exact ⟨ST, storeTyExt_refl ST, hwt, .t_subsumption
             (.t_recLam hlen hsig hsepSig hfSig hsepNext hfNext happ' (by simpa using hbodies))
             hfSubOut
-            (sepSub_substTy0 hsepA hnmA (sepSub_forall_inv hsub))
+            (sepSub_substTy0 hsepA hnmA (sepSub_forall_inv hsub))⟩
         · cases sub_to_subHead (sepSub_to_sub hsub)
         · cases sub_to_subHead (sepSub_to_sub hsub)
   case t_keyLam => intros; rename_i hs0; cases hs0
   case t_keyApp =>
-    intro _ _ _ _ e avoid bodyTy k he hwk hap ihe htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ e avoid bodyTy k he hwk hap ihe htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     have hfFK : freeFrom 0 0 0 (.forallKey avoid bodyTy) = true := hasType_freeFrom he rfl
     have hfK : freeColKey 0 k = true := by rwa [← wfColKey_eq_freeColKey]
@@ -10862,15 +11397,16 @@ theorem preservation {Δ : Adts} {D : Defs} {alloc alloc' : Nat} {e e' : Expr} {
       freeFrom_substKey0 hfK (by simp [freeFrom] at hfFK; exact hfFK.2)
     cases hs0 with
     | s_keyApp_step hse =>
-      exact .t_keyApp (ihe rfl rfl rfl rfl hse) hwk hap
+      obtain ⟨ST', hExt, hwt', he'⟩ := ihe rfl rfl rfl rfl hse
+      exact ⟨ST', hExt, hwt', .t_keyApp he' hwk hap⟩
     | s_keyApp_keyLam =>
       cases val_typing_inv rfl he with
       | cvi_keyLam _ _ hbody hsub =>
         obtain ⟨rfl, hsubB⟩ := sepSub_forallKey_inv hsub
-        exact .t_subsumption
+        exact ⟨ST, storeTyExt_refl ST, hwt, .t_subsumption
           (typing_substKey0 hwfAdts hbody hwk hap)
           hfSubOut
-          (sepSub_substKey0 hap hsubB)
+          (sepSub_substKey0 hap hsubB)⟩
     | s_keyApp_recLam _ _ =>
       cases val_typing_inv rfl he with
       | cvi_recLam hlen hsig hsepSig hfSig hsepRes hfRes happ hbodies hsub =>
@@ -10884,29 +11420,30 @@ theorem preservation {Δ : Adts} {D : Defs} {alloc alloc' : Nat} {e e' : Expr} {
             sepTy_substAll (allSubstValid_substKey0 rfl hap) (by simp [SepTy] at hsepRes; exact hsepRes)
           have hfNext : freeFrom 0 0 0 (substKey0 k b0) = true :=
             freeFrom_substKey0 hfK (by simp [freeFrom] at hfRes; exact hfRes.2)
-          exact .t_subsumption
+          exact ⟨ST, storeTyExt_refl ST, hwt, .t_subsumption
             (.t_recLam hlen hsig hsepSig hfSig hsepNext hfNext happ' (by simpa using hbodies))
             hfSubOut
-            (sepSub_substKey0 hap hsubB)
+            (sepSub_substKey0 hap hsubB)⟩
         · cases sub_to_subHead (sepSub_to_sub hsub)
   case t_rowLam => intros; rename_i hs0; cases hs0
   case t_rowApp =>
-    intro _ _ _ _ e avoid bodyTy sch he hsepSch hfSch hord hap ihe htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ e avoid bodyTy sch he hsepSch hfSch hord hap ihe htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     have hfFR : freeFrom 0 0 0 (.forallRow avoid bodyTy) = true := hasType_freeFrom he rfl
     have hfSubOut : freeFrom 0 0 0 (substRow0 sch bodyTy) = true :=
       freeFrom_substRow0 hfSch (by simp [freeFrom] at hfFR; exact hfFR.2)
     cases hs0 with
     | s_rowApp_step hse =>
-      exact .t_rowApp (ihe rfl rfl rfl rfl hse) hsepSch hfSch hord hap
+      obtain ⟨ST', hExt, hwt', he'⟩ := ihe rfl rfl rfl rfl hse
+      exact ⟨ST', hExt, hwt', .t_rowApp he' hsepSch hfSch hord hap⟩
     | s_rowApp_rowLam =>
       cases val_typing_inv rfl he with
       | cvi_rowLam _ _ hbody hsub =>
         obtain ⟨rfl, hsubB⟩ := sepSub_forallRow_inv hsub
-        exact .t_subsumption
+        exact ⟨ST, storeTyExt_refl ST, hwt, .t_subsumption
           (typing_substRow0 hwfAdts hbody hsepSch hfSch hap)
           hfSubOut
-          (sepSub_substRow0 hsepSch hap hsubB)
+          (sepSub_substRow0 hsepSch hap hsubB)⟩
     | s_rowApp_recLam _ _ =>
       cases val_typing_inv rfl he with
       | cvi_recLam hlen hsig hsepSig hfSig hsepRes hfRes happ hbodies hsub =>
@@ -10921,344 +11458,628 @@ theorem preservation {Δ : Adts} {D : Defs} {alloc alloc' : Nat} {e e' : Expr} {
             sepTy_substAll (allSubstValid_substRow0 rfl hsepSch hap) (by simp [SepTy] at hsepRes; exact hsepRes)
           have hfNext : freeFrom 0 0 0 (substRow0 sch b0) = true :=
             freeFrom_substRow0 hfSch (by simp [freeFrom] at hfRes; exact hfRes.2)
-          exact .t_subsumption
+          exact ⟨ST, storeTyExt_refl ST, hwt, .t_subsumption
             (.t_recLam hlen hsig hsepSig hfSig hsepNext hfNext happ' (by simpa using hbodies))
             hfSubOut
-            (sepSub_substRow0 hsepSch hap hsubB)
+            (sepSub_substRow0 hsepSch hap hsubB)⟩
   case t_fold =>
-    intro _ _ _ _ _ _ hsepM hfM _ ihe htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ hsepM hfM _ ihe htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_fold_step hse => exact .t_fold hsepM hfM (ihe rfl rfl rfl rfl hse)
+    | s_fold_step hse =>
+      obtain ⟨ST', hExt, hwt', he'⟩ := ihe rfl rfl rfl rfl hse
+      exact ⟨ST', hExt, hwt', .t_fold hsepM hfM he'⟩
   case t_unfold =>
-    intro _ _ _ _ body e he ihe htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ body e he ihe htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_unfold_step hse => exact .t_unfold (ihe rfl rfl rfl rfl hse)
+    | s_unfold_step hse =>
+      obtain ⟨ST', hExt, hwt', he'⟩ := ihe rfl rfl rfl rfl hse
+      exact ⟨ST', hExt, hwt', .t_unfold he'⟩
     | s_unfold_val hv =>
       cases val_typing_inv (by simp [isVal, hv]) he with
       | cvi_fold _ _ _ hv_ty hsub =>
         have heq := sepSub_mu_inv hsub
         subst heq
-        exact hv_ty
+        exact ⟨ST, storeTyExt_refl ST, hwt, hv_ty⟩
   case t_tuple =>
-    intro _ _ _ _ _ _ _ hargs ihArgs htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ hargs ihArgs htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tuple_elem_step _ hse => exact .t_tuple (ihArgs rfl rfl rfl rfl rfl hse)
-    | s_tuple_alloc _ => exact .t_tuple hargs
+    | s_tuple_elem_step _ hse =>
+      obtain ⟨ST', hExt, hwt', hargs'⟩ := ihArgs rfl rfl rfl rfl rfl hse
+      exact ⟨ST', hExt, hwt', .t_tuple hargs'⟩
+    | s_tuple_alloc _ => exact ⟨ST, storeTyExt_refl ST, hwt, .t_tuple hargs⟩
   case t_tupleGet =>
-    intro _ _ _ _ e idx ts t he hget ihe htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ e idx ts t he hget ihe htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tupleGet_step hse => exact .t_tupleGet (ihe rfl rfl rfl rfl hse) hget
+    | s_tupleGet_step hse =>
+      obtain ⟨ST', hExt, hwt', he'⟩ := ihe rfl rfl rfl rfl hse
+      exact ⟨ST', hExt, hwt', .t_tupleGet he' hget⟩
     | s_tupleGet_val hvs hvget =>
       have hfTs : freeFromList 0 0 0 ts = true := hasType_freeFrom he rfl
       cases val_typing_inv (by simp [isVal, forall_to_isValList hvs]) he with
       | cvi_tuple _ hargs0 hsub =>
         obtain ⟨hcov, _⟩ := sepSub_tuple_inv hsub
-        exact hasTypeArgs_get? (hasTypeArgs_cov hfTs hcov hargs0) hvget hget
+        exact ⟨ST, storeTyExt_refl ST, hwt, hasTypeArgs_get? (hasTypeArgs_cov hfTs hcov hargs0) hvget hget⟩
   case t_record =>
-    intro _ _ _ _ _ fs _ hdist hfs ihFs htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ fs _ hdist hfs ihFs htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_record_field_step _ hse =>
-      exact .t_record (by simpa [List.map_append] using hdist) (ihFs rfl rfl rfl rfl rfl hse)
-    | s_record_alloc _ => exact .t_record hdist hfs
+      obtain ⟨ST', hExt, hwt', hfs'⟩ := ihFs rfl rfl rfl rfl rfl hse
+      exact ⟨ST', hExt, hwt', .t_record (by simpa [List.map_append] using hdist) hfs'⟩
+    | s_record_alloc _ => exact ⟨ST, storeTyExt_refl ST, hwt, .t_record hdist hfs⟩
   case t_getField =>
-    intro _ _ _ _ e k fts t he hlk hnm ihe htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ e k fts t he hlk hnm ihe htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_getField_step hse => exact .t_getField (ihe rfl rfl rfl rfl hse) hlk hnm
-    | s_getField_meth hvs hlkv => exact getField_meth_typed hwfAdts hvs he hlk hnm hlkv
-    | s_getField_val hvs hlkv hnmv => exact getField_val_typed hvs he hlk hlkv hnmv
+    | s_getField_step hse =>
+      obtain ⟨ST', hExt, hwt', he'⟩ := ihe rfl rfl rfl rfl hse
+      exact ⟨ST', hExt, hwt', .t_getField he' hlk hnm⟩
+    | s_getField_meth hvs hlkv =>
+      exact ⟨ST, storeTyExt_refl ST, hwt, getField_meth_typed hwfAdts hvs he hlk hnm hlkv⟩
+    | s_getField_val hvs hlkv hnmv =>
+      exact ⟨ST, storeTyExt_refl ST, hwt, getField_val_typed hvs he hlk hlkv hnmv⟩
   case t_recExtend_rec =>
-    intro _ _ _ _ _ _ _ _ hdist hkept hbase hupds ihBase ihUpds htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ hdist hkept hbase hupds ihBase ihUpds htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_recExtend_base_step hsb =>
-      exact .t_recExtend_rec hdist hkept (ihBase rfl rfl rfl rfl hsb) hupds
+      obtain ⟨ST', hExt, hwt', hbase'⟩ := ihBase rfl rfl rfl rfl hsb
+      exact ⟨ST', hExt, hwt', .t_recExtend_rec hdist hkept hbase' (hasTypeFields_storeExt hExt hupds)⟩
     | s_recExtend_upd_step _ _ hsu =>
-      exact .t_recExtend_rec (by simpa [List.map_append] using hdist) hkept hbase (ihUpds rfl rfl rfl rfl rfl hsu)
+      obtain ⟨ST', hExt, hwt', hupds'⟩ := ihUpds rfl rfl rfl rfl rfl hsu
+      exact ⟨ST', hExt, hwt', .t_recExtend_rec (by simpa [List.map_append] using hdist) hkept (hasType_storeExt hExt hbase) hupds'⟩
     | s_recExtend_val hvs _ =>
-      exact mergeRecExtend_rec_typed hwfAdts hvs hdist hkept hbase hupds
+      exact ⟨ST, storeTyExt_refl ST, hwt, mergeRecExtend_rec_typed hwfAdts hvs hdist hkept hbase hupds⟩
   case t_recExtend_open =>
-    intro _ _ _ _ _ _ _ _ _ _ hdist hnmU hsepS hsepU hap hbase hupds ihBase ihUpds htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ _ hdist hnmU hsepS hsepU hap hbase hupds ihBase ihUpds htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_recExtend_base_step hsb =>
-      exact .t_recExtend_open hdist hnmU hsepS hsepU hap (ihBase rfl rfl rfl rfl hsb) hupds
+      obtain ⟨ST', hExt, hwt', hbase'⟩ := ihBase rfl rfl rfl rfl hsb
+      exact ⟨ST', hExt, hwt', .t_recExtend_open hdist hnmU hsepS hsepU hap hbase' (hasTypeFields_storeExt hExt hupds)⟩
     | s_recExtend_upd_step _ _ hsu =>
-      exact .t_recExtend_open (by simpa [List.map_append] using hdist) hnmU hsepS hsepU hap hbase (ihUpds rfl rfl rfl rfl rfl hsu)
+      obtain ⟨ST', hExt, hwt', hupds'⟩ := ihUpds rfl rfl rfl rfl rfl hsu
+      exact ⟨ST', hExt, hwt', .t_recExtend_open (by simpa [List.map_append] using hdist) hnmU hsepS hsepU hap (hasType_storeExt hExt hbase) hupds'⟩
     | s_recExtend_val hvs _ =>
-      exact mergeRecExtend_open_typed hwfAdts hvs hdist hnmU hsepS hsepU hap hbase hupds
+      exact ⟨ST, storeTyExt_refl ST, hwt, mergeRecExtend_open_typed hwfAdts hvs hdist hnmU hsepS hsepU hap hbase hupds⟩
   case t_rowLit =>
-    intro _ _ _ _ _ fs _ hdist hnm hfs ihFs htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ fs _ hdist hnm hfs ihFs htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_rowLit_field_step _ hse =>
-      exact .t_rowLit (by simpa [List.map_append] using hdist) hnm (ihFs rfl rfl rfl rfl rfl hse)
-    | s_rowLit_alloc _ => exact .t_rowLit hdist hnm hfs
+      obtain ⟨ST', hExt, hwt', hfs'⟩ := ihFs rfl rfl rfl rfl rfl hse
+      exact ⟨ST', hExt, hwt', .t_rowLit (by simpa [List.map_append] using hdist) hnm hfs'⟩
+    | s_rowLit_alloc _ => exact ⟨ST, storeTyExt_refl ST, hwt, .t_rowLit hdist hnm hfs⟩
   case t_rowLit1_static =>
-    intro _ _ _ _ _ _ _ _ hnm hcol hval ihCol ihVal htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ hnm hcol hval ihCol ihVal htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_rowLit1_col_step hsc => exact .t_rowLit1_static hnm (ihCol rfl rfl rfl rfl hsc) hval
-    | s_rowLit1_val_step _ hsv => exact .t_rowLit1_static hnm hcol (ihVal rfl rfl rfl rfl hsv)
-    | s_rowLit1_alloc _ => exact rowLit1_alloc_static_typed hnm hcol hval
+    | s_rowLit1_col_step hsc =>
+      obtain ⟨ST', hExt, hwt', hcol'⟩ := ihCol rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_rowLit1_static hnm hcol' (hasType_storeExt hExt hval)⟩
+    | s_rowLit1_val_step _ hsv =>
+      obtain ⟨ST', hExt, hwt', hval'⟩ := ihVal rfl rfl rfl rfl hsv
+      exact ⟨ST', hExt, hwt', .t_rowLit1_static hnm (hasType_storeExt hExt hcol) hval'⟩
+    | s_rowLit1_alloc _ => exact ⟨ST, storeTyExt_refl ST, hwt, rowLit1_alloc_static_typed hnm hcol hval⟩
   case t_rowLit1_slush =>
-    intro _ _ _ _ _ _ _ hnm hcol hval ihCol ihVal htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ hnm hcol hval ihCol ihVal htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_rowLit1_col_step hsc => exact .t_rowLit1_slush hnm (ihCol rfl rfl rfl rfl hsc) hval
-    | s_rowLit1_val_step _ hsv => exact .t_rowLit1_slush hnm hcol (ihVal rfl rfl rfl rfl hsv)
-    | s_rowLit1_alloc _ => exact rowLit1_alloc_slush_typed hnm hval
+    | s_rowLit1_col_step hsc =>
+      obtain ⟨ST', hExt, hwt', hcol'⟩ := ihCol rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_rowLit1_slush hnm hcol' (hasType_storeExt hExt hval)⟩
+    | s_rowLit1_val_step _ hsv =>
+      obtain ⟨ST', hExt, hwt', hval'⟩ := ihVal rfl rfl rfl rfl hsv
+      exact ⟨ST', hExt, hwt', .t_rowLit1_slush hnm (hasType_storeExt hExt hcol) hval'⟩
+    | s_rowLit1_alloc _ => exact ⟨ST, storeTyExt_refl ST, hwt, rowLit1_alloc_slush_typed hnm hval⟩
   case t_rowGet_static =>
-    intro _ _ _ _ _ _ _ _ _ hsepS hlk hrow hcol ihRow ihCol htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ hsepS hlk hrow hcol ihRow ihCol htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_rowGet_row_step hsr => exact .t_rowGet_static hsepS hlk (ihRow rfl rfl rfl rfl hsr) hcol
-    | s_rowGet_col_step _ hsc => exact .t_rowGet_static hsepS hlk hrow (ihCol rfl rfl rfl rfl hsc)
-    | s_rowGet_val hvs hlkv => exact rowGet_static_typed hvs hlkv hsepS hlk hrow hcol
+    | s_rowGet_row_step hsr =>
+      obtain ⟨ST', hExt, hwt', hrow'⟩ := ihRow rfl rfl rfl rfl hsr
+      exact ⟨ST', hExt, hwt', .t_rowGet_static hsepS hlk hrow' (hasType_storeExt hExt hcol)⟩
+    | s_rowGet_col_step _ hsc =>
+      obtain ⟨ST', hExt, hwt', hcol'⟩ := ihCol rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_rowGet_static hsepS hlk (hasType_storeExt hExt hrow) hcol'⟩
+    | s_rowGet_val hvs hlkv => exact ⟨ST, storeTyExt_refl ST, hwt, rowGet_static_typed hvs hlkv hsepS hlk hrow hcol⟩
   case t_rowGet_slush =>
-    intro _ _ _ _ _ _ _ hrow hcol ihRow ihCol htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ hrow hcol ihRow ihCol htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_rowGet_row_step hsr => exact .t_rowGet_slush (ihRow rfl rfl rfl rfl hsr) hcol
-    | s_rowGet_col_step _ hsc => exact .t_rowGet_slush hrow (ihCol rfl rfl rfl rfl hsc)
-    | s_rowGet_val hvs hlkv => exact rowGet_slush_typed hvs hlkv hrow
+    | s_rowGet_row_step hsr =>
+      obtain ⟨ST', hExt, hwt', hrow'⟩ := ihRow rfl rfl rfl rfl hsr
+      exact ⟨ST', hExt, hwt', .t_rowGet_slush hrow' (hasType_storeExt hExt hcol)⟩
+    | s_rowGet_col_step _ hsc =>
+      obtain ⟨ST', hExt, hwt', hcol'⟩ := ihCol rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_rowGet_slush (hasType_storeExt hExt hrow) hcol'⟩
+    | s_rowGet_val hvs hlkv => exact ⟨ST, storeTyExt_refl ST, hwt, rowGet_slush_typed hvs hlkv hrow⟩
   case t_rowHas =>
-    intro _ _ _ _ _ _ _ hrow hcol ihRow ihCol htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ hrow hcol ihRow ihCol htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_rowHas_row_step hsr => exact .t_rowHas (ihRow rfl rfl rfl rfl hsr) hcol
-    | s_rowHas_col_step _ hsc => exact .t_rowHas hrow (ihCol rfl rfl rfl rfl hsc)
-    | s_rowHas_val _ => exact .t_lit_bool
+    | s_rowHas_row_step hsr =>
+      obtain ⟨ST', hExt, hwt', hrow'⟩ := ihRow rfl rfl rfl rfl hsr
+      exact ⟨ST', hExt, hwt', .t_rowHas hrow' (hasType_storeExt hExt hcol)⟩
+    | s_rowHas_col_step _ hsc =>
+      obtain ⟨ST', hExt, hwt', hcol'⟩ := ihCol rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_rowHas (hasType_storeExt hExt hrow) hcol'⟩
+    | s_rowHas_val _ => exact ⟨ST, storeTyExt_refl ST, hwt, .t_lit_bool⟩
   case t_rowColCount =>
-    intro _ _ _ _ _ _ _ ihRow htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ ihRow htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_rowColCount_step hsr => exact .t_rowColCount (ihRow rfl rfl rfl rfl hsr)
-    | s_rowColCount_val _ => exact .t_lit_num
+    | s_rowColCount_step hsr =>
+      obtain ⟨ST', hExt, hwt', hrow'⟩ := ihRow rfl rfl rfl rfl hsr
+      exact ⟨ST', hExt, hwt', .t_rowColCount hrow'⟩
+    | s_rowColCount_val _ => exact ⟨ST, storeTyExt_refl ST, hwt, .t_lit_num⟩
   case t_rowColNameN =>
-    intro _ _ _ _ _ _ _ hrow hidx ihRow ihIdx htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ hrow hidx ihRow ihIdx htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_rowColNameN_row_step hsr => exact .t_rowColNameN (ihRow rfl rfl rfl rfl hsr) hidx
-    | s_rowColNameN_idx_step _ hsi => exact .t_rowColNameN hrow (ihIdx rfl rfl rfl rfl hsi)
-    | s_rowColNameN_ok _ _ => exact .t_subsumption .t_lit_str rfl .sep_sing_str
+    | s_rowColNameN_row_step hsr =>
+      obtain ⟨ST', hExt, hwt', hrow'⟩ := ihRow rfl rfl rfl rfl hsr
+      exact ⟨ST', hExt, hwt', .t_rowColNameN hrow' (hasType_storeExt hExt hidx)⟩
+    | s_rowColNameN_idx_step _ hsi =>
+      obtain ⟨ST', hExt, hwt', hidx'⟩ := ihIdx rfl rfl rfl rfl hsi
+      exact ⟨ST', hExt, hwt', .t_rowColNameN (hasType_storeExt hExt hrow) hidx'⟩
+    | s_rowColNameN_ok _ _ => exact ⟨ST, storeTyExt_refl ST, hwt, .t_subsumption .t_lit_str rfl .sep_sing_str⟩
   case t_tableLit =>
-    intro _ _ _ _ _ _ _ _ _ hdist hlen hsepC hfC hnmC hrows ihRows htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ hdist hlen hsepC hfC hnmC hrows ihRows htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_tableLit_cell_step _ _ hse =>
-      exact .t_tableLit hdist hlen hsepC hfC hnmC (ihRows rfl rfl rfl rfl rfl hse)
-    | s_tableLit_alloc _ => exact .t_tableLit hdist hlen hsepC hfC hnmC hrows
+      obtain ⟨ST', hExt, hwt', hrows'⟩ := ihRows rfl rfl rfl rfl rfl hse
+      exact ⟨ST', hExt, hwt', .t_tableLit hdist hlen hsepC hfC hnmC hrows'⟩
+    | s_tableLit_alloc _ => exact ⟨ST, storeTyExt_refl ST, hwt, .t_tableLit hdist hlen hsepC hfC hnmC hrows⟩
   case t_tableEmpty1_static =>
-    intro _ _ _ _ _ _ _ hsepV hfV hnmV hcol ihCol htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ hsepV hfV hnmV hcol ihCol htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tableEmpty1_step hsc => exact .t_tableEmpty1_static hsepV hfV hnmV (ihCol rfl rfl rfl rfl hsc)
-    | s_tableEmpty1_val => exact tableEmpty1_static_typed hsepV hfV hnmV hcol
+    | s_tableEmpty1_step hsc =>
+      obtain ⟨ST', hExt, hwt', hcol'⟩ := ihCol rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_tableEmpty1_static hsepV hfV hnmV hcol'⟩
+    | s_tableEmpty1_val => exact ⟨ST, storeTyExt_refl ST, hwt, tableEmpty1_static_typed hsepV hfV hnmV hcol⟩
   case t_tableEmpty1_slush =>
-    intro _ _ _ _ _ _ hsepV hfV hnmV _ ihCol htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ hsepV hfV hnmV _ ihCol htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tableEmpty1_step hsc => exact .t_tableEmpty1_slush hsepV hfV hnmV (ihCol rfl rfl rfl rfl hsc)
-    | s_tableEmpty1_val => exact tableEmpty1_slush_typed hsepV hfV hnmV
+    | s_tableEmpty1_step hsc =>
+      obtain ⟨ST', hExt, hwt', hcol'⟩ := ihCol rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_tableEmpty1_slush hsepV hfV hnmV hcol'⟩
+    | s_tableEmpty1_val => exact ⟨ST, storeTyExt_refl ST, hwt, tableEmpty1_slush_typed hsepV hfV hnmV⟩
   case t_tableEmptyFromRow =>
-    intro _ _ _ _ _ _ hrow ihRow htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ hrow ihRow htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tableEmptyFromRow_step hsr => exact .t_tableEmptyFromRow (ihRow rfl rfl rfl rfl hsr)
-    | s_tableEmptyFromRow_val hvs => exact tableEmptyFromRow_typed hvs hrow
+    | s_tableEmptyFromRow_step hsr =>
+      obtain ⟨ST', hExt, hwt', hrow'⟩ := ihRow rfl rfl rfl rfl hsr
+      exact ⟨ST', hExt, hwt', .t_tableEmptyFromRow hrow'⟩
+    | s_tableEmptyFromRow_val hvs => exact ⟨ST, storeTyExt_refl ST, hwt, tableEmptyFromRow_typed hvs hrow⟩
   case t_tableLen =>
-    intro _ _ _ _ _ _ _ ihTbl htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ ihTbl htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tableLen_step hst => exact .t_tableLen (ihTbl rfl rfl rfl rfl hst)
-    | s_tableLen_val _ => exact .t_lit_num
+    | s_tableLen_step hst =>
+      obtain ⟨ST', hExt, hwt', htbl'⟩ := ihTbl rfl rfl rfl rfl hst
+      exact ⟨ST', hExt, hwt', .t_tableLen htbl'⟩
+    | s_tableLen_val _ => exact ⟨ST, storeTyExt_refl ST, hwt, .t_lit_num⟩
   case t_tableColCount =>
-    intro _ _ _ _ _ _ _ ihTbl htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ ihTbl htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tableColCount_step hst => exact .t_tableColCount (ihTbl rfl rfl rfl rfl hst)
-    | s_tableColCount_val _ => exact .t_lit_num
+    | s_tableColCount_step hst =>
+      obtain ⟨ST', hExt, hwt', htbl'⟩ := ihTbl rfl rfl rfl rfl hst
+      exact ⟨ST', hExt, hwt', .t_tableColCount htbl'⟩
+    | s_tableColCount_val _ => exact ⟨ST, storeTyExt_refl ST, hwt, .t_lit_num⟩
   case t_tableColNameN =>
-    intro _ _ _ _ _ _ _ htbl hidx ihTbl ihIdx htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ htbl hidx ihTbl ihIdx htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tableColNameN_tbl_step hst => exact .t_tableColNameN (ihTbl rfl rfl rfl rfl hst) hidx
-    | s_tableColNameN_idx_step _ hsi => exact .t_tableColNameN htbl (ihIdx rfl rfl rfl rfl hsi)
-    | s_tableColNameN_ok _ _ => exact .t_subsumption .t_lit_str rfl .sep_sing_str
+    | s_tableColNameN_tbl_step hst =>
+      obtain ⟨ST', hExt, hwt', htbl'⟩ := ihTbl rfl rfl rfl rfl hst
+      exact ⟨ST', hExt, hwt', .t_tableColNameN htbl' (hasType_storeExt hExt hidx)⟩
+    | s_tableColNameN_idx_step _ hsi =>
+      obtain ⟨ST', hExt, hwt', hidx'⟩ := ihIdx rfl rfl rfl rfl hsi
+      exact ⟨ST', hExt, hwt', .t_tableColNameN (hasType_storeExt hExt htbl) hidx'⟩
+    | s_tableColNameN_ok _ _ => exact ⟨ST, storeTyExt_refl ST, hwt, .t_subsumption .t_lit_str rfl .sep_sing_str⟩
   case t_tableRowN =>
-    intro _ _ _ _ _ _ _ htbl hidx ihTbl ihIdx htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ htbl hidx ihTbl ihIdx htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tableRowN_tbl_step hst => exact .t_tableRowN (ihTbl rfl rfl rfl rfl hst) hidx
-    | s_tableRowN_idx_step _ hsi => exact .t_tableRowN htbl (ihIdx rfl rfl rfl rfl hsi)
-    | s_tableRowN_ok hrowsV hev => exact tableRowN_typed hrowsV hev htbl
+    | s_tableRowN_tbl_step hst =>
+      obtain ⟨ST', hExt, hwt', htbl'⟩ := ihTbl rfl rfl rfl rfl hst
+      exact ⟨ST', hExt, hwt', .t_tableRowN htbl' (hasType_storeExt hExt hidx)⟩
+    | s_tableRowN_idx_step _ hsi =>
+      obtain ⟨ST', hExt, hwt', hidx'⟩ := ihIdx rfl rfl rfl rfl hsi
+      exact ⟨ST', hExt, hwt', .t_tableRowN (hasType_storeExt hExt htbl) hidx'⟩
+    | s_tableRowN_ok hrowsV hev => exact ⟨ST, storeTyExt_refl ST, hwt, tableRowN_typed hrowsV hev htbl⟩
   case t_tableCell_static =>
-    intro _ _ _ _ _ _ _ _ _ _ hsepS hlk htbl hridx hcol ihTbl ihRIdx ihCol htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ _ hsepS hlk htbl hridx hcol ihTbl ihRIdx ihCol htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tableCell_tbl_step hst => exact .t_tableCell_static hsepS hlk (ihTbl rfl rfl rfl rfl hst) hridx hcol
-    | s_tableCell_ridx_step _ hsr => exact .t_tableCell_static hsepS hlk htbl (ihRIdx rfl rfl rfl rfl hsr) hcol
-    | s_tableCell_col_step _ _ hsc => exact .t_tableCell_static hsepS hlk htbl hridx (ihCol rfl rfl rfl rfl hsc)
-    | s_tableCell_ok hrowsV hev => exact tableCell_static_typed hrowsV hev hlk htbl hcol
+    | s_tableCell_tbl_step hst =>
+      obtain ⟨ST', hExt, hwt', htbl'⟩ := ihTbl rfl rfl rfl rfl hst
+      exact ⟨ST', hExt, hwt', .t_tableCell_static hsepS hlk htbl' (hasType_storeExt hExt hridx) (hasType_storeExt hExt hcol)⟩
+    | s_tableCell_ridx_step _ hsr =>
+      obtain ⟨ST', hExt, hwt', hridx'⟩ := ihRIdx rfl rfl rfl rfl hsr
+      exact ⟨ST', hExt, hwt', .t_tableCell_static hsepS hlk (hasType_storeExt hExt htbl) hridx' (hasType_storeExt hExt hcol)⟩
+    | s_tableCell_col_step _ _ hsc =>
+      obtain ⟨ST', hExt, hwt', hcol'⟩ := ihCol rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_tableCell_static hsepS hlk (hasType_storeExt hExt htbl) (hasType_storeExt hExt hridx) hcol'⟩
+    | s_tableCell_ok hrowsV hev => exact ⟨ST, storeTyExt_refl ST, hwt, tableCell_static_typed hrowsV hev hlk htbl hcol⟩
   case t_tableCell_slush =>
-    intro _ _ _ _ _ _ _ _ htbl hridx hcol ihTbl ihRIdx ihCol htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ htbl hridx hcol ihTbl ihRIdx ihCol htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tableCell_tbl_step hst => exact .t_tableCell_slush (ihTbl rfl rfl rfl rfl hst) hridx hcol
-    | s_tableCell_ridx_step _ hsr => exact .t_tableCell_slush htbl (ihRIdx rfl rfl rfl rfl hsr) hcol
-    | s_tableCell_col_step _ _ hsc => exact .t_tableCell_slush htbl hridx (ihCol rfl rfl rfl rfl hsc)
-    | s_tableCell_ok hrowsV hev => exact tableCell_slush_typed hrowsV hev htbl
+    | s_tableCell_tbl_step hst =>
+      obtain ⟨ST', hExt, hwt', htbl'⟩ := ihTbl rfl rfl rfl rfl hst
+      exact ⟨ST', hExt, hwt', .t_tableCell_slush htbl' (hasType_storeExt hExt hridx) (hasType_storeExt hExt hcol)⟩
+    | s_tableCell_ridx_step _ hsr =>
+      obtain ⟨ST', hExt, hwt', hridx'⟩ := ihRIdx rfl rfl rfl rfl hsr
+      exact ⟨ST', hExt, hwt', .t_tableCell_slush (hasType_storeExt hExt htbl) hridx' (hasType_storeExt hExt hcol)⟩
+    | s_tableCell_col_step _ _ hsc =>
+      obtain ⟨ST', hExt, hwt', hcol'⟩ := ihCol rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_tableCell_slush (hasType_storeExt hExt htbl) (hasType_storeExt hExt hridx) hcol'⟩
+    | s_tableCell_ok hrowsV hev => exact ⟨ST, storeTyExt_refl ST, hwt, tableCell_slush_typed hrowsV hev htbl⟩
   case t_tableCellIndex =>
-    intro _ _ _ _ _ _ _ _ htbl hridx hcidx ihTbl ihRIdx ihCIdx htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ htbl hridx hcidx ihTbl ihRIdx ihCIdx htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tableCellIndex_tbl_step hst => exact .t_tableCellIndex (ihTbl rfl rfl rfl rfl hst) hridx hcidx
-    | s_tableCellIndex_ridx_step _ hsr => exact .t_tableCellIndex htbl (ihRIdx rfl rfl rfl rfl hsr) hcidx
-    | s_tableCellIndex_cidx_step _ _ hsc => exact .t_tableCellIndex htbl hridx (ihCIdx rfl rfl rfl rfl hsc)
-    | s_tableCellIndex_ok hrowsV hev => exact tableCellIndex_typed hrowsV hev htbl
+    | s_tableCellIndex_tbl_step hst =>
+      obtain ⟨ST', hExt, hwt', htbl'⟩ := ihTbl rfl rfl rfl rfl hst
+      exact ⟨ST', hExt, hwt', .t_tableCellIndex htbl' (hasType_storeExt hExt hridx) (hasType_storeExt hExt hcidx)⟩
+    | s_tableCellIndex_ridx_step _ hsr =>
+      obtain ⟨ST', hExt, hwt', hridx'⟩ := ihRIdx rfl rfl rfl rfl hsr
+      exact ⟨ST', hExt, hwt', .t_tableCellIndex (hasType_storeExt hExt htbl) hridx' (hasType_storeExt hExt hcidx)⟩
+    | s_tableCellIndex_cidx_step _ _ hsc =>
+      obtain ⟨ST', hExt, hwt', hcidx'⟩ := ihCIdx rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_tableCellIndex (hasType_storeExt hExt htbl) (hasType_storeExt hExt hridx) hcidx'⟩
+    | s_tableCellIndex_ok hrowsV hev => exact ⟨ST, storeTyExt_refl ST, hwt, tableCellIndex_typed hrowsV hev htbl⟩
   case t_tableRow =>
-    intro _ _ _ _ _ _ _ htbl hargs ihTbl ihArgs htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ htbl hargs ihTbl ihArgs htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tableRow_tbl_step hst => exact .t_tableRow (ihTbl rfl rfl rfl rfl hst) hargs
-    | s_tableRow_arg_step _ _ hsa => exact .t_tableRow htbl (ihArgs rfl rfl rfl rfl rfl hsa)
-    | s_tableRow_ok hrowsV _ hev => exact tableRow_typed hrowsV hev htbl hargs
+    | s_tableRow_tbl_step hst =>
+      obtain ⟨ST', hExt, hwt', htbl'⟩ := ihTbl rfl rfl rfl rfl hst
+      exact ⟨ST', hExt, hwt', .t_tableRow htbl' (hasTypeArgs_storeExt hExt hargs)⟩
+    | s_tableRow_arg_step _ _ hsa =>
+      obtain ⟨ST', hExt, hwt', hargs'⟩ := ihArgs rfl rfl rfl rfl rfl hsa
+      exact ⟨ST', hExt, hwt', .t_tableRow (hasType_storeExt hExt htbl) hargs'⟩
+    | s_tableRow_ok hrowsV _ hev => exact ⟨ST, storeTyExt_refl ST, hwt, tableRow_typed hrowsV hev htbl hargs⟩
   case t_tableEmpty =>
-    intro _ _ _ _ _ _ htbl ihTbl htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ htbl ihTbl htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tableEmpty_step hst => exact .t_tableEmpty (ihTbl rfl rfl rfl rfl hst)
-    | s_tableEmpty_val hrowsV => exact tableEmpty_typed hrowsV htbl
+    | s_tableEmpty_step hst =>
+      obtain ⟨ST', hExt, hwt', htbl'⟩ := ihTbl rfl rfl rfl rfl hst
+      exact ⟨ST', hExt, hwt', .t_tableEmpty htbl'⟩
+    | s_tableEmpty_val hrowsV => exact ⟨ST, storeTyExt_refl ST, hwt, tableEmpty_typed hrowsV htbl⟩
   case t_tableAddRow =>
-    intro _ _ _ _ _ _ _ htbl hrow ihTbl ihRow htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ htbl hrow ihTbl ihRow htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tableAddRow_tbl_step hst => exact .t_tableAddRow (ihTbl rfl rfl rfl rfl hst) hrow
-    | s_tableAddRow_row_step _ hsr => exact .t_tableAddRow htbl (ihRow rfl rfl rfl rfl hsr)
-    | s_tableAddRow_ok hrowsV hvfsV hev => exact tableAddRow_typed hrowsV hvfsV hev htbl hrow
+    | s_tableAddRow_tbl_step hst =>
+      obtain ⟨ST', hExt, hwt', htbl'⟩ := ihTbl rfl rfl rfl rfl hst
+      exact ⟨ST', hExt, hwt', .t_tableAddRow htbl' (hasType_storeExt hExt hrow)⟩
+    | s_tableAddRow_row_step _ hsr =>
+      obtain ⟨ST', hExt, hwt', hrow'⟩ := ihRow rfl rfl rfl rfl hsr
+      exact ⟨ST', hExt, hwt', .t_tableAddRow (hasType_storeExt hExt htbl) hrow'⟩
+    | s_tableAddRow_ok hrowsV hvfsV hev => exact ⟨ST, storeTyExt_refl ST, hwt, tableAddRow_typed hrowsV hvfsV hev htbl hrow⟩
   case t_tableStack =>
-    intro _ _ _ _ _ _ _ ht1 ht2 ih1 ih2 htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ ht1 ht2 ih1 ih2 htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tableStack_t1_step hs1 => exact .t_tableStack (ih1 rfl rfl rfl rfl hs1) ht2
-    | s_tableStack_t2_step _ hs2 => exact .t_tableStack ht1 (ih2 rfl rfl rfl rfl hs2)
-    | s_tableStack_ok hr1V hr2V hev => exact tableStack_typed hr1V hr2V hev ht1 ht2
+    | s_tableStack_t1_step hs1 =>
+      obtain ⟨ST', hExt, hwt', ht1'⟩ := ih1 rfl rfl rfl rfl hs1
+      exact ⟨ST', hExt, hwt', .t_tableStack ht1' (hasType_storeExt hExt ht2)⟩
+    | s_tableStack_t2_step _ hs2 =>
+      obtain ⟨ST', hExt, hwt', ht2'⟩ := ih2 rfl rfl rfl rfl hs2
+      exact ⟨ST', hExt, hwt', .t_tableStack (hasType_storeExt hExt ht1) ht2'⟩
+    | s_tableStack_ok hr1V hr2V hev => exact ⟨ST, storeTyExt_refl ST, hwt, tableStack_typed hr1V hr2V hev ht1 ht2⟩
   case t_tableHConcat_static =>
-    intro _ _ _ _ _ _ _ _ _ hsep1 hsep2 hap ht1 ht2 ih1 ih2 htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ hsep1 hsep2 hap ht1 ht2 ih1 ih2 htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tableHConcat_t1_step hs1 => exact .t_tableHConcat_static hsep1 hsep2 hap (ih1 rfl rfl rfl rfl hs1) ht2
-    | s_tableHConcat_t2_step _ hs2 => exact .t_tableHConcat_static hsep1 hsep2 hap ht1 (ih2 rfl rfl rfl rfl hs2)
-    | s_tableHConcat_ok hr1V hr2V hev => exact tableHConcat_static_typed hr1V hr2V hev hsep1 hsep2 hap ht1 ht2
+    | s_tableHConcat_t1_step hs1 =>
+      obtain ⟨ST', hExt, hwt', ht1'⟩ := ih1 rfl rfl rfl rfl hs1
+      exact ⟨ST', hExt, hwt', .t_tableHConcat_static hsep1 hsep2 hap ht1' (hasType_storeExt hExt ht2)⟩
+    | s_tableHConcat_t2_step _ hs2 =>
+      obtain ⟨ST', hExt, hwt', ht2'⟩ := ih2 rfl rfl rfl rfl hs2
+      exact ⟨ST', hExt, hwt', .t_tableHConcat_static hsep1 hsep2 hap (hasType_storeExt hExt ht1) ht2'⟩
+    | s_tableHConcat_ok hr1V hr2V hev => exact ⟨ST, storeTyExt_refl ST, hwt, tableHConcat_static_typed hr1V hr2V hev hsep1 hsep2 hap ht1 ht2⟩
   case t_tableHConcat_slush =>
-    intro _ _ _ _ _ _ _ _ hsep1 ht1 ht2 ih1 ih2 htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ hsep1 ht1 ht2 ih1 ih2 htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tableHConcat_t1_step hs1 => exact .t_tableHConcat_slush hsep1 (ih1 rfl rfl rfl rfl hs1) ht2
-    | s_tableHConcat_t2_step _ hs2 => exact .t_tableHConcat_slush hsep1 ht1 (ih2 rfl rfl rfl rfl hs2)
-    | s_tableHConcat_ok hr1V hr2V hev => exact tableHConcat_slush_typed hr1V hr2V hev hsep1 ht1 ht2
+    | s_tableHConcat_t1_step hs1 =>
+      obtain ⟨ST', hExt, hwt', ht1'⟩ := ih1 rfl rfl rfl rfl hs1
+      exact ⟨ST', hExt, hwt', .t_tableHConcat_slush hsep1 ht1' (hasType_storeExt hExt ht2)⟩
+    | s_tableHConcat_t2_step _ hs2 =>
+      obtain ⟨ST', hExt, hwt', ht2'⟩ := ih2 rfl rfl rfl rfl hs2
+      exact ⟨ST', hExt, hwt', .t_tableHConcat_slush hsep1 (hasType_storeExt hExt ht1) ht2'⟩
+    | s_tableHConcat_ok hr1V hr2V hev => exact ⟨ST, storeTyExt_refl ST, hwt, tableHConcat_slush_typed hr1V hr2V hev hsep1 ht1 ht2⟩
   case t_tableReplaceCol_static =>
-    intro _ _ _ _ _ _ _ _ _ _ _ _ hsepS his hnmV htbl hcol hvals ihTbl ihCol ihVals htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ _ _ _ hsepS his hnmV htbl hcol hvals ihTbl ihCol ihVals htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_tableReplaceCol_tbl_step hst =>
-      exact .t_tableReplaceCol_static hsepS his hnmV (ihTbl rfl rfl rfl rfl hst) hcol hvals
+      obtain ⟨ST', hExt, hwt', htbl'⟩ := ihTbl rfl rfl rfl rfl hst
+      exact ⟨ST', hExt, hwt', .t_tableReplaceCol_static hsepS his hnmV htbl' (hasType_storeExt hExt hcol) (hasType_storeExt hExt hvals)⟩
     | s_tableReplaceCol_col_step _ hsc =>
-      exact .t_tableReplaceCol_static hsepS his hnmV htbl (ihCol rfl rfl rfl rfl hsc) hvals
+      obtain ⟨ST', hExt, hwt', hcol'⟩ := ihCol rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_tableReplaceCol_static hsepS his hnmV (hasType_storeExt hExt htbl) hcol' (hasType_storeExt hExt hvals)⟩
     | s_tableReplaceCol_vals_step _ _ hsv =>
-      exact .t_tableReplaceCol_static hsepS his hnmV htbl hcol (ihVals rfl rfl rfl rfl hsv)
+      obtain ⟨ST', hExt, hwt', hvals'⟩ := ihVals rfl rfl rfl rfl hsv
+      exact ⟨ST', hExt, hwt', .t_tableReplaceCol_static hsepS his hnmV (hasType_storeExt hExt htbl) (hasType_storeExt hExt hcol) hvals'⟩
     | s_tableReplaceCol_ok hrV hvrV hev =>
-      exact tableReplaceCol_static_typed hrV hvrV hev hsepS his hnmV htbl hcol hvals
+      exact ⟨ST, storeTyExt_refl ST, hwt, tableReplaceCol_static_typed hrV hvrV hev hsepS his hnmV htbl hcol hvals⟩
   case t_tableReplaceCol_slush =>
-    intro _ _ _ _ _ _ _ _ hsepU hnmU htbl hcol hvals ihTbl ihCol ihVals htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ hsepU hnmU htbl hcol hvals ihTbl ihCol ihVals htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_tableReplaceCol_tbl_step hst =>
-      exact .t_tableReplaceCol_slush hsepU hnmU (ihTbl rfl rfl rfl rfl hst) hcol hvals
+      obtain ⟨ST', hExt, hwt', htbl'⟩ := ihTbl rfl rfl rfl rfl hst
+      exact ⟨ST', hExt, hwt', .t_tableReplaceCol_slush hsepU hnmU htbl' (hasType_storeExt hExt hcol) (hasType_storeExt hExt hvals)⟩
     | s_tableReplaceCol_col_step _ hsc =>
-      exact .t_tableReplaceCol_slush hsepU hnmU htbl (ihCol rfl rfl rfl rfl hsc) hvals
+      obtain ⟨ST', hExt, hwt', hcol'⟩ := ihCol rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_tableReplaceCol_slush hsepU hnmU (hasType_storeExt hExt htbl) hcol' (hasType_storeExt hExt hvals)⟩
     | s_tableReplaceCol_vals_step _ _ hsv =>
-      exact .t_tableReplaceCol_slush hsepU hnmU htbl hcol (ihVals rfl rfl rfl rfl hsv)
+      obtain ⟨ST', hExt, hwt', hvals'⟩ := ihVals rfl rfl rfl rfl hsv
+      exact ⟨ST', hExt, hwt', .t_tableReplaceCol_slush hsepU hnmU (hasType_storeExt hExt htbl) (hasType_storeExt hExt hcol) hvals'⟩
     | s_tableReplaceCol_ok hrV hvrV hev =>
-      exact tableReplaceCol_slush_typed hrV hvrV hev hsepU hnmU htbl hvals
+      exact ⟨ST, storeTyExt_refl ST, hwt, tableReplaceCol_slush_typed hrV hvrV hev hsepU hnmU htbl hvals⟩
   case t_tableDrop_static =>
-    intro _ _ _ _ _ _ _ _ hsepS his htbl hcol ihTbl ihCol htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ hsepS his htbl hcol ihTbl ihCol htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tableDrop_tbl_step hst => exact .t_tableDrop_static hsepS his (ihTbl rfl rfl rfl rfl hst) hcol
-    | s_tableDrop_col_step _ hsc => exact .t_tableDrop_static hsepS his htbl (ihCol rfl rfl rfl rfl hsc)
-    | s_tableDrop_ok hrV hev => exact tableDrop_static_typed hrV hev hsepS his htbl hcol
+    | s_tableDrop_tbl_step hst =>
+      obtain ⟨ST', hExt, hwt', htbl'⟩ := ihTbl rfl rfl rfl rfl hst
+      exact ⟨ST', hExt, hwt', .t_tableDrop_static hsepS his htbl' (hasType_storeExt hExt hcol)⟩
+    | s_tableDrop_col_step _ hsc =>
+      obtain ⟨ST', hExt, hwt', hcol'⟩ := ihCol rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_tableDrop_static hsepS his (hasType_storeExt hExt htbl) hcol'⟩
+    | s_tableDrop_ok hrV hev => exact ⟨ST, storeTyExt_refl ST, hwt, tableDrop_static_typed hrV hev hsepS his htbl hcol⟩
   case t_tableDrop_slush =>
-    intro _ _ _ _ _ _ _ hsepU hnmU htbl hcol ihTbl ihCol htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ hsepU hnmU htbl hcol ihTbl ihCol htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_tableDrop_tbl_step hst => exact .t_tableDrop_slush hsepU hnmU (ihTbl rfl rfl rfl rfl hst) hcol
-    | s_tableDrop_col_step _ hsc => exact .t_tableDrop_slush hsepU hnmU htbl (ihCol rfl rfl rfl rfl hsc)
-    | s_tableDrop_ok hrV hev => exact tableDrop_slush_typed hrV hev hsepU hnmU htbl
+    | s_tableDrop_tbl_step hst =>
+      obtain ⟨ST', hExt, hwt', htbl'⟩ := ihTbl rfl rfl rfl rfl hst
+      exact ⟨ST', hExt, hwt', .t_tableDrop_slush hsepU hnmU htbl' (hasType_storeExt hExt hcol)⟩
+    | s_tableDrop_col_step _ hsc =>
+      obtain ⟨ST', hExt, hwt', hcol'⟩ := ihCol rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_tableDrop_slush hsepU hnmU (hasType_storeExt hExt htbl) hcol'⟩
+    | s_tableDrop_ok hrV hev => exact ⟨ST, storeTyExt_refl ST, hwt, tableDrop_slush_typed hrV hev hsepU hnmU htbl⟩
   case t_tableRename_static =>
-    intro _ _ _ _ _ _ _ _ _ _ hsepS his hap htbl hold hnew ihTbl ihOld ihNew htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ _ hsepS his hap htbl hold hnew ihTbl ihOld ihNew htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_tableRename_tbl_step hst =>
-      exact .t_tableRename_static hsepS his hap (ihTbl rfl rfl rfl rfl hst) hold hnew
+      obtain ⟨ST', hExt, hwt', htbl'⟩ := ihTbl rfl rfl rfl rfl hst
+      exact ⟨ST', hExt, hwt', .t_tableRename_static hsepS his hap htbl' (hasType_storeExt hExt hold) (hasType_storeExt hExt hnew)⟩
     | s_tableRename_old_step _ hso =>
-      exact .t_tableRename_static hsepS his hap htbl (ihOld rfl rfl rfl rfl hso) hnew
+      obtain ⟨ST', hExt, hwt', hold'⟩ := ihOld rfl rfl rfl rfl hso
+      exact ⟨ST', hExt, hwt', .t_tableRename_static hsepS his hap (hasType_storeExt hExt htbl) hold' (hasType_storeExt hExt hnew)⟩
     | s_tableRename_new_step _ _ hsn =>
-      exact .t_tableRename_static hsepS his hap htbl hold (ihNew rfl rfl rfl rfl hsn)
+      obtain ⟨ST', hExt, hwt', hnew'⟩ := ihNew rfl rfl rfl rfl hsn
+      exact ⟨ST', hExt, hwt', .t_tableRename_static hsepS his hap (hasType_storeExt hExt htbl) (hasType_storeExt hExt hold) hnew'⟩
     | s_tableRename_ok hrV hev =>
-      exact tableRename_static_typed hrV hev hsepS his hap htbl hold hnew
+      exact ⟨ST, storeTyExt_refl ST, hwt, tableRename_static_typed hrV hev hsepS his hap htbl hold hnew⟩
   case t_tableRename_slush =>
-    intro _ _ _ _ _ _ _ _ hsepU hnmU htbl hold hnew ihTbl ihOld ihNew htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ hsepU hnmU htbl hold hnew ihTbl ihOld ihNew htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_tableRename_tbl_step hst =>
-      exact .t_tableRename_slush hsepU hnmU (ihTbl rfl rfl rfl rfl hst) hold hnew
+      obtain ⟨ST', hExt, hwt', htbl'⟩ := ihTbl rfl rfl rfl rfl hst
+      exact ⟨ST', hExt, hwt', .t_tableRename_slush hsepU hnmU htbl' (hasType_storeExt hExt hold) (hasType_storeExt hExt hnew)⟩
     | s_tableRename_old_step _ hso =>
-      exact .t_tableRename_slush hsepU hnmU htbl (ihOld rfl rfl rfl rfl hso) hnew
+      obtain ⟨ST', hExt, hwt', hold'⟩ := ihOld rfl rfl rfl rfl hso
+      exact ⟨ST', hExt, hwt', .t_tableRename_slush hsepU hnmU (hasType_storeExt hExt htbl) hold' (hasType_storeExt hExt hnew)⟩
     | s_tableRename_new_step _ _ hsn =>
-      exact .t_tableRename_slush hsepU hnmU htbl hold (ihNew rfl rfl rfl rfl hsn)
+      obtain ⟨ST', hExt, hwt', hnew'⟩ := ihNew rfl rfl rfl rfl hsn
+      exact ⟨ST', hExt, hwt', .t_tableRename_slush hsepU hnmU (hasType_storeExt hExt htbl) (hasType_storeExt hExt hold) hnew'⟩
     | s_tableRename_ok hrV hev =>
-      exact tableRename_slush_typed hrV hev hsepU hnmU htbl
+      exact ⟨ST, storeTyExt_refl ST, hwt, tableRename_slush_typed hrV hev hsepU hnmU htbl⟩
   case t_tableSelect_static =>
-    intro _ _ _ _ _ _ _ _ _ hsepS hne hpw hsel htbl hcols ihTbl ihCols htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ hsepS hne hpw hsel htbl hcols ihTbl ihCols htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_tableSelect_tbl_step hst =>
-      exact .t_tableSelect_static hsepS hne hpw hsel (ihTbl rfl rfl rfl rfl hst) hcols
+      obtain ⟨ST', hExt, hwt', htbl'⟩ := ihTbl rfl rfl rfl rfl hst
+      exact ⟨ST', hExt, hwt', .t_tableSelect_static hsepS hne hpw hsel htbl' (hasTypeSelectCols_storeExt hExt hcols)⟩
     | s_tableSelect_col_step _ _ hsc =>
-      exact .t_tableSelect_static hsepS (by simp) hpw hsel htbl (ihCols rfl rfl rfl rfl rfl hsc)
+      obtain ⟨ST', hExt, hwt', hcols'⟩ := ihCols rfl rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_tableSelect_static hsepS (by simp) hpw hsel (hasType_storeExt hExt htbl) hcols'⟩
     | s_tableSelect_ok hrV _ hev =>
-      exact tableSelect_static_typed hrV hev hsepS hne hpw hsel htbl hcols
+      exact ⟨ST, storeTyExt_refl ST, hwt, tableSelect_static_typed hrV hev hsepS hne hpw hsel htbl hcols⟩
   case t_tableSelect_slush =>
-    intro _ _ _ _ _ _ _ hne hsepU hnmU htbl hcols ihTbl ihCols htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ hne hsepU hnmU htbl hcols ihTbl ihCols htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_tableSelect_tbl_step hst =>
-      exact .t_tableSelect_slush hne hsepU hnmU (ihTbl rfl rfl rfl rfl hst) hcols
+      obtain ⟨ST', hExt, hwt', htbl'⟩ := ihTbl rfl rfl rfl rfl hst
+      exact ⟨ST', hExt, hwt', .t_tableSelect_slush hne hsepU hnmU htbl' (hasTypeArgs_storeExt hExt hcols)⟩
     | s_tableSelect_col_step _ _ hsc =>
-      exact .t_tableSelect_slush (by simp) hsepU hnmU htbl (by simpa using ihCols rfl rfl rfl rfl rfl hsc)
+      obtain ⟨ST', hExt, hwt', hcols'⟩ := ihCols rfl rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_tableSelect_slush (by simp) hsepU hnmU (hasType_storeExt hExt htbl) (by simpa using hcols')⟩
     | s_tableSelect_ok hrV _ hev =>
-      exact tableSelect_slush_typed hrV hev hsepU hnmU htbl
+      exact ⟨ST, storeTyExt_refl ST, hwt, tableSelect_slush_typed hrV hev hsepU hnmU htbl⟩
+  case t_refVal => intros; rename_i hs0; cases hs0
+  case t_allocRef =>
+    intro _ _ _ _ ty init hsepT hfT hnmT hinit ihInit htv hgk hgr hg _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_allocRef_step hsi =>
+      obtain ⟨ST', hExt, hwt', hinit'⟩ := ihInit rfl rfl rfl rfl hsi
+      exact ⟨ST', hExt, hwt', .t_allocRef hsepT hfT hnmT hinit'⟩
+    | s_allocRef_val hvVal =>
+      let ST' := ST ++ [.refTy ty]
+      have hExt : StoreTyExt ST ST' := storeTyExt_append ST [.refTy ty]
+      have hloc : ST'[σ.length]? = some (.refTy ty) := by
+        rw [← hwt.1]; exact getElem?_append_singleton_self ST (.refTy ty)
+      have hc0 : WellTypedCell Δ D ST' (.refTy ty) (.refCell (some init)) :=
+        .wt_ref_some hsepT hfT hnmT hvVal (hasType_storeExt hExt hinit)
+      exact ⟨ST', hExt, wellTypedStore_append hwt hc0, .t_refVal hloc hsepT hfT hnmT⟩
+  case t_allocUninit =>
+    intro _ _ _ _ ty hsepT hfT hnmT htv hgk hgr hg _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_allocUninit =>
+      let ST' := ST ++ [.refTy ty]
+      have hExt : StoreTyExt ST ST' := storeTyExt_append ST [.refTy ty]
+      have hloc : ST'[σ.length]? = some (.refTy ty) := by
+        rw [← hwt.1]; exact getElem?_append_singleton_self ST (.refTy ty)
+      have hc0 : WellTypedCell Δ D ST' (.refTy ty) (.refCell none) := .wt_ref_none hsepT hfT hnmT
+      exact ⟨ST', hExt, wellTypedStore_append hwt hc0, .t_refVal hloc hsepT hfT hnmT⟩
+  case t_deref =>
+    intro _ _ _ _ e ty he ihe htv hgk hgr hg _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_deref_step hse =>
+      obtain ⟨ST', hExt, hwt', he'⟩ := ihe rfl rfl rfl rfl hse
+      exact ⟨ST', hExt, hwt', .t_deref he'⟩
+    | s_deref_some hcell =>
+      have hfTy : freeFrom 0 0 0 ty = true := by simpa [freeFrom] using hasType_freeFrom he rfl
+      obtain ⟨_, t0, heq, hSTloc, hsub1, _⟩ := canonical_ref rfl he
+      cases heq
+      obtain ⟨cell, hσloc, hwtc⟩ := hwt.2 _ (.refTy t0) hSTloc
+      rw [hcell] at hσloc; cases hσloc
+      cases hwtc with
+      | wt_ref_some _ _ _ _ hvTy =>
+        exact ⟨ST, storeTyExt_refl ST, hwt, .t_subsumption hvTy hfTy hsub1⟩
+  case t_setRef =>
+    intro _ _ _ _ r v ty hr hv ihr ihv htv hgk hgr hg _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_setRef_ref_step hsr =>
+      obtain ⟨ST', hExt, hwt', hr'⟩ := ihr rfl rfl rfl rfl hsr
+      exact ⟨ST', hExt, hwt', .t_setRef hr' (hasType_storeExt hExt hv)⟩
+    | s_setRef_val_step _ hsv =>
+      obtain ⟨ST', hExt, hwt', hv'⟩ := ihv rfl rfl rfl rfl hsv
+      exact ⟨ST', hExt, hwt', .t_setRef (hasType_storeExt hExt hr) hv'⟩
+    | s_setRef_ok hcell hvVal =>
+      obtain ⟨_, t0, heq, hSTloc, _, hsub2⟩ := canonical_ref rfl hr
+      cases heq
+      obtain ⟨cell, hσloc, hwtc⟩ := hwt.2 _ (.refTy t0) hSTloc
+      rw [hcell] at hσloc; cases hσloc
+      cases hwtc with
+      | wt_ref_none hsep0 hf0 hnm0 =>
+        have hc' : WellTypedCell Δ D ST (.refTy t0) (.refCell (some v)) :=
+          .wt_ref_some hsep0 hf0 hnm0 hvVal (.t_subsumption hv hf0 hsub2)
+        exact ⟨ST, storeTyExt_refl ST, wellTypedStore_set hwt hSTloc hc', .t_lit_nothing⟩
+      | wt_ref_some hsep0 hf0 hnm0 _ _ =>
+        have hc' : WellTypedCell Δ D ST (.refTy t0) (.refCell (some v)) :=
+          .wt_ref_some hsep0 hf0 hnm0 hvVal (.t_subsumption hv hf0 hsub2)
+        exact ⟨ST, storeTyExt_refl ST, wellTypedStore_set hwt hSTloc hc', .t_lit_nothing⟩
+  case t_arrVal => intros; rename_i hs0; cases hs0
+  case t_rawArrayLit =>
+    intro _ _ _ _ elemTy elems hsepT hfT hnmT hargs ihArgs htv hgk hgr hg _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_rawArrayLit_elem_step _ hse =>
+      obtain ⟨ST', hExt, hwt', hargs'⟩ := ihArgs rfl rfl rfl rfl rfl hse
+      exact ⟨ST', hExt, hwt', .t_rawArrayLit hsepT hfT hnmT (by simpa using hargs')⟩
+    | s_rawArrayLit_alloc hvsVal =>
+      let ST' := ST ++ [.arrTy elemTy]
+      have hExt : StoreTyExt ST ST' := storeTyExt_append ST [.arrTy elemTy]
+      have hloc : ST'[σ.length]? = some (.arrTy elemTy) := by
+        rw [← hwt.1]; exact getElem?_append_singleton_self ST (.arrTy elemTy)
+      have hc0 : WellTypedCell Δ D ST' (.arrTy elemTy) (.arrCell elems) :=
+        .wt_arr hsepT hfT hnmT hvsVal (hasTypeArgs_storeExt hExt hargs)
+      exact ⟨ST', hExt, wellTypedStore_append hwt hc0, .t_arrVal hloc hsepT hfT hnmT⟩
+  case t_rawArrayOf =>
+    intro _ _ _ _ elemTy init count hsepT hfT hnmT hinit hcount ihI ihC htv hgk hgr hg _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_rawArrayOf_init_step hsi =>
+      obtain ⟨ST', hExt, hwt', hinit'⟩ := ihI rfl rfl rfl rfl hsi
+      exact ⟨ST', hExt, hwt', .t_rawArrayOf hsepT hfT hnmT hinit' (hasType_storeExt hExt hcount)⟩
+    | s_rawArrayOf_cnt_step _ hsc =>
+      obtain ⟨ST', hExt, hwt', hcount'⟩ := ihC rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_rawArrayOf hsepT hfT hnmT (hasType_storeExt hExt hinit) hcount'⟩
+    | s_rawArrayOf_ok hvVal _ =>
+      let ST' := ST ++ [.arrTy elemTy]
+      have hExt : StoreTyExt ST ST' := storeTyExt_append ST [.arrTy elemTy]
+      have hloc : ST'[σ.length]? = some (.arrTy elemTy) := by
+        rw [← hwt.1]; exact getElem?_append_singleton_self ST (.arrTy elemTy)
+      exact ⟨ST', hExt,
+        wellTypedStore_append hwt
+          (.wt_arr hsepT hfT hnmT (fun _ hx => isVal_replicate hvVal hx)
+            (hasTypeArgs_replicate (hasType_storeExt hExt hinit) _)),
+        .t_arrVal hloc hsepT hfT hnmT⟩
+  case t_rawArrayGet =>
+    intro _ _ _ _ arr idx elemTy harr hidx iha ihi htv hgk hgr hg _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_rawArrayGet_arr_step hsa =>
+      obtain ⟨ST', hExt, hwt', harr'⟩ := iha rfl rfl rfl rfl hsa
+      exact ⟨ST', hExt, hwt', .t_rawArrayGet harr' (hasType_storeExt hExt hidx)⟩
+    | s_rawArrayGet_idx_step _ hsi =>
+      obtain ⟨ST', hExt, hwt', hidx'⟩ := ihi rfl rfl rfl rfl hsi
+      exact ⟨ST', hExt, hwt', .t_rawArrayGet (hasType_storeExt hExt harr) hidx'⟩
+    | s_rawArrayGet_ok hcell hev =>
+      have hfElem : freeFrom 0 0 0 elemTy = true := by simpa [freeFrom] using hasType_freeFrom harr rfl
+      obtain ⟨_, t0, heq, hSTloc, hsub1, _⟩ := canonical_rawArray rfl harr
+      cases heq
+      obtain ⟨cell, hσloc, hwtc⟩ := hwt.2 _ (.arrTy t0) hSTloc
+      rw [hcell] at hσloc; cases hσloc
+      cases hwtc with
+      | wt_arr _ _ _ _ hvsTy =>
+        exact ⟨ST, storeTyExt_refl ST, hwt, .t_subsumption (evalRawArrayGet_typed hvsTy hev) hfElem hsub1⟩
+  case t_rawArraySet =>
+    intro _ _ _ _ arr idx val elemTy harr hidx hval iha ihi ihv htv hgk hgr hg _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_rawArraySet_arr_step hsa =>
+      obtain ⟨ST', hExt, hwt', harr'⟩ := iha rfl rfl rfl rfl hsa
+      exact ⟨ST', hExt, hwt', .t_rawArraySet harr' (hasType_storeExt hExt hidx) (hasType_storeExt hExt hval)⟩
+    | s_rawArraySet_idx_step _ hsi =>
+      obtain ⟨ST', hExt, hwt', hidx'⟩ := ihi rfl rfl rfl rfl hsi
+      exact ⟨ST', hExt, hwt', .t_rawArraySet (hasType_storeExt hExt harr) hidx' (hasType_storeExt hExt hval)⟩
+    | s_rawArraySet_val_step _ _ hsv =>
+      obtain ⟨ST', hExt, hwt', hval'⟩ := ihv rfl rfl rfl rfl hsv
+      exact ⟨ST', hExt, hwt', .t_rawArraySet (hasType_storeExt hExt harr) (hasType_storeExt hExt hidx) hval'⟩
+    | s_rawArraySet_ok hcell hvVal _ =>
+      obtain ⟨_, t0, heq, hSTloc, _, hsub2⟩ := canonical_rawArray rfl harr
+      cases heq
+      obtain ⟨cell, hσloc, hwtc⟩ := hwt.2 _ (.arrTy t0) hSTloc
+      rw [hcell] at hσloc; cases hσloc
+      cases hwtc with
+      | wt_arr hsep0 hf0 hnm0 hvsVal hvsTy =>
+        have hv0 : HasType Δ D ST 0 [] [] [] val t0 := .t_subsumption hval hf0 hsub2
+        exact ⟨ST, storeTyExt_refl ST,
+          wellTypedStore_set hwt hSTloc
+            (.wt_arr hsep0 hf0 hnm0 (isVal_list_set hvVal _ hvsVal) (hasTypeArgs_list_set hv0 _ hvsTy)),
+          harr⟩
+  case t_rawArrayLen =>
+    intro _ _ _ _ _ _ _ iha htv hgk hgr hg _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_rawArrayLen_step hsa =>
+      obtain ⟨ST', hExt, hwt', harr'⟩ := iha rfl rfl rfl rfl hsa
+      exact ⟨ST', hExt, hwt', .t_rawArrayLen harr'⟩
+    | s_rawArrayLen_ok _ => exact ⟨ST, storeTyExt_refl ST, hwt, .t_lit_num⟩
   case t_adtCtor =>
-    intro _ _ _ _ _ _ _ _ _ _ _ hadt hvar hlen hsepA hfA hnmA hargs ihArgs htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ _ _ hadt hvar hlen hsepA hfA hnmA hargs ihArgs htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_adtCtor_arg_step _ hsa =>
-      exact .t_adtCtor hadt hvar hlen hsepA hfA hnmA (ihArgs rfl rfl rfl rfl rfl hsa)
+      obtain ⟨ST', hExt, hwt', hargs'⟩ := ihArgs rfl rfl rfl rfl rfl hsa
+      exact ⟨ST', hExt, hwt', .t_adtCtor hadt hvar hlen hsepA hfA hnmA hargs'⟩
     | s_adtCtor_alloc _ =>
-      exact .t_adtCtor hadt hvar hlen hsepA hfA hnmA hargs
+      exact ⟨ST, storeTyExt_refl ST, hwt, .t_adtCtor hadt hvar hlen hsepA hfA hnmA hargs⟩
   case t_cases_exhaustive =>
-    intro _ _ _ _ adtId tyArgs retTy scrut branches adt hadt hlen hsepA hfA hnmA hsepR hfR hscrut hbrs hcov ihScrut _ htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ adtId tyArgs retTy scrut branches adt hadt hlen hsepA hfA hnmA hsepR hfR hscrut hbrs hcov ihScrut _ htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_cases_step hss =>
-      exact .t_cases_exhaustive hadt hlen hsepA hfA hnmA hsepR hfR (ihScrut rfl rfl rfl rfl hss) hbrs hcov
+      obtain ⟨ST', hExt, hwt', hscrut'⟩ := ihScrut rfl rfl rfl rfl hss
+      exact ⟨ST', hExt, hwt', .t_cases_exhaustive hadt hlen hsepA hfA hnmA hsepR hfR hscrut' (hasTypeBranches_storeExt hExt hbrs) hcov⟩
     | s_cases_match hvs hfind =>
       cases val_typing_inv (by simp [isVal, forall_to_isValList hvs]) hscrut with
       | cvi_adtCtor _ hadt0 hvar0 hlen0 hsepA0 _ hnmA0 hargs0 hsub =>
@@ -11268,13 +12089,16 @@ theorem preservation {Δ : Adts} {D : Defs} {alloc alloc' : Nat} {e e' : Expr} {
         rw [hvar0] at hvar1; cases hvar1
         obtain ⟨hfInst, hcovInst⟩ := instantiateVariantFields_cov hwfAdts (List.mem_of_getElem? hadt)
           (List.mem_of_getElem? hvar0) hlen0 hlen hsepA0 hsepA hnmA0 hnmA hfA hdas
-        exact typing_substList hwfAdts rfl (hasTypeArgs_cov hfInst hcovInst hargs0) (by simpa using hbody)
+        exact ⟨ST, storeTyExt_refl ST, hwt,
+          typing_substList hwfAdts rfl (hasTypeArgs_cov hfInst hcovInst hargs0) (by simpa using hbody)⟩
   case t_cases_else =>
-    intro _ _ _ _ adtId tyArgs retTy scrut branches elseE adt hadt hlen hsepA hfA hnmA hsepR hfR hscrut hbrs helse ihScrut _ _ htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ adtId tyArgs retTy scrut branches elseE adt hadt hlen hsepA hfA hnmA hsepR hfR hscrut hbrs helse ihScrut _ _ htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_cases_step hss =>
-      exact .t_cases_else hadt hlen hsepA hfA hnmA hsepR hfR (ihScrut rfl rfl rfl rfl hss) hbrs helse
+      obtain ⟨ST', hExt, hwt', hscrut'⟩ := ihScrut rfl rfl rfl rfl hss
+      exact ⟨ST', hExt, hwt', .t_cases_else hadt hlen hsepA hfA hnmA hsepR hfR hscrut'
+        (hasTypeBranches_storeExt hExt hbrs) (hasType_storeExt hExt helse)⟩
     | s_cases_match hvs hfind =>
       cases val_typing_inv (by simp [isVal, forall_to_isValList hvs]) hscrut with
       | cvi_adtCtor _ hadt0 hvar0 hlen0 hsepA0 _ hnmA0 hargs0 hsub =>
@@ -11284,37 +12108,46 @@ theorem preservation {Δ : Adts} {D : Defs} {alloc alloc' : Nat} {e e' : Expr} {
         rw [hvar0] at hvar1; cases hvar1
         obtain ⟨hfInst, hcovInst⟩ := instantiateVariantFields_cov hwfAdts (List.mem_of_getElem? hadt)
           (List.mem_of_getElem? hvar0) hlen0 hlen hsepA0 hsepA hnmA0 hnmA hfA hdas
-        exact typing_substList hwfAdts rfl (hasTypeArgs_cov hfInst hcovInst hargs0) (by simpa using hbody)
-    | s_cases_else _ _ => exact helse
+        exact ⟨ST, storeTyExt_refl ST, hwt,
+          typing_substList hwfAdts rfl (hasTypeArgs_cov hfInst hcovInst hargs0) (by simpa using hbody)⟩
+    | s_cases_else _ _ => exact ⟨ST, storeTyExt_refl ST, hwt, helse⟩
   case t_isAdt =>
-    intro _ _ _ _ _ _ hlt _ ihe htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ hlt _ ihe htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_isAdt_step hse => exact .t_isAdt hlt (ihe rfl rfl rfl rfl hse)
-    | s_isAdt_val _ => exact .t_lit_bool
+    | s_isAdt_step hse =>
+      obtain ⟨ST', hExt, hwt', he'⟩ := ihe rfl rfl rfl rfl hse
+      exact ⟨ST', hExt, hwt', .t_isAdt hlt he'⟩
+    | s_isAdt_val _ => exact ⟨ST, storeTyExt_refl ST, hwt, .t_lit_bool⟩
   case t_isVariant =>
-    intro _ _ _ _ _ _ _ _ hadt hlt _ ihe htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ hadt hlt _ ihe htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_isVariant_step hse => exact .t_isVariant hadt hlt (ihe rfl rfl rfl rfl hse)
-    | s_isVariant_val _ => exact .t_lit_bool
+    | s_isVariant_step hse =>
+      obtain ⟨ST', hExt, hwt', he'⟩ := ihe rfl rfl rfl rfl hse
+      exact ⟨ST', hExt, hwt', .t_isVariant hadt hlt he'⟩
+    | s_isVariant_val _ => exact ⟨ST, storeTyExt_refl ST, hwt, .t_lit_bool⟩
   case t_app =>
-    intro _ _ _ _ fn args paramTys retTy hfn hargs ihFn ihArgs htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ fn args paramTys retTy hfn hargs ihFn ihArgs htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     have hfRet : freeFrom 0 0 0 retTy = true := by
       have hf := hasType_freeFrom hfn rfl
       simp [freeFrom] at hf
       exact hf.2
     cases hs0 with
-    | s_app_fn_step hfs => exact .t_app (ihFn rfl rfl rfl rfl hfs) hargs
-    | s_app_arg_step _ _ hsa => exact .t_app hfn (ihArgs rfl rfl rfl rfl rfl hsa)
+    | s_app_fn_step hfs =>
+      obtain ⟨ST', hExt, hwt', hfn'⟩ := ihFn rfl rfl rfl rfl hfs
+      exact ⟨ST', hExt, hwt', .t_app hfn' (hasTypeArgs_storeExt hExt hargs)⟩
+    | s_app_arg_step _ _ hsa =>
+      obtain ⟨ST', hExt, hwt', hargs'⟩ := ihArgs rfl rfl rfl rfl rfl hsa
+      exact ⟨ST', hExt, hwt', .t_app (hasType_storeExt hExt hfn) hargs'⟩
     | s_app_lam _ _ =>
       cases val_typing_inv rfl hfn with
       | cvi_lam _ hfP hbody hsub =>
         obtain ⟨hcontra, hret, _⟩ := sepSub_arrow_inv hsub
-        exact .t_subsumption
+        exact ⟨ST, storeTyExt_refl ST, hwt, .t_subsumption
           (typing_substList hwfAdts rfl (hasTypeArgs_contra hfP hcontra hargs) (by simpa using hbody))
-          hfRet hret
+          hfRet hret⟩
     | s_app_recLam _ _ hsig' hbody_get hpLen _ =>
       cases val_typing_inv rfl hfn with
       | cvi_recLam hlen0 hsig0 hsepSig hfSig _ hfRes happ hbodies hsub =>
@@ -11328,153 +12161,176 @@ theorem preservation {Δ : Adts} {D : Defs} {alloc alloc' : Nat} {e e' : Expr} {
         have hfPs' : freeFromList 0 0 0 ps' = true := by simp [freeFrom] at hfRes; exact hfRes.1
         have hvsTyped := hasTypeArgs_contra hfPs' hcontra hargs
         have hrecTyped := mkRecLams_typed (Γ := []) hlen0 hsepSig hfSig (by simpa using hbodies)
-        exact .t_subsumption
+        exact ⟨ST, storeTyExt_refl ST, hwt, .t_subsumption
           (typing_substList hwfAdts rfl (hasTypeArgs_append hvsTyped hrecTyped) (by simpa using hpolyBody))
-          hfRet hret
+          hfRet hret⟩
   case t_primApp =>
-    intro _ _ _ _ p args paramTys retTy hδ hargs ihArgs htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ p args paramTys retTy hδ hargs ihArgs htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_prim_arg_step _ hsa => exact .t_primApp hδ (ihArgs rfl rfl rfl rfl rfl hsa)
+    | s_prim_arg_step _ hsa =>
+      obtain ⟨ST', hExt, hwt', hargs'⟩ := ihArgs rfl rfl rfl rfl rfl hsa
+      exact ⟨ST', hExt, hwt', .t_primApp hδ hargs'⟩
     | s_prim_ok hvs hok =>
-      obtain ⟨res, hres, hvalid⟩ := δ_sound p hδ hvs hargs
+      obtain ⟨res, hres, hvalid⟩ := δ_sound (σ := σ) p hδ hvs hargs
       rw [hok] at hres; cases hres
-      exact (hvalid _ rfl).2
+      exact ⟨ST, storeTyExt_refl ST, hwt, (hvalid _ rfl).2⟩
   case t_let =>
-    intro _ _ _ _ _ _ _ _ hsepT hfT hval hbody ihVal _ htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ hsepT hfT hval hbody ihVal _ htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_let_step hsv => exact .t_let hsepT hfT (ihVal rfl rfl rfl rfl hsv) hbody
-    | s_let_val _ => exact typing_substList hwfAdts rfl (.cons hval .nil) hbody
+    | s_let_step hsv =>
+      obtain ⟨ST', hExt, hwt', hval'⟩ := ihVal rfl rfl rfl rfl hsv
+      exact ⟨ST', hExt, hwt', .t_let hsepT hfT hval' (hasType_storeExt hExt hbody)⟩
+    | s_let_val _ => exact ⟨ST, storeTyExt_refl ST, hwt, typing_substList hwfAdts rfl (.cons hval .nil) hbody⟩
   case t_if =>
-    intro _ _ _ _ _ _ _ _ _ htBr heBr ihCond _ _ htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ htBr heBr ihCond _ _ htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_if_step hsc => exact .t_if (ihCond rfl rfl rfl rfl hsc) htBr heBr
-    | s_if_true => exact htBr
-    | s_if_false => exact heBr
+    | s_if_step hsc =>
+      obtain ⟨ST', hExt, hwt', hc'⟩ := ihCond rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_if hc' (hasType_storeExt hExt htBr) (hasType_storeExt hExt heBr)⟩
+    | s_if_true => exact ⟨ST, storeTyExt_refl ST, hwt, htBr⟩
+    | s_if_false => exact ⟨ST, storeTyExt_refl ST, hwt, heBr⟩
   case t_seq =>
-    intro _ _ _ _ _ _ _ _ _ he2 ih1 _ htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ he2 ih1 _ htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_seq_step hs1 => exact .t_seq (ih1 rfl rfl rfl rfl hs1) he2
-    | s_seq_val _ => exact he2
+    | s_seq_step hs1 =>
+      obtain ⟨ST', hExt, hwt', he1'⟩ := ih1 rfl rfl rfl rfl hs1
+      exact ⟨ST', hExt, hwt', .t_seq he1' (hasType_storeExt hExt he2)⟩
+    | s_seq_val _ => exact ⟨ST, storeTyExt_refl ST, hwt, he2⟩
   case t_sub =>
-    intro _ _ _ _ _ _ _ he hfT hsub ih htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ he hfT hsub ih htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_sub_step hse => exact .t_sub (ih rfl rfl rfl rfl hse) hfT hsub
-    | s_sub_val _ => exact .t_subsumption he hfT hsub
+    | s_sub_step hse =>
+      obtain ⟨ST', hExt, hwt', he'⟩ := ih rfl rfl rfl rfl hse
+      exact ⟨ST', hExt, hwt', .t_sub he' hfT hsub⟩
+    | s_sub_val _ => exact ⟨ST, storeTyExt_refl ST, hwt, .t_subsumption he hfT hsub⟩
   case t_raise =>
-    intro _ _ _ _ _ _ ih htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ ih htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
-    | s_raise_step hse => exact .t_raise (ih rfl rfl rfl rfl hse)
+    | s_raise_step hse =>
+      obtain ⟨ST', hExt, hwt', he'⟩ := ih rfl rfl rfl rfl hse
+      exact ⟨ST', hExt, hwt', .t_raise he'⟩
   case t_subsumption =>
-    intro _ _ _ _ _ _ _ _ hfT hsub ih htv hgk hgr hg _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ hfT hsub ih htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
-    exact .t_subsumption (ih rfl rfl rfl rfl hs0) hfT hsub
+    obtain ⟨ST', hExt, hwt', he'⟩ := ih rfl rfl rfl rfl hs0
+    exact ⟨ST', hExt, hwt', .t_subsumption he' hfT hsub⟩
   case nil =>
     intros; rename_i vs _ _ _ heq _
     cases vs <;> cases heq
   case cons =>
-    intro _ _ _ _ _ _ _ _ he hes ihe ihes htv hgk hgr hg _ _ vs _ _ _ heq hs0
+    intro _ _ _ _ _ _ _ _ he hes ihe ihes htv hgk hgr hg _ _ _ vs _ _ _ heq hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases vs with
     | nil =>
       simp at heq; obtain ⟨rfl, rfl⟩ := heq
-      exact .cons (ihe rfl rfl rfl rfl hs0) hes
+      obtain ⟨ST', hExt, hwt', he'⟩ := ihe rfl rfl rfl rfl hs0
+      exact ⟨ST', hExt, hwt', .cons he' (hasTypeArgs_storeExt hExt hes)⟩
     | cons _ vs' =>
       simp at heq; obtain ⟨rfl, heq'⟩ := heq
-      exact .cons he (ihes rfl rfl rfl rfl heq' hs0)
+      obtain ⟨ST', hExt, hwt', hes'⟩ := ihes rfl rfl rfl rfl heq' hs0
+      exact ⟨ST', hExt, hwt', .cons (hasType_storeExt hExt he) hes'⟩
   case nil =>
     intros; rename_i vfs _ _ _ _ heq _
     cases vfs <;> cases heq
   case cons =>
-    intro _ _ _ _ _ _ _ _ _ he hfs ihe ihfs htv hgk hgr hg _ _ vfs _ _ _ _ heq hs0
+    intro _ _ _ _ _ _ _ _ _ he hfs ihe ihfs htv hgk hgr hg _ _ _ vfs _ _ _ _ heq hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases vfs with
     | nil =>
       simp at heq; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := heq
-      exact .cons (ihe rfl rfl rfl rfl hs0) hfs
+      obtain ⟨ST', hExt, hwt', he'⟩ := ihe rfl rfl rfl rfl hs0
+      exact ⟨ST', hExt, hwt', .cons he' (hasTypeFields_storeExt hExt hfs)⟩
     | cons _ vfs' =>
       simp at heq; obtain ⟨rfl, heq'⟩ := heq
-      exact .cons he (ihfs rfl rfl rfl rfl heq' hs0)
+      obtain ⟨ST', hExt, hwt', hfs'⟩ := ihfs rfl rfl rfl rfl heq' hs0
+      exact ⟨ST', hExt, hwt', .cons (hasType_storeExt hExt he) hfs'⟩
   case nil =>
     intros; rename_i vrows _ _ _ _ _ heq _
     cases vrows <;> cases heq
   case cons =>
-    intro _ _ _ _ _ _ _ hr hrs ihr ihrs htv hgk hgr hg _ _ vrows _ _ _ _ _ heq hs0
+    intro _ _ _ _ _ _ _ hr hrs ihr ihrs htv hgk hgr hg _ _ _ vrows _ _ _ _ _ heq hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases vrows with
     | nil =>
       simp at heq; obtain ⟨rfl, rfl⟩ := heq
-      exact .cons (ihr rfl rfl rfl rfl rfl hs0) hrs
+      obtain ⟨ST', hExt, hwt', hr'⟩ := ihr rfl rfl rfl rfl rfl hs0
+      exact ⟨ST', hExt, hwt', .cons hr' (hasTypeRows_storeExt hExt hrs)⟩
     | cons _ vrows' =>
       simp at heq; obtain ⟨rfl, heq'⟩ := heq
-      exact .cons hr (ihrs rfl rfl rfl rfl heq' hs0)
+      obtain ⟨ST', hExt, hwt', hrs'⟩ := ihrs rfl rfl rfl rfl heq' hs0
+      exact ⟨ST', hExt, hwt', .cons (hasTypeArgs_storeExt hExt hr) hrs'⟩
   case nil =>
     intros; rename_i vs _ _ _ heq _
     cases vs <;> cases heq
   case cons =>
-    intro _ _ _ _ _ _ _ _ he hes ihe ihes htv hgk hgr hg _ _ vs _ _ _ heq hs0
+    intro _ _ _ _ _ _ _ _ he hes ihe ihes htv hgk hgr hg _ _ _ vs _ _ _ heq hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases vs with
     | nil =>
       simp at heq; obtain ⟨rfl, rfl⟩ := heq
-      exact .cons (ihe rfl rfl rfl rfl hs0) hes
+      obtain ⟨ST', hExt, hwt', he'⟩ := ihe rfl rfl rfl rfl hs0
+      exact ⟨ST', hExt, hwt', .cons he' (hasTypeSelectCols_storeExt hExt hes)⟩
     | cons _ vs' =>
       simp at heq; obtain ⟨rfl, heq'⟩ := heq
-      exact .cons he (ihes rfl rfl rfl rfl heq' hs0)
+      obtain ⟨ST', hExt, hwt', hes'⟩ := ihes rfl rfl rfl rfl heq' hs0
+      exact ⟨ST', hExt, hwt', .cons (hasType_storeExt hExt he) hes'⟩
   case nil => intros; trivial
   case cons => intros; trivial
   case nil => intros; trivial
   case cons => intros; trivial
   exact h
 
-theorem progress {Δ : Adts} {D : Defs} (alloc : Nat) {e : Expr} {T : Ty}
+set_option maxHeartbeats 800000 in
+theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat) {e : Expr} {T : Ty}
     (hwfAdts : WfAdts Δ) (hwfDefs : WfDefs Δ D)
-    (ht : HasType Δ D 0 [] [] [] e T) :
-    isVal e = true ∨ ∃ alloc' out, Step Δ D alloc e alloc' out := by
+    (hwt : WellTypedStore Δ D ST σ)
+    (ht : HasType Δ D ST 0 [] [] [] e T) :
+    isVal e = true ∨ ∃ σ' alloc' out, Step Δ D σ alloc e σ' alloc' out := by
   have _ := hwfAdts
   have _ := hwfDefs
   suffices hmain : ∀ {tvars ΓK ΓR Γ e0 U},
-      HasType Δ D tvars ΓK ΓR Γ e0 U →
+      HasType Δ D ST tvars ΓK ΓR Γ e0 U →
       tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
-      isVal e0 = true ∨ ∃ alloc' out, Step Δ D alloc e0 alloc' out from
+      isVal e0 = true ∨ ∃ σ' alloc' out, Step Δ D σ alloc e0 σ' alloc' out from
     hmain ht rfl rfl rfl rfl
   intro tvars ΓK ΓR Γ e0 U h
-  have hrec := @HasType.rec Δ D
+  have hrec := @HasType.rec Δ D ST
     (fun tvars ΓK ΓR Γ e0 _ _ =>
       tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
-      isVal e0 = true ∨ ∃ alloc' out, Step Δ D alloc e0 alloc' out)
+      isVal e0 = true ∨ ∃ σ' alloc' out, Step Δ D σ alloc e0 σ' alloc' out)
     (fun tvars ΓK ΓR Γ args _ _ =>
       tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
       (∀ v ∈ args, isVal v = true) ∨
-      ∃ alloc' vs e1 rest out, args = vs ++ e1 :: rest ∧ (∀ v ∈ vs, isVal v = true) ∧ Step Δ D alloc e1 alloc' out)
+      ∃ σ' alloc' vs e1 rest out, args = vs ++ e1 :: rest ∧ (∀ v ∈ vs, isVal v = true) ∧ Step Δ D σ alloc e1 σ' alloc' out)
     (fun tvars ΓK ΓR Γ fs _ _ =>
       tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
       (∀ p ∈ fs, isVal p.2 = true) ∨
-      ∃ alloc' vfs k e1 rest out, fs = vfs ++ (k, e1) :: rest ∧ (∀ p ∈ vfs, isVal p.2 = true) ∧ Step Δ D alloc e1 alloc' out)
+      ∃ σ' alloc' vfs k e1 rest out, fs = vfs ++ (k, e1) :: rest ∧ (∀ p ∈ vfs, isVal p.2 = true) ∧ Step Δ D σ alloc e1 σ' alloc' out)
     (fun tvars ΓK ΓR Γ rows _ _ =>
       tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) ∨
-      ∃ alloc' vrows vs e1 restCells restRows out,
+      ∃ σ' alloc' vrows vs e1 restCells restRows out,
         rows = vrows ++ (vs ++ e1 :: restCells) :: restRows ∧
         (∀ r ∈ vrows, ∀ v ∈ r, isVal v = true) ∧
         (∀ v ∈ vs, isVal v = true) ∧
-        Step Δ D alloc e1 alloc' out)
+        Step Δ D σ alloc e1 σ' alloc' out)
     (fun tvars ΓK ΓR Γ es _ _ =>
       tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
       (∀ v ∈ es, isVal v = true) ∨
-      ∃ alloc' vs e1 rest out, es = vs ++ e1 :: rest ∧ (∀ v ∈ vs, isVal v = true) ∧ Step Δ D alloc e1 alloc' out)
+      ∃ σ' alloc' vs e1 rest out, es = vs ++ e1 :: rest ∧ (∀ v ∈ vs, isVal v = true) ∧ Step Δ D σ alloc e1 σ' alloc' out)
     (fun _ _ _ _ _ _ _ => True)
     (fun _ _ _ _ _ _ _ _ _ => True)
   apply hrec
   case t_bvar =>
     intro _ _ _ _ _ _ hi _ _ _ hg; subst hg; simp at hi
   case t_gvar =>
-    intro _ _ _ _ _ d hd _ _ _ _ _ _; exact Or.inr ⟨alloc, .step d.body, .s_gvar hd⟩
+    intro _ _ _ _ _ d hd _ _ _ _ _ _; exact Or.inr ⟨σ, alloc, .step d.body, .s_gvar hd⟩
   case t_lit_num => intros; exact Or.inl rfl
   case t_lit_str => intros; exact Or.inl rfl
   case t_lit_bool => intros; exact Or.inl rfl
@@ -11483,72 +12339,72 @@ theorem progress {Δ : Adts} {D : Defs} (alloc : Nat) {e : Expr} {T : Ty}
   case t_recLam => intros; exact Or.inl rfl
   case t_letrec =>
     intro _ _ _ _ sig bodies body _ _ _ _ _ _ _ _ _ _ _ _
-    exact Or.inr ⟨alloc, .step (substList Δ (mkRecLams sig bodies) body), .s_letrec⟩
+    exact Or.inr ⟨σ, alloc, .step (substList Δ (mkRecLams sig bodies) body), .s_letrec⟩
   case t_methVal => intros; exact Or.inl rfl
   case t_tyLam => intros; exact Or.inl rfl
   case t_tyApp =>
     intro _ _ _ _ e _ argTy he _ _ _ ihe htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihe rfl rfl rfl rfl with hve | ⟨alloc', outE, hsE⟩
+    rcases ihe rfl rfl rfl rfl with hve | ⟨σ', alloc', outE, hsE⟩
     · rcases canonical_forall hve he with ⟨body, rfl⟩ | ⟨sig, bodies, idx, pArgs, pbs, ps, rt, rfl, hsig, hlt⟩
-      · exact Or.inr ⟨alloc, .step (substTyExpr0 argTy body), .s_tyApp_tyLam⟩
-      · exact Or.inr ⟨alloc, .step (.recLam sig bodies idx (pArgs ++ [.ty argTy])), .s_tyApp_recLam hsig hlt⟩
+      · exact Or.inr ⟨σ, alloc, .step (substTyExpr0 argTy body), .s_tyApp_tyLam⟩
+      · exact Or.inr ⟨σ, alloc, .step (.recLam sig bodies idx (pArgs ++ [.ty argTy])), .s_tyApp_recLam hsig hlt⟩
     · cases outE with
-      | step e' => exact Or.inr ⟨alloc', .step (.tyApp e' argTy), .s_tyApp_step hsE⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tyApp_err hsE⟩
+      | step e' => exact Or.inr ⟨σ', alloc', .step (.tyApp e' argTy), .s_tyApp_step hsE⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tyApp_err hsE⟩
   case t_keyLam => intros; exact Or.inl rfl
   case t_keyApp =>
     intro _ _ _ _ e _ _ k he _ _ ihe htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihe rfl rfl rfl rfl with hve | ⟨alloc', outE, hsE⟩
+    rcases ihe rfl rfl rfl rfl with hve | ⟨σ', alloc', outE, hsE⟩
     · rcases canonical_forallKey hve he with ⟨av, body, rfl⟩ | ⟨sig, bodies, idx, pArgs, pbs, ps, rt, rfl, hsig, hlt⟩
-      · exact Or.inr ⟨alloc, .step (substKeyExpr0 k body), .s_keyApp_keyLam⟩
-      · exact Or.inr ⟨alloc, .step (.recLam sig bodies idx (pArgs ++ [.key k])), .s_keyApp_recLam hsig hlt⟩
+      · exact Or.inr ⟨σ, alloc, .step (substKeyExpr0 k body), .s_keyApp_keyLam⟩
+      · exact Or.inr ⟨σ, alloc, .step (.recLam sig bodies idx (pArgs ++ [.key k])), .s_keyApp_recLam hsig hlt⟩
     · cases outE with
-      | step e' => exact Or.inr ⟨alloc', .step (.keyApp e' k), .s_keyApp_step hsE⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_keyApp_err hsE⟩
+      | step e' => exact Or.inr ⟨σ', alloc', .step (.keyApp e' k), .s_keyApp_step hsE⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_keyApp_err hsE⟩
   case t_rowLam => intros; exact Or.inl rfl
   case t_rowApp =>
     intro _ _ _ _ e _ _ sch he _ _ _ _ ihe htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihe rfl rfl rfl rfl with hve | ⟨alloc', outE, hsE⟩
+    rcases ihe rfl rfl rfl rfl with hve | ⟨σ', alloc', outE, hsE⟩
     · rcases canonical_forallRow hve he with ⟨av, body, rfl⟩ | ⟨sig, bodies, idx, pArgs, pbs, ps, rt, rfl, hsig, hlt⟩
-      · exact Or.inr ⟨alloc, .step (substRowExpr0 sch body), .s_rowApp_rowLam⟩
-      · exact Or.inr ⟨alloc, .step (.recLam sig bodies idx (pArgs ++ [.row sch])), .s_rowApp_recLam hsig hlt⟩
+      · exact Or.inr ⟨σ, alloc, .step (substRowExpr0 sch body), .s_rowApp_rowLam⟩
+      · exact Or.inr ⟨σ, alloc, .step (.recLam sig bodies idx (pArgs ++ [.row sch])), .s_rowApp_recLam hsig hlt⟩
     · cases outE with
-      | step e' => exact Or.inr ⟨alloc', .step (.rowApp e' sch), .s_rowApp_step hsE⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_rowApp_err hsE⟩
+      | step e' => exact Or.inr ⟨σ', alloc', .step (.rowApp e' sch), .s_rowApp_step hsE⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowApp_err hsE⟩
   case t_fold =>
     intro _ _ _ _ body e _ _ _ ihe htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihe rfl rfl rfl rfl with hve | ⟨alloc', outE, hsE⟩
+    rcases ihe rfl rfl rfl rfl with hve | ⟨σ', alloc', outE, hsE⟩
     · exact Or.inl (by simp [isVal, hve])
     · cases outE with
-      | step e' => exact Or.inr ⟨alloc', .step (.fold (.mu body) e'), .s_fold_step hsE⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_fold_err hsE⟩
+      | step e' => exact Or.inr ⟨σ', alloc', .step (.fold (.mu body) e'), .s_fold_step hsE⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_fold_err hsE⟩
   case t_unfold =>
     intro _ _ _ _ _ e he ihe htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihe rfl rfl rfl rfl with hve | ⟨alloc', outE, hsE⟩
+    rcases ihe rfl rfl rfl rfl with hve | ⟨σ', alloc', outE, hsE⟩
     · obtain ⟨muTy, inner, rfl, hvIn⟩ := canonical_mu hve he
-      exact Or.inr ⟨alloc, .step inner, .s_unfold_val hvIn⟩
+      exact Or.inr ⟨σ, alloc, .step inner, .s_unfold_val hvIn⟩
     · cases outE with
-      | step e' => exact Or.inr ⟨alloc', .step (.unfold e'), .s_unfold_step hsE⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_unfold_err hsE⟩
+      | step e' => exact Or.inr ⟨σ', alloc', .step (.unfold e'), .s_unfold_step hsE⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_unfold_err hsE⟩
   case t_tuple =>
     intro _ _ _ _ optId es _ _ ihArgs htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihArgs rfl rfl rfl rfl with hvEs | ⟨alloc', vs, e1, rest, outE, rfl, hvs, hsE⟩
+    rcases ihArgs rfl rfl rfl rfl with hvEs | ⟨σ', alloc', vs, e1, rest, outE, rfl, hvs, hsE⟩
     · cases optId with
-      | none => exact Or.inr ⟨alloc + 1, .step (.tuple (some alloc) es), .s_tuple_alloc hvEs⟩
+      | none => exact Or.inr ⟨σ, alloc + 1, .step (.tuple (some alloc) es), .s_tuple_alloc hvEs⟩
       | some _ => exact Or.inl (by simp [isVal, forall_to_isValList hvEs])
     · cases outE with
-      | step e' => exact Or.inr ⟨alloc', .step (.tuple optId (vs ++ e' :: rest)), .s_tuple_elem_step hvs hsE⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tuple_elem_err hvs hsE⟩
+      | step e' => exact Or.inr ⟨σ', alloc', .step (.tuple optId (vs ++ e' :: rest)), .s_tuple_elem_step hvs hsE⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tuple_elem_err hvs hsE⟩
   case t_tupleGet =>
     intro _ _ _ _ e idx ts t he hget ihe htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihe rfl rfl rfl rfl with hve | ⟨alloc', outE, hsE⟩
+    rcases ihe rfl rfl rfl rfl with hve | ⟨σ', alloc', outE, hsE⟩
     · obtain ⟨id, vs, rfl, hvs, hlen⟩ := canonical_tuple hve he
       have hltTs : idx < ts.length := by
         cases hlt : decide (idx < ts.length) with
@@ -11557,454 +12413,454 @@ theorem progress {Δ : Adts} {D : Defs} (alloc : Nat) {e : Expr} {T : Ty}
           have hge := Nat.le_of_not_lt (of_decide_eq_false hlt)
           rw [List.getElem?_eq_none hge] at hget; cases hget
       have hltVs : idx < vs.length := hlen ▸ hltTs
-      exact Or.inr ⟨alloc, .step vs[idx], .s_tupleGet_val hvs (List.getElem?_eq_getElem hltVs)⟩
+      exact Or.inr ⟨σ, alloc, .step vs[idx], .s_tupleGet_val hvs (List.getElem?_eq_getElem hltVs)⟩
     · cases outE with
-      | step e' => exact Or.inr ⟨alloc', .step (.tupleGet e' idx), .s_tupleGet_step hsE⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tupleGet_err hsE⟩
+      | step e' => exact Or.inr ⟨σ', alloc', .step (.tupleGet e' idx), .s_tupleGet_step hsE⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tupleGet_err hsE⟩
   case t_record =>
     intro _ _ _ _ optId fs _ _ _ ihFs htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihFs rfl rfl rfl rfl with hvFs | ⟨alloc', vfs, fk, e1, rest, outE, rfl, hvfs, hsE⟩
+    rcases ihFs rfl rfl rfl rfl with hvFs | ⟨σ', alloc', vfs, fk, e1, rest, outE, rfl, hvfs, hsE⟩
     · cases optId with
-      | none => exact Or.inr ⟨alloc + 1, .step (.record (some alloc) fs), .s_record_alloc hvFs⟩
+      | none => exact Or.inr ⟨σ, alloc + 1, .step (.record (some alloc) fs), .s_record_alloc hvFs⟩
       | some _ => exact Or.inl (by simp [isVal, forall_to_isValFields hvFs])
     · cases outE with
-      | step e' => exact Or.inr ⟨alloc', .step (.record optId (vfs ++ (fk, e') :: rest)), .s_record_field_step hvfs hsE⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_record_field_err hvfs hsE⟩
+      | step e' => exact Or.inr ⟨σ', alloc', .step (.record optId (vfs ++ (fk, e') :: rest)), .s_record_field_step hvfs hsE⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_record_field_err hvfs hsE⟩
   case t_getField =>
     intro _ _ _ _ e k _ _ he _ _ ihe htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihe rfl rfl rfl rfl with hve | ⟨alloc', outE, hsE⟩
+    rcases ihe rfl rfl rfl rfl with hve | ⟨σ', alloc', outE, hsE⟩
     · obtain ⟨id, vfs, rfl, hvf⟩ := canonical_record hve he
       have hvfs := isValFields_to_forall_val hvf
       cases hlkv : lookupFieldExpr vfs k with
-      | none => exact Or.inr ⟨alloc, .err .fieldNotFound, .s_getField_missing hvfs hlkv⟩
+      | none => exact Or.inr ⟨σ, alloc, .err .fieldNotFound, .s_getField_missing hvfs hlkv⟩
       | some fv =>
         by_cases hmv : ∃ s ps b, fv = .methVal s ps b
         · obtain ⟨s, ps, b, rfl⟩ := hmv
-          exact Or.inr ⟨alloc, .step (bindMethodSelf Δ D (.record (some id) vfs) s ps b), .s_getField_meth hvfs hlkv⟩
-        · exact Or.inr ⟨alloc, .step fv, .s_getField_val hvfs hlkv (fun s ps b hm => hmv ⟨s, ps, b, hm⟩)⟩
+          exact Or.inr ⟨σ, alloc, .step (bindMethodSelf Δ D (.record (some id) vfs) s ps b), .s_getField_meth hvfs hlkv⟩
+        · exact Or.inr ⟨σ, alloc, .step fv, .s_getField_val hvfs hlkv (fun s ps b hm => hmv ⟨s, ps, b, hm⟩)⟩
     · cases outE with
-      | step e' => exact Or.inr ⟨alloc', .step (.getField e' k), .s_getField_step hsE⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_getField_err hsE⟩
+      | step e' => exact Or.inr ⟨σ', alloc', .step (.getField e' k), .s_getField_step hsE⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_getField_err hsE⟩
   case t_recExtend_rec =>
     intro _ _ _ _ base updates _ _ _ _ hbase _ ihBase ihUpds htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihBase rfl rfl rfl rfl with hvB | ⟨alloc', outB, hsB⟩
-    · rcases ihUpds rfl rfl rfl rfl with hvU | ⟨alloc', uvs, uk, e1, rest, outU, rfl, huvs, hsU⟩
+    rcases ihBase rfl rfl rfl rfl with hvB | ⟨σ', alloc', outB, hsB⟩
+    · rcases ihUpds rfl rfl rfl rfl with hvU | ⟨σ', alloc', uvs, uk, e1, rest, outU, rfl, huvs, hsU⟩
       · obtain ⟨id, vfs, rfl, hvf⟩ := canonical_record hvB hbase
-        exact Or.inr ⟨alloc + 1, .step (.record (some alloc) (mergeRecExtend Δ D (.record (some id) vfs) vfs updates)),
+        exact Or.inr ⟨σ, alloc + 1, .step (.record (some alloc) (mergeRecExtend Δ D (.record (some id) vfs) vfs updates)),
           .s_recExtend_val (isValFields_to_forall_val hvf) hvU⟩
       · cases outU with
-        | step e' => exact Or.inr ⟨alloc', .step (.recExtend base (uvs ++ (uk, e') :: rest)), .s_recExtend_upd_step hvB huvs hsU⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_recExtend_upd_err hvB huvs hsU⟩
+        | step e' => exact Or.inr ⟨σ', alloc', .step (.recExtend base (uvs ++ (uk, e') :: rest)), .s_recExtend_upd_step hvB huvs hsU⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_recExtend_upd_err hvB huvs hsU⟩
     · cases outB with
-      | step b' => exact Or.inr ⟨alloc', .step (.recExtend b' updates), .s_recExtend_base_step hsB⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_recExtend_base_err hsB⟩
+      | step b' => exact Or.inr ⟨σ', alloc', .step (.recExtend b' updates), .s_recExtend_base_step hsB⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_recExtend_base_err hsB⟩
   case t_recExtend_open =>
     intro _ _ _ _ base updates _ _ _ _ _ _ _ _ _ hbase _ ihBase ihUpds htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihBase rfl rfl rfl rfl with hvB | ⟨alloc', outB, hsB⟩
-    · rcases ihUpds rfl rfl rfl rfl with hvU | ⟨alloc', uvs, uk, e1, rest, outU, rfl, huvs, hsU⟩
+    rcases ihBase rfl rfl rfl rfl with hvB | ⟨σ', alloc', outB, hsB⟩
+    · rcases ihUpds rfl rfl rfl rfl with hvU | ⟨σ', alloc', uvs, uk, e1, rest, outU, rfl, huvs, hsU⟩
       · obtain ⟨id, vfs, rfl, hvf⟩ := canonical_openRec hvB hbase
-        exact Or.inr ⟨alloc + 1, .step (.record (some alloc) (mergeRecExtend Δ D (.record (some id) vfs) vfs updates)),
+        exact Or.inr ⟨σ, alloc + 1, .step (.record (some alloc) (mergeRecExtend Δ D (.record (some id) vfs) vfs updates)),
           .s_recExtend_val (isValFields_to_forall_val hvf) hvU⟩
       · cases outU with
-        | step e' => exact Or.inr ⟨alloc', .step (.recExtend base (uvs ++ (uk, e') :: rest)), .s_recExtend_upd_step hvB huvs hsU⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_recExtend_upd_err hvB huvs hsU⟩
+        | step e' => exact Or.inr ⟨σ', alloc', .step (.recExtend base (uvs ++ (uk, e') :: rest)), .s_recExtend_upd_step hvB huvs hsU⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_recExtend_upd_err hvB huvs hsU⟩
     · cases outB with
-      | step b' => exact Or.inr ⟨alloc', .step (.recExtend b' updates), .s_recExtend_base_step hsB⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_recExtend_base_err hsB⟩
+      | step b' => exact Or.inr ⟨σ', alloc', .step (.recExtend b' updates), .s_recExtend_base_step hsB⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_recExtend_base_err hsB⟩
   case t_rowLit =>
     intro _ _ _ _ optId fs _ _ _ _ ihFs htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihFs rfl rfl rfl rfl with hvFs | ⟨alloc', vfs, fk, e1, rest, outE, rfl, hvfs, hsE⟩
+    rcases ihFs rfl rfl rfl rfl with hvFs | ⟨σ', alloc', vfs, fk, e1, rest, outE, rfl, hvfs, hsE⟩
     · cases optId with
-      | none => exact Or.inr ⟨alloc + 1, .step (.rowLit (some alloc) fs), .s_rowLit_alloc hvFs⟩
+      | none => exact Or.inr ⟨σ, alloc + 1, .step (.rowLit (some alloc) fs), .s_rowLit_alloc hvFs⟩
       | some _ => exact Or.inl (by simp [isVal, forall_to_isValFields hvFs])
     · cases outE with
-      | step e' => exact Or.inr ⟨alloc', .step (.rowLit optId (vfs ++ (fk, e') :: rest)), .s_rowLit_field_step hvfs hsE⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_rowLit_field_err hvfs hsE⟩
+      | step e' => exact Or.inr ⟨σ', alloc', .step (.rowLit optId (vfs ++ (fk, e') :: rest)), .s_rowLit_field_step hvfs hsE⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowLit_field_err hvfs hsE⟩
   case t_rowLit1_static =>
     intro _ _ _ _ col val _ _ _ hcol _ ihCol ihVal htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihCol rfl rfl rfl rfl with hvC | ⟨alloc', outC, hsC⟩
-    · rcases ihVal rfl rfl rfl rfl with hvV | ⟨alloc', outV, hsV⟩
+    rcases ihCol rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
+    · rcases ihVal rfl rfl rfl rfl with hvV | ⟨σ', alloc', outV, hsV⟩
       · obtain ⟨s, _, rfl⟩ := canonical_singStr hvC hcol
-        exact Or.inr ⟨alloc + 1, .step (.rowLit (some alloc) [(s, val)]), .s_rowLit1_alloc hvV⟩
+        exact Or.inr ⟨σ, alloc + 1, .step (.rowLit (some alloc) [(s, val)]), .s_rowLit1_alloc hvV⟩
       · cases outV with
-        | step v' => exact Or.inr ⟨alloc', .step (.rowLit1 col v'), .s_rowLit1_val_step hvC hsV⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_rowLit1_val_err hvC hsV⟩
+        | step v' => exact Or.inr ⟨σ', alloc', .step (.rowLit1 col v'), .s_rowLit1_val_step hvC hsV⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowLit1_val_err hvC hsV⟩
     · cases outC with
-      | step c' => exact Or.inr ⟨alloc', .step (.rowLit1 c' val), .s_rowLit1_col_step hsC⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_rowLit1_col_err hsC⟩
+      | step c' => exact Or.inr ⟨σ', alloc', .step (.rowLit1 c' val), .s_rowLit1_col_step hsC⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowLit1_col_err hsC⟩
   case t_rowLit1_slush =>
     intro _ _ _ _ col val _ _ hcol _ ihCol ihVal htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihCol rfl rfl rfl rfl with hvC | ⟨alloc', outC, hsC⟩
-    · rcases ihVal rfl rfl rfl rfl with hvV | ⟨alloc', outV, hsV⟩
+    rcases ihCol rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
+    · rcases ihVal rfl rfl rfl rfl with hvV | ⟨σ', alloc', outV, hsV⟩
       · obtain ⟨s, rfl⟩ := canonical_str hvC hcol
-        exact Or.inr ⟨alloc + 1, .step (.rowLit (some alloc) [(s, val)]), .s_rowLit1_alloc hvV⟩
+        exact Or.inr ⟨σ, alloc + 1, .step (.rowLit (some alloc) [(s, val)]), .s_rowLit1_alloc hvV⟩
       · cases outV with
-        | step v' => exact Or.inr ⟨alloc', .step (.rowLit1 col v'), .s_rowLit1_val_step hvC hsV⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_rowLit1_val_err hvC hsV⟩
+        | step v' => exact Or.inr ⟨σ', alloc', .step (.rowLit1 col v'), .s_rowLit1_val_step hvC hsV⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowLit1_val_err hvC hsV⟩
     · cases outC with
-      | step c' => exact Or.inr ⟨alloc', .step (.rowLit1 c' val), .s_rowLit1_col_step hsC⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_rowLit1_col_err hsC⟩
+      | step c' => exact Or.inr ⟨σ', alloc', .step (.rowLit1 c' val), .s_rowLit1_col_step hsC⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowLit1_col_err hsC⟩
   case t_rowGet_static =>
     intro _ _ _ _ row col _ _ _ _ _ hrow hcol ihRow ihCol htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihRow rfl rfl rfl rfl with hvR | ⟨alloc', outR, hsR⟩
-    · rcases ihCol rfl rfl rfl rfl with hvC | ⟨alloc', outC, hsC⟩
+    rcases ihRow rfl rfl rfl rfl with hvR | ⟨σ', alloc', outR, hsR⟩
+    · rcases ihCol rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
       · obtain ⟨id, vfs, rfl, hvf⟩ := canonical_row hvR hrow
         obtain ⟨k, _, rfl⟩ := canonical_singStr hvC hcol
         have hvfs := isValFields_to_forall_val hvf
         cases hlkv : lookupFieldExpr vfs k with
-        | some fv => exact Or.inr ⟨alloc, .step fv, .s_rowGet_val hvfs hlkv⟩
-        | none => exact Or.inr ⟨alloc, .err .fieldNotFound, .s_rowGet_missing hvfs hlkv⟩
+        | some fv => exact Or.inr ⟨σ, alloc, .step fv, .s_rowGet_val hvfs hlkv⟩
+        | none => exact Or.inr ⟨σ, alloc, .err .fieldNotFound, .s_rowGet_missing hvfs hlkv⟩
       · cases outC with
-        | step c' => exact Or.inr ⟨alloc', .step (.rowGet row c'), .s_rowGet_col_step hvR hsC⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_rowGet_col_err hvR hsC⟩
+        | step c' => exact Or.inr ⟨σ', alloc', .step (.rowGet row c'), .s_rowGet_col_step hvR hsC⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowGet_col_err hvR hsC⟩
     · cases outR with
-      | step r' => exact Or.inr ⟨alloc', .step (.rowGet r' col), .s_rowGet_row_step hsR⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_rowGet_row_err hsR⟩
+      | step r' => exact Or.inr ⟨σ', alloc', .step (.rowGet r' col), .s_rowGet_row_step hsR⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowGet_row_err hsR⟩
   case t_rowGet_slush =>
     intro _ _ _ _ row col _ hrow hcol ihRow ihCol htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihRow rfl rfl rfl rfl with hvR | ⟨alloc', outR, hsR⟩
-    · rcases ihCol rfl rfl rfl rfl with hvC | ⟨alloc', outC, hsC⟩
+    rcases ihRow rfl rfl rfl rfl with hvR | ⟨σ', alloc', outR, hsR⟩
+    · rcases ihCol rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
       · obtain ⟨id, vfs, rfl, hvf⟩ := canonical_row hvR hrow
         obtain ⟨k, rfl⟩ := canonical_str hvC hcol
         have hvfs := isValFields_to_forall_val hvf
         cases hlkv : lookupFieldExpr vfs k with
-        | some fv => exact Or.inr ⟨alloc, .step fv, .s_rowGet_val hvfs hlkv⟩
-        | none => exact Or.inr ⟨alloc, .err .fieldNotFound, .s_rowGet_missing hvfs hlkv⟩
+        | some fv => exact Or.inr ⟨σ, alloc, .step fv, .s_rowGet_val hvfs hlkv⟩
+        | none => exact Or.inr ⟨σ, alloc, .err .fieldNotFound, .s_rowGet_missing hvfs hlkv⟩
       · cases outC with
-        | step c' => exact Or.inr ⟨alloc', .step (.rowGet row c'), .s_rowGet_col_step hvR hsC⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_rowGet_col_err hvR hsC⟩
+        | step c' => exact Or.inr ⟨σ', alloc', .step (.rowGet row c'), .s_rowGet_col_step hvR hsC⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowGet_col_err hvR hsC⟩
     · cases outR with
-      | step r' => exact Or.inr ⟨alloc', .step (.rowGet r' col), .s_rowGet_row_step hsR⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_rowGet_row_err hsR⟩
+      | step r' => exact Or.inr ⟨σ', alloc', .step (.rowGet r' col), .s_rowGet_row_step hsR⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowGet_row_err hsR⟩
   case t_rowHas =>
     intro _ _ _ _ row col _ hrow hcol ihRow ihCol htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihRow rfl rfl rfl rfl with hvR | ⟨alloc', outR, hsR⟩
-    · rcases ihCol rfl rfl rfl rfl with hvC | ⟨alloc', outC, hsC⟩
+    rcases ihRow rfl rfl rfl rfl with hvR | ⟨σ', alloc', outR, hsR⟩
+    · rcases ihCol rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
       · obtain ⟨id, vfs, rfl, hvf⟩ := canonical_row hvR hrow
         obtain ⟨k, rfl⟩ := canonical_str hvC hcol
-        exact Or.inr ⟨alloc, .step (.lit (.bool (lookupFieldExpr vfs k).isSome)),
+        exact Or.inr ⟨σ, alloc, .step (.lit (.bool (lookupFieldExpr vfs k).isSome)),
           .s_rowHas_val (isValFields_to_forall_val hvf)⟩
       · cases outC with
-        | step c' => exact Or.inr ⟨alloc', .step (.rowHas row c'), .s_rowHas_col_step hvR hsC⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_rowHas_col_err hvR hsC⟩
+        | step c' => exact Or.inr ⟨σ', alloc', .step (.rowHas row c'), .s_rowHas_col_step hvR hsC⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowHas_col_err hvR hsC⟩
     · cases outR with
-      | step r' => exact Or.inr ⟨alloc', .step (.rowHas r' col), .s_rowHas_row_step hsR⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_rowHas_row_err hsR⟩
+      | step r' => exact Or.inr ⟨σ', alloc', .step (.rowHas r' col), .s_rowHas_row_step hsR⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowHas_row_err hsR⟩
   case t_rowColCount =>
     intro _ _ _ _ row _ hrow ihRow htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihRow rfl rfl rfl rfl with hvR | ⟨alloc', outR, hsR⟩
+    rcases ihRow rfl rfl rfl rfl with hvR | ⟨σ', alloc', outR, hsR⟩
     · obtain ⟨id, vfs, rfl, hvf⟩ := canonical_row hvR hrow
-      exact Or.inr ⟨alloc, .step (.lit (.num (mkExact (Int.ofNat vfs.length) 1))),
+      exact Or.inr ⟨σ, alloc, .step (.lit (.num (mkExact (Int.ofNat vfs.length) 1))),
         .s_rowColCount_val (isValFields_to_forall_val hvf)⟩
     · cases outR with
-      | step r' => exact Or.inr ⟨alloc', .step (.rowColCount r'), .s_rowColCount_step hsR⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_rowColCount_err hsR⟩
+      | step r' => exact Or.inr ⟨σ', alloc', .step (.rowColCount r'), .s_rowColCount_step hsR⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowColCount_err hsR⟩
   case t_rowColNameN =>
     intro _ _ _ _ row idx _ hrow hidx ihRow ihIdx htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihRow rfl rfl rfl rfl with hvR | ⟨alloc', outR, hsR⟩
-    · rcases ihIdx rfl rfl rfl rfl with hvI | ⟨alloc', outI, hsI⟩
+    rcases ihRow rfl rfl rfl rfl with hvR | ⟨σ', alloc', outR, hsR⟩
+    · rcases ihIdx rfl rfl rfl rfl with hvI | ⟨σ', alloc', outI, hsI⟩
       · obtain ⟨id, vfs, rfl, hvf⟩ := canonical_row hvR hrow
         obtain ⟨nv, rfl⟩ := canonical_num hvI hidx
         have hvfs := isValFields_to_forall_val hvf
         cases hev : evalRowColNameN vfs nv with
-        | ok c => exact Or.inr ⟨alloc, .step (.lit (.str c)), .s_rowColNameN_ok hvfs hev⟩
-        | error err => exact Or.inr ⟨alloc, .err err, .s_rowColNameN_err hvfs hev⟩
+        | ok c => exact Or.inr ⟨σ, alloc, .step (.lit (.str c)), .s_rowColNameN_ok hvfs hev⟩
+        | error err => exact Or.inr ⟨σ, alloc, .err err, .s_rowColNameN_err hvfs hev⟩
       · cases outI with
-        | step i' => exact Or.inr ⟨alloc', .step (.rowColNameN row i'), .s_rowColNameN_idx_step hvR hsI⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_rowColNameN_idx_err hvR hsI⟩
+        | step i' => exact Or.inr ⟨σ', alloc', .step (.rowColNameN row i'), .s_rowColNameN_idx_step hvR hsI⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowColNameN_idx_err hvR hsI⟩
     · cases outR with
-      | step r' => exact Or.inr ⟨alloc', .step (.rowColNameN r' idx), .s_rowColNameN_row_step hsR⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_rowColNameN_row_err hsR⟩
+      | step r' => exact Or.inr ⟨σ', alloc', .step (.rowColNameN r' idx), .s_rowColNameN_row_step hsR⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowColNameN_row_err hsR⟩
   case t_tableLit =>
     intro _ _ _ _ optId cols hintTys rows _ _ _ _ _ _ _ ihRows htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihRows rfl rfl rfl rfl with hvRows | ⟨alloc', vrows, vs, e1, restCells, restRows, outE, rfl, hvr, hvs, hsE⟩
+    rcases ihRows rfl rfl rfl rfl with hvRows | ⟨σ', alloc', vrows, vs, e1, restCells, restRows, outE, rfl, hvr, hvs, hsE⟩
     · cases optId with
-      | none => exact Or.inr ⟨alloc + 1, .step (.tableLit (some alloc) cols hintTys rows), .s_tableLit_alloc hvRows⟩
+      | none => exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) cols hintTys rows), .s_tableLit_alloc hvRows⟩
       | some _ => exact Or.inl (by simp [isVal, forall_to_isValRows hvRows])
     · cases outE with
       | step e' =>
-        exact Or.inr ⟨alloc', .step (.tableLit optId cols hintTys (vrows ++ (vs ++ e' :: restCells) :: restRows)),
+        exact Or.inr ⟨σ', alloc', .step (.tableLit optId cols hintTys (vrows ++ (vs ++ e' :: restCells) :: restRows)),
           .s_tableLit_cell_step hvr hvs hsE⟩
       | err err =>
-        exact Or.inr ⟨alloc', .err err, .s_tableLit_cell_err hvr hvs hsE⟩
+        exact Or.inr ⟨σ', alloc', .err err, .s_tableLit_cell_err hvr hvs hsE⟩
   case t_tableEmpty1_static =>
     intro _ _ _ _ col _ valTy _ _ _ hcol ihCol htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihCol rfl rfl rfl rfl with hvC | ⟨alloc', outC, hsC⟩
+    rcases ihCol rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
     · obtain ⟨s, _, rfl⟩ := canonical_singStr hvC hcol
-      exact Or.inr ⟨alloc + 1, .step (.tableLit (some alloc) [s] [valTy] []), .s_tableEmpty1_val⟩
+      exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) [s] [valTy] []), .s_tableEmpty1_val⟩
     · cases outC with
-      | step c' => exact Or.inr ⟨alloc', .step (.tableEmpty1 c' valTy), .s_tableEmpty1_step hsC⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableEmpty1_err hsC⟩
+      | step c' => exact Or.inr ⟨σ', alloc', .step (.tableEmpty1 c' valTy), .s_tableEmpty1_step hsC⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableEmpty1_err hsC⟩
   case t_tableEmpty1_slush =>
     intro _ _ _ _ col valTy _ _ _ hcol ihCol htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihCol rfl rfl rfl rfl with hvC | ⟨alloc', outC, hsC⟩
+    rcases ihCol rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
     · obtain ⟨s, rfl⟩ := canonical_str hvC hcol
-      exact Or.inr ⟨alloc + 1, .step (.tableLit (some alloc) [s] [valTy] []), .s_tableEmpty1_val⟩
+      exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) [s] [valTy] []), .s_tableEmpty1_val⟩
     · cases outC with
-      | step c' => exact Or.inr ⟨alloc', .step (.tableEmpty1 c' valTy), .s_tableEmpty1_step hsC⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableEmpty1_err hsC⟩
+      | step c' => exact Or.inr ⟨σ', alloc', .step (.tableEmpty1 c' valTy), .s_tableEmpty1_step hsC⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableEmpty1_err hsC⟩
   case t_tableEmptyFromRow =>
     intro _ _ _ _ row _ hrow ihRow htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihRow rfl rfl rfl rfl with hvR | ⟨alloc', outR, hsR⟩
+    rcases ihRow rfl rfl rfl rfl with hvR | ⟨σ', alloc', outR, hsR⟩
     · obtain ⟨id, vfs, rfl, hvf⟩ := canonical_row hvR hrow
-      exact Or.inr ⟨alloc + 1,
+      exact Or.inr ⟨σ, alloc + 1,
         .step (.tableLit (some alloc) (vfs.map Prod.fst) (List.replicate vfs.length .top) []),
         .s_tableEmptyFromRow_val (isValFields_to_forall_val hvf)⟩
     · cases outR with
-      | step r' => exact Or.inr ⟨alloc', .step (.tableEmptyFromRow r'), .s_tableEmptyFromRow_step hsR⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableEmptyFromRow_err hsR⟩
+      | step r' => exact Or.inr ⟨σ', alloc', .step (.tableEmptyFromRow r'), .s_tableEmptyFromRow_step hsR⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableEmptyFromRow_err hsR⟩
   case t_tableLen =>
     intro _ _ _ _ tbl _ htbl ihTbl htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨alloc', outT, hsT⟩
+    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨σ', alloc', outT, hsT⟩
     · obtain ⟨id, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
-      exact Or.inr ⟨alloc, .step (.lit (.num (mkExact (Int.ofNat rows.length) 1))),
+      exact Or.inr ⟨σ, alloc, .step (.lit (.num (mkExact (Int.ofNat rows.length) 1))),
         .s_tableLen_val (isValRows_to_forall_val hvr)⟩
     · cases outT with
-      | step t' => exact Or.inr ⟨alloc', .step (.tableLen t'), .s_tableLen_step hsT⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableLen_err hsT⟩
+      | step t' => exact Or.inr ⟨σ', alloc', .step (.tableLen t'), .s_tableLen_step hsT⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableLen_err hsT⟩
   case t_tableColCount =>
     intro _ _ _ _ tbl _ htbl ihTbl htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨alloc', outT, hsT⟩
+    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨σ', alloc', outT, hsT⟩
     · obtain ⟨id, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
-      exact Or.inr ⟨alloc, .step (.lit (.num (mkExact (Int.ofNat cols.length) 1))),
+      exact Or.inr ⟨σ, alloc, .step (.lit (.num (mkExact (Int.ofNat cols.length) 1))),
         .s_tableColCount_val (isValRows_to_forall_val hvr)⟩
     · cases outT with
-      | step t' => exact Or.inr ⟨alloc', .step (.tableColCount t'), .s_tableColCount_step hsT⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableColCount_err hsT⟩
+      | step t' => exact Or.inr ⟨σ', alloc', .step (.tableColCount t'), .s_tableColCount_step hsT⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableColCount_err hsT⟩
   case t_tableColNameN =>
     intro _ _ _ _ tbl idx _ htbl hidx ihTbl ihIdx htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨alloc', outT, hsT⟩
-    · rcases ihIdx rfl rfl rfl rfl with hvI | ⟨alloc', outI, hsI⟩
+    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨σ', alloc', outT, hsT⟩
+    · rcases ihIdx rfl rfl rfl rfl with hvI | ⟨σ', alloc', outI, hsI⟩
       · obtain ⟨id, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
         obtain ⟨nv, rfl⟩ := canonical_num hvI hidx
         have hrowsV := isValRows_to_forall_val hvr
         cases hev : evalTableColNameN cols nv with
-        | ok c => exact Or.inr ⟨alloc, .step (.lit (.str c)), .s_tableColNameN_ok hrowsV hev⟩
-        | error err => exact Or.inr ⟨alloc, .err err, .s_tableColNameN_err hrowsV hev⟩
+        | ok c => exact Or.inr ⟨σ, alloc, .step (.lit (.str c)), .s_tableColNameN_ok hrowsV hev⟩
+        | error err => exact Or.inr ⟨σ, alloc, .err err, .s_tableColNameN_err hrowsV hev⟩
       · cases outI with
-        | step i' => exact Or.inr ⟨alloc', .step (.tableColNameN tbl i'), .s_tableColNameN_idx_step hvT hsI⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_tableColNameN_idx_err hvT hsI⟩
+        | step i' => exact Or.inr ⟨σ', alloc', .step (.tableColNameN tbl i'), .s_tableColNameN_idx_step hvT hsI⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableColNameN_idx_err hvT hsI⟩
     · cases outT with
-      | step t' => exact Or.inr ⟨alloc', .step (.tableColNameN t' idx), .s_tableColNameN_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableColNameN_tbl_err hsT⟩
+      | step t' => exact Or.inr ⟨σ', alloc', .step (.tableColNameN t' idx), .s_tableColNameN_tbl_step hsT⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableColNameN_tbl_err hsT⟩
   case t_tableRowN =>
     intro _ _ _ _ tbl idx _ htbl hidx ihTbl ihIdx htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨alloc', outT, hsT⟩
-    · rcases ihIdx rfl rfl rfl rfl with hvI | ⟨alloc', outI, hsI⟩
+    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨σ', alloc', outT, hsT⟩
+    · rcases ihIdx rfl rfl rfl rfl with hvI | ⟨σ', alloc', outI, hsI⟩
       · obtain ⟨id, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
         obtain ⟨nv, rfl⟩ := canonical_num hvI hidx
         have hrowsV := isValRows_to_forall_val hvr
         cases hev : evalTableRowN cols rows nv with
-        | ok outFs => exact Or.inr ⟨alloc + 1, .step (.rowLit (some alloc) outFs), .s_tableRowN_ok hrowsV hev⟩
-        | error err => exact Or.inr ⟨alloc, .err err, .s_tableRowN_err hrowsV hev⟩
+        | ok outFs => exact Or.inr ⟨σ, alloc + 1, .step (.rowLit (some alloc) outFs), .s_tableRowN_ok hrowsV hev⟩
+        | error err => exact Or.inr ⟨σ, alloc, .err err, .s_tableRowN_err hrowsV hev⟩
       · cases outI with
-        | step i' => exact Or.inr ⟨alloc', .step (.tableRowN tbl i'), .s_tableRowN_idx_step hvT hsI⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_tableRowN_idx_err hvT hsI⟩
+        | step i' => exact Or.inr ⟨σ', alloc', .step (.tableRowN tbl i'), .s_tableRowN_idx_step hvT hsI⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRowN_idx_err hvT hsI⟩
     · cases outT with
-      | step t' => exact Or.inr ⟨alloc', .step (.tableRowN t' idx), .s_tableRowN_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableRowN_tbl_err hsT⟩
+      | step t' => exact Or.inr ⟨σ', alloc', .step (.tableRowN t' idx), .s_tableRowN_tbl_step hsT⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRowN_tbl_err hsT⟩
   case t_tableCell_static =>
     intro _ _ _ _ tbl rowIdx col _ _ _ _ _ htbl hridx hcol ihTbl ihRIdx ihCol htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨alloc', outT, hsT⟩
-    · rcases ihRIdx rfl rfl rfl rfl with hvR | ⟨alloc', outR, hsR⟩
-      · rcases ihCol rfl rfl rfl rfl with hvC | ⟨alloc', outC, hsC⟩
+    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨σ', alloc', outT, hsT⟩
+    · rcases ihRIdx rfl rfl rfl rfl with hvR | ⟨σ', alloc', outR, hsR⟩
+      · rcases ihCol rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
         · obtain ⟨id, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
           obtain ⟨nv, rfl⟩ := canonical_num hvR hridx
           obtain ⟨k, _, rfl⟩ := canonical_singStr hvC hcol
           have hrowsV := isValRows_to_forall_val hvr
           cases hev : evalTableCell cols rows nv k with
-          | ok cell => exact Or.inr ⟨alloc, .step cell, .s_tableCell_ok hrowsV hev⟩
-          | error err => exact Or.inr ⟨alloc, .err err, .s_tableCell_err hrowsV hev⟩
+          | ok cell => exact Or.inr ⟨σ, alloc, .step cell, .s_tableCell_ok hrowsV hev⟩
+          | error err => exact Or.inr ⟨σ, alloc, .err err, .s_tableCell_err hrowsV hev⟩
         · cases outC with
-          | step c' => exact Or.inr ⟨alloc', .step (.tableCell tbl rowIdx c'), .s_tableCell_col_step hvT hvR hsC⟩
-          | err err => exact Or.inr ⟨alloc', .err err, .s_tableCell_col_err hvT hvR hsC⟩
+          | step c' => exact Or.inr ⟨σ', alloc', .step (.tableCell tbl rowIdx c'), .s_tableCell_col_step hvT hvR hsC⟩
+          | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableCell_col_err hvT hvR hsC⟩
       · cases outR with
-        | step r' => exact Or.inr ⟨alloc', .step (.tableCell tbl r' col), .s_tableCell_ridx_step hvT hsR⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_tableCell_ridx_err hvT hsR⟩
+        | step r' => exact Or.inr ⟨σ', alloc', .step (.tableCell tbl r' col), .s_tableCell_ridx_step hvT hsR⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableCell_ridx_err hvT hsR⟩
     · cases outT with
-      | step t' => exact Or.inr ⟨alloc', .step (.tableCell t' rowIdx col), .s_tableCell_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableCell_tbl_err hsT⟩
+      | step t' => exact Or.inr ⟨σ', alloc', .step (.tableCell t' rowIdx col), .s_tableCell_tbl_step hsT⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableCell_tbl_err hsT⟩
   case t_tableCell_slush =>
     intro _ _ _ _ tbl rowIdx col _ htbl hridx hcol ihTbl ihRIdx ihCol htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨alloc', outT, hsT⟩
-    · rcases ihRIdx rfl rfl rfl rfl with hvR | ⟨alloc', outR, hsR⟩
-      · rcases ihCol rfl rfl rfl rfl with hvC | ⟨alloc', outC, hsC⟩
+    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨σ', alloc', outT, hsT⟩
+    · rcases ihRIdx rfl rfl rfl rfl with hvR | ⟨σ', alloc', outR, hsR⟩
+      · rcases ihCol rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
         · obtain ⟨id, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
           obtain ⟨nv, rfl⟩ := canonical_num hvR hridx
           obtain ⟨k, rfl⟩ := canonical_str hvC hcol
           have hrowsV := isValRows_to_forall_val hvr
           cases hev : evalTableCell cols rows nv k with
-          | ok cell => exact Or.inr ⟨alloc, .step cell, .s_tableCell_ok hrowsV hev⟩
-          | error err => exact Or.inr ⟨alloc, .err err, .s_tableCell_err hrowsV hev⟩
+          | ok cell => exact Or.inr ⟨σ, alloc, .step cell, .s_tableCell_ok hrowsV hev⟩
+          | error err => exact Or.inr ⟨σ, alloc, .err err, .s_tableCell_err hrowsV hev⟩
         · cases outC with
-          | step c' => exact Or.inr ⟨alloc', .step (.tableCell tbl rowIdx c'), .s_tableCell_col_step hvT hvR hsC⟩
-          | err err => exact Or.inr ⟨alloc', .err err, .s_tableCell_col_err hvT hvR hsC⟩
+          | step c' => exact Or.inr ⟨σ', alloc', .step (.tableCell tbl rowIdx c'), .s_tableCell_col_step hvT hvR hsC⟩
+          | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableCell_col_err hvT hvR hsC⟩
       · cases outR with
-        | step r' => exact Or.inr ⟨alloc', .step (.tableCell tbl r' col), .s_tableCell_ridx_step hvT hsR⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_tableCell_ridx_err hvT hsR⟩
+        | step r' => exact Or.inr ⟨σ', alloc', .step (.tableCell tbl r' col), .s_tableCell_ridx_step hvT hsR⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableCell_ridx_err hvT hsR⟩
     · cases outT with
-      | step t' => exact Or.inr ⟨alloc', .step (.tableCell t' rowIdx col), .s_tableCell_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableCell_tbl_err hsT⟩
+      | step t' => exact Or.inr ⟨σ', alloc', .step (.tableCell t' rowIdx col), .s_tableCell_tbl_step hsT⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableCell_tbl_err hsT⟩
   case t_tableCellIndex =>
     intro _ _ _ _ tbl rowIdx colIdx _ htbl hridx hcidx ihTbl ihRIdx ihCIdx htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨alloc', outT, hsT⟩
-    · rcases ihRIdx rfl rfl rfl rfl with hvR | ⟨alloc', outR, hsR⟩
-      · rcases ihCIdx rfl rfl rfl rfl with hvC | ⟨alloc', outC, hsC⟩
+    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨σ', alloc', outT, hsT⟩
+    · rcases ihRIdx rfl rfl rfl rfl with hvR | ⟨σ', alloc', outR, hsR⟩
+      · rcases ihCIdx rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
         · obtain ⟨id, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
           obtain ⟨rnv, rfl⟩ := canonical_num hvR hridx
           obtain ⟨cnv, rfl⟩ := canonical_num hvC hcidx
           have hrowsV := isValRows_to_forall_val hvr
           cases hev : evalTableCellIndex cols rows rnv cnv with
-          | ok cell => exact Or.inr ⟨alloc, .step cell, .s_tableCellIndex_ok hrowsV hev⟩
-          | error err => exact Or.inr ⟨alloc, .err err, .s_tableCellIndex_err hrowsV hev⟩
+          | ok cell => exact Or.inr ⟨σ, alloc, .step cell, .s_tableCellIndex_ok hrowsV hev⟩
+          | error err => exact Or.inr ⟨σ, alloc, .err err, .s_tableCellIndex_err hrowsV hev⟩
         · cases outC with
-          | step c' => exact Or.inr ⟨alloc', .step (.tableCellIndex tbl rowIdx c'), .s_tableCellIndex_cidx_step hvT hvR hsC⟩
-          | err err => exact Or.inr ⟨alloc', .err err, .s_tableCellIndex_cidx_err hvT hvR hsC⟩
+          | step c' => exact Or.inr ⟨σ', alloc', .step (.tableCellIndex tbl rowIdx c'), .s_tableCellIndex_cidx_step hvT hvR hsC⟩
+          | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableCellIndex_cidx_err hvT hvR hsC⟩
       · cases outR with
-        | step r' => exact Or.inr ⟨alloc', .step (.tableCellIndex tbl r' colIdx), .s_tableCellIndex_ridx_step hvT hsR⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_tableCellIndex_ridx_err hvT hsR⟩
+        | step r' => exact Or.inr ⟨σ', alloc', .step (.tableCellIndex tbl r' colIdx), .s_tableCellIndex_ridx_step hvT hsR⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableCellIndex_ridx_err hvT hsR⟩
     · cases outT with
-      | step t' => exact Or.inr ⟨alloc', .step (.tableCellIndex t' rowIdx colIdx), .s_tableCellIndex_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableCellIndex_tbl_err hsT⟩
+      | step t' => exact Or.inr ⟨σ', alloc', .step (.tableCellIndex t' rowIdx colIdx), .s_tableCellIndex_tbl_step hsT⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableCellIndex_tbl_err hsT⟩
   case t_tableRow =>
     intro _ _ _ _ tbl args _ htbl _ ihTbl ihArgs htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨alloc', outT, hsT⟩
-    · rcases ihArgs rfl rfl rfl rfl with hvA | ⟨alloc', vs, e1, rest, outA, rfl, hvs, hsA⟩
+    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨σ', alloc', outT, hsT⟩
+    · rcases ihArgs rfl rfl rfl rfl with hvA | ⟨σ', alloc', vs, e1, rest, outA, rfl, hvs, hsA⟩
       · obtain ⟨id, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
         have hrowsV := isValRows_to_forall_val hvr
         cases hev : evalTableRow cols args with
-        | ok outFs => exact Or.inr ⟨alloc + 1, .step (.rowLit (some alloc) outFs), .s_tableRow_ok hrowsV hvA hev⟩
-        | error err => exact Or.inr ⟨alloc, .err err, .s_tableRow_err hrowsV hvA hev⟩
+        | ok outFs => exact Or.inr ⟨σ, alloc + 1, .step (.rowLit (some alloc) outFs), .s_tableRow_ok hrowsV hvA hev⟩
+        | error err => exact Or.inr ⟨σ, alloc, .err err, .s_tableRow_err hrowsV hvA hev⟩
       · cases outA with
-        | step e' => exact Or.inr ⟨alloc', .step (.tableRow tbl (vs ++ e' :: rest)), .s_tableRow_arg_step hvT hvs hsA⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_tableRow_arg_err hvT hvs hsA⟩
+        | step e' => exact Or.inr ⟨σ', alloc', .step (.tableRow tbl (vs ++ e' :: rest)), .s_tableRow_arg_step hvT hvs hsA⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRow_arg_err hvT hvs hsA⟩
     · cases outT with
-      | step t' => exact Or.inr ⟨alloc', .step (.tableRow t' args), .s_tableRow_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableRow_tbl_err hsT⟩
+      | step t' => exact Or.inr ⟨σ', alloc', .step (.tableRow t' args), .s_tableRow_tbl_step hsT⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRow_tbl_err hsT⟩
   case t_tableEmpty =>
     intro _ _ _ _ tbl _ htbl ihTbl htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨alloc', outT, hsT⟩
+    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨σ', alloc', outT, hsT⟩
     · obtain ⟨id, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
-      exact Or.inr ⟨alloc + 1, .step (.tableLit (some alloc) cols hintTys []),
+      exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) cols hintTys []),
         .s_tableEmpty_val (isValRows_to_forall_val hvr)⟩
     · cases outT with
-      | step t' => exact Or.inr ⟨alloc', .step (.tableEmpty t'), .s_tableEmpty_step hsT⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableEmpty_err hsT⟩
+      | step t' => exact Or.inr ⟨σ', alloc', .step (.tableEmpty t'), .s_tableEmpty_step hsT⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableEmpty_err hsT⟩
   case t_tableAddRow =>
     intro _ _ _ _ tbl row _ htbl hrow ihTbl ihRow htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨alloc', outT, hsT⟩
-    · rcases ihRow rfl rfl rfl rfl with hvR | ⟨alloc', outR, hsR⟩
+    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨σ', alloc', outT, hsT⟩
+    · rcases ihRow rfl rfl rfl rfl with hvR | ⟨σ', alloc', outR, hsR⟩
       · obtain ⟨id1, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
         obtain ⟨id2, vfs, rfl, hvf⟩ := canonical_row hvR hrow
         have hrowsV := isValRows_to_forall_val hvr
         have hvfsV := isValFields_to_forall_val hvf
         cases hev : evalTableAddRow cols rows vfs with
         | ok outRows =>
-          exact Or.inr ⟨alloc + 1, .step (.tableLit (some alloc) cols hintTys outRows),
+          exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) cols hintTys outRows),
             .s_tableAddRow_ok hrowsV hvfsV hev⟩
         | error err =>
-          exact Or.inr ⟨alloc, .err err, .s_tableAddRow_err hrowsV hvfsV hev⟩
+          exact Or.inr ⟨σ, alloc, .err err, .s_tableAddRow_err hrowsV hvfsV hev⟩
       · cases outR with
-        | step r' => exact Or.inr ⟨alloc', .step (.tableAddRow tbl r'), .s_tableAddRow_row_step hvT hsR⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_tableAddRow_row_err hvT hsR⟩
+        | step r' => exact Or.inr ⟨σ', alloc', .step (.tableAddRow tbl r'), .s_tableAddRow_row_step hvT hsR⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableAddRow_row_err hvT hsR⟩
     · cases outT with
-      | step t' => exact Or.inr ⟨alloc', .step (.tableAddRow t' row), .s_tableAddRow_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableAddRow_tbl_err hsT⟩
+      | step t' => exact Or.inr ⟨σ', alloc', .step (.tableAddRow t' row), .s_tableAddRow_tbl_step hsT⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableAddRow_tbl_err hsT⟩
   case t_tableStack =>
     intro _ _ _ _ t1 t2 _ ht1 ht2 ih1 ih2 htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ih1 rfl rfl rfl rfl with hv1 | ⟨alloc', out1, hs1⟩
-    · rcases ih2 rfl rfl rfl rfl with hv2 | ⟨alloc', out2, hs2⟩
+    rcases ih1 rfl rfl rfl rfl with hv1 | ⟨σ', alloc', out1, hs1⟩
+    · rcases ih2 rfl rfl rfl rfl with hv2 | ⟨σ', alloc', out2, hs2⟩
       · obtain ⟨id1, cols1, hint1, rows1, rfl, hvr1⟩ := canonical_table hv1 ht1
         obtain ⟨id2, cols2, hint2, rows2, rfl, hvr2⟩ := canonical_table hv2 ht2
         have hr1V := isValRows_to_forall_val hvr1
         have hr2V := isValRows_to_forall_val hvr2
         cases hev : evalTableStack cols1 rows1 cols2 rows2 with
         | ok outRows =>
-          exact Or.inr ⟨alloc + 1, .step (.tableLit (some alloc) cols1 hint1 outRows),
+          exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) cols1 hint1 outRows),
             .s_tableStack_ok hr1V hr2V hev⟩
         | error err =>
-          exact Or.inr ⟨alloc, .err err, .s_tableStack_err hr1V hr2V hev⟩
+          exact Or.inr ⟨σ, alloc, .err err, .s_tableStack_err hr1V hr2V hev⟩
       · cases out2 with
-        | step t2' => exact Or.inr ⟨alloc', .step (.tableStack t1 t2'), .s_tableStack_t2_step hv1 hs2⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_tableStack_t2_err hv1 hs2⟩
+        | step t2' => exact Or.inr ⟨σ', alloc', .step (.tableStack t1 t2'), .s_tableStack_t2_step hv1 hs2⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableStack_t2_err hv1 hs2⟩
     · cases out1 with
-      | step t1' => exact Or.inr ⟨alloc', .step (.tableStack t1' t2), .s_tableStack_t1_step hs1⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableStack_t1_err hs1⟩
+      | step t1' => exact Or.inr ⟨σ', alloc', .step (.tableStack t1' t2), .s_tableStack_t1_step hs1⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableStack_t1_err hs1⟩
   case t_tableHConcat_static =>
     intro _ _ _ _ t1 t2 _ _ _ _ _ _ ht1 ht2 ih1 ih2 htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ih1 rfl rfl rfl rfl with hv1 | ⟨alloc', out1, hs1⟩
-    · rcases ih2 rfl rfl rfl rfl with hv2 | ⟨alloc', out2, hs2⟩
+    rcases ih1 rfl rfl rfl rfl with hv1 | ⟨σ', alloc', out1, hs1⟩
+    · rcases ih2 rfl rfl rfl rfl with hv2 | ⟨σ', alloc', out2, hs2⟩
       · obtain ⟨id1, cols1, hint1, rows1, rfl, hvr1⟩ := canonical_table hv1 ht1
         obtain ⟨id2, cols2, hint2, rows2, rfl, hvr2⟩ := canonical_table hv2 ht2
         have hr1V := isValRows_to_forall_val hvr1
         have hr2V := isValRows_to_forall_val hvr2
         cases hev : evalTableHConcat cols1 rows1 cols2 rows2 with
         | ok outRows =>
-          exact Or.inr ⟨alloc + 1, .step (.tableLit (some alloc) (cols1 ++ cols2) (hint1 ++ hint2) outRows),
+          exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) (cols1 ++ cols2) (hint1 ++ hint2) outRows),
             .s_tableHConcat_ok hr1V hr2V hev⟩
         | error err =>
-          exact Or.inr ⟨alloc, .err err, .s_tableHConcat_err hr1V hr2V hev⟩
+          exact Or.inr ⟨σ, alloc, .err err, .s_tableHConcat_err hr1V hr2V hev⟩
       · cases out2 with
-        | step t2' => exact Or.inr ⟨alloc', .step (.tableHConcat t1 t2'), .s_tableHConcat_t2_step hv1 hs2⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_tableHConcat_t2_err hv1 hs2⟩
+        | step t2' => exact Or.inr ⟨σ', alloc', .step (.tableHConcat t1 t2'), .s_tableHConcat_t2_step hv1 hs2⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableHConcat_t2_err hv1 hs2⟩
     · cases out1 with
-      | step t1' => exact Or.inr ⟨alloc', .step (.tableHConcat t1' t2), .s_tableHConcat_t1_step hs1⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableHConcat_t1_err hs1⟩
+      | step t1' => exact Or.inr ⟨σ', alloc', .step (.tableHConcat t1' t2), .s_tableHConcat_t1_step hs1⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableHConcat_t1_err hs1⟩
   case t_tableHConcat_slush =>
     intro _ _ _ _ t1 t2 _ _ _ ht1 ht2 ih1 ih2 htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ih1 rfl rfl rfl rfl with hv1 | ⟨alloc', out1, hs1⟩
-    · rcases ih2 rfl rfl rfl rfl with hv2 | ⟨alloc', out2, hs2⟩
+    rcases ih1 rfl rfl rfl rfl with hv1 | ⟨σ', alloc', out1, hs1⟩
+    · rcases ih2 rfl rfl rfl rfl with hv2 | ⟨σ', alloc', out2, hs2⟩
       · obtain ⟨id1, cols1, hint1, rows1, rfl, hvr1⟩ := canonical_table hv1 ht1
         obtain ⟨id2, cols2, hint2, rows2, rfl, hvr2⟩ := canonical_table hv2 ht2
         have hr1V := isValRows_to_forall_val hvr1
         have hr2V := isValRows_to_forall_val hvr2
         cases hev : evalTableHConcat cols1 rows1 cols2 rows2 with
         | ok outRows =>
-          exact Or.inr ⟨alloc + 1, .step (.tableLit (some alloc) (cols1 ++ cols2) (hint1 ++ hint2) outRows),
+          exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) (cols1 ++ cols2) (hint1 ++ hint2) outRows),
             .s_tableHConcat_ok hr1V hr2V hev⟩
         | error err =>
-          exact Or.inr ⟨alloc, .err err, .s_tableHConcat_err hr1V hr2V hev⟩
+          exact Or.inr ⟨σ, alloc, .err err, .s_tableHConcat_err hr1V hr2V hev⟩
       · cases out2 with
-        | step t2' => exact Or.inr ⟨alloc', .step (.tableHConcat t1 t2'), .s_tableHConcat_t2_step hv1 hs2⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_tableHConcat_t2_err hv1 hs2⟩
+        | step t2' => exact Or.inr ⟨σ', alloc', .step (.tableHConcat t1 t2'), .s_tableHConcat_t2_step hv1 hs2⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableHConcat_t2_err hv1 hs2⟩
     · cases out1 with
-      | step t1' => exact Or.inr ⟨alloc', .step (.tableHConcat t1' t2), .s_tableHConcat_t1_step hs1⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableHConcat_t1_err hs1⟩
+      | step t1' => exact Or.inr ⟨σ', alloc', .step (.tableHConcat t1' t2), .s_tableHConcat_t1_step hs1⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableHConcat_t1_err hs1⟩
   case t_tableReplaceCol_static =>
     intro _ _ _ _ tbl col valsTbl _ _ _ _ _ _ _ _ htbl hcol hvals ihTbl ihCol ihVals htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨alloc', outT, hsT⟩
-    · rcases ihCol rfl rfl rfl rfl with hvC | ⟨alloc', outC, hsC⟩
-      · rcases ihVals rfl rfl rfl rfl with hvV | ⟨alloc', outV, hsV⟩
+    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨σ', alloc', outT, hsT⟩
+    · rcases ihCol rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
+      · rcases ihVals rfl rfl rfl rfl with hvV | ⟨σ', alloc', outV, hsV⟩
         · obtain ⟨id1, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
           obtain ⟨k, _, rfl⟩ := canonical_singStr hvC hcol
           obtain ⟨id2, vCols, vHints, vRows, rfl, hvvr⟩ := canonical_table hvV hvals
@@ -12012,25 +12868,25 @@ theorem progress {Δ : Adts} {D : Defs} (alloc : Nat) {e : Expr} {T : Ty}
           have hvrV := isValRows_to_forall_val hvvr
           cases hev : evalTableReplaceCol cols rows k vCols vRows with
           | ok outRows =>
-            exact Or.inr ⟨alloc + 1, .step (.tableLit (some alloc) cols hintTys outRows),
+            exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) cols hintTys outRows),
               .s_tableReplaceCol_ok hrV hvrV hev⟩
           | error err =>
-            exact Or.inr ⟨alloc, .err err, .s_tableReplaceCol_err hrV hvrV hev⟩
+            exact Or.inr ⟨σ, alloc, .err err, .s_tableReplaceCol_err hrV hvrV hev⟩
         · cases outV with
-          | step v' => exact Or.inr ⟨alloc', .step (.tableReplaceCol tbl col v'), .s_tableReplaceCol_vals_step hvT hvC hsV⟩
-          | err err => exact Or.inr ⟨alloc', .err err, .s_tableReplaceCol_vals_err hvT hvC hsV⟩
+          | step v' => exact Or.inr ⟨σ', alloc', .step (.tableReplaceCol tbl col v'), .s_tableReplaceCol_vals_step hvT hvC hsV⟩
+          | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableReplaceCol_vals_err hvT hvC hsV⟩
       · cases outC with
-        | step c' => exact Or.inr ⟨alloc', .step (.tableReplaceCol tbl c' valsTbl), .s_tableReplaceCol_col_step hvT hsC⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_tableReplaceCol_col_err hvT hsC⟩
+        | step c' => exact Or.inr ⟨σ', alloc', .step (.tableReplaceCol tbl c' valsTbl), .s_tableReplaceCol_col_step hvT hsC⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableReplaceCol_col_err hvT hsC⟩
     · cases outT with
-      | step t' => exact Or.inr ⟨alloc', .step (.tableReplaceCol t' col valsTbl), .s_tableReplaceCol_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableReplaceCol_tbl_err hsT⟩
+      | step t' => exact Or.inr ⟨σ', alloc', .step (.tableReplaceCol t' col valsTbl), .s_tableReplaceCol_tbl_step hsT⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableReplaceCol_tbl_err hsT⟩
   case t_tableReplaceCol_slush =>
     intro _ _ _ _ tbl col valsTbl _ _ _ htbl hcol hvals ihTbl ihCol ihVals htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨alloc', outT, hsT⟩
-    · rcases ihCol rfl rfl rfl rfl with hvC | ⟨alloc', outC, hsC⟩
-      · rcases ihVals rfl rfl rfl rfl with hvV | ⟨alloc', outV, hsV⟩
+    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨σ', alloc', outT, hsT⟩
+    · rcases ihCol rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
+      · rcases ihVals rfl rfl rfl rfl with hvV | ⟨σ', alloc', outV, hsV⟩
         · obtain ⟨id1, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
           obtain ⟨k, rfl⟩ := canonical_str hvC hcol
           obtain ⟨id2, vCols, vHints, vRows, rfl, hvvr⟩ := canonical_table hvV hvals
@@ -12038,164 +12894,289 @@ theorem progress {Δ : Adts} {D : Defs} (alloc : Nat) {e : Expr} {T : Ty}
           have hvrV := isValRows_to_forall_val hvvr
           cases hev : evalTableReplaceCol cols rows k vCols vRows with
           | ok outRows =>
-            exact Or.inr ⟨alloc + 1, .step (.tableLit (some alloc) cols hintTys outRows),
+            exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) cols hintTys outRows),
               .s_tableReplaceCol_ok hrV hvrV hev⟩
           | error err =>
-            exact Or.inr ⟨alloc, .err err, .s_tableReplaceCol_err hrV hvrV hev⟩
+            exact Or.inr ⟨σ, alloc, .err err, .s_tableReplaceCol_err hrV hvrV hev⟩
         · cases outV with
-          | step v' => exact Or.inr ⟨alloc', .step (.tableReplaceCol tbl col v'), .s_tableReplaceCol_vals_step hvT hvC hsV⟩
-          | err err => exact Or.inr ⟨alloc', .err err, .s_tableReplaceCol_vals_err hvT hvC hsV⟩
+          | step v' => exact Or.inr ⟨σ', alloc', .step (.tableReplaceCol tbl col v'), .s_tableReplaceCol_vals_step hvT hvC hsV⟩
+          | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableReplaceCol_vals_err hvT hvC hsV⟩
       · cases outC with
-        | step c' => exact Or.inr ⟨alloc', .step (.tableReplaceCol tbl c' valsTbl), .s_tableReplaceCol_col_step hvT hsC⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_tableReplaceCol_col_err hvT hsC⟩
+        | step c' => exact Or.inr ⟨σ', alloc', .step (.tableReplaceCol tbl c' valsTbl), .s_tableReplaceCol_col_step hvT hsC⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableReplaceCol_col_err hvT hsC⟩
     · cases outT with
-      | step t' => exact Or.inr ⟨alloc', .step (.tableReplaceCol t' col valsTbl), .s_tableReplaceCol_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableReplaceCol_tbl_err hsT⟩
+      | step t' => exact Or.inr ⟨σ', alloc', .step (.tableReplaceCol t' col valsTbl), .s_tableReplaceCol_tbl_step hsT⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableReplaceCol_tbl_err hsT⟩
   case t_tableDrop_static =>
     intro _ _ _ _ tbl col _ _ _ _ htbl hcol ihTbl ihCol htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨alloc', outT, hsT⟩
-    · rcases ihCol rfl rfl rfl rfl with hvC | ⟨alloc', outC, hsC⟩
+    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨σ', alloc', outT, hsT⟩
+    · rcases ihCol rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
       · obtain ⟨id, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
         obtain ⟨k, _, rfl⟩ := canonical_singStr hvC hcol
         have hrV := isValRows_to_forall_val hvr
         cases hev : evalTableDrop cols hintTys rows k with
         | ok res =>
           rcases res with ⟨outCols, outHints, outRows⟩
-          exact Or.inr ⟨alloc + 1, .step (.tableLit (some alloc) outCols outHints outRows), .s_tableDrop_ok hrV hev⟩
+          exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) outCols outHints outRows), .s_tableDrop_ok hrV hev⟩
         | error err =>
-          exact Or.inr ⟨alloc, .err err, .s_tableDrop_err hrV hev⟩
+          exact Or.inr ⟨σ, alloc, .err err, .s_tableDrop_err hrV hev⟩
       · cases outC with
-        | step c' => exact Or.inr ⟨alloc', .step (.tableDrop tbl c'), .s_tableDrop_col_step hvT hsC⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_tableDrop_col_err hvT hsC⟩
+        | step c' => exact Or.inr ⟨σ', alloc', .step (.tableDrop tbl c'), .s_tableDrop_col_step hvT hsC⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableDrop_col_err hvT hsC⟩
     · cases outT with
-      | step t' => exact Or.inr ⟨alloc', .step (.tableDrop t' col), .s_tableDrop_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableDrop_tbl_err hsT⟩
+      | step t' => exact Or.inr ⟨σ', alloc', .step (.tableDrop t' col), .s_tableDrop_tbl_step hsT⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableDrop_tbl_err hsT⟩
   case t_tableDrop_slush =>
     intro _ _ _ _ tbl col _ _ _ htbl hcol ihTbl ihCol htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨alloc', outT, hsT⟩
-    · rcases ihCol rfl rfl rfl rfl with hvC | ⟨alloc', outC, hsC⟩
+    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨σ', alloc', outT, hsT⟩
+    · rcases ihCol rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
       · obtain ⟨id, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
         obtain ⟨k, rfl⟩ := canonical_str hvC hcol
         have hrV := isValRows_to_forall_val hvr
         cases hev : evalTableDrop cols hintTys rows k with
         | ok res =>
           rcases res with ⟨outCols, outHints, outRows⟩
-          exact Or.inr ⟨alloc + 1, .step (.tableLit (some alloc) outCols outHints outRows), .s_tableDrop_ok hrV hev⟩
+          exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) outCols outHints outRows), .s_tableDrop_ok hrV hev⟩
         | error err =>
-          exact Or.inr ⟨alloc, .err err, .s_tableDrop_err hrV hev⟩
+          exact Or.inr ⟨σ, alloc, .err err, .s_tableDrop_err hrV hev⟩
       · cases outC with
-        | step c' => exact Or.inr ⟨alloc', .step (.tableDrop tbl c'), .s_tableDrop_col_step hvT hsC⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_tableDrop_col_err hvT hsC⟩
+        | step c' => exact Or.inr ⟨σ', alloc', .step (.tableDrop tbl c'), .s_tableDrop_col_step hvT hsC⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableDrop_col_err hvT hsC⟩
     · cases outT with
-      | step t' => exact Or.inr ⟨alloc', .step (.tableDrop t' col), .s_tableDrop_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableDrop_tbl_err hsT⟩
+      | step t' => exact Or.inr ⟨σ', alloc', .step (.tableDrop t' col), .s_tableDrop_tbl_step hsT⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableDrop_tbl_err hsT⟩
   case t_tableRename_static =>
     intro _ _ _ _ tbl oldCol newCol _ _ _ _ _ _ htbl hold hnew ihTbl ihOld ihNew htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨alloc', outT, hsT⟩
-    · rcases ihOld rfl rfl rfl rfl with hvO | ⟨alloc', outO, hsO⟩
-      · rcases ihNew rfl rfl rfl rfl with hvN | ⟨alloc', outN, hsN⟩
+    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨σ', alloc', outT, hsT⟩
+    · rcases ihOld rfl rfl rfl rfl with hvO | ⟨σ', alloc', outO, hsO⟩
+      · rcases ihNew rfl rfl rfl rfl with hvN | ⟨σ', alloc', outN, hsN⟩
         · obtain ⟨id, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
           obtain ⟨kOld, _, rfl⟩ := canonical_singStr hvO hold
           obtain ⟨kNew, _, rfl⟩ := canonical_singStr hvN hnew
           have hrV := isValRows_to_forall_val hvr
           cases hev : evalTableRename cols kOld kNew with
           | ok outCols =>
-            exact Or.inr ⟨alloc + 1, .step (.tableLit (some alloc) outCols hintTys rows), .s_tableRename_ok hrV hev⟩
+            exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) outCols hintTys rows), .s_tableRename_ok hrV hev⟩
           | error err =>
-            exact Or.inr ⟨alloc, .err err, .s_tableRename_err hrV hev⟩
+            exact Or.inr ⟨σ, alloc, .err err, .s_tableRename_err hrV hev⟩
         · cases outN with
-          | step n' => exact Or.inr ⟨alloc', .step (.tableRename tbl oldCol n'), .s_tableRename_new_step hvT hvO hsN⟩
-          | err err => exact Or.inr ⟨alloc', .err err, .s_tableRename_new_err hvT hvO hsN⟩
+          | step n' => exact Or.inr ⟨σ', alloc', .step (.tableRename tbl oldCol n'), .s_tableRename_new_step hvT hvO hsN⟩
+          | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRename_new_err hvT hvO hsN⟩
       · cases outO with
-        | step o' => exact Or.inr ⟨alloc', .step (.tableRename tbl o' newCol), .s_tableRename_old_step hvT hsO⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_tableRename_old_err hvT hsO⟩
+        | step o' => exact Or.inr ⟨σ', alloc', .step (.tableRename tbl o' newCol), .s_tableRename_old_step hvT hsO⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRename_old_err hvT hsO⟩
     · cases outT with
-      | step t' => exact Or.inr ⟨alloc', .step (.tableRename t' oldCol newCol), .s_tableRename_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableRename_tbl_err hsT⟩
+      | step t' => exact Or.inr ⟨σ', alloc', .step (.tableRename t' oldCol newCol), .s_tableRename_tbl_step hsT⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRename_tbl_err hsT⟩
   case t_tableRename_slush =>
     intro _ _ _ _ tbl oldCol newCol _ _ _ htbl hold hnew ihTbl ihOld ihNew htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨alloc', outT, hsT⟩
-    · rcases ihOld rfl rfl rfl rfl with hvO | ⟨alloc', outO, hsO⟩
-      · rcases ihNew rfl rfl rfl rfl with hvN | ⟨alloc', outN, hsN⟩
+    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨σ', alloc', outT, hsT⟩
+    · rcases ihOld rfl rfl rfl rfl with hvO | ⟨σ', alloc', outO, hsO⟩
+      · rcases ihNew rfl rfl rfl rfl with hvN | ⟨σ', alloc', outN, hsN⟩
         · obtain ⟨id, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
           obtain ⟨kOld, rfl⟩ := canonical_str hvO hold
           obtain ⟨kNew, rfl⟩ := canonical_str hvN hnew
           have hrV := isValRows_to_forall_val hvr
           cases hev : evalTableRename cols kOld kNew with
           | ok outCols =>
-            exact Or.inr ⟨alloc + 1, .step (.tableLit (some alloc) outCols hintTys rows), .s_tableRename_ok hrV hev⟩
+            exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) outCols hintTys rows), .s_tableRename_ok hrV hev⟩
           | error err =>
-            exact Or.inr ⟨alloc, .err err, .s_tableRename_err hrV hev⟩
+            exact Or.inr ⟨σ, alloc, .err err, .s_tableRename_err hrV hev⟩
         · cases outN with
-          | step n' => exact Or.inr ⟨alloc', .step (.tableRename tbl oldCol n'), .s_tableRename_new_step hvT hvO hsN⟩
-          | err err => exact Or.inr ⟨alloc', .err err, .s_tableRename_new_err hvT hvO hsN⟩
+          | step n' => exact Or.inr ⟨σ', alloc', .step (.tableRename tbl oldCol n'), .s_tableRename_new_step hvT hvO hsN⟩
+          | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRename_new_err hvT hvO hsN⟩
       · cases outO with
-        | step o' => exact Or.inr ⟨alloc', .step (.tableRename tbl o' newCol), .s_tableRename_old_step hvT hsO⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_tableRename_old_err hvT hsO⟩
+        | step o' => exact Or.inr ⟨σ', alloc', .step (.tableRename tbl o' newCol), .s_tableRename_old_step hvT hsO⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRename_old_err hvT hsO⟩
     · cases outT with
-      | step t' => exact Or.inr ⟨alloc', .step (.tableRename t' oldCol newCol), .s_tableRename_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableRename_tbl_err hsT⟩
+      | step t' => exact Or.inr ⟨σ', alloc', .step (.tableRename t' oldCol newCol), .s_tableRename_tbl_step hsT⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRename_tbl_err hsT⟩
   case t_tableSelect_static =>
     intro _ _ _ _ tbl colsExprs _ _ _ _ _ _ _ htbl _ ihTbl ihCols htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨alloc', outT, hsT⟩
-    · rcases ihCols rfl rfl rfl rfl with hvC | ⟨alloc', vs, e1, rest, outC, rfl, hvs, hsC⟩
+    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨σ', alloc', outT, hsT⟩
+    · rcases ihCols rfl rfl rfl rfl with hvC | ⟨σ', alloc', vs, e1, rest, outC, rfl, hvs, hsC⟩
       · obtain ⟨id, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
         have hrV := isValRows_to_forall_val hvr
         cases hev : evalTableSelect cols rows colsExprs with
         | ok res =>
           rcases res with ⟨outCols, outRows⟩
-          exact Or.inr ⟨alloc + 1, .step (.tableLit (some alloc) outCols (List.replicate outCols.length .top) outRows),
+          exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) outCols (List.replicate outCols.length .top) outRows),
             .s_tableSelect_ok hrV hvC hev⟩
         | error err =>
-          exact Or.inr ⟨alloc, .err err, .s_tableSelect_err hrV hvC hev⟩
+          exact Or.inr ⟨σ, alloc, .err err, .s_tableSelect_err hrV hvC hev⟩
       · cases outC with
-        | step c' => exact Or.inr ⟨alloc', .step (.tableSelect tbl (vs ++ c' :: rest)), .s_tableSelect_col_step hvT hvs hsC⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_tableSelect_col_err hvT hvs hsC⟩
+        | step c' => exact Or.inr ⟨σ', alloc', .step (.tableSelect tbl (vs ++ c' :: rest)), .s_tableSelect_col_step hvT hvs hsC⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableSelect_col_err hvT hvs hsC⟩
     · cases outT with
-      | step t' => exact Or.inr ⟨alloc', .step (.tableSelect t' colsExprs), .s_tableSelect_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableSelect_tbl_err hsT⟩
+      | step t' => exact Or.inr ⟨σ', alloc', .step (.tableSelect t' colsExprs), .s_tableSelect_tbl_step hsT⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableSelect_tbl_err hsT⟩
   case t_tableSelect_slush =>
     intro _ _ _ _ tbl colsExprs _ _ _ _ htbl _ ihTbl ihCols htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨alloc', outT, hsT⟩
-    · rcases ihCols rfl rfl rfl rfl with hvC | ⟨alloc', vs, e1, rest, outC, rfl, hvs, hsC⟩
+    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨σ', alloc', outT, hsT⟩
+    · rcases ihCols rfl rfl rfl rfl with hvC | ⟨σ', alloc', vs, e1, rest, outC, rfl, hvs, hsC⟩
       · obtain ⟨id, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
         have hrV := isValRows_to_forall_val hvr
         cases hev : evalTableSelect cols rows colsExprs with
         | ok res =>
           rcases res with ⟨outCols, outRows⟩
-          exact Or.inr ⟨alloc + 1, .step (.tableLit (some alloc) outCols (List.replicate outCols.length .top) outRows),
+          exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) outCols (List.replicate outCols.length .top) outRows),
             .s_tableSelect_ok hrV hvC hev⟩
         | error err =>
-          exact Or.inr ⟨alloc, .err err, .s_tableSelect_err hrV hvC hev⟩
+          exact Or.inr ⟨σ, alloc, .err err, .s_tableSelect_err hrV hvC hev⟩
       · cases outC with
-        | step c' => exact Or.inr ⟨alloc', .step (.tableSelect tbl (vs ++ c' :: rest)), .s_tableSelect_col_step hvT hvs hsC⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_tableSelect_col_err hvT hvs hsC⟩
+        | step c' => exact Or.inr ⟨σ', alloc', .step (.tableSelect tbl (vs ++ c' :: rest)), .s_tableSelect_col_step hvT hvs hsC⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableSelect_col_err hvT hvs hsC⟩
     · cases outT with
-      | step t' => exact Or.inr ⟨alloc', .step (.tableSelect t' colsExprs), .s_tableSelect_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_tableSelect_tbl_err hsT⟩
+      | step t' => exact Or.inr ⟨σ', alloc', .step (.tableSelect t' colsExprs), .s_tableSelect_tbl_step hsT⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableSelect_tbl_err hsT⟩
+  case t_refVal => intros; exact Or.inl rfl
+  case t_allocRef =>
+    intro _ _ _ _ ty init _ _ _ _ ihInit htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases ihInit rfl rfl rfl rfl with hvI | ⟨σ', alloc', outI, hsI⟩
+    · exact Or.inr ⟨σ ++ [.refCell (some init)], alloc, .step (.refVal σ.length), .s_allocRef_val hvI⟩
+    · cases outI with
+      | step i' => exact Or.inr ⟨σ', alloc', .step (.allocRef ty i'), .s_allocRef_step hsI⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_allocRef_err hsI⟩
+  case t_allocUninit =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _
+    exact Or.inr ⟨σ ++ [.refCell none], alloc, .step (.refVal σ.length), .s_allocUninit⟩
+  case t_deref =>
+    intro _ _ _ _ e _ he ihe htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases ihe rfl rfl rfl rfl with hve | ⟨σ', alloc', outE, hsE⟩
+    · obtain ⟨loc, t0, rfl, hSTloc, _, _⟩ := canonical_ref hve he
+      obtain ⟨cell, hσloc, hwtc⟩ := hwt.2 loc (.refTy t0) hSTloc
+      cases hwtc with
+      | wt_ref_none _ _ _ => exact Or.inr ⟨σ, alloc, .err .uninitialized, .s_deref_uninit hσloc⟩
+      | @wt_ref_some _ v _ _ _ _ _ => exact Or.inr ⟨σ, alloc, .step v, .s_deref_some hσloc⟩
+    · cases outE with
+      | step e' => exact Or.inr ⟨σ', alloc', .step (.deref e'), .s_deref_step hsE⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_deref_err hsE⟩
+  case t_setRef =>
+    intro _ _ _ _ r v _ hr _ ihr ihv htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases ihr rfl rfl rfl rfl with hvR | ⟨σ', alloc', outR, hsR⟩
+    · rcases ihv rfl rfl rfl rfl with hvV | ⟨σ', alloc', outV, hsV⟩
+      · obtain ⟨loc, t0, rfl, hSTloc, _, _⟩ := canonical_ref hvR hr
+        obtain ⟨cell, hσloc, hwtc⟩ := hwt.2 loc (.refTy t0) hSTloc
+        cases hwtc with
+        | wt_ref_none _ _ _ =>
+          exact Or.inr ⟨σ.set loc (.refCell (some v)), alloc, .step (.lit .nothing), .s_setRef_ok hσloc hvV⟩
+        | wt_ref_some _ _ _ _ _ =>
+          exact Or.inr ⟨σ.set loc (.refCell (some v)), alloc, .step (.lit .nothing), .s_setRef_ok hσloc hvV⟩
+      · cases outV with
+        | step v' => exact Or.inr ⟨σ', alloc', .step (.setRef r v'), .s_setRef_val_step hvR hsV⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_setRef_val_err hvR hsV⟩
+    · cases outR with
+      | step r' => exact Or.inr ⟨σ', alloc', .step (.setRef r' v), .s_setRef_ref_step hsR⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_setRef_ref_err hsR⟩
+  case t_arrVal => intros; exact Or.inl rfl
+  case t_rawArrayLit =>
+    intro _ _ _ _ elemTy elems _ _ _ _ ihArgs htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases ihArgs rfl rfl rfl rfl with hvEs | ⟨σ', alloc', vs, e1, rest, outE, rfl, hvs, hsE⟩
+    · exact Or.inr ⟨σ ++ [.arrCell elems], alloc, .step (.arrVal σ.length), .s_rawArrayLit_alloc hvEs⟩
+    · cases outE with
+      | step e' => exact Or.inr ⟨σ', alloc', .step (.rawArrayLit elemTy (vs ++ e' :: rest)), .s_rawArrayLit_elem_step hvs hsE⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rawArrayLit_elem_err hvs hsE⟩
+  case t_rawArrayOf =>
+    intro _ _ _ _ elemTy init count _ _ _ _ hcount ihI ihC htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases ihI rfl rfl rfl rfl with hvI | ⟨σ', alloc', outI, hsI⟩
+    · rcases ihC rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
+      · obtain ⟨nv, rfl⟩ := canonical_num hvC hcount
+        cases hcnt : checkExactNonNegCount nv with
+        | ok cnt =>
+          exact Or.inr ⟨σ ++ [.arrCell (List.replicate cnt init)], alloc, .step (.arrVal σ.length), .s_rawArrayOf_ok hvI hcnt⟩
+        | error err =>
+          exact Or.inr ⟨σ, alloc, .err err, .s_rawArrayOf_err hvI hcnt⟩
+      · cases outC with
+        | step c' => exact Or.inr ⟨σ', alloc', .step (.rawArrayOf elemTy init c'), .s_rawArrayOf_cnt_step hvI hsC⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rawArrayOf_cnt_err hvI hsC⟩
+    · cases outI with
+      | step i' => exact Or.inr ⟨σ', alloc', .step (.rawArrayOf elemTy i' count), .s_rawArrayOf_init_step hsI⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rawArrayOf_init_err hsI⟩
+  case t_rawArrayGet =>
+    intro _ _ _ _ arr idx _ harr hidx iha ihi htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases iha rfl rfl rfl rfl with hvA | ⟨σ', alloc', outA, hsA⟩
+    · rcases ihi rfl rfl rfl rfl with hvI | ⟨σ', alloc', outI, hsI⟩
+      · obtain ⟨loc, t0, rfl, hSTloc, _, _⟩ := canonical_rawArray hvA harr
+        obtain ⟨nv, rfl⟩ := canonical_num hvI hidx
+        obtain ⟨cell, hσloc, hwtc⟩ := hwt.2 loc (.arrTy t0) hSTloc
+        cases hwtc with
+        | @wt_arr _ vs _ _ _ _ _ =>
+          cases hev : evalRawArrayGet vs nv with
+          | ok v => exact Or.inr ⟨σ, alloc, .step v, .s_rawArrayGet_ok hσloc hev⟩
+          | error err => exact Or.inr ⟨σ, alloc, .err err, .s_rawArrayGet_err hσloc hev⟩
+      · cases outI with
+        | step i' => exact Or.inr ⟨σ', alloc', .step (.rawArrayGet arr i'), .s_rawArrayGet_idx_step hvA hsI⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rawArrayGet_idx_err hvA hsI⟩
+    · cases outA with
+      | step a' => exact Or.inr ⟨σ', alloc', .step (.rawArrayGet a' idx), .s_rawArrayGet_arr_step hsA⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rawArrayGet_arr_err hsA⟩
+  case t_rawArraySet =>
+    intro _ _ _ _ arr idx val _ harr hidx _ iha ihi ihv htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases iha rfl rfl rfl rfl with hvA | ⟨σ', alloc', outA, hsA⟩
+    · rcases ihi rfl rfl rfl rfl with hvI | ⟨σ', alloc', outI, hsI⟩
+      · rcases ihv rfl rfl rfl rfl with hvV | ⟨σ', alloc', outV, hsV⟩
+        · obtain ⟨loc, t0, rfl, hSTloc, _, _⟩ := canonical_rawArray hvA harr
+          obtain ⟨nv, rfl⟩ := canonical_num hvI hidx
+          obtain ⟨cell, hσloc, hwtc⟩ := hwt.2 loc (.arrTy t0) hSTloc
+          cases hwtc with
+          | @wt_arr _ vs _ _ _ _ _ =>
+            cases hchk : checkExactIndex nv vs.length with
+            | ok i =>
+              exact Or.inr ⟨σ.set loc (.arrCell (vs.set i val)), alloc, .step (.arrVal loc),
+                .s_rawArraySet_ok hσloc hvV hchk⟩
+            | error err =>
+              exact Or.inr ⟨σ, alloc, .err err, .s_rawArraySet_err hσloc hvV hchk⟩
+        · cases outV with
+          | step v' => exact Or.inr ⟨σ', alloc', .step (.rawArraySet arr idx v'), .s_rawArraySet_val_step hvA hvI hsV⟩
+          | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rawArraySet_val_err hvA hvI hsV⟩
+      · cases outI with
+        | step i' => exact Or.inr ⟨σ', alloc', .step (.rawArraySet arr i' val), .s_rawArraySet_idx_step hvA hsI⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rawArraySet_idx_err hvA hsI⟩
+    · cases outA with
+      | step a' => exact Or.inr ⟨σ', alloc', .step (.rawArraySet a' idx val), .s_rawArraySet_arr_step hsA⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rawArraySet_arr_err hsA⟩
+  case t_rawArrayLen =>
+    intro _ _ _ _ arr _ harr iha htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases iha rfl rfl rfl rfl with hvA | ⟨σ', alloc', outA, hsA⟩
+    · obtain ⟨loc, t0, rfl, hSTloc, _, _⟩ := canonical_rawArray hvA harr
+      obtain ⟨cell, hσloc, hwtc⟩ := hwt.2 loc (.arrTy t0) hSTloc
+      cases hwtc with
+      | @wt_arr _ vs _ _ _ _ _ =>
+        exact Or.inr ⟨σ, alloc, .step (.lit (.num (mkExact (Int.ofNat vs.length) 1))), .s_rawArrayLen_ok hσloc⟩
+    · cases outA with
+      | step a' => exact Or.inr ⟨σ', alloc', .step (.rawArrayLen a'), .s_rawArrayLen_step hsA⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rawArrayLen_err hsA⟩
   case t_adtCtor =>
     intro _ _ _ _ adtId varIdx tyArgs optId args _ _ _ _ _ _ _ _ _ ihArgs htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihArgs rfl rfl rfl rfl with hvA | ⟨alloc', vs, e1, rest, outA, rfl, hvs, hsA⟩
+    rcases ihArgs rfl rfl rfl rfl with hvA | ⟨σ', alloc', vs, e1, rest, outA, rfl, hvs, hsA⟩
     · cases optId with
-      | none => exact Or.inr ⟨alloc + 1, .step (.adtCtor adtId varIdx tyArgs (some alloc) args), .s_adtCtor_alloc hvA⟩
+      | none => exact Or.inr ⟨σ, alloc + 1, .step (.adtCtor adtId varIdx tyArgs (some alloc) args), .s_adtCtor_alloc hvA⟩
       | some _ => exact Or.inl (by simp [isVal, forall_to_isValList hvA])
     · cases outA with
       | step a' =>
-        exact Or.inr ⟨alloc', .step (.adtCtor adtId varIdx tyArgs optId (vs ++ a' :: rest)),
+        exact Or.inr ⟨σ', alloc', .step (.adtCtor adtId varIdx tyArgs optId (vs ++ a' :: rest)),
           .s_adtCtor_arg_step hvs hsA⟩
       | err err =>
-        exact Or.inr ⟨alloc', .err err, .s_adtCtor_arg_err hvs hsA⟩
+        exact Or.inr ⟨σ', alloc', .err err, .s_adtCtor_arg_err hvs hsA⟩
   case t_cases_exhaustive =>
     intro _ _ _ _ adtId tyArgs retTy scrut branches adt hadt _ _ _ _ _ _ hscrut _ hcov ihScrut _ htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihScrut rfl rfl rfl rfl with hvS | ⟨alloc', outS, hsS⟩
+    rcases ihScrut rfl rfl rfl rfl with hvS | ⟨σ', alloc', outS, hsS⟩
     · obtain ⟨varIdx, cTyArgs, id, vs, adt0, vdecl, rfl, hvl, hadt0, hvar0⟩ := canonical_data hvS hscrut
       rw [hadt] at hadt0; cases hadt0
       have hltVar : varIdx < adt.variants.length := by
@@ -12205,110 +13186,110 @@ theorem progress {Δ : Adts} {D : Defs} (alloc : Nat) {e : Expr} {T : Ty}
           have hge := Nat.le_of_not_lt (of_decide_eq_false hlt)
           rw [List.getElem?_eq_none hge] at hvar0; cases hvar0
       obtain ⟨body, hfind⟩ := branchesCoverAll_find_some hltVar hcov
-      exact Or.inr ⟨alloc, .step (substList Δ vs body), .s_cases_match (isValList_to_forall hvl) hfind⟩
+      exact Or.inr ⟨σ, alloc, .step (substList Δ vs body), .s_cases_match (isValList_to_forall hvl) hfind⟩
     · cases outS with
-      | step s' => exact Or.inr ⟨alloc', .step (.cases_ adtId tyArgs retTy s' branches none), .s_cases_step hsS⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_cases_err hsS⟩
+      | step s' => exact Or.inr ⟨σ', alloc', .step (.cases_ adtId tyArgs retTy s' branches none), .s_cases_step hsS⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_cases_err hsS⟩
   case t_cases_else =>
     intro _ _ _ _ adtId tyArgs retTy scrut branches elseE _ _ _ _ _ _ _ _ hscrut _ _ ihScrut _ _ htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihScrut rfl rfl rfl rfl with hvS | ⟨alloc', outS, hsS⟩
+    rcases ihScrut rfl rfl rfl rfl with hvS | ⟨σ', alloc', outS, hsS⟩
     · obtain ⟨varIdx, cTyArgs, id, vs, _, _, rfl, hvl, _, _⟩ := canonical_data hvS hscrut
       have hvs := isValList_to_forall hvl
       cases hfind : findCasesBranch branches varIdx with
-      | some body => exact Or.inr ⟨alloc, .step (substList Δ vs body), .s_cases_match hvs hfind⟩
-      | none => exact Or.inr ⟨alloc, .step elseE, .s_cases_else hvs hfind⟩
+      | some body => exact Or.inr ⟨σ, alloc, .step (substList Δ vs body), .s_cases_match hvs hfind⟩
+      | none => exact Or.inr ⟨σ, alloc, .step elseE, .s_cases_else hvs hfind⟩
     · cases outS with
-      | step s' => exact Or.inr ⟨alloc', .step (.cases_ adtId tyArgs retTy s' branches (some elseE)), .s_cases_step hsS⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_cases_err hsS⟩
+      | step s' => exact Or.inr ⟨σ', alloc', .step (.cases_ adtId tyArgs retTy s' branches (some elseE)), .s_cases_step hsS⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_cases_err hsS⟩
   case t_isAdt =>
     intro _ _ _ _ adtId e _ _ ihe htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihe rfl rfl rfl rfl with hve | ⟨alloc', outE, hsE⟩
-    · exact Or.inr ⟨alloc, .step (.lit (.bool (isAdtMatch adtId e))), .s_isAdt_val hve⟩
+    rcases ihe rfl rfl rfl rfl with hve | ⟨σ', alloc', outE, hsE⟩
+    · exact Or.inr ⟨σ, alloc, .step (.lit (.bool (isAdtMatch adtId e))), .s_isAdt_val hve⟩
     · cases outE with
-      | step e' => exact Or.inr ⟨alloc', .step (.isAdt adtId e'), .s_isAdt_step hsE⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_isAdt_err hsE⟩
+      | step e' => exact Or.inr ⟨σ', alloc', .step (.isAdt adtId e'), .s_isAdt_step hsE⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_isAdt_err hsE⟩
   case t_isVariant =>
     intro _ _ _ _ adtId varIdx e _ _ _ _ ihe htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihe rfl rfl rfl rfl with hve | ⟨alloc', outE, hsE⟩
-    · exact Or.inr ⟨alloc, .step (.lit (.bool (isVariantMatch adtId varIdx e))), .s_isVariant_val hve⟩
+    rcases ihe rfl rfl rfl rfl with hve | ⟨σ', alloc', outE, hsE⟩
+    · exact Or.inr ⟨σ, alloc, .step (.lit (.bool (isVariantMatch adtId varIdx e))), .s_isVariant_val hve⟩
     · cases outE with
-      | step e' => exact Or.inr ⟨alloc', .step (.isVariant adtId varIdx e'), .s_isVariant_step hsE⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_isVariant_err hsE⟩
+      | step e' => exact Or.inr ⟨σ', alloc', .step (.isVariant adtId varIdx e'), .s_isVariant_step hsE⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_isVariant_err hsE⟩
   case t_app =>
     intro _ _ _ _ fn args paramTys _ hfn hargs ihFn ihArgs htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihFn rfl rfl rfl rfl with hvFn | ⟨alloc', outFn, hsFn⟩
-    · rcases ihArgs rfl rfl rfl rfl with hvArgs | ⟨alloc', vs, e1, rest, outA, rfl, hvs, hsA⟩
+    rcases ihFn rfl rfl rfl rfl with hvFn | ⟨σ', alloc', outFn, hsFn⟩
+    · rcases ihArgs rfl rfl rfl rfl with hvArgs | ⟨σ', alloc', vs, e1, rest, outA, rfl, hvs, hsA⟩
       · have hlenArgs := hasTypeArgs_length hargs
         rcases canonical_arrow hvFn hfn with
           ⟨ps, body, rfl, hlenPs⟩ |
           ⟨sig, bodies, idx, pArgs, pbs, ps, rt, fbody, rfl, hlenSB, hsig, hbody, hpLen, hlenPs⟩
-        · exact Or.inr ⟨alloc, .step (substList Δ args body), .s_app_lam hvArgs (hlenArgs.trans hlenPs.symm)⟩
-        · exact Or.inr ⟨alloc, .step (substList Δ (args ++ mkRecLams sig bodies) (applyPolyArgsExpr pbs pArgs fbody)),
+        · exact Or.inr ⟨σ, alloc, .step (substList Δ args body), .s_app_lam hvArgs (hlenArgs.trans hlenPs.symm)⟩
+        · exact Or.inr ⟨σ, alloc, .step (substList Δ (args ++ mkRecLams sig bodies) (applyPolyArgsExpr pbs pArgs fbody)),
             .s_app_recLam hvArgs hlenSB hsig hbody hpLen (hlenArgs.trans hlenPs.symm)⟩
       · cases outA with
-        | step a' => exact Or.inr ⟨alloc', .step (.app fn (vs ++ a' :: rest)), .s_app_arg_step hvFn hvs hsA⟩
-        | err err => exact Or.inr ⟨alloc', .err err, .s_app_arg_err hvFn hvs hsA⟩
+        | step a' => exact Or.inr ⟨σ', alloc', .step (.app fn (vs ++ a' :: rest)), .s_app_arg_step hvFn hvs hsA⟩
+        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_app_arg_err hvFn hvs hsA⟩
     · cases outFn with
-      | step fn' => exact Or.inr ⟨alloc', .step (.app fn' args), .s_app_fn_step hsFn⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_app_fn_err hsFn⟩
+      | step fn' => exact Or.inr ⟨σ', alloc', .step (.app fn' args), .s_app_fn_step hsFn⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_app_fn_err hsFn⟩
   case t_primApp =>
     intro _ _ _ _ p args _ _ hδ hargs ihArgs htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihArgs rfl rfl rfl rfl with hvArgs | ⟨alloc', vs, e1, rest, outA, rfl, hvs, hsA⟩
-    · obtain ⟨res, hstep, _⟩ := δ_sound p hδ hvArgs hargs
+    rcases ihArgs rfl rfl rfl rfl with hvArgs | ⟨σ', alloc', vs, e1, rest, outA, rfl, hvs, hsA⟩
+    · obtain ⟨res, hstep, _⟩ := δ_sound (σ := σ) p hδ hvArgs hargs
       cases res with
-      | ok v' => exact Or.inr ⟨alloc, .step v', .s_prim_ok hvArgs hstep⟩
-      | error err => exact Or.inr ⟨alloc, .err err, .s_prim_err hvArgs hstep⟩
+      | ok v' => exact Or.inr ⟨σ, alloc, .step v', .s_prim_ok hvArgs hstep⟩
+      | error err => exact Or.inr ⟨σ, alloc, .err err, .s_prim_err hvArgs hstep⟩
     · cases outA with
-      | step a' => exact Or.inr ⟨alloc', .step (.primApp p (vs ++ a' :: rest)), .s_prim_arg_step hvs hsA⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_prim_arg_err hvs hsA⟩
+      | step a' => exact Or.inr ⟨σ', alloc', .step (.primApp p (vs ++ a' :: rest)), .s_prim_arg_step hvs hsA⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_prim_arg_err hvs hsA⟩
   case t_let =>
     intro _ _ _ _ ty val body _ _ _ _ _ ihVal _ htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihVal rfl rfl rfl rfl with hvV | ⟨alloc', outV, hsV⟩
-    · exact Or.inr ⟨alloc, .step (substList Δ [val] body), .s_let_val hvV⟩
+    rcases ihVal rfl rfl rfl rfl with hvV | ⟨σ', alloc', outV, hsV⟩
+    · exact Or.inr ⟨σ, alloc, .step (substList Δ [val] body), .s_let_val hvV⟩
     · cases outV with
-      | step v' => exact Or.inr ⟨alloc', .step (.let_ ty v' body), .s_let_step hsV⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_let_err hsV⟩
+      | step v' => exact Or.inr ⟨σ', alloc', .step (.let_ ty v' body), .s_let_step hsV⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_let_err hsV⟩
   case t_if =>
     intro _ _ _ _ cond tBr eBr _ hcond _ _ ihCond _ _ htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihCond rfl rfl rfl rfl with hvC | ⟨alloc', outC, hsC⟩
+    rcases ihCond rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
     · obtain ⟨b, rfl⟩ := canonical_bool hvC hcond
       cases b with
-      | true => exact Or.inr ⟨alloc, .step tBr, .s_if_true⟩
-      | false => exact Or.inr ⟨alloc, .step eBr, .s_if_false⟩
+      | true => exact Or.inr ⟨σ, alloc, .step tBr, .s_if_true⟩
+      | false => exact Or.inr ⟨σ, alloc, .step eBr, .s_if_false⟩
     · cases outC with
-      | step c' => exact Or.inr ⟨alloc', .step (.if_ c' tBr eBr), .s_if_step hsC⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_if_err hsC⟩
+      | step c' => exact Or.inr ⟨σ', alloc', .step (.if_ c' tBr eBr), .s_if_step hsC⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_if_err hsC⟩
   case t_seq =>
     intro _ _ _ _ _ e2 _ _ _ _ ih1 _ htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ih1 rfl rfl rfl rfl with hv1 | ⟨alloc', out1, hs1⟩
-    · exact Or.inr ⟨alloc, .step e2, .s_seq_val hv1⟩
+    rcases ih1 rfl rfl rfl rfl with hv1 | ⟨σ', alloc', out1, hs1⟩
+    · exact Or.inr ⟨σ, alloc, .step e2, .s_seq_val hv1⟩
     · cases out1 with
-      | step e1' => exact Or.inr ⟨alloc', .step (.seq e1' e2), .s_seq_step hs1⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_seq_err hs1⟩
+      | step e1' => exact Or.inr ⟨σ', alloc', .step (.seq e1' e2), .s_seq_step hs1⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_seq_err hs1⟩
   case t_sub =>
     intro _ _ _ _ e _ T _ _ _ ih htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ih rfl rfl rfl rfl with hve | ⟨alloc', outE, hsE⟩
-    · exact Or.inr ⟨alloc, .step e, .s_sub_val hve⟩
+    rcases ih rfl rfl rfl rfl with hve | ⟨σ', alloc', outE, hsE⟩
+    · exact Or.inr ⟨σ, alloc, .step e, .s_sub_val hve⟩
     · cases outE with
-      | step e' => exact Or.inr ⟨alloc', .step (.sub e' T), .s_sub_step hsE⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_sub_err hsE⟩
+      | step e' => exact Or.inr ⟨σ', alloc', .step (.sub e' T), .s_sub_step hsE⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_sub_err hsE⟩
   case t_raise =>
     intro _ _ _ _ e _ ih htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ih rfl rfl rfl rfl with hve | ⟨alloc', outE, hsE⟩
-    · exact Or.inr ⟨alloc, .err .userRaise, .s_raise_val hve⟩
+    rcases ih rfl rfl rfl rfl with hve | ⟨σ', alloc', outE, hsE⟩
+    · exact Or.inr ⟨σ, alloc, .err .userRaise, .s_raise_val hve⟩
     · cases outE with
-      | step e' => exact Or.inr ⟨alloc', .step (.raise e'), .s_raise_step hsE⟩
-      | err err => exact Or.inr ⟨alloc', .err err, .s_raise_err hsE⟩
+      | step e' => exact Or.inr ⟨σ', alloc', .step (.raise e'), .s_raise_step hsE⟩
+      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_raise_err hsE⟩
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ _ _ ih htv hgk hgr hg
     exact ih htv hgk hgr hg
@@ -12317,69 +13298,69 @@ theorem progress {Δ : Adts} {D : Defs} (alloc : Nat) {e : Expr} {T : Ty}
   case cons =>
     intro _ _ _ _ e es _ _ _ _ ihe ihes htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihe rfl rfl rfl rfl with hve | ⟨alloc', outE, hsE⟩
-    · rcases ihes rfl rfl rfl rfl with hves | ⟨alloc', vs, e1, rest, outA, rfl, hvs, hsA⟩
+    rcases ihe rfl rfl rfl rfl with hve | ⟨σ', alloc', outE, hsE⟩
+    · rcases ihes rfl rfl rfl rfl with hves | ⟨σ', alloc', vs, e1, rest, outA, rfl, hvs, hsA⟩
       · refine Or.inl (fun v hv => ?_)
         cases List.mem_cons.mp hv with
         | inl h => subst h; exact hve
         | inr h => exact hves v h
-      · refine Or.inr ⟨alloc', e :: vs, e1, rest, outA, rfl, ?_, hsA⟩
+      · refine Or.inr ⟨σ', alloc', e :: vs, e1, rest, outA, rfl, ?_, hsA⟩
         intro v hv
         cases List.mem_cons.mp hv with
         | inl h => subst h; exact hve
         | inr h => exact hvs v h
-    · exact Or.inr ⟨alloc', [], e, es, outE, rfl, (fun _ hm => by cases hm), hsE⟩
+    · exact Or.inr ⟨σ', alloc', [], e, es, outE, rfl, (fun _ hm => by cases hm), hsE⟩
   case nil =>
     intros; exact Or.inl (fun _ hm => by cases hm)
   case cons =>
     intro _ _ _ _ k e fs _ _ _ _ ihe ihfs htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihe rfl rfl rfl rfl with hve | ⟨alloc', outE, hsE⟩
-    · rcases ihfs rfl rfl rfl rfl with hvfs | ⟨alloc', vfs, fk, e1, rest, outF, rfl, hvs, hsF⟩
+    rcases ihe rfl rfl rfl rfl with hve | ⟨σ', alloc', outE, hsE⟩
+    · rcases ihfs rfl rfl rfl rfl with hvfs | ⟨σ', alloc', vfs, fk, e1, rest, outF, rfl, hvs, hsF⟩
       · refine Or.inl (fun p hp => ?_)
         cases List.mem_cons.mp hp with
         | inl h => subst h; exact hve
         | inr h => exact hvfs p h
-      · refine Or.inr ⟨alloc', (k, e) :: vfs, fk, e1, rest, outF, rfl, ?_, hsF⟩
+      · refine Or.inr ⟨σ', alloc', (k, e) :: vfs, fk, e1, rest, outF, rfl, ?_, hsF⟩
         intro p hp
         cases List.mem_cons.mp hp with
         | inl h => subst h; exact hve
         | inr h => exact hvs p h
-    · exact Or.inr ⟨alloc', [], k, e, fs, outE, rfl, (fun _ hm => by cases hm), hsE⟩
+    · exact Or.inr ⟨σ', alloc', [], k, e, fs, outE, rfl, (fun _ hm => by cases hm), hsE⟩
   case nil =>
     intros; exact Or.inl (fun _ hm => by cases hm)
   case cons =>
     intro _ _ _ _ r rs _ _ _ ihr ihrs htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihr rfl rfl rfl rfl with hvr | ⟨alloc', vs, e1, restCells, outCell, rfl, hvs, hsCell⟩
-    · rcases ihrs rfl rfl rfl rfl with hvrs | ⟨alloc', vrows, vs, e1, restCells, restRows, outCell, rfl, hvrs0, hvs, hsCell⟩
+    rcases ihr rfl rfl rfl rfl with hvr | ⟨σ', alloc', vs, e1, restCells, outCell, rfl, hvs, hsCell⟩
+    · rcases ihrs rfl rfl rfl rfl with hvrs | ⟨σ', alloc', vrows, vs, e1, restCells, restRows, outCell, rfl, hvrs0, hvs, hsCell⟩
       · refine Or.inl (fun row hrow v hv => ?_)
         cases List.mem_cons.mp hrow with
         | inl h => subst h; exact hvr v hv
         | inr h => exact hvrs row h v hv
-      · refine Or.inr ⟨alloc', r :: vrows, vs, e1, restCells, restRows, outCell, rfl, ?_, hvs, hsCell⟩
+      · refine Or.inr ⟨σ', alloc', r :: vrows, vs, e1, restCells, restRows, outCell, rfl, ?_, hvs, hsCell⟩
         intro row hrow v hv
         cases List.mem_cons.mp hrow with
         | inl h => subst h; exact hvr v hv
         | inr h => exact hvrs0 row h v hv
-    · exact Or.inr ⟨alloc', [], vs, e1, restCells, rs, outCell, rfl, (fun _ hm => by cases hm), hvs, hsCell⟩
+    · exact Or.inr ⟨σ', alloc', [], vs, e1, restCells, rs, outCell, rfl, (fun _ hm => by cases hm), hvs, hsCell⟩
   case nil =>
     intros; exact Or.inl (fun _ hm => by cases hm)
   case cons =>
     intro _ _ _ _ e es _ _ _ _ ihe ihes htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    rcases ihe rfl rfl rfl rfl with hve | ⟨alloc', outE, hsE⟩
-    · rcases ihes rfl rfl rfl rfl with hves | ⟨alloc', vs, e1, rest, outA, rfl, hvs, hsA⟩
+    rcases ihe rfl rfl rfl rfl with hve | ⟨σ', alloc', outE, hsE⟩
+    · rcases ihes rfl rfl rfl rfl with hves | ⟨σ', alloc', vs, e1, rest, outA, rfl, hvs, hsA⟩
       · refine Or.inl (fun v hv => ?_)
         cases List.mem_cons.mp hv with
         | inl h => subst h; exact hve
         | inr h => exact hves v h
-      · refine Or.inr ⟨alloc', e :: vs, e1, rest, outA, rfl, ?_, hsA⟩
+      · refine Or.inr ⟨σ', alloc', e :: vs, e1, rest, outA, rfl, ?_, hsA⟩
         intro v hv
         cases List.mem_cons.mp hv with
         | inl h => subst h; exact hve
         | inr h => exact hvs v h
-    · exact Or.inr ⟨alloc', [], e, es, outE, rfl, (fun _ hm => by cases hm), hsE⟩
+    · exact Or.inr ⟨σ', alloc', [], e, es, outE, rfl, (fun _ hm => by cases hm), hsE⟩
   case nil => intros; trivial
   case cons => intros; trivial
   case nil => intros; trivial

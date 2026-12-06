@@ -35,6 +35,14 @@ export interface RuntimeOptions {
   readonly stdout?: (s: string) => void;
   readonly maxDepth?: number;
   readonly initialGas?: number;
+  readonly virtualFs?: Record<string, string>;
+  readonly stdin?: string[] | (() => string | Promise<string>);
+  readonly promptHandler?: (msg: string) => string | Promise<string>;
+  readonly cliArgs?: readonly string[];
+  readonly imageUrls?: Record<string, string | { readonly width: number; readonly height: number; readonly pixels?: readonly number[] }>;
+  readonly outputContainer?: any;
+  readonly baseDir?: string;
+  readonly reactorEvents?: readonly any[];
 }
 
 export function createRuntime(opts?: RuntimeOptions): any {
@@ -79,14 +87,11 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
   };
 }
 
-export interface EvalRuntimeOptions {
+export interface EvalRuntimeOptions extends RuntimeOptions {
   readonly gasPerSlice?: number;
-  readonly maxDepth?: number;
-  readonly initialGas?: number;
   readonly async?: boolean;
   readonly onYield?: () => void | Promise<void>;
   readonly shouldStop?: () => boolean;
-  readonly stdout?: (s: string) => void;
   readonly runtime?: any;
 }
 
@@ -106,6 +111,8 @@ const ALLOWED_DYN_ERRS = new Set<string>([
   'equality-failure',
   'index-out-of-bounds',
   'field-not-found',
+  'uninitialized',
+  'host-io',
   'user-raise',
 ]);
 
@@ -121,6 +128,7 @@ export function evalStaticProgramSync(
     if (opts?.stdout) opts.stdout(s);
   };
   const rt = opts?.runtime ?? createRuntime({
+    ...opts,
     stdout: outFn,
     maxDepth: opts?.maxDepth,
     initialGas: opts?.initialGas,
@@ -163,6 +171,7 @@ export async function evalStaticProgramAsync(
     if (opts?.stdout) opts.stdout(s);
   };
   const rt = opts?.runtime ?? createRuntime({
+    ...opts,
     stdout: outFn,
     maxDepth: opts?.maxDepth,
     initialGas: opts?.initialGas,

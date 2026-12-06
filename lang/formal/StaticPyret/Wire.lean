@@ -332,6 +332,12 @@ partial def decodeTy : SExp → Option Ty
   | .list [.atom "row", sS] => do
     let s ← decodeSchema sS
     pure (.row s)
+  | .list [.atom "ref", tS] => do
+    let t ← decodeTy tS
+    pure (.ref t)
+  | .list [.atom "raw-array", tS] => do
+    let t ← decodeTy tS
+    pure (.rawArray t)
   | .list [.atom "data", .atom idS, .list as_] => do
     let id ← parseNatDec? idS
     let args ← mapOpt (fun
@@ -615,6 +621,47 @@ partial def decodeExpr : SExp → Option Expr
     let t ← decodeExpr tS
     let cs ← mapOpt decodeExpr csS
     pure (.tableSelect t cs)
+  | .list [.atom "ref-val", .atom iS] => do
+    let i ← parseNatDec? iS
+    pure (.refVal i)
+  | .list [.atom "alloc-ref", tS, eS] => do
+    let t ← decodeTy tS
+    let e ← decodeExpr eS
+    pure (.allocRef t e)
+  | .list [.atom "alloc-uninit", tS] => do
+    let t ← decodeTy tS
+    pure (.allocUninit t)
+  | .list [.atom "deref", eS] => do
+    let e ← decodeExpr eS
+    pure (.deref e)
+  | .list [.atom "set-ref", rS, vS] => do
+    let r ← decodeExpr rS
+    let v ← decodeExpr vS
+    pure (.setRef r v)
+  | .list [.atom "arr-val", .atom iS] => do
+    let i ← parseNatDec? iS
+    pure (.arrVal i)
+  | .list [.atom "raw-array-lit", tS, .list esS] => do
+    let t ← decodeTy tS
+    let es ← mapOpt decodeExpr esS
+    pure (.rawArrayLit t es)
+  | .list [.atom "raw-array-of", tS, vS, nS] => do
+    let t ← decodeTy tS
+    let v ← decodeExpr vS
+    let n ← decodeExpr nS
+    pure (.rawArrayOf t v n)
+  | .list [.atom "raw-array-get", aS, iS] => do
+    let a ← decodeExpr aS
+    let i ← decodeExpr iS
+    pure (.rawArrayGet a i)
+  | .list [.atom "raw-array-set", aS, iS, vS] => do
+    let a ← decodeExpr aS
+    let i ← decodeExpr iS
+    let v ← decodeExpr vS
+    pure (.rawArraySet a i v)
+  | .list [.atom "raw-array-len", aS] => do
+    let a ← decodeExpr aS
+    pure (.rawArrayLen a)
   | .list [.atom "adt-ctor", .atom aS, .atom vS, .list ts, al, .list es] => do
     let adtId ← parseNatDec? aS
     let varIdx ← parseNatDec? vS
@@ -736,7 +783,7 @@ private def sortEncodedFields : List (String × String) → List (String × Stri
   | [] => []
   | p :: ps => insertSortedField p (sortEncodedFields ps)
 
-partial def encodeValueSummary : Expr → String
+partial def encodeValueSummaryWithStore (σ : Store) (seen : List Nat) : Expr → String
   | .lit (.num nv) => "(vnum " ++ encodeNumVal nv ++ ")"
   | .lit (.str s) => "(vstr " ++ escapeWireString s ++ ")"
   | .lit (.bool true) => "(vbool true)"
@@ -745,24 +792,36 @@ partial def encodeValueSummary : Expr → String
   | .lam _ _ => "(vfun)"
   | .recLam _ _ _ _ => "(vfun)"
   | .methVal _ _ _ => "(vmeth)"
-  | .tyLam body => encodeValueSummary body
-  | .keyLam _ body => encodeValueSummary body
-  | .rowLam _ body => encodeValueSummary body
-  | .fold _ e => encodeValueSummary e
+  | .refVal _ => "(vref)"
+  | .arrVal loc =>
+    if seen.contains loc then "(vcycle)"
+    else
+      match σ[loc]? with
+      | some (.arrCell es) =>
+        let seen' := loc :: seen
+        "(varr (" ++ String.intercalate " " (es.map (encodeValueSummaryWithStore σ seen')) ++ "))"
+      | _ => "(vother)"
+  | .tyLam body => encodeValueSummaryWithStore σ seen body
+  | .keyLam _ body => encodeValueSummaryWithStore σ seen body
+  | .rowLam _ body => encodeValueSummaryWithStore σ seen body
+  | .fold _ e => encodeValueSummaryWithStore σ seen e
   | .tuple _ es =>
-    "(vtuple (" ++ String.intercalate " " (es.map encodeValueSummary) ++ "))"
+    "(vtuple (" ++ String.intercalate " " (es.map (encodeValueSummaryWithStore σ seen)) ++ "))"
   | .record _ fs =>
-    let pairs := sortEncodedFields (fs.map (fun (k, v) => (k, "(" ++ escapeWireString k ++ " " ++ encodeValueSummary v ++ ")")))
+    let pairs := sortEncodedFields (fs.map (fun (k, v) => (k, "(" ++ escapeWireString k ++ " " ++ encodeValueSummaryWithStore σ seen v ++ ")")))
     "(vrec (" ++ String.intercalate " " (pairs.map Prod.snd) ++ "))"
   | .rowLit _ fs =>
-    let enc := fs.map (fun (k, v) => "(" ++ escapeWireString k ++ " " ++ encodeValueSummary v ++ ")")
+    let enc := fs.map (fun (k, v) => "(" ++ escapeWireString k ++ " " ++ encodeValueSummaryWithStore σ seen v ++ ")")
     "(vrow (" ++ String.intercalate " " enc ++ "))"
   | .tableLit _ cols _ rows =>
     let encCols := cols.map escapeWireString
-    let encRows := rows.map (fun r => "(" ++ String.intercalate " " (r.map encodeValueSummary) ++ ")")
+    let encRows := rows.map (fun r => "(" ++ String.intercalate " " (r.map (encodeValueSummaryWithStore σ seen)) ++ ")")
     "(vtbl (" ++ String.intercalate " " encCols ++ ") (" ++ String.intercalate " " encRows ++ "))"
   | .adtCtor adtId varIdx _ _ es =>
-    "(vadt " ++ toString adtId ++ " " ++ toString varIdx ++ " (" ++ String.intercalate " " (es.map encodeValueSummary) ++ "))"
+    "(vadt " ++ toString adtId ++ " " ++ toString varIdx ++ " (" ++ String.intercalate " " (es.map (encodeValueSummaryWithStore σ seen)) ++ "))"
   | _ => "(vother)"
+
+def encodeValueSummary (e : Expr) : String :=
+  encodeValueSummaryWithStore [] [] e
 
 end StaticPyret

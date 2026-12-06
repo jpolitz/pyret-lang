@@ -21,8 +21,8 @@ def handleRequest (req : String) : String :=
       match checkProgram prog with
       | .error msg => "(check-err " ++ escapeWireString msg ++ ")"
       | .ok () =>
-        match evalSteps fuel prog.adts prog.defs 1 prog.main with
-        | .val v => "(val " ++ encodeValueSummary v ++ ")"
+        match evalSteps fuel prog.adts prog.defs [] 1 prog.main with
+        | .val σ v => "(val " ++ encodeValueSummaryWithStore σ [] v ++ ")"
         | .dynErr err => "(dyn-err " ++ escapeWireString err.toWireName ++ ")"
         | .outOfFuel => "(out-of-fuel)"
         | .stuck => "(check-err \"stuck\")"

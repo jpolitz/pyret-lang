@@ -43,6 +43,8 @@ inductive Ty where
   | openRec   : Schema → Ty
   | table     : Schema → Ty
   | row       : Schema → Ty
+  | ref       : Ty → Ty
+  | rawArray  : Ty → Ty
   | data      : Nat → List (Variance × Ty) → Ty
   | union     : Ty → Ty → Ty
   deriving Repr, BEq, Inhabited
@@ -113,6 +115,8 @@ def renameAll (ρT ρK ρR : Nat → Nat) : Ty → Ty
   | .openRec s => .openRec (renameAllSchema ρT ρK ρR s)
   | .table s => .table (renameAllSchema ρT ρK ρR s)
   | .row s => .row (renameAllSchema ρT ρK ρR s)
+  | .ref t => .ref (renameAll ρT ρK ρR t)
+  | .rawArray t => .rawArray (renameAll ρT ρK ρR t)
   | .data id args => .data id (renameAllVarList ρT ρK ρR args)
   | .union a b => .union (renameAll ρT ρK ρR a) (renameAll ρT ρK ρR b)
 
@@ -213,6 +217,8 @@ def substAll (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) : 
   | .openRec s => .openRec (substAllSchema σT σK σR s)
   | .table s => .table (substAllSchema σT σK σR s)
   | .row s => .row (substAllSchema σT σK σR s)
+  | .ref t => .ref (substAll σT σK σR t)
+  | .rawArray t => .rawArray (substAll σT σK σR t)
   | .data id args => .data id (substAllVarList σT σK σR args)
   | .union a b => .union (substAll σT σK σR a) (substAll σT σK σR b)
 

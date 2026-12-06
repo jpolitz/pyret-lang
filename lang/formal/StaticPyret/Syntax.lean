@@ -84,6 +84,17 @@ inductive Expr where
   | tableDrop         : Expr → Expr → Expr
   | tableRename       : Expr → Expr → Expr → Expr
   | tableSelect       : Expr → List Expr → Expr
+  | refVal            : Nat → Expr
+  | allocRef          : Ty → Expr → Expr
+  | allocUninit       : Ty → Expr
+  | deref             : Expr → Expr
+  | setRef            : Expr → Expr → Expr
+  | arrVal            : Nat → Expr
+  | rawArrayLit       : Ty → List Expr → Expr
+  | rawArrayOf        : Ty → Expr → Expr → Expr
+  | rawArrayGet       : Expr → Expr → Expr
+  | rawArraySet       : Expr → Expr → Expr → Expr
+  | rawArrayLen       : Expr → Expr
   | adtCtor           : Nat → Nat → List Ty → Option Nat → List Expr → Expr
   | cases_            : Nat → List Ty → Ty → Expr → List (Nat × Expr) → Option Expr → Expr
   | isAdt             : Nat → Expr → Expr
@@ -111,6 +122,8 @@ def isVal : Expr → Bool
   | .record (some _) fs        => isValFields fs
   | .rowLit (some _) fs        => isValFields fs
   | .tableLit (some _) _ _ rs  => isValRows rs
+  | .refVal _                  => true
+  | .arrVal _                  => true
   | .adtCtor _ _ _ (some _) es => isValList es
   | _                          => false
 
@@ -148,6 +161,13 @@ structure DefEntry where
   deriving Repr, BEq, Inhabited
 
 abbrev Defs := List DefEntry
+
+inductive StoreCell where
+  | refCell : Option Expr → StoreCell
+  | arrCell : List Expr → StoreCell
+  deriving Repr, BEq, Inhabited
+
+abbrev Store := List StoreCell
 
 structure Program where
   adts   : Adts

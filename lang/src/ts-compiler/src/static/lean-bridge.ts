@@ -151,7 +151,17 @@ export function canonicalValuesMatch(va: CanonicalValue, vb: CanonicalValue): bo
     case 'nothing':
     case 'fun':
     case 'meth':
+    case 'ref':
+    case 'cycle':
       return true;
+    case 'raw-array': {
+      const ab = vb as typeof va;
+      if (va.elems.length !== ab.elems.length) return false;
+      for (let i = 0; i < va.elems.length; i++) {
+        if (!canonicalValuesMatch(va.elems[i], ab.elems[i])) return false;
+      }
+      return true;
+    }
     case 'bool':
       return va.val === (vb as typeof va).val;
     case 'str':

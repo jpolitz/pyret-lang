@@ -111,6 +111,10 @@ export function encodeTy(t: Ty): string {
       return `(table ${encodeSchema(t.schema)})`;
     case 'row':
       return `(row ${encodeSchema(t.schema)})`;
+    case 'ref':
+      return `(ref ${encodeTy(t.ty)})`;
+    case 'raw-array':
+      return `(raw-array ${encodeTy(t.ty)})`;
     case 'data':
       return `(data ${t.adtId} (${t.args.map((a) => `(${a.variance} ${encodeTy(a.ty)})`).join(' ')}))`;
     case 'union':
@@ -244,6 +248,28 @@ export function encodeExpr(e: Expr): string {
       return `(table-rename ${encodeExpr(e.tbl)} ${encodeExpr(e.oldCol)} ${encodeExpr(e.newCol)})`;
     case 'table-select':
       return `(table-select ${encodeExpr(e.tbl)} (${e.cols.map(encodeExpr).join(' ')}))`;
+    case 'ref-val':
+      return `(ref-val ${e.locIdx})`;
+    case 'alloc-ref':
+      return `(alloc-ref ${encodeTy(e.ty)} ${encodeExpr(e.init)})`;
+    case 'alloc-uninit':
+      return `(alloc-uninit ${encodeTy(e.ty)})`;
+    case 'deref':
+      return `(deref ${encodeExpr(e.refExpr)})`;
+    case 'set-ref':
+      return `(set-ref ${encodeExpr(e.refExpr)} ${encodeExpr(e.val)})`;
+    case 'arr-val':
+      return `(arr-val ${e.locIdx})`;
+    case 'raw-array-lit':
+      return `(raw-array-lit ${encodeTy(e.elemTy)} (${e.elems.map(encodeExpr).join(' ')}))`;
+    case 'raw-array-of':
+      return `(raw-array-of ${encodeTy(e.elemTy)} ${encodeExpr(e.init)} ${encodeExpr(e.count)})`;
+    case 'raw-array-get':
+      return `(raw-array-get ${encodeExpr(e.arr)} ${encodeExpr(e.idx)})`;
+    case 'raw-array-set':
+      return `(raw-array-set ${encodeExpr(e.arr)} ${encodeExpr(e.idx)} ${encodeExpr(e.val)})`;
+    case 'raw-array-len':
+      return `(raw-array-len ${encodeExpr(e.arr)})`;
     case 'adt-ctor':
       return `(adt-ctor ${e.adtId} ${e.varIdx} (${e.tyArgs.map(encodeTy).join(' ')}) ${encodeAlloc(e.allocId)} (${e.args.map(encodeExpr).join(' ')}))`;
     case 'cases': {
@@ -396,6 +422,11 @@ function decodeCanonicalValue(s: WireSExp): CanonicalValue {
   if (tag === 'vnothing') return { kind: 'nothing' };
   if (tag === 'vfun') return { kind: 'fun' };
   if (tag === 'vmeth') return { kind: 'meth' };
+  if (tag === 'vref') return { kind: 'ref' };
+  if (tag === 'vcycle') return { kind: 'cycle' };
+  if (tag === 'varr' && s.items.length === 2 && s.items[1].kind === 'list') {
+    return { kind: 'raw-array', elems: s.items[1].items.map(decodeCanonicalValue) };
+  }
   if (tag === 'vbool' && s.items.length === 2 && s.items[1].kind === 'atom') {
     return { kind: 'bool', val: s.items[1].val === 'true' };
   }

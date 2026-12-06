@@ -109,6 +109,21 @@ def renameAllExpr (ρT ρK ρR : Nat → Nat) : Expr → Expr
       (renameAllExpr ρT ρK ρR newCol)
   | .tableSelect tbl colsExprs =>
     .tableSelect (renameAllExpr ρT ρK ρR tbl) (renameAllExprList ρT ρK ρR colsExprs)
+  | .refVal loc => .refVal loc
+  | .allocRef ty init => .allocRef (renameAll ρT ρK ρR ty) (renameAllExpr ρT ρK ρR init)
+  | .allocUninit ty => .allocUninit (renameAll ρT ρK ρR ty)
+  | .deref e => .deref (renameAllExpr ρT ρK ρR e)
+  | .setRef r v => .setRef (renameAllExpr ρT ρK ρR r) (renameAllExpr ρT ρK ρR v)
+  | .arrVal loc => .arrVal loc
+  | .rawArrayLit elemTy elems =>
+    .rawArrayLit (renameAll ρT ρK ρR elemTy) (renameAllExprList ρT ρK ρR elems)
+  | .rawArrayOf elemTy init count =>
+    .rawArrayOf (renameAll ρT ρK ρR elemTy) (renameAllExpr ρT ρK ρR init) (renameAllExpr ρT ρK ρR count)
+  | .rawArrayGet arr idx =>
+    .rawArrayGet (renameAllExpr ρT ρK ρR arr) (renameAllExpr ρT ρK ρR idx)
+  | .rawArraySet arr idx val =>
+    .rawArraySet (renameAllExpr ρT ρK ρR arr) (renameAllExpr ρT ρK ρR idx) (renameAllExpr ρT ρK ρR val)
+  | .rawArrayLen arr => .rawArrayLen (renameAllExpr ρT ρK ρR arr)
   | .adtCtor adtId varIdx tyArgs alloc args =>
     .adtCtor adtId varIdx (renameAllList ρT ρK ρR tyArgs) alloc (renameAllExprList ρT ρK ρR args)
   | .cases_ adtId tyArgs retTy scrut branches elseBr =>
@@ -265,6 +280,21 @@ def substAllExpr (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema
       (substAllExpr σT σK σR newCol)
   | .tableSelect tbl colsExprs =>
     .tableSelect (substAllExpr σT σK σR tbl) (substAllExprList σT σK σR colsExprs)
+  | .refVal loc => .refVal loc
+  | .allocRef ty init => .allocRef (substAll σT σK σR ty) (substAllExpr σT σK σR init)
+  | .allocUninit ty => .allocUninit (substAll σT σK σR ty)
+  | .deref e => .deref (substAllExpr σT σK σR e)
+  | .setRef r v => .setRef (substAllExpr σT σK σR r) (substAllExpr σT σK σR v)
+  | .arrVal loc => .arrVal loc
+  | .rawArrayLit elemTy elems =>
+    .rawArrayLit (substAll σT σK σR elemTy) (substAllExprList σT σK σR elems)
+  | .rawArrayOf elemTy init count =>
+    .rawArrayOf (substAll σT σK σR elemTy) (substAllExpr σT σK σR init) (substAllExpr σT σK σR count)
+  | .rawArrayGet arr idx =>
+    .rawArrayGet (substAllExpr σT σK σR arr) (substAllExpr σT σK σR idx)
+  | .rawArraySet arr idx val =>
+    .rawArraySet (substAllExpr σT σK σR arr) (substAllExpr σT σK σR idx) (substAllExpr σT σK σR val)
+  | .rawArrayLen arr => .rawArrayLen (substAllExpr σT σK σR arr)
   | .adtCtor adtId varIdx tyArgs alloc args =>
     .adtCtor adtId varIdx (substAllList σT σK σR tyArgs) alloc (substAllExprList σT σK σR args)
   | .cases_ adtId tyArgs retTy scrut branches elseBr =>
@@ -403,6 +433,17 @@ def rename (Δ : Adts) (ρ : Nat → Nat) : Expr → Expr
   | .tableRename tbl oldCol newCol =>
     .tableRename (rename Δ ρ tbl) (rename Δ ρ oldCol) (rename Δ ρ newCol)
   | .tableSelect tbl colsExprs => .tableSelect (rename Δ ρ tbl) (renameExprs Δ ρ colsExprs)
+  | .refVal loc => .refVal loc
+  | .allocRef ty init => .allocRef ty (rename Δ ρ init)
+  | .allocUninit ty => .allocUninit ty
+  | .deref e => .deref (rename Δ ρ e)
+  | .setRef r v => .setRef (rename Δ ρ r) (rename Δ ρ v)
+  | .arrVal loc => .arrVal loc
+  | .rawArrayLit elemTy elems => .rawArrayLit elemTy (renameExprs Δ ρ elems)
+  | .rawArrayOf elemTy init count => .rawArrayOf elemTy (rename Δ ρ init) (rename Δ ρ count)
+  | .rawArrayGet arr idx => .rawArrayGet (rename Δ ρ arr) (rename Δ ρ idx)
+  | .rawArraySet arr idx val => .rawArraySet (rename Δ ρ arr) (rename Δ ρ idx) (rename Δ ρ val)
+  | .rawArrayLen arr => .rawArrayLen (rename Δ ρ arr)
   | .adtCtor adtId varIdx tyArgs alloc args =>
     .adtCtor adtId varIdx tyArgs alloc (renameExprs Δ ρ args)
   | .cases_ adtId tyArgs retTy scrut branches elseBr =>
@@ -512,6 +553,17 @@ def subst (Δ : Adts) (σ : Nat → Expr) : Expr → Expr
   | .tableRename tbl oldCol newCol =>
     .tableRename (subst Δ σ tbl) (subst Δ σ oldCol) (subst Δ σ newCol)
   | .tableSelect tbl colsExprs => .tableSelect (subst Δ σ tbl) (substExprs Δ σ colsExprs)
+  | .refVal loc => .refVal loc
+  | .allocRef ty init => .allocRef ty (subst Δ σ init)
+  | .allocUninit ty => .allocUninit ty
+  | .deref e => .deref (subst Δ σ e)
+  | .setRef r v => .setRef (subst Δ σ r) (subst Δ σ v)
+  | .arrVal loc => .arrVal loc
+  | .rawArrayLit elemTy elems => .rawArrayLit elemTy (substExprs Δ σ elems)
+  | .rawArrayOf elemTy init count => .rawArrayOf elemTy (subst Δ σ init) (subst Δ σ count)
+  | .rawArrayGet arr idx => .rawArrayGet (subst Δ σ arr) (subst Δ σ idx)
+  | .rawArraySet arr idx val => .rawArraySet (subst Δ σ arr) (subst Δ σ idx) (subst Δ σ val)
+  | .rawArrayLen arr => .rawArrayLen (subst Δ σ arr)
   | .adtCtor adtId varIdx tyArgs alloc args =>
     .adtCtor adtId varIdx tyArgs alloc (substExprs Δ σ args)
   | .cases_ adtId tyArgs retTy scrut branches elseBr =>
@@ -588,16 +640,27 @@ def findMuBody (Δ : Adts) (recTy selfTy : Ty) : List Ty → Option Ty
 def substSelf (Δ : Adts) (selfVal : Expr) (arity : Nat) (body : Expr) : Expr :=
   subst Δ (liftN Δ arity (substEnv [selfVal])) body
 
+def synthRecValTy (Δ : Adts) (D : Defs) : Expr → Option Ty
+  | .record (some _) vfs =>
+    some (.record (vfs.map (fun (k, fv) =>
+      match synthExpr Δ D 0 [] [] [] fv with
+      | .ok ft => (k, ft)
+      | .error _ => (k, .top))))
+  | e =>
+    match synthExpr Δ D 0 [] [] [] e with
+    | .ok t => some t
+    | .error _ => none
+
 def bindMethodSelf (Δ : Adts) (D : Defs) (recVal : Expr) (selfTy : Ty) (ps : List Ty) (body : Expr) : Expr :=
-  match synthExpr Δ D 0 [] [] [] recVal with
-  | .ok recTy =>
+  match synthRecValTy Δ D recVal with
+  | some recTy =>
     if subCheck subCheckFuel recTy selfTy then
       .lam ps (substSelf Δ recVal ps.length body)
     else
       match findMuBody Δ recTy selfTy (extractMuBodies selfTy) with
       | some muTy => .lam ps (substSelf Δ (.fold muTy recVal) ps.length body)
       | none => .lam ps (.raise (.lit (.str "incompatible-self")))
-  | .error _ =>
+  | none =>
     .lam ps (.raise (.lit (.str "incompatible-self")))
 
 def replaceRecExtendFields (Δ : Adts) (D : Defs) (baseRec : Expr) (uvs : List (String × Expr)) :
@@ -635,6 +698,21 @@ def checkExactIndex (nv : NumVal) (len : Nat) : Except DynErr Nat :=
       let idx := n.toNat
       if idx < len then .ok idx
       else .error .indexOutOfBounds
+
+def checkExactNonNegCount (nv : NumVal) : Except DynErr Nat :=
+  match nv with
+  | .rough _ => .error .domainError
+  | .exact n d =>
+    if d != 1 || n < 0 then .error .domainError
+    else .ok n.toNat
+
+def evalRawArrayGet (vs : List Expr) (nv : NumVal) : Except DynErr Expr :=
+  match checkExactIndex nv vs.length with
+  | .error err => .error err
+  | .ok i =>
+    match vs[i]? with
+    | some v => .ok v
+    | none => .error .indexOutOfBounds
 
 def findColIdx : List String → String → Option Nat
   | [], _ => none
@@ -839,793 +917,936 @@ inductive StepOutcome where
   | err  : DynErr → StepOutcome
   deriving Repr, BEq, Inhabited
 
-inductive Step (Δ : Adts) (D : Defs) : Nat → Expr → Nat → StepOutcome → Prop where
-  | s_gvar {alloc i d} :
+inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat → StepOutcome → Prop where
+  | s_gvar {σ alloc i d} :
       D[i]? = some d →
-      Step Δ D alloc (.gvar i) alloc (.step d.body)
-  | s_letrec {alloc sig bodies body} :
-      Step Δ D alloc (.letrec sig bodies body) alloc (.step (substList Δ (mkRecLams sig bodies) body))
-  | s_fold_step {alloc alloc' muTy e e'} :
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.fold muTy e) alloc' (.step (.fold muTy e'))
-  | s_fold_err {alloc alloc' muTy e err} :
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.fold muTy e) alloc' (.err err)
-  | s_unfold_step {alloc alloc' e e'} :
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.unfold e) alloc' (.step (.unfold e'))
-  | s_unfold_err {alloc alloc' e err} :
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.unfold e) alloc' (.err err)
-  | s_unfold_val {alloc muTy v} :
+      Step Δ D σ alloc (.gvar i) σ alloc (.step d.body)
+  | s_letrec {σ alloc sig bodies body} :
+      Step Δ D σ alloc (.letrec sig bodies body) σ alloc (.step (substList Δ (mkRecLams sig bodies) body))
+  | s_fold_step {σ σ' alloc alloc' muTy e e'} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.fold muTy e) σ' alloc' (.step (.fold muTy e'))
+  | s_fold_err {σ σ' alloc alloc' muTy e err} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.fold muTy e) σ' alloc' (.err err)
+  | s_unfold_step {σ σ' alloc alloc' e e'} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.unfold e) σ' alloc' (.step (.unfold e'))
+  | s_unfold_err {σ σ' alloc alloc' e err} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.unfold e) σ' alloc' (.err err)
+  | s_unfold_val {σ alloc muTy v} :
       isVal v = true →
-      Step Δ D alloc (.unfold (.fold muTy v)) alloc (.step v)
-  | s_tyApp_step {alloc alloc' e e' argTy} :
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.tyApp e argTy) alloc' (.step (.tyApp e' argTy))
-  | s_tyApp_err {alloc alloc' e argTy err} :
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.tyApp e argTy) alloc' (.err err)
-  | s_tyApp_tyLam {alloc body argTy} :
-      Step Δ D alloc (.tyApp (.tyLam body) argTy) alloc (.step (substTyExpr0 argTy body))
-  | s_tyApp_recLam {alloc sig bodies idx pArgs argTy pbs ps rt} :
+      Step Δ D σ alloc (.unfold (.fold muTy v)) σ alloc (.step v)
+  | s_tyApp_step {σ σ' alloc alloc' e e' argTy} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.tyApp e argTy) σ' alloc' (.step (.tyApp e' argTy))
+  | s_tyApp_err {σ σ' alloc alloc' e argTy err} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tyApp e argTy) σ' alloc' (.err err)
+  | s_tyApp_tyLam {σ alloc body argTy} :
+      Step Δ D σ alloc (.tyApp (.tyLam body) argTy) σ alloc (.step (substTyExpr0 argTy body))
+  | s_tyApp_recLam {σ alloc sig bodies idx pArgs argTy pbs ps rt} :
       sig[idx]? = some (pbs, ps, rt) →
       pArgs.length < pbs.length →
-      Step Δ D alloc (.tyApp (.recLam sig bodies idx pArgs) argTy)
-        alloc (.step (.recLam sig bodies idx (pArgs ++ [.ty argTy])))
-  | s_keyApp_step {alloc alloc' e e' k} :
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.keyApp e k) alloc' (.step (.keyApp e' k))
-  | s_keyApp_err {alloc alloc' e k err} :
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.keyApp e k) alloc' (.err err)
-  | s_keyApp_keyLam {alloc avoid body k} :
-      Step Δ D alloc (.keyApp (.keyLam avoid body) k) alloc (.step (substKeyExpr0 k body))
-  | s_keyApp_recLam {alloc sig bodies idx pArgs k pbs ps rt} :
+      Step Δ D σ alloc (.tyApp (.recLam sig bodies idx pArgs) argTy)
+        σ alloc (.step (.recLam sig bodies idx (pArgs ++ [.ty argTy])))
+  | s_keyApp_step {σ σ' alloc alloc' e e' k} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.keyApp e k) σ' alloc' (.step (.keyApp e' k))
+  | s_keyApp_err {σ σ' alloc alloc' e k err} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.keyApp e k) σ' alloc' (.err err)
+  | s_keyApp_keyLam {σ alloc avoid body k} :
+      Step Δ D σ alloc (.keyApp (.keyLam avoid body) k) σ alloc (.step (substKeyExpr0 k body))
+  | s_keyApp_recLam {σ alloc sig bodies idx pArgs k pbs ps rt} :
       sig[idx]? = some (pbs, ps, rt) →
       pArgs.length < pbs.length →
-      Step Δ D alloc (.keyApp (.recLam sig bodies idx pArgs) k)
-        alloc (.step (.recLam sig bodies idx (pArgs ++ [.key k])))
-  | s_rowApp_step {alloc alloc' e e' sch} :
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.rowApp e sch) alloc' (.step (.rowApp e' sch))
-  | s_rowApp_err {alloc alloc' e sch err} :
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.rowApp e sch) alloc' (.err err)
-  | s_rowApp_rowLam {alloc avoid body sch} :
-      Step Δ D alloc (.rowApp (.rowLam avoid body) sch) alloc (.step (substRowExpr0 sch body))
-  | s_rowApp_recLam {alloc sig bodies idx pArgs sch pbs ps rt} :
+      Step Δ D σ alloc (.keyApp (.recLam sig bodies idx pArgs) k)
+        σ alloc (.step (.recLam sig bodies idx (pArgs ++ [.key k])))
+  | s_rowApp_step {σ σ' alloc alloc' e e' sch} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.rowApp e sch) σ' alloc' (.step (.rowApp e' sch))
+  | s_rowApp_err {σ σ' alloc alloc' e sch err} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rowApp e sch) σ' alloc' (.err err)
+  | s_rowApp_rowLam {σ alloc avoid body sch} :
+      Step Δ D σ alloc (.rowApp (.rowLam avoid body) sch) σ alloc (.step (substRowExpr0 sch body))
+  | s_rowApp_recLam {σ alloc sig bodies idx pArgs sch pbs ps rt} :
       sig[idx]? = some (pbs, ps, rt) →
       pArgs.length < pbs.length →
-      Step Δ D alloc (.rowApp (.recLam sig bodies idx pArgs) sch)
-        alloc (.step (.recLam sig bodies idx (pArgs ++ [.row sch])))
-  | s_tuple_elem_step {alloc alloc' optId vs e e' rest} :
+      Step Δ D σ alloc (.rowApp (.recLam sig bodies idx pArgs) sch)
+        σ alloc (.step (.recLam sig bodies idx (pArgs ++ [.row sch])))
+  | s_tuple_elem_step {σ σ' alloc alloc' optId vs e e' rest} :
       (∀ v ∈ vs, isVal v = true) →
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.tuple optId (vs ++ e :: rest)) alloc' (.step (.tuple optId (vs ++ e' :: rest)))
-  | s_tuple_elem_err {alloc alloc' optId vs e rest err} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.tuple optId (vs ++ e :: rest)) σ' alloc' (.step (.tuple optId (vs ++ e' :: rest)))
+  | s_tuple_elem_err {σ σ' alloc alloc' optId vs e rest err} :
       (∀ v ∈ vs, isVal v = true) →
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.tuple optId (vs ++ e :: rest)) alloc' (.err err)
-  | s_tuple_alloc {alloc vs} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tuple optId (vs ++ e :: rest)) σ' alloc' (.err err)
+  | s_tuple_alloc {σ alloc vs} :
       (∀ v ∈ vs, isVal v = true) →
-      Step Δ D alloc (.tuple none vs) (alloc + 1) (.step (.tuple (some alloc) vs))
-  | s_tupleGet_step {alloc alloc' e e' idx} :
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.tupleGet e idx) alloc' (.step (.tupleGet e' idx))
-  | s_tupleGet_err {alloc alloc' e idx err} :
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.tupleGet e idx) alloc' (.err err)
-  | s_tupleGet_val {alloc id vs idx v} :
+      Step Δ D σ alloc (.tuple none vs) σ (alloc + 1) (.step (.tuple (some alloc) vs))
+  | s_tupleGet_step {σ σ' alloc alloc' e e' idx} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.tupleGet e idx) σ' alloc' (.step (.tupleGet e' idx))
+  | s_tupleGet_err {σ σ' alloc alloc' e idx err} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tupleGet e idx) σ' alloc' (.err err)
+  | s_tupleGet_val {σ alloc id vs idx v} :
       (∀ x ∈ vs, isVal x = true) →
       vs[idx]? = some v →
-      Step Δ D alloc (.tupleGet (.tuple (some id) vs) idx) alloc (.step v)
-  | s_record_field_step {alloc alloc' optId vfs k e e' rest} :
+      Step Δ D σ alloc (.tupleGet (.tuple (some id) vs) idx) σ alloc (.step v)
+  | s_record_field_step {σ σ' alloc alloc' optId vfs k e e' rest} :
       (∀ p ∈ vfs, isVal p.2 = true) →
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.record optId (vfs ++ (k, e) :: rest))
-        alloc' (.step (.record optId (vfs ++ (k, e') :: rest)))
-  | s_record_field_err {alloc alloc' optId vfs k e rest err} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.record optId (vfs ++ (k, e) :: rest))
+        σ' alloc' (.step (.record optId (vfs ++ (k, e') :: rest)))
+  | s_record_field_err {σ σ' alloc alloc' optId vfs k e rest err} :
       (∀ p ∈ vfs, isVal p.2 = true) →
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.record optId (vfs ++ (k, e) :: rest)) alloc' (.err err)
-  | s_record_alloc {alloc vfs} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.record optId (vfs ++ (k, e) :: rest)) σ' alloc' (.err err)
+  | s_record_alloc {σ alloc vfs} :
       (∀ p ∈ vfs, isVal p.2 = true) →
-      Step Δ D alloc (.record none vfs) (alloc + 1) (.step (.record (some alloc) vfs))
-  | s_recExtend_base_step {alloc alloc' base base' updates} :
-      Step Δ D alloc base alloc' (.step base') →
-      Step Δ D alloc (.recExtend base updates) alloc' (.step (.recExtend base' updates))
-  | s_recExtend_base_err {alloc alloc' base updates err} :
-      Step Δ D alloc base alloc' (.err err) →
-      Step Δ D alloc (.recExtend base updates) alloc' (.err err)
-  | s_recExtend_upd_step {alloc alloc' base uvs k e e' rest} :
+      Step Δ D σ alloc (.record none vfs) σ (alloc + 1) (.step (.record (some alloc) vfs))
+  | s_recExtend_base_step {σ σ' alloc alloc' base base' updates} :
+      Step Δ D σ alloc base σ' alloc' (.step base') →
+      Step Δ D σ alloc (.recExtend base updates) σ' alloc' (.step (.recExtend base' updates))
+  | s_recExtend_base_err {σ σ' alloc alloc' base updates err} :
+      Step Δ D σ alloc base σ' alloc' (.err err) →
+      Step Δ D σ alloc (.recExtend base updates) σ' alloc' (.err err)
+  | s_recExtend_upd_step {σ σ' alloc alloc' base uvs k e e' rest} :
       isVal base = true →
       (∀ p ∈ uvs, isVal p.2 = true) →
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.recExtend base (uvs ++ (k, e) :: rest))
-        alloc' (.step (.recExtend base (uvs ++ (k, e') :: rest)))
-  | s_recExtend_upd_err {alloc alloc' base uvs k e rest err} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.recExtend base (uvs ++ (k, e) :: rest))
+        σ' alloc' (.step (.recExtend base (uvs ++ (k, e') :: rest)))
+  | s_recExtend_upd_err {σ σ' alloc alloc' base uvs k e rest err} :
       isVal base = true →
       (∀ p ∈ uvs, isVal p.2 = true) →
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.recExtend base (uvs ++ (k, e) :: rest)) alloc' (.err err)
-  | s_recExtend_val {alloc id vfs uvs} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.recExtend base (uvs ++ (k, e) :: rest)) σ' alloc' (.err err)
+  | s_recExtend_val {σ alloc id vfs uvs} :
       (∀ p ∈ vfs, isVal p.2 = true) →
       (∀ p ∈ uvs, isVal p.2 = true) →
-      Step Δ D alloc (.recExtend (.record (some id) vfs) uvs)
-        (alloc + 1) (.step (.record (some alloc) (mergeRecExtend Δ D (.record (some id) vfs) vfs uvs)))
-  | s_getField_step {alloc alloc' e e' k} :
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.getField e k) alloc' (.step (.getField e' k))
-  | s_getField_err {alloc alloc' e k err} :
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.getField e k) alloc' (.err err)
-  | s_getField_meth {alloc id vfs k selfTy ps body} :
+      Step Δ D σ alloc (.recExtend (.record (some id) vfs) uvs)
+        σ (alloc + 1) (.step (.record (some alloc) (mergeRecExtend Δ D (.record (some id) vfs) vfs uvs)))
+  | s_getField_step {σ σ' alloc alloc' e e' k} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.getField e k) σ' alloc' (.step (.getField e' k))
+  | s_getField_err {σ σ' alloc alloc' e k err} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.getField e k) σ' alloc' (.err err)
+  | s_getField_meth {σ alloc id vfs k selfTy ps body} :
       (∀ p ∈ vfs, isVal p.2 = true) →
       lookupFieldExpr vfs k = some (.methVal selfTy ps body) →
-      Step Δ D alloc (.getField (.record (some id) vfs) k)
-        alloc (.step (bindMethodSelf Δ D (.record (some id) vfs) selfTy ps body))
-  | s_getField_val {alloc id vfs k fv} :
+      Step Δ D σ alloc (.getField (.record (some id) vfs) k)
+        σ alloc (.step (bindMethodSelf Δ D (.record (some id) vfs) selfTy ps body))
+  | s_getField_val {σ alloc id vfs k fv} :
       (∀ p ∈ vfs, isVal p.2 = true) →
       lookupFieldExpr vfs k = some fv →
       (∀ selfTy ps body, fv ≠ .methVal selfTy ps body) →
-      Step Δ D alloc (.getField (.record (some id) vfs) k) alloc (.step fv)
-  | s_getField_missing {alloc id vfs k} :
+      Step Δ D σ alloc (.getField (.record (some id) vfs) k) σ alloc (.step fv)
+  | s_getField_missing {σ alloc id vfs k} :
       (∀ p ∈ vfs, isVal p.2 = true) →
       lookupFieldExpr vfs k = none →
-      Step Δ D alloc (.getField (.record (some id) vfs) k) alloc (.err .fieldNotFound)
-  | s_rowLit_field_step {alloc alloc' optId vfs k e e' rest} :
+      Step Δ D σ alloc (.getField (.record (some id) vfs) k) σ alloc (.err .fieldNotFound)
+  | s_rowLit_field_step {σ σ' alloc alloc' optId vfs k e e' rest} :
       (∀ p ∈ vfs, isVal p.2 = true) →
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.rowLit optId (vfs ++ (k, e) :: rest))
-        alloc' (.step (.rowLit optId (vfs ++ (k, e') :: rest)))
-  | s_rowLit_field_err {alloc alloc' optId vfs k e rest err} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.rowLit optId (vfs ++ (k, e) :: rest))
+        σ' alloc' (.step (.rowLit optId (vfs ++ (k, e') :: rest)))
+  | s_rowLit_field_err {σ σ' alloc alloc' optId vfs k e rest err} :
       (∀ p ∈ vfs, isVal p.2 = true) →
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.rowLit optId (vfs ++ (k, e) :: rest)) alloc' (.err err)
-  | s_rowLit_alloc {alloc vfs} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rowLit optId (vfs ++ (k, e) :: rest)) σ' alloc' (.err err)
+  | s_rowLit_alloc {σ alloc vfs} :
       (∀ p ∈ vfs, isVal p.2 = true) →
-      Step Δ D alloc (.rowLit none vfs) (alloc + 1) (.step (.rowLit (some alloc) vfs))
-  | s_rowLit1_col_step {alloc alloc' col col' val} :
-      Step Δ D alloc col alloc' (.step col') →
-      Step Δ D alloc (.rowLit1 col val) alloc' (.step (.rowLit1 col' val))
-  | s_rowLit1_col_err {alloc alloc' col val err} :
-      Step Δ D alloc col alloc' (.err err) →
-      Step Δ D alloc (.rowLit1 col val) alloc' (.err err)
-  | s_rowLit1_val_step {alloc alloc' col val val'} :
+      Step Δ D σ alloc (.rowLit none vfs) σ (alloc + 1) (.step (.rowLit (some alloc) vfs))
+  | s_rowLit1_col_step {σ σ' alloc alloc' col col' val} :
+      Step Δ D σ alloc col σ' alloc' (.step col') →
+      Step Δ D σ alloc (.rowLit1 col val) σ' alloc' (.step (.rowLit1 col' val))
+  | s_rowLit1_col_err {σ σ' alloc alloc' col val err} :
+      Step Δ D σ alloc col σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rowLit1 col val) σ' alloc' (.err err)
+  | s_rowLit1_val_step {σ σ' alloc alloc' col val val'} :
       isVal col = true →
-      Step Δ D alloc val alloc' (.step val') →
-      Step Δ D alloc (.rowLit1 col val) alloc' (.step (.rowLit1 col val'))
-  | s_rowLit1_val_err {alloc alloc' col val err} :
+      Step Δ D σ alloc val σ' alloc' (.step val') →
+      Step Δ D σ alloc (.rowLit1 col val) σ' alloc' (.step (.rowLit1 col val'))
+  | s_rowLit1_val_err {σ σ' alloc alloc' col val err} :
       isVal col = true →
-      Step Δ D alloc val alloc' (.err err) →
-      Step Δ D alloc (.rowLit1 col val) alloc' (.err err)
-  | s_rowLit1_alloc {alloc s v} :
+      Step Δ D σ alloc val σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rowLit1 col val) σ' alloc' (.err err)
+  | s_rowLit1_alloc {σ alloc s v} :
       isVal v = true →
-      Step Δ D alloc (.rowLit1 (.lit (.str s)) v) (alloc + 1) (.step (.rowLit (some alloc) [(s, v)]))
-  | s_rowGet_row_step {alloc alloc' row row' col} :
-      Step Δ D alloc row alloc' (.step row') →
-      Step Δ D alloc (.rowGet row col) alloc' (.step (.rowGet row' col))
-  | s_rowGet_row_err {alloc alloc' row col err} :
-      Step Δ D alloc row alloc' (.err err) →
-      Step Δ D alloc (.rowGet row col) alloc' (.err err)
-  | s_rowGet_col_step {alloc alloc' row col col'} :
+      Step Δ D σ alloc (.rowLit1 (.lit (.str s)) v) σ (alloc + 1) (.step (.rowLit (some alloc) [(s, v)]))
+  | s_rowGet_row_step {σ σ' alloc alloc' row row' col} :
+      Step Δ D σ alloc row σ' alloc' (.step row') →
+      Step Δ D σ alloc (.rowGet row col) σ' alloc' (.step (.rowGet row' col))
+  | s_rowGet_row_err {σ σ' alloc alloc' row col err} :
+      Step Δ D σ alloc row σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rowGet row col) σ' alloc' (.err err)
+  | s_rowGet_col_step {σ σ' alloc alloc' row col col'} :
       isVal row = true →
-      Step Δ D alloc col alloc' (.step col') →
-      Step Δ D alloc (.rowGet row col) alloc' (.step (.rowGet row col'))
-  | s_rowGet_col_err {alloc alloc' row col err} :
+      Step Δ D σ alloc col σ' alloc' (.step col') →
+      Step Δ D σ alloc (.rowGet row col) σ' alloc' (.step (.rowGet row col'))
+  | s_rowGet_col_err {σ σ' alloc alloc' row col err} :
       isVal row = true →
-      Step Δ D alloc col alloc' (.err err) →
-      Step Δ D alloc (.rowGet row col) alloc' (.err err)
-  | s_rowGet_val {alloc id vfs k fv} :
+      Step Δ D σ alloc col σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rowGet row col) σ' alloc' (.err err)
+  | s_rowGet_val {σ alloc id vfs k fv} :
       (∀ p ∈ vfs, isVal p.2 = true) →
       lookupFieldExpr vfs k = some fv →
-      Step Δ D alloc (.rowGet (.rowLit (some id) vfs) (.lit (.str k))) alloc (.step fv)
-  | s_rowGet_missing {alloc id vfs k} :
+      Step Δ D σ alloc (.rowGet (.rowLit (some id) vfs) (.lit (.str k))) σ alloc (.step fv)
+  | s_rowGet_missing {σ alloc id vfs k} :
       (∀ p ∈ vfs, isVal p.2 = true) →
       lookupFieldExpr vfs k = none →
-      Step Δ D alloc (.rowGet (.rowLit (some id) vfs) (.lit (.str k))) alloc (.err .fieldNotFound)
-  | s_rowHas_row_step {alloc alloc' row row' col} :
-      Step Δ D alloc row alloc' (.step row') →
-      Step Δ D alloc (.rowHas row col) alloc' (.step (.rowHas row' col))
-  | s_rowHas_row_err {alloc alloc' row col err} :
-      Step Δ D alloc row alloc' (.err err) →
-      Step Δ D alloc (.rowHas row col) alloc' (.err err)
-  | s_rowHas_col_step {alloc alloc' row col col'} :
+      Step Δ D σ alloc (.rowGet (.rowLit (some id) vfs) (.lit (.str k))) σ alloc (.err .fieldNotFound)
+  | s_rowHas_row_step {σ σ' alloc alloc' row row' col} :
+      Step Δ D σ alloc row σ' alloc' (.step row') →
+      Step Δ D σ alloc (.rowHas row col) σ' alloc' (.step (.rowHas row' col))
+  | s_rowHas_row_err {σ σ' alloc alloc' row col err} :
+      Step Δ D σ alloc row σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rowHas row col) σ' alloc' (.err err)
+  | s_rowHas_col_step {σ σ' alloc alloc' row col col'} :
       isVal row = true →
-      Step Δ D alloc col alloc' (.step col') →
-      Step Δ D alloc (.rowHas row col) alloc' (.step (.rowHas row col'))
-  | s_rowHas_col_err {alloc alloc' row col err} :
+      Step Δ D σ alloc col σ' alloc' (.step col') →
+      Step Δ D σ alloc (.rowHas row col) σ' alloc' (.step (.rowHas row col'))
+  | s_rowHas_col_err {σ σ' alloc alloc' row col err} :
       isVal row = true →
-      Step Δ D alloc col alloc' (.err err) →
-      Step Δ D alloc (.rowHas row col) alloc' (.err err)
-  | s_rowHas_val {alloc id vfs k} :
+      Step Δ D σ alloc col σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rowHas row col) σ' alloc' (.err err)
+  | s_rowHas_val {σ alloc id vfs k} :
       (∀ p ∈ vfs, isVal p.2 = true) →
-      Step Δ D alloc (.rowHas (.rowLit (some id) vfs) (.lit (.str k)))
-        alloc (.step (.lit (.bool (lookupFieldExpr vfs k).isSome)))
-  | s_rowColCount_step {alloc alloc' row row'} :
-      Step Δ D alloc row alloc' (.step row') →
-      Step Δ D alloc (.rowColCount row) alloc' (.step (.rowColCount row'))
-  | s_rowColCount_err {alloc alloc' row err} :
-      Step Δ D alloc row alloc' (.err err) →
-      Step Δ D alloc (.rowColCount row) alloc' (.err err)
-  | s_rowColCount_val {alloc id vfs} :
+      Step Δ D σ alloc (.rowHas (.rowLit (some id) vfs) (.lit (.str k)))
+        σ alloc (.step (.lit (.bool (lookupFieldExpr vfs k).isSome)))
+  | s_rowColCount_step {σ σ' alloc alloc' row row'} :
+      Step Δ D σ alloc row σ' alloc' (.step row') →
+      Step Δ D σ alloc (.rowColCount row) σ' alloc' (.step (.rowColCount row'))
+  | s_rowColCount_err {σ σ' alloc alloc' row err} :
+      Step Δ D σ alloc row σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rowColCount row) σ' alloc' (.err err)
+  | s_rowColCount_val {σ alloc id vfs} :
       (∀ p ∈ vfs, isVal p.2 = true) →
-      Step Δ D alloc (.rowColCount (.rowLit (some id) vfs))
-        alloc (.step (.lit (.num (mkExact (Int.ofNat vfs.length) 1))))
-  | s_rowColNameN_row_step {alloc alloc' row row' idx} :
-      Step Δ D alloc row alloc' (.step row') →
-      Step Δ D alloc (.rowColNameN row idx) alloc' (.step (.rowColNameN row' idx))
-  | s_rowColNameN_row_err {alloc alloc' row idx err} :
-      Step Δ D alloc row alloc' (.err err) →
-      Step Δ D alloc (.rowColNameN row idx) alloc' (.err err)
-  | s_rowColNameN_idx_step {alloc alloc' row idx idx'} :
+      Step Δ D σ alloc (.rowColCount (.rowLit (some id) vfs))
+        σ alloc (.step (.lit (.num (mkExact (Int.ofNat vfs.length) 1))))
+  | s_rowColNameN_row_step {σ σ' alloc alloc' row row' idx} :
+      Step Δ D σ alloc row σ' alloc' (.step row') →
+      Step Δ D σ alloc (.rowColNameN row idx) σ' alloc' (.step (.rowColNameN row' idx))
+  | s_rowColNameN_row_err {σ σ' alloc alloc' row idx err} :
+      Step Δ D σ alloc row σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rowColNameN row idx) σ' alloc' (.err err)
+  | s_rowColNameN_idx_step {σ σ' alloc alloc' row idx idx'} :
       isVal row = true →
-      Step Δ D alloc idx alloc' (.step idx') →
-      Step Δ D alloc (.rowColNameN row idx) alloc' (.step (.rowColNameN row idx'))
-  | s_rowColNameN_idx_err {alloc alloc' row idx err} :
+      Step Δ D σ alloc idx σ' alloc' (.step idx') →
+      Step Δ D σ alloc (.rowColNameN row idx) σ' alloc' (.step (.rowColNameN row idx'))
+  | s_rowColNameN_idx_err {σ σ' alloc alloc' row idx err} :
       isVal row = true →
-      Step Δ D alloc idx alloc' (.err err) →
-      Step Δ D alloc (.rowColNameN row idx) alloc' (.err err)
-  | s_rowColNameN_ok {alloc id vfs nv c} :
+      Step Δ D σ alloc idx σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rowColNameN row idx) σ' alloc' (.err err)
+  | s_rowColNameN_ok {σ alloc id vfs nv c} :
       (∀ p ∈ vfs, isVal p.2 = true) →
       evalRowColNameN vfs nv = .ok c →
-      Step Δ D alloc (.rowColNameN (.rowLit (some id) vfs) (.lit (.num nv)))
-        alloc (.step (.lit (.str c)))
-  | s_rowColNameN_err {alloc id vfs nv err} :
+      Step Δ D σ alloc (.rowColNameN (.rowLit (some id) vfs) (.lit (.num nv)))
+        σ alloc (.step (.lit (.str c)))
+  | s_rowColNameN_err {σ alloc id vfs nv err} :
       (∀ p ∈ vfs, isVal p.2 = true) →
       evalRowColNameN vfs nv = .error err →
-      Step Δ D alloc (.rowColNameN (.rowLit (some id) vfs) (.lit (.num nv)))
-        alloc (.err err)
-  | s_tableLit_cell_step {alloc alloc' optId cols hintTys vrows vs e e' restCells restRows} :
+      Step Δ D σ alloc (.rowColNameN (.rowLit (some id) vfs) (.lit (.num nv)))
+        σ alloc (.err err)
+  | s_tableLit_cell_step {σ σ' alloc alloc' optId cols hintTys vrows vs e e' restCells restRows} :
       (∀ r ∈ vrows, ∀ v ∈ r, isVal v = true) →
       (∀ v ∈ vs, isVal v = true) →
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.tableLit optId cols hintTys (vrows ++ (vs ++ e :: restCells) :: restRows))
-        alloc' (.step (.tableLit optId cols hintTys (vrows ++ (vs ++ e' :: restCells) :: restRows)))
-  | s_tableLit_cell_err {alloc alloc' optId cols hintTys vrows vs e restCells restRows err} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.tableLit optId cols hintTys (vrows ++ (vs ++ e :: restCells) :: restRows))
+        σ' alloc' (.step (.tableLit optId cols hintTys (vrows ++ (vs ++ e' :: restCells) :: restRows)))
+  | s_tableLit_cell_err {σ σ' alloc alloc' optId cols hintTys vrows vs e restCells restRows err} :
       (∀ r ∈ vrows, ∀ v ∈ r, isVal v = true) →
       (∀ v ∈ vs, isVal v = true) →
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.tableLit optId cols hintTys (vrows ++ (vs ++ e :: restCells) :: restRows))
-        alloc' (.err err)
-  | s_tableLit_alloc {alloc cols hintTys vrows} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableLit optId cols hintTys (vrows ++ (vs ++ e :: restCells) :: restRows))
+        σ' alloc' (.err err)
+  | s_tableLit_alloc {σ alloc cols hintTys vrows} :
       (∀ r ∈ vrows, ∀ v ∈ r, isVal v = true) →
-      Step Δ D alloc (.tableLit none cols hintTys vrows)
-        (alloc + 1) (.step (.tableLit (some alloc) cols hintTys vrows))
-  | s_tableEmpty1_step {alloc alloc' col col' valTy} :
-      Step Δ D alloc col alloc' (.step col') →
-      Step Δ D alloc (.tableEmpty1 col valTy) alloc' (.step (.tableEmpty1 col' valTy))
-  | s_tableEmpty1_err {alloc alloc' col valTy err} :
-      Step Δ D alloc col alloc' (.err err) →
-      Step Δ D alloc (.tableEmpty1 col valTy) alloc' (.err err)
-  | s_tableEmpty1_val {alloc s valTy} :
-      Step Δ D alloc (.tableEmpty1 (.lit (.str s)) valTy)
-        (alloc + 1) (.step (.tableLit (some alloc) [s] [valTy] []))
-  | s_tableEmptyFromRow_step {alloc alloc' row row'} :
-      Step Δ D alloc row alloc' (.step row') →
-      Step Δ D alloc (.tableEmptyFromRow row) alloc' (.step (.tableEmptyFromRow row'))
-  | s_tableEmptyFromRow_err {alloc alloc' row err} :
-      Step Δ D alloc row alloc' (.err err) →
-      Step Δ D alloc (.tableEmptyFromRow row) alloc' (.err err)
-  | s_tableEmptyFromRow_val {alloc id vfs} :
+      Step Δ D σ alloc (.tableLit none cols hintTys vrows)
+        σ (alloc + 1) (.step (.tableLit (some alloc) cols hintTys vrows))
+  | s_tableEmpty1_step {σ σ' alloc alloc' col col' valTy} :
+      Step Δ D σ alloc col σ' alloc' (.step col') →
+      Step Δ D σ alloc (.tableEmpty1 col valTy) σ' alloc' (.step (.tableEmpty1 col' valTy))
+  | s_tableEmpty1_err {σ σ' alloc alloc' col valTy err} :
+      Step Δ D σ alloc col σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableEmpty1 col valTy) σ' alloc' (.err err)
+  | s_tableEmpty1_val {σ alloc s valTy} :
+      Step Δ D σ alloc (.tableEmpty1 (.lit (.str s)) valTy)
+        σ (alloc + 1) (.step (.tableLit (some alloc) [s] [valTy] []))
+  | s_tableEmptyFromRow_step {σ σ' alloc alloc' row row'} :
+      Step Δ D σ alloc row σ' alloc' (.step row') →
+      Step Δ D σ alloc (.tableEmptyFromRow row) σ' alloc' (.step (.tableEmptyFromRow row'))
+  | s_tableEmptyFromRow_err {σ σ' alloc alloc' row err} :
+      Step Δ D σ alloc row σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableEmptyFromRow row) σ' alloc' (.err err)
+  | s_tableEmptyFromRow_val {σ alloc id vfs} :
       (∀ p ∈ vfs, isVal p.2 = true) →
-      Step Δ D alloc (.tableEmptyFromRow (.rowLit (some id) vfs))
-        (alloc + 1) (.step (.tableLit (some alloc) (vfs.map Prod.fst) (List.replicate vfs.length .top) []))
-  | s_tableLen_step {alloc alloc' tbl tbl'} :
-      Step Δ D alloc tbl alloc' (.step tbl') →
-      Step Δ D alloc (.tableLen tbl) alloc' (.step (.tableLen tbl'))
-  | s_tableLen_err {alloc alloc' tbl err} :
-      Step Δ D alloc tbl alloc' (.err err) →
-      Step Δ D alloc (.tableLen tbl) alloc' (.err err)
-  | s_tableLen_val {alloc id cols hintTys rows} :
+      Step Δ D σ alloc (.tableEmptyFromRow (.rowLit (some id) vfs))
+        σ (alloc + 1) (.step (.tableLit (some alloc) (vfs.map Prod.fst) (List.replicate vfs.length .top) []))
+  | s_tableLen_step {σ σ' alloc alloc' tbl tbl'} :
+      Step Δ D σ alloc tbl σ' alloc' (.step tbl') →
+      Step Δ D σ alloc (.tableLen tbl) σ' alloc' (.step (.tableLen tbl'))
+  | s_tableLen_err {σ σ' alloc alloc' tbl err} :
+      Step Δ D σ alloc tbl σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableLen tbl) σ' alloc' (.err err)
+  | s_tableLen_val {σ alloc id cols hintTys rows} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
-      Step Δ D alloc (.tableLen (.tableLit (some id) cols hintTys rows))
-        alloc (.step (.lit (.num (mkExact (Int.ofNat rows.length) 1))))
-  | s_tableColCount_step {alloc alloc' tbl tbl'} :
-      Step Δ D alloc tbl alloc' (.step tbl') →
-      Step Δ D alloc (.tableColCount tbl) alloc' (.step (.tableColCount tbl'))
-  | s_tableColCount_err {alloc alloc' tbl err} :
-      Step Δ D alloc tbl alloc' (.err err) →
-      Step Δ D alloc (.tableColCount tbl) alloc' (.err err)
-  | s_tableColCount_val {alloc id cols hintTys rows} :
+      Step Δ D σ alloc (.tableLen (.tableLit (some id) cols hintTys rows))
+        σ alloc (.step (.lit (.num (mkExact (Int.ofNat rows.length) 1))))
+  | s_tableColCount_step {σ σ' alloc alloc' tbl tbl'} :
+      Step Δ D σ alloc tbl σ' alloc' (.step tbl') →
+      Step Δ D σ alloc (.tableColCount tbl) σ' alloc' (.step (.tableColCount tbl'))
+  | s_tableColCount_err {σ σ' alloc alloc' tbl err} :
+      Step Δ D σ alloc tbl σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableColCount tbl) σ' alloc' (.err err)
+  | s_tableColCount_val {σ alloc id cols hintTys rows} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
-      Step Δ D alloc (.tableColCount (.tableLit (some id) cols hintTys rows))
-        alloc (.step (.lit (.num (mkExact (Int.ofNat cols.length) 1))))
-  | s_tableColNameN_tbl_step {alloc alloc' tbl tbl' idx} :
-      Step Δ D alloc tbl alloc' (.step tbl') →
-      Step Δ D alloc (.tableColNameN tbl idx) alloc' (.step (.tableColNameN tbl' idx))
-  | s_tableColNameN_tbl_err {alloc alloc' tbl idx err} :
-      Step Δ D alloc tbl alloc' (.err err) →
-      Step Δ D alloc (.tableColNameN tbl idx) alloc' (.err err)
-  | s_tableColNameN_idx_step {alloc alloc' tbl idx idx'} :
+      Step Δ D σ alloc (.tableColCount (.tableLit (some id) cols hintTys rows))
+        σ alloc (.step (.lit (.num (mkExact (Int.ofNat cols.length) 1))))
+  | s_tableColNameN_tbl_step {σ σ' alloc alloc' tbl tbl' idx} :
+      Step Δ D σ alloc tbl σ' alloc' (.step tbl') →
+      Step Δ D σ alloc (.tableColNameN tbl idx) σ' alloc' (.step (.tableColNameN tbl' idx))
+  | s_tableColNameN_tbl_err {σ σ' alloc alloc' tbl idx err} :
+      Step Δ D σ alloc tbl σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableColNameN tbl idx) σ' alloc' (.err err)
+  | s_tableColNameN_idx_step {σ σ' alloc alloc' tbl idx idx'} :
       isVal tbl = true →
-      Step Δ D alloc idx alloc' (.step idx') →
-      Step Δ D alloc (.tableColNameN tbl idx) alloc' (.step (.tableColNameN tbl idx'))
-  | s_tableColNameN_idx_err {alloc alloc' tbl idx err} :
+      Step Δ D σ alloc idx σ' alloc' (.step idx') →
+      Step Δ D σ alloc (.tableColNameN tbl idx) σ' alloc' (.step (.tableColNameN tbl idx'))
+  | s_tableColNameN_idx_err {σ σ' alloc alloc' tbl idx err} :
       isVal tbl = true →
-      Step Δ D alloc idx alloc' (.err err) →
-      Step Δ D alloc (.tableColNameN tbl idx) alloc' (.err err)
-  | s_tableColNameN_ok {alloc id cols hintTys rows nv c} :
+      Step Δ D σ alloc idx σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableColNameN tbl idx) σ' alloc' (.err err)
+  | s_tableColNameN_ok {σ alloc id cols hintTys rows nv c} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       evalTableColNameN cols nv = .ok c →
-      Step Δ D alloc (.tableColNameN (.tableLit (some id) cols hintTys rows) (.lit (.num nv)))
-        alloc (.step (.lit (.str c)))
-  | s_tableColNameN_err {alloc id cols hintTys rows nv err} :
+      Step Δ D σ alloc (.tableColNameN (.tableLit (some id) cols hintTys rows) (.lit (.num nv)))
+        σ alloc (.step (.lit (.str c)))
+  | s_tableColNameN_err {σ alloc id cols hintTys rows nv err} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       evalTableColNameN cols nv = .error err →
-      Step Δ D alloc (.tableColNameN (.tableLit (some id) cols hintTys rows) (.lit (.num nv)))
-        alloc (.err err)
-  | s_tableRowN_tbl_step {alloc alloc' tbl tbl' idx} :
-      Step Δ D alloc tbl alloc' (.step tbl') →
-      Step Δ D alloc (.tableRowN tbl idx) alloc' (.step (.tableRowN tbl' idx))
-  | s_tableRowN_tbl_err {alloc alloc' tbl idx err} :
-      Step Δ D alloc tbl alloc' (.err err) →
-      Step Δ D alloc (.tableRowN tbl idx) alloc' (.err err)
-  | s_tableRowN_idx_step {alloc alloc' tbl idx idx'} :
+      Step Δ D σ alloc (.tableColNameN (.tableLit (some id) cols hintTys rows) (.lit (.num nv)))
+        σ alloc (.err err)
+  | s_tableRowN_tbl_step {σ σ' alloc alloc' tbl tbl' idx} :
+      Step Δ D σ alloc tbl σ' alloc' (.step tbl') →
+      Step Δ D σ alloc (.tableRowN tbl idx) σ' alloc' (.step (.tableRowN tbl' idx))
+  | s_tableRowN_tbl_err {σ σ' alloc alloc' tbl idx err} :
+      Step Δ D σ alloc tbl σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableRowN tbl idx) σ' alloc' (.err err)
+  | s_tableRowN_idx_step {σ σ' alloc alloc' tbl idx idx'} :
       isVal tbl = true →
-      Step Δ D alloc idx alloc' (.step idx') →
-      Step Δ D alloc (.tableRowN tbl idx) alloc' (.step (.tableRowN tbl idx'))
-  | s_tableRowN_idx_err {alloc alloc' tbl idx err} :
+      Step Δ D σ alloc idx σ' alloc' (.step idx') →
+      Step Δ D σ alloc (.tableRowN tbl idx) σ' alloc' (.step (.tableRowN tbl idx'))
+  | s_tableRowN_idx_err {σ σ' alloc alloc' tbl idx err} :
       isVal tbl = true →
-      Step Δ D alloc idx alloc' (.err err) →
-      Step Δ D alloc (.tableRowN tbl idx) alloc' (.err err)
-  | s_tableRowN_ok {alloc id cols hintTys rows nv outFs} :
+      Step Δ D σ alloc idx σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableRowN tbl idx) σ' alloc' (.err err)
+  | s_tableRowN_ok {σ alloc id cols hintTys rows nv outFs} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       evalTableRowN cols rows nv = .ok outFs →
-      Step Δ D alloc (.tableRowN (.tableLit (some id) cols hintTys rows) (.lit (.num nv)))
-        (alloc + 1) (.step (.rowLit (some alloc) outFs))
-  | s_tableRowN_err {alloc id cols hintTys rows nv err} :
+      Step Δ D σ alloc (.tableRowN (.tableLit (some id) cols hintTys rows) (.lit (.num nv)))
+        σ (alloc + 1) (.step (.rowLit (some alloc) outFs))
+  | s_tableRowN_err {σ alloc id cols hintTys rows nv err} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       evalTableRowN cols rows nv = .error err →
-      Step Δ D alloc (.tableRowN (.tableLit (some id) cols hintTys rows) (.lit (.num nv)))
-        alloc (.err err)
-  | s_tableCell_tbl_step {alloc alloc' tbl tbl' rowIdx col} :
-      Step Δ D alloc tbl alloc' (.step tbl') →
-      Step Δ D alloc (.tableCell tbl rowIdx col) alloc' (.step (.tableCell tbl' rowIdx col))
-  | s_tableCell_tbl_err {alloc alloc' tbl rowIdx col err} :
-      Step Δ D alloc tbl alloc' (.err err) →
-      Step Δ D alloc (.tableCell tbl rowIdx col) alloc' (.err err)
-  | s_tableCell_ridx_step {alloc alloc' tbl rowIdx rowIdx' col} :
+      Step Δ D σ alloc (.tableRowN (.tableLit (some id) cols hintTys rows) (.lit (.num nv)))
+        σ alloc (.err err)
+  | s_tableCell_tbl_step {σ σ' alloc alloc' tbl tbl' rowIdx col} :
+      Step Δ D σ alloc tbl σ' alloc' (.step tbl') →
+      Step Δ D σ alloc (.tableCell tbl rowIdx col) σ' alloc' (.step (.tableCell tbl' rowIdx col))
+  | s_tableCell_tbl_err {σ σ' alloc alloc' tbl rowIdx col err} :
+      Step Δ D σ alloc tbl σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableCell tbl rowIdx col) σ' alloc' (.err err)
+  | s_tableCell_ridx_step {σ σ' alloc alloc' tbl rowIdx rowIdx' col} :
       isVal tbl = true →
-      Step Δ D alloc rowIdx alloc' (.step rowIdx') →
-      Step Δ D alloc (.tableCell tbl rowIdx col) alloc' (.step (.tableCell tbl rowIdx' col))
-  | s_tableCell_ridx_err {alloc alloc' tbl rowIdx col err} :
+      Step Δ D σ alloc rowIdx σ' alloc' (.step rowIdx') →
+      Step Δ D σ alloc (.tableCell tbl rowIdx col) σ' alloc' (.step (.tableCell tbl rowIdx' col))
+  | s_tableCell_ridx_err {σ σ' alloc alloc' tbl rowIdx col err} :
       isVal tbl = true →
-      Step Δ D alloc rowIdx alloc' (.err err) →
-      Step Δ D alloc (.tableCell tbl rowIdx col) alloc' (.err err)
-  | s_tableCell_col_step {alloc alloc' tbl rowIdx col col'} :
-      isVal tbl = true →
-      isVal rowIdx = true →
-      Step Δ D alloc col alloc' (.step col') →
-      Step Δ D alloc (.tableCell tbl rowIdx col) alloc' (.step (.tableCell tbl rowIdx col'))
-  | s_tableCell_col_err {alloc alloc' tbl rowIdx col err} :
+      Step Δ D σ alloc rowIdx σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableCell tbl rowIdx col) σ' alloc' (.err err)
+  | s_tableCell_col_step {σ σ' alloc alloc' tbl rowIdx col col'} :
       isVal tbl = true →
       isVal rowIdx = true →
-      Step Δ D alloc col alloc' (.err err) →
-      Step Δ D alloc (.tableCell tbl rowIdx col) alloc' (.err err)
-  | s_tableCell_ok {alloc id cols hintTys rows nv k cell} :
+      Step Δ D σ alloc col σ' alloc' (.step col') →
+      Step Δ D σ alloc (.tableCell tbl rowIdx col) σ' alloc' (.step (.tableCell tbl rowIdx col'))
+  | s_tableCell_col_err {σ σ' alloc alloc' tbl rowIdx col err} :
+      isVal tbl = true →
+      isVal rowIdx = true →
+      Step Δ D σ alloc col σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableCell tbl rowIdx col) σ' alloc' (.err err)
+  | s_tableCell_ok {σ alloc id cols hintTys rows nv k cell} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       evalTableCell cols rows nv k = .ok cell →
-      Step Δ D alloc (.tableCell (.tableLit (some id) cols hintTys rows) (.lit (.num nv)) (.lit (.str k)))
-        alloc (.step cell)
-  | s_tableCell_err {alloc id cols hintTys rows nv k err} :
+      Step Δ D σ alloc (.tableCell (.tableLit (some id) cols hintTys rows) (.lit (.num nv)) (.lit (.str k)))
+        σ alloc (.step cell)
+  | s_tableCell_err {σ alloc id cols hintTys rows nv k err} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       evalTableCell cols rows nv k = .error err →
-      Step Δ D alloc (.tableCell (.tableLit (some id) cols hintTys rows) (.lit (.num nv)) (.lit (.str k)))
-        alloc (.err err)
-  | s_tableCellIndex_tbl_step {alloc alloc' tbl tbl' rowIdx colIdx} :
-      Step Δ D alloc tbl alloc' (.step tbl') →
-      Step Δ D alloc (.tableCellIndex tbl rowIdx colIdx) alloc' (.step (.tableCellIndex tbl' rowIdx colIdx))
-  | s_tableCellIndex_tbl_err {alloc alloc' tbl rowIdx colIdx err} :
-      Step Δ D alloc tbl alloc' (.err err) →
-      Step Δ D alloc (.tableCellIndex tbl rowIdx colIdx) alloc' (.err err)
-  | s_tableCellIndex_ridx_step {alloc alloc' tbl rowIdx rowIdx' colIdx} :
+      Step Δ D σ alloc (.tableCell (.tableLit (some id) cols hintTys rows) (.lit (.num nv)) (.lit (.str k)))
+        σ alloc (.err err)
+  | s_tableCellIndex_tbl_step {σ σ' alloc alloc' tbl tbl' rowIdx colIdx} :
+      Step Δ D σ alloc tbl σ' alloc' (.step tbl') →
+      Step Δ D σ alloc (.tableCellIndex tbl rowIdx colIdx) σ' alloc' (.step (.tableCellIndex tbl' rowIdx colIdx))
+  | s_tableCellIndex_tbl_err {σ σ' alloc alloc' tbl rowIdx colIdx err} :
+      Step Δ D σ alloc tbl σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableCellIndex tbl rowIdx colIdx) σ' alloc' (.err err)
+  | s_tableCellIndex_ridx_step {σ σ' alloc alloc' tbl rowIdx rowIdx' colIdx} :
       isVal tbl = true →
-      Step Δ D alloc rowIdx alloc' (.step rowIdx') →
-      Step Δ D alloc (.tableCellIndex tbl rowIdx colIdx) alloc' (.step (.tableCellIndex tbl rowIdx' colIdx))
-  | s_tableCellIndex_ridx_err {alloc alloc' tbl rowIdx colIdx err} :
+      Step Δ D σ alloc rowIdx σ' alloc' (.step rowIdx') →
+      Step Δ D σ alloc (.tableCellIndex tbl rowIdx colIdx) σ' alloc' (.step (.tableCellIndex tbl rowIdx' colIdx))
+  | s_tableCellIndex_ridx_err {σ σ' alloc alloc' tbl rowIdx colIdx err} :
       isVal tbl = true →
-      Step Δ D alloc rowIdx alloc' (.err err) →
-      Step Δ D alloc (.tableCellIndex tbl rowIdx colIdx) alloc' (.err err)
-  | s_tableCellIndex_cidx_step {alloc alloc' tbl rowIdx colIdx colIdx'} :
-      isVal tbl = true →
-      isVal rowIdx = true →
-      Step Δ D alloc colIdx alloc' (.step colIdx') →
-      Step Δ D alloc (.tableCellIndex tbl rowIdx colIdx) alloc' (.step (.tableCellIndex tbl rowIdx colIdx'))
-  | s_tableCellIndex_cidx_err {alloc alloc' tbl rowIdx colIdx err} :
+      Step Δ D σ alloc rowIdx σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableCellIndex tbl rowIdx colIdx) σ' alloc' (.err err)
+  | s_tableCellIndex_cidx_step {σ σ' alloc alloc' tbl rowIdx colIdx colIdx'} :
       isVal tbl = true →
       isVal rowIdx = true →
-      Step Δ D alloc colIdx alloc' (.err err) →
-      Step Δ D alloc (.tableCellIndex tbl rowIdx colIdx) alloc' (.err err)
-  | s_tableCellIndex_ok {alloc id cols hintTys rows rnv cnv cell} :
+      Step Δ D σ alloc colIdx σ' alloc' (.step colIdx') →
+      Step Δ D σ alloc (.tableCellIndex tbl rowIdx colIdx) σ' alloc' (.step (.tableCellIndex tbl rowIdx colIdx'))
+  | s_tableCellIndex_cidx_err {σ σ' alloc alloc' tbl rowIdx colIdx err} :
+      isVal tbl = true →
+      isVal rowIdx = true →
+      Step Δ D σ alloc colIdx σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableCellIndex tbl rowIdx colIdx) σ' alloc' (.err err)
+  | s_tableCellIndex_ok {σ alloc id cols hintTys rows rnv cnv cell} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       evalTableCellIndex cols rows rnv cnv = .ok cell →
-      Step Δ D alloc (.tableCellIndex (.tableLit (some id) cols hintTys rows) (.lit (.num rnv)) (.lit (.num cnv)))
-        alloc (.step cell)
-  | s_tableCellIndex_err {alloc id cols hintTys rows rnv cnv err} :
+      Step Δ D σ alloc (.tableCellIndex (.tableLit (some id) cols hintTys rows) (.lit (.num rnv)) (.lit (.num cnv)))
+        σ alloc (.step cell)
+  | s_tableCellIndex_err {σ alloc id cols hintTys rows rnv cnv err} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       evalTableCellIndex cols rows rnv cnv = .error err →
-      Step Δ D alloc (.tableCellIndex (.tableLit (some id) cols hintTys rows) (.lit (.num rnv)) (.lit (.num cnv)))
-        alloc (.err err)
-  | s_tableRow_tbl_step {alloc alloc' tbl tbl' args} :
-      Step Δ D alloc tbl alloc' (.step tbl') →
-      Step Δ D alloc (.tableRow tbl args) alloc' (.step (.tableRow tbl' args))
-  | s_tableRow_tbl_err {alloc alloc' tbl args err} :
-      Step Δ D alloc tbl alloc' (.err err) →
-      Step Δ D alloc (.tableRow tbl args) alloc' (.err err)
-  | s_tableRow_arg_step {alloc alloc' tbl vs e e' rest} :
+      Step Δ D σ alloc (.tableCellIndex (.tableLit (some id) cols hintTys rows) (.lit (.num rnv)) (.lit (.num cnv)))
+        σ alloc (.err err)
+  | s_tableRow_tbl_step {σ σ' alloc alloc' tbl tbl' args} :
+      Step Δ D σ alloc tbl σ' alloc' (.step tbl') →
+      Step Δ D σ alloc (.tableRow tbl args) σ' alloc' (.step (.tableRow tbl' args))
+  | s_tableRow_tbl_err {σ σ' alloc alloc' tbl args err} :
+      Step Δ D σ alloc tbl σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableRow tbl args) σ' alloc' (.err err)
+  | s_tableRow_arg_step {σ σ' alloc alloc' tbl vs e e' rest} :
       isVal tbl = true →
       (∀ v ∈ vs, isVal v = true) →
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.tableRow tbl (vs ++ e :: rest)) alloc' (.step (.tableRow tbl (vs ++ e' :: rest)))
-  | s_tableRow_arg_err {alloc alloc' tbl vs e rest err} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.tableRow tbl (vs ++ e :: rest)) σ' alloc' (.step (.tableRow tbl (vs ++ e' :: rest)))
+  | s_tableRow_arg_err {σ σ' alloc alloc' tbl vs e rest err} :
       isVal tbl = true →
       (∀ v ∈ vs, isVal v = true) →
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.tableRow tbl (vs ++ e :: rest)) alloc' (.err err)
-  | s_tableRow_ok {alloc id cols hintTys rows vs outFs} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableRow tbl (vs ++ e :: rest)) σ' alloc' (.err err)
+  | s_tableRow_ok {σ alloc id cols hintTys rows vs outFs} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       (∀ v ∈ vs, isVal v = true) →
       evalTableRow cols vs = .ok outFs →
-      Step Δ D alloc (.tableRow (.tableLit (some id) cols hintTys rows) vs)
-        (alloc + 1) (.step (.rowLit (some alloc) outFs))
-  | s_tableRow_err {alloc id cols hintTys rows vs err} :
+      Step Δ D σ alloc (.tableRow (.tableLit (some id) cols hintTys rows) vs)
+        σ (alloc + 1) (.step (.rowLit (some alloc) outFs))
+  | s_tableRow_err {σ alloc id cols hintTys rows vs err} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       (∀ v ∈ vs, isVal v = true) →
       evalTableRow cols vs = .error err →
-      Step Δ D alloc (.tableRow (.tableLit (some id) cols hintTys rows) vs)
-        alloc (.err err)
-  | s_tableEmpty_step {alloc alloc' tbl tbl'} :
-      Step Δ D alloc tbl alloc' (.step tbl') →
-      Step Δ D alloc (.tableEmpty tbl) alloc' (.step (.tableEmpty tbl'))
-  | s_tableEmpty_err {alloc alloc' tbl err} :
-      Step Δ D alloc tbl alloc' (.err err) →
-      Step Δ D alloc (.tableEmpty tbl) alloc' (.err err)
-  | s_tableEmpty_val {alloc id cols hintTys rows} :
+      Step Δ D σ alloc (.tableRow (.tableLit (some id) cols hintTys rows) vs)
+        σ alloc (.err err)
+  | s_tableEmpty_step {σ σ' alloc alloc' tbl tbl'} :
+      Step Δ D σ alloc tbl σ' alloc' (.step tbl') →
+      Step Δ D σ alloc (.tableEmpty tbl) σ' alloc' (.step (.tableEmpty tbl'))
+  | s_tableEmpty_err {σ σ' alloc alloc' tbl err} :
+      Step Δ D σ alloc tbl σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableEmpty tbl) σ' alloc' (.err err)
+  | s_tableEmpty_val {σ alloc id cols hintTys rows} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
-      Step Δ D alloc (.tableEmpty (.tableLit (some id) cols hintTys rows))
-        (alloc + 1) (.step (.tableLit (some alloc) cols hintTys []))
-  | s_tableAddRow_tbl_step {alloc alloc' tbl tbl' row} :
-      Step Δ D alloc tbl alloc' (.step tbl') →
-      Step Δ D alloc (.tableAddRow tbl row) alloc' (.step (.tableAddRow tbl' row))
-  | s_tableAddRow_tbl_err {alloc alloc' tbl row err} :
-      Step Δ D alloc tbl alloc' (.err err) →
-      Step Δ D alloc (.tableAddRow tbl row) alloc' (.err err)
-  | s_tableAddRow_row_step {alloc alloc' tbl row row'} :
+      Step Δ D σ alloc (.tableEmpty (.tableLit (some id) cols hintTys rows))
+        σ (alloc + 1) (.step (.tableLit (some alloc) cols hintTys []))
+  | s_tableAddRow_tbl_step {σ σ' alloc alloc' tbl tbl' row} :
+      Step Δ D σ alloc tbl σ' alloc' (.step tbl') →
+      Step Δ D σ alloc (.tableAddRow tbl row) σ' alloc' (.step (.tableAddRow tbl' row))
+  | s_tableAddRow_tbl_err {σ σ' alloc alloc' tbl row err} :
+      Step Δ D σ alloc tbl σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableAddRow tbl row) σ' alloc' (.err err)
+  | s_tableAddRow_row_step {σ σ' alloc alloc' tbl row row'} :
       isVal tbl = true →
-      Step Δ D alloc row alloc' (.step row') →
-      Step Δ D alloc (.tableAddRow tbl row) alloc' (.step (.tableAddRow tbl row'))
-  | s_tableAddRow_row_err {alloc alloc' tbl row err} :
+      Step Δ D σ alloc row σ' alloc' (.step row') →
+      Step Δ D σ alloc (.tableAddRow tbl row) σ' alloc' (.step (.tableAddRow tbl row'))
+  | s_tableAddRow_row_err {σ σ' alloc alloc' tbl row err} :
       isVal tbl = true →
-      Step Δ D alloc row alloc' (.err err) →
-      Step Δ D alloc (.tableAddRow tbl row) alloc' (.err err)
-  | s_tableAddRow_ok {alloc id1 cols hintTys rows id2 vfs outRows} :
+      Step Δ D σ alloc row σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableAddRow tbl row) σ' alloc' (.err err)
+  | s_tableAddRow_ok {σ alloc id1 cols hintTys rows id2 vfs outRows} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       (∀ p ∈ vfs, isVal p.2 = true) →
       evalTableAddRow cols rows vfs = .ok outRows →
-      Step Δ D alloc (.tableAddRow (.tableLit (some id1) cols hintTys rows) (.rowLit (some id2) vfs))
-        (alloc + 1) (.step (.tableLit (some alloc) cols hintTys outRows))
-  | s_tableAddRow_err {alloc id1 cols hintTys rows id2 vfs err} :
+      Step Δ D σ alloc (.tableAddRow (.tableLit (some id1) cols hintTys rows) (.rowLit (some id2) vfs))
+        σ (alloc + 1) (.step (.tableLit (some alloc) cols hintTys outRows))
+  | s_tableAddRow_err {σ alloc id1 cols hintTys rows id2 vfs err} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       (∀ p ∈ vfs, isVal p.2 = true) →
       evalTableAddRow cols rows vfs = .error err →
-      Step Δ D alloc (.tableAddRow (.tableLit (some id1) cols hintTys rows) (.rowLit (some id2) vfs))
-        alloc (.err err)
-  | s_tableStack_t1_step {alloc alloc' t1 t1' t2} :
-      Step Δ D alloc t1 alloc' (.step t1') →
-      Step Δ D alloc (.tableStack t1 t2) alloc' (.step (.tableStack t1' t2))
-  | s_tableStack_t1_err {alloc alloc' t1 t2 err} :
-      Step Δ D alloc t1 alloc' (.err err) →
-      Step Δ D alloc (.tableStack t1 t2) alloc' (.err err)
-  | s_tableStack_t2_step {alloc alloc' t1 t2 t2'} :
+      Step Δ D σ alloc (.tableAddRow (.tableLit (some id1) cols hintTys rows) (.rowLit (some id2) vfs))
+        σ alloc (.err err)
+  | s_tableStack_t1_step {σ σ' alloc alloc' t1 t1' t2} :
+      Step Δ D σ alloc t1 σ' alloc' (.step t1') →
+      Step Δ D σ alloc (.tableStack t1 t2) σ' alloc' (.step (.tableStack t1' t2))
+  | s_tableStack_t1_err {σ σ' alloc alloc' t1 t2 err} :
+      Step Δ D σ alloc t1 σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableStack t1 t2) σ' alloc' (.err err)
+  | s_tableStack_t2_step {σ σ' alloc alloc' t1 t2 t2'} :
       isVal t1 = true →
-      Step Δ D alloc t2 alloc' (.step t2') →
-      Step Δ D alloc (.tableStack t1 t2) alloc' (.step (.tableStack t1 t2'))
-  | s_tableStack_t2_err {alloc alloc' t1 t2 err} :
+      Step Δ D σ alloc t2 σ' alloc' (.step t2') →
+      Step Δ D σ alloc (.tableStack t1 t2) σ' alloc' (.step (.tableStack t1 t2'))
+  | s_tableStack_t2_err {σ σ' alloc alloc' t1 t2 err} :
       isVal t1 = true →
-      Step Δ D alloc t2 alloc' (.err err) →
-      Step Δ D alloc (.tableStack t1 t2) alloc' (.err err)
-  | s_tableStack_ok {alloc id1 cols1 hint1 rows1 id2 cols2 hint2 rows2 outRows} :
+      Step Δ D σ alloc t2 σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableStack t1 t2) σ' alloc' (.err err)
+  | s_tableStack_ok {σ alloc id1 cols1 hint1 rows1 id2 cols2 hint2 rows2 outRows} :
       (∀ r ∈ rows1, ∀ v ∈ r, isVal v = true) →
       (∀ r ∈ rows2, ∀ v ∈ r, isVal v = true) →
       evalTableStack cols1 rows1 cols2 rows2 = .ok outRows →
-      Step Δ D alloc (.tableStack (.tableLit (some id1) cols1 hint1 rows1) (.tableLit (some id2) cols2 hint2 rows2))
-        (alloc + 1) (.step (.tableLit (some alloc) cols1 hint1 outRows))
-  | s_tableStack_err {alloc id1 cols1 hint1 rows1 id2 cols2 hint2 rows2 err} :
+      Step Δ D σ alloc (.tableStack (.tableLit (some id1) cols1 hint1 rows1) (.tableLit (some id2) cols2 hint2 rows2))
+        σ (alloc + 1) (.step (.tableLit (some alloc) cols1 hint1 outRows))
+  | s_tableStack_err {σ alloc id1 cols1 hint1 rows1 id2 cols2 hint2 rows2 err} :
       (∀ r ∈ rows1, ∀ v ∈ r, isVal v = true) →
       (∀ r ∈ rows2, ∀ v ∈ r, isVal v = true) →
       evalTableStack cols1 rows1 cols2 rows2 = .error err →
-      Step Δ D alloc (.tableStack (.tableLit (some id1) cols1 hint1 rows1) (.tableLit (some id2) cols2 hint2 rows2))
-        alloc (.err err)
-  | s_tableHConcat_t1_step {alloc alloc' t1 t1' t2} :
-      Step Δ D alloc t1 alloc' (.step t1') →
-      Step Δ D alloc (.tableHConcat t1 t2) alloc' (.step (.tableHConcat t1' t2))
-  | s_tableHConcat_t1_err {alloc alloc' t1 t2 err} :
-      Step Δ D alloc t1 alloc' (.err err) →
-      Step Δ D alloc (.tableHConcat t1 t2) alloc' (.err err)
-  | s_tableHConcat_t2_step {alloc alloc' t1 t2 t2'} :
+      Step Δ D σ alloc (.tableStack (.tableLit (some id1) cols1 hint1 rows1) (.tableLit (some id2) cols2 hint2 rows2))
+        σ alloc (.err err)
+  | s_tableHConcat_t1_step {σ σ' alloc alloc' t1 t1' t2} :
+      Step Δ D σ alloc t1 σ' alloc' (.step t1') →
+      Step Δ D σ alloc (.tableHConcat t1 t2) σ' alloc' (.step (.tableHConcat t1' t2))
+  | s_tableHConcat_t1_err {σ σ' alloc alloc' t1 t2 err} :
+      Step Δ D σ alloc t1 σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableHConcat t1 t2) σ' alloc' (.err err)
+  | s_tableHConcat_t2_step {σ σ' alloc alloc' t1 t2 t2'} :
       isVal t1 = true →
-      Step Δ D alloc t2 alloc' (.step t2') →
-      Step Δ D alloc (.tableHConcat t1 t2) alloc' (.step (.tableHConcat t1 t2'))
-  | s_tableHConcat_t2_err {alloc alloc' t1 t2 err} :
+      Step Δ D σ alloc t2 σ' alloc' (.step t2') →
+      Step Δ D σ alloc (.tableHConcat t1 t2) σ' alloc' (.step (.tableHConcat t1 t2'))
+  | s_tableHConcat_t2_err {σ σ' alloc alloc' t1 t2 err} :
       isVal t1 = true →
-      Step Δ D alloc t2 alloc' (.err err) →
-      Step Δ D alloc (.tableHConcat t1 t2) alloc' (.err err)
-  | s_tableHConcat_ok {alloc id1 cols1 hint1 rows1 id2 cols2 hint2 rows2 outRows} :
+      Step Δ D σ alloc t2 σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableHConcat t1 t2) σ' alloc' (.err err)
+  | s_tableHConcat_ok {σ alloc id1 cols1 hint1 rows1 id2 cols2 hint2 rows2 outRows} :
       (∀ r ∈ rows1, ∀ v ∈ r, isVal v = true) →
       (∀ r ∈ rows2, ∀ v ∈ r, isVal v = true) →
       evalTableHConcat cols1 rows1 cols2 rows2 = .ok outRows →
-      Step Δ D alloc (.tableHConcat (.tableLit (some id1) cols1 hint1 rows1) (.tableLit (some id2) cols2 hint2 rows2))
-        (alloc + 1) (.step (.tableLit (some alloc) (cols1 ++ cols2) (hint1 ++ hint2) outRows))
-  | s_tableHConcat_err {alloc id1 cols1 hint1 rows1 id2 cols2 hint2 rows2 err} :
+      Step Δ D σ alloc (.tableHConcat (.tableLit (some id1) cols1 hint1 rows1) (.tableLit (some id2) cols2 hint2 rows2))
+        σ (alloc + 1) (.step (.tableLit (some alloc) (cols1 ++ cols2) (hint1 ++ hint2) outRows))
+  | s_tableHConcat_err {σ alloc id1 cols1 hint1 rows1 id2 cols2 hint2 rows2 err} :
       (∀ r ∈ rows1, ∀ v ∈ r, isVal v = true) →
       (∀ r ∈ rows2, ∀ v ∈ r, isVal v = true) →
       evalTableHConcat cols1 rows1 cols2 rows2 = .error err →
-      Step Δ D alloc (.tableHConcat (.tableLit (some id1) cols1 hint1 rows1) (.tableLit (some id2) cols2 hint2 rows2))
-        alloc (.err err)
-  | s_tableReplaceCol_tbl_step {alloc alloc' tbl tbl' col valsTbl} :
-      Step Δ D alloc tbl alloc' (.step tbl') →
-      Step Δ D alloc (.tableReplaceCol tbl col valsTbl) alloc' (.step (.tableReplaceCol tbl' col valsTbl))
-  | s_tableReplaceCol_tbl_err {alloc alloc' tbl col valsTbl err} :
-      Step Δ D alloc tbl alloc' (.err err) →
-      Step Δ D alloc (.tableReplaceCol tbl col valsTbl) alloc' (.err err)
-  | s_tableReplaceCol_col_step {alloc alloc' tbl col col' valsTbl} :
+      Step Δ D σ alloc (.tableHConcat (.tableLit (some id1) cols1 hint1 rows1) (.tableLit (some id2) cols2 hint2 rows2))
+        σ alloc (.err err)
+  | s_tableReplaceCol_tbl_step {σ σ' alloc alloc' tbl tbl' col valsTbl} :
+      Step Δ D σ alloc tbl σ' alloc' (.step tbl') →
+      Step Δ D σ alloc (.tableReplaceCol tbl col valsTbl) σ' alloc' (.step (.tableReplaceCol tbl' col valsTbl))
+  | s_tableReplaceCol_tbl_err {σ σ' alloc alloc' tbl col valsTbl err} :
+      Step Δ D σ alloc tbl σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableReplaceCol tbl col valsTbl) σ' alloc' (.err err)
+  | s_tableReplaceCol_col_step {σ σ' alloc alloc' tbl col col' valsTbl} :
       isVal tbl = true →
-      Step Δ D alloc col alloc' (.step col') →
-      Step Δ D alloc (.tableReplaceCol tbl col valsTbl) alloc' (.step (.tableReplaceCol tbl col' valsTbl))
-  | s_tableReplaceCol_col_err {alloc alloc' tbl col valsTbl err} :
+      Step Δ D σ alloc col σ' alloc' (.step col') →
+      Step Δ D σ alloc (.tableReplaceCol tbl col valsTbl) σ' alloc' (.step (.tableReplaceCol tbl col' valsTbl))
+  | s_tableReplaceCol_col_err {σ σ' alloc alloc' tbl col valsTbl err} :
       isVal tbl = true →
-      Step Δ D alloc col alloc' (.err err) →
-      Step Δ D alloc (.tableReplaceCol tbl col valsTbl) alloc' (.err err)
-  | s_tableReplaceCol_vals_step {alloc alloc' tbl col valsTbl valsTbl'} :
-      isVal tbl = true →
-      isVal col = true →
-      Step Δ D alloc valsTbl alloc' (.step valsTbl') →
-      Step Δ D alloc (.tableReplaceCol tbl col valsTbl) alloc' (.step (.tableReplaceCol tbl col valsTbl'))
-  | s_tableReplaceCol_vals_err {alloc alloc' tbl col valsTbl err} :
+      Step Δ D σ alloc col σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableReplaceCol tbl col valsTbl) σ' alloc' (.err err)
+  | s_tableReplaceCol_vals_step {σ σ' alloc alloc' tbl col valsTbl valsTbl'} :
       isVal tbl = true →
       isVal col = true →
-      Step Δ D alloc valsTbl alloc' (.err err) →
-      Step Δ D alloc (.tableReplaceCol tbl col valsTbl) alloc' (.err err)
-  | s_tableReplaceCol_ok {alloc id1 cols hintTys rows k id2 vCols vHints vRows outRows} :
+      Step Δ D σ alloc valsTbl σ' alloc' (.step valsTbl') →
+      Step Δ D σ alloc (.tableReplaceCol tbl col valsTbl) σ' alloc' (.step (.tableReplaceCol tbl col valsTbl'))
+  | s_tableReplaceCol_vals_err {σ σ' alloc alloc' tbl col valsTbl err} :
+      isVal tbl = true →
+      isVal col = true →
+      Step Δ D σ alloc valsTbl σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableReplaceCol tbl col valsTbl) σ' alloc' (.err err)
+  | s_tableReplaceCol_ok {σ alloc id1 cols hintTys rows k id2 vCols vHints vRows outRows} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       (∀ r ∈ vRows, ∀ v ∈ r, isVal v = true) →
       evalTableReplaceCol cols rows k vCols vRows = .ok outRows →
-      Step Δ D alloc (.tableReplaceCol (.tableLit (some id1) cols hintTys rows) (.lit (.str k)) (.tableLit (some id2) vCols vHints vRows))
-        (alloc + 1) (.step (.tableLit (some alloc) cols hintTys outRows))
-  | s_tableReplaceCol_err {alloc id1 cols hintTys rows k id2 vCols vHints vRows err} :
+      Step Δ D σ alloc (.tableReplaceCol (.tableLit (some id1) cols hintTys rows) (.lit (.str k)) (.tableLit (some id2) vCols vHints vRows))
+        σ (alloc + 1) (.step (.tableLit (some alloc) cols hintTys outRows))
+  | s_tableReplaceCol_err {σ alloc id1 cols hintTys rows k id2 vCols vHints vRows err} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       (∀ r ∈ vRows, ∀ v ∈ r, isVal v = true) →
       evalTableReplaceCol cols rows k vCols vRows = .error err →
-      Step Δ D alloc (.tableReplaceCol (.tableLit (some id1) cols hintTys rows) (.lit (.str k)) (.tableLit (some id2) vCols vHints vRows))
-        alloc (.err err)
-  | s_tableDrop_tbl_step {alloc alloc' tbl tbl' col} :
-      Step Δ D alloc tbl alloc' (.step tbl') →
-      Step Δ D alloc (.tableDrop tbl col) alloc' (.step (.tableDrop tbl' col))
-  | s_tableDrop_tbl_err {alloc alloc' tbl col err} :
-      Step Δ D alloc tbl alloc' (.err err) →
-      Step Δ D alloc (.tableDrop tbl col) alloc' (.err err)
-  | s_tableDrop_col_step {alloc alloc' tbl col col'} :
+      Step Δ D σ alloc (.tableReplaceCol (.tableLit (some id1) cols hintTys rows) (.lit (.str k)) (.tableLit (some id2) vCols vHints vRows))
+        σ alloc (.err err)
+  | s_tableDrop_tbl_step {σ σ' alloc alloc' tbl tbl' col} :
+      Step Δ D σ alloc tbl σ' alloc' (.step tbl') →
+      Step Δ D σ alloc (.tableDrop tbl col) σ' alloc' (.step (.tableDrop tbl' col))
+  | s_tableDrop_tbl_err {σ σ' alloc alloc' tbl col err} :
+      Step Δ D σ alloc tbl σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableDrop tbl col) σ' alloc' (.err err)
+  | s_tableDrop_col_step {σ σ' alloc alloc' tbl col col'} :
       isVal tbl = true →
-      Step Δ D alloc col alloc' (.step col') →
-      Step Δ D alloc (.tableDrop tbl col) alloc' (.step (.tableDrop tbl col'))
-  | s_tableDrop_col_err {alloc alloc' tbl col err} :
+      Step Δ D σ alloc col σ' alloc' (.step col') →
+      Step Δ D σ alloc (.tableDrop tbl col) σ' alloc' (.step (.tableDrop tbl col'))
+  | s_tableDrop_col_err {σ σ' alloc alloc' tbl col err} :
       isVal tbl = true →
-      Step Δ D alloc col alloc' (.err err) →
-      Step Δ D alloc (.tableDrop tbl col) alloc' (.err err)
-  | s_tableDrop_ok {alloc id cols hintTys rows k outCols outHints outRows} :
+      Step Δ D σ alloc col σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableDrop tbl col) σ' alloc' (.err err)
+  | s_tableDrop_ok {σ alloc id cols hintTys rows k outCols outHints outRows} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       evalTableDrop cols hintTys rows k = .ok (outCols, outHints, outRows) →
-      Step Δ D alloc (.tableDrop (.tableLit (some id) cols hintTys rows) (.lit (.str k)))
-        (alloc + 1) (.step (.tableLit (some alloc) outCols outHints outRows))
-  | s_tableDrop_err {alloc id cols hintTys rows k err} :
+      Step Δ D σ alloc (.tableDrop (.tableLit (some id) cols hintTys rows) (.lit (.str k)))
+        σ (alloc + 1) (.step (.tableLit (some alloc) outCols outHints outRows))
+  | s_tableDrop_err {σ alloc id cols hintTys rows k err} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       evalTableDrop cols hintTys rows k = .error err →
-      Step Δ D alloc (.tableDrop (.tableLit (some id) cols hintTys rows) (.lit (.str k)))
-        alloc (.err err)
-  | s_tableRename_tbl_step {alloc alloc' tbl tbl' oldCol newCol} :
-      Step Δ D alloc tbl alloc' (.step tbl') →
-      Step Δ D alloc (.tableRename tbl oldCol newCol) alloc' (.step (.tableRename tbl' oldCol newCol))
-  | s_tableRename_tbl_err {alloc alloc' tbl oldCol newCol err} :
-      Step Δ D alloc tbl alloc' (.err err) →
-      Step Δ D alloc (.tableRename tbl oldCol newCol) alloc' (.err err)
-  | s_tableRename_old_step {alloc alloc' tbl oldCol oldCol' newCol} :
+      Step Δ D σ alloc (.tableDrop (.tableLit (some id) cols hintTys rows) (.lit (.str k)))
+        σ alloc (.err err)
+  | s_tableRename_tbl_step {σ σ' alloc alloc' tbl tbl' oldCol newCol} :
+      Step Δ D σ alloc tbl σ' alloc' (.step tbl') →
+      Step Δ D σ alloc (.tableRename tbl oldCol newCol) σ' alloc' (.step (.tableRename tbl' oldCol newCol))
+  | s_tableRename_tbl_err {σ σ' alloc alloc' tbl oldCol newCol err} :
+      Step Δ D σ alloc tbl σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableRename tbl oldCol newCol) σ' alloc' (.err err)
+  | s_tableRename_old_step {σ σ' alloc alloc' tbl oldCol oldCol' newCol} :
       isVal tbl = true →
-      Step Δ D alloc oldCol alloc' (.step oldCol') →
-      Step Δ D alloc (.tableRename tbl oldCol newCol) alloc' (.step (.tableRename tbl oldCol' newCol))
-  | s_tableRename_old_err {alloc alloc' tbl oldCol newCol err} :
+      Step Δ D σ alloc oldCol σ' alloc' (.step oldCol') →
+      Step Δ D σ alloc (.tableRename tbl oldCol newCol) σ' alloc' (.step (.tableRename tbl oldCol' newCol))
+  | s_tableRename_old_err {σ σ' alloc alloc' tbl oldCol newCol err} :
       isVal tbl = true →
-      Step Δ D alloc oldCol alloc' (.err err) →
-      Step Δ D alloc (.tableRename tbl oldCol newCol) alloc' (.err err)
-  | s_tableRename_new_step {alloc alloc' tbl oldCol newCol newCol'} :
-      isVal tbl = true →
-      isVal oldCol = true →
-      Step Δ D alloc newCol alloc' (.step newCol') →
-      Step Δ D alloc (.tableRename tbl oldCol newCol) alloc' (.step (.tableRename tbl oldCol newCol'))
-  | s_tableRename_new_err {alloc alloc' tbl oldCol newCol err} :
+      Step Δ D σ alloc oldCol σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableRename tbl oldCol newCol) σ' alloc' (.err err)
+  | s_tableRename_new_step {σ σ' alloc alloc' tbl oldCol newCol newCol'} :
       isVal tbl = true →
       isVal oldCol = true →
-      Step Δ D alloc newCol alloc' (.err err) →
-      Step Δ D alloc (.tableRename tbl oldCol newCol) alloc' (.err err)
-  | s_tableRename_ok {alloc id cols hintTys rows kOld kNew outCols} :
+      Step Δ D σ alloc newCol σ' alloc' (.step newCol') →
+      Step Δ D σ alloc (.tableRename tbl oldCol newCol) σ' alloc' (.step (.tableRename tbl oldCol newCol'))
+  | s_tableRename_new_err {σ σ' alloc alloc' tbl oldCol newCol err} :
+      isVal tbl = true →
+      isVal oldCol = true →
+      Step Δ D σ alloc newCol σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableRename tbl oldCol newCol) σ' alloc' (.err err)
+  | s_tableRename_ok {σ alloc id cols hintTys rows kOld kNew outCols} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       evalTableRename cols kOld kNew = .ok outCols →
-      Step Δ D alloc (.tableRename (.tableLit (some id) cols hintTys rows) (.lit (.str kOld)) (.lit (.str kNew)))
-        (alloc + 1) (.step (.tableLit (some alloc) outCols hintTys rows))
-  | s_tableRename_err {alloc id cols hintTys rows kOld kNew err} :
+      Step Δ D σ alloc (.tableRename (.tableLit (some id) cols hintTys rows) (.lit (.str kOld)) (.lit (.str kNew)))
+        σ (alloc + 1) (.step (.tableLit (some alloc) outCols hintTys rows))
+  | s_tableRename_err {σ alloc id cols hintTys rows kOld kNew err} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       evalTableRename cols kOld kNew = .error err →
-      Step Δ D alloc (.tableRename (.tableLit (some id) cols hintTys rows) (.lit (.str kOld)) (.lit (.str kNew)))
-        alloc (.err err)
-  | s_tableSelect_tbl_step {alloc alloc' tbl tbl' colsExprs} :
-      Step Δ D alloc tbl alloc' (.step tbl') →
-      Step Δ D alloc (.tableSelect tbl colsExprs) alloc' (.step (.tableSelect tbl' colsExprs))
-  | s_tableSelect_tbl_err {alloc alloc' tbl colsExprs err} :
-      Step Δ D alloc tbl alloc' (.err err) →
-      Step Δ D alloc (.tableSelect tbl colsExprs) alloc' (.err err)
-  | s_tableSelect_col_step {alloc alloc' tbl vs e e' rest} :
+      Step Δ D σ alloc (.tableRename (.tableLit (some id) cols hintTys rows) (.lit (.str kOld)) (.lit (.str kNew)))
+        σ alloc (.err err)
+  | s_tableSelect_tbl_step {σ σ' alloc alloc' tbl tbl' colsExprs} :
+      Step Δ D σ alloc tbl σ' alloc' (.step tbl') →
+      Step Δ D σ alloc (.tableSelect tbl colsExprs) σ' alloc' (.step (.tableSelect tbl' colsExprs))
+  | s_tableSelect_tbl_err {σ σ' alloc alloc' tbl colsExprs err} :
+      Step Δ D σ alloc tbl σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableSelect tbl colsExprs) σ' alloc' (.err err)
+  | s_tableSelect_col_step {σ σ' alloc alloc' tbl vs e e' rest} :
       isVal tbl = true →
       (∀ v ∈ vs, isVal v = true) →
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.tableSelect tbl (vs ++ e :: rest)) alloc' (.step (.tableSelect tbl (vs ++ e' :: rest)))
-  | s_tableSelect_col_err {alloc alloc' tbl vs e rest err} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.tableSelect tbl (vs ++ e :: rest)) σ' alloc' (.step (.tableSelect tbl (vs ++ e' :: rest)))
+  | s_tableSelect_col_err {σ σ' alloc alloc' tbl vs e rest err} :
       isVal tbl = true →
       (∀ v ∈ vs, isVal v = true) →
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.tableSelect tbl (vs ++ e :: rest)) alloc' (.err err)
-  | s_tableSelect_ok {alloc id cols hintTys rows vs outCols outRows} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.tableSelect tbl (vs ++ e :: rest)) σ' alloc' (.err err)
+  | s_tableSelect_ok {σ alloc id cols hintTys rows vs outCols outRows} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       (∀ v ∈ vs, isVal v = true) →
       evalTableSelect cols rows vs = .ok (outCols, outRows) →
-      Step Δ D alloc (.tableSelect (.tableLit (some id) cols hintTys rows) vs)
-        (alloc + 1) (.step (.tableLit (some alloc) outCols (List.replicate outCols.length .top) outRows))
-  | s_tableSelect_err {alloc id cols hintTys rows vs err} :
+      Step Δ D σ alloc (.tableSelect (.tableLit (some id) cols hintTys rows) vs)
+        σ (alloc + 1) (.step (.tableLit (some alloc) outCols (List.replicate outCols.length .top) outRows))
+  | s_tableSelect_err {σ alloc id cols hintTys rows vs err} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       (∀ v ∈ vs, isVal v = true) →
       evalTableSelect cols rows vs = .error err →
-      Step Δ D alloc (.tableSelect (.tableLit (some id) cols hintTys rows) vs)
-        alloc (.err err)
-  | s_adtCtor_arg_step {alloc alloc' adtId varIdx tyArgs optId vs e e' rest} :
+      Step Δ D σ alloc (.tableSelect (.tableLit (some id) cols hintTys rows) vs)
+        σ alloc (.err err)
+  | s_allocRef_step {σ σ' alloc alloc' ty init init'} :
+      Step Δ D σ alloc init σ' alloc' (.step init') →
+      Step Δ D σ alloc (.allocRef ty init) σ' alloc' (.step (.allocRef ty init'))
+  | s_allocRef_err {σ σ' alloc alloc' ty init err} :
+      Step Δ D σ alloc init σ' alloc' (.err err) →
+      Step Δ D σ alloc (.allocRef ty init) σ' alloc' (.err err)
+  | s_allocRef_val {σ alloc ty v} :
+      isVal v = true →
+      Step Δ D σ alloc (.allocRef ty v) (σ ++ [.refCell (some v)]) alloc (.step (.refVal σ.length))
+  | s_allocUninit {σ alloc ty} :
+      Step Δ D σ alloc (.allocUninit ty) (σ ++ [.refCell none]) alloc (.step (.refVal σ.length))
+  | s_deref_step {σ σ' alloc alloc' e e'} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.deref e) σ' alloc' (.step (.deref e'))
+  | s_deref_err {σ σ' alloc alloc' e err} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.deref e) σ' alloc' (.err err)
+  | s_deref_some {σ alloc loc v} :
+      σ[loc]? = some (.refCell (some v)) →
+      Step Δ D σ alloc (.deref (.refVal loc)) σ alloc (.step v)
+  | s_deref_uninit {σ alloc loc} :
+      σ[loc]? = some (.refCell none) →
+      Step Δ D σ alloc (.deref (.refVal loc)) σ alloc (.err .uninitialized)
+  | s_setRef_ref_step {σ σ' alloc alloc' r r' val} :
+      Step Δ D σ alloc r σ' alloc' (.step r') →
+      Step Δ D σ alloc (.setRef r val) σ' alloc' (.step (.setRef r' val))
+  | s_setRef_ref_err {σ σ' alloc alloc' r val err} :
+      Step Δ D σ alloc r σ' alloc' (.err err) →
+      Step Δ D σ alloc (.setRef r val) σ' alloc' (.err err)
+  | s_setRef_val_step {σ σ' alloc alloc' r val val'} :
+      isVal r = true →
+      Step Δ D σ alloc val σ' alloc' (.step val') →
+      Step Δ D σ alloc (.setRef r val) σ' alloc' (.step (.setRef r val'))
+  | s_setRef_val_err {σ σ' alloc alloc' r val err} :
+      isVal r = true →
+      Step Δ D σ alloc val σ' alloc' (.err err) →
+      Step Δ D σ alloc (.setRef r val) σ' alloc' (.err err)
+  | s_setRef_ok {σ alloc loc opt v} :
+      σ[loc]? = some (.refCell opt) →
+      isVal v = true →
+      Step Δ D σ alloc (.setRef (.refVal loc) v) (σ.set loc (.refCell (some v))) alloc (.step (.lit .nothing))
+  | s_rawArrayLit_elem_step {σ σ' alloc alloc' elemTy vs e e' rest} :
       (∀ v ∈ vs, isVal v = true) →
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.adtCtor adtId varIdx tyArgs optId (vs ++ e :: rest))
-        alloc' (.step (.adtCtor adtId varIdx tyArgs optId (vs ++ e' :: rest)))
-  | s_adtCtor_arg_err {alloc alloc' adtId varIdx tyArgs optId vs e rest err} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.rawArrayLit elemTy (vs ++ e :: rest))
+        σ' alloc' (.step (.rawArrayLit elemTy (vs ++ e' :: rest)))
+  | s_rawArrayLit_elem_err {σ σ' alloc alloc' elemTy vs e rest err} :
       (∀ v ∈ vs, isVal v = true) →
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.adtCtor adtId varIdx tyArgs optId (vs ++ e :: rest)) alloc' (.err err)
-  | s_adtCtor_alloc {alloc adtId varIdx tyArgs vs} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rawArrayLit elemTy (vs ++ e :: rest)) σ' alloc' (.err err)
+  | s_rawArrayLit_alloc {σ alloc elemTy vs} :
       (∀ v ∈ vs, isVal v = true) →
-      Step Δ D alloc (.adtCtor adtId varIdx tyArgs none vs)
-        (alloc + 1) (.step (.adtCtor adtId varIdx tyArgs (some alloc) vs))
-  | s_cases_step {alloc alloc' adtId tyArgs retTy scrut scrut' branches elseBr} :
-      Step Δ D alloc scrut alloc' (.step scrut') →
-      Step Δ D alloc (.cases_ adtId tyArgs retTy scrut branches elseBr)
-        alloc' (.step (.cases_ adtId tyArgs retTy scrut' branches elseBr))
-  | s_cases_err {alloc alloc' adtId tyArgs retTy scrut branches elseBr err} :
-      Step Δ D alloc scrut alloc' (.err err) →
-      Step Δ D alloc (.cases_ adtId tyArgs retTy scrut branches elseBr) alloc' (.err err)
-  | s_cases_match {alloc adtId tyArgs retTy cAdtId varIdx cTyArgs id vs branches elseBr body} :
+      Step Δ D σ alloc (.rawArrayLit elemTy vs) (σ ++ [.arrCell vs]) alloc (.step (.arrVal σ.length))
+  | s_rawArrayOf_init_step {σ σ' alloc alloc' elemTy init init' count} :
+      Step Δ D σ alloc init σ' alloc' (.step init') →
+      Step Δ D σ alloc (.rawArrayOf elemTy init count) σ' alloc' (.step (.rawArrayOf elemTy init' count))
+  | s_rawArrayOf_init_err {σ σ' alloc alloc' elemTy init count err} :
+      Step Δ D σ alloc init σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rawArrayOf elemTy init count) σ' alloc' (.err err)
+  | s_rawArrayOf_cnt_step {σ σ' alloc alloc' elemTy init count count'} :
+      isVal init = true →
+      Step Δ D σ alloc count σ' alloc' (.step count') →
+      Step Δ D σ alloc (.rawArrayOf elemTy init count) σ' alloc' (.step (.rawArrayOf elemTy init count'))
+  | s_rawArrayOf_cnt_err {σ σ' alloc alloc' elemTy init count err} :
+      isVal init = true →
+      Step Δ D σ alloc count σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rawArrayOf elemTy init count) σ' alloc' (.err err)
+  | s_rawArrayOf_ok {σ alloc elemTy v nv cnt} :
+      isVal v = true →
+      checkExactNonNegCount nv = .ok cnt →
+      Step Δ D σ alloc (.rawArrayOf elemTy v (.lit (.num nv)))
+        (σ ++ [.arrCell (List.replicate cnt v)]) alloc (.step (.arrVal σ.length))
+  | s_rawArrayOf_err {σ alloc elemTy v nv err} :
+      isVal v = true →
+      checkExactNonNegCount nv = .error err →
+      Step Δ D σ alloc (.rawArrayOf elemTy v (.lit (.num nv))) σ alloc (.err err)
+  | s_rawArrayGet_arr_step {σ σ' alloc alloc' arr arr' idx} :
+      Step Δ D σ alloc arr σ' alloc' (.step arr') →
+      Step Δ D σ alloc (.rawArrayGet arr idx) σ' alloc' (.step (.rawArrayGet arr' idx))
+  | s_rawArrayGet_arr_err {σ σ' alloc alloc' arr idx err} :
+      Step Δ D σ alloc arr σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rawArrayGet arr idx) σ' alloc' (.err err)
+  | s_rawArrayGet_idx_step {σ σ' alloc alloc' arr idx idx'} :
+      isVal arr = true →
+      Step Δ D σ alloc idx σ' alloc' (.step idx') →
+      Step Δ D σ alloc (.rawArrayGet arr idx) σ' alloc' (.step (.rawArrayGet arr idx'))
+  | s_rawArrayGet_idx_err {σ σ' alloc alloc' arr idx err} :
+      isVal arr = true →
+      Step Δ D σ alloc idx σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rawArrayGet arr idx) σ' alloc' (.err err)
+  | s_rawArrayGet_ok {σ alloc loc vs nv v} :
+      σ[loc]? = some (.arrCell vs) →
+      evalRawArrayGet vs nv = .ok v →
+      Step Δ D σ alloc (.rawArrayGet (.arrVal loc) (.lit (.num nv))) σ alloc (.step v)
+  | s_rawArrayGet_err {σ alloc loc vs nv err} :
+      σ[loc]? = some (.arrCell vs) →
+      evalRawArrayGet vs nv = .error err →
+      Step Δ D σ alloc (.rawArrayGet (.arrVal loc) (.lit (.num nv))) σ alloc (.err err)
+  | s_rawArraySet_arr_step {σ σ' alloc alloc' arr arr' idx val} :
+      Step Δ D σ alloc arr σ' alloc' (.step arr') →
+      Step Δ D σ alloc (.rawArraySet arr idx val) σ' alloc' (.step (.rawArraySet arr' idx val))
+  | s_rawArraySet_arr_err {σ σ' alloc alloc' arr idx val err} :
+      Step Δ D σ alloc arr σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rawArraySet arr idx val) σ' alloc' (.err err)
+  | s_rawArraySet_idx_step {σ σ' alloc alloc' arr idx idx' val} :
+      isVal arr = true →
+      Step Δ D σ alloc idx σ' alloc' (.step idx') →
+      Step Δ D σ alloc (.rawArraySet arr idx val) σ' alloc' (.step (.rawArraySet arr idx' val))
+  | s_rawArraySet_idx_err {σ σ' alloc alloc' arr idx val err} :
+      isVal arr = true →
+      Step Δ D σ alloc idx σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rawArraySet arr idx val) σ' alloc' (.err err)
+  | s_rawArraySet_val_step {σ σ' alloc alloc' arr idx val val'} :
+      isVal arr = true →
+      isVal idx = true →
+      Step Δ D σ alloc val σ' alloc' (.step val') →
+      Step Δ D σ alloc (.rawArraySet arr idx val) σ' alloc' (.step (.rawArraySet arr idx val'))
+  | s_rawArraySet_val_err {σ σ' alloc alloc' arr idx val err} :
+      isVal arr = true →
+      isVal idx = true →
+      Step Δ D σ alloc val σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rawArraySet arr idx val) σ' alloc' (.err err)
+  | s_rawArraySet_ok {σ alloc loc vs nv v i} :
+      σ[loc]? = some (.arrCell vs) →
+      isVal v = true →
+      checkExactIndex nv vs.length = .ok i →
+      Step Δ D σ alloc (.rawArraySet (.arrVal loc) (.lit (.num nv)) v)
+        (σ.set loc (.arrCell (vs.set i v))) alloc (.step (.arrVal loc))
+  | s_rawArraySet_err {σ alloc loc vs nv v err} :
+      σ[loc]? = some (.arrCell vs) →
+      isVal v = true →
+      checkExactIndex nv vs.length = .error err →
+      Step Δ D σ alloc (.rawArraySet (.arrVal loc) (.lit (.num nv)) v) σ alloc (.err err)
+  | s_rawArrayLen_step {σ σ' alloc alloc' arr arr'} :
+      Step Δ D σ alloc arr σ' alloc' (.step arr') →
+      Step Δ D σ alloc (.rawArrayLen arr) σ' alloc' (.step (.rawArrayLen arr'))
+  | s_rawArrayLen_err {σ σ' alloc alloc' arr err} :
+      Step Δ D σ alloc arr σ' alloc' (.err err) →
+      Step Δ D σ alloc (.rawArrayLen arr) σ' alloc' (.err err)
+  | s_rawArrayLen_ok {σ alloc loc vs} :
+      σ[loc]? = some (.arrCell vs) →
+      Step Δ D σ alloc (.rawArrayLen (.arrVal loc))
+        σ alloc (.step (.lit (.num (mkExact (Int.ofNat vs.length) 1))))
+  | s_adtCtor_arg_step {σ σ' alloc alloc' adtId varIdx tyArgs optId vs e e' rest} :
+      (∀ v ∈ vs, isVal v = true) →
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.adtCtor adtId varIdx tyArgs optId (vs ++ e :: rest))
+        σ' alloc' (.step (.adtCtor adtId varIdx tyArgs optId (vs ++ e' :: rest)))
+  | s_adtCtor_arg_err {σ σ' alloc alloc' adtId varIdx tyArgs optId vs e rest err} :
+      (∀ v ∈ vs, isVal v = true) →
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.adtCtor adtId varIdx tyArgs optId (vs ++ e :: rest)) σ' alloc' (.err err)
+  | s_adtCtor_alloc {σ alloc adtId varIdx tyArgs vs} :
+      (∀ v ∈ vs, isVal v = true) →
+      Step Δ D σ alloc (.adtCtor adtId varIdx tyArgs none vs)
+        σ (alloc + 1) (.step (.adtCtor adtId varIdx tyArgs (some alloc) vs))
+  | s_cases_step {σ σ' alloc alloc' adtId tyArgs retTy scrut scrut' branches elseBr} :
+      Step Δ D σ alloc scrut σ' alloc' (.step scrut') →
+      Step Δ D σ alloc (.cases_ adtId tyArgs retTy scrut branches elseBr)
+        σ' alloc' (.step (.cases_ adtId tyArgs retTy scrut' branches elseBr))
+  | s_cases_err {σ σ' alloc alloc' adtId tyArgs retTy scrut branches elseBr err} :
+      Step Δ D σ alloc scrut σ' alloc' (.err err) →
+      Step Δ D σ alloc (.cases_ adtId tyArgs retTy scrut branches elseBr) σ' alloc' (.err err)
+  | s_cases_match {σ alloc adtId tyArgs retTy cAdtId varIdx cTyArgs id vs branches elseBr body} :
       (∀ v ∈ vs, isVal v = true) →
       findCasesBranch branches varIdx = some body →
-      Step Δ D alloc
+      Step Δ D σ alloc
         (.cases_ adtId tyArgs retTy (.adtCtor cAdtId varIdx cTyArgs (some id) vs) branches elseBr)
-        alloc (.step (substList Δ vs body))
-  | s_cases_else {alloc adtId tyArgs retTy cAdtId varIdx cTyArgs id vs branches elseE} :
+        σ alloc (.step (substList Δ vs body))
+  | s_cases_else {σ alloc adtId tyArgs retTy cAdtId varIdx cTyArgs id vs branches elseE} :
       (∀ v ∈ vs, isVal v = true) →
       findCasesBranch branches varIdx = none →
-      Step Δ D alloc
+      Step Δ D σ alloc
         (.cases_ adtId tyArgs retTy (.adtCtor cAdtId varIdx cTyArgs (some id) vs) branches (some elseE))
-        alloc (.step elseE)
-  | s_isAdt_step {alloc alloc' adtId e e'} :
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.isAdt adtId e) alloc' (.step (.isAdt adtId e'))
-  | s_isAdt_err {alloc alloc' adtId e err} :
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.isAdt adtId e) alloc' (.err err)
-  | s_isAdt_val {alloc adtId v} :
+        σ alloc (.step elseE)
+  | s_isAdt_step {σ σ' alloc alloc' adtId e e'} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.isAdt adtId e) σ' alloc' (.step (.isAdt adtId e'))
+  | s_isAdt_err {σ σ' alloc alloc' adtId e err} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.isAdt adtId e) σ' alloc' (.err err)
+  | s_isAdt_val {σ alloc adtId v} :
       isVal v = true →
-      Step Δ D alloc (.isAdt adtId v) alloc (.step (.lit (.bool (isAdtMatch adtId v))))
-  | s_isVariant_step {alloc alloc' adtId varIdx e e'} :
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.isVariant adtId varIdx e) alloc' (.step (.isVariant adtId varIdx e'))
-  | s_isVariant_err {alloc alloc' adtId varIdx e err} :
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.isVariant adtId varIdx e) alloc' (.err err)
-  | s_isVariant_val {alloc adtId varIdx v} :
+      Step Δ D σ alloc (.isAdt adtId v) σ alloc (.step (.lit (.bool (isAdtMatch adtId v))))
+  | s_isVariant_step {σ σ' alloc alloc' adtId varIdx e e'} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.isVariant adtId varIdx e) σ' alloc' (.step (.isVariant adtId varIdx e'))
+  | s_isVariant_err {σ σ' alloc alloc' adtId varIdx e err} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.isVariant adtId varIdx e) σ' alloc' (.err err)
+  | s_isVariant_val {σ alloc adtId varIdx v} :
       isVal v = true →
-      Step Δ D alloc (.isVariant adtId varIdx v) alloc (.step (.lit (.bool (isVariantMatch adtId varIdx v))))
-  | s_app_fn_step {alloc alloc' fn fn' args} :
-      Step Δ D alloc fn alloc' (.step fn') →
-      Step Δ D alloc (.app fn args) alloc' (.step (.app fn' args))
-  | s_app_fn_err {alloc alloc' fn args err} :
-      Step Δ D alloc fn alloc' (.err err) →
-      Step Δ D alloc (.app fn args) alloc' (.err err)
-  | s_app_arg_step {alloc alloc' fn vs e e' rest} :
+      Step Δ D σ alloc (.isVariant adtId varIdx v) σ alloc (.step (.lit (.bool (isVariantMatch adtId varIdx v))))
+  | s_app_fn_step {σ σ' alloc alloc' fn fn' args} :
+      Step Δ D σ alloc fn σ' alloc' (.step fn') →
+      Step Δ D σ alloc (.app fn args) σ' alloc' (.step (.app fn' args))
+  | s_app_fn_err {σ σ' alloc alloc' fn args err} :
+      Step Δ D σ alloc fn σ' alloc' (.err err) →
+      Step Δ D σ alloc (.app fn args) σ' alloc' (.err err)
+  | s_app_arg_step {σ σ' alloc alloc' fn vs e e' rest} :
       isVal fn = true →
       (∀ v ∈ vs, isVal v = true) →
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.app fn (vs ++ e :: rest)) alloc' (.step (.app fn (vs ++ e' :: rest)))
-  | s_app_arg_err {alloc alloc' fn vs e rest err} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.app fn (vs ++ e :: rest)) σ' alloc' (.step (.app fn (vs ++ e' :: rest)))
+  | s_app_arg_err {σ σ' alloc alloc' fn vs e rest err} :
       isVal fn = true →
       (∀ v ∈ vs, isVal v = true) →
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.app fn (vs ++ e :: rest)) alloc' (.err err)
-  | s_app_lam {alloc ps body vs} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.app fn (vs ++ e :: rest)) σ' alloc' (.err err)
+  | s_app_lam {σ alloc ps body vs} :
       (∀ v ∈ vs, isVal v = true) →
       vs.length = ps.length →
-      Step Δ D alloc (.app (.lam ps body) vs) alloc (.step (substList Δ vs body))
-  | s_app_recLam {alloc sig bodies idx pArgs pbs ps rt fbody vs} :
+      Step Δ D σ alloc (.app (.lam ps body) vs) σ alloc (.step (substList Δ vs body))
+  | s_app_recLam {σ alloc sig bodies idx pArgs pbs ps rt fbody vs} :
       (∀ v ∈ vs, isVal v = true) →
       sig.length = bodies.length →
       sig[idx]? = some (pbs, ps, rt) →
       bodies[idx]? = some fbody →
       pArgs.length = pbs.length →
       vs.length = ps.length →
-      Step Δ D alloc (.app (.recLam sig bodies idx pArgs) vs)
-        alloc (.step (substList Δ (vs ++ mkRecLams sig bodies) (applyPolyArgsExpr pbs pArgs fbody)))
-  | s_prim_arg_step {alloc alloc' p vs e e' rest} :
+      Step Δ D σ alloc (.app (.recLam sig bodies idx pArgs) vs)
+        σ alloc (.step (substList Δ (vs ++ mkRecLams sig bodies) (applyPolyArgsExpr pbs pArgs fbody)))
+  | s_prim_arg_step {σ σ' alloc alloc' p vs e e' rest} :
       (∀ v ∈ vs, isVal v = true) →
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.primApp p (vs ++ e :: rest)) alloc' (.step (.primApp p (vs ++ e' :: rest)))
-  | s_prim_arg_err {alloc alloc' p vs e rest err} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.primApp p (vs ++ e :: rest)) σ' alloc' (.step (.primApp p (vs ++ e' :: rest)))
+  | s_prim_arg_err {σ σ' alloc alloc' p vs e rest err} :
       (∀ v ∈ vs, isVal v = true) →
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.primApp p (vs ++ e :: rest)) alloc' (.err err)
-  | s_prim_ok {alloc p vs v'} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.primApp p (vs ++ e :: rest)) σ' alloc' (.err err)
+  | s_prim_ok {σ alloc p vs v'} :
       (∀ v ∈ vs, isVal v = true) →
-      δ_step Δ p vs = some (.ok v') →
-      Step Δ D alloc (.primApp p vs) alloc (.step v')
-  | s_prim_err {alloc p vs err} :
+      δ_step Δ σ p vs = some (.ok v') →
+      Step Δ D σ alloc (.primApp p vs) σ alloc (.step v')
+  | s_prim_err {σ alloc p vs err} :
       (∀ v ∈ vs, isVal v = true) →
-      δ_step Δ p vs = some (.error err) →
-      Step Δ D alloc (.primApp p vs) alloc (.err err)
-  | s_let_step {alloc alloc' ty val val' body} :
-      Step Δ D alloc val alloc' (.step val') →
-      Step Δ D alloc (.let_ ty val body) alloc' (.step (.let_ ty val' body))
-  | s_let_err {alloc alloc' ty val body err} :
-      Step Δ D alloc val alloc' (.err err) →
-      Step Δ D alloc (.let_ ty val body) alloc' (.err err)
-  | s_let_val {alloc ty v body} :
+      δ_step Δ σ p vs = some (.error err) →
+      Step Δ D σ alloc (.primApp p vs) σ alloc (.err err)
+  | s_let_step {σ σ' alloc alloc' ty val val' body} :
+      Step Δ D σ alloc val σ' alloc' (.step val') →
+      Step Δ D σ alloc (.let_ ty val body) σ' alloc' (.step (.let_ ty val' body))
+  | s_let_err {σ σ' alloc alloc' ty val body err} :
+      Step Δ D σ alloc val σ' alloc' (.err err) →
+      Step Δ D σ alloc (.let_ ty val body) σ' alloc' (.err err)
+  | s_let_val {σ alloc ty v body} :
       isVal v = true →
-      Step Δ D alloc (.let_ ty v body) alloc (.step (substList Δ [v] body))
-  | s_if_step {alloc alloc' cond cond' tBr eBr} :
-      Step Δ D alloc cond alloc' (.step cond') →
-      Step Δ D alloc (.if_ cond tBr eBr) alloc' (.step (.if_ cond' tBr eBr))
-  | s_if_err {alloc alloc' cond tBr eBr err} :
-      Step Δ D alloc cond alloc' (.err err) →
-      Step Δ D alloc (.if_ cond tBr eBr) alloc' (.err err)
-  | s_if_true {alloc tBr eBr} :
-      Step Δ D alloc (.if_ (.lit (.bool true)) tBr eBr) alloc (.step tBr)
-  | s_if_false {alloc tBr eBr} :
-      Step Δ D alloc (.if_ (.lit (.bool false)) tBr eBr) alloc (.step eBr)
-  | s_seq_step {alloc alloc' e1 e1' e2} :
-      Step Δ D alloc e1 alloc' (.step e1') →
-      Step Δ D alloc (.seq e1 e2) alloc' (.step (.seq e1' e2))
-  | s_seq_err {alloc alloc' e1 e2 err} :
-      Step Δ D alloc e1 alloc' (.err err) →
-      Step Δ D alloc (.seq e1 e2) alloc' (.err err)
-  | s_seq_val {alloc v e2} :
+      Step Δ D σ alloc (.let_ ty v body) σ alloc (.step (substList Δ [v] body))
+  | s_if_step {σ σ' alloc alloc' cond cond' tBr eBr} :
+      Step Δ D σ alloc cond σ' alloc' (.step cond') →
+      Step Δ D σ alloc (.if_ cond tBr eBr) σ' alloc' (.step (.if_ cond' tBr eBr))
+  | s_if_err {σ σ' alloc alloc' cond tBr eBr err} :
+      Step Δ D σ alloc cond σ' alloc' (.err err) →
+      Step Δ D σ alloc (.if_ cond tBr eBr) σ' alloc' (.err err)
+  | s_if_true {σ alloc tBr eBr} :
+      Step Δ D σ alloc (.if_ (.lit (.bool true)) tBr eBr) σ alloc (.step tBr)
+  | s_if_false {σ alloc tBr eBr} :
+      Step Δ D σ alloc (.if_ (.lit (.bool false)) tBr eBr) σ alloc (.step eBr)
+  | s_seq_step {σ σ' alloc alloc' e1 e1' e2} :
+      Step Δ D σ alloc e1 σ' alloc' (.step e1') →
+      Step Δ D σ alloc (.seq e1 e2) σ' alloc' (.step (.seq e1' e2))
+  | s_seq_err {σ σ' alloc alloc' e1 e2 err} :
+      Step Δ D σ alloc e1 σ' alloc' (.err err) →
+      Step Δ D σ alloc (.seq e1 e2) σ' alloc' (.err err)
+  | s_seq_val {σ alloc v e2} :
       isVal v = true →
-      Step Δ D alloc (.seq v e2) alloc (.step e2)
-  | s_sub_step {alloc alloc' e e' T} :
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.sub e T) alloc' (.step (.sub e' T))
-  | s_sub_err {alloc alloc' e T err} :
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.sub e T) alloc' (.err err)
-  | s_sub_val {alloc v T} :
+      Step Δ D σ alloc (.seq v e2) σ alloc (.step e2)
+  | s_sub_step {σ σ' alloc alloc' e e' T} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.sub e T) σ' alloc' (.step (.sub e' T))
+  | s_sub_err {σ σ' alloc alloc' e T err} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.sub e T) σ' alloc' (.err err)
+  | s_sub_val {σ alloc v T} :
       isVal v = true →
-      Step Δ D alloc (.sub v T) alloc (.step v)
-  | s_raise_step {alloc alloc' e e'} :
-      Step Δ D alloc e alloc' (.step e') →
-      Step Δ D alloc (.raise e) alloc' (.step (.raise e'))
-  | s_raise_err {alloc alloc' e err} :
-      Step Δ D alloc e alloc' (.err err) →
-      Step Δ D alloc (.raise e) alloc' (.err err)
-  | s_raise_val {alloc v} :
+      Step Δ D σ alloc (.sub v T) σ alloc (.step v)
+  | s_raise_step {σ σ' alloc alloc' e e'} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.raise e) σ' alloc' (.step (.raise e'))
+  | s_raise_err {σ σ' alloc alloc' e err} :
+      Step Δ D σ alloc e σ' alloc' (.err err) →
+      Step Δ D σ alloc (.raise e) σ' alloc' (.err err)
+  | s_raise_val {σ alloc v} :
       isVal v = true →
-      Step Δ D alloc (.raise v) alloc (.err .userRaise)
+      Step Δ D σ alloc (.raise v) σ alloc (.err .userRaise)
 
 end StaticPyret

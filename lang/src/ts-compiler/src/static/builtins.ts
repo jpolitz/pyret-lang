@@ -6,13 +6,18 @@ import {
   tyArrow,
   tyBool,
   tyBot,
+  tyForall,
   tyNothing,
   tyNum,
+  tyRawArray,
   tyRecord,
+  tyRef,
   tyRow,
   tyStr,
   tyTable,
   tyTop,
+  tyTuple,
+  tyVar,
 } from './ir';
 import { floatToBits } from './wire';
 
@@ -113,6 +118,7 @@ export const PRIM_TYPES: Readonly<Record<PrimName, PrimSig>> = {
   'bool-not': { params: [tyBool], ret: tyBool },
   'equal-always': { params: [tyTop, tyTop], ret: tyBool },
   'not-equal-always': { params: [tyTop, tyTop], ret: tyBool },
+  'equal-now': { params: [tyTop, tyTop], ret: tyBool },
   'identical': { params: [tyTop, tyTop], ret: tyBool },
   'roughly-equal': { params: [tyTop, tyTop], ret: tyBool },
   'within3': { params: [tyNum, tyTop, tyTop], ret: tyBool },
@@ -129,15 +135,56 @@ export const PRIM_TYPES: Readonly<Record<PrimName, PrimSig>> = {
   'is-object': { params: [tyTop], ret: tyBool },
   'is-table': { params: [tyTop], ret: tyBool },
   'is-row': { params: [tyTop], ret: tyBool },
+  'is-raw-array': { params: [tyTop], ret: tyBool },
+  'is-ref': { params: [tyTop], ret: tyBool },
   'has-field': { params: [tyRecord([]), tyStr], ret: tyBool },
   'print-val': { params: [tyTop], ret: tyNothing },
+  'time-now': { params: [], ret: tyNum },
+  'io-input': { params: [], ret: tyStr },
+  'io-prompt': { params: [tyStr], ret: tyStr },
+  'fs-read-file': { params: [tyStr], ret: tyStr },
+  'fs-write-file': { params: [tyStr, tyStr], ret: tyNothing },
+  'fs-append-file': { params: [tyStr, tyStr], ret: tyNothing },
+  'fs-exists': { params: [tyStr], ret: tyBool },
+  'fs-is-file': { params: [tyStr], ret: tyBool },
+  'fs-is-dir': { params: [tyStr], ret: tyBool },
+  'fs-create-dir': { params: [tyStr], ret: tyNothing },
+  'fs-list-files': { params: [tyStr], ret: tyRawArray(tyStr) },
+  'fs-stat-times': { params: [tyStr], ret: tyTuple([tyNum, tyNum, tyNum, tyNum]) },
+  'fs-real-path': { params: [tyStr], ret: tyStr },
+  'path-join': { params: [tyStr, tyStr], ret: tyStr },
+  'path-resolve': { params: [tyStr], ret: tyStr },
+  'path-normalize': { params: [tyStr], ret: tyStr },
+  'path-dirname': { params: [tyStr], ret: tyStr },
+  'path-basename': { params: [tyStr, tyStr], ret: tyStr },
+  'path-extname': { params: [tyStr], ret: tyStr },
+  'path-relative': { params: [tyStr, tyStr], ret: tyStr },
+  'path-is-absolute': { params: [tyStr], ret: tyBool },
+  'path-sep': { params: [], ret: tyStr },
+  'sys-exit': { params: [tyNum, tyBool], ret: tyBot },
+  'sys-get-cli-args': { params: [], ret: tyRawArray(tyStr) },
+  'host-image-url': { params: [tyStr], ret: tyTuple([tyNum, tyNum, tyRawArray(tyNum)]) },
+  'host-image-file': { params: [tyStr], ret: tyTuple([tyNum, tyNum, tyRawArray(tyNum)]) },
+  'host-save-image': { params: [tyTop, tyStr], ret: tyNothing },
+  'host-render-image': { params: [tyTop], ret: tyTuple([tyNum, tyNum, tyRawArray(tyNum)]) },
+  'host-reactor-open': { params: [tyStr, tyTop], ret: tyNum },
+  'host-reactor-step': { params: [tyNum, tyTop, tyNum, tyBool, tyBool], ret: tyTuple([tyStr, tyStr, tyNum, tyNum]) },
 };
+
+export type PolyStoreOp =
+  | 'ref-get'
+  | 'ref-set'
+  | 'raw-array-of'
+  | 'raw-array-get'
+  | 'raw-array-set'
+  | 'raw-array-length';
 
 export type BuiltinEntry =
   | { readonly kind: 'nothing' }
   | { readonly kind: 'const-rough'; readonly bits: bigint }
   | { readonly kind: 'prim'; readonly prim: PrimName; readonly sig: PrimSig }
   | { readonly kind: 'within'; readonly prim3: PrimName; readonly elemTy: Ty }
+  | { readonly kind: 'poly-store'; readonly op: PolyStoreOp }
   | { readonly kind: 'raise' }
   | { readonly kind: 'print' }
   | { readonly kind: 'negate' };
@@ -157,7 +204,7 @@ const BASE_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, Builtin
   ['torepr', p('to-repr')],
   ['to-repr', p('to-repr')],
   ['equal-always', p('equal-always')],
-  ['equal-now', p('equal-always')],
+  ['equal-now', p('equal-now')],
   ['identical', p('identical')],
   ['roughly-equal', p('roughly-equal')],
   ['roughly-equal-always', p('roughly-equal')],
@@ -171,6 +218,44 @@ const BASE_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, Builtin
   ['is-object', p('is-object')],
   ['is-table', p('is-table')],
   ['is-row', p('is-row')],
+  ['is-raw-array', p('is-raw-array')],
+  ['is-ref', p('is-ref')],
+  ['ref-get', { kind: 'poly-store', op: 'ref-get' }],
+  ['ref-set', { kind: 'poly-store', op: 'ref-set' }],
+  ['raw-array-of', { kind: 'poly-store', op: 'raw-array-of' }],
+  ['raw-array-get', { kind: 'poly-store', op: 'raw-array-get' }],
+  ['raw-array-set', { kind: 'poly-store', op: 'raw-array-set' }],
+  ['raw-array-length', { kind: 'poly-store', op: 'raw-array-length' }],
+  ['prim-time-now', p('time-now')],
+  ['prim-io-input', p('io-input')],
+  ['prim-io-prompt', p('io-prompt')],
+  ['prim-fs-read-file', p('fs-read-file')],
+  ['prim-fs-write-file', p('fs-write-file')],
+  ['prim-fs-append-file', p('fs-append-file')],
+  ['prim-fs-exists', p('fs-exists')],
+  ['prim-fs-is-file', p('fs-is-file')],
+  ['prim-fs-is-dir', p('fs-is-dir')],
+  ['prim-fs-create-dir', p('fs-create-dir')],
+  ['prim-fs-list-files', p('fs-list-files')],
+  ['prim-fs-stat-times', p('fs-stat-times')],
+  ['prim-fs-real-path', p('fs-real-path')],
+  ['prim-path-join', p('path-join')],
+  ['prim-path-resolve', p('path-resolve')],
+  ['prim-path-normalize', p('path-normalize')],
+  ['prim-path-dirname', p('path-dirname')],
+  ['prim-path-basename', p('path-basename')],
+  ['prim-path-extname', p('path-extname')],
+  ['prim-path-relative', p('path-relative')],
+  ['prim-path-is-absolute', p('path-is-absolute')],
+  ['prim-path-sep', p('path-sep')],
+  ['prim-sys-exit', p('sys-exit')],
+  ['prim-sys-get-cli-args', p('sys-get-cli-args')],
+  ['prim-host-image-url', p('host-image-url')],
+  ['prim-host-image-file', p('host-image-file')],
+  ['prim-host-save-image', p('host-save-image')],
+  ['prim-host-render-image', p('host-render-image')],
+  ['prim-host-reactor-open', p('host-reactor-open')],
+  ['prim-host-reactor-step', p('host-reactor-step')],
   ['has-field', p('has-field')],
   ['within', { kind: 'within', prim3: 'within3', elemTy: tyTop }],
   ['within-now', { kind: 'within', prim3: 'within3', elemTy: tyTop }],
@@ -377,6 +462,117 @@ export function elaborateBuiltinValue(entry: BuiltinEntry, loc: Loc): { expr: Ex
         },
         ty: tyArrow([tyNum], tyNum),
       };
+    case 'poly-store': {
+      const a = tyVar(0);
+      switch (entry.op) {
+        case 'ref-get':
+          return {
+            expr: {
+              tag: 'ty-lam',
+              body: {
+                tag: 'lam',
+                params: [tyRef(a)],
+                body: { tag: 'deref', refExpr: { tag: 'bvar', idx: 0, loc }, loc },
+                loc,
+              },
+              loc,
+            },
+            ty: tyForall(tyArrow([tyRef(a)], a)),
+          };
+        case 'ref-set':
+          return {
+            expr: {
+              tag: 'ty-lam',
+              body: {
+                tag: 'lam',
+                params: [tyRef(a), a],
+                body: {
+                  tag: 'set-ref',
+                  refExpr: { tag: 'bvar', idx: 0, loc },
+                  val: { tag: 'bvar', idx: 1, loc },
+                  loc,
+                },
+                loc,
+              },
+              loc,
+            },
+            ty: tyForall(tyArrow([tyRef(a), a], tyNothing)),
+          };
+        case 'raw-array-of':
+          return {
+            expr: {
+              tag: 'ty-lam',
+              body: {
+                tag: 'lam',
+                params: [a, tyNum],
+                body: {
+                  tag: 'raw-array-of',
+                  elemTy: a,
+                  init: { tag: 'bvar', idx: 0, loc },
+                  count: { tag: 'bvar', idx: 1, loc },
+                  loc,
+                },
+                loc,
+              },
+              loc,
+            },
+            ty: tyForall(tyArrow([a, tyNum], tyRawArray(a))),
+          };
+        case 'raw-array-get':
+          return {
+            expr: {
+              tag: 'ty-lam',
+              body: {
+                tag: 'lam',
+                params: [tyRawArray(a), tyNum],
+                body: {
+                  tag: 'raw-array-get',
+                  arr: { tag: 'bvar', idx: 0, loc },
+                  idx: { tag: 'bvar', idx: 1, loc },
+                  loc,
+                },
+                loc,
+              },
+              loc,
+            },
+            ty: tyForall(tyArrow([tyRawArray(a), tyNum], a)),
+          };
+        case 'raw-array-set':
+          return {
+            expr: {
+              tag: 'ty-lam',
+              body: {
+                tag: 'lam',
+                params: [tyRawArray(a), tyNum, a],
+                body: {
+                  tag: 'raw-array-set',
+                  arr: { tag: 'bvar', idx: 0, loc },
+                  idx: { tag: 'bvar', idx: 1, loc },
+                  val: { tag: 'bvar', idx: 2, loc },
+                  loc,
+                },
+                loc,
+              },
+              loc,
+            },
+            ty: tyForall(tyArrow([tyRawArray(a), tyNum, a], tyRawArray(a))),
+          };
+        case 'raw-array-length':
+          return {
+            expr: {
+              tag: 'ty-lam',
+              body: {
+                tag: 'lam',
+                params: [tyRawArray(a)],
+                body: { tag: 'raw-array-len', arr: { tag: 'bvar', idx: 0, loc }, loc },
+                loc,
+              },
+              loc,
+            },
+            ty: tyForall(tyArrow([tyRawArray(a)], tyNum)),
+          };
+      }
+    }
   }
 }
 

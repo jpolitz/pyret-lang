@@ -6,6 +6,8 @@ inductive DynErr where
   | equalityFailure
   | indexOutOfBounds
   | fieldNotFound
+  | uninitialized
+  | hostIO
   | userRaise
   deriving Repr, DecidableEq, BEq, Inhabited
 
@@ -33,12 +35,18 @@ inductive Prim where
   | strToUpper | strToLower
   | strIsNumber | strParseNum | strToCodePoint | strFromCodePoint
   | boolNot
-  | equalAlways | notEqualAlways | identical | roughlyEqual
+  | equalAlways | notEqualAlways | equalNow | identical | roughlyEqual
   | within3 | withinAbs3 | withinRel3
   | toString | toRepr
-  | isBoolean | isNumber | isString | isNothing | isFunction | isTuple | isObject | isTable | isRow
+  | isBoolean | isNumber | isString | isNothing | isFunction | isTuple | isObject | isTable | isRow | isRawArray | isRef
   | hasField
   | printVal
+  | timeNow
+  | ioInput | ioPrompt
+  | fsReadFile | fsWriteFile | fsAppendFile | fsExists | fsIsFile | fsIsDir | fsCreateDir | fsListFiles | fsStatTimes | fsRealPath
+  | pathJoin | pathResolve | pathRelative | pathNormalize | pathDirname | pathBasename | pathExtname | pathIsAbsolute | pathSep
+  | sysExit | sysGetCliArgs
+  | hostImageUrl | hostImageFile | hostSaveImage | hostRenderImage | hostReactorOpen | hostReactorStep
   deriving Repr, DecidableEq, BEq, Inhabited
 
 def Prim.toWireName : Prim → String
@@ -125,6 +133,7 @@ def Prim.toWireName : Prim → String
   | .boolNot => "bool-not"
   | .equalAlways => "equal-always"
   | .notEqualAlways => "not-equal-always"
+  | .equalNow => "equal-now"
   | .identical => "identical"
   | .roughlyEqual => "roughly-equal"
   | .within3 => "within3"
@@ -141,8 +150,40 @@ def Prim.toWireName : Prim → String
   | .isObject => "is-object"
   | .isTable => "is-table"
   | .isRow => "is-row"
+  | .isRawArray => "is-raw-array"
+  | .isRef => "is-ref"
   | .hasField => "has-field"
   | .printVal => "print-val"
+  | .timeNow => "time-now"
+  | .ioInput => "io-input"
+  | .ioPrompt => "io-prompt"
+  | .fsReadFile => "fs-read-file"
+  | .fsWriteFile => "fs-write-file"
+  | .fsAppendFile => "fs-append-file"
+  | .fsExists => "fs-exists"
+  | .fsIsFile => "fs-is-file"
+  | .fsIsDir => "fs-is-dir"
+  | .fsCreateDir => "fs-create-dir"
+  | .fsListFiles => "fs-list-files"
+  | .fsStatTimes => "fs-stat-times"
+  | .fsRealPath => "fs-real-path"
+  | .pathJoin => "path-join"
+  | .pathResolve => "path-resolve"
+  | .pathRelative => "path-relative"
+  | .pathNormalize => "path-normalize"
+  | .pathDirname => "path-dirname"
+  | .pathBasename => "path-basename"
+  | .pathExtname => "path-extname"
+  | .pathIsAbsolute => "path-is-absolute"
+  | .pathSep => "path-sep"
+  | .sysExit => "sys-exit"
+  | .sysGetCliArgs => "sys-get-cli-args"
+  | .hostImageUrl => "host-image-url"
+  | .hostImageFile => "host-image-file"
+  | .hostSaveImage => "host-save-image"
+  | .hostRenderImage => "host-render-image"
+  | .hostReactorOpen => "host-reactor-open"
+  | .hostReactorStep => "host-reactor-step"
 
 def Prim.fromWireName? : String → Option Prim
   | "num-add" => some .numAdd
@@ -228,6 +269,7 @@ def Prim.fromWireName? : String → Option Prim
   | "bool-not" => some .boolNot
   | "equal-always" => some .equalAlways
   | "not-equal-always" => some .notEqualAlways
+  | "equal-now" => some .equalNow
   | "identical" => some .identical
   | "roughly-equal" => some .roughlyEqual
   | "within3" => some .within3
@@ -244,8 +286,40 @@ def Prim.fromWireName? : String → Option Prim
   | "is-object" => some .isObject
   | "is-table" => some .isTable
   | "is-row" => some .isRow
+  | "is-raw-array" => some .isRawArray
+  | "is-ref" => some .isRef
   | "has-field" => some .hasField
   | "print-val" => some .printVal
+  | "time-now" => some .timeNow
+  | "io-input" => some .ioInput
+  | "io-prompt" => some .ioPrompt
+  | "fs-read-file" => some .fsReadFile
+  | "fs-write-file" => some .fsWriteFile
+  | "fs-append-file" => some .fsAppendFile
+  | "fs-exists" => some .fsExists
+  | "fs-is-file" => some .fsIsFile
+  | "fs-is-dir" => some .fsIsDir
+  | "fs-create-dir" => some .fsCreateDir
+  | "fs-list-files" => some .fsListFiles
+  | "fs-stat-times" => some .fsStatTimes
+  | "fs-real-path" => some .fsRealPath
+  | "path-join" => some .pathJoin
+  | "path-resolve" => some .pathResolve
+  | "path-relative" => some .pathRelative
+  | "path-normalize" => some .pathNormalize
+  | "path-dirname" => some .pathDirname
+  | "path-basename" => some .pathBasename
+  | "path-extname" => some .pathExtname
+  | "path-is-absolute" => some .pathIsAbsolute
+  | "path-sep" => some .pathSep
+  | "sys-exit" => some .sysExit
+  | "sys-get-cli-args" => some .sysGetCliArgs
+  | "host-image-url" => some .hostImageUrl
+  | "host-image-file" => some .hostImageFile
+  | "host-save-image" => some .hostSaveImage
+  | "host-render-image" => some .hostRenderImage
+  | "host-reactor-open" => some .hostReactorOpen
+  | "host-reactor-step" => some .hostReactorStep
   | _ => none
 
 def DynErr.toWireName : DynErr → String
@@ -254,6 +328,8 @@ def DynErr.toWireName : DynErr → String
   | .equalityFailure => "equality-failure"
   | .indexOutOfBounds => "index-out-of-bounds"
   | .fieldNotFound => "field-not-found"
+  | .uninitialized => "uninitialized"
+  | .hostIO => "host-io"
   | .userRaise => "user-raise"
 
 end StaticPyret

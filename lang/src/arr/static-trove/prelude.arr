@@ -5,6 +5,20 @@ include option
 include either
 include lists
 include tables
+include arrays
+import sets as _Sets
+
+type Set<A> = _Sets.Set<A>
+set = _Sets.set
+list-set = _Sets.list-set
+tree-set = _Sets.tree-set
+empty-set = _Sets.empty-set
+empty-list-set = _Sets.empty-list-set
+empty-tree-set = _Sets.empty-tree-set
+list-to-set = _Sets.list-to-set
+list-to-list-set = _Sets.list-to-list-set
+list-to-tree-set = _Sets.list-to-tree-set
+is-set = _Sets.is-set
 
 fun string-to-number(s :: String) -> Option<Number>:
   if string-is-number(s):

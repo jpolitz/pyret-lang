@@ -240,6 +240,7 @@ def SepTy (ΓK ΓR : List (List ColKey)) : Ty → Bool
     SepTy ΓK (avoid :: ΓR) b
   | .mu b => SepTy ΓK ΓR b
   | .tuple ts => SepTyList ΓK ΓR ts
+  | .ref t | .rawArray t => SepTy ΓK ΓR t
   | .record fs => SepTyFields ΓK ΓR fs
   | .openRec s | .table s | .row s => SepSchema ΓK ΓR s
   | .data _ as_ => SepTyVars ΓK ΓR as_
@@ -330,6 +331,8 @@ def tyEq : Ty → Ty → Bool
   | .forallRow av1 b1, .forallRow av2 b2 => av1 == av2 && tyEq b1 b2
   | .mu b1, .mu b2 => tyEq b1 b2
   | .tuple ts1, .tuple ts2 => tyEqList ts1 ts2
+  | .ref t1, .ref t2 => tyEq t1 t2
+  | .rawArray t1, .rawArray t2 => tyEq t1 t2
   | .record fs1, .record fs2 => tyEqFields fs1 fs2
   | .openRec s1, .openRec s2 => schemaEq s1 s2
   | .table s1, .table s2 => schemaEq s1 s2
@@ -394,6 +397,8 @@ theorem tyEq_sound : ∀ {t1 t2 : Ty}, tyEq t1 t2 = true → t1 = t2
     rw [h.1, tyEq_sound (t1 := b1) h.2]
   | .mu b1, t2, h => by cases t2 <;> simp [tyEq] at h; rw [tyEq_sound (t1 := b1) h]
   | .tuple ts1, t2, h => by cases t2 <;> simp [tyEq] at h; rw [tyEqList_sound (l1 := ts1) h]
+  | .ref t1, t2, h => by cases t2 <;> simp [tyEq] at h; rw [tyEq_sound (t1 := t1) h]
+  | .rawArray t1, t2, h => by cases t2 <;> simp [tyEq] at h; rw [tyEq_sound (t1 := t1) h]
   | .record fs1, t2, h => by cases t2 <;> simp [tyEq] at h; rw [tyEqFields_sound (f1 := fs1) h]
   | .openRec s1, t2, h => by cases t2 <;> simp [tyEq] at h; rw [schemaEq_sound (s1 := s1) h]
   | .table s1, t2, h => by cases t2 <;> simp [tyEq] at h; rw [schemaEq_sound (s1 := s1) h]
@@ -512,6 +517,8 @@ theorem renameAll_ext {ρT1 ρT2 ρK1 ρK2 ρR1 ρR2 : Nat → Nat}
     simp [renameAll, renameColKeyList_ext hK av, renameAll_ext hT hK (liftTyRen_ext hR) b]
   | .mu b => by simp [renameAll, renameAll_ext (liftTyRen_ext hT) hK hR b]
   | .tuple ts => by simp [renameAll, renameAllList_ext hT hK hR ts]
+  | .ref t => by simp [renameAll, renameAll_ext hT hK hR t]
+  | .rawArray t => by simp [renameAll, renameAll_ext hT hK hR t]
   | .record fs => by simp [renameAll, renameAllFields_ext hT hK hR fs]
   | .openRec s => by simp [renameAll, renameAllSchema_ext hT hK hR s]
   | .table s => by simp [renameAll, renameAllSchema_ext hT hK hR s]
@@ -575,6 +582,8 @@ theorem renameAll_id : ∀ (t : Ty), renameAll (fun i => i) (fun i => i) (fun i 
   | .mu b => by
     simp [renameAll, renameAll_ext (liftTyRen_id_n 1) (fun _ => rfl) (fun _ => rfl) b, renameAll_id b]
   | .tuple ts => by simp [renameAll, renameAllList_id ts]
+  | .ref t => by simp [renameAll, renameAll_id t]
+  | .rawArray t => by simp [renameAll, renameAll_id t]
   | .record fs => by simp [renameAll, renameAllFields_id fs]
   | .openRec s => by simp [renameAll, renameAllSchema_id s]
   | .table s => by simp [renameAll, renameAllSchema_id s]
@@ -632,6 +641,8 @@ theorem renameAll_comp (ρT1 ρK1 ρR1 ρT2 ρK2 ρR2 : Nat → Nat) :
     simp only [renameAll, renameAll_comp (liftTyRen 1 ρT1) ρK1 ρR1 (liftTyRen 1 ρT2) ρK2 ρR2 b]
     exact congrArg Ty.mu (renameAll_ext (liftTyRen_comp ρT1 ρT2) (fun _ => rfl) (fun _ => rfl) b)
   | .tuple ts => by simp [renameAll, renameAllList_comp ρT1 ρK1 ρR1 ρT2 ρK2 ρR2 ts]
+  | .ref t => by simp [renameAll, renameAll_comp ρT1 ρK1 ρR1 ρT2 ρK2 ρR2 t]
+  | .rawArray t => by simp [renameAll, renameAll_comp ρT1 ρK1 ρR1 ρT2 ρK2 ρR2 t]
   | .record fs => by simp [renameAll, renameAllFields_comp ρT1 ρK1 ρR1 ρT2 ρK2 ρR2 fs]
   | .openRec s => by simp [renameAll, renameAllSchema_comp ρT1 ρK1 ρR1 ρT2 ρK2 ρR2 s]
   | .table s => by simp [renameAll, renameAllSchema_comp ρT1 ρK1 ρR1 ρT2 ρK2 ρR2 s]
@@ -795,6 +806,8 @@ theorem substAll_ext {σT1 σT2 : Nat → Ty} {σK1 σK2 : Nat → ColKey} {σR1
   | .mu b => by
     simp [substAll, substAll_ext (liftTySubstAll_ext hT) hK (liftRowSubstAll_ext hR) b]
   | .tuple ts => by simp [substAll, substAllList_ext hT hK hR ts]
+  | .ref t => by simp [substAll, substAll_ext hT hK hR t]
+  | .rawArray t => by simp [substAll, substAll_ext hT hK hR t]
   | .record fs => by simp [substAll, substAllFields_ext hT hK hR fs]
   | .openRec s => by simp [substAll, substAllSchema_ext hT hK hR s]
   | .table s => by simp [substAll, substAllSchema_ext hT hK hR s]
@@ -875,6 +888,8 @@ theorem substAll_id : ∀ (t : Ty), substAll Ty.tvar ColKey.kvar idRowSubst t = 
   | .mu b => by
     simp [substAll, substAll_ext (liftTySubstAll_id 1 0 0) (fun _ => rfl) (liftRowSubstAll_id 1 0 0) b, substAll_id b]
   | .tuple ts => by simp [substAll, substAllList_id ts]
+  | .ref t => by simp [substAll, substAll_id t]
+  | .rawArray t => by simp [substAll, substAll_id t]
   | .record fs => by simp [substAll, substAllFields_id fs]
   | .openRec s => by simp [substAll, substAllSchema_id s]
   | .table s => by simp [substAll, substAllSchema_id s]
@@ -1044,6 +1059,8 @@ theorem renameAll_substAll (ρT ρK ρR : Nat → Nat) (σT : Nat → Ty) (σK :
     exact congrArg Ty.mu (substAll_ext (lift_renameAll_tySubst_100 ρT ρK ρR σT)
       (fun _ => rfl) (lift_renameAll_rowSubst_100 ρT ρK ρR σR) b)
   | .tuple ts => by simp [substAll, renameAll, renameAllList_substAll ρT ρK ρR σT σK σR ts]
+  | .ref t => by simp [substAll, renameAll, renameAll_substAll ρT ρK ρR σT σK σR t]
+  | .rawArray t => by simp [substAll, renameAll, renameAll_substAll ρT ρK ρR σT σK σR t]
   | .record fs => by simp [substAll, renameAll, renameAllFields_substAll ρT ρK ρR σT σK σR fs]
   | .openRec s => by simp [substAll, renameAll, renameAllSchema_substAll ρT ρK ρR σT σK σR s]
   | .table s => by simp [substAll, renameAll, renameAllSchema_substAll ρT ρK ρR σT σK σR s]
@@ -1162,6 +1179,8 @@ theorem substAll_renameAll (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat 
     exact congrArg Ty.mu (substAll_ext (lift_substAll_ren_ty_100 σT ρT)
       (fun _ => rfl) (fun i => by simp [liftRowSubstAll]) b)
   | .tuple ts => by simp [renameAll, substAll, substAllList_renameAll σT σK σR ρT ρK ρR ts]
+  | .ref t => by simp [renameAll, substAll, substAll_renameAll σT σK σR ρT ρK ρR t]
+  | .rawArray t => by simp [renameAll, substAll, substAll_renameAll σT σK σR ρT ρK ρR t]
   | .record fs => by simp [renameAll, substAll, substAllFields_renameAll σT σK σR ρT ρK ρR fs]
   | .openRec s => by simp [renameAll, substAll, substAllSchema_renameAll σT σK σR ρT ρK ρR s]
   | .table s => by simp [renameAll, substAll, substAllSchema_renameAll σT σK σR ρT ρK ρR s]
@@ -1347,6 +1366,8 @@ theorem substAll_substAll (τT σT : Nat → Ty) (τK σK : Nat → ColKey) (τR
     exact congrArg Ty.mu (substAll_ext (lift_substAll_ty_100 τT σT τK τR)
       (fun _ => rfl) (lift_substAll_row_100 τT τK τR σR) b)
   | .tuple ts => by simp [substAll, substAllList_substAll τT σT τK σK τR σR ts]
+  | .ref t => by simp [substAll, substAll_substAll τT σT τK σK τR σR t]
+  | .rawArray t => by simp [substAll, substAll_substAll τT σT τK σK τR σR t]
   | .record fs => by simp [substAll, substAllFields_substAll τT σT τK σK τR σR fs]
   | .openRec s => by simp [substAll, substAllSchema_substAll τT σT τK σK τR σR s]
   | .table s => by simp [substAll, substAllSchema_substAll τT σT τK σK τR σR s]
@@ -1690,6 +1711,7 @@ def freeFrom (nt nk nr : Nat) : Ty → Bool
   | .forallRow av b => freeColKeyList nk av && freeFrom nt nk (nr + 1) b
   | .mu b => freeFrom (nt + 1) nk nr b
   | .tuple ts => freeFromList nt nk nr ts
+  | .ref t | .rawArray t => freeFrom nt nk nr t
   | .record fs => freeFromFields nt nk nr fs
   | .openRec s | .table s | .row s => freeFromSchema nt nk nr s
   | .data _ as_ => freeFromVars nt nk nr as_
@@ -1788,6 +1810,10 @@ theorem renameAll_eq_of_freeFrom :
     simp [renameAll, renameAll_eq_of_freeFrom (t := b) hf (lift_ren_freeFrom hT) hK hR]
   | .tuple ts, _, _, _, _, _, _, _, _, _, hf, hT, hK, hR => by
     simp [freeFrom] at hf; simp [renameAll, renameAllList_eq_of_freeFrom (l := ts) hf hT hK hR]
+  | .ref t, _, _, _, _, _, _, _, _, _, hf, hT, hK, hR => by
+    simp [freeFrom] at hf; simp [renameAll, renameAll_eq_of_freeFrom (t := t) hf hT hK hR]
+  | .rawArray t, _, _, _, _, _, _, _, _, _, hf, hT, hK, hR => by
+    simp [freeFrom] at hf; simp [renameAll, renameAll_eq_of_freeFrom (t := t) hf hT hK hR]
   | .record fs, _, _, _, _, _, _, _, _, _, hf, hT, hK, hR => by
     simp [freeFrom] at hf; simp [renameAll, renameAllFields_eq_of_freeFrom (f := fs) hf hT hK hR]
   | .openRec s, _, _, _, _, _, _, _, _, _, hf, hT, hK, hR => by
@@ -1968,6 +1994,10 @@ theorem substAll_eq_of_freeFrom :
     simp [substAll, substAll_eq_of_freeFrom (t := b) hf (lift_tySubst_free_100 hT) hK (lift_rowSubst_free_100 hR)]
   | .tuple ts, _, _, _, _, _, _, _, _, _, hf, hT, hK, hR => by
     simp [freeFrom] at hf; simp [substAll, substAllList_eq_of_freeFrom (l := ts) hf hT hK hR]
+  | .ref t, _, _, _, _, _, _, _, _, _, hf, hT, hK, hR => by
+    simp [freeFrom] at hf; simp [substAll, substAll_eq_of_freeFrom (t := t) hf hT hK hR]
+  | .rawArray t, _, _, _, _, _, _, _, _, _, hf, hT, hK, hR => by
+    simp [freeFrom] at hf; simp [substAll, substAll_eq_of_freeFrom (t := t) hf hT hK hR]
   | .record fs, _, _, _, _, _, _, _, _, _, hf, hT, hK, hR => by
     simp [freeFrom] at hf; simp [substAll, substAllFields_eq_of_freeFrom (f := fs) hf hT hK hR]
   | .openRec s, _, _, _, _, _, _, _, _, _, hf, hT, hK, hR => by
@@ -2137,7 +2167,7 @@ theorem noSurfaceMeth_renameAll (ρT ρK ρR : Nat → Nat) :
     simp [renameAll, noSurfaceMeth, noSurfaceMeth_renameAll ρT ρK ρR a, noSurfaceMeth_renameAll ρT ρK ρR b]
   | .num | .str | .singStr _ | .bool | .nothing | .top | .bot | .tvar _
   | .arrow _ _ | .forall_ _ | .forallKey _ _ | .forallRow _ _ | .mu _
-  | .tuple _ | .record _ | .openRec _ | .table _ | .row _ | .data _ _ => rfl
+  | .tuple _ | .record _ | .openRec _ | .table _ | .row _ | .ref _ | .rawArray _ | .data _ _ => rfl
 
 theorem noSurfaceMethFields_renameAll (ρT ρK ρR : Nat → Nat) :
     ∀ (fs : List (String × Ty)), noSurfaceMethFields (renameAllFields ρT ρK ρR fs) = noSurfaceMethFields fs
@@ -2161,7 +2191,7 @@ theorem noSurfaceMeth_substAll {σT : Nat → Ty} (σK : Nat → ColKey) (σR : 
     simp [substAll, noSurfaceMeth, noSurfaceMeth_substAll σK σR hT h.1, noSurfaceMeth_substAll σK σR hT h.2]
   | .num, _ | .str, _ | .singStr _, _ | .bool, _ | .nothing, _ | .top, _ | .bot, _
   | .arrow _ _, _ | .forall_ _, _ | .forallKey _ _, _ | .forallRow _ _, _ | .mu _, _
-  | .tuple _, _ | .record _, _ | .openRec _, _ | .table _, _ | .row _, _ | .data _ _, _ => rfl
+  | .tuple _, _ | .record _, _ | .openRec _, _ | .table _, _ | .row _, _ | .ref _, _ | .rawArray _, _ | .data _ _, _ => rfl
 
 theorem noSurfaceMethFields_substAll {σT : Nat → Ty} (σK : Nat → ColKey) (σR : Nat → Schema)
     (hT : ∀ i, noSurfaceMeth (σT i) = true) :
@@ -2228,6 +2258,14 @@ inductive Sub : Ty → Ty → Prop where
   | sub_tuple {ts1 ts2} :
       SubCovList ts1 ts2 →
       Sub (.tuple ts1) (.tuple ts2)
+  | sub_ref {t1 t2} :
+      Sub t1 t2 →
+      Sub t2 t1 →
+      Sub (.ref t1) (.ref t2)
+  | sub_rawArray {t1 t2} :
+      Sub t1 t2 →
+      Sub t2 t1 →
+      Sub (.rawArray t1) (.rawArray t2)
   | sub_data {id args1 args2} :
       SubDataArgs args1 args2 →
       Sub (.data id args1) (.data id args2)
@@ -2407,6 +2445,8 @@ private theorem sub_preserves_arrowLike {t u : Ty} (h : Sub t u) :
     (fun _ _ h => by simp [canBeArrowLike] at h)
     (fun _ _ h => by simp [canBeArrowLike] at h)
     (fun _ _ h => by simp [canBeArrowLike] at h)
+    (fun _ _ _ _ h => by simp [canBeArrowLike] at h)
+    (fun _ _ _ _ h => by simp [canBeArrowLike] at h)
     (fun _ _ h => by simp [canBeArrowLike] at h)
     (fun _ _ h => by simp [canBeArrowLike] at h)
     (fun _ _ h => by simp [canBeArrowLike] at h)
@@ -2470,6 +2510,8 @@ private theorem sub_reflects_canReachMeth {t u : Ty} (h : Sub t u) :
     (fun _ _ h => by simp [canReachMeth] at h)
     (fun _ _ h => by simp [canReachMeth] at h)
     (fun _ _ h => by simp [canReachMeth] at h)
+    (fun _ _ _ _ h => by simp [canReachMeth] at h)
+    (fun _ _ _ _ h => by simp [canReachMeth] at h)
     (fun _ _ h => by simp [canReachMeth] at h)
     (fun _ _ h => by simp [canReachMeth] at h)
     (fun _ _ h => by simp [canReachMeth] at h)
@@ -2509,7 +2551,7 @@ private theorem bot_of_canReachMeth_noSurfaceMeth :
   | .arrow _ _, hcr, _ | .forall_ _, hcr, _ | .forallKey _ _, hcr, _
   | .forallRow _ _, hcr, _ | .mu _, hcr, _ | .tuple _, hcr, _
   | .record _, hcr, _ | .openRec _, hcr, _ | .table _, hcr, _
-  | .row _, hcr, _ | .data _ _, hcr, _ => by simp [canReachMeth] at hcr
+  | .row _, hcr, _ | .ref _, hcr, _ | .rawArray _, hcr, _ | .data _ _, hcr, _ => by simp [canReachMeth] at hcr
 
 theorem sub_to_meth_of_noSurfaceMeth {t s : Ty} {ps : List Ty} {r : Ty}
     (hsub : Sub t (.meth s ps r)) (hnm : noSurfaceMeth t = true) : Sub t .bot :=
@@ -2984,6 +3026,14 @@ inductive SubHead : Ty → Ty → Prop where
   | sh_tuple {ts1 ts2} :
       List.Forall₂ Sub ts1 ts2 →
       SubHead (.tuple ts1) (.tuple ts2)
+  | sh_ref {t1 t2} :
+      Sub t1 t2 →
+      Sub t2 t1 →
+      SubHead (.ref t1) (.ref t2)
+  | sh_rawArray {t1 t2} :
+      Sub t1 t2 →
+      Sub t2 t1 →
+      SubHead (.rawArray t1) (.rawArray t2)
   | sh_data {id args1 args2} :
       List.Forall₂ DataArgSub args1 args2 →
       SubHead (.data id args1) (.data id args2)
@@ -3058,6 +3108,8 @@ theorem subHead_refl : ∀ (t : Ty), SubHead t t
   | .forallRow _ _ => .sh_forallRow .sub_refl
   | .mu _ => .sh_mu
   | .tuple ts => .sh_tuple (forall2_refl_sub ts)
+  | .ref _ => .sh_ref .sub_refl .sub_refl
+  | .rawArray _ => .sh_rawArray .sub_refl .sub_refl
   | .data _ as_ => .sh_data (forall2_refl_dataArgs as_)
   | .record _ => .sh_record .sub_refl (fun _ t2 hlk => ⟨t2, hlk, Or.inl .sub_refl⟩)
   | .openRec _ => .sh_open_refl
@@ -3113,7 +3165,7 @@ private theorem subHead_union_r1 {u1 u2 : Ty} : ∀ {t : Ty}, SubHead t u1 → S
   | .union _ _, .sh_top => .sh_union_l .sh_top
   | .num, h | .str, h | .singStr _, h | .bool, h | .nothing, h | .top, h | .bot, h
   | .tvar _, h | .arrow _ _, h | .meth _ _ _, h | .forall_ _, h | .forallKey _ _, h | .forallRow _ _, h
-  | .mu _, h | .tuple _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .data _ _, h =>
+  | .mu _, h | .tuple _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .ref _, h | .rawArray _, h | .data _ _, h =>
     .sh_union_l h
 
 private theorem subHead_union_r2 {u1 u2 : Ty} : ∀ {t : Ty}, SubHead t u2 → SubHead t (.union u1 u2)
@@ -3123,7 +3175,7 @@ private theorem subHead_union_r2 {u1 u2 : Ty} : ∀ {t : Ty}, SubHead t u2 → S
   | .union _ _, .sh_top => .sh_union_r .sh_top
   | .num, h | .str, h | .singStr _, h | .bool, h | .nothing, h | .top, h | .bot, h
   | .tvar _, h | .arrow _ _, h | .meth _ _ _, h | .forall_ _, h | .forallKey _ _, h | .forallRow _ _, h
-  | .mu _, h | .tuple _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .data _ _, h =>
+  | .mu _, h | .tuple _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .ref _, h | .rawArray _, h | .data _ _, h =>
     .sh_union_r h
 
 private theorem open_via_rec_lookup {es1 : List (ColKey × Ty)} {fs2 : List (String × Ty)}
@@ -3240,6 +3292,14 @@ private theorem subHead_trans_aux :
       | sh_tuple hts23 =>
         cases h12 with
         | sh_tuple hts12 => exact .sh_tuple (forall2_trans_sub hts12 hts23)
+        | _ => simp [isNonBotNonUnion] at hnb1
+      | sh_ref ha23 hb23 =>
+        cases h12 with
+        | sh_ref ha12 hb12 => exact .sh_ref (.sub_trans ha12 ha23) (.sub_trans hb23 hb12)
+        | _ => simp [isNonBotNonUnion] at hnb1
+      | sh_rawArray ha23 hb23 =>
+        cases h12 with
+        | sh_rawArray ha12 hb12 => exact .sh_rawArray (.sub_trans ha12 ha23) (.sub_trans hb23 hb12)
         | _ => simp [isNonBotNonUnion] at hnb1
       | sh_data has23 =>
         cases h12 with
@@ -3365,6 +3425,8 @@ theorem sub_to_subHead {t u : Ty} (h : Sub t u) : SubHead t u := by
     (fun hb _ => .sh_forallKey hb)
     (fun hb _ => .sh_forallRow hb)
     (fun hts _ => .sh_tuple (subCovList_to_forall2 hts))
+    (fun h1 h2 _ _ => .sh_ref h1 h2)
+    (fun h1 h2 _ _ => .sh_rawArray h1 h2)
     (fun has _ => .sh_data (subDataArgs_to_forall2 has))
     (fun hfs _ => .sh_record (.sub_record hfs) (subRecFields_to_forall hfs))
     (fun hcf _ => .sh_record (.sub_record_cov hcf) (subCovFields_to_forall hcf))
@@ -3429,6 +3491,16 @@ theorem sub_tuple_inv {ts1 ts2 : List Ty} (h : Sub (.tuple ts1) (.tuple ts2)) :
   cases sub_to_subHead h with
   | sh_tuple hts => exact ⟨hts, hts.length_eq⟩
 
+theorem sub_ref_inv {t1 t2 : Ty} (h : Sub (.ref t1) (.ref t2)) :
+    Sub t1 t2 ∧ Sub t2 t1 := by
+  cases sub_to_subHead h with
+  | sh_ref h1 h2 => exact ⟨h1, h2⟩
+
+theorem sub_rawArray_inv {t1 t2 : Ty} (h : Sub (.rawArray t1) (.rawArray t2)) :
+    Sub t1 t2 ∧ Sub t2 t1 := by
+  cases sub_to_subHead h with
+  | sh_rawArray h1 h2 => exact ⟨h1, h2⟩
+
 theorem sub_data_inv {id1 id2 : Nat} {args1 args2 : List (Variance × Ty)}
     (h : Sub (.data id1 args1) (.data id2 args2)) :
     id1 = id2 ∧ List.Forall₂ DataArgSub args1 args2 := by
@@ -3464,7 +3536,7 @@ private theorem subHead_meth_to_sub {s : Ty} {ps : List Ty} {r : Ty} :
   | .union _ _, .sh_union_r hr => .sub_union_r (subHead_meth_to_sub hr)
   | .num, h | .str, h | .singStr _, h | .bool, h | .nothing, h | .bot, h
   | .tvar _, h | .arrow _ _, h | .forall_ _, h | .forallKey _ _, h | .forallRow _ _, h
-  | .mu _, h | .tuple _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .data _ _, h => by cases h
+  | .mu _, h | .tuple _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .ref _, h | .rawArray _, h | .data _ _, h => by cases h
 
 theorem sub_meth_noSurfaceMeth {s : Ty} {ps : List Ty} {r : Ty} :
     ∀ {T : Ty}, Sub (.meth s ps r) T → noSurfaceMeth T = true → Sub .top T
@@ -3479,7 +3551,7 @@ theorem sub_meth_noSurfaceMeth {s : Ty} {ps : List Ty} {r : Ty} :
       exact .sub_union_r (sub_meth_noSurfaceMeth (subHead_meth_to_sub h2) hnm.2)
   | .num, h, _ | .str, h, _ | .singStr _, h, _ | .bool, h, _ | .nothing, h, _ | .bot, h, _
   | .tvar _, h, _ | .arrow _ _, h, _ | .forall_ _, h, _ | .forallKey _ _, h, _ | .forallRow _ _, h, _
-  | .mu _, h, _ | .tuple _, h, _ | .record _, h, _ | .openRec _, h, _ | .table _, h, _ | .row _, h, _ | .data _ _, h, _ => by
+  | .mu _, h, _ | .tuple _, h, _ | .record _, h, _ | .openRec _, h, _ | .table _, h, _ | .row _, h, _ | .ref _, h, _ | .rawArray _, h, _ | .data _ _, h, _ => by
     cases sub_to_subHead h
 
 private theorem liftTyRen_inj_1 {ρK : Nat → Nat} (hinj : ∀ i j, ρK i = ρK j → i = j) :
@@ -3572,6 +3644,8 @@ theorem sub_renameAll {t u : Ty} (h : Sub t u)
     (fun _ ihb ρT ρK ρR hi => .sub_forallKey (ihb ρT (liftTyRen 1 ρK) ρR (liftTyRen_inj_1 hi)))
     (fun _ ihb ρT ρK ρR hi => .sub_forallRow (ihb ρT ρK (liftTyRen 1 ρR) hi))
     (fun _ ihts ρT ρK ρR hi => .sub_tuple (ihts ρT ρK ρR hi))
+    (fun _ _ ih1 ih2 ρT ρK ρR hi => .sub_ref (ih1 ρT ρK ρR hi) (ih2 ρT ρK ρR hi))
+    (fun _ _ ih1 ih2 ρT ρK ρR hi => .sub_rawArray (ih1 ρT ρK ρR hi) (ih2 ρT ρK ρR hi))
     (fun _ ihas ρT ρK ρR hi => .sub_data (ihas ρT ρK ρR hi))
     (fun _ ihfs ρT ρK ρR hi => .sub_record (ihfs ρT ρK ρR hi))
     (fun _ ihcf ρT ρK ρR hi => .sub_record_cov (ihcf ρT ρK ρR hi))
@@ -4039,6 +4113,12 @@ theorem sepTy_renameAll :
   | .tuple ts, _, _, _, _, _, _, _, hv, hs => by
     simp [SepTy] at hs
     simp [renameAll, SepTy, sepTyList_renameAll (l := ts) hv hs]
+  | .ref t, _, _, _, _, _, _, _, hv, hs => by
+    simp [SepTy] at hs
+    simp [renameAll, SepTy, sepTy_renameAll (t := t) hv hs]
+  | .rawArray t, _, _, _, _, _, _, _, hv, hs => by
+    simp [SepTy] at hs
+    simp [renameAll, SepTy, sepTy_renameAll (t := t) hv hs]
   | .record fs, _, _, _, _, _, _, _, hv, hs => by
     simp [SepTy] at hs
     simp [renameAll, SepTy, sepTyFields_renameAll (f := fs) hv hs]
@@ -4615,6 +4695,12 @@ theorem sepTy_substAll :
   | .tuple ts, _, _, _, _, _, _, _, hv, hs => by
     simp [SepTy] at hs
     simp [substAll, SepTy, sepTyList_substAll (l := ts) hv hs]
+  | .ref t, _, _, _, _, _, _, _, hv, hs => by
+    simp [SepTy] at hs
+    simp [substAll, SepTy, sepTy_substAll (t := t) hv hs]
+  | .rawArray t, _, _, _, _, _, _, _, hv, hs => by
+    simp [SepTy] at hs
+    simp [substAll, SepTy, sepTy_substAll (t := t) hv hs]
   | .record fs, _, _, _, _, _, _, _, hv, hs => by
     simp [SepTy] at hs
     simp [substAll, SepTy, sepTyFields_substAll (f := fs) hv hs]
@@ -4900,6 +4986,14 @@ inductive SepSub : List (List ColKey) → List (List ColKey) → Ty → Ty → P
   | sep_tuple {ΓK ΓR ts1 ts2} :
       SepCovList ΓK ΓR ts1 ts2 →
       SepSub ΓK ΓR (.tuple ts1) (.tuple ts2)
+  | sep_ref {ΓK ΓR t1 t2} :
+      SepSub ΓK ΓR t1 t2 →
+      SepSub ΓK ΓR t2 t1 →
+      SepSub ΓK ΓR (.ref t1) (.ref t2)
+  | sep_rawArray {ΓK ΓR t1 t2} :
+      SepSub ΓK ΓR t1 t2 →
+      SepSub ΓK ΓR t2 t1 →
+      SepSub ΓK ΓR (.rawArray t1) (.rawArray t2)
   | sep_data {ΓK ΓR id args1 args2} :
       SepDataArgs ΓK ΓR args1 args2 →
       SepSub ΓK ΓR (.data id args1) (.data id args2)
@@ -5087,6 +5181,8 @@ theorem sepSub_to_sub {ΓK ΓR : List (List ColKey)} {t u : Ty} (h : SepSub ΓK 
     (fun _ ihb => .sub_forallKey ihb)
     (fun _ ihb => .sub_forallRow ihb)
     (fun _ ihts => .sub_tuple ihts)
+    (fun _ _ ih1 ih2 => .sub_ref ih1 ih2)
+    (fun _ _ ih1 ih2 => .sub_rawArray ih1 ih2)
     (fun _ ihas => .sub_data ihas)
     (fun _ _ ihfs => .sub_record ihfs)
     (fun _ ihs => .sub_table ihs)
@@ -5176,6 +5272,8 @@ theorem sepSub_sepTy {ΓK ΓR : List (List ColKey)} {t u : Ty} (h : SepSub ΓK �
     (fun _ ihb => ihb)
     (fun _ ihb => ihb)
     (fun _ ihts => ihts)
+    (fun _ _ ih1 _ => ih1)
+    (fun _ _ ih1 _ => ih1)
     (fun _ ihas => ihas)
     (fun hfs1 _ ihfs2 => ⟨hfs1, ihfs2⟩)
     (fun _ ihs => ihs)
@@ -5261,6 +5359,8 @@ theorem sepSub_renameAll {ΓK ΓR ΓK' ΓR' : List (List ColKey)} {t u : Ty}
     (fun {_ _ av _ _} _ ihb _ _ ρT ρK ρR hv =>
       .sep_forallRow (ihb _ _ ρT ρK (liftTyRen 1 ρR) (allRenValid_liftRow av hv)))
     (fun _ ihts _ _ ρT ρK ρR hv => .sep_tuple (ihts _ _ ρT ρK ρR hv))
+    (fun _ _ ih1 ih2 _ _ ρT ρK ρR hv => .sep_ref (ih1 _ _ ρT ρK ρR hv) (ih2 _ _ ρT ρK ρR hv))
+    (fun _ _ ih1 ih2 _ _ ρT ρK ρR hv => .sep_rawArray (ih1 _ _ ρT ρK ρR hv) (ih2 _ _ ρT ρK ρR hv))
     (fun _ ihas _ _ ρT ρK ρR hv => .sep_data (ihas _ _ ρT ρK ρR hv))
     (fun hfs1 _ ihfs _ _ ρT ρK ρR hv => .sep_record (sepTyFields_renameAll hv hfs1) (ihfs _ _ ρT ρK ρR hv))
     (fun _ ihs _ _ ρT ρK ρR hv => .sep_table (ihs _ _ ρT ρK ρR hv))
@@ -5625,6 +5725,8 @@ theorem sepSub_substAll {ΓK ΓR ΓK' ΓR' : List (List ColKey)} {t u : Ty}
     (fun {_ _ av _ _} _ ihb _ _ σT σK σR hv =>
       .sep_forallRow (ihb _ _ _ _ _ (allSubstValid_liftRow av hv)))
     (fun _ ihts _ _ σT σK σR hv => .sep_tuple (ihts _ _ σT σK σR hv))
+    (fun _ _ ih1 ih2 _ _ σT σK σR hv => .sep_ref (ih1 _ _ σT σK σR hv) (ih2 _ _ σT σK σR hv))
+    (fun _ _ ih1 ih2 _ _ σT σK σR hv => .sep_rawArray (ih1 _ _ σT σK σR hv) (ih2 _ _ σT σK σR hv))
     (fun _ ihas _ _ σT σK σR hv => .sep_data (ihas _ _ σT σK σR hv))
     (fun hfs1 _ ihfs _ _ σT σK σR hv => .sep_record (sepTyFields_substAll hv hfs1) (ihfs _ _ σT σK σR hv))
     (fun _ ihs _ _ σT σK σR hv => .sep_table (ihs _ _ σT σK σR hv))
@@ -5934,6 +6036,7 @@ def tvarOnlyBelow (lo : Nat) : Ty → Bool
   | .forallRow _ b => tvarOnlyBelow lo b
   | .mu b => tvarOnlyBelow (lo + 1) b
   | .tuple ts => tvarOnlyBelowList lo ts
+  | .ref t | .rawArray t => tvarOnlyBelow lo t
   | .record fs => tvarOnlyBelowFields lo fs
   | .openRec s | .table s | .row s => tvarOnlyBelowSchema lo s
   | .data _ as_ => tvarOnlyBelowVars lo as_
@@ -6014,6 +6117,12 @@ theorem substTy_eq_of_tvarOnlyBelow :
   | .tuple ts, _, _, _, hf, heq => by
     simp [tvarOnlyBelow] at hf
     exact congrArg Ty.tuple (substTyListMap_eq_of_tvarOnlyBelow (l := ts) hf heq)
+  | .ref t, _, _, _, hf, heq => by
+    simp [tvarOnlyBelow] at hf
+    exact congrArg Ty.ref (substTy_eq_of_tvarOnlyBelow (t := t) hf heq)
+  | .rawArray t, _, _, _, hf, heq => by
+    simp [tvarOnlyBelow] at hf
+    exact congrArg Ty.rawArray (substTy_eq_of_tvarOnlyBelow (t := t) hf heq)
   | .record fs, _, _, _, hf, heq => by
     simp [tvarOnlyBelow] at hf
     exact congrArg Ty.record (substTyFields_eq_of_tvarOnlyBelow (f := fs) hf heq)
@@ -6115,6 +6224,7 @@ def checkVariance (pol : Bool) (vr : Variance) (vIdx : Nat) : Ty → Bool
   | .forallRow _ b => checkVariance pol vr vIdx b
   | .mu b => tvarOnlyBelow 1 b
   | .tuple ts => checkVarianceList pol vr vIdx ts
+  | .ref t | .rawArray t => checkVariance pol vr vIdx t && checkVariance (!pol) vr vIdx t
   | .record fs => checkVarianceFields pol vr vIdx fs
   | .openRec s | .table s | .row s => checkVarianceSchema pol vr vIdx s
   | .data _ as_ => checkVarianceDataArgs pol vr vIdx as_
@@ -6445,6 +6555,18 @@ theorem variance_subst :
     have hts := variance_subst_list ts pol depth vars σ1 σ2 hrel
       (fun k hk => by have h := hchk k hk; simp [checkVariance] at h; exact h)
     cases pol <;> simp [substTy, substAll, substTyListMap] at hts ⊢ <;> exact .sub_tuple hts
+  | .ref t, pol, depth, vars, σ1, σ2, hrel, hchk => by
+    have ht1 := variance_subst t pol depth vars σ1 σ2 hrel
+      (fun k hk => by have h := hchk k hk; simp [checkVariance] at h; exact h.1)
+    have ht2 := variance_subst t (!pol) depth vars σ1 σ2 hrel
+      (fun k hk => by have h := hchk k hk; simp [checkVariance] at h; exact h.2)
+    cases pol <;> simp [substTy, substAll] at ht1 ht2 ⊢ <;> exact .sub_ref ht1 ht2
+  | .rawArray t, pol, depth, vars, σ1, σ2, hrel, hchk => by
+    have ht1 := variance_subst t pol depth vars σ1 σ2 hrel
+      (fun k hk => by have h := hchk k hk; simp [checkVariance] at h; exact h.1)
+    have ht2 := variance_subst t (!pol) depth vars σ1 σ2 hrel
+      (fun k hk => by have h := hchk k hk; simp [checkVariance] at h; exact h.2)
+    cases pol <;> simp [substTy, substAll] at ht1 ht2 ⊢ <;> exact .sub_rawArray ht1 ht2
   | .record fs, pol, depth, vars, σ1, σ2, hrel, hchk => by
     have hfs := variance_subst_fields fs pol depth vars σ1 σ2 hrel
       (fun k hk => by have h := hchk k hk; simp [checkVariance] at h; exact h)
@@ -6768,6 +6890,7 @@ theorem sepTy_extractMethCandidates {ΓK ΓR : List (List ColKey)} :
   | .forall_ _, _, _, _, _, hm | .forallKey _ _, _, _, _, _, hm | .forallRow _ _, _, _, _, _, hm
   | .mu _, _, _, _, _, hm | .tuple _, _, _, _, _, hm | .record _, _, _, _, _, hm
   | .openRec _, _, _, _, _, hm | .table _, _, _, _, _, hm | .row _, _, _, _, _, hm
+  | .ref _, _, _, _, _, hm | .rawArray _, _, _, _, _, hm
   | .data _ _, _, _, _, _, hm => by simp [extractMethCandidates] at hm
 
 theorem sepTy_extractMuBodies {ΓK ΓR : List (List ColKey)} :
@@ -6789,6 +6912,7 @@ theorem sepTy_extractMuBodies {ΓK ΓR : List (List ColKey)} :
   | .meth _ _ _, _, _, hm | .forall_ _, _, _, hm | .forallKey _ _, _, _, hm
   | .forallRow _ _, _, _, hm | .tuple _, _, _, hm | .record _, _, _, hm
   | .openRec _, _, _, hm | .table _, _, _, hm | .row _, _, _, hm
+  | .ref _, _, _, hm | .rawArray _, _, _, hm
   | .data _ _, _, _, hm => by simp [extractMuBodies] at hm
 
 def scCov (sc : Ty → Ty → Bool) : List Ty → List Ty → Bool
@@ -6894,6 +7018,8 @@ def scStruct (sc : Ty → Ty → Bool) : Ty → Ty → Bool
   | .forallKey av1 b1, .forallKey av2 b2 => (av1 == av2) && sc b1 b2
   | .forallRow av1 b1, .forallRow av2 b2 => (av1 == av2) && sc b1 b2
   | .tuple ts1, .tuple ts2 => scCov sc ts1 ts2
+  | .ref t1, .ref t2 => sc t1 t2 && sc t2 t1
+  | .rawArray t1, .rawArray t2 => sc t1 t2 && sc t2 t1
   | .data id1 as1, .data id2 as2 => (id1 == id2) && scData sc as1 as2
   | .record fs1, .record fs2 => scRecFields sc fs1 fs2
   | .table s1, .table s2 => scSchema sc s1 s2
@@ -7195,6 +7321,10 @@ private theorem scStruct_sepSub {ΓK ΓR : List (List ColKey)} {sc : Ty → Ty �
     exact .sep_forallRow (hscAll _ _ hwf ht hu hb)
   · simp [SepTy] at ht hu
     exact .sep_tuple (scCov_sepSub ih0 ht hu h)
+  · simp [SepTy] at ht hu; simp at h
+    exact .sep_ref (ih0 _ _ ht hu h.1) (ih0 _ _ hu ht h.2)
+  · simp [SepTy] at ht hu; simp at h
+    exact .sep_rawArray (ih0 _ _ ht hu h.1) (ih0 _ _ hu ht h.2)
   · simp [SepTy] at ht hu; simp at h; obtain ⟨rfl, has⟩ := h
     exact .sep_data (scData_sepSub ih0 ht hu has)
   · simp [SepTy] at ht hu
@@ -7421,6 +7551,8 @@ private theorem scStruct_sound {sc : Ty → Ty → Bool}
   · simp at h; obtain ⟨rfl, hb⟩ := h; exact .sub_forallKey (hsc _ _ hb)
   · simp at h; obtain ⟨rfl, hb⟩ := h; exact .sub_forallRow (hsc _ _ hb)
   · exact .sub_tuple (scCov_sound hsc h)
+  · simp at h; exact .sub_ref (hsc _ _ h.1) (hsc _ _ h.2)
+  · simp at h; exact .sub_rawArray (hsc _ _ h.1) (hsc _ _ h.2)
   · simp at h; obtain ⟨rfl, has⟩ := h; exact .sub_data (scData_sound hsc has)
   · exact .sub_record (scRecFields_sound hsc h)
   · exact .sub_table (scSchema_sound hsc h)

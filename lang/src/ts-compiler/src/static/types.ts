@@ -19,7 +19,9 @@ import {
   tyMeth,
   tyMu,
   tyOpenRec,
+  tyRawArray,
   tyRecord,
+  tyRef,
   tyRow,
   tySingStr,
   tyTable,
@@ -136,6 +138,10 @@ export function renameAll(
       return tyTable(renameAllSchema(rhoT, rhoK, rhoR, t.schema));
     case 'row':
       return tyRow(renameAllSchema(rhoT, rhoK, rhoR, t.schema));
+    case 'ref':
+      return tyRef(renameAll(rhoT, rhoK, rhoR, t.ty));
+    case 'raw-array':
+      return tyRawArray(renameAll(rhoT, rhoK, rhoR, t.ty));
     case 'data':
       return tyData(
         t.adtId,
@@ -300,6 +306,10 @@ export function substAll(
       return tyTable(substAllSchema(sigT, sigK, sigR, t.schema));
     case 'row':
       return tyRow(substAllSchema(sigT, sigK, sigR, t.schema));
+    case 'ref':
+      return tyRef(substAll(sigT, sigK, sigR, t.ty));
+    case 'raw-array':
+      return tyRawArray(substAll(sigT, sigK, sigR, t.ty));
     case 'data':
       return tyData(
         t.adtId,
@@ -499,6 +509,10 @@ export function tyEq(a: Ty, b: Ty): boolean {
       return schemaEq(a.schema, (b as Extract<Ty, { tag: 'table' }>).schema);
     case 'row':
       return schemaEq(a.schema, (b as Extract<Ty, { tag: 'row' }>).schema);
+    case 'ref':
+      return tyEq(a.ty, (b as Extract<Ty, { tag: 'ref' }>).ty);
+    case 'raw-array':
+      return tyEq(a.ty, (b as Extract<Ty, { tag: 'raw-array' }>).ty);
     case 'data': {
       const bd = b as Extract<Ty, { tag: 'data' }>;
       if (a.adtId !== bd.adtId || a.args.length !== bd.args.length) return false;
@@ -774,6 +788,12 @@ export function isSubtype(s: Ty, t: Ty): boolean {
   if (s.tag === 'row' && t.tag === 'row') {
     return isSchemaSubtype({ ...s.schema, ordered: false }, { ...t.schema, ordered: false }, false);
   }
+  if (s.tag === 'ref' && t.tag === 'ref') {
+    return isSubtype(s.ty, t.ty) && isSubtype(t.ty, s.ty);
+  }
+  if (s.tag === 'raw-array' && t.tag === 'raw-array') {
+    return isSubtype(s.ty, t.ty) && isSubtype(t.ty, s.ty);
+  }
   if (s.tag === 'data' && t.tag === 'data') {
     if (s.adtId !== t.adtId || s.args.length !== t.args.length) return false;
     for (let i = 0; i < s.args.length; i++) {
@@ -788,7 +808,7 @@ export function isSubtype(s: Ty, t: Ty): boolean {
           if (!isSubtype(ta.ty, sa.ty)) return false;
           break;
         case 'inv':
-          if (!tyEq(sa.ty, ta.ty)) return false;
+          if (!isSubtype(sa.ty, ta.ty) || !isSubtype(ta.ty, sa.ty)) return false;
           break;
         case 'bivar':
           break;
@@ -852,6 +872,10 @@ export function formatTy(t: Ty, adts?: readonly Pick<AdtDecl, 'name'>[]): string
       return `${t.schema.ordered ? 'OrderedTable' : 'Table'}<${formatSchema(t.schema, adts)}>`;
     case 'row':
       return `Row<${formatSchema(t.schema, adts)}>`;
+    case 'ref':
+      return `Ref<${formatTy(t.ty, adts)}>`;
+    case 'raw-array':
+      return `RawArray<${formatTy(t.ty, adts)}>`;
     case 'data': {
       const name = adts && adts[t.adtId] ? adts[t.adtId].name : `ADT#${t.adtId}`;
       if (t.args.length === 0) return name;
@@ -905,6 +929,9 @@ export function checkVariance(pos: boolean, v: Variance, idx: number, t: Ty): bo
       if (s.tail.tag === 'slush') return checkVariance(pos, v, idx, s.tail.ty);
       return true;
     }
+    case 'ref':
+    case 'raw-array':
+      return checkVariance(true, v, idx, t.ty) && checkVariance(false, v, idx, t.ty);
     case 'union':
       return checkVariance(pos, v, idx, t.left) && checkVariance(pos, v, idx, t.right);
     case 'data':
@@ -980,6 +1007,10 @@ export function computeAdtVariances(
           tail: t.schema.tail.tag === 'slush' ? { tag: 'slush', ty: patchSelfVariances(t.schema.tail.ty) } : t.schema.tail,
           ordered: t.schema.ordered,
         });
+      case 'ref':
+        return tyRef(patchSelfVariances(t.ty));
+      case 'raw-array':
+        return tyRawArray(patchSelfVariances(t.ty));
       case 'union':
         return tyUnion(patchSelfVariances(t.left), patchSelfVariances(t.right));
       case 'data': {

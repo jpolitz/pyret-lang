@@ -1,4 +1,15 @@
-import { AdtDecl, CoreProgram, Expr, FixSig, NumVal } from './ir';
+import { AdtDecl, CoreProgram, Expr, FixSig, NumVal, PrimName } from './ir';
+
+const PAUSABLE_PRIMS: ReadonlySet<PrimName> = new Set<PrimName>([
+  'io-input',
+  'io-prompt',
+  'host-image-url',
+  'host-image-file',
+  'host-save-image',
+  'host-render-image',
+  'host-reactor-open',
+  'host-reactor-step',
+]);
 
 export interface CodegenOptions {
   readonly exportVar?: string;
@@ -30,6 +41,9 @@ function canSuspend(e: Expr): boolean {
     case 'lam':
     case 'rec-lam':
     case 'meth-val':
+    case 'ref-val':
+    case 'arr-val':
+    case 'alloc-uninit':
       return false;
     case 'ty-lam':
     case 'key-lam':
@@ -97,6 +111,22 @@ function canSuspend(e: Expr): boolean {
       return canSuspend(e.tbl) || canSuspend(e.oldCol) || canSuspend(e.newCol);
     case 'table-select':
       return canSuspend(e.tbl) || e.cols.some(canSuspend);
+    case 'alloc-ref':
+      return canSuspend(e.init);
+    case 'deref':
+      return canSuspend(e.refExpr);
+    case 'set-ref':
+      return canSuspend(e.refExpr) || canSuspend(e.val);
+    case 'raw-array-lit':
+      return e.elems.some(canSuspend);
+    case 'raw-array-of':
+      return canSuspend(e.init) || canSuspend(e.count);
+    case 'raw-array-get':
+      return canSuspend(e.arr) || canSuspend(e.idx);
+    case 'raw-array-set':
+      return canSuspend(e.arr) || canSuspend(e.idx) || canSuspend(e.val);
+    case 'raw-array-len':
+      return canSuspend(e.arr);
     case 'adt-ctor':
       return e.args.some(canSuspend);
     case 'cases':
@@ -114,7 +144,7 @@ function canSuspend(e: Expr): boolean {
     case 'if':
       return canSuspend(e.cond) || canSuspend(e.thenBranch) || canSuspend(e.elseBranch);
     case 'prim':
-      return e.args.some(canSuspend);
+      return PAUSABLE_PRIMS.has(e.prim) || e.args.some(canSuspend);
     case 'app':
       return true;
   }
@@ -129,6 +159,9 @@ function collectFreeBvars(e: Expr, depth: number, adts: readonly AdtDecl[], out:
       break;
     case 'gvar':
     case 'lit':
+    case 'ref-val':
+    case 'arr-val':
+    case 'alloc-uninit':
       break;
     case 'ty-lam':
     case 'key-lam':
@@ -236,6 +269,35 @@ function collectFreeBvars(e: Expr, depth: number, adts: readonly AdtDecl[], out:
     case 'table-select':
       collectFreeBvars(e.tbl, depth, adts, out);
       for (const c of e.cols) collectFreeBvars(c, depth, adts, out);
+      break;
+    case 'alloc-ref':
+      collectFreeBvars(e.init, depth, adts, out);
+      break;
+    case 'deref':
+      collectFreeBvars(e.refExpr, depth, adts, out);
+      break;
+    case 'set-ref':
+      collectFreeBvars(e.refExpr, depth, adts, out);
+      collectFreeBvars(e.val, depth, adts, out);
+      break;
+    case 'raw-array-lit':
+      for (const el of e.elems) collectFreeBvars(el, depth, adts, out);
+      break;
+    case 'raw-array-of':
+      collectFreeBvars(e.init, depth, adts, out);
+      collectFreeBvars(e.count, depth, adts, out);
+      break;
+    case 'raw-array-get':
+      collectFreeBvars(e.arr, depth, adts, out);
+      collectFreeBvars(e.idx, depth, adts, out);
+      break;
+    case 'raw-array-set':
+      collectFreeBvars(e.arr, depth, adts, out);
+      collectFreeBvars(e.idx, depth, adts, out);
+      collectFreeBvars(e.val, depth, adts, out);
+      break;
+    case 'raw-array-len':
+      collectFreeBvars(e.arr, depth, adts, out);
       break;
     case 'adt-ctor':
       for (const a of e.args) collectFreeBvars(a, depth, adts, out);
@@ -631,6 +693,74 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
           push({ tag: 'assign', lhs: slot, rhs: `$rt.tableSelect(${tblAtom}, [${colAtoms.join(', ')}])` });
           return slot;
         }
+        case 'ref-val': {
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.getStoreRef(${e.locIdx})` });
+          return slot;
+        }
+        case 'alloc-ref': {
+          const initAtom = lowerInto(e.init, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.allocRef(${initAtom})` });
+          return slot;
+        }
+        case 'alloc-uninit': {
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.allocUninit()` });
+          return slot;
+        }
+        case 'deref': {
+          const rAtom = lowerInto(e.refExpr, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.deref(${rAtom})` });
+          return slot;
+        }
+        case 'set-ref': {
+          const rAtom = lowerInto(e.refExpr, env, inlineBuf);
+          const vAtom = lowerInto(e.val, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.setRef(${rAtom}, ${vAtom})` });
+          return slot;
+        }
+        case 'arr-val': {
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.getStoreArr(${e.locIdx})` });
+          return slot;
+        }
+        case 'raw-array-lit': {
+          const elAtoms = e.elems.map((el) => lowerInto(el, env, inlineBuf));
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.mkRawArray([${elAtoms.join(', ')}])` });
+          return slot;
+        }
+        case 'raw-array-of': {
+          const initAtom = lowerInto(e.init, env, inlineBuf);
+          const cntAtom = lowerInto(e.count, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.rawArrayOf(${initAtom}, ${cntAtom})` });
+          return slot;
+        }
+        case 'raw-array-get': {
+          const arrAtom = lowerInto(e.arr, env, inlineBuf);
+          const idxAtom = lowerInto(e.idx, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.rawArrayGet(${arrAtom}, ${idxAtom})` });
+          return slot;
+        }
+        case 'raw-array-set': {
+          const arrAtom = lowerInto(e.arr, env, inlineBuf);
+          const idxAtom = lowerInto(e.idx, env, inlineBuf);
+          const valAtom = lowerInto(e.val, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.rawArraySet(${arrAtom}, ${idxAtom}, ${valAtom})` });
+          return slot;
+        }
+        case 'raw-array-len': {
+          const arrAtom = lowerInto(e.arr, env, inlineBuf);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.rawArrayLen(${arrAtom})` });
+          return slot;
+        }
         case 'adt-ctor': {
           if (e.args.length === 0 && adts[e.adtId]?.variants[e.varIdx]?.isSingleton) {
             return `$singletons[${e.adtId}][${e.varIdx}]`;
@@ -775,6 +905,20 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
           return resSlot;
         }
         case 'prim': {
+          if (PAUSABLE_PRIMS.has(e.prim)) {
+            hasCalls = true;
+            const argAtoms = e.args.map((a) => lowerInto(a, env));
+            const resSlot = allocLocal();
+            const resumePc = newBlock();
+            blocks[curBlock].push({
+              tag: 'call',
+              lhs: resSlot,
+              callExpr: `$prims[${escapeJsString(e.prim)}](${argAtoms.join(', ')})`,
+              resumePc,
+            });
+            curBlock = resumePc;
+            return resSlot;
+          }
           const argAtoms = e.args.map((a) => lowerInto(a, env, inlineBuf));
           const resSlot = allocLocal();
           push({

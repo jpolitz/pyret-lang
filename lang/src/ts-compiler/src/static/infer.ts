@@ -43,7 +43,9 @@ import {
   tyNothing,
   tyNum,
   tyOpenRec,
+  tyRawArray,
   tyRecord,
+  tyRef,
   tyRow,
   tySingStr,
   tyStr,
@@ -285,6 +287,8 @@ type ITy =
   | { readonly tag: 'open_rec'; readonly schema: ISchema }
   | { readonly tag: 'table'; readonly schema: ISchema }
   | { readonly tag: 'row'; readonly schema: ISchema }
+  | { readonly tag: 'ref'; readonly ty: ITy }
+  | { readonly tag: 'raw_array'; readonly ty: ITy }
   | { readonly tag: 'data'; readonly adtId: number; readonly args: readonly IDataArg[] }
   | { readonly tag: 'union'; readonly left: ITy; readonly right: ITy }
   | UVarNode;
@@ -304,6 +308,8 @@ const ityRecord = (fields: readonly IRecordField[]): ITy => ({ tag: 'record', fi
 const ityOpenRec = (schema: ISchema): ITy => ({ tag: 'open_rec', schema });
 const ityTable = (schema: ISchema): ITy => ({ tag: 'table', schema });
 const ityRow = (schema: ISchema): ITy => ({ tag: 'row', schema });
+const ityRef = (ty: ITy): ITy => ({ tag: 'ref', ty });
+const ityRawArray = (ty: ITy): ITy => ({ tag: 'raw_array', ty });
 const ityData = (adtId: number, args: readonly IDataArg[]): ITy => ({ tag: 'data', adtId, args });
 const ityUnion = (left: ITy, right: ITy): ITy => ({ tag: 'union', left, right });
 
@@ -345,6 +351,8 @@ function tyToITy(t: Ty): ITy {
     case 'open-rec': return ityOpenRec(schemaToISchema(t.schema));
     case 'table': return ityTable(schemaToISchema(t.schema));
     case 'row': return ityRow(schemaToISchema(t.schema));
+    case 'ref': return ityRef(tyToITy(t.ty));
+    case 'raw-array': return ityRawArray(tyToITy(t.ty));
     case 'data': return ityData(t.adtId, t.args.map((a) => ({ variance: a.variance, ty: tyToITy(a.ty) })));
     case 'union': return ityUnion(tyToITy(t.left), tyToITy(t.right));
   }
@@ -578,6 +586,10 @@ function substSkolemsAll(maps: SkolemSubstMaps, t: ITy, seenMu?: Set<number>): I
       return ityTable(substSkolemsSchema(maps, d.schema, seenMu));
     case 'row':
       return ityRow(substSkolemsSchema(maps, d.schema, seenMu));
+    case 'ref':
+      return ityRef(substSkolemsAll(maps, d.ty, seenMu));
+    case 'raw_array':
+      return ityRawArray(substSkolemsAll(maps, d.ty, seenMu));
     case 'data':
       return ityData(
         d.adtId,
@@ -703,6 +715,10 @@ function shiftITyAllDb(
       return ityTable(shiftISchemaDb(dt, dk, dr, d.schema, ct, ck, cr));
     case 'row':
       return ityRow(shiftISchemaDb(dt, dk, dr, d.schema, ct, ck, cr));
+    case 'ref':
+      return ityRef(shiftITyAllDb(dt, dk, dr, d.ty, ct, ck, cr));
+    case 'raw_array':
+      return ityRawArray(shiftITyAllDb(dt, dk, dr, d.ty, ct, ck, cr));
     case 'data':
       return ityData(
         d.adtId,
@@ -816,6 +832,10 @@ function substITyDb0(
       return ityTable(substISchemaDb0(replacement, d.schema, depth, dk, dr));
     case 'row':
       return ityRow(substISchemaDb0(replacement, d.schema, depth, dk, dr));
+    case 'ref':
+      return ityRef(substITyDb0(replacement, d.ty, depth, dk, dr));
+    case 'raw_array':
+      return ityRawArray(substITyDb0(replacement, d.ty, depth, dk, dr));
     case 'data':
       return ityData(
         d.adtId,
@@ -913,6 +933,10 @@ function substIKeyDb0(repl: IColKey, body: ITy, dk: number = 0): ITy {
     }
     case 'data':
       return ityData(d.adtId, d.args.map((a) => ({ variance: a.variance, ty: substIKeyDb0(repl, a.ty, dk) })));
+    case 'ref':
+      return ityRef(substIKeyDb0(repl, d.ty, dk));
+    case 'raw_array':
+      return ityRawArray(substIKeyDb0(repl, d.ty, dk));
     case 'union':
       return ityUnion(substIKeyDb0(repl, d.left, dk), substIKeyDb0(repl, d.right, dk));
   }
@@ -991,6 +1015,10 @@ function substIRowDb0(repl: ISchema, body: ITy, dt: number = 0, dk: number = 0, 
         d.adtId,
         d.args.map((a) => ({ variance: a.variance, ty: substIRowDb0(repl, a.ty, dt, dk, dr) }))
       );
+    case 'ref':
+      return ityRef(substIRowDb0(repl, d.ty, dt, dk, dr));
+    case 'raw_array':
+      return ityRawArray(substIRowDb0(repl, d.ty, dt, dk, dr));
     case 'union':
       return ityUnion(substIRowDb0(repl, d.left, dt, dk, dr), substIRowDb0(repl, d.right, dt, dk, dr));
   }
@@ -1049,6 +1077,9 @@ function hasActiveUVar(t: ITy, seenMu?: Set<number>): boolean {
     case 'table':
     case 'row':
       return hasActiveSchemaUVar(d.schema, seenMu);
+    case 'ref':
+    case 'raw_array':
+      return hasActiveUVar(d.ty, seenMu);
     case 'data':
       return d.args.some((a) => hasActiveUVar(a.ty, seenMu));
     case 'union':
@@ -1139,6 +1170,9 @@ function occursInAndAdjustLevel(uvarId: number, maxLevel: number, t: ITy): boole
     case 'table':
     case 'row':
       return occursInAndAdjustSchemaLevel(uvarId, maxLevel, d.schema);
+    case 'ref':
+    case 'raw_array':
+      return occursInAndAdjustLevel(uvarId, maxLevel, d.ty);
     case 'data': {
       let hit = false;
       for (const a of d.args) {
@@ -1241,6 +1275,10 @@ function collectActiveVarsAll(t: ITy, buckets: ActiveVarBuckets, seenMu?: Set<nu
     case 'row':
       collectActiveSchemaVars(d.schema, buckets, seenMu);
       return;
+    case 'ref':
+    case 'raw_array':
+      collectActiveVarsAll(d.ty, buckets, seenMu);
+      return;
     case 'data':
       for (const a of d.args) collectActiveVarsAll(a.ty, buckets, seenMu);
       return;
@@ -1302,6 +1340,10 @@ function collectUVarVariance(
       return;
     case 'mu_db':
       collectUVarVariance(d.body, 0, cov, contra, seenMu);
+      return;
+    case 'ref':
+    case 'raw_array':
+      collectUVarVariance(d.ty, 0, cov, contra, seenMu);
       return;
     case 'imu_obj': {
       const s = seenMu ?? new Set<number>();
@@ -1420,6 +1462,15 @@ type IExpr =
   | { readonly tag: 'itable_rename'; readonly tbl: IExpr; readonly tblTy: ITy; readonly oldCol: IExpr; readonly oldColTy: ITy; readonly newCol: IExpr; readonly newColTy: ITy; readonly resTy: ITy; readonly slushJoinTy?: ITy; readonly loc?: Loc }
   | { readonly tag: 'itable_select'; readonly tbl: IExpr; readonly tblTy: ITy; readonly cols: readonly IExpr[]; readonly colTys: readonly ITy[]; readonly resTy: ITy; readonly loc?: Loc }
   | { readonly tag: 'itable_helper'; readonly op: ITableHelperOp; readonly resTy: ITy; readonly loc?: Loc }
+  | { readonly tag: 'ialloc_ref'; readonly elemTy: ITy; readonly init: IExpr; readonly loc?: Loc }
+  | { readonly tag: 'ialloc_uninit'; readonly elemTy: ITy; readonly loc?: Loc }
+  | { readonly tag: 'ideref'; readonly ref: IExpr; readonly elemTy: ITy; readonly loc?: Loc }
+  | { readonly tag: 'iset_ref'; readonly ref: IExpr; readonly elemTy: ITy; readonly val: IExpr; readonly loc?: Loc }
+  | { readonly tag: 'iraw_array_lit'; readonly elemTy: ITy; readonly elems: readonly IExpr[]; readonly loc?: Loc }
+  | { readonly tag: 'iraw_array_of'; readonly elemTy: ITy; readonly init: IExpr; readonly count: IExpr; readonly loc?: Loc }
+  | { readonly tag: 'iraw_array_get'; readonly arr: IExpr; readonly elemTy: ITy; readonly idx: IExpr; readonly loc?: Loc }
+  | { readonly tag: 'iraw_array_set'; readonly arr: IExpr; readonly elemTy: ITy; readonly idx: IExpr; readonly val: IExpr; readonly loc?: Loc }
+  | { readonly tag: 'iraw_array_len'; readonly arr: IExpr; readonly elemTy: ITy; readonly loc?: Loc }
   | { readonly tag: 'iadt_ctor'; readonly adtId: number; readonly varIdx: number; readonly tyArgs: readonly ITy[]; readonly fieldTys: readonly ITy[]; readonly resTy: ITy; readonly allocId?: number; readonly args: readonly IExpr[]; readonly loc?: Loc }
   | { readonly tag: 'icases'; readonly adtId: number; readonly tyArgs: readonly ITy[]; readonly scrutExpectedTy: ITy; readonly retTy: ITy; readonly scrut: IExpr; readonly branches: readonly ICasesBranch[]; readonly elseBranch?: IExpr; readonly loc?: Loc }
   | { readonly tag: 'iis_adt'; readonly adtId: number; readonly expr: IExpr; readonly loc?: Loc }
@@ -1475,12 +1526,14 @@ interface LocalEntry {
   readonly scheme: PolyScheme;
   readonly recSelfSig?: { binders: IPolyBinder[]; bodyTy: ITy };
   readonly ctorOrigin?: { readonly modName: string; readonly exportName: string };
+  readonly refKind?: 'var' | 'forward';
   shadowedInFrame: boolean;
 }
 
 type GlobalValRef =
   | { readonly kind: 'def'; readonly defIdx: number; readonly scheme: PolyScheme }
-  | { readonly kind: 'toplet'; readonly topLetId: number; readonly ty: ITy };
+  | { readonly kind: 'toplet'; readonly topLetId: number; readonly ty: ITy }
+  | { readonly kind: 'topref'; readonly topLetId: number; readonly elemTy: ITy; readonly mutable: boolean };
 
 interface AdtMethodInfo {
   readonly name: string;
@@ -1498,6 +1551,8 @@ interface AdtMeta {
   variances: Variance[];
   variants: VariantDecl[];
   variantFieldITys: IRecordField[][];
+  variantElemITys: IRecordField[][];
+  variantFieldMutable: boolean[][];
   readonly methods: Map<string, AdtMethodInfo>;
   isAdtDefIdx: number;
   variantCtorDefIdxs: number[];
@@ -1650,9 +1705,12 @@ function analyzeSelfUsageInExpr(
       if (A.isSFun(st)) nextSh.add(st.name);
     }
     for (const st of expr.stmts) {
-      if (A.isSLet(st)) {
+      if (A.isSLet(st) || A.isSVar(st)) {
         analyzeSelfUsageInExpr(selfName, methodNames, st.value, nextSh, res);
         bindNamesInPat(st.name, nextSh);
+      } else if (A.isSRec(st)) {
+        bindNamesInPat(st.name, nextSh);
+        analyzeSelfUsageInExpr(selfName, methodNames, st.value, nextSh, res);
       } else if (A.isSFun(st)) {
         const fnSh = new Set(nextSh);
         for (const a of st.args) bindNamesInPat(a, fnSh);
@@ -1826,6 +1884,30 @@ function analyzeSelfUsageInExpr(
     analyzeSelfUsageInExpr(selfName, methodNames, expr.expr, shadowed, res);
     return;
   }
+  if (A.isSAssign(expr)) {
+    if (expr.id.toname() === selfName && !shadowed.has(selfName)) {
+      res.escapesSelf = true;
+    }
+    analyzeSelfUsageInExpr(selfName, methodNames, expr.value, shadowed, res);
+    return;
+  }
+  if (A.isSUpdate(expr)) {
+    analyzeSelfUsageInExpr(selfName, methodNames, expr.supe, shadowed, res);
+    for (const m of expr.fields) {
+      if (A.isSDataField(m)) analyzeSelfUsageInExpr(selfName, methodNames, m.value, shadowed, res);
+    }
+    return;
+  }
+  if (A.isSArray(expr)) {
+    for (const v of expr.values) analyzeSelfUsageInExpr(selfName, methodNames, v, shadowed, res);
+    return;
+  }
+  if (A.isSReactor(expr)) {
+    for (const m of expr.fields) {
+      if (A.isSDataField(m)) analyzeSelfUsageInExpr(selfName, methodNames, m.value, shadowed, res);
+    }
+    return;
+  }
 }
 
 function collectFreeTargetRefsInAnn(
@@ -1976,10 +2058,14 @@ function collectFreeTargetRefsInExpr(
         i = j;
         continue;
       }
-      if (A.isSLet(st)) {
+      if (A.isSLet(st) || A.isSVar(st)) {
         collectFreeTargetRefsInBind(st.name, targets, curSh, out);
         collectFreeTargetRefsInExpr(st.value, targets, curSh, out);
         bindNamesInPat(st.name, curSh);
+      } else if (A.isSRec(st)) {
+        bindNamesInPat(st.name, curSh);
+        collectFreeTargetRefsInBind(st.name, targets, curSh, out);
+        collectFreeTargetRefsInExpr(st.value, targets, curSh, out);
       } else if (A.isSData(st)) {
         curSh.add(`is-${st.name}`);
         for (const v of st.variants) {
@@ -2192,6 +2278,31 @@ function collectFreeTargetRefsInExpr(
     collectFreeTargetRefsInExpr(expr.expr, targets, shadowed, out);
     return;
   }
+  if (A.isSAssign(expr)) {
+    const nm = expr.id.toname();
+    if (targets.has(nm) && !shadowed.has(nm)) {
+      out.add(nm);
+    }
+    collectFreeTargetRefsInExpr(expr.value, targets, shadowed, out);
+    return;
+  }
+  if (A.isSUpdate(expr)) {
+    collectFreeTargetRefsInExpr(expr.supe, targets, shadowed, out);
+    for (const m of expr.fields) {
+      if (A.isSDataField(m)) collectFreeTargetRefsInExpr(m.value, targets, shadowed, out);
+    }
+    return;
+  }
+  if (A.isSArray(expr)) {
+    for (const v of expr.values) collectFreeTargetRefsInExpr(v, targets, shadowed, out);
+    return;
+  }
+  if (A.isSReactor(expr)) {
+    for (const m of expr.fields) {
+      if (A.isSDataField(m)) collectFreeTargetRefsInExpr(m.value, targets, shadowed, out);
+    }
+    return;
+  }
 }
 
 let nextCurryCounter = 0;
@@ -2367,6 +2478,36 @@ function curryUnderscoreExpr(expr: A.Expr): A.SLam | undefined {
       new A.ABlank(),
       '',
       new A.SExtend(expr.l, p.ref, expr.fields),
+      undefined,
+      undefined,
+      false
+    );
+  }
+  if (A.isSGetBang(expr) && isUnderscoreExpr(expr.obj)) {
+    const p = mkCurryParam(expr.obj.l);
+    return new A.SLam(
+      expr.l,
+      '',
+      [],
+      [p.bind],
+      new A.ABlank(),
+      '',
+      new A.SGetBang(expr.l, p.ref, expr.field),
+      undefined,
+      undefined,
+      false
+    );
+  }
+  if (A.isSUpdate(expr) && isUnderscoreExpr(expr.supe)) {
+    const p = mkCurryParam(expr.supe.l);
+    return new A.SLam(
+      expr.l,
+      '',
+      [],
+      [p.bind],
+      new A.ABlank(),
+      '',
+      new A.SUpdate(expr.l, p.ref, expr.fields),
       undefined,
       undefined,
       false
@@ -3239,6 +3380,10 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
         return tyTable(zonkSchema(d.schema, stacks));
       case 'row':
         return tyRow({ ...zonkSchema(d.schema, stacks), ordered: false });
+      case 'ref':
+        return tyRef(zonkTy(d.ty, stacks));
+      case 'raw_array':
+        return tyRawArray(zonkTy(d.ty, stacks));
       case 'data':
         return tyData(
           d.adtId,
@@ -3380,6 +3525,14 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
     }
     if (da.tag === 'row' && db.tag === 'row') {
       unifySchema(da.schema, db.schema, loc);
+      return;
+    }
+    if (da.tag === 'ref' && db.tag === 'ref') {
+      unify(da.ty, db.ty, loc);
+      return;
+    }
+    if (da.tag === 'raw_array' && db.tag === 'raw_array') {
+      unify(da.ty, db.ty, loc);
       return;
     }
     if (da.tag === 'data' && db.tag === 'data' && da.adtId === db.adtId && da.args.length === db.args.length) {
@@ -3683,7 +3836,30 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
         if (v === 'bivar') continue;
         if (v === 'cov') constrainSub(ds.args[i].ty, dt.args[i].ty, loc);
         else if (v === 'contra') constrainSub(dt.args[i].ty, ds.args[i].ty, loc);
-        else unify(ds.args[i].ty, dt.args[i].ty, loc);
+        else if (hasActiveUVar(ds.args[i].ty) || hasActiveUVar(dt.args[i].ty)) {
+          unify(ds.args[i].ty, dt.args[i].ty, loc);
+        } else {
+          constrainSub(ds.args[i].ty, dt.args[i].ty, loc);
+          constrainSub(dt.args[i].ty, ds.args[i].ty, loc);
+        }
+      }
+      return;
+    }
+    if (ds.tag === 'ref' && dt.tag === 'ref') {
+      if (hasActiveUVar(ds.ty) || hasActiveUVar(dt.ty)) {
+        unify(ds.ty, dt.ty, loc);
+      } else {
+        constrainSub(ds.ty, dt.ty, loc);
+        constrainSub(dt.ty, ds.ty, loc);
+      }
+      return;
+    }
+    if (ds.tag === 'raw_array' && dt.tag === 'raw_array') {
+      if (hasActiveUVar(ds.ty) || hasActiveUVar(dt.ty)) {
+        unify(ds.ty, dt.ty, loc);
+      } else {
+        constrainSub(ds.ty, dt.ty, loc);
+        constrainSub(dt.ty, ds.ty, loc);
       }
       return;
     }
@@ -3795,6 +3971,14 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
     }
     if (da.tag === 'skolem' && db.tag === 'skolem' && da.id === db.id) return da;
     if (da.tag === 'imu_obj' && db.tag === 'imu_obj' && da.paramId === db.paramId) return da;
+    if (da.tag === 'ref' && db.tag === 'ref' && (hasActiveUVar(da.ty) || hasActiveUVar(db.ty))) {
+      unify(da.ty, db.ty, loc);
+      return ityRef(deref(da.ty));
+    }
+    if (da.tag === 'raw_array' && db.tag === 'raw_array' && (hasActiveUVar(da.ty) || hasActiveUVar(db.ty))) {
+      unify(da.ty, db.ty, loc);
+      return ityRawArray(deref(da.ty));
+    }
     if (da.tag === 'data' && db.tag === 'data' && da.adtId === db.adtId && da.args.length === db.args.length) {
       if (hasActiveUVar(da) || hasActiveUVar(db)) {
         const joinedArgs: IDataArg[] = [];
@@ -3833,7 +4017,7 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
   function resolveTypeTarget(
     ann: A.Ann,
     scope: ScopeEnv
-  ): TypeBinding | 'Union' | 'Table' | 'OrderedTable' | 'Row' | undefined {
+  ): TypeBinding | 'Union' | 'Table' | 'OrderedTable' | 'Row' | 'Ref' | 'RawArray' | undefined {
     if (A.isAName(ann)) {
       const nm = ann.id.toname();
       if (scope.typeParams.has(nm)) return undefined;
@@ -3843,6 +4027,8 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
       if (nm === 'Table') return 'Table';
       if (nm === 'OrderedTable') return 'OrderedTable';
       if (nm === 'Row') return 'Row';
+      if (nm === 'Ref') return 'Ref';
+      if (nm === 'RawArray') return 'RawArray';
       return undefined;
     }
     if (A.isADot(ann)) {
@@ -4011,13 +4197,28 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
       if (nm === 'OrderedTable') {
         throw new StaticCompileError('type-error', "OrderedTable requires a schema argument 'OrderedTable<{ ... }>'", ann.l);
       }
+      if (nm === 'Ref' || nm === 'RawArray') {
+        if (allowBareAdtWildcards) {
+          const w = freshUVar(level);
+          return nm === 'Ref' ? ityRef(w) : ityRawArray(w);
+        }
+        return nm === 'Ref' ? ityRef(ityTop) : ityRawArray(ityTop);
+      }
       const builtinTy = BUILTIN_TYPE_NAMES.get(nm);
       if (builtinTy !== undefined) return tyToITy(builtinTy);
       throw new StaticTypeError(`Unknown type '${nm}'`, ann.l);
     }
     if (A.isADot(ann)) {
       const tb = resolveTypeTarget(ann, scope);
-      if (!tb || tb === 'Union' || tb === 'Table' || tb === 'OrderedTable' || tb === 'Row') {
+      if (
+        !tb ||
+        tb === 'Union' ||
+        tb === 'Table' ||
+        tb === 'OrderedTable' ||
+        tb === 'Row' ||
+        tb === 'Ref' ||
+        tb === 'RawArray'
+      ) {
         throw new StaticTypeError(`Unknown qualified type '${ann.obj.toname()}.${ann.field}'`, ann.l);
       }
       if (tb.kind === 'alias') {
@@ -4060,6 +4261,13 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
         const isOrd = target === 'OrderedTable';
         const sch = resolveSchemaAnn(ann.args[0], isOrd, scope, level, ctxForPred, allowBareAdtWildcards, ann.l);
         return target === 'Row' ? ityRow(sch) : ityTable(sch);
+      }
+      if (target === 'Ref' || target === 'RawArray') {
+        if (ann.args.length !== 1) {
+          throw new StaticTypeError(`Type '${target}' expects 1 type argument, got ${ann.args.length}`, ann.l);
+        }
+        const elem = resolveAnn(ann.args[0], scope, level, ctxForPred, false, allowBareAdtWildcards);
+        return target === 'Ref' ? ityRef(elem) : ityRawArray(elem);
       }
       if (target !== undefined) {
         const resolvedArgs = ann.args.map((a) =>
@@ -4411,6 +4619,7 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
     scheme: PolyScheme;
     recSelfSig?: { binders: IPolyBinder[]; bodyTy: ITy };
     ctorOrigin?: { readonly modName: string; readonly exportName: string };
+    refKind?: 'var' | 'forward';
   } | undefined {
     for (let i = 0; i < ctx.length; i++) {
       if (!ctx[i].shadowedInFrame && ctx[i].name === name) {
@@ -4419,6 +4628,7 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
           scheme: ctx[i].scheme,
           recSelfSig: ctx[i].recSelfSig,
           ctorOrigin: ctx[i].ctorOrigin,
+          refKind: ctx[i].refKind,
         };
       }
     }
@@ -4628,6 +4838,15 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
         ty: ref.ty,
       };
     }
+    if (ref.kind === 'topref') {
+      const refIr: IExpr = { tag: 'itoplet', topLetId: ref.topLetId, ty: ityRef(ref.elemTy), loc };
+      const derefIr: IExpr = { tag: 'ideref', ref: refIr, elemTy: ref.elemTy, loc };
+      if (explicitTyArgs && explicitTyArgs.length > 0) {
+        const inst = instantiateFieldForallIfNeeded(derefIr, ref.elemTy, '<ref>', explicitTyArgs, level, loc);
+        return { iexpr: inst.ir, ty: inst.ty };
+      }
+      return { iexpr: derefIr, ty: ref.elemTy };
+    }
     const fullTy = wrapPolyBindersITy(ref.scheme.binders, ref.scheme.bodyTy);
     const base: IExpr = { tag: 'igvar', idx: ref.defIdx, ty: fullTy, capturedArity: ref.scheme.binders.length, loc };
     const { ty, polyArgs } = instantiateScheme(ref.scheme, level, explicitTyArgs, loc);
@@ -4676,9 +4895,39 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
     const maps: SkolemSubstMaps = { ty: tyMap, key: keyMap, row: rowMap };
     const allPolyArgs: IPolyArg[] = [];
 
+    const skolemOccursInNonSelfParams = (pid: number): boolean => {
+      const visit = (t: ITy): boolean => {
+        const d = deref(t);
+        if (d.tag === 'skolem') return d.id === pid;
+        if (d.tag === 'arrow') return d.params.some(visit) || visit(d.ret);
+        if (d.tag === 'meth') return visit(d.selfTy) || d.params.some(visit) || visit(d.ret);
+        if (d.tag === 'data') return d.args.some((a) => visit(a.ty));
+        if (d.tag === 'tuple') return d.elems.some(visit);
+        if (d.tag === 'record') return d.fields.some((f) => visit(f.ty));
+        if (d.tag === 'ref' || d.tag === 'raw_array') return visit(d.ty);
+        if (d.tag === 'union') return visit(d.left) || visit(d.right);
+        if (d.tag === 'forall_skolem' || d.tag === 'forall_db' || d.tag === 'forall_key_skolem' || d.tag === 'forall_key_db' || d.tag === 'forall_row_skolem' || d.tag === 'forall_row_db' || d.tag === 'mu_db') return visit(d.body);
+        if (d.tag === 'open_rec' || d.tag === 'table' || d.tag === 'row') {
+          return d.schema.entries.some((e) => visit(e.ty)) || (d.schema.tail.tag === 'slush' && visit(d.schema.tail.ty));
+        }
+        return false;
+      };
+      return mInfo.paramTys.slice(1).some(visit);
+    };
+
+    let widenedReceiver = false;
     for (let i = 0; i < mInfo.adtParamIds.length; i++) {
-      tyMap.set(mInfo.adtParamIds[i], adtArgs[i].ty);
-      allPolyArgs.push({ kind: 'ty', ty: adtArgs[i].ty });
+      const pid = mInfo.adtParamIds[i];
+      if (callArgs !== undefined && adtArgs[i].variance === 'cov' && skolemOccursInNonSelfParams(pid)) {
+        const uv = freshUVar(level);
+        constrainSub(adtArgs[i].ty, uv, loc);
+        tyMap.set(pid, uv);
+        allPolyArgs.push({ kind: 'ty', ty: uv });
+        widenedReceiver = true;
+      } else {
+        tyMap.set(pid, adtArgs[i].ty);
+        allPolyArgs.push({ kind: 'ty', ty: adtArgs[i].ty });
+      }
     }
     for (let i = 0; i < mInfo.methodBinders.length; i++) {
       const mb = mInfo.methodBinders[i];
@@ -4730,13 +4979,16 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
         constrainSub(instRet, expectedRet, loc);
       }
       const argIrs = inferCallArgsWithDeferredLams(callArgs, instParamOnly, ctx, scope, level);
+      const recvArgIr: IExpr = widenedReceiver
+        ? { tag: 'iascribe', expr: objIr, targetTy: instSelfAndParams[0], loc }
+        : objIr;
       return {
         iexpr: {
           tag: 'iapp',
           fn: instFnIr,
           fnParamTys: instSelfAndParams,
           fnRetTy: instRet,
-          args: [objIr, ...argIrs],
+          args: [recvArgIr, ...argIrs],
           loc,
         },
         ty: instRet,
@@ -6533,6 +6785,24 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
         case 'iadt_ctor':
         case 'iprim':
           return { ...e, args: e.args.map((a) => sh(a, cut)) };
+        case 'ialloc_ref':
+          return { ...e, init: sh(e.init, cut) };
+        case 'ialloc_uninit':
+          return e;
+        case 'ideref':
+          return { ...e, ref: sh(e.ref, cut) };
+        case 'iset_ref':
+          return { ...e, ref: sh(e.ref, cut), val: sh(e.val, cut) };
+        case 'iraw_array_lit':
+          return { ...e, elems: e.elems.map((x) => sh(x, cut)) };
+        case 'iraw_array_of':
+          return { ...e, init: sh(e.init, cut), count: sh(e.count, cut) };
+        case 'iraw_array_get':
+          return { ...e, arr: sh(e.arr, cut), idx: sh(e.idx, cut) };
+        case 'iraw_array_set':
+          return { ...e, arr: sh(e.arr, cut), idx: sh(e.idx, cut), val: sh(e.val, cut) };
+        case 'iraw_array_len':
+          return { ...e, arr: sh(e.arr, cut) };
         case 'icases':
           return {
             ...e,
@@ -7040,6 +7310,14 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
     const u = unwrapParens(rhsAst);
     const known: readonly [string, string][] = [
       ['lists', 'list'],
+      ['arrays', 'array'],
+      ['sets', 'set'],
+      ['sets', 'list-set'],
+      ['sets', 'tree-set'],
+      ['string-dict', 'string-dict'],
+      ['string-dict', 'mutable-string-dict'],
+      ['str-dict', 'string-dict'],
+      ['str-dict', 'mutable-string-dict'],
       ['tables', 'raw-row'],
       ['tables', 'table-from-columns'],
       ['tables', 'table-from-rows'],
@@ -7288,6 +7566,14 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
       const name = expr.id.toname();
       const locHit = lookupLocal(name, ctx);
       if (locHit !== undefined) {
+        if (locHit.refKind !== undefined) {
+          const elemTy = locHit.scheme.bodyTy;
+          const refBvar: IExpr = { tag: 'ibvar', idx: locHit.idx, ty: ityRef(elemTy), loc: expr.l };
+          return {
+            iexpr: { tag: 'ideref', ref: refBvar, elemTy, loc: expr.l },
+            ty: elemTy,
+          };
+        }
         const fullTy = wrapPolyBindersITy(locHit.scheme.binders, locHit.scheme.bodyTy);
         const base: IExpr = { tag: 'ibvar', idx: locHit.idx, ty: fullTy, recSelfSig: locHit.recSelfSig, loc: expr.l };
         const { ty, polyArgs } = instantiateScheme(locHit.scheme, level, undefined, expr.l);
@@ -7324,6 +7610,13 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
         const name = inner.id.toname();
         const locHit = lookupLocal(name, ctx);
         if (locHit !== undefined) {
+          if (locHit.refKind !== undefined) {
+            const elemTy = locHit.scheme.bodyTy;
+            const refBvar: IExpr = { tag: 'ibvar', idx: locHit.idx, ty: ityRef(elemTy), loc: expr.l };
+            const derefIr: IExpr = { tag: 'ideref', ref: refBvar, elemTy, loc: expr.l };
+            const inst = instantiateFieldForallIfNeeded(derefIr, elemTy, name, explicitTyArgs, level, expr.l);
+            return { iexpr: inst.ir, ty: inst.ty };
+          }
           const fullTy = wrapPolyBindersITy(locHit.scheme.binders, locHit.scheme.bodyTy);
           const base: IExpr = { tag: 'ibvar', idx: locHit.idx, ty: fullTy, recSelfSig: locHit.recSelfSig, loc: expr.l };
           const { ty, polyArgs } = instantiateScheme(locHit.scheme, level, explicitTyArgs, expr.l);
@@ -7340,6 +7633,474 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
     }
     if (A.isSDot(expr)) {
       return inferDotAccess(expr.l, expr.obj, expr.field, undefined, undefined, ctx, scope, level, expectedTy);
+    }
+    if (A.isSGetBang(expr)) {
+      const { iexpr: rawObjIr, ty: rawObjTy } = inferExpr(expr.obj, ctx, scope, level);
+      const { ir: objIr, ty: objTy } = unwrapMuExpr(rawObjIr, rawObjTy, expr.l);
+      let dObj = deref(objTy);
+      if (dObj.tag === 'uvar' && dObj.generalizedParamId === undefined) {
+        const fTy = freshUVar(dObj.level);
+        const rTail = freshRUVar(dObj.level, [iklit(expr.field)]);
+        unify(
+          dObj,
+          ityOpenRec({ entries: [{ key: iklit(expr.field), ty: fTy }], tail: rTail, ordered: false }),
+          expr.l
+        );
+        dObj = deref(dObj);
+      }
+      if (dObj.tag === 'data') {
+        const meta = adts[dObj.adtId];
+        const map = new Map<number, ITy>();
+        for (let i = 0; i < meta.paramIds.length; i++) {
+          map.set(meta.paramIds[i], dObj.args[i].ty);
+        }
+        const matchingBranches: ICasesBranch[] = [];
+        let joinedFieldTy: ITy | undefined = undefined;
+        for (let vIdx = 0; vIdx < meta.variantFieldITys.length; vIdx++) {
+          const vFields = meta.variantFieldITys[vIdx];
+          const fPos = vFields.findIndex((vf) => vf.name === expr.field);
+          if (fPos >= 0) {
+            const instStoredFTy = substSkolemsITy(map, vFields[fPos].ty);
+            const isMut = meta.variantFieldMutable[vIdx][fPos];
+            if (isMut) {
+              const instElemTy = substSkolemsITy(map, meta.variantElemITys[vIdx][fPos].ty);
+              joinedFieldTy = joinedFieldTy === undefined ? instElemTy : joinInferTypes(joinedFieldTy, instElemTy, expr.l);
+              matchingBranches.push({
+                varIdx: vIdx,
+                body: {
+                  tag: 'ideref',
+                  ref: { tag: 'ibvar', idx: fPos, ty: instStoredFTy, loc: expr.l },
+                  elemTy: instElemTy,
+                  loc: expr.l,
+                },
+              });
+            } else {
+              joinedFieldTy =
+                joinedFieldTy === undefined ? instStoredFTy : joinInferTypes(joinedFieldTy, instStoredFTy, expr.l);
+              matchingBranches.push({
+                varIdx: vIdx,
+                body: { tag: 'ibvar', idx: fPos, ty: instStoredFTy, loc: expr.l },
+              });
+            }
+          }
+        }
+        if (matchingBranches.length === 0 || joinedFieldTy === undefined) {
+          throw new StaticTypeError(`Type '${meta.name}' has no field '${expr.field}'`, expr.l);
+        }
+        const allCovered = matchingBranches.length === meta.variants.length;
+        const elseBr: IExpr | undefined = allCovered
+          ? undefined
+          : {
+              tag: 'iraise',
+              expr: {
+                tag: 'iascribe',
+                expr: {
+                  tag: 'ilit',
+                  lit: { tag: 'str', val: `field '${expr.field}' not found` },
+                  ty: tySingStr(colKeyLit(`field '${expr.field}' not found`)),
+                  loc: expr.l,
+                },
+                targetTy: ityStr,
+                loc: expr.l,
+              },
+              loc: expr.l,
+            };
+        return {
+          iexpr: {
+            tag: 'icases',
+            adtId: dObj.adtId,
+            tyArgs: dObj.args.map((a) => a.ty),
+            scrutExpectedTy: dObj,
+            retTy: joinedFieldTy,
+            scrut: objIr,
+            branches: matchingBranches,
+            elseBranch: elseBr,
+            loc: expr.l,
+          },
+          ty: joinedFieldTy,
+        };
+      }
+      return inferDotAccess(expr.l, expr.obj, expr.field, undefined, undefined, ctx, scope, level, expectedTy);
+    }
+    if (A.isSUpdate(expr)) {
+      const seenUpd = new Set<string>();
+      const updFields: A.SDataField[] = [];
+      for (const f of expr.fields) {
+        if (!A.isSDataField(f)) {
+          throw new StaticTypeError('Ref update !{ ... } only supports value fields', f.l);
+        }
+        if (seenUpd.has(f.name)) {
+          throw new StaticTypeError(`Duplicate field '${f.name}' in ref update`, f.l);
+        }
+        seenUpd.add(f.name);
+        updFields.push(f);
+      }
+      const { iexpr: supeIr, ty: supeTy } = inferExpr(expr.supe, ctx, scope, level);
+      const dSupe = deref(supeTy);
+      if (dSupe.tag !== 'data') {
+        throw new StaticTypeError('Ref update !{ ... } requires a data instance with mutable ref fields', expr.l);
+      }
+      const meta = adts[dSupe.adtId];
+      const map = new Map<number, ITy>();
+      for (let i = 0; i < meta.paramIds.length; i++) {
+        map.set(meta.paramIds[i], dSupe.args[i].ty);
+      }
+      const updatePlans: {
+        field: string;
+        valIr: IExpr;
+        elemTy: ITy;
+        storedRefTy: ITy;
+        branches: ICasesBranch[];
+        allCovered: boolean;
+        loc: Loc;
+      }[] = [];
+      for (const uf of updFields) {
+        const branches: ICasesBranch[] = [];
+        const variantElemTys: ITy[] = [];
+        let storedRefTy: ITy | undefined = undefined;
+        for (let vIdx = 0; vIdx < meta.variantFieldITys.length; vIdx++) {
+          const vFields = meta.variantFieldITys[vIdx];
+          const fPos = vFields.findIndex((vf) => vf.name === uf.name);
+          if (fPos >= 0) {
+            if (!meta.variantFieldMutable[vIdx][fPos]) {
+              throw new StaticTypeError(`Cannot update non-ref field '${uf.name}' on '${meta.name}'`, uf.l);
+            }
+            const instStored = substSkolemsITy(map, vFields[fPos].ty);
+            const instElem = substSkolemsITy(map, meta.variantElemITys[vIdx][fPos].ty);
+            variantElemTys.push(instElem);
+            if (storedRefTy === undefined) {
+              storedRefTy = instStored;
+            } else {
+              unify(storedRefTy, instStored, uf.l);
+            }
+            branches.push({
+              varIdx: vIdx,
+              body: { tag: 'ibvar', idx: fPos, ty: instStored, loc: uf.l },
+            });
+          }
+        }
+        if (branches.length === 0 || storedRefTy === undefined) {
+          throw new StaticTypeError(`Type '${meta.name}' has no mutable ref field '${uf.name}'`, uf.l);
+        }
+        const targetElemTy = variantElemTys[0];
+        const { iexpr: vIr, ty: vTy } = inferExpr(uf.value, ctx, scope, level, targetElemTy);
+        for (const vet of variantElemTys) {
+          constrainSub(vTy, vet, uf.value.l);
+        }
+        updatePlans.push({
+          field: uf.name,
+          valIr: vIr,
+          elemTy: targetElemTy,
+          storedRefTy,
+          branches,
+          allCovered: branches.length === meta.variants.length,
+          loc: uf.l,
+        });
+      }
+      if (updatePlans.length === 0) {
+        return { iexpr: supeIr, ty: dSupe };
+      }
+      const k = updatePlans.length;
+      const bBvarInInner: IExpr = { tag: 'ibvar', idx: k, ty: dSupe, loc: expr.l };
+      let innerSeq: IExpr = bBvarInInner;
+      for (let i = k - 1; i >= 0; i--) {
+        const up = updatePlans[i];
+        const valBvar: IExpr = { tag: 'ibvar', idx: k - 1 - i, ty: up.elemTy, loc: up.loc };
+        const elseBr: IExpr | undefined = up.allCovered
+          ? undefined
+          : {
+              tag: 'iraise',
+              expr: {
+                tag: 'iascribe',
+                expr: {
+                  tag: 'ilit',
+                  lit: { tag: 'str', val: `field '${up.field}' not found` },
+                  ty: tySingStr(colKeyLit(`field '${up.field}' not found`)),
+                  loc: up.loc,
+                },
+                targetTy: ityStr,
+                loc: up.loc,
+              },
+              loc: up.loc,
+            };
+        const refProjIr: IExpr = {
+          tag: 'icases',
+          adtId: dSupe.adtId,
+          tyArgs: dSupe.args.map((a) => a.ty),
+          scrutExpectedTy: dSupe,
+          retTy: up.storedRefTy,
+          scrut: bBvarInInner,
+          branches: up.branches,
+          elseBranch: elseBr,
+          loc: up.loc,
+        };
+        const setIr: IExpr = {
+          tag: 'iset_ref',
+          ref: refProjIr,
+          elemTy: up.elemTy,
+          val: valBvar,
+          loc: up.loc,
+        };
+        innerSeq = { tag: 'iseq', first: setIr, second: innerSeq, loc: up.loc };
+      }
+      let wrapped: IExpr = innerSeq;
+      for (let i = k - 1; i >= 0; i--) {
+        const up = updatePlans[i];
+        const shiftedVal = shiftIExprBvars(up.valIr, i + 1, 0);
+        wrapped = {
+          tag: 'ilet',
+          ty: up.elemTy,
+          val: shiftedVal,
+          body: wrapped,
+          loc: up.loc,
+        };
+      }
+      return {
+        iexpr: {
+          tag: 'ilet',
+          ty: dSupe,
+          val: supeIr,
+          body: wrapped,
+          loc: expr.l,
+        },
+        ty: dSupe,
+      };
+    }
+    if (A.isSAssign(expr)) {
+      const name = expr.id.toname();
+      const locHit = lookupLocal(name, ctx);
+      if (locHit !== undefined) {
+        if (locHit.refKind !== 'var') {
+          throw new StaticTypeError(`Cannot assign ':=' to immutable binding '${name}'`, expr.l);
+        }
+        const elemTy = locHit.scheme.bodyTy;
+        const { iexpr: valIr, ty: valTy } = inferExpr(expr.value, ctx, scope, level, elemTy);
+        constrainSub(valTy, elemTy, expr.value.l);
+        const refBvar: IExpr = { tag: 'ibvar', idx: locHit.idx, ty: ityRef(elemTy), loc: expr.l };
+        return {
+          iexpr: { tag: 'iset_ref', ref: refBvar, elemTy, val: valIr, loc: expr.l },
+          ty: ityNothing,
+        };
+      }
+      const gRef = scope.values.get(name);
+      if (gRef !== undefined) {
+        if (gRef.kind !== 'topref' || !gRef.mutable) {
+          throw new StaticTypeError(`Cannot assign ':=' to immutable binding '${name}'`, expr.l);
+        }
+        const elemTy = gRef.elemTy;
+        const { iexpr: valIr, ty: valTy } = inferExpr(expr.value, ctx, scope, level, elemTy);
+        constrainSub(valTy, elemTy, expr.value.l);
+        const refTl: IExpr = { tag: 'itoplet', topLetId: gRef.topLetId, ty: ityRef(elemTy), loc: expr.l };
+        return {
+          iexpr: { tag: 'iset_ref', ref: refTl, elemTy, val: valIr, loc: expr.l },
+          ty: ityNothing,
+        };
+      }
+      throw new StaticTypeError(`Unbound variable '${name}' in assignment`, expr.l);
+    }
+    if (A.isSArray(expr)) {
+      let elemExpected: ITy | undefined = undefined;
+      if (expectedTy !== undefined) {
+        const de = deref(expectedTy);
+        if (de.tag === 'raw_array') {
+          elemExpected = de.ty;
+        }
+      }
+      if (expr.values.length === 0) {
+        const elemTy = elemExpected ?? freshUVar(level);
+        return {
+          iexpr: { tag: 'iraw_array_lit', elemTy, elems: [], loc: expr.l },
+          ty: ityRawArray(elemTy),
+        };
+      }
+      const valIrs: IExpr[] = [];
+      let elemTy: ITy | undefined = undefined;
+      for (const vAst of expr.values) {
+        const { iexpr: vIr, ty: vTy } = inferExpr(vAst, ctx, scope, level, elemExpected);
+        valIrs.push(vIr);
+        elemTy = elemTy === undefined ? vTy : joinInferTypes(elemTy, vTy, vAst.l);
+      }
+      if (elemExpected === undefined && deref(elemTy!).tag === 'sing_str') {
+        elemTy = ityStr;
+      }
+      if (elemExpected !== undefined) {
+        constrainSub(elemTy!, elemExpected, expr.l);
+        elemTy = elemExpected;
+      }
+      return {
+        iexpr: { tag: 'iraw_array_lit', elemTy: elemTy!, elems: valIrs, loc: expr.l },
+        ty: ityRawArray(elemTy!),
+      };
+    }
+    if (A.isSReactor(expr)) {
+      const reactorsMod = compileTroveModule('reactors', expr.l);
+      const imageMod = compileTroveModule('image', expr.l);
+      const optionMod = compileTroveModule('option', expr.l);
+      const reactorAdtId = reactorsMod.adts.get('Reactor')!;
+      const imageAdtId = imageMod.adts.get('Image')!;
+      const imageITy = makeAdtITy(imageAdtId, []);
+      const optAdtId = optionMod.adts.get('Option')!;
+      const noneRef = optionMod.values.get('none')!;
+      const someRef = optionMod.values.get('some')!;
+      const makeReactorRef = reactorsMod.values.get('make-reactor')!;
+
+      const allowedFields = new Set([
+        'init',
+        'on-tick',
+        'seconds-per-tick',
+        'to-draw',
+        'on-key',
+        'on-mouse',
+        'stop-when',
+        'close-when-stop',
+        'title',
+      ]);
+      const byName = new Map<string, A.SDataField>();
+      for (const m of expr.fields) {
+        if (!A.isSDataField(m)) {
+          throw new StaticTypeError('Reactor specification only accepts field: value entries', m.l);
+        }
+        if (!allowedFields.has(m.name)) {
+          throw new StaticTypeError(`Unknown reactor configuration field '${m.name}'`, m.l);
+        }
+        if (byName.has(m.name)) {
+          throw new StaticTypeError(`Duplicate reactor configuration field '${m.name}'`, m.l);
+        }
+        byName.set(m.name, m);
+      }
+      const initField = byName.get('init');
+      if (!initField) {
+        throw new StaticTypeError("Reactor specification requires an 'init:' field", expr.l);
+      }
+      let expWTy: ITy | undefined = undefined;
+      if (expectedTy !== undefined) {
+        const de = deref(expectedTy);
+        if (de.tag === 'data' && de.adtId === reactorAdtId && de.args.length === 1) {
+          expWTy = de.args[0].ty;
+        }
+      }
+      const { iexpr: initIr, ty: rawInitTy } = inferExpr(initField.value, ctx, scope, level, expWTy);
+      const wTy: ITy =
+        expWTy !== undefined
+          ? expWTy
+          : deref(rawInitTy).tag === 'sing_str'
+            ? ityStr
+            : rawInitTy;
+      constrainSub(rawInitTy, wTy, initField.l);
+
+      const buildHandlerOpt = (fieldName: string, handlerTy: ITy): { ir: IExpr; optTy: ITy } => {
+        const optTy = makeAdtITy(optAdtId, [handlerTy]);
+        const f = byName.get(fieldName);
+        if (!f) {
+          const { iexpr: nIr } = inferGlobalRefExpr(noneRef, level, expr.l, [handlerTy]);
+          return { ir: nIr, optTy };
+        }
+        const { iexpr: hIr, ty: hInferred } = inferExpr(f.value, ctx, scope, level, handlerTy);
+        constrainSub(hInferred, handlerTy, f.value.l);
+        const { iexpr: someFnIr } = inferGlobalRefExpr(someRef, level, f.l, [handlerTy]);
+        return {
+          ir: {
+            tag: 'iapp',
+            fn: someFnIr,
+            fnParamTys: [handlerTy],
+            fnRetTy: optTy,
+            args: [hIr],
+            loc: f.l,
+          },
+          optTy,
+        };
+      };
+
+      const onTickOpt = buildHandlerOpt('on-tick', ityArrow([wTy], wTy));
+      const toDrawOpt = buildHandlerOpt('to-draw', ityArrow([wTy], imageITy));
+      const onKeyOpt = buildHandlerOpt('on-key', ityArrow([wTy, ityStr], wTy));
+      const onMouseOpt = buildHandlerOpt('on-mouse', ityArrow([wTy, ityNum, ityNum, ityStr], wTy));
+      const stopWhenOpt = buildHandlerOpt('stop-when', ityArrow([wTy], ityBool));
+
+      let secPerTickIr: IExpr;
+      const sptField = byName.get('seconds-per-tick');
+      if (sptField) {
+        const { iexpr: sIr, ty: sTy } = inferExpr(sptField.value, ctx, scope, level, ityNum);
+        constrainSub(sTy, ityNum, sptField.value.l);
+        secPerTickIr = sIr;
+      } else {
+        secPerTickIr = {
+          tag: 'ilit',
+          lit: { tag: 'num', val: { tag: 'exact', num: 1n, den: 28n } },
+          ty: tyNum,
+          loc: expr.l,
+        };
+      }
+
+      let closeWhenStopIr: IExpr;
+      const cwsField = byName.get('close-when-stop');
+      if (cwsField) {
+        const { iexpr: cIr, ty: cTy } = inferExpr(cwsField.value, ctx, scope, level, ityBool);
+        constrainSub(cTy, ityBool, cwsField.value.l);
+        closeWhenStopIr = cIr;
+      } else {
+        closeWhenStopIr = {
+          tag: 'ilit',
+          lit: { tag: 'bool', val: false },
+          ty: tyBool,
+          loc: expr.l,
+        };
+      }
+
+      let titleIr: IExpr;
+      const titleField = byName.get('title');
+      if (titleField) {
+        const { iexpr: tIr, ty: tTy } = inferExpr(titleField.value, ctx, scope, level, ityStr);
+        constrainSub(tTy, ityStr, titleField.value.l);
+        titleIr = tIr;
+      } else {
+        titleIr = {
+          tag: 'iascribe',
+          expr: {
+            tag: 'ilit',
+            lit: { tag: 'str', val: 'pyret-reactor' },
+            ty: tySingStr(colKeyLit('pyret-reactor')),
+            loc: expr.l,
+          },
+          targetTy: ityStr,
+          loc: expr.l,
+        };
+      }
+
+      const reactorTy = makeAdtITy(reactorAdtId, [wTy]);
+      const { iexpr: mkFnIr } = inferGlobalRefExpr(makeReactorRef, level, expr.l, [wTy]);
+      const paramTys: ITy[] = [
+        wTy,
+        onTickOpt.optTy,
+        ityNum,
+        toDrawOpt.optTy,
+        onKeyOpt.optTy,
+        onMouseOpt.optTy,
+        stopWhenOpt.optTy,
+        ityBool,
+        ityStr,
+      ];
+      return {
+        iexpr: {
+          tag: 'iapp',
+          fn: mkFnIr,
+          fnParamTys: paramTys,
+          fnRetTy: reactorTy,
+          args: [
+            initIr,
+            onTickOpt.ir,
+            secPerTickIr,
+            toDrawOpt.ir,
+            onKeyOpt.ir,
+            onMouseOpt.ir,
+            stopWhenOpt.ir,
+            closeWhenStopIr,
+            titleIr,
+          ],
+          loc: expr.l,
+        },
+        ty: reactorTy,
+      };
     }
     if (A.isSBracket(expr)) {
       const { iexpr: objIr, ty: objTy } = inferExpr(expr.obj, ctx, scope, level);
@@ -8679,7 +9440,8 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
             loc: explicitSan.loc,
           };
         } else {
-          const { iexpr: defSanIr } = inferGlobalRefExpr(defaultStrSanRef, level, h.l, [ityTop]);
+          const defSanArgs = defaultStrSanRef.kind === 'def' && defaultStrSanRef.scheme.binders.length > 0 ? [ityTop] : undefined;
+          const { iexpr: defSanIr } = inferGlobalRefExpr(defaultStrSanRef, level, h.l, defSanArgs);
           let cTy: ITy = ityStr;
           if (!A.isABlank(h.ann)) {
             const declTy = resolveAnn(h.ann, scope, level, ctx, false, true);
@@ -8846,43 +9608,114 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
           const frameNames = new Map<string, boolean>();
           for (let j = 0; j < br.args.length; j++) {
             const cb = br.args[j];
-            if (A.isSCasesBindRef(cb.fieldType)) {
-              throw new StaticTypeError('ref bindings in cases are not supported until Phase 4', cb.l);
+            const isFieldMut = meta.variantFieldMutable[varIdx][j];
+            const isPatRef = A.isSCasesBindRef(cb.fieldType);
+            if (isFieldMut && !isPatRef) {
+              throw new StaticTypeError(
+                `Mutable field '${vDecl.fields[j].name}' in variant '${br.name}' requires 'ref' in cases pattern`,
+                cb.l
+              );
+            }
+            if (!isFieldMut && isPatRef) {
+              throw new StaticTypeError(
+                `Immutable field '${vDecl.fields[j].name}' in variant '${br.name}' cannot use 'ref' in cases pattern`,
+                cb.l
+              );
             }
             const instFTy = substSkolemsITy(map, vFieldITys[j].ty);
-            resolvePatternType(cb.bind, scope, level, [...baseEntries, ...ctx], instFTy);
-            if (A.isSBind(cb.bind)) {
-              const nm = A.isSUnderscore(cb.bind.id) ? null : cb.bind.id.toname();
-              if (nm !== null) {
-                for (let k = 0; k < baseEntries.length; k++) {
-                  if (baseEntries[k].name === nm && !baseEntries[k].shadowedInFrame) {
-                    if (!cb.bind.shadows) {
-                      throw new StaticTypeError(`Duplicate pattern variable '${nm}' without shadow`, cb.bind.l);
-                    }
-                    baseEntries[k].shadowedInFrame = true;
-                  }
-                }
-                frameNames.set(nm, true);
-              }
-              baseEntries.push({
-                name: nm,
-                scheme: { binders: [], bodyTy: instFTy },
-                shadowedInFrame: false,
-              });
-            } else {
+            if (isFieldMut) {
+              const instElemTy = substSkolemsITy(map, meta.variantElemITys[varIdx][j].ty);
+              resolvePatternType(cb.bind, scope, level, [...baseEntries, ...ctx], instElemTy);
               baseEntries.push({
                 name: null,
                 scheme: { binders: [], bodyTy: instFTy },
                 shadowedInFrame: false,
               });
               const fieldSlot = j;
-              planDestructuringFromSlot(
-                cb.bind,
-                (added) => added + fieldSlot,
-                instFTy,
-                destructOps,
-                frameNames
-              );
+              if (A.isSBind(cb.bind)) {
+                const nm = A.isSUnderscore(cb.bind.id) ? null : cb.bind.id.toname();
+                if (nm !== null) {
+                  if (frameNames.has(nm) && !cb.bind.shadows) {
+                    throw new StaticTypeError(`Duplicate pattern variable '${nm}' without shadow`, cb.bind.l);
+                  }
+                  for (let k = 0; k < baseEntries.length; k++) {
+                    if (baseEntries[k].name === nm && !baseEntries[k].shadowedInFrame) {
+                      baseEntries[k].shadowedInFrame = true;
+                    }
+                  }
+                  frameNames.set(nm, true);
+                  const curAdded = destructOps.length;
+                  destructOps.push({
+                    slotName: nm,
+                    slotScheme: { binders: [], bodyTy: instElemTy },
+                    slotTy: instElemTy,
+                    buildVal: () => ({
+                      tag: 'ideref',
+                      ref: { tag: 'ibvar', idx: curAdded + fieldSlot, ty: instFTy, loc: cb.l },
+                      elemTy: instElemTy,
+                      loc: cb.l,
+                    }),
+                    loc: cb.l,
+                  });
+                }
+              } else {
+                const curAdded = destructOps.length;
+                const nestedBaseAdded = curAdded + 1;
+                destructOps.push({
+                  slotName: null,
+                  slotScheme: { binders: [], bodyTy: instElemTy },
+                  slotTy: instElemTy,
+                  buildVal: () => ({
+                    tag: 'ideref',
+                    ref: { tag: 'ibvar', idx: curAdded + fieldSlot, ty: instFTy, loc: cb.l },
+                    elemTy: instElemTy,
+                    loc: cb.l,
+                  }),
+                  loc: cb.l,
+                });
+                planDestructuringFromSlot(
+                  cb.bind,
+                  (laterAdded) => laterAdded - nestedBaseAdded,
+                  instElemTy,
+                  destructOps,
+                  frameNames
+                );
+              }
+            } else {
+              resolvePatternType(cb.bind, scope, level, [...baseEntries, ...ctx], instFTy);
+              if (A.isSBind(cb.bind)) {
+                const nm = A.isSUnderscore(cb.bind.id) ? null : cb.bind.id.toname();
+                if (nm !== null) {
+                  if (frameNames.has(nm) && !cb.bind.shadows) {
+                    throw new StaticTypeError(`Duplicate pattern variable '${nm}' without shadow`, cb.bind.l);
+                  }
+                  for (let k = 0; k < baseEntries.length; k++) {
+                    if (baseEntries[k].name === nm && !baseEntries[k].shadowedInFrame) {
+                      baseEntries[k].shadowedInFrame = true;
+                    }
+                  }
+                  frameNames.set(nm, true);
+                }
+                baseEntries.push({
+                  name: nm,
+                  scheme: { binders: [], bodyTy: instFTy },
+                  shadowedInFrame: false,
+                });
+              } else {
+                baseEntries.push({
+                  name: null,
+                  scheme: { binders: [], bodyTy: instFTy },
+                  shadowedInFrame: false,
+                });
+                const fieldSlot = j;
+                planDestructuringFromSlot(
+                  cb.bind,
+                  (added) => added + fieldSlot,
+                  instFTy,
+                  destructOps,
+                  frameNames
+                );
+              }
             }
           }
           const branchBaseCtx = [...baseEntries, ...ctx];
@@ -9197,6 +10030,57 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
         return inferExpr(new A.SApp(expr.l, expr.constructorVal, expr.values), ctx, scope, level, expectedTy);
       }
 
+      if (
+        A.isSId(ctorAst) &&
+        !A.isSUnderscore(ctorAst.id) &&
+        ctorAst.id.toname() === 'raw-array' &&
+        lookupLocal('raw-array', ctx) === undefined &&
+        !scope.values.has('raw-array')
+      ) {
+        return inferExpr(new A.SArray(expr.l, expr.values), ctx, scope, level, expectedTy);
+      }
+
+      if (isTroveExportedCtor(ctorAst, 'arrays', 'array', ctx, scope)) {
+        const rawArrAst = new A.SArray(expr.l, expr.values);
+        const desugaredArr = new A.SApp(
+          expr.l,
+          new A.SDot(expr.l, expr.constructorVal, 'make'),
+          [rawArrAst]
+        );
+        return inferExpr(desugaredArr, ctx, scope, level, expectedTy);
+      }
+
+      if (
+        isTroveExportedCtor(ctorAst, 'string-dict', 'string-dict', ctx, scope) ||
+        isTroveExportedCtor(ctorAst, 'string-dict', 'mutable-string-dict', ctx, scope) ||
+        isTroveExportedCtor(ctorAst, 'str-dict', 'string-dict', ctx, scope) ||
+        isTroveExportedCtor(ctorAst, 'str-dict', 'mutable-string-dict', ctx, scope)
+      ) {
+        if (expr.values.length % 2 !== 0) {
+          throw new StaticTypeError(
+            'String dictionary constructor requires an even number of alternating key and value arguments',
+            expr.l
+          );
+        }
+        ensureListAdtId(expr.l);
+        const pairTuples: A.Expr[] = [];
+        for (let i = 0; i < expr.values.length; i += 2) {
+          pairTuples.push(new A.STuple(expr.values[i].l, [expr.values[i], expr.values[i + 1]]));
+        }
+        const pairsListAst = new A.SConstruct(
+          expr.l,
+          new A.SConstructNormal(),
+          new A.SId(expr.l, new A.SName(expr.l, 'list')),
+          pairTuples
+        );
+        const desugaredDict = new A.SApp(
+          expr.l,
+          new A.SDot(expr.l, expr.constructorVal, 'make'),
+          [pairsListAst]
+        );
+        return inferExpr(desugaredDict, ctx, scope, level, expectedTy);
+      }
+
       if (expr.values.length <= 5) {
         const makeField = `make${expr.values.length}`;
         const desugared = new A.SApp(
@@ -9290,7 +10174,38 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
       const letWrappers: { slotTy: ITy; valIr: IExpr; loc: Loc }[] = [];
       for (const b of expr.binds) {
         if (A.isSVarBind(b)) {
-          throw new StaticTypeError('Mutable var bindings are not supported until Phase 4', b.l);
+          if (!A.isSBind(b.b)) {
+            throw new StaticTypeError('Mutable var binding cannot be a tuple pattern', b.b.l);
+          }
+          const nm = A.isSUnderscore(b.b.id) ? null : b.b.id.toname();
+          const hasAnn = !A.isABlank(b.b.ann);
+          let elemTy = hasAnn ? resolveAnn(b.b.ann, scope, level, curCtx, false, true) : freshUVar(level);
+          const { iexpr: initIr, ty: initTy } = inferExpr(
+            b.value,
+            curCtx,
+            scope,
+            level,
+            hasAnn && !hasActiveUVar(elemTy) ? elemTy : undefined
+          );
+          if (!hasAnn && deref(initTy).tag === 'sing_str') {
+            elemTy = ityStr;
+          }
+          constrainSub(initTy, elemTy, b.l);
+          letWrappers.push({
+            slotTy: ityRef(elemTy),
+            valIr: { tag: 'ialloc_ref', elemTy, init: initIr, loc: b.l },
+            loc: b.l,
+          });
+          curCtx = [
+            {
+              name: nm,
+              scheme: { binders: [], bodyTy: elemTy },
+              refKind: 'var',
+              shadowedInFrame: false,
+            },
+            ...curCtx,
+          ];
+          continue;
         }
         if (A.isSBind(b.b)) {
           const nm = A.isSUnderscore(b.b.id) ? null : b.b.id.toname();
@@ -9973,6 +10888,96 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
           ty: tyToITy(retFnTy),
         };
       }
+      case 'poly-store': {
+        switch (entry.op) {
+          case 'ref-get': {
+            if (args.length !== 1) {
+              throw new StaticTypeError(`Builtin 'ref-get' expects 1 argument, got ${args.length}`, loc);
+            }
+            const elemTy = freshUVar(level);
+            const expRefTy = ityRef(elemTy);
+            const { iexpr: rIr, ty: rTy } = inferExpr(args[0], ctx, scope, level, expRefTy);
+            constrainSub(rTy, expRefTy, args[0].l);
+            return {
+              iexpr: { tag: 'ideref', ref: rIr, elemTy, loc },
+              ty: elemTy,
+            };
+          }
+          case 'ref-set': {
+            if (args.length !== 2) {
+              throw new StaticTypeError(`Builtin 'ref-set' expects 2 arguments, got ${args.length}`, loc);
+            }
+            const elemTy = freshUVar(level);
+            const expRefTy = ityRef(elemTy);
+            const { iexpr: rIr, ty: rTy } = inferExpr(args[0], ctx, scope, level, expRefTy);
+            constrainSub(rTy, expRefTy, args[0].l);
+            const { iexpr: vIr, ty: vTy } = inferExpr(args[1], ctx, scope, level, elemTy);
+            constrainSub(vTy, elemTy, args[1].l);
+            return {
+              iexpr: { tag: 'iset_ref', ref: rIr, elemTy, val: vIr, loc },
+              ty: ityNothing,
+            };
+          }
+          case 'raw-array-of': {
+            if (args.length !== 2) {
+              throw new StaticTypeError(`Builtin 'raw-array-of' expects 2 arguments, got ${args.length}`, loc);
+            }
+            const { iexpr: initIr, ty: initTy } = inferExpr(args[0], ctx, scope, level);
+            const elemTy = deref(initTy).tag === 'sing_str' ? ityStr : initTy;
+            const { iexpr: cntIr, ty: cntTy } = inferExpr(args[1], ctx, scope, level, ityNum);
+            constrainSub(cntTy, ityNum, args[1].l);
+            return {
+              iexpr: { tag: 'iraw_array_of', elemTy, init: initIr, count: cntIr, loc },
+              ty: ityRawArray(elemTy),
+            };
+          }
+          case 'raw-array-get': {
+            if (args.length !== 2) {
+              throw new StaticTypeError(`Builtin 'raw-array-get' expects 2 arguments, got ${args.length}`, loc);
+            }
+            const elemTy = freshUVar(level);
+            const expArrTy = ityRawArray(elemTy);
+            const { iexpr: aIr, ty: aTy } = inferExpr(args[0], ctx, scope, level, expArrTy);
+            constrainSub(aTy, expArrTy, args[0].l);
+            const { iexpr: iIr, ty: iTy } = inferExpr(args[1], ctx, scope, level, ityNum);
+            constrainSub(iTy, ityNum, args[1].l);
+            return {
+              iexpr: { tag: 'iraw_array_get', arr: aIr, elemTy, idx: iIr, loc },
+              ty: elemTy,
+            };
+          }
+          case 'raw-array-set': {
+            if (args.length !== 3) {
+              throw new StaticTypeError(`Builtin 'raw-array-set' expects 3 arguments, got ${args.length}`, loc);
+            }
+            const elemTy = freshUVar(level);
+            const expArrTy = ityRawArray(elemTy);
+            const { iexpr: aIr, ty: aTy } = inferExpr(args[0], ctx, scope, level, expArrTy);
+            constrainSub(aTy, expArrTy, args[0].l);
+            const { iexpr: iIr, ty: iTy } = inferExpr(args[1], ctx, scope, level, ityNum);
+            constrainSub(iTy, ityNum, args[1].l);
+            const { iexpr: vIr, ty: vTy } = inferExpr(args[2], ctx, scope, level, elemTy);
+            constrainSub(vTy, elemTy, args[2].l);
+            return {
+              iexpr: { tag: 'iraw_array_set', arr: aIr, elemTy, idx: iIr, val: vIr, loc },
+              ty: expArrTy,
+            };
+          }
+          case 'raw-array-length': {
+            if (args.length !== 1) {
+              throw new StaticTypeError(`Builtin 'raw-array-length' expects 1 argument, got ${args.length}`, loc);
+            }
+            const elemTy = freshUVar(level);
+            const expArrTy = ityRawArray(elemTy);
+            const { iexpr: aIr, ty: aTy } = inferExpr(args[0], ctx, scope, level, expArrTy);
+            constrainSub(aTy, expArrTy, args[0].l);
+            return {
+              iexpr: { tag: 'iraw_array_len', arr: aIr, elemTy, loc },
+              ty: ityNum,
+            };
+          }
+        }
+      }
     }
   }
 
@@ -10033,155 +11038,168 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
     return idx;
   }
 
-  function elaborateSData(
-    stmt: A.SData,
+  function elaborateSDataGroup(
+    groupDatas: readonly A.SData[],
     scope: ScopeEnv,
     level: number,
     ctx: readonly LocalEntry[],
     localModuleExports?: ModuleExports
   ): void {
-    if (stmt.mixins.length > 0) {
-      throw new StaticTypeError('data deriving/mixins are not supported in Phase 3', stmt.l);
-    }
-    if (stmt._check !== undefined) {
-      throw new StaticTypeError('where: blocks on data are not supported in Phase 3', stmt._checkLoc ?? stmt.l);
-    }
-    const adtId = adts.length;
-    const { nextScope: adtScope, paramIds: adtParamIds } = withTypeParams(stmt.params, scope);
-    const k = adtParamIds.length;
-    const meta: AdtMeta = {
-      adtId,
-      name: stmt.name,
-      paramIds: adtParamIds,
-      variances: new Array(k).fill('bivar'),
-      variants: [],
-      variantFieldITys: [],
-      methods: new Map(),
-      isAdtDefIdx: -1,
-      variantCtorDefIdxs: [],
-      variantPredDefIdxs: [],
-    };
-    adts.push(meta);
-    scope.types.set(stmt.name, { kind: 'adt', adtId });
-    if (localModuleExports) {
-      localModuleExports.types.set(stmt.name, { kind: 'adt', adtId });
-      localModuleExports.adts.set(stmt.name, adtId);
-    }
-
-    const isAdtName = A.makeCheckerName(stmt.name);
-    const isAdtIdx = addExactDef(
-      isAdtName,
-      tyArrow([tyTop], tyBool),
-      {
-        tag: 'lam',
-        params: [tyTop],
-        body: { tag: 'is-adt', adtId, expr: { tag: 'bvar', idx: 0, loc: stmt.l }, loc: stmt.l },
-        loc: stmt.l,
-      },
-      [],
-      ityArrow([ityTop], ityBool),
-      stmt.l
-    );
-    meta.isAdtDefIdx = isAdtIdx;
-    const isAdtRef: GlobalValRef = {
-      kind: 'def',
-      defIdx: isAdtIdx,
-      scheme: pendingDefs[isAdtIdx].scheme,
-    };
-    scope.values.set(isAdtName, isAdtRef);
-    if (localModuleExports) localModuleExports.values.set(isAdtName, isAdtRef);
-
-    const seenVariants = new Set<string>();
-    const rawVariantFieldTysForVariance: Ty[] = [];
-
-    for (let vIdx = 0; vIdx < stmt.variants.length; vIdx++) {
-      const v = stmt.variants[vIdx];
-      if (seenVariants.has(v.name)) {
-        throw new StaticTypeError(`Duplicate variant '${v.name}' in data '${stmt.name}'`, v.l);
+    const entries = groupDatas.map((stmt) => {
+      if (stmt.mixins.length > 0) {
+        throw new StaticTypeError('data deriving/mixins are not supported in Phase 3', stmt.l);
       }
-      seenVariants.add(v.name);
-      const isPredName = A.makeCheckerName(v.name);
-      const predIdx = addExactDef(
-        isPredName,
+      if (stmt._check !== undefined) {
+        throw new StaticTypeError('where: blocks on data are not supported in Phase 3', stmt._checkLoc ?? stmt.l);
+      }
+      const adtId = adts.length;
+      const { nextScope: adtScope, paramIds: adtParamIds } = withTypeParams(stmt.params, scope);
+      const k = adtParamIds.length;
+      const meta: AdtMeta = {
+        adtId,
+        name: stmt.name,
+        paramIds: adtParamIds,
+        variances: new Array(k).fill('bivar'),
+        variants: [],
+        variantFieldITys: [],
+        variantElemITys: [],
+        variantFieldMutable: [],
+        methods: new Map(),
+        isAdtDefIdx: -1,
+        variantCtorDefIdxs: [],
+        variantPredDefIdxs: [],
+      };
+      adts.push(meta);
+      scope.types.set(stmt.name, { kind: 'adt', adtId });
+      if (localModuleExports) {
+        localModuleExports.types.set(stmt.name, { kind: 'adt', adtId });
+        localModuleExports.adts.set(stmt.name, adtId);
+      }
+      const isAdtName = A.makeCheckerName(stmt.name);
+      const isAdtIdx = addExactDef(
+        isAdtName,
         tyArrow([tyTop], tyBool),
         {
           tag: 'lam',
           params: [tyTop],
-          body: {
-            tag: 'is-variant',
-            adtId,
-            varIdx: vIdx,
-            expr: { tag: 'bvar', idx: 0, loc: v.l },
-            loc: v.l,
-          },
-          loc: v.l,
+          body: { tag: 'is-adt', adtId, expr: { tag: 'bvar', idx: 0, loc: stmt.l }, loc: stmt.l },
+          loc: stmt.l,
         },
         [],
         ityArrow([ityTop], ityBool),
-        v.l
+        stmt.l
       );
-      meta.variantPredDefIdxs.push(predIdx);
-      const predRef: GlobalValRef = {
+      meta.isAdtDefIdx = isAdtIdx;
+      const isAdtRef: GlobalValRef = {
         kind: 'def',
-        defIdx: predIdx,
-        scheme: pendingDefs[predIdx].scheme,
+        defIdx: isAdtIdx,
+        scheme: pendingDefs[isAdtIdx].scheme,
       };
-      scope.values.set(isPredName, predRef);
-      if (localModuleExports) localModuleExports.values.set(isPredName, predRef);
-    }
+      scope.values.set(isAdtName, isAdtRef);
+      if (localModuleExports) localModuleExports.values.set(isAdtName, isAdtRef);
+      return {
+        stmt,
+        adtId,
+        adtScope,
+        adtParamIds,
+        k,
+        meta,
+        rawVariantFieldTysForVariance: [] as Ty[],
+        rawVariantElemConcreteTys: [] as Ty[][],
+      };
+    });
 
-    for (let vIdx = 0; vIdx < stmt.variants.length; vIdx++) {
-      const v = stmt.variants[vIdx];
-      if (A.isSSingletonVariant(v)) {
-        meta.variantFieldITys.push([]);
-        meta.variants.push({ name: v.name, isSingleton: true, fields: [] });
-      } else {
-        const seenFields = new Set<string>();
-        const fieldITys: IRecordField[] = [];
-        const fieldConcrete: RecordFieldTy[] = [];
-        for (const m of v.members) {
-          if (A.isSMutable(m.memberType)) {
-            throw new StaticTypeError('Mutable ref fields in data are not supported until Phase 4', m.l);
-          }
-          if (!A.isSBind(m.bind) || A.isSUnderscore(m.bind.id)) {
-            throw new StaticTypeError(`Variant '${v.name}' fields must be named identifiers`, m.l);
-          }
-          const fnm = m.bind.id.toname();
-          if (seenFields.has(fnm)) {
-            throw new StaticTypeError(`Duplicate field '${fnm}' in variant '${v.name}'`, m.l);
-          }
-          seenFields.add(fnm);
-          const fITy = A.isABlank(m.bind.ann)
-            ? ityTop
-            : resolveAnn(m.bind.ann, adtScope, level, ctx, false, false);
-          fieldITys.push({ name: fnm, ty: fITy });
-          const fConcrete = zonkTy(fITy, { ...EMPTY_ZONK_STACKS, ty: adtParamIds });
-          if (!noSurfaceMeth(fConcrete)) {
-            throw new StaticTypeError('Bare method types cannot appear directly in ADT variant fields', m.l);
-          }
-          fieldConcrete.push({ name: fnm, ty: fConcrete });
-          rawVariantFieldTysForVariance.push(fConcrete);
+    for (const ent of entries) {
+      const { stmt, adtId, adtScope, adtParamIds, meta, rawVariantFieldTysForVariance, rawVariantElemConcreteTys } = ent;
+      const seenVariants = new Set<string>();
+      for (let vIdx = 0; vIdx < stmt.variants.length; vIdx++) {
+        const v = stmt.variants[vIdx];
+        if (seenVariants.has(v.name)) {
+          throw new StaticTypeError(`Duplicate variant '${v.name}' in data '${stmt.name}'`, v.l);
         }
-        meta.variantFieldITys.push(fieldITys);
-        meta.variants.push({ name: v.name, isSingleton: false, fields: fieldConcrete });
+        seenVariants.add(v.name);
+        const isPredName = A.makeCheckerName(v.name);
+        const predIdx = addExactDef(
+          isPredName,
+          tyArrow([tyTop], tyBool),
+          {
+            tag: 'lam',
+            params: [tyTop],
+            body: {
+              tag: 'is-variant',
+              adtId,
+              varIdx: vIdx,
+              expr: { tag: 'bvar', idx: 0, loc: v.l },
+              loc: v.l,
+            },
+            loc: v.l,
+          },
+          [],
+          ityArrow([ityTop], ityBool),
+          v.l
+        );
+        meta.variantPredDefIdxs.push(predIdx);
+        const predRef: GlobalValRef = {
+          kind: 'def',
+          defIdx: predIdx,
+          scheme: pendingDefs[predIdx].scheme,
+        };
+        scope.values.set(isPredName, predRef);
+        if (localModuleExports) localModuleExports.values.set(isPredName, predRef);
+      }
+
+      for (let vIdx = 0; vIdx < stmt.variants.length; vIdx++) {
+        const v = stmt.variants[vIdx];
+        if (A.isSSingletonVariant(v)) {
+          meta.variantFieldITys.push([]);
+          meta.variantElemITys.push([]);
+          meta.variantFieldMutable.push([]);
+          rawVariantElemConcreteTys.push([]);
+          meta.variants.push({ name: v.name, isSingleton: true, fields: [] });
+        } else {
+          const seenFields = new Set<string>();
+          const fieldITys: IRecordField[] = [];
+          const elemITys: IRecordField[] = [];
+          const fieldMuts: boolean[] = [];
+          const elemConcretes: Ty[] = [];
+          const fieldConcrete: RecordFieldTy[] = [];
+          for (const m of v.members) {
+            const isMut = A.isSMutable(m.memberType);
+            if (!A.isSBind(m.bind) || A.isSUnderscore(m.bind.id)) {
+              throw new StaticTypeError(`Variant '${v.name}' fields must be named identifiers`, m.l);
+            }
+            const fnm = m.bind.id.toname();
+            if (seenFields.has(fnm)) {
+              throw new StaticTypeError(`Duplicate field '${fnm}' in variant '${v.name}'`, m.l);
+            }
+            seenFields.add(fnm);
+            const elemITy = A.isABlank(m.bind.ann)
+              ? ityTop
+              : resolveAnn(m.bind.ann, adtScope, level, ctx, false, false);
+            const storedITy = isMut ? ityRef(elemITy) : elemITy;
+            elemITys.push({ name: fnm, ty: elemITy });
+            fieldITys.push({ name: fnm, ty: storedITy });
+            fieldMuts.push(isMut);
+            const elemConcrete = zonkTy(elemITy, { ...EMPTY_ZONK_STACKS, ty: adtParamIds });
+            if (!noSurfaceMeth(elemConcrete)) {
+              throw new StaticTypeError('Bare method types cannot appear directly in ADT variant fields', m.l);
+            }
+            const storedConcrete = isMut ? tyRef(elemConcrete) : elemConcrete;
+            elemConcretes.push(elemConcrete);
+            fieldConcrete.push({ name: fnm, ty: storedConcrete });
+            rawVariantFieldTysForVariance.push(storedConcrete);
+          }
+          meta.variantFieldITys.push(fieldITys);
+          meta.variantElemITys.push(elemITys);
+          meta.variantFieldMutable.push(fieldMuts);
+          rawVariantElemConcreteTys.push(elemConcretes);
+          meta.variants.push({ name: v.name, isSingleton: false, fields: fieldConcrete });
+        }
       }
     }
 
-    const knownAdtDecls: AdtDecl[] = adts.map((am) => ({
-      name: am.name,
-      variances: am.variances,
-      variants: am.variants,
-    }));
-    const computedVars = computeAdtVariances(adtId, k, rawVariantFieldTysForVariance, knownAdtDecls);
-    meta.variances = computedVars;
-
-    const updateRecursiveSchemaVariance = (s: Schema): Schema => ({
-      entries: s.entries.map((e) => ({ key: e.key, ty: updateRecursiveAdtVariance(e.ty) })),
-      tail: s.tail.tag === 'slush' ? { tag: 'slush', ty: updateRecursiveAdtVariance(s.tail.ty) } : s.tail,
-      ordered: s.ordered,
-    });
-
-    const updateRecursiveAdtVariance = (t: Ty): Ty => {
+    const groupIds = new Set<number>(entries.map((e) => e.adtId));
+    const refreshGroupVariancesInTy = (t: Ty): Ty => {
       switch (t.tag) {
         case 'num':
         case 'str':
@@ -10193,437 +11211,488 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
         case 'tvar':
           return t;
         case 'arrow':
-          return tyArrow(t.params.map(updateRecursiveAdtVariance), updateRecursiveAdtVariance(t.ret));
+          return tyArrow(t.params.map(refreshGroupVariancesInTy), refreshGroupVariancesInTy(t.ret));
         case 'meth':
           return tyMeth(
-            updateRecursiveAdtVariance(t.selfTy),
-            t.params.map(updateRecursiveAdtVariance),
-            updateRecursiveAdtVariance(t.ret)
+            refreshGroupVariancesInTy(t.selfTy),
+            t.params.map(refreshGroupVariancesInTy),
+            refreshGroupVariancesInTy(t.ret)
           );
         case 'forall':
-          return tyForall(updateRecursiveAdtVariance(t.body));
+          return tyForall(refreshGroupVariancesInTy(t.body));
         case 'forall-key':
-          return tyForallKey(t.avoid, updateRecursiveAdtVariance(t.body));
+          return tyForallKey(t.avoid, refreshGroupVariancesInTy(t.body));
         case 'forall-row':
-          return tyForallRow(t.avoid, updateRecursiveAdtVariance(t.body));
+          return tyForallRow(t.avoid, refreshGroupVariancesInTy(t.body));
         case 'mu':
-          return tyMu(updateRecursiveAdtVariance(t.body));
+          return tyMu(refreshGroupVariancesInTy(t.body));
         case 'tuple':
-          return tyTuple(t.elems.map(updateRecursiveAdtVariance));
+          return tyTuple(t.elems.map(refreshGroupVariancesInTy));
         case 'record':
-          return tyRecord(t.fields.map((f) => ({ name: f.name, ty: updateRecursiveAdtVariance(f.ty) })));
+          return tyRecord(t.fields.map((f) => ({ name: f.name, ty: refreshGroupVariancesInTy(f.ty) })));
         case 'open-rec':
-          return tyOpenRec(updateRecursiveSchemaVariance(t.schema));
+          return tyOpenRec(refreshGroupVariancesInSchema(t.schema));
         case 'table':
-          return tyTable(updateRecursiveSchemaVariance(t.schema));
+          return tyTable(refreshGroupVariancesInSchema(t.schema));
         case 'row':
-          return tyRow(updateRecursiveSchemaVariance(t.schema));
+          return tyRow(refreshGroupVariancesInSchema(t.schema));
+        case 'ref':
+          return tyRef(refreshGroupVariancesInTy(t.ty));
+        case 'raw-array':
+          return tyRawArray(refreshGroupVariancesInTy(t.ty));
         case 'union':
-          return tyUnion(updateRecursiveAdtVariance(t.left), updateRecursiveAdtVariance(t.right));
+          return tyUnion(refreshGroupVariancesInTy(t.left), refreshGroupVariancesInTy(t.right));
         case 'data':
           return tyData(
             t.adtId,
             t.args.map((a, idx) => ({
-              variance: t.adtId === adtId ? computedVars[idx] : a.variance,
-              ty: updateRecursiveAdtVariance(a.ty),
+              variance: groupIds.has(t.adtId) ? adts[t.adtId].variances[idx] : a.variance,
+              ty: refreshGroupVariancesInTy(a.ty),
             }))
           );
       }
     };
-
-    const updateRecursiveISchemaVariance = (s0: ISchema): ISchema => {
-      const s = normalizeISchema(s0);
-      return {
-        entries: s.entries.map((e) => ({ key: e.key, ty: updateRecursiveITyVariance(e.ty) })),
-        tail: s.tail.tag === 'slush' ? { tag: 'slush', ty: updateRecursiveITyVariance(s.tail.ty) } : s.tail,
-        ordered: s.ordered,
-      };
-    };
-
-    const updateRecursiveITyVariance = (t: ITy): ITy => {
+    const refreshGroupVariancesInSchema = (s: Schema): Schema => ({
+      entries: s.entries.map((e) => ({ key: e.key, ty: refreshGroupVariancesInTy(e.ty) })),
+      tail: s.tail.tag === 'slush' ? { tag: 'slush', ty: refreshGroupVariancesInTy(s.tail.ty) } : s.tail,
+      ordered: s.ordered,
+    });
+    const refreshGroupVariancesInITy = (t: ITy): ITy => {
       const d = deref(t);
       switch (d.tag) {
         case 'data':
           return ityData(
             d.adtId,
             d.args.map((a, idx) => ({
-              variance: d.adtId === adtId ? computedVars[idx] : a.variance,
-              ty: updateRecursiveITyVariance(a.ty),
+              variance: groupIds.has(d.adtId) ? adts[d.adtId].variances[idx] : a.variance,
+              ty: refreshGroupVariancesInITy(a.ty),
             }))
           );
         case 'arrow':
-          return ityArrow(d.params.map(updateRecursiveITyVariance), updateRecursiveITyVariance(d.ret));
+          return ityArrow(d.params.map(refreshGroupVariancesInITy), refreshGroupVariancesInITy(d.ret));
         case 'meth':
           return ityMeth(
-            updateRecursiveITyVariance(d.selfTy),
-            d.params.map(updateRecursiveITyVariance),
-            updateRecursiveITyVariance(d.ret)
+            refreshGroupVariancesInITy(d.selfTy),
+            d.params.map(refreshGroupVariancesInITy),
+            refreshGroupVariancesInITy(d.ret)
           );
         case 'forall_skolem':
-          return { tag: 'forall_skolem', paramId: d.paramId, body: updateRecursiveITyVariance(d.body) };
+          return { tag: 'forall_skolem', paramId: d.paramId, body: refreshGroupVariancesInITy(d.body) };
         case 'forall_db':
-          return { tag: 'forall_db', body: updateRecursiveITyVariance(d.body) };
+          return { tag: 'forall_db', body: refreshGroupVariancesInITy(d.body) };
         case 'forall_key_skolem':
-          return { tag: 'forall_key_skolem', paramId: d.paramId, avoid: d.avoid, body: updateRecursiveITyVariance(d.body) };
+          return { tag: 'forall_key_skolem', paramId: d.paramId, avoid: d.avoid, body: refreshGroupVariancesInITy(d.body) };
         case 'forall_key_db':
-          return { tag: 'forall_key_db', avoid: d.avoid, body: updateRecursiveITyVariance(d.body) };
+          return { tag: 'forall_key_db', avoid: d.avoid, body: refreshGroupVariancesInITy(d.body) };
         case 'forall_row_skolem':
-          return { tag: 'forall_row_skolem', paramId: d.paramId, avoid: d.avoid, body: updateRecursiveITyVariance(d.body) };
+          return { tag: 'forall_row_skolem', paramId: d.paramId, avoid: d.avoid, body: refreshGroupVariancesInITy(d.body) };
         case 'forall_row_db':
-          return { tag: 'forall_row_db', avoid: d.avoid, body: updateRecursiveITyVariance(d.body) };
+          return { tag: 'forall_row_db', avoid: d.avoid, body: refreshGroupVariancesInITy(d.body) };
         case 'mu_db':
-          return { tag: 'mu_db', body: updateRecursiveITyVariance(d.body) };
+          return { tag: 'mu_db', body: refreshGroupVariancesInITy(d.body) };
         case 'tuple':
-          return ityTuple(d.elems.map(updateRecursiveITyVariance));
+          return ityTuple(d.elems.map(refreshGroupVariancesInITy));
         case 'record':
-          return ityRecord(d.fields.map((f) => ({ name: f.name, ty: updateRecursiveITyVariance(f.ty) })));
+          return ityRecord(d.fields.map((f) => ({ name: f.name, ty: refreshGroupVariancesInITy(f.ty) })));
         case 'open_rec':
-          return ityOpenRec(updateRecursiveISchemaVariance(d.schema));
+          return ityOpenRec(refreshGroupVariancesInISchema(d.schema));
         case 'table':
-          return ityTable(updateRecursiveISchemaVariance(d.schema));
+          return ityTable(refreshGroupVariancesInISchema(d.schema));
         case 'row':
-          return ityRow(updateRecursiveISchemaVariance(d.schema));
+          return ityRow(refreshGroupVariancesInISchema(d.schema));
+        case 'ref':
+          return ityRef(refreshGroupVariancesInITy(d.ty));
+        case 'raw_array':
+          return ityRawArray(refreshGroupVariancesInITy(d.ty));
         case 'union':
-          return ityUnion(updateRecursiveITyVariance(d.left), updateRecursiveITyVariance(d.right));
+          return ityUnion(refreshGroupVariancesInITy(d.left), refreshGroupVariancesInITy(d.right));
         default:
           return d;
       }
     };
+    const refreshGroupVariancesInISchema = (s0: ISchema): ISchema => {
+      const s = normalizeISchema(s0);
+      return {
+        entries: s.entries.map((e) => ({ key: e.key, ty: refreshGroupVariancesInITy(e.ty) })),
+        tail: s.tail.tag === 'slush' ? { tag: 'slush', ty: refreshGroupVariancesInITy(s.tail.ty) } : s.tail,
+        ordered: s.ordered,
+      };
+    };
 
-    meta.variants = meta.variants.map((vd) => ({
-      name: vd.name,
-      isSingleton: vd.isSingleton,
-      fields: vd.fields.map((f) => ({ name: f.name, ty: updateRecursiveAdtVariance(f.ty) })),
-    }));
-    meta.variantFieldITys = meta.variantFieldITys.map((vfs) =>
-      vfs.map((f) => ({ name: f.name, ty: updateRecursiveITyVariance(f.ty) }))
-    );
+    for (let pass = 0; pass < entries.length + 1; pass++) {
+      for (const ent of entries) {
+        const knownAdtDecls: AdtDecl[] = adts.map((am) => ({
+          name: am.name,
+          variances: am.variances,
+          variants: am.variants,
+        }));
+        const refreshedFields = ent.rawVariantFieldTysForVariance.map(refreshGroupVariancesInTy);
+        ent.meta.variances = computeAdtVariances(ent.adtId, ent.k, refreshedFields, knownAdtDecls);
+      }
+    }
 
-    const adtSkolems: ITy[] = adtParamIds.map((pid, idx) => ({
-      tag: 'skolem',
-      id: pid,
-      name: stmt.params[idx].toname(),
-    }));
-    const selfAdtITy = makeAdtITy(adtId, adtSkolems);
+    const methodPhases: (() => void)[] = [];
 
-    const ctorTyArgsInForall = Array.from({ length: k }, (_, i) => tyVar(k - 1 - i));
-    const ctorDataTyInForall = tyData(
-      adtId,
-      computedVars.map((vr, i) => ({ variance: vr, ty: ctorTyArgsInForall[i] }))
-    );
+    for (const ent of entries) {
+      const { stmt, adtId, adtScope, adtParamIds, k, meta, rawVariantElemConcreteTys } = ent;
+      const computedVars = meta.variances;
+      meta.variants = meta.variants.map((vd) => ({
+        name: vd.name,
+        isSingleton: vd.isSingleton,
+        fields: vd.fields.map((f) => ({ name: f.name, ty: refreshGroupVariancesInTy(f.ty) })),
+      }));
+      meta.variantFieldITys = meta.variantFieldITys.map((vfs) =>
+        vfs.map((f) => ({ name: f.name, ty: refreshGroupVariancesInITy(f.ty) }))
+      );
+      meta.variantElemITys = meta.variantElemITys.map((vfs) =>
+        vfs.map((f) => ({ name: f.name, ty: refreshGroupVariancesInITy(f.ty) }))
+      );
+      const updatedVariantElemConcreteTys: Ty[][] = rawVariantElemConcreteTys.map((ec) =>
+        ec.map((t) => refreshGroupVariancesInTy(t))
+      );
 
-    for (let vIdx = 0; vIdx < stmt.variants.length; vIdx++) {
-      const vd = meta.variants[vIdx];
-      const vfITys = meta.variantFieldITys[vIdx];
-      const vAst = stmt.variants[vIdx];
-      let ctorExpr: Expr;
-      let ctorTy: Ty;
-      let ctorBodyITy: ITy;
+      const adtSkolems: ITy[] = adtParamIds.map((pid, idx) => ({
+        tag: 'skolem',
+        id: pid,
+        name: stmt.params[idx].toname(),
+      }));
+      const selfAdtITy = makeAdtITy(adtId, adtSkolems);
 
-      if (vd.isSingleton) {
-        let inner: Expr = {
-          tag: 'adt-ctor',
-          adtId,
-          varIdx: vIdx,
-          tyArgs: ctorTyArgsInForall,
-          allocId: 0,
-          args: [],
-          loc: vAst.l,
-        };
-        for (let i = 0; i < k; i++) {
-          inner = { tag: 'ty-lam', body: inner, loc: vAst.l };
-        }
-        ctorExpr = inner;
-        ctorTy = wrapForall(k, ctorDataTyInForall);
-        ctorBodyITy = selfAdtITy;
-      } else {
-        const instFieldTys = vd.fields.map((f) => substTyList(ctorTyArgsInForall, f.ty));
-        const bvarArgs: Expr[] = instFieldTys.map((_, i) => ({ tag: 'bvar', idx: i, loc: vAst.l }));
-        let inner: Expr = {
-          tag: 'lam',
-          params: instFieldTys,
-          body: {
+      const ctorTyArgsInForall = Array.from({ length: k }, (_, i) => tyVar(k - 1 - i));
+      const ctorDataTyInForall = tyData(
+        adtId,
+        computedVars.map((vr, i) => ({ variance: vr, ty: ctorTyArgsInForall[i] }))
+      );
+
+      for (let vIdx = 0; vIdx < stmt.variants.length; vIdx++) {
+        const vd = meta.variants[vIdx];
+        const vAst = stmt.variants[vIdx];
+        let ctorExpr: Expr;
+        let ctorTy: Ty;
+        let ctorBodyITy: ITy;
+
+        if (vd.isSingleton) {
+          let inner: Expr = {
             tag: 'adt-ctor',
             adtId,
             varIdx: vIdx,
             tyArgs: ctorTyArgsInForall,
-            allocId: undefined,
-            args: bvarArgs,
+            allocId: 0,
+            args: [],
             loc: vAst.l,
-          },
-          loc: vAst.l,
-        };
-        for (let i = 0; i < k; i++) {
-          inner = { tag: 'ty-lam', body: inner, loc: vAst.l };
+          };
+          for (let i = 0; i < k; i++) {
+            inner = { tag: 'ty-lam', body: inner, loc: vAst.l };
+          }
+          ctorExpr = inner;
+          ctorTy = wrapForall(k, ctorDataTyInForall);
+          ctorBodyITy = selfAdtITy;
+        } else {
+          const vfElemITys = meta.variantElemITys[vIdx];
+          const vfMuts = meta.variantFieldMutable[vIdx];
+          const instParamTys = updatedVariantElemConcreteTys[vIdx].map((t) => substTyList(ctorTyArgsInForall, t));
+          const ctorArgs: Expr[] = instParamTys.map((pTy, i) =>
+            vfMuts[i]
+              ? {
+                  tag: 'alloc-ref',
+                  ty: pTy,
+                  init: { tag: 'bvar', idx: i, loc: vAst.l },
+                  loc: vAst.l,
+                }
+              : { tag: 'bvar', idx: i, loc: vAst.l }
+          );
+          let inner: Expr = {
+            tag: 'lam',
+            params: instParamTys,
+            body: {
+              tag: 'adt-ctor',
+              adtId,
+              varIdx: vIdx,
+              tyArgs: ctorTyArgsInForall,
+              allocId: undefined,
+              args: ctorArgs,
+              loc: vAst.l,
+            },
+            loc: vAst.l,
+          };
+          for (let i = 0; i < k; i++) {
+            inner = { tag: 'ty-lam', body: inner, loc: vAst.l };
+          }
+          ctorExpr = inner;
+          ctorTy = wrapForall(k, tyArrow(instParamTys, ctorDataTyInForall));
+          ctorBodyITy = ityArrow(vfElemITys.map((f) => f.ty), selfAdtITy);
         }
-        ctorExpr = inner;
-        ctorTy = wrapForall(k, tyArrow(instFieldTys, ctorDataTyInForall));
-        ctorBodyITy = ityArrow(vfITys.map((f) => f.ty), selfAdtITy);
+
+        const cIdx = addExactDef(vd.name, ctorTy, ctorExpr, adtParamIds, ctorBodyITy, vAst.l);
+        meta.variantCtorDefIdxs.push(cIdx);
+        const cRef: GlobalValRef = {
+          kind: 'def',
+          defIdx: cIdx,
+          scheme: pendingDefs[cIdx].scheme,
+        };
+        scope.values.set(vd.name, cRef);
+        if (localModuleExports) localModuleExports.values.set(vd.name, cRef);
       }
 
-      const cIdx = addExactDef(vd.name, ctorTy, ctorExpr, adtParamIds, ctorBodyITy, vAst.l);
-      meta.variantCtorDefIdxs.push(cIdx);
-      const cRef: GlobalValRef = {
-        kind: 'def',
-        defIdx: cIdx,
-        scheme: pendingDefs[cIdx].scheme,
-      };
-      scope.values.set(vd.name, cRef);
-      if (localModuleExports) localModuleExports.values.set(vd.name, cRef);
-    }
+      const allMethodNames: string[] = [];
+      const sharedByName = new Map<string, A.SMethodField>();
+      const withByVariantAndName: Map<string, A.SMethodField>[] = stmt.variants.map(() => new Map());
 
-    const allMethodNames: string[] = [];
-    const sharedByName = new Map<string, A.SMethodField>();
-    const withByVariantAndName: Map<string, A.SMethodField>[] = stmt.variants.map(() => new Map());
-
-    for (let vIdx = 0; vIdx < stmt.variants.length; vIdx++) {
-      const v = stmt.variants[vIdx];
-      for (const m of v.withMembers) {
+      for (let vIdx = 0; vIdx < stmt.variants.length; vIdx++) {
+        const v = stmt.variants[vIdx];
+        for (const m of v.withMembers) {
+          if (!A.isSMethodField(m)) {
+            throw new StaticTypeError('Only method members are supported in with: blocks in Phase 3', m.l);
+          }
+          if (m.args.length < 1) {
+            throw new StaticTypeError(`Method '${m.name}' must declare at least a 'self' parameter`, m.l);
+          }
+          if (withByVariantAndName[vIdx].has(m.name)) {
+            throw new StaticTypeError(`Duplicate method '${m.name}' on variant '${v.name}'`, m.l);
+          }
+          withByVariantAndName[vIdx].set(m.name, m);
+          if (!allMethodNames.includes(m.name)) allMethodNames.push(m.name);
+        }
+      }
+      for (const m of stmt.sharedMembers) {
         if (!A.isSMethodField(m)) {
-          throw new StaticTypeError('Only method members are supported in with: blocks in Phase 3', m.l);
+          throw new StaticTypeError('Only method members are supported in sharing: blocks in Phase 3', m.l);
         }
         if (m.args.length < 1) {
           throw new StaticTypeError(`Method '${m.name}' must declare at least a 'self' parameter`, m.l);
         }
-        if (withByVariantAndName[vIdx].has(m.name)) {
-          throw new StaticTypeError(`Duplicate method '${m.name}' on variant '${v.name}'`, m.l);
+        if (sharedByName.has(m.name)) {
+          throw new StaticTypeError(`Duplicate method '${m.name}' in sharing:`, m.l);
         }
-        withByVariantAndName[vIdx].set(m.name, m);
+        sharedByName.set(m.name, m);
         if (!allMethodNames.includes(m.name)) allMethodNames.push(m.name);
       }
-    }
-    for (const m of stmt.sharedMembers) {
-      if (!A.isSMethodField(m)) {
-        throw new StaticTypeError('Only method members are supported in sharing: blocks in Phase 3', m.l);
+
+      const adtTyBinders: IPolyBinder[] = adtParamIds.map((id) => ({ kind: 'ty' as const, id }));
+
+      const methodBuildSpecs: {
+        mName: string;
+        defIdx: number;
+        methodBinders: IPolyBinder[];
+        canonicalScope: ScopeEnv;
+        paramTys: ITy[];
+        retTy: ITy;
+        repMethod: A.SMethodField;
+      }[] = [];
+
+      for (const mName of allMethodNames) {
+        const rep =
+          sharedByName.get(mName) ??
+          withByVariantAndName.find((mp) => mp.has(mName))!.get(mName)!;
+        const nonSelfBinds = rep.args.slice(1);
+        const mKinds = inferTypeParamKinds(rep.params, [rep.ann], nonSelfBinds, rep.body);
+        const { nextScope: mScope, binders: mBinders } = withPolyTypeParams(rep.params, adtScope, mKinds);
+        const paramOnlyTys = nonSelfBinds.map((b) => resolvePatternType(b, mScope, level + 1, []));
+        const retTy = A.isABlank(rep.ann)
+          ? freshUVar(level + 1)
+          : resolveAnn(rep.ann, mScope, level + 1, [], false, true);
+        const fullParamTys = [selfAdtITy, ...paramOnlyTys];
+        const allBinders: IPolyBinder[] = [...adtTyBinders, ...mBinders];
+        const arrowITy = ityArrow(fullParamTys, retTy);
+        const defIdx = pendingDefs.length;
+        pendingDefs.push({
+          name: `${stmt.name}.${mName}`,
+          binders: allBinders,
+          kind: { tag: 'fun', paramTys: fullParamTys, retTy },
+          scheme: { binders: allBinders, bodyTy: arrowITy },
+          loc: rep.l,
+        });
+        meta.methods.set(mName, {
+          name: mName,
+          defIdx,
+          adtParamIds,
+          methodBinders: mBinders,
+          paramTys: fullParamTys,
+          retTy,
+        });
+        methodBuildSpecs.push({
+          mName,
+          defIdx,
+          methodBinders: mBinders,
+          canonicalScope: mScope,
+          paramTys: fullParamTys,
+          retTy,
+          repMethod: rep,
+        });
       }
-      if (m.args.length < 1) {
-        throw new StaticTypeError(`Method '${m.name}' must declare at least a 'self' parameter`, m.l);
-      }
-      if (sharedByName.has(m.name)) {
-        throw new StaticTypeError(`Duplicate method '${m.name}' in sharing:`, m.l);
-      }
-      sharedByName.set(m.name, m);
-      if (!allMethodNames.includes(m.name)) allMethodNames.push(m.name);
-    }
 
-    const adtTyBinders: IPolyBinder[] = adtParamIds.map((id) => ({ kind: 'ty' as const, id }));
+      methodPhases.push(() => {
+        for (const spec of methodBuildSpecs) {
+          const { mName, defIdx, methodBinders, paramTys, retTy, repMethod } = spec;
+          const hasAnyVariantOverride = withByVariantAndName.some((mp) => mp.has(mName));
+          const sharedImpl = sharedByName.get(mName);
 
-    const methodBuildSpecs: {
-      mName: string;
-      defIdx: number;
-      methodBinders: IPolyBinder[];
-      canonicalScope: ScopeEnv;
-      paramTys: ITy[];
-      retTy: ITy;
-      repMethod: A.SMethodField;
-    }[] = [];
-
-    for (const mName of allMethodNames) {
-      const rep =
-        sharedByName.get(mName) ??
-        withByVariantAndName.find((mp) => mp.has(mName))!.get(mName)!;
-      const nonSelfBinds = rep.args.slice(1);
-      const mKinds = inferTypeParamKinds(rep.params, [rep.ann], nonSelfBinds, rep.body);
-      const { nextScope: mScope, binders: mBinders } = withPolyTypeParams(rep.params, adtScope, mKinds);
-      const paramOnlyTys = nonSelfBinds.map((b) => resolvePatternType(b, mScope, level + 1, []));
-      const retTy = A.isABlank(rep.ann)
-        ? freshUVar(level + 1)
-        : resolveAnn(rep.ann, mScope, level + 1, [], false, true);
-      const fullParamTys = [selfAdtITy, ...paramOnlyTys];
-      const allBinders: IPolyBinder[] = [...adtTyBinders, ...mBinders];
-      const arrowITy = ityArrow(fullParamTys, retTy);
-      const defIdx = pendingDefs.length;
-      pendingDefs.push({
-        name: `${stmt.name}.${mName}`,
-        binders: allBinders,
-        kind: { tag: 'fun', paramTys: fullParamTys, retTy },
-        scheme: { binders: allBinders, bodyTy: arrowITy },
-        loc: rep.l,
-      });
-      meta.methods.set(mName, {
-        name: mName,
-        defIdx,
-        adtParamIds,
-        methodBinders: mBinders,
-        paramTys: fullParamTys,
-        retTy,
-      });
-      methodBuildSpecs.push({
-        mName,
-        defIdx,
-        methodBinders: mBinders,
-        canonicalScope: mScope,
-        paramTys: fullParamTys,
-        retTy,
-        repMethod: rep,
-      });
-    }
-
-    for (const spec of methodBuildSpecs) {
-      const { mName, defIdx, methodBinders, paramTys, retTy, repMethod } = spec;
-      const hasAnyVariantOverride = withByVariantAndName.some((mp) => mp.has(mName));
-      const sharedImpl = sharedByName.get(mName);
-
-      const inferOneMethodBody = (
-        impl: A.SMethodField,
-        extraInnerFieldCount: number
-      ): IExpr => {
-        if (impl.params.length !== methodBinders.length) {
-          throw new StaticTypeError(
-            `Method '${mName}' type parameter count mismatch across variants`,
-            impl.l
-          );
-        }
-        if (impl.args.length !== paramTys.length) {
-          throw new StaticTypeError(
-            `Method '${mName}' parameter count mismatch across variants`,
-            impl.l
-          );
-        }
-        const implTypeMap = new Map(adtScope.typeParams);
-        for (let i = 0; i < impl.params.length; i++) {
-          implTypeMap.set(impl.params[i].toname(), {
-            kind: methodBinders[i].kind,
-            id: methodBinders[i].id,
-            name: impl.params[i].toname(),
-          });
-        }
-        const implScope: ScopeEnv = {
-          values: adtScope.values,
-          types: adtScope.types,
-          typeParams: implTypeMap,
-          modules: adtScope.modules,
-        };
-
-        const dummyVariantEntries: LocalEntry[] = Array.from(
-          { length: extraInnerFieldCount },
-          () => ({ name: null, scheme: { binders: [], bodyTy: ityTop }, shadowedInFrame: false })
-        );
-        const lamEntries: LocalEntry[] = [];
-        const destructOps: DestructOp[] = [];
-        const frameNames = new Map<string, boolean>();
-
-        for (let i = 0; i < impl.args.length; i++) {
-          const b = impl.args[i];
-          const expectedPTy = paramTys[i];
-          const resolvedPTy = resolvePatternType(b, implScope, level + 1, [], expectedPTy);
-          constrainSub(expectedPTy, resolvedPTy, b.l);
-          if (A.isSBind(b)) {
-            const nm = A.isSUnderscore(b.id) ? null : b.id.toname();
-            if (nm !== null) {
-              for (let j = 0; j < lamEntries.length; j++) {
-                if (lamEntries[j].name === nm && !lamEntries[j].shadowedInFrame) {
-                  if (!b.shadows) {
-                    throw new StaticTypeError(`Duplicate parameter '${nm}' without shadow`, b.l);
-                  }
-                  lamEntries[j].shadowedInFrame = true;
-                }
-              }
-              frameNames.set(nm, true);
+          const inferOneMethodBody = (
+            impl: A.SMethodField,
+            extraInnerFieldCount: number
+          ): IExpr => {
+            if (impl.params.length !== methodBinders.length) {
+              throw new StaticTypeError(
+                `Method '${mName}' type parameter count mismatch across variants`,
+                impl.l
+              );
             }
-            lamEntries.push({
-              name: nm,
-              scheme: { binders: [], bodyTy: expectedPTy },
-              shadowedInFrame: false,
-            });
-          } else {
-            lamEntries.push({
-              name: null,
-              scheme: { binders: [], bodyTy: expectedPTy },
-              shadowedInFrame: false,
-            });
-            const slotIdx = extraInnerFieldCount + i;
-            planDestructuringFromSlot(
-              b,
-              (added) => added + slotIdx,
-              expectedPTy,
-              destructOps,
-              frameNames
+            if (impl.args.length !== paramTys.length) {
+              throw new StaticTypeError(
+                `Method '${mName}' parameter count mismatch across variants`,
+                impl.l
+              );
+            }
+            const implTypeMap = new Map(adtScope.typeParams);
+            for (let i = 0; i < impl.params.length; i++) {
+              implTypeMap.set(impl.params[i].toname(), {
+                kind: methodBinders[i].kind,
+                id: methodBinders[i].id,
+                name: impl.params[i].toname(),
+              });
+            }
+            const implScope: ScopeEnv = {
+              values: adtScope.values,
+              types: adtScope.types,
+              typeParams: implTypeMap,
+              modules: adtScope.modules,
+            };
+
+            const dummyVariantEntries: LocalEntry[] = Array.from(
+              { length: extraInnerFieldCount },
+              () => ({ name: null, scheme: { binders: [], bodyTy: ityTop }, shadowedInFrame: false })
             );
-          }
-        }
+            const lamEntries: LocalEntry[] = [];
+            const destructOps: DestructOp[] = [];
+            const frameNames = new Map<string, boolean>();
 
-        const baseCtx = [...dummyVariantEntries, ...lamEntries];
-        if (!A.isABlank(impl.ann)) {
-          const implRet = resolveAnn(impl.ann, implScope, level + 1, baseCtx, false, true);
-          constrainSub(implRet, retTy, impl.l);
-        }
-        const { iexpr: bIr, ty: bTy } = applyDestructOps(baseCtx, destructOps, (innerCtx) =>
-          inferExpr(impl.body, innerCtx, implScope, level + 1, retTy)
-        );
-        constrainSub(bTy, retTy, impl.l);
-        return bIr;
-      };
+            for (let i = 0; i < impl.args.length; i++) {
+              const b = impl.args[i];
+              const expectedPTy = paramTys[i];
+              const resolvedPTy = resolvePatternType(b, implScope, level + 1, [], expectedPTy);
+              constrainSub(expectedPTy, resolvedPTy, b.l);
+              if (A.isSBind(b)) {
+                const nm = A.isSUnderscore(b.id) ? null : b.id.toname();
+                if (nm !== null) {
+                  for (let j = 0; j < lamEntries.length; j++) {
+                    if (lamEntries[j].name === nm && !lamEntries[j].shadowedInFrame) {
+                      if (!b.shadows) {
+                        throw new StaticTypeError(`Duplicate parameter '${nm}' without shadow`, b.l);
+                      }
+                      lamEntries[j].shadowedInFrame = true;
+                    }
+                  }
+                  frameNames.set(nm, true);
+                }
+                lamEntries.push({
+                  name: nm,
+                  scheme: { binders: [], bodyTy: expectedPTy },
+                  shadowedInFrame: false,
+                });
+              } else {
+                lamEntries.push({
+                  name: null,
+                  scheme: { binders: [], bodyTy: expectedPTy },
+                  shadowedInFrame: false,
+                });
+                const slotIdx = extraInnerFieldCount + i;
+                planDestructuringFromSlot(
+                  b,
+                  (added) => added + slotIdx,
+                  expectedPTy,
+                  destructOps,
+                  frameNames
+                );
+              }
+            }
 
-      let finalBodyIr: IExpr;
-      if (!hasAnyVariantOverride && sharedImpl !== undefined) {
-        finalBodyIr = inferOneMethodBody(sharedImpl, 0);
-      } else {
-        const branches: ICasesBranch[] = [];
-        for (let vIdx = 0; vIdx < stmt.variants.length; vIdx++) {
-          const vImpl = withByVariantAndName[vIdx].get(mName);
-          if (vImpl !== undefined) {
-            const fCount = meta.variants[vIdx].fields.length;
-            branches.push({
-              varIdx: vIdx,
-              body: inferOneMethodBody(vImpl, fCount),
-            });
-          }
-        }
-        const allCovered = branches.length === stmt.variants.length;
-        let elseBr: IExpr | undefined = undefined;
-        if (!allCovered) {
-          if (sharedImpl !== undefined) {
-            elseBr = inferOneMethodBody(sharedImpl, 0);
+            const baseCtx = [...dummyVariantEntries, ...lamEntries];
+            if (!A.isABlank(impl.ann)) {
+              const implRet = resolveAnn(impl.ann, implScope, level + 1, baseCtx, false, true);
+              constrainSub(implRet, retTy, impl.l);
+            }
+            const { iexpr: bIr, ty: bTy } = applyDestructOps(baseCtx, destructOps, (innerCtx) =>
+              inferExpr(impl.body, innerCtx, implScope, level + 1, retTy)
+            );
+            constrainSub(bTy, retTy, impl.l);
+            return bIr;
+          };
+
+          let finalBodyIr: IExpr;
+          if (!hasAnyVariantOverride && sharedImpl !== undefined) {
+            finalBodyIr = inferOneMethodBody(sharedImpl, 0);
           } else {
-            const msg = `method '${mName}' not found`;
-            elseBr = {
-              tag: 'iraise',
-              expr: {
-                tag: 'iascribe',
-                expr: {
-                  tag: 'ilit',
-                  lit: { tag: 'str', val: msg },
-                  ty: tySingStr(colKeyLit(msg)),
+            const branches: ICasesBranch[] = [];
+            for (let vIdx = 0; vIdx < stmt.variants.length; vIdx++) {
+              const vImpl = withByVariantAndName[vIdx].get(mName);
+              if (vImpl !== undefined) {
+                const fCount = meta.variants[vIdx].fields.length;
+                branches.push({
+                  varIdx: vIdx,
+                  body: inferOneMethodBody(vImpl, fCount),
+                });
+              }
+            }
+            const allCovered = branches.length === stmt.variants.length;
+            let elseBr: IExpr | undefined = undefined;
+            if (!allCovered) {
+              if (sharedImpl !== undefined) {
+                elseBr = inferOneMethodBody(sharedImpl, 0);
+              } else {
+                const msg = `method '${mName}' not found`;
+                elseBr = {
+                  tag: 'iraise',
+                  expr: {
+                    tag: 'iascribe',
+                    expr: {
+                      tag: 'ilit',
+                      lit: { tag: 'str', val: msg },
+                      ty: tySingStr(colKeyLit(msg)),
+                      loc: repMethod.l,
+                    },
+                    targetTy: ityStr,
+                    loc: repMethod.l,
+                  },
                   loc: repMethod.l,
-                },
-                targetTy: ityStr,
-                loc: repMethod.l,
-              },
+                };
+              }
+            }
+            finalBodyIr = {
+              tag: 'icases',
+              adtId,
+              tyArgs: adtSkolems,
+              scrutExpectedTy: selfAdtITy,
+              retTy,
+              scrut: { tag: 'ibvar', idx: 0, ty: selfAdtITy, loc: repMethod.l },
+              branches,
+              elseBranch: elseBr,
               loc: repMethod.l,
             };
           }
-        }
-        finalBodyIr = {
-          tag: 'icases',
-          adtId,
-          tyArgs: adtSkolems,
-          scrutExpectedTy: selfAdtITy,
-          retTy,
-          scrut: { tag: 'ibvar', idx: 0, ty: selfAdtITy, loc: repMethod.l },
-          branches,
-          elseBranch: elseBr,
-          loc: repMethod.l,
-        };
-      }
 
-      const finalizedMethodBinders = finalizeBindersAvoids(methodBinders);
-      const finalizedAllBinders: IPolyBinder[] = [...adtTyBinders, ...finalizedMethodBinders];
-      const def = pendingDefs[defIdx];
-      def.binders = finalizedAllBinders;
-      def.scheme = { binders: finalizedAllBinders, bodyTy: def.scheme.bodyTy };
-      meta.methods.set(mName, {
-        name: mName,
-        defIdx,
-        adtParamIds,
-        methodBinders: finalizedMethodBinders,
-        paramTys,
-        retTy,
+          const finalizedMethodBinders = finalizeBindersAvoids(methodBinders);
+          const finalizedAllBinders: IPolyBinder[] = [...adtTyBinders, ...finalizedMethodBinders];
+          const def = pendingDefs[defIdx];
+          def.binders = finalizedAllBinders;
+          def.scheme = { binders: finalizedAllBinders, bodyTy: def.scheme.bodyTy };
+          meta.methods.set(mName, {
+            name: mName,
+            defIdx,
+            adtParamIds,
+            methodBinders: finalizedMethodBinders,
+            paramTys,
+            retTy,
+          });
+          if (def.kind.tag === 'fun') {
+            def.kind.body = finalBodyIr;
+          }
+          defaultDirectionalAndGeneralize([def.scheme.bodyTy], level, [], false);
+        }
       });
-      if (def.kind.tag === 'fun') {
-        def.kind.body = finalBodyIr;
-      }
-      defaultDirectionalAndGeneralize([def.scheme.bodyTy], level, [], false);
+    }
+
+    for (const runMethods of methodPhases) {
+      runMethods();
     }
   }
 
@@ -11142,6 +12211,178 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
   ): { iexpr: IExpr; ty: ITy } {
     const pendingContracts = new Map<string, { binders: IPolyBinder[]; ty: ITy; loc: Loc }>();
 
+    interface ForwardSlotPlan {
+      readonly stmtIdx: number;
+      readonly name: string;
+      elemTy: ITy;
+      readonly refKind: 'var' | 'forward';
+      readonly loc: Loc;
+    }
+
+    const forwardByStmtIdx = new Map<number, ForwardSlotPlan>();
+    const forwardList: ForwardSlotPlan[] = [];
+
+    if (!moduleExports && stmts.length > 0) {
+      const candidateByStmt: {
+        stmtIdx: number;
+        name: string;
+        isVar: boolean;
+        isRec: boolean;
+        shadows: boolean;
+        value: A.Expr;
+        loc: Loc;
+      }[] = [];
+      const definedBeforeIdx = new Set<string>();
+      for (let i = 0; i < stmts.length; i++) {
+        const st = stmts[i];
+        if (A.isSRec(st) && A.isSBind(st.name) && !A.isSUnderscore(st.name.id)) {
+          const nm = st.name.id.toname();
+          if (!definedBeforeIdx.has(nm)) {
+            candidateByStmt.push({
+              stmtIdx: i,
+              name: nm,
+              isVar: false,
+              isRec: true,
+              shadows: st.name.shadows,
+              value: st.value,
+              loc: st.l,
+            });
+          }
+          definedBeforeIdx.add(nm);
+        } else if (A.isSVar(st) && A.isSBind(st.name) && !A.isSUnderscore(st.name.id)) {
+          const nm = st.name.id.toname();
+          if (!definedBeforeIdx.has(nm)) {
+            candidateByStmt.push({
+              stmtIdx: i,
+              name: nm,
+              isVar: true,
+              isRec: false,
+              shadows: st.name.shadows,
+              value: st.value,
+              loc: st.l,
+            });
+          }
+          definedBeforeIdx.add(nm);
+        } else if (A.isSLet(st) && A.isSBind(st.name) && !A.isSUnderscore(st.name.id)) {
+          const nm = st.name.id.toname();
+          if (!definedBeforeIdx.has(nm)) {
+            candidateByStmt.push({
+              stmtIdx: i,
+              name: nm,
+              isVar: false,
+              isRec: false,
+              shadows: st.name.shadows,
+              value: st.value,
+              loc: st.l,
+            });
+          }
+          definedBeforeIdx.add(nm);
+        } else if (A.isSLet(st)) {
+          bindNamesInPat(st.name, definedBeforeIdx);
+        } else if (A.isSFun(st)) {
+          definedBeforeIdx.add(st.name);
+        } else if (A.isSData(st)) {
+          definedBeforeIdx.add(`is-${st.name}`);
+          for (const v of st.variants) {
+            definedBeforeIdx.add(v.name);
+            definedBeforeIdx.add(`is-${v.name}`);
+          }
+        }
+      }
+
+      if (candidateByStmt.length > 0) {
+        const allCandNames = new Set(candidateByStmt.map((c) => c.name));
+        const freeAtStmt: Set<string>[] = [];
+        const boundBeforeStmt = new Set<string>();
+        let p = 0;
+        while (p < stmts.length) {
+          const st = stmts[p];
+          if (A.isSFun(st) || A.isSContract(st)) {
+            let q = p;
+            const grpSh = new Set(boundBeforeStmt);
+            while (q < stmts.length && (A.isSFun(stmts[q]) || A.isSContract(stmts[q]))) {
+              const cur = stmts[q];
+              if (A.isSFun(cur)) grpSh.add(cur.name);
+              q++;
+            }
+            const grpFree = new Set<string>();
+            for (let t = p; t < q; t++) {
+              const cur = stmts[t];
+              if (A.isSFun(cur)) {
+                const fnSh = new Set(grpSh);
+                for (const a of cur.args) {
+                  collectFreeTargetRefsInBind(a, allCandNames, grpSh, grpFree);
+                  bindNamesInPat(a, fnSh);
+                }
+                collectFreeTargetRefsInAnn(cur.ann, allCandNames, fnSh, grpFree);
+                collectFreeTargetRefsInExpr(cur.body, allCandNames, fnSh, grpFree);
+                boundBeforeStmt.add(cur.name);
+              } else if (A.isSContract(cur)) {
+                collectFreeTargetRefsInAnn(cur.ann, allCandNames, grpSh, grpFree);
+              }
+            }
+            for (let t = p; t < q; t++) {
+              freeAtStmt.push(grpFree);
+            }
+            p = q;
+            continue;
+          }
+          const stFree = new Set<string>();
+          if (A.isSLet(st) || A.isSVar(st)) {
+            collectFreeTargetRefsInBind(st.name, allCandNames, boundBeforeStmt, stFree);
+            collectFreeTargetRefsInExpr(st.value, allCandNames, boundBeforeStmt, stFree);
+            bindNamesInPat(st.name, boundBeforeStmt);
+          } else if (A.isSRec(st)) {
+            collectFreeTargetRefsInBind(st.name, allCandNames, boundBeforeStmt, stFree);
+            collectFreeTargetRefsInExpr(st.value, allCandNames, boundBeforeStmt, stFree);
+            bindNamesInPat(st.name, boundBeforeStmt);
+          } else if (A.isSData(st)) {
+            boundBeforeStmt.add(`is-${st.name}`);
+            for (const v of st.variants) {
+              boundBeforeStmt.add(v.name);
+              boundBeforeStmt.add(`is-${v.name}`);
+            }
+          } else if (!A.isSType(st)) {
+            collectFreeTargetRefsInExpr(st, allCandNames, boundBeforeStmt, stFree);
+          }
+          freeAtStmt.push(stFree);
+          p++;
+        }
+
+        for (const cand of candidateByStmt) {
+          let isForward = cand.isRec;
+          if (!isForward) {
+            for (let j = 0; j < cand.stmtIdx; j++) {
+              if (freeAtStmt[j].has(cand.name)) {
+                isForward = true;
+                break;
+              }
+            }
+          }
+          if (
+            !isForward &&
+            !cand.shadows &&
+            lookupLocal(cand.name, ctx) === undefined &&
+            !scope.values.has(cand.name) &&
+            freeAtStmt[cand.stmtIdx].has(cand.name)
+          ) {
+            isForward = true;
+          }
+          if (isForward) {
+            const plan: ForwardSlotPlan = {
+              stmtIdx: cand.stmtIdx,
+              name: cand.name,
+              elemTy: freshUVar(level),
+              refKind: cand.isVar ? 'var' : 'forward',
+              loc: cand.loc,
+            };
+            forwardByStmtIdx.set(cand.stmtIdx, plan);
+            forwardList.push(plan);
+          }
+        }
+      }
+    }
+
     function step(
       idx: number,
       curCtx: readonly LocalEntry[],
@@ -11186,8 +12427,14 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
       }
 
       if (A.isSData(stmt)) {
-        if (!isTopLevel && idx === stmts.length - 1) {
-          throw new StaticTypeError('Block cannot end with a data definition', stmt.l);
+        let scan = idx;
+        const groupDatas: A.SData[] = [];
+        while (scan < stmts.length && A.isSData(stmts[scan])) {
+          groupDatas.push(stmts[scan] as A.SData);
+          scan++;
+        }
+        if (!isTopLevel && scan === stmts.length) {
+          throw new StaticTypeError('Block cannot end with a data definition', groupDatas[groupDatas.length - 1].l);
         }
         const nextScope: ScopeEnv = {
           values: new Map(curScope.values),
@@ -11195,8 +12442,8 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
           typeParams: curScope.typeParams,
           modules: curScope.modules,
         };
-        elaborateSData(stmt, nextScope, level, curCtx, isTopLevel ? moduleExports : undefined);
-        return step(idx + 1, curCtx, nextScope);
+        elaborateSDataGroup(groupDatas, nextScope, level, curCtx, isTopLevel ? moduleExports : undefined);
+        return step(scan, curCtx, nextScope);
       }
 
       if (A.isSContract(stmt) || A.isSFun(stmt)) {
@@ -11525,11 +12772,235 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
         }
       }
 
+      if (A.isSVar(stmt)) {
+        if (!isTopLevel && idx === stmts.length - 1) {
+          throw new StaticTypeError('Block cannot end with a var binding', stmt.l);
+        }
+        if (!A.isSBind(stmt.name)) {
+          throw new StaticTypeError('Mutable var binding cannot be a tuple pattern', stmt.name.l);
+        }
+        const nm = A.isSUnderscore(stmt.name.id) ? null : stmt.name.id.toname();
+        const fwdPlan = forwardByStmtIdx.get(idx);
+        let hasAnn = !A.isABlank(stmt.name.ann);
+        let elemTy = hasAnn ? resolveAnn(stmt.name.ann, curScope, level, curCtx, false, true) : (fwdPlan ? fwdPlan.elemTy : freshUVar(level));
+        if (nm !== null) {
+          const contract = pendingContracts.get(nm);
+          if (contract !== undefined) {
+            pendingContracts.delete(nm);
+            if (contract.binders.length > 0) {
+              throw new StaticTypeError('Mutable var binding cannot have a polymorphic contract', contract.loc);
+            }
+            hasAnn = true;
+            if (A.isABlank(stmt.name.ann)) {
+              elemTy = contract.ty;
+            } else {
+              unify(elemTy, contract.ty, stmt.l);
+            }
+          }
+        }
+        if (fwdPlan !== undefined) {
+          unify(fwdPlan.elemTy, elemTy, stmt.l);
+          elemTy = fwdPlan.elemTy;
+        }
+        const { iexpr: initIr, ty: initTy } = inferExpr(
+          stmt.value,
+          curCtx,
+          curScope,
+          level,
+          hasAnn && !hasActiveUVar(elemTy) ? elemTy : undefined
+        );
+        if (!hasAnn && deref(initTy).tag === 'sing_str') {
+          unify(elemTy, ityStr, stmt.l);
+        }
+        constrainSub(initTy, elemTy, stmt.l);
+
+        if (fwdPlan !== undefined) {
+          const slotHit = lookupLocal(fwdPlan.name, curCtx)!;
+          const setIr: IExpr = {
+            tag: 'iset_ref',
+            ref: { tag: 'ibvar', idx: slotHit.idx, ty: ityRef(elemTy), loc: stmt.l },
+            elemTy,
+            val: initIr,
+            loc: stmt.l,
+          };
+          const { iexpr: restIr, ty: restTy } = step(idx + 1, curCtx, curScope);
+          return {
+            iexpr: { tag: 'iseq', first: setIr, second: restIr, loc: stmt.l },
+            ty: restTy,
+          };
+        }
+
+        if (isTopLevel && moduleExports && curCtx.length === 0 && nm !== null) {
+          const tlId = topLets.length;
+          topLets.push({
+            id: tlId,
+            name: nm,
+            ty: ityRef(elemTy),
+            val: { tag: 'ialloc_ref', elemTy, init: initIr, loc: stmt.l },
+            loc: stmt.l,
+          });
+          const tlRef: GlobalValRef = { kind: 'topref', topLetId: tlId, elemTy, mutable: true };
+          const nextScope: ScopeEnv = {
+            values: new Map(curScope.values),
+            types: curScope.types,
+            typeParams: curScope.typeParams,
+            modules: curScope.modules,
+          };
+          nextScope.values.set(nm, tlRef);
+          moduleExports.values.set(nm, tlRef);
+          return step(idx + 1, curCtx, nextScope);
+        }
+
+        const nextCtx: LocalEntry[] = [
+          {
+            name: nm,
+            scheme: { binders: [], bodyTy: elemTy },
+            refKind: 'var',
+            shadowedInFrame: false,
+          },
+          ...curCtx,
+        ];
+        const { iexpr: restIr, ty: restTy } = step(idx + 1, nextCtx, curScope);
+        return {
+          iexpr: {
+            tag: 'ilet',
+            ty: ityRef(elemTy),
+            val: { tag: 'ialloc_ref', elemTy, init: initIr, loc: stmt.l },
+            body: restIr,
+            loc: stmt.l,
+          },
+          ty: restTy,
+        };
+      }
+
+      if (A.isSRec(stmt)) {
+        if (!isTopLevel && idx === stmts.length - 1) {
+          throw new StaticTypeError('Block cannot end with a rec binding', stmt.l);
+        }
+        if (!A.isSBind(stmt.name)) {
+          throw new StaticTypeError('Recursive rec binding cannot be a tuple pattern', stmt.name.l);
+        }
+        const nm = A.isSUnderscore(stmt.name.id) ? null : stmt.name.id.toname();
+        const fwdPlan = forwardByStmtIdx.get(idx);
+        let boundTy = A.isABlank(stmt.name.ann)
+          ? (fwdPlan ? fwdPlan.elemTy : freshUVar(level))
+          : resolveAnn(stmt.name.ann, curScope, level, curCtx, false, true);
+        let explicitBinders: IPolyBinder[] = [];
+        if (nm !== null) {
+          const contract = pendingContracts.get(nm);
+          if (contract !== undefined) {
+            pendingContracts.delete(nm);
+            explicitBinders = contract.binders;
+            if (A.isABlank(stmt.name.ann)) {
+              boundTy = contract.ty;
+            } else {
+              unify(boundTy, contract.ty, stmt.l);
+            }
+          }
+        }
+        const slotElemTy = wrapPolyBindersITy(explicitBinders, boundTy);
+        if (fwdPlan !== undefined) {
+          unify(fwdPlan.elemTy, slotElemTy, stmt.l);
+        }
+        const { iexpr: rawValIr, ty: valTy } = inferExpr(
+          stmt.value,
+          curCtx,
+          curScope,
+          level + 1,
+          hasActiveUVar(boundTy) ? undefined : boundTy
+        );
+        constrainSub(valTy, boundTy, stmt.l);
+        if (explicitBinders.length > 0 && !isPolySafeIExpr(rawValIr)) {
+          throw new StaticTypeError('Polymorphic rec binding must be a syntactic value', stmt.l);
+        }
+        const valIr = wrapIPolyLams(explicitBinders, rawValIr, stmt.l);
+        if (fwdPlan !== undefined) {
+          const slotHit = lookupLocal(fwdPlan.name, curCtx)!;
+          const setIr: IExpr = {
+            tag: 'iset_ref',
+            ref: { tag: 'ibvar', idx: slotHit.idx, ty: ityRef(slotElemTy), loc: stmt.l },
+            elemTy: slotElemTy,
+            val: valIr,
+            loc: stmt.l,
+          };
+          const { iexpr: restIr, ty: restTy } = step(idx + 1, curCtx, curScope);
+          return {
+            iexpr: { tag: 'iseq', first: setIr, second: restIr, loc: stmt.l },
+            ty: restTy,
+          };
+        }
+        const nextCtx: LocalEntry[] = [
+          {
+            name: nm,
+            scheme: { binders: [], bodyTy: slotElemTy },
+            refKind: 'forward',
+            shadowedInFrame: false,
+          },
+          ...curCtx,
+        ];
+        const { iexpr: restIr, ty: restTy } = step(idx + 1, nextCtx, curScope);
+        return {
+          iexpr: {
+            tag: 'ilet',
+            ty: ityRef(slotElemTy),
+            val: { tag: 'ialloc_ref', elemTy: slotElemTy, init: valIr, loc: stmt.l },
+            body: restIr,
+            loc: stmt.l,
+          },
+          ty: restTy,
+        };
+      }
+
       if (A.isSLet(stmt)) {
         if (!isTopLevel && idx === stmts.length - 1) {
           throw new StaticTypeError('Block cannot end with a let binding', stmt.l);
         }
         if (A.isSBind(stmt.name)) {
+          const fwdPlan = forwardByStmtIdx.get(idx);
+          if (fwdPlan !== undefined) {
+            const nm = fwdPlan.name;
+            let boundTy = A.isABlank(stmt.name.ann)
+              ? fwdPlan.elemTy
+              : resolveAnn(stmt.name.ann, curScope, level, curCtx, false, true);
+            let explicitBinders: IPolyBinder[] = [];
+            const contract = pendingContracts.get(nm);
+            if (contract !== undefined) {
+              pendingContracts.delete(nm);
+              explicitBinders = contract.binders;
+              if (A.isABlank(stmt.name.ann)) {
+                boundTy = contract.ty;
+              } else {
+                unify(boundTy, contract.ty, stmt.l);
+              }
+            }
+            const slotElemTy = wrapPolyBindersITy(explicitBinders, boundTy);
+            unify(fwdPlan.elemTy, slotElemTy, stmt.l);
+            const { iexpr: rawValIr, ty: valTy } = inferExpr(
+              stmt.value,
+              curCtx,
+              curScope,
+              level + 1,
+              hasActiveUVar(boundTy) ? undefined : boundTy
+            );
+            constrainSub(valTy, boundTy, stmt.l);
+            if (explicitBinders.length > 0 && !isPolySafeIExpr(rawValIr)) {
+              throw new StaticTypeError('Polymorphic let binding must be a syntactic value', stmt.l);
+            }
+            const valIr = wrapIPolyLams(explicitBinders, rawValIr, stmt.l);
+            const slotHit = lookupLocal(fwdPlan.name, curCtx)!;
+            const setIr: IExpr = {
+              tag: 'iset_ref',
+              ref: { tag: 'ibvar', idx: slotHit.idx, ty: ityRef(slotElemTy), loc: stmt.l },
+              elemTy: slotElemTy,
+              val: valIr,
+              loc: stmt.l,
+            };
+            const { iexpr: restIr, ty: restTy } = step(idx + 1, curCtx, curScope);
+            return {
+              iexpr: { tag: 'iseq', first: setIr, second: restIr, loc: stmt.l },
+              ty: restTy,
+            };
+          }
           const nm = A.isSUnderscore(stmt.name.id) ? null : stmt.name.id.toname();
           const rhsLevel = level + 1;
           let boundTy = resolveAnn(stmt.name.ann, curScope, rhsLevel, curCtx, true, true);
@@ -11568,6 +13039,21 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
           };
 
           if (isTopLevel && moduleExports && curCtx.length === 0 && nm !== null) {
+            const unwRhs = unwrapParens(stmt.value);
+            if (A.isSId(unwRhs) && !A.isSUnderscore(unwRhs.id) && A.isABlank(stmt.name.ann) && explicitBinders.length === 0) {
+              const aliased = curScope.values.get(unwRhs.id.toname());
+              if (aliased !== undefined && aliased.kind === 'def') {
+                const nextScope: ScopeEnv = {
+                  values: new Map(curScope.values),
+                  types: curScope.types,
+                  typeParams: curScope.typeParams,
+                  modules: curScope.modules,
+                };
+                nextScope.values.set(nm, aliased);
+                moduleExports.values.set(nm, aliased);
+                return step(idx + 1, curCtx, nextScope);
+              }
+            }
             const directLit = extractDirectLit(rawValIr);
             if (directLit !== undefined && allGenBinders.length === 0) {
               const cTy = zonkTy(boundTy, EMPTY_ZONK_STACKS);
@@ -11664,7 +13150,34 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
       };
     }
 
-    return step(0, ctx, scope);
+    let initCtx = ctx;
+    for (const fwd of forwardList) {
+      initCtx = [
+        {
+          name: fwd.name,
+          scheme: { binders: [], bodyTy: fwd.elemTy },
+          refKind: fwd.refKind,
+          shadowedInFrame: false,
+        },
+        ...initCtx,
+      ];
+    }
+    const blockRes = step(0, initCtx, scope);
+    if (forwardList.length === 0) {
+      return blockRes;
+    }
+    let wrappedIr = blockRes.iexpr;
+    for (let i = forwardList.length - 1; i >= 0; i--) {
+      const fwd = forwardList[i];
+      wrappedIr = {
+        tag: 'ilet',
+        ty: ityRef(fwd.elemTy),
+        val: { tag: 'ialloc_uninit', elemTy: fwd.elemTy, loc: fwd.loc },
+        body: wrappedIr,
+        loc: fwd.loc,
+      };
+    }
+    return { iexpr: wrappedIr, ty: blockRes.ty };
   }
 
   const rootScope: ScopeEnv = {
@@ -11910,6 +13423,37 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
       case 'iprim':
         for (const a of ie.args) markUsedTopLets(a);
         return;
+      case 'ialloc_ref':
+        markUsedTopLets(ie.init);
+        return;
+      case 'ialloc_uninit':
+        return;
+      case 'ideref':
+        markUsedTopLets(ie.ref);
+        return;
+      case 'iset_ref':
+        markUsedTopLets(ie.ref);
+        markUsedTopLets(ie.val);
+        return;
+      case 'iraw_array_lit':
+        for (const e of ie.elems) markUsedTopLets(e);
+        return;
+      case 'iraw_array_of':
+        markUsedTopLets(ie.init);
+        markUsedTopLets(ie.count);
+        return;
+      case 'iraw_array_get':
+        markUsedTopLets(ie.arr);
+        markUsedTopLets(ie.idx);
+        return;
+      case 'iraw_array_set':
+        markUsedTopLets(ie.arr);
+        markUsedTopLets(ie.idx);
+        markUsedTopLets(ie.val);
+        return;
+      case 'iraw_array_len':
+        markUsedTopLets(ie.arr);
+        return;
       case 'icases':
         markUsedTopLets(ie.scrut);
         for (const br of ie.branches) markUsedTopLets(br.body);
@@ -12116,9 +13660,17 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
         return { expr: baseGvar, ty: shiftedDefTy };
       }
       case 'itoplet': {
+        const closedTy = zonkTy(ie.ty, EMPTY_ZONK_STACKS);
+        if (activeTopLetCount === 0) {
+          const { expr: inlinedExpr, ty: inlinedTy } = zonkExpr(topLets[ie.topLetId].val, EMPTY_ZONK_STACKS, 0, 0);
+          const coerced = tyEq(inlinedTy, closedTy) ? inlinedExpr : { tag: 'sub' as const, expr: inlinedExpr, ty: closedTy, loc: ie.loc };
+          return {
+            expr: coerced,
+            ty: shiftAll(stacks.ty.length, stacks.key.length, stacks.row.length, closedTy),
+          };
+        }
         const pos = topLetPosById.get(ie.topLetId)!;
         const bvarIdx = valDepth + (activeTopLetCount - 1 - pos);
-        const closedTy = zonkTy(ie.ty, EMPTY_ZONK_STACKS);
         return {
           expr: { tag: 'bvar', idx: bvarIdx, loc: ie.loc },
           ty: shiftAll(stacks.ty.length, stacks.key.length, stacks.row.length, closedTy),
@@ -13205,6 +14757,96 @@ export function inferProgram(program: A.Program, opts?: InferOptions): CoreProgr
           ty: tyBot,
         };
       }
+      case 'ialloc_ref': {
+        const cElem = zonkTy(ie.elemTy, stacks);
+        if (!noSurfaceMeth(cElem)) {
+          throw new StaticTypeError('Bare method values cannot be stored in mutable refs', ie.loc ?? dummyLoc);
+        }
+        const cInit = zonkCheck(ie.init, cElem, stacks, valDepth, activeTopLetCount, ie.loc);
+        return {
+          expr: { tag: 'alloc-ref', ty: cElem, init: cInit, loc: ie.loc },
+          ty: tyRef(cElem),
+        };
+      }
+      case 'ialloc_uninit': {
+        const cElem = zonkTy(ie.elemTy, stacks);
+        if (!noSurfaceMeth(cElem)) {
+          throw new StaticTypeError('Bare method values cannot be stored in uninitialized refs', ie.loc ?? dummyLoc);
+        }
+        return {
+          expr: { tag: 'alloc-uninit', ty: cElem, loc: ie.loc },
+          ty: tyRef(cElem),
+        };
+      }
+      case 'ideref': {
+        const cElem = zonkTy(ie.elemTy, stacks);
+        const cRef = zonkCheck(ie.ref, tyRef(cElem), stacks, valDepth, activeTopLetCount, ie.loc);
+        return {
+          expr: { tag: 'deref', refExpr: cRef, loc: ie.loc },
+          ty: cElem,
+        };
+      }
+      case 'iset_ref': {
+        const cElem = zonkTy(ie.elemTy, stacks);
+        const cRef = zonkCheck(ie.ref, tyRef(cElem), stacks, valDepth, activeTopLetCount, ie.loc);
+        const cVal = zonkCheck(ie.val, cElem, stacks, valDepth, activeTopLetCount, ie.loc);
+        return {
+          expr: { tag: 'set-ref', refExpr: cRef, val: cVal, loc: ie.loc },
+          ty: tyNothing,
+        };
+      }
+      case 'iraw_array_lit': {
+        const cElem = zonkTy(ie.elemTy, stacks);
+        if (!noSurfaceMeth(cElem)) {
+          throw new StaticTypeError('Bare method values cannot be stored in RawArray', ie.loc ?? dummyLoc);
+        }
+        const cElems = ie.elems.map((el) =>
+          zonkCheck(el, cElem, stacks, valDepth, activeTopLetCount, ie.loc)
+        );
+        return {
+          expr: { tag: 'raw-array-lit', elemTy: cElem, elems: cElems, loc: ie.loc },
+          ty: tyRawArray(cElem),
+        };
+      }
+      case 'iraw_array_of': {
+        const cElem = zonkTy(ie.elemTy, stacks);
+        if (!noSurfaceMeth(cElem)) {
+          throw new StaticTypeError('Bare method values cannot be stored in RawArray', ie.loc ?? dummyLoc);
+        }
+        const cInit = zonkCheck(ie.init, cElem, stacks, valDepth, activeTopLetCount, ie.loc);
+        const cCount = zonkCheck(ie.count, tyNum, stacks, valDepth, activeTopLetCount, ie.loc);
+        return {
+          expr: { tag: 'raw-array-of', elemTy: cElem, init: cInit, count: cCount, loc: ie.loc },
+          ty: tyRawArray(cElem),
+        };
+      }
+      case 'iraw_array_get': {
+        const cElem = zonkTy(ie.elemTy, stacks);
+        const cArr = zonkCheck(ie.arr, tyRawArray(cElem), stacks, valDepth, activeTopLetCount, ie.loc);
+        const cIdx = zonkCheck(ie.idx, tyNum, stacks, valDepth, activeTopLetCount, ie.loc);
+        return {
+          expr: { tag: 'raw-array-get', arr: cArr, idx: cIdx, loc: ie.loc },
+          ty: cElem,
+        };
+      }
+      case 'iraw_array_set': {
+        const cElem = zonkTy(ie.elemTy, stacks);
+        const cArr = zonkCheck(ie.arr, tyRawArray(cElem), stacks, valDepth, activeTopLetCount, ie.loc);
+        const cIdx = zonkCheck(ie.idx, tyNum, stacks, valDepth, activeTopLetCount, ie.loc);
+        const cVal = zonkCheck(ie.val, cElem, stacks, valDepth, activeTopLetCount, ie.loc);
+        return {
+          expr: { tag: 'raw-array-set', arr: cArr, idx: cIdx, val: cVal, loc: ie.loc },
+          ty: tyRawArray(cElem),
+        };
+      }
+      case 'iraw_array_len': {
+        const cElem = zonkTy(ie.elemTy, stacks);
+        const cArr = zonkCheck(ie.arr, tyRawArray(cElem), stacks, valDepth, activeTopLetCount, ie.loc);
+        return {
+          expr: { tag: 'raw-array-len', arr: cArr, loc: ie.loc },
+          ty: tyNum,
+        };
+      }
       case 'iascribe': {
         const cTarget = zonkTy(ie.targetTy, stacks);
         const cExpr = zonkCheck(ie.expr, cTarget, stacks, valDepth, activeTopLetCount, ie.loc);
@@ -13342,6 +14984,10 @@ function pruneUnreachableProgram(
       case 'table':
       case 'row':
         scanSchemaForAdts(t.schema);
+        return;
+      case 'ref':
+      case 'raw-array':
+        scanTyForAdts(t.ty);
         return;
       case 'union':
         scanTyForAdts(t.left);
@@ -13570,6 +15216,44 @@ function pruneUnreachableProgram(
         scanExpr(e.expr);
         scanTyForAdts(e.ty);
         return;
+      case 'ref-val':
+      case 'arr-val':
+        return;
+      case 'alloc-ref':
+        scanTyForAdts(e.ty);
+        scanExpr(e.init);
+        return;
+      case 'alloc-uninit':
+        scanTyForAdts(e.ty);
+        return;
+      case 'deref':
+        scanExpr(e.refExpr);
+        return;
+      case 'set-ref':
+        scanExpr(e.refExpr);
+        scanExpr(e.val);
+        return;
+      case 'raw-array-lit':
+        scanTyForAdts(e.elemTy);
+        for (const el of e.elems) scanExpr(el);
+        return;
+      case 'raw-array-of':
+        scanTyForAdts(e.elemTy);
+        scanExpr(e.init);
+        scanExpr(e.count);
+        return;
+      case 'raw-array-get':
+        scanExpr(e.arr);
+        scanExpr(e.idx);
+        return;
+      case 'raw-array-set':
+        scanExpr(e.arr);
+        scanExpr(e.idx);
+        scanExpr(e.val);
+        return;
+      case 'raw-array-len':
+        scanExpr(e.arr);
+        return;
     }
   }
 
@@ -13657,6 +15341,10 @@ function pruneUnreachableProgram(
         return tyTable(remapSchema(t.schema));
       case 'row':
         return tyRow(remapSchema(t.schema));
+      case 'ref':
+        return tyRef(remapTy(t.ty));
+      case 'raw-array':
+        return tyRawArray(remapTy(t.ty));
       case 'union':
         return tyUnion(remapTy(t.left), remapTy(t.right));
       case 'data':
@@ -13889,6 +15577,39 @@ function pruneUnreachableProgram(
         return { tag: 'sub', expr: remapExpr(e.expr), ty: remapTy(e.ty), loc: e.loc };
       case 'raise':
         return { tag: 'raise', expr: remapExpr(e.expr), loc: e.loc };
+      case 'ref-val':
+      case 'arr-val':
+        return e;
+      case 'alloc-ref':
+        return { tag: 'alloc-ref', ty: remapTy(e.ty), init: remapExpr(e.init), loc: e.loc };
+      case 'alloc-uninit':
+        return { tag: 'alloc-uninit', ty: remapTy(e.ty), loc: e.loc };
+      case 'deref':
+        return { tag: 'deref', refExpr: remapExpr(e.refExpr), loc: e.loc };
+      case 'set-ref':
+        return { tag: 'set-ref', refExpr: remapExpr(e.refExpr), val: remapExpr(e.val), loc: e.loc };
+      case 'raw-array-lit':
+        return { tag: 'raw-array-lit', elemTy: remapTy(e.elemTy), elems: e.elems.map(remapExpr), loc: e.loc };
+      case 'raw-array-of':
+        return {
+          tag: 'raw-array-of',
+          elemTy: remapTy(e.elemTy),
+          init: remapExpr(e.init),
+          count: remapExpr(e.count),
+          loc: e.loc,
+        };
+      case 'raw-array-get':
+        return { tag: 'raw-array-get', arr: remapExpr(e.arr), idx: remapExpr(e.idx), loc: e.loc };
+      case 'raw-array-set':
+        return {
+          tag: 'raw-array-set',
+          arr: remapExpr(e.arr),
+          idx: remapExpr(e.idx),
+          val: remapExpr(e.val),
+          loc: e.loc,
+        };
+      case 'raw-array-len':
+        return { tag: 'raw-array-len', arr: remapExpr(e.arr), loc: e.loc };
     }
   }
 

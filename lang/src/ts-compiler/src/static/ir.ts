@@ -65,6 +65,8 @@ export type Ty =
   | { readonly tag: 'open-rec'; readonly schema: Schema }
   | { readonly tag: 'table'; readonly schema: Schema }
   | { readonly tag: 'row'; readonly schema: Schema }
+  | { readonly tag: 'ref'; readonly ty: Ty }
+  | { readonly tag: 'raw-array'; readonly ty: Ty }
   | { readonly tag: 'data'; readonly adtId: number; readonly args: readonly DataTypeArg[] }
   | { readonly tag: 'union'; readonly left: Ty; readonly right: Ty };
 
@@ -87,6 +89,8 @@ export const tyRecord = (fields: readonly RecordFieldTy[]): Ty => ({ tag: 'recor
 export const tyOpenRec = (schema: Schema): Ty => ({ tag: 'open-rec', schema });
 export const tyTable = (schema: Schema): Ty => ({ tag: 'table', schema });
 export const tyRow = (schema: Schema): Ty => ({ tag: 'row', schema });
+export const tyRef = (ty: Ty): Ty => ({ tag: 'ref', ty });
+export const tyRawArray = (ty: Ty): Ty => ({ tag: 'raw-array', ty });
 export const tyData = (adtId: number, args: readonly DataTypeArg[]): Ty => ({ tag: 'data', adtId, args });
 export const tyUnion = (left: Ty, right: Ty): Ty => ({ tag: 'union', left, right });
 
@@ -124,12 +128,18 @@ export type PrimName =
   | 'str-to-upper' | 'str-to-lower'
   | 'str-is-number' | 'str-parse-num' | 'str-to-code-point' | 'str-from-code-point'
   | 'bool-not'
-  | 'equal-always' | 'not-equal-always' | 'identical' | 'roughly-equal'
+  | 'equal-always' | 'not-equal-always' | 'equal-now' | 'identical' | 'roughly-equal'
   | 'within3' | 'within-abs3' | 'within-rel3'
   | 'to-string' | 'to-repr'
-  | 'is-boolean' | 'is-number' | 'is-string' | 'is-nothing' | 'is-function' | 'is-tuple' | 'is-object' | 'is-table' | 'is-row'
+  | 'is-boolean' | 'is-number' | 'is-string' | 'is-nothing' | 'is-function' | 'is-tuple' | 'is-object' | 'is-table' | 'is-row' | 'is-raw-array' | 'is-ref'
   | 'has-field'
-  | 'print-val';
+  | 'print-val'
+  | 'time-now'
+  | 'io-input' | 'io-prompt'
+  | 'fs-read-file' | 'fs-write-file' | 'fs-append-file' | 'fs-exists' | 'fs-is-file' | 'fs-is-dir' | 'fs-create-dir' | 'fs-list-files' | 'fs-stat-times' | 'fs-real-path'
+  | 'path-join' | 'path-resolve' | 'path-relative' | 'path-normalize' | 'path-dirname' | 'path-basename' | 'path-extname' | 'path-is-absolute' | 'path-sep'
+  | 'sys-exit' | 'sys-get-cli-args'
+  | 'host-image-url' | 'host-image-file' | 'host-save-image' | 'host-render-image' | 'host-reactor-open' | 'host-reactor-step';
 
 export interface FixSig {
   readonly tyArity?: number;
@@ -220,6 +230,17 @@ export type Expr =
   | { readonly tag: 'table-drop'; readonly tbl: Expr; readonly col: Expr; readonly loc?: Loc }
   | { readonly tag: 'table-rename'; readonly tbl: Expr; readonly oldCol: Expr; readonly newCol: Expr; readonly loc?: Loc }
   | { readonly tag: 'table-select'; readonly tbl: Expr; readonly cols: readonly Expr[]; readonly loc?: Loc }
+  | { readonly tag: 'ref-val'; readonly locIdx: number; readonly loc?: Loc }
+  | { readonly tag: 'alloc-ref'; readonly ty: Ty; readonly init: Expr; readonly loc?: Loc }
+  | { readonly tag: 'alloc-uninit'; readonly ty: Ty; readonly loc?: Loc }
+  | { readonly tag: 'deref'; readonly refExpr: Expr; readonly loc?: Loc }
+  | { readonly tag: 'set-ref'; readonly refExpr: Expr; readonly val: Expr; readonly loc?: Loc }
+  | { readonly tag: 'arr-val'; readonly locIdx: number; readonly loc?: Loc }
+  | { readonly tag: 'raw-array-lit'; readonly elemTy: Ty; readonly elems: readonly Expr[]; readonly loc?: Loc }
+  | { readonly tag: 'raw-array-of'; readonly elemTy: Ty; readonly init: Expr; readonly count: Expr; readonly loc?: Loc }
+  | { readonly tag: 'raw-array-get'; readonly arr: Expr; readonly idx: Expr; readonly loc?: Loc }
+  | { readonly tag: 'raw-array-set'; readonly arr: Expr; readonly idx: Expr; readonly val: Expr; readonly loc?: Loc }
+  | { readonly tag: 'raw-array-len'; readonly arr: Expr; readonly loc?: Loc }
   | {
       readonly tag: 'adt-ctor';
       readonly adtId: number;
@@ -268,6 +289,8 @@ export type DynErrTag =
   | 'equality-failure'
   | 'index-out-of-bounds'
   | 'field-not-found'
+  | 'uninitialized'
+  | 'host-io'
   | 'user-raise';
 
 export type CanonicalOutcome =
@@ -281,6 +304,9 @@ export type CanonicalValue =
   | { readonly kind: 'nothing' }
   | { readonly kind: 'fun' }
   | { readonly kind: 'meth' }
+  | { readonly kind: 'ref' }
+  | { readonly kind: 'cycle' }
+  | { readonly kind: 'raw-array'; readonly elems: readonly CanonicalValue[] }
   | { readonly kind: 'tuple'; readonly elems: readonly CanonicalValue[] }
   | { readonly kind: 'record'; readonly fields: readonly { readonly name: string; readonly val: CanonicalValue }[] }
   | { readonly kind: 'row'; readonly fields: readonly { readonly name: string; readonly val: CanonicalValue }[] }

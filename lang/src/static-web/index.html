@@ -12,6 +12,9 @@
     #repl-input { flex: 1; font-family: monospace; }
     .badge-ok { color: #0a6b2d; font-weight: bold; }
     .badge-err { color: #a80000; font-weight: bold; }
+    .pyret-image-canvas, .reactor-canvas { display: block; margin: 4px 0; border: 1px solid #ddd; background: #fff; }
+    .reactor-widget { margin: 6px 0; padding: 4px; border: 1px solid #bbb; background: #fff; display: inline-block; }
+    .reactor-title { font-weight: bold; margin-bottom: 2px; }
   </style>
 </head>
 <body>
@@ -87,20 +90,26 @@ fact(6)</textarea>
         stopBtn.disabled = false;
         const rt = SP.createRuntime({
           stdout: (s) => appendLog(s, 'stdout-line'),
+          outputContainer: outputEl,
         });
         activeRuntime = rt;
         try {
           const res = await SP.evalStaticString(src, {
             runtime: rt,
             stdout: (s) => appendLog(s, 'stdout-line'),
+            outputContainer: outputEl,
             async: true,
             gasPerSlice: 50,
           });
           if (keepDefsOnSuccess) {
             currentDefsSource = defsCandidate;
           }
-          const rendered = formatOutcome(res.outcome, rt, res.rawValue);
-          if (rendered) appendLog(rendered, res.outcome.status === 'dyn-err' ? 'badge-err' : 'result-line');
+          if (res.outcome.status === 'val' && rt.isImageVal && rt.isImageVal(res.rawValue)) {
+            rt.renderImageToContainer(res.rawValue, outputEl);
+          } else {
+            const rendered = formatOutcome(res.outcome, rt, res.rawValue);
+            if (rendered) appendLog(rendered, res.outcome.status === 'dyn-err' ? 'badge-err' : 'result-line');
+          }
           return res;
         } catch (err) {
           const msg = err && err.tag === 'user-break' ? 'Stopped by user' : String(err && err.message ? err.message : err);
@@ -128,12 +137,12 @@ fact(6)</textarea>
             kept.push(line);
             continue;
           }
-          if (!inDef && (trimmed.startsWith('fun ') || trimmed.startsWith('data ') || trimmed.startsWith('type ') || /^[A-Za-z_][A-Za-z0-9_-]*(\s*::[^=]+)?\s*=/.test(trimmed))) {
+          if (!inDef && (trimmed.startsWith('fun ') || trimmed.startsWith('data ') || trimmed.startsWith('type ') || trimmed.startsWith('var ') || trimmed.startsWith('rec ') || /^[A-Za-z_][A-Za-z0-9_-]*(\s*::[^=]+)?\s*=/.test(trimmed))) {
             inDef = true;
           }
           if (inDef) {
             kept.push(line);
-            const opens = (trimmed.match(/\b(fun|lam|if|ask|block|when|data|cases|for|table:|load-table:|extend|sieve|order|select|extract|transform)\b/g) || []).length;
+            const opens = (trimmed.match(/\b(fun|lam|if|ask|block|when|data|cases|for|table:|load-table:|reactor:|extend|sieve|order|select|extract|transform)\b/g) || []).length;
             const closes = (trimmed.match(/\bend\b/g) || []).length;
             depth += opens - closes;
             if (depth <= 0) {

@@ -45,6 +45,7 @@ def WfTy (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey)) : Ty → Bool
     WfTy Δ tvars ΓK (avoid :: ΓR) b
   | .mu b => WfTy Δ (tvars + 1) ΓK ΓR b
   | .tuple ts => WfTyList Δ tvars ΓK ΓR ts
+  | .ref t | .rawArray t => WfTy Δ tvars ΓK ΓR t && noSurfaceMeth t
   | .record fs => distinctStrings (fs.map Prod.fst) && WfTyFields Δ tvars ΓK ΓR fs
   | .openRec s => WfSchema Δ tvars ΓK ΓR s && !s.ordered && !isSlushTail s.tail
   | .table s => WfSchema Δ tvars ΓK ΓR s
@@ -101,6 +102,8 @@ theorem wfTy_to_sepTy {Δ : Adts} :
   | _, _, _, .forallRow _ b, h => by simp [WfTy] at h; exact wfTy_to_sepTy (t := b) h.2
   | _, _, _, .mu b, h => by simp [WfTy] at h; exact wfTy_to_sepTy (t := b) h
   | _, _, _, .tuple ts, h => by simp [WfTy] at h; exact wfTyList_to_sepTyList (l := ts) h
+  | _, _, _, .ref t, h => by simp [WfTy] at h; exact wfTy_to_sepTy (t := t) h.1
+  | _, _, _, .rawArray t, h => by simp [WfTy] at h; exact wfTy_to_sepTy (t := t) h.1
   | _, _, _, .record fs, h => by simp [WfTy] at h; exact wfTyFields_to_sepTyFields (f := fs) h.2
   | _, _, _, .openRec s, h => by simp [WfTy] at h; exact wfSchema_to_sepSchema (s := s) h.1.1
   | _, _, _, .table s, h => by simp [WfTy] at h; exact wfSchema_to_sepSchema (s := s) h
@@ -187,6 +190,8 @@ theorem wfTy_to_freeFrom {Δ : Adts} :
     simp [freeFrom, ← wfColKeyList_eq_freeColKeyList, h.1, hb]
   | _, _, _, .mu b, h => by simp [WfTy] at h; exact wfTy_to_freeFrom (t := b) h
   | _, _, _, .tuple ts, h => by simp [WfTy] at h; exact wfTyList_to_freeFrom (l := ts) h
+  | _, _, _, .ref t, h => by simp [WfTy] at h; exact wfTy_to_freeFrom (t := t) h.1
+  | _, _, _, .rawArray t, h => by simp [WfTy] at h; exact wfTy_to_freeFrom (t := t) h.1
   | _, _, _, .record fs, h => by simp [WfTy] at h; exact wfTyFields_to_freeFrom (f := fs) h.2
   | _, _, _, .openRec s, h => by simp [WfTy] at h; exact wfSchema_to_freeFromSchema (s := s) h.1.1
   | _, _, _, .table s, h => by simp [WfTy] at h; exact wfSchema_to_freeFromSchema (s := s) h
@@ -445,30 +450,60 @@ def selectLookupCols (es : List (ColKey × Ty)) : List ColKey → Option (List (
     | some t, some rest => some ((k, t) :: rest)
     | _, _ => none
 
+inductive CellTy where
+  | refTy : Ty → CellTy
+  | arrTy : Ty → CellTy
+  deriving Repr, BEq, Inhabited
+
+abbrev StoreTy := List CellTy
+
+def StoreTyExt (ST ST' : StoreTy) : Prop :=
+  ∀ (loc : Nat) (ct : CellTy), ST[loc]? = some ct → ST'[loc]? = some ct
+
+theorem storeTyExt_refl (ST : StoreTy) : StoreTyExt ST ST :=
+  fun _ _ h => h
+
+theorem storeTyExt_trans {ST1 ST2 ST3 : StoreTy}
+    (h1 : StoreTyExt ST1 ST2) (h2 : StoreTyExt ST2 ST3) : StoreTyExt ST1 ST3 :=
+  fun loc ct h => h2 loc ct (h1 loc ct h)
+
+theorem storeTyExt_append (ST extra : StoreTy) : StoreTyExt ST (ST ++ extra) := by
+  intro loc ct h
+  induction ST generalizing loc with
+  | nil => simp at h
+  | cons _ rest ih =>
+    cases loc with
+    | zero => exact h
+    | succ j => exact ih j h
+
+theorem storeTyExt_empty (ST : StoreTy) : StoreTyExt [] ST := by
+  intro _ _ h
+  simp at h
+
 mutual
-inductive HasType (Δ : Adts) (D : Defs) :
+inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
     Nat → List (List ColKey) → List (List ColKey) → List Ty → Expr → Ty → Prop where
   | t_bvar {tvars ΓK ΓR Γ i t} :
       Γ[i]? = some t →
-      HasType Δ D tvars ΓK ΓR Γ (.bvar i) t
+      HasType Δ D ST tvars ΓK ΓR Γ (.bvar i) t
   | t_gvar {tvars ΓK ΓR Γ i d} :
       D[i]? = some d →
       freeFrom 0 0 0 d.ty = true →
       SepTy [] [] d.ty = true →
-      HasType Δ D tvars ΓK ΓR Γ (.gvar i) d.ty
+      HasType Δ D ST tvars ΓK ΓR Γ (.gvar i) d.ty
   | t_lit_num {tvars ΓK ΓR Γ nv} :
-      HasType Δ D tvars ΓK ΓR Γ (.lit (.num nv)) .num
+      HasType Δ D ST tvars ΓK ΓR Γ (.lit (.num nv)) .num
   | t_lit_str {tvars ΓK ΓR Γ s} :
-      HasType Δ D tvars ΓK ΓR Γ (.lit (.str s)) (.singStr (.lit s))
+      HasType Δ D ST tvars ΓK ΓR Γ (.lit (.str s)) (.singStr (.lit s))
   | t_lit_bool {tvars ΓK ΓR Γ b} :
-      HasType Δ D tvars ΓK ΓR Γ (.lit (.bool b)) .bool
+      HasType Δ D ST tvars ΓK ΓR Γ (.lit (.bool b)) .bool
   | t_lit_nothing {tvars ΓK ΓR Γ} :
-      HasType Δ D tvars ΓK ΓR Γ (.lit .nothing) .nothing
+      HasType Δ D ST tvars ΓK ΓR Γ (.lit .nothing) .nothing
   | t_lam {tvars ΓK ΓR Γ paramTys body retTy} :
       SepTyList ΓK ΓR paramTys = true →
       freeFromList tvars ΓK.length ΓR.length paramTys = true →
-      HasType Δ D tvars ΓK ΓR (paramTys ++ Γ) body retTy →
-      HasType Δ D tvars ΓK ΓR Γ (.lam paramTys body) (.arrow paramTys retTy)
+      HasType Δ D ST tvars ΓK ΓR (paramTys ++ Γ) body retTy →
+      HasType Δ D ST tvars ΓK ΓR Γ (.lam paramTys body) (.arrow paramTys retTy)
   | t_recLam {tvars ΓK ΓR Γ sig bodies idx pArgs pbs ps rt resTy} :
       sig.length = bodies.length →
       sig[idx]? = some (pbs, ps, rt) →
@@ -477,277 +512,332 @@ inductive HasType (Δ : Adts) (D : Defs) :
       SepTy ΓK ΓR resTy = true →
       freeFrom tvars ΓK.length ΓR.length resTy = true →
       applyPolyArgsRel tvars ΓK ΓR pArgs (wrapPolyBinders pbs (.arrow ps rt)) = some resTy →
-      HasTypeBodies Δ D tvars ΓK ΓR (sigRecTys sig ++ Γ) sig bodies →
-      HasType Δ D tvars ΓK ΓR Γ (.recLam sig bodies idx pArgs) resTy
+      HasTypeBodies Δ D ST tvars ΓK ΓR (sigRecTys sig ++ Γ) sig bodies →
+      HasType Δ D ST tvars ΓK ΓR Γ (.recLam sig bodies idx pArgs) resTy
   | t_letrec {tvars ΓK ΓR Γ sig bodies body T} :
       sig.length = bodies.length →
       SepTyList ΓK ΓR (sigRecTys sig) = true →
       freeFromList tvars ΓK.length ΓR.length (sigRecTys sig) = true →
-      HasTypeBodies Δ D tvars ΓK ΓR (sigRecTys sig ++ Γ) sig bodies →
-      HasType Δ D tvars ΓK ΓR (sigRecTys sig ++ Γ) body T →
-      HasType Δ D tvars ΓK ΓR Γ (.letrec sig bodies body) T
+      HasTypeBodies Δ D ST tvars ΓK ΓR (sigRecTys sig ++ Γ) sig bodies →
+      HasType Δ D ST tvars ΓK ΓR (sigRecTys sig ++ Γ) body T →
+      HasType Δ D ST tvars ΓK ΓR Γ (.letrec sig bodies body) T
   | t_methVal {tvars ΓK ΓR Γ selfTy ps body retTy} :
       SepTy ΓK ΓR selfTy = true →
       SepTyList ΓK ΓR ps = true →
       freeFrom tvars ΓK.length ΓR.length selfTy = true →
       freeFromList tvars ΓK.length ΓR.length ps = true →
-      HasType Δ D tvars ΓK ΓR (ps ++ [selfTy] ++ Γ) body retTy →
-      HasType Δ D tvars ΓK ΓR Γ (.methVal selfTy ps body) (.meth selfTy ps retTy)
+      HasType Δ D ST tvars ΓK ΓR (ps ++ [selfTy] ++ Γ) body retTy →
+      HasType Δ D ST tvars ΓK ΓR Γ (.methVal selfTy ps body) (.meth selfTy ps retTy)
   | t_tyLam {tvars ΓK ΓR Γ body bodyTy} :
       isPolySafe body = true →
-      HasType Δ D (tvars + 1) ΓK ΓR (Γ.map (shiftAll 1 0 0)) body bodyTy →
-      HasType Δ D tvars ΓK ΓR Γ (.tyLam body) (.forall_ bodyTy)
+      HasType Δ D ST (tvars + 1) ΓK ΓR (Γ.map (shiftAll 1 0 0)) body bodyTy →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tyLam body) (.forall_ bodyTy)
   | t_tyApp {tvars ΓK ΓR Γ e bodyTy argTy} :
-      HasType Δ D tvars ΓK ΓR Γ e (.forall_ bodyTy) →
+      HasType Δ D ST tvars ΓK ΓR Γ e (.forall_ bodyTy) →
       SepTy ΓK ΓR argTy = true →
       freeFrom tvars ΓK.length ΓR.length argTy = true →
       noSurfaceMeth argTy = true →
-      HasType Δ D tvars ΓK ΓR Γ (.tyApp e argTy) (substTy0 argTy bodyTy)
+      HasType Δ D ST tvars ΓK ΓR Γ (.tyApp e argTy) (substTy0 argTy bodyTy)
   | t_keyLam {tvars ΓK ΓR Γ avoid body bodyTy} :
       isPolySafe body = true →
       WfColKeyList ΓK.length avoid = true →
-      HasType Δ D tvars
+      HasType Δ D ST tvars
         ((shiftKeyList 1 avoid) :: ΓK.map (shiftKeyList 1))
         (ΓR.map (shiftKeyList 1))
         (Γ.map (shiftAll 0 1 0)) body bodyTy →
-      HasType Δ D tvars ΓK ΓR Γ (.keyLam avoid body) (.forallKey avoid bodyTy)
+      HasType Δ D ST tvars ΓK ΓR Γ (.keyLam avoid body) (.forallKey avoid bodyTy)
   | t_keyApp {tvars ΓK ΓR Γ e avoid bodyTy k} :
-      HasType Δ D tvars ΓK ΓR Γ e (.forallKey avoid bodyTy) →
+      HasType Δ D ST tvars ΓK ΓR Γ e (.forallKey avoid bodyTy) →
       WfColKey ΓK.length k = true →
       avoid.all (KeyApart ΓK k) = true →
-      HasType Δ D tvars ΓK ΓR Γ (.keyApp e k) (substKey0 k bodyTy)
+      HasType Δ D ST tvars ΓK ΓR Γ (.keyApp e k) (substKey0 k bodyTy)
   | t_rowLam {tvars ΓK ΓR Γ avoid body bodyTy} :
       isPolySafe body = true →
       WfColKeyList ΓK.length avoid = true →
-      HasType Δ D tvars ΓK (avoid :: ΓR) (Γ.map (shiftAll 0 0 1)) body bodyTy →
-      HasType Δ D tvars ΓK ΓR Γ (.rowLam avoid body) (.forallRow avoid bodyTy)
+      HasType Δ D ST tvars ΓK (avoid :: ΓR) (Γ.map (shiftAll 0 0 1)) body bodyTy →
+      HasType Δ D ST tvars ΓK ΓR Γ (.rowLam avoid body) (.forallRow avoid bodyTy)
   | t_rowApp {tvars ΓK ΓR Γ e avoid bodyTy sch} :
-      HasType Δ D tvars ΓK ΓR Γ e (.forallRow avoid bodyTy) →
+      HasType Δ D ST tvars ΓK ΓR Γ e (.forallRow avoid bodyTy) →
       SepSchema ΓK ΓR sch = true →
       freeFromSchema tvars ΓK.length ΓR.length sch = true →
       sch.ordered = false →
       avoid.all (fun ak => KeyApartFromSchema ΓK ΓR ak sch) = true →
-      HasType Δ D tvars ΓK ΓR Γ (.rowApp e sch) (substRow0 sch bodyTy)
+      HasType Δ D ST tvars ΓK ΓR Γ (.rowApp e sch) (substRow0 sch bodyTy)
   | t_fold {tvars ΓK ΓR Γ body e} :
       SepTy ΓK ΓR (.mu body) = true →
       freeFrom tvars ΓK.length ΓR.length (.mu body) = true →
-      HasType Δ D tvars ΓK ΓR Γ e (substTy0 (.mu body) body) →
-      HasType Δ D tvars ΓK ΓR Γ (.fold (.mu body) e) (.mu body)
+      HasType Δ D ST tvars ΓK ΓR Γ e (substTy0 (.mu body) body) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.fold (.mu body) e) (.mu body)
   | t_unfold {tvars ΓK ΓR Γ body e} :
-      HasType Δ D tvars ΓK ΓR Γ e (.mu body) →
-      HasType Δ D tvars ΓK ΓR Γ (.unfold e) (substTy0 (.mu body) body)
+      HasType Δ D ST tvars ΓK ΓR Γ e (.mu body) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.unfold e) (substTy0 (.mu body) body)
   | t_tuple {tvars ΓK ΓR Γ alloc es ts} :
-      HasTypeArgs Δ D tvars ΓK ΓR Γ es ts →
-      HasType Δ D tvars ΓK ΓR Γ (.tuple alloc es) (.tuple ts)
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ es ts →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tuple alloc es) (.tuple ts)
   | t_tupleGet {tvars ΓK ΓR Γ e idx ts t} :
-      HasType Δ D tvars ΓK ΓR Γ e (.tuple ts) →
+      HasType Δ D ST tvars ΓK ΓR Γ e (.tuple ts) →
       ts[idx]? = some t →
-      HasType Δ D tvars ΓK ΓR Γ (.tupleGet e idx) t
+      HasType Δ D ST tvars ΓK ΓR Γ (.tupleGet e idx) t
   | t_record {tvars ΓK ΓR Γ alloc fs fts} :
       distinctStrings (fs.map Prod.fst) = true →
-      HasTypeFields Δ D tvars ΓK ΓR Γ fs fts →
-      HasType Δ D tvars ΓK ΓR Γ (.record alloc fs) (.record fts)
+      HasTypeFields Δ D ST tvars ΓK ΓR Γ fs fts →
+      HasType Δ D ST tvars ΓK ΓR Γ (.record alloc fs) (.record fts)
   | t_getField {tvars ΓK ΓR Γ e k fts t} :
-      HasType Δ D tvars ΓK ΓR Γ e (.record fts) →
+      HasType Δ D ST tvars ΓK ΓR Γ e (.record fts) →
       lookupField fts k = some t →
       noSurfaceMeth t = true →
-      HasType Δ D tvars ΓK ΓR Γ (.getField e k) t
+      HasType Δ D ST tvars ΓK ΓR Γ (.getField e k) t
   | t_recExtend_rec {tvars ΓK ΓR Γ base updates baseFs updTys} :
       distinctStrings (updates.map Prod.fst) = true →
       checkKeptNonMeth updTys baseFs = true →
-      HasType Δ D tvars ΓK ΓR Γ base (.record baseFs) →
-      HasTypeFields Δ D tvars ΓK ΓR Γ updates updTys →
-      HasType Δ D tvars ΓK ΓR Γ (.recExtend base updates) (.record (recExtendFields baseFs updTys))
+      HasType Δ D ST tvars ΓK ΓR Γ base (.record baseFs) →
+      HasTypeFields Δ D ST tvars ΓK ΓR Γ updates updTys →
+      HasType Δ D ST tvars ΓK ΓR Γ (.recExtend base updates) (.record (recExtendFields baseFs updTys))
   | t_recExtend_open {tvars ΓK ΓR Γ base updates es tl ord updTys} :
       distinctStrings (updates.map Prod.fst) = true →
       noSurfaceMethFields updTys = true →
       SepSchema ΓK ΓR (.mk es tl ord) = true →
       SepTyFields ΓK ΓR updTys = true →
       checkNewOpenApart ΓK ΓR (.mk es tl ord) updTys = true →
-      HasType Δ D tvars ΓK ΓR Γ base (.openRec (.mk es tl ord)) →
-      HasTypeFields Δ D tvars ΓK ΓR Γ updates updTys →
-      HasType Δ D tvars ΓK ΓR Γ (.recExtend base updates)
+      HasType Δ D ST tvars ΓK ΓR Γ base (.openRec (.mk es tl ord)) →
+      HasTypeFields Δ D ST tvars ΓK ΓR Γ updates updTys →
+      HasType Δ D ST tvars ΓK ΓR Γ (.recExtend base updates)
         (.openRec (.mk (openRecExtendEntries es updTys) tl false))
   | t_rowLit {tvars ΓK ΓR Γ alloc fs fts} :
       distinctStrings (fs.map Prod.fst) = true →
       noSurfaceMethFields fts = true →
-      HasTypeFields Δ D tvars ΓK ΓR Γ fs fts →
-      HasType Δ D tvars ΓK ΓR Γ (.rowLit alloc fs)
+      HasTypeFields Δ D ST tvars ΓK ΓR Γ fs fts →
+      HasType Δ D ST tvars ΓK ΓR Γ (.rowLit alloc fs)
         (.row (.mk (fts.map (fun (k, t) => (.lit k, t))) .closed false))
   | t_rowLit1_static {tvars ΓK ΓR Γ col val k valTy} :
       noSurfaceMeth valTy = true →
-      HasType Δ D tvars ΓK ΓR Γ col (.singStr k) →
-      HasType Δ D tvars ΓK ΓR Γ val valTy →
-      HasType Δ D tvars ΓK ΓR Γ (.rowLit1 col val) (.row (.mk [(k, valTy)] .closed false))
+      HasType Δ D ST tvars ΓK ΓR Γ col (.singStr k) →
+      HasType Δ D ST tvars ΓK ΓR Γ val valTy →
+      HasType Δ D ST tvars ΓK ΓR Γ (.rowLit1 col val) (.row (.mk [(k, valTy)] .closed false))
   | t_rowLit1_slush {tvars ΓK ΓR Γ col val valTy} :
       noSurfaceMeth valTy = true →
-      HasType Δ D tvars ΓK ΓR Γ col .str →
-      HasType Δ D tvars ΓK ΓR Γ val valTy →
-      HasType Δ D tvars ΓK ΓR Γ (.rowLit1 col val) (.row (.mk [] (.slush valTy) false))
+      HasType Δ D ST tvars ΓK ΓR Γ col .str →
+      HasType Δ D ST tvars ΓK ΓR Γ val valTy →
+      HasType Δ D ST tvars ΓK ΓR Γ (.rowLit1 col val) (.row (.mk [] (.slush valTy) false))
   | t_rowGet_static {tvars ΓK ΓR Γ row col s k t} :
       SepSchema ΓK ΓR s = true →
       lookupColKey s.entries k = some t →
-      HasType Δ D tvars ΓK ΓR Γ row (.row s) →
-      HasType Δ D tvars ΓK ΓR Γ col (.singStr k) →
-      HasType Δ D tvars ΓK ΓR Γ (.rowGet row col) t
+      HasType Δ D ST tvars ΓK ΓR Γ row (.row s) →
+      HasType Δ D ST tvars ΓK ΓR Γ col (.singStr k) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.rowGet row col) t
   | t_rowGet_slush {tvars ΓK ΓR Γ row col u} :
-      HasType Δ D tvars ΓK ΓR Γ row (.row (.mk [] (.slush u) false)) →
-      HasType Δ D tvars ΓK ΓR Γ col .str →
-      HasType Δ D tvars ΓK ΓR Γ (.rowGet row col) u
+      HasType Δ D ST tvars ΓK ΓR Γ row (.row (.mk [] (.slush u) false)) →
+      HasType Δ D ST tvars ΓK ΓR Γ col .str →
+      HasType Δ D ST tvars ΓK ΓR Γ (.rowGet row col) u
   | t_rowHas {tvars ΓK ΓR Γ row col s} :
-      HasType Δ D tvars ΓK ΓR Γ row (.row s) →
-      HasType Δ D tvars ΓK ΓR Γ col .str →
-      HasType Δ D tvars ΓK ΓR Γ (.rowHas row col) .bool
+      HasType Δ D ST tvars ΓK ΓR Γ row (.row s) →
+      HasType Δ D ST tvars ΓK ΓR Γ col .str →
+      HasType Δ D ST tvars ΓK ΓR Γ (.rowHas row col) .bool
   | t_rowColCount {tvars ΓK ΓR Γ row s} :
-      HasType Δ D tvars ΓK ΓR Γ row (.row s) →
-      HasType Δ D tvars ΓK ΓR Γ (.rowColCount row) .num
+      HasType Δ D ST tvars ΓK ΓR Γ row (.row s) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.rowColCount row) .num
   | t_rowColNameN {tvars ΓK ΓR Γ row idx s} :
-      HasType Δ D tvars ΓK ΓR Γ row (.row s) →
-      HasType Δ D tvars ΓK ΓR Γ idx .num →
-      HasType Δ D tvars ΓK ΓR Γ (.rowColNameN row idx) .str
+      HasType Δ D ST tvars ΓK ΓR Γ row (.row s) →
+      HasType Δ D ST tvars ΓK ΓR Γ idx .num →
+      HasType Δ D ST tvars ΓK ΓR Γ (.rowColNameN row idx) .str
   | t_tableLit {tvars ΓK ΓR Γ alloc cols hintTys rows colTys} :
       distinctStrings cols = true →
       cols.length = colTys.length →
       SepTyList ΓK ΓR colTys = true →
       freeFromList tvars ΓK.length ΓR.length colTys = true →
       noSurfaceMethList colTys = true →
-      HasTypeRows Δ D tvars ΓK ΓR Γ rows colTys →
-      HasType Δ D tvars ΓK ΓR Γ (.tableLit alloc cols hintTys rows)
+      HasTypeRows Δ D ST tvars ΓK ΓR Γ rows colTys →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableLit alloc cols hintTys rows)
         (.table (.mk ((cols.zip colTys).map (fun (c, t) => (.lit c, t))) .closed true))
   | t_tableEmpty1_static {tvars ΓK ΓR Γ col k valTy} :
       SepTy ΓK ΓR valTy = true →
       freeFrom tvars ΓK.length ΓR.length valTy = true →
       noSurfaceMeth valTy = true →
-      HasType Δ D tvars ΓK ΓR Γ col (.singStr k) →
-      HasType Δ D tvars ΓK ΓR Γ (.tableEmpty1 col valTy) (.table (.mk [(k, valTy)] .closed true))
+      HasType Δ D ST tvars ΓK ΓR Γ col (.singStr k) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableEmpty1 col valTy) (.table (.mk [(k, valTy)] .closed true))
   | t_tableEmpty1_slush {tvars ΓK ΓR Γ col valTy} :
       SepTy ΓK ΓR valTy = true →
       freeFrom tvars ΓK.length ΓR.length valTy = true →
       noSurfaceMeth valTy = true →
-      HasType Δ D tvars ΓK ΓR Γ col .str →
-      HasType Δ D tvars ΓK ΓR Γ (.tableEmpty1 col valTy) (.table (.mk [] (.slush valTy) false))
+      HasType Δ D ST tvars ΓK ΓR Γ col .str →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableEmpty1 col valTy) (.table (.mk [] (.slush valTy) false))
   | t_tableEmptyFromRow {tvars ΓK ΓR Γ row s} :
-      HasType Δ D tvars ΓK ΓR Γ row (.row s) →
-      HasType Δ D tvars ΓK ΓR Γ (.tableEmptyFromRow row) (.table (s.withOrdered false))
+      HasType Δ D ST tvars ΓK ΓR Γ row (.row s) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableEmptyFromRow row) (.table (s.withOrdered false))
   | t_tableLen {tvars ΓK ΓR Γ tbl s} :
-      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
-      HasType Δ D tvars ΓK ΓR Γ (.tableLen tbl) .num
+      HasType Δ D ST tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableLen tbl) .num
   | t_tableColCount {tvars ΓK ΓR Γ tbl s} :
-      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
-      HasType Δ D tvars ΓK ΓR Γ (.tableColCount tbl) .num
+      HasType Δ D ST tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableColCount tbl) .num
   | t_tableColNameN {tvars ΓK ΓR Γ tbl idx s} :
-      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
-      HasType Δ D tvars ΓK ΓR Γ idx .num →
-      HasType Δ D tvars ΓK ΓR Γ (.tableColNameN tbl idx) .str
+      HasType Δ D ST tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D ST tvars ΓK ΓR Γ idx .num →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableColNameN tbl idx) .str
   | t_tableRowN {tvars ΓK ΓR Γ tbl idx s} :
-      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
-      HasType Δ D tvars ΓK ΓR Γ idx .num →
-      HasType Δ D tvars ΓK ΓR Γ (.tableRowN tbl idx) (.row (s.withOrdered false))
+      HasType Δ D ST tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D ST tvars ΓK ΓR Γ idx .num →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableRowN tbl idx) (.row (s.withOrdered false))
   | t_tableCell_static {tvars ΓK ΓR Γ tbl rowIdx col s k t} :
       SepSchema ΓK ΓR s = true →
       lookupColKey s.entries k = some t →
-      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
-      HasType Δ D tvars ΓK ΓR Γ rowIdx .num →
-      HasType Δ D tvars ΓK ΓR Γ col (.singStr k) →
-      HasType Δ D tvars ΓK ΓR Γ (.tableCell tbl rowIdx col) t
+      HasType Δ D ST tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D ST tvars ΓK ΓR Γ rowIdx .num →
+      HasType Δ D ST tvars ΓK ΓR Γ col (.singStr k) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableCell tbl rowIdx col) t
   | t_tableCell_slush {tvars ΓK ΓR Γ tbl rowIdx col u} :
-      HasType Δ D tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
-      HasType Δ D tvars ΓK ΓR Γ rowIdx .num →
-      HasType Δ D tvars ΓK ΓR Γ col .str →
-      HasType Δ D tvars ΓK ΓR Γ (.tableCell tbl rowIdx col) u
+      HasType Δ D ST tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
+      HasType Δ D ST tvars ΓK ΓR Γ rowIdx .num →
+      HasType Δ D ST tvars ΓK ΓR Γ col .str →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableCell tbl rowIdx col) u
   | t_tableCellIndex {tvars ΓK ΓR Γ tbl rowIdx colIdx u} :
-      HasType Δ D tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
-      HasType Δ D tvars ΓK ΓR Γ rowIdx .num →
-      HasType Δ D tvars ΓK ΓR Γ colIdx .num →
-      HasType Δ D tvars ΓK ΓR Γ (.tableCellIndex tbl rowIdx colIdx) u
+      HasType Δ D ST tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
+      HasType Δ D ST tvars ΓK ΓR Γ rowIdx .num →
+      HasType Δ D ST tvars ΓK ΓR Γ colIdx .num →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableCellIndex tbl rowIdx colIdx) u
   | t_tableRow {tvars ΓK ΓR Γ tbl args es} :
-      HasType Δ D tvars ΓK ΓR Γ tbl (.table (.mk es .closed true)) →
-      HasTypeArgs Δ D tvars ΓK ΓR Γ args (es.map Prod.snd) →
-      HasType Δ D tvars ΓK ΓR Γ (.tableRow tbl args) (.row (.mk es .closed false))
+      HasType Δ D ST tvars ΓK ΓR Γ tbl (.table (.mk es .closed true)) →
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ args (es.map Prod.snd) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableRow tbl args) (.row (.mk es .closed false))
   | t_tableEmpty {tvars ΓK ΓR Γ tbl s} :
-      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
-      HasType Δ D tvars ΓK ΓR Γ (.tableEmpty tbl) (.table s)
+      HasType Δ D ST tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableEmpty tbl) (.table s)
   | t_tableAddRow {tvars ΓK ΓR Γ tbl row s} :
-      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
-      HasType Δ D tvars ΓK ΓR Γ row (.row (s.withOrdered false)) →
-      HasType Δ D tvars ΓK ΓR Γ (.tableAddRow tbl row) (.table s)
+      HasType Δ D ST tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D ST tvars ΓK ΓR Γ row (.row (s.withOrdered false)) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableAddRow tbl row) (.table s)
   | t_tableStack {tvars ΓK ΓR Γ e1 e2 s} :
-      HasType Δ D tvars ΓK ΓR Γ e1 (.table s) →
-      HasType Δ D tvars ΓK ΓR Γ e2 (.table s) →
-      HasType Δ D tvars ΓK ΓR Γ (.tableStack e1 e2) (.table s)
+      HasType Δ D ST tvars ΓK ΓR Γ e1 (.table s) →
+      HasType Δ D ST tvars ΓK ΓR Γ e2 (.table s) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableStack e1 e2) (.table s)
   | t_tableHConcat_static {tvars ΓK ΓR Γ e1 e2 s1 es2 ord2} :
       SepSchema ΓK ΓR s1 = true →
       SepSchema ΓK ΓR (.mk es2 .closed ord2) = true →
       es2.all (fun (k2, _) => KeyApartFromSchema ΓK ΓR k2 s1) = true →
-      HasType Δ D tvars ΓK ΓR Γ e1 (.table s1) →
-      HasType Δ D tvars ΓK ΓR Γ e2 (.table (.mk es2 .closed ord2)) →
-      HasType Δ D tvars ΓK ΓR Γ (.tableHConcat e1 e2)
+      HasType Δ D ST tvars ΓK ΓR Γ e1 (.table s1) →
+      HasType Δ D ST tvars ΓK ΓR Γ e2 (.table (.mk es2 .closed ord2)) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableHConcat e1 e2)
         (.table (.mk (s1.entries ++ es2) s1.tail (s1.ordered && ord2)))
   | t_tableHConcat_slush {tvars ΓK ΓR Γ e1 e2 es1 u} :
       SepSchema ΓK ΓR (.mk es1 (.slush u) false) = true →
-      HasType Δ D tvars ΓK ΓR Γ e1 (.table (.mk es1 (.slush u) false)) →
-      HasType Δ D tvars ΓK ΓR Γ e2 (.table (.mk [] (.slush u) false)) →
-      HasType Δ D tvars ΓK ΓR Γ (.tableHConcat e1 e2) (.table (.mk es1 (.slush u) false))
+      HasType Δ D ST tvars ΓK ΓR Γ e1 (.table (.mk es1 (.slush u) false)) →
+      HasType Δ D ST tvars ΓK ΓR Γ e2 (.table (.mk [] (.slush u) false)) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableHConcat e1 e2) (.table (.mk es1 (.slush u) false))
   | t_tableReplaceCol_static {tvars ΓK ΓR Γ tbl col valsTbl s k kv vTy ordv} :
       SepSchema ΓK ΓR s = true →
       (lookupColKey s.entries k).isSome = true →
       noSurfaceMeth vTy = true →
-      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
-      HasType Δ D tvars ΓK ΓR Γ col (.singStr k) →
-      HasType Δ D tvars ΓK ΓR Γ valsTbl (.table (.mk [(kv, vTy)] .closed ordv)) →
-      HasType Δ D tvars ΓK ΓR Γ (.tableReplaceCol tbl col valsTbl)
+      HasType Δ D ST tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D ST tvars ΓK ΓR Γ col (.singStr k) →
+      HasType Δ D ST tvars ΓK ΓR Γ valsTbl (.table (.mk [(kv, vTy)] .closed ordv)) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableReplaceCol tbl col valsTbl)
         (.table (.mk (replaceColEntries k vTy s.entries) s.tail s.ordered))
   | t_tableReplaceCol_slush {tvars ΓK ΓR Γ tbl col valsTbl u} :
       SepTy ΓK ΓR u = true →
       noSurfaceMeth u = true →
-      HasType Δ D tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
-      HasType Δ D tvars ΓK ΓR Γ col .str →
-      HasType Δ D tvars ΓK ΓR Γ valsTbl (.table (.mk [] (.slush u) false)) →
-      HasType Δ D tvars ΓK ΓR Γ (.tableReplaceCol tbl col valsTbl) (.table (.mk [] (.slush u) false))
+      HasType Δ D ST tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
+      HasType Δ D ST tvars ΓK ΓR Γ col .str →
+      HasType Δ D ST tvars ΓK ΓR Γ valsTbl (.table (.mk [] (.slush u) false)) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableReplaceCol tbl col valsTbl) (.table (.mk [] (.slush u) false))
   | t_tableDrop_static {tvars ΓK ΓR Γ tbl col s k} :
       SepSchema ΓK ΓR s = true →
       (lookupColKey s.entries k).isSome = true →
-      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
-      HasType Δ D tvars ΓK ΓR Γ col (.singStr k) →
-      HasType Δ D tvars ΓK ΓR Γ (.tableDrop tbl col)
+      HasType Δ D ST tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D ST tvars ΓK ΓR Γ col (.singStr k) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableDrop tbl col)
         (.table (.mk (dropColEntries k s.entries) s.tail s.ordered))
   | t_tableDrop_slush {tvars ΓK ΓR Γ tbl col u} :
       SepTy ΓK ΓR u = true →
       noSurfaceMeth u = true →
-      HasType Δ D tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
-      HasType Δ D tvars ΓK ΓR Γ col .str →
-      HasType Δ D tvars ΓK ΓR Γ (.tableDrop tbl col) (.table (.mk [] (.slush u) false))
+      HasType Δ D ST tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
+      HasType Δ D ST tvars ΓK ΓR Γ col .str →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableDrop tbl col) (.table (.mk [] (.slush u) false))
   | t_tableRename_static {tvars ΓK ΓR Γ tbl oldCol newCol s kOld kNew} :
       SepSchema ΓK ΓR s = true →
       (lookupColKey s.entries kOld).isSome = true →
       KeyApartFromSchema ΓK ΓR kNew s = true →
-      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
-      HasType Δ D tvars ΓK ΓR Γ oldCol (.singStr kOld) →
-      HasType Δ D tvars ΓK ΓR Γ newCol (.singStr kNew) →
-      HasType Δ D tvars ΓK ΓR Γ (.tableRename tbl oldCol newCol)
+      HasType Δ D ST tvars ΓK ΓR Γ tbl (.table s) →
+      HasType Δ D ST tvars ΓK ΓR Γ oldCol (.singStr kOld) →
+      HasType Δ D ST tvars ΓK ΓR Γ newCol (.singStr kNew) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableRename tbl oldCol newCol)
         (.table (.mk (renameColEntries kOld kNew s.entries) s.tail s.ordered))
   | t_tableRename_slush {tvars ΓK ΓR Γ tbl oldCol newCol u} :
       SepTy ΓK ΓR u = true →
       noSurfaceMeth u = true →
-      HasType Δ D tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
-      HasType Δ D tvars ΓK ΓR Γ oldCol .str →
-      HasType Δ D tvars ΓK ΓR Γ newCol .str →
-      HasType Δ D tvars ΓK ΓR Γ (.tableRename tbl oldCol newCol) (.table (.mk [] (.slush u) false))
+      HasType Δ D ST tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
+      HasType Δ D ST tvars ΓK ΓR Γ oldCol .str →
+      HasType Δ D ST tvars ΓK ΓR Γ newCol .str →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableRename tbl oldCol newCol) (.table (.mk [] (.slush u) false))
   | t_tableSelect_static {tvars ΓK ΓR Γ tbl colsExprs s ks outEs} :
       SepSchema ΓK ΓR s = true →
       colsExprs ≠ [] →
       pairwiseKeyApart ΓK ks = true →
       selectLookupCols s.entries ks = some outEs →
-      HasType Δ D tvars ΓK ΓR Γ tbl (.table s) →
-      HasTypeSelectCols Δ D tvars ΓK ΓR Γ colsExprs ks →
-      HasType Δ D tvars ΓK ΓR Γ (.tableSelect tbl colsExprs) (.table (.mk outEs .closed true))
+      HasType Δ D ST tvars ΓK ΓR Γ tbl (.table s) →
+      HasTypeSelectCols Δ D ST tvars ΓK ΓR Γ colsExprs ks →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableSelect tbl colsExprs) (.table (.mk outEs .closed true))
   | t_tableSelect_slush {tvars ΓK ΓR Γ tbl colsExprs u} :
       colsExprs ≠ [] →
       SepTy ΓK ΓR u = true →
       noSurfaceMeth u = true →
-      HasType Δ D tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
-      HasTypeArgs Δ D tvars ΓK ΓR Γ colsExprs (List.replicate colsExprs.length .str) →
-      HasType Δ D tvars ΓK ΓR Γ (.tableSelect tbl colsExprs) (.table (.mk [] (.slush u) false))
+      HasType Δ D ST tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ colsExprs (List.replicate colsExprs.length .str) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableSelect tbl colsExprs) (.table (.mk [] (.slush u) false))
+  | t_refVal {tvars ΓK ΓR Γ loc t} :
+      ST[loc]? = some (.refTy t) →
+      SepTy [] [] t = true →
+      freeFrom 0 0 0 t = true →
+      noSurfaceMeth t = true →
+      HasType Δ D ST tvars ΓK ΓR Γ (.refVal loc) (.ref t)
+  | t_allocRef {tvars ΓK ΓR Γ ty init} :
+      SepTy ΓK ΓR ty = true →
+      freeFrom tvars ΓK.length ΓR.length ty = true →
+      noSurfaceMeth ty = true →
+      HasType Δ D ST tvars ΓK ΓR Γ init ty →
+      HasType Δ D ST tvars ΓK ΓR Γ (.allocRef ty init) (.ref ty)
+  | t_allocUninit {tvars ΓK ΓR Γ ty} :
+      SepTy ΓK ΓR ty = true →
+      freeFrom tvars ΓK.length ΓR.length ty = true →
+      noSurfaceMeth ty = true →
+      HasType Δ D ST tvars ΓK ΓR Γ (.allocUninit ty) (.ref ty)
+  | t_deref {tvars ΓK ΓR Γ e ty} :
+      HasType Δ D ST tvars ΓK ΓR Γ e (.ref ty) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.deref e) ty
+  | t_setRef {tvars ΓK ΓR Γ r v ty} :
+      HasType Δ D ST tvars ΓK ΓR Γ r (.ref ty) →
+      HasType Δ D ST tvars ΓK ΓR Γ v ty →
+      HasType Δ D ST tvars ΓK ΓR Γ (.setRef r v) .nothing
+  | t_arrVal {tvars ΓK ΓR Γ loc t} :
+      ST[loc]? = some (.arrTy t) →
+      SepTy [] [] t = true →
+      freeFrom 0 0 0 t = true →
+      noSurfaceMeth t = true →
+      HasType Δ D ST tvars ΓK ΓR Γ (.arrVal loc) (.rawArray t)
+  | t_rawArrayLit {tvars ΓK ΓR Γ elemTy elems} :
+      SepTy ΓK ΓR elemTy = true →
+      freeFrom tvars ΓK.length ΓR.length elemTy = true →
+      noSurfaceMeth elemTy = true →
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ elems (List.replicate elems.length elemTy) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.rawArrayLit elemTy elems) (.rawArray elemTy)
+  | t_rawArrayOf {tvars ΓK ΓR Γ elemTy init count} :
+      SepTy ΓK ΓR elemTy = true →
+      freeFrom tvars ΓK.length ΓR.length elemTy = true →
+      noSurfaceMeth elemTy = true →
+      HasType Δ D ST tvars ΓK ΓR Γ init elemTy →
+      HasType Δ D ST tvars ΓK ΓR Γ count .num →
+      HasType Δ D ST tvars ΓK ΓR Γ (.rawArrayOf elemTy init count) (.rawArray elemTy)
+  | t_rawArrayGet {tvars ΓK ΓR Γ arr idx elemTy} :
+      HasType Δ D ST tvars ΓK ΓR Γ arr (.rawArray elemTy) →
+      HasType Δ D ST tvars ΓK ΓR Γ idx .num →
+      HasType Δ D ST tvars ΓK ΓR Γ (.rawArrayGet arr idx) elemTy
+  | t_rawArraySet {tvars ΓK ΓR Γ arr idx val elemTy} :
+      HasType Δ D ST tvars ΓK ΓR Γ arr (.rawArray elemTy) →
+      HasType Δ D ST tvars ΓK ΓR Γ idx .num →
+      HasType Δ D ST tvars ΓK ΓR Γ val elemTy →
+      HasType Δ D ST tvars ΓK ΓR Γ (.rawArraySet arr idx val) (.rawArray elemTy)
+  | t_rawArrayLen {tvars ΓK ΓR Γ arr elemTy} :
+      HasType Δ D ST tvars ΓK ΓR Γ arr (.rawArray elemTy) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.rawArrayLen arr) .num
   | t_adtCtor {tvars ΓK ΓR Γ adtId varIdx tyArgs alloc args adt vdecl} :
       Δ[adtId]? = some adt →
       adt.variants[varIdx]? = some vdecl →
@@ -755,8 +845,8 @@ inductive HasType (Δ : Adts) (D : Defs) :
       SepTyList ΓK ΓR tyArgs = true →
       freeFromList tvars ΓK.length ΓR.length tyArgs = true →
       noSurfaceMethList tyArgs = true →
-      HasTypeArgs Δ D tvars ΓK ΓR Γ args (instantiateVariantFields vdecl tyArgs) →
-      HasType Δ D tvars ΓK ΓR Γ (.adtCtor adtId varIdx tyArgs alloc args)
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ args (instantiateVariantFields vdecl tyArgs) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.adtCtor adtId varIdx tyArgs alloc args)
         (.data adtId (adt.variances.zip tyArgs))
   | t_cases_exhaustive {tvars ΓK ΓR Γ adtId tyArgs retTy scrut branches adt} :
       Δ[adtId]? = some adt →
@@ -766,10 +856,10 @@ inductive HasType (Δ : Adts) (D : Defs) :
       noSurfaceMethList tyArgs = true →
       SepTy ΓK ΓR retTy = true →
       freeFrom tvars ΓK.length ΓR.length retTy = true →
-      HasType Δ D tvars ΓK ΓR Γ scrut (.data adtId (adt.variances.zip tyArgs)) →
-      HasTypeBranches Δ D tvars ΓK ΓR Γ adt tyArgs retTy branches →
+      HasType Δ D ST tvars ΓK ΓR Γ scrut (.data adtId (adt.variances.zip tyArgs)) →
+      HasTypeBranches Δ D ST tvars ΓK ΓR Γ adt tyArgs retTy branches →
       branchesCoverAll adt.variants.length branches = true →
-      HasType Δ D tvars ΓK ΓR Γ (.cases_ adtId tyArgs retTy scrut branches none) retTy
+      HasType Δ D ST tvars ΓK ΓR Γ (.cases_ adtId tyArgs retTy scrut branches none) retTy
   | t_cases_else {tvars ΓK ΓR Γ adtId tyArgs retTy scrut branches elseE adt} :
       Δ[adtId]? = some adt →
       tyArgs.length = adt.variances.length →
@@ -778,127 +868,127 @@ inductive HasType (Δ : Adts) (D : Defs) :
       noSurfaceMethList tyArgs = true →
       SepTy ΓK ΓR retTy = true →
       freeFrom tvars ΓK.length ΓR.length retTy = true →
-      HasType Δ D tvars ΓK ΓR Γ scrut (.data adtId (adt.variances.zip tyArgs)) →
-      HasTypeBranches Δ D tvars ΓK ΓR Γ adt tyArgs retTy branches →
-      HasType Δ D tvars ΓK ΓR Γ elseE retTy →
-      HasType Δ D tvars ΓK ΓR Γ (.cases_ adtId tyArgs retTy scrut branches (some elseE)) retTy
+      HasType Δ D ST tvars ΓK ΓR Γ scrut (.data adtId (adt.variances.zip tyArgs)) →
+      HasTypeBranches Δ D ST tvars ΓK ΓR Γ adt tyArgs retTy branches →
+      HasType Δ D ST tvars ΓK ΓR Γ elseE retTy →
+      HasType Δ D ST tvars ΓK ΓR Γ (.cases_ adtId tyArgs retTy scrut branches (some elseE)) retTy
   | t_isAdt {tvars ΓK ΓR Γ adtId e} :
       adtId < Δ.length →
-      HasType Δ D tvars ΓK ΓR Γ e .top →
-      HasType Δ D tvars ΓK ΓR Γ (.isAdt adtId e) .bool
+      HasType Δ D ST tvars ΓK ΓR Γ e .top →
+      HasType Δ D ST tvars ΓK ΓR Γ (.isAdt adtId e) .bool
   | t_isVariant {tvars ΓK ΓR Γ adtId varIdx e adt} :
       Δ[adtId]? = some adt →
       varIdx < adt.variants.length →
-      HasType Δ D tvars ΓK ΓR Γ e .top →
-      HasType Δ D tvars ΓK ΓR Γ (.isVariant adtId varIdx e) .bool
+      HasType Δ D ST tvars ΓK ΓR Γ e .top →
+      HasType Δ D ST tvars ΓK ΓR Γ (.isVariant adtId varIdx e) .bool
   | t_app {tvars ΓK ΓR Γ fn args paramTys retTy} :
-      HasType Δ D tvars ΓK ΓR Γ fn (.arrow paramTys retTy) →
-      HasTypeArgs Δ D tvars ΓK ΓR Γ args paramTys →
-      HasType Δ D tvars ΓK ΓR Γ (.app fn args) retTy
+      HasType Δ D ST tvars ΓK ΓR Γ fn (.arrow paramTys retTy) →
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ args paramTys →
+      HasType Δ D ST tvars ΓK ΓR Γ (.app fn args) retTy
   | t_primApp {tvars ΓK ΓR Γ p args paramTys retTy} :
       δ_ty p = (paramTys, retTy) →
-      HasTypeArgs Δ D tvars ΓK ΓR Γ args paramTys →
-      HasType Δ D tvars ΓK ΓR Γ (.primApp p args) retTy
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ args paramTys →
+      HasType Δ D ST tvars ΓK ΓR Γ (.primApp p args) retTy
   | t_let {tvars ΓK ΓR Γ ty val body resTy} :
       SepTy ΓK ΓR ty = true →
       freeFrom tvars ΓK.length ΓR.length ty = true →
-      HasType Δ D tvars ΓK ΓR Γ val ty →
-      HasType Δ D tvars ΓK ΓR (ty :: Γ) body resTy →
-      HasType Δ D tvars ΓK ΓR Γ (.let_ ty val body) resTy
+      HasType Δ D ST tvars ΓK ΓR Γ val ty →
+      HasType Δ D ST tvars ΓK ΓR (ty :: Γ) body resTy →
+      HasType Δ D ST tvars ΓK ΓR Γ (.let_ ty val body) resTy
   | t_if {tvars ΓK ΓR Γ cond tBr eBr T} :
-      HasType Δ D tvars ΓK ΓR Γ cond .bool →
-      HasType Δ D tvars ΓK ΓR Γ tBr T →
-      HasType Δ D tvars ΓK ΓR Γ eBr T →
-      HasType Δ D tvars ΓK ΓR Γ (.if_ cond tBr eBr) T
+      HasType Δ D ST tvars ΓK ΓR Γ cond .bool →
+      HasType Δ D ST tvars ΓK ΓR Γ tBr T →
+      HasType Δ D ST tvars ΓK ΓR Γ eBr T →
+      HasType Δ D ST tvars ΓK ΓR Γ (.if_ cond tBr eBr) T
   | t_seq {tvars ΓK ΓR Γ e1 e2 T1 T2} :
-      HasType Δ D tvars ΓK ΓR Γ e1 T1 →
-      HasType Δ D tvars ΓK ΓR Γ e2 T2 →
-      HasType Δ D tvars ΓK ΓR Γ (.seq e1 e2) T2
+      HasType Δ D ST tvars ΓK ΓR Γ e1 T1 →
+      HasType Δ D ST tvars ΓK ΓR Γ e2 T2 →
+      HasType Δ D ST tvars ΓK ΓR Γ (.seq e1 e2) T2
   | t_sub {tvars ΓK ΓR Γ e S T} :
-      HasType Δ D tvars ΓK ΓR Γ e S →
+      HasType Δ D ST tvars ΓK ΓR Γ e S →
       freeFrom tvars ΓK.length ΓR.length T = true →
       ContextualSub ΓK ΓR S T →
-      HasType Δ D tvars ΓK ΓR Γ (.sub e T) T
+      HasType Δ D ST tvars ΓK ΓR Γ (.sub e T) T
   | t_raise {tvars ΓK ΓR Γ e} :
-      HasType Δ D tvars ΓK ΓR Γ e .top →
-      HasType Δ D tvars ΓK ΓR Γ (.raise e) .bot
+      HasType Δ D ST tvars ΓK ΓR Γ e .top →
+      HasType Δ D ST tvars ΓK ΓR Γ (.raise e) .bot
   | t_subsumption {tvars ΓK ΓR Γ e S T} :
-      HasType Δ D tvars ΓK ΓR Γ e S →
+      HasType Δ D ST tvars ΓK ΓR Γ e S →
       freeFrom tvars ΓK.length ΓR.length T = true →
       ContextualSub ΓK ΓR S T →
-      HasType Δ D tvars ΓK ΓR Γ e T
+      HasType Δ D ST tvars ΓK ΓR Γ e T
 
-inductive HasTypeArgs (Δ : Adts) (D : Defs) :
+inductive HasTypeArgs (Δ : Adts) (D : Defs) (ST : StoreTy) :
     Nat → List (List ColKey) → List (List ColKey) → List Ty → List Expr → List Ty → Prop where
-  | nil {tvars ΓK ΓR Γ} : HasTypeArgs Δ D tvars ΓK ΓR Γ [] []
+  | nil {tvars ΓK ΓR Γ} : HasTypeArgs Δ D ST tvars ΓK ΓR Γ [] []
   | cons {tvars ΓK ΓR Γ e es t ts} :
-      HasType Δ D tvars ΓK ΓR Γ e t →
-      HasTypeArgs Δ D tvars ΓK ΓR Γ es ts →
-      HasTypeArgs Δ D tvars ΓK ΓR Γ (e :: es) (t :: ts)
+      HasType Δ D ST tvars ΓK ΓR Γ e t →
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ es ts →
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ (e :: es) (t :: ts)
 
-inductive HasTypeFields (Δ : Adts) (D : Defs) :
+inductive HasTypeFields (Δ : Adts) (D : Defs) (ST : StoreTy) :
     Nat → List (List ColKey) → List (List ColKey) → List Ty →
     List (String × Expr) → List (String × Ty) → Prop where
-  | nil {tvars ΓK ΓR Γ} : HasTypeFields Δ D tvars ΓK ΓR Γ [] []
+  | nil {tvars ΓK ΓR Γ} : HasTypeFields Δ D ST tvars ΓK ΓR Γ [] []
   | cons {tvars ΓK ΓR Γ k e fs t fts} :
-      HasType Δ D tvars ΓK ΓR Γ e t →
-      HasTypeFields Δ D tvars ΓK ΓR Γ fs fts →
-      HasTypeFields Δ D tvars ΓK ΓR Γ ((k, e) :: fs) ((k, t) :: fts)
+      HasType Δ D ST tvars ΓK ΓR Γ e t →
+      HasTypeFields Δ D ST tvars ΓK ΓR Γ fs fts →
+      HasTypeFields Δ D ST tvars ΓK ΓR Γ ((k, e) :: fs) ((k, t) :: fts)
 
-inductive HasTypeRows (Δ : Adts) (D : Defs) :
+inductive HasTypeRows (Δ : Adts) (D : Defs) (ST : StoreTy) :
     Nat → List (List ColKey) → List (List ColKey) → List Ty →
     List (List Expr) → List Ty → Prop where
-  | nil {tvars ΓK ΓR Γ colTys} : HasTypeRows Δ D tvars ΓK ΓR Γ [] colTys
+  | nil {tvars ΓK ΓR Γ colTys} : HasTypeRows Δ D ST tvars ΓK ΓR Γ [] colTys
   | cons {tvars ΓK ΓR Γ r rs colTys} :
-      HasTypeArgs Δ D tvars ΓK ΓR Γ r colTys →
-      HasTypeRows Δ D tvars ΓK ΓR Γ rs colTys →
-      HasTypeRows Δ D tvars ΓK ΓR Γ (r :: rs) colTys
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ r colTys →
+      HasTypeRows Δ D ST tvars ΓK ΓR Γ rs colTys →
+      HasTypeRows Δ D ST tvars ΓK ΓR Γ (r :: rs) colTys
 
-inductive HasTypeSelectCols (Δ : Adts) (D : Defs) :
+inductive HasTypeSelectCols (Δ : Adts) (D : Defs) (ST : StoreTy) :
     Nat → List (List ColKey) → List (List ColKey) → List Ty →
     List Expr → List ColKey → Prop where
-  | nil {tvars ΓK ΓR Γ} : HasTypeSelectCols Δ D tvars ΓK ΓR Γ [] []
+  | nil {tvars ΓK ΓR Γ} : HasTypeSelectCols Δ D ST tvars ΓK ΓR Γ [] []
   | cons {tvars ΓK ΓR Γ e es k ks} :
-      HasType Δ D tvars ΓK ΓR Γ e (.singStr k) →
-      HasTypeSelectCols Δ D tvars ΓK ΓR Γ es ks →
-      HasTypeSelectCols Δ D tvars ΓK ΓR Γ (e :: es) (k :: ks)
+      HasType Δ D ST tvars ΓK ΓR Γ e (.singStr k) →
+      HasTypeSelectCols Δ D ST tvars ΓK ΓR Γ es ks →
+      HasTypeSelectCols Δ D ST tvars ΓK ΓR Γ (e :: es) (k :: ks)
 
-inductive HasTypeBodies (Δ : Adts) (D : Defs) :
+inductive HasTypeBodies (Δ : Adts) (D : Defs) (ST : StoreTy) :
     Nat → List (List ColKey) → List (List ColKey) → List Ty →
     List RecSig → List Expr → Prop where
-  | nil {tvars ΓK ΓR Γ_rec} : HasTypeBodies Δ D tvars ΓK ΓR Γ_rec [] []
+  | nil {tvars ΓK ΓR Γ_rec} : HasTypeBodies Δ D ST tvars ΓK ΓR Γ_rec [] []
   | cons {tvars ΓK ΓR Γ_rec pbs ps rt ss b bs} :
       checkPolyBindersWf ΓK.length pbs = true →
-      HasType Δ D
+      HasType Δ D ST
         (enterPolyBinders tvars ΓK ΓR Γ_rec pbs).1
         (enterPolyBinders tvars ΓK ΓR Γ_rec pbs).2.1
         (enterPolyBinders tvars ΓK ΓR Γ_rec pbs).2.2.1
         (ps ++ (enterPolyBinders tvars ΓK ΓR Γ_rec pbs).2.2.2) b rt →
-      HasTypeBodies Δ D tvars ΓK ΓR Γ_rec ss bs →
-      HasTypeBodies Δ D tvars ΓK ΓR Γ_rec ((pbs, ps, rt) :: ss) (b :: bs)
+      HasTypeBodies Δ D ST tvars ΓK ΓR Γ_rec ss bs →
+      HasTypeBodies Δ D ST tvars ΓK ΓR Γ_rec ((pbs, ps, rt) :: ss) (b :: bs)
 
-inductive HasTypeBranches (Δ : Adts) (D : Defs) :
+inductive HasTypeBranches (Δ : Adts) (D : Defs) (ST : StoreTy) :
     Nat → List (List ColKey) → List (List ColKey) → List Ty →
     AdtDecl → List Ty → Ty → List (Nat × Expr) → Prop where
   | nil {tvars ΓK ΓR Γ adt tyArgs retTy} :
-      HasTypeBranches Δ D tvars ΓK ΓR Γ adt tyArgs retTy []
+      HasTypeBranches Δ D ST tvars ΓK ΓR Γ adt tyArgs retTy []
   | cons {tvars ΓK ΓR Γ adt tyArgs retTy vIdx body rest vdecl} :
       adt.variants[vIdx]? = some vdecl →
-      HasType Δ D tvars ΓK ΓR (instantiateVariantFields vdecl tyArgs ++ Γ) body retTy →
-      HasTypeBranches Δ D tvars ΓK ΓR Γ adt tyArgs retTy rest →
-      HasTypeBranches Δ D tvars ΓK ΓR Γ adt tyArgs retTy ((vIdx, body) :: rest)
+      HasType Δ D ST tvars ΓK ΓR (instantiateVariantFields vdecl tyArgs ++ Γ) body retTy →
+      HasTypeBranches Δ D ST tvars ΓK ΓR Γ adt tyArgs retTy rest →
+      HasTypeBranches Δ D ST tvars ΓK ΓR Γ adt tyArgs retTy ((vIdx, body) :: rest)
 end
 
-theorem t_getField_meth {Δ : Adts} {D : Defs}
+theorem t_getField_meth {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
     {e : Expr} {k : String} {fts : List (String × Ty)} {selfTy : Ty} {ps : List Ty} {r : Ty}
     (hwfK : WfKeyCtx ΓK = true)
     (hsepFts : SepTyFields ΓK ΓR fts = true)
     (hfreeArr : freeFrom tvars ΓK.length ΓR.length (.arrow ps r) = true)
-    (he : HasType Δ D tvars ΓK ΓR Γ e (.record fts))
+    (he : HasType Δ D ST tvars ΓK ΓR Γ e (.record fts))
     (hlk : lookupField fts k = some (.meth selfTy ps r))
     (hvself : validSelfCheck subCheckFuel (.record fts) selfTy = true) :
-    HasType Δ D tvars ΓK ΓR Γ (.getField e k) (.arrow ps r) := by
+    HasType Δ D ST tvars ΓK ΓR Γ (.getField e k) (.arrow ps r) := by
   have hm_sep : SepTy ΓK ΓR (.meth selfTy ps r) = true := sepTy_of_lookupField hsepFts hlk
   have hself_sep : SepTy ΓK ΓR selfTy = true := by simp [SepTy] at hm_sep; exact hm_sep.1.1
   have hps_sep : SepTyList ΓK ΓR ps = true := by simp [SepTy] at hm_sep; exact hm_sep.1.2
@@ -935,26 +1025,26 @@ theorem t_getField_meth {Δ : Adts} {D : Defs}
   have hfreeRec : freeFrom tvars ΓK.length ΓR.length (.record [(k, .arrow ps r)]) = true := by
     simp [freeFrom] at hfreeArr
     simp [freeFrom, freeFromFields, hfreeArr.1, hfreeArr.2]
-  have he' : HasType Δ D tvars ΓK ΓR Γ e (.record [(k, .arrow ps r)]) :=
+  have he' : HasType Δ D ST tvars ΓK ΓR Γ e (.record [(k, .arrow ps r)]) :=
     .t_subsumption he hfreeRec (.sep_record hsepFts hrf)
   have hlk' : lookupField [(k, .arrow ps r)] k = some (.arrow ps r) := by simp [lookupField]
   exact .t_getField he' hlk' rfl
 
-theorem t_getField_open {Δ : Adts} {D : Defs}
+theorem t_getField_open {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
     {e : Expr} {k : String} {s : Schema} {t : Ty}
     (hsepS : SepSchema ΓK ΓR s = true)
     (hfreeT : freeFrom tvars ΓK.length ΓR.length t = true)
-    (he : HasType Δ D tvars ΓK ΓR Γ e (.openRec s))
+    (he : HasType Δ D ST tvars ΓK ΓR Γ e (.openRec s))
     (hlk : lookupColKey s.entries (.lit k) = some t)
     (hnm : noSurfaceMeth t = true) :
-    HasType Δ D tvars ΓK ΓR Γ (.getField e k) t := by
+    HasType Δ D ST tvars ΓK ΓR Γ (.getField e k) t := by
   have hkf : SepKeyFields ΓK ΓR s.entries = true := by
     cases s; simp only [SepSchema, Bool.and_eq_true] at hsepS; exact hsepS.1.1.2
   have ht_sep : SepTy ΓK ΓR t = true := sepTy_of_lookupColKey hkf hlk
   have hfreeRec : freeFrom tvars ΓK.length ΓR.length (.record [(k, t)]) = true := by
     simp [freeFrom, freeFromFields, hfreeT]
-  have he' : HasType Δ D tvars ΓK ΓR Γ e (.record [(k, t)]) :=
+  have he' : HasType Δ D ST tvars ΓK ΓR Γ e (.record [(k, t)]) :=
     .t_subsumption he hfreeRec (.sep_open_to_rec hsepS (.cons hlk (.sep_refl ht_sep) .nil))
   have hlk' : lookupField [(k, t)] k = some t := by simp [lookupField]
   exact .t_getField he' hlk' hnm
@@ -1134,6 +1224,10 @@ theorem freeFrom_renameAll :
     freeFrom_renameAll (t := b) h (liftTyRen_bound hT) hK hR
   | .tuple ts, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
     freeFromList_renameAll (l := ts) h hT hK hR
+  | .ref t, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
+    freeFrom_renameAll (t := t) h hT hK hR
+  | .rawArray t, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
+    freeFrom_renameAll (t := t) h hT hK hR
   | .record fs, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
     freeFromFields_renameAll (f := fs) h hT hK hR
   | .openRec s, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
@@ -1339,6 +1433,10 @@ theorem freeFrom_substAll :
       simpa [liftRowSubstAll] using freeFromSchema_shiftSchemaAll (dt := 1) (dk := 0) (dr := 0) (hR i hi)
   | .tuple ts, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
     freeFromList_substAll (l := ts) h hT hK hR
+  | .ref t, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
+    freeFrom_substAll (t := t) h hT hK hR
+  | .rawArray t, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
+    freeFrom_substAll (t := t) h hT hK hR
   | .record fs, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
     freeFromFields_substAll (f := fs) h hT hK hR
   | .openRec s, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
@@ -1704,9 +1802,9 @@ theorem freeFromVars_zip {nt nk nr : Nat} :
     simp [freeFromList] at h
     simp [freeFromVars, h.1, freeFromVars_zip h.2]
 
-theorem hasType_freeFrom {Δ : Adts} {D : Defs} :
+theorem hasType_freeFrom {Δ : Adts} {D : Defs} {ST : StoreTy} :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {e : Expr} {T : Ty},
-      HasType Δ D tvars ΓK ΓR Γ e T →
+      HasType Δ D ST tvars ΓK ΓR Γ e T →
       freeFromList tvars ΓK.length ΓR.length Γ = true →
       freeFrom tvars ΓK.length ΓR.length T = true := by
   intro tvars ΓK ΓR Γ e T h
@@ -1878,6 +1976,17 @@ theorem hasType_freeFrom {Δ : Adts} {D : Defs} :
         simp [freeFrom, freeFromSchema, freeFromRowTail] at ht ⊢
         exact freeFromKeyFields_selectLookup ht.1 (ihcs hfΓ) hsel)
     (fun _ _ _ _ _ iht _ hfΓ => iht hfΓ)
+    (fun _ _ hft _ _ => freeFrom_of_closed hft)
+    (fun _ hfty _ _ _ _ => hfty)
+    (fun _ hfty _ _ => hfty)
+    (fun _ ihe hfΓ => ihe hfΓ)
+    (fun _ _ _ _ _ => rfl)
+    (fun _ _ hft _ _ => freeFrom_of_closed hft)
+    (fun _ hfty _ _ _ _ => hfty)
+    (fun _ hfty _ _ _ _ _ _ => hfty)
+    (fun _ _ iha _ hfΓ => iha hfΓ)
+    (fun _ _ _ iha _ _ hfΓ => iha hfΓ)
+    (fun _ _ _ => rfl)
     (fun _ _ _ _ hfa _ _ _ _ => freeFromVars_zip hfa)
     (fun _ _ _ _ _ _ hfr _ _ _ _ _ _ => hfr)
     (fun _ _ _ _ _ _ hfr _ _ _ _ _ _ _ => hfr)
@@ -1915,18 +2024,136 @@ theorem hasType_freeFrom {Δ : Adts} {D : Defs} :
     h
 
 
+theorem hasType_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
+    (hext : StoreTyExt ST ST') :
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {e : Expr} {T : Ty},
+      HasType Δ D ST tvars ΓK ΓR Γ e T →
+      HasType Δ D ST' tvars ΓK ΓR Γ e T := by
+  intro tvars ΓK ΓR Γ e T h
+  have hrec := @HasType.rec Δ D ST
+    (fun tvars ΓK ΓR Γ e T _ => HasType Δ D ST' tvars ΓK ΓR Γ e T)
+    (fun tvars ΓK ΓR Γ es ts _ => HasTypeArgs Δ D ST' tvars ΓK ΓR Γ es ts)
+    (fun tvars ΓK ΓR Γ fs fts _ => HasTypeFields Δ D ST' tvars ΓK ΓR Γ fs fts)
+    (fun tvars ΓK ΓR Γ rows colTys _ => HasTypeRows Δ D ST' tvars ΓK ΓR Γ rows colTys)
+    (fun tvars ΓK ΓR Γ es ks _ => HasTypeSelectCols Δ D ST' tvars ΓK ΓR Γ es ks)
+    (fun tvars ΓK ΓR Γ_rec sig bodies _ => HasTypeBodies Δ D ST' tvars ΓK ΓR Γ_rec sig bodies)
+    (fun tvars ΓK ΓR Γ adt tyArgs retTy branches _ => HasTypeBranches Δ D ST' tvars ΓK ΓR Γ adt tyArgs retTy branches)
+  apply hrec
+  case t_bvar => intro _ _ _ _ _ _ hg; exact .t_bvar hg
+  case t_gvar => intro _ _ _ _ _ _ hd hf hs; exact .t_gvar hd hf hs
+  case t_lit_num => intros; exact .t_lit_num
+  case t_lit_str => intros; exact .t_lit_str
+  case t_lit_bool => intros; exact .t_lit_bool
+  case t_lit_nothing => intros; exact .t_lit_nothing
+  case t_lam => intro _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_lam h1 h2 ih
+  case t_recLam => intro _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 _ ih; exact .t_recLam h1 h2 h3 h4 h5 h6 h7 ih
+  case t_letrec => intro _ _ _ _ _ _ _ _ h1 h2 h3 _ _ ih1 ih2; exact .t_letrec h1 h2 h3 ih1 ih2
+  case t_methVal => intro _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ ih; exact .t_methVal h1 h2 h3 h4 ih
+  case t_tyLam => intro _ _ _ _ _ _ hp _ ih; exact .t_tyLam hp ih
+  case t_tyApp => intro _ _ _ _ _ _ _ _ h1 h2 h3 ih; exact .t_tyApp ih h1 h2 h3
+  case t_keyLam => intro _ _ _ _ _ _ _ hp hw _ ih; exact .t_keyLam hp hw ih
+  case t_keyApp => intro _ _ _ _ _ _ _ _ _ hw ha ih; exact .t_keyApp ih hw ha
+  case t_rowLam => intro _ _ _ _ _ _ _ hp hw _ ih; exact .t_rowLam hp hw ih
+  case t_rowApp => intro _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 ih; exact .t_rowApp ih h1 h2 h3 h4
+  case t_fold => intro _ _ _ _ _ _ h1 h2 _ ih; exact .t_fold h1 h2 ih
+  case t_unfold => intro _ _ _ _ _ _ _ ih; exact .t_unfold ih
+  case t_tuple => intro _ _ _ _ _ _ _ _ ih; exact .t_tuple ih
+  case t_tupleGet => intro _ _ _ _ _ _ _ _ _ hg ih; exact .t_tupleGet ih hg
+  case t_record => intro _ _ _ _ _ _ _ hd _ ih; exact .t_record hd ih
+  case t_getField => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField ih h1 h2
+  case t_recExtend_rec => intro _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_recExtend_rec h1 h2 ih1 ih2
+  case t_recExtend_open => intro _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 _ _ ih1 ih2; exact .t_recExtend_open h1 h2 h3 h4 h5 ih1 ih2
+  case t_rowLit => intro _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_rowLit h1 h2 ih
+  case t_rowLit1_static => intro _ _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowLit1_static h1 ih1 ih2
+  case t_rowLit1_slush => intro _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowLit1_slush h1 ih1 ih2
+  case t_rowGet_static => intro _ _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_rowGet_static h1 h2 ih1 ih2
+  case t_rowGet_slush => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_rowGet_slush ih1 ih2
+  case t_rowHas => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_rowHas ih1 ih2
+  case t_rowColCount => intro _ _ _ _ _ _ _ ih; exact .t_rowColCount ih
+  case t_rowColNameN => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_rowColNameN ih1 ih2
+  case t_tableLit => intro _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 _ ih; exact .t_tableLit h1 h2 h3 h4 h5 ih
+  case t_tableEmpty1_static => intro _ _ _ _ _ _ _ h1 h2 h3 _ ih; exact .t_tableEmpty1_static h1 h2 h3 ih
+  case t_tableEmpty1_slush => intro _ _ _ _ _ _ h1 h2 h3 _ ih; exact .t_tableEmpty1_slush h1 h2 h3 ih
+  case t_tableEmptyFromRow => intro _ _ _ _ _ _ _ ih; exact .t_tableEmptyFromRow ih
+  case t_tableLen => intro _ _ _ _ _ _ _ ih; exact .t_tableLen ih
+  case t_tableColCount => intro _ _ _ _ _ _ _ ih; exact .t_tableColCount ih
+  case t_tableColNameN => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tableColNameN ih1 ih2
+  case t_tableRowN => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tableRowN ih1 ih2
+  case t_tableCell_static => intro _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ _ ih1 ih2 ih3; exact .t_tableCell_static h1 h2 ih1 ih2 ih3
+  case t_tableCell_slush => intro _ _ _ _ _ _ _ _ _ _ _ ih1 ih2 ih3; exact .t_tableCell_slush ih1 ih2 ih3
+  case t_tableCellIndex => intro _ _ _ _ _ _ _ _ _ _ _ ih1 ih2 ih3; exact .t_tableCellIndex ih1 ih2 ih3
+  case t_tableRow => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tableRow ih1 ih2
+  case t_tableEmpty => intro _ _ _ _ _ _ _ ih; exact .t_tableEmpty ih
+  case t_tableAddRow => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tableAddRow ih1 ih2
+  case t_tableStack => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tableStack ih1 ih2
+  case t_tableHConcat_static => intro _ _ _ _ _ _ _ _ _ h1 h2 h3 _ _ ih1 ih2; exact .t_tableHConcat_static h1 h2 h3 ih1 ih2
+  case t_tableHConcat_slush => intro _ _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_tableHConcat_slush h1 ih1 ih2
+  case t_tableReplaceCol_static => intro _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 _ _ _ ih1 ih2 ih3; exact .t_tableReplaceCol_static h1 h2 h3 ih1 ih2 ih3
+  case t_tableReplaceCol_slush => intro _ _ _ _ _ _ _ _ h1 h2 _ _ _ ih1 ih2 ih3; exact .t_tableReplaceCol_slush h1 h2 ih1 ih2 ih3
+  case t_tableDrop_static => intro _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_tableDrop_static h1 h2 ih1 ih2
+  case t_tableDrop_slush => intro _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_tableDrop_slush h1 h2 ih1 ih2
+  case t_tableRename_static => intro _ _ _ _ _ _ _ _ _ _ h1 h2 h3 _ _ _ ih1 ih2 ih3; exact .t_tableRename_static h1 h2 h3 ih1 ih2 ih3
+  case t_tableRename_slush => intro _ _ _ _ _ _ _ _ h1 h2 _ _ _ ih1 ih2 ih3; exact .t_tableRename_slush h1 h2 ih1 ih2 ih3
+  case t_tableSelect_static => intro _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ ih1 ih2; exact .t_tableSelect_static h1 h2 h3 h4 ih1 ih2
+  case t_tableSelect_slush => intro _ _ _ _ _ _ _ h1 h2 h3 _ _ ih1 ih2; exact .t_tableSelect_slush h1 h2 h3 ih1 ih2
+  case t_refVal => intro _ _ _ _ _ _ hloc h1 h2 h3; exact .t_refVal (hext _ _ hloc) h1 h2 h3
+  case t_allocRef => intro _ _ _ _ _ _ h1 h2 h3 _ ih; exact .t_allocRef h1 h2 h3 ih
+  case t_allocUninit => intro _ _ _ _ _ h1 h2 h3; exact .t_allocUninit h1 h2 h3
+  case t_deref => intro _ _ _ _ _ _ _ ih; exact .t_deref ih
+  case t_setRef => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_setRef ih1 ih2
+  case t_arrVal => intro _ _ _ _ _ _ hloc h1 h2 h3; exact .t_arrVal (hext _ _ hloc) h1 h2 h3
+  case t_rawArrayLit => intro _ _ _ _ _ _ h1 h2 h3 _ ih; exact .t_rawArrayLit h1 h2 h3 ih
+  case t_rawArrayOf => intro _ _ _ _ _ _ _ h1 h2 h3 _ _ ih1 ih2; exact .t_rawArrayOf h1 h2 h3 ih1 ih2
+  case t_rawArrayGet => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_rawArrayGet ih1 ih2
+  case t_rawArraySet => intro _ _ _ _ _ _ _ _ _ _ _ ih1 ih2 ih3; exact .t_rawArraySet ih1 ih2 ih3
+  case t_rawArrayLen => intro _ _ _ _ _ _ _ ih; exact .t_rawArrayLen ih
+  case t_adtCtor => intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 _ ih; exact .t_adtCtor h1 h2 h3 h4 h5 h6 ih
+  case t_cases_exhaustive => intro _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 _ _ hc ih1 ih2; exact .t_cases_exhaustive h1 h2 h3 h4 h5 h6 h7 ih1 ih2 hc
+  case t_cases_else => intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 _ _ _ ih1 ih2 ih3; exact .t_cases_else h1 h2 h3 h4 h5 h6 h7 ih1 ih2 ih3
+  case t_isAdt => intro _ _ _ _ _ _ hlt _ ih; exact .t_isAdt hlt ih
+  case t_isVariant => intro _ _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_isVariant h1 h2 ih
+  case t_app => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_app ih1 ih2
+  case t_primApp => intro _ _ _ _ _ _ _ _ h1 _ ih; exact .t_primApp h1 ih
+  case t_let => intro _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_let h1 h2 ih1 ih2
+  case t_if => intro _ _ _ _ _ _ _ _ _ _ _ ih1 ih2 ih3; exact .t_if ih1 ih2 ih3
+  case t_seq => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_seq ih1 ih2
+  case t_sub => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_sub ih h1 h2
+  case t_raise => intro _ _ _ _ _ _ ih; exact .t_raise ih
+  case t_subsumption => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_subsumption ih h1 h2
+  case nil => intros; exact .nil
+  case cons => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .cons ih1 ih2
+  case nil => intros; exact .nil
+  case cons => intro _ _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .cons ih1 ih2
+  case nil => intros; exact .nil
+  case cons => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .cons ih1 ih2
+  case nil => intros; exact .nil
+  case cons => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .cons ih1 ih2
+  case nil => intros; exact .nil
+  case cons => intro _ _ _ _ _ _ _ _ _ _ hp _ _ ih1 ih2; exact .cons hp ih1 ih2
+  case nil => intros; exact .nil
+  case cons => intro _ _ _ _ _ _ _ _ _ _ _ hv _ _ ih1 ih2; exact .cons hv ih1 ih2
+  exact h
+
+theorem hasTypeArgs_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
+    (hext : StoreTyExt ST ST') :
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {es : List Expr} {ts : List Ty},
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ es ts →
+      HasTypeArgs Δ D ST' tvars ΓK ΓR Γ es ts
+  | _, _, _, _, [], [], .nil => .nil
+  | _, _, _, _, _ :: _, _ :: _, .cons h hs => .cons (hasType_storeExt hext h) (hasTypeArgs_storeExt hext hs)
+
 def WfDefs (Δ : Adts) (D : Defs) : Prop :=
   ∀ d ∈ D,
     isVal d.body = true ∧
     freeFrom 0 0 0 d.ty = true ∧
     WfTy Δ 0 [] [] d.ty = true ∧
-    HasType Δ D 0 [] [] [] d.body d.ty
+    HasType Δ D [] 0 [] [] [] d.body d.ty
 
 def WfProgram (p : Program) : Prop :=
   WfAdts p.adts ∧
   WfDefs p.adts p.defs ∧
   freeFrom 0 0 0 p.mainTy = true ∧
   WfTy p.adts 0 [] [] p.mainTy = true ∧
-  HasType p.adts p.defs 0 [] [] [] p.main p.mainTy
+  HasType p.adts p.defs [] 0 [] [] [] p.main p.mainTy
 
 end StaticPyret

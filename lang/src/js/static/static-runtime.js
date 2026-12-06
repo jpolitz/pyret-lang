@@ -64,6 +64,7 @@
     const NOTHING = Object.freeze({ $staticNothing: true });
     const SUSPEND = Object.freeze({ $staticSuspend: true });
     let nextAllocId = 1;
+    const storeCells = [];
 
     const errbacks = {
       throwDivByZero: function(msg) {
@@ -146,6 +147,124 @@
 
     function isTableVal(v) {
       return Boolean(v && v.$table === true);
+    }
+
+    function isRefVal(v) {
+      return Boolean(v && v.$ref === true);
+    }
+
+    function isRawArrayVal(v) {
+      return Boolean(v && v.$rawArray === true);
+    }
+
+    function allocRef(init) {
+      const cell = {
+        $ref: true,
+        $id: storeCells.length,
+        hasVal: true,
+        val: init,
+      };
+      storeCells.push(cell);
+      return cell;
+    }
+
+    function allocUninit() {
+      const cell = {
+        $ref: true,
+        $id: storeCells.length,
+        hasVal: false,
+        val: undefined,
+      };
+      storeCells.push(cell);
+      return cell;
+    }
+
+    function deref(r) {
+      if (!isRefVal(r)) {
+        throw new StaticPyretError('domain-error', 'deref: expected a Ref');
+      }
+      if (!r.hasVal) {
+        throw new StaticPyretError('uninitialized', 'Attempted to read an uninitialized binding');
+      }
+      return r.val;
+    }
+
+    function setRef(r, val) {
+      if (!isRefVal(r)) {
+        throw new StaticPyretError('domain-error', 'set-ref: expected a Ref');
+      }
+      r.hasVal = true;
+      r.val = val;
+      return NOTHING;
+    }
+
+    function getStoreRef(loc) {
+      if (loc >= 0 && loc < storeCells.length && isRefVal(storeCells[loc])) {
+        return storeCells[loc];
+      }
+      throw new StaticPyretError('domain-error', 'Invalid store ref location: ' + String(loc));
+    }
+
+    function mkRawArray(elems) {
+      const cell = {
+        $rawArray: true,
+        $id: storeCells.length,
+        arr: elems,
+      };
+      storeCells.push(cell);
+      return cell;
+    }
+
+    function rawArrayOf(init, count) {
+      if (!isNum(count) || !jsnums.isInteger(count) || jsnums.isRoughnum(count)) {
+        throw new StaticPyretError('domain-error', 'raw-array-of: expected an exact non-negative integer count');
+      }
+      if (jsnums.lessThan(count, 0, errbacks) || jsnums.greaterThan(count, 50000000, errbacks)) {
+        throw new StaticPyretError('domain-error', 'raw-array-of: invalid array count');
+      }
+      const n = jsnums.toFixnum(count, errbacks);
+      const elems = new Array(n);
+      for (let i = 0; i < n; i++) {
+        elems[i] = init;
+      }
+      return mkRawArray(elems);
+    }
+
+    function rawArrayGet(arrVal, idx) {
+      if (!isRawArrayVal(arrVal)) {
+        throw new StaticPyretError('domain-error', 'raw-array-get: expected a RawArray');
+      }
+      const i = toExactIndex(idx, 'raw-array-get');
+      if (i < 0 || i >= arrVal.arr.length) {
+        throw new StaticPyretError('index-out-of-bounds', 'raw-array-get: index out of bounds');
+      }
+      return arrVal.arr[i];
+    }
+
+    function rawArraySet(arrVal, idx, val) {
+      if (!isRawArrayVal(arrVal)) {
+        throw new StaticPyretError('domain-error', 'raw-array-set: expected a RawArray');
+      }
+      const i = toExactIndex(idx, 'raw-array-set');
+      if (i < 0 || i >= arrVal.arr.length) {
+        throw new StaticPyretError('index-out-of-bounds', 'raw-array-set: index out of bounds');
+      }
+      arrVal.arr[i] = val;
+      return arrVal;
+    }
+
+    function rawArrayLen(arrVal) {
+      if (!isRawArrayVal(arrVal)) {
+        throw new StaticPyretError('domain-error', 'raw-array-length: expected a RawArray');
+      }
+      return arrVal.arr.length;
+    }
+
+    function getStoreArr(loc) {
+      if (loc >= 0 && loc < storeCells.length && isRawArrayVal(storeCells[loc])) {
+        return storeCells[loc];
+      }
+      throw new StaticPyretError('domain-error', 'Invalid store array location: ' + String(loc));
     }
 
     function mkTuple(elems) {
@@ -687,7 +806,17 @@
       return normalizeNum(jsnums.multiply(roundOp(jsnums.divide(n, ten, errbacks)), ten, errbacks));
     }
 
-    function formatValue(v, isRepr) {
+    function findActiveCycleIdx(activeLocs, loc) {
+      for (let i = 0; i < activeLocs.length; i++) {
+        if (activeLocs[i][0] === loc) {
+          return activeLocs[i][1];
+        }
+      }
+      return -1;
+    }
+
+    function formatValue(v, isRepr, activeLocs) {
+      const active = activeLocs || [];
       if (typeof v === 'string') {
         return isRepr ? '"' + escapePyretStringChars(v) + '"' : v;
       }
@@ -696,10 +825,33 @@
       if (typeof v === 'function') return '<function>';
       if (isMethVal(v)) return '<method>';
       if (isNum(v)) return String(v);
+      if (isRefVal(v)) {
+        const cid = findActiveCycleIdx(active, v.$id);
+        if (cid >= 0) {
+          return '<cyclic-ref-' + String(cid) + '>';
+        }
+        if (!v.hasVal) {
+          return '<uninitialized-ref>';
+        }
+        const nextActive = [[v.$id, active.length + 1]].concat(active);
+        return formatValue(v.val, isRepr, nextActive);
+      }
+      if (isRawArrayVal(v)) {
+        const cid = findActiveCycleIdx(active, v.$id);
+        if (cid >= 0) {
+          return '<cyclic-array-' + String(cid) + '>';
+        }
+        const nextActive = [[v.$id, active.length + 1]].concat(active);
+        const parts = new Array(v.arr.length);
+        for (let i = 0; i < v.arr.length; i++) {
+          parts[i] = formatValue(v.arr[i], true, nextActive);
+        }
+        return '[raw-array: ' + parts.join(', ') + ']';
+      }
       if (isTupleVal(v)) {
         const parts = new Array(v.elems.length);
         for (let i = 0; i < v.elems.length; i++) {
-          parts[i] = formatValue(v.elems[i], isRepr);
+          parts[i] = formatValue(v.elems[i], isRepr, active);
         }
         return '{ ' + parts.join('; ') + ' }';
       }
@@ -707,14 +859,14 @@
         const parts = new Array(v.keys.length);
         for (let i = 0; i < v.keys.length; i++) {
           const k = v.keys[i];
-          parts[i] = k + ': ' + formatValue(v.dict[k], isRepr);
+          parts[i] = k + ': ' + formatValue(v.dict[k], isRepr, active);
         }
         return '{' + parts.join(', ') + '}';
       }
       if (isRowVal(v)) {
         const parts = new Array(v.cols.length);
         for (let i = 0; i < v.cols.length; i++) {
-          parts[i] = v.cols[i] + ': ' + formatValue(v.vals[i], true);
+          parts[i] = v.cols[i] + ': ' + formatValue(v.vals[i], true, active);
         }
         return 'row: ' + parts.join(', ');
       }
@@ -728,7 +880,7 @@
           const rw = v.rows[r];
           const cells = new Array(rw.length);
           for (let c = 0; c < rw.length; c++) {
-            cells[c] = formatValue(rw[c], true);
+            cells[c] = formatValue(rw[c], true, active);
           }
           rowLines[r] = '  row: ' + cells.join(', ');
         }
@@ -740,7 +892,7 @@
         }
         const parts = new Array(v.fields.length);
         for (let i = 0; i < v.fields.length; i++) {
-          parts[i] = formatValue(v.fields[i], isRepr);
+          parts[i] = formatValue(v.fields[i], isRepr, active);
         }
         return v.$name + '(' + parts.join(', ') + ')';
       }
@@ -848,6 +1000,101 @@
         }
         return acc;
       }
+      if (isRefVal(a) && isRefVal(b)) {
+        return a.$id === b.$id ? 1 : 0;
+      }
+      if (isRawArrayVal(a) && isRawArrayVal(b)) {
+        return a.$id === b.$id ? 1 : 0;
+      }
+      return 0;
+    }
+
+    function compareNow3(a, b, numCmp3, seenPairs) {
+      if (typeof a === 'function' && typeof b === 'function') return -1;
+      if (isMethVal(a) && isMethVal(b)) return -1;
+      if (isNum(a) && isNum(b)) return numCmp3(a, b);
+      if (typeof a === 'string' && typeof b === 'string') return a === b ? 1 : 0;
+      if (typeof a === 'boolean' && typeof b === 'boolean') return a === b ? 1 : 0;
+      if (a === NOTHING && b === NOTHING) return 1;
+      if (isRefVal(a) && isRefVal(b)) {
+        const pKey = String(a.$id) + ':' + String(b.$id);
+        if (a.$id === b.$id || seenPairs.has(pKey)) return 1;
+        if (!a.hasVal || !b.hasVal) {
+          throw new StaticPyretError('uninitialized', 'Attempted to compare an uninitialized ref');
+        }
+        const nextSeen = new Set(seenPairs);
+        nextSeen.add(pKey);
+        return compareNow3(a.val, b.val, numCmp3, nextSeen);
+      }
+      if (isRawArrayVal(a) && isRawArrayVal(b)) {
+        const pKey = String(a.$id) + ':' + String(b.$id);
+        if (a.$id === b.$id || seenPairs.has(pKey)) return 1;
+        if (a.arr.length !== b.arr.length) return 0;
+        const nextSeen = new Set(seenPairs);
+        nextSeen.add(pKey);
+        let acc = 1;
+        for (let i = 0; i < a.arr.length; i++) {
+          acc = kleeneAnd(acc, compareNow3(a.arr[i], b.arr[i], numCmp3, nextSeen));
+        }
+        return acc;
+      }
+      if (isTupleVal(a) && isTupleVal(b)) {
+        if (a.elems.length !== b.elems.length) return 0;
+        let acc = 1;
+        for (let i = 0; i < a.elems.length; i++) {
+          acc = kleeneAnd(acc, compareNow3(a.elems[i], b.elems[i], numCmp3, seenPairs));
+        }
+        return acc;
+      }
+      if (isRecordVal(a) && isRecordVal(b)) {
+        if (a.keys.length !== b.keys.length) return 0;
+        for (let i = 0; i < a.keys.length; i++) {
+          if (!Object.prototype.hasOwnProperty.call(b.dict, a.keys[i])) return 0;
+        }
+        for (let i = 0; i < b.keys.length; i++) {
+          if (!Object.prototype.hasOwnProperty.call(a.dict, b.keys[i])) return 0;
+        }
+        let acc = 1;
+        for (let i = 0; i < a.keys.length; i++) {
+          const k = a.keys[i];
+          acc = kleeneAnd(acc, compareNow3(a.dict[k], b.dict[k], numCmp3, seenPairs));
+        }
+        return acc;
+      }
+      if (isAdtVal(a) && isAdtVal(b)) {
+        if (a.$adt !== b.$adt || a.$var !== b.$var || a.fields.length !== b.fields.length) return 0;
+        let acc = 1;
+        for (let i = 0; i < a.fields.length; i++) {
+          acc = kleeneAnd(acc, compareNow3(a.fields[i], b.fields[i], numCmp3, seenPairs));
+        }
+        return acc;
+      }
+      if (isRowVal(a) && isRowVal(b)) {
+        if (a.cols.length !== b.cols.length) return 0;
+        for (let i = 0; i < a.cols.length; i++) {
+          if (a.cols[i] !== b.cols[i]) return 0;
+        }
+        let acc = 1;
+        for (let i = 0; i < a.vals.length; i++) {
+          acc = kleeneAnd(acc, compareNow3(a.vals[i], b.vals[i], numCmp3, seenPairs));
+        }
+        return acc;
+      }
+      if (isTableVal(a) && isTableVal(b)) {
+        if (a.cols.length !== b.cols.length || a.rows.length !== b.rows.length) return 0;
+        for (let c = 0; c < a.cols.length; c++) {
+          if (a.cols[c] !== b.cols[c]) return 0;
+        }
+        let acc = 1;
+        for (let r = 0; r < a.rows.length; r++) {
+          const ra = a.rows[r];
+          const rb = b.rows[r];
+          for (let c = 0; c < ra.length; c++) {
+            acc = kleeneAnd(acc, compareNow3(ra[c], rb[c], numCmp3, seenPairs));
+          }
+        }
+        return acc;
+      }
       return 0;
     }
 
@@ -864,15 +1111,25 @@
 
     function withinGeneric(tol, a, b, numCmpBool) {
       checkNonNegTol(tol);
-      const res = compare3(a, b, function(x, y) {
-        return numCmpBool(tol, x, y) ? 1 : 0;
-      });
+      const res = compareNow3(a, b, function(x, y) {
+        try {
+          return numCmpBool(tol, x, y) ? 1 : 0;
+        } catch (e) {
+          if (e && e.tag === 'equality-failure') return -1;
+          throw e;
+        }
+      }, new Set());
       return kleeneToBool(res, 'Functions or methods cannot be compared for equality');
     }
 
     function equalAlways(a, b) {
       const res = compare3(a, b, exactNumCmp3);
       return kleeneToBool(res, 'Values cannot be compared for exact equality');
+    }
+
+    function equalNow(a, b) {
+      const res = compareNow3(a, b, exactNumCmp3, new Set());
+      return kleeneToBool(res, 'Values cannot be compared for equality');
     }
 
     function identical(a, b) {
@@ -900,12 +1157,787 @@
       if (isRecordVal(a) && isRecordVal(b)) return a.$id === b.$id;
       if (isRowVal(a) && isRowVal(b)) return a.$id === b.$id;
       if (isTableVal(a) && isTableVal(b)) return a.$id === b.$id;
+      if (isRefVal(a) && isRefVal(b)) return a.$id === b.$id;
+      if (isRawArrayVal(a) && isRawArrayVal(b)) return a.$id === b.$id;
       if (isAdtVal(a) && isAdtVal(b)) {
         if (a.$adt !== b.$adt || a.$var !== b.$var) return false;
         if (a.$singleton && b.$singleton) return true;
         return a.$id === b.$id;
       }
       return false;
+    }
+
+    const isNodeEnv = Boolean(
+      typeof process !== 'undefined' && process.versions && process.versions.node && typeof require === 'function'
+    );
+    const nodeFs = isNodeEnv ? require('fs') : null;
+    const nodePath = isNodeEnv ? require('path') : null;
+    const nodeZlib = isNodeEnv ? require('zlib') : null;
+
+    const hasVirtualFs = Boolean(opts.virtualFs && typeof opts.virtualFs === 'object');
+    const vfsFiles = Object.create(null);
+    const vfsDirs = new Set(['/']);
+    if (hasVirtualFs) {
+      const keys = Object.keys(opts.virtualFs);
+      for (let i = 0; i < keys.length; i++) {
+        const rawK = keys[i];
+        const normK = posixNormalize(rawK.startsWith('/') ? rawK : ('/' + rawK));
+        vfsFiles[normK] = String(opts.virtualFs[rawK]);
+        let d = posixDirname(normK);
+        while (d && !vfsDirs.has(d)) {
+          vfsDirs.add(d);
+          if (d === '/') break;
+          d = posixDirname(d);
+        }
+      }
+    }
+
+    const stdinQueue = Array.isArray(opts.stdin) ? opts.stdin.slice() : null;
+
+    function posixNormalize(p) {
+      const s = String(p || '');
+      if (s === '') return '.';
+      const isAbs = s.charCodeAt(0) === 47;
+      const rawParts = s.split('/');
+      const out = [];
+      for (let i = 0; i < rawParts.length; i++) {
+        const seg = rawParts[i];
+        if (!seg || seg === '.') continue;
+        if (seg === '..') {
+          if (out.length > 0 && out[out.length - 1] !== '..') {
+            out.pop();
+          } else if (!isAbs) {
+            out.push('..');
+          }
+        } else {
+          out.push(seg);
+        }
+      }
+      const joined = out.join('/');
+      if (isAbs) return '/' + joined;
+      return joined || '.';
+    }
+
+    function posixJoin(a, b) {
+      const sa = String(a || '');
+      const sb = String(b || '');
+      if (!sa) return posixNormalize(sb);
+      if (!sb) return posixNormalize(sa);
+      return posixNormalize(sa + '/' + sb);
+    }
+
+    function posixResolve(p) {
+      const sp = String(p || '');
+      if (sp.startsWith('/')) return posixNormalize(sp);
+      const base = typeof opts.baseDir === 'string' && opts.baseDir
+        ? opts.baseDir
+        : (isNodeEnv && typeof process.cwd === 'function' && !hasVirtualFs ? process.cwd() : '/');
+      return posixNormalize(base + '/' + sp);
+    }
+
+    function posixDirname(p) {
+      const norm = posixNormalize(p);
+      if (norm === '/') return '/';
+      const idx = norm.lastIndexOf('/');
+      if (idx < 0) return '.';
+      if (idx === 0) return '/';
+      return norm.slice(0, idx);
+    }
+
+    function posixBasename(p, ext) {
+      const norm = posixNormalize(p);
+      if (norm === '/') return '';
+      const idx = norm.lastIndexOf('/');
+      const base = idx < 0 ? norm : norm.slice(idx + 1);
+      if (ext && base.endsWith(ext) && base.length > ext.length) {
+        return base.slice(0, base.length - ext.length);
+      }
+      return base;
+    }
+
+    function posixExtname(p) {
+      const base = posixBasename(p, '');
+      const dot = base.lastIndexOf('.');
+      if (dot <= 0) return '';
+      return base.slice(dot);
+    }
+
+    function posixRelative(from, to) {
+      const f = posixResolve(from);
+      const t = posixResolve(to);
+      if (f === t) return '';
+      const fp = f === '/' ? [] : f.slice(1).split('/');
+      const tp = t === '/' ? [] : t.slice(1).split('/');
+      let common = 0;
+      while (common < fp.length && common < tp.length && fp[common] === tp[common]) {
+        common++;
+      }
+      const up = [];
+      for (let i = common; i < fp.length; i++) up.push('..');
+      for (let i = common; i < tp.length; i++) up.push(tp[i]);
+      return up.join('/');
+    }
+
+    function vfsKey(p) {
+      return posixResolve(p);
+    }
+
+    const crcTable = (function() {
+      const tbl = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) {
+          c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        }
+        tbl[n] = c >>> 0;
+      }
+      return tbl;
+    })();
+
+    function crc32Buf(buf) {
+      let c = 0xFFFFFFFF;
+      for (let i = 0; i < buf.length; i++) {
+        c = crcTable[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+      }
+      return (c ^ 0xFFFFFFFF) >>> 0;
+    }
+
+    function makePngChunk(typeStr, dataBuf) {
+      const chunk = Buffer.alloc(12 + dataBuf.length);
+      chunk.writeUInt32BE(dataBuf.length >>> 0, 0);
+      chunk.write(typeStr, 4, 4, 'ascii');
+      if (dataBuf.length > 0) {
+        dataBuf.copy(chunk, 8);
+      }
+      const crc = crc32Buf(chunk.subarray(4, 8 + dataBuf.length));
+      chunk.writeUInt32BE(crc >>> 0, 8 + dataBuf.length);
+      return chunk;
+    }
+
+    function encodeRgbaToPngBuffer(w, h, rgba) {
+      const ww = Math.max(1, Math.floor(w));
+      const hh = Math.max(1, Math.floor(h));
+      const raw = Buffer.alloc(hh * (1 + ww * 4));
+      for (let y = 0; y < hh; y++) {
+        const rowOff = y * (1 + ww * 4);
+        raw[rowOff] = 0;
+        for (let x = 0; x < ww; x++) {
+          const si = (y * ww + x) * 4;
+          const di = rowOff + 1 + x * 4;
+          raw[di] = rgba[si] || 0;
+          raw[di + 1] = rgba[si + 1] || 0;
+          raw[di + 2] = rgba[si + 2] || 0;
+          raw[di + 3] = rgba[si + 3] || 0;
+        }
+      }
+      const ihdr = Buffer.alloc(13);
+      ihdr.writeUInt32BE(ww >>> 0, 0);
+      ihdr.writeUInt32BE(hh >>> 0, 4);
+      ihdr[8] = 8;
+      ihdr[9] = 6;
+      ihdr[10] = 0;
+      ihdr[11] = 0;
+      ihdr[12] = 0;
+      const compressed = nodeZlib.deflateSync(raw);
+      const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+      return Buffer.concat([
+        sig,
+        makePngChunk('IHDR', ihdr),
+        makePngChunk('IDAT', compressed),
+        makePngChunk('IEND', Buffer.alloc(0)),
+      ]);
+    }
+
+    function paethPred(a, b, c) {
+      const p = a + b - c;
+      const pa = Math.abs(p - a);
+      const pb = Math.abs(p - b);
+      const pc = Math.abs(p - c);
+      if (pa <= pb && pa <= pc) return a;
+      if (pb <= pc) return b;
+      return c;
+    }
+
+    function decodePngBufferToPacked(buf) {
+      if (!buf || buf.length < 33 || buf[0] !== 137 || buf[1] !== 80 || buf[2] !== 78 || buf[3] !== 71) {
+        throw new StaticPyretError('host-io', 'Invalid PNG image data');
+      }
+      let pos = 8;
+      let width = 0;
+      let height = 0;
+      let colorType = 6;
+      const idats = [];
+      while (pos + 8 <= buf.length) {
+        const len = buf.readUInt32BE(pos);
+        const type = buf.toString('ascii', pos + 4, pos + 8);
+        const dataStart = pos + 8;
+        const dataEnd = dataStart + len;
+        if (dataEnd + 4 > buf.length) break;
+        const chunkData = buf.subarray(dataStart, dataEnd);
+        if (type === 'IHDR') {
+          width = chunkData.readUInt32BE(0);
+          height = chunkData.readUInt32BE(4);
+          const bitDepth = chunkData[8];
+          colorType = chunkData[9];
+          if (bitDepth !== 8 || (colorType !== 6 && colorType !== 2)) {
+            throw new StaticPyretError('host-io', 'Unsupported PNG color format');
+          }
+        } else if (type === 'IDAT') {
+          idats.push(chunkData);
+        } else if (type === 'IEND') {
+          break;
+        }
+        pos = dataEnd + 4;
+      }
+      if (width <= 0 || height <= 0) {
+        throw new StaticPyretError('host-io', 'Invalid PNG dimensions');
+      }
+      const bpp = colorType === 6 ? 4 : 3;
+      const stride = width * bpp;
+      const raw = nodeZlib.inflateSync(Buffer.concat(idats));
+      const recon = new Uint8Array(height * stride);
+      for (let y = 0; y < height; y++) {
+        const filterType = raw[y * (1 + stride)];
+        const srcRow = y * (1 + stride) + 1;
+        const dstRow = y * stride;
+        for (let i = 0; i < stride; i++) {
+          const xByte = raw[srcRow + i];
+          const a = i >= bpp ? recon[dstRow + i - bpp] : 0;
+          const b = y > 0 ? recon[dstRow - stride + i] : 0;
+          const c = (y > 0 && i >= bpp) ? recon[dstRow - stride + i - bpp] : 0;
+          let v = xByte;
+          if (filterType === 1) v = (xByte + a) & 255;
+          else if (filterType === 2) v = (xByte + b) & 255;
+          else if (filterType === 3) v = (xByte + ((a + b) >> 1)) & 255;
+          else if (filterType === 4) v = (xByte + paethPred(a, b, c)) & 255;
+          recon[dstRow + i] = v;
+        }
+      }
+      const packed = new Array(width * height);
+      for (let i = 0; i < width * height; i++) {
+        const o = i * bpp;
+        const r = recon[o];
+        const g = recon[o + 1];
+        const b = recon[o + 2];
+        const a = bpp === 4 ? recon[o + 3] : 255;
+        packed[i] = r * 16777216 + g * 65536 + b * 256 + a;
+      }
+      return { width: width, height: height, packed: packed };
+    }
+
+    function isImageVal(v) {
+      return Boolean(isAdtVal(v) && typeof v.$name === 'string' && v.$name.startsWith('img-'));
+    }
+
+    function numToFloat(v) {
+      if (typeof v === 'number') return v;
+      return jsnums.toFixnum(v, errbacks);
+    }
+
+    function extractColorRgba(colorAdt, extraAlpha) {
+      if (!isAdtVal(colorAdt) || colorAdt.fields.length < 4) {
+        return [0, 0, 0, 255];
+      }
+      const r = Math.max(0, Math.min(255, Math.round(numToFloat(colorAdt.fields[0]))));
+      const g = Math.max(0, Math.min(255, Math.round(numToFloat(colorAdt.fields[1]))));
+      const b = Math.max(0, Math.min(255, Math.round(numToFloat(colorAdt.fields[2]))));
+      const a0 = Math.max(0, Math.min(1, numToFloat(colorAdt.fields[3])));
+      const mul = typeof extraAlpha === 'number' ? Math.max(0, Math.min(1, extraAlpha)) : 1;
+      return [r, g, b, Math.max(0, Math.min(255, Math.round(a0 * mul * 255)))];
+    }
+
+    function colorToCssString(colorAdt, extraAlpha) {
+      const rgba = extractColorRgba(colorAdt, extraAlpha);
+      return 'rgba(' + rgba[0] + ',' + rgba[1] + ',' + rgba[2] + ',' + (rgba[3] / 255) + ')';
+    }
+
+    function pyretListToJsArray(lst) {
+      const out = [];
+      let cur = lst;
+      while (isAdtVal(cur) && !cur.$singleton && cur.$name === 'link' && cur.fields.length === 2) {
+        out.push(cur.fields[0]);
+        cur = cur.fields[1];
+      }
+      return out;
+    }
+
+    function getImageDims(img) {
+      if (!isImageVal(img) || img.$name === 'img-empty' || img.fields.length < 2) {
+        return { w: 0, h: 0 };
+      }
+      return {
+        w: Math.max(0, numToFloat(img.fields[0])),
+        h: Math.max(0, numToFloat(img.fields[1])),
+      };
+    }
+
+    function drawImageNodeOnContext(ctx2d, img, docRef) {
+      if (!isImageVal(img) || img.$name === 'img-empty') return;
+      const f = img.fields;
+      const w = Math.max(0, numToFloat(f[0]));
+      const h = Math.max(0, numToFloat(f[1]));
+      const tag = img.$name;
+      if (tag === 'img-ellipse') {
+        const mode = String(f[4]);
+        const alpha = numToFloat(f[5]);
+        const css = colorToCssString(f[6], alpha);
+        ctx2d.save();
+        ctx2d.beginPath();
+        ctx2d.ellipse(w / 2, h / 2, Math.max(0, w / 2), Math.max(0, h / 2), 0, 0, Math.PI * 2);
+        if (mode === 'outline') {
+          ctx2d.strokeStyle = css;
+          ctx2d.lineWidth = 1;
+          ctx2d.stroke();
+        } else {
+          ctx2d.fillStyle = css;
+          ctx2d.fill();
+        }
+        ctx2d.restore();
+        return;
+      }
+      if (tag === 'img-wedge') {
+        const rad = Math.max(0, numToFloat(f[4]));
+        const angDeg = numToFloat(f[5]);
+        const mode = String(f[6]);
+        const alpha = numToFloat(f[7]);
+        const css = colorToCssString(f[8], alpha);
+        ctx2d.save();
+        ctx2d.beginPath();
+        ctx2d.moveTo(rad, rad);
+        ctx2d.arc(rad, rad, rad, 0, -(angDeg * Math.PI) / 180, angDeg >= 0);
+        ctx2d.closePath();
+        if (mode === 'outline') {
+          ctx2d.strokeStyle = css;
+          ctx2d.lineWidth = 1;
+          ctx2d.stroke();
+        } else {
+          ctx2d.fillStyle = css;
+          ctx2d.fill();
+        }
+        ctx2d.restore();
+        return;
+      }
+      if (tag === 'img-rect') {
+        const mode = String(f[4]);
+        const alpha = numToFloat(f[5]);
+        const css = colorToCssString(f[6], alpha);
+        ctx2d.save();
+        if (mode === 'outline') {
+          ctx2d.strokeStyle = css;
+          ctx2d.lineWidth = 1;
+          ctx2d.strokeRect(0.5, 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
+        } else {
+          ctx2d.fillStyle = css;
+          ctx2d.fillRect(0, 0, w, h);
+        }
+        ctx2d.restore();
+        return;
+      }
+      if (tag === 'img-polygon') {
+        const pts = pyretListToJsArray(f[4]);
+        const mode = String(f[5]);
+        const alpha = numToFloat(f[6]);
+        const css = colorToCssString(f[7], alpha);
+        if (pts.length === 0) return;
+        ctx2d.save();
+        ctx2d.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          const pt = pts[i];
+          const px = isTupleVal(pt) ? numToFloat(pt.elems[0]) : 0;
+          const py = isTupleVal(pt) ? numToFloat(pt.elems[1]) : 0;
+          if (i === 0) ctx2d.moveTo(px, py);
+          else ctx2d.lineTo(px, py);
+        }
+        ctx2d.closePath();
+        if (mode === 'outline') {
+          ctx2d.strokeStyle = css;
+          ctx2d.lineWidth = 1;
+          ctx2d.stroke();
+        } else {
+          ctx2d.fillStyle = css;
+          ctx2d.fill();
+        }
+        ctx2d.restore();
+        return;
+      }
+      if (tag === 'img-line') {
+        const x1 = numToFloat(f[4]);
+        const y1 = numToFloat(f[5]);
+        const x2 = numToFloat(f[6]);
+        const y2 = numToFloat(f[7]);
+        const css = colorToCssString(f[8], 1);
+        ctx2d.save();
+        ctx2d.strokeStyle = css;
+        ctx2d.lineWidth = 1;
+        ctx2d.beginPath();
+        ctx2d.moveTo(x1, y1);
+        ctx2d.lineTo(x2, y2);
+        ctx2d.stroke();
+        ctx2d.restore();
+        return;
+      }
+      if (tag === 'img-text') {
+        const base = numToFloat(f[4]);
+        const txt = String(f[5]);
+        const sz = Math.max(1, numToFloat(f[6]));
+        const css = colorToCssString(f[7], 1);
+        const face = String(f[8] || 'sans-serif');
+        const style = String(f[10] || 'normal');
+        const weight = String(f[11] || 'normal');
+        const underline = Boolean(f[12]);
+        ctx2d.save();
+        ctx2d.fillStyle = css;
+        const fontStyle = style === 'italic' || style === 'slant' ? 'italic ' : '';
+        const fontWeight = weight === 'bold' ? 'bold ' : '';
+        ctx2d.font = fontStyle + fontWeight + sz + 'px ' + face;
+        ctx2d.textBaseline = 'alphabetic';
+        ctx2d.fillText(txt, 0, base);
+        if (underline) {
+          ctx2d.strokeStyle = css;
+          ctx2d.lineWidth = 1;
+          ctx2d.beginPath();
+          ctx2d.moveTo(0, base + 2);
+          ctx2d.lineTo(w, base + 2);
+          ctx2d.stroke();
+        }
+        ctx2d.restore();
+        return;
+      }
+      if (tag === 'img-overlay') {
+        const topImg = f[5];
+        const topDx = numToFloat(f[6]);
+        const topDy = numToFloat(f[7]);
+        const botImg = f[8];
+        const botDx = numToFloat(f[9]);
+        const botDy = numToFloat(f[10]);
+        const clipToBot = Boolean(f[11]);
+        ctx2d.save();
+        if (clipToBot) {
+          ctx2d.beginPath();
+          ctx2d.rect(0, 0, w, h);
+          ctx2d.clip();
+        }
+        ctx2d.save();
+        ctx2d.translate(botDx, botDy);
+        drawImageNodeOnContext(ctx2d, botImg, docRef);
+        ctx2d.restore();
+        ctx2d.save();
+        ctx2d.translate(topDx, topDy);
+        drawImageNodeOnContext(ctx2d, topImg, docRef);
+        ctx2d.restore();
+        ctx2d.restore();
+        return;
+      }
+      if (tag === 'img-rotate') {
+        const deg = numToFloat(f[4]);
+        const inner = f[5];
+        const idims = getImageDims(inner);
+        ctx2d.save();
+        ctx2d.translate(w / 2, h / 2);
+        ctx2d.rotate((-deg * Math.PI) / 180);
+        ctx2d.translate(-idims.w / 2, -idims.h / 2);
+        drawImageNodeOnContext(ctx2d, inner, docRef);
+        ctx2d.restore();
+        return;
+      }
+      if (tag === 'img-scale') {
+        const sx = numToFloat(f[4]);
+        const sy = numToFloat(f[5]);
+        const inner = f[6];
+        ctx2d.save();
+        ctx2d.translate(sx < 0 ? w : 0, sy < 0 ? h : 0);
+        ctx2d.scale(sx, sy);
+        drawImageNodeOnContext(ctx2d, inner, docRef);
+        ctx2d.restore();
+        return;
+      }
+      if (tag === 'img-crop') {
+        const cx = numToFloat(f[4]);
+        const cy = numToFloat(f[5]);
+        const cw = Math.max(0, numToFloat(f[6]));
+        const ch = Math.max(0, numToFloat(f[7]));
+        const inner = f[8];
+        ctx2d.save();
+        ctx2d.beginPath();
+        ctx2d.rect(0, 0, cw, ch);
+        ctx2d.clip();
+        ctx2d.translate(-cx, -cy);
+        drawImageNodeOnContext(ctx2d, inner, docRef);
+        ctx2d.restore();
+        return;
+      }
+      if (tag === 'img-frame') {
+        const inner = f[4];
+        ctx2d.save();
+        drawImageNodeOnContext(ctx2d, inner, docRef);
+        ctx2d.strokeStyle = 'rgba(0,0,0,1)';
+        ctx2d.lineWidth = 1;
+        ctx2d.strokeRect(0.5, 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
+        ctx2d.restore();
+        return;
+      }
+      if (tag === 'img-pinhole') {
+        const px = numToFloat(f[2]);
+        const py = numToFloat(f[3]);
+        const drawMark = Boolean(f[5]);
+        const inner = f[6];
+        ctx2d.save();
+        drawImageNodeOnContext(ctx2d, inner, docRef);
+        if (drawMark) {
+          ctx2d.strokeStyle = 'rgba(0,0,0,1)';
+          ctx2d.lineWidth = 1;
+          ctx2d.beginPath();
+          ctx2d.moveTo(px - 4, py);
+          ctx2d.lineTo(px + 4, py);
+          ctx2d.moveTo(px, py - 4);
+          ctx2d.lineTo(px, py + 4);
+          ctx2d.stroke();
+        }
+        ctx2d.restore();
+        return;
+      }
+      if (tag === 'img-bitmap') {
+        const bw = Math.max(1, Math.round(w));
+        const bh = Math.max(1, Math.round(h));
+        const arrVal = f[4];
+        if (!isRawArrayVal(arrVal) || !docRef) return;
+        const off = docRef.createElement('canvas');
+        off.width = bw;
+        off.height = bh;
+        const octx = off.getContext('2d');
+        const imgData = octx.createImageData(bw, bh);
+        const d = imgData.data;
+        const src = arrVal.arr;
+        const lim = Math.min(bw * bh, src.length);
+        for (let i = 0; i < lim; i++) {
+          const pk = Math.floor(numToFloat(src[i]));
+          const o = i * 4;
+          d[o] = Math.floor(pk / 16777216) & 255;
+          d[o + 1] = Math.floor(pk / 65536) & 255;
+          d[o + 2] = Math.floor(pk / 256) & 255;
+          d[o + 3] = pk & 255;
+        }
+        octx.putImageData(imgData, 0, 0);
+        ctx2d.drawImage(off, 0, 0);
+      }
+    }
+
+    function renderImageOnCanvas(imgVal, canvas) {
+      const dims = getImageDims(imgVal);
+      const cw = Math.max(1, Math.ceil(dims.w));
+      const ch = Math.max(1, Math.ceil(dims.h));
+      if (canvas.width !== cw) canvas.width = cw;
+      if (canvas.height !== ch) canvas.height = ch;
+      const ctx2d = canvas.getContext('2d');
+      ctx2d.clearRect(0, 0, cw, ch);
+      drawImageNodeOnContext(ctx2d, imgVal, canvas.ownerDocument);
+      return { width: cw, height: ch, ctx2d: ctx2d };
+    }
+
+    function renderImageToContainer(imgVal, container) {
+      const target = container || opts.outputContainer || (typeof document !== 'undefined' ? document.getElementById('output') : null);
+      if (!target || !target.ownerDocument) return null;
+      const canvas = target.ownerDocument.createElement('canvas');
+      canvas.className = 'pyret-image-canvas';
+      renderImageOnCanvas(imgVal, canvas);
+      target.appendChild(canvas);
+      target.scrollTop = target.scrollHeight;
+      return canvas;
+    }
+
+    function blendPixel(buf, bw, bh, x, y, rgba) {
+      const ix = Math.floor(x);
+      const iy = Math.floor(y);
+      if (ix < 0 || iy < 0 || ix >= bw || iy >= bh) return;
+      const o = (iy * bw + ix) * 4;
+      const sa = rgba[3] / 255;
+      if (sa <= 0) return;
+      const da = buf[o + 3] / 255;
+      const outA = sa + da * (1 - sa);
+      if (outA <= 0) return;
+      buf[o] = Math.round((rgba[0] * sa + buf[o] * da * (1 - sa)) / outA);
+      buf[o + 1] = Math.round((rgba[1] * sa + buf[o + 1] * da * (1 - sa)) / outA);
+      buf[o + 2] = Math.round((rgba[2] * sa + buf[o + 2] * da * (1 - sa)) / outA);
+      buf[o + 3] = Math.round(outA * 255);
+    }
+
+    function rasterizeSwNode(buf, bw, bh, ox, oy, img) {
+      if (!isImageVal(img) || img.$name === 'img-empty') return;
+      const f = img.fields;
+      const w = Math.max(0, numToFloat(f[0]));
+      const h = Math.max(0, numToFloat(f[1]));
+      const tag = img.$name;
+      if (tag === 'img-rect') {
+        const mode = String(f[4]);
+        const rgba = extractColorRgba(f[6], numToFloat(f[5]));
+        const iw = Math.round(w);
+        const ih = Math.round(h);
+        for (let y = 0; y < ih; y++) {
+          for (let x = 0; x < iw; x++) {
+            if (mode !== 'outline' || x === 0 || y === 0 || x === iw - 1 || y === ih - 1) {
+              blendPixel(buf, bw, bh, ox + x, oy + y, rgba);
+            }
+          }
+        }
+        return;
+      }
+      if (tag === 'img-ellipse') {
+        const mode = String(f[4]);
+        const rgba = extractColorRgba(f[6], numToFloat(f[5]));
+        const rx = w / 2;
+        const ry = h / 2;
+        if (rx <= 0 || ry <= 0) return;
+        const iw = Math.ceil(w);
+        const ih = Math.ceil(h);
+        for (let y = 0; y < ih; y++) {
+          for (let x = 0; x < iw; x++) {
+            const dx = (x + 0.5 - rx) / rx;
+            const dy = (y + 0.5 - ry) / ry;
+            const d2 = dx * dx + dy * dy;
+            if (mode === 'outline') {
+              const irx = Math.max(0.5, rx - 1);
+              const iry = Math.max(0.5, ry - 1);
+              const idx = (x + 0.5 - rx) / irx;
+              const idy = (y + 0.5 - ry) / iry;
+              if (d2 <= 1 && (idx * idx + idy * idy) >= 1) {
+                blendPixel(buf, bw, bh, ox + x, oy + y, rgba);
+              }
+            } else if (d2 <= 1) {
+              blendPixel(buf, bw, bh, ox + x, oy + y, rgba);
+            }
+          }
+        }
+        return;
+      }
+      if (tag === 'img-line') {
+        const x1 = numToFloat(f[4]);
+        const y1 = numToFloat(f[5]);
+        const x2 = numToFloat(f[6]);
+        const y2 = numToFloat(f[7]);
+        const rgba = extractColorRgba(f[8], 1);
+        const steps = Math.max(1, Math.ceil(Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1))));
+        for (let s = 0; s <= steps; s++) {
+          const t = s / steps;
+          blendPixel(buf, bw, bh, ox + x1 + (x2 - x1) * t, oy + y1 + (y2 - y1) * t, rgba);
+        }
+        return;
+      }
+      if (tag === 'img-polygon') {
+        const ptsRaw = pyretListToJsArray(f[4]);
+        const pts = ptsRaw.map(function(pt) {
+          return isTupleVal(pt) ? [numToFloat(pt.elems[0]), numToFloat(pt.elems[1])] : [0, 0];
+        });
+        if (pts.length === 0) return;
+        const mode = String(f[5]);
+        const rgba = extractColorRgba(f[7], numToFloat(f[6]));
+        if (mode === 'outline') {
+          for (let i = 0; i < pts.length; i++) {
+            const p1 = pts[i];
+            const p2 = pts[(i + 1) % pts.length];
+            const steps = Math.max(1, Math.ceil(Math.max(Math.abs(p2[0] - p1[0]), Math.abs(p2[1] - p1[1]))));
+            for (let s = 0; s <= steps; s++) {
+              const t = s / steps;
+              blendPixel(buf, bw, bh, ox + p1[0] + (p2[0] - p1[0]) * t, oy + p1[1] + (p2[1] - p1[1]) * t, rgba);
+            }
+          }
+          return;
+        }
+        const iw = Math.ceil(w);
+        const ih = Math.ceil(h);
+        for (let y = 0; y < ih; y++) {
+          const py = y + 0.5;
+          for (let x = 0; x < iw; x++) {
+            const px = x + 0.5;
+            let inside = false;
+            for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+              const xi = pts[i][0], yi = pts[i][1];
+              const xj = pts[j][0], yj = pts[j][1];
+              if (((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / (yj - yi) + xi)) {
+                inside = !inside;
+              }
+            }
+            if (inside) blendPixel(buf, bw, bh, ox + x, oy + y, rgba);
+          }
+        }
+        return;
+      }
+      if (tag === 'img-overlay') {
+        rasterizeSwNode(buf, bw, bh, ox + numToFloat(f[9]), oy + numToFloat(f[10]), f[8]);
+        rasterizeSwNode(buf, bw, bh, ox + numToFloat(f[6]), oy + numToFloat(f[7]), f[5]);
+        return;
+      }
+      if (tag === 'img-frame' || tag === 'img-pinhole') {
+        const inner = tag === 'img-frame' ? f[4] : f[6];
+        rasterizeSwNode(buf, bw, bh, ox, oy, inner);
+        return;
+      }
+      if (tag === 'img-bitmap') {
+        const iw = Math.max(1, Math.round(w));
+        const ih = Math.max(1, Math.round(h));
+        const arrVal = f[4];
+        if (!isRawArrayVal(arrVal)) return;
+        const src = arrVal.arr;
+        for (let y = 0; y < ih; y++) {
+          for (let x = 0; x < iw; x++) {
+            const idx = y * iw + x;
+            if (idx < src.length) {
+              const pk = Math.floor(numToFloat(src[idx]));
+              blendPixel(buf, bw, bh, ox + x, oy + y, [
+                Math.floor(pk / 16777216) & 255,
+                Math.floor(pk / 65536) & 255,
+                Math.floor(pk / 256) & 255,
+                pk & 255,
+              ]);
+            }
+          }
+        }
+      }
+    }
+
+    function rasterizeImageToRgba(imgVal) {
+      const dims = getImageDims(imgVal);
+      const cw = Math.max(1, Math.ceil(dims.w));
+      const ch = Math.max(1, Math.ceil(dims.h));
+      if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+        const c = document.createElement('canvas');
+        renderImageOnCanvas(imgVal, c);
+        const d = c.getContext('2d').getImageData(0, 0, cw, ch).data;
+        return { width: cw, height: ch, rgba: d };
+      }
+      const rgba = new Uint8Array(cw * ch * 4);
+      rasterizeSwNode(rgba, cw, ch, 0, 0, imgVal);
+      return { width: cw, height: ch, rgba: rgba };
+    }
+
+    function normalizePyretKey(ev) {
+      const k = ev.key;
+      if (k === 'ArrowLeft') return 'left';
+      if (k === 'ArrowRight') return 'right';
+      if (k === 'ArrowUp') return 'up';
+      if (k === 'ArrowDown') return 'down';
+      if (k === 'Backspace') return 'backspace';
+      if (k === 'Tab') return 'tab';
+      if (k === 'Enter') return 'enter';
+      if (k === 'Shift') return 'shift';
+      if (k === 'Control') return 'control';
+      if (k === 'Escape') return 'escape';
+      return String(k || '');
+    }
+
+    let nextReactorId = 1;
+    const reactorSessions = new Map();
+    const scriptedReactorQueue = Array.isArray(opts.reactorEvents) ? opts.reactorEvents.slice() : null;
+
+    function cleanupReactorSession(session, removeDom) {
+      if (!session || session.closed) return;
+      session.closed = true;
+      if (session.detachListeners) {
+        session.detachListeners();
+        session.detachListeners = null;
+      }
+      if (removeDom && session.widget && session.widget.parentNode) {
+        session.widget.parentNode.removeChild(session.widget);
+      }
     }
 
     const prims = {
@@ -1092,6 +2124,7 @@
       'bool-not': function(b) { return !b; },
       'equal-always': equalAlways,
       'not-equal-always': function(a, b) { return !equalAlways(a, b); },
+      'equal-now': equalNow,
       'identical': identical,
       'roughly-equal': function(a, b) {
         return withinGeneric(ROUGH_TOL, a, b, numWithinSmooth);
@@ -1116,6 +2149,8 @@
       'is-object': function(v) { return isRecordVal(v) || isAdtVal(v); },
       'is-table': isTableVal,
       'is-row': isRowVal,
+      'is-raw-array': isRawArrayVal,
+      'is-ref': isRefVal,
       'has-field': function(v, field) {
         if (!isRecordVal(v)) {
           throw new StaticPyretError('domain-error', 'has-field: expected an object');
@@ -1126,14 +2161,578 @@
         stdoutFn(toStringVal(v));
         return NOTHING;
       },
+      'time-now': function() {
+        return Date.now();
+      },
+      'io-input': function() {
+        if (stdinQueue !== null) {
+          return stdinQueue.length > 0 ? String(stdinQueue.shift()) : '';
+        }
+        if (typeof opts.stdin === 'function') {
+          const r = opts.stdin();
+          if (r && typeof r.then === 'function') {
+            return rt.pauseStack(function(restarter) {
+              r.then(
+                function(v) { restarter.resume(String(v == null ? '' : v)); },
+                function(err) { restarter.error(new StaticPyretError('host-io', String(err))); }
+              );
+            });
+          }
+          return String(r == null ? '' : r);
+        }
+        if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
+          const ans = window.prompt('');
+          return ans === null ? '' : String(ans);
+        }
+        return '';
+      },
+      'io-prompt': function(msg) {
+        const m = String(msg);
+        if (typeof opts.promptHandler === 'function') {
+          const r = opts.promptHandler(m);
+          if (r && typeof r.then === 'function') {
+            return rt.pauseStack(function(restarter) {
+              r.then(
+                function(v) { restarter.resume(String(v == null ? '' : v)); },
+                function(err) { restarter.error(new StaticPyretError('host-io', String(err))); }
+              );
+            });
+          }
+          return String(r == null ? '' : r);
+        }
+        if (stdinQueue !== null) {
+          stdoutFn(m);
+          return stdinQueue.length > 0 ? String(stdinQueue.shift()) : '';
+        }
+        if (typeof opts.stdin === 'function') {
+          stdoutFn(m);
+          const r = opts.stdin(m);
+          if (r && typeof r.then === 'function') {
+            return rt.pauseStack(function(restarter) {
+              r.then(
+                function(v) { restarter.resume(String(v == null ? '' : v)); },
+                function(err) { restarter.error(new StaticPyretError('host-io', String(err))); }
+              );
+            });
+          }
+          return String(r == null ? '' : r);
+        }
+        if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
+          const ans = window.prompt(m);
+          return ans === null ? '' : String(ans);
+        }
+        stdoutFn(m);
+        return '';
+      },
+      'fs-read-file': function(p) {
+        if (hasVirtualFs || !nodeFs) {
+          const k = vfsKey(p);
+          if (!Object.prototype.hasOwnProperty.call(vfsFiles, k)) {
+            throw new StaticPyretError('host-io', 'File not found: ' + String(p));
+          }
+          return vfsFiles[k];
+        }
+        try {
+          return nodeFs.readFileSync(String(p), 'utf8');
+        } catch (e) {
+          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to read file');
+        }
+      },
+      'fs-write-file': function(p, content) {
+        if (hasVirtualFs || !nodeFs) {
+          const k = vfsKey(p);
+          vfsFiles[k] = String(content);
+          let d = posixDirname(k);
+          while (d && !vfsDirs.has(d)) {
+            vfsDirs.add(d);
+            if (d === '/') break;
+            d = posixDirname(d);
+          }
+          return NOTHING;
+        }
+        try {
+          nodeFs.writeFileSync(String(p), String(content), 'utf8');
+          return NOTHING;
+        } catch (e) {
+          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to write file');
+        }
+      },
+      'fs-append-file': function(p, content) {
+        if (hasVirtualFs || !nodeFs) {
+          const k = vfsKey(p);
+          const prev = Object.prototype.hasOwnProperty.call(vfsFiles, k) ? vfsFiles[k] : '';
+          vfsFiles[k] = prev + String(content);
+          let d = posixDirname(k);
+          while (d && !vfsDirs.has(d)) {
+            vfsDirs.add(d);
+            if (d === '/') break;
+            d = posixDirname(d);
+          }
+          return NOTHING;
+        }
+        try {
+          nodeFs.appendFileSync(String(p), String(content), 'utf8');
+          return NOTHING;
+        } catch (e) {
+          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to append file');
+        }
+      },
+      'fs-exists': function(p) {
+        if (hasVirtualFs || !nodeFs) {
+          const k = vfsKey(p);
+          return Object.prototype.hasOwnProperty.call(vfsFiles, k) || vfsDirs.has(k);
+        }
+        try {
+          return Boolean(nodeFs.existsSync(String(p)));
+        } catch (_e) {
+          return false;
+        }
+      },
+      'fs-is-file': function(p) {
+        if (hasVirtualFs || !nodeFs) {
+          const k = vfsKey(p);
+          return Object.prototype.hasOwnProperty.call(vfsFiles, k);
+        }
+        try {
+          return Boolean(nodeFs.existsSync(String(p)) && nodeFs.statSync(String(p)).isFile());
+        } catch (_e) {
+          return false;
+        }
+      },
+      'fs-is-dir': function(p) {
+        if (hasVirtualFs || !nodeFs) {
+          const k = vfsKey(p);
+          return vfsDirs.has(k);
+        }
+        try {
+          return Boolean(nodeFs.existsSync(String(p)) && nodeFs.statSync(String(p)).isDirectory());
+        } catch (_e) {
+          return false;
+        }
+      },
+      'fs-create-dir': function(p) {
+        if (hasVirtualFs || !nodeFs) {
+          let d = vfsKey(p);
+          while (d) {
+            vfsDirs.add(d);
+            if (d === '/') break;
+            d = posixDirname(d);
+          }
+          return NOTHING;
+        }
+        try {
+          nodeFs.mkdirSync(String(p), { recursive: true });
+          return NOTHING;
+        } catch (e) {
+          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to create directory');
+        }
+      },
+      'fs-list-files': function(p) {
+        if (hasVirtualFs || !nodeFs) {
+          const dir = vfsKey(p);
+          if (!vfsDirs.has(dir)) {
+            throw new StaticPyretError('host-io', 'Directory not found: ' + String(p));
+          }
+          const children = new Set();
+          const prefix = dir === '/' ? '/' : (dir + '/');
+          for (const fk of Object.keys(vfsFiles)) {
+            if (fk.startsWith(prefix)) {
+              const rest = fk.slice(prefix.length);
+              const slash = rest.indexOf('/');
+              children.add(slash < 0 ? rest : rest.slice(0, slash));
+            }
+          }
+          vfsDirs.forEach(function(dk) {
+            if (dk !== dir && dk.startsWith(prefix)) {
+              const rest = dk.slice(prefix.length);
+              const slash = rest.indexOf('/');
+              if (rest) children.add(slash < 0 ? rest : rest.slice(0, slash));
+            }
+          });
+          return mkRawArray(Array.from(children).sort());
+        }
+        try {
+          const entries = nodeFs.readdirSync(String(p));
+          return mkRawArray(entries.slice());
+        } catch (e) {
+          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to list directory');
+        }
+      },
+      'fs-stat-times': function(p) {
+        if (hasVirtualFs || !nodeFs) {
+          const k = vfsKey(p);
+          if (Object.prototype.hasOwnProperty.call(vfsFiles, k)) {
+            const now = Date.now();
+            return mkTuple([now, now, now, vfsFiles[k].length]);
+          }
+          if (vfsDirs.has(k)) {
+            const now = Date.now();
+            return mkTuple([now, now, now, 0]);
+          }
+          throw new StaticPyretError('host-io', 'Path not found: ' + String(p));
+        }
+        try {
+          const st = nodeFs.statSync(String(p));
+          return mkTuple([
+            Math.floor(st.ctimeMs),
+            Math.floor(st.mtimeMs),
+            Math.floor(st.atimeMs),
+            Math.floor(st.size),
+          ]);
+        } catch (e) {
+          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to stat path');
+        }
+      },
+      'fs-real-path': function(p) {
+        if (hasVirtualFs || !nodeFs) {
+          const k = vfsKey(p);
+          if (!Object.prototype.hasOwnProperty.call(vfsFiles, k) && !vfsDirs.has(k)) {
+            throw new StaticPyretError('host-io', 'Path not found: ' + String(p));
+          }
+          return k;
+        }
+        try {
+          return nodeFs.realpathSync(String(p));
+        } catch (e) {
+          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to resolve realpath');
+        }
+      },
+      'path-join': function(a, b) {
+        return (!hasVirtualFs && nodePath) ? nodePath.join(String(a), String(b)) : posixJoin(a, b);
+      },
+      'path-resolve': function(p) {
+        if (!hasVirtualFs && nodePath) {
+          return typeof opts.baseDir === 'string' && opts.baseDir
+            ? nodePath.resolve(opts.baseDir, String(p))
+            : nodePath.resolve(String(p));
+        }
+        return posixResolve(p);
+      },
+      'path-normalize': function(p) {
+        return (!hasVirtualFs && nodePath) ? nodePath.normalize(String(p)) : posixNormalize(p);
+      },
+      'path-dirname': function(p) {
+        return (!hasVirtualFs && nodePath) ? nodePath.dirname(String(p)) : posixDirname(p);
+      },
+      'path-basename': function(p, ext) {
+        if (!hasVirtualFs && nodePath) {
+          return ext ? nodePath.basename(String(p), String(ext)) : nodePath.basename(String(p));
+        }
+        return posixBasename(p, String(ext));
+      },
+      'path-extname': function(p) {
+        return (!hasVirtualFs && nodePath) ? nodePath.extname(String(p)) : posixExtname(p);
+      },
+      'path-relative': function(from, to) {
+        return (!hasVirtualFs && nodePath) ? nodePath.relative(String(from), String(to)) : posixRelative(from, to);
+      },
+      'path-is-absolute': function(p) {
+        return (!hasVirtualFs && nodePath) ? nodePath.isAbsolute(String(p)) : String(p).startsWith('/');
+      },
+      'path-sep': function() {
+        return (!hasVirtualFs && nodePath) ? nodePath.sep : '/';
+      },
+      'sys-exit': function(code, quiet) {
+        const msg = quiet ? 'exit' : ('Exited with code ' + String(code));
+        throw new StaticPyretError('host-io', msg);
+      },
+      'sys-get-cli-args': function() {
+        if (Array.isArray(opts.cliArgs)) {
+          return mkRawArray(opts.cliArgs.map(String));
+        }
+        if (isNodeEnv && Array.isArray(process.argv)) {
+          return mkRawArray(process.argv.slice(2).map(String));
+        }
+        return mkRawArray([]);
+      },
+      'host-image-url': function(url) {
+        const u = String(url);
+        if (opts.imageUrls && Object.prototype.hasOwnProperty.call(opts.imageUrls, u)) {
+          const mock = opts.imageUrls[u];
+          const finishMock = function(spec) {
+            if (typeof spec === 'string' && spec.startsWith('data:image/png;base64,') && nodeZlib) {
+              const b64 = spec.slice('data:image/png;base64,'.length);
+              const dec = decodePngBufferToPacked(Buffer.from(b64, 'base64'));
+              return mkTuple([dec.width, dec.height, mkRawArray(dec.packed)]);
+            }
+            const mw = Math.max(1, Math.floor(spec.width || 1));
+            const mh = Math.max(1, Math.floor(spec.height || 1));
+            const px = Array.isArray(spec.pixels)
+              ? spec.pixels.slice()
+              : new Array(mw * mh).fill(255 * 16777216 + 255);
+            return mkTuple([mw, mh, mkRawArray(px)]);
+          };
+          if (typeof mock === 'function') {
+            const mr = mock(u);
+            if (mr && typeof mr.then === 'function') {
+              return rt.pauseStack(function(restarter) {
+                mr.then(
+                  function(sp) { restarter.resume(finishMock(sp)); },
+                  function(err) { restarter.error(new StaticPyretError('host-io', String(err))); }
+                );
+              });
+            }
+            return finishMock(mr);
+          }
+          return finishMock(mock);
+        }
+        if (typeof document !== 'undefined' && typeof Image !== 'undefined') {
+          return rt.pauseStack(function(restarter) {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = function() {
+              const w = Math.max(1, img.naturalWidth || img.width || 1);
+              const h = Math.max(1, img.naturalHeight || img.height || 1);
+              const c = document.createElement('canvas');
+              c.width = w;
+              c.height = h;
+              const ctx2d = c.getContext('2d');
+              ctx2d.drawImage(img, 0, 0);
+              const d = ctx2d.getImageData(0, 0, w, h).data;
+              const packed = new Array(w * h);
+              for (let i = 0; i < w * h; i++) {
+                const o = i * 4;
+                packed[i] = d[o] * 16777216 + d[o + 1] * 65536 + d[o + 2] * 256 + d[o + 3];
+              }
+              restarter.resume(mkTuple([w, h, mkRawArray(packed)]));
+            };
+            img.onerror = function() {
+              restarter.error(new StaticPyretError('host-io', 'Failed to load image from URL: ' + u));
+            };
+            img.src = u;
+          });
+        }
+        if (u.startsWith('data:image/png;base64,') && nodeZlib) {
+          const b64 = u.slice('data:image/png;base64,'.length);
+          const dec = decodePngBufferToPacked(Buffer.from(b64, 'base64'));
+          return mkTuple([dec.width, dec.height, mkRawArray(dec.packed)]);
+        }
+        throw new StaticPyretError('host-io', 'Cannot load remote image URL in headless mode: ' + u);
+      },
+      'host-image-file': function(p) {
+        if (hasVirtualFs || !nodeFs) {
+          const k = vfsKey(p);
+          if (!Object.prototype.hasOwnProperty.call(vfsFiles, k)) {
+            throw new StaticPyretError('host-io', 'Image file not found: ' + String(p));
+          }
+          const raw = vfsFiles[k];
+          if (raw.startsWith('data:image/png;base64,') && nodeZlib) {
+            const dec = decodePngBufferToPacked(Buffer.from(raw.slice('data:image/png;base64,'.length), 'base64'));
+            return mkTuple([dec.width, dec.height, mkRawArray(dec.packed)]);
+          }
+          throw new StaticPyretError('host-io', 'Unsupported virtual image format: ' + String(p));
+        }
+        try {
+          const buf = nodeFs.readFileSync(String(p));
+          const dec = decodePngBufferToPacked(buf);
+          return mkTuple([dec.width, dec.height, mkRawArray(dec.packed)]);
+        } catch (e) {
+          if (e instanceof StaticPyretError) throw e;
+          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to read image file');
+        }
+      },
+      'host-save-image': function(imgVal, p) {
+        const rast = rasterizeImageToRgba(imgVal);
+        if (hasVirtualFs) {
+          const k = vfsKey(p);
+          if (nodeZlib) {
+            const png = encodeRgbaToPngBuffer(rast.width, rast.height, rast.rgba);
+            vfsFiles[k] = 'data:image/png;base64,' + png.toString('base64');
+          } else {
+            vfsFiles[k] = 'IMAGE:' + rast.width + 'x' + rast.height;
+          }
+          return NOTHING;
+        }
+        if (nodeFs && nodeZlib) {
+          try {
+            const png = encodeRgbaToPngBuffer(rast.width, rast.height, rast.rgba);
+            nodeFs.writeFileSync(String(p), png);
+            return NOTHING;
+          } catch (e) {
+            throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to save image');
+          }
+        }
+        return NOTHING;
+      },
+      'host-render-image': function(imgVal) {
+        renderImageToContainer(imgVal, null);
+        const rast = rasterizeImageToRgba(imgVal);
+        const packed = new Array(rast.width * rast.height);
+        for (let i = 0; i < rast.width * rast.height; i++) {
+          const o = i * 4;
+          packed[i] = rast.rgba[o] * 16777216 + rast.rgba[o + 1] * 65536 + rast.rgba[o + 2] * 256 + rast.rgba[o + 3];
+        }
+        return mkTuple([rast.width, rast.height, mkRawArray(packed)]);
+      },
+      'host-reactor-open': function(title, initImg) {
+        const id = nextReactorId++;
+        const session = {
+          id: id,
+          title: String(title || 'pyret-reactor'),
+          queue: [],
+          wake: null,
+          widget: null,
+          canvas: null,
+          detachListeners: null,
+          closed: false,
+          frameCount: 0,
+        };
+        const target = opts.outputContainer || (typeof document !== 'undefined' ? document.getElementById('output') : null);
+        if (target && target.ownerDocument) {
+          const doc = target.ownerDocument;
+          const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
+          const widget = doc.createElement('div');
+          widget.className = 'reactor-widget';
+          widget.setAttribute('data-reactor-id', String(id));
+          const titleDiv = doc.createElement('div');
+          titleDiv.className = 'reactor-title';
+          titleDiv.textContent = session.title;
+          const canvas = doc.createElement('canvas');
+          canvas.className = 'reactor-canvas';
+          canvas.tabIndex = 0;
+          widget.appendChild(titleDiv);
+          widget.appendChild(canvas);
+          target.appendChild(widget);
+          target.scrollTop = target.scrollHeight;
+          session.widget = widget;
+          session.canvas = canvas;
+          renderImageOnCanvas(initImg, canvas);
+
+          const pushEvent = function(evTuple) {
+            if (session.closed) return;
+            if (session.wake) {
+              const w = session.wake;
+              session.wake = null;
+              w(evTuple);
+            } else {
+              session.queue.push(evTuple);
+            }
+          };
+          const onKeyDown = function(ev) {
+            const k = normalizePyretKey(ev);
+            if (k) {
+              pushEvent(mkTuple(['keypress', k, 0, 0]));
+            }
+          };
+          const mouseListener = function(kindName) {
+            return function(ev) {
+              const rect = canvas.getBoundingClientRect();
+              const mx = Math.round(ev.clientX - rect.left);
+              const my = Math.round(ev.clientY - rect.top);
+              pushEvent(mkTuple(['mouse', kindName, mx, my]));
+            };
+          };
+          const onMove = mouseListener('move');
+          const onDown = mouseListener('button-down');
+          const onUp = mouseListener('button-up');
+          if (win) win.addEventListener('keydown', onKeyDown);
+          canvas.addEventListener('mousemove', onMove);
+          canvas.addEventListener('mousedown', onDown);
+          canvas.addEventListener('mouseup', onUp);
+          session.detachListeners = function() {
+            if (win) win.removeEventListener('keydown', onKeyDown);
+            canvas.removeEventListener('mousemove', onMove);
+            canvas.removeEventListener('mousedown', onDown);
+            canvas.removeEventListener('mouseup', onUp);
+          };
+        }
+        reactorSessions.set(id, session);
+        return id;
+      },
+      'host-reactor-step': function(idVal, imgVal, secPerTick, isStopped, closeWhenStop) {
+        const id = jsnums.toFixnum(idVal, errbacks);
+        const session = reactorSessions.get(id);
+        if (!session) {
+          return mkTuple(['stop', '', 0, 0]);
+        }
+        if (session.canvas) {
+          renderImageOnCanvas(imgVal, session.canvas);
+        }
+        session.frameCount++;
+        if (isStopped) {
+          cleanupReactorSession(session, Boolean(closeWhenStop));
+          return mkTuple(['stop', '', 0, 0]);
+        }
+        if (scriptedReactorQueue !== null) {
+          return rt.pauseStack(function(restarter) {
+            const timer = setTimeout(function() {
+              if (scriptedReactorQueue.length === 0) {
+                cleanupReactorSession(session, Boolean(closeWhenStop));
+                restarter.resume(mkTuple(['stop', '', 0, 0]));
+                return;
+              }
+              const nextEv = scriptedReactorQueue.shift();
+              if (nextEv === 'tick') {
+                restarter.resume(mkTuple(['tick', '', 0, 0]));
+              } else if (nextEv === 'stop') {
+                cleanupReactorSession(session, Boolean(closeWhenStop));
+                restarter.resume(mkTuple(['stop', '', 0, 0]));
+              } else if (Array.isArray(nextEv) && nextEv[0] === 'keypress') {
+                restarter.resume(mkTuple(['keypress', String(nextEv[1] || ''), 0, 0]));
+              } else if (Array.isArray(nextEv) && nextEv[0] === 'mouse') {
+                restarter.resume(mkTuple(['mouse', String(nextEv[3] || 'move'), Number(nextEv[1] || 0), Number(nextEv[2] || 0)]));
+              } else {
+                restarter.resume(mkTuple(['tick', '', 0, 0]));
+              }
+            }, 0);
+            restarter.onCancel(function() {
+              clearTimeout(timer);
+              cleanupReactorSession(session, false);
+            });
+          });
+        }
+        if (session.queue.length > 0) {
+          const queued = session.queue.shift();
+          return rt.pauseStack(function(restarter) {
+            const timer = setTimeout(function() {
+              restarter.resume(queued);
+            }, 0);
+            restarter.onCancel(function() {
+              clearTimeout(timer);
+              cleanupReactorSession(session, false);
+            });
+          });
+        }
+        const sec = numToFloat(secPerTick);
+        const delayMs = sec > 0 ? Math.max(4, Math.round(sec * 1000)) : 35;
+        return rt.pauseStack(function(restarter) {
+          let timer = null;
+          session.wake = function(evTuple) {
+            if (timer !== null) clearTimeout(timer);
+            session.wake = null;
+            restarter.resume(evTuple);
+          };
+          timer = setTimeout(function() {
+            session.wake = null;
+            restarter.resume(mkTuple(['tick', '', 0, 0]));
+          }, delayMs);
+          restarter.onCancel(function() {
+            if (timer !== null) clearTimeout(timer);
+            session.wake = null;
+            cleanupReactorSession(session, false);
+          });
+        });
+      },
     };
 
-    function toCanonicalValue(v) {
+    function toCanonicalValueInner(v, seenArrIds) {
       if (v === NOTHING) return { kind: 'nothing' };
       if (typeof v === 'boolean') return { kind: 'bool', val: v };
       if (typeof v === 'string') return { kind: 'str', val: v };
       if (typeof v === 'function') return { kind: 'fun' };
       if (isMethVal(v)) return { kind: 'meth' };
+      if (isRefVal(v)) return { kind: 'ref' };
+      if (isRawArrayVal(v)) {
+        if (seenArrIds.has(v.$id)) {
+          return { kind: 'cycle' };
+        }
+        const nextSeen = new Set(seenArrIds);
+        nextSeen.add(v.$id);
+        return {
+          kind: 'raw-array',
+          elems: v.arr.map(function(el) { return toCanonicalValueInner(el, nextSeen); }),
+        };
+      }
       if (isNum(v)) {
         if (jsnums.isRoughnum(v)) {
           return {
@@ -1151,7 +2750,7 @@
       if (isTupleVal(v)) {
         return {
           kind: 'tuple',
-          elems: v.elems.map(toCanonicalValue),
+          elems: v.elems.map(function(el) { return toCanonicalValueInner(el, seenArrIds); }),
         };
       }
       if (isRecordVal(v)) {
@@ -1159,7 +2758,7 @@
         return {
           kind: 'record',
           fields: sorted.map(function(k) {
-            return { name: k, val: toCanonicalValue(v.dict[k]) };
+            return { name: k, val: toCanonicalValueInner(v.dict[k], seenArrIds) };
           }),
         };
       }
@@ -1167,7 +2766,7 @@
         return {
           kind: 'row',
           fields: v.cols.map(function(name, i) {
-            return { name: name, val: toCanonicalValue(v.vals[i]) };
+            return { name: name, val: toCanonicalValueInner(v.vals[i], seenArrIds) };
           }),
         };
       }
@@ -1176,7 +2775,7 @@
           kind: 'table',
           cols: v.cols.slice(),
           rows: v.rows.map(function(r) {
-            return r.map(toCanonicalValue);
+            return r.map(function(c) { return toCanonicalValueInner(c, seenArrIds); });
           }),
         };
       }
@@ -1185,10 +2784,14 @@
           kind: 'adt',
           adtId: v.$adt,
           varIdx: v.$var,
-          fields: v.fields.map(toCanonicalValue),
+          fields: v.fields.map(function(f) { return toCanonicalValueInner(f, seenArrIds); }),
         };
       }
       throw new Error('Unrecognized Static Pyret runtime value: ' + String(v));
+    }
+
+    function toCanonicalValue(v) {
+      return toCanonicalValueInner(v, new Set());
     }
 
     const rt = {
@@ -1205,8 +2808,25 @@
       kstack: [],
       stack: [],
       breakRequested: false,
+      pendingPause: null,
+      activePauseCancel: null,
       exactLit: exactLit,
       roughLit: roughLit,
+      allocRef: allocRef,
+      allocUninit: allocUninit,
+      deref: deref,
+      setRef: setRef,
+      getStoreRef: getStoreRef,
+      mkRawArray: mkRawArray,
+      rawArrayOf: rawArrayOf,
+      rawArrayGet: rawArrayGet,
+      rawArraySet: rawArraySet,
+      rawArrayLen: rawArrayLen,
+      getStoreArr: getStoreArr,
+      isImageVal: isImageVal,
+      renderImageOnCanvas: renderImageOnCanvas,
+      renderImageToContainer: renderImageToContainer,
+      rasterizeImageToRgba: rasterizeImageToRgba,
       mkTuple: mkTuple,
       mkRecord: mkRecord,
       recExtend: recExtend,
@@ -1250,9 +2870,20 @@
       },
       breakAll: function() {
         rt.breakRequested = true;
+        if (rt.activePauseCancel) {
+          const cancel = rt.activePauseCancel;
+          rt.activePauseCancel = null;
+          cancel();
+        }
+      },
+      pauseStack: function(setupFn) {
+        rt.pendingPause = setupFn;
+        return SUSPEND;
       },
       reset: function() {
         rt.breakRequested = false;
+        rt.pendingPause = null;
+        rt.activePauseCancel = null;
         rt.depth = 0;
         rt.unwind.length = 0;
         rt.kstack.length = 0;
@@ -1288,12 +2919,18 @@
             const res = frame.fn(frame, ans);
             if (res === SUSPEND) {
               rt.flushUnwind();
+              if (rt.pendingPause !== null) {
+                rt.pendingPause = null;
+                throw new StaticPyretError('host-io', 'Async host operation requires async execution mode');
+              }
             } else {
               ans = res;
             }
           }
           return ans;
         } catch (err) {
+          rt.pendingPause = null;
+          rt.activePauseCancel = null;
           rt.depth = 0;
           rt.unwind.length = 0;
           rt.kstack.length = 0;
@@ -1321,7 +2958,13 @@
               if (onYield) {
                 await onYield();
               }
-              await new Promise(function(resolve) { setTimeout(resolve, 0); });
+              await new Promise(function(resolve) {
+                if (typeof setImmediate === 'function') {
+                  setImmediate(resolve);
+                } else {
+                  setTimeout(resolve, 0);
+                }
+              });
               if (rt.breakRequested || (shouldStop && shouldStop())) {
                 throw new StaticPyretError('user-break', 'Execution stopped by user');
               }
@@ -1333,12 +2976,58 @@
             const res = frame.fn(frame, ans);
             if (res === SUSPEND) {
               rt.flushUnwind();
+              if (rt.pendingPause !== null) {
+                const pauseSetup = rt.pendingPause;
+                rt.pendingPause = null;
+                ans = await new Promise(function(resolve, reject) {
+                  let settled = false;
+                  let cleanupCancel = null;
+                  const restarter = {
+                    resume: function(val) {
+                      if (settled) return;
+                      settled = true;
+                      rt.activePauseCancel = null;
+                      resolve(val);
+                    },
+                    error: function(err) {
+                      if (settled) return;
+                      settled = true;
+                      rt.activePauseCancel = null;
+                      reject(err);
+                    },
+                    onCancel: function(fn) {
+                      cleanupCancel = fn;
+                    },
+                  };
+                  rt.activePauseCancel = function() {
+                    if (settled) return;
+                    settled = true;
+                    rt.activePauseCancel = null;
+                    if (cleanupCancel) {
+                      try { cleanupCancel(); } catch (_e) {}
+                    }
+                    reject(new StaticPyretError('user-break', 'Execution stopped by user'));
+                  };
+                  if (rt.breakRequested || (shouldStop && shouldStop())) {
+                    rt.activePauseCancel();
+                    return;
+                  }
+                  try {
+                    pauseSetup(restarter);
+                  } catch (e) {
+                    restarter.error(e);
+                  }
+                });
+                rt.gas = gasPerSlice;
+              }
             } else {
               ans = res;
             }
           }
           return ans;
         } catch (err) {
+          rt.pendingPause = null;
+          rt.activePauseCancel = null;
           rt.depth = 0;
           rt.unwind.length = 0;
           rt.kstack.length = 0;

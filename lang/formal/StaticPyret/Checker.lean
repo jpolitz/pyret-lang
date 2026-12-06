@@ -67,6 +67,18 @@ def checkInputAllocs (Δ : Adts) : Expr → Bool
   | .tableRename tbl oldCol newCol =>
     checkInputAllocs Δ tbl && checkInputAllocs Δ oldCol && checkInputAllocs Δ newCol
   | .tableSelect tbl colsExprs => checkInputAllocs Δ tbl && checkInputAllocsList Δ colsExprs
+  | .refVal _ => false
+  | .allocRef _ init => checkInputAllocs Δ init
+  | .allocUninit _ => true
+  | .deref e => checkInputAllocs Δ e
+  | .setRef r v => checkInputAllocs Δ r && checkInputAllocs Δ v
+  | .arrVal _ => false
+  | .rawArrayLit _ elems => checkInputAllocsList Δ elems
+  | .rawArrayOf _ init count => checkInputAllocs Δ init && checkInputAllocs Δ count
+  | .rawArrayGet arr idx => checkInputAllocs Δ arr && checkInputAllocs Δ idx
+  | .rawArraySet arr idx val =>
+    checkInputAllocs Δ arr && checkInputAllocs Δ idx && checkInputAllocs Δ val
+  | .rawArrayLen arr => checkInputAllocs Δ arr
   | .adtCtor adtId varIdx _ (some id) args =>
     id == 0 && args.isEmpty &&
     (((Δ[adtId]?.bind (fun d => d.variants[varIdx]?)).map (·.isSingleton)) == some true)
@@ -543,6 +555,66 @@ def synthExpr (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)
           else .error "table-select columns must be string"
       | _ => .error "table-select on non-table"
     else .error "table-select requires non-empty column list"
+  | .refVal _ => .error "forged ref-val in surface syntax"
+  | .allocRef ty init =>
+    if WfTy Δ tvars ΓK ΓR ty && noSurfaceMeth ty then do
+      let initTy ← synthExpr Δ D tvars ΓK ΓR Γ init
+      if subCheck subCheckFuel initTy ty then .ok (.ref ty)
+      else .error "alloc-ref initial value type mismatch"
+    else .error "ill-formed alloc-ref type"
+  | .allocUninit ty =>
+    if WfTy Δ tvars ΓK ΓR ty && noSurfaceMeth ty then .ok (.ref ty)
+    else .error "ill-formed alloc-uninit type"
+  | .deref e => do
+    let eTy ← synthExpr Δ D tvars ΓK ΓR Γ e
+    match eTy with
+    | .ref ty => .ok ty
+    | _ => .error "deref on non-ref type"
+  | .setRef r v => do
+    let rTy ← synthExpr Δ D tvars ΓK ΓR Γ r
+    let vTy ← synthExpr Δ D tvars ΓK ΓR Γ v
+    match rTy with
+    | .ref ty =>
+      if subCheck subCheckFuel vTy ty then .ok .nothing
+      else .error "set-ref value type mismatch"
+    | _ => .error "set-ref on non-ref type"
+  | .arrVal _ => .error "forged arr-val in surface syntax"
+  | .rawArrayLit elemTy elems =>
+    if WfTy Δ tvars ΓK ΓR elemTy && noSurfaceMeth elemTy then do
+      checkArgList Δ D tvars ΓK ΓR Γ elems (List.replicate elems.length elemTy)
+      .ok (.rawArray elemTy)
+    else .error "ill-formed raw-array-lit element type"
+  | .rawArrayOf elemTy init count =>
+    if WfTy Δ tvars ΓK ΓR elemTy && noSurfaceMeth elemTy then do
+      let initTy ← synthExpr Δ D tvars ΓK ΓR Γ init
+      let countTy ← synthExpr Δ D tvars ΓK ΓR Γ count
+      if subCheck subCheckFuel initTy elemTy && subCheck subCheckFuel countTy .num then
+        .ok (.rawArray elemTy)
+      else .error "raw-array-of argument type mismatch"
+    else .error "ill-formed raw-array-of element type"
+  | .rawArrayGet arr idx => do
+    let arrTy ← synthExpr Δ D tvars ΓK ΓR Γ arr
+    let idxTy ← synthExpr Δ D tvars ΓK ΓR Γ idx
+    match arrTy with
+    | .rawArray elemTy =>
+      if subCheck subCheckFuel idxTy .num then .ok elemTy
+      else .error "raw-array-get index must be num"
+    | _ => .error "raw-array-get on non-raw-array"
+  | .rawArraySet arr idx val => do
+    let arrTy ← synthExpr Δ D tvars ΓK ΓR Γ arr
+    let idxTy ← synthExpr Δ D tvars ΓK ΓR Γ idx
+    let valTy ← synthExpr Δ D tvars ΓK ΓR Γ val
+    match arrTy with
+    | .rawArray elemTy =>
+      if subCheck subCheckFuel idxTy .num && subCheck subCheckFuel valTy elemTy then
+        .ok (.rawArray elemTy)
+      else .error "raw-array-set argument type mismatch"
+    | _ => .error "raw-array-set on non-raw-array"
+  | .rawArrayLen arr => do
+    let arrTy ← synthExpr Δ D tvars ΓK ΓR Γ arr
+    match arrTy with
+    | .rawArray _ => .ok .num
+    | _ => .error "raw-array-len on non-raw-array"
   | .adtCtor adtId varIdx tyArgs _ args =>
     match Δ[adtId]? with
     | some adt =>
@@ -986,16 +1058,16 @@ private theorem hasType_subCheck {Δ : Adts} {D : Defs}
     (hsepS : SepTy ΓK ΓR S = true)
     (hsepT : SepTy ΓK ΓR T = true)
     (hfreeT : freeFrom tvars ΓK.length ΓR.length T = true)
-    (he : HasType Δ D tvars ΓK ΓR Γ e S)
+    (he : HasType Δ D [] tvars ΓK ΓR Γ e S)
     (hsc : subCheck subCheckFuel S T = true) :
-    HasType Δ D tvars ΓK ΓR Γ e T :=
+    HasType Δ D [] tvars ΓK ΓR Γ e T :=
   .t_subsumption he hfreeT (subCheck_sepSub hwfK hsepS hsepT hsc)
 
 private theorem hasType_to_top {Δ : Adts} {D : Defs}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {e : Expr} {S : Ty}
     (hsepS : SepTy ΓK ΓR S = true)
-    (he : HasType Δ D tvars ΓK ΓR Γ e S) :
-    HasType Δ D tvars ΓK ΓR Γ e .top :=
+    (he : HasType Δ D [] tvars ΓK ΓR Γ e S) :
+    HasType Δ D [] tvars ΓK ΓR Γ e .top :=
   .t_subsumption he rfl (.sep_top hsepS)
 
 theorem sepTyFields_recExtend {ΓK ΓR : List (List ColKey)}
@@ -1687,9 +1759,9 @@ theorem sepSchema_selectLookup {ΓK ΓR : List (List ColKey)}
 private theorem hasTypeSelectCols_of_extract {Δ : Adts} {D : Defs}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
     ∀ {es : List Expr} {ts : List Ty} {ks : List ColKey},
-      HasTypeArgs Δ D tvars ΓK ΓR Γ es ts →
+      HasTypeArgs Δ D [] tvars ΓK ΓR Γ es ts →
       extractSingKeys ts = some ks →
-      HasTypeSelectCols Δ D tvars ΓK ΓR Γ es ks
+      HasTypeSelectCols Δ D [] tvars ΓK ΓR Γ es ks
   | [], [], _, .nil, h => by simp [extractSingKeys] at h; subst h; exact .nil
   | _ :: _, t :: ts, _, .cons ht hts, h => by
     cases t <;> simp only [extractSingKeys] at h <;> try cases h
@@ -1704,10 +1776,10 @@ private theorem hasTypeArgs_str_of_allSubStr {Δ : Adts} {D : Defs}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
     (hwfK : WfKeyCtx ΓK = true) :
     ∀ {es : List Expr} {ts : List Ty},
-      HasTypeArgs Δ D tvars ΓK ΓR Γ es ts →
+      HasTypeArgs Δ D [] tvars ΓK ΓR Γ es ts →
       SepTyList ΓK ΓR ts = true →
       allSubStr ts = true →
-      HasTypeArgs Δ D tvars ΓK ΓR Γ es (List.replicate es.length .str)
+      HasTypeArgs Δ D [] tvars ΓK ΓR Γ es (List.replicate es.length .str)
   | [], [], .nil, _, _ => .nil
   | _ :: _, _ :: _, .cons ht hts, hsep, hall => by
     simp [SepTyList] at hsep
@@ -1737,7 +1809,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
       SepTyList ΓK ΓR Γ = true →
       freeFromList tvars ΓK.length ΓR.length Γ = true →
       synthExpr Δ D tvars ΓK ΓR Γ e = .ok T →
-      HasType Δ D tvars ΓK ΓR Γ e T ∧ SepTy ΓK ΓR T = true
+      HasType Δ D [] tvars ΓK ΓR Γ e T ∧ SepTy ΓK ΓR T = true
   | _, _, _, Γ, .bvar i, _, _, _, hsepΓ, _, h => by
     unfold synthExpr at h
     cases hget : Γ[i]? with
@@ -2129,7 +2201,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
           (if subCheck subCheckFuel colTy .str then
             match s.tail with | .slush u => Except.ok (schemaSlushRetTy s u) | _ => Except.error "row-get dynamic lookup requires slush row"
            else Except.error "row-get column must be string") = Except.ok T →
-          HasType Δ D tvars ΓK ΓR Γ (.rowGet row col) T ∧ SepTy ΓK ΓR T = true := by
+          HasType Δ D [] tvars ΓK ΓR Γ (.rowGet row col) T ∧ SepTy ΓK ΓR T = true := by
         intro hsrest
         split at hsrest
         · rename_i hsc
@@ -2341,7 +2413,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
             (if subCheck subCheckFuel colTy .str then
               match s.tail with | .slush u => Except.ok (schemaSlushRetTy s u) | _ => Except.error "table-cell dynamic lookup requires slush table"
              else Except.error "table-cell column must be string") = Except.ok T →
-            HasType Δ D tvars ΓK ΓR Γ (.tableCell tbl rowIdx col) T ∧ SepTy ΓK ΓR T = true := by
+            HasType Δ D [] tvars ΓK ΓR Γ (.tableCell tbl rowIdx col) T ∧ SepTy ΓK ΓR T = true := by
           intro hsrest
           split at hsrest
           · rename_i hscC
@@ -2488,7 +2560,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
         have hf2 : freeFromSchema tvars ΓK.length ΓR.length s2 = true := hasType_freeFrom h2 hfΓ
         have hslush_both :
             let slushTy := joinTyList [schemaAllColsTy s1, schemaAllColsTy s2]
-            HasType Δ D tvars ΓK ΓR Γ (.tableHConcat t1 t2) (.table (.mk s1.entries (.slush slushTy) false)) ∧
+            HasType Δ D [] tvars ΓK ΓR Γ (.tableHConcat t1 t2) (.table (.mk s1.entries (.slush slushTy) false)) ∧
             SepTy ΓK ΓR (.table (.mk s1.entries (.slush slushTy) false)) = true := by
           let slushTy := joinTyList [schemaAllColsTy s1, schemaAllColsTy s2]
           obtain ⟨hs1_c, hnm1_c, hf1_c⟩ := schemaAllColsTy_props hsep1 hf1
@@ -2562,7 +2634,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
             sv0.entries = sv.entries → sv0.tail = sv.tail →
             subCheck subCheckFuel colTy .str = true →
             let slushTy := joinTyList [u, schemaAllColsTy s, schemaAllColsTy sv0]
-            HasType Δ D tvars ΓK ΓR Γ (.tableReplaceCol tbl col valsTbl) (.table (.mk [] (.slush slushTy) false)) ∧
+            HasType Δ D [] tvars ΓK ΓR Γ (.tableReplaceCol tbl col valsTbl) (.table (.mk [] (.slush slushTy) false)) ∧
             SepTy ΓK ΓR (.table (.mk [] (.slush slushTy) false)) = true := by
           intro u sv0 htl he_eq htl_eq hscC
           let slushTy := joinTyList [u, schemaAllColsTy s, schemaAllColsTy sv0]
@@ -2609,7 +2681,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
               | .slush u => Except.ok (.table (.mk [] (.slush (joinTyList [u, schemaAllColsTy s, schemaAllColsTy sv])) false))
               | _ => Except.error "table-replace-col dynamic requires slush table"
              else Except.error "table-replace-col invalid column or vals table") = Except.ok T →
-            HasType Δ D tvars ΓK ΓR Γ (.tableReplaceCol tbl col valsTbl) T ∧ SepTy ΓK ΓR T = true := by
+            HasType Δ D [] tvars ΓK ΓR Γ (.tableReplaceCol tbl col valsTbl) T ∧ SepTy ΓK ΓR T = true := by
           intro hd
           split at hd
           · rename_i hscC
@@ -2664,7 +2736,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
     | table s =>
       have hfTbl : freeFromSchema tvars ΓK.length ΓR.length s = true := hasType_freeFrom htTbl hfΓ
       have hslush_drop : ∀ (u : Ty), s.tail = .slush u → subCheck subCheckFuel colTy .str = true →
-          HasType Δ D tvars ΓK ΓR Γ (.tableDrop tbl col) (.table (.mk [] (.slush (schemaSlushRetTy s u)) false)) ∧
+          HasType Δ D [] tvars ΓK ΓR Γ (.tableDrop tbl col) (.table (.mk [] (.slush (schemaSlushRetTy s u)) false)) ∧
           SepTy ΓK ΓR (.table (.mk [] (.slush (schemaSlushRetTy s u)) false)) = true := by
         intro u htl hscC
         obtain ⟨hu_sep, hu_nm, hu_ff⟩ := schemaAllColsTy_props hsepTbl hfTbl
@@ -2715,7 +2787,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
       have hslush_ren : ∀ (u : Ty), s.tail = .slush u →
           subCheck subCheckFuel oldTy .str = true →
           subCheck subCheckFuel newTy .str = true →
-          HasType Δ D tvars ΓK ΓR Γ (.tableRename tbl oldCol newCol) (.table (.mk [] (.slush (schemaSlushRetTy s u)) false)) ∧
+          HasType Δ D [] tvars ΓK ΓR Γ (.tableRename tbl oldCol newCol) (.table (.mk [] (.slush (schemaSlushRetTy s u)) false)) ∧
           SepTy ΓK ΓR (.table (.mk [] (.slush (schemaSlushRetTy s u)) false)) = true := by
         intro u htl hscO hscN
         obtain ⟨hu_sep, hu_nm, hu_ff⟩ := schemaAllColsTy_props hsepTbl hfTbl
@@ -2736,7 +2808,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
             | .slush u => Except.ok (.table (.mk [] (.slush (schemaSlushRetTy s u)) false))
             | _ => Except.error "table-rename dynamic requires slush table"
            else Except.error "table-rename columns must be string") = Except.ok T →
-          HasType Δ D tvars ΓK ΓR Γ (.tableRename tbl oldCol newCol) T ∧ SepTy ΓK ΓR T = true := by
+          HasType Δ D [] tvars ΓK ΓR Γ (.tableRename tbl oldCol newCol) T ∧ SepTy ΓK ΓR T = true := by
         intro hd
         split at hd
         · rename_i hscs
@@ -2779,7 +2851,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
       | table s =>
         have hfTbl : freeFromSchema tvars ΓK.length ΓR.length s = true := hasType_freeFrom htTbl hfΓ
         have hslush_sel : ∀ (u : Ty), s.tail = .slush u → allSubStr colTys = true →
-            HasType Δ D tvars ΓK ΓR Γ (.tableSelect tbl colsExprs) (.table (.mk [] (.slush (schemaSlushRetTy s u)) false)) ∧
+            HasType Δ D [] tvars ΓK ΓR Γ (.tableSelect tbl colsExprs) (.table (.mk [] (.slush (schemaSlushRetTy s u)) false)) ∧
             SepTy ΓK ΓR (.table (.mk [] (.slush (schemaSlushRetTy s u)) false)) = true := by
           intro u htl hallS
           obtain ⟨hu_sep, hu_nm, hu_ff⟩ := schemaAllColsTy_props hsepTbl hfTbl
@@ -2838,6 +2910,141 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
           · cases hrest2
       | _ => cases hrest2
     · cases h
+  | _, _, _, _, .refVal _, _, _, _, _, _, h => by simp [synthExpr] at h
+  | _, ΓK, ΓR, _, .allocRef ty init, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+    unfold synthExpr at h
+    split at h
+    · rename_i hwf
+      simp only [Bool.and_eq_true] at hwf
+      obtain ⟨initTy, hi, hrest⟩ := bind_ok_inv h
+      obtain ⟨htI, hsepI⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hi
+      split at hrest
+      · rename_i hsub
+        cases hrest
+        have hsepT := wfTy_to_sepTy hwf.1
+        have hfT := wfTy_to_freeFrom hwf.1
+        exact ⟨.t_allocRef hsepT hfT hwf.2 (hasType_subCheck hwfK hsepI hsepT hfT htI hsub), hsepT⟩
+      · cases hrest
+    · cases h
+  | _, _, _, _, .allocUninit ty, _, _, _, _, _, h => by
+    unfold synthExpr at h
+    split at h
+    · rename_i hwf
+      simp only [Bool.and_eq_true] at hwf
+      cases h
+      have hsepT := wfTy_to_sepTy hwf.1
+      have hfT := wfTy_to_freeFrom hwf.1
+      exact ⟨.t_allocUninit hsepT hfT hwf.2, hsepT⟩
+    · cases h
+  | _, _, _, _, .deref e, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+    unfold synthExpr at h
+    obtain ⟨eTy, he, hrest⟩ := bind_ok_inv h
+    obtain ⟨htE, hsepE⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
+    cases eTy with
+    | ref ty => cases hrest; exact ⟨.t_deref htE, hsepE⟩
+    | _ => cases hrest
+  | tvars, ΓK, ΓR, _, .setRef r v, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+    unfold synthExpr at h
+    obtain ⟨rTy, hr, hrest⟩ := bind_ok_inv h
+    obtain ⟨vTy, hv, hrest2⟩ := bind_ok_inv hrest
+    obtain ⟨htR, hsepR⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hr
+    obtain ⟨htV, hsepV⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hv
+    cases rTy with
+    | ref ty =>
+      simp only at hrest2
+      split at hrest2
+      · rename_i hsub
+        cases hrest2
+        have hfT : freeFrom tvars ΓK.length ΓR.length ty = true := by
+          simpa [freeFrom] using hasType_freeFrom htR hfΓ
+        exact ⟨.t_setRef htR (hasType_subCheck hwfK hsepV hsepR hfT htV hsub), rfl⟩
+      · cases hrest2
+    | _ => cases hrest2
+  | _, _, _, _, .arrVal _, _, _, _, _, _, h => by simp [synthExpr] at h
+  | tvars, ΓK, ΓR, _, .rawArrayLit elemTy elems, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+    unfold synthExpr at h
+    split at h
+    · rename_i hwf
+      simp only [Bool.and_eq_true] at hwf
+      obtain ⟨_, hargs, hret⟩ := bind_ok_inv h
+      cases hret
+      have hsepT := wfTy_to_sepTy hwf.1
+      have hfT := wfTy_to_freeFrom hwf.1
+      have hsepRep : ∀ n, SepTyList ΓK ΓR (List.replicate n elemTy) = true := by
+        intro n; induction n with
+        | zero => rfl
+        | succ m ih => simp [List.replicate, SepTyList, hsepT, ih]
+      have hfRep : ∀ n, freeFromList tvars ΓK.length ΓR.length (List.replicate n elemTy) = true := by
+        intro n; induction n with
+        | zero => rfl
+        | succ m ih => simp [List.replicate, freeFromList, hfT, ih]
+      exact ⟨.t_rawArrayLit hsepT hfT hwf.2
+        (checkArgList_sound hwfΔ hwfK hsepΓ hfΓ (hsepRep elems.length) (hfRep elems.length) hargs), hsepT⟩
+    · cases h
+  | _, ΓK, ΓR, _, .rawArrayOf elemTy init count, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+    unfold synthExpr at h
+    split at h
+    · rename_i hwf
+      simp only [Bool.and_eq_true] at hwf
+      obtain ⟨initTy, hi, hrest⟩ := bind_ok_inv h
+      obtain ⟨countTy, hc, hrest2⟩ := bind_ok_inv hrest
+      obtain ⟨htI, hsepI⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hi
+      obtain ⟨htC, hsepC⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hc
+      split at hrest2
+      · rename_i hsub
+        simp only [Bool.and_eq_true] at hsub
+        cases hrest2
+        have hsepT := wfTy_to_sepTy hwf.1
+        have hfT := wfTy_to_freeFrom hwf.1
+        exact ⟨.t_rawArrayOf hsepT hfT hwf.2
+          (hasType_subCheck hwfK hsepI hsepT hfT htI hsub.1)
+          (hasType_subCheck hwfK hsepC rfl rfl htC hsub.2), hsepT⟩
+      · cases hrest2
+    · cases h
+  | _, _, _, _, .rawArrayGet arr idx, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+    unfold synthExpr at h
+    obtain ⟨arrTy, ha, hrest⟩ := bind_ok_inv h
+    obtain ⟨idxTy, hi, hrest2⟩ := bind_ok_inv hrest
+    obtain ⟨htA, hsepA⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ ha
+    obtain ⟨htI, hsepI⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hi
+    cases arrTy with
+    | rawArray elemTy =>
+      simp only at hrest2
+      split at hrest2
+      · rename_i hsub
+        cases hrest2
+        exact ⟨.t_rawArrayGet htA (hasType_subCheck hwfK hsepI rfl rfl htI hsub), hsepA⟩
+      · cases hrest2
+    | _ => cases hrest2
+  | tvars, ΓK, ΓR, _, .rawArraySet arr idx val, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+    unfold synthExpr at h
+    obtain ⟨arrTy, ha, hrest⟩ := bind_ok_inv h
+    obtain ⟨idxTy, hi, hrest2⟩ := bind_ok_inv hrest
+    obtain ⟨valTy, hv, hrest3⟩ := bind_ok_inv hrest2
+    obtain ⟨htA, hsepA⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ ha
+    obtain ⟨htI, hsepI⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hi
+    obtain ⟨htV, hsepV⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hv
+    cases arrTy with
+    | rawArray elemTy =>
+      simp only at hrest3
+      split at hrest3
+      · rename_i hsub
+        simp only [Bool.and_eq_true] at hsub
+        cases hrest3
+        have hfT : freeFrom tvars ΓK.length ΓR.length elemTy = true := by
+          simpa [freeFrom] using hasType_freeFrom htA hfΓ
+        exact ⟨.t_rawArraySet htA
+          (hasType_subCheck hwfK hsepI rfl rfl htI hsub.1)
+          (hasType_subCheck hwfK hsepV hsepA hfT htV hsub.2), hsepA⟩
+      · cases hrest3
+    | _ => cases hrest3
+  | _, _, _, _, .rawArrayLen arr, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+    unfold synthExpr at h
+    obtain ⟨arrTy, ha, hrest⟩ := bind_ok_inv h
+    obtain ⟨htA, _⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ ha
+    cases arrTy with
+    | rawArray _ => cases hrest; exact ⟨.t_rawArrayLen htA, rfl⟩
+    | _ => cases hrest
   | _, ΓK, ΓR, _, .adtCtor adtId varIdx tyArgs _ args, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr at h
     cases hadt : Δ[adtId]? with
@@ -2916,7 +3123,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
                 cases ts with
                 | nil => rfl
                 | cons _ _ => simp [SepTyList] at hs; simp [SepTyVars, hs.1, ih hs.2]
-            have htScrut : HasType Δ D tvars ΓK ΓR Γ scrut (.data adtId (adt.variances.zip tyArgs)) :=
+            have htScrut : HasType Δ D [] tvars ΓK ΓR Γ scrut (.data adtId (adt.variances.zip tyArgs)) :=
               hasType_subCheck hwfK hsepScrut0 (hsepZip hsepA) (freeFromVars_zip hfA) htScrut0 hsubS
             have htBrs := checkCasesBranches_sound hwfΔ hwfK hsepΓ hfΓ hadt hlen hsepA hfA hwf.1.2 hsepR hfR hbrs
             exact ⟨checkCasesElse_sound hwfΔ hwfK hsepΓ hfΓ hadt hlen hsepA hfA hwf.1.2 hsepR hfR htScrut htBrs helse,
@@ -3054,7 +3261,7 @@ theorem synthTupleList_sound {Δ : Adts} {D : Defs} :
       SepTyList ΓK ΓR Γ = true →
       freeFromList tvars ΓK.length ΓR.length Γ = true →
       synthTupleList Δ D tvars ΓK ΓR Γ es = .ok ts →
-      HasTypeArgs Δ D tvars ΓK ΓR Γ es ts ∧ SepTyList ΓK ΓR ts = true
+      HasTypeArgs Δ D [] tvars ΓK ΓR Γ es ts ∧ SepTyList ΓK ΓR ts = true
   | _, _, _, _, [], _, _, _, _, _, h => by unfold synthTupleList at h; cases h; exact ⟨.nil, rfl⟩
   | _, _, _, _, _ :: _, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthTupleList at h
@@ -3073,7 +3280,7 @@ theorem synthFieldList_sound {Δ : Adts} {D : Defs} :
       SepTyList ΓK ΓR Γ = true →
       freeFromList tvars ΓK.length ΓR.length Γ = true →
       synthFieldList Δ D tvars ΓK ΓR Γ fs = .ok fts →
-      HasTypeFields Δ D tvars ΓK ΓR Γ fs fts ∧ SepTyFields ΓK ΓR fts = true
+      HasTypeFields Δ D [] tvars ΓK ΓR Γ fs fts ∧ SepTyFields ΓK ΓR fts = true
   | _, _, _, _, [], _, _, _, _, _, h => by unfold synthFieldList at h; cases h; exact ⟨.nil, rfl⟩
   | _, _, _, _, (_, _) :: _, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthFieldList at h
@@ -3093,7 +3300,7 @@ theorem checkArgList_sound {Δ : Adts} {D : Defs} :
       SepTyList ΓK ΓR ts = true →
       freeFromList tvars ΓK.length ΓR.length ts = true →
       checkArgList Δ D tvars ΓK ΓR Γ es ts = .ok () →
-      HasTypeArgs Δ D tvars ΓK ΓR Γ es ts
+      HasTypeArgs Δ D [] tvars ΓK ΓR Γ es ts
   | _, _, _, _, [], [], _, _, _, _, _, _, _ => .nil
   | _, _, _, _, [], _ :: _, _, _, _, _, _, _, h => by simp [checkArgList] at h
   | _, _, _, _, _ :: _, [], _, _, _, _, _, _, h => by simp [checkArgList] at h
@@ -3118,7 +3325,7 @@ theorem checkTableRows_sound {Δ : Adts} {D : Defs} :
       SepTyList ΓK ΓR colTys = true →
       freeFromList tvars ΓK.length ΓR.length colTys = true →
       checkTableRows Δ D tvars ΓK ΓR Γ rows colTys = .ok () →
-      HasTypeRows Δ D tvars ΓK ΓR Γ rows colTys
+      HasTypeRows Δ D [] tvars ΓK ΓR Γ rows colTys
   | _, _, _, _, [], _, _, _, _, _, _, _, _ => .nil
   | _, _, _, _, _ :: _, _, hwfΔ, hwfK, hsepΓ, hfΓ, hsepC, hfC, h => by
     unfold checkTableRows at h
@@ -3134,7 +3341,7 @@ theorem checkRecBodies_sound {Δ : Adts} {D : Defs} :
       freeFromList tvars ΓK.length ΓR.length Γ_rec = true →
       checkSigWf Δ tvars ΓK ΓR ss = true →
       checkRecBodies Δ D tvars ΓK ΓR Γ_rec ss bs = .ok () →
-      HasTypeBodies Δ D tvars ΓK ΓR Γ_rec ss bs
+      HasTypeBodies Δ D [] tvars ΓK ΓR Γ_rec ss bs
   | _, _, _, _, [], [], _, _, _, _, _, _ => .nil
   | _, _, _, _, _ :: _, [], _, _, _, _, _, h => by simp [checkRecBodies] at h
   | _, _, _, _, [], _ :: _, _, _, _, _, _, h => by simp [checkRecBodies] at h
@@ -3181,7 +3388,7 @@ theorem checkCasesBranches_sound {Δ : Adts} {D : Defs} :
       SepTy ΓK ΓR retTy = true →
       freeFrom tvars ΓK.length ΓR.length retTy = true →
       checkCasesBranches Δ D tvars ΓK ΓR Γ adt tyArgs retTy branches = .ok () →
-      HasTypeBranches Δ D tvars ΓK ΓR Γ adt tyArgs retTy branches
+      HasTypeBranches Δ D [] tvars ΓK ΓR Γ adt tyArgs retTy branches
   | _, _, _, _, _, _, _, _, [], _, _, _, _, _, _, _, _, _, _, _, _ => .nil
   | _, _, _, _, _, adt, tyArgs, _, (vIdx, _) :: _, hwfΔ, hwfK, hsepΓ, hfΓ, hadt, hlen, hsepA, hfA, hnmA, hsepR, hfR, h => by
     unfold checkCasesBranches at h
@@ -3228,10 +3435,10 @@ theorem checkCasesElse_sound {Δ : Adts} {D : Defs} :
       noSurfaceMethList tyArgs = true →
       SepTy ΓK ΓR retTy = true →
       freeFrom tvars ΓK.length ΓR.length retTy = true →
-      HasType Δ D tvars ΓK ΓR Γ scrut (.data adtId (adt.variances.zip tyArgs)) →
-      HasTypeBranches Δ D tvars ΓK ΓR Γ adt tyArgs retTy branches →
+      HasType Δ D [] tvars ΓK ΓR Γ scrut (.data adtId (adt.variances.zip tyArgs)) →
+      HasTypeBranches Δ D [] tvars ΓK ΓR Γ adt tyArgs retTy branches →
       checkCasesElse Δ D tvars ΓK ΓR Γ adt.variants.length branches retTy elseBr = .ok () →
-      HasType Δ D tvars ΓK ΓR Γ (.cases_ adtId tyArgs retTy scrut branches elseBr) retTy
+      HasType Δ D [] tvars ΓK ΓR Γ (.cases_ adtId tyArgs retTy scrut branches elseBr) retTy
   | _, _, _, _, _, _, _, _, _, _, none, _, _, _, _, hadt, hlen, hsepA, hfA, hnmA, hsepR, hfR, hscrut, hbrs, h => by
     unfold checkCasesElse at h
     split at h
@@ -3255,7 +3462,7 @@ private theorem checkDefList_sound {Δ : Adts} {D : Defs} (hwfΔ : WfAdts Δ) :
         isVal d.body = true ∧
         freeFrom 0 0 0 d.ty = true ∧
         WfTy Δ 0 [] [] d.ty = true ∧
-        HasType Δ D 0 [] [] [] d.body d.ty
+        HasType Δ D [] 0 [] [] [] d.body d.ty
   | [], _, _, hd => by cases hd
   | _ :: _, h, d, hd => by
     unfold checkDefList at h

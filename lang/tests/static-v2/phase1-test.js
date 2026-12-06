@@ -108,7 +108,7 @@ const NEGATIVE_STATIC_CASES = [
   ['unbound-identifier', 'missing-var + 1'],
   ['letrec-non-function-rhs', 'letrec x = 1 + 2: x end'],
   ['unknown-type-annotation', 'block:\n  x :: NonExistentType = 1\n  x\nend'],
-  ['unsupported-var-phase1', 'block:\n  var x = 1\n  x\nend'],
+  ['var-init-type-mismatch', 'block:\n  var x :: Number = "bad"\n  x\nend'],
   ['let-expr-type-mismatch', 'let x :: Number = true: x end'],
   ['fun-body-arg-mismatch', 'block:\n  fun f(x :: String) -> Number: x end\n  f("a")\nend'],
 ];
