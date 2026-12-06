@@ -7,6 +7,11 @@ include lists
 include tables
 include arrays
 import sets as _Sets
+import error as _Err
+import constants as _Consts
+import equality as _EQ
+
+PI = _Consts.PI
 
 type Set<A> = _Sets.Set<A>
 set = _Sets.set
@@ -48,6 +53,13 @@ end
 fun string-find-index(s :: String, needle :: String) -> Option<Number>:
   string-find-opt(s, needle)
 end
+
+fun _global-str-find(s :: String, needle :: String) -> Number:
+  string-find(s, needle)
+end
+
+shadow string-find = _global-str-find
+shadow string-get-index = _global-str-find
 
 fun string-explode(s :: String) -> List<String>:
   build-list(lam(i :: Number) -> String: string-char-at(s, i) end, string-length(s))
@@ -99,7 +111,213 @@ fun trace-value<A>(lbl :: Any, v :: A) -> A:
   end
 end
 
+fun exn-unwrap(v :: _Err.ExnBox) -> _Err.RuntimeError:
+  v.err
+end
+
+fun run-task<A>(thunk :: (-> A)) -> Either<A, _Err.ExnBox>:
+  prim-try-catch(
+    lam() -> Either<A, _Err.ExnBox>:
+      left(thunk())
+    end,
+    lam(tag :: String, payload :: Any) -> Either<A, _Err.ExnBox>:
+      right(_Err.exn-box(_Err.runtime-error-from-catch(tag, payload)))
+    end)
+end
+
+fun fun-arity(f :: Any) -> Number:
+  if not(is-function(f)):
+    raise("fun-arity: expected a function")
+  else:
+    str-parse-num(to-repr({"__pyret_fun_arity_req__"; f}))
+  end
+end
+
+data _PreludeNarrowBox<A>:
+  | _prelude-narrow-box(ref val :: A)
+end
+
+_narrow-tbl-box :: _PreludeNarrowBox<Table> = _prelude-narrow-box((table: __init__ :: Bot end).drop("__init__"))
+_narrow-row-box :: _PreludeNarrowBox<Row> = _prelude-narrow-box(make-empty-row())
+
+fun check-num(x :: Any) -> Number:
+  if is-number(x):
+    str-parse-num(to-string(x))
+  else:
+    raise("check-num: expected a Number, got " + to-repr(x))
+  end
+end
+
+fun check-str(x :: Any) -> String:
+  if is-string(x):
+    to-string(x)
+  else:
+    raise("check-str: expected a String, got " + to-repr(x))
+  end
+end
+
+fun check-bool(x :: Any) -> Boolean:
+  if is-boolean(x):
+    x == true
+  else:
+    raise("check-bool: expected a Boolean, got " + to-repr(x))
+  end
+end
+
+fun check-table(x :: Any) -> Table:
+  if is-table(x):
+    block:
+      _ = to-repr({"__pyret_narrow_box__"; "table"; _narrow-tbl-box; x})
+      _narrow-tbl-box!val
+    end
+  else:
+    raise("check-table: expected a Table, got " + to-repr(x))
+  end
+end
+
+fun check-row(x :: Any) -> Row:
+  if is-row(x):
+    block:
+      _ = to-repr({"__pyret_narrow_box__"; "row"; _narrow-row-box; x})
+      _narrow-row-box!val
+    end
+  else:
+    raise("check-row: expected a Row, got " + to-repr(x))
+  end
+end
+
+var _within-always-sentinel :: {String; Boolean} = {"__pyret_within_always_flag__"; false}
+
+fun _check-rel-tol(tol :: Number) -> Number:
+  if tol < 0:
+    raise("negative relative tolerance " + to-string(tol))
+  else:
+    tol
+  end
+end
+
+_orig-within = within
+_orig-within-abs = within-abs
+_orig-within-rel = within-rel
+_orig-within-now = within-now
+_orig-within-rel-now = within-rel-now
+_orig-num-within = num-within
+_orig-num-within-rel = num-within-rel
+_orig-roughly-equal = roughly-equal
+
+fun _mk-within-always(f :: (Any, Any -> Boolean)) -> (Any, Any -> Boolean):
+  lam(a :: Any, b :: Any) -> Boolean:
+    block:
+      _within-always-sentinel := {"__pyret_within_always_flag__"; true}
+      f(a, b)
+    end
+  end
+end
+
+shadow within = lam(tol :: Number) -> (Any, Any -> Boolean):
+  _mk-within-always(_orig-within(_check-rel-tol(tol)))
+end
+
+shadow within-abs = lam(tol :: Number) -> (Any, Any -> Boolean):
+  _mk-within-always(_orig-within-abs(tol))
+end
+
+shadow within-rel = lam(tol :: Number) -> (Any, Any -> Boolean):
+  _mk-within-always(_orig-within-rel(_check-rel-tol(tol)))
+end
+
+shadow within-now = lam(tol :: Number) -> (Any, Any -> Boolean):
+  _orig-within-now(_check-rel-tol(tol))
+end
+
+shadow within-rel-now = lam(tol :: Number) -> (Any, Any -> Boolean):
+  _orig-within-rel-now(_check-rel-tol(tol))
+end
+
+shadow num-within = lam(tol :: Number) -> (Number, Number -> Boolean):
+  _orig-num-within(_check-rel-tol(tol))
+end
+
+shadow num-within-rel = lam(tol :: Number) -> (Number, Number -> Boolean):
+  _orig-num-within-rel(_check-rel-tol(tol))
+end
+
+shadow roughly-equal-always = lam(a :: Any, b :: Any) -> Boolean:
+  block:
+    _within-always-sentinel := {"__pyret_within_always_flag__"; true}
+    _orig-roughly-equal(a, b)
+  end
+end
+
+fun _wrap-eq3(cmp :: (Any, Any -> Boolean), a :: Any, b :: Any) -> _EQ.EqualityResult:
+  prim-try-catch(
+    lam() -> _EQ.EqualityResult:
+      if cmp(a, b): _EQ.Equal else: _EQ.NotEqual("", a, b) end
+    end,
+    lam(tag :: String, payload :: Any) -> _EQ.EqualityResult:
+      if tag == "equality-failure":
+        _EQ.Unknown(to-string(payload), a, b)
+      else:
+        raise(payload)
+      end
+    end)
+end
+
+fun equal-always3(a :: Any, b :: Any) -> _EQ.EqualityResult:
+  _wrap-eq3(equal-always, a, b)
+end
+
+fun equal-now3(a :: Any, b :: Any) -> _EQ.EqualityResult:
+  _wrap-eq3(equal-now, a, b)
+end
+
+fun identical3(a :: Any, b :: Any) -> _EQ.EqualityResult:
+  _wrap-eq3(identical, a, b)
+end
+
+fun roughly-equal3(a :: Any, b :: Any) -> _EQ.EqualityResult:
+  _wrap-eq3(roughly-equal, a, b)
+end
+
+fun roughly-equal-always3(a :: Any, b :: Any) -> _EQ.EqualityResult:
+  _wrap-eq3(roughly-equal-always, a, b)
+end
+
+fun roughly-equal-now3(a :: Any, b :: Any) -> _EQ.EqualityResult:
+  _wrap-eq3(roughly-equal-now, a, b)
+end
+
+fun within3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
+  w = within(tol)
+  lam(a :: Any, b :: Any) -> _EQ.EqualityResult: _wrap-eq3(w, a, b) end
+end
+
+fun within-abs3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
+  w = within-abs(tol)
+  lam(a :: Any, b :: Any) -> _EQ.EqualityResult: _wrap-eq3(w, a, b) end
+end
+
+fun within-rel3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
+  w = within-rel(tol)
+  lam(a :: Any, b :: Any) -> _EQ.EqualityResult: _wrap-eq3(w, a, b) end
+end
+
+fun within-now3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
+  w = within-now(tol)
+  lam(a :: Any, b :: Any) -> _EQ.EqualityResult: _wrap-eq3(w, a, b) end
+end
+
+fun within-abs-now3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
+  w = within-abs-now(tol)
+  lam(a :: Any, b :: Any) -> _EQ.EqualityResult: _wrap-eq3(w, a, b) end
+end
+
+fun within-rel-now3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
+  w = within-rel-now(tol)
+  lam(a :: Any, b :: Any) -> _EQ.EqualityResult: _wrap-eq3(w, a, b) end
+end
+
 builtins = {
   has-field: has-field,
-  trace-value: trace-value
+  trace-value: lam<A>(lbl :: Any, v :: A) -> A: trace-value(lbl, v) end
 }

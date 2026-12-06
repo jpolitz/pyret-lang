@@ -329,13 +329,17 @@ sharing:
   method hermitian(self) -> Matrix:
     self.transpose()
   end,
-  method diagonal(self) -> Vector:
+  method diagonal(self) -> Matrix:
     k = num-min(self.rows, self.cols)
-    vec-internal(build-num-list(k, lam(i :: Number) -> Number: self.grid.get(i).get(i) end))
+    if k == 0:
+      mtx-internal(0, 0, empty)
+    else:
+      mtx-internal(1, k, [list: build-num-list(k, lam(i :: Number) -> Number: self.grid.get(i).get(i) end)])
+    end
   end,
   method upper-triangle(self) -> Matrix:
     if self.rows <> self.cols:
-      raise("upper-triangle requires a square matrix")
+      raise("Cannot make a non-square upper-triangular matrix")
     else:
       u-grid = range(0, self.rows).map(
         lam(r :: Number) -> List<Number>:
@@ -348,7 +352,7 @@ sharing:
   end,
   method lower-triangle(self) -> Matrix:
     if self.rows <> self.cols:
-      raise("lower-triangle requires a square matrix")
+      raise("Cannot make a non-square lower-triangular matrix")
     else:
       l-grid = range(0, self.rows).map(
         lam(r :: Number) -> List<Number>:
@@ -428,7 +432,7 @@ sharing:
     if self.rows <> self.cols:
       raise("trace requires a square matrix")
     else:
-      M.sum(self.diagonal().vals)
+      M.sum(self.diagonal().to-list())
     end
   end,
   method dot(self, other :: Matrix) -> Number:
@@ -573,8 +577,8 @@ sharing:
     end
   end,
   method inverse(self) -> Matrix:
-    if self.rows <> self.cols:
-      raise("inverse requires a square matrix")
+    if (self.rows <> self.cols) or not(self.is-invertible()):
+      raise("Matrix is singular or non-square and cannot be inverted")
     else:
       n = self.rows
       id-grid = range(0, n).map(
@@ -593,19 +597,10 @@ sharing:
     end
   end,
   method solve(self, b :: Matrix) -> Matrix:
-    if self.rows <> b.rows:
-      raise("solve dimension mismatch")
-    else if self.rows == self.cols:
-      self.inverse()._times(b)
+    if (self.rows <> self.cols) or (self.rows <> b.rows):
+      raise("solve dimension mismatch: expected square matrix matching RHS rows")
     else:
-      aug = self.augment(b)
-      elim = gauss-elim-grid(aug.rows, aug.cols, aug.grid, true, true, true)
-      if elim.rank < self.cols:
-        raise("Underdetermined or singular system in solve")
-      else:
-        sol-grid = elim.grid.take(self.cols).map(lam(rw :: List<Number>) -> List<Number>: rw.drop(self.cols) end)
-        mtx-internal(self.cols, b.cols, sol-grid)
-      end
+      self.inverse()._times(b)
     end
   end,
   method least-squares-solve(self, b :: Matrix) -> Matrix:
@@ -736,10 +731,10 @@ end
 fun list-to-matrix(r :: Number, c :: Number, lst :: List<Number>) -> Matrix:
   ri = check-nonneg-int(r, "Matrix rows")
   ci = check-nonneg-int(c, "Matrix cols")
-  if lst.length() <> (ri * ci):
-    raise("Matrix constructor expected " + tostring(ri * ci) + " elements, got " + tostring(lst.length()))
-  else if (ri == 0) or (ci == 0):
-    mtx-internal(ri, ci, empty)
+  if (ri <= 0) or (ci <= 0):
+    raise("Invalid Matrix Input: dimensions must be positive")
+  else if lst.length() <> (ri * ci):
+    raise("Invalid " + tostring(ri) + "x" + tostring(ci) + " Matrix Input: Expected " + tostring(ri * ci) + " elements; Received " + tostring(lst.length()) + " elements")
   else:
     mtx-internal(ri, ci, chunk-list(ci, lst))
   end
@@ -753,7 +748,7 @@ end
 
 fun row-matrix(xs :: List<Number>) -> Matrix:
   if is-empty(xs):
-    mtx-internal(0, 0, empty)
+    raise("Invalid Matrix Input: Cannot construct a zero-length row matrix")
   else:
     mtx-internal(1, xs.length(), [list: xs])
   end
@@ -761,7 +756,7 @@ end
 
 fun col-matrix(xs :: List<Number>) -> Matrix:
   if is-empty(xs):
-    mtx-internal(0, 0, empty)
+    raise("Invalid Matrix Input: Cannot construct a zero-length column matrix")
   else:
     mtx-internal(xs.length(), 1, xs.map(lam(x :: Number) -> List<Number>: [list: x] end))
   end
@@ -798,8 +793,8 @@ end
 fun make-matrix(r :: Number, c :: Number, val :: Number) -> Matrix:
   ri = check-nonneg-int(r, "Matrix rows")
   ci = check-nonneg-int(c, "Matrix cols")
-  if (ri == 0) or (ci == 0):
-    mtx-internal(ri, ci, empty)
+  if (ri <= 0) or (ci <= 0):
+    raise("Matrix dimensions must be positive integers")
   else:
     rw = repeat(ci, val)
     mtx-internal(ri, ci, repeat(ri, rw))
@@ -813,8 +808,8 @@ end
 fun build-matrix(r :: Number, c :: Number, fn :: (Number, Number -> Number)) -> Matrix:
   ri = check-nonneg-int(r, "Matrix rows")
   ci = check-nonneg-int(c, "Matrix cols")
-  if (ri == 0) or (ci == 0):
-    mtx-internal(ri, ci, empty)
+  if (ri <= 0) or (ci <= 0):
+    raise("Matrix dimensions must be positive integers")
   else:
     g = build-num-list(ri, lam(rv :: Number) -> Number: rv end).map(
       lam(rv :: Number) -> List<Number>:
@@ -928,7 +923,7 @@ fun mtx-col(m :: Matrix, c :: Number) -> Matrix: m.col(c) end
 fun mtx-submatrix(m :: Matrix, rl :: List<Number>, cl :: List<Number>) -> Matrix: m.submatrix(rl, cl) end
 fun mtx-transpose(m :: Matrix) -> Matrix: m.transpose() end
 fun mtx-hermitian(m :: Matrix) -> Matrix: m.hermitian() end
-fun mtx-diagonal(m :: Matrix) -> Vector: m.diagonal() end
+fun mtx-diagonal(m :: Matrix) -> Matrix: m.diagonal() end
 fun mtx-upper-triangle(m :: Matrix) -> Matrix: m.upper-triangle() end
 fun mtx-lower-triangle(m :: Matrix) -> Matrix: m.lower-triangle() end
 fun mtx-map(fn :: (Number -> Number), m :: Matrix) -> Matrix: m.map(fn) end
@@ -937,7 +932,9 @@ fun mtx-row-map(fn :: (Matrix -> Matrix), m :: Matrix) -> Matrix: m.row-map(fn) 
 fun mtx-col-map(fn :: (Matrix -> Matrix), m :: Matrix) -> Matrix: m.col-map(fn) end
 fun mtx-augment(a :: Matrix, b :: Matrix) -> Matrix: a.augment(b) end
 fun mtx-stack(a :: Matrix, b :: Matrix) -> Matrix: a.stack(b) end
-fun mtx-scale(k :: Number, m :: Matrix) -> Matrix: m.scale(k) end
+fun mtx-scale(m :: Matrix, k :: Number) -> Matrix:
+  m.scale(k)
+end
 fun mtx-trace(m :: Matrix) -> Number: m.trace() end
 fun mtx-add(a :: Matrix, b :: Matrix) -> Matrix: a._plus(b) end
 fun mtx-sub(a :: Matrix, b :: Matrix) -> Matrix: a._minus(b) end

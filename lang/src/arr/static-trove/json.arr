@@ -269,8 +269,16 @@ fun repr-parse-val(s :: String, startIdx :: Number, len :: Number) -> {JSON; Num
         | j-arr(items) => {j-arr(L.link(hr.{0}, items)); afterClose}
         | else => raise("Cannot convert non-list link to JSON")
       end
+    else if repr-starts-at(s, idx, len, "[list:"):
+      repr-parse-raw-arr(s, idx + 6, len, L.empty)
     else if repr-starts-at(s, idx, len, "[raw-array:"):
       repr-parse-raw-arr(s, idx + 11, len, L.empty)
+    else if repr-starts-at(s, idx, len, "[array:"):
+      repr-parse-raw-arr(s, idx + 7, len, L.empty)
+    else if repr-starts-at(s, idx, len, "[string-dict:"):
+      repr-parse-sd-collection(s, idx + 13, len, SD.make-string-dict())
+    else if repr-starts-at(s, idx, len, "[mutable-string-dict:"):
+      repr-parse-sd-collection(s, idx + 21, len, SD.make-string-dict())
     else if repr-starts-at(s, idx, len, "array-arr("):
       inner = repr-parse-val(s, idx + 10, len)
       afterClose = repr-expect-char(s, inner.{1}, len, ")")
@@ -331,6 +339,54 @@ fun repr-parse-raw-arr(s :: String, startIdx :: Number, len :: Number, revAcc ::
     else:
       raise("Cannot convert value to JSON")
     end
+  end
+end
+
+fun repr-parse-sd-collection(
+  s :: String,
+  startIdx :: Number,
+  len :: Number,
+  acc :: SD.StringDict<JSON>
+) -> {JSON; Number}:
+  idx = json-skip-ws(s, startIdx, len)
+  if idx >= len:
+    raise("Cannot convert dict to JSON")
+  else if string-char-at(s, idx) == "]":
+    {j-obj(acc); idx + 1}
+  else if string-char-at(s, idx) == "{":
+    iq = json-skip-ws(s, idx + 1, len)
+    if (iq >= len) or (string-char-at(s, iq) <> "\""):
+      raise("Cannot convert dict key to JSON")
+    else:
+      kr = json-parse-str-raw(s, iq + 1, len, "")
+      isemi = repr-expect-char(s, kr.{1}, len, ";")
+      vr = repr-parse-val(s, isemi, len)
+      irbrace = repr-expect-char(s, vr.{1}, len, "}")
+      nextDict = acc.set(kr.{0}, vr.{0})
+      nextIdx = json-skip-ws(s, irbrace, len)
+      if (nextIdx < len) and (string-char-at(s, nextIdx) == ","):
+        repr-parse-sd-collection(s, nextIdx + 1, len, nextDict)
+      else if (nextIdx < len) and (string-char-at(s, nextIdx) == "]"):
+        {j-obj(nextDict); nextIdx + 1}
+      else:
+        raise("Cannot convert dict to JSON")
+      end
+    end
+  else if string-char-at(s, idx) == "\"":
+    kr = json-parse-str-raw(s, idx + 1, len, "")
+    icomma = repr-expect-char(s, kr.{1}, len, ",")
+    vr = repr-parse-val(s, icomma, len)
+    nextDict = acc.set(kr.{0}, vr.{0})
+    nextIdx = json-skip-ws(s, vr.{1}, len)
+    if (nextIdx < len) and (string-char-at(s, nextIdx) == ","):
+      repr-parse-sd-collection(s, nextIdx + 1, len, nextDict)
+    else if (nextIdx < len) and (string-char-at(s, nextIdx) == "]"):
+      {j-obj(nextDict); nextIdx + 1}
+    else:
+      raise("Cannot convert dict to JSON")
+    end
+  else:
+    raise("Cannot convert dict to JSON")
   end
 end
 

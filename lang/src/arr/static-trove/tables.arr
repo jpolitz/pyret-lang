@@ -107,8 +107,20 @@ fun build-row-from-kvs(kvs :: List<{String; Any}>) -> Row:
   end
 end
 
+fun _raw-arr-kvs-to-list(arr :: RawArray<{String; Any}>) -> List<{String; Any}>:
+  len = raw-array-length(arr)
+  fun loop(i :: Number, acc :: List<{String; Any}>) -> List<{String; Any}>:
+    if i < 0:
+      acc
+    else:
+      loop(i - 1, link(raw-array-get(arr, i), acc))
+    end
+  end
+  loop(len - 1, empty)
+end
+
 raw-row = {
-  make: build-row-from-kvs,
+  make: lam(arr :: RawArray<{String; Any}>) -> Row: build-row-from-kvs(_raw-arr-kvs-to-list(arr)) end,
   make0: make-empty-row,
   make1: lam<C1>(t1 :: {String; C1}) -> Row: build-row-from-kvs([list: {t1.{0}; t1.{1}}]) end,
   make2: lam<C1, C2>(t1 :: {String; C1}, t2 :: {String; C2}) -> Row:
@@ -125,25 +137,37 @@ raw-row = {
   end
 }
 
-fun build-table-from-row-list(rs :: List<Row>) -> Table:
-  cases(List<Row>) rs:
-    | empty => empty-table(empty)
+fun build-table-from-row-list<R>(rs :: List<Row<{ | R }>>) -> Table<{ | R }>:
+  cases(List<Row<{ | R }>>) rs:
+    | empty => raise("table-from-rows requires at least one row")
     | link(r0, rest) =>
-      t0 = empty-table(r0.get-column-names()).add-row(r0)
-      for fold(acc :: Table from t0, r :: Row from rest):
+      t0 :: Table<{ | R }> = prim-table-empty-from-row(r0).add-row(r0)
+      for fold(acc :: Table<{ | R }> from t0, r :: Row<{ | R }> from rest):
         acc.add-row(r)
       end
   end
 end
 
+fun _raw-arr-rows-to-list<R>(arr :: RawArray<Row<{ | R }>>) -> List<Row<{ | R }>>:
+  len = raw-array-length(arr)
+  fun loop(i :: Number, acc :: List<Row<{ | R }>>) -> List<Row<{ | R }>>:
+    if i < 0:
+      acc
+    else:
+      loop(i - 1, link(raw-array-get(arr, i), acc))
+    end
+  end
+  loop(len - 1, empty)
+end
+
 table-from-rows = {
-  make: build-table-from-row-list,
+  make: lam<R>(arr :: RawArray<Row<{ | R }>>) -> Table<{ | R }>: build-table-from-row-list(_raw-arr-rows-to-list(arr)) end,
   make0: lam() -> Table: empty-table(empty) end,
-  make1: lam(r1 :: Row) -> Table: build-table-from-row-list([list: r1]) end,
-  make2: lam(r1 :: Row, r2 :: Row) -> Table: build-table-from-row-list([list: r1, r2]) end,
-  make3: lam(r1 :: Row, r2 :: Row, r3 :: Row) -> Table: build-table-from-row-list([list: r1, r2, r3]) end,
-  make4: lam(r1 :: Row, r2 :: Row, r3 :: Row, r4 :: Row) -> Table: build-table-from-row-list([list: r1, r2, r3, r4]) end,
-  make5: lam(r1 :: Row, r2 :: Row, r3 :: Row, r4 :: Row, r5 :: Row) -> Table: build-table-from-row-list([list: r1, r2, r3, r4, r5]) end
+  make1: lam<R>(r1 :: Row<{ | R }>) -> Table<{ | R }>: build-table-from-row-list([list: r1]) end,
+  make2: lam<R>(r1 :: Row<{ | R }>, r2 :: Row<{ | R }>) -> Table<{ | R }>: build-table-from-row-list([list: r1, r2]) end,
+  make3: lam<R>(r1 :: Row<{ | R }>, r2 :: Row<{ | R }>, r3 :: Row<{ | R }>) -> Table<{ | R }>: build-table-from-row-list([list: r1, r2, r3]) end,
+  make4: lam<R>(r1 :: Row<{ | R }>, r2 :: Row<{ | R }>, r3 :: Row<{ | R }>, r4 :: Row<{ | R }>) -> Table<{ | R }>: build-table-from-row-list([list: r1, r2, r3, r4]) end,
+  make5: lam<R>(r1 :: Row<{ | R }>, r2 :: Row<{ | R }>, r3 :: Row<{ | R }>, r4 :: Row<{ | R }>, r5 :: Row<{ | R }>) -> Table<{ | R }>: build-table-from-row-list([list: r1, r2, r3, r4, r5]) end
 }
 
 fun build-table-from-col-list(cs :: List<{String; List<Any>}>) -> Table:
@@ -157,8 +181,20 @@ fun build-table-from-col-list(cs :: List<{String; List<Any>}>) -> Table:
   end
 end
 
+fun _raw-arr-cols-to-list(arr :: RawArray<{String; List<Any>}>) -> List<{String; List<Any>}>:
+  len = raw-array-length(arr)
+  fun loop(i :: Number, acc :: List<{String; List<Any>}>) -> List<{String; List<Any>}>:
+    if i < 0:
+      acc
+    else:
+      loop(i - 1, link(raw-array-get(arr, i), acc))
+    end
+  end
+  loop(len - 1, empty)
+end
+
 table-from-columns = {
-  make: build-table-from-col-list,
+  make: lam(arr :: RawArray<{String; List<Any>}>) -> Table: build-table-from-col-list(_raw-arr-cols-to-list(arr)) end,
   make0: lam() -> Table: build-table-from-col-list(empty) end,
   make1: lam<C1>(c1 :: {String; List<C1>}) -> Table:
     build-table-from-col-list([list: {c1.{0}; c1.{1}}])
@@ -176,3 +212,27 @@ table-from-columns = {
     build-table-from-col-list([list: {c1.{0}; c1.{1}}, {c2.{0}; c2.{1}}, {c3.{0}; c3.{1}}, {c4.{0}; c4.{1}}, {c5.{0}; c5.{1}}])
   end
 }
+
+fun sort-by-col<R>(t :: Table<{ | R }>, col :: String, asc :: Boolean) -> Table<{ | R }>:
+  if t.length() <= 1:
+    if not(t.column-names().member(col)):
+      raise("sort-by-col: missing column " + col)
+    else:
+      t
+    end
+  else:
+    fun cell-val(r :: Row<{ | R }>) -> Any:
+      r-open :: Row = r
+      r-open[col]
+    end
+    fun cmp(r1 :: Row<{ | R }>, r2 :: Row<{ | R }>) -> Boolean:
+      v1 = cell-val(r1)
+      v2 = cell-val(r2)
+      if asc: _sort-elem-lt(v1, v2) else: _sort-elem-lt(v2, v1) end
+    end
+    fun eq(r1 :: Row<{ | R }>, r2 :: Row<{ | R }>) -> Boolean:
+      cell-val(r1) == cell-val(r2)
+    end
+    build-table-from-row-list(t.all-rows().stable-sort-by(cmp, eq))
+  end
+end

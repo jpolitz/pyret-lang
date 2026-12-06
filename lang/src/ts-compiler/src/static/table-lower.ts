@@ -471,7 +471,7 @@ export function buildTableColNFn(
       subB(raiseMsg('column-n: negative index', loc), tyBool, loc),
       ifB(
         primB('num-ge', [v('$c', loc), (env) => ({ tag: 'table-col-count', tbl: v('$t', loc)(env), loc })], loc),
-        subB(raiseMsg('column-n: column index out of bounds', loc), tyBool, loc),
+        subB(raiseMsg('column-n: column index out of bounds (column-n-too-large)', loc), tyBool, loc),
         boolLit(true, loc),
         loc
       ),

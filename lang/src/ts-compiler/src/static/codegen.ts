@@ -3,12 +3,23 @@ import { AdtDecl, CoreProgram, Expr, FixSig, NumVal, PrimName } from './ir';
 const PAUSABLE_PRIMS: ReadonlySet<PrimName> = new Set<PrimName>([
   'io-input',
   'io-prompt',
+  'fs-read-file',
   'host-image-url',
   'host-image-file',
   'host-save-image',
   'host-render-image',
   'host-reactor-open',
   'host-reactor-step',
+  'to-string',
+  'to-repr',
+  'print-val',
+  'equal-always',
+  'not-equal-always',
+  'equal-now',
+  'roughly-equal',
+  'within3',
+  'within-abs3',
+  'within-rel3',
 ]);
 
 export interface CodegenOptions {
@@ -33,325 +44,348 @@ function escapeJsString(s: string): string {
     .replace(/\u2029/g, '\\u2029');
 }
 
-function canSuspend(e: Expr): boolean {
-  switch (e.tag) {
-    case 'bvar':
-    case 'gvar':
-    case 'lit':
-    case 'lam':
-    case 'rec-lam':
-    case 'meth-val':
-    case 'ref-val':
-    case 'arr-val':
-    case 'alloc-uninit':
-      return false;
-    case 'ty-lam':
-    case 'key-lam':
-    case 'row-lam':
-      return canSuspend(e.body);
-    case 'sub':
-    case 'ty-app':
-    case 'key-app':
-    case 'row-app':
-    case 'fold':
-    case 'unfold':
-    case 'get-field':
-    case 'is-adt':
-    case 'is-variant':
-    case 'raise':
-      return canSuspend(e.expr);
-    case 'tuple':
-      return e.elems.some(canSuspend);
-    case 'tuple-get':
-      return canSuspend(e.tup);
-    case 'record':
-      return e.fields.some((f) => canSuspend(f.expr));
-    case 'rec-extend':
-      return canSuspend(e.base) || e.updates.some((f) => canSuspend(f.expr));
-    case 'row-lit':
-      return e.fields.some((f) => canSuspend(f.expr));
-    case 'row-lit1':
-      return canSuspend(e.col) || canSuspend(e.val);
-    case 'row-get':
-    case 'row-has':
-      return canSuspend(e.row) || canSuspend(e.col);
-    case 'row-col-count':
-      return canSuspend(e.row);
-    case 'row-col-name-n':
-      return canSuspend(e.row) || canSuspend(e.idx);
-    case 'table-lit':
-      return e.rows.some((r) => r.some(canSuspend));
-    case 'table-empty1':
-      return canSuspend(e.col);
-    case 'table-empty-from-row':
-      return canSuspend(e.row);
-    case 'table-len':
-    case 'table-col-count':
-    case 'table-empty':
-      return canSuspend(e.tbl);
-    case 'table-col-name-n':
-    case 'table-row-n':
-      return canSuspend(e.tbl) || canSuspend(e.idx);
-    case 'table-cell':
-      return canSuspend(e.tbl) || canSuspend(e.rowIdx) || canSuspend(e.col);
-    case 'table-cell-index':
-      return canSuspend(e.tbl) || canSuspend(e.rowIdx) || canSuspend(e.colIdx);
-    case 'table-row':
-      return canSuspend(e.tbl) || e.args.some(canSuspend);
-    case 'table-add-row':
-      return canSuspend(e.tbl) || canSuspend(e.row);
-    case 'table-stack':
-    case 'table-hconcat':
-      return canSuspend(e.t1) || canSuspend(e.t2);
-    case 'table-replace-col':
-      return canSuspend(e.tbl) || canSuspend(e.col) || canSuspend(e.valsTbl);
-    case 'table-drop':
-      return canSuspend(e.tbl) || canSuspend(e.col);
-    case 'table-rename':
-      return canSuspend(e.tbl) || canSuspend(e.oldCol) || canSuspend(e.newCol);
-    case 'table-select':
-      return canSuspend(e.tbl) || e.cols.some(canSuspend);
-    case 'alloc-ref':
-      return canSuspend(e.init);
-    case 'deref':
-      return canSuspend(e.refExpr);
-    case 'set-ref':
-      return canSuspend(e.refExpr) || canSuspend(e.val);
-    case 'raw-array-lit':
-      return e.elems.some(canSuspend);
-    case 'raw-array-of':
-      return canSuspend(e.init) || canSuspend(e.count);
-    case 'raw-array-get':
-      return canSuspend(e.arr) || canSuspend(e.idx);
-    case 'raw-array-set':
-      return canSuspend(e.arr) || canSuspend(e.idx) || canSuspend(e.val);
-    case 'raw-array-len':
-      return canSuspend(e.arr);
-    case 'adt-ctor':
-      return e.args.some(canSuspend);
-    case 'cases':
-      return (
-        canSuspend(e.scrut) ||
-        e.branches.some((b) => canSuspend(b.body)) ||
-        (e.elseBranch !== undefined && canSuspend(e.elseBranch))
-      );
-    case 'let':
-      return canSuspend(e.val) || canSuspend(e.body);
-    case 'letrec':
-      return canSuspend(e.body);
-    case 'seq':
-      return canSuspend(e.first) || canSuspend(e.second);
-    case 'if':
-      return canSuspend(e.cond) || canSuspend(e.thenBranch) || canSuspend(e.elseBranch);
-    case 'prim':
-      return PAUSABLE_PRIMS.has(e.prim) || e.args.some(canSuspend);
-    case 'app':
-      return true;
+function canSuspend(root: Expr): boolean {
+  const stack: Expr[] = [root];
+  while (stack.length > 0) {
+    const e = stack.pop()!;
+    switch (e.tag) {
+      case 'bvar':
+      case 'gvar':
+      case 'lit':
+      case 'lam':
+      case 'rec-lam':
+      case 'meth-val':
+      case 'ref-val':
+      case 'arr-val':
+      case 'alloc-uninit':
+        break;
+      case 'ty-lam':
+      case 'key-lam':
+      case 'row-lam':
+      case 'letrec':
+        stack.push(e.body);
+        break;
+      case 'sub':
+      case 'ty-app':
+      case 'key-app':
+      case 'row-app':
+      case 'fold':
+      case 'unfold':
+      case 'get-field':
+      case 'is-adt':
+      case 'is-variant':
+      case 'raise':
+        stack.push(e.expr);
+        break;
+      case 'tuple':
+      case 'raw-array-lit':
+        for (const el of e.elems) stack.push(el);
+        break;
+      case 'tuple-get':
+        stack.push(e.tup);
+        break;
+      case 'record':
+      case 'row-lit':
+        for (const f of e.fields) stack.push(f.expr);
+        break;
+      case 'rec-extend':
+        stack.push(e.base);
+        for (const f of e.updates) stack.push(f.expr);
+        break;
+      case 'row-lit1':
+        stack.push(e.col, e.val);
+        break;
+      case 'row-get':
+      case 'row-has':
+        stack.push(e.row, e.col);
+        break;
+      case 'row-col-count':
+      case 'table-empty-from-row':
+        stack.push(e.row);
+        break;
+      case 'row-col-name-n':
+        stack.push(e.row, e.idx);
+        break;
+      case 'table-lit':
+        for (const r of e.rows) {
+          for (const c of r) stack.push(c);
+        }
+        break;
+      case 'table-empty1':
+        stack.push(e.col);
+        break;
+      case 'table-len':
+      case 'table-col-count':
+      case 'table-empty':
+        stack.push(e.tbl);
+        break;
+      case 'table-col-name-n':
+      case 'table-row-n':
+        stack.push(e.tbl, e.idx);
+        break;
+      case 'table-cell':
+        stack.push(e.tbl, e.rowIdx, e.col);
+        break;
+      case 'table-cell-index':
+        stack.push(e.tbl, e.rowIdx, e.colIdx);
+        break;
+      case 'table-row':
+        stack.push(e.tbl);
+        for (const a of e.args) stack.push(a);
+        break;
+      case 'table-add-row':
+        stack.push(e.tbl, e.row);
+        break;
+      case 'table-stack':
+      case 'table-hconcat':
+        stack.push(e.t1, e.t2);
+        break;
+      case 'table-replace-col':
+        stack.push(e.tbl, e.col, e.valsTbl);
+        break;
+      case 'table-drop':
+        stack.push(e.tbl, e.col);
+        break;
+      case 'table-rename':
+        stack.push(e.tbl, e.oldCol, e.newCol);
+        break;
+      case 'table-select':
+        stack.push(e.tbl);
+        for (const c of e.cols) stack.push(c);
+        break;
+      case 'alloc-ref':
+        stack.push(e.init);
+        break;
+      case 'deref':
+        stack.push(e.refExpr);
+        break;
+      case 'set-ref':
+        stack.push(e.refExpr, e.val);
+        break;
+      case 'raw-array-of':
+        stack.push(e.init, e.count);
+        break;
+      case 'raw-array-get':
+        stack.push(e.arr, e.idx);
+        break;
+      case 'raw-array-set':
+        stack.push(e.arr, e.idx, e.val);
+        break;
+      case 'raw-array-len':
+        stack.push(e.arr);
+        break;
+      case 'adt-ctor':
+        for (const a of e.args) stack.push(a);
+        break;
+      case 'cases':
+        stack.push(e.scrut);
+        for (const b of e.branches) stack.push(b.body);
+        if (e.elseBranch !== undefined) stack.push(e.elseBranch);
+        break;
+      case 'let':
+        stack.push(e.val, e.body);
+        break;
+      case 'seq':
+        stack.push(e.first, e.second);
+        break;
+      case 'if':
+        stack.push(e.cond, e.thenBranch, e.elseBranch);
+        break;
+      case 'prim':
+        if (PAUSABLE_PRIMS.has(e.prim)) return true;
+        for (const a of e.args) stack.push(a);
+        break;
+      case 'try-catch':
+      case 'app':
+        return true;
+    }
   }
+  return false;
 }
 
-function collectFreeBvars(e: Expr, depth: number, adts: readonly AdtDecl[], out: Set<number>): void {
-  switch (e.tag) {
-    case 'bvar':
-      if (e.idx >= depth) {
-        out.add(e.idx - depth);
+function collectFreeBvars(root: Expr, initDepth: number, adts: readonly AdtDecl[], out: Set<number>): void {
+  const stack: { e: Expr; depth: number }[] = [{ e: root, depth: initDepth }];
+  while (stack.length > 0) {
+    const { e, depth } = stack.pop()!;
+    switch (e.tag) {
+      case 'bvar':
+        if (e.idx >= depth) {
+          out.add(e.idx - depth);
+        }
+        break;
+      case 'gvar':
+      case 'lit':
+      case 'ref-val':
+      case 'arr-val':
+      case 'alloc-uninit':
+        break;
+      case 'ty-lam':
+      case 'key-lam':
+      case 'row-lam':
+        stack.push({ e: e.body, depth });
+        break;
+      case 'sub':
+      case 'ty-app':
+      case 'key-app':
+      case 'row-app':
+      case 'fold':
+      case 'unfold':
+      case 'get-field':
+      case 'is-adt':
+      case 'is-variant':
+      case 'raise':
+        stack.push({ e: e.expr, depth });
+        break;
+      case 'tuple':
+      case 'raw-array-lit':
+        for (const el of e.elems) stack.push({ e: el, depth });
+        break;
+      case 'tuple-get':
+        stack.push({ e: e.tup, depth });
+        break;
+      case 'record':
+      case 'row-lit':
+        for (const f of e.fields) stack.push({ e: f.expr, depth });
+        break;
+      case 'rec-extend':
+        stack.push({ e: e.base, depth });
+        for (const f of e.updates) stack.push({ e: f.expr, depth });
+        break;
+      case 'row-lit1':
+        stack.push({ e: e.col, depth }, { e: e.val, depth });
+        break;
+      case 'row-get':
+      case 'row-has':
+        stack.push({ e: e.row, depth }, { e: e.col, depth });
+        break;
+      case 'row-col-count':
+      case 'table-empty-from-row':
+        stack.push({ e: e.row, depth });
+        break;
+      case 'row-col-name-n':
+        stack.push({ e: e.row, depth }, { e: e.idx, depth });
+        break;
+      case 'table-lit':
+        for (const r of e.rows) {
+          for (const c of r) stack.push({ e: c, depth });
+        }
+        break;
+      case 'table-empty1':
+        stack.push({ e: e.col, depth });
+        break;
+      case 'table-len':
+      case 'table-col-count':
+      case 'table-empty':
+        stack.push({ e: e.tbl, depth });
+        break;
+      case 'table-col-name-n':
+      case 'table-row-n':
+        stack.push({ e: e.tbl, depth }, { e: e.idx, depth });
+        break;
+      case 'table-cell':
+        stack.push({ e: e.tbl, depth }, { e: e.rowIdx, depth }, { e: e.col, depth });
+        break;
+      case 'table-cell-index':
+        stack.push({ e: e.tbl, depth }, { e: e.rowIdx, depth }, { e: e.colIdx, depth });
+        break;
+      case 'table-row':
+        stack.push({ e: e.tbl, depth });
+        for (const a of e.args) stack.push({ e: a, depth });
+        break;
+      case 'table-add-row':
+        stack.push({ e: e.tbl, depth }, { e: e.row, depth });
+        break;
+      case 'table-stack':
+      case 'table-hconcat':
+        stack.push({ e: e.t1, depth }, { e: e.t2, depth });
+        break;
+      case 'table-replace-col':
+        stack.push({ e: e.tbl, depth }, { e: e.col, depth }, { e: e.valsTbl, depth });
+        break;
+      case 'table-drop':
+        stack.push({ e: e.tbl, depth }, { e: e.col, depth });
+        break;
+      case 'table-rename':
+        stack.push({ e: e.tbl, depth }, { e: e.oldCol, depth }, { e: e.newCol, depth });
+        break;
+      case 'table-select':
+        stack.push({ e: e.tbl, depth });
+        for (const c of e.cols) stack.push({ e: c, depth });
+        break;
+      case 'alloc-ref':
+        stack.push({ e: e.init, depth });
+        break;
+      case 'deref':
+        stack.push({ e: e.refExpr, depth });
+        break;
+      case 'set-ref':
+        stack.push({ e: e.refExpr, depth }, { e: e.val, depth });
+        break;
+      case 'raw-array-of':
+        stack.push({ e: e.init, depth }, { e: e.count, depth });
+        break;
+      case 'raw-array-get':
+        stack.push({ e: e.arr, depth }, { e: e.idx, depth });
+        break;
+      case 'raw-array-set':
+        stack.push({ e: e.arr, depth }, { e: e.idx, depth }, { e: e.val, depth });
+        break;
+      case 'raw-array-len':
+        stack.push({ e: e.arr, depth });
+        break;
+      case 'adt-ctor':
+        for (const a of e.args) stack.push({ e: a, depth });
+        break;
+      case 'cases':
+        stack.push({ e: e.scrut, depth });
+        for (const br of e.branches) {
+          const fCount = adts[e.adtId].variants[br.varIdx].fields.length;
+          stack.push({ e: br.body, depth: depth + fCount });
+        }
+        if (e.elseBranch) {
+          stack.push({ e: e.elseBranch, depth });
+        }
+        break;
+      case 'seq':
+        stack.push({ e: e.first, depth }, { e: e.second, depth });
+        break;
+      case 'try-catch':
+        stack.push({ e: e.body, depth }, { e: e.handler, depth });
+        break;
+      case 'if':
+        stack.push({ e: e.cond, depth }, { e: e.thenBranch, depth }, { e: e.elseBranch, depth });
+        break;
+      case 'prim':
+        for (const a of e.args) stack.push({ e: a, depth });
+        break;
+      case 'app':
+        stack.push({ e: e.fn, depth });
+        for (const a of e.args) stack.push({ e: a, depth });
+        break;
+      case 'let':
+        stack.push({ e: e.val, depth }, { e: e.body, depth: depth + 1 });
+        break;
+      case 'lam':
+        stack.push({ e: e.body, depth: depth + e.params.length });
+        break;
+      case 'meth-val':
+        stack.push({ e: e.body, depth: depth + e.params.length + 1 });
+        break;
+      case 'rec-lam': {
+        const k = e.sigs.length;
+        for (let j = 0; j < k; j++) {
+          stack.push({ e: e.bodies[j], depth: depth + e.sigs[j].params.length + k });
+        }
+        break;
       }
-      break;
-    case 'gvar':
-    case 'lit':
-    case 'ref-val':
-    case 'arr-val':
-    case 'alloc-uninit':
-      break;
-    case 'ty-lam':
-    case 'key-lam':
-    case 'row-lam':
-      collectFreeBvars(e.body, depth, adts, out);
-      break;
-    case 'sub':
-    case 'ty-app':
-    case 'key-app':
-    case 'row-app':
-    case 'fold':
-    case 'unfold':
-    case 'get-field':
-    case 'is-adt':
-    case 'is-variant':
-    case 'raise':
-      collectFreeBvars(e.expr, depth, adts, out);
-      break;
-    case 'tuple':
-      for (const el of e.elems) collectFreeBvars(el, depth, adts, out);
-      break;
-    case 'tuple-get':
-      collectFreeBvars(e.tup, depth, adts, out);
-      break;
-    case 'record':
-    case 'row-lit':
-      for (const f of e.fields) collectFreeBvars(f.expr, depth, adts, out);
-      break;
-    case 'rec-extend':
-      collectFreeBvars(e.base, depth, adts, out);
-      for (const f of e.updates) collectFreeBvars(f.expr, depth, adts, out);
-      break;
-    case 'row-lit1':
-      collectFreeBvars(e.col, depth, adts, out);
-      collectFreeBvars(e.val, depth, adts, out);
-      break;
-    case 'row-get':
-    case 'row-has':
-      collectFreeBvars(e.row, depth, adts, out);
-      collectFreeBvars(e.col, depth, adts, out);
-      break;
-    case 'row-col-count':
-    case 'table-empty-from-row':
-      collectFreeBvars(e.row, depth, adts, out);
-      break;
-    case 'row-col-name-n':
-      collectFreeBvars(e.row, depth, adts, out);
-      collectFreeBvars(e.idx, depth, adts, out);
-      break;
-    case 'table-lit':
-      for (const r of e.rows) {
-        for (const c of r) collectFreeBvars(c, depth, adts, out);
+      case 'letrec': {
+        const k = e.sigs.length;
+        for (let j = 0; j < k; j++) {
+          stack.push({ e: e.bodies[j], depth: depth + e.sigs[j].params.length + k });
+        }
+        stack.push({ e: e.body, depth: depth + k });
+        break;
       }
-      break;
-    case 'table-empty1':
-      collectFreeBvars(e.col, depth, adts, out);
-      break;
-    case 'table-len':
-    case 'table-col-count':
-    case 'table-empty':
-      collectFreeBvars(e.tbl, depth, adts, out);
-      break;
-    case 'table-col-name-n':
-    case 'table-row-n':
-      collectFreeBvars(e.tbl, depth, adts, out);
-      collectFreeBvars(e.idx, depth, adts, out);
-      break;
-    case 'table-cell':
-      collectFreeBvars(e.tbl, depth, adts, out);
-      collectFreeBvars(e.rowIdx, depth, adts, out);
-      collectFreeBvars(e.col, depth, adts, out);
-      break;
-    case 'table-cell-index':
-      collectFreeBvars(e.tbl, depth, adts, out);
-      collectFreeBvars(e.rowIdx, depth, adts, out);
-      collectFreeBvars(e.colIdx, depth, adts, out);
-      break;
-    case 'table-row':
-      collectFreeBvars(e.tbl, depth, adts, out);
-      for (const a of e.args) collectFreeBvars(a, depth, adts, out);
-      break;
-    case 'table-add-row':
-      collectFreeBvars(e.tbl, depth, adts, out);
-      collectFreeBvars(e.row, depth, adts, out);
-      break;
-    case 'table-stack':
-    case 'table-hconcat':
-      collectFreeBvars(e.t1, depth, adts, out);
-      collectFreeBvars(e.t2, depth, adts, out);
-      break;
-    case 'table-replace-col':
-      collectFreeBvars(e.tbl, depth, adts, out);
-      collectFreeBvars(e.col, depth, adts, out);
-      collectFreeBvars(e.valsTbl, depth, adts, out);
-      break;
-    case 'table-drop':
-      collectFreeBvars(e.tbl, depth, adts, out);
-      collectFreeBvars(e.col, depth, adts, out);
-      break;
-    case 'table-rename':
-      collectFreeBvars(e.tbl, depth, adts, out);
-      collectFreeBvars(e.oldCol, depth, adts, out);
-      collectFreeBvars(e.newCol, depth, adts, out);
-      break;
-    case 'table-select':
-      collectFreeBvars(e.tbl, depth, adts, out);
-      for (const c of e.cols) collectFreeBvars(c, depth, adts, out);
-      break;
-    case 'alloc-ref':
-      collectFreeBvars(e.init, depth, adts, out);
-      break;
-    case 'deref':
-      collectFreeBvars(e.refExpr, depth, adts, out);
-      break;
-    case 'set-ref':
-      collectFreeBvars(e.refExpr, depth, adts, out);
-      collectFreeBvars(e.val, depth, adts, out);
-      break;
-    case 'raw-array-lit':
-      for (const el of e.elems) collectFreeBvars(el, depth, adts, out);
-      break;
-    case 'raw-array-of':
-      collectFreeBvars(e.init, depth, adts, out);
-      collectFreeBvars(e.count, depth, adts, out);
-      break;
-    case 'raw-array-get':
-      collectFreeBvars(e.arr, depth, adts, out);
-      collectFreeBvars(e.idx, depth, adts, out);
-      break;
-    case 'raw-array-set':
-      collectFreeBvars(e.arr, depth, adts, out);
-      collectFreeBvars(e.idx, depth, adts, out);
-      collectFreeBvars(e.val, depth, adts, out);
-      break;
-    case 'raw-array-len':
-      collectFreeBvars(e.arr, depth, adts, out);
-      break;
-    case 'adt-ctor':
-      for (const a of e.args) collectFreeBvars(a, depth, adts, out);
-      break;
-    case 'cases':
-      collectFreeBvars(e.scrut, depth, adts, out);
-      for (const br of e.branches) {
-        const fCount = adts[e.adtId].variants[br.varIdx].fields.length;
-        collectFreeBvars(br.body, depth + fCount, adts, out);
-      }
-      if (e.elseBranch) {
-        collectFreeBvars(e.elseBranch, depth, adts, out);
-      }
-      break;
-    case 'seq':
-      collectFreeBvars(e.first, depth, adts, out);
-      collectFreeBvars(e.second, depth, adts, out);
-      break;
-    case 'if':
-      collectFreeBvars(e.cond, depth, adts, out);
-      collectFreeBvars(e.thenBranch, depth, adts, out);
-      collectFreeBvars(e.elseBranch, depth, adts, out);
-      break;
-    case 'prim':
-      for (const a of e.args) collectFreeBvars(a, depth, adts, out);
-      break;
-    case 'app':
-      collectFreeBvars(e.fn, depth, adts, out);
-      for (const a of e.args) collectFreeBvars(a, depth, adts, out);
-      break;
-    case 'let':
-      collectFreeBvars(e.val, depth, adts, out);
-      collectFreeBvars(e.body, depth + 1, adts, out);
-      break;
-    case 'lam':
-      collectFreeBvars(e.body, depth + e.params.length, adts, out);
-      break;
-    case 'meth-val':
-      collectFreeBvars(e.body, depth + e.params.length + 1, adts, out);
-      break;
-    case 'rec-lam': {
-      const k = e.sigs.length;
-      for (let j = 0; j < k; j++) {
-        collectFreeBvars(e.bodies[j], depth + e.sigs[j].params.length + k, adts, out);
-      }
-      break;
-    }
-    case 'letrec': {
-      const k = e.sigs.length;
-      for (let j = 0; j < k; j++) {
-        collectFreeBvars(e.bodies[j], depth + e.sigs[j].params.length + k, adts, out);
-      }
-      collectFreeBvars(e.body, depth + k, adts, out);
-      break;
     }
   }
 }
@@ -862,20 +896,43 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
           return resSlot;
         }
         case 'let': {
-          const valAtom = lowerInto(e.val, env, inlineBuf);
-          const slot = allocLocal();
-          push({ tag: 'assign', lhs: slot, rhs: valAtom });
-          return lowerInto(e.body, [slot, ...env], inlineBuf);
+          let cur: Expr = e;
+          let curEnv = env;
+          while (cur.tag === 'let') {
+            const valAtom = lowerInto(cur.val, curEnv, inlineBuf);
+            const slot = allocLocal();
+            push({ tag: 'assign', lhs: slot, rhs: valAtom });
+            curEnv = [slot, ...curEnv];
+            cur = cur.body;
+          }
+          return lowerInto(cur, curEnv, inlineBuf);
         }
         case 'seq': {
-          const firstAtom = lowerInto(e.first, env, inlineBuf);
-          void firstAtom;
-          return lowerInto(e.second, env, inlineBuf);
+          let cur: Expr = e;
+          while (cur.tag === 'seq') {
+            lowerInto(cur.first, env, inlineBuf);
+            cur = cur.second;
+          }
+          return lowerInto(cur, env, inlineBuf);
         }
         case 'if': {
-          const condAtom = lowerInto(e.cond, env, inlineBuf);
           const resSlot = allocLocal();
-          if (inlineBuf !== undefined || (!canSuspend(e.thenBranch) && !canSuspend(e.elseBranch))) {
+          const unwrapErased = (x: Expr): Expr => {
+            let cur = x;
+            while (
+              cur.tag === 'sub' ||
+              cur.tag === 'ty-app' ||
+              cur.tag === 'key-app' ||
+              cur.tag === 'row-app' ||
+              cur.tag === 'fold' ||
+              cur.tag === 'unfold'
+            ) {
+              cur = cur.expr;
+            }
+            return cur;
+          };
+          if (inlineBuf !== undefined || (!canSuspend(e) && unwrapErased(e.elseBranch).tag !== 'if')) {
+            const condAtom = lowerInto(e.cond, env, inlineBuf);
             const thenStmts: Stmt[] = [];
             const thenAtom = lowerInto(e.thenBranch, env, thenStmts);
             thenStmts.push({ tag: 'assign', lhs: resSlot, rhs: thenAtom });
@@ -886,21 +943,29 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
             return resSlot;
           }
           hasJumps = true;
-          const thenPc = newBlock();
-          const elsePc = newBlock();
           const joinPc = newBlock();
-          blocks[curBlock].push({ tag: 'branch', cond: condAtom, thenPc, elsePc });
+          let curIf: Expr = e;
+          while (true) {
+            const uIf = unwrapErased(curIf);
+            if (uIf.tag !== 'if') {
+              const finalAtom = lowerInto(curIf, env);
+              blocks[curBlock].push({ tag: 'assign', lhs: resSlot, rhs: finalAtom });
+              blocks[curBlock].push({ tag: 'jump', pc: joinPc });
+              break;
+            }
+            const condAtom = lowerInto(uIf.cond, env);
+            const thenPc = newBlock();
+            const elsePc = newBlock();
+            blocks[curBlock].push({ tag: 'branch', cond: condAtom, thenPc, elsePc });
 
-          curBlock = thenPc;
-          const thenAtom = lowerInto(e.thenBranch, env);
-          blocks[curBlock].push({ tag: 'assign', lhs: resSlot, rhs: thenAtom });
-          blocks[curBlock].push({ tag: 'jump', pc: joinPc });
+            curBlock = thenPc;
+            const thenAtom = lowerInto(uIf.thenBranch, env);
+            blocks[curBlock].push({ tag: 'assign', lhs: resSlot, rhs: thenAtom });
+            blocks[curBlock].push({ tag: 'jump', pc: joinPc });
 
-          curBlock = elsePc;
-          const elseAtom = lowerInto(e.elseBranch, env);
-          blocks[curBlock].push({ tag: 'assign', lhs: resSlot, rhs: elseAtom });
-          blocks[curBlock].push({ tag: 'jump', pc: joinPc });
-
+            curBlock = elsePc;
+            curIf = uIf.elseBranch;
+          }
           curBlock = joinPc;
           return resSlot;
         }
@@ -938,6 +1003,25 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
             tag: 'call',
             lhs: resSlot,
             callExpr: `${fnAtom}(${argAtoms.join(', ')})`,
+            resumePc,
+          });
+          curBlock = resumePc;
+          return resSlot;
+        }
+        case 'try-catch': {
+          hasCalls = true;
+          const bodyThunkExpr = compileLamFactory(0, e.body, env);
+          const bodySlot = allocLocal();
+          blocks[curBlock].push({ tag: 'assign', lhs: bodySlot, rhs: bodyThunkExpr });
+          const handlerFnExpr = compileTryHandlerExpr(e.handler, env);
+          const handlerSlot = allocLocal();
+          blocks[curBlock].push({ tag: 'assign', lhs: handlerSlot, rhs: handlerFnExpr });
+          const resSlot = allocLocal();
+          const resumePc = newBlock();
+          blocks[curBlock].push({
+            tag: 'call',
+            lhs: resSlot,
+            callExpr: `$rt.runTryCatch(${bodySlot}, ${handlerSlot})`,
             resumePc,
           });
           curBlock = resumePc;
@@ -1113,6 +1197,89 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
     }
 
     return { entryName, resumeName, code: lines.join('\n') };
+  }
+
+  function unwrapTwoArgLam(e: Expr): Expr | null {
+    let cur = e;
+    for (;;) {
+      if (
+        cur.tag === 'sub' ||
+        cur.tag === 'ty-app' ||
+        cur.tag === 'key-app' ||
+        cur.tag === 'row-app' ||
+        cur.tag === 'fold' ||
+        cur.tag === 'unfold'
+      ) {
+        cur = cur.expr;
+        continue;
+      }
+      if (cur.tag === 'ty-lam' || cur.tag === 'key-lam' || cur.tag === 'row-lam') {
+        cur = cur.body;
+        continue;
+      }
+      break;
+    }
+    if (cur.tag === 'lam' && cur.params.length === 2) {
+      return cur.body;
+    }
+    return null;
+  }
+
+  function compileTryHandlerExpr(handler: Expr, outerEnv: readonly string[]): string {
+    const directBody = unwrapTwoArgLam(handler);
+    if (directBody !== null) {
+      return compileLamFactory(2, directBody, outerEnv);
+    }
+    const thunkExpr = compileLamFactory(0, handler, outerEnv);
+    const id = nextFnId++;
+    const fnName = `$tch${id}`;
+    const resName = `$tch${id}_r`;
+    const execName = `$tch${id}_e`;
+    const mkName = `$mk_tch${id}`;
+    const wrapper = [
+      `function ${mkName}($ht) {`,
+      `  function ${fnName}(l0, l1) {`,
+      `    if (--$rt.gas <= 0 || $rt.depth >= $rt.maxDepth) {`,
+      `      $rt.unwind.push({ fn: ${resName}, pc: 0, l: [l0, l1, undefined, undefined] });`,
+      `      return $SUSPEND;`,
+      `    }`,
+      `    $rt.depth++;`,
+      `    return ${execName}(0, undefined, l0, l1, undefined, undefined);`,
+      `  }`,
+      `  function ${resName}($fr, $ans) {`,
+      `    const $l = $fr.l;`,
+      `    return ${execName}($fr.pc, $ans, $l[0], $l[1], $l[2], $l[3]);`,
+      `  }`,
+      `  function ${execName}($pc, $ans, l0, l1, l2, l3) {`,
+      `    switch ($pc) {`,
+      `      case 0:`,
+      `        l2 = $ht();`,
+      `        if (l2 === $SUSPEND) {`,
+      `          $rt.depth--;`,
+      `          $rt.unwind.push({ fn: ${resName}, pc: 1, l: [l0, l1, l2, l3] });`,
+      `          return $SUSPEND;`,
+      `        }`,
+      `        $ans = l2;`,
+      `      case 1:`,
+      `        l2 = $ans;`,
+      `        l3 = l2(l0, l1);`,
+      `        if (l3 === $SUSPEND) {`,
+      `          $rt.depth--;`,
+      `          $rt.unwind.push({ fn: ${resName}, pc: 2, l: [l0, l1, l2, l3] });`,
+      `          return $SUSPEND;`,
+      `        }`,
+      `        $ans = l3;`,
+      `      case 2:`,
+      `        l3 = $ans;`,
+      `        $rt.depth--;`,
+      `        return l3;`,
+      `    }`,
+      `  }`,
+      `  return ${fnName};`,
+      `}`,
+    ].join('\n');
+    hoistedDecls.push(wrapper);
+    return `${mkName}(${thunkExpr})`;
   }
 
   function compileLamFactory(paramCount: number, body: Expr, outerEnv: readonly string[]): string {

@@ -292,6 +292,8 @@ export function encodeExpr(e: Expr): string {
       return `(seq ${encodeExpr(e.first)} ${encodeExpr(e.second)})`;
     case 'sub':
       return `(sub ${encodeExpr(e.expr)} ${encodeTy(e.ty)})`;
+    case 'try-catch':
+      return `(try-catch ${encodeExpr(e.body)} ${encodeExpr(e.handler)})`;
     case 'raise':
       return `(raise ${encodeExpr(e.expr)})`;
   }

@@ -1413,6 +1413,9 @@ export function checkWellFormed(ast: A.Program): C.CompileResult<A.Program> {
   curShared = [];
   errors = [];
   inCheckBlock = false;
+  if (ast._use && A.isSConstImport(ast._use.mod) && ast._use.mod.mod === 'static-pyret') {
+    wfError([new ED.Text("Context 'static-pyret' requires Static Pyret mode (--static / -static)")], ast._use.l);
+  }
   // errors are accumulated with push (chronological); the Pyret original
   // prepends and reverses, which yields the same final order.
   const ans = (ast.visit(topLevelVisitor) && (errors.length === 0))

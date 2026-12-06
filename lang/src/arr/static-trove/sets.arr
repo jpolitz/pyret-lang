@@ -4,6 +4,8 @@ provide-types *
 include option
 include pick
 import lists as L
+import valueskeleton as VS
+import equality as EQ
 
 fun set-elem-lt<A>(a :: A, b :: A) -> Boolean:
   if is-number(a) and is-number(b):
@@ -263,16 +265,38 @@ sharing:
 end
 
 data Set<A>:
-  | set-impl(elems :: L.List<A>)
+  | set-impl(elems :: L.List<A>, ref alt :: Boolean)
 sharing:
+  method _output(self) -> VS.ValueSkeleton:
+    VS.vs-collection("list-set", self.elems.map(VS.vs-value))
+  end,
+  method _equals(self, other :: Set<A>, eq :: (Any, Any -> EQ.EqualityResult)) -> EQ.EqualityResult:
+    fun eq-lists(l1 :: L.List<A>, l2 :: L.List<A>) -> EQ.EqualityResult:
+      cases (L.List<A>) l1:
+        | empty =>
+          cases (L.List<A>) l2:
+            | empty => EQ.Equal
+            | link(_, _) => EQ.NotEqual("set length", self, other)
+          end
+        | link(h1, t1) =>
+          cases (L.List<A>) l2:
+            | empty => EQ.NotEqual("set length", self, other)
+            | link(h2, t2) =>
+              r = eq(h1, h2)
+              if EQ.is-NotEqual(r): r else: EQ.equal-and(r, eq-lists(t1, t2)) end
+          end
+      end
+    end
+    eq-lists(self.elems, other.elems)
+  end,
   method member(self, elt :: A) -> Boolean:
     member-sorted(elt, self.elems)
   end,
   method add(self, elt :: A) -> Set<A>:
-    set-impl(insert-sorted-unique(elt, self.elems))
+    set-impl(insert-sorted-unique(elt, self.elems), false)
   end,
   method remove(self, elt :: A) -> Set<A>:
-    set-impl(remove-sorted(elt, self.elems))
+    set-impl(remove-sorted(elt, self.elems), false)
   end,
   method to-list(self) -> L.List<A>:
     self.elems
@@ -293,10 +317,10 @@ sharing:
     L.fold(lam(acc :: Set<A>, x :: A) -> Set<A>: acc.add(x) end, self, other.elems)
   end,
   method intersect(self, other :: Set<A>) -> Set<A>:
-    set-impl(L.filter(lam(x :: A) -> Boolean: other.member(x) end, self.elems))
+    set-impl(L.filter(lam(x :: A) -> Boolean: other.member(x) end, self.elems), false)
   end,
   method difference(self, other :: Set<A>) -> Set<A>:
-    set-impl(L.filter(lam(x :: A) -> Boolean: not(other.member(x)) end, self.elems))
+    set-impl(L.filter(lam(x :: A) -> Boolean: not(other.member(x)) end, self.elems), false)
   end,
   method symmetric-difference(self, other :: Set<A>) -> Set<A>:
     self.difference(other).union(other.difference(self))
@@ -310,7 +334,20 @@ sharing:
   method pick(self) -> Pick<A, Set<A>>:
     cases (L.List<A>) self.elems:
       | empty => pick-none
-      | link(fst, rst) => pick-some(fst, set-impl(rst))
+      | link(fst, rst) =>
+        cases (L.List<A>) rst:
+          | empty => pick-some(fst, set-impl(L.empty, false))
+          | link(snd, tail) =>
+            block:
+              take-snd = self!alt
+              self!{ alt: not(take-snd) }
+              if take-snd:
+                pick-some(snd, set-impl(L.link(fst, tail), false))
+              else:
+                pick-some(fst, set-impl(rst, false))
+              end
+            end
+        end
     end
   end
 end
@@ -318,20 +355,20 @@ end
 is-set = is-Set
 
 fun list-to-list-set<A>(lst :: L.List<A>) -> Set<A>:
-  L.fold(lam(acc :: Set<A>, x :: A) -> Set<A>: acc.add(x) end, set-impl(L.empty), lst)
+  L.fold(lam(acc :: Set<A>, x :: A) -> Set<A>: acc.add(x) end, set-impl(L.empty, false), lst)
 end
 
 fun list-to-tree-set<A>(lst :: L.List<A>) -> Set<A>:
   t = L.fold(lam(acc :: AVLTree<A>, x :: A) -> AVLTree<A>: acc.insert(x) end, leaf, lst)
-  set-impl(t.inorder())
+  set-impl(t.inorder(), false)
 end
 
 list-to-set = list-to-list-set
 
 empty-bot-elems :: L.List<Bot> = L.empty
-empty-list-set :: Set<Bot> = set-impl(empty-bot-elems)
-empty-tree-set :: Set<Bot> = set-impl(empty-bot-elems)
-empty-set :: Set<Bot> = set-impl(empty-bot-elems)
+empty-list-set :: Set<Bot> = set-impl(empty-bot-elems, false)
+empty-tree-set :: Set<Bot> = set-impl(empty-bot-elems, false)
+empty-set :: Set<Bot> = set-impl(empty-bot-elems, false)
 
 fun fold<A, B>(f :: (B, A -> B), base :: B, s :: Set<A>) -> B:
   s.fold(f, base)
@@ -346,7 +383,7 @@ fun any<A>(f :: (A -> Boolean), s :: Set<A>) -> Boolean:
 end
 
 fun make-set0<A>() -> Set<A>:
-  set-impl(L.empty)
+  set-impl(L.empty, false)
 end
 
 fun make-set1<A>(a :: A) -> Set<A>:
@@ -370,23 +407,23 @@ fun make-set5<A>(a :: A, b :: A, c :: A, d :: A, e :: A) -> Set<A>:
 end
 
 list-set = {
-  make: list-to-list-set,
-  make0: make-set0,
-  make1: make-set1,
-  make2: make-set2,
-  make3: make-set3,
-  make4: make-set4,
-  make5: make-set5
+  make: lam<A>(arr :: L.List<A>) -> Set<A>: list-to-list-set(arr) end,
+  make0: lam<A>() -> Set<A>: make-set0() end,
+  make1: lam<A>(a :: A) -> Set<A>: make-set1(a) end,
+  make2: lam<A>(a :: A, b :: A) -> Set<A>: make-set2(a, b) end,
+  make3: lam<A>(a :: A, b :: A, c :: A) -> Set<A>: make-set3(a, b, c) end,
+  make4: lam<A>(a :: A, b :: A, c :: A, d :: A) -> Set<A>: make-set4(a, b, c, d) end,
+  make5: lam<A>(a :: A, b :: A, c :: A, d :: A, e :: A) -> Set<A>: make-set5(a, b, c, d, e) end
 }
 
 tree-set = {
-  make: list-to-tree-set,
-  make0: make-set0,
-  make1: make-set1,
-  make2: make-set2,
-  make3: make-set3,
-  make4: make-set4,
-  make5: make-set5
+  make: lam<A>(arr :: L.List<A>) -> Set<A>: list-to-tree-set(arr) end,
+  make0: lam<A>() -> Set<A>: make-set0() end,
+  make1: lam<A>(a :: A) -> Set<A>: make-set1(a) end,
+  make2: lam<A>(a :: A, b :: A) -> Set<A>: make-set2(a, b) end,
+  make3: lam<A>(a :: A, b :: A, c :: A) -> Set<A>: make-set3(a, b, c) end,
+  make4: lam<A>(a :: A, b :: A, c :: A, d :: A) -> Set<A>: make-set4(a, b, c, d) end,
+  make5: lam<A>(a :: A, b :: A, c :: A, d :: A, e :: A) -> Set<A>: make-set5(a, b, c, d, e) end
 }
 
 set = list-set

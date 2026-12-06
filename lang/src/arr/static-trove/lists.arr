@@ -6,6 +6,30 @@ include either
 import equality as equality
 import valueskeleton as VS
 
+fun _list-eq3(cmp :: (Any, Any -> Boolean), a :: Any, b :: Any) -> equality.EqualityResult:
+  prim-try-catch(
+    lam() -> equality.EqualityResult:
+      if cmp(a, b): equality.Equal else: equality.NotEqual("", a, b) end
+    end,
+    lam(tag :: String, payload :: Any) -> equality.EqualityResult:
+      if tag == "equality-failure":
+        equality.Unknown(to-string(payload), a, b)
+      else:
+        raise(payload)
+      end
+    end)
+end
+
+fun _sort-elem-lt<A>(a :: A, b :: A) -> Boolean:
+  if is-number(a) and is-number(b):
+    str-parse-num(to-string(a)) < str-parse-num(to-string(b))
+  else if is-string(a) and is-string(b):
+    to-string(a) < to-string(b)
+  else:
+    to-repr(a) < to-repr(b)
+  end
+end
+
 data List<A>:
   | empty with:
     method length(self :: List<A>) -> Number:
@@ -76,7 +100,18 @@ data List<A>:
       f(self.first) or self.rest.any(f)
     end,
     method member(self :: List<A>, elt :: A) -> Boolean:
-      (elt == self.first) or self.rest.member(elt)
+      fun loop(cur :: List<A>, acc :: equality.EqualityResult) -> equality.EqualityResult:
+        cases(List<A>) cur:
+          | empty => acc
+          | link(h, t) =>
+            r = _list-eq3(equal-always, h, elt)
+            cases(equality.EqualityResult) r:
+              | Equal => equality.Equal
+              | else => loop(t, equality.equal-or(acc, r))
+            end
+        end
+      end
+      equality.to-boolean(loop(self, equality.NotEqual("list", elt, self)))
     end,
     method append(self :: List<A>, other :: List<A>) -> List<A>:
       link(self.first, self.rest.append(other))
@@ -122,10 +157,13 @@ sharing:
     self.append(other)
   end,
   method map<B>(self :: List<A>, f :: (A -> B)) -> List<B>:
-    cases(List<A>) self:
-      | empty => empty
-      | link(hd, tl) => link(f(hd), tl.map(f))
+    fun loop(cur :: List<A>, revAcc :: List<B>) -> List<B>:
+      cases(List<A>) cur:
+        | empty => revAcc.reverse()
+        | link(hd, tl) => loop(tl, link(f(hd), revAcc))
+      end
     end
+    loop(self, empty)
   end,
   method filter(self :: List<A>, f :: (A -> Boolean)) -> List<A>:
     cases(List<A>) self:
@@ -236,6 +274,12 @@ sharing:
   end,
   method join-str(self :: List<A>, sep :: String) -> String:
     self.join-str-last(sep, sep)
+  end,
+  method sort(self :: List<A>) -> List<A>:
+    self.stable-sort-by(_sort-elem-lt, lam(a :: A, b :: A) -> Boolean: a == b end)
+  end,
+  method stable-sort(self :: List<A>) -> List<A>:
+    self.sort()
   end
 end
 
@@ -643,8 +687,8 @@ fun fold_while<A, B>(f :: (A, B -> Either<A, A>), base :: A, lst :: List<B>) -> 
 end
 
 fun build-list<A>(f :: (Number -> A), size :: Number) -> List<A>:
-  if (size < 0) or not(num-is-integer(size)):
-    raise("build-list: invalid size")
+  if (size < 0) or not(num-is-integer(size)) or num-is-roughnum(size):
+    raise("build-list: expected non-negative integer size (NumNonNegative, NumInteger)")
   else:
     fun loop(i :: Number, acc :: List<A>) -> List<A>:
       if i < 0:
@@ -658,8 +702,10 @@ fun build-list<A>(f :: (Number -> A), size :: Number) -> List<A>:
 end
 
 fun range(start :: Number, stop :: Number) -> List<Number>:
-  if start > stop:
-    raise("range: start greater than stop")
+  if not(num-is-integer(start)) or num-is-roughnum(start) or not(num-is-integer(stop)) or num-is-roughnum(stop):
+    raise("range: expected Integer arguments (NumInteger)")
+  else if start > stop:
+    empty
   else:
     fun loop(cur :: Number, acc :: List<Number>) -> List<Number>:
       if cur < start:
@@ -673,8 +719,8 @@ fun range(start :: Number, stop :: Number) -> List<Number>:
 end
 
 fun range-by(start :: Number, stop :: Number, delta :: Number) -> List<Number>:
-  if delta == 0:
-    if start == stop:
+  if not((delta < 0) or (delta > 0)):
+    if not((start < stop) or (start > stop)):
       empty
     else:
       raise("range-by: an interval of 0 would produce an infinite list")
@@ -716,12 +762,12 @@ fun sort-strs(lst :: List<String>) -> List<String>:
   lst.stable-sort-by(lam(a :: String, b :: String) -> Boolean: a < b end, lam(a :: String, b :: String) -> Boolean: a == b end)
 end
 
-fun sort(lst :: List<Number>) -> List<Number>:
-  sort-nums(lst)
+fun sort<A>(lst :: List<A>) -> List<A>:
+  lst.sort()
 end
 
-fun stable-sort(lst :: List<Number>) -> List<Number>:
-  sort-nums(lst)
+fun stable-sort<A>(lst :: List<A>) -> List<A>:
+  sort(lst)
 end
 
 fun member-with<A>(lst :: List<A>, elt :: A, eq :: (A, A -> equality.EqualityResult)) -> equality.EqualityResult:
@@ -737,22 +783,47 @@ fun member-with<A>(lst :: List<A>, elt :: A, eq :: (A, A -> equality.EqualityRes
 end
 
 fun member<A>(lst :: List<A>, elt :: A) -> Boolean:
-  lst.member(elt)
+  equality.to-boolean(member3(lst, elt))
+end
+
+fun member3<A>(lst :: List<A>, elt :: A) -> equality.EqualityResult:
+  member-with(lst, elt, lam(a :: A, b :: A) -> equality.EqualityResult: _list-eq3(equal-always, a, b) end)
+end
+
+fun member-always3<A>(lst :: List<A>, elt :: A) -> equality.EqualityResult:
+  member3(lst, elt)
+end
+
+fun member-now3<A>(lst :: List<A>, elt :: A) -> equality.EqualityResult:
+  member-with(lst, elt, lam(a :: A, b :: A) -> equality.EqualityResult: _list-eq3(equal-now, a, b) end)
+end
+
+fun member-identical3<A>(lst :: List<A>, elt :: A) -> equality.EqualityResult:
+  member-with(lst, elt, lam(a :: A, b :: A) -> equality.EqualityResult: _list-eq3(identical, a, b) end)
 end
 
 fun member-always<A>(lst :: List<A>, elt :: A) -> Boolean:
-  lst.member(elt)
+  equality.to-boolean(member-always3(lst, elt))
 end
 
 fun member-now<A>(lst :: List<A>, elt :: A) -> Boolean:
-  lst.member(elt)
+  equality.to-boolean(member-now3(lst, elt))
 end
 
 fun member-identical<A>(lst :: List<A>, elt :: A) -> Boolean:
-  cases(List<A>) lst:
-    | empty => false
-    | link(hd, tl) => (hd <=> elt) or member-identical(tl, elt)
+  equality.to-boolean(member-identical3(lst, elt))
+end
+
+fun _raw-array-to-list-lit<A>(arr :: RawArray<A>) -> List<A>:
+  len = raw-array-length(arr)
+  fun loop(i :: Number, acc :: List<A>) -> List<A>:
+    if i < 0:
+      acc
+    else:
+      loop(i - 1, link(raw-array-get(arr, i), acc))
+    end
   end
+  loop(len - 1, empty)
 end
 
 fun filter-map<A, B>(f :: (A -> Option<B>), lst :: List<A>) -> List<B>:
@@ -778,15 +849,18 @@ fun filter-values<A>(lst :: List<Option<A>>) -> List<A>:
 end
 
 fun distinct<A>(l :: List<A>) -> List<A>:
-  cases(List<A>) l:
-    | empty => empty
-    | link(first, rest) =>
-      if rest.member(first):
-        distinct(rest)
-      else:
-        link(first, distinct(rest))
-      end
+  fun loop(rem :: List<A>, seen :: List<A>) -> List<A>:
+    cases(List<A>) rem:
+      | empty => seen.reverse()
+      | link(first, rest) =>
+        if equality.is-Equal(member3(seen, first)):
+          loop(rest, seen)
+        else:
+          loop(rest, link(first, seen))
+        end
+    end
   end
+  loop(l, empty)
 end
 
 fun join-str<A>(l :: List<A>, sep :: String) -> String:
@@ -795,6 +869,61 @@ end
 
 fun join-str-last<A>(l :: List<A>, sep :: String, last-sep :: String) -> String:
   l.join-str-last(sep, last-sep)
+end
+
+var _rng-seeded :: Boolean = false
+var _rng-state :: Number = 123456789
+
+fun num-random-seed(seed :: Number) -> Nothing:
+  block:
+    _rng-seeded := true
+    _rng-state := num-modulo(num-abs(num-truncate(seed)) + 1, 2147483647)
+    nothing
+  end
+end
+
+fun num-random(max :: Number) -> Number:
+  if not(num-is-integer(max)) or num-is-roughnum(max) or (max <= 0):
+    raise("num-random: expected positive exact integer")
+  else:
+    block:
+      when not(_rng-seeded):
+        _rng-seeded := true
+        _rng-state := num-modulo(num-abs(prim-time-now()) + 1, 2147483647)
+      end
+      next-st = num-modulo((_rng-state * 48271) + 12345, 2147483647)
+      _rng-state := next-st
+      num-modulo(next-st, max)
+    end
+  end
+end
+
+fun random(max :: Number) -> Number:
+  num-random(max)
+end
+
+fun shuffle<A>(lst :: List<A>) -> List<A>:
+  fun remove-at(xs :: List<A>, idx :: Number) -> {A; List<A>}:
+    cases(List<A>) xs:
+      | empty => raise("shuffle: empty")
+      | link(h, t) =>
+        if idx <= 0:
+          {h; t}
+        else:
+          sub = remove-at(t, idx - 1)
+          {sub.{0}; link(h, sub.{1})}
+        end
+    end
+  end
+  fun loop(rem :: List<A>, remLen :: Number, acc :: List<A>) -> List<A>:
+    if remLen <= 0:
+      acc
+    else:
+      picked = remove-at(rem, num-random(remLen))
+      loop(picked.{1}, remLen - 1, link(picked.{0}, acc))
+    end
+  end
+  loop(lst, lst.length(), empty)
 end
 
 list = {

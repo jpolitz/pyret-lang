@@ -152,6 +152,11 @@ sharing:
       | data-series(p, cfg) => data-series(p, cfg.{ color: some(c) })
     end
   end,
+  method pointer-color(self, c :: C.Color) -> DataSeries:
+    cases(DataSeries) self:
+      | data-series(p, cfg) => data-series(p, cfg.{ color: some(c) })
+    end
+  end,
   method colors(self, cs :: List<C.Color>) -> DataSeries:
     cases(DataSeries) self:
       | data-series(p, cfg) => data-series(p, cfg.{ colors: some(cs) })
@@ -236,6 +241,14 @@ sharing:
     cases(DataSeries) self:
       | data-series(p, cfg) => data-series(p, cfg.{ linewidth: lw })
     end
+  end,
+  method lineWidth(self, lw :: Number) -> DataSeries:
+    cases(DataSeries) self:
+      | data-series(p, cfg) => data-series(p, cfg.{ linewidth: lw })
+    end
+  end,
+  method style(self, _s :: String) -> DataSeries:
+    self
   end,
   method explode(self, offsets :: List<Number>) -> DataSeries:
     cases(DataSeries) self:
@@ -1097,6 +1110,9 @@ sharing:
       | chart-window(s, cfg) => chart-window(s, cfg.{ y-axis: ax })
     end
   end,
+  method z-axis(self, _ax :: String) -> ChartWindow:
+    self
+  end,
   method x-min(self, v :: Number) -> ChartWindow:
     cases(ChartWindow) self:
       | chart-window(s, cfg) => chart-window(s, cfg.{ x-min: some(v) })
@@ -1190,6 +1206,15 @@ sharing:
       | chart-window(s, cfg) => chart-window(s, cfg.{ y-axis-type: at })
     end
   end,
+  method z-axis-type(self, _at :: AxisType) -> ChartWindow:
+    self
+  end,
+  method z-min(self, _v :: Number) -> ChartWindow:
+    self
+  end,
+  method z-max(self, _v :: Number) -> ChartWindow:
+    self
+  end,
   method get-image(self) -> I.Image:
     cases(ChartWindow) self:
       | chart-window(s, cfg) => render-window-image(s, cfg)
@@ -1245,6 +1270,22 @@ end
 fun labeled-scatter-plot-from-list(lbls :: List<String>, xs :: List<Number>, ys :: List<Number>) -> DataSeries:
   if (xs.length() <> ys.length()) or (xs.length() <> lbls.length()):
     raise("labeled-scatter-plot: labels, xs, and ys should have the same length")
+  else:
+    data-series(sp-scatter(xs, ys, lbls, none), default-series-cfg)
+  end
+end
+
+fun scatter-plot-3d-from-list(xs :: List<Number>, ys :: List<Number>, zs :: List<Number>) -> DataSeries:
+  if (xs.length() <> ys.length()) or (xs.length() <> zs.length()):
+    raise("scatter-plot-3d: xs, ys, and zs should have the same length")
+  else:
+    data-series(sp-scatter(xs, ys, xs.map(lam(_ :: Number) -> String: "" end), none), default-series-cfg)
+  end
+end
+
+fun labeled-scatter-plot-3d-from-list(lbls :: List<String>, xs :: List<Number>, ys :: List<Number>, zs :: List<Number>) -> DataSeries:
+  if (xs.length() <> ys.length()) or (xs.length() <> zs.length()) or (xs.length() <> lbls.length()):
+    raise("labeled-scatter-plot-3d: labels, xs, ys, and zs should have the same length")
   else:
     data-series(sp-scatter(xs, ys, lbls, none), default-series-cfg)
   end
@@ -1438,6 +1479,8 @@ end
 from-list = {
   scatter-plot: scatter-plot-from-list,
   labeled-scatter-plot: labeled-scatter-plot-from-list,
+  scatter-plot-3d: scatter-plot-3d-from-list,
+  labeled-scatter-plot-3d: labeled-scatter-plot-3d-from-list,
   image-scatter-plot: image-scatter-plot-from-list,
   line-plot: line-plot-from-list,
   labeled-line-plot: labeled-line-plot-from-list,

@@ -49,7 +49,7 @@ SERVER_ENV := BASE_URL=$(BASE_URL) PORT=$(PORT) \
   URL_FILE_MODE=all-remote IMAGE_PROXY_BYPASS=true \
   SHARED_FETCH_SERVER=https://code.pyret.org CURRENT_PYRET_RELEASE=
 
-PYRET_COMPILERS ?= pyret ts
+PYRET_COMPILERS ?= pyret ts static
 
 .PHONY: help cpo embed embed-static vscode vscode-ovsx all-envs matrix \
         cpo-build embed-build vscode-build deps server stop-server clean-stamps
@@ -92,6 +92,10 @@ $(ROOT)/vscode/node_modules:
 cpo-build: | $(CPO)/pyret $(PYRET_LANG)/node_modules $(CPO)/node_modules
 	cd $(PYRET_LANG) && $(MAKE) phaseA-deps
 	cd $(CPO) && $(MAKE) web-local
+	@if [ "$(PYRET_COMPILER)" = "static" ]; then \
+	  cd $(PYRET_LANG) && $(MAKE) ts-compiler; \
+	  cd $(CPO) && $(MAKE) web-static; \
+	fi
 
 # The pyret-embed library (embed/dist/pyret.js) -- embed-static only.
 embed-build: | $(ROOT)/embed/node_modules

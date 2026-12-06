@@ -40,13 +40,15 @@ async function setup() {
     );
 
     // Initialize the controlled editor with a runnable starter context.
-    await page.evaluate(() =>
+    const initCtx = COMPILER === "static" ? "use context static-pyret\n\n" : "use context starter2024\n\n";
+    await page.evaluate((ctx) =>
       window.embedAPI.sendReset({
         definitionsAtLastRun: false,
-        editorContents: "use context starter2024\n\n",
+        editorContents: ctx,
         replContents: "",
         interactionsSinceLastRun: [],
-      })
+      }),
+      initCtx
     );
 
     const frame = await findEditorFrame(page);

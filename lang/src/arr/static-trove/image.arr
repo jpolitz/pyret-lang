@@ -6,7 +6,7 @@ include option
 include image-structs
 import arrays as A
 
-type ImageColor = Union<Color, String>
+type ImageColor = Any
 type ImageMode = Union<FillMode, Union<String, Number>>
 type ImageXPlace = Union<XPlace, String>
 type ImageYPlace = Union<YPlace, String>
@@ -20,56 +20,35 @@ fun deg-to-rad(d :: Number) -> Number:
   (d * PI-IMG) / 180
 end
 
-fun resolve-color-str(name :: String) -> Color:
-  s = string-to-lower(string-replace(name, " ", "-"))
-  if s == "red": red
-  else if s == "green": green
-  else if s == "blue": blue
-  else if s == "black": black
-  else if s == "white": white
-  else if s == "orange": orange
-  else if s == "yellow": yellow
-  else if s == "purple": purple
-  else if s == "cyan": cyan
-  else if s == "magenta": magenta
-  else if s == "pink": pink
-  else if s == "brown": brown
-  else if (s == "gray") or (s == "grey"): gray
-  else if (s == "light-gray") or (s == "light-grey") or (s == "lightgray"): light-gray
-  else if (s == "dark-gray") or (s == "dark-grey") or (s == "darkgray"): dark-gray
-  else if s == "gold": gold
-  else if s == "silver": silver
-  else if s == "navy": navy
-  else if s == "teal": teal
-  else if s == "olive": olive
-  else if s == "maroon": maroon
-  else if s == "lime": lime
-  else if s == "aqua": aqua
-  else if s == "fuchsia": fuchsia
-  else if s == "coral": coral
-  else if s == "crimson": crimson
-  else if s == "indigo": indigo
-  else if s == "violet": violet
-  else if s == "turquoise": turquoise
-  else if s == "salmon": salmon
-  else if s == "khaki": khaki
-  else if s == "plum": plum
-  else if s == "orchid": orchid
-  else if s == "tan": tan
-  else if s == "beige": beige
-  else if s == "ivory": ivory
-  else if s == "lavender": lavender
-  else if (s == "sky-blue") or (s == "skyblue"): sky-blue
-  else if (s == "light-blue") or (s == "lightblue"): light-blue
-  else if (s == "dark-blue") or (s == "darkblue"): dark-blue
-  else if (s == "light-green") or (s == "lightgreen"): light-green
-  else if (s == "dark-green") or (s == "darkgreen"): dark-green
-  else if (s == "steel-blue") or (s == "steelblue"): steel-blue
-  else if (s == "royal-blue") or (s == "royalblue"): royal-blue
-  else if (s == "forest-green") or (s == "forestgreen"): forest-green
-  else if s == "transparent": transparent
-  else: raise("Unknown color name: " + name)
+fun is-angle(x :: Any) -> Boolean:
+  if is-number(x):
+    n = str-parse-num(to-string(x))
+    (n >= 0) and (n < 360)
+  else:
+    false
   end
+end
+
+fun is-side-count(x :: Any) -> Boolean:
+  if is-number(x):
+    n = str-parse-num(to-string(x))
+    num-is-integer(n) and not(num-is-roughnum(n)) and (n >= 3)
+  else:
+    false
+  end
+end
+
+fun is-step-count(x :: Any) -> Boolean:
+  if is-number(x):
+    n = str-parse-num(to-string(x))
+    num-is-integer(n) and not(num-is-roughnum(n)) and (n >= 1)
+  else:
+    false
+  end
+end
+
+fun resolve-color-str(name :: String) -> Color:
+  color-named(name)
 end
 
 fun trim-ws(s :: String) -> String:
@@ -130,7 +109,7 @@ fun coerce-color(c :: ImageColor) -> Color:
   else if is-Color(c):
     parse-color-repr(c)
   else:
-    black
+    raise("Expected a Color or color name string, got " + to-repr(c))
   end
 end
 
@@ -243,7 +222,7 @@ is-image = is-Image
 empty-image = img-empty
 
 fun image-width(img :: Image) -> Number:
-  cases (Image) img:
+  raw = cases (Image) img:
     | img-empty => 0
     | img-ellipse(w, _, _, _, _, _, _) => w
     | img-wedge(w, _, _, _, _, _, _, _, _) => w
@@ -256,13 +235,14 @@ fun image-width(img :: Image) -> Number:
     | img-scale(w, _, _, _, _, _, _) => w
     | img-crop(w, _, _, _, _, _, _, _, _) => w
     | img-frame(w, _, _, _, _) => w
-    | img-pinhole(w, _, _, _, _, _, _) => w
     | img-bitmap(w, _, _, _, _) => w
+    | img-pinhole(w, _, _, _, _, _, _) => w
   end
+  num-round(num-exact(raw))
 end
 
 fun image-height(img :: Image) -> Number:
-  cases (Image) img:
+  raw = cases (Image) img:
     | img-empty => 0
     | img-ellipse(_, h, _, _, _, _, _) => h
     | img-wedge(_, h, _, _, _, _, _, _, _) => h
@@ -278,6 +258,7 @@ fun image-height(img :: Image) -> Number:
     | img-pinhole(_, h, _, _, _, _, _) => h
     | img-bitmap(_, h, _, _, _) => h
   end
+  num-round(num-exact(raw))
 end
 
 fun image-pinhole-x(img :: Image) -> Number:
@@ -461,29 +442,37 @@ end
 
 fun regular-polygon(side :: Number, count :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
   s = check-non-neg(side, "regular-polygon")
-  n = num-max(3, num-round(count))
-  r = s / (2 * num-sin(PI-IMG / n))
-  pts = build-list(
-    lam(i :: Number) -> {Number; Number}:
-      ang = ((2 * PI-IMG * i) / n) - (PI-IMG / 2)
-      {r * num-cos(ang); r * num-sin(ang)}
-    end,
-    n)
-  build-poly-from-raw-pts(pts, mode, col)
+  if not(num-is-integer(count)) or num-is-roughnum(count) or (count < 3):
+    raise("regular-polygon: side count must be an integer >= 3")
+  else:
+    n = count
+    r = s / (2 * num-sin(PI-IMG / n))
+    pts = build-list(
+      lam(i :: Number) -> {Number; Number}:
+        ang = ((2 * PI-IMG * i) / n) - (PI-IMG / 2)
+        {r * num-cos(ang); r * num-sin(ang)}
+      end,
+      n)
+    build-poly-from-raw-pts(pts, mode, col)
+  end
 end
 
 fun radial-star(pointCount :: Number, outer :: Number, inner :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
-  n = num-max(2, num-round(pointCount))
-  ro = check-non-neg(outer, "radial-star")
-  ri = check-non-neg(inner, "radial-star")
-  pts = build-list(
-    lam(i :: Number) -> {Number; Number}:
-      rad = if num-modulo(i, 2) == 0: ro else: ri end
-      ang = ((PI-IMG * i) / n) - (PI-IMG / 2)
-      {rad * num-cos(ang); rad * num-sin(ang)}
-    end,
-    2 * n)
-  build-poly-from-raw-pts(pts, mode, col)
+  if not(num-is-integer(pointCount)) or num-is-roughnum(pointCount) or (pointCount < 2):
+    raise("radial-star: point-count must be an integer >= 2")
+  else:
+    n = pointCount
+    ro = check-non-neg(outer, "radial-star")
+    ri = check-non-neg(inner, "radial-star")
+    pts = build-list(
+      lam(i :: Number) -> {Number; Number}:
+        rad = if num-modulo(i, 2) == 0: ro else: ri end
+        ang = ((PI-IMG * i) / n) - (PI-IMG / 2)
+        {rad * num-cos(ang); rad * num-sin(ang)}
+      end,
+      2 * n)
+    build-poly-from-raw-pts(pts, mode, col)
+  end
 end
 
 fun star-sized(pointCount :: Number, outer :: Number, inner :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
@@ -499,16 +488,24 @@ end
 
 fun star-polygon(side :: Number, count :: Number, step :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
   s = check-non-neg(side, "star-polygon")
-  n = num-max(3, num-round(count))
-  k = num-max(1, num-round(step))
-  r = s / (2 * num-sin((PI-IMG * k) / n))
-  pts = build-list(
-    lam(i :: Number) -> {Number; Number}:
-      ang = ((2 * PI-IMG * i * k) / n) - (PI-IMG / 2)
-      {r * num-cos(ang); r * num-sin(ang)}
-    end,
-    n)
-  build-poly-from-raw-pts(pts, mode, col)
+  if not(num-is-integer(count)) or num-is-roughnum(count) or (count < 3):
+    raise("star-polygon: side-count must be an integer >= 3")
+  else if not(num-is-integer(step)) or num-is-roughnum(step) or (step < 1):
+    raise("star-polygon: step-count must be an integer >= 1")
+  else if num-modulo(step, count) == 0:
+    raise("star-polygon: step-count cannot be a multiple of side-count")
+  else:
+    n = count
+    k = step
+    r = s / (2 * num-sin((PI-IMG * k) / n))
+    pts = build-list(
+      lam(i :: Number) -> {Number; Number}:
+        ang = ((2 * PI-IMG * i * k) / n) - (PI-IMG / 2)
+        {r * num-cos(ang); r * num-sin(ang)}
+      end,
+      n)
+    build-poly-from-raw-pts(pts, mode, col)
+  end
 end
 
 fun line(x :: Number, y :: Number, col :: ImageColor) -> Image:
@@ -521,11 +518,40 @@ fun line(x :: Number, y :: Number, col :: ImageColor) -> Image:
   img-line(w, h, w / 2, h / 2, x1, y1, x2, y2, coerce-color(col))
 end
 
+fun text-char-metrics(s :: String) -> {Boolean; Boolean; Boolean}:
+  len = string-length(s)
+  fun loop(i :: Number, hasCap :: Boolean, hasTall :: Boolean, hasDesc :: Boolean) -> {Boolean; Boolean; Boolean}:
+    if i >= len:
+      {hasCap; hasTall; hasDesc}
+    else:
+      ch = string-char-at(s, i)
+      cp = string-to-code-point(ch)
+      isCap = ((cp >= 65) and (cp <= 90)) or ((cp >= 48) and (cp <= 57))
+      isTall = (ch == "b") or (ch == "d") or (ch == "f") or (ch == "h") or (ch == "k") or (ch == "l") or (ch == "t")
+      isDesc = (ch == "g") or (ch == "j") or (ch == "p") or (ch == "q") or (ch == "y")
+      loop(i + 1, hasCap or isCap, hasTall or isTall, hasDesc or isDesc)
+    end
+  end
+  loop(0, false, false, false)
+end
+
 fun text-font(s :: String, size :: Number, col :: ImageColor, face :: String, family :: ImageFontFamily, style :: ImageFontStyle, weight :: ImageFontWeight, underline :: Boolean) -> Image:
   sz = check-non-neg(size, "text-font")
-  w = num-max(1, num-ceiling(string-length(s) * sz * 0.6))
-  h = num-max(1, num-ceiling(sz * 1.2))
-  base = num-ceiling(sz * 0.95)
+  m = text-char-metrics(s)
+  ascent =
+    if s == "":
+      0
+    else if m.{0}:
+      sz * 0.73
+    else if m.{1}:
+      sz * 0.69
+    else:
+      sz * 0.52
+    end
+  descent = if m.{2}: sz * 0.17 else: 0 end
+  w = if (s == "") or (sz <= 0): 0 else: num-max(1, num-round(string-length(s) * sz * 0.55)) end
+  h = if (s == "") or (sz <= 0): 0 else: num-max(1, num-round(ascent + descent)) end
+  base = if (s == "") or (sz <= 0): 0 else: num-round(ascent) end
   famStr = normalize-font-family(family)
   effFace = if face == "": famStr else: face end
   img-text(w, h, w / 2, h / 2, base, s, sz, coerce-color(col), effFace, famStr, normalize-font-style(style), normalize-font-weight(weight), underline)
@@ -608,6 +634,13 @@ fun overlay-list(imgs :: List<Image>) -> Image:
   end
 end
 
+fun overlay-align-list(xp :: ImageXPlace, yp :: ImageYPlace, imgs :: List<Image>) -> Image:
+  cases (List<Image>) imgs:
+    | empty => empty-image
+    | link(fst, rst) => fold(lam(acc :: Image, im :: Image) -> Image: overlay-align(xp, yp, acc, im) end, fst, rst)
+  end
+end
+
 fun underlay(img1 :: Image, img2 :: Image) -> Image:
   overlay(img2, img1)
 end
@@ -626,6 +659,20 @@ end
 
 fun underlay-align-offset(xp :: ImageXPlace, yp :: ImageYPlace, img1 :: Image, dx :: Number, dy :: Number, img2 :: Image) -> Image:
   overlay-align-offset(xp, yp, img2, 0 - dx, 0 - dy, img1)
+end
+
+fun underlay-list(imgs :: List<Image>) -> Image:
+  cases (List<Image>) imgs:
+    | empty => empty-image
+    | link(fst, rst) => fold(lam(acc :: Image, im :: Image) -> Image: underlay(acc, im) end, fst, rst)
+  end
+end
+
+fun underlay-align-list(xp :: ImageXPlace, yp :: ImageYPlace, imgs :: List<Image>) -> Image:
+  cases (List<Image>) imgs:
+    | empty => empty-image
+    | link(fst, rst) => fold(lam(acc :: Image, im :: Image) -> Image: underlay-align(xp, yp, acc, im) end, fst, rst)
+  end
 end
 
 fun beside-align(yp :: ImageYPlace, img1 :: Image, img2 :: Image) -> Image:
@@ -660,6 +707,13 @@ fun beside-list(imgs :: List<Image>) -> Image:
   cases (List<Image>) imgs:
     | empty => empty-image
     | link(fst, rst) => fold(beside, fst, rst)
+  end
+end
+
+fun beside-align-list(yp :: ImageYPlace, imgs :: List<Image>) -> Image:
+  cases (List<Image>) imgs:
+    | empty => empty-image
+    | link(fst, rst) => fold(lam(acc :: Image, im :: Image) -> Image: beside-align(yp, acc, im) end, fst, rst)
   end
 end
 
@@ -703,6 +757,27 @@ end
 
 fun below-align(xp :: ImageXPlace, img1 :: Image, img2 :: Image) -> Image:
   above-align(xp, img2, img1)
+end
+
+fun above-align-list(xp :: ImageXPlace, imgs :: List<Image>) -> Image:
+  cases (List<Image>) imgs:
+    | empty => empty-image
+    | link(fst, rst) => fold(lam(acc :: Image, im :: Image) -> Image: above-align(xp, acc, im) end, fst, rst)
+  end
+end
+
+fun below-list(imgs :: List<Image>) -> Image:
+  cases (List<Image>) imgs:
+    | empty => empty-image
+    | link(fst, rst) => fold(below, fst, rst)
+  end
+end
+
+fun below-align-list(xp :: ImageXPlace, imgs :: List<Image>) -> Image:
+  cases (List<Image>) imgs:
+    | empty => empty-image
+    | link(fst, rst) => fold(lam(acc :: Image, im :: Image) -> Image: below-align(xp, acc, im) end, fst, rst)
+  end
 end
 
 fun empty-color-scene(width :: Number, height :: Number, col :: ImageColor) -> Image:
@@ -799,8 +874,46 @@ fun crop(x :: Number, y :: Number, width :: Number, height :: Number, img :: Ima
   img-crop(cw, ch, cw / 2, ch / 2, x, y, cw, ch, img)
 end
 
+fun pixel-alpha(c :: Color) -> Number:
+  cases (Color) c:
+    | color(_, _, _, a) => a
+  end
+end
+
 fun trim-image(img :: Image) -> Image:
-  img
+  w = num-floor(image-width(img))
+  h = num-floor(image-height(img))
+  if (w <= 0) or (h <= 0):
+    empty-image
+  else:
+    fun scan-y(py :: Number, minX :: Number, minY :: Number, maxX :: Number, maxY :: Number) -> {Number; Number; Number; Number}:
+      if py >= h:
+        {minX; minY; maxX; maxY}
+      else:
+        fun scan-x(px :: Number, mnx :: Number, mny :: Number, mxx :: Number, mxy :: Number) -> {Number; Number; Number; Number}:
+          if px >= w:
+            {mnx; mny; mxx; mxy}
+          else:
+            if pixel-alpha(sample-image-pixel(img, px, py)) > 0:
+              scan-x(px + 1, num-min(mnx, px), num-min(mny, py), num-max(mxx, px), num-max(mxy, py))
+            else:
+              scan-x(px + 1, mnx, mny, mxx, mxy)
+            end
+          end
+        end
+        nb = scan-x(0, minX, minY, maxX, maxY)
+        scan-y(py + 1, nb.{0}, nb.{1}, nb.{2}, nb.{3})
+      end
+    end
+    b = scan-y(0, w, h, -1, -1)
+    if b.{2} < 0:
+      empty-image
+    else if (b.{0} == 0) and (b.{1} == 0) and (b.{2} == (w - 1)) and (b.{3} == (h - 1)):
+      img
+    else:
+      crop(b.{0}, b.{1}, (b.{2} - b.{0}) + 1, (b.{3} - b.{1}) + 1, img)
+    end
+  end
 end
 
 fun frame(img :: Image) -> Image:
@@ -849,8 +962,16 @@ end
 fun color-list-to-image(colors :: List<Color>, width :: Number, height :: Number, pinholeX :: Number, pinholeY :: Number) -> Image:
   w = check-non-neg(width, "color-list-to-image")
   h = check-non-neg(height, "color-list-to-image")
-  packed = A.raw-array-from-list(colors.map(pack-color-int))
-  img-bitmap(w, h, pinholeX, pinholeY, packed)
+  if not(num-is-integer(w)) or num-is-roughnum(w) or not(num-is-integer(h)) or num-is-roughnum(h):
+    raise("color-list-to-image: width and height must be exact integers")
+  else if colors.length() <> (w * h):
+    raise("color-list-to-image: color list length does not match width * height")
+  else if (w == 0) or (h == 0):
+    img-empty
+  else:
+    packed = A.raw-array-from-list(colors.map(pack-color-int))
+    img-bitmap(w, h, pinholeX, pinholeY, packed)
+  end
 end
 
 fun color-list-to-bitmap(colors :: List<Color>, width :: Number, height :: Number) -> Image:
@@ -968,7 +1089,7 @@ fun sample-image-pixel(img :: Image, x :: Number, y :: Number) -> Color:
           transparent
         end
       | img-polygon(_, _, _, _, pts, mode, alpha, c) =>
-        if point-in-poly(cx, cy, pts):
+        if point-in-poly(x + 0.499999, y + 0.499999, pts):
           scale-color-alpha(c, alpha)
         else:
           transparent
@@ -1107,35 +1228,10 @@ fun images-equal(img1 :: Image, img2 :: Image) -> Boolean:
   h2 = num-round(image-height(img2))
   if (w1 <> w2) or (h1 <> h2):
     false
-  else if equal-now(img1, img2) or (w1 <= 0) or (h1 <= 0):
+  else if (w1 <= 0) or (h1 <= 0):
     true
   else:
-    area = w1 * h1
-    stride = if area <= 256: 1 else: num-max(1, num-ceiling(num-sqrt(area / 144))) end
-    fun eq-y(py :: Number) -> Boolean:
-      if py >= h1:
-        true
-      else:
-        fun eq-x(px :: Number) -> Boolean:
-          if px >= w1:
-            true
-          else:
-            d = pixel-color-diff(sample-image-pixel(img1, px, py), sample-image-pixel(img2, px, py))
-            if d > 1:
-              false
-            else:
-              eq-x(px + stride)
-            end
-          end
-        end
-        if eq-x(0):
-          eq-y(py + stride)
-        else:
-          false
-        end
-      end
-    end
-    eq-y(0)
+    equal-now(img1, img2)
   end
 end
 

@@ -5,6 +5,7 @@ export * from './types';
 export * from './builtins';
 export * from './stdlib';
 export * from './resource-loader';
+export * from './module-loader';
 export * from './parse';
 export * from './infer';
 export * from './codegen';

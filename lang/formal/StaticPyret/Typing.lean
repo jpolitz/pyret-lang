@@ -909,6 +909,10 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
       freeFrom tvars ΓK.length ΓR.length T = true →
       ContextualSub ΓK ΓR S T →
       HasType Δ D ST tvars ΓK ΓR Γ (.sub e T) T
+  | t_tryCatch {tvars ΓK ΓR Γ body handler T} :
+      HasType Δ D ST tvars ΓK ΓR Γ body T →
+      HasType Δ D ST tvars ΓK ΓR Γ handler (.arrow [.str, .top] T) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tryCatch body handler) T
   | t_raise {tvars ΓK ΓR Γ e} :
       HasType Δ D ST tvars ΓK ΓR Γ e .top →
       HasType Δ D ST tvars ΓK ΓR Γ (.raise e) .bot
@@ -2004,6 +2008,7 @@ theorem hasType_freeFrom {Δ : Adts} {D : Defs} {ST : StoreTy} :
     (fun _ _ _ _ iht _ hfΓ => iht hfΓ)
     (fun _ _ _ ih2 hfΓ => ih2 hfΓ)
     (fun _ hft _ _ _ => hft)
+    (fun _ _ ihb _ hfΓ => ihb hfΓ)
     (fun _ _ _ => rfl)
     (fun _ hft _ _ _ => hft)
     (fun _ => rfl)
@@ -2118,6 +2123,7 @@ theorem hasType_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
   case t_if => intro _ _ _ _ _ _ _ _ _ _ _ ih1 ih2 ih3; exact .t_if ih1 ih2 ih3
   case t_seq => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_seq ih1 ih2
   case t_sub => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_sub ih h1 h2
+  case t_tryCatch => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tryCatch ih1 ih2
   case t_raise => intro _ _ _ _ _ _ ih; exact .t_raise ih
   case t_subsumption => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_subsumption ih h1 h2
   case nil => intros; exact .nil

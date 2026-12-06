@@ -185,6 +185,8 @@ export type BuiltinEntry =
   | { readonly kind: 'prim'; readonly prim: PrimName; readonly sig: PrimSig }
   | { readonly kind: 'within'; readonly prim3: PrimName; readonly elemTy: Ty }
   | { readonly kind: 'poly-store'; readonly op: PolyStoreOp }
+  | { readonly kind: 'try-catch' }
+  | { readonly kind: 'table-empty-from-row' }
   | { readonly kind: 'raise' }
   | { readonly kind: 'print' }
   | { readonly kind: 'negate' };
@@ -226,6 +228,8 @@ const BASE_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, Builtin
   ['raw-array-get', { kind: 'poly-store', op: 'raw-array-get' }],
   ['raw-array-set', { kind: 'poly-store', op: 'raw-array-set' }],
   ['raw-array-length', { kind: 'poly-store', op: 'raw-array-length' }],
+  ['prim-try-catch', { kind: 'try-catch' }],
+  ['prim-table-empty-from-row', { kind: 'table-empty-from-row' }],
   ['prim-time-now', p('time-now')],
   ['prim-io-input', p('io-input')],
   ['prim-io-prompt', p('io-prompt')],
@@ -572,8 +576,48 @@ export function elaborateBuiltinValue(entry: BuiltinEntry, loc: Loc): { expr: Ex
             ty: tyForall(tyArrow([tyRawArray(a)], tyNum)),
           };
       }
+      break;
+    }
+    case 'try-catch': {
+      const a = tyVar(0);
+      return {
+        expr: {
+          tag: 'ty-lam',
+          body: {
+            tag: 'lam',
+            params: [tyArrow([], a), tyArrow([tyStr, tyTop], a)],
+            body: {
+              tag: 'try-catch',
+              body: { tag: 'app', fn: { tag: 'bvar', idx: 0, loc }, args: [], loc },
+              handler: { tag: 'bvar', idx: 1, loc },
+              loc,
+            },
+            loc,
+          },
+          loc,
+        },
+        ty: tyForall(tyArrow([tyArrow([], a), tyArrow([tyStr, tyTop], a)], a)),
+      };
+    }
+    case 'table-empty-from-row': {
+      const rSchema = { entries: [], tail: { tag: 'rvar' as const, idx: 0 }, ordered: false };
+      return {
+        expr: {
+          tag: 'row-lam',
+          avoid: [],
+          body: {
+            tag: 'lam',
+            params: [tyRow(rSchema)],
+            body: { tag: 'table-empty-from-row', row: { tag: 'bvar', idx: 0, loc }, loc },
+            loc,
+          },
+          loc,
+        },
+        ty: { tag: 'forall-row', avoid: [], body: tyArrow([tyRow(rSchema)], tyTable(rSchema)) },
+      };
     }
   }
+  throw new Error('Unhandled builtin entry');
 }
 
 export const BUILTIN_TYPE_NAMES: ReadonlyMap<string, Ty> = new Map<string, Ty>([

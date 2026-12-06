@@ -268,6 +268,7 @@ export type Expr =
   | { readonly tag: 'if'; readonly cond: Expr; readonly thenBranch: Expr; readonly elseBranch: Expr; readonly loc?: Loc }
   | { readonly tag: 'seq'; readonly first: Expr; readonly second: Expr; readonly loc?: Loc }
   | { readonly tag: 'sub'; readonly expr: Expr; readonly ty: Ty; readonly loc?: Loc }
+  | { readonly tag: 'try-catch'; readonly body: Expr; readonly handler: Expr; readonly loc?: Loc }
   | { readonly tag: 'raise'; readonly expr: Expr; readonly loc?: Loc };
 
 export interface DefEntry {

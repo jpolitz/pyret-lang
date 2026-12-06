@@ -187,6 +187,15 @@ fun build-loader(
       List<List<DS.CellContent<Any>>>;
       Option<List<String>>
     }:
+      _ = cases(Option<List<String>>) orig-hdrs:
+        | none => nothing
+        | some(actual-hdrs) =>
+          if actual-hdrs.length() <> headers.length():
+            raise("Header row length mismatch: expected " + headers.join-str(",") + " but got " + actual-hdrs.join-str(","))
+          else:
+            nothing
+          end
+      end
       sd = SD.make-mutable-string-dict()
       _ = for each(s :: DS.DataSourceLoaderOption<Any, Any> from sanis):
         cases(DS.DataSourceLoaderOption<Any, Any>) s:
@@ -235,14 +244,21 @@ fun csv-table-str(csv :: String, opts :: {}) -> TableLoader:
 end
 
 fun csv-table-file(path :: String, opts :: {}) -> TableLoader:
-  if prim-fs-exists(path):
+  if string-contains(path, "://"):
+    raise("csv-table-file should be given the path to a file, not a url. Did you mean to use csv-table-url instead?")
+  else if prim-fs-exists(path):
     contents = prim-fs-read-file(path)
     csv-table-str(contents, opts)
   else:
-    if string-contains(path, "://"):
-      raise("csv-table-file should be given the path to a file, not a url.")
-    else:
-      raise("csv-table-file given path to a file that doesn't exist: " + path)
-    end
+    raise("csv-table-file given path to a file that doesn't exist: " + path)
+  end
+end
+
+fun csv-table-url(url :: String, opts :: {}) -> TableLoader:
+  if not(string-contains(url, "://")):
+    raise("csv-table-url should be given a url, including the part at the beginning with ://. Did you mean to use csv-table-file instead?")
+  else:
+    contents = prim-fs-read-file("__pyret_fetch_url__:" + url)
+    csv-table-str(contents, opts)
   end
 end

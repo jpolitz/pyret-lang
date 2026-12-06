@@ -9,21 +9,21 @@ namespace StaticPyret
 inductive ArgStepResult where
   | allVals : ArgStepResult
   | stepped : Store → Nat → List Expr → Expr → List Expr → ArgStepResult
-  | errored : Store → Nat → DynErr → ArgStepResult
+  | errored : Store → Nat → DynErr → Option Expr → ArgStepResult
   | stuck   : ArgStepResult
   deriving Repr, BEq, Inhabited
 
 inductive FieldStepResult where
   | allVals : FieldStepResult
   | stepped : Store → Nat → List (String × Expr) → String → Expr → List (String × Expr) → FieldStepResult
-  | errored : Store → Nat → DynErr → FieldStepResult
+  | errored : Store → Nat → DynErr → Option Expr → FieldStepResult
   | stuck   : FieldStepResult
   deriving Repr, BEq, Inhabited
 
 inductive RowStepResult where
   | allVals : RowStepResult
   | stepped : Store → Nat → List (List Expr) → List Expr → Expr → List Expr → List (List Expr) → RowStepResult
-  | errored : Store → Nat → DynErr → RowStepResult
+  | errored : Store → Nat → DynErr → Option Expr → RowStepResult
   | stuck   : RowStepResult
   deriving Repr, BEq, Inhabited
 
@@ -48,7 +48,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc e with
       | some (σ', alloc', .step e') => some (σ', alloc', .step (.fold muTy e'))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .unfold e =>
     if isVal e then
@@ -59,7 +59,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc e with
       | some (σ', alloc', .step e') => some (σ', alloc', .step (.unfold e'))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .tyApp e argTy =>
     if isVal e then
@@ -76,7 +76,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc e with
       | some (σ', alloc', .step e') => some (σ', alloc', .step (.tyApp e' argTy))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .keyApp e k =>
     if isVal e then
@@ -93,7 +93,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc e with
       | some (σ', alloc', .step e') => some (σ', alloc', .step (.keyApp e' k))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .rowApp e sch =>
     if isVal e then
@@ -110,7 +110,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc e with
       | some (σ', alloc', .step e') => some (σ', alloc', .step (.rowApp e' sch))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .tuple optId es =>
     match stepArgList Δ D σ alloc es with
@@ -119,7 +119,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
       | none => some (σ, alloc + 1, .step (.tuple (some alloc) es))
       | some _ => none
     | .stepped σ' alloc' vs e' rest => some (σ', alloc', .step (.tuple optId (vs ++ e' :: rest)))
-    | .errored σ' alloc' err => some (σ', alloc', .err err)
+    | .errored σ' alloc' err optV => some (σ', alloc', .err err optV)
     | .stuck => none
   | .tupleGet e idx =>
     if isVal e then
@@ -134,7 +134,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc e with
       | some (σ', alloc', .step e') => some (σ', alloc', .step (.tupleGet e' idx))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .record optId fs =>
     match stepFieldList Δ D σ alloc fs with
@@ -143,7 +143,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
       | none => some (σ, alloc + 1, .step (.record (some alloc) fs))
       | some _ => none
     | .stepped σ' alloc' vfs k e' rest => some (σ', alloc', .step (.record optId (vfs ++ (k, e') :: rest)))
-    | .errored σ' alloc' err => some (σ', alloc', .err err)
+    | .errored σ' alloc' err optV => some (σ', alloc', .err err optV)
     | .stuck => none
   | .recExtend base updates =>
     if isVal base then
@@ -157,12 +157,12 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
         | _ => none
       | .stepped σ' alloc' uvs k e' rest =>
         some (σ', alloc', .step (.recExtend base (uvs ++ (k, e') :: rest)))
-      | .errored σ' alloc' err => some (σ', alloc', .err err)
+      | .errored σ' alloc' err optV => some (σ', alloc', .err err optV)
       | .stuck => none
     else
       match stepFn Δ D σ alloc base with
       | some (σ', alloc', .step base') => some (σ', alloc', .step (.recExtend base' updates))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .getField e k =>
     if isVal e then
@@ -173,13 +173,13 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
           | some (.methVal selfTy ps body) =>
             some (σ, alloc, .step (bindMethodSelf Δ D (.record (some id) vfs) selfTy ps body))
           | some fv => some (σ, alloc, .step fv)
-          | none => some (σ, alloc, .err .fieldNotFound)
+          | none => some (σ, alloc, .err .fieldNotFound none)
         else none
       | _ => none
     else
       match stepFn Δ D σ alloc e with
       | some (σ', alloc', .step e') => some (σ', alloc', .step (.getField e' k))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .rowLit optId fs =>
     match stepFieldList Δ D σ alloc fs with
@@ -188,7 +188,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
       | none => some (σ, alloc + 1, .step (.rowLit (some alloc) fs))
       | some _ => none
     | .stepped σ' alloc' vfs k e' rest => some (σ', alloc', .step (.rowLit optId (vfs ++ (k, e') :: rest)))
-    | .errored σ' alloc' err => some (σ', alloc', .err err)
+    | .errored σ' alloc' err optV => some (σ', alloc', .err err optV)
     | .stuck => none
   | .rowLit1 col val =>
     if isVal col then
@@ -199,12 +199,12 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
       else
         match stepFn Δ D σ alloc val with
         | some (σ', alloc', .step val') => some (σ', alloc', .step (.rowLit1 col val'))
-        | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+        | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
         | none => none
     else
       match stepFn Δ D σ alloc col with
       | some (σ', alloc', .step col') => some (σ', alloc', .step (.rowLit1 col' val))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .rowGet row col =>
     if isVal row then
@@ -214,18 +214,18 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
           if isValFields vfs then
             match lookupFieldExpr vfs k with
             | some fv => some (σ, alloc, .step fv)
-            | none => some (σ, alloc, .err .fieldNotFound)
+            | none => some (σ, alloc, .err .fieldNotFound none)
           else none
         | _, _ => none
       else
         match stepFn Δ D σ alloc col with
         | some (σ', alloc', .step col') => some (σ', alloc', .step (.rowGet row col'))
-        | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+        | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
         | none => none
     else
       match stepFn Δ D σ alloc row with
       | some (σ', alloc', .step row') => some (σ', alloc', .step (.rowGet row' col))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .rowHas row col =>
     if isVal row then
@@ -239,12 +239,12 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
       else
         match stepFn Δ D σ alloc col with
         | some (σ', alloc', .step col') => some (σ', alloc', .step (.rowHas row col'))
-        | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+        | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
         | none => none
     else
       match stepFn Δ D σ alloc row with
       | some (σ', alloc', .step row') => some (σ', alloc', .step (.rowHas row' col))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .rowColCount row =>
     if isVal row then
@@ -257,7 +257,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc row with
       | some (σ', alloc', .step row') => some (σ', alloc', .step (.rowColCount row'))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .rowColNameN row idx =>
     if isVal row then
@@ -267,18 +267,18 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
           if isValFields vfs then
             match evalRowColNameN vfs nv with
             | .ok c => some (σ, alloc, .step (.lit (.str c)))
-            | .error err => some (σ, alloc, .err err)
+            | .error err => some (σ, alloc, .err err none)
           else none
         | _, _ => none
       else
         match stepFn Δ D σ alloc idx with
         | some (σ', alloc', .step idx') => some (σ', alloc', .step (.rowColNameN row idx'))
-        | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+        | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
         | none => none
     else
       match stepFn Δ D σ alloc row with
       | some (σ', alloc', .step row') => some (σ', alloc', .step (.rowColNameN row' idx))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .tableLit optId cols hintTys rows =>
     match stepRowList Δ D σ alloc rows with
@@ -288,7 +288,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
       | some _ => none
     | .stepped σ' alloc' vrows vs e' restCells restRows =>
       some (σ', alloc', .step (.tableLit optId cols hintTys (vrows ++ (vs ++ e' :: restCells) :: restRows)))
-    | .errored σ' alloc' err => some (σ', alloc', .err err)
+    | .errored σ' alloc' err optV => some (σ', alloc', .err err optV)
     | .stuck => none
   | .tableEmpty1 col valTy =>
     if isVal col then
@@ -298,7 +298,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc col with
       | some (σ', alloc', .step col') => some (σ', alloc', .step (.tableEmpty1 col' valTy))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .tableEmptyFromRow row =>
     if isVal row then
@@ -311,7 +311,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc row with
       | some (σ', alloc', .step row') => some (σ', alloc', .step (.tableEmptyFromRow row'))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .tableLen tbl =>
     if isVal tbl then
@@ -324,7 +324,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc tbl with
       | some (σ', alloc', .step tbl') => some (σ', alloc', .step (.tableLen tbl'))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .tableColCount tbl =>
     if isVal tbl then
@@ -337,7 +337,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc tbl with
       | some (σ', alloc', .step tbl') => some (σ', alloc', .step (.tableColCount tbl'))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .tableColNameN tbl idx =>
     if isVal tbl then
@@ -347,18 +347,18 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
           if isValRows rows then
             match evalTableColNameN cols nv with
             | .ok c => some (σ, alloc, .step (.lit (.str c)))
-            | .error err => some (σ, alloc, .err err)
+            | .error err => some (σ, alloc, .err err none)
           else none
         | _, _ => none
       else
         match stepFn Δ D σ alloc idx with
         | some (σ', alloc', .step idx') => some (σ', alloc', .step (.tableColNameN tbl idx'))
-        | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+        | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
         | none => none
     else
       match stepFn Δ D σ alloc tbl with
       | some (σ', alloc', .step tbl') => some (σ', alloc', .step (.tableColNameN tbl' idx))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .tableRowN tbl idx =>
     if isVal tbl then
@@ -368,18 +368,18 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
           if isValRows rows then
             match evalTableRowN cols rows nv with
             | .ok outFs => some (σ, alloc + 1, .step (.rowLit (some alloc) outFs))
-            | .error err => some (σ, alloc, .err err)
+            | .error err => some (σ, alloc, .err err none)
           else none
         | _, _ => none
       else
         match stepFn Δ D σ alloc idx with
         | some (σ', alloc', .step idx') => some (σ', alloc', .step (.tableRowN tbl idx'))
-        | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+        | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
         | none => none
     else
       match stepFn Δ D σ alloc tbl with
       | some (σ', alloc', .step tbl') => some (σ', alloc', .step (.tableRowN tbl' idx))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .tableCell tbl rowIdx col =>
     if isVal tbl then
@@ -390,23 +390,23 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
             if isValRows rows then
               match evalTableCell cols rows nv k with
               | .ok cell => some (σ, alloc, .step cell)
-              | .error err => some (σ, alloc, .err err)
+              | .error err => some (σ, alloc, .err err none)
             else none
           | _, _, _ => none
         else
           match stepFn Δ D σ alloc col with
           | some (σ', alloc', .step col') => some (σ', alloc', .step (.tableCell tbl rowIdx col'))
-          | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+          | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
           | none => none
       else
         match stepFn Δ D σ alloc rowIdx with
         | some (σ', alloc', .step rowIdx') => some (σ', alloc', .step (.tableCell tbl rowIdx' col))
-        | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+        | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
         | none => none
     else
       match stepFn Δ D σ alloc tbl with
       | some (σ', alloc', .step tbl') => some (σ', alloc', .step (.tableCell tbl' rowIdx col))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .tableCellIndex tbl rowIdx colIdx =>
     if isVal tbl then
@@ -417,23 +417,23 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
             if isValRows rows then
               match evalTableCellIndex cols rows rnv cnv with
               | .ok cell => some (σ, alloc, .step cell)
-              | .error err => some (σ, alloc, .err err)
+              | .error err => some (σ, alloc, .err err none)
             else none
           | _, _, _ => none
         else
           match stepFn Δ D σ alloc colIdx with
           | some (σ', alloc', .step colIdx') => some (σ', alloc', .step (.tableCellIndex tbl rowIdx colIdx'))
-          | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+          | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
           | none => none
       else
         match stepFn Δ D σ alloc rowIdx with
         | some (σ', alloc', .step rowIdx') => some (σ', alloc', .step (.tableCellIndex tbl rowIdx' colIdx))
-        | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+        | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
         | none => none
     else
       match stepFn Δ D σ alloc tbl with
       | some (σ', alloc', .step tbl') => some (σ', alloc', .step (.tableCellIndex tbl' rowIdx colIdx))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .tableRow tbl args =>
     if isVal tbl then
@@ -444,16 +444,16 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
           if isValRows rows then
             match evalTableRow cols args with
             | .ok outFs => some (σ, alloc + 1, .step (.rowLit (some alloc) outFs))
-            | .error err => some (σ, alloc, .err err)
+            | .error err => some (σ, alloc, .err err none)
           else none
         | _ => none
       | .stepped σ' alloc' vs e' rest => some (σ', alloc', .step (.tableRow tbl (vs ++ e' :: rest)))
-      | .errored σ' alloc' err => some (σ', alloc', .err err)
+      | .errored σ' alloc' err optV => some (σ', alloc', .err err optV)
       | .stuck => none
     else
       match stepFn Δ D σ alloc tbl with
       | some (σ', alloc', .step tbl') => some (σ', alloc', .step (.tableRow tbl' args))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .tableEmpty tbl =>
     if isVal tbl then
@@ -466,7 +466,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc tbl with
       | some (σ', alloc', .step tbl') => some (σ', alloc', .step (.tableEmpty tbl'))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .tableAddRow tbl row =>
     if isVal tbl then
@@ -476,18 +476,18 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
           if isValRows rows && isValFields vfs then
             match evalTableAddRow cols rows vfs with
             | .ok outRows => some (σ, alloc + 1, .step (.tableLit (some alloc) cols hintTys outRows))
-            | .error err => some (σ, alloc, .err err)
+            | .error err => some (σ, alloc, .err err none)
           else none
         | _, _ => none
       else
         match stepFn Δ D σ alloc row with
         | some (σ', alloc', .step row') => some (σ', alloc', .step (.tableAddRow tbl row'))
-        | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+        | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
         | none => none
     else
       match stepFn Δ D σ alloc tbl with
       | some (σ', alloc', .step tbl') => some (σ', alloc', .step (.tableAddRow tbl' row))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .tableStack t1 t2 =>
     if isVal t1 then
@@ -497,18 +497,18 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
           if isValRows rows1 && isValRows rows2 then
             match evalTableStack cols1 rows1 cols2 rows2 with
             | .ok outRows => some (σ, alloc + 1, .step (.tableLit (some alloc) cols1 hint1 outRows))
-            | .error err => some (σ, alloc, .err err)
+            | .error err => some (σ, alloc, .err err none)
           else none
         | _, _ => none
       else
         match stepFn Δ D σ alloc t2 with
         | some (σ', alloc', .step t2') => some (σ', alloc', .step (.tableStack t1 t2'))
-        | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+        | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
         | none => none
     else
       match stepFn Δ D σ alloc t1 with
       | some (σ', alloc', .step t1') => some (σ', alloc', .step (.tableStack t1' t2))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .tableHConcat t1 t2 =>
     if isVal t1 then
@@ -519,18 +519,18 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
             match evalTableHConcat cols1 rows1 cols2 rows2 with
             | .ok outRows =>
               some (σ, alloc + 1, .step (.tableLit (some alloc) (cols1 ++ cols2) (hint1 ++ hint2) outRows))
-            | .error err => some (σ, alloc, .err err)
+            | .error err => some (σ, alloc, .err err none)
           else none
         | _, _ => none
       else
         match stepFn Δ D σ alloc t2 with
         | some (σ', alloc', .step t2') => some (σ', alloc', .step (.tableHConcat t1 t2'))
-        | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+        | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
         | none => none
     else
       match stepFn Δ D σ alloc t1 with
       | some (σ', alloc', .step t1') => some (σ', alloc', .step (.tableHConcat t1' t2))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .tableReplaceCol tbl col valsTbl =>
     if isVal tbl then
@@ -541,23 +541,23 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
             if isValRows rows && isValRows vRows then
               match evalTableReplaceCol cols rows k vCols vRows with
               | .ok outRows => some (σ, alloc + 1, .step (.tableLit (some alloc) cols hintTys outRows))
-              | .error err => some (σ, alloc, .err err)
+              | .error err => some (σ, alloc, .err err none)
             else none
           | _, _, _ => none
         else
           match stepFn Δ D σ alloc valsTbl with
           | some (σ', alloc', .step valsTbl') => some (σ', alloc', .step (.tableReplaceCol tbl col valsTbl'))
-          | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+          | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
           | none => none
       else
         match stepFn Δ D σ alloc col with
         | some (σ', alloc', .step col') => some (σ', alloc', .step (.tableReplaceCol tbl col' valsTbl))
-        | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+        | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
         | none => none
     else
       match stepFn Δ D σ alloc tbl with
       | some (σ', alloc', .step tbl') => some (σ', alloc', .step (.tableReplaceCol tbl' col valsTbl))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .tableDrop tbl col =>
     if isVal tbl then
@@ -568,18 +568,18 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
             match evalTableDrop cols hintTys rows k with
             | .ok (outCols, outHints, outRows) =>
               some (σ, alloc + 1, .step (.tableLit (some alloc) outCols outHints outRows))
-            | .error err => some (σ, alloc, .err err)
+            | .error err => some (σ, alloc, .err err none)
           else none
         | _, _ => none
       else
         match stepFn Δ D σ alloc col with
         | some (σ', alloc', .step col') => some (σ', alloc', .step (.tableDrop tbl col'))
-        | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+        | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
         | none => none
     else
       match stepFn Δ D σ alloc tbl with
       | some (σ', alloc', .step tbl') => some (σ', alloc', .step (.tableDrop tbl' col))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .tableRename tbl oldCol newCol =>
     if isVal tbl then
@@ -590,23 +590,23 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
             if isValRows rows then
               match evalTableRename cols kOld kNew with
               | .ok outCols => some (σ, alloc + 1, .step (.tableLit (some alloc) outCols hintTys rows))
-              | .error err => some (σ, alloc, .err err)
+              | .error err => some (σ, alloc, .err err none)
             else none
           | _, _, _ => none
         else
           match stepFn Δ D σ alloc newCol with
           | some (σ', alloc', .step newCol') => some (σ', alloc', .step (.tableRename tbl oldCol newCol'))
-          | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+          | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
           | none => none
       else
         match stepFn Δ D σ alloc oldCol with
         | some (σ', alloc', .step oldCol') => some (σ', alloc', .step (.tableRename tbl oldCol' newCol))
-        | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+        | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
         | none => none
     else
       match stepFn Δ D σ alloc tbl with
       | some (σ', alloc', .step tbl') => some (σ', alloc', .step (.tableRename tbl' oldCol newCol))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .tableSelect tbl colsExprs =>
     if isVal tbl then
@@ -618,16 +618,16 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
             match evalTableSelect cols rows colsExprs with
             | .ok (outCols, outRows) =>
               some (σ, alloc + 1, .step (.tableLit (some alloc) outCols (List.replicate outCols.length .top) outRows))
-            | .error err => some (σ, alloc, .err err)
+            | .error err => some (σ, alloc, .err err none)
           else none
         | _ => none
       | .stepped σ' alloc' vs e' rest => some (σ', alloc', .step (.tableSelect tbl (vs ++ e' :: rest)))
-      | .errored σ' alloc' err => some (σ', alloc', .err err)
+      | .errored σ' alloc' err optV => some (σ', alloc', .err err optV)
       | .stuck => none
     else
       match stepFn Δ D σ alloc tbl with
       | some (σ', alloc', .step tbl') => some (σ', alloc', .step (.tableSelect tbl' colsExprs))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .refVal _ => none
   | .allocRef ty init =>
@@ -636,7 +636,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc init with
       | some (σ', alloc', .step init') => some (σ', alloc', .step (.allocRef ty init'))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .allocUninit _ =>
     some (σ ++ [.refCell none], alloc, .step (.refVal σ.length))
@@ -646,13 +646,13 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
       | .refVal loc =>
         match σ[loc]? with
         | some (.refCell (some v)) => some (σ, alloc, .step v)
-        | some (.refCell none) => some (σ, alloc, .err .uninitialized)
+        | some (.refCell none) => some (σ, alloc, .err .uninitialized none)
         | _ => none
       | _ => none
     else
       match stepFn Δ D σ alloc e with
       | some (σ', alloc', .step e') => some (σ', alloc', .step (.deref e'))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .setRef r val =>
     if isVal r then
@@ -667,12 +667,12 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
       else
         match stepFn Δ D σ alloc val with
         | some (σ', alloc', .step val') => some (σ', alloc', .step (.setRef r val'))
-        | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+        | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
         | none => none
     else
       match stepFn Δ D σ alloc r with
       | some (σ', alloc', .step r') => some (σ', alloc', .step (.setRef r' val))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .arrVal _ => none
   | .rawArrayLit elemTy elems =>
@@ -680,7 +680,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     | .allVals => some (σ ++ [.arrCell elems], alloc, .step (.arrVal σ.length))
     | .stepped σ' alloc' vs e' rest =>
       some (σ', alloc', .step (.rawArrayLit elemTy (vs ++ e' :: rest)))
-    | .errored σ' alloc' err => some (σ', alloc', .err err)
+    | .errored σ' alloc' err optV => some (σ', alloc', .err err optV)
     | .stuck => none
   | .rawArrayOf elemTy init count =>
     if isVal init then
@@ -690,17 +690,17 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
           match checkExactNonNegCount nv with
           | .ok cnt =>
             some (σ ++ [.arrCell (List.replicate cnt init)], alloc, .step (.arrVal σ.length))
-          | .error err => some (σ, alloc, .err err)
+          | .error err => some (σ, alloc, .err err none)
         | _ => none
       else
         match stepFn Δ D σ alloc count with
         | some (σ', alloc', .step count') => some (σ', alloc', .step (.rawArrayOf elemTy init count'))
-        | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+        | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
         | none => none
     else
       match stepFn Δ D σ alloc init with
       | some (σ', alloc', .step init') => some (σ', alloc', .step (.rawArrayOf elemTy init' count))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .rawArrayGet arr idx =>
     if isVal arr then
@@ -711,18 +711,18 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
           | some (.arrCell vs) =>
             match evalRawArrayGet vs nv with
             | .ok v => some (σ, alloc, .step v)
-            | .error err => some (σ, alloc, .err err)
+            | .error err => some (σ, alloc, .err err none)
           | _ => none
         | _, _ => none
       else
         match stepFn Δ D σ alloc idx with
         | some (σ', alloc', .step idx') => some (σ', alloc', .step (.rawArrayGet arr idx'))
-        | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+        | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
         | none => none
     else
       match stepFn Δ D σ alloc arr with
       | some (σ', alloc', .step arr') => some (σ', alloc', .step (.rawArrayGet arr' idx))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .rawArraySet arr idx val =>
     if isVal arr then
@@ -735,23 +735,23 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
               match checkExactIndex nv vs.length with
               | .ok i =>
                 some (σ.set loc (.arrCell (vs.set i val)), alloc, .step (.arrVal loc))
-              | .error err => some (σ, alloc, .err err)
+              | .error err => some (σ, alloc, .err err none)
             | _ => none
           | _, _ => none
         else
           match stepFn Δ D σ alloc val with
           | some (σ', alloc', .step val') => some (σ', alloc', .step (.rawArraySet arr idx val'))
-          | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+          | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
           | none => none
       else
         match stepFn Δ D σ alloc idx with
         | some (σ', alloc', .step idx') => some (σ', alloc', .step (.rawArraySet arr idx' val))
-        | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+        | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
         | none => none
     else
       match stepFn Δ D σ alloc arr with
       | some (σ', alloc', .step arr') => some (σ', alloc', .step (.rawArraySet arr' idx val))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .rawArrayLen arr =>
     if isVal arr then
@@ -765,7 +765,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc arr with
       | some (σ', alloc', .step arr') => some (σ', alloc', .step (.rawArrayLen arr'))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .adtCtor adtId varIdx tyArgs optId args =>
     match stepArgList Δ D σ alloc args with
@@ -775,7 +775,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
       | some _ => none
     | .stepped σ' alloc' vs e' rest =>
       some (σ', alloc', .step (.adtCtor adtId varIdx tyArgs optId (vs ++ e' :: rest)))
-    | .errored σ' alloc' err => some (σ', alloc', .err err)
+    | .errored σ' alloc' err optV => some (σ', alloc', .err err optV)
     | .stuck => none
   | .cases_ adtId tyArgs retTy scrut branches elseBr =>
     if isVal scrut then
@@ -794,7 +794,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
       match stepFn Δ D σ alloc scrut with
       | some (σ', alloc', .step scrut') =>
         some (σ', alloc', .step (.cases_ adtId tyArgs retTy scrut' branches elseBr))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .isAdt adtId e =>
     if isVal e then
@@ -802,7 +802,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc e with
       | some (σ', alloc', .step e') => some (σ', alloc', .step (.isAdt adtId e'))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .isVariant adtId varIdx e =>
     if isVal e then
@@ -810,7 +810,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc e with
       | some (σ', alloc', .step e') => some (σ', alloc', .step (.isVariant adtId varIdx e'))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .app fn args =>
     if isVal fn then
@@ -832,22 +832,22 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
           else none
         | _ => none
       | .stepped σ' alloc' vs e' rest => some (σ', alloc', .step (.app fn (vs ++ e' :: rest)))
-      | .errored σ' alloc' err => some (σ', alloc', .err err)
+      | .errored σ' alloc' err optV => some (σ', alloc', .err err optV)
       | .stuck => none
     else
       match stepFn Δ D σ alloc fn with
       | some (σ', alloc', .step fn') => some (σ', alloc', .step (.app fn' args))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .primApp p args =>
     match stepArgList Δ D σ alloc args with
     | .allVals =>
       match δ_step Δ σ p args with
       | some (.ok v') => some (σ, alloc, .step v')
-      | some (.error err) => some (σ, alloc, .err err)
+      | some (.error err) => some (σ, alloc, .err err none)
       | none => none
     | .stepped σ' alloc' vs e' rest => some (σ', alloc', .step (.primApp p (vs ++ e' :: rest)))
-    | .errored σ' alloc' err => some (σ', alloc', .err err)
+    | .errored σ' alloc' err optV => some (σ', alloc', .err err optV)
     | .stuck => none
   | .let_ ty val body =>
     if isVal val then
@@ -855,7 +855,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc val with
       | some (σ', alloc', .step val') => some (σ', alloc', .step (.let_ ty val' body))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .if_ cond tBr eBr =>
     if isVal cond then
@@ -866,7 +866,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc cond with
       | some (σ', alloc', .step cond') => some (σ', alloc', .step (.if_ cond' tBr eBr))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .seq e1 e2 =>
     if isVal e1 then
@@ -874,7 +874,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc e1 with
       | some (σ', alloc', .step e1') => some (σ', alloc', .step (.seq e1' e2))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
   | .sub e T =>
     if isVal e then
@@ -882,15 +882,28 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     else
       match stepFn Δ D σ alloc e with
       | some (σ', alloc', .step e') => some (σ', alloc', .step (.sub e' T))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
+      | none => none
+  | .tryCatch body handler =>
+    if isVal body then
+      some (σ, alloc, .step body)
+    else
+      match stepFn Δ D σ alloc body with
+      | some (σ', alloc', .step body') => some (σ', alloc', .step (.tryCatch body' handler))
+      | some (σ', alloc', .err err optV) =>
+        if err = .hostIO then
+          some (σ', alloc', .err .hostIO optV)
+        else
+          let payload := match optV with | some v => v | none => .lit (.str err.toWireName)
+          some (σ', alloc', .step (.app handler [.lit (.str err.toWireName), payload]))
       | none => none
   | .raise e =>
     if isVal e then
-      some (σ, alloc, .err .userRaise)
+      some (σ, alloc, .err .userRaise (some e))
     else
       match stepFn Δ D σ alloc e with
       | some (σ', alloc', .step e') => some (σ', alloc', .step (.raise e'))
-      | some (σ', alloc', .err err) => some (σ', alloc', .err err)
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
 
 def stepArgList (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : List Expr → ArgStepResult
@@ -900,12 +913,12 @@ def stepArgList (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : List Expr �
       match stepArgList Δ D σ alloc es with
       | .allVals => .allVals
       | .stepped σ' alloc' vs e' rest => .stepped σ' alloc' (e :: vs) e' rest
-      | .errored σ' alloc' err => .errored σ' alloc' err
+      | .errored σ' alloc' err optV => .errored σ' alloc' err optV
       | .stuck => .stuck
     else
       match stepFn Δ D σ alloc e with
       | some (σ', alloc', .step e') => .stepped σ' alloc' [] e' es
-      | some (σ', alloc', .err err) => .errored σ' alloc' err
+      | some (σ', alloc', .err err optV) => .errored σ' alloc' err optV
       | none => .stuck
 
 def stepFieldList (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : List (String × Expr) → FieldStepResult
@@ -915,12 +928,12 @@ def stepFieldList (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : List (Stri
       match stepFieldList Δ D σ alloc fs with
       | .allVals => .allVals
       | .stepped σ' alloc' vfs fk e' rest => .stepped σ' alloc' ((k, e) :: vfs) fk e' rest
-      | .errored σ' alloc' err => .errored σ' alloc' err
+      | .errored σ' alloc' err optV => .errored σ' alloc' err optV
       | .stuck => .stuck
     else
       match stepFn Δ D σ alloc e with
       | some (σ', alloc', .step e') => .stepped σ' alloc' [] k e' fs
-      | some (σ', alloc', .err err) => .errored σ' alloc' err
+      | some (σ', alloc', .err err optV) => .errored σ' alloc' err optV
       | none => .stuck
 
 def stepRowList (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : List (List Expr) → RowStepResult
@@ -932,10 +945,10 @@ def stepRowList (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : List (List E
       | .allVals => .allVals
       | .stepped σ' alloc' vrows vs e' restCells restRows =>
         .stepped σ' alloc' (r :: vrows) vs e' restCells restRows
-      | .errored σ' alloc' err => .errored σ' alloc' err
+      | .errored σ' alloc' err optV => .errored σ' alloc' err optV
       | .stuck => .stuck
     | .stepped σ' alloc' vs e' restCells => .stepped σ' alloc' [] vs e' restCells rs
-    | .errored σ' alloc' err => .errored σ' alloc' err
+    | .errored σ' alloc' err optV => .errored σ' alloc' err optV
     | .stuck => .stuck
 end
 
@@ -989,8 +1002,8 @@ private def ArgStepSpec (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) (es : 
   | .allVals => ∀ v ∈ es, isVal v = true
   | .stepped σ' alloc' vs e' rest =>
     ∃ e0, es = vs ++ e0 :: rest ∧ (∀ v ∈ vs, isVal v = true) ∧ Step Δ D σ alloc e0 σ' alloc' (.step e')
-  | .errored σ' alloc' err =>
-    ∃ vs e0 rest, es = vs ++ e0 :: rest ∧ (∀ v ∈ vs, isVal v = true) ∧ Step Δ D σ alloc e0 σ' alloc' (.err err)
+  | .errored σ' alloc' err optV =>
+    ∃ vs e0 rest, es = vs ++ e0 :: rest ∧ (∀ v ∈ vs, isVal v = true) ∧ Step Δ D σ alloc e0 σ' alloc' (.err err optV)
   | .stuck => True
 
 private def FieldStepSpec (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) (fs : List (String × Expr)) :
@@ -998,8 +1011,8 @@ private def FieldStepSpec (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) (fs 
   | .allVals => ∀ p ∈ fs, isVal p.2 = true
   | .stepped σ' alloc' vfs k e' rest =>
     ∃ e0, fs = vfs ++ (k, e0) :: rest ∧ (∀ p ∈ vfs, isVal p.2 = true) ∧ Step Δ D σ alloc e0 σ' alloc' (.step e')
-  | .errored σ' alloc' err =>
-    ∃ vfs k e0 rest, fs = vfs ++ (k, e0) :: rest ∧ (∀ p ∈ vfs, isVal p.2 = true) ∧ Step Δ D σ alloc e0 σ' alloc' (.err err)
+  | .errored σ' alloc' err optV =>
+    ∃ vfs k e0 rest, fs = vfs ++ (k, e0) :: rest ∧ (∀ p ∈ vfs, isVal p.2 = true) ∧ Step Δ D σ alloc e0 σ' alloc' (.err err optV)
   | .stuck => True
 
 private def RowStepSpec (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) (rows : List (List Expr)) :
@@ -1010,12 +1023,12 @@ private def RowStepSpec (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) (rows 
       (∀ r ∈ vrows, ∀ v ∈ r, isVal v = true) ∧
       (∀ v ∈ vs, isVal v = true) ∧
       Step Δ D σ alloc e0 σ' alloc' (.step e')
-  | .errored σ' alloc' err =>
+  | .errored σ' alloc' err optV =>
     ∃ vrows vs e0 restCells restRows,
       rows = vrows ++ (vs ++ e0 :: restCells) :: restRows ∧
       (∀ r ∈ vrows, ∀ v ∈ r, isVal v = true) ∧
       (∀ v ∈ vs, isVal v = true) ∧
-      Step Δ D σ alloc e0 σ' alloc' (.err err)
+      Step Δ D σ alloc e0 σ' alloc' (.err err optV)
   | .stuck => True
 
 mutual
@@ -1049,7 +1062,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | step e' =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_fold_step (stepFn_sound_main hs)
-        | err err =>
+        | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_fold_err (stepFn_sound_main hs)
   | σ, alloc, .unfold e, _, _, _, h => by
@@ -1072,7 +1085,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | step e' =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_unfold_step (stepFn_sound_main hs)
-        | err err =>
+        | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_unfold_err (stepFn_sound_main hs)
   | σ, alloc, .tyApp e argTy, _, _, _, h => by
@@ -1102,7 +1115,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | step e' =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_tyApp_step (stepFn_sound_main hs)
-        | err err =>
+        | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_tyApp_err (stepFn_sound_main hs)
   | σ, alloc, .keyApp e k, _, _, _, h => by
@@ -1132,7 +1145,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | step e' =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_keyApp_step (stepFn_sound_main hs)
-        | err err =>
+        | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_keyApp_err (stepFn_sound_main hs)
   | σ, alloc, .rowApp e sch, _, _, _, h => by
@@ -1162,7 +1175,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | step e' =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_rowApp_step (stepFn_sound_main hs)
-        | err err =>
+        | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_rowApp_err (stepFn_sound_main hs)
   | σ, alloc, .tuple optId es, _, _, _, h => by
@@ -1179,7 +1192,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
       cases h
       obtain ⟨e0, rfl, hvs, hs0⟩ := hspec
       exact .s_tuple_elem_step hvs hs0
-    | errored σ1 a1 err =>
+    | errored σ1 a1 err _ =>
       rw [hres] at h hspec
       cases h
       obtain ⟨vs, e0, rest, rfl, hvs, hs0⟩ := hspec
@@ -1211,7 +1224,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | step e' =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_tupleGet_step (stepFn_sound_main hs)
-        | err err =>
+        | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_tupleGet_err (stepFn_sound_main hs)
   | σ, alloc, .record optId fs, _, _, _, h => by
@@ -1228,7 +1241,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
       cases h
       obtain ⟨e0, rfl, hvfs, hs0⟩ := hspec
       exact .s_record_field_step hvfs hs0
-    | errored σ1 a1 err =>
+    | errored σ1 a1 err _ =>
       rw [hres] at h hspec
       cases h
       obtain ⟨vfs, k, e0, rest, rfl, hvfs, hs0⟩ := hspec
@@ -1259,7 +1272,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         cases h
         obtain ⟨e0, rfl, huvs, hs0⟩ := hspec
         exact .s_recExtend_upd_step hvBase huvs hs0
-      | errored σ1 a1 err =>
+      | errored σ1 a1 err _ =>
         rw [hres] at h hspec
         cases h
         obtain ⟨uvs, k, e0, rest, rfl, huvs, hs0⟩ := hspec
@@ -1273,7 +1286,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | step base' =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_recExtend_base_step (stepFn_sound_main hs)
-        | err err =>
+        | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_recExtend_base_err (stepFn_sound_main hs)
   | σ, alloc, .getField e k, _, _, _, h => by
@@ -1311,7 +1324,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | step e' =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_getField_step (stepFn_sound_main hs)
-        | err err =>
+        | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_getField_err (stepFn_sound_main hs)
   | σ, alloc, .rowLit optId fs, _, _, _, h => by
@@ -1328,7 +1341,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
       cases h
       obtain ⟨e0, rfl, hvfs, hs0⟩ := hspec
       exact .s_rowLit_field_step hvfs hs0
-    | errored σ1 a1 err =>
+    | errored σ1 a1 err _ =>
       rw [hres] at h hspec
       cases h
       obtain ⟨vfs, k, e0, rest, rfl, hvfs, hs0⟩ := hspec
@@ -1352,14 +1365,14 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
           rcases pair with ⟨σ1, a1, outV⟩
           cases outV with
           | step val' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowLit1_val_step hvCol (stepFn_sound_main hs)
-          | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowLit1_val_err hvCol (stepFn_sound_main hs)
+          | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowLit1_val_err hvCol (stepFn_sound_main hs)
     · cases hs : stepFn Δ D σ alloc col with
       | none => simp [hs] at h
       | some pair =>
         rcases pair with ⟨σ1, a1, outC⟩
         cases outC with
         | step col' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowLit1_col_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowLit1_col_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowLit1_col_err (stepFn_sound_main hs)
   | σ, alloc, .rowGet row col, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -1391,14 +1404,14 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
           rcases pair with ⟨σ1, a1, outC⟩
           cases outC with
           | step col' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowGet_col_step hvRow (stepFn_sound_main hs)
-          | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowGet_col_err hvRow (stepFn_sound_main hs)
+          | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowGet_col_err hvRow (stepFn_sound_main hs)
     · cases hs : stepFn Δ D σ alloc row with
       | none => simp [hs] at h
       | some pair =>
         rcases pair with ⟨σ1, a1, outR⟩
         cases outR with
         | step row' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowGet_row_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowGet_row_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowGet_row_err (stepFn_sound_main hs)
   | σ, alloc, .rowHas row col, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -1428,14 +1441,14 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
           rcases pair with ⟨σ1, a1, outC⟩
           cases outC with
           | step col' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowHas_col_step hvRow (stepFn_sound_main hs)
-          | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowHas_col_err hvRow (stepFn_sound_main hs)
+          | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowHas_col_err hvRow (stepFn_sound_main hs)
     · cases hs : stepFn Δ D σ alloc row with
       | none => simp [hs] at h
       | some pair =>
         rcases pair with ⟨σ1, a1, outR⟩
         cases outR with
         | step row' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowHas_row_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowHas_row_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowHas_row_err (stepFn_sound_main hs)
   | σ, alloc, .rowColCount row, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -1457,7 +1470,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         rcases pair with ⟨σ1, a1, outR⟩
         cases outR with
         | step row' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowColCount_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowColCount_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowColCount_err (stepFn_sound_main hs)
   | σ, alloc, .rowColNameN row idx, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -1489,14 +1502,14 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
           rcases pair with ⟨σ1, a1, outI⟩
           cases outI with
           | step idx' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowColNameN_idx_step hvRow (stepFn_sound_main hs)
-          | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowColNameN_idx_err hvRow (stepFn_sound_main hs)
+          | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowColNameN_idx_err hvRow (stepFn_sound_main hs)
     · cases hs : stepFn Δ D σ alloc row with
       | none => simp [hs] at h
       | some pair =>
         rcases pair with ⟨σ1, a1, outR⟩
         cases outR with
         | step row' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowColNameN_row_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowColNameN_row_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rowColNameN_row_err (stepFn_sound_main hs)
   | σ, alloc, .tableLit optId cols hintTys rows, _, _, _, h => by
     unfold stepFn at h
     have hspec := stepRowList_spec Δ D σ alloc rows
@@ -1511,7 +1524,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
       cases h
       obtain ⟨e0, rfl, hvrows, hvs, hs0⟩ := hspec
       exact .s_tableLit_cell_step hvrows hvs hs0
-    | errored σ1 a1 err =>
+    | errored σ1 a1 err _ =>
       rw [hres] at h hspec
       cases h
       obtain ⟨vrows, vs, e0, restCells, restRows, rfl, hvrows, hvs, hs0⟩ := hspec
@@ -1532,7 +1545,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         rcases pair with ⟨σ1, a1, outC⟩
         cases outC with
         | step col' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableEmpty1_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableEmpty1_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableEmpty1_err (stepFn_sound_main hs)
   | σ, alloc, .tableEmptyFromRow row, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -1554,7 +1567,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         rcases pair with ⟨σ1, a1, outR⟩
         cases outR with
         | step row' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableEmptyFromRow_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableEmptyFromRow_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableEmptyFromRow_err (stepFn_sound_main hs)
   | σ, alloc, .tableLen tbl, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -1576,7 +1589,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         rcases pair with ⟨σ1, a1, outT⟩
         cases outT with
         | step tbl' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableLen_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableLen_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableLen_err (stepFn_sound_main hs)
   | σ, alloc, .tableColCount tbl, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -1598,7 +1611,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         rcases pair with ⟨σ1, a1, outT⟩
         cases outT with
         | step tbl' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableColCount_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableColCount_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableColCount_err (stepFn_sound_main hs)
   | σ, alloc, .tableColNameN tbl idx, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -1630,14 +1643,14 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
           rcases pair with ⟨σ1, a1, outI⟩
           cases outI with
           | step idx' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableColNameN_idx_step hvTbl (stepFn_sound_main hs)
-          | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableColNameN_idx_err hvTbl (stepFn_sound_main hs)
+          | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableColNameN_idx_err hvTbl (stepFn_sound_main hs)
     · cases hs : stepFn Δ D σ alloc tbl with
       | none => simp [hs] at h
       | some pair =>
         rcases pair with ⟨σ1, a1, outT⟩
         cases outT with
         | step tbl' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableColNameN_tbl_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableColNameN_tbl_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableColNameN_tbl_err (stepFn_sound_main hs)
   | σ, alloc, .tableRowN tbl idx, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -1669,14 +1682,14 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
           rcases pair with ⟨σ1, a1, outI⟩
           cases outI with
           | step idx' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableRowN_idx_step hvTbl (stepFn_sound_main hs)
-          | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableRowN_idx_err hvTbl (stepFn_sound_main hs)
+          | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableRowN_idx_err hvTbl (stepFn_sound_main hs)
     · cases hs : stepFn Δ D σ alloc tbl with
       | none => simp [hs] at h
       | some pair =>
         rcases pair with ⟨σ1, a1, outT⟩
         cases outT with
         | step tbl' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableRowN_tbl_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableRowN_tbl_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableRowN_tbl_err (stepFn_sound_main hs)
   | σ, alloc, .tableCell tbl rowIdx col, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -1716,21 +1729,21 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
             rcases pair with ⟨σ1, a1, outC⟩
             cases outC with
             | step col' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableCell_col_step hvTbl hvRIdx (stepFn_sound_main hs)
-            | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableCell_col_err hvTbl hvRIdx (stepFn_sound_main hs)
+            | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableCell_col_err hvTbl hvRIdx (stepFn_sound_main hs)
       · cases hs : stepFn Δ D σ alloc rowIdx with
         | none => simp [hs] at h
         | some pair =>
           rcases pair with ⟨σ1, a1, outR⟩
           cases outR with
           | step rowIdx' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableCell_ridx_step hvTbl (stepFn_sound_main hs)
-          | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableCell_ridx_err hvTbl (stepFn_sound_main hs)
+          | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableCell_ridx_err hvTbl (stepFn_sound_main hs)
     · cases hs : stepFn Δ D σ alloc tbl with
       | none => simp [hs] at h
       | some pair =>
         rcases pair with ⟨σ1, a1, outT⟩
         cases outT with
         | step tbl' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableCell_tbl_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableCell_tbl_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableCell_tbl_err (stepFn_sound_main hs)
   | σ, alloc, .tableCellIndex tbl rowIdx colIdx, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -1770,21 +1783,21 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
             rcases pair with ⟨σ1, a1, outC⟩
             cases outC with
             | step colIdx' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableCellIndex_cidx_step hvTbl hvRIdx (stepFn_sound_main hs)
-            | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableCellIndex_cidx_err hvTbl hvRIdx (stepFn_sound_main hs)
+            | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableCellIndex_cidx_err hvTbl hvRIdx (stepFn_sound_main hs)
       · cases hs : stepFn Δ D σ alloc rowIdx with
         | none => simp [hs] at h
         | some pair =>
           rcases pair with ⟨σ1, a1, outR⟩
           cases outR with
           | step rowIdx' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableCellIndex_ridx_step hvTbl (stepFn_sound_main hs)
-          | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableCellIndex_ridx_err hvTbl (stepFn_sound_main hs)
+          | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableCellIndex_ridx_err hvTbl (stepFn_sound_main hs)
     · cases hs : stepFn Δ D σ alloc tbl with
       | none => simp [hs] at h
       | some pair =>
         rcases pair with ⟨σ1, a1, outT⟩
         cases outT with
         | step tbl' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableCellIndex_tbl_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableCellIndex_tbl_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableCellIndex_tbl_err (stepFn_sound_main hs)
   | σ, alloc, .tableRow tbl args, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -1811,7 +1824,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         rw [hres] at h hspec; cases h
         obtain ⟨e0, rfl, hvs, hs0⟩ := hspec
         exact .s_tableRow_arg_step hvTbl hvs hs0
-      | errored σ1 a1 err =>
+      | errored σ1 a1 err _ =>
         rw [hres] at h hspec; cases h
         obtain ⟨vs, e0, rest, rfl, hvs, hs0⟩ := hspec
         exact .s_tableRow_arg_err hvTbl hvs hs0
@@ -1822,7 +1835,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         rcases pair with ⟨σ1, a1, outT⟩
         cases outT with
         | step tbl' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableRow_tbl_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableRow_tbl_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableRow_tbl_err (stepFn_sound_main hs)
   | σ, alloc, .tableEmpty tbl, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -1844,7 +1857,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         rcases pair with ⟨σ1, a1, outT⟩
         cases outT with
         | step tbl' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableEmpty_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableEmpty_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableEmpty_err (stepFn_sound_main hs)
   | σ, alloc, .tableAddRow tbl row, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -1878,14 +1891,14 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
           rcases pair with ⟨σ1, a1, outR⟩
           cases outR with
           | step row' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableAddRow_row_step hvTbl (stepFn_sound_main hs)
-          | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableAddRow_row_err hvTbl (stepFn_sound_main hs)
+          | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableAddRow_row_err hvTbl (stepFn_sound_main hs)
     · cases hs : stepFn Δ D σ alloc tbl with
       | none => simp [hs] at h
       | some pair =>
         rcases pair with ⟨σ1, a1, outT⟩
         cases outT with
         | step tbl' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableAddRow_tbl_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableAddRow_tbl_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableAddRow_tbl_err (stepFn_sound_main hs)
   | σ, alloc, .tableStack t1 t2, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -1919,14 +1932,14 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
           rcases pair with ⟨σ1, a1, out2⟩
           cases out2 with
           | step t2' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableStack_t2_step hv1 (stepFn_sound_main hs)
-          | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableStack_t2_err hv1 (stepFn_sound_main hs)
+          | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableStack_t2_err hv1 (stepFn_sound_main hs)
     · cases hs : stepFn Δ D σ alloc t1 with
       | none => simp [hs] at h
       | some pair =>
         rcases pair with ⟨σ1, a1, out1⟩
         cases out1 with
         | step t1' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableStack_t1_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableStack_t1_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableStack_t1_err (stepFn_sound_main hs)
   | σ, alloc, .tableHConcat t1 t2, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -1960,14 +1973,14 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
           rcases pair with ⟨σ1, a1, out2⟩
           cases out2 with
           | step t2' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableHConcat_t2_step hv1 (stepFn_sound_main hs)
-          | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableHConcat_t2_err hv1 (stepFn_sound_main hs)
+          | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableHConcat_t2_err hv1 (stepFn_sound_main hs)
     · cases hs : stepFn Δ D σ alloc t1 with
       | none => simp [hs] at h
       | some pair =>
         rcases pair with ⟨σ1, a1, out1⟩
         cases out1 with
         | step t1' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableHConcat_t1_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableHConcat_t1_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableHConcat_t1_err (stepFn_sound_main hs)
   | σ, alloc, .tableReplaceCol tbl col valsTbl, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -2009,21 +2022,21 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
             rcases pair with ⟨σ1, a1, outV⟩
             cases outV with
             | step valsTbl' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableReplaceCol_vals_step hvTbl hvCol (stepFn_sound_main hs)
-            | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableReplaceCol_vals_err hvTbl hvCol (stepFn_sound_main hs)
+            | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableReplaceCol_vals_err hvTbl hvCol (stepFn_sound_main hs)
       · cases hs : stepFn Δ D σ alloc col with
         | none => simp [hs] at h
         | some pair =>
           rcases pair with ⟨σ1, a1, outC⟩
           cases outC with
           | step col' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableReplaceCol_col_step hvTbl (stepFn_sound_main hs)
-          | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableReplaceCol_col_err hvTbl (stepFn_sound_main hs)
+          | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableReplaceCol_col_err hvTbl (stepFn_sound_main hs)
     · cases hs : stepFn Δ D σ alloc tbl with
       | none => simp [hs] at h
       | some pair =>
         rcases pair with ⟨σ1, a1, outT⟩
         cases outT with
         | step tbl' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableReplaceCol_tbl_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableReplaceCol_tbl_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableReplaceCol_tbl_err (stepFn_sound_main hs)
   | σ, alloc, .tableDrop tbl col, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -2060,14 +2073,14 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
           rcases pair with ⟨σ1, a1, outC⟩
           cases outC with
           | step col' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableDrop_col_step hvTbl (stepFn_sound_main hs)
-          | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableDrop_col_err hvTbl (stepFn_sound_main hs)
+          | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableDrop_col_err hvTbl (stepFn_sound_main hs)
     · cases hs : stepFn Δ D σ alloc tbl with
       | none => simp [hs] at h
       | some pair =>
         rcases pair with ⟨σ1, a1, outT⟩
         cases outT with
         | step tbl' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableDrop_tbl_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableDrop_tbl_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableDrop_tbl_err (stepFn_sound_main hs)
   | σ, alloc, .tableRename tbl oldCol newCol, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -2107,21 +2120,21 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
             rcases pair with ⟨σ1, a1, outN⟩
             cases outN with
             | step newCol' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableRename_new_step hvTbl hvOld (stepFn_sound_main hs)
-            | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableRename_new_err hvTbl hvOld (stepFn_sound_main hs)
+            | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableRename_new_err hvTbl hvOld (stepFn_sound_main hs)
       · cases hs : stepFn Δ D σ alloc oldCol with
         | none => simp [hs] at h
         | some pair =>
           rcases pair with ⟨σ1, a1, outO⟩
           cases outO with
           | step oldCol' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableRename_old_step hvTbl (stepFn_sound_main hs)
-          | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableRename_old_err hvTbl (stepFn_sound_main hs)
+          | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableRename_old_err hvTbl (stepFn_sound_main hs)
     · cases hs : stepFn Δ D σ alloc tbl with
       | none => simp [hs] at h
       | some pair =>
         rcases pair with ⟨σ1, a1, outT⟩
         cases outT with
         | step tbl' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableRename_tbl_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableRename_tbl_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableRename_tbl_err (stepFn_sound_main hs)
   | σ, alloc, .tableSelect tbl colsExprs, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -2153,7 +2166,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         rw [hres] at h hspec; cases h
         obtain ⟨e0, rfl, hvs, hs0⟩ := hspec
         exact .s_tableSelect_col_step hvTbl hvs hs0
-      | errored σ1 a1 err =>
+      | errored σ1 a1 err _ =>
         rw [hres] at h hspec; cases h
         obtain ⟨vs, e0, rest, rfl, hvs, hs0⟩ := hspec
         exact .s_tableSelect_col_err hvTbl hvs hs0
@@ -2164,7 +2177,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         rcases pair with ⟨σ1, a1, outT⟩
         cases outT with
         | step tbl' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableSelect_tbl_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableSelect_tbl_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_tableSelect_tbl_err (stepFn_sound_main hs)
   | _, _, .refVal _, _, _, _, h => by simp [stepFn] at h
   | σ, alloc, .allocRef ty init, _, _, _, h => by
     unfold stepFn at h
@@ -2178,7 +2191,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         rcases pair with ⟨σ1, a1, outI⟩
         cases outI with
         | step init' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_allocRef_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_allocRef_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_allocRef_err (stepFn_sound_main hs)
   | _, _, .allocUninit _, _, _, _, h => by
     unfold stepFn at h; cases h; exact .s_allocUninit
   | σ, alloc, .deref e, _, _, _, h => by
@@ -2203,7 +2216,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         rcases pair with ⟨σ1, a1, outE⟩
         cases outE with
         | step e' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_deref_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_deref_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_deref_err (stepFn_sound_main hs)
   | σ, alloc, .setRef r val, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -2226,14 +2239,14 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
           rcases pair with ⟨σ1, a1, outV⟩
           cases outV with
           | step val' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_setRef_val_step hvR (stepFn_sound_main hs)
-          | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_setRef_val_err hvR (stepFn_sound_main hs)
+          | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_setRef_val_err hvR (stepFn_sound_main hs)
     · cases hs : stepFn Δ D σ alloc r with
       | none => simp [hs] at h
       | some pair =>
         rcases pair with ⟨σ1, a1, outR⟩
         cases outR with
         | step r' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_setRef_ref_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_setRef_ref_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_setRef_ref_err (stepFn_sound_main hs)
   | _, _, .arrVal _, _, _, _, h => by simp [stepFn] at h
   | σ, alloc, .rawArrayLit elemTy elems, _, _, _, h => by
     unfold stepFn at h
@@ -2248,7 +2261,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
       cases h
       obtain ⟨e0, rfl, hvs, hs0⟩ := hspec
       exact .s_rawArrayLit_elem_step hvs hs0
-    | errored σ1 a1 err =>
+    | errored σ1 a1 err _ =>
       rw [hres] at h hspec
       cases h
       obtain ⟨vs, e0, rest, rfl, hvs, hs0⟩ := hspec
@@ -2275,14 +2288,14 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
           rcases pair with ⟨σ1, a1, outC⟩
           cases outC with
           | step count' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArrayOf_cnt_step hvI (stepFn_sound_main hs)
-          | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArrayOf_cnt_err hvI (stepFn_sound_main hs)
+          | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArrayOf_cnt_err hvI (stepFn_sound_main hs)
     · cases hs : stepFn Δ D σ alloc init with
       | none => simp [hs] at h
       | some pair =>
         rcases pair with ⟨σ1, a1, outI⟩
         cases outI with
         | step init' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArrayOf_init_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArrayOf_init_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArrayOf_init_err (stepFn_sound_main hs)
   | σ, alloc, .rawArrayGet arr idx, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -2314,14 +2327,14 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
           rcases pair with ⟨σ1, a1, outI⟩
           cases outI with
           | step idx' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArrayGet_idx_step hvA (stepFn_sound_main hs)
-          | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArrayGet_idx_err hvA (stepFn_sound_main hs)
+          | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArrayGet_idx_err hvA (stepFn_sound_main hs)
     · cases hs : stepFn Δ D σ alloc arr with
       | none => simp [hs] at h
       | some pair =>
         rcases pair with ⟨σ1, a1, outA⟩
         cases outA with
         | step arr' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArrayGet_arr_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArrayGet_arr_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArrayGet_arr_err (stepFn_sound_main hs)
   | σ, alloc, .rawArraySet arr idx val, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -2356,21 +2369,21 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
             rcases pair with ⟨σ1, a1, outV⟩
             cases outV with
             | step val' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArraySet_val_step hvA hvI (stepFn_sound_main hs)
-            | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArraySet_val_err hvA hvI (stepFn_sound_main hs)
+            | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArraySet_val_err hvA hvI (stepFn_sound_main hs)
       · cases hs : stepFn Δ D σ alloc idx with
         | none => simp [hs] at h
         | some pair =>
           rcases pair with ⟨σ1, a1, outI⟩
           cases outI with
           | step idx' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArraySet_idx_step hvA (stepFn_sound_main hs)
-          | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArraySet_idx_err hvA (stepFn_sound_main hs)
+          | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArraySet_idx_err hvA (stepFn_sound_main hs)
     · cases hs : stepFn Δ D σ alloc arr with
       | none => simp [hs] at h
       | some pair =>
         rcases pair with ⟨σ1, a1, outA⟩
         cases outA with
         | step arr' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArraySet_arr_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArraySet_arr_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArraySet_arr_err (stepFn_sound_main hs)
   | σ, alloc, .rawArrayLen arr, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -2390,7 +2403,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         rcases pair with ⟨σ1, a1, outA⟩
         cases outA with
         | step arr' => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArrayLen_step (stepFn_sound_main hs)
-        | err err => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArrayLen_err (stepFn_sound_main hs)
+        | err err _ => simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact .s_rawArrayLen_err (stepFn_sound_main hs)
   | σ, alloc, .adtCtor adtId varIdx tyArgs optId args, _, _, _, h => by
     unfold stepFn at h
     have hspec := stepArgList_spec Δ D σ alloc args
@@ -2405,7 +2418,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
       cases h
       obtain ⟨e0, rfl, hvs, hs0⟩ := hspec
       exact .s_adtCtor_arg_step hvs hs0
-    | errored σ1 a1 err =>
+    | errored σ1 a1 err _ =>
       rw [hres] at h hspec
       cases h
       obtain ⟨vs, e0, rest, rfl, hvs, hs0⟩ := hspec
@@ -2444,7 +2457,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | step scrut' =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_cases_step (stepFn_sound_main hs)
-        | err err =>
+        | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_cases_err (stepFn_sound_main hs)
   | σ, alloc, .isAdt adtId e, _, _, _, h => by
@@ -2461,7 +2474,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | step e' =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_isAdt_step (stepFn_sound_main hs)
-        | err err =>
+        | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_isAdt_err (stepFn_sound_main hs)
   | σ, alloc, .isVariant adtId varIdx e, _, _, _, h => by
@@ -2478,7 +2491,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | step e' =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_isVariant_step (stepFn_sound_main hs)
-        | err err =>
+        | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_isVariant_err (stepFn_sound_main hs)
   | σ, alloc, .app fn args, _, _, _, h => by
@@ -2522,7 +2535,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         cases h
         obtain ⟨e0, rfl, hvs, hs0⟩ := hspec
         exact .s_app_arg_step hvFn hvs hs0
-      | errored σ1 a1 err =>
+      | errored σ1 a1 err _ =>
         rw [hres] at h hspec
         cases h
         obtain ⟨vs, e0, rest, rfl, hvs, hs0⟩ := hspec
@@ -2536,7 +2549,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | step fn' =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_app_fn_step (stepFn_sound_main hs)
-        | err err =>
+        | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_app_fn_err (stepFn_sound_main hs)
   | σ, alloc, .primApp p args, _, _, _, h => by
@@ -2560,7 +2573,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
       cases h
       obtain ⟨e0, rfl, hvs, hs0⟩ := hspec
       exact .s_prim_arg_step hvs hs0
-    | errored σ1 a1 err =>
+    | errored σ1 a1 err _ =>
       rw [hres] at h hspec
       cases h
       obtain ⟨vs, e0, rest, rfl, hvs, hs0⟩ := hspec
@@ -2580,7 +2593,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | step val' =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_let_step (stepFn_sound_main hs)
-        | err err =>
+        | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_let_err (stepFn_sound_main hs)
   | σ, alloc, .if_ cond tBr eBr, _, _, _, h => by
@@ -2603,7 +2616,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | step cond' =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_if_step (stepFn_sound_main hs)
-        | err err =>
+        | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_if_err (stepFn_sound_main hs)
   | σ, alloc, .seq e1 e2, _, _, _, h => by
@@ -2620,7 +2633,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | step e1' =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_seq_step (stepFn_sound_main hs)
-        | err err =>
+        | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_seq_err (stepFn_sound_main hs)
   | σ, alloc, .sub e0 T, _, _, _, h => by
@@ -2637,9 +2650,33 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | step e0' =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_sub_step (stepFn_sound_main hs)
-        | err err =>
+        | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_sub_err (stepFn_sound_main hs)
+  | σ, alloc, .tryCatch body handler, _, _, _, h => by
+    unfold stepFn at h
+    split at h
+    · rename_i hv
+      cases h
+      exact .s_tryCatch_val hv
+    · cases hs : stepFn Δ D σ alloc body with
+      | none => simp [hs] at h
+      | some pair =>
+        rcases pair with ⟨σ1, a1, outB⟩
+        cases outB with
+        | step body' =>
+          simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
+          exact .s_tryCatch_step (stepFn_sound_main hs)
+        | err err optV =>
+          simp only [hs] at h
+          split at h
+          · rename_i herr
+            subst herr
+            cases h
+            exact .s_tryCatch_host (stepFn_sound_main hs)
+          · rename_i hne
+            cases h
+            exact .s_tryCatch_catch hne (stepFn_sound_main hs)
   | σ, alloc, .raise e0, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -2654,7 +2691,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | step e0' =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_raise_step (stepFn_sound_main hs)
-        | err err =>
+        | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_raise_err (stepFn_sound_main hs)
 
@@ -2697,7 +2734,7 @@ theorem stepArgList_spec (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) :
         cases outE with
         | step e' =>
           exact ⟨e, rfl, (fun _ hv => by cases hv), stepFn_sound_main hs⟩
-        | err err =>
+        | err err _ =>
           exact ⟨[], e, rest, rfl, (fun _ hv => by cases hv), stepFn_sound_main hs⟩
 
 theorem stepFieldList_spec (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) :
@@ -2739,7 +2776,7 @@ theorem stepFieldList_spec (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) :
         cases outE with
         | step e' =>
           exact ⟨e, rfl, (fun _ hp => by cases hp), stepFn_sound_main hs⟩
-        | err err =>
+        | err err _ =>
           exact ⟨[], k, e, rest, rfl, (fun _ hp => by cases hp), stepFn_sound_main hs⟩
 
 theorem stepRowList_spec (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) :
@@ -2806,7 +2843,7 @@ def evalSteps : Nat → Adts → Defs → Store → Nat → Expr → EvalResult
     else
       match stepFn Δ D σ alloc e with
       | some (σ', alloc', .step e') => evalSteps fuel Δ D σ' alloc' e'
-      | some (_, _, .err err) => .dynErr err
+      | some (_, _, .err err _) => .dynErr err
       | none => .stuck
 
 end StaticPyret

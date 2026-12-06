@@ -95,6 +95,7 @@ def checkInputAllocs (Δ : Adts) : Expr → Bool
   | .if_ c t e => checkInputAllocs Δ c && checkInputAllocs Δ t && checkInputAllocs Δ e
   | .seq e1 e2 => checkInputAllocs Δ e1 && checkInputAllocs Δ e2
   | .sub e _ => checkInputAllocs Δ e
+  | .tryCatch b h => checkInputAllocs Δ b && checkInputAllocs Δ h
   | .raise e => checkInputAllocs Δ e
 
 def checkInputAllocsList (Δ : Adts) : List Expr → Bool
@@ -691,6 +692,17 @@ def synthExpr (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)
       if subCheck subCheckFuel S T then .ok T
       else .error "invalid subtype coercion"
     else .error "ill-formed target type in sub"
+  | .tryCatch body handler => do
+    let bTy ← synthExpr Δ D tvars ΓK ΓR Γ body
+    let hTy ← synthExpr Δ D tvars ΓK ΓR Γ handler
+    match hTy with
+    | .arrow [p1, p2] rTy =>
+      if subCheck subCheckFuel .str p1 && subCheck subCheckFuel .top p2 then
+        if subCheck subCheckFuel bTy rTy then .ok rTy
+        else if subCheck subCheckFuel rTy bTy then .ok bTy
+        else .ok (.union bTy rTy)
+      else .error "try-catch handler parameter type mismatch"
+    | _ => .error "try-catch handler must be 2-arg arrow"
   | .raise e => do
     let _ ← synthExpr Δ D tvars ΓK ΓR Γ e
     .ok .bot
@@ -3247,6 +3259,64 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
           hsepU⟩
       · cases hrest
     · cases h
+  | tvars, ΓK, ΓR, _, .tryCatch body handler, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+    unfold synthExpr at h
+    obtain ⟨bTy, hbody, hrest1⟩ := bind_ok_inv h
+    obtain ⟨hTy, hhdl, hrest2⟩ := bind_ok_inv hrest1
+    obtain ⟨htB, hsepB⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hbody
+    obtain ⟨htH, hsepH⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hhdl
+    cases hTy with
+    | arrow ps rTy =>
+      cases ps with
+      | cons p1 ps1 =>
+        cases ps1 with
+        | cons p2 ps2 =>
+          cases ps2 with
+          | nil =>
+            simp only at hrest2
+            split at hrest2
+            · rename_i hdom
+              simp only [Bool.and_eq_true] at hdom
+              simp [SepTy, SepTyList] at hsepH
+              obtain ⟨⟨hsepP1, hsepP2⟩, hsepR⟩ := hsepH
+              have hfB : freeFrom tvars ΓK.length ΓR.length bTy = true := hasType_freeFrom htB hfΓ
+              have hfR : freeFrom tvars ΓK.length ΓR.length rTy = true := by
+                have hfH := hasType_freeFrom htH hfΓ
+                simp [freeFrom] at hfH
+                exact hfH.2
+              have hparamSub : SepContraList ΓK ΓR [p1, p2] [.str, .top] :=
+                .cons (subCheck_sepSub hwfK rfl hsepP1 hdom.1)
+                  (.cons (subCheck_sepSub hwfK rfl hsepP2 hdom.2) .nil)
+              split at hrest2
+              · rename_i hsubBR
+                cases hrest2
+                exact ⟨.t_tryCatch
+                  (hasType_subCheck hwfK hsepB hsepR hfR htB hsubBR)
+                  (.t_subsumption htH (by simp [freeFrom, freeFromList, hfR]) (.sep_arrow hparamSub (.sep_refl hsepR))),
+                  hsepR⟩
+              · split at hrest2
+                · rename_i _ hsubRB
+                  cases hrest2
+                  exact ⟨.t_tryCatch
+                    htB
+                    (.t_subsumption htH (by simp [freeFrom, freeFromList, hfB])
+                      (.sep_arrow hparamSub (subCheck_sepSub hwfK hsepR hsepB hsubRB))),
+                    hsepB⟩
+                · cases hrest2
+                  have hfU : freeFrom tvars ΓK.length ΓR.length (.union bTy rTy) = true := by
+                    simp [freeFrom, hfB, hfR]
+                  exact ⟨.t_tryCatch
+                    (.t_subsumption htB hfU (.sep_union_l hsepR (.sep_refl hsepB)))
+                    (.t_subsumption htH (by simp [freeFrom, freeFromList, hfB, hfR])
+                      (.sep_arrow hparamSub (.sep_union_r hsepB (.sep_refl hsepR)))),
+                    by simp [SepTy, hsepB, hsepR]⟩
+            · cases hrest2
+          | cons _ _ => cases hrest2
+        | nil => cases hrest2
+      | nil => cases hrest2
+    | num | str | singStr _ | bool | nothing | top | bot | tvar _ | meth _ _ _
+    | forall_ _ | forallKey _ _ | forallRow _ _ | mu _ | tuple _ | record _
+    | openRec _ | table _ | row _ | ref _ | rawArray _ | data _ _ | union _ _ => cases hrest2
   | _, _, _, _, .raise e, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr at h
     obtain ⟨_, he, hret⟩ := bind_ok_inv h

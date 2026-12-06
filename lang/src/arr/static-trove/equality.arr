@@ -27,7 +27,12 @@ end
 
 fun to-boolean(er :: EqualityResult) -> Boolean:
   cases(EqualityResult) er:
-    | Unknown(_, _, _) => (~0 == ~0)
+    | Unknown(_, v1, v2) =>
+      if equal-always(v1, v2):
+        (~0 == ~0)
+      else:
+        (~0 == ~0)
+      end
     | Equal => true
     | NotEqual(_, _, _) => false
   end

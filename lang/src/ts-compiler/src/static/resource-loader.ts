@@ -285,19 +285,60 @@ export function resolveCsvFileTarget(base: string, rel: string, callerUri?: stri
   return `${cleanBase}/${rel}`;
 }
 
+export type UrlFileMode = 'all-remote' | 'all-local' | 'local-if-present';
+
 export function fetchCsvSourceSync(
   target: string,
   overrideMap: Readonly<Record<string, string>> | undefined,
-  loc: Loc = dummyLoc
+  loc: Loc = dummyLoc,
+  urlFileMode: UrlFileMode = 'local-if-present',
+  baseDir?: string
 ): string {
-  if (overrideMap && Object.prototype.hasOwnProperty.call(overrideMap, target)) {
-    return overrideMap[target];
+  if (urlFileMode !== 'all-remote') {
+    if (overrideMap && Object.prototype.hasOwnProperty.call(overrideMap, target)) {
+      return overrideMap[target];
+    }
+    const reg = registeredCsvResources.get(target);
+    if (reg !== undefined) return reg;
   }
-  const reg = registeredCsvResources.get(target);
-  if (reg !== undefined) return reg;
 
   if (typeof process !== 'undefined' && process.versions && process.versions.node) {
+    const fsMod = require('fs');
+    const pathMod = require('path');
     if (/^https?:\/\//i.test(target)) {
+      if (urlFileMode !== 'all-remote') {
+        let pathname = target;
+        try {
+          pathname = new URL(target).pathname;
+        } catch (_e) {}
+        const relRoot = pathname.replace(/^\/+/, '');
+        const bDir = baseDir || process.cwd();
+        const cands: string[] = [];
+        if (relRoot) cands.push(pathMod.resolve(bDir, relRoot));
+        const baseName = pathMod.posix.basename(pathname);
+        if (baseName) cands.push(pathMod.resolve(bDir, baseName));
+        const dsIdx = pathname.indexOf('/datasets/');
+        if (dsIdx >= 0) {
+          const dsRel = pathname.slice(dsIdx + 1);
+          cands.push(pathMod.resolve(bDir, dsRel));
+          cands.push(pathMod.resolve(bDir, '..', dsRel));
+          cands.push(pathMod.resolve(bDir, '../..', dsRel));
+          cands.push(pathMod.resolve(bDir, '../../..', dsRel));
+        }
+        for (const cand of cands) {
+          try {
+            if (fsMod.existsSync(cand) && fsMod.statSync(cand).isFile()) {
+              return fsMod.readFileSync(cand, 'utf8');
+            }
+          } catch (_e) {}
+        }
+        if (urlFileMode === 'all-local') {
+          throw new StaticCompileError('resource-load-error', `Failed to load local CSV for URL '${target}'`, loc);
+        }
+      }
+      if (overrideMap && Object.prototype.hasOwnProperty.call(overrideMap, target)) {
+        return overrideMap[target];
+      }
       const cp = require('child_process');
       const script = [
         'const u = process.argv[1];',

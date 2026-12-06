@@ -722,6 +722,10 @@ partial def decodeExpr : SExp → Option Expr
     let ev ← decodeExpr e
     let ty ← decodeTy t
     pure (.sub ev ty)
+  | .list [.atom "try-catch", bodyS, hdlS] => do
+    let b ← decodeExpr bodyS
+    let h ← decodeExpr hdlS
+    pure (.tryCatch b h)
   | .list [.atom "raise", e] => do
     let ev ← decodeExpr e
     pure (.raise ev)

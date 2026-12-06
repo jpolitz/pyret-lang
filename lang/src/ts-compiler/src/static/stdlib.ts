@@ -41,6 +41,9 @@ export const STATIC_TROVE_MODULE_NAMES: readonly string[] = [
   'timing',
   'error',
   'prelude',
+  'gdrive-sheets',
+  'world',
+  'starter2024',
 ];
 
 const KNOWN_TROVE_SET = new Set<string>(STATIC_TROVE_MODULE_NAMES);

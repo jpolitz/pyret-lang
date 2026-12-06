@@ -105,6 +105,7 @@ inductive Expr where
   | if_               : Expr → Expr → Expr → Expr
   | seq               : Expr → Expr → Expr
   | sub               : Expr → Ty → Expr
+  | tryCatch          : Expr → Expr → Expr
   | raise             : Expr → Expr
   deriving Repr, BEq, Inhabited
 

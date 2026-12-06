@@ -182,7 +182,7 @@ theorem isPolySafe_renameAllExpr :
   | _, _, _, .rawArraySet _ _ _ | _, _, _, .rawArrayLen _
   | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _ | _, _, _, .isVariant _ _ _
   | _, _, _, .app _ _ | _, _, _, .primApp _ _ | _, _, _, .let_ _ _ _
-  | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _ | _, _, _, .raise _ => rfl
+  | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => rfl
 
 theorem isPolySafe_substAllExpr :
     ∀ (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) (e : Expr),
@@ -215,7 +215,7 @@ theorem isPolySafe_substAllExpr :
   | _, _, _, .rawArraySet _ _ _ | _, _, _, .rawArrayLen _
   | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _ | _, _, _, .isVariant _ _ _
   | _, _, _, .app _ _ | _, _, _, .primApp _ _ | _, _, _, .let_ _ _ _
-  | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _ | _, _, _, .raise _ => rfl
+  | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => rfl
 
 theorem wfAdts_variant_field_props {Δ : Adts} {adt : AdtDecl} {vdecl : VariantDecl} {fnm : String} {ft : Ty}
     (hwf : WfAdts Δ) (hadt : adt ∈ Δ) (hvar : vdecl ∈ adt.variants) (hf : (fnm, ft) ∈ vdecl.fields) :
@@ -781,6 +781,7 @@ theorem hasType_sepTy {Δ : Adts} {D : Defs} {ST : StoreTy} :
   case t_sub =>
     intro _ _ _ _ _ _ _ _ _ hsub _ _ _
     exact (sepSub_sepTy hsub).2
+  case t_tryCatch => intro _ _ _ _ _ _ _ _ _ ihb _ hwfK hsΓ; exact ihb hwfK hsΓ
   case t_raise => intros; rfl
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ _ hsub _ _ _
@@ -1775,6 +1776,9 @@ theorem typing_renameAll {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ _ _ _ hfT hsub ih _ _ _ ρT ρK ρR hv
     exact .t_sub (ih hv) (freeFrom_renameAll hfT hv.tyRen hv.keyRen hv.rowRen)
       (contextualSub_renameAll hsub ρT ρK ρR hv.allRen)
+  case t_tryCatch =>
+    intro _ _ _ _ _ _ _ _ _ ihb ihh _ _ _ _ _ _ hv
+    exact .t_tryCatch (ihb hv) (ihh hv)
   case t_raise =>
     intro _ _ _ _ _ _ ih _ _ _ _ _ _ hv
     exact .t_raise (ih hv)
@@ -3413,6 +3417,9 @@ theorem typing_substAll {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ _ _ _ hfT hsub ih hfΓ _ _ _ σT σK σR hv
     exact .t_sub (ih hfΓ hv) (freeFrom_substAll hfT hv.tyFree hv.keyFree hv.rowFree)
       (contextualSub_substAll hsub σT σK σR hv.allSubst)
+  case t_tryCatch =>
+    intro _ _ _ _ _ _ _ _ _ ihb ihh hfΓ _ _ _ _ _ _ hv
+    exact .t_tryCatch (ihb hfΓ hv) (ihh hfΓ hv)
   case t_raise =>
     intro _ _ _ _ _ _ ih hfΓ _ _ _ _ _ _ hv
     exact .t_raise (ih hfΓ hv)
@@ -3839,7 +3846,7 @@ theorem isPolySafe_rename (Δ : Adts) : ∀ (ρ : Nat → Nat) (e : Expr), isPol
   | _, .arrVal _ | _, .rawArrayLit _ _ | _, .rawArrayOf _ _ _ | _, .rawArrayGet _ _
   | _, .rawArraySet _ _ _ | _, .rawArrayLen _
   | _, .cases_ _ _ _ _ _ _ | _, .isAdt _ _ | _, .isVariant _ _ _
-  | _, .app _ _ | _, .primApp _ _ | _, .let_ _ _ _ | _, .if_ _ _ _ | _, .seq _ _ | _, .raise _ => rfl
+  | _, .app _ _ | _, .primApp _ _ | _, .let_ _ _ _ | _, .if_ _ _ _ | _, .seq _ _ | _, .tryCatch _ _ | _, .raise _ => rfl
 
 theorem isPolySafe_subst (Δ : Adts) :
     ∀ (σ : Nat → Expr) {e : Expr}, isPolySafe e = true → isPolySafe (subst Δ σ e) = true
@@ -3866,7 +3873,7 @@ theorem isPolySafe_subst (Δ : Adts) :
   | _, .arrVal _, h | _, .rawArrayLit _ _, h | _, .rawArrayOf _ _ _, h | _, .rawArrayGet _ _, h
   | _, .rawArraySet _ _ _, h | _, .rawArrayLen _, h
   | _, .cases_ _ _ _ _ _ _, h | _, .isAdt _ _, h | _, .isVariant _ _ _, h
-  | _, .app _ _, h | _, .primApp _ _, h | _, .let_ _ _ _, h | _, .if_ _ _ _, h | _, .seq _ _, h | _, .raise _, h => by
+  | _, .app _ _, h | _, .primApp _ _, h | _, .let_ _ _ _, h | _, .if_ _ _ _, h | _, .seq _ _, h | _, .tryCatch _ _, h | _, .raise _, h => by
     simp [isPolySafe] at h
 
 theorem renameFields_fst (Δ : Adts) (ρ : Nat → Nat) :
@@ -4219,6 +4226,9 @@ theorem typing_rename {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_sub =>
     intro _ _ _ _ _ _ _ _ hfT hsub ih _ _ hρ
     exact .t_sub (ih hρ) hfT hsub
+  case t_tryCatch =>
+    intro _ _ _ _ _ _ _ _ _ ihb ihh _ _ hρ
+    exact .t_tryCatch (ihb hρ) (ihh hρ)
   case t_raise =>
     intro _ _ _ _ _ _ ih _ _ hρ
     exact .t_raise (ih hρ)
@@ -4693,6 +4703,9 @@ theorem typing_subst {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_sub =>
     intro _ _ _ _ _ _ _ _ hfT hsub ih hwfK _ _ hσ
     exact .t_sub (ih hwfK hσ) hfT hsub
+  case t_tryCatch =>
+    intro _ _ _ _ _ _ _ _ _ ihb ihh hwfK _ _ hσ
+    exact .t_tryCatch (ihb hwfK hσ) (ihh hwfK hσ)
   case t_raise =>
     intro _ _ _ _ _ _ ih hwfK _ _ hσ
     exact .t_raise (ih hwfK hσ)
@@ -7661,7 +7674,7 @@ theorem val_no_step {Δ : Adts} {D : Defs} {σ σ' : Store} {alloc alloc' : Nat}
         have hm : e0 ∈ vs ++ e0 :: rest := by simp
         have hve := isValList_to_forall hvl e0 hm
         rw [ih] at hve; cases hve
-  case s_tuple_elem_err optId vs e0 rest _ _ _ ih =>
+  case s_tuple_elem_err optId vs e0 rest _ _ _ _ ih =>
     cases optId with
     | none => rfl
     | some _ =>
@@ -7679,7 +7692,7 @@ theorem val_no_step {Δ : Adts} {D : Defs} {σ σ' : Store} {alloc alloc' : Nat}
       | true =>
         have hve := isValFields_to_forall_val hvf (k, e0) (by simp)
         rw [ih] at hve; cases hve
-  case s_record_field_err optId vfs k e0 rest _ _ _ ih =>
+  case s_record_field_err optId vfs k e0 rest _ _ _ _ ih =>
     cases optId with
     | none => rfl
     | some _ =>
@@ -7697,7 +7710,7 @@ theorem val_no_step {Δ : Adts} {D : Defs} {σ σ' : Store} {alloc alloc' : Nat}
       | true =>
         have hve := isValFields_to_forall_val hvf (k, e0) (by simp)
         rw [ih] at hve; cases hve
-  case s_rowLit_field_err optId vfs k e0 rest _ _ _ ih =>
+  case s_rowLit_field_err optId vfs k e0 rest _ _ _ _ ih =>
     cases optId with
     | none => rfl
     | some _ =>
@@ -7715,7 +7728,7 @@ theorem val_no_step {Δ : Adts} {D : Defs} {σ σ' : Store} {alloc alloc' : Nat}
       | true =>
         have hve := isValRows_to_forall_val hvr (vs ++ e0 :: restCells) (by simp) e0 (by simp)
         rw [ih] at hve; cases hve
-  case s_tableLit_cell_err optId _ _ vrows vs e0 restCells restRows _ _ _ _ ih =>
+  case s_tableLit_cell_err optId _ _ vrows vs e0 restCells restRows _ _ _ _ _ ih =>
     cases optId with
     | none => rfl
     | some _ =>
@@ -7733,7 +7746,7 @@ theorem val_no_step {Δ : Adts} {D : Defs} {σ σ' : Store} {alloc alloc' : Nat}
       | true =>
         have hve := isValList_to_forall hvl e0 (by simp)
         rw [ih] at hve; cases hve
-  case s_adtCtor_arg_err _ _ _ optId vs e0 rest _ _ _ ih =>
+  case s_adtCtor_arg_err _ _ _ optId vs e0 rest _ _ _ _ ih =>
     cases optId with
     | none => rfl
     | some _ =>
@@ -11288,8 +11301,491 @@ private theorem evalRawArrayGet_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {t0 
           cases hget
       exact hasTypeArgs_get? hvsTy hget (replicate_getElem? t0 vs.length i hlt)
 
+private theorem step_err_store_eq {Δ : Adts} {D : Defs} {σ σ' : Store} {alloc alloc' : Nat}
+    {e : Expr} {out : StepOutcome} (hs : Step Δ D σ alloc e σ' alloc' out) :
+    ∀ {err optV}, out = .err err optV → σ' = σ := by
+  induction hs <;> intro _ _ hout <;> cases hout <;> try rfl
+  all_goals (rename_i ih; exact ih rfl)
+
 set_option maxHeartbeats 2000000 in
-theorem preservation {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {alloc alloc' : Nat} {e e' : Expr} {T : Ty}
+private theorem step_err_some_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
+    {σ σ' : Store} {alloc alloc' : Nat} {e : Expr} {T : Ty} {err : DynErr} {v : Expr}
+    (ht : HasType Δ D ST 0 [] [] [] e T)
+    (hs : Step Δ D σ alloc e σ' alloc' (.err err (some v))) :
+    isVal v = true ∧ HasType Δ D ST 0 [] [] [] v .top := by
+  suffices hmain : ∀ {tvars ΓK ΓR Γ e0 U},
+      HasType Δ D ST tvars ΓK ΓR Γ e0 U →
+      tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
+      ∀ {σ1 σ2 a1 a2 err0 v0}, Step Δ D σ1 a1 e0 σ2 a2 (.err err0 (some v0)) →
+        isVal v0 = true ∧ HasType Δ D ST 0 [] [] [] v0 .top from
+    hmain ht rfl rfl rfl rfl hs
+  intro tvars ΓK ΓR Γ e0 U h
+  have hrec := @HasType.rec Δ D ST
+    (fun tvars ΓK ΓR Γ e0 _ _ =>
+      tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
+      ∀ {σ1 σ2 a1 a2 err0 v0}, Step Δ D σ1 a1 e0 σ2 a2 (.err err0 (some v0)) →
+        isVal v0 = true ∧ HasType Δ D ST 0 [] [] [] v0 .top)
+    (fun tvars ΓK ΓR Γ es _ _ =>
+      tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
+      ∀ {σ1 σ2 a1 a2 vs e0 rest err0 v0}, es = vs ++ e0 :: rest →
+        Step Δ D σ1 a1 e0 σ2 a2 (.err err0 (some v0)) →
+        isVal v0 = true ∧ HasType Δ D ST 0 [] [] [] v0 .top)
+    (fun tvars ΓK ΓR Γ fs _ _ =>
+      tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
+      ∀ {σ1 σ2 a1 a2 vfs k e0 rest err0 v0}, fs = vfs ++ (k, e0) :: rest →
+        Step Δ D σ1 a1 e0 σ2 a2 (.err err0 (some v0)) →
+        isVal v0 = true ∧ HasType Δ D ST 0 [] [] [] v0 .top)
+    (fun tvars ΓK ΓR Γ rows _ _ =>
+      tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
+      ∀ {σ1 σ2 a1 a2 vrows vs e0 restCells restRows err0 v0},
+        rows = vrows ++ (vs ++ e0 :: restCells) :: restRows →
+        Step Δ D σ1 a1 e0 σ2 a2 (.err err0 (some v0)) →
+        isVal v0 = true ∧ HasType Δ D ST 0 [] [] [] v0 .top)
+    (fun tvars ΓK ΓR Γ es _ _ =>
+      tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
+      ∀ {σ1 σ2 a1 a2 vs e0 rest err0 v0}, es = vs ++ e0 :: rest →
+        Step Δ D σ1 a1 e0 σ2 a2 (.err err0 (some v0)) →
+        isVal v0 = true ∧ HasType Δ D ST 0 [] [] [] v0 .top)
+    (fun _ _ _ _ _ _ _ => True)
+    (fun _ _ _ _ _ _ _ _ _ => True)
+  apply hrec
+  case t_bvar => intros; rename_i hs0; cases hs0
+  case t_gvar => intros; rename_i hs0; cases hs0
+  case t_lit_num => intros; rename_i hs0; cases hs0
+  case t_lit_str => intros; rename_i hs0; cases hs0
+  case t_lit_bool => intros; rename_i hs0; cases hs0
+  case t_lit_nothing => intros; rename_i hs0; cases hs0
+  case t_lam => intros; rename_i hs0; cases hs0
+  case t_recLam => intros; rename_i hs0; cases hs0
+  case t_letrec => intros; rename_i hs0; cases hs0
+  case t_methVal => intros; rename_i hs0; cases hs0
+  case t_tyLam => intros; rename_i hs0; cases hs0
+  case t_tyApp =>
+    intro _ _ _ _ _ _ _ _ _ _ _ ihe htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_tyApp_err hse => exact ihe rfl rfl rfl rfl hse
+  case t_keyLam => intros; rename_i hs0; cases hs0
+  case t_keyApp =>
+    intro _ _ _ _ _ _ _ _ _ _ _ ihe htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_keyApp_err hse => exact ihe rfl rfl rfl rfl hse
+  case t_rowLam => intros; rename_i hs0; cases hs0
+  case t_rowApp =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ ihe htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_rowApp_err hse => exact ihe rfl rfl rfl rfl hse
+  case t_fold =>
+    intro _ _ _ _ _ _ _ _ _ ihe htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_fold_err hse => exact ihe rfl rfl rfl rfl hse
+  case t_unfold =>
+    intro _ _ _ _ _ _ _ ihe htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_unfold_err hse => exact ihe rfl rfl rfl rfl hse
+  case t_tuple =>
+    intro _ _ _ _ _ _ _ _ ihArgs htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_tuple_elem_err _ hse => exact ihArgs rfl rfl rfl rfl rfl hse
+  case t_tupleGet =>
+    intro _ _ _ _ _ _ _ _ _ _ ihe htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_tupleGet_err hse => exact ihe rfl rfl rfl rfl hse
+  case t_record =>
+    intro _ _ _ _ _ _ _ _ _ ihFs htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_record_field_err _ hse => exact ihFs rfl rfl rfl rfl rfl hse
+  case t_getField =>
+    intro _ _ _ _ _ _ _ _ _ _ _ ihe htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_getField_err hse => exact ihe rfl rfl rfl rfl hse
+  case t_recExtend_rec =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ ihBase ihUpds htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_recExtend_base_err hsb => exact ihBase rfl rfl rfl rfl hsb
+    | s_recExtend_upd_err _ _ hsu => exact ihUpds rfl rfl rfl rfl rfl hsu
+  case t_recExtend_open =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihBase ihUpds htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_recExtend_base_err hsb => exact ihBase rfl rfl rfl rfl hsb
+    | s_recExtend_upd_err _ _ hsu => exact ihUpds rfl rfl rfl rfl rfl hsu
+  case t_rowLit =>
+    intro _ _ _ _ _ _ _ _ _ _ ihFs htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_rowLit_field_err _ hse => exact ihFs rfl rfl rfl rfl rfl hse
+  case t_rowLit1_static =>
+    intro _ _ _ _ _ _ _ _ _ _ _ ihCol ihVal htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_rowLit1_col_err hsc => exact ihCol rfl rfl rfl rfl hsc
+    | s_rowLit1_val_err _ hsv => exact ihVal rfl rfl rfl rfl hsv
+  case t_rowLit1_slush =>
+    intro _ _ _ _ _ _ _ _ _ _ ihCol ihVal htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_rowLit1_col_err hsc => exact ihCol rfl rfl rfl rfl hsc
+    | s_rowLit1_val_err _ hsv => exact ihVal rfl rfl rfl rfl hsv
+  case t_rowGet_static =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ ihRow ihCol htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_rowGet_row_err hsr => exact ihRow rfl rfl rfl rfl hsr
+    | s_rowGet_col_err _ hsc => exact ihCol rfl rfl rfl rfl hsc
+  case t_rowGet_slush =>
+    intro _ _ _ _ _ _ _ _ _ ihRow ihCol htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_rowGet_row_err hsr => exact ihRow rfl rfl rfl rfl hsr
+    | s_rowGet_col_err _ hsc => exact ihCol rfl rfl rfl rfl hsc
+  case t_rowHas =>
+    intro _ _ _ _ _ _ _ _ _ ihRow ihCol htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_rowHas_row_err hsr => exact ihRow rfl rfl rfl rfl hsr
+    | s_rowHas_col_err _ hsc => exact ihCol rfl rfl rfl rfl hsc
+  case t_rowColCount =>
+    intro _ _ _ _ _ _ _ ihRow htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_rowColCount_err hsr => exact ihRow rfl rfl rfl rfl hsr
+  case t_rowColNameN =>
+    intro _ _ _ _ _ _ _ _ _ ihRow ihIdx htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_rowColNameN_row_err hsr => exact ihRow rfl rfl rfl rfl hsr
+    | s_rowColNameN_idx_err _ hsi => exact ihIdx rfl rfl rfl rfl hsi
+  case t_tableLit =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihRows htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_tableLit_cell_err _ _ hse => exact ihRows rfl rfl rfl rfl rfl hse
+  case t_tableEmpty1_static =>
+    intro _ _ _ _ _ _ _ _ _ _ _ ihCol htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_tableEmpty1_err hsc => exact ihCol rfl rfl rfl rfl hsc
+  case t_tableEmpty1_slush =>
+    intro _ _ _ _ _ _ _ _ _ _ ihCol htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_tableEmpty1_err hsc => exact ihCol rfl rfl rfl rfl hsc
+  case t_tableEmptyFromRow =>
+    intro _ _ _ _ _ _ _ ihRow htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_tableEmptyFromRow_err hsr => exact ihRow rfl rfl rfl rfl hsr
+  case t_tableLen =>
+    intro _ _ _ _ _ _ _ ihTbl htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_tableLen_err hst => exact ihTbl rfl rfl rfl rfl hst
+  case t_tableColCount =>
+    intro _ _ _ _ _ _ _ ihTbl htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_tableColCount_err hst => exact ihTbl rfl rfl rfl rfl hst
+  case t_tableColNameN =>
+    intro _ _ _ _ _ _ _ _ _ ihTbl ihIdx htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableColNameN_tbl_err hst => exact ihTbl rfl rfl rfl rfl hst
+    | s_tableColNameN_idx_err _ hsi => exact ihIdx rfl rfl rfl rfl hsi
+  case t_tableRowN =>
+    intro _ _ _ _ _ _ _ _ _ ihTbl ihIdx htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableRowN_tbl_err hst => exact ihTbl rfl rfl rfl rfl hst
+    | s_tableRowN_idx_err _ hsi => exact ihIdx rfl rfl rfl rfl hsi
+  case t_tableCell_static =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihTbl ihRIdx ihCol htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableCell_tbl_err hst => exact ihTbl rfl rfl rfl rfl hst
+    | s_tableCell_ridx_err _ hsr => exact ihRIdx rfl rfl rfl rfl hsr
+    | s_tableCell_col_err _ _ hsc => exact ihCol rfl rfl rfl rfl hsc
+  case t_tableCell_slush =>
+    intro _ _ _ _ _ _ _ _ _ _ _ ihTbl ihRIdx ihCol htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableCell_tbl_err hst => exact ihTbl rfl rfl rfl rfl hst
+    | s_tableCell_ridx_err _ hsr => exact ihRIdx rfl rfl rfl rfl hsr
+    | s_tableCell_col_err _ _ hsc => exact ihCol rfl rfl rfl rfl hsc
+  case t_tableCellIndex =>
+    intro _ _ _ _ _ _ _ _ _ _ _ ihTbl ihRIdx ihCIdx htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableCellIndex_tbl_err hst => exact ihTbl rfl rfl rfl rfl hst
+    | s_tableCellIndex_ridx_err _ hsr => exact ihRIdx rfl rfl rfl rfl hsr
+    | s_tableCellIndex_cidx_err _ _ hsc => exact ihCIdx rfl rfl rfl rfl hsc
+  case t_tableRow =>
+    intro _ _ _ _ _ _ _ _ _ ihTbl ihArgs htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableRow_tbl_err hst => exact ihTbl rfl rfl rfl rfl hst
+    | s_tableRow_arg_err _ _ hsa => exact ihArgs rfl rfl rfl rfl rfl hsa
+  case t_tableEmpty =>
+    intro _ _ _ _ _ _ _ ihTbl htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_tableEmpty_err hst => exact ihTbl rfl rfl rfl rfl hst
+  case t_tableAddRow =>
+    intro _ _ _ _ _ _ _ _ _ ihTbl ihRow htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableAddRow_tbl_err hst => exact ihTbl rfl rfl rfl rfl hst
+    | s_tableAddRow_row_err _ hsr => exact ihRow rfl rfl rfl rfl hsr
+  case t_tableStack =>
+    intro _ _ _ _ _ _ _ _ _ ih1 ih2 htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableStack_t1_err hs1 => exact ih1 rfl rfl rfl rfl hs1
+    | s_tableStack_t2_err _ hs2 => exact ih2 rfl rfl rfl rfl hs2
+  case t_tableHConcat_static =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih1 ih2 htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableHConcat_t1_err hs1 => exact ih1 rfl rfl rfl rfl hs1
+    | s_tableHConcat_t2_err _ hs2 => exact ih2 rfl rfl rfl rfl hs2
+  case t_tableHConcat_slush =>
+    intro _ _ _ _ _ _ _ _ _ _ _ ih1 ih2 htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableHConcat_t1_err hs1 => exact ih1 rfl rfl rfl rfl hs1
+    | s_tableHConcat_t2_err _ hs2 => exact ih2 rfl rfl rfl rfl hs2
+  case t_tableReplaceCol_static =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihTbl ihCol ihVals htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableReplaceCol_tbl_err hst => exact ihTbl rfl rfl rfl rfl hst
+    | s_tableReplaceCol_col_err _ hsc => exact ihCol rfl rfl rfl rfl hsc
+    | s_tableReplaceCol_vals_err _ _ hsv => exact ihVals rfl rfl rfl rfl hsv
+  case t_tableReplaceCol_slush =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ ihTbl ihCol ihVals htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableReplaceCol_tbl_err hst => exact ihTbl rfl rfl rfl rfl hst
+    | s_tableReplaceCol_col_err _ hsc => exact ihCol rfl rfl rfl rfl hsc
+    | s_tableReplaceCol_vals_err _ _ hsv => exact ihVals rfl rfl rfl rfl hsv
+  case t_tableDrop_static =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ ihTbl ihCol htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableDrop_tbl_err hst => exact ihTbl rfl rfl rfl rfl hst
+    | s_tableDrop_col_err _ hsc => exact ihCol rfl rfl rfl rfl hsc
+  case t_tableDrop_slush =>
+    intro _ _ _ _ _ _ _ _ _ _ _ ihTbl ihCol htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableDrop_tbl_err hst => exact ihTbl rfl rfl rfl rfl hst
+    | s_tableDrop_col_err _ hsc => exact ihCol rfl rfl rfl rfl hsc
+  case t_tableRename_static =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihTbl ihOld ihNew htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableRename_tbl_err hst => exact ihTbl rfl rfl rfl rfl hst
+    | s_tableRename_old_err _ hso => exact ihOld rfl rfl rfl rfl hso
+    | s_tableRename_new_err _ _ hsn => exact ihNew rfl rfl rfl rfl hsn
+  case t_tableRename_slush =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ ihTbl ihOld ihNew htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableRename_tbl_err hst => exact ihTbl rfl rfl rfl rfl hst
+    | s_tableRename_old_err _ hso => exact ihOld rfl rfl rfl rfl hso
+    | s_tableRename_new_err _ _ hsn => exact ihNew rfl rfl rfl rfl hsn
+  case t_tableSelect_static =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihTbl ihCols htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableSelect_tbl_err hst => exact ihTbl rfl rfl rfl rfl hst
+    | s_tableSelect_col_err _ _ hsc => exact ihCols rfl rfl rfl rfl rfl hsc
+  case t_tableSelect_slush =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ ihTbl ihCols htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableSelect_tbl_err hst => exact ihTbl rfl rfl rfl rfl hst
+    | s_tableSelect_col_err _ _ hsc => exact ihCols rfl rfl rfl rfl rfl hsc
+  case t_refVal => intros; rename_i hs0; cases hs0
+  case t_allocRef =>
+    intro _ _ _ _ _ _ _ _ _ _ ihInit htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_allocRef_err hsi => exact ihInit rfl rfl rfl rfl hsi
+  case t_allocUninit => intros; rename_i hs0; cases hs0
+  case t_deref =>
+    intro _ _ _ _ _ _ _ ihe htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_deref_err hse => exact ihe rfl rfl rfl rfl hse
+  case t_setRef =>
+    intro _ _ _ _ _ _ _ _ _ ihr ihv htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_setRef_ref_err hsr => exact ihr rfl rfl rfl rfl hsr
+    | s_setRef_val_err _ hsv => exact ihv rfl rfl rfl rfl hsv
+  case t_arrVal => intros; rename_i hs0; cases hs0
+  case t_rawArrayLit =>
+    intro _ _ _ _ _ _ _ _ _ _ ihArgs htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_rawArrayLit_elem_err _ hse => exact ihArgs rfl rfl rfl rfl rfl hse
+  case t_rawArrayOf =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ ihI ihC htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_rawArrayOf_init_err hsi => exact ihI rfl rfl rfl rfl hsi
+    | s_rawArrayOf_cnt_err _ hsc => exact ihC rfl rfl rfl rfl hsc
+  case t_rawArrayGet =>
+    intro _ _ _ _ _ _ _ _ _ iha ihi htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_rawArrayGet_arr_err hsa => exact iha rfl rfl rfl rfl hsa
+    | s_rawArrayGet_idx_err _ hsi => exact ihi rfl rfl rfl rfl hsi
+  case t_rawArraySet =>
+    intro _ _ _ _ _ _ _ _ _ _ _ iha ihi ihv htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_rawArraySet_arr_err hsa => exact iha rfl rfl rfl rfl hsa
+    | s_rawArraySet_idx_err _ hsi => exact ihi rfl rfl rfl rfl hsi
+    | s_rawArraySet_val_err _ _ hsv => exact ihv rfl rfl rfl rfl hsv
+  case t_rawArrayLen =>
+    intro _ _ _ _ _ _ _ iha htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_rawArrayLen_err hsa => exact iha rfl rfl rfl rfl hsa
+  case t_adtCtor =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihArgs htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_adtCtor_arg_err _ hsa => exact ihArgs rfl rfl rfl rfl rfl hsa
+  case t_cases_exhaustive =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihScrut _ htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_cases_err hss => exact ihScrut rfl rfl rfl rfl hss
+  case t_cases_else =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihScrut _ _ htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_cases_err hss => exact ihScrut rfl rfl rfl rfl hss
+  case t_isAdt =>
+    intro _ _ _ _ _ _ _ _ ihe htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_isAdt_err hse => exact ihe rfl rfl rfl rfl hse
+  case t_isVariant =>
+    intro _ _ _ _ _ _ _ _ _ _ _ ihe htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_isVariant_err hse => exact ihe rfl rfl rfl rfl hse
+  case t_app =>
+    intro _ _ _ _ _ _ _ _ _ _ ihFn ihArgs htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_app_fn_err hfs => exact ihFn rfl rfl rfl rfl hfs
+    | s_app_arg_err _ _ hsa => exact ihArgs rfl rfl rfl rfl rfl hsa
+  case t_primApp =>
+    intro _ _ _ _ _ _ _ _ _ _ ihArgs htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_prim_arg_err _ hsa => exact ihArgs rfl rfl rfl rfl rfl hsa
+  case t_let =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ ihVal _ htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_let_err hsv => exact ihVal rfl rfl rfl rfl hsv
+  case t_if =>
+    intro _ _ _ _ _ _ _ _ _ _ _ ihCond _ _ htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_if_err hsc => exact ihCond rfl rfl rfl rfl hsc
+  case t_seq =>
+    intro _ _ _ _ _ _ _ _ _ _ ih1 _ htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_seq_err hs1 => exact ih1 rfl rfl rfl rfl hs1
+  case t_sub =>
+    intro _ _ _ _ _ _ _ _ _ _ ih htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_sub_err hse => exact ih rfl rfl rfl rfl hse
+  case t_tryCatch =>
+    intro _ _ _ _ _ _ _ _ _ ihB _ htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_tryCatch_host hsb => exact ihB rfl rfl rfl rfl hsb
+  case t_raise =>
+    intro _ _ _ _ _ he ihe htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_raise_err hse => exact ihe rfl rfl rfl rfl hse
+    | s_raise_val hv => exact ⟨hv, he⟩
+  case t_subsumption =>
+    intro _ _ _ _ _ _ _ _ _ _ ih htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    exact ih rfl rfl rfl rfl hs0
+  case nil =>
+    intros; rename_i vs _ _ _ _ heq _
+    cases vs <;> cases heq
+  case cons =>
+    intro _ _ _ _ _ _ _ _ _ _ ihe ihes htv hgk hgr hg _ _ _ _ vs _ _ _ _ heq hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases vs with
+    | nil =>
+      simp at heq; obtain ⟨rfl, rfl⟩ := heq
+      exact ihe rfl rfl rfl rfl hs0
+    | cons _ _ =>
+      simp at heq; obtain ⟨rfl, heq'⟩ := heq
+      exact ihes rfl rfl rfl rfl heq' hs0
+  case nil =>
+    intros; rename_i vfs _ _ _ _ _ heq _
+    cases vfs <;> cases heq
+  case cons =>
+    intro _ _ _ _ _ _ _ _ _ _ _ ihe ihfs htv hgk hgr hg _ _ _ _ vfs _ _ _ _ _ heq hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases vfs with
+    | nil =>
+      simp at heq; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := heq
+      exact ihe rfl rfl rfl rfl hs0
+    | cons _ _ =>
+      simp at heq; obtain ⟨rfl, heq'⟩ := heq
+      exact ihfs rfl rfl rfl rfl heq' hs0
+  case nil =>
+    intros; rename_i vrows _ _ _ _ _ _ heq _
+    cases vrows <;> cases heq
+  case cons =>
+    intro _ _ _ _ _ _ _ _ _ ihr ihrs htv hgk hgr hg _ _ _ _ vrows _ _ _ _ _ _ heq hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases vrows with
+    | nil =>
+      simp at heq; obtain ⟨rfl, rfl⟩ := heq
+      exact ihr rfl rfl rfl rfl rfl hs0
+    | cons _ _ =>
+      simp at heq; obtain ⟨rfl, heq'⟩ := heq
+      exact ihrs rfl rfl rfl rfl heq' hs0
+  case nil =>
+    intros; rename_i vs _ _ _ _ heq _
+    cases vs <;> cases heq
+  case cons =>
+    intro _ _ _ _ _ _ _ _ _ _ ihe ihes htv hgk hgr hg _ _ _ _ vs _ _ _ _ heq hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases vs with
+    | nil =>
+      simp at heq; obtain ⟨rfl, rfl⟩ := heq
+      exact ihe rfl rfl rfl rfl hs0
+    | cons _ _ =>
+      simp at heq; obtain ⟨rfl, heq'⟩ := heq
+      exact ihes rfl rfl rfl rfl heq' hs0
+  case nil => intros; trivial
+  case cons => intros; trivial
+  case nil => intros; trivial
+  case cons => intros; trivial
+  exact h
+
+private def ErrPayloadValid (Δ : Adts) (D : Defs) (ST : StoreTy) : Option Expr → Prop
+  | none => True
+  | some v => isVal v = true ∧ HasType Δ D ST 0 [] [] [] v .top
+
+private theorem preservation_err {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {alloc alloc' : Nat}
+    {e : Expr} {T : Ty} {err : DynErr} {optV : Option Expr}
+    (hwt : WellTypedStore Δ D ST σ)
+    (ht : HasType Δ D ST 0 [] [] [] e T)
+    (hs : Step Δ D σ alloc e σ' alloc' (.err err optV)) :
+    ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σ' ∧ ErrPayloadValid Δ D ST' optV := by
+  have hσeq : σ' = σ := step_err_store_eq hs rfl
+  subst hσeq
+  refine ⟨ST, storeTyExt_refl ST, hwt, ?_⟩
+  cases optV with
+  | none => trivial
+  | some v => exact step_err_some_typed ht hs
+
+private theorem catchPayload_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
+    (err : DynErr) :
+    ∀ (optV : Option Expr),
+      ErrPayloadValid Δ D ST optV →
+      HasType Δ D ST 0 [] [] [] (match optV with | some v => v | none => .lit (.str err.toWireName)) .top
+  | none, _ => .t_subsumption .t_lit_str rfl (.sep_top rfl)
+  | some _, hpay => hpay.2
+
+set_option maxHeartbeats 2000000 in
+theorem preservation_step {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {alloc alloc' : Nat} {e e' : Expr} {T : Ty}
     (hwfAdts : WfAdts Δ) (hwfDefs : WfDefs Δ D)
     (hwt : WellTypedStore Δ D ST σ)
     (ht : HasType Δ D ST 0 [] [] [] e T)
@@ -12208,6 +12704,19 @@ theorem preservation {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {all
       obtain ⟨ST', hExt, hwt', he'⟩ := ih rfl rfl rfl rfl hse
       exact ⟨ST', hExt, hwt', .t_sub he' hfT hsub⟩
     | s_sub_val _ => exact ⟨ST, storeTyExt_refl ST, hwt, .t_subsumption he hfT hsub⟩
+  case t_tryCatch =>
+    intro _ _ _ _ body handler T hbody hhdl ihB _ htv hgk hgr hg _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tryCatch_val _ => exact ⟨ST, storeTyExt_refl ST, hwt, hbody⟩
+    | s_tryCatch_step hsb =>
+      obtain ⟨ST', hExt, hwt', hbody'⟩ := ihB rfl rfl rfl rfl hsb
+      exact ⟨ST', hExt, hwt', .t_tryCatch hbody' (hasType_storeExt hExt hhdl)⟩
+    | s_tryCatch_catch _ hsb =>
+      obtain ⟨ST', hExt, hwt', hpay⟩ := preservation_err hwt hbody hsb
+      exact ⟨ST', hExt, hwt', .t_app (hasType_storeExt hExt hhdl)
+        (.cons (.t_subsumption .t_lit_str rfl .sep_sing_str)
+          (.cons (catchPayload_typed _ _ hpay) .nil))⟩
   case t_raise =>
     intro _ _ _ _ _ _ ih htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
@@ -12286,6 +12795,25 @@ theorem preservation {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {all
   case cons => intros; trivial
   exact h
 
+theorem preservation {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {alloc alloc' : Nat}
+    {e : Expr} {out : StepOutcome} {T : Ty}
+    (hwfAdts : WfAdts Δ) (hwfDefs : WfDefs Δ D)
+    (hwt : WellTypedStore Δ D ST σ)
+    (ht : HasType Δ D ST 0 [] [] [] e T)
+    (hs : Step Δ D σ alloc e σ' alloc' out) :
+    ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σ' ∧
+      match out with
+      | .step e' => HasType Δ D ST' 0 [] [] [] e' T
+      | .err _ optV =>
+        match optV with
+        | none => True
+        | some v => isVal v = true ∧ HasType Δ D ST' 0 [] [] [] v .top := by
+  cases out with
+  | step e' => exact preservation_step hwfAdts hwfDefs hwt ht hs
+  | err _ optV =>
+    obtain ⟨ST', hExt, hwt', hpay⟩ := preservation_err hwt ht hs
+    exact ⟨ST', hExt, hwt', by cases optV <;> exact hpay⟩
+
 set_option maxHeartbeats 800000 in
 theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat) {e : Expr} {T : Ty}
     (hwfAdts : WfAdts Δ) (hwfDefs : WfDefs Δ D)
@@ -12351,7 +12879,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
       · exact Or.inr ⟨σ, alloc, .step (.recLam sig bodies idx (pArgs ++ [.ty argTy])), .s_tyApp_recLam hsig hlt⟩
     · cases outE with
       | step e' => exact Or.inr ⟨σ', alloc', .step (.tyApp e' argTy), .s_tyApp_step hsE⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tyApp_err hsE⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tyApp_err hsE⟩
   case t_keyLam => intros; exact Or.inl rfl
   case t_keyApp =>
     intro _ _ _ _ e _ _ k he _ _ ihe htv hgk hgr hg
@@ -12362,7 +12890,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
       · exact Or.inr ⟨σ, alloc, .step (.recLam sig bodies idx (pArgs ++ [.key k])), .s_keyApp_recLam hsig hlt⟩
     · cases outE with
       | step e' => exact Or.inr ⟨σ', alloc', .step (.keyApp e' k), .s_keyApp_step hsE⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_keyApp_err hsE⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_keyApp_err hsE⟩
   case t_rowLam => intros; exact Or.inl rfl
   case t_rowApp =>
     intro _ _ _ _ e _ _ sch he _ _ _ _ ihe htv hgk hgr hg
@@ -12373,7 +12901,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
       · exact Or.inr ⟨σ, alloc, .step (.recLam sig bodies idx (pArgs ++ [.row sch])), .s_rowApp_recLam hsig hlt⟩
     · cases outE with
       | step e' => exact Or.inr ⟨σ', alloc', .step (.rowApp e' sch), .s_rowApp_step hsE⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowApp_err hsE⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowApp_err hsE⟩
   case t_fold =>
     intro _ _ _ _ body e _ _ _ ihe htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12381,7 +12909,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
     · exact Or.inl (by simp [isVal, hve])
     · cases outE with
       | step e' => exact Or.inr ⟨σ', alloc', .step (.fold (.mu body) e'), .s_fold_step hsE⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_fold_err hsE⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_fold_err hsE⟩
   case t_unfold =>
     intro _ _ _ _ _ e he ihe htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12390,7 +12918,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
       exact Or.inr ⟨σ, alloc, .step inner, .s_unfold_val hvIn⟩
     · cases outE with
       | step e' => exact Or.inr ⟨σ', alloc', .step (.unfold e'), .s_unfold_step hsE⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_unfold_err hsE⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_unfold_err hsE⟩
   case t_tuple =>
     intro _ _ _ _ optId es _ _ ihArgs htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12400,7 +12928,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
       | some _ => exact Or.inl (by simp [isVal, forall_to_isValList hvEs])
     · cases outE with
       | step e' => exact Or.inr ⟨σ', alloc', .step (.tuple optId (vs ++ e' :: rest)), .s_tuple_elem_step hvs hsE⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tuple_elem_err hvs hsE⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tuple_elem_err hvs hsE⟩
   case t_tupleGet =>
     intro _ _ _ _ e idx ts t he hget ihe htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12416,7 +12944,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
       exact Or.inr ⟨σ, alloc, .step vs[idx], .s_tupleGet_val hvs (List.getElem?_eq_getElem hltVs)⟩
     · cases outE with
       | step e' => exact Or.inr ⟨σ', alloc', .step (.tupleGet e' idx), .s_tupleGet_step hsE⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tupleGet_err hsE⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tupleGet_err hsE⟩
   case t_record =>
     intro _ _ _ _ optId fs _ _ _ ihFs htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12426,7 +12954,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
       | some _ => exact Or.inl (by simp [isVal, forall_to_isValFields hvFs])
     · cases outE with
       | step e' => exact Or.inr ⟨σ', alloc', .step (.record optId (vfs ++ (fk, e') :: rest)), .s_record_field_step hvfs hsE⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_record_field_err hvfs hsE⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_record_field_err hvfs hsE⟩
   case t_getField =>
     intro _ _ _ _ e k _ _ he _ _ ihe htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12434,7 +12962,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
     · obtain ⟨id, vfs, rfl, hvf⟩ := canonical_record hve he
       have hvfs := isValFields_to_forall_val hvf
       cases hlkv : lookupFieldExpr vfs k with
-      | none => exact Or.inr ⟨σ, alloc, .err .fieldNotFound, .s_getField_missing hvfs hlkv⟩
+      | none => exact Or.inr ⟨σ, alloc, .err .fieldNotFound none, .s_getField_missing hvfs hlkv⟩
       | some fv =>
         by_cases hmv : ∃ s ps b, fv = .methVal s ps b
         · obtain ⟨s, ps, b, rfl⟩ := hmv
@@ -12442,7 +12970,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
         · exact Or.inr ⟨σ, alloc, .step fv, .s_getField_val hvfs hlkv (fun s ps b hm => hmv ⟨s, ps, b, hm⟩)⟩
     · cases outE with
       | step e' => exact Or.inr ⟨σ', alloc', .step (.getField e' k), .s_getField_step hsE⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_getField_err hsE⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_getField_err hsE⟩
   case t_recExtend_rec =>
     intro _ _ _ _ base updates _ _ _ _ hbase _ ihBase ihUpds htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12453,10 +12981,10 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
           .s_recExtend_val (isValFields_to_forall_val hvf) hvU⟩
       · cases outU with
         | step e' => exact Or.inr ⟨σ', alloc', .step (.recExtend base (uvs ++ (uk, e') :: rest)), .s_recExtend_upd_step hvB huvs hsU⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_recExtend_upd_err hvB huvs hsU⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_recExtend_upd_err hvB huvs hsU⟩
     · cases outB with
       | step b' => exact Or.inr ⟨σ', alloc', .step (.recExtend b' updates), .s_recExtend_base_step hsB⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_recExtend_base_err hsB⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_recExtend_base_err hsB⟩
   case t_recExtend_open =>
     intro _ _ _ _ base updates _ _ _ _ _ _ _ _ _ hbase _ ihBase ihUpds htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12467,10 +12995,10 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
           .s_recExtend_val (isValFields_to_forall_val hvf) hvU⟩
       · cases outU with
         | step e' => exact Or.inr ⟨σ', alloc', .step (.recExtend base (uvs ++ (uk, e') :: rest)), .s_recExtend_upd_step hvB huvs hsU⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_recExtend_upd_err hvB huvs hsU⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_recExtend_upd_err hvB huvs hsU⟩
     · cases outB with
       | step b' => exact Or.inr ⟨σ', alloc', .step (.recExtend b' updates), .s_recExtend_base_step hsB⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_recExtend_base_err hsB⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_recExtend_base_err hsB⟩
   case t_rowLit =>
     intro _ _ _ _ optId fs _ _ _ _ ihFs htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12480,7 +13008,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
       | some _ => exact Or.inl (by simp [isVal, forall_to_isValFields hvFs])
     · cases outE with
       | step e' => exact Or.inr ⟨σ', alloc', .step (.rowLit optId (vfs ++ (fk, e') :: rest)), .s_rowLit_field_step hvfs hsE⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowLit_field_err hvfs hsE⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowLit_field_err hvfs hsE⟩
   case t_rowLit1_static =>
     intro _ _ _ _ col val _ _ _ hcol _ ihCol ihVal htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12490,10 +13018,10 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
         exact Or.inr ⟨σ, alloc + 1, .step (.rowLit (some alloc) [(s, val)]), .s_rowLit1_alloc hvV⟩
       · cases outV with
         | step v' => exact Or.inr ⟨σ', alloc', .step (.rowLit1 col v'), .s_rowLit1_val_step hvC hsV⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowLit1_val_err hvC hsV⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowLit1_val_err hvC hsV⟩
     · cases outC with
       | step c' => exact Or.inr ⟨σ', alloc', .step (.rowLit1 c' val), .s_rowLit1_col_step hsC⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowLit1_col_err hsC⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowLit1_col_err hsC⟩
   case t_rowLit1_slush =>
     intro _ _ _ _ col val _ _ hcol _ ihCol ihVal htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12503,10 +13031,10 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
         exact Or.inr ⟨σ, alloc + 1, .step (.rowLit (some alloc) [(s, val)]), .s_rowLit1_alloc hvV⟩
       · cases outV with
         | step v' => exact Or.inr ⟨σ', alloc', .step (.rowLit1 col v'), .s_rowLit1_val_step hvC hsV⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowLit1_val_err hvC hsV⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowLit1_val_err hvC hsV⟩
     · cases outC with
       | step c' => exact Or.inr ⟨σ', alloc', .step (.rowLit1 c' val), .s_rowLit1_col_step hsC⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowLit1_col_err hsC⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowLit1_col_err hsC⟩
   case t_rowGet_static =>
     intro _ _ _ _ row col _ _ _ _ _ hrow hcol ihRow ihCol htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12517,13 +13045,13 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
         have hvfs := isValFields_to_forall_val hvf
         cases hlkv : lookupFieldExpr vfs k with
         | some fv => exact Or.inr ⟨σ, alloc, .step fv, .s_rowGet_val hvfs hlkv⟩
-        | none => exact Or.inr ⟨σ, alloc, .err .fieldNotFound, .s_rowGet_missing hvfs hlkv⟩
+        | none => exact Or.inr ⟨σ, alloc, .err .fieldNotFound none, .s_rowGet_missing hvfs hlkv⟩
       · cases outC with
         | step c' => exact Or.inr ⟨σ', alloc', .step (.rowGet row c'), .s_rowGet_col_step hvR hsC⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowGet_col_err hvR hsC⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowGet_col_err hvR hsC⟩
     · cases outR with
       | step r' => exact Or.inr ⟨σ', alloc', .step (.rowGet r' col), .s_rowGet_row_step hsR⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowGet_row_err hsR⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowGet_row_err hsR⟩
   case t_rowGet_slush =>
     intro _ _ _ _ row col _ hrow hcol ihRow ihCol htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12534,13 +13062,13 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
         have hvfs := isValFields_to_forall_val hvf
         cases hlkv : lookupFieldExpr vfs k with
         | some fv => exact Or.inr ⟨σ, alloc, .step fv, .s_rowGet_val hvfs hlkv⟩
-        | none => exact Or.inr ⟨σ, alloc, .err .fieldNotFound, .s_rowGet_missing hvfs hlkv⟩
+        | none => exact Or.inr ⟨σ, alloc, .err .fieldNotFound none, .s_rowGet_missing hvfs hlkv⟩
       · cases outC with
         | step c' => exact Or.inr ⟨σ', alloc', .step (.rowGet row c'), .s_rowGet_col_step hvR hsC⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowGet_col_err hvR hsC⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowGet_col_err hvR hsC⟩
     · cases outR with
       | step r' => exact Or.inr ⟨σ', alloc', .step (.rowGet r' col), .s_rowGet_row_step hsR⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowGet_row_err hsR⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowGet_row_err hsR⟩
   case t_rowHas =>
     intro _ _ _ _ row col _ hrow hcol ihRow ihCol htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12552,10 +13080,10 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
           .s_rowHas_val (isValFields_to_forall_val hvf)⟩
       · cases outC with
         | step c' => exact Or.inr ⟨σ', alloc', .step (.rowHas row c'), .s_rowHas_col_step hvR hsC⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowHas_col_err hvR hsC⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowHas_col_err hvR hsC⟩
     · cases outR with
       | step r' => exact Or.inr ⟨σ', alloc', .step (.rowHas r' col), .s_rowHas_row_step hsR⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowHas_row_err hsR⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowHas_row_err hsR⟩
   case t_rowColCount =>
     intro _ _ _ _ row _ hrow ihRow htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12565,7 +13093,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
         .s_rowColCount_val (isValFields_to_forall_val hvf)⟩
     · cases outR with
       | step r' => exact Or.inr ⟨σ', alloc', .step (.rowColCount r'), .s_rowColCount_step hsR⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowColCount_err hsR⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowColCount_err hsR⟩
   case t_rowColNameN =>
     intro _ _ _ _ row idx _ hrow hidx ihRow ihIdx htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12576,13 +13104,13 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
         have hvfs := isValFields_to_forall_val hvf
         cases hev : evalRowColNameN vfs nv with
         | ok c => exact Or.inr ⟨σ, alloc, .step (.lit (.str c)), .s_rowColNameN_ok hvfs hev⟩
-        | error err => exact Or.inr ⟨σ, alloc, .err err, .s_rowColNameN_err hvfs hev⟩
+        | error err => exact Or.inr ⟨σ, alloc, .err err none, .s_rowColNameN_err hvfs hev⟩
       · cases outI with
         | step i' => exact Or.inr ⟨σ', alloc', .step (.rowColNameN row i'), .s_rowColNameN_idx_step hvR hsI⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowColNameN_idx_err hvR hsI⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowColNameN_idx_err hvR hsI⟩
     · cases outR with
       | step r' => exact Or.inr ⟨σ', alloc', .step (.rowColNameN r' idx), .s_rowColNameN_row_step hsR⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rowColNameN_row_err hsR⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowColNameN_row_err hsR⟩
   case t_tableLit =>
     intro _ _ _ _ optId cols hintTys rows _ _ _ _ _ _ _ ihRows htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12594,8 +13122,8 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
       | step e' =>
         exact Or.inr ⟨σ', alloc', .step (.tableLit optId cols hintTys (vrows ++ (vs ++ e' :: restCells) :: restRows)),
           .s_tableLit_cell_step hvr hvs hsE⟩
-      | err err =>
-        exact Or.inr ⟨σ', alloc', .err err, .s_tableLit_cell_err hvr hvs hsE⟩
+      | err err optV =>
+        exact Or.inr ⟨σ', alloc', .err err optV, .s_tableLit_cell_err hvr hvs hsE⟩
   case t_tableEmpty1_static =>
     intro _ _ _ _ col _ valTy _ _ _ hcol ihCol htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12604,7 +13132,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
       exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) [s] [valTy] []), .s_tableEmpty1_val⟩
     · cases outC with
       | step c' => exact Or.inr ⟨σ', alloc', .step (.tableEmpty1 c' valTy), .s_tableEmpty1_step hsC⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableEmpty1_err hsC⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableEmpty1_err hsC⟩
   case t_tableEmpty1_slush =>
     intro _ _ _ _ col valTy _ _ _ hcol ihCol htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12613,7 +13141,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
       exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) [s] [valTy] []), .s_tableEmpty1_val⟩
     · cases outC with
       | step c' => exact Or.inr ⟨σ', alloc', .step (.tableEmpty1 c' valTy), .s_tableEmpty1_step hsC⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableEmpty1_err hsC⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableEmpty1_err hsC⟩
   case t_tableEmptyFromRow =>
     intro _ _ _ _ row _ hrow ihRow htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12624,7 +13152,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
         .s_tableEmptyFromRow_val (isValFields_to_forall_val hvf)⟩
     · cases outR with
       | step r' => exact Or.inr ⟨σ', alloc', .step (.tableEmptyFromRow r'), .s_tableEmptyFromRow_step hsR⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableEmptyFromRow_err hsR⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableEmptyFromRow_err hsR⟩
   case t_tableLen =>
     intro _ _ _ _ tbl _ htbl ihTbl htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12634,7 +13162,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
         .s_tableLen_val (isValRows_to_forall_val hvr)⟩
     · cases outT with
       | step t' => exact Or.inr ⟨σ', alloc', .step (.tableLen t'), .s_tableLen_step hsT⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableLen_err hsT⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableLen_err hsT⟩
   case t_tableColCount =>
     intro _ _ _ _ tbl _ htbl ihTbl htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12644,7 +13172,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
         .s_tableColCount_val (isValRows_to_forall_val hvr)⟩
     · cases outT with
       | step t' => exact Or.inr ⟨σ', alloc', .step (.tableColCount t'), .s_tableColCount_step hsT⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableColCount_err hsT⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableColCount_err hsT⟩
   case t_tableColNameN =>
     intro _ _ _ _ tbl idx _ htbl hidx ihTbl ihIdx htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12655,13 +13183,13 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
         have hrowsV := isValRows_to_forall_val hvr
         cases hev : evalTableColNameN cols nv with
         | ok c => exact Or.inr ⟨σ, alloc, .step (.lit (.str c)), .s_tableColNameN_ok hrowsV hev⟩
-        | error err => exact Or.inr ⟨σ, alloc, .err err, .s_tableColNameN_err hrowsV hev⟩
+        | error err => exact Or.inr ⟨σ, alloc, .err err none, .s_tableColNameN_err hrowsV hev⟩
       · cases outI with
         | step i' => exact Or.inr ⟨σ', alloc', .step (.tableColNameN tbl i'), .s_tableColNameN_idx_step hvT hsI⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableColNameN_idx_err hvT hsI⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableColNameN_idx_err hvT hsI⟩
     · cases outT with
       | step t' => exact Or.inr ⟨σ', alloc', .step (.tableColNameN t' idx), .s_tableColNameN_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableColNameN_tbl_err hsT⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableColNameN_tbl_err hsT⟩
   case t_tableRowN =>
     intro _ _ _ _ tbl idx _ htbl hidx ihTbl ihIdx htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12672,13 +13200,13 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
         have hrowsV := isValRows_to_forall_val hvr
         cases hev : evalTableRowN cols rows nv with
         | ok outFs => exact Or.inr ⟨σ, alloc + 1, .step (.rowLit (some alloc) outFs), .s_tableRowN_ok hrowsV hev⟩
-        | error err => exact Or.inr ⟨σ, alloc, .err err, .s_tableRowN_err hrowsV hev⟩
+        | error err => exact Or.inr ⟨σ, alloc, .err err none, .s_tableRowN_err hrowsV hev⟩
       · cases outI with
         | step i' => exact Or.inr ⟨σ', alloc', .step (.tableRowN tbl i'), .s_tableRowN_idx_step hvT hsI⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRowN_idx_err hvT hsI⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableRowN_idx_err hvT hsI⟩
     · cases outT with
       | step t' => exact Or.inr ⟨σ', alloc', .step (.tableRowN t' idx), .s_tableRowN_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRowN_tbl_err hsT⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableRowN_tbl_err hsT⟩
   case t_tableCell_static =>
     intro _ _ _ _ tbl rowIdx col _ _ _ _ _ htbl hridx hcol ihTbl ihRIdx ihCol htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12691,16 +13219,16 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
           have hrowsV := isValRows_to_forall_val hvr
           cases hev : evalTableCell cols rows nv k with
           | ok cell => exact Or.inr ⟨σ, alloc, .step cell, .s_tableCell_ok hrowsV hev⟩
-          | error err => exact Or.inr ⟨σ, alloc, .err err, .s_tableCell_err hrowsV hev⟩
+          | error err => exact Or.inr ⟨σ, alloc, .err err none, .s_tableCell_err hrowsV hev⟩
         · cases outC with
           | step c' => exact Or.inr ⟨σ', alloc', .step (.tableCell tbl rowIdx c'), .s_tableCell_col_step hvT hvR hsC⟩
-          | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableCell_col_err hvT hvR hsC⟩
+          | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableCell_col_err hvT hvR hsC⟩
       · cases outR with
         | step r' => exact Or.inr ⟨σ', alloc', .step (.tableCell tbl r' col), .s_tableCell_ridx_step hvT hsR⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableCell_ridx_err hvT hsR⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableCell_ridx_err hvT hsR⟩
     · cases outT with
       | step t' => exact Or.inr ⟨σ', alloc', .step (.tableCell t' rowIdx col), .s_tableCell_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableCell_tbl_err hsT⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableCell_tbl_err hsT⟩
   case t_tableCell_slush =>
     intro _ _ _ _ tbl rowIdx col _ htbl hridx hcol ihTbl ihRIdx ihCol htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12713,16 +13241,16 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
           have hrowsV := isValRows_to_forall_val hvr
           cases hev : evalTableCell cols rows nv k with
           | ok cell => exact Or.inr ⟨σ, alloc, .step cell, .s_tableCell_ok hrowsV hev⟩
-          | error err => exact Or.inr ⟨σ, alloc, .err err, .s_tableCell_err hrowsV hev⟩
+          | error err => exact Or.inr ⟨σ, alloc, .err err none, .s_tableCell_err hrowsV hev⟩
         · cases outC with
           | step c' => exact Or.inr ⟨σ', alloc', .step (.tableCell tbl rowIdx c'), .s_tableCell_col_step hvT hvR hsC⟩
-          | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableCell_col_err hvT hvR hsC⟩
+          | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableCell_col_err hvT hvR hsC⟩
       · cases outR with
         | step r' => exact Or.inr ⟨σ', alloc', .step (.tableCell tbl r' col), .s_tableCell_ridx_step hvT hsR⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableCell_ridx_err hvT hsR⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableCell_ridx_err hvT hsR⟩
     · cases outT with
       | step t' => exact Or.inr ⟨σ', alloc', .step (.tableCell t' rowIdx col), .s_tableCell_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableCell_tbl_err hsT⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableCell_tbl_err hsT⟩
   case t_tableCellIndex =>
     intro _ _ _ _ tbl rowIdx colIdx _ htbl hridx hcidx ihTbl ihRIdx ihCIdx htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12735,16 +13263,16 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
           have hrowsV := isValRows_to_forall_val hvr
           cases hev : evalTableCellIndex cols rows rnv cnv with
           | ok cell => exact Or.inr ⟨σ, alloc, .step cell, .s_tableCellIndex_ok hrowsV hev⟩
-          | error err => exact Or.inr ⟨σ, alloc, .err err, .s_tableCellIndex_err hrowsV hev⟩
+          | error err => exact Or.inr ⟨σ, alloc, .err err none, .s_tableCellIndex_err hrowsV hev⟩
         · cases outC with
           | step c' => exact Or.inr ⟨σ', alloc', .step (.tableCellIndex tbl rowIdx c'), .s_tableCellIndex_cidx_step hvT hvR hsC⟩
-          | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableCellIndex_cidx_err hvT hvR hsC⟩
+          | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableCellIndex_cidx_err hvT hvR hsC⟩
       · cases outR with
         | step r' => exact Or.inr ⟨σ', alloc', .step (.tableCellIndex tbl r' colIdx), .s_tableCellIndex_ridx_step hvT hsR⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableCellIndex_ridx_err hvT hsR⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableCellIndex_ridx_err hvT hsR⟩
     · cases outT with
       | step t' => exact Or.inr ⟨σ', alloc', .step (.tableCellIndex t' rowIdx colIdx), .s_tableCellIndex_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableCellIndex_tbl_err hsT⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableCellIndex_tbl_err hsT⟩
   case t_tableRow =>
     intro _ _ _ _ tbl args _ htbl _ ihTbl ihArgs htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12754,13 +13282,13 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
         have hrowsV := isValRows_to_forall_val hvr
         cases hev : evalTableRow cols args with
         | ok outFs => exact Or.inr ⟨σ, alloc + 1, .step (.rowLit (some alloc) outFs), .s_tableRow_ok hrowsV hvA hev⟩
-        | error err => exact Or.inr ⟨σ, alloc, .err err, .s_tableRow_err hrowsV hvA hev⟩
+        | error err => exact Or.inr ⟨σ, alloc, .err err none, .s_tableRow_err hrowsV hvA hev⟩
       · cases outA with
         | step e' => exact Or.inr ⟨σ', alloc', .step (.tableRow tbl (vs ++ e' :: rest)), .s_tableRow_arg_step hvT hvs hsA⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRow_arg_err hvT hvs hsA⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableRow_arg_err hvT hvs hsA⟩
     · cases outT with
       | step t' => exact Or.inr ⟨σ', alloc', .step (.tableRow t' args), .s_tableRow_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRow_tbl_err hsT⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableRow_tbl_err hsT⟩
   case t_tableEmpty =>
     intro _ _ _ _ tbl _ htbl ihTbl htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12770,7 +13298,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
         .s_tableEmpty_val (isValRows_to_forall_val hvr)⟩
     · cases outT with
       | step t' => exact Or.inr ⟨σ', alloc', .step (.tableEmpty t'), .s_tableEmpty_step hsT⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableEmpty_err hsT⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableEmpty_err hsT⟩
   case t_tableAddRow =>
     intro _ _ _ _ tbl row _ htbl hrow ihTbl ihRow htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12785,13 +13313,13 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
           exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) cols hintTys outRows),
             .s_tableAddRow_ok hrowsV hvfsV hev⟩
         | error err =>
-          exact Or.inr ⟨σ, alloc, .err err, .s_tableAddRow_err hrowsV hvfsV hev⟩
+          exact Or.inr ⟨σ, alloc, .err err none, .s_tableAddRow_err hrowsV hvfsV hev⟩
       · cases outR with
         | step r' => exact Or.inr ⟨σ', alloc', .step (.tableAddRow tbl r'), .s_tableAddRow_row_step hvT hsR⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableAddRow_row_err hvT hsR⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableAddRow_row_err hvT hsR⟩
     · cases outT with
       | step t' => exact Or.inr ⟨σ', alloc', .step (.tableAddRow t' row), .s_tableAddRow_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableAddRow_tbl_err hsT⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableAddRow_tbl_err hsT⟩
   case t_tableStack =>
     intro _ _ _ _ t1 t2 _ ht1 ht2 ih1 ih2 htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12806,13 +13334,13 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
           exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) cols1 hint1 outRows),
             .s_tableStack_ok hr1V hr2V hev⟩
         | error err =>
-          exact Or.inr ⟨σ, alloc, .err err, .s_tableStack_err hr1V hr2V hev⟩
+          exact Or.inr ⟨σ, alloc, .err err none, .s_tableStack_err hr1V hr2V hev⟩
       · cases out2 with
         | step t2' => exact Or.inr ⟨σ', alloc', .step (.tableStack t1 t2'), .s_tableStack_t2_step hv1 hs2⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableStack_t2_err hv1 hs2⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableStack_t2_err hv1 hs2⟩
     · cases out1 with
       | step t1' => exact Or.inr ⟨σ', alloc', .step (.tableStack t1' t2), .s_tableStack_t1_step hs1⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableStack_t1_err hs1⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableStack_t1_err hs1⟩
   case t_tableHConcat_static =>
     intro _ _ _ _ t1 t2 _ _ _ _ _ _ ht1 ht2 ih1 ih2 htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12827,13 +13355,13 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
           exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) (cols1 ++ cols2) (hint1 ++ hint2) outRows),
             .s_tableHConcat_ok hr1V hr2V hev⟩
         | error err =>
-          exact Or.inr ⟨σ, alloc, .err err, .s_tableHConcat_err hr1V hr2V hev⟩
+          exact Or.inr ⟨σ, alloc, .err err none, .s_tableHConcat_err hr1V hr2V hev⟩
       · cases out2 with
         | step t2' => exact Or.inr ⟨σ', alloc', .step (.tableHConcat t1 t2'), .s_tableHConcat_t2_step hv1 hs2⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableHConcat_t2_err hv1 hs2⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableHConcat_t2_err hv1 hs2⟩
     · cases out1 with
       | step t1' => exact Or.inr ⟨σ', alloc', .step (.tableHConcat t1' t2), .s_tableHConcat_t1_step hs1⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableHConcat_t1_err hs1⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableHConcat_t1_err hs1⟩
   case t_tableHConcat_slush =>
     intro _ _ _ _ t1 t2 _ _ _ ht1 ht2 ih1 ih2 htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12848,13 +13376,13 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
           exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) (cols1 ++ cols2) (hint1 ++ hint2) outRows),
             .s_tableHConcat_ok hr1V hr2V hev⟩
         | error err =>
-          exact Or.inr ⟨σ, alloc, .err err, .s_tableHConcat_err hr1V hr2V hev⟩
+          exact Or.inr ⟨σ, alloc, .err err none, .s_tableHConcat_err hr1V hr2V hev⟩
       · cases out2 with
         | step t2' => exact Or.inr ⟨σ', alloc', .step (.tableHConcat t1 t2'), .s_tableHConcat_t2_step hv1 hs2⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableHConcat_t2_err hv1 hs2⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableHConcat_t2_err hv1 hs2⟩
     · cases out1 with
       | step t1' => exact Or.inr ⟨σ', alloc', .step (.tableHConcat t1' t2), .s_tableHConcat_t1_step hs1⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableHConcat_t1_err hs1⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableHConcat_t1_err hs1⟩
   case t_tableReplaceCol_static =>
     intro _ _ _ _ tbl col valsTbl _ _ _ _ _ _ _ _ htbl hcol hvals ihTbl ihCol ihVals htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12871,16 +13399,16 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
             exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) cols hintTys outRows),
               .s_tableReplaceCol_ok hrV hvrV hev⟩
           | error err =>
-            exact Or.inr ⟨σ, alloc, .err err, .s_tableReplaceCol_err hrV hvrV hev⟩
+            exact Or.inr ⟨σ, alloc, .err err none, .s_tableReplaceCol_err hrV hvrV hev⟩
         · cases outV with
           | step v' => exact Or.inr ⟨σ', alloc', .step (.tableReplaceCol tbl col v'), .s_tableReplaceCol_vals_step hvT hvC hsV⟩
-          | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableReplaceCol_vals_err hvT hvC hsV⟩
+          | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableReplaceCol_vals_err hvT hvC hsV⟩
       · cases outC with
         | step c' => exact Or.inr ⟨σ', alloc', .step (.tableReplaceCol tbl c' valsTbl), .s_tableReplaceCol_col_step hvT hsC⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableReplaceCol_col_err hvT hsC⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableReplaceCol_col_err hvT hsC⟩
     · cases outT with
       | step t' => exact Or.inr ⟨σ', alloc', .step (.tableReplaceCol t' col valsTbl), .s_tableReplaceCol_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableReplaceCol_tbl_err hsT⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableReplaceCol_tbl_err hsT⟩
   case t_tableReplaceCol_slush =>
     intro _ _ _ _ tbl col valsTbl _ _ _ htbl hcol hvals ihTbl ihCol ihVals htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12897,16 +13425,16 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
             exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) cols hintTys outRows),
               .s_tableReplaceCol_ok hrV hvrV hev⟩
           | error err =>
-            exact Or.inr ⟨σ, alloc, .err err, .s_tableReplaceCol_err hrV hvrV hev⟩
+            exact Or.inr ⟨σ, alloc, .err err none, .s_tableReplaceCol_err hrV hvrV hev⟩
         · cases outV with
           | step v' => exact Or.inr ⟨σ', alloc', .step (.tableReplaceCol tbl col v'), .s_tableReplaceCol_vals_step hvT hvC hsV⟩
-          | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableReplaceCol_vals_err hvT hvC hsV⟩
+          | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableReplaceCol_vals_err hvT hvC hsV⟩
       · cases outC with
         | step c' => exact Or.inr ⟨σ', alloc', .step (.tableReplaceCol tbl c' valsTbl), .s_tableReplaceCol_col_step hvT hsC⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableReplaceCol_col_err hvT hsC⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableReplaceCol_col_err hvT hsC⟩
     · cases outT with
       | step t' => exact Or.inr ⟨σ', alloc', .step (.tableReplaceCol t' col valsTbl), .s_tableReplaceCol_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableReplaceCol_tbl_err hsT⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableReplaceCol_tbl_err hsT⟩
   case t_tableDrop_static =>
     intro _ _ _ _ tbl col _ _ _ _ htbl hcol ihTbl ihCol htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12920,13 +13448,13 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
           rcases res with ⟨outCols, outHints, outRows⟩
           exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) outCols outHints outRows), .s_tableDrop_ok hrV hev⟩
         | error err =>
-          exact Or.inr ⟨σ, alloc, .err err, .s_tableDrop_err hrV hev⟩
+          exact Or.inr ⟨σ, alloc, .err err none, .s_tableDrop_err hrV hev⟩
       · cases outC with
         | step c' => exact Or.inr ⟨σ', alloc', .step (.tableDrop tbl c'), .s_tableDrop_col_step hvT hsC⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableDrop_col_err hvT hsC⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableDrop_col_err hvT hsC⟩
     · cases outT with
       | step t' => exact Or.inr ⟨σ', alloc', .step (.tableDrop t' col), .s_tableDrop_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableDrop_tbl_err hsT⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableDrop_tbl_err hsT⟩
   case t_tableDrop_slush =>
     intro _ _ _ _ tbl col _ _ _ htbl hcol ihTbl ihCol htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12940,13 +13468,13 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
           rcases res with ⟨outCols, outHints, outRows⟩
           exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) outCols outHints outRows), .s_tableDrop_ok hrV hev⟩
         | error err =>
-          exact Or.inr ⟨σ, alloc, .err err, .s_tableDrop_err hrV hev⟩
+          exact Or.inr ⟨σ, alloc, .err err none, .s_tableDrop_err hrV hev⟩
       · cases outC with
         | step c' => exact Or.inr ⟨σ', alloc', .step (.tableDrop tbl c'), .s_tableDrop_col_step hvT hsC⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableDrop_col_err hvT hsC⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableDrop_col_err hvT hsC⟩
     · cases outT with
       | step t' => exact Or.inr ⟨σ', alloc', .step (.tableDrop t' col), .s_tableDrop_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableDrop_tbl_err hsT⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableDrop_tbl_err hsT⟩
   case t_tableRename_static =>
     intro _ _ _ _ tbl oldCol newCol _ _ _ _ _ _ htbl hold hnew ihTbl ihOld ihNew htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12961,16 +13489,16 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
           | ok outCols =>
             exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) outCols hintTys rows), .s_tableRename_ok hrV hev⟩
           | error err =>
-            exact Or.inr ⟨σ, alloc, .err err, .s_tableRename_err hrV hev⟩
+            exact Or.inr ⟨σ, alloc, .err err none, .s_tableRename_err hrV hev⟩
         · cases outN with
           | step n' => exact Or.inr ⟨σ', alloc', .step (.tableRename tbl oldCol n'), .s_tableRename_new_step hvT hvO hsN⟩
-          | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRename_new_err hvT hvO hsN⟩
+          | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableRename_new_err hvT hvO hsN⟩
       · cases outO with
         | step o' => exact Or.inr ⟨σ', alloc', .step (.tableRename tbl o' newCol), .s_tableRename_old_step hvT hsO⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRename_old_err hvT hsO⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableRename_old_err hvT hsO⟩
     · cases outT with
       | step t' => exact Or.inr ⟨σ', alloc', .step (.tableRename t' oldCol newCol), .s_tableRename_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRename_tbl_err hsT⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableRename_tbl_err hsT⟩
   case t_tableRename_slush =>
     intro _ _ _ _ tbl oldCol newCol _ _ _ htbl hold hnew ihTbl ihOld ihNew htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -12985,16 +13513,16 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
           | ok outCols =>
             exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) outCols hintTys rows), .s_tableRename_ok hrV hev⟩
           | error err =>
-            exact Or.inr ⟨σ, alloc, .err err, .s_tableRename_err hrV hev⟩
+            exact Or.inr ⟨σ, alloc, .err err none, .s_tableRename_err hrV hev⟩
         · cases outN with
           | step n' => exact Or.inr ⟨σ', alloc', .step (.tableRename tbl oldCol n'), .s_tableRename_new_step hvT hvO hsN⟩
-          | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRename_new_err hvT hvO hsN⟩
+          | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableRename_new_err hvT hvO hsN⟩
       · cases outO with
         | step o' => exact Or.inr ⟨σ', alloc', .step (.tableRename tbl o' newCol), .s_tableRename_old_step hvT hsO⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRename_old_err hvT hsO⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableRename_old_err hvT hsO⟩
     · cases outT with
       | step t' => exact Or.inr ⟨σ', alloc', .step (.tableRename t' oldCol newCol), .s_tableRename_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableRename_tbl_err hsT⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableRename_tbl_err hsT⟩
   case t_tableSelect_static =>
     intro _ _ _ _ tbl colsExprs _ _ _ _ _ _ _ htbl _ ihTbl ihCols htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13008,13 +13536,13 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
           exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) outCols (List.replicate outCols.length .top) outRows),
             .s_tableSelect_ok hrV hvC hev⟩
         | error err =>
-          exact Or.inr ⟨σ, alloc, .err err, .s_tableSelect_err hrV hvC hev⟩
+          exact Or.inr ⟨σ, alloc, .err err none, .s_tableSelect_err hrV hvC hev⟩
       · cases outC with
         | step c' => exact Or.inr ⟨σ', alloc', .step (.tableSelect tbl (vs ++ c' :: rest)), .s_tableSelect_col_step hvT hvs hsC⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableSelect_col_err hvT hvs hsC⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableSelect_col_err hvT hvs hsC⟩
     · cases outT with
       | step t' => exact Or.inr ⟨σ', alloc', .step (.tableSelect t' colsExprs), .s_tableSelect_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableSelect_tbl_err hsT⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableSelect_tbl_err hsT⟩
   case t_tableSelect_slush =>
     intro _ _ _ _ tbl colsExprs _ _ _ _ htbl _ ihTbl ihCols htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13028,13 +13556,13 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
           exact Or.inr ⟨σ, alloc + 1, .step (.tableLit (some alloc) outCols (List.replicate outCols.length .top) outRows),
             .s_tableSelect_ok hrV hvC hev⟩
         | error err =>
-          exact Or.inr ⟨σ, alloc, .err err, .s_tableSelect_err hrV hvC hev⟩
+          exact Or.inr ⟨σ, alloc, .err err none, .s_tableSelect_err hrV hvC hev⟩
       · cases outC with
         | step c' => exact Or.inr ⟨σ', alloc', .step (.tableSelect tbl (vs ++ c' :: rest)), .s_tableSelect_col_step hvT hvs hsC⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableSelect_col_err hvT hvs hsC⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableSelect_col_err hvT hvs hsC⟩
     · cases outT with
       | step t' => exact Or.inr ⟨σ', alloc', .step (.tableSelect t' colsExprs), .s_tableSelect_tbl_step hsT⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_tableSelect_tbl_err hsT⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableSelect_tbl_err hsT⟩
   case t_refVal => intros; exact Or.inl rfl
   case t_allocRef =>
     intro _ _ _ _ ty init _ _ _ _ ihInit htv hgk hgr hg
@@ -13043,7 +13571,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
     · exact Or.inr ⟨σ ++ [.refCell (some init)], alloc, .step (.refVal σ.length), .s_allocRef_val hvI⟩
     · cases outI with
       | step i' => exact Or.inr ⟨σ', alloc', .step (.allocRef ty i'), .s_allocRef_step hsI⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_allocRef_err hsI⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_allocRef_err hsI⟩
   case t_allocUninit =>
     intro _ _ _ _ _ _ _ _ _ _ _ _
     exact Or.inr ⟨σ ++ [.refCell none], alloc, .step (.refVal σ.length), .s_allocUninit⟩
@@ -13054,11 +13582,11 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
     · obtain ⟨loc, t0, rfl, hSTloc, _, _⟩ := canonical_ref hve he
       obtain ⟨cell, hσloc, hwtc⟩ := hwt.2 loc (.refTy t0) hSTloc
       cases hwtc with
-      | wt_ref_none _ _ _ => exact Or.inr ⟨σ, alloc, .err .uninitialized, .s_deref_uninit hσloc⟩
+      | wt_ref_none _ _ _ => exact Or.inr ⟨σ, alloc, .err .uninitialized none, .s_deref_uninit hσloc⟩
       | @wt_ref_some _ v _ _ _ _ _ => exact Or.inr ⟨σ, alloc, .step v, .s_deref_some hσloc⟩
     · cases outE with
       | step e' => exact Or.inr ⟨σ', alloc', .step (.deref e'), .s_deref_step hsE⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_deref_err hsE⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_deref_err hsE⟩
   case t_setRef =>
     intro _ _ _ _ r v _ hr _ ihr ihv htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13073,10 +13601,10 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
           exact Or.inr ⟨σ.set loc (.refCell (some v)), alloc, .step (.lit .nothing), .s_setRef_ok hσloc hvV⟩
       · cases outV with
         | step v' => exact Or.inr ⟨σ', alloc', .step (.setRef r v'), .s_setRef_val_step hvR hsV⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_setRef_val_err hvR hsV⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_setRef_val_err hvR hsV⟩
     · cases outR with
       | step r' => exact Or.inr ⟨σ', alloc', .step (.setRef r' v), .s_setRef_ref_step hsR⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_setRef_ref_err hsR⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_setRef_ref_err hsR⟩
   case t_arrVal => intros; exact Or.inl rfl
   case t_rawArrayLit =>
     intro _ _ _ _ elemTy elems _ _ _ _ ihArgs htv hgk hgr hg
@@ -13085,7 +13613,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
     · exact Or.inr ⟨σ ++ [.arrCell elems], alloc, .step (.arrVal σ.length), .s_rawArrayLit_alloc hvEs⟩
     · cases outE with
       | step e' => exact Or.inr ⟨σ', alloc', .step (.rawArrayLit elemTy (vs ++ e' :: rest)), .s_rawArrayLit_elem_step hvs hsE⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rawArrayLit_elem_err hvs hsE⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rawArrayLit_elem_err hvs hsE⟩
   case t_rawArrayOf =>
     intro _ _ _ _ elemTy init count _ _ _ _ hcount ihI ihC htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13096,13 +13624,13 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
         | ok cnt =>
           exact Or.inr ⟨σ ++ [.arrCell (List.replicate cnt init)], alloc, .step (.arrVal σ.length), .s_rawArrayOf_ok hvI hcnt⟩
         | error err =>
-          exact Or.inr ⟨σ, alloc, .err err, .s_rawArrayOf_err hvI hcnt⟩
+          exact Or.inr ⟨σ, alloc, .err err none, .s_rawArrayOf_err hvI hcnt⟩
       · cases outC with
         | step c' => exact Or.inr ⟨σ', alloc', .step (.rawArrayOf elemTy init c'), .s_rawArrayOf_cnt_step hvI hsC⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rawArrayOf_cnt_err hvI hsC⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rawArrayOf_cnt_err hvI hsC⟩
     · cases outI with
       | step i' => exact Or.inr ⟨σ', alloc', .step (.rawArrayOf elemTy i' count), .s_rawArrayOf_init_step hsI⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rawArrayOf_init_err hsI⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rawArrayOf_init_err hsI⟩
   case t_rawArrayGet =>
     intro _ _ _ _ arr idx _ harr hidx iha ihi htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13115,13 +13643,13 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
         | @wt_arr _ vs _ _ _ _ _ =>
           cases hev : evalRawArrayGet vs nv with
           | ok v => exact Or.inr ⟨σ, alloc, .step v, .s_rawArrayGet_ok hσloc hev⟩
-          | error err => exact Or.inr ⟨σ, alloc, .err err, .s_rawArrayGet_err hσloc hev⟩
+          | error err => exact Or.inr ⟨σ, alloc, .err err none, .s_rawArrayGet_err hσloc hev⟩
       · cases outI with
         | step i' => exact Or.inr ⟨σ', alloc', .step (.rawArrayGet arr i'), .s_rawArrayGet_idx_step hvA hsI⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rawArrayGet_idx_err hvA hsI⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rawArrayGet_idx_err hvA hsI⟩
     · cases outA with
       | step a' => exact Or.inr ⟨σ', alloc', .step (.rawArrayGet a' idx), .s_rawArrayGet_arr_step hsA⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rawArrayGet_arr_err hsA⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rawArrayGet_arr_err hsA⟩
   case t_rawArraySet =>
     intro _ _ _ _ arr idx val _ harr hidx _ iha ihi ihv htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13138,16 +13666,16 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
               exact Or.inr ⟨σ.set loc (.arrCell (vs.set i val)), alloc, .step (.arrVal loc),
                 .s_rawArraySet_ok hσloc hvV hchk⟩
             | error err =>
-              exact Or.inr ⟨σ, alloc, .err err, .s_rawArraySet_err hσloc hvV hchk⟩
+              exact Or.inr ⟨σ, alloc, .err err none, .s_rawArraySet_err hσloc hvV hchk⟩
         · cases outV with
           | step v' => exact Or.inr ⟨σ', alloc', .step (.rawArraySet arr idx v'), .s_rawArraySet_val_step hvA hvI hsV⟩
-          | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rawArraySet_val_err hvA hvI hsV⟩
+          | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rawArraySet_val_err hvA hvI hsV⟩
       · cases outI with
         | step i' => exact Or.inr ⟨σ', alloc', .step (.rawArraySet arr i' val), .s_rawArraySet_idx_step hvA hsI⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rawArraySet_idx_err hvA hsI⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rawArraySet_idx_err hvA hsI⟩
     · cases outA with
       | step a' => exact Or.inr ⟨σ', alloc', .step (.rawArraySet a' idx val), .s_rawArraySet_arr_step hsA⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rawArraySet_arr_err hsA⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rawArraySet_arr_err hsA⟩
   case t_rawArrayLen =>
     intro _ _ _ _ arr _ harr iha htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13159,7 +13687,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
         exact Or.inr ⟨σ, alloc, .step (.lit (.num (mkExact (Int.ofNat vs.length) 1))), .s_rawArrayLen_ok hσloc⟩
     · cases outA with
       | step a' => exact Or.inr ⟨σ', alloc', .step (.rawArrayLen a'), .s_rawArrayLen_step hsA⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_rawArrayLen_err hsA⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rawArrayLen_err hsA⟩
   case t_adtCtor =>
     intro _ _ _ _ adtId varIdx tyArgs optId args _ _ _ _ _ _ _ _ _ ihArgs htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13171,8 +13699,8 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
       | step a' =>
         exact Or.inr ⟨σ', alloc', .step (.adtCtor adtId varIdx tyArgs optId (vs ++ a' :: rest)),
           .s_adtCtor_arg_step hvs hsA⟩
-      | err err =>
-        exact Or.inr ⟨σ', alloc', .err err, .s_adtCtor_arg_err hvs hsA⟩
+      | err err optV =>
+        exact Or.inr ⟨σ', alloc', .err err optV, .s_adtCtor_arg_err hvs hsA⟩
   case t_cases_exhaustive =>
     intro _ _ _ _ adtId tyArgs retTy scrut branches adt hadt _ _ _ _ _ _ hscrut _ hcov ihScrut _ htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13189,7 +13717,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
       exact Or.inr ⟨σ, alloc, .step (substList Δ vs body), .s_cases_match (isValList_to_forall hvl) hfind⟩
     · cases outS with
       | step s' => exact Or.inr ⟨σ', alloc', .step (.cases_ adtId tyArgs retTy s' branches none), .s_cases_step hsS⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_cases_err hsS⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_cases_err hsS⟩
   case t_cases_else =>
     intro _ _ _ _ adtId tyArgs retTy scrut branches elseE _ _ _ _ _ _ _ _ hscrut _ _ ihScrut _ _ htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13201,7 +13729,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
       | none => exact Or.inr ⟨σ, alloc, .step elseE, .s_cases_else hvs hfind⟩
     · cases outS with
       | step s' => exact Or.inr ⟨σ', alloc', .step (.cases_ adtId tyArgs retTy s' branches (some elseE)), .s_cases_step hsS⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_cases_err hsS⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_cases_err hsS⟩
   case t_isAdt =>
     intro _ _ _ _ adtId e _ _ ihe htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13209,7 +13737,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
     · exact Or.inr ⟨σ, alloc, .step (.lit (.bool (isAdtMatch adtId e))), .s_isAdt_val hve⟩
     · cases outE with
       | step e' => exact Or.inr ⟨σ', alloc', .step (.isAdt adtId e'), .s_isAdt_step hsE⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_isAdt_err hsE⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_isAdt_err hsE⟩
   case t_isVariant =>
     intro _ _ _ _ adtId varIdx e _ _ _ _ ihe htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13217,7 +13745,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
     · exact Or.inr ⟨σ, alloc, .step (.lit (.bool (isVariantMatch adtId varIdx e))), .s_isVariant_val hve⟩
     · cases outE with
       | step e' => exact Or.inr ⟨σ', alloc', .step (.isVariant adtId varIdx e'), .s_isVariant_step hsE⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_isVariant_err hsE⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_isVariant_err hsE⟩
   case t_app =>
     intro _ _ _ _ fn args paramTys _ hfn hargs ihFn ihArgs htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13232,10 +13760,10 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
             .s_app_recLam hvArgs hlenSB hsig hbody hpLen (hlenArgs.trans hlenPs.symm)⟩
       · cases outA with
         | step a' => exact Or.inr ⟨σ', alloc', .step (.app fn (vs ++ a' :: rest)), .s_app_arg_step hvFn hvs hsA⟩
-        | err err => exact Or.inr ⟨σ', alloc', .err err, .s_app_arg_err hvFn hvs hsA⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_app_arg_err hvFn hvs hsA⟩
     · cases outFn with
       | step fn' => exact Or.inr ⟨σ', alloc', .step (.app fn' args), .s_app_fn_step hsFn⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_app_fn_err hsFn⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_app_fn_err hsFn⟩
   case t_primApp =>
     intro _ _ _ _ p args _ _ hδ hargs ihArgs htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13243,10 +13771,10 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
     · obtain ⟨res, hstep, _⟩ := δ_sound (σ := σ) p hδ hvArgs hargs
       cases res with
       | ok v' => exact Or.inr ⟨σ, alloc, .step v', .s_prim_ok hvArgs hstep⟩
-      | error err => exact Or.inr ⟨σ, alloc, .err err, .s_prim_err hvArgs hstep⟩
+      | error err => exact Or.inr ⟨σ, alloc, .err err none, .s_prim_err hvArgs hstep⟩
     · cases outA with
       | step a' => exact Or.inr ⟨σ', alloc', .step (.primApp p (vs ++ a' :: rest)), .s_prim_arg_step hvs hsA⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_prim_arg_err hvs hsA⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_prim_arg_err hvs hsA⟩
   case t_let =>
     intro _ _ _ _ ty val body _ _ _ _ _ ihVal _ htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13254,7 +13782,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
     · exact Or.inr ⟨σ, alloc, .step (substList Δ [val] body), .s_let_val hvV⟩
     · cases outV with
       | step v' => exact Or.inr ⟨σ', alloc', .step (.let_ ty v' body), .s_let_step hsV⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_let_err hsV⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_let_err hsV⟩
   case t_if =>
     intro _ _ _ _ cond tBr eBr _ hcond _ _ ihCond _ _ htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13265,7 +13793,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
       | false => exact Or.inr ⟨σ, alloc, .step eBr, .s_if_false⟩
     · cases outC with
       | step c' => exact Or.inr ⟨σ', alloc', .step (.if_ c' tBr eBr), .s_if_step hsC⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_if_err hsC⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_if_err hsC⟩
   case t_seq =>
     intro _ _ _ _ _ e2 _ _ _ _ ih1 _ htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13273,7 +13801,7 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
     · exact Or.inr ⟨σ, alloc, .step e2, .s_seq_val hv1⟩
     · cases out1 with
       | step e1' => exact Or.inr ⟨σ', alloc', .step (.seq e1' e2), .s_seq_step hs1⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_seq_err hs1⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_seq_err hs1⟩
   case t_sub =>
     intro _ _ _ _ e _ T _ _ _ ih htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13281,15 +13809,27 @@ theorem progress {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat
     · exact Or.inr ⟨σ, alloc, .step e, .s_sub_val hve⟩
     · cases outE with
       | step e' => exact Or.inr ⟨σ', alloc', .step (.sub e' T), .s_sub_step hsE⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_sub_err hsE⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_sub_err hsE⟩
+  case t_tryCatch =>
+    intro _ _ _ _ body handler _ _ _ ihB _ htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases ihB rfl rfl rfl rfl with hvB | ⟨σ', alloc', outB, hsB⟩
+    · exact Or.inr ⟨σ, alloc, .step body, .s_tryCatch_val hvB⟩
+    · cases outB with
+      | step b' => exact Or.inr ⟨σ', alloc', .step (.tryCatch b' handler), .s_tryCatch_step hsB⟩
+      | err err optV =>
+        by_cases heq : err = .hostIO
+        · subst heq
+          exact Or.inr ⟨σ', alloc', .err .hostIO optV, .s_tryCatch_host hsB⟩
+        · exact Or.inr ⟨σ', alloc', _, .s_tryCatch_catch (handler := handler) heq hsB⟩
   case t_raise =>
     intro _ _ _ _ e _ ih htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
     rcases ih rfl rfl rfl rfl with hve | ⟨σ', alloc', outE, hsE⟩
-    · exact Or.inr ⟨σ, alloc, .err .userRaise, .s_raise_val hve⟩
+    · exact Or.inr ⟨σ, alloc, .err .userRaise (some e), .s_raise_val hve⟩
     · cases outE with
       | step e' => exact Or.inr ⟨σ', alloc', .step (.raise e'), .s_raise_step hsE⟩
-      | err err => exact Or.inr ⟨σ', alloc', .err err, .s_raise_err hsE⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_raise_err hsE⟩
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ _ _ ih htv hgk hgr hg
     exact ih htv hgk hgr hg

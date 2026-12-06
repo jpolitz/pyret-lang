@@ -85,7 +85,7 @@ fun sexp-parse-one(s :: String, startIdx :: Number, len :: Number) -> {S-Exp; Nu
     else if ch == ")":
       raise("Invalid s-expression: unexpected ')'")
     else if ch == "'":
-      raise("Invalid s-expression: quote (') is not supported")
+      raise("Invalid s-expression: 'quote' (') is not supported")
     else if ch == "\"":
       sexp-parse-string(s, idx + 1, len, "")
     else:

@@ -3,6 +3,7 @@ provide-types *
 
 include option
 include lists
+import valueskeleton as VS
 
 fun any-to-num-arr(x :: Any) -> Number:
   if is-number(x):
@@ -47,7 +48,7 @@ fun raw-array-from-list<A>(l :: List<A>) -> RawArray<A>:
 end
 
 fun raw-array-build<A>(f :: (Number -> A), len :: Number) -> RawArray<A>:
-  if (not(num-is-integer(len)) or num-is-roughnum(len)) or (len < 0):
+  if (not(num-is-integer(len)) or num-is-roughnum(len)) or (len < 0) or (len >= 4294967296):
     block:
       _ = raw-array-of(0, len)
       [raw-array: ]
@@ -74,7 +75,7 @@ fun raw-array-build<A>(f :: (Number -> A), len :: Number) -> RawArray<A>:
 end
 
 fun raw-array-build-opt<A>(f :: (Number -> Option<A>), len :: Number) -> RawArray<A>:
-  if (not(num-is-integer(len)) or num-is-roughnum(len)) or (len < 0):
+  if (not(num-is-integer(len)) or num-is-roughnum(len)) or (len < 0) or (len >= 4294967296):
     block:
       _ = raw-array-of(0, len)
       [raw-array: ]
@@ -220,6 +221,9 @@ end
 data Array<A>:
   | array-arr(arr :: RawArray<A>)
 sharing:
+  method _output(self) -> VS.ValueSkeleton:
+    VS.vs-collection("array", self.to-list-now().map(VS.vs-value))
+  end,
   method get-now(self, ix :: Number) -> A:
     raw-array-get(self.arr, ix)
   end,
@@ -348,11 +352,11 @@ fun make-array5<A>(a :: A, b :: A, c :: A, d :: A, e :: A) -> Array<A>:
 end
 
 array = {
-  make: raw-array-to-array,
-  make0: make-array0,
-  make1: make-array1,
-  make2: make-array2,
-  make3: make-array3,
-  make4: make-array4,
-  make5: make-array5
+  make: lam<A>(arr :: RawArray<A>) -> Array<A>: raw-array-to-array(arr) end,
+  make0: lam<A>() -> Array<A>: make-array0() end,
+  make1: lam<A>(a :: A) -> Array<A>: make-array1(a) end,
+  make2: lam<A>(a :: A, b :: A) -> Array<A>: make-array2(a, b) end,
+  make3: lam<A>(a :: A, b :: A, c :: A) -> Array<A>: make-array3(a, b, c) end,
+  make4: lam<A>(a :: A, b :: A, c :: A, d :: A) -> Array<A>: make-array4(a, b, c, d) end,
+  make5: lam<A>(a :: A, b :: A, c :: A, d :: A, e :: A) -> Array<A>: make-array5(a, b, c, d, e) end
 }

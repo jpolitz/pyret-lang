@@ -6,6 +6,7 @@ include lists
 include tables
 include reactor-events
 import image as I
+import valueskeleton as VS
 
 fun trace-list-to-table<W>(states :: List<W>) -> OrderedTable<{ tick :: Number, state :: W }>:
   ticks = range(0, states.length())
@@ -25,6 +26,9 @@ data Reactor<W>:
       title :: String,
       trace :: Option<List<W>>)
 sharing:
+  method _output(self) -> VS.ValueSkeleton:
+    VS.vs-constr("reactor", [list: VS.vs-value(self.get-value())])
+  end,
   method get-value(self) -> W:
     cases (Reactor<W>) self:
       | reactor-impl(w, _, _, _, _, _, _, _, _, _) => w
@@ -63,17 +67,17 @@ sharing:
                 end
               | keypress(k) =>
                 cases (Option<(W, String -> W)>) onKeyOpt:
-                  | none => w
+                  | none => raise("No on-key handler defined")
                   | some(f) => f(w, k)
                 end
               | mouse(mx, my, kind) =>
                 cases (Option<(W, Number, Number, String -> W)>) onMouseOpt:
-                  | none => w
+                  | none => raise("No on-mouse handler defined")
                   | some(f) => f(w, mx, my, kind)
                 end
               | raw-key(_, _, k, _, _) =>
                 cases (Option<(W, String -> W)>) onKeyOpt:
-                  | none => w
+                  | none => raise("No on-key handler defined")
                   | some(f) => f(w, k)
                 end
             end
@@ -102,7 +106,7 @@ sharing:
     cases (Reactor<W>) self:
       | reactor-impl(_, _, _, _, _, _, _, _, _, traceOpt) =>
         cases (Option<List<W>>) traceOpt:
-          | none => raise("Reactor is not currently tracing; call start-trace first")
+          | none => raise("Tried to get trace of a reactor when tracing was not started")
           | some(revHist) => revHist.reverse()
         end
     end
