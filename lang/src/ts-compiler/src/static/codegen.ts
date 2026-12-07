@@ -1077,9 +1077,13 @@ function classifyLocalRef(body: Expr, adts: readonly AdtDecl[]): 'unboxed' | 'in
       case 'seq':
         stack.push({ e: e.first, depth }, { e: e.second, depth });
         break;
-      case 'try-catch':
-        stack.push({ e: e.body, depth }, { e: e.handler, depth });
+      case 'try-catch': {
+        const free = new Set<number>();
+        collectFreeBvars(e.body, 0, adts, free);
+        collectFreeBvars(e.handler, 0, adts, free);
+        if (free.has(depth)) return 'init-ref';
         break;
+      }
       case 'if':
         stack.push({ e: e.cond, depth }, { e: e.thenBranch, depth }, { e: e.elseBranch, depth });
         break;
@@ -1532,7 +1536,9 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
           if (uRef.tag === 'bvar') {
             const sl = env[uRef.idx];
             if (sl.refKind === 'unboxed') {
-              return sl.sym;
+              const slot = allocLocal();
+              push({ tag: 'assign', lhs: slot, rhs: sl.sym });
+              return slot;
             }
             if (sl.refKind === 'init-ref') {
               const slot = allocLocal();

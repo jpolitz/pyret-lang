@@ -1080,46 +1080,49 @@
       return null;
     }
 
-    function formatValueSync(v, isRepr, activeLocs, inAdtField) {
+    function formatValueSync(v, isRepr, activeLocs, inAdtField, cycleState) {
       const active = activeLocs || [];
+      const st = cycleState || { next: 1 };
       if (typeof v === 'string') {
         return isRepr ? '"' + escapePyretStringChars(v) + '"' : v;
       }
       if (typeof v === 'boolean') return v ? 'true' : 'false';
       if (v === NOTHING) return 'nothing';
-      if (typeof v === 'function') return v.$name ? ('<function:' + v.$name + '>') : '<function>';
+      if (typeof v === 'function') return (isRepr && v.$name) ? ('<function:' + v.$name + '>') : '<function>';
       if (isMethVal(v)) return '<method>';
       if (isNum(v)) return String(v);
       if (isRefVal(v)) {
-        for (let i = 0; i < active.length; i++) {
-          if (active[i][0] === 'store' && active[i][1] === v.$id) {
-            return '<cyclic-ref-' + String(active[i][2]) + '>';
-          }
+        const hit = findActiveCycleEntry(active, 'store', v.$id);
+        if (hit !== null) {
+          if (hit.assigned === 0) hit.assigned = st.next++;
+          return '<cyclic-ref-' + String(hit.assigned) + '>';
         }
         if (!v.hasVal) {
           return '<uninitialized-ref>';
         }
-        const nextActive = [['store', v.$id, active.length + 1]].concat(active);
-        const inner = formatValueSync(v.val, isRepr, nextActive, false);
+        const entry = { ns: 'store', id: v.$id, assigned: 0 };
+        const nextActive = [entry].concat(active);
+        const inner = formatValueSync(v.val, isRepr, nextActive, false, st);
         return (hasHooksActive && isRepr && !inAdtField) ? ('ref(' + inner + ')') : inner;
       }
       if (isRawArrayVal(v)) {
-        for (let i = 0; i < active.length; i++) {
-          if (active[i][0] === 'store' && active[i][1] === v.$id) {
-            return '<cyclic-array-' + String(active[i][2]) + '>';
-          }
+        const hit = findActiveCycleEntry(active, 'store', v.$id);
+        if (hit !== null) {
+          if (hit.assigned === 0) hit.assigned = st.next++;
+          return '<cyclic-array-' + String(hit.assigned) + '>';
         }
-        const nextActive = [['store', v.$id, active.length + 1]].concat(active);
+        const entry = { ns: 'store', id: v.$id, assigned: 0 };
+        const nextActive = [entry].concat(active);
         const parts = new Array(v.arr.length);
         for (let i = 0; i < v.arr.length; i++) {
-          parts[i] = formatValueSync(v.arr[i], true, nextActive, false);
+          parts[i] = formatValueSync(v.arr[i], true, nextActive, false, st);
         }
         return '[raw-array: ' + parts.join(', ') + ']';
       }
       if (isTupleVal(v)) {
         const parts = new Array(v.elems.length);
         for (let i = 0; i < v.elems.length; i++) {
-          parts[i] = formatValueSync(v.elems[i], isRepr, active, false);
+          parts[i] = formatValueSync(v.elems[i], isRepr, active, false, st);
         }
         return '{ ' + parts.join('; ') + ' }';
       }
@@ -1127,14 +1130,14 @@
         const parts = new Array(v.keys.length);
         for (let i = 0; i < v.keys.length; i++) {
           const k = v.keys[i];
-          parts[i] = k + ': ' + formatValueSync(v.dict[k], isRepr, active, false);
+          parts[i] = k + ': ' + formatValueSync(v.dict[k], isRepr, active, false, st);
         }
         return '{' + parts.join(', ') + '}';
       }
       if (isRowVal(v)) {
         const parts = new Array(v.cols.length);
         for (let i = 0; i < v.cols.length; i++) {
-          parts[i] = v.cols[i] + ': ' + formatValueSync(v.vals[i], true, active, false);
+          parts[i] = v.cols[i] + ': ' + formatValueSync(v.vals[i], true, active, false, st);
         }
         return 'row: ' + parts.join(', ');
       }
@@ -1148,7 +1151,7 @@
           const rw = v.rows[r];
           const cells = new Array(rw.length);
           for (let c = 0; c < rw.length; c++) {
-            cells[c] = formatValueSync(rw[c], true, active, false);
+            cells[c] = formatValueSync(rw[c], true, active, false, st);
           }
           rowLines[r] = '  row: ' + cells.join(', ');
         }
@@ -1160,7 +1163,7 @@
         }
         const parts = new Array(v.fields.length);
         for (let i = 0; i < v.fields.length; i++) {
-          parts[i] = formatValueSync(v.fields[i], isRepr, active, true);
+          parts[i] = formatValueSync(v.fields[i], isRepr, active, true, st);
         }
         return v.$name + '(' + parts.join(', ') + ')';
       }
@@ -1260,7 +1263,7 @@
       }
       if (typeof v === 'boolean') return v ? 'true' : 'false';
       if (v === NOTHING) return 'nothing';
-      if (typeof v === 'function') return v.$name ? ('<function:' + v.$name + '>') : '<function>';
+      if (typeof v === 'function') return (isRepr && v.$name) ? ('<function:' + v.$name + '>') : '<function>';
       if (isMethVal(v)) return '<method>';
       if (isNum(v)) return String(v);
       if (isRefVal(v)) {
@@ -1576,7 +1579,7 @@
         }
 
         if (isTupleVal(curA) && isTupleVal(curB)) {
-          if (hasHooksActive && curA.$id === curB.$id) return accPrefix;
+          if (curA.$id === curB.$id) return accPrefix;
           if (curA.elems.length !== curB.elems.length) return K_FALSE;
           return rtStep(
             compareSeqPairs(curA.elems, curB.elems, mode, numLeaf, seenPairs),
@@ -1585,7 +1588,7 @@
         }
 
         if (isRecordVal(curA) && isRecordVal(curB)) {
-          if (hasHooksActive && curA.$id === curB.$id) return accPrefix;
+          if (curA.$id === curB.$id) return accPrefix;
           if (Object.prototype.hasOwnProperty.call(curA.dict, '_equals')) {
             if (!Object.prototype.hasOwnProperty.call(curB.dict, '_equals')) return K_FALSE;
             if (curA.$id === curB.$id) return accPrefix;
@@ -1623,7 +1626,7 @@
 
         if (isAdtVal(curA) && isAdtVal(curB)) {
           if (curA.$adt !== curB.$adt) return K_FALSE;
-          if (hasHooksActive && !curA.$singleton && !curB.$singleton && curA.$id === curB.$id) return accPrefix;
+          if (!curA.$singleton && !curB.$singleton && curA.$id === curB.$id) return accPrefix;
           if (hasHooksActive && isImageVal(curA) && isImageVal(curB)) {
             if (!curA.$singleton && !curB.$singleton && curA.$id === curB.$id) return accPrefix;
             const rA = rasterizeImageToRgba(curA);
@@ -1682,6 +1685,7 @@
         }
 
         if (isRowVal(curA) && isRowVal(curB)) {
+          if (curA.$id === curB.$id) return accPrefix;
           if (curA.cols.length !== curB.cols.length) return K_FALSE;
           for (let i = 0; i < curA.cols.length; i++) {
             if (curA.cols[i] !== curB.cols[i]) return K_FALSE;
@@ -1693,6 +1697,7 @@
         }
 
         if (isTableVal(curA) && isTableVal(curB)) {
+          if (curA.$id === curB.$id) return accPrefix;
           if (curA.cols.length !== curB.cols.length || curA.rows.length !== curB.rows.length) return K_FALSE;
           for (let c = 0; c < curA.cols.length; c++) {
             if (curA.cols[c] !== curB.cols[c]) return K_FALSE;

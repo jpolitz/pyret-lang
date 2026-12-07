@@ -92,6 +92,26 @@ const POSITIVE_6WAY_CASES = [
     'b2t2-stateful-sample-rows',
     'block:\n  fun sample-rows<R>(t :: Table<{ | R }>, k :: Number) -> Table<{ | R }>:\n    var count = 0\n    t.filter(lam(_r) block:\n      keep = count < k\n      count := count + 1\n      keep\n    end)\n  end\n  tbl = table: name, score\n    row: "Ada", 95\n    row: "Grace", 98\n    row: "Alan", 92\n  end\n  sample-rows(tbl, 2)\nend',
   ],
+  [
+    'rt-fix-tuple-self-eq-roughnum-identical',
+    'block:\n  t = { ~1.5; 2 }\n  r = { a: ~1.5 }\n  { equal-always(t, t); equal-now(r, r) }\nend',
+  ],
+  [
+    'rt-fix-to-string-named-fun-and-unicode-case',
+    'block:\n  fun alpha(x :: Number) -> Number: x + 1 end\n  { to-string(alpha); string-toupper("ﬁﬂßéΩ"); string-tolower("ÉΩİ") }\nend',
+  ],
+  [
+    'rt-fix-to-repr-nested-cyclic-array-id',
+    'block:\n  inner :: RawArray<Any> = [raw-array: 0]\n  _ = raw-array-set(inner, 0, inner)\n  outer :: RawArray<Any> = [raw-array: inner]\n  to-repr(outer)\nend',
+  ],
+  [
+    'rt2-w1-num-expt-rat-nthroot-bits',
+    'num-expt(2 / 3, 1 / 3)',
+  ],
+  [
+    'rt2-w3-num-log-bigint-gt-1e308',
+    'num-log(num-expt(2, 1025))',
+  ],
 ];
 
 const NEGATIVE_STATIC_CASES = [
@@ -150,6 +170,42 @@ const NEGATIVE_STATIC_CASES = [
   [
     'reactor-stop-when-non-bool-rejected',
     'reactor:\n  init: 0,\n  stop-when: lam(n :: Number) -> Number: n end\nend',
+  ],
+  [
+    'rt-fix-poly-rec-to-mono-unsound-self-bypass',
+    'block:\n  bad-obj = {\n    id: lam<A>(x :: A) -> A: x end,\n    method boom(self :: { missing :: String }) -> String:\n      self.missing\n    end\n  }\n  coerced :: { id :: (Number -> Number), boom :: ( -> String) } = bad-obj\n  coerced.boom()\nend',
+  ],
+  [
+    'rt-fix-imu-record-pingpong-occurs-check',
+    'block:\n  boom = lam(x, y):\n    block:\n      obj1 = { inner: x, method me(self): self end }\n      rec1 = { a: obj1, me: 0 }\n      _ = if false: x else: rec1 end\n      obj2 = { a: { inner: y }, method me(self): self end }\n      _ = if false: y else: obj2 end\n      var box = y\n      box := x\n      0\n    end\n  end\n  boom\nend',
+  ],
+  [
+    'rt-fix-row-poly-smuggle-poly-meth-incompat-extend',
+    'block:\n  obj = {\n    x: 10,\n    method m<A>(self :: { x :: Number }, y :: A) -> Number: self.x end\n  }\n  bad = obj.{ x: "not-a-num" }\n  bad.m<Boolean>(true)\nend',
+  ],
+  [
+    'rt-fix-local-adt-capturing-outer-typaram-ann',
+    'block:\n  fun outer<T>(x :: T) -> T:\n    block:\n      data Box:\n        | mk-box(val :: T)\n      end\n      cases (Box) mk-box(x):\n        | mk-box(v) => v\n      end\n    end\n  end\n  outer<Number>(42)\nend',
+  ],
+  [
+    'rt-fix-local-adt-capturing-outer-typaram-blank',
+    'block:\n  fun outer<T>(x :: T) -> T:\n    block:\n      data Box:\n        | mk-box(val)\n      end\n      cases (Box) mk-box(x):\n        | mk-box(v) => v\n      end\n    end\n  end\n  outer<Number>(42)\nend',
+  ],
+  [
+    'rt-fix-blank-adt-field-bare-method-smuggle',
+    'block:\n  data Box:\n    | mk-box(x)\n  end\n  b = mk-box(method(self :: { a :: Number }) -> Number: self.a end)\n  cases (Box) b:\n    | mk-box(_) => 1\n  end\nend',
+  ],
+  [
+    'rt2-w2-bare-method-in-var-ref',
+    'block:\n  var m = method(self :: { x :: Number }) -> Number: self.x end\n  1\nend',
+  ],
+  [
+    'rt2-w2-bare-method-in-mutable-obj-field',
+    'block:\n  o = {\n    ref m: method(self :: { x :: Number }) -> Number: self.x end\n  }\n  o\nend',
+  ],
+  [
+    'rt2-w2-bare-method-in-raw-array',
+    'block:\n  arr = [raw-array: method(self :: { x :: Number }) -> Number: self.x end]\n  arr\nend',
   ],
 ];
 

@@ -142,7 +142,9 @@ function tryResolveVirtualModule(
       const normKey = /^https?:\/\//i.test(k) ? k : posixNormalize(k);
       const nextDir = /^https?:\/\//i.test(k)
         ? k.slice(0, k.lastIndexOf('/') + 1)
-        : posixDirname(normKey);
+        : normKey.includes('/')
+          ? posixDirname(normKey)
+          : '';
       return {
         kind: 'user',
         canonicalKey: `virtual://${normKey}`,
@@ -445,6 +447,7 @@ interface CacheDepFile {
   readonly path: string;
   readonly mtimeMs: number;
   readonly size: number;
+  readonly sha256: string;
 }
 
 interface CacheManifest {
@@ -518,7 +521,8 @@ function cacheFilePath(compiledDir: string, entryPath: string, flagsKey: string)
 export function tryLoadCachedBuild(
   compiledDir: string | undefined,
   entryPath: string,
-  flagsKey: string
+  flagsKey: string,
+  entrySrc?: string
 ): CachedStaticBuild | undefined {
   if (!compiledDir || !isNodeRuntime()) return undefined;
   const fsMod = require('fs');
@@ -528,13 +532,26 @@ export function tryLoadCachedBuild(
     if (!fsMod.existsSync(manifestPath)) return undefined;
     const raw = JSON.parse(fsMod.readFileSync(manifestPath, 'utf8')) as CacheManifest;
     if (raw.version !== ver) return undefined;
+    const entrySrcHash = entrySrc !== undefined ? sha256(entrySrc) : undefined;
+    let sawEntry = false;
     for (const dep of raw.files) {
-      if (!fsMod.existsSync(dep.path)) return undefined;
+      if (!dep.sha256 || !fsMod.existsSync(dep.path)) return undefined;
       const st = fsMod.statSync(dep.path);
-      if (Math.floor(st.mtimeMs) !== dep.mtimeMs || st.size !== dep.size) {
+      if (st.size !== dep.size) {
         return undefined;
       }
+      const diskHash = sha256(fsMod.readFileSync(dep.path, 'utf8'));
+      if (diskHash !== dep.sha256) {
+        return undefined;
+      }
+      if (dep.path === entryPath) {
+        sawEntry = true;
+        if (entrySrcHash !== undefined && entrySrcHash !== dep.sha256) {
+          return undefined;
+        }
+      }
     }
+    if (entrySrcHash !== undefined && !sawEntry) return undefined;
     const program = deserializeIr(raw.irJson);
     return {
       program,
@@ -554,17 +571,25 @@ export function saveCachedBuild(
   hasRemoteDeps: boolean,
   program: any,
   jsCode: string,
-  hasCheckLog: boolean
+  hasCheckLog: boolean,
+  entrySrc?: string
 ): void {
   if (!compiledDir || hasRemoteDeps || !isNodeRuntime()) return;
   const fsMod = require('fs');
   try {
+    const entrySrcHash = entrySrc !== undefined ? sha256(entrySrc) : undefined;
+    if (entrySrcHash !== undefined) {
+      if (!fsMod.existsSync(entryPath)) return;
+      const diskEntryHash = sha256(fsMod.readFileSync(entryPath, 'utf8'));
+      if (diskEntryHash !== entrySrcHash) return;
+    }
     fsMod.mkdirSync(compiledDir, { recursive: true });
-    const uniquePaths = Array.from(new Set(localPaths));
+    const uniquePaths = Array.from(new Set([entryPath, ...localPaths]));
     const files: CacheDepFile[] = [];
     for (const p of uniquePaths) {
       const st = fsMod.statSync(p);
-      files.push({ path: p, mtimeMs: Math.floor(st.mtimeMs), size: st.size });
+      const diskHash = sha256(fsMod.readFileSync(p, 'utf8'));
+      files.push({ path: p, mtimeMs: Math.floor(st.mtimeMs), size: st.size, sha256: diskHash });
     }
     const manifest: CacheManifest = {
       version: getEffectiveCacheVersion(),

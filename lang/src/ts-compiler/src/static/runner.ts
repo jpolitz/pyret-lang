@@ -332,7 +332,7 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
     try {
       const absEntry = pathMod.resolve(entryFile);
       if (fsMod.existsSync(absEntry)) {
-        const cached = tryLoadCachedBuild(cacheDir, absEntry, flagsKey);
+        const cached = tryLoadCachedBuild(cacheDir, absEntry, flagsKey, src);
         if (cached && cached.program && cached.program.leaf) {
           const cachedDag: CoreModuleDAG = {
             modules: cached.program.modules,
@@ -447,7 +447,6 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
     cacheDir &&
     entryFile &&
     !sawRemoteUrl &&
-    resolvedLocalPaths.length > 0 &&
     typeof process !== 'undefined' &&
     process.versions &&
     process.versions.node
@@ -462,7 +461,8 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
         sawRemoteUrl,
         ir,
         getBundleJs(),
-        meta.hasCheckLog
+        meta.hasCheckLog,
+        src
       );
     } catch (_e) {}
   }

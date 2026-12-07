@@ -1053,11 +1053,210 @@ private def strFindFn (s find : String) : Except DynErr NumVal :=
   let idx := utf16IndexOf (toUtf16Units s) (toUtf16Units find)
   if idx < 0 then .error .domainError else .ok (mkExact idx 1)
 
+private def bmpUpperRuns : Array UInt64 := #[
+  0x0061007a0100ffe0, 0x00b500b5010102e7, 0x00e000f60100ffe0, 0x00f800fe0100ffe0, 0x00ff00ff01010079, 0x0101012f0200ffff,
+  0x013101310100ff18, 0x013301370200ffff, 0x013a01480200ffff, 0x014b01770200ffff, 0x017a017e0200ffff, 0x017f017f0100fed4,
+  0x01800180010100c3, 0x018301850200ffff, 0x018801880100ffff, 0x018c018c0100ffff, 0x019201920100ffff, 0x0195019501010061,
+  0x019901990100ffff, 0x019a019a010100a3, 0x019b019b0101a641, 0x019e019e01010082, 0x01a101a50200ffff, 0x01a801a80100ffff,
+  0x01ad01ad0100ffff, 0x01b001b00100ffff, 0x01b401b60200ffff, 0x01b901b90100ffff, 0x01bd01bd0100ffff, 0x01bf01bf01010038,
+  0x01c501c50100ffff, 0x01c601c60100fffe, 0x01c801c80100ffff, 0x01c901c90100fffe, 0x01cb01cb0100ffff, 0x01cc01cc0100fffe,
+  0x01ce01dc0200ffff, 0x01dd01dd0100ffb1, 0x01df01ef0200ffff, 0x01f201f20100ffff, 0x01f301f30100fffe, 0x01f501f50100ffff,
+  0x01f9021f0200ffff, 0x022302330200ffff, 0x023c023c0100ffff, 0x023f024001012a3f, 0x024202420100ffff, 0x0247024f0200ffff,
+  0x0250025001012a1f, 0x0251025101012a1c, 0x0252025201012a1e, 0x025302530100ff2e, 0x025402540100ff32, 0x025602570100ff33,
+  0x025902590100ff36, 0x025b025b0100ff35, 0x025c025c0101a54f, 0x026002600100ff33, 0x026102610101a54b, 0x026302630100ff31,
+  0x026402640101a567, 0x026502650101a528, 0x026602660101a544, 0x026802680100ff2f, 0x026902690100ff2d, 0x026a026a0101a544,
+  0x026b026b010129f7, 0x026c026c0101a541, 0x026f026f0100ff2d, 0x02710271010129fd, 0x027202720100ff2b, 0x027502750100ff2a,
+  0x027d027d010129e7, 0x028002800100ff26, 0x028202820101a543, 0x028302830100ff26, 0x028702870101a52a, 0x028802880100ff26,
+  0x028902890100ffbb, 0x028a028b0100ff27, 0x028c028c0100ffb9, 0x029202920100ff25, 0x029d029d0101a515, 0x029e029e0101a512,
+  0x0345034501010054, 0x037103730200ffff, 0x037703770100ffff, 0x037b037d01010082, 0x03ac03ac0100ffda, 0x03ad03af0100ffdb,
+  0x03b103c10100ffe0, 0x03c203c20100ffe1, 0x03c303cb0100ffe0, 0x03cc03cc0100ffc0, 0x03cd03ce0100ffc1, 0x03d003d00100ffc2,
+  0x03d103d10100ffc7, 0x03d503d50100ffd1, 0x03d603d60100ffca, 0x03d703d70100fff8, 0x03d903ef0200ffff, 0x03f003f00100ffaa,
+  0x03f103f10100ffb0, 0x03f203f201010007, 0x03f303f30100ff8c, 0x03f503f50100ffa0, 0x03f803f80100ffff, 0x03fb03fb0100ffff,
+  0x0430044f0100ffe0, 0x0450045f0100ffb0, 0x046104810200ffff, 0x048b04bf0200ffff, 0x04c204ce0200ffff, 0x04cf04cf0100fff1,
+  0x04d1052f0200ffff, 0x056105860100ffd0, 0x10d010fa01010bc0, 0x10fd10ff01010bc0, 0x13f813fd0100fff8, 0x1c801c800100e792,
+  0x1c811c810100e793, 0x1c821c820100e79c, 0x1c831c840100e79e, 0x1c851c850100e79d, 0x1c861c860100e7a4, 0x1c871c870100e7db,
+  0x1c881c88010189c2, 0x1c8a1c8a0100ffff, 0x1d791d7901018a04, 0x1d7d1d7d01010ee6, 0x1d8e1d8e01018a38, 0x1e011e950200ffff,
+  0x1e9b1e9b0100ffc5, 0x1ea11eff0200ffff, 0x1f001f0701010008, 0x1f101f1501010008, 0x1f201f2701010008, 0x1f301f3701010008,
+  0x1f401f4501010008, 0x1f511f5702010008, 0x1f601f6701010008, 0x1f701f710101004a, 0x1f721f7501010056, 0x1f761f7701010064,
+  0x1f781f7901010080, 0x1f7a1f7b01010070, 0x1f7c1f7d0101007e, 0x1fb01fb101010008, 0x1fbe1fbe0100e3db, 0x1fd01fd101010008,
+  0x1fe01fe101010008, 0x1fe51fe501010007, 0x214e214e0100ffe4, 0x2170217f0100fff0, 0x218421840100ffff, 0x24d024e90100ffe6,
+  0x2c302c5f0100ffd0, 0x2c612c610100ffff, 0x2c652c650100d5d5, 0x2c662c660100d5d8, 0x2c682c6c0200ffff, 0x2c732c730100ffff,
+  0x2c762c760100ffff, 0x2c812ce30200ffff, 0x2cec2cee0200ffff, 0x2cf32cf30100ffff, 0x2d002d250100e3a0, 0x2d272d270100e3a0,
+  0x2d2d2d2d0100e3a0, 0xa641a66d0200ffff, 0xa681a69b0200ffff, 0xa723a72f0200ffff, 0xa733a76f0200ffff, 0xa77aa77c0200ffff,
+  0xa77fa7870200ffff, 0xa78ca78c0100ffff, 0xa791a7930200ffff, 0xa794a79401010030, 0xa797a7a90200ffff, 0xa7b5a7c30200ffff,
+  0xa7c8a7ca0200ffff, 0xa7cda7db0200ffff, 0xa7f6a7f60100ffff, 0xab53ab530100fc60, 0xab70abbf01006830, 0xff41ff5a0100ffe0
+]
+
+private def bmpUpperMulti : Nat → Option String
+  | 0xdf => some (String.ofList [Char.ofNat 0x53, Char.ofNat 0x53])
+  | 0x149 => some (String.ofList [Char.ofNat 0x2bc, Char.ofNat 0x4e])
+  | 0x1f0 => some (String.ofList [Char.ofNat 0x4a, Char.ofNat 0x30c])
+  | 0x390 => some (String.ofList [Char.ofNat 0x399, Char.ofNat 0x308, Char.ofNat 0x301])
+  | 0x3b0 => some (String.ofList [Char.ofNat 0x3a5, Char.ofNat 0x308, Char.ofNat 0x301])
+  | 0x587 => some (String.ofList [Char.ofNat 0x535, Char.ofNat 0x552])
+  | 0x1e96 => some (String.ofList [Char.ofNat 0x48, Char.ofNat 0x331])
+  | 0x1e97 => some (String.ofList [Char.ofNat 0x54, Char.ofNat 0x308])
+  | 0x1e98 => some (String.ofList [Char.ofNat 0x57, Char.ofNat 0x30a])
+  | 0x1e99 => some (String.ofList [Char.ofNat 0x59, Char.ofNat 0x30a])
+  | 0x1e9a => some (String.ofList [Char.ofNat 0x41, Char.ofNat 0x2be])
+  | 0x1f50 => some (String.ofList [Char.ofNat 0x3a5, Char.ofNat 0x313])
+  | 0x1f52 => some (String.ofList [Char.ofNat 0x3a5, Char.ofNat 0x313, Char.ofNat 0x300])
+  | 0x1f54 => some (String.ofList [Char.ofNat 0x3a5, Char.ofNat 0x313, Char.ofNat 0x301])
+  | 0x1f56 => some (String.ofList [Char.ofNat 0x3a5, Char.ofNat 0x313, Char.ofNat 0x342])
+  | 0x1f80 => some (String.ofList [Char.ofNat 0x1f08, Char.ofNat 0x399])
+  | 0x1f81 => some (String.ofList [Char.ofNat 0x1f09, Char.ofNat 0x399])
+  | 0x1f82 => some (String.ofList [Char.ofNat 0x1f0a, Char.ofNat 0x399])
+  | 0x1f83 => some (String.ofList [Char.ofNat 0x1f0b, Char.ofNat 0x399])
+  | 0x1f84 => some (String.ofList [Char.ofNat 0x1f0c, Char.ofNat 0x399])
+  | 0x1f85 => some (String.ofList [Char.ofNat 0x1f0d, Char.ofNat 0x399])
+  | 0x1f86 => some (String.ofList [Char.ofNat 0x1f0e, Char.ofNat 0x399])
+  | 0x1f87 => some (String.ofList [Char.ofNat 0x1f0f, Char.ofNat 0x399])
+  | 0x1f88 => some (String.ofList [Char.ofNat 0x1f08, Char.ofNat 0x399])
+  | 0x1f89 => some (String.ofList [Char.ofNat 0x1f09, Char.ofNat 0x399])
+  | 0x1f8a => some (String.ofList [Char.ofNat 0x1f0a, Char.ofNat 0x399])
+  | 0x1f8b => some (String.ofList [Char.ofNat 0x1f0b, Char.ofNat 0x399])
+  | 0x1f8c => some (String.ofList [Char.ofNat 0x1f0c, Char.ofNat 0x399])
+  | 0x1f8d => some (String.ofList [Char.ofNat 0x1f0d, Char.ofNat 0x399])
+  | 0x1f8e => some (String.ofList [Char.ofNat 0x1f0e, Char.ofNat 0x399])
+  | 0x1f8f => some (String.ofList [Char.ofNat 0x1f0f, Char.ofNat 0x399])
+  | 0x1f90 => some (String.ofList [Char.ofNat 0x1f28, Char.ofNat 0x399])
+  | 0x1f91 => some (String.ofList [Char.ofNat 0x1f29, Char.ofNat 0x399])
+  | 0x1f92 => some (String.ofList [Char.ofNat 0x1f2a, Char.ofNat 0x399])
+  | 0x1f93 => some (String.ofList [Char.ofNat 0x1f2b, Char.ofNat 0x399])
+  | 0x1f94 => some (String.ofList [Char.ofNat 0x1f2c, Char.ofNat 0x399])
+  | 0x1f95 => some (String.ofList [Char.ofNat 0x1f2d, Char.ofNat 0x399])
+  | 0x1f96 => some (String.ofList [Char.ofNat 0x1f2e, Char.ofNat 0x399])
+  | 0x1f97 => some (String.ofList [Char.ofNat 0x1f2f, Char.ofNat 0x399])
+  | 0x1f98 => some (String.ofList [Char.ofNat 0x1f28, Char.ofNat 0x399])
+  | 0x1f99 => some (String.ofList [Char.ofNat 0x1f29, Char.ofNat 0x399])
+  | 0x1f9a => some (String.ofList [Char.ofNat 0x1f2a, Char.ofNat 0x399])
+  | 0x1f9b => some (String.ofList [Char.ofNat 0x1f2b, Char.ofNat 0x399])
+  | 0x1f9c => some (String.ofList [Char.ofNat 0x1f2c, Char.ofNat 0x399])
+  | 0x1f9d => some (String.ofList [Char.ofNat 0x1f2d, Char.ofNat 0x399])
+  | 0x1f9e => some (String.ofList [Char.ofNat 0x1f2e, Char.ofNat 0x399])
+  | 0x1f9f => some (String.ofList [Char.ofNat 0x1f2f, Char.ofNat 0x399])
+  | 0x1fa0 => some (String.ofList [Char.ofNat 0x1f68, Char.ofNat 0x399])
+  | 0x1fa1 => some (String.ofList [Char.ofNat 0x1f69, Char.ofNat 0x399])
+  | 0x1fa2 => some (String.ofList [Char.ofNat 0x1f6a, Char.ofNat 0x399])
+  | 0x1fa3 => some (String.ofList [Char.ofNat 0x1f6b, Char.ofNat 0x399])
+  | 0x1fa4 => some (String.ofList [Char.ofNat 0x1f6c, Char.ofNat 0x399])
+  | 0x1fa5 => some (String.ofList [Char.ofNat 0x1f6d, Char.ofNat 0x399])
+  | 0x1fa6 => some (String.ofList [Char.ofNat 0x1f6e, Char.ofNat 0x399])
+  | 0x1fa7 => some (String.ofList [Char.ofNat 0x1f6f, Char.ofNat 0x399])
+  | 0x1fa8 => some (String.ofList [Char.ofNat 0x1f68, Char.ofNat 0x399])
+  | 0x1fa9 => some (String.ofList [Char.ofNat 0x1f69, Char.ofNat 0x399])
+  | 0x1faa => some (String.ofList [Char.ofNat 0x1f6a, Char.ofNat 0x399])
+  | 0x1fab => some (String.ofList [Char.ofNat 0x1f6b, Char.ofNat 0x399])
+  | 0x1fac => some (String.ofList [Char.ofNat 0x1f6c, Char.ofNat 0x399])
+  | 0x1fad => some (String.ofList [Char.ofNat 0x1f6d, Char.ofNat 0x399])
+  | 0x1fae => some (String.ofList [Char.ofNat 0x1f6e, Char.ofNat 0x399])
+  | 0x1faf => some (String.ofList [Char.ofNat 0x1f6f, Char.ofNat 0x399])
+  | 0x1fb2 => some (String.ofList [Char.ofNat 0x1fba, Char.ofNat 0x399])
+  | 0x1fb3 => some (String.ofList [Char.ofNat 0x391, Char.ofNat 0x399])
+  | 0x1fb4 => some (String.ofList [Char.ofNat 0x386, Char.ofNat 0x399])
+  | 0x1fb6 => some (String.ofList [Char.ofNat 0x391, Char.ofNat 0x342])
+  | 0x1fb7 => some (String.ofList [Char.ofNat 0x391, Char.ofNat 0x342, Char.ofNat 0x399])
+  | 0x1fbc => some (String.ofList [Char.ofNat 0x391, Char.ofNat 0x399])
+  | 0x1fc2 => some (String.ofList [Char.ofNat 0x1fca, Char.ofNat 0x399])
+  | 0x1fc3 => some (String.ofList [Char.ofNat 0x397, Char.ofNat 0x399])
+  | 0x1fc4 => some (String.ofList [Char.ofNat 0x389, Char.ofNat 0x399])
+  | 0x1fc6 => some (String.ofList [Char.ofNat 0x397, Char.ofNat 0x342])
+  | 0x1fc7 => some (String.ofList [Char.ofNat 0x397, Char.ofNat 0x342, Char.ofNat 0x399])
+  | 0x1fcc => some (String.ofList [Char.ofNat 0x397, Char.ofNat 0x399])
+  | 0x1fd2 => some (String.ofList [Char.ofNat 0x399, Char.ofNat 0x308, Char.ofNat 0x300])
+  | 0x1fd3 => some (String.ofList [Char.ofNat 0x399, Char.ofNat 0x308, Char.ofNat 0x301])
+  | 0x1fd6 => some (String.ofList [Char.ofNat 0x399, Char.ofNat 0x342])
+  | 0x1fd7 => some (String.ofList [Char.ofNat 0x399, Char.ofNat 0x308, Char.ofNat 0x342])
+  | 0x1fe2 => some (String.ofList [Char.ofNat 0x3a5, Char.ofNat 0x308, Char.ofNat 0x300])
+  | 0x1fe3 => some (String.ofList [Char.ofNat 0x3a5, Char.ofNat 0x308, Char.ofNat 0x301])
+  | 0x1fe4 => some (String.ofList [Char.ofNat 0x3a1, Char.ofNat 0x313])
+  | 0x1fe6 => some (String.ofList [Char.ofNat 0x3a5, Char.ofNat 0x342])
+  | 0x1fe7 => some (String.ofList [Char.ofNat 0x3a5, Char.ofNat 0x308, Char.ofNat 0x342])
+  | 0x1ff2 => some (String.ofList [Char.ofNat 0x1ffa, Char.ofNat 0x399])
+  | 0x1ff3 => some (String.ofList [Char.ofNat 0x3a9, Char.ofNat 0x399])
+  | 0x1ff4 => some (String.ofList [Char.ofNat 0x38f, Char.ofNat 0x399])
+  | 0x1ff6 => some (String.ofList [Char.ofNat 0x3a9, Char.ofNat 0x342])
+  | 0x1ff7 => some (String.ofList [Char.ofNat 0x3a9, Char.ofNat 0x342, Char.ofNat 0x399])
+  | 0x1ffc => some (String.ofList [Char.ofNat 0x3a9, Char.ofNat 0x399])
+  | 0xfb00 => some (String.ofList [Char.ofNat 0x46, Char.ofNat 0x46])
+  | 0xfb01 => some (String.ofList [Char.ofNat 0x46, Char.ofNat 0x49])
+  | 0xfb02 => some (String.ofList [Char.ofNat 0x46, Char.ofNat 0x4c])
+  | 0xfb03 => some (String.ofList [Char.ofNat 0x46, Char.ofNat 0x46, Char.ofNat 0x49])
+  | 0xfb04 => some (String.ofList [Char.ofNat 0x46, Char.ofNat 0x46, Char.ofNat 0x4c])
+  | 0xfb05 => some (String.ofList [Char.ofNat 0x53, Char.ofNat 0x54])
+  | 0xfb06 => some (String.ofList [Char.ofNat 0x53, Char.ofNat 0x54])
+  | 0xfb13 => some (String.ofList [Char.ofNat 0x544, Char.ofNat 0x546])
+  | 0xfb14 => some (String.ofList [Char.ofNat 0x544, Char.ofNat 0x535])
+  | 0xfb15 => some (String.ofList [Char.ofNat 0x544, Char.ofNat 0x53b])
+  | 0xfb16 => some (String.ofList [Char.ofNat 0x54e, Char.ofNat 0x546])
+  | 0xfb17 => some (String.ofList [Char.ofNat 0x544, Char.ofNat 0x53d])
+  | _ => none
+
+private def bmpLowerRuns : Array UInt64 := #[
+  0x0041005a01010020, 0x00c000d601010020, 0x00d800de01010020, 0x0100012e02010001, 0x0132013602010001, 0x0139014702010001,
+  0x014a017602010001, 0x017801780100ff87, 0x0179017d02010001, 0x01810181010100d2, 0x0182018402010001, 0x01860186010100ce,
+  0x0187018701010001, 0x0189018a010100cd, 0x018b018b01010001, 0x018e018e0101004f, 0x018f018f010100ca, 0x01900190010100cb,
+  0x0191019101010001, 0x01930193010100cd, 0x01940194010100cf, 0x01960196010100d3, 0x01970197010100d1, 0x0198019801010001,
+  0x019c019c010100d3, 0x019d019d010100d5, 0x019f019f010100d6, 0x01a001a402010001, 0x01a601a6010100da, 0x01a701a701010001,
+  0x01a901a9010100da, 0x01ac01ac01010001, 0x01ae01ae010100da, 0x01af01af01010001, 0x01b101b2010100d9, 0x01b301b502010001,
+  0x01b701b7010100db, 0x01b801b801010001, 0x01bc01bc01010001, 0x01c401c401010002, 0x01c501c501010001, 0x01c701c701010002,
+  0x01c801c801010001, 0x01ca01ca01010002, 0x01cb01db02010001, 0x01de01ee02010001, 0x01f101f101010002, 0x01f201f402010001,
+  0x01f601f60100ff9f, 0x01f701f70100ffc8, 0x01f8021e02010001, 0x022002200100ff7e, 0x0222023202010001, 0x023a023a01012a2b,
+  0x023b023b01010001, 0x023d023d0100ff5d, 0x023e023e01012a28, 0x0241024101010001, 0x024302430100ff3d, 0x0244024401010045,
+  0x0245024501010047, 0x0246024e02010001, 0x0370037202010001, 0x0376037601010001, 0x037f037f01010074, 0x0386038601010026,
+  0x0388038a01010025, 0x038c038c01010040, 0x038e038f0101003f, 0x039103a101010020, 0x03a303ab01010020, 0x03cf03cf01010008,
+  0x03d803ee02010001, 0x03f403f40100ffc4, 0x03f703f701010001, 0x03f903f90100fff9, 0x03fa03fa01010001, 0x03fd03ff0100ff7e,
+  0x0400040f01010050, 0x0410042f01010020, 0x0460048002010001, 0x048a04be02010001, 0x04c004c00101000f, 0x04c104cd02010001,
+  0x04d0052e02010001, 0x0531055601010030, 0x10a010c501011c60, 0x10c710c701011c60, 0x10cd10cd01011c60, 0x13a013ef010197d0,
+  0x13f013f501010008, 0x1c891c8901010001, 0x1c901cba0100f440, 0x1cbd1cbf0100f440, 0x1e001e9402010001, 0x1e9e1e9e0100e241,
+  0x1ea01efe02010001, 0x1f081f0f0100fff8, 0x1f181f1d0100fff8, 0x1f281f2f0100fff8, 0x1f381f3f0100fff8, 0x1f481f4d0100fff8,
+  0x1f591f5f0200fff8, 0x1f681f6f0100fff8, 0x1f881f8f0100fff8, 0x1f981f9f0100fff8, 0x1fa81faf0100fff8, 0x1fb81fb90100fff8,
+  0x1fba1fbb0100ffb6, 0x1fbc1fbc0100fff7, 0x1fc81fcb0100ffaa, 0x1fcc1fcc0100fff7, 0x1fd81fd90100fff8, 0x1fda1fdb0100ff9c,
+  0x1fe81fe90100fff8, 0x1fea1feb0100ff90, 0x1fec1fec0100fff9, 0x1ff81ff90100ff80, 0x1ffa1ffb0100ff82, 0x1ffc1ffc0100fff7,
+  0x212621260100e2a3, 0x212a212a0100df41, 0x212b212b0100dfba, 0x213221320101001c, 0x2160216f01010010, 0x2183218301010001,
+  0x24b624cf0101001a, 0x2c002c2f01010030, 0x2c602c6001010001, 0x2c622c620100d609, 0x2c632c630100f11a, 0x2c642c640100d619,
+  0x2c672c6b02010001, 0x2c6d2c6d0100d5e4, 0x2c6e2c6e0100d603, 0x2c6f2c6f0100d5e1, 0x2c702c700100d5e2, 0x2c722c7201010001,
+  0x2c752c7501010001, 0x2c7e2c7f0100d5c1, 0x2c802ce202010001, 0x2ceb2ced02010001, 0x2cf22cf201010001, 0xa640a66c02010001,
+  0xa680a69a02010001, 0xa722a72e02010001, 0xa732a76e02010001, 0xa779a77b02010001, 0xa77da77d010075fc, 0xa77ea78602010001,
+  0xa78ba78b01010001, 0xa78da78d01005ad8, 0xa790a79202010001, 0xa796a7a802010001, 0xa7aaa7aa01005abc, 0xa7aba7ab01005ab1,
+  0xa7aca7ac01005ab5, 0xa7ada7ad01005abf, 0xa7aea7ae01005abc, 0xa7b0a7b001005aee, 0xa7b1a7b101005ad6, 0xa7b2a7b201005aeb,
+  0xa7b3a7b3010103a0, 0xa7b4a7c202010001, 0xa7c4a7c40100ffd0, 0xa7c5a7c501005abd, 0xa7c6a7c6010075c8, 0xa7c7a7c902010001,
+  0xa7cba7cb01005a99, 0xa7cca7da02010001, 0xa7dca7dc010059bf, 0xa7f5a7f501010001, 0xff21ff3a01010020
+]
+
+private def bmpLowerMulti : Nat → Option String
+  | 0x130 => some (String.ofList [Char.ofNat 0x69, Char.ofNat 0x307])
+  | _ => none
+
+private def applyBmpRuns (runs : Array UInt64) (c : Char) : Char := Id.run do
+  let cp := c.toNat
+  if cp > 0xFFFF then return c
+  for w in runs do
+    let hi := ((w >>> 32) &&& 0xFFFF).toNat
+    if cp ≤ hi then
+      let lo := ((w >>> 48) &&& 0xFFFF).toNat
+      if lo ≤ cp then
+        let step := ((w >>> 24) &&& 0xFF).toNat
+        if step == 1 || (cp - lo) % step == 0 then
+          let delta := (w &&& 0xFFFFFF).toNat
+          return Char.ofNat ((cp + delta) - 65536)
+      return c
+  return c
+
 private def strToUpperStr (s : String) : String := Id.run do
   let mut out := ""
   for c in s.toList do
-    if c.toNat == 0xDF then out := out ++ "SS"
-    else out := out.push c.toUpper
+    match bmpUpperMulti c.toNat with
+    | some m => out := out ++ m
+    | none => out := out.push (applyBmpRuns bmpUpperRuns c)
+  return out
+
+private def strToLowerStr (s : String) : String := Id.run do
+  let mut out := ""
+  for c in s.toList do
+    match bmpLowerMulti c.toNat with
+    | some m => out := out ++ m
+    | none => out := out.push (applyBmpRuns bmpLowerRuns c)
   return out
 
 private def strIsNumberFn (s : String) : Except DynErr Bool :=
@@ -1169,14 +1368,16 @@ private def eqValLoop (numLeaf : NumVal → NumVal → Except DynErr EqAns) :
       | .lit (.str s1), .lit (.str s2) => .ok (if s1 == s2 then .eqTrue else .eqFalse)
       | .lit (.bool b1), .lit (.bool b2) => .ok (if b1 == b2 then .eqTrue else .eqFalse)
       | .lit .nothing, .lit .nothing => .ok .eqTrue
-      | .tuple _ es1, .tuple _ es2 =>
-        if es1.length != es2.length then .ok .eqFalse
+      | .tuple id1? es1, .tuple id2? es2 =>
+        if id1?.isSome && id1? == id2? then .ok .eqTrue
+        else if es1.length != es2.length then .ok .eqFalse
         else
           (es1.zip es2).foldlM (fun acc (a, b) => do
             let r ← eqValLoop numLeaf fuel a b
             pure (combineEq acc r)) .eqTrue
-      | .record _ fs1, .record _ fs2 =>
-        if !sameRecordKeySet fs1 fs2 then .ok .eqFalse
+      | .record id1? fs1, .record id2? fs2 =>
+        if id1?.isSome && id1? == id2? then .ok .eqTrue
+        else if !sameRecordKeySet fs1 fs2 then .ok .eqFalse
         else
           fs1.foldlM (fun acc (k, a) =>
             match lookupExprField fs2 k with
@@ -1184,20 +1385,23 @@ private def eqValLoop (numLeaf : NumVal → NumVal → Except DynErr EqAns) :
             | some b => do
               let r ← eqValLoop numLeaf fuel a b
               pure (combineEq acc r)) .eqTrue
-      | .adtCtor a1 c1 _ _ args1, .adtCtor a2 c2 _ _ args2 =>
+      | .adtCtor a1 c1 _ id1? args1, .adtCtor a2 c2 _ id2? args2 =>
         if a1 != a2 || c1 != c2 || args1.length != args2.length then .ok .eqFalse
+        else if id1?.isSome && id1? == id2? then .ok .eqTrue
         else
           (args1.zip args2).foldlM (fun acc (a, b) => do
             let r ← eqValLoop numLeaf fuel a b
             pure (combineEq acc r)) .eqTrue
-      | .rowLit _ fs1, .rowLit _ fs2 =>
-        if fs1.map Prod.fst != fs2.map Prod.fst then .ok .eqFalse
+      | .rowLit id1? fs1, .rowLit id2? fs2 =>
+        if id1?.isSome && id1? == id2? then .ok .eqTrue
+        else if fs1.map Prod.fst != fs2.map Prod.fst then .ok .eqFalse
         else
           (fs1.zip fs2).foldlM (fun acc ((_, a), (_, b)) => do
             let r ← eqValLoop numLeaf fuel a b
             pure (combineEq acc r)) .eqTrue
-      | .tableLit _ cols1 _ rows1, .tableLit _ cols2 _ rows2 =>
-        if cols1 != cols2 || rows1.length != rows2.length then .ok .eqFalse
+      | .tableLit id1? cols1 _ rows1, .tableLit id2? cols2 _ rows2 =>
+        if id1?.isSome && id1? == id2? then .ok .eqTrue
+        else if cols1 != cols2 || rows1.length != rows2.length then .ok .eqFalse
         else
           (rows1.zip rows2).foldlM (fun acc (r1, r2) =>
             if r1.length != r2.length then .ok .eqFalse
@@ -1243,14 +1447,16 @@ private def eqValNowLoop (σ : Store) (numLeaf : NumVal → NumVal → Except Dy
                 let r ← eqValNowLoop σ numLeaf fuel seen' a b
                 pure (combineEq acc r)) .eqTrue
           | _, _ => .ok .eqFalse
-      | .tuple _ es1, .tuple _ es2 =>
-        if es1.length != es2.length then .ok .eqFalse
+      | .tuple id1? es1, .tuple id2? es2 =>
+        if id1?.isSome && id1? == id2? then .ok .eqTrue
+        else if es1.length != es2.length then .ok .eqFalse
         else
           (es1.zip es2).foldlM (fun acc (a, b) => do
             let r ← eqValNowLoop σ numLeaf fuel seenPairs a b
             pure (combineEq acc r)) .eqTrue
-      | .record _ fs1, .record _ fs2 =>
-        if !sameRecordKeySet fs1 fs2 then .ok .eqFalse
+      | .record id1? fs1, .record id2? fs2 =>
+        if id1?.isSome && id1? == id2? then .ok .eqTrue
+        else if !sameRecordKeySet fs1 fs2 then .ok .eqFalse
         else
           fs1.foldlM (fun acc (k, a) =>
             match lookupExprField fs2 k with
@@ -1258,20 +1464,23 @@ private def eqValNowLoop (σ : Store) (numLeaf : NumVal → NumVal → Except Dy
             | some b => do
               let r ← eqValNowLoop σ numLeaf fuel seenPairs a b
               pure (combineEq acc r)) .eqTrue
-      | .adtCtor a1 c1 _ _ args1, .adtCtor a2 c2 _ _ args2 =>
+      | .adtCtor a1 c1 _ id1? args1, .adtCtor a2 c2 _ id2? args2 =>
         if a1 != a2 || c1 != c2 || args1.length != args2.length then .ok .eqFalse
+        else if id1?.isSome && id1? == id2? then .ok .eqTrue
         else
           (args1.zip args2).foldlM (fun acc (a, b) => do
             let r ← eqValNowLoop σ numLeaf fuel seenPairs a b
             pure (combineEq acc r)) .eqTrue
-      | .rowLit _ fs1, .rowLit _ fs2 =>
-        if fs1.map Prod.fst != fs2.map Prod.fst then .ok .eqFalse
+      | .rowLit id1? fs1, .rowLit id2? fs2 =>
+        if id1?.isSome && id1? == id2? then .ok .eqTrue
+        else if fs1.map Prod.fst != fs2.map Prod.fst then .ok .eqFalse
         else
           (fs1.zip fs2).foldlM (fun acc ((_, a), (_, b)) => do
             let r ← eqValNowLoop σ numLeaf fuel seenPairs a b
             pure (combineEq acc r)) .eqTrue
-      | .tableLit _ cols1 _ rows1, .tableLit _ cols2 _ rows2 =>
-        if cols1 != cols2 || rows1.length != rows2.length then .ok .eqFalse
+      | .tableLit id1? cols1 _ rows1, .tableLit id2? cols2 _ rows2 =>
+        if id1?.isSome && id1? == id2? then .ok .eqTrue
+        else if cols1 != cols2 || rows1.length != rows2.length then .ok .eqFalse
         else
           (rows1.zip rows2).foldlM (fun acc (r1, r2) =>
             if r1.length != r2.length then .ok .eqFalse
@@ -1358,58 +1567,89 @@ private def withinValWith (σ : Store) (numCmp : NumVal → NumVal → NumVal �
     let ans ← eqValNowLoop σ leaf (nowEqFuel σ v1 v2) [] v1 v2
     eqAnsToBool ans
 
-private def fmtValLoop (Δ : Adts) (σ : Store) (isRepr : Bool) : Nat → List (Nat × Nat) → Expr → String
-  | 0, _, _ => "<value>"
-  | fuel + 1, activeLocs, v =>
+private structure FmtSt where
+  nextFrame : Nat := 0
+  nextCid : Nat := 1
+  assigned : List (Nat × Nat) := []
+
+private def fmtHitCycle (prefixStr : String) (fid : Nat) (st : FmtSt) : String × FmtSt :=
+  match st.assigned.find? (fun p => p.1 == fid) with
+  | some (_, cid) => (prefixStr ++ toString cid ++ ">", st)
+  | none =>
+    let cid := st.nextCid
+    (prefixStr ++ toString cid ++ ">", { st with nextCid := cid + 1, assigned := (fid, cid) :: st.assigned })
+
+private def fmtValLoop (Δ : Adts) (σ : Store) :
+    Nat → Bool → List (Nat × Nat) → FmtSt → Expr → String × FmtSt
+  | 0, _, _, st, _ => ("<value>", st)
+  | fuel + 1, isRepr, activeLocs, st, v =>
+    let fmtList (rep : Bool) (act : List (Nat × Nat)) (s0 : FmtSt) (xs : List Expr) : List String × FmtSt :=
+      xs.foldl (fun (acc, curSt) e =>
+        let (s, nextSt) := fmtValLoop Δ σ fuel rep act curSt e
+        (acc ++ [s], nextSt)) ([], s0)
+    let fmtFields (rep : Bool) (act : List (Nat × Nat)) (s0 : FmtSt) (fs : List (String × Expr)) : List String × FmtSt :=
+      fs.foldl (fun (acc, curSt) (k, fv) =>
+        let (s, nextSt) := fmtValLoop Δ σ fuel rep act curSt fv
+        (acc ++ [k ++ ": " ++ s], nextSt)) ([], s0)
     match peelWrappers v with
-    | .lit (.num nv) => numToStringStr nv
-    | .lit (.str s) => if isRepr then escapeWireString s else s
-    | .lit (.bool true) => "true"
-    | .lit (.bool false) => "false"
-    | .lit .nothing => "nothing"
-    | .methVal _ _ _ => "<method>"
-    | .lam _ _ => "<function>"
-    | .recLam _ _ _ _ => "<function>"
+    | .lit (.num nv) => (numToStringStr nv, st)
+    | .lit (.str s) => (if isRepr then escapeWireString s else s, st)
+    | .lit (.bool true) => ("true", st)
+    | .lit (.bool false) => ("false", st)
+    | .lit .nothing => ("nothing", st)
+    | .methVal _ _ _ => ("<method>", st)
+    | .lam _ _ => ("<function>", st)
+    | .recLam _ _ _ _ => ("<function>", st)
     | .refVal loc =>
       match activeLocs.find? (fun p => p.1 == loc) with
-      | some (_, cid) => "<cyclic-ref-" ++ toString cid ++ ">"
+      | some (_, fid) => fmtHitCycle "<cyclic-ref-" fid st
       | none =>
         match σ[loc]? with
         | some (.refCell (some inner)) =>
-          fmtValLoop Δ σ isRepr fuel ((loc, activeLocs.length + 1) :: activeLocs) inner
-        | some (.refCell none) => "<uninitialized-ref>"
-        | _ => "<ref>"
+          let fid := st.nextFrame
+          fmtValLoop Δ σ fuel isRepr ((loc, fid) :: activeLocs) { st with nextFrame := fid + 1 } inner
+        | some (.refCell none) => ("<uninitialized-ref>", st)
+        | _ => ("<ref>", st)
     | .arrVal loc =>
       match activeLocs.find? (fun p => p.1 == loc) with
-      | some (_, cid) => "<cyclic-array-" ++ toString cid ++ ">"
+      | some (_, fid) => fmtHitCycle "<cyclic-array-" fid st
       | none =>
         match σ[loc]? with
         | some (.arrCell es) =>
-          let active' := (loc, activeLocs.length + 1) :: activeLocs
-          "[raw-array: " ++ String.intercalate ", " (es.map (fmtValLoop Δ σ true fuel active')) ++ "]"
-        | _ => "[raw-array: ]"
+          let fid := st.nextFrame
+          let (parts, st') := fmtList true ((loc, fid) :: activeLocs) { st with nextFrame := fid + 1 } es
+          ("[raw-array: " ++ String.intercalate ", " parts ++ "]", st')
+        | _ => ("[raw-array: ]", st)
     | .tuple _ es =>
-      "{ " ++ String.intercalate "; " (es.map (fmtValLoop Δ σ isRepr fuel activeLocs)) ++ " }"
+      let (parts, st') := fmtList isRepr activeLocs st es
+      ("{ " ++ String.intercalate "; " parts ++ " }", st')
     | .record _ fs =>
-      "{" ++ String.intercalate ", " (fs.map (fun (k, fv) => k ++ ": " ++ fmtValLoop Δ σ isRepr fuel activeLocs fv)) ++ "}"
+      let (parts, st') := fmtFields isRepr activeLocs st fs
+      ("{" ++ String.intercalate ", " parts ++ "}", st')
     | .rowLit _ fs =>
-      "row: " ++ String.intercalate ", " (fs.map (fun (k, fv) => k ++ ": " ++ fmtValLoop Δ σ true fuel activeLocs fv))
+      let (parts, st') := fmtFields true activeLocs st fs
+      ("row: " ++ String.intercalate ", " parts, st')
     | .tableLit _ cols _ rows =>
-      "table: " ++ String.intercalate ", " cols ++
-        (if rows.isEmpty then " end"
-         else "\n" ++ String.intercalate "\n"
-           (rows.map (fun r => "  row: " ++ String.intercalate ", " (r.map (fmtValLoop Δ σ true fuel activeLocs)))) ++ "\nend")
+      if rows.isEmpty then
+        ("table: " ++ String.intercalate ", " cols ++ " end", st)
+      else
+        let (rowLines, st') := rows.foldl (fun (acc, curSt) r =>
+          let (cells, nextSt) := fmtList true activeLocs curSt r
+          (acc ++ ["  row: " ++ String.intercalate ", " cells], nextSt)) ([], st)
+        ("table: " ++ String.intercalate ", " cols ++ "\n" ++ String.intercalate "\n" rowLines ++ "\nend", st')
     | .adtCtor aIdx vIdx _ _ es =>
       let (vname, isSing) :=
         match Δ[aIdx]?.bind (fun d => d.variants[vIdx]?) with
         | some vd => (vd.name, vd.isSingleton)
         | none => ("variant", false)
-      if isSing then vname
-      else vname ++ "(" ++ String.intercalate ", " (es.map (fmtValLoop Δ σ isRepr fuel activeLocs)) ++ ")"
-    | _ => "<function>"
+      if isSing then (vname, st)
+      else
+        let (parts, st') := fmtList isRepr activeLocs st es
+        (vname ++ "(" ++ String.intercalate ", " parts ++ ")", st')
+    | _ => ("<function>", st)
 
 def fmtVal (Δ : Adts) (σ : Store) (isRepr : Bool) (v : Expr) : String :=
-  fmtValLoop Δ σ isRepr ((σ.length + 2) * (maxStoreDepth σ + valDepth v + 4)) [] v
+  (fmtValLoop Δ σ ((σ.length + 2) * (maxStoreDepth σ + valDepth v + 4)) isRepr [] {} v).1
 
 private def wrapNum (r : Except DynErr NumVal) : Except DynErr Expr :=
   r.map (fun v => .lit (.num v))
@@ -1601,7 +1841,7 @@ def δ_step (Δ : Adts) (σ : Store) : Prim → List Expr → Option (Except Dyn
   | .strIndexOf => binStrNum (fun a b => .ok (mkExact (utf16IndexOf (toUtf16Units a) (toUtf16Units b)) 1))
   | .strFind => binStrNum strFindFn
   | .strToUpper => unaryStrStr (fun s => .ok (strToUpperStr s))
-  | .strToLower => unaryStrStr (fun s => .ok s.toLower)
+  | .strToLower => unaryStrStr (fun s => .ok (strToLowerStr s))
   | .strIsNumber => unaryStrBool strIsNumberFn
   | .strParseNum => unaryStrNum strParseNumFn
   | .strToCodePoint => unaryStrNum strToCodePointFn
