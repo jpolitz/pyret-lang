@@ -30,7 +30,7 @@ export type ResolvedModuleSpec =
       readonly localPath?: string;
     };
 
-const STATIC_CACHE_VERSION = 'static-v2-p8-1';
+const STATIC_CACHE_VERSION = 'static-v2-p9-1';
 
 function isNodeRuntime(): boolean {
   return typeof process !== 'undefined' && Boolean(process.versions && process.versions.node);

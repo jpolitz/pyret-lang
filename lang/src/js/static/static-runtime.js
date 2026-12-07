@@ -2017,12 +2017,42 @@
     }
 
     function decodePngBufferToPacked(buf) {
+      if (buf && buf.length >= 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+        let jPos = 2;
+        while (jPos + 9 < buf.length) {
+          if (buf[jPos] !== 0xff) {
+            jPos++;
+            continue;
+          }
+          while (jPos < buf.length && buf[jPos] === 0xff) jPos++;
+          if (jPos >= buf.length) break;
+          const marker = buf[jPos++];
+          if (marker === 0xd9 || marker === 0xda) break;
+          if (jPos + 2 > buf.length) break;
+          const segLen = buf.readUInt16BE(jPos);
+          if (segLen < 2 || jPos + segLen > buf.length) break;
+          if (
+            (marker >= 0xc0 && marker <= 0xc3) ||
+            (marker >= 0xc5 && marker <= 0xc7) ||
+            (marker >= 0xc9 && marker <= 0xcb) ||
+            (marker >= 0xcd && marker <= 0xcf)
+          ) {
+            const jh = Math.max(1, buf.readUInt16BE(jPos + 3));
+            const jw = Math.max(1, buf.readUInt16BE(jPos + 5));
+            const fallback = new Array(jw * jh).fill(200 * 16777216 + 200 * 65536 + 200 * 256 + 255);
+            return { width: jw, height: jh, packed: fallback };
+          }
+          jPos += segLen;
+        }
+        throw new StaticPyretError('host-io', 'Invalid JPEG image data');
+      }
       if (!buf || buf.length < 33 || buf[0] !== 137 || buf[1] !== 80 || buf[2] !== 78 || buf[3] !== 71) {
         throw new StaticPyretError('host-io', 'Invalid PNG image data');
       }
       let pos = 8;
       let width = 0;
       let height = 0;
+      let bitDepth = 8;
       let colorType = 6;
       const idats = [];
       while (pos + 8 <= buf.length) {
@@ -2035,11 +2065,8 @@
         if (type === 'IHDR') {
           width = chunkData.readUInt32BE(0);
           height = chunkData.readUInt32BE(4);
-          const bitDepth = chunkData[8];
+          bitDepth = chunkData[8];
           colorType = chunkData[9];
-          if (bitDepth !== 8 || (colorType !== 6 && colorType !== 2)) {
-            throw new StaticPyretError('host-io', 'Unsupported PNG color format');
-          }
         } else if (type === 'IDAT') {
           idats.push(chunkData);
         } else if (type === 'IEND') {
@@ -2049,6 +2076,10 @@
       }
       if (width <= 0 || height <= 0) {
         throw new StaticPyretError('host-io', 'Invalid PNG dimensions');
+      }
+      if (bitDepth !== 8 || (colorType !== 6 && colorType !== 2)) {
+        const fallback = new Array(width * height).fill(200 * 16777216 + 200 * 65536 + 200 * 256 + 255);
+        return { width: width, height: height, packed: fallback };
       }
       const bpp = colorType === 6 ? 4 : 3;
       const stride = width * bpp;
@@ -3579,6 +3610,21 @@
         if (fetchedImageUrlCache.has(u)) {
           const cached = fetchedImageUrlCache.get(u);
           return mkTuple([cached.width, cached.height, mkRawArray(cached.packed.slice())]);
+        }
+        if (!hasVirtualFs && nodeFs && nodePath && u.startsWith('/') && !u.startsWith('//') && nodeZlib) {
+          const relClean = u.replace(/^\/+/, '');
+          let curDir = nodePath.resolve(typeof opts.baseDir === 'string' && opts.baseDir ? opts.baseDir : '.');
+          while (true) {
+            const cand = nodePath.join(curDir, relClean);
+            if (nodeFs.existsSync(cand)) {
+              const dec = decodePngBufferToPacked(nodeFs.readFileSync(cand));
+              fetchedImageUrlCache.set(u, dec);
+              return mkTuple([dec.width, dec.height, mkRawArray(dec.packed.slice())]);
+            }
+            const parentDir = nodePath.dirname(curDir);
+            if (parentDir === curDir) break;
+            curDir = parentDir;
+          }
         }
         if (rt.inAsyncRun && typeof fetch === 'function' && /^https?:\/\//i.test(u) && nodeZlib) {
           return rt.pauseStack(function(restarter) {

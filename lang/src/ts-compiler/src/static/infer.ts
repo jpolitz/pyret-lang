@@ -203,6 +203,7 @@ interface UVarNode {
   link?: ITy;
   upperBounds: ITy[];
   generalizedParamId?: number;
+  deferredDotFields?: Map<string, { ty: ITy; loc: Loc }>;
 }
 
 interface KUVarNode {
@@ -1496,6 +1497,7 @@ type IExpr =
   | { readonly tag: 'iraise'; readonly expr: IExpr; readonly loc?: Loc }
   | { readonly tag: 'iascribe'; readonly expr: IExpr; readonly targetTy: ITy; readonly loc?: Loc }
   | { readonly tag: 'ioverload'; readonly op: OverloadOp; readonly operandTy: ITy; readonly left: IExpr; readonly right: IExpr; readonly loc: Loc }
+  | { readonly tag: 'ideferred_dot'; readonly expr: IExpr; readonly objTy: ITy; readonly field: string; readonly resTy: ITy; readonly loc: Loc }
   | { readonly tag: 'iconst'; readonly expr: Expr; readonly ty: Ty };
 
 function isPolySafeIExpr(ie: IExpr): boolean {
@@ -3132,6 +3134,52 @@ function exprIndexesIdAsRow(e: A.Expr, rName: string): boolean {
   return false;
 }
 
+function exprHasLiteralRowLookupAndNoDynamic(root: A.Expr, rName: string): boolean {
+  let sawLit = false;
+  let sawDynamic = false;
+  const visit = (e: A.Expr): void => {
+    if (!e || typeof e !== 'object' || sawDynamic) return;
+    if (A.isSBracket(e)) {
+      const obj = unwrapParens(e.obj);
+      if (A.isSId(obj) && !A.isSUnderscore(obj.id) && obj.id.toname() === rName) {
+        const uk = unwrapParens(e.key);
+        if (A.isSStr(uk)) {
+          sawLit = true;
+        } else if (!A.isSTemplate(uk)) {
+          sawDynamic = true;
+          return;
+        }
+      }
+    }
+    if (A.isSDot(e) && (e.field === 'get-value' || e.field === 'get-column-names')) {
+      const obj = unwrapParens(e.obj);
+      if (A.isSId(obj) && !A.isSUnderscore(obj.id) && obj.id.toname() === rName) {
+        sawDynamic = true;
+        return;
+      }
+    }
+    if (
+      (A.isSLam(e) || A.isSMethod(e)) &&
+      e.args.some((b) => A.isSBind(b) && !A.isSUnderscore(b.id) && b.id.toname() === rName)
+    ) {
+      return;
+    }
+    for (const k of Object.keys(e as any)) {
+      if (k === 'l' || k === 'ann' || k === 'params') continue;
+      const v = (e as any)[k];
+      if (Array.isArray(v)) {
+        for (const item of v) {
+          if (item && typeof item === 'object') visit(item);
+        }
+      } else if (v && typeof v === 'object' && typeof v.$name === 'string') {
+        visit(v);
+      }
+    }
+  };
+  visit(root);
+  return sawLit && !sawDynamic;
+}
+
 function isRowIndexingLam(argAst: A.Expr): boolean {
   const u = unwrapParens(argAst);
   if (!A.isSLam(u) || u.args.length !== 1) return false;
@@ -3572,6 +3620,9 @@ function inferProgramWithSessionAttempt(
   const apartPairs: { a: IColKey; b: IColKey; loc: Loc }[] = [];
   const rowAvoidConstraints: { rowId: number; key: IColKey; loc: Loc }[] = [];
   const overloadNodes: Extract<IExpr, { tag: 'ioverload' }>[] = [];
+  const deferredDotNodes: Extract<IExpr, { tag: 'ideferred_dot' }>[] = [];
+  const pendingBlankAdtUVars: UVarNode[] = [];
+  const pendingBlankAdtFinalizers: (() => void)[] = [];
   const adts: AdtMeta[] = [];
   const pendingDefs: GlobalSlot[] = [];
   const compiledTroveModules = new Map<string, ModuleExports>();
@@ -4237,6 +4288,101 @@ function inferProgramWithSessionAttempt(
     constrainSchemaSub(s2, s1, false, loc);
   }
 
+  function applyDeferredDotFieldsToResolvedTy(
+    targetTy: ITy,
+    fields: ReadonlyMap<string, { ty: ITy; loc: Loc }>
+  ): void {
+    const dt = deref(targetTy);
+    if (dt.tag === 'data') {
+      const meta = adts[dt.adtId];
+      const map = new Map<number, ITy>();
+      for (let i = 0; i < meta.paramIds.length; i++) {
+        map.set(meta.paramIds[i], dt.args[i].ty);
+      }
+      for (const [fName, info] of fields) {
+        let joined: ITy | undefined = undefined;
+        for (let vIdx = 0; vIdx < meta.variantFieldITys.length; vIdx++) {
+          const vFields = meta.variantFieldITys[vIdx];
+          const fPos = vFields.findIndex((vf) => vf.name === fName);
+          if (fPos >= 0) {
+            const instFTy = substSkolemsITy(map, vFields[fPos].ty);
+            joined = joined === undefined ? instFTy : joinInferTypes(joined, instFTy, info.loc);
+          }
+        }
+        if (joined === undefined) {
+          throw new StaticTypeError(`Type '${meta.name}' has no field or method '${fName}'`, info.loc);
+        }
+        if (deref(info.ty).tag === 'uvar' && (deref(info.ty) as UVarNode).generalizedParamId === undefined) {
+          unify(info.ty, joined, info.loc);
+        } else {
+          constrainSub(joined, info.ty, info.loc);
+        }
+      }
+      return;
+    }
+    if (dt.tag === 'record') {
+      for (const [fName, info] of fields) {
+        const rf = dt.fields.find((x) => x.name === fName);
+        if (!rf) {
+          throw new StaticTypeError(`Object has no field or method '${fName}'`, info.loc);
+        }
+        const drf = deref(rf.ty);
+        const baseResTy = drf.tag === 'meth' ? ityArrow(drf.params, drf.ret) : drf;
+        constrainSub(baseResTy, info.ty, info.loc);
+      }
+      return;
+    }
+    if (dt.tag === 'open_rec') {
+      for (const [fName, info] of fields) {
+        const ns = normalizeISchema(dt.schema);
+        let fEntry = lookupISchemaEntry(ns, iklit(fName));
+        if (!fEntry && ns.tail.tag === 'ruvar' && ns.tail.generalizedParamId === undefined) {
+          for (const av of ns.tail.avoid) requireKeyApart(iklit(fName), av, info.loc);
+          const fTy = freshUVar(ns.tail.level);
+          const nextR = freshRUVar(ns.tail.level, [...ns.tail.avoid, iklit(fName)]);
+          ns.tail.linkSchema = {
+            entries: [{ key: iklit(fName), ty: fTy }],
+            tail: nextR,
+            ordered: false,
+          };
+          fEntry = { key: iklit(fName), ty: fTy };
+        }
+        if (!fEntry && ns.tail.tag === 'slush') {
+          fEntry = { key: iklit(fName), ty: schemaJoinAllCols(ns, info.loc) };
+        }
+        if (!fEntry) {
+          throw new StaticTypeError(`Object has no field or method '${fName}'`, info.loc);
+        }
+        const drf = deref(fEntry.ty);
+        const baseResTy = drf.tag === 'meth' ? ityArrow(drf.params, drf.ret) : drf;
+        constrainSub(baseResTy, info.ty, info.loc);
+      }
+      return;
+    }
+    const firstEntry = fields.entries().next().value as [string, { ty: ITy; loc: Loc }] | undefined;
+    if (firstEntry !== undefined) {
+      throw new StaticTypeError(`Cannot access field '${firstEntry[0]}' on non-object value`, firstEntry[1].loc);
+    }
+  }
+
+  function mergeUVarDeferredDotFields(src: UVarNode, dst: UVarNode): void {
+    if (!src.deferredDotFields) return;
+    const srcMap = src.deferredDotFields;
+    src.deferredDotFields = undefined;
+    if (!dst.deferredDotFields) {
+      dst.deferredDotFields = new Map(srcMap);
+      return;
+    }
+    for (const [fName, info] of srcMap) {
+      const existing = dst.deferredDotFields.get(fName);
+      if (existing !== undefined) {
+        unify(existing.ty, info.ty, info.loc);
+      } else {
+        dst.deferredDotFields.set(fName, info);
+      }
+    }
+  }
+
   function unify(a: ITy, b: ITy, loc: Loc): void {
     const da = deref(a);
     const db = deref(b);
@@ -4245,11 +4391,24 @@ function inferProgramWithSessionAttempt(
       if (db.tag === 'uvar' && db.generalizedParamId === undefined) {
         if (da.level < db.level) db.level = da.level;
         else da.level = db.level;
-      } else if (occursInAndAdjustLevel(da.id, da.level, db)) {
+        const ubs = da.upperBounds.slice();
+        da.link = db;
+        mergeUVarDeferredDotFields(da, db);
+        for (const ub of ubs) {
+          constrainSub(db, ub, loc);
+        }
+        return;
+      }
+      if (occursInAndAdjustLevel(da.id, da.level, db)) {
         throw new StaticTypeError('Cannot construct infinite recursive type during inference', loc);
       }
       const ubs = da.upperBounds.slice();
+      const dFields = da.deferredDotFields;
+      da.deferredDotFields = undefined;
       da.link = db;
+      if (dFields !== undefined) {
+        applyDeferredDotFieldsToResolvedTy(db, dFields);
+      }
       for (const ub of ubs) {
         constrainSub(db, ub, loc);
       }
@@ -4260,7 +4419,12 @@ function inferProgramWithSessionAttempt(
         throw new StaticTypeError('Cannot construct infinite recursive type during inference', loc);
       }
       const ubs = db.upperBounds.slice();
+      const dFields = db.deferredDotFields;
+      db.deferredDotFields = undefined;
       db.link = da;
+      if (dFields !== undefined) {
+        applyDeferredDotFieldsToResolvedTy(da, dFields);
+      }
       for (const ub of ubs) {
         constrainSub(da, ub, loc);
       }
@@ -4894,6 +5058,19 @@ function inferProgramWithSessionAttempt(
       return;
     }
     if (
+      (ds.tag === 'record' || ds.tag === 'open_rec' || ds.tag === 'imu_obj' || ds.tag === 'mu_db') &&
+      dt.tag === 'uvar' &&
+      dt.generalizedParamId === undefined &&
+      dt.deferredDotFields !== undefined
+    ) {
+      const recFields = Array.from(dt.deferredDotFields.entries()).map(([name, info]) => ({ name, ty: info.ty }));
+      dt.deferredDotFields = undefined;
+      const targetRec = ityRecord(recFields);
+      unify(dt, targetRec, loc);
+      constrainSub(ds, targetRec, loc);
+      return;
+    }
+    if (
       (ds.tag === 'uvar' && ds.generalizedParamId === undefined) ||
       (dt.tag === 'uvar' && dt.generalizedParamId === undefined) ||
       hasActiveUVar(ds) ||
@@ -5522,6 +5699,15 @@ function inferProgramWithSessionAttempt(
         if (A.isSId(root) && root.id.toname() === targetName) return true;
       }
     }
+    if (A.isSFor(e)) {
+      for (const fb of e.bindings) {
+        const fv = unwrapParens(fb.value);
+        if (A.isSDot(fv) && fv.field === 'rest') {
+          const root = unwrapParens(fv.obj);
+          if (A.isSId(root) && root.id.toname() === targetName) return true;
+        }
+      }
+    }
     if (A.isSApp(e)) {
       const fnUnw = unwrapParens(e._fun);
       if (A.isSId(fnUnw) && (fnUnw.id.toname() === 'is-empty' || fnUnw.id.toname() === 'is-link') && e.args.length === 1) {
@@ -5577,6 +5763,20 @@ function inferProgramWithSessionAttempt(
       const arg = args[i];
       const exp = expectedParamTys && i < expectedParamTys.length ? expectedParamTys[i] : undefined;
       let pTy = resolvePatternType(arg, scope, level, [...baseParamEntries, ...outerCtx], exp);
+      if (
+        exp === undefined &&
+        bodyAst !== undefined &&
+        A.isSBind(arg) &&
+        !A.isSUnderscore(arg.id) &&
+        A.isAName(arg.ann) &&
+        arg.ann.id.toname() === 'Row' &&
+        !scope.typeParams.has('Row') &&
+        !scope.types.has('Row') &&
+        opts?.noPrelude !== true &&
+        exprHasLiteralRowLookupAndNoDynamic(bodyAst, arg.id.toname())
+      ) {
+        pTy = ityRow({ entries: [], tail: freshRUVar(level), ordered: false });
+      }
       if (
         exp === undefined &&
         bodyAst !== undefined &&
@@ -5672,6 +5872,28 @@ function inferProgramWithSessionAttempt(
     const tmp: UVarNode[] = [];
     for (const ov of overloadNodes) {
       const d = deref(ov.operandTy);
+      if (d.tag === 'uvar' && d.generalizedParamId === undefined) {
+        out.add(d.id);
+      } else {
+        collectActiveUVars(d, tmp, out);
+      }
+    }
+    for (const dd of deferredDotNodes) {
+      const d = deref(dd.objTy);
+      if (d.tag === 'uvar' && d.generalizedParamId === undefined) {
+        out.add(d.id);
+      } else {
+        collectActiveUVars(d, tmp, out);
+      }
+      const dr = deref(dd.resTy);
+      if (dr.tag === 'uvar' && dr.generalizedParamId === undefined) {
+        out.add(dr.id);
+      } else {
+        collectActiveUVars(dr, tmp, out);
+      }
+    }
+    for (const buv of pendingBlankAdtUVars) {
+      const d = deref(buv);
       if (d.tag === 'uvar' && d.generalizedParamId === undefined) {
         out.add(d.id);
       } else {
@@ -6221,6 +6443,13 @@ function inferProgramWithSessionAttempt(
     scope: ScopeEnv,
     level: number
   ): { iexpr: IExpr; ty: ITy } {
+    if (A.isSTemplate(unwrapParens(keyAst))) {
+      const { iexpr: keyIr } = inferExpr(keyAst, ctx, scope, level);
+      return {
+        iexpr: { tag: 'iseq', first: rowIr, second: keyIr, loc },
+        ty: ityBot,
+      };
+    }
     const { ir: colIr, ty: colTy } = inferColKeyArg(keyAst, ctx, scope, level);
     const ns = normalizeISchema(rowTy.schema);
     if (colTy.tag === 'sing_str') {
@@ -8028,6 +8257,8 @@ function inferProgramWithSessionAttempt(
           return { ...e, body: sh(e.body, cut), handler: sh(e.handler, cut) };
         case 'ioverload':
           return { ...e, left: sh(e.left, cut), right: sh(e.right, cut) };
+        case 'ideferred_dot':
+          return { ...e, expr: sh(e.expr, cut) };
       }
     };
     return sh(ie, cutoff);
@@ -9083,6 +9314,42 @@ function inferProgramWithSessionAttempt(
             unify(dObj, makeAdtITy(colorAdtId, []), loc);
             dObj = deref(dObj);
           } else {
+            let anyAdtHasField = false;
+            if (callArgs === undefined && (explicitTyArgs === undefined || explicitTyArgs.length === 0)) {
+              for (const tEntry of scope.types.values()) {
+                if (tEntry.kind === 'adt') {
+                  const m = adts[tEntry.adtId];
+                  if (
+                    m &&
+                    !m.methods.has(field) &&
+                    m.variantFieldITys.some((vfs) => vfs.some((vf) => vf.name === field))
+                  ) {
+                    anyAdtHasField = true;
+                    break;
+                  }
+                }
+              }
+            }
+            if (anyAdtHasField) {
+              if (!dObj.deferredDotFields) {
+                dObj.deferredDotFields = new Map();
+              }
+              let existing = dObj.deferredDotFields.get(field);
+              if (!existing) {
+                existing = { ty: freshUVar(dObj.level), loc };
+                dObj.deferredDotFields.set(field, existing);
+              }
+              const ddNode: Extract<IExpr, { tag: 'ideferred_dot' }> = {
+                tag: 'ideferred_dot',
+                expr: objIr,
+                objTy: dObj,
+                field,
+                resTy: existing.ty,
+                loc,
+              };
+              deferredDotNodes.push(ddNode);
+              return { iexpr: ddNode, ty: existing.ty };
+            }
             const fTy = freshUVar(dObj.level);
             const rTail = freshRUVar(dObj.level, [iklit(field)]);
             const openTy = ityOpenRec({
@@ -13654,7 +13921,20 @@ function inferProgramWithSessionAttempt(
       throw new StaticTypeError(`Unsupported operator '${op}' in Phase 3`, expr.l);
     }
     if (A.isSIf(expr)) {
-      throw new StaticTypeError('if expression requires an else: branch (use when for one-armed conditionals)', expr.l);
+      if (expr.branches.length < 2) {
+        throw new StaticTypeError('if expression requires an else: branch (use when for one-armed conditionals)', expr.l);
+      }
+      const noMatchElse: IExpr = {
+        tag: 'iraise',
+        expr: {
+          tag: 'iascribe',
+          expr: { tag: 'ilit', lit: { tag: 'str', val: 'if: no matching branch' }, ty: tySingStr(colKeyLit('if: no matching branch')), loc: expr.l },
+          targetTy: ityStr,
+          loc: expr.l,
+        },
+        loc: expr.l,
+      };
+      return inferBranchesWithIElse(expr.l, expr.branches, noMatchElse, ityBot, ctx, scope, level, expectedTy);
     }
     if (A.isSIfElse(expr)) {
       return inferBranches(expr.l, expr.branches, expr._else, ctx, scope, level, expectedTy);
@@ -14258,7 +14538,8 @@ function inferProgramWithSessionAttempt(
     scope: ScopeEnv,
     level: number,
     ctx: readonly LocalEntry[],
-    localModuleExports?: ModuleExports
+    localModuleExports?: ModuleExports,
+    deferredMethodSink?: ((extraValues?: ReadonlyMap<string, GlobalValRef>) => void)[]
   ): void {
     const entries = groupDatas.map((stmt) => {
       if (stmt.mixins.length > 0) {
@@ -14391,9 +14672,10 @@ function inferProgramWithSessionAttempt(
             let elemITy: ITy;
             let isBlankUVar = false;
             if (A.isABlank(m.bind.ann)) {
-              if (ent.k === 0 && hasAnyMethods) {
+              if (ent.k === 0) {
                 const uv = freshUVar(level);
                 ent.blankFieldUVars.push(uv);
+                pendingBlankAdtUVars.push(uv);
                 elemITy = uv;
                 isBlankUVar = true;
               } else {
@@ -14557,7 +14839,7 @@ function inferProgramWithSessionAttempt(
       }
     }
 
-    const methodPhases: (() => void)[] = [];
+    const methodPhases: ((extraValues?: ReadonlyMap<string, GlobalValRef>) => void)[] = [];
 
     for (const ent of entries) {
       const { stmt, adtId, adtScope, adtParamIds, k, meta, rawVariantElemConcreteTys } = ent;
@@ -14748,7 +15030,7 @@ function inferProgramWithSessionAttempt(
         });
       }
 
-      methodPhases.push(() => {
+      methodPhases.push((extraValues) => {
         for (const spec of methodBuildSpecs) {
           const { mName, defIdx, methodBinders, paramTys, retTy, repMethod } = spec;
           const hasAnyVariantOverride = withByVariantAndName.some((mp) => mp.has(mName));
@@ -14779,10 +15061,10 @@ function inferProgramWithSessionAttempt(
               });
             }
             const implScope: ScopeEnv = {
-              values: adtScope.values,
-              types: adtScope.types,
+              values: (extraValues as Map<string, GlobalValRef> | undefined) ?? scope.values,
+              types: scope.types,
               typeParams: implTypeMap,
-              modules: adtScope.modules,
+              modules: scope.modules,
             };
 
             const dummyVariantEntries: LocalEntry[] = Array.from(
@@ -14918,120 +15200,130 @@ function inferProgramWithSessionAttempt(
       });
     }
 
-    funOrMethodNesting++;
-    try {
-      for (const runMethods of methodPhases) {
-        runMethods();
-      }
-    } finally {
-      funOrMethodNesting--;
-    }
-
-    for (const ent of entries) {
-      if (ent.blankFieldUVars.length === 0) continue;
-      for (const uv of ent.blankFieldUVars) {
-        if (deref(uv).tag === 'uvar') {
-          unify(uv, ityTop, ent.stmt.l);
+    const runMethodsAndHooks = (extraValues?: ReadonlyMap<string, GlobalValRef>): void => {
+      funOrMethodNesting++;
+      try {
+        for (const runMethods of methodPhases) {
+          runMethods(extraValues);
         }
+      } finally {
+        funOrMethodNesting--;
       }
-      const { stmt, adtId, meta } = ent;
-      const ctorDataTy = tyData(adtId, []);
-      for (let vIdx = 0; vIdx < stmt.variants.length; vIdx++) {
-        const vd = meta.variants[vIdx];
-        if (vd.isSingleton) continue;
-        const vAst = stmt.variants[vIdx];
-        const vfElemITys = meta.variantElemITys[vIdx];
-        const vfMuts = meta.variantFieldMutable[vIdx];
-        const instParamTys = vfElemITys.map((f) => zonkTy(f.ty, EMPTY_ZONK_STACKS));
-        meta.variants[vIdx] = {
-          ...vd,
-          fields: instParamTys.map((pTy, i) => ({
-            name: vfElemITys[i].name,
-            ty: vfMuts[i] ? tyRef(pTy) : pTy,
-          })),
-        };
-        const ctorArgs: Expr[] = instParamTys.map((pTy, i) =>
-          vfMuts[i]
-            ? {
-                tag: 'alloc-ref',
-                ty: pTy,
-                init: { tag: 'bvar', idx: i, loc: vAst.l },
-                loc: vAst.l,
-              }
-            : { tag: 'bvar', idx: i, loc: vAst.l }
-        );
-        const cIdx = meta.variantCtorDefIdxs[vIdx];
-        const cSlot = pendingDefs[cIdx] as PendingDef;
-        const newCtorTy = tyArrow(instParamTys, ctorDataTy);
-        cSlot.closedTy = newCtorTy;
-        cSlot.kind = {
-          tag: 'exact-ir',
-          ty: newCtorTy,
-          body: {
-            tag: 'lam',
-            params: instParamTys,
-            body: {
-              tag: 'adt-ctor',
-              adtId,
-              varIdx: vIdx,
-              tyArgs: [],
-              allocId: undefined,
-              args: ctorArgs,
-              loc: vAst.l,
-            },
-            loc: vAst.l,
-          },
-        };
-      }
-    }
 
-    for (const ent of entries) {
-      const { meta, stmt } = ent;
-      if (
-        meta.name === 'EqualityResult' &&
-        meta.variants.length === 3 &&
-        meta.variants[0].name === 'Equal' &&
-        meta.variants[1].name === 'NotEqual' &&
-        meta.variants[2].name === 'Unknown'
-      ) {
-        const eqHookSlot: GlobalSlot = {
-          slotKind: 'eq-ctors-hook',
-          name: '__eq_ctors_hook',
-          ctorIdxs: [
-            meta.variantCtorDefIdxs[0],
-            meta.variantCtorDefIdxs[1],
-            meta.variantCtorDefIdxs[2],
-          ],
-          binders: [],
-          scheme: { binders: [], bodyTy: ityRef(ityTop) },
-          closedTy: tyRef(tyTop),
-          loc: stmt.l,
-        };
-        if (funOrMethodNesting > 0) deferredAdtHookSlots.push(eqHookSlot);
-        else pendingDefs.push(eqHookSlot);
-      }
-      if (opts?.noPrelude !== true) {
-        for (const hkName of ['_output', '_equals'] as const) {
-          const mInfo = meta.methods.get(hkName);
-          if (mInfo !== undefined) {
-            const adtHookSlot: GlobalSlot = {
-              slotKind: 'adt-hook',
-              name: `__adt_hook_${meta.adtId}_${hkName}`,
-              adtId: meta.adtId,
-              hookName: hkName,
-              methodDefIdx: mInfo.defIdx,
-              binders: [],
-              scheme: { binders: [], bodyTy: ityRef(ityTop) },
-              closedTy: tyRef(tyTop),
-              loc: stmt.l,
+      for (const ent of entries) {
+        if (ent.blankFieldUVars.length === 0) continue;
+        pendingBlankAdtFinalizers.push(() => {
+          for (const uv of ent.blankFieldUVars) {
+            if (deref(uv).tag === 'uvar') {
+              unify(uv, ityTop, ent.stmt.l);
+            }
+          }
+          const { stmt, adtId, meta } = ent;
+          const ctorDataTy = tyData(adtId, []);
+          for (let vIdx = 0; vIdx < stmt.variants.length; vIdx++) {
+            const vd = meta.variants[vIdx];
+            if (vd.isSingleton) continue;
+            const vAst = stmt.variants[vIdx];
+            const vfElemITys = meta.variantElemITys[vIdx];
+            const vfMuts = meta.variantFieldMutable[vIdx];
+            const instParamTys = vfElemITys.map((f) => zonkTy(f.ty, EMPTY_ZONK_STACKS));
+            meta.variants[vIdx] = {
+              ...vd,
+              fields: instParamTys.map((pTy, i) => ({
+                name: vfElemITys[i].name,
+                ty: vfMuts[i] ? tyRef(pTy) : pTy,
+              })),
             };
-            if (funOrMethodNesting > 0) deferredAdtHookSlots.push(adtHookSlot);
-            else pendingDefs.push(adtHookSlot);
+            const ctorArgs: Expr[] = instParamTys.map((pTy, i) =>
+              vfMuts[i]
+                ? {
+                    tag: 'alloc-ref',
+                    ty: pTy,
+                    init: { tag: 'bvar', idx: i, loc: vAst.l },
+                    loc: vAst.l,
+                  }
+                : { tag: 'bvar', idx: i, loc: vAst.l }
+            );
+            const cIdx = meta.variantCtorDefIdxs[vIdx];
+            const cSlot = pendingDefs[cIdx] as PendingDef;
+            const newCtorTy = tyArrow(instParamTys, ctorDataTy);
+            cSlot.closedTy = newCtorTy;
+            cSlot.kind = {
+              tag: 'exact-ir',
+              ty: newCtorTy,
+              body: {
+                tag: 'lam',
+                params: instParamTys,
+                body: {
+                  tag: 'adt-ctor',
+                  adtId,
+                  varIdx: vIdx,
+                  tyArgs: [],
+                  allocId: undefined,
+                  args: ctorArgs,
+                  loc: vAst.l,
+                },
+                loc: vAst.l,
+              },
+            };
+          }
+        });
+      }
+
+      for (const ent of entries) {
+        const { meta, stmt } = ent;
+        if (
+          meta.name === 'EqualityResult' &&
+          meta.variants.length === 3 &&
+          meta.variants[0].name === 'Equal' &&
+          meta.variants[1].name === 'NotEqual' &&
+          meta.variants[2].name === 'Unknown'
+        ) {
+          const eqHookSlot: GlobalSlot = {
+            slotKind: 'eq-ctors-hook',
+            name: '__eq_ctors_hook',
+            ctorIdxs: [
+              meta.variantCtorDefIdxs[0],
+              meta.variantCtorDefIdxs[1],
+              meta.variantCtorDefIdxs[2],
+            ],
+            binders: [],
+            scheme: { binders: [], bodyTy: ityRef(ityTop) },
+            closedTy: tyRef(tyTop),
+            loc: stmt.l,
+          };
+          if (funOrMethodNesting > 0) deferredAdtHookSlots.push(eqHookSlot);
+          else pendingDefs.push(eqHookSlot);
+        }
+        if (opts?.noPrelude !== true) {
+          for (const hkName of ['_output', '_equals'] as const) {
+            const mInfo = meta.methods.get(hkName);
+            if (mInfo !== undefined) {
+              const adtHookSlot: GlobalSlot = {
+                slotKind: 'adt-hook',
+                name: `__adt_hook_${meta.adtId}_${hkName}`,
+                adtId: meta.adtId,
+                hookName: hkName,
+                methodDefIdx: mInfo.defIdx,
+                binders: [],
+                scheme: { binders: [], bodyTy: ityRef(ityTop) },
+                closedTy: tyRef(tyTop),
+                loc: stmt.l,
+              };
+              if (funOrMethodNesting > 0) deferredAdtHookSlots.push(adtHookSlot);
+              else pendingDefs.push(adtHookSlot);
+            }
           }
         }
       }
+      flushDeferredAdtHooks();
+    };
+
+    if (deferredMethodSink !== undefined) {
+      deferredMethodSink.push(runMethodsAndHooks);
+    } else {
+      runMethodsAndHooks();
     }
-    flushDeferredAdtHooks();
   }
 
   function mergeModuleIntoScope(mod: ModuleExports, scope: ScopeEnv, localExports?: ModuleExports): void {
@@ -15376,7 +15668,8 @@ function inferProgramWithSessionAttempt(
     const cNumFn = inferGlobalRefExpr(cNumRef, 0, loc, [ityTop]).iexpr;
     const cBoolFn = inferGlobalRefExpr(cBoolRef, 0, loc, [ityTop]).iexpr;
 
-    for (let r = loaded.rawDataRows.length - 1; r >= 0; r--) {
+    const rowCellLists: IExpr[] = [];
+    for (let r = 0; r < loaded.rawDataRows.length; r++) {
       const rawRow = loaded.rawDataRows[r];
       const typedRow = loaded.typedRows[r];
       let rowCellList = emptyCellRowIr;
@@ -15433,14 +15726,31 @@ function inferProgramWithSessionAttempt(
           loc,
         };
       }
+      rowCellLists.push(rowCellList);
+    }
+    const litHelperRef = listsMod.values.get('_raw-array-to-list-lit');
+    if (rowCellLists.length > 32 && litHelperRef !== undefined) {
+      const helperFnIr = inferGlobalRefExpr(litHelperRef, 0, loc, [cellRowListTy]).iexpr;
+      const rawArrTy = ityRawArray(cellRowListTy);
       contentsListIr = {
         tag: 'iapp',
-        fn: linkRowListFn,
-        fnParamTys: [cellRowListTy, contentsTy],
+        fn: helperFnIr,
+        fnParamTys: [rawArrTy],
         fnRetTy: contentsTy,
-        args: [rowCellList, contentsListIr],
+        args: [{ tag: 'iraw_array_lit', elemTy: cellRowListTy, elems: rowCellLists, loc }],
         loc,
       };
+    } else {
+      for (let r = rowCellLists.length - 1; r >= 0; r--) {
+        contentsListIr = {
+          tag: 'iapp',
+          fn: linkRowListFn,
+          fnParamTys: [cellRowListTy, contentsTy],
+          fnRetTy: contentsTy,
+          args: [rowCellLists[r], contentsListIr],
+          loc,
+        };
+      }
     }
 
     const emptyLoadedHeadersIr = inferGlobalRefExpr(emptyRef, 0, loc, [loadedHeadersElem]).iexpr;
@@ -15838,6 +16148,22 @@ function inferProgramWithSessionAttempt(
     }
 
     return out;
+  }
+
+  function resolveModuleDeferredDotsAndBlankAdts(dotStart: number, blankFinalizerStart: number): void {
+    for (let i = dotStart; i < deferredDotNodes.length; i++) {
+      const dd = deferredDotNodes[i];
+      const dObj = deref(dd.objTy);
+      if (dObj.tag === 'uvar' && dObj.generalizedParamId === undefined && dObj.deferredDotFields !== undefined) {
+        const recFields = Array.from(dObj.deferredDotFields.entries()).map(([name, info]) => ({ name, ty: info.ty }));
+        dObj.deferredDotFields = undefined;
+        unify(dObj, ityRecord(recFields), dd.loc);
+      }
+    }
+    while (pendingBlankAdtFinalizers.length > blankFinalizerStart) {
+      const fn = pendingBlankAdtFinalizers.pop()!;
+      fn();
+    }
   }
 
   function closeModuleInternalUVars(
@@ -16386,10 +16712,13 @@ function inferProgramWithSessionAttempt(
       const kuvStart = allKUVars.length;
       const ruvStart = allRUVars.length;
       const ovStart = overloadNodes.length;
+      const dotStart = deferredDotNodes.length;
+      const blankStart = pendingBlankAdtFinalizers.length;
 
       const stmts = A.isSBlock(modProg.block) ? modProg.block.stmts : [modProg.block];
       const { iexpr: modBodyIr, ty: modBodyTy } = inferBlock(modProg.l, stmts, [], modScope, 0, true, localDefs);
 
+      resolveModuleDeferredDotsAndBlankAdts(dotStart, blankStart);
       finalExports = computeUserModuleExports(modProg, modScope, localDefs);
       closeModuleInternalUVars(uvStart, kuvStart, ruvStart, ovStart, modBodyTy);
 
@@ -16475,12 +16804,15 @@ function inferProgramWithSessionAttempt(
       const kuvStart = allKUVars.length;
       const ruvStart = allRUVars.length;
       const ovStart = overloadNodes.length;
+      const dotStart = deferredDotNodes.length;
+      const blankStart = pendingBlankAdtFinalizers.length;
 
       for (const imp of modProg.imports) {
         processImportStmt(imp, modScope, undefined);
       }
       const stmts = A.isSBlock(modProg.block) ? modProg.block.stmts : [modProg.block];
       const { iexpr: modBodyIr, ty: modBodyTy } = inferBlock(modProg.l, stmts, [], modScope, 0, true, modExports);
+      resolveModuleDeferredDotsAndBlankAdts(dotStart, blankStart);
       if (modName === 'str-dict') {
         for (const [k, v] of modScope.values) {
           if (!modExports.values.has(k)) modExports.values.set(k, v);
@@ -16663,6 +16995,7 @@ function inferProgramWithSessionAttempt(
       }
     }
     const pendingContracts = new Map<string, { binders: IPolyBinder[]; ty: ITy; loc: Loc }>();
+    const pendingTopDataMethods: ((extraValues?: ReadonlyMap<string, GlobalValRef>) => void)[] = [];
 
     interface ForwardSlotPlan {
       readonly stmtIdx: number;
@@ -16921,6 +17254,51 @@ function inferProgramWithSessionAttempt(
           typeParams: curScope.typeParams,
           modules: curScope.modules,
         };
+        const deferDataMethodsToAdjacentFun =
+          isTopLevel &&
+          curCtx.length === 0 &&
+          scan < stmts.length &&
+          (A.isSFun(stmts[scan]) || A.isSContract(stmts[scan])) &&
+          groupDatas.some((d) => d.sharedMembers.length > 0 || d.variants.some((v) => v.withMembers.length > 0));
+        if (deferDataMethodsToAdjacentFun) {
+          funOrMethodNesting++;
+          try {
+            elaborateSDataGroup(
+              groupDatas,
+              nextScope,
+              level,
+              curCtx,
+              isTopLevel ? moduleExports : undefined,
+              pendingTopDataMethods
+            );
+            const dataWhereChecks: IExpr[] = [];
+            const contRes = step(scan, curCtx, nextScope);
+            for (const gd of groupDatas) {
+              if (gd._check !== undefined) {
+                dataWhereChecks.push(
+                  inferCheckBlockExpr(gd._checkLoc ?? gd.l, gd.name, gd._check, curCtx, nextScope, level)
+                );
+              }
+            }
+            if (isTopLevel && moduleExports && curCtx.length === 0 && dataWhereChecks.length > 0) {
+              for (let ci = 0; ci < dataWhereChecks.length; ci++) {
+                addValSlot(`$data_where_${pendingDefs.length}`, ityNothing, dataWhereChecks[ci], groupDatas[0].l);
+              }
+              return contRes;
+            }
+            if (dataWhereChecks.length === 0) {
+              return contRes;
+            }
+            let seqOut = contRes.iexpr;
+            for (let ci = dataWhereChecks.length - 1; ci >= 0; ci--) {
+              seqOut = { tag: 'iseq', first: dataWhereChecks[ci], second: seqOut, loc: groupDatas[0].l };
+            }
+            return { iexpr: seqOut, ty: contRes.ty };
+          } finally {
+            funOrMethodNesting--;
+            flushDeferredAdtHooks();
+          }
+        }
         elaborateSDataGroup(groupDatas, nextScope, level, curCtx, isTopLevel ? moduleExports : undefined);
         const dataWhereChecks: IExpr[] = [];
         for (const gd of groupDatas) {
@@ -17185,6 +17563,10 @@ function inferProgramWithSessionAttempt(
                   false
                 );
               }
+            }
+            while (pendingTopDataMethods.length > 0) {
+              const fn = pendingTopDataMethods.shift()!;
+              fn(nextScope.values);
             }
           } finally {
             funOrMethodNesting--;
@@ -17814,6 +18196,8 @@ function inferProgramWithSessionAttempt(
   const mainKuvStart = allKUVars.length;
   const mainRuvStart = allRUVars.length;
   const mainOvStart = overloadNodes.length;
+  const mainDotStart = deferredDotNodes.length;
+  const mainBlankStart = pendingBlankAdtFinalizers.length;
 
   const topBlock = A.isSBlock(program.block) ? program.block.stmts : [program.block];
   const { iexpr: rawMainIExpr, ty: mainITy } = inferBlock(
@@ -17828,6 +18212,7 @@ function inferProgramWithSessionAttempt(
     Boolean(opts?.emitTopLevelOutputs)
   );
 
+  resolveModuleDeferredDotsAndBlankAdts(mainDotStart, mainBlankStart);
   computeUserModuleExports(program, rootScope, mainLocalDefs);
   closeModuleInternalUVars(mainUvStart, mainKuvStart, mainRuvStart, mainOvStart, mainITy);
 
@@ -19386,6 +19771,89 @@ function inferProgramWithSessionAttempt(
           expr: { tag: 'prim', prim, args: [cLeft, cRight], loc: ie.loc },
           ty: tyBool,
         };
+      }
+      case 'ideferred_dot': {
+        const dObj = deref(ie.objTy);
+        if (dObj.tag === 'data') {
+          const meta = adts[dObj.adtId];
+          const map = new Map<number, ITy>();
+          for (let i = 0; i < meta.paramIds.length; i++) {
+            map.set(meta.paramIds[i], dObj.args[i].ty);
+          }
+          const matchingBranches: ICasesBranch[] = [];
+          let joinedFieldTy: ITy | undefined = undefined;
+          for (let vIdx = 0; vIdx < meta.variantFieldITys.length; vIdx++) {
+            const vFields = meta.variantFieldITys[vIdx];
+            const fPos = vFields.findIndex((vf) => vf.name === ie.field);
+            if (fPos >= 0) {
+              const instFTy = substSkolemsITy(map, vFields[fPos].ty);
+              joinedFieldTy = joinedFieldTy === undefined ? instFTy : joinInferTypes(joinedFieldTy, instFTy, ie.loc);
+              matchingBranches.push({
+                varIdx: vIdx,
+                body: { tag: 'ibvar', idx: fPos, ty: instFTy, loc: ie.loc },
+              });
+            }
+          }
+          if (matchingBranches.length === 0 || joinedFieldTy === undefined) {
+            throw new StaticTypeError(`Type '${meta.name}' has no field or method '${ie.field}'`, ie.loc);
+          }
+          const allCovered = matchingBranches.length === meta.variants.length;
+          const elseBr: IExpr | undefined = allCovered
+            ? undefined
+            : {
+                tag: 'iraise',
+                expr: {
+                  tag: 'iascribe',
+                  expr: {
+                    tag: 'ilit',
+                    lit: { tag: 'str', val: `field '${ie.field}' not found` },
+                    ty: tySingStr(colKeyLit(`field '${ie.field}' not found`)),
+                    loc: ie.loc,
+                  },
+                  targetTy: ityStr,
+                  loc: ie.loc,
+                },
+                loc: ie.loc,
+              };
+          return zonkExpr(
+            {
+              tag: 'icases',
+              adtId: dObj.adtId,
+              tyArgs: dObj.args.map((a) => a.ty),
+              scrutExpectedTy: dObj,
+              retTy: ie.resTy,
+              scrut: ie.expr,
+              branches: matchingBranches,
+              elseBranch: elseBr,
+              loc: ie.loc,
+            },
+            stacks,
+            valDepth,
+            activeTopLetCount
+          );
+        }
+        let isMeth = false;
+        if (dObj.tag === 'record') {
+          const rf = dObj.fields.find((x) => x.name === ie.field);
+          if (rf && deref(rf.ty).tag === 'meth') isMeth = true;
+        } else if (dObj.tag === 'open_rec') {
+          const fEntry = lookupISchemaEntry(normalizeISchema(dObj.schema), iklit(ie.field));
+          if (fEntry && deref(fEntry.ty).tag === 'meth') isMeth = true;
+        }
+        return zonkExpr(
+          {
+            tag: 'iget_field',
+            expr: ie.expr,
+            recTy: dObj,
+            field: ie.field,
+            resTy: ie.resTy,
+            eraseMeth: isMeth,
+            loc: ie.loc,
+          },
+          stacks,
+          valDepth,
+          activeTopLetCount
+        );
       }
     }
   }
