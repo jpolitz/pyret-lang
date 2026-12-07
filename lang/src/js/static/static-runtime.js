@@ -251,6 +251,9 @@
     function allocRef(init) {
       const id = nextStoreId++;
       const cell = new SRef(id, true, init);
+      if (isTupleVal(init) && init.elems.length === 1 && init.elems[0] === '__pyret_top_outputs_sentinel__') {
+        cell.$isTopOutputs = true;
+      }
       if (id < 128 || isSpecialStoreInit(init)) {
         storeCells.push(cell);
       }
@@ -282,6 +285,12 @@
       }
       r.hasVal = true;
       r.val = val;
+      if (r.$isTopOutputs === true && typeof opts.onTopOutput === 'function' && isTupleVal(val) && val.elems.length === 2) {
+        const topV = val.elems[0];
+        if (topV !== undefined && topV !== NOTHING) {
+          opts.onTopOutput(topV);
+        }
+      }
       return NOTHING;
     }
 
@@ -850,6 +859,7 @@
     function initAdtSingletons(adtsMeta) {
       const table = new Array(adtsMeta.length);
       for (let a = 0; a < adtsMeta.length; a++) {
+        adtsTable[a] = adtsMeta[a];
         const variants = adtsMeta[a].variants;
         const row = new Array(variants.length);
         for (let v = 0; v < variants.length; v++) {
@@ -2764,6 +2774,18 @@
         session.detachListeners();
         session.detachListeners = null;
       }
+      if (session.jqDialog) {
+        const jqd = session.jqDialog;
+        if (removeDom) {
+          session.jqDialog = null;
+          try { jqd.dialog('close'); } catch (_e) {}
+          try { jqd.dialog('destroy'); } catch (_e) {}
+          if (session.widget && session.widget.parentNode) {
+            session.widget.parentNode.removeChild(session.widget);
+          }
+        }
+        return;
+      }
       if (removeDom && session.widget && session.widget.parentNode) {
         session.widget.parentNode.removeChild(session.widget);
       }
@@ -3177,6 +3199,61 @@
         return Object.prototype.hasOwnProperty.call(v.dict, field);
       },
       'print-val': function(v) {
+        if (isTupleVal(v) && v.elems.length === 2 && v.elems[0] === '__pyret_display__') {
+          const dispVal = v.elems[1];
+          if (typeof opts.onDisplay === 'function') {
+            const dr = opts.onDisplay(dispVal);
+            if (dr && typeof dr.then === 'function') {
+              return rt.pauseStack(function(restarter) {
+                dr.then(
+                  function() { restarter.resume(NOTHING); },
+                  function(err) { restarter.error(err); }
+                );
+              });
+            }
+            return NOTHING;
+          }
+          return rtStep(toStringPausable(dispVal), function(s) {
+            stdoutFn(s);
+            return NOTHING;
+          });
+        }
+        if (isTupleVal(v) && v.elems.length === 3 && v.elems[0] === '__pyret_spy__' && isTupleVal(v.elems[2])) {
+          const spyMsg = String(v.elems[1] || '');
+          const rawItems = v.elems[2].elems;
+          const items = new Array(rawItems.length);
+          for (let i = 0; i < rawItems.length; i++) {
+            const it = rawItems[i];
+            items[i] = isTupleVal(it) && it.elems.length === 3
+              ? { name: String(it.elems[0]), loc: String(it.elems[1]), val: it.elems[2] }
+              : { name: '', loc: '', val: NOTHING };
+          }
+          if (typeof opts.onSpy === 'function') {
+            const sr = opts.onSpy(spyMsg, items);
+            if (sr && typeof sr.then === 'function') {
+              return rt.pauseStack(function(restarter) {
+                sr.then(
+                  function() { restarter.resume(NOTHING); },
+                  function(err) { restarter.error(err); }
+                );
+              });
+            }
+            return NOTHING;
+          }
+          if (spyMsg) {
+            stdoutFn(spyMsg + ':\n');
+          }
+          let idx = 0;
+          function stepSpyCli() {
+            if (idx >= items.length) return NOTHING;
+            const cur = items[idx++];
+            return rtStep(toReprPausable(cur.val), function(reprStr) {
+              stdoutFn('Spying ' + cur.name + ': ' + reprStr + '\n');
+              return stepSpyCli();
+            });
+          }
+          return stepSpyCli();
+        }
         return rtStep(toStringPausable(v), function(s) {
           stdoutFn(s);
           return NOTHING;
@@ -3584,22 +3661,32 @@
                 return mkTuple([w, h, mkRawArray(fallbackPacked)]);
               }
             };
+            const primaryUrl = typeof opts.transformImageUrl === 'function' ? String(opts.transformImageUrl(u)) : u;
             const img = new Image();
             img.crossOrigin = 'anonymous';
             img.onload = function() {
               restarter.resume(extractPixelsOrFallback(img));
             };
             img.onerror = function() {
-              const imgNoCors = new Image();
-              imgNoCors.onload = function() {
-                restarter.resume(extractPixelsOrFallback(imgNoCors));
+              const tryNoCors = function(targetUrl, onFail) {
+                const imgNoCors = new Image();
+                imgNoCors.onload = function() {
+                  restarter.resume(extractPixelsOrFallback(imgNoCors));
+                };
+                imgNoCors.onerror = onFail;
+                imgNoCors.src = targetUrl;
               };
-              imgNoCors.onerror = function() {
-                restarter.error(new StaticPyretError('host-io', 'Failed to load image from URL: ' + u));
-              };
-              imgNoCors.src = u;
+              if (primaryUrl !== u) {
+                tryNoCors(u, function() {
+                  restarter.error(new StaticPyretError('host-io', 'Failed to load image from URL: ' + u));
+                });
+              } else {
+                tryNoCors(u, function() {
+                  restarter.error(new StaticPyretError('host-io', 'Failed to load image from URL: ' + u));
+                });
+              }
             };
-            img.src = u;
+            img.src = primaryUrl;
           });
         }
         if (u.startsWith('data:image/png;base64,') && nodeZlib) {
@@ -3720,7 +3807,10 @@
         return NOTHING;
       },
       'host-render-image': function(imgVal) {
-        renderImageToContainer(imgVal, null);
+        const renderedCanvas = renderImageToContainer(imgVal, null);
+        if (renderedCanvas && !hasVirtualFs) {
+          return mkTuple([renderedCanvas.width, renderedCanvas.height, mkRawArray([])]);
+        }
         const rast = rasterizeImageToRgba(imgVal);
         const packed = new Array(rast.width * rast.height);
         for (let i = 0; i < rast.width * rast.height; i++) {
@@ -3737,6 +3827,7 @@
           queue: [],
           wake: null,
           widget: null,
+          jqDialog: null,
           canvas: null,
           detachListeners: null,
           closed: false,
@@ -3749,32 +3840,13 @@
         if (target && target.ownerDocument) {
           const doc = target.ownerDocument;
           const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
+          const hasJqDialog = Boolean(win && win.$ && win.$.fn && typeof win.$.fn.dialog === 'function');
           const widget = doc.createElement('div');
-          widget.className = 'reactor-widget';
+          widget.className = hasJqDialog ? 'repl-animation reactor-widget' : 'reactor-widget';
           widget.setAttribute('data-reactor-id', String(id));
-          const titleBar = doc.createElement('div');
-          titleBar.style.display = 'flex';
-          titleBar.style.justifyContent = 'space-between';
-          titleBar.style.alignItems = 'center';
-          const titleDiv = doc.createElement('div');
-          titleDiv.className = 'reactor-title ui-dialog-title';
-          titleDiv.textContent = session.title;
-          const closeBtn = doc.createElement('button');
-          closeBtn.type = 'button';
-          closeBtn.className = 'reactor-close-btn ui-icon-closethick';
-          closeBtn.textContent = '×';
-          titleBar.appendChild(titleDiv);
-          titleBar.appendChild(closeBtn);
           const canvas = doc.createElement('canvas');
           canvas.className = 'reactor-canvas';
           canvas.tabIndex = 0;
-          widget.appendChild(titleBar);
-          widget.appendChild(canvas);
-          target.appendChild(widget);
-          target.scrollTop = target.scrollHeight;
-          session.widget = widget;
-          session.canvas = canvas;
-          renderImageOnCanvas(initImg, canvas);
 
           const pushEvent = function(evTuple) {
             if (session.closed) return;
@@ -3786,7 +3858,7 @@
               session.queue.push(evTuple);
             }
           };
-          closeBtn.addEventListener('click', function() {
+          const triggerCloseStop = function() {
             if (session.closed) return;
             const wakeFn = session.wake;
             session.wake = null;
@@ -3796,9 +3868,72 @@
             } else {
               session.queue.push(mkTuple(['stop', '', 0, 0]));
             }
-          });
+          };
+
+          if (hasJqDialog) {
+            widget.appendChild(canvas);
+            target.appendChild(widget);
+            session.widget = widget;
+            session.canvas = canvas;
+            renderImageOnCanvas(initImg, canvas);
+            const jqDiv = win.$(widget);
+            session.jqDialog = jqDiv;
+            jqDiv.dialog({
+              title: session.title,
+              position: ['left', 'top'],
+              bgiframe: true,
+              modal: true,
+              overlay: { opacity: 0.5, background: 'black' },
+              width: 'auto',
+              height: 'auto',
+              closeOnEscape: true,
+              close: function() {
+                if (session.closed) {
+                  session.jqDialog = null;
+                  try { jqDiv.dialog('destroy'); } catch (_e) {}
+                  if (widget.parentNode) widget.parentNode.removeChild(widget);
+                  return;
+                }
+                triggerCloseStop();
+              },
+            });
+            const dialogMain = jqDiv.parent();
+            dialogMain.css({ 'z-index': 15001 });
+            dialogMain.prev().css({ 'z-index': 15000 });
+            try { canvas.focus({ preventScroll: true }); } catch (_e) { try { canvas.focus(); } catch (_e2) {} }
+          } else {
+            const titleBar = doc.createElement('div');
+            titleBar.style.display = 'flex';
+            titleBar.style.justifyContent = 'space-between';
+            titleBar.style.alignItems = 'center';
+            const titleDiv = doc.createElement('div');
+            titleDiv.className = 'reactor-title ui-dialog-title';
+            titleDiv.textContent = session.title;
+            const closeBtn = doc.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'reactor-close-btn ui-icon-closethick';
+            closeBtn.textContent = '×';
+            titleBar.appendChild(titleDiv);
+            titleBar.appendChild(closeBtn);
+            widget.appendChild(titleBar);
+            widget.appendChild(canvas);
+            target.appendChild(widget);
+            target.scrollTop = target.scrollHeight;
+            session.widget = widget;
+            session.canvas = canvas;
+            renderImageOnCanvas(initImg, canvas);
+            closeBtn.addEventListener('click', triggerCloseStop);
+          }
+
           const onKeyDown = function(ev) {
+            if (session.closed) return;
             const k = normalizePyretKey(ev);
+            if (k === 'escape' && session.jqDialog) {
+              return;
+            }
+            if (k === 'up' || k === 'down' || k === 'left' || k === 'right' || k === ' ') {
+              ev.preventDefault();
+            }
             if (k) {
               pushEvent(mkTuple(['keypress', k, 0, 0]));
             }
@@ -4136,6 +4271,7 @@
       rawArrayLen: rawArrayLen,
       getStoreArr: getStoreArr,
       isImageVal: isImageVal,
+      getImageDims: getImageDims,
       renderImageOnCanvas: renderImageOnCanvas,
       renderImageToContainer: renderImageToContainer,
       rasterizeImageToRgba: rasterizeImageToRgba,
@@ -4208,6 +4344,9 @@
       },
       breakAll: function() {
         rt.breakRequested = true;
+        for (const sess of reactorSessions.values()) {
+          cleanupReactorSession(sess, true);
+        }
         if (rt.activePauseCancel) {
           const cancel = rt.activePauseCancel;
           rt.activePauseCancel = null;

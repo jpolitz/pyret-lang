@@ -30,7 +30,7 @@ export type ResolvedModuleSpec =
       readonly localPath?: string;
     };
 
-const STATIC_CACHE_VERSION = 'static-v2-p9-1';
+const STATIC_CACHE_VERSION = 'static-v2-p10-1';
 
 function isNodeRuntime(): boolean {
   return typeof process !== 'undefined' && Boolean(process.versions && process.versions.node);
@@ -172,6 +172,9 @@ export function resolveModuleImport(
     if (m === 'table') {
       return { kind: 'trove', modName: 'tables' };
     }
+    if (m === 'chart') {
+      return { kind: 'trove', modName: 'charts' };
+    }
     if (m === 'essentials2020' || m === 'essentials2021' || m === 'starter2024') {
       return { kind: 'trove', modName: 'starter2024' };
     }
@@ -228,6 +231,9 @@ export function resolveModuleImport(
     const shortName = rawName.includes('/') ? rawName.slice(rawName.lastIndexOf('/') + 1) : rawName;
     if (shortName === 'table') {
       return { kind: 'trove', modName: 'tables' };
+    }
+    if (shortName === 'chart') {
+      return { kind: 'trove', modName: 'charts' };
     }
     if (shortName === 'essentials2020' || shortName === 'essentials2021' || shortName === 'starter2024') {
       return { kind: 'trove', modName: 'starter2024' };

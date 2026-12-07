@@ -193,6 +193,7 @@ export type BuiltinEntry =
   | { readonly kind: 'table-empty-from-row' }
   | { readonly kind: 'raise' }
   | { readonly kind: 'print' }
+  | { readonly kind: 'display' }
   | { readonly kind: 'negate' };
 
 function p(prim: PrimName): BuiltinEntry {
@@ -203,9 +204,9 @@ const BASE_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, Builtin
   ['nothing', { kind: 'nothing' }],
   ['raise', { kind: 'raise' }],
   ['print', { kind: 'print' }],
-  ['display', { kind: 'print' }],
+  ['display', { kind: 'display' }],
   ['print-error', { kind: 'print' }],
-  ['display-error', { kind: 'print' }],
+  ['display-error', { kind: 'display' }],
   ['time-now', p('time-now')],
   ['not', p('bool-not')],
   ['tostring', p('to-string')],
@@ -461,6 +462,40 @@ export function elaborateBuiltinValue(entry: BuiltinEntry, loc: Loc): { expr: Ex
           body: {
             tag: 'seq',
             first: { tag: 'prim', prim: 'print-val', args: [{ tag: 'bvar', idx: 0, loc }], loc },
+            second: { tag: 'bvar', idx: 0, loc },
+            loc,
+          },
+          loc,
+        },
+        ty: tyArrow([tyTop], tyTop),
+      };
+    case 'display':
+      return {
+        expr: {
+          tag: 'lam',
+          params: [tyTop],
+          body: {
+            tag: 'seq',
+            first: {
+              tag: 'prim',
+              prim: 'print-val',
+              args: [
+                {
+                  tag: 'sub',
+                  expr: {
+                    tag: 'tuple',
+                    elems: [
+                      { tag: 'lit', lit: { tag: 'str', val: '__pyret_display__' }, loc },
+                      { tag: 'bvar', idx: 0, loc },
+                    ],
+                    loc,
+                  },
+                  ty: tyTop,
+                  loc,
+                },
+              ],
+              loc,
+            },
             second: { tag: 'bvar', idx: 0, loc },
             loc,
           },

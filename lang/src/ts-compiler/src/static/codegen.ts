@@ -2425,7 +2425,11 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
 
   const adtMetaJson = adts.map((a) => ({
     name: a.name,
-    variants: a.variants.map((v) => ({ name: v.name, isSingleton: v.isSingleton })),
+    variants: a.variants.map((v) => ({
+      name: v.name,
+      isSingleton: v.isSingleton,
+      fields: v.fields.map((f) => f.name),
+    })),
   }));
 
   const defAssigns: string[] = [];
@@ -2478,7 +2482,11 @@ export function compileModuleUnitToJS(
 
   const unitAdtMetaJson = unit.adts.map((a) => ({
     name: a.name,
-    variants: a.variants.map((v) => ({ name: v.name, isSingleton: v.isSingleton })),
+    variants: a.variants.map((v) => ({
+      name: v.name,
+      isSingleton: v.isSingleton,
+      fields: v.fields.map((f) => f.name),
+    })),
   }));
 
   const funAssigns: string[] = [];

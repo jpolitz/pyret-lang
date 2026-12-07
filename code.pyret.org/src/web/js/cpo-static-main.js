@@ -12,6 +12,7 @@ function bootStaticPyretCPO(deps) {
     initBundledLeanWasm,
   } = deps;
 
+  document.documentElement.classList.add('static-mode');
   window.STATIC_PYRET_LOADED = true;
   if (typeof window.define === 'undefined') {
     window.define = function() {};
@@ -21,6 +22,9 @@ function bootStaticPyretCPO(deps) {
   }
 
   const jsnums = amd.amdRequire('pyret-base/js/js-numbers');
+  const appBaseUrl = typeof window.APP_BASE_URL === 'string' && window.APP_BASE_URL !== ''
+    ? window.APP_BASE_URL.replace(/\/+$/, '')
+    : '.';
 
   const replPaneEl = document.getElementById('REPL');
   let replContainerEl = replPaneEl ? replPaneEl.querySelector('.repl') : null;
@@ -41,12 +45,16 @@ function bootStaticPyretCPO(deps) {
   }
   const runButton = window.$ ? window.$('#runButton') : null;
   const runDropdown = window.$ ? window.$('#runDropdown') : null;
+  const stopLi = window.$ ? window.$('#stopli') : null;
   const breakButtonEl = document.getElementById('breakButton');
 
   const history = [];
   let historyIdx = 0;
+  let historyDraft = '';
   let activeEditorMarks = [];
   let activeFailedLines = [];
+  const gutterClickHandlers = new Map();
+  let gutterListenerInstalled = false;
 
   function appendOutputChild(node) {
     if (outputEl && node) {
@@ -54,6 +62,14 @@ function bootStaticPyretCPO(deps) {
       if (replContainerEl) replContainerEl.scrollTop = replContainerEl.scrollHeight;
       outputEl.scrollTop = outputEl.scrollHeight;
     }
+  }
+
+  function collapsedCommaSpan() {
+    const sp = document.createElement('span');
+    sp.className = 'collapsed';
+    sp.style.whiteSpace = 'pre';
+    sp.textContent = ', ';
+    return sp;
   }
 
   function escapePyretString(s) {
@@ -97,6 +113,60 @@ function bootStaticPyretCPO(deps) {
     document.body.removeChild(ta);
   }
 
+  function makeSyntaxHighlightedCMBlock(codeText, startLineNum) {
+    const cmDiv = document.createElement('div');
+    cmDiv.className = 'CodeMirror cm-s-default';
+    const linesWrap = document.createElement('div');
+    linesWrap.className = 'CodeMirror-lines';
+    linesWrap.style.padding = '4px 0';
+    const lines = String(codeText || '').split(/\r?\n/);
+
+    if (window.CodeMirror && typeof window.CodeMirror.runMode === 'function') {
+      const outPre = document.createElement('pre');
+      outPre.className = 'CodeMirror-line';
+      outPre.style.margin = '0';
+      outPre.style.padding = '0 4px';
+      outPre.style.whiteSpace = 'pre-wrap';
+      if (typeof startLineNum === 'number') {
+        const lnSpan = document.createElement('span');
+        lnSpan.className = 'CodeMirror-linenumber';
+        lnSpan.style.display = 'inline-block';
+        lnSpan.style.position = 'static';
+        lnSpan.style.minWidth = '1.8em';
+        lnSpan.style.paddingRight = '0.6em';
+        lnSpan.style.userSelect = 'none';
+        lnSpan.textContent = String(startLineNum);
+        outPre.appendChild(lnSpan);
+      }
+      window.CodeMirror.runMode(String(codeText || ''), 'pyret', (tokenText, styleName) => {
+        if (tokenText === '\n') {
+          outPre.appendChild(document.createTextNode('\n'));
+          return;
+        }
+        if (styleName) {
+          const sp = document.createElement('span');
+          sp.className = styleName.split(/\s+/).map((s) => 'cm-' + s).join(' ');
+          sp.textContent = tokenText;
+          outPre.appendChild(sp);
+        } else {
+          outPre.appendChild(document.createTextNode(tokenText));
+        }
+      });
+      linesWrap.appendChild(outPre);
+    } else {
+      for (let i = 0; i < lines.length; i++) {
+        const pre = document.createElement('pre');
+        pre.className = 'CodeMirror-line';
+        pre.style.margin = '0';
+        pre.style.padding = '0 4px';
+        pre.textContent = (typeof startLineNum === 'number' ? String(startLineNum + i) + '  ' : '') + lines[i];
+        linesWrap.appendChild(pre);
+      }
+    }
+    cmDiv.appendChild(linesWrap);
+    return cmDiv;
+  }
+
   function renderRationalToggleDOM(val) {
     const numr = val.numerator();
     const denr = val.denominator();
@@ -136,33 +206,120 @@ function bootStaticPyretCPO(deps) {
     return outSpan;
   }
 
+  function renderCollectionToggleDOM(prefixLabel, renderedItems) {
+    const container = document.createElement('span');
+    container.className = 'replToggle replOutput';
+    const openSpan = document.createElement('span');
+    openSpan.textContent = '[' + prefixLabel + ': ';
+    container.appendChild(openSpan);
+    const ul = document.createElement('ul');
+    ul.className = 'inlineCollection';
+    for (let i = 0; i < renderedItems.length; i++) {
+      const li = document.createElement('li');
+      li.className = 'expanded';
+      const lbl = document.createElement('span');
+      lbl.className = 'label';
+      lbl.textContent = 'Item ' + String(i);
+      const contents = document.createElement('span');
+      contents.className = 'contents';
+      contents.appendChild(renderedItems[i]);
+      if (i + 1 < renderedItems.length) {
+        contents.appendChild(collapsedCommaSpan());
+      }
+      li.appendChild(lbl);
+      li.appendChild(contents);
+      ul.appendChild(li);
+    }
+    container.appendChild(ul);
+    const closeSpan = document.createElement('span');
+    closeSpan.textContent = ']';
+    container.appendChild(closeSpan);
+    container.addEventListener('click', (e) => {
+      ul.classList.toggle('collection');
+      ul.classList.toggle('inlineCollection');
+      e.stopPropagation();
+    });
+    return container;
+  }
+
   async function buildPaginatedTableDOM(rt, colHeaders, rowItems, renderCellSpanFn, toTsvCellFn, isTruncated) {
     const wrap = document.createElement('span');
     wrap.className = 'pyret-table-wrapper';
     wrap.style.position = 'relative';
     wrap.style.display = 'inline-block';
+    wrap.style.maxWidth = '100%';
 
     const tbl = document.createElement('table');
-    tbl.className = 'pyret-table';
+    tbl.className = 'pyret-table has-icon';
     tbl.setAttribute(
       'aria-label',
       'Table with ' + colHeaders.length + ' column' + (colHeaders.length === 1 ? '' : 's') +
       ' and ' + rowItems.length + ' row' + (rowItems.length === 1 ? '' : 's')
     );
-    tbl.style.borderCollapse = 'collapse';
-    tbl.style.margin = '4px 0';
 
     const thead = document.createElement('thead');
     const hr = document.createElement('tr');
     for (let c = 0; c < colHeaders.length; c++) {
       const th = document.createElement('th');
       th.textContent = colHeaders[c];
-      th.style.border = '1px solid #cbd5e1';
-      th.style.padding = '4px 8px';
-      th.style.background = '#f1f5f9';
       hr.appendChild(th);
     }
     thead.appendChild(hr);
+
+    if (colHeaders.length > 0) {
+      const showText = document.createElement('a');
+      showText.className = 'info-icon-top copy-table-btn';
+      showText.title = 'Copy or view table data as TSV';
+      showText.setAttribute('aria-label', 'Copy table as TSV');
+      showText.style.marginTop = '0.3em';
+      showText.style.marginRight = '0.3em';
+      showText.style.cursor = 'pointer';
+      showText.style.display = 'none';
+      const iconEl = document.createElement('i');
+      iconEl.className = 'fa fa-clipboard';
+      iconEl.setAttribute('aria-hidden', 'true');
+      showText.appendChild(iconEl);
+
+      tbl.addEventListener('mouseenter', () => { showText.style.display = ''; });
+      tbl.addEventListener('mouseleave', () => { showText.style.display = 'none'; });
+
+      showText.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const lines = [colHeaders.join('\t')];
+        for (let r = 0; r < rowItems.length; r++) {
+          const cells = [];
+          for (let c = 0; c < colHeaders.length; c++) {
+            cells.push(String(toTsvCellFn(rowItems[r][c])).replace(/[\t\r\n]+/g, ' '));
+          }
+          lines.push(cells.join('\t'));
+        }
+        const allText = lines.join('\n');
+        copyTextToClipboard(allText);
+        if (window.$ && window.$.fn && typeof window.$.fn.dialog === 'function') {
+          const $ = window.$;
+          const textDiv = $('<div>').css({ 'z-index': 15000 });
+          const textBox = $('<textarea>').addClass('auto-highlight').attr('readonly', true).val(allText);
+          textBox.on('focus mouseup', function() { $(this).select(); });
+          textDiv.append(textBox);
+          textDiv.dialog({
+            title: 'table data',
+            modal: true,
+            overlay: { opacity: 0.5, background: 'black' },
+            width: '70%',
+            height: 'auto',
+            closeOnEscape: true,
+            close: function() {
+              textDiv.empty();
+              textDiv.dialog('destroy');
+              textDiv.remove();
+            },
+          });
+        }
+      });
+      thead.appendChild(showText);
+    }
+
     tbl.appendChild(thead);
 
     const tbody = document.createElement('tbody');
@@ -175,8 +332,6 @@ function bootStaticPyretCPO(deps) {
         const rw = rowItems[r];
         for (let c = 0; c < colHeaders.length; c++) {
           const td = document.createElement('td');
-          td.style.border = '1px solid #cbd5e1';
-          td.style.padding = '4px 8px';
           const cellSpan = await renderCellSpanFn(rw[c]);
           td.appendChild(cellSpan);
           tr.appendChild(td);
@@ -194,26 +349,21 @@ function bootStaticPyretCPO(deps) {
       const fr = document.createElement('tr');
       const ftd = document.createElement('td');
       ftd.colSpan = Math.max(1, colHeaders.length);
-      ftd.style.border = '1px solid #cbd5e1';
-      ftd.style.padding = '4px 8px';
-      ftd.style.background = '#f8fafc';
-      ftd.style.fontSize = '12px';
 
       function updateFooter() {
         ftd.innerHTML = '';
         const rem = rowItems.length - renderedCount;
         if (rem > 0) {
           const moreLink = document.createElement('a');
-          moreLink.href = '#';
+          moreLink.href = 'javascript:void(0)';
           moreLink.className = 'pyret-table-show-more';
-          moreLink.style.color = '#2563eb';
-          moreLink.style.textDecoration = 'underline';
-          moreLink.textContent =
-            'Click to show the remaining ' + rem + ' available row' + (rem === 1 ? '' : 's') + '...';
+          moreLink.textContent = rem === 1
+            ? 'Click to show the remaining row'
+            : ('Click to show the remaining ' + rem + ' available rows...');
           moreLink.addEventListener('click', async (ev) => {
             ev.preventDefault();
             ev.stopPropagation();
-            await appendRowsUpTo(renderedCount + 50);
+            await appendRowsUpTo(rowItems.length);
             updateFooter();
           });
           ftd.appendChild(moreLink);
@@ -230,42 +380,7 @@ function bootStaticPyretCPO(deps) {
       tbl.appendChild(tfoot);
     }
 
-    const copyBtn = document.createElement('button');
-    copyBtn.type = 'button';
-    copyBtn.className = 'copy-table-btn';
-    copyBtn.textContent = 'Copy TSV';
-    copyBtn.setAttribute('aria-label', 'Copy table as TSV');
-    copyBtn.title = 'Copy table as TSV';
-    copyBtn.style.fontSize = '11px';
-    copyBtn.style.padding = '2px 6px';
-    copyBtn.style.marginLeft = '6px';
-    copyBtn.style.border = '1px solid #cbd5e1';
-    copyBtn.style.borderRadius = '3px';
-    copyBtn.style.background = '#ffffff';
-    copyBtn.style.cursor = 'pointer';
-    copyBtn.style.opacity = '0.75';
-    copyBtn.style.verticalAlign = 'top';
-    copyBtn.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const lines = [colHeaders.join('\t')];
-      for (let r = 0; r < rowItems.length; r++) {
-        const cells = [];
-        for (let c = 0; c < colHeaders.length; c++) {
-          cells.push(String(toTsvCellFn(rowItems[r][c])).replace(/[\t\r\n]+/g, ' '));
-        }
-        lines.push(cells.join('\t'));
-      }
-      copyTextToClipboard(lines.join('\n')).then(() => {
-        copyBtn.textContent = 'Copied!';
-        setTimeout(() => { copyBtn.textContent = 'Copy TSV'; }, 1200);
-      });
-    });
-
     wrap.appendChild(tbl);
-    if (colHeaders.length > 0) {
-      wrap.appendChild(copyBtn);
-    }
     return wrap;
   }
 
@@ -276,16 +391,11 @@ function bootStaticPyretCPO(deps) {
       'aria-label',
       'Row with ' + colHeaders.length + ' column' + (colHeaders.length === 1 ? '' : 's')
     );
-    tbl.style.borderCollapse = 'collapse';
-    tbl.style.margin = '4px 0';
     const thead = document.createElement('thead');
     const hr = document.createElement('tr');
     for (let c = 0; c < colHeaders.length; c++) {
       const th = document.createElement('th');
       th.textContent = colHeaders[c];
-      th.style.border = '1px solid #94a3b8';
-      th.style.padding = '3px 7px';
-      th.style.background = '#e2e8f0';
       hr.appendChild(th);
     }
     thead.appendChild(hr);
@@ -295,8 +405,6 @@ function bootStaticPyretCPO(deps) {
     const tr = document.createElement('tr');
     for (let c = 0; c < colHeaders.length; c++) {
       const td = document.createElement('td');
-      td.style.border = '1px solid #cbd5e1';
-      td.style.padding = '3px 7px';
       td.appendChild(await renderCellSpanFn(cellItems[c]));
       tr.appendChild(td);
     }
@@ -319,15 +427,11 @@ function bootStaticPyretCPO(deps) {
     if (vName === 'vs-collection') {
       const nm = String(skel.fields[0]);
       const items = rt.unrollSeqItems ? rt.unrollSeqItems(skel.fields[1]) : [];
-      const box = document.createElement('span');
-      box.className = 'pyret-collection';
-      box.appendChild(document.createTextNode('[' + nm + ': '));
+      const rendered = [];
       for (let i = 0; i < items.length; i++) {
-        if (i > 0) box.appendChild(document.createTextNode(', '));
-        box.appendChild(await renderSkeletonDOM(rt, items[i], true, active, cycleState));
+        rendered.push(await renderSkeletonDOM(rt, items[i], true, active, cycleState));
       }
-      box.appendChild(document.createTextNode(']'));
-      return box;
+      return renderCollectionToggleDOM(nm, rendered);
     }
     if (vName === 'vs-constr') {
       const nm = String(skel.fields[0]);
@@ -361,17 +465,12 @@ function bootStaticPyretCPO(deps) {
       const tbl = document.createElement('table');
       tbl.className = 'pyret-table pyret-matrix';
       tbl.setAttribute('aria-label', rCnt + ' by ' + cCnt + ' matrix');
-      tbl.style.borderCollapse = 'collapse';
-      tbl.style.margin = '4px 0';
-      tbl.style.borderLeft = '2px solid #334155';
-      tbl.style.borderRight = '2px solid #334155';
       const tbody = document.createElement('tbody');
       let idx = 0;
       for (let r = 0; r < rCnt; r++) {
         const tr = document.createElement('tr');
         for (let c = 0; c < cCnt; c++) {
           const td = document.createElement('td');
-          td.style.padding = '3px 8px';
           td.style.textAlign = 'right';
           const sp = document.createElement('span');
           sp.className = 'replOutput';
@@ -393,9 +492,13 @@ function bootStaticPyretCPO(deps) {
         (h && rt.isAdtVal && rt.isAdtVal(h) && h.$name === 'vs-str') ? String(h.fields[0]) : String(h)
       );
       return await buildRowDOM(hdrs, valSkels, async (cellSkel) => {
+        const inner = await renderSkeletonDOM(rt, cellSkel, true, active, cycleState);
+        if (inner && inner.nodeType === 1 && inner.classList && inner.classList.contains('replOutput')) {
+          return inner;
+        }
         const sp = document.createElement('span');
         sp.className = 'replOutput';
-        sp.appendChild(await renderSkeletonDOM(rt, cellSkel, true, active, cycleState));
+        sp.appendChild(inner);
         return sp;
       });
     }
@@ -411,9 +514,13 @@ function bootStaticPyretCPO(deps) {
         hdrs,
         rows,
         async (cellSkel) => {
+          const inner = await renderSkeletonDOM(rt, cellSkel, true, active, cycleState);
+          if (inner && inner.nodeType === 1 && inner.classList && inner.classList.contains('replOutput')) {
+            return inner;
+          }
           const sp = document.createElement('span');
           sp.className = 'replOutput';
-          sp.appendChild(await renderSkeletonDOM(rt, cellSkel, true, active, cycleState));
+          sp.appendChild(inner);
           return sp;
         },
         (cellSkel) => {
@@ -431,13 +538,85 @@ function bootStaticPyretCPO(deps) {
 
   async function renderValueInnerNode(rt, val, isRepr = true, active = [], cycleState = { next: 1 }) {
     if (rt.isImageVal && rt.isImageVal(val)) {
+      const dims = rt.getImageDims ? rt.getImageDims(val) : { w: 0, h: 0 };
+      const realW = Math.max(1, Math.ceil(dims.w || 1));
+      const realH = Math.max(1, Math.ceil(dims.h || 1));
+      const hasJqDialog = Boolean(window.$ && window.$.fn && typeof window.$.fn.dialog === 'function');
+      if (hasJqDialog && (realW > 960 || realH > 780)) {
+        const container = document.createElement('span');
+        container.className = 'replOutput replToggle replImageThumbnail has-icon';
+        container.title = 'Click to see full image';
+        const thumbCanvas = document.createElement('canvas');
+        thumbCanvas.className = 'pyret-image-canvas';
+        rt.renderImageOnCanvas(val, thumbCanvas);
+        const scale = Math.min(480 / realW, 400 / realH, 1);
+        thumbCanvas.style.width = Math.max(1, Math.round(realW * scale)) + 'px';
+        thumbCanvas.style.height = Math.max(1, Math.round(realH * scale)) + 'px';
+        container.appendChild(thumbCanvas);
+        const mag = document.createElement('img');
+        mag.src = appBaseUrl + '/img/magnifier.gif';
+        mag.className = 'info-icon';
+        container.appendChild(mag);
+        container.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const $ = window.$;
+          const fullCanvas = document.createElement('canvas');
+          rt.renderImageOnCanvas(val, fullCanvas);
+          const dialog = $('<div>');
+          dialog.dialog({
+            title: 'Image',
+            modal: true,
+            height: Math.min($(document).height() * 0.95, realH + 78),
+            width: Math.min($(document).width() * 0.95, realW + 36),
+            resizable: true,
+            closeOnEscape: true,
+            close: function() {
+              dialog.empty();
+              dialog.dialog('destroy');
+              dialog.remove();
+            },
+          });
+          dialog.css({ overflow: 'auto' });
+          dialog.append(fullCanvas);
+        });
+        return container;
+      }
       const canvas = document.createElement('canvas');
       canvas.className = 'pyret-image-canvas';
       rt.renderImageOnCanvas(val, canvas);
+      if (hasJqDialog && (realW >= 400 || realH >= 320)) {
+        canvas.style.cursor = 'zoom-in';
+        canvas.title = 'Click to view full size';
+        canvas.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const $ = window.$;
+          const fullCanvas = document.createElement('canvas');
+          rt.renderImageOnCanvas(val, fullCanvas);
+          const dialog = $('<div>');
+          dialog.dialog({
+            title: 'Image',
+            modal: true,
+            height: Math.min($(document).height() * 0.95, realH + 78),
+            width: Math.min($(document).width() * 0.95, realW + 36),
+            resizable: true,
+            closeOnEscape: true,
+            close: function() {
+              dialog.empty();
+              dialog.dialog('destroy');
+              dialog.remove();
+            },
+          });
+          dialog.css({ overflow: 'auto' });
+          dialog.append(fullCanvas);
+        });
+      }
       return canvas;
     }
     if (typeof val === 'string') {
-      return document.createTextNode(isRepr ? ('"' + escapePyretString(val) + '"') : val);
+      const outSpan = document.createElement('span');
+      outSpan.className = 'replTextOutput escaped';
+      outSpan.textContent = isRepr ? ('"' + escapePyretString(val) + '"') : val;
+      return outSpan;
     }
     if (typeof val === 'boolean') {
       return document.createTextNode(val ? 'true' : 'false');
@@ -453,10 +632,19 @@ function bootStaticPyretCPO(deps) {
     }
     if (jsnums && jsnums.isPyretNumber && jsnums.isPyretNumber(val)) {
       if (jsnums.isRoughnum && jsnums.isRoughnum(val)) {
+        const rawStr = String(val);
+        const numBody = rawStr.startsWith('~') ? rawStr.slice(1) : rawStr;
         const sp = document.createElement('span');
-        sp.className = 'roughnum';
+        sp.className = 'replTextOutput roughNumber';
         sp.title = 'Roughnum (inexact number)';
-        sp.textContent = String(val);
+        const tilde = document.createElement('span');
+        tilde.className = 'cm-roughnum-start';
+        tilde.textContent = '~';
+        const body = document.createElement('span');
+        body.className = 'cm-roughnum';
+        body.textContent = numBody;
+        sp.appendChild(tilde);
+        sp.appendChild(body);
         return sp;
       }
       if (jsnums.isRational && jsnums.isRational(val) && !jsnums.isInteger(val)) {
@@ -508,11 +696,25 @@ function bootStaticPyretCPO(deps) {
       }
       const entry = { ns: 'store', id: val.$id, assigned: 0 };
       const nextActive = [entry].concat(active);
-      const box = document.createElement('span');
-      box.appendChild(document.createTextNode('ref('));
-      box.appendChild(await renderValueInnerNode(rt, val.val, true, nextActive, cycleState));
-      box.appendChild(document.createTextNode(')'));
-      return box;
+      const container = document.createElement('span');
+      container.className = 'replToggle replOutput has-icon';
+      const valBox = document.createElement('span');
+      valBox.className = 'replRef';
+      valBox.appendChild(await renderValueInnerNode(rt, val.val, true, nextActive, cycleState));
+      container.appendChild(valBox);
+      const warn = document.createElement('img');
+      warn.src = appBaseUrl + '/img/warning.gif';
+      warn.title = 'May be stale! Click to refresh';
+      warn.className = 'info-icon';
+      warn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (!val.hasVal) return;
+        const fresh = await renderValueInnerNode(rt, val.val, true, [{ ns: 'store', id: val.$id, assigned: 0 }], { next: 1 });
+        valBox.innerHTML = '';
+        valBox.appendChild(fresh);
+      });
+      container.appendChild(warn);
+      return container;
     }
     if (rt.isRawArrayVal && rt.isRawArrayVal(val)) {
       const hit = findCycleHit(active, 'store', val.$id);
@@ -522,23 +724,20 @@ function bootStaticPyretCPO(deps) {
       }
       const entry = { ns: 'store', id: val.$id, assigned: 0 };
       const nextActive = [entry].concat(active);
-      const box = document.createElement('span');
-      box.appendChild(document.createTextNode('[raw-array: '));
+      const rendered = [];
       for (let i = 0; i < val.arr.length; i++) {
-        if (i > 0) box.appendChild(document.createTextNode(', '));
-        box.appendChild(await renderValueInnerNode(rt, val.arr[i], true, nextActive, cycleState));
+        rendered.push(await renderValueInnerNode(rt, val.arr[i], true, nextActive, cycleState));
       }
-      box.appendChild(document.createTextNode(']'));
-      return box;
+      return renderCollectionToggleDOM('raw-array', rendered);
     }
     if (rt.isTupleVal && rt.isTupleVal(val)) {
       const box = document.createElement('span');
-      box.appendChild(document.createTextNode('{ '));
+      box.appendChild(document.createTextNode('{'));
       for (let i = 0; i < val.elems.length; i++) {
         if (i > 0) box.appendChild(document.createTextNode('; '));
         box.appendChild(await renderValueInnerNode(rt, val.elems[i], true, active, cycleState));
       }
-      box.appendChild(document.createTextNode(' }'));
+      box.appendChild(document.createTextNode('}'));
       return box;
     }
     if (rt.isRecordVal && rt.isRecordVal(val)) {
@@ -549,16 +748,39 @@ function bootStaticPyretCPO(deps) {
       }
       const entry = { ns: 'heap', id: val.$id, assigned: 0 };
       const nextActive = [entry].concat(active);
-      const box = document.createElement('span');
-      box.appendChild(document.createTextNode('{'));
+      const container = document.createElement('span');
+      container.className = 'replToggle replOutput';
+      const objLabel = document.createElement('span');
+      objLabel.className = 'expanded';
+      objLabel.textContent = 'Object';
+      const openBrace = document.createElement('span');
+      openBrace.className = 'collapsed';
+      openBrace.textContent = '{';
+      const closeBrace = document.createElement('span');
+      closeBrace.className = 'collapsed';
+      closeBrace.textContent = '}';
+      const dl = document.createElement('dl');
       for (let i = 0; i < val.keys.length; i++) {
-        if (i > 0) box.appendChild(document.createTextNode(', '));
         const k = val.keys[i];
-        box.appendChild(document.createTextNode(k + ': '));
-        box.appendChild(await renderValueInnerNode(rt, val.dict[k], true, nextActive, cycleState));
+        const dt = document.createElement('dt');
+        dt.textContent = k + ': ';
+        const dd = document.createElement('dd');
+        dd.appendChild(await renderValueInnerNode(rt, val.dict[k], true, nextActive, cycleState));
+        if (i + 1 < val.keys.length) {
+          dd.appendChild(collapsedCommaSpan());
+        }
+        dl.appendChild(dt);
+        dl.appendChild(dd);
       }
-      box.appendChild(document.createTextNode('}'));
-      return box;
+      container.appendChild(objLabel);
+      container.appendChild(openBrace);
+      container.appendChild(dl);
+      container.appendChild(closeBrace);
+      container.addEventListener('click', (e) => {
+        container.classList.toggle('expanded');
+        e.stopPropagation();
+      });
+      return container;
     }
     if (rt.isAdtVal && rt.isAdtVal(val)) {
       if (val.$singleton) {
@@ -571,14 +793,43 @@ function bootStaticPyretCPO(deps) {
       }
       const entry = { ns: 'heap', id: val.$id, assigned: 0 };
       const nextActive = [entry].concat(active);
-      const box = document.createElement('span');
-      box.appendChild(document.createTextNode(val.$name + '('));
+      const vMeta = rt.adts && rt.adts[val.$adt] && rt.adts[val.$adt].variants
+        ? rt.adts[val.$adt].variants[val.$var]
+        : null;
+      const fieldNames = vMeta && Array.isArray(vMeta.fields) ? vMeta.fields : [];
+
+      const container = document.createElement('span');
+      container.className = 'replToggle replOutput';
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = val.$name;
+      const openParen = document.createElement('span');
+      openParen.className = 'collapsed';
+      openParen.textContent = '(';
+      const closeParen = document.createElement('span');
+      closeParen.className = 'collapsed';
+      closeParen.textContent = ')';
+      const dl = document.createElement('dl');
       for (let i = 0; i < val.fields.length; i++) {
-        if (i > 0) box.appendChild(document.createTextNode(', '));
-        box.appendChild(await renderValueInnerNode(rt, val.fields[i], true, nextActive, cycleState));
+        const dt = document.createElement('dt');
+        dt.className = 'label expanded';
+        dt.textContent = fieldNames[i] || ('field-' + String(i));
+        const dd = document.createElement('dd');
+        dd.appendChild(await renderValueInnerNode(rt, val.fields[i], true, nextActive, cycleState));
+        if (i + 1 < val.fields.length) {
+          dd.appendChild(collapsedCommaSpan());
+        }
+        dl.appendChild(dt);
+        dl.appendChild(dd);
       }
-      box.appendChild(document.createTextNode(')'));
-      return box;
+      container.appendChild(nameSpan);
+      container.appendChild(openParen);
+      container.appendChild(dl);
+      container.appendChild(closeParen);
+      container.addEventListener('click', (e) => {
+        container.classList.toggle('expanded');
+        e.stopPropagation();
+      });
+      return container;
     }
     const reprStr = rt.formatReprAsync
       ? await rt.formatReprAsync(val)
@@ -588,10 +839,70 @@ function bootStaticPyretCPO(deps) {
 
   async function renderValueOutputSpan(rt, val, active = [], cycleState = { next: 1 }) {
     const inner = await renderValueInnerNode(rt, val, true, active, cycleState);
+    if (inner && inner.nodeType === 1 && inner.classList && inner.classList.contains('replOutput')) {
+      return inner;
+    }
     const span = document.createElement('span');
     span.className = 'replOutput';
     span.appendChild(inner);
     return span;
+  }
+
+  async function renderSpyBlockDOM(rt, spyMsg, items) {
+    const spyBlock = document.createElement('div');
+    spyBlock.className = 'spy-block';
+    const glass = document.createElement('img');
+    glass.className = 'spyglass';
+    glass.src = appBaseUrl + '/img/spyglass.gif';
+    spyBlock.appendChild(glass);
+    if (spyMsg !== '') {
+      const titleDiv = document.createElement('div');
+      titleDiv.className = 'spy-title';
+      titleDiv.textContent = spyMsg;
+      spyBlock.appendChild(titleDiv);
+    }
+    const tbl = document.createElement('table');
+    const thead = document.createElement('thead');
+    const hdrRow = document.createElement('tr');
+    const thName = document.createElement('th');
+    thName.textContent = 'Name';
+    const thVal = document.createElement('th');
+    thVal.textContent = 'Value';
+    hdrRow.appendChild(thName);
+    hdrRow.appendChild(thVal);
+    thead.appendChild(hdrRow);
+    tbl.appendChild(thead);
+    const tbody = document.createElement('tbody');
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const tr = document.createElement('tr');
+      const tdName = document.createElement('td');
+      const locInfo = parsePyretLoc(it.loc);
+      if (locInfo && isDefinitionsSource(locInfo.source)) {
+        const a = document.createElement('a');
+        a.href = 'javascript:void(0)';
+        a.className = 'highlight';
+        a.title = 'Click to scroll source location into view';
+        a.textContent = it.name;
+        a.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          highlightLocInEditor(locInfo);
+        });
+        tdName.appendChild(a);
+      } else {
+        tdName.appendChild(document.createTextNode(it.name));
+      }
+      tdName.appendChild(document.createTextNode(':'));
+      const tdVal = document.createElement('td');
+      tdVal.appendChild(await renderValueOutputSpan(rt, it.val));
+      tr.appendChild(tdName);
+      tr.appendChild(tdVal);
+      tbody.appendChild(tr);
+    }
+    tbl.appendChild(tbody);
+    spyBlock.appendChild(tbl);
+    return spyBlock;
   }
 
   function resolveUrlFileTarget(baseUrl, relPath) {
@@ -838,6 +1149,22 @@ function bootStaticPyretCPO(deps) {
     return null;
   }
 
+  function locObjToInfo(locObj) {
+    if (!locObj) return null;
+    if (typeof locObj === 'string') return parsePyretLoc(locObj);
+    if (typeof locObj.format === 'function') return parsePyretLoc(locObj.format(true));
+    if (typeof locObj.startLine === 'number') {
+      return {
+        source: locObj.source || 'definitions',
+        startLine: locObj.startLine,
+        startCol: locObj.startColumn || 0,
+        endLine: locObj.endLine || locObj.startLine,
+        endCol: locObj.endColumn || ((locObj.startColumn || 0) + 1),
+      };
+    }
+    return null;
+  }
+
   function isDefinitionsSource(srcName) {
     if (!srcName) return false;
     if (srcName === 'definitions') return true;
@@ -856,12 +1183,18 @@ function bootStaticPyretCPO(deps) {
 
   function clearPreviousRunHighlights() {
     clearActiveHighlightMarks();
+    gutterClickHandlers.clear();
     const cm = getDefinitionsCM();
     if (cm) {
       if (typeof cm.getAllMarks === 'function') {
         const marks = cm.getAllMarks();
         for (let i = 0; i < marks.length; i++) {
-          if (marks[i] && (marks[i].className === 'previous-run-highlight' || marks[i].className === 'bg-highlighted')) {
+          if (
+            marks[i] &&
+            (marks[i].className === 'previous-run-highlight' ||
+              marks[i].className === 'bg-highlighted' ||
+              marks[i].className === 'check-highlight')
+          ) {
             marks[i].clear();
           }
         }
@@ -869,11 +1202,9 @@ function bootStaticPyretCPO(deps) {
       for (let i = 0; i < activeFailedLines.length; i++) {
         const ln = activeFailedLines[i];
         try {
+          cm.removeLineClass(ln, 'gutter', 'failed-test-marker');
           cm.removeLineClass(ln, 'wrap', 'failed-test-marker');
           cm.removeLineClass(ln, 'background', 'failed-test-marker');
-          const gutters = typeof cm.getOption === 'function' ? cm.getOption('gutters') : null;
-          const gId = Array.isArray(gutters) && gutters.length > 0 ? gutters[0] : 'CodeMirror-linenumbers';
-          cm.setGutterMarker(ln, gId, null);
         } catch (_e) {}
       }
     }
@@ -892,8 +1223,8 @@ function bootStaticPyretCPO(deps) {
     const from = { line: fromLine, ch: fromCh };
     const to = { line: toLine, ch: toCh };
     const mk = cm.markText(from, to, {
-      className: 'bg-highlighted',
-      css: 'background-color: #fde68a; border-bottom: 2px solid #d97706;',
+      className: 'check-highlight',
+      clearOnEnter: true,
     });
     activeEditorMarks.push(mk);
     if (typeof cm.scrollIntoView === 'function') {
@@ -902,23 +1233,25 @@ function bootStaticPyretCPO(deps) {
     return true;
   }
 
-  function addFailedTestMarker(locInfo) {
+  function ensureGutterClickInstalled(cm) {
+    if (gutterListenerInstalled || !cm || typeof cm.on !== 'function') return;
+    gutterListenerInstalled = true;
+    cm.on('gutterClick', (_cmInst, line) => {
+      const fn = gutterClickHandlers.get(line);
+      if (typeof fn === 'function') fn();
+    });
+  }
+
+  function addFailedTestMarker(locInfo, onClickFn) {
     if (!locInfo || !isDefinitionsSource(locInfo.source)) return;
     const cm = getDefinitionsCM();
     if (!cm || typeof cm.addLineClass !== 'function') return;
+    ensureGutterClickInstalled(cm);
     const ln = Math.max(0, locInfo.startLine - 1);
     try {
-      cm.addLineClass(ln, 'wrap', 'failed-test-marker');
-      cm.addLineClass(ln, 'background', 'failed-test-marker');
-      const gutters = typeof cm.getOption === 'function' ? cm.getOption('gutters') : null;
-      const gId = Array.isArray(gutters) && gutters.length > 0 ? gutters[0] : 'CodeMirror-linenumbers';
-      if (typeof cm.setGutterMarker === 'function') {
-        const dot = document.createElement('span');
-        dot.className = 'failed-test-marker';
-        dot.style.color = '#dc2626';
-        dot.style.fontWeight = '700';
-        dot.textContent = '●';
-        cm.setGutterMarker(ln, gId, dot);
+      cm.addLineClass(ln, 'gutter', 'failed-test-marker');
+      if (typeof onClickFn === 'function' && !gutterClickHandlers.has(ln)) {
+        gutterClickHandlers.set(ln, onClickFn);
       }
       activeFailedLines.push(ln);
     } catch (_e) {}
@@ -931,73 +1264,168 @@ function bootStaticPyretCPO(deps) {
     return baseName + ':' + locInfo.startLine + ':' + locInfo.startCol + '-' + locInfo.endLine + ':' + locInfo.endCol;
   }
 
-  function extractSourceSnippetLine(locInfo, defsSrc, extraSources) {
+  function extractSourceSnippet(locInfo, defsSrc, extraSources, interSrc) {
     if (!locInfo) return null;
     let srcText = null;
     if (isDefinitionsSource(locInfo.source)) {
       srcText = defsSrc;
+    } else if (locInfo.source === 'interactions' && typeof interSrc === 'string') {
+      srcText = interSrc;
     } else if (extraSources && typeof extraSources[locInfo.source] === 'string') {
       srcText = extraSources[locInfo.source];
     }
     if (!srcText) return null;
     const lines = srcText.split(/\r?\n/);
     if (locInfo.startLine < 1 || locInfo.startLine > lines.length) return null;
+    const endLine = Math.min(lines.length, Math.max(locInfo.startLine, Math.min(locInfo.startLine + 5, locInfo.endLine)));
+    const slice = lines.slice(locInfo.startLine - 1, endLine).join('\n');
+    if (slice.trim() === '') return null;
     return {
       lineNo: locInfo.startLine,
-      text: lines[locInfo.startLine - 1],
+      text: slice,
     };
   }
 
-  async function renderCheckSummaryDOM(rt, summary) {
+  function buildSnippetDOM(locInfo, defsSrc, extraSources, interSrc, showHeader) {
+    const snip = extractSourceSnippet(locInfo, defsSrc, extraSources, interSrc);
+    if (!snip) return null;
+    const box = document.createElement('div');
+    box.className = 'cm-snippet';
+    if (showHeader && locInfo) {
+      const hdr = document.createElement('header');
+      const a = document.createElement('a');
+      a.href = 'javascript:void(0)';
+      a.className = 'hinted-highlight';
+      a.textContent = formatLocDisplay(locInfo);
+      a.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        highlightLocInEditor(locInfo);
+      });
+      hdr.appendChild(a);
+      box.appendChild(hdr);
+    }
+    box.appendChild(makeSyntaxHighlightedCMBlock(snip.text, snip.lineNo));
+    return box;
+  }
+
+  function makeDiffSideRow(labelStr, valueNode, clsName) {
+    const row = document.createElement('div');
+    row.className = clsName;
+    row.style.margin = '4px 0';
+    const lbl = document.createElement('strong');
+    lbl.textContent = labelStr + ': ';
+    row.appendChild(lbl);
+    row.appendChild(valueNode);
+    return row;
+  }
+
+  async function renderCheckSummaryDOM(rt, summary, defsSrc, extraSources, interSrc) {
     const root = document.createElement('div');
-    root.className = 'check-results';
+    root.className = 'test-results check-results';
 
     const allPassed = summary.failed === 0;
     const sumBlock = document.createElement('div');
-    sumBlock.className = 'testing-summary check-block ' + (allPassed ? 'check-block-success' : 'check-block-failed');
+    sumBlock.className = 'check-block testing-summary';
     if (summary.total === 0) {
       sumBlock.textContent = "The program didn't define any tests.";
     } else if (allPassed) {
-      sumBlock.textContent = summary.total === 1
-        ? 'Looks shipshape, your test passed, mate!'
-        : ('Looks shipshape, all ' + summary.total + ' tests passed, mate!');
+      if (summary.total === 1) {
+        sumBlock.textContent = 'Looks shipshape, your test passed, mate!';
+      } else if (summary.total === 2) {
+        sumBlock.textContent = 'Looks shipshape, both tests passed, mate!';
+      } else {
+        sumBlock.textContent = 'Looks shipshape, all ' + summary.total + ' tests passed, mate!';
+      }
     } else {
-      sumBlock.textContent = summary.passed + ' / ' + summary.total + ' tests passed (' + summary.failed + ' failed).';
+      const bits = document.createElement('div');
+      bits.className = 'summary-bits';
+      const passBit = document.createElement('div');
+      passBit.className = 'summary-bit summary-passed';
+      const passCnt = document.createElement('span');
+      passCnt.className = 'summary-count';
+      passCnt.textContent = String(summary.passed);
+      passBit.appendChild(passCnt);
+      passBit.appendChild(document.createTextNode(' ' + (summary.passed === 1 ? 'TEST' : 'TESTS') + ' PASSED'));
+      const failBit = document.createElement('div');
+      failBit.className = 'summary-bit summary-failed';
+      const failCnt = document.createElement('span');
+      failCnt.className = 'summary-count';
+      failCnt.textContent = String(summary.failed);
+      failBit.appendChild(failCnt);
+      failBit.appendChild(document.createTextNode(' ' + (summary.failed === 1 ? 'TEST' : 'TESTS') + ' FAILED'));
+      bits.appendChild(passBit);
+      bits.appendChild(failBit);
+      sumBlock.appendChild(bits);
     }
     root.appendChild(sumBlock);
 
+    let activeTestCard = null;
+    function focusTestCard(cardEl, reasonEl, locInfo) {
+      if (activeTestCard && activeTestCard !== cardEl) {
+        activeTestCard.classList.remove('highlights-active');
+        const prevReason = activeTestCard.querySelector('.test-reason');
+        if (prevReason) prevReason.classList.remove('highlights-active');
+      }
+      activeTestCard = cardEl;
+      cardEl.classList.add('highlights-active');
+      if (reasonEl) reasonEl.classList.add('highlights-active');
+      highlightLocInEditor(locInfo);
+    }
+
     for (const blk of summary.blocks) {
       const hasFail = blk.failed > 0;
+      const totalInBlk = blk.tests.length;
       const bDiv = document.createElement('div');
-      bDiv.className = 'check-block ' + (hasFail ? 'check-block-failed expanded' : 'check-block-success');
+      bDiv.className = 'check-block ' + (hasFail ? 'check-block-failed' : 'check-block-success');
 
-      const hdr = document.createElement('div');
+      const hdr = document.createElement('header');
       hdr.className = 'check-block-header';
-      hdr.style.cursor = 'pointer';
-      hdr.style.fontWeight = '600';
-      hdr.title = 'Click to toggle test results';
-      hdr.textContent = blk.name + ': ' + blk.passed + '/' + blk.tests.length + ' passed';
-      bDiv.appendChild(hdr);
+      hdr.style.paddingRight = '6.5em';
+      hdr.title = 'Click to view test results.';
+
+      const firstTestLoc = totalInBlk > 0 ? parsePyretLoc(blk.tests[0].loc) : null;
+      const blkAnchor = document.createElement('a');
+      blkAnchor.className = 'hinted-highlight';
+      blkAnchor.textContent = blk.name;
+      if (firstTestLoc && isDefinitionsSource(firstTestLoc.source)) {
+        blkAnchor.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          highlightLocInEditor(firstTestLoc);
+        });
+      }
+      hdr.appendChild(blkAnchor);
+
+      const blkSummary = document.createElement('span');
+      blkSummary.className = 'check-block-summary';
+      if (totalInBlk === 1 && blk.passed === 1) {
+        blkSummary.textContent = 'The test in this block passed.';
+      } else if (totalInBlk === 1 && blk.passed === 0) {
+        blkSummary.textContent = 'The test in this block failed.';
+      } else if (totalInBlk === 0) {
+        blkSummary.textContent = 'There were no tests in this block!';
+      } else if (totalInBlk === blk.passed) {
+        blkSummary.textContent = 'All ' + totalInBlk + ' tests in this block passed.';
+      } else {
+        blkSummary.textContent = blk.passed + ' out of ' + totalInBlk + ' tests passed in this block.';
+      }
 
       const body = document.createElement('div');
       body.className = 'check-block-tests';
-      body.style.display = hasFail ? 'block' : 'none';
 
-      hdr.addEventListener('click', (ev) => {
-        if (!ev.isTrusted && window.PA) {
+      const toggleExpanded = (ev) => {
+        if (ev && !ev.isTrusted && window.PA) {
           bDiv.classList.add('expanded');
-          body.style.display = 'block';
           return;
         }
-        const nowExpanded = !bDiv.classList.contains('expanded');
-        if (nowExpanded) {
-          bDiv.classList.add('expanded');
-          body.style.display = 'block';
-        } else {
-          bDiv.classList.remove('expanded');
-          body.style.display = 'none';
-        }
-      });
+        bDiv.classList.toggle('expanded');
+      };
+      hdr.addEventListener('click', toggleExpanded);
+      blkSummary.addEventListener('click', toggleExpanded);
+
+      bDiv.appendChild(hdr);
+      bDiv.appendChild(blkSummary);
 
       for (let idx = 0; idx < blk.tests.length; idx++) {
         const t = blk.tests[idx];
@@ -1006,62 +1434,126 @@ function bootStaticPyretCPO(deps) {
         const tDiv = document.createElement('div');
         tDiv.className = 'check-block-test ' + (t.passed ? 'passing-test' : 'failing-test');
 
+        const testHdr = document.createElement('header');
         const link = document.createElement('a');
-        link.href = '#';
+        link.href = 'javascript:void(0)';
         link.className = 'hinted-highlight';
         link.textContent = 'Test ' + testNum;
         if (t.loc) link.title = t.loc;
-        link.style.fontWeight = '600';
-        link.style.textDecoration = 'underline';
         link.addEventListener('click', (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
           highlightLocInEditor(locInfo);
         });
+        testHdr.appendChild(link);
+        testHdr.appendChild(document.createTextNode(t.passed ? ': Passed' : ': Failed'));
+        tDiv.appendChild(testHdr);
 
-        if (t.passed) {
-          tDiv.appendChild(link);
-          tDiv.appendChild(document.createTextNode(': Passed'));
-        } else {
-          addFailedTestMarker(locInfo);
-          if (rt && t.opTag && t.opTag.startsWith('bin:') && t.leftVal !== undefined && t.rightVal !== undefined) {
-            const opDisp = t.opTag.slice(4);
-            const hdrRow = document.createElement('div');
-            hdrRow.appendChild(link);
-            hdrRow.appendChild(document.createTextNode(' failed — The test operator ' + opDisp + ' failed:'));
-            tDiv.appendChild(hdrRow);
+        const reasonDiv = document.createElement('div');
+        reasonDiv.className = 'test-reason';
+
+        const snippetDom = buildSnippetDOM(locInfo, defsSrc, extraSources, interSrc, false);
+        if (snippetDom) {
+          reasonDiv.appendChild(snippetDom);
+        }
+
+        if (!t.passed) {
+          tDiv.classList.add('highlights-active');
+          reasonDiv.classList.add('highlights-active');
+          addFailedTestMarker(locInfo, () => {
+            bDiv.classList.add('expanded');
+            tDiv.scrollIntoView({ block: 'nearest' });
+            focusTestCard(tDiv, reasonDiv, locInfo);
+          });
+          tDiv.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            focusTestCard(tDiv, reasonDiv, locInfo);
+          });
+
+          const rawOpTag = String(t.opTag || '');
+          const isBecauseFail = rawOpTag.startsWith('because-fail:');
+          const innerOpTag = isBecauseFail ? rawOpTag.slice('because-fail:'.length) : rawOpTag;
+          const leftLabel = isBecauseFail ? 'explanation' : 'left side';
+
+          if (rt && innerOpTag.startsWith('bin:') && t.leftVal !== undefined && t.rightVal !== undefined) {
+            const opDisp = innerOpTag.slice(4);
+            const intro = document.createElement('p');
+            if (isBecauseFail) {
+              intro.textContent =
+                'The test was inconsistent! The explanation in the because-clause failed (' + opDisp + '):';
+            } else {
+              intro.textContent =
+                'The test operator ' + opDisp + ' failed' +
+                (opDisp === 'is-roughly' ? ' (allowing for rough equality):' : ':');
+            }
+            reasonDiv.appendChild(intro);
+            const diffBox = document.createElement('div');
+            diffBox.className = 'check-diff';
+            diffBox.style.paddingLeft = '0.8em';
+            diffBox.appendChild(makeDiffSideRow(leftLabel, await renderValueOutputSpan(rt, t.leftVal), 'check-diff-left'));
+            diffBox.appendChild(makeDiffSideRow('right side', await renderValueOutputSpan(rt, t.rightVal), 'check-diff-right'));
+            reasonDiv.appendChild(diffBox);
+          } else if (rt && innerOpTag.startsWith('exn:eq') && t.leftVal !== undefined && t.rightVal !== undefined) {
+            const opDisp = innerOpTag.startsWith('exn:eq:') ? innerOpTag.slice('exn:eq:'.length) : 'is';
+            const intro = document.createElement('p');
+            intro.textContent = isBecauseFail
+              ? 'The test was inconsistent!'
+              : ('The test operator ' + opDisp + ' failed:');
+            reasonDiv.appendChild(intro);
+
+            const note = document.createElement('p');
+            const bothFuncs = typeof t.leftVal === 'function' && typeof t.rightVal === 'function';
+            const hasRough = jsnums && jsnums.isRoughnum && (jsnums.isRoughnum(t.leftVal) || jsnums.isRoughnum(t.rightVal));
+            if (bothFuncs) {
+              note.textContent =
+                'Attempted to compare two Functions for equality, which is not allowed. Did you mean to call them first?';
+            } else if (hasRough) {
+              note.textContent =
+                'Attempted to compare two Roughnums for equality, which is not allowed — use is-roughly instead.';
+            } else {
+              note.textContent = t.message;
+            }
+            reasonDiv.appendChild(note);
 
             const diffBox = document.createElement('div');
             diffBox.className = 'check-diff';
-            diffBox.style.marginTop = '4px';
-            diffBox.style.paddingLeft = '8px';
-
-            const leftRow = document.createElement('div');
-            leftRow.className = 'check-diff-left';
-            leftRow.style.margin = '2px 0';
-            const leftLbl = document.createElement('strong');
-            leftLbl.textContent = 'Left side: ';
-            leftRow.appendChild(leftLbl);
-            leftRow.appendChild(await renderValueOutputSpan(rt, t.leftVal));
-            diffBox.appendChild(leftRow);
-
-            const rightRow = document.createElement('div');
-            rightRow.className = 'check-diff-right';
-            rightRow.style.margin = '2px 0';
-            const rightLbl = document.createElement('strong');
-            rightLbl.textContent = 'Right side: ';
-            rightRow.appendChild(rightLbl);
-            rightRow.appendChild(await renderValueOutputSpan(rt, t.rightVal));
-            diffBox.appendChild(rightRow);
-
-            tDiv.appendChild(diffBox);
+            diffBox.style.paddingLeft = '0.8em';
+            diffBox.appendChild(makeDiffSideRow(leftLabel, await renderValueOutputSpan(rt, t.leftVal), 'check-diff-left'));
+            diffBox.appendChild(makeDiffSideRow('right side', await renderValueOutputSpan(rt, t.rightVal), 'check-diff-right'));
+            reasonDiv.appendChild(diffBox);
+          } else if (rt && (innerOpTag === 'pred:satisfies' || innerOpTag === 'pred:violates') && t.leftVal !== undefined) {
+            const opDisp = innerOpTag.slice(5);
+            const intro = document.createElement('p');
+            intro.textContent = isBecauseFail
+              ? ('The test was inconsistent! The predicate failed on the ' + leftLabel + ':')
+              : ('The test operator ' + opDisp + ' failed — predicate did not match the ' + leftLabel + ':');
+            reasonDiv.appendChild(intro);
+            const diffBox = document.createElement('div');
+            diffBox.className = 'check-diff';
+            diffBox.style.paddingLeft = '0.8em';
+            diffBox.appendChild(makeDiffSideRow(leftLabel, await renderValueOutputSpan(rt, t.leftVal), 'check-diff-left'));
+            reasonDiv.appendChild(diffBox);
           } else {
-            tDiv.appendChild(link);
-            tDiv.appendChild(document.createTextNode(' failed (' + (t.loc || '') + '): ' + t.message));
+            const msgPara = document.createElement('p');
+            if (isBecauseFail) {
+              msgPara.textContent = 'The test was inconsistent — ' + t.message;
+            } else {
+              msgPara.textContent = 'The test failed: ' + t.message;
+            }
+            reasonDiv.appendChild(msgPara);
+            if (rt && t.leftVal !== undefined && t.leftVal !== rt.NOTHING) {
+              const valRow = document.createElement('div');
+              valRow.style.paddingLeft = '0.8em';
+              valRow.appendChild(await renderValueOutputSpan(rt, t.leftVal));
+              reasonDiv.appendChild(valRow);
+            }
           }
         }
+
+        tDiv.appendChild(reasonDiv);
         body.appendChild(tDiv);
       }
+
       bDiv.appendChild(body);
       root.appendChild(bDiv);
     }
@@ -1072,112 +1564,216 @@ function bootStaticPyretCPO(deps) {
     return root;
   }
 
-  function renderErrorsDOM(errors, rawErr, defsSrc, extraSources) {
-    const errDiv = document.createElement('div');
-    errDiv.className = 'compile-error';
-    errDiv.style.color = '#b91c1c';
-    errDiv.style.whiteSpace = 'pre-wrap';
-    errDiv.style.padding = '8px 10px';
-    errDiv.style.borderLeft = '3px solid #dc2626';
-    errDiv.style.background = '#fef2f2';
-    errDiv.style.margin = '4px 0';
-
-    const mainText = errors.join('\n');
-    const msgSpan = document.createElement('div');
-    msgSpan.textContent = mainText;
-    errDiv.appendChild(msgSpan);
-
-    let locInfo = null;
-    if (rawErr && rawErr.loc) {
-      if (typeof rawErr.loc === 'string') {
-        locInfo = parsePyretLoc(rawErr.loc);
-      } else if (typeof rawErr.loc.format === 'function') {
-        locInfo = parsePyretLoc(rawErr.loc.format(true));
-      } else if (typeof rawErr.loc.startLine === 'number') {
-        locInfo = {
-          source: rawErr.loc.source || 'definitions',
-          startLine: rawErr.loc.startLine,
-          startCol: rawErr.loc.startColumn || 0,
-          endLine: rawErr.loc.endLine || rawErr.loc.startLine,
-          endCol: rawErr.loc.endColumn || ((rawErr.loc.startColumn || 0) + 1),
-        };
-      }
+  function stripLeadingLocPrefix(msg, locInfo) {
+    if (!msg) return '';
+    let cleaned = String(msg);
+    cleaned = cleaned.replace(/^(?:[^\s:]+:\d+:\d+-\d+:\d+:\s*)/, '');
+    if (locInfo && locInfo.source) {
+      const esc = locInfo.source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp('^' + esc + '[:,]\\s*\\d+:\\d+-\\d+:\\d+:\\s*');
+      cleaned = cleaned.replace(re, '');
     }
-    if (!locInfo) {
+    return cleaned;
+  }
+
+  function renderErrorDisplayTree(ed, defsSrc, extraSources, interSrc, collectedLocs) {
+    if (!ed || typeof ed !== 'object') {
+      return document.createTextNode(String(ed == null ? '' : ed));
+    }
+    const kind = ed.$name;
+    if (kind === 'text') {
+      return document.createTextNode(String(ed.str || ''));
+    }
+    if (kind === 'embed') {
+      return document.createTextNode(String(ed.val == null ? '' : ed.val));
+    }
+    if (kind === 'code') {
+      const c = document.createElement('code');
+      c.appendChild(renderErrorDisplayTree(ed.contents, defsSrc, extraSources, interSrc, collectedLocs));
+      return c;
+    }
+    if (kind === 'paragraph') {
+      const p = document.createElement('p');
+      for (const ch of ed.contents || []) {
+        p.appendChild(renderErrorDisplayTree(ch, defsSrc, extraSources, interSrc, collectedLocs));
+      }
+      return p;
+    }
+    if (kind === 'v-sequence' || kind === 'optional') {
+      const div = document.createElement('div');
+      if (kind === 'optional') {
+        div.appendChild(renderErrorDisplayTree(ed.contents, defsSrc, extraSources, interSrc, collectedLocs));
+      } else {
+        for (const ch of ed.contents || []) {
+          div.appendChild(renderErrorDisplayTree(ch, defsSrc, extraSources, interSrc, collectedLocs));
+        }
+      }
+      return div;
+    }
+    if (kind === 'h-sequence' || kind === 'h-sequence-sep') {
+      const sp = document.createElement('span');
+      const arr = ed.contents || [];
+      for (let i = 0; i < arr.length; i++) {
+        if (i > 0) {
+          const sep = (kind === 'h-sequence-sep' && i === arr.length - 1 && typeof ed.last === 'string')
+            ? ed.last
+            : (typeof ed.sep === 'string' ? ed.sep : '');
+          if (sep) sp.appendChild(document.createTextNode(sep));
+        }
+        sp.appendChild(renderErrorDisplayTree(arr[i], defsSrc, extraSources, interSrc, collectedLocs));
+      }
+      return sp;
+    }
+    if (kind === 'bulleted-sequence') {
+      const ul = document.createElement('ul');
+      for (const ch of ed.contents || []) {
+        const li = document.createElement('li');
+        li.appendChild(renderErrorDisplayTree(ch, defsSrc, extraSources, interSrc, collectedLocs));
+        ul.appendChild(li);
+      }
+      return ul;
+    }
+    if (kind === 'loc' || kind === 'loc-display' || kind === 'highlight') {
+      const rawLoc = kind === 'highlight' ? (ed.locs && ed.locs[0]) : ed.loc;
+      const info = locObjToInfo(rawLoc);
+      if (info) collectedLocs.push(info);
+      const a = document.createElement('a');
+      a.href = 'javascript:void(0)';
+      a.className = 'hinted-highlight srcloc';
+      if (kind === 'loc') {
+        a.textContent = info ? formatLocDisplay(info) : String(rawLoc);
+      } else {
+        a.appendChild(renderErrorDisplayTree(ed.contents, defsSrc, extraSources, interSrc, collectedLocs));
+      }
+      if (info) {
+        a.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          highlightLocInEditor(info);
+        });
+      }
+      return a;
+    }
+    if (kind === 'cmcode') {
+      const info = locObjToInfo(ed.loc);
+      if (info) {
+        collectedLocs.push(info);
+        const sn = buildSnippetDOM(info, defsSrc, extraSources, interSrc, true);
+        if (sn) return sn;
+      }
+      return document.createTextNode('');
+    }
+    if (kind === 'maybe-stack-loc') {
+      return renderErrorDisplayTree(ed.contentsWithoutLoc, defsSrc, extraSources, interSrc, collectedLocs);
+    }
+    return document.createTextNode('');
+  }
+
+  function renderErrorsDOM(errors, rawErr, defsSrc, extraSources, interSrc) {
+    const errDiv = document.createElement('div');
+    errDiv.className = 'compile-error highlights-active';
+
+    let locInfo = rawErr && rawErr.loc ? locObjToInfo(rawErr.loc) : null;
+    const mainText = errors.join('\n');
+    if (!locInfo && rawErr) {
       locInfo = parsePyretLoc(mainText);
     }
 
+    if (rawErr && typeof rawErr.renderReason === 'function') {
+      try {
+        const collectedLocs = [];
+        const edDom = renderErrorDisplayTree(rawErr.renderReason(), defsSrc, extraSources, interSrc, collectedLocs);
+        errDiv.appendChild(edDom);
+        const primaryLoc = locInfo || collectedLocs[0] || null;
+        if (primaryLoc) {
+          highlightLocInEditor(primaryLoc);
+          if (!errDiv.querySelector('.cm-snippet')) {
+            const sn = buildSnippetDOM(primaryLoc, defsSrc, extraSources, interSrc, false);
+            if (sn) errDiv.appendChild(sn);
+          }
+          errDiv.addEventListener('click', () => {
+            errDiv.classList.add('highlights-active');
+            highlightLocInEditor(primaryLoc);
+          });
+        }
+        return errDiv;
+      } catch (_edErr) {}
+    }
+
+    const displayMsg = locInfo ? stripLeadingLocPrefix(mainText, locInfo) : mainText;
+    const msgPara = document.createElement('p');
+    msgPara.style.whiteSpace = 'pre-wrap';
+    msgPara.style.margin = '0.3em 0.4em';
+    msgPara.textContent = displayMsg;
+    errDiv.appendChild(msgPara);
+
     if (locInfo) {
       highlightLocInEditor(locInfo);
-      const locRow = document.createElement('div');
-      locRow.style.marginTop = '4px';
-      const locLink = document.createElement('a');
-      locLink.href = '#';
-      locLink.className = 'hinted-highlight error-loc-link';
-      locLink.style.color = '#991b1b';
-      locLink.style.textDecoration = 'underline';
-      locLink.style.fontWeight = '600';
-      locLink.textContent = 'at ' + formatLocDisplay(locInfo);
-      locLink.addEventListener('click', (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
+      const snippetDom = buildSnippetDOM(locInfo, defsSrc, extraSources, interSrc, true);
+      if (snippetDom) {
+        snippetDom.style.margin = '0.4em';
+        errDiv.appendChild(snippetDom);
+      } else {
+        const locRow = document.createElement('p');
+        locRow.style.margin = '0.3em 0.4em';
+        locRow.appendChild(document.createTextNode('at '));
+        const locLink = document.createElement('a');
+        locLink.href = 'javascript:void(0)';
+        locLink.className = 'hinted-highlight srcloc';
+        locLink.textContent = formatLocDisplay(locInfo);
+        locLink.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          highlightLocInEditor(locInfo);
+        });
+        locRow.appendChild(locLink);
+        errDiv.appendChild(locRow);
+      }
+      errDiv.addEventListener('click', () => {
+        errDiv.classList.add('highlights-active');
         highlightLocInEditor(locInfo);
       });
-      locRow.appendChild(locLink);
-      errDiv.appendChild(locRow);
-
-      const snippet = extractSourceSnippetLine(locInfo, defsSrc, extraSources);
-      if (snippet && snippet.text.trim() !== '') {
-        const pre = document.createElement('div');
-        pre.className = 'error-code-preview';
-        pre.style.fontFamily = 'monospace';
-        pre.style.fontSize = '12px';
-        pre.style.background = '#fee2e2';
-        pre.style.color = '#7f1d1d';
-        pre.style.padding = '3px 6px';
-        pre.style.marginTop = '4px';
-        pre.style.borderRadius = '3px';
-        pre.textContent = String(snippet.lineNo) + ' | ' + snippet.text;
-        errDiv.appendChild(pre);
-      }
     }
 
     const stackList = rawErr && Array.isArray(rawErr.pyretStack) ? rawErr.pyretStack : [];
     if (stackList.length > 0) {
       const traceWrap = document.createElement('div');
-      traceWrap.style.marginTop = '6px';
+      traceWrap.style.margin = '0.4em';
       const toggleLink = document.createElement('a');
-      toggleLink.href = '#';
+      toggleLink.href = 'javascript:void(0)';
       toggleLink.className = 'stack-trace-toggle';
-      toggleLink.style.color = '#7f1d1d';
-      toggleLink.style.fontSize = '12px';
-      toggleLink.style.textDecoration = 'underline';
-      toggleLink.textContent = '(Show program evaluation trace...)';
+      toggleLink.textContent = 'Show program evaluation trace...';
 
       const traceList = document.createElement('div');
-      traceList.className = 'pyret-stack-trace';
+      traceList.className = 'stacktrace pyret-stack-trace';
       traceList.style.display = 'none';
-      traceList.style.marginTop = '4px';
-      traceList.style.paddingLeft = '10px';
-      traceList.style.fontSize = '12px';
+      traceList.style.marginTop = '0.4em';
 
       for (let i = 0; i < stackList.length; i++) {
         const fInfo = parsePyretLoc(stackList[i]);
         const fRow = document.createElement('div');
         if (fInfo) {
-          const fLink = document.createElement('a');
-          fLink.href = '#';
-          fLink.className = 'hinted-highlight';
-          fLink.style.color = '#991b1b';
-          fLink.style.textDecoration = 'underline';
-          fLink.textContent = formatLocDisplay(fInfo);
-          fLink.addEventListener('click', (ev) => {
-            ev.preventDefault();
-            ev.stopPropagation();
-            highlightLocInEditor(fInfo);
-          });
-          fRow.appendChild(document.createTextNode('from '));
-          fRow.appendChild(fLink);
+          const sn = buildSnippetDOM(fInfo, defsSrc, extraSources, interSrc, true);
+          if (sn) {
+            sn.addEventListener('click', (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              highlightLocInEditor(fInfo);
+            });
+            fRow.appendChild(sn);
+          } else {
+            const fLink = document.createElement('a');
+            fLink.href = 'javascript:void(0)';
+            fLink.className = 'hinted-highlight srcloc';
+            fLink.textContent = formatLocDisplay(fInfo);
+            fLink.addEventListener('click', (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              highlightLocInEditor(fInfo);
+            });
+            fRow.appendChild(document.createTextNode('from '));
+            fRow.appendChild(fLink);
+          }
         } else {
           fRow.textContent = 'from ' + String(stackList[i]);
         }
@@ -1190,8 +1786,8 @@ function bootStaticPyretCPO(deps) {
         const open = traceList.style.display !== 'none';
         traceList.style.display = open ? 'none' : 'block';
         toggleLink.textContent = open
-          ? '(Show program evaluation trace...)'
-          : '(Hide program evaluation trace)';
+          ? 'Show program evaluation trace...'
+          : 'Hide program evaluation trace';
       });
 
       traceWrap.appendChild(toggleLink);
@@ -1245,18 +1841,74 @@ function bootStaticPyretCPO(deps) {
       importSlices.push(sliceLoc(interSrc, imp.l));
     }
     const curStmts = (curProg.block && curProg.block.stmts) ? curProg.block.stmts : [];
+    const curHasChecks = curStmts.some(
+      (st) => st.$name === 's-check' || Boolean(st._check)
+    );
     const curBodySlices = curStmts.map((st) => sliceLoc(interSrc, st.l));
     if (curBodySlices.length === 0) {
       curBodySlices.push('nothing');
     }
-    return [
+    const prefixParts = [
       useSlice,
       ...importSlices,
       ...defBodySlices,
       ...priorSlices,
       '_ = print("' + REPL_SENTINEL + '")',
-      ...curBodySlices,
-    ].filter((s) => s !== '').join('\n');
+    ].filter((s) => s !== '');
+    const prefixText = prefixParts.join('\n');
+    const curStartLine = prefixText === '' ? 1 : (prefixText.split('\n').length + 1);
+    const combinedText = [prefixText, ...curBodySlices].filter((s) => s !== '').join('\n');
+    return {
+      combinedText,
+      curHasChecks,
+      curStartLine,
+    };
+  }
+
+  function installPasteAutoCorrect(cm) {
+    if (!cm || typeof cm.on !== 'function') return;
+    cm.on('beforeChange', (_instance, changeObj) => {
+      if (!changeObj || changeObj.origin !== 'paste' || !Array.isArray(changeObj.text)) return;
+      const origText = changeObj.text.slice();
+      let curlyChanged = false;
+      let dashChanged = false;
+      const updated = origText.map((line) => {
+        const c1 = line
+          .replace(/\u201D/g, '"')
+          .replace(/\u201C/g, '"')
+          .replace(/\u2019/g, "'")
+          .replace(/\u2018/g, "'")
+          .replace(/\u2026/g, '...')
+          .replace(/\u200b/g, '');
+        if (c1 !== line) curlyChanged = true;
+        const c2 = c1.replace(/\u2013/g, '-');
+        if (c2 !== c1) dashChanged = true;
+        return c2;
+      });
+      if (!curlyChanged && !dashChanged) return;
+      if (typeof changeObj.update === 'function') {
+        changeObj.update(undefined, undefined, updated);
+      }
+      if (window.$) {
+        const $ = window.$;
+        $('.notificationArea .autoCorrect').remove();
+        const label = curlyChanged && dashChanged
+          ? 'Curly Quotes and Invalid Dash (en dash) converted'
+          : (curlyChanged ? 'Curly Quotes converted' : 'Invalid Dash (en dash) converted');
+        const from = changeObj.from;
+        const lastIdx = origText.length - 1;
+        const to = { line: from.line + lastIdx, ch: (lastIdx === 0 ? from.ch : 0) + origText[lastIdx].length };
+        const banner = $('<div>').addClass('autoCorrect');
+        banner.append($('<span>').addClass('autoCorrect-msg').text(label));
+        banner.append($('<span>').addClass('autoCorrect-button').text('Click to Undo'));
+        banner.on('click', () => {
+          cm.replaceRange(origText, from, to);
+          banner.remove();
+        });
+        $('.notificationArea').prepend(banner);
+        banner.delay(15000).fadeOut(3000);
+      }
+    });
   }
 
   const promptParent = replContainerEl || replPaneEl;
@@ -1264,17 +1916,18 @@ function bootStaticPyretCPO(deps) {
   if (!promptContainer && promptParent) {
     promptContainer = document.createElement('div');
     promptContainer.className = 'prompt-container';
+    const promptInner = document.createElement('span');
+    promptInner.className = 'repl-prompt';
+    promptInner.title = 'Enter Pyret code here';
     const promptSign = document.createElement('span');
     promptSign.className = 'repl-prompt-sign';
     promptSign.setAttribute('aria-hidden', 'true');
     promptSign.setAttribute('aria-label', 'REPL prompt');
-    const promptInner = document.createElement('div');
-    promptInner.className = 'repl-prompt';
-    promptContainer.appendChild(promptSign);
+    promptInner.appendChild(promptSign);
     promptContainer.appendChild(promptInner);
     promptParent.appendChild(promptContainer);
   }
-  const replPromptTarget = promptContainer ? (promptContainer.querySelector('.repl-prompt') || promptContainer) : document.createElement('div');
+  const replPromptTarget = promptContainer ? (promptContainer.querySelector('.repl-prompt') || promptContainer) : document.createElement('span');
 
   const promptCM = window.CodeMirror(replPromptTarget, {
     mode: 'pyret',
@@ -1286,6 +1939,7 @@ function bootStaticPyretCPO(deps) {
         if (!code.trim()) return;
         history.push(code);
         historyIdx = history.length;
+        historyDraft = '';
         cm.setValue('');
         if (window.CPO && window.CPO.events) {
           window.CPO.events.triggerOnInteraction(code);
@@ -1295,6 +1949,9 @@ function bootStaticPyretCPO(deps) {
       'Shift-Enter': 'newlineAndIndent',
       Up: (cm) => {
         if (cm.getCursor().line === 0 && historyIdx > 0) {
+          if (historyIdx === history.length) {
+            historyDraft = cm.getValue();
+          }
           historyIdx--;
           cm.setValue(history[historyIdx]);
           cm.setCursor(cm.lineCount(), 0);
@@ -1305,7 +1962,7 @@ function bootStaticPyretCPO(deps) {
       Down: (cm) => {
         if (cm.getCursor().line === cm.lineCount() - 1 && historyIdx < history.length) {
           historyIdx++;
-          cm.setValue(historyIdx === history.length ? '' : history[historyIdx]);
+          cm.setValue(historyIdx === history.length ? historyDraft : history[historyIdx]);
           cm.setCursor(cm.lineCount(), 0);
         } else {
           return window.CodeMirror.Pass;
@@ -1313,8 +1970,23 @@ function bootStaticPyretCPO(deps) {
       },
     },
   });
+  installPasteAutoCorrect(promptCM);
+
+  if (replContainerEl) {
+    replContainerEl.addEventListener('click', (ev) => {
+      if (!promptContainer || promptContainer.offsetParent === null) return;
+      const sel = window.getSelection && window.getSelection();
+      if (sel && String(sel).length > 0) return;
+      const rect = promptContainer.getBoundingClientRect();
+      if (ev.clientY >= rect.top || ev.target === replContainerEl) {
+        promptCM.focus();
+      }
+    });
+  }
 
   let isRunningState = false;
+  let spinnerTimer = null;
+  let savedRunButtonHtml = null;
   let activeRunId = 0;
   let activeLoadAbort = null;
   let activeRuntime = null;
@@ -1346,10 +2018,37 @@ function bootStaticPyretCPO(deps) {
   function setRunningUI(running) {
     isRunningState = Boolean(running);
     if (breakButtonEl) breakButtonEl.disabled = !running;
-    if (runButton) runButton.attr('disabled', running);
-    if (runDropdown) runDropdown.attr('disabled', running);
+    if (stopLi) stopLi.toggleClass('disabled', !running);
+    if (runButton && runButton[0]) runButton[0].disabled = Boolean(running);
+    if (runDropdown && runDropdown[0]) runDropdown[0].disabled = Boolean(running);
+    if (spinnerTimer !== null) {
+      clearTimeout(spinnerTimer);
+      spinnerTimer = null;
+    }
+    if (running) {
+      if (runButton && savedRunButtonHtml === null) {
+        spinnerTimer = setTimeout(() => {
+          spinnerTimer = null;
+          if (!isRunningState || !runButton) return;
+          savedRunButtonHtml = runButton.html();
+          runButton.empty();
+          const spinImg = document.createElement('img');
+          spinImg.src = appBaseUrl + '/img/pyret-spin.gif';
+          spinImg.width = 22;
+          spinImg.style.verticalAlign = 'middle';
+          spinImg.style.marginRight = '6px';
+          const lbl = document.createElement('span');
+          lbl.textContent = 'Running...';
+          runButton[0].appendChild(spinImg);
+          runButton[0].appendChild(lbl);
+        }, 150);
+      }
+    } else if (runButton && savedRunButtonHtml !== null) {
+      runButton.html(savedRunButtonHtml);
+      savedRunButtonHtml = null;
+    }
     if (promptContainer) {
-      promptContainer.style.display = running ? 'none' : 'block';
+      promptContainer.style.display = running ? 'none' : '';
     }
   }
 
@@ -1363,7 +2062,7 @@ function bootStaticPyretCPO(deps) {
       if (activeRuntime && typeof activeRuntime.breakAll === 'function') {
         activeRuntime.breakAll();
       }
-      appendOutputChild(renderErrorsDOM(['Program stopped by user']));
+      appendOutputChild(renderErrorsDOM(['Program stopped by user'], null));
       setRunningUI(false);
       promptCM.refresh();
       return;
@@ -1382,14 +2081,20 @@ function bootStaticPyretCPO(deps) {
       modules: opts.extraSources,
       resources: opts.extraCsvResources,
       checkMode: opts.checkMode !== false,
+      allowShadow: Boolean(opts.allowShadow),
       emitTopLevelOutputs: Boolean(opts.emitTopLevelOutputs),
       requireContextHeader: false,
     });
+    let rtRef = null;
     const rt = runtimePkg.createStaticRuntime(jsnums, {
       stdout: opts.onStdout,
       outputContainer: opts.outputContainer,
       reactorEvents: opts.reactorEvents,
+      onTopOutput: opts.onTopOutput ? (v) => opts.onTopOutput(rtRef, v) : undefined,
+      onDisplay: opts.onDisplay ? (v) => opts.onDisplay(rtRef, v) : undefined,
+      onSpy: opts.onSpy ? (msg, items) => opts.onSpy(rtRef, msg, items) : undefined,
     });
+    rtRef = rt;
     activeRuntime = rt;
     window.THE_RUNTIME = rt;
     const entry = staticPyret.instantiateCompiledStatic
@@ -1437,6 +2142,8 @@ function bootStaticPyretCPO(deps) {
     const loadAbort = typeof AbortController === 'function' ? new AbortController() : null;
     activeLoadAbort = loadAbort;
     setRunningUI(true);
+    let streamedRenderChain = Promise.resolve();
+    let streamedTopOutputs = false;
     try {
       const shareUrl = detectCurrentShareUrl();
       lastAcceptedShareUrl = shareUrl;
@@ -1459,28 +2166,72 @@ function bootStaticPyretCPO(deps) {
         onStdout: (s) => {
           if (myRunId !== activeRunId) return;
           const pre = document.createElement('pre');
-          pre.className = 'replTextOutput';
+          pre.className = 'replPrint replTextOutput';
           pre.textContent = s;
           appendOutputChild(pre);
         },
+        onTopOutput: (rtInst, val) => {
+          streamedTopOutputs = true;
+          if (myRunId !== activeRunId || !rtInst) return;
+          const slot = document.createElement('div');
+          slot.className = 'trace';
+          appendOutputChild(slot);
+          streamedRenderChain = streamedRenderChain.then(async () => {
+            if (myRunId !== activeRunId) return;
+            const valSpan = await renderValueOutputSpan(rtInst, val);
+            if (myRunId !== activeRunId) return;
+            slot.appendChild(valSpan);
+            if (replContainerEl) replContainerEl.scrollTop = replContainerEl.scrollHeight;
+          }).catch(() => {});
+        },
+        onDisplay: (rtInst, val) => {
+          if (myRunId !== activeRunId || !rtInst) return;
+          const slot = document.createElement('div');
+          slot.className = 'trace';
+          appendOutputChild(slot);
+          const p = renderValueOutputSpan(rtInst, val).then((valSpan) => {
+            if (myRunId !== activeRunId) return;
+            slot.appendChild(valSpan);
+            if (replContainerEl) replContainerEl.scrollTop = replContainerEl.scrollHeight;
+          });
+          streamedRenderChain = streamedRenderChain.then(() => p).catch(() => {});
+          return p;
+        },
+        onSpy: (rtInst, spyMsg, items) => {
+          if (myRunId !== activeRunId || !rtInst) return;
+          const slot = document.createElement('div');
+          appendOutputChild(slot);
+          const p = renderSpyBlockDOM(rtInst, spyMsg, items).then((spyDom) => {
+            if (myRunId !== activeRunId) return;
+            if (slot.parentNode) {
+              slot.parentNode.replaceChild(spyDom, slot);
+            }
+            if (replContainerEl) replContainerEl.scrollTop = replContainerEl.scrollHeight;
+          });
+          streamedRenderChain = streamedRenderChain.then(() => p).catch(() => {});
+          return p;
+        },
       });
+      await streamedRenderChain;
       if (myRunId !== activeRunId) {
         return { ok: false, errors: ['Program stopped by user'] };
       }
       lastAcceptedDefsSrc = src;
-      for (let i = 0; i < res.topOutputs.length; i++) {
-        const valSpan = await renderValueOutputSpan(res.rt, res.topOutputs[i]);
-        if (myRunId !== activeRunId) {
-          return { ok: false, errors: ['Program stopped by user'] };
+      if (!streamedTopOutputs) {
+        for (let i = 0; i < res.topOutputs.length; i++) {
+          const valSpan = await renderValueOutputSpan(res.rt, res.topOutputs[i]);
+          if (myRunId !== activeRunId) {
+            return { ok: false, errors: ['Program stopped by user'] };
+          }
+          const wrap = document.createElement('div');
+          wrap.className = 'trace';
+          wrap.appendChild(valSpan);
+          appendOutputChild(wrap);
         }
-        const wrap = document.createElement('div');
-        wrap.className = 'trace';
-        wrap.appendChild(valSpan);
-        appendOutputChild(wrap);
       }
       if (checkMode && (res.checkSummary || res.hasCheckLog)) {
         const summary = res.checkSummary || { total: 0, passed: 0, failed: 0, blocks: [] };
-        const chkDom = await renderCheckSummaryDOM(res.rt, summary);
+        const chkDom = await renderCheckSummaryDOM(res.rt, summary, src, extraSources);
         if (myRunId !== activeRunId) {
           return { ok: false, errors: ['Program stopped by user'] };
         }
@@ -1492,11 +2243,14 @@ function bootStaticPyretCPO(deps) {
       }
       return { ok: true, checkSummary: res.checkSummary };
     } catch (err) {
+      await streamedRenderChain;
       if (activeLoadAbort === loadAbort) activeLoadAbort = null;
       if (myRunId !== activeRunId) {
         return { ok: false, errors: ['Program stopped by user'] };
       }
-      const isAbort = err && (err.name === 'AbortError' || err.isUserBreak === true);
+      const isAbort = Boolean(
+        err && (err.name === 'AbortError' || err.isUserBreak === true || err.tag === 'user-break')
+      );
       const msg = isAbort ? 'Program stopped by user' : (err && err.message ? err.message : String(err));
       appendOutputChild(renderErrorsDOM([msg], isAbort ? null : err, src, extraSources));
       return { ok: false, errors: [msg] };
@@ -1505,6 +2259,7 @@ function bootStaticPyretCPO(deps) {
       if (myRunId === activeRunId) {
         setRunningUI(false);
         promptCM.refresh();
+        promptCM.focus();
       }
     }
   }
@@ -1519,14 +2274,22 @@ function bootStaticPyretCPO(deps) {
     if (isRunningState && activeRuntime && typeof activeRuntime.breakAll === 'function') {
       activeRuntime.breakAll();
     }
-    const echo = document.createElement('div');
-    echo.className = 'echo-container';
-    const echoPre = document.createElement('pre');
-    echoPre.textContent = '>>> ' + src;
-    echo.appendChild(echoPre);
-    appendOutputChild(echo);
+    const echoContainer = document.createElement('div');
+    echoContainer.className = 'echo-container';
+    const echoSpan = document.createElement('span');
+    echoSpan.className = 'repl-echo';
+    const echoPromptSign = document.createElement('span');
+    echoPromptSign.className = 'repl-prompt-sign';
+    echoPromptSign.setAttribute('aria-hidden', 'true');
+    echoPromptSign.setAttribute('aria-label', 'REPL prompt');
+    echoSpan.appendChild(echoPromptSign);
+    echoSpan.appendChild(makeSyntaxHighlightedCMBlock(src));
+    echoContainer.appendChild(echoSpan);
+    appendOutputChild(echoContainer);
 
     setRunningUI(true);
+    let streamedRenderChain = Promise.resolve();
+    let curStartLine = 1;
     try {
       const shareUrl = lastAcceptedShareUrl || detectCurrentShareUrl();
       const prefetchBase = shareUrl && shareUrl.includes('/') ? shareUrl.slice(0, shareUrl.lastIndexOf('/')) : '';
@@ -1534,17 +2297,19 @@ function bootStaticPyretCPO(deps) {
       if (myRunId !== activeRunId) {
         return { ok: false, errors: ['Program stopped by user'] };
       }
-      const combinedSrc = combineReplSource(lastAcceptedDefsSrc, acceptedInteractions, src);
+      const combinedInfo = combineReplSource(lastAcceptedDefsSrc, acceptedInteractions, src);
+      curStartLine = combinedInfo.curStartLine;
       const effBaseDir = await resolveEffectiveBaseDir(shareUrl, activePrefetchState.usedHostFs);
       let replOutputStarted = false;
       const sinkEl = document.createElement('div');
-      const interUsesInteractive = src.includes('interact') || src.includes('big-bang');
-      const res = await compileVerifyAndRun(combinedSrc, {
+      const interUsesInteractive = src.includes('interact') || src.includes('big-bang') || src.includes('display');
+      const res = await compileVerifyAndRun(combinedInfo.combinedText, {
         uri: 'interactions',
         baseDir: effBaseDir,
         extraSources: activeExtraSources,
         extraCsvResources: activeExtraCsvResources,
-        checkMode: true,
+        checkMode: combinedInfo.curHasChecks,
+        allowShadow: true,
         emitTopLevelOutputs: false,
         outputContainer: interUsesInteractive ? outputEl : sinkEl,
         reactorEvents: interUsesInteractive ? undefined : ['stop', 'stop', 'stop', 'stop'],
@@ -1559,12 +2324,38 @@ function bootStaticPyretCPO(deps) {
           const wrap = document.createElement('div');
           wrap.className = 'trace';
           const pre = document.createElement('pre');
-          pre.className = 'replTextOutput';
+          pre.className = 'replPrint replTextOutput';
           pre.textContent = s;
           wrap.appendChild(pre);
           appendOutputChild(wrap);
         },
+        onDisplay: (rtInst, val) => {
+          if (myRunId !== activeRunId || !replOutputStarted || !rtInst) return;
+          const slot = document.createElement('div');
+          slot.className = 'trace';
+          appendOutputChild(slot);
+          const p = renderValueOutputSpan(rtInst, val).then((valSpan) => {
+            if (myRunId !== activeRunId) return;
+            slot.appendChild(valSpan);
+            if (replContainerEl) replContainerEl.scrollTop = replContainerEl.scrollHeight;
+          });
+          streamedRenderChain = streamedRenderChain.then(() => p).catch(() => {});
+          return p;
+        },
+        onSpy: (rtInst, spyMsg, items) => {
+          if (myRunId !== activeRunId || !replOutputStarted || !rtInst) return;
+          const slot = document.createElement('div');
+          appendOutputChild(slot);
+          const p = renderSpyBlockDOM(rtInst, spyMsg, items).then((spyDom) => {
+            if (myRunId !== activeRunId) return;
+            if (slot.parentNode) slot.parentNode.replaceChild(spyDom, slot);
+            if (replContainerEl) replContainerEl.scrollTop = replContainerEl.scrollHeight;
+          });
+          streamedRenderChain = streamedRenderChain.then(() => p).catch(() => {});
+          return p;
+        },
       });
+      await streamedRenderChain;
       if (myRunId !== activeRunId) {
         return { ok: false, errors: ['Program stopped by user'] };
       }
@@ -1579,26 +2370,66 @@ function bootStaticPyretCPO(deps) {
         wrap.appendChild(valSpan);
         appendOutputChild(wrap);
       }
-      if (res.checkSummary && res.checkSummary.total > 0) {
-        const chkDom = await renderCheckSummaryDOM(res.rt, res.checkSummary);
-        if (myRunId !== activeRunId) {
-          return { ok: false, errors: ['Program stopped by user'] };
+      if (combinedInfo.curHasChecks && res.checkSummary && res.checkSummary.total > 0) {
+        const filteredBlocks = [];
+        let passed = 0;
+        let failed = 0;
+        for (const blk of res.checkSummary.blocks) {
+          const firstLoc = blk.tests.length > 0 ? parsePyretLoc(blk.tests[0].loc) : null;
+          if (firstLoc && firstLoc.source === 'interactions' && firstLoc.startLine < curStartLine) {
+            continue;
+          }
+          filteredBlocks.push(blk);
+          passed += blk.passed;
+          failed += blk.failed;
         }
-        appendOutputChild(chkDom);
+        if (filteredBlocks.length > 0) {
+          const chkDom = await renderCheckSummaryDOM(
+            res.rt,
+            { total: passed + failed, passed, failed, blocks: filteredBlocks },
+            lastAcceptedDefsSrc,
+            activeExtraSources,
+            src
+          );
+          if (myRunId !== activeRunId) {
+            return { ok: false, errors: ['Program stopped by user'] };
+          }
+          appendOutputChild(chkDom);
+        }
       }
       return { ok: true };
     } catch (err) {
+      await streamedRenderChain;
       if (myRunId !== activeRunId) {
         return { ok: false, errors: ['Program stopped by user'] };
       }
-      const isAbort = err && (err.name === 'AbortError' || err.isUserBreak === true);
+      const isAbort = Boolean(
+        err && (err.name === 'AbortError' || err.isUserBreak === true || err.tag === 'user-break')
+      );
+      if (!isAbort && err && err.loc && curStartLine > 1) {
+        const li = locObjToInfo(err.loc);
+        if (li && li.source === 'interactions' && li.startLine >= curStartLine) {
+          const adjStart = li.startLine - curStartLine + 1;
+          const adjEnd = Math.max(adjStart, li.endLine - curStartLine + 1);
+          err = Object.assign(Object.create(Object.getPrototypeOf(err)), err, {
+            loc: {
+              source: 'interactions',
+              startLine: adjStart,
+              startColumn: li.startCol,
+              endLine: adjEnd,
+              endColumn: li.endCol,
+            },
+          });
+        }
+      }
       const msg = isAbort ? 'Program stopped by user' : (err && err.message ? err.message : String(err));
-      appendOutputChild(renderErrorsDOM([msg], isAbort ? null : err, lastAcceptedDefsSrc, activeExtraSources));
+      appendOutputChild(renderErrorsDOM([msg], isAbort ? null : err, lastAcceptedDefsSrc, activeExtraSources, src));
       return { ok: false, errors: [msg] };
     } finally {
       if (myRunId === activeRunId) {
         setRunningUI(false);
         promptCM.refresh();
+        promptCM.focus();
       }
     }
   }
@@ -1638,16 +2469,45 @@ function bootStaticPyretCPO(deps) {
   };
 
   function finishBoot() {
+    const defsCM = getDefinitionsCM();
+    if (defsCM) {
+      installPasteAutoCorrect(defsCM);
+      const curKeys = (typeof defsCM.getOption === 'function' && defsCM.getOption('extraKeys')) || {};
+      const nextKeys = Object.assign({}, curKeys, {
+        'Shift-Enter': () => {
+          doEditorRun(defsCM.getValue(), false);
+        },
+        'Shift-Ctrl-Enter': () => {
+          doEditorRun(defsCM.getValue(), false);
+        },
+        'Ctrl-Enter': () => {
+          doEditorRun(defsCM.getValue(), false);
+        },
+        'Cmd-Enter': () => {
+          doEditorRun(defsCM.getValue(), false);
+        },
+      });
+      if (typeof defsCM.setOption === 'function') {
+        defsCM.setOption('extraKeys', nextKeys);
+      }
+    }
+
     if (window.$) {
       const $ = window.$;
       $('#select-run').on('click', function() {
-        if (runButton) runButton.text('Run');
+        if (runButton) {
+          savedRunButtonHtml = null;
+          runButton.text('Run');
+        }
         doEditorRun(CPO.editor.cm.getValue(), false);
         $('#runDropdown').attr('aria-expanded', 'false');
         $('#run-dropdown-content').attr('aria-hidden', 'true').hide();
       });
       $('#select-tc-run').on('click', function() {
-        if (runButton) runButton.text('Type-check and Run');
+        if (runButton) {
+          savedRunButtonHtml = null;
+          runButton.text('Run');
+        }
         doEditorRun(CPO.editor.cm.getValue(), false);
         $('#runDropdown').attr('aria-expanded', 'false');
         $('#run-dropdown-content').attr('aria-hidden', 'true').hide();
@@ -1656,9 +2516,176 @@ function bootStaticPyretCPO(deps) {
         runButton.on('click', function() {
           doEditorRun(CPO.editor.cm.getValue(), false);
         });
-        runButton.attr('disabled', false);
+        if (runButton[0]) runButton[0].disabled = false;
       }
-      if (runDropdown) runDropdown.attr('disabled', false);
+      if (runDropdown && runDropdown[0]) runDropdown[0].disabled = false;
+      if (stopLi) stopLi.addClass('disabled');
+
+      $(window).on('keyup', function(e) {
+        if (e.keyCode === 27) {
+          $('#help-keys').fadeOut(300);
+        }
+      });
+
+      $('#doc-close').on('click', function(e) {
+        $('#doc-containment').toggle();
+        e.stopImmediatePropagation();
+        e.preventDefault();
+      });
+
+      function updateFontSizeMenuText() {
+        const sz = parseFloat($('#main').css('font-size'));
+        if (!Number.isNaN(sz)) {
+          $('#font-label').text('Font size: ' + Math.round(sz));
+        }
+      }
+      function changeFont(e) {
+        const fontSize = parseInt($('#main').css('font-size'), 10);
+        if (Number.isNaN(fontSize)) return;
+        if ($(e.target).is('#font-plus')) {
+          if (fontSize < 32) $('#main').css('font-size', '+=2');
+          else if (fontSize < 55) $('#main').css('font-size', '+=4');
+        } else if ($(e.target).is('#font-minus')) {
+          if (fontSize > 32) $('#main').css('font-size', '-=4');
+          else if (fontSize > 10) $('#main').css('font-size', '-=2');
+        }
+        if (CPO.editor && typeof CPO.editor.refresh === 'function') CPO.editor.refresh();
+        replWidget.refresh();
+        updateFontSizeMenuText();
+      }
+      $('#font-plus').on('click', changeFont);
+      $('#font-minus').on('click', changeFont);
+      updateFontSizeMenuText();
+
+      const themeSelectEl = document.getElementById('theme-select');
+      if (themeSelectEl) {
+        let curTheme = themeSelectEl.value || 'default';
+        const themeSelect = $('#theme-select');
+        const applyTheme = (theme) => {
+          if (!theme) return;
+          themeSelect.val(theme);
+          $('body').removeClass(curTheme).addClass(theme);
+          curTheme = theme;
+        };
+        if (window.localSettings && typeof window.localSettings.getItem === 'function') {
+          const stored = window.localSettings.getItem('theme');
+          if (stored) curTheme = stored;
+        }
+        applyTheme(curTheme);
+        $('#theme').on('change', function(e) {
+          applyTheme(e.target.value);
+          if (window.localSettings && typeof window.localSettings.setItem === 'function') {
+            window.localSettings.setItem('theme', curTheme);
+          }
+        });
+        if (window.localSettings && typeof window.localSettings.change === 'function') {
+          window.localSettings.change('theme', function(_, newTheme) {
+            applyTheme(newTheme);
+          });
+        }
+      }
+
+      $('.notificationArea').on('click', function() {
+        $('.notificationArea span').fadeOut(1000);
+      });
+
+      let editorEvenSplit = true;
+      let rightResizePct = 50;
+      let leftResizePct = 50;
+      const setEditorSize = (leftPct, rightPct) => {
+        $('#REPL').css('width', rightPct + '%');
+        $('#REPL').css('left', leftPct + '%');
+        $('.replMain').css('width', leftPct + '%');
+        if (CPO.editor && typeof CPO.editor.refresh === 'function') CPO.editor.refresh();
+        replWidget.refresh();
+      };
+      const toggleEditorSize = () => {
+        if (editorEvenSplit) {
+          editorEvenSplit = false;
+          setEditorSize(leftResizePct, rightResizePct);
+        } else {
+          editorEvenSplit = true;
+          setEditorSize('50', '50');
+        }
+      };
+
+      if ($.fn && typeof $.fn.resizable === 'function' && $('#REPL').length && $('#handle').length) {
+        const replHeight = $('#REPL').height();
+        $('#REPL').resizable({
+          maxHeight: replHeight,
+          maxWidth: Math.max(200, window.innerWidth - 128),
+          minHeight: replHeight,
+          minWidth: 100,
+          handles: { w: '#handle' },
+        });
+        $('#REPL').on('resize', function(_event, ui) {
+          editorEvenSplit = false;
+          const leftWidth = window.innerWidth - ui.size.width;
+          $('.replMain').css('width', leftWidth + 'px');
+          if (CPO.editor && typeof CPO.editor.refresh === 'function') CPO.editor.refresh();
+          replWidget.refresh();
+        });
+        $('#REPL').on('resizestop', function(_event, ui) {
+          rightResizePct = (ui.size.width / window.innerWidth) * 100;
+          leftResizePct = 100 - rightResizePct;
+          setEditorSize(leftResizePct, rightResizePct);
+        });
+        $(window).on('resize', function() {
+          try {
+            $('#REPL').resizable('option', 'maxWidth', Math.max(200, window.innerWidth - 128));
+          } catch (_e) {}
+        });
+      }
+
+      $('#ctrl-question').on('click', function() {
+        $('#help-keys').fadeIn(100);
+      });
+
+      if (window.Mousetrap && typeof window.Mousetrap.bindGlobal === 'function') {
+        if (!window.PYRET_IS_EMBEDDED && typeof CPO.save === 'function') {
+          window.Mousetrap.bindGlobal('mod+s', function(e) {
+            CPO.save();
+            e.stopImmediatePropagation();
+            e.preventDefault();
+          });
+        }
+        window.Mousetrap.bindGlobal('ctrl+m', function(e) {
+          toggleEditorSize();
+          e.stopImmediatePropagation();
+          e.preventDefault();
+        });
+        window.Mousetrap.bindGlobal(['ctrl+enter', 'mod+enter', 'f7'], function(e) {
+          if (CPO.editor && CPO.editor.cm) {
+            doEditorRun(CPO.editor.cm.getValue(), false);
+          }
+          if (typeof CPO.autoSave === 'function') CPO.autoSave();
+          e.stopImmediatePropagation();
+          e.preventDefault();
+        });
+        window.Mousetrap.bindGlobal('f8', function(e) {
+          if (breakButtonEl) breakButtonEl.click();
+          e.stopImmediatePropagation();
+          e.preventDefault();
+        });
+        window.Mousetrap.bindGlobal('ctrl+shift+/', function(e) {
+          $('#help-keys').fadeIn(100);
+          e.stopImmediatePropagation();
+          e.preventDefault();
+        });
+        if (typeof CPO.cycleFocus === 'function') {
+          window.Mousetrap.bindGlobal('f6', function(e) {
+            CPO.cycleFocus();
+            e.stopImmediatePropagation();
+            e.preventDefault();
+          });
+          window.Mousetrap.bindGlobal('shift+f6', function(e) {
+            CPO.cycleFocus(true);
+            e.stopImmediatePropagation();
+            e.preventDefault();
+          });
+        }
+      }
+
       const loader = $('#loader');
       if (loader.length) {
         clearInterval(loader.data('intervalID'));

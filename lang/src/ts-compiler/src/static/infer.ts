@@ -8995,7 +8995,7 @@ function inferProgramWithSessionAttempt(
             handler: {
               tag: 'ilam',
               params: [ityStr, ityTop],
-              body: mkFailOut(eqExnMsg, 'exn:eq', eqExnLTop, eqExnRTop),
+              body: mkFailOut(eqExnMsg, `exn:eq:${formatCheckOpDisplay(op, false)}`, eqExnLTop, eqExnRTop),
               retTy: outTupleTy,
               loc,
             },
@@ -9077,7 +9077,7 @@ function inferProgramWithSessionAttempt(
             elems: [
               falseIr,
               mkStrConcat([mkStrLitAsStr('because clause failed: ', expr.l), cMsg], expr.l),
-              cOpTag,
+              mkStrConcat([mkStrLitAsStr('because-fail:', expr.l), cOpTag], expr.l),
               cLeft,
               cRight,
             ],
@@ -13557,50 +13557,65 @@ function inferProgramWithSessionAttempt(
       };
     }
     if (A.isSSpyBlock(expr)) {
-      const nothingIr: IExpr = { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: expr.l };
-      let seqIr: IExpr = nothingIr;
-      for (let i = expr.contents.length - 1; i >= 0; i--) {
-        const sf = expr.contents[i];
-        const { iexpr: vIr } = inferExpr(sf.value, ctx, scope, sf.l ? level : level);
-        const lineIr = mkStrConcat(
-          [
-            mkStrLitAsStr(`Spying ${sf.name}: `, sf.l),
-            { tag: 'iprim', prim: 'to-repr', paramTys: [tyTop], retTy: tyStr, args: [vIr], loc: sf.l },
-            mkStrLitAsStr('\n', sf.l),
-          ],
-          sf.l
-        );
-        const pIr: IExpr = {
-          tag: 'iprim',
-          prim: 'print-val',
-          paramTys: [tyTop],
-          retTy: tyNothing,
-          args: [lineIr],
-          loc: sf.l,
-        };
-        seqIr = { tag: 'iseq', first: pIr, second: seqIr, loc: sf.l };
-      }
+      let msgStrIr: IExpr = mkStrLitAsStr('', expr.l);
       if (expr.message) {
         const { iexpr: mIr } = inferExpr(expr.message, ctx, scope, level);
-        const hdrIr: IExpr = {
+        msgStrIr = {
+          tag: 'iprim',
+          prim: 'to-string',
+          paramTys: [tyTop],
+          retTy: tyStr,
+          args: [{ tag: 'iascribe', expr: mIr, targetTy: ityTop, loc: expr.l }],
+          loc: expr.l,
+        };
+      }
+      const itemTy = ityTuple([ityStr, ityStr, ityTop]);
+      const itemIrs: IExpr[] = [];
+      const itemTys: ITy[] = [];
+      for (let i = 0; i < expr.contents.length; i++) {
+        const sf = expr.contents[i];
+        const { iexpr: vIr } = inferExpr(sf.value, ctx, scope, level);
+        itemIrs.push({
+          tag: 'ituple',
+          elems: [
+            mkStrLitAsStr(sf.name, sf.l),
+            mkStrLitAsStr(formatCheckLocFull(sf.l), sf.l),
+            { tag: 'iascribe', expr: vIr, targetTy: ityTop, loc: sf.l },
+          ],
+          elemTys: [ityStr, ityStr, ityTop],
+          loc: sf.l,
+        });
+        itemTys.push(itemTy);
+      }
+      const itemsTupIr: IExpr = {
+        tag: 'ituple',
+        elems: itemIrs,
+        elemTys: itemTys,
+        loc: expr.l,
+      };
+      const itemsTupTy = ityTuple(itemTys);
+      const spyPayloadIr: IExpr = {
+        tag: 'iascribe',
+        expr: {
+          tag: 'ituple',
+          elems: [mkStrLitAsStr('__pyret_spy__', expr.l), msgStrIr, itemsTupIr],
+          elemTys: [ityStr, ityStr, itemsTupTy],
+          loc: expr.l,
+        },
+        targetTy: ityTop,
+        loc: expr.l,
+      };
+      return {
+        iexpr: {
           tag: 'iprim',
           prim: 'print-val',
           paramTys: [tyTop],
           retTy: tyNothing,
-          args: [
-            mkStrConcat(
-              [
-                { tag: 'iprim', prim: 'to-string', paramTys: [tyTop], retTy: tyStr, args: [mIr], loc: expr.l },
-                mkStrLitAsStr(':\n', expr.l),
-              ],
-              expr.l
-            ),
-          ],
+          args: [spyPayloadIr],
           loc: expr.l,
-        };
-        seqIr = { tag: 'iseq', first: hdrIr, second: seqIr, loc: expr.l };
-      }
-      return { iexpr: seqIr, ty: ityNothing };
+        },
+        ty: ityNothing,
+      };
     }
     if (A.isSCheck(expr)) {
       const title =
@@ -14114,18 +14129,36 @@ function inferProgramWithSessionAttempt(
           ty: ityBot,
         };
       }
-      case 'print': {
+      case 'print':
+      case 'display': {
         if (args.length !== 1) {
           throw new StaticTypeError(`Builtin '${name}' expects 1 argument, got ${args.length}`, loc);
         }
         const { iexpr: aIr, ty: aTy } = inferExpr(args[0], ctx, scope, level);
         const bvar0: IExpr = { tag: 'ibvar', idx: 0, ty: aTy, loc };
+        const printArg: IExpr =
+          entry.kind === 'display'
+            ? {
+                tag: 'iascribe',
+                expr: {
+                  tag: 'ituple',
+                  elems: [
+                    mkStrLitAsStr('__pyret_display__', loc),
+                    { tag: 'iascribe', expr: bvar0, targetTy: ityTop, loc },
+                  ],
+                  elemTys: [ityStr, ityTop],
+                  loc,
+                },
+                targetTy: ityTop,
+                loc,
+              }
+            : bvar0;
         const printPrim: IExpr = {
           tag: 'iprim',
           prim: 'print-val',
           paramTys: [tyTop],
           retTy: tyNothing,
-          args: [bvar0],
+          args: [printArg],
           loc,
         };
         return {
