@@ -26,15 +26,54 @@ const PAUSABLE_PRIMS: ReadonlySet<PrimName> = new Set<PrimName>([
   'within-rel-now3',
 ]);
 
+const PURE_NO_LOC_PRIMS: ReadonlySet<PrimName> = new Set<PrimName>([
+  'num-lt',
+  'num-le',
+  'num-gt',
+  'num-ge',
+  'str-equal',
+  'str-append',
+  'str-length',
+  'str-lt',
+  'str-le',
+  'str-gt',
+  'str-ge',
+  'bool-not',
+  'is-boolean',
+  'is-number',
+  'is-string',
+  'is-nothing',
+  'is-function',
+  'is-tuple',
+  'is-object',
+  'is-table',
+  'is-row',
+  'is-raw-array',
+  'is-ref',
+]);
+
 export interface CodegenOptions {
   readonly exportVar?: string;
 }
 
+interface EnvSlot {
+  readonly sym: string;
+  readonly refKind?: 'unboxed' | 'init-ref';
+  readonly flatArity?: number;
+  readonly isSelfTarget?: boolean;
+}
+
+type SelfTarget =
+  | { readonly kind: 'gvar'; readonly defIdx: number; readonly arity: number }
+  | { readonly kind: 'self-bvar'; readonly sym: string; readonly arity: number };
+
 type Stmt =
   | { readonly tag: 'loc'; readonly locStr: string }
   | { readonly tag: 'assign'; readonly lhs: string; readonly rhs: string }
+  | { readonly tag: 'expr'; readonly code: string }
   | { readonly tag: 'letrec-init'; readonly slots: readonly string[]; readonly factoryCall: string }
   | { readonly tag: 'call'; readonly lhs: string; readonly callExpr: string; readonly resumePc: number; readonly callLoc?: string }
+  | { readonly tag: 'tail-self-call'; readonly tmpVars: readonly string[]; readonly callLoc?: string }
   | { readonly tag: 'branch'; readonly cond: string; readonly thenPc: number; readonly elsePc: number }
   | { readonly tag: 'cases-switch'; readonly scrutVar: string; readonly cases: readonly { readonly varIdx: number; readonly pc: number }[]; readonly defaultPc: number }
   | { readonly tag: 'jump'; readonly pc: number }
@@ -59,17 +98,38 @@ function cleanFnName(raw?: string): string | undefined {
   return raw;
 }
 
-function canSuspend(root: Expr): boolean {
+function unwrapErased(e0: Expr): Expr {
+  let cur = e0;
+  for (;;) {
+    if (
+      cur.tag === 'sub' ||
+      cur.tag === 'ty-app' ||
+      cur.tag === 'key-app' ||
+      cur.tag === 'row-app' ||
+      cur.tag === 'fold' ||
+      cur.tag === 'unfold'
+    ) {
+      cur = cur.expr;
+      continue;
+    }
+    if (cur.tag === 'ty-lam' || cur.tag === 'key-lam' || cur.tag === 'row-lam') {
+      cur = cur.body;
+      continue;
+    }
+    return cur;
+  }
+}
+
+function referencesGvarFrom(root: Expr, minIdx: number): boolean {
   const stack: Expr[] = [root];
   while (stack.length > 0) {
     const e = stack.pop()!;
     switch (e.tag) {
-      case 'bvar':
       case 'gvar':
+        if (e.idx >= minIdx) return true;
+        break;
+      case 'bvar':
       case 'lit':
-      case 'lam':
-      case 'rec-lam':
-      case 'meth-val':
       case 'ref-val':
       case 'arr-val':
       case 'alloc-uninit':
@@ -77,7 +137,15 @@ function canSuspend(root: Expr): boolean {
       case 'ty-lam':
       case 'key-lam':
       case 'row-lam':
+      case 'lam':
+      case 'meth-val':
+        stack.push(e.body);
+        break;
+      case 'rec-lam':
+        for (const b of e.bodies) stack.push(b);
+        break;
       case 'letrec':
+        for (const b of e.bodies) stack.push(b);
         stack.push(e.body);
         break;
       case 'sub':
@@ -207,12 +275,430 @@ function canSuspend(root: Expr): boolean {
         stack.push(e.cond, e.thenBranch, e.elseBranch);
         break;
       case 'prim':
-        if (PAUSABLE_PRIMS.has(e.prim)) return true;
         for (const a of e.args) stack.push(a);
         break;
       case 'try-catch':
+        stack.push(e.body, e.handler);
+        break;
       case 'app':
+        stack.push(e.fn);
+        for (const a of e.args) stack.push(a);
+        break;
+    }
+  }
+  return false;
+}
+
+function inferExprFlatLamArity(
+  e0: Expr,
+  envFlat: readonly (number | undefined)[],
+  knownFlatGvars: ReadonlyMap<number, number>
+): number | undefined {
+  const u = unwrapErased(e0);
+  if (u.tag === 'gvar') {
+    return knownFlatGvars.get(u.idx);
+  }
+  if (u.tag === 'bvar') {
+    return envFlat[u.idx];
+  }
+  return undefined;
+}
+
+function hasDeepInlineControl(root: Expr, limit: number): boolean {
+  const stack: { e: Expr; depth: number }[] = [{ e: root, depth: 0 }];
+  while (stack.length > 0) {
+    const { e, depth } = stack.pop()!;
+    if (depth > limit) return true;
+    switch (e.tag) {
+      case 'bvar':
+      case 'gvar':
+      case 'lit':
+      case 'lam':
+      case 'rec-lam':
+      case 'meth-val':
+      case 'ref-val':
+      case 'arr-val':
+      case 'alloc-uninit':
+        break;
+      case 'ty-lam':
+      case 'key-lam':
+      case 'row-lam':
+      case 'letrec':
+        stack.push({ e: e.body, depth });
+        break;
+      case 'sub':
+      case 'ty-app':
+      case 'key-app':
+      case 'row-app':
+      case 'fold':
+      case 'unfold':
+      case 'get-field':
+      case 'is-adt':
+      case 'is-variant':
+      case 'raise':
+        stack.push({ e: e.expr, depth });
+        break;
+      case 'tuple':
+      case 'raw-array-lit':
+        for (const el of e.elems) stack.push({ e: el, depth });
+        break;
+      case 'tuple-get':
+        stack.push({ e: e.tup, depth });
+        break;
+      case 'record':
+      case 'row-lit':
+        for (const f of e.fields) stack.push({ e: f.expr, depth });
+        break;
+      case 'rec-extend':
+        stack.push({ e: e.base, depth });
+        for (const f of e.updates) stack.push({ e: f.expr, depth });
+        break;
+      case 'row-lit1':
+        stack.push({ e: e.col, depth }, { e: e.val, depth });
+        break;
+      case 'row-get':
+      case 'row-has':
+        stack.push({ e: e.row, depth }, { e: e.col, depth });
+        break;
+      case 'row-col-count':
+      case 'table-empty-from-row':
+        stack.push({ e: e.row, depth });
+        break;
+      case 'row-col-name-n':
+        stack.push({ e: e.row, depth }, { e: e.idx, depth });
+        break;
+      case 'table-lit':
+        for (const r of e.rows) {
+          for (const c of r) stack.push({ e: c, depth });
+        }
+        break;
+      case 'table-empty1':
+        stack.push({ e: e.col, depth });
+        break;
+      case 'table-len':
+      case 'table-col-count':
+      case 'table-empty':
+        stack.push({ e: e.tbl, depth });
+        break;
+      case 'table-col-name-n':
+      case 'table-row-n':
+        stack.push({ e: e.tbl, depth }, { e: e.idx, depth });
+        break;
+      case 'table-cell':
+        stack.push({ e: e.tbl, depth }, { e: e.rowIdx, depth }, { e: e.col, depth });
+        break;
+      case 'table-cell-index':
+        stack.push({ e: e.tbl, depth }, { e: e.rowIdx, depth }, { e: e.colIdx, depth });
+        break;
+      case 'table-row':
+        stack.push({ e: e.tbl, depth });
+        for (const a of e.args) stack.push({ e: a, depth });
+        break;
+      case 'table-add-row':
+        stack.push({ e: e.tbl, depth }, { e: e.row, depth });
+        break;
+      case 'table-stack':
+      case 'table-hconcat':
+        stack.push({ e: e.t1, depth }, { e: e.t2, depth });
+        break;
+      case 'table-replace-col':
+        stack.push({ e: e.tbl, depth }, { e: e.col, depth }, { e: e.valsTbl, depth });
+        break;
+      case 'table-drop':
+        stack.push({ e: e.tbl, depth }, { e: e.col, depth });
+        break;
+      case 'table-rename':
+        stack.push({ e: e.tbl, depth }, { e: e.oldCol, depth }, { e: e.newCol, depth });
+        break;
+      case 'table-select':
+        stack.push({ e: e.tbl, depth });
+        for (const c of e.cols) stack.push({ e: c, depth });
+        break;
+      case 'alloc-ref':
+        stack.push({ e: e.init, depth });
+        break;
+      case 'deref':
+        stack.push({ e: e.refExpr, depth });
+        break;
+      case 'set-ref':
+        stack.push({ e: e.refExpr, depth }, { e: e.val, depth });
+        break;
+      case 'raw-array-of':
+        stack.push({ e: e.init, depth }, { e: e.count, depth });
+        break;
+      case 'raw-array-get':
+        stack.push({ e: e.arr, depth }, { e: e.idx, depth });
+        break;
+      case 'raw-array-set':
+        stack.push({ e: e.arr, depth }, { e: e.idx, depth }, { e: e.val, depth });
+        break;
+      case 'raw-array-len':
+        stack.push({ e: e.arr, depth });
+        break;
+      case 'adt-ctor':
+      case 'prim':
+        for (const a of e.args) stack.push({ e: a, depth });
+        break;
+      case 'cases':
+        stack.push({ e: e.scrut, depth });
+        for (const b of e.branches) stack.push({ e: b.body, depth: depth + 1 });
+        if (e.elseBranch !== undefined) stack.push({ e: e.elseBranch, depth: depth + 1 });
+        break;
+      case 'let':
+        stack.push({ e: e.val, depth }, { e: e.body, depth });
+        break;
+      case 'seq':
+        stack.push({ e: e.first, depth }, { e: e.second, depth });
+        break;
+      case 'if':
+        stack.push(
+          { e: e.cond, depth },
+          { e: e.thenBranch, depth: depth + 1 },
+          { e: e.elseBranch, depth: depth + 1 }
+        );
+        break;
+      case 'try-catch':
+        stack.push({ e: e.body, depth }, { e: e.handler, depth });
+        break;
+      case 'app':
+        stack.push({ e: e.fn, depth });
+        for (const a of e.args) stack.push({ e: a, depth });
+        break;
+    }
+  }
+  return false;
+}
+
+function canSuspendExpr(
+  root: Expr,
+  initEnvFlat: readonly (number | undefined)[],
+  adts: readonly AdtDecl[],
+  knownFlatGvars: ReadonlyMap<number, number>,
+  selfTarget?: SelfTarget,
+  initTailPos: boolean = false
+): boolean {
+  const stack: { e: Expr; envFlat: readonly (number | undefined)[]; tail: boolean }[] = [
+    { e: root, envFlat: initEnvFlat, tail: initTailPos },
+  ];
+  while (stack.length > 0) {
+    const { e, envFlat, tail } = stack.pop()!;
+    switch (e.tag) {
+      case 'bvar':
+      case 'gvar':
+      case 'lit':
+      case 'lam':
+      case 'rec-lam':
+      case 'meth-val':
+      case 'ref-val':
+      case 'arr-val':
+      case 'alloc-uninit':
+        break;
+      case 'ty-lam':
+      case 'key-lam':
+      case 'row-lam':
+        stack.push({ e: e.body, envFlat, tail });
+        break;
+      case 'letrec': {
+        const innerEnv = [...new Array<number | undefined>(e.sigs.length).fill(undefined), ...envFlat];
+        stack.push({ e: e.body, envFlat: innerEnv, tail });
+        break;
+      }
+      case 'sub':
+      case 'ty-app':
+      case 'key-app':
+      case 'row-app':
+      case 'fold':
+      case 'unfold':
+        stack.push({ e: e.expr, envFlat, tail });
+        break;
+      case 'get-field':
+      case 'is-adt':
+      case 'is-variant':
+      case 'raise':
+        stack.push({ e: e.expr, envFlat, tail: false });
+        break;
+      case 'tuple':
+      case 'raw-array-lit':
+        for (const el of e.elems) stack.push({ e: el, envFlat, tail: false });
+        break;
+      case 'tuple-get':
+        stack.push({ e: e.tup, envFlat, tail: false });
+        break;
+      case 'record':
+      case 'row-lit':
+        for (const f of e.fields) stack.push({ e: f.expr, envFlat, tail: false });
+        break;
+      case 'rec-extend':
+        stack.push({ e: e.base, envFlat, tail: false });
+        for (const f of e.updates) stack.push({ e: f.expr, envFlat, tail: false });
+        break;
+      case 'row-lit1':
+        stack.push({ e: e.col, envFlat, tail: false }, { e: e.val, envFlat, tail: false });
+        break;
+      case 'row-get':
+      case 'row-has':
+        stack.push({ e: e.row, envFlat, tail: false }, { e: e.col, envFlat, tail: false });
+        break;
+      case 'row-col-count':
+      case 'table-empty-from-row':
+        stack.push({ e: e.row, envFlat, tail: false });
+        break;
+      case 'row-col-name-n':
+        stack.push({ e: e.row, envFlat, tail: false }, { e: e.idx, envFlat, tail: false });
+        break;
+      case 'table-lit':
+        for (const r of e.rows) {
+          for (const c of r) stack.push({ e: c, envFlat, tail: false });
+        }
+        break;
+      case 'table-empty1':
+        stack.push({ e: e.col, envFlat, tail: false });
+        break;
+      case 'table-len':
+      case 'table-col-count':
+      case 'table-empty':
+        stack.push({ e: e.tbl, envFlat, tail: false });
+        break;
+      case 'table-col-name-n':
+      case 'table-row-n':
+        stack.push({ e: e.tbl, envFlat, tail: false }, { e: e.idx, envFlat, tail: false });
+        break;
+      case 'table-cell':
+        stack.push(
+          { e: e.tbl, envFlat, tail: false },
+          { e: e.rowIdx, envFlat, tail: false },
+          { e: e.col, envFlat, tail: false }
+        );
+        break;
+      case 'table-cell-index':
+        stack.push(
+          { e: e.tbl, envFlat, tail: false },
+          { e: e.rowIdx, envFlat, tail: false },
+          { e: e.colIdx, envFlat, tail: false }
+        );
+        break;
+      case 'table-row':
+        stack.push({ e: e.tbl, envFlat, tail: false });
+        for (const a of e.args) stack.push({ e: a, envFlat, tail: false });
+        break;
+      case 'table-add-row':
+        stack.push({ e: e.tbl, envFlat, tail: false }, { e: e.row, envFlat, tail: false });
+        break;
+      case 'table-stack':
+      case 'table-hconcat':
+        stack.push({ e: e.t1, envFlat, tail: false }, { e: e.t2, envFlat, tail: false });
+        break;
+      case 'table-replace-col':
+        stack.push(
+          { e: e.tbl, envFlat, tail: false },
+          { e: e.col, envFlat, tail: false },
+          { e: e.valsTbl, envFlat, tail: false }
+        );
+        break;
+      case 'table-drop':
+        stack.push({ e: e.tbl, envFlat, tail: false }, { e: e.col, envFlat, tail: false });
+        break;
+      case 'table-rename':
+        stack.push(
+          { e: e.tbl, envFlat, tail: false },
+          { e: e.oldCol, envFlat, tail: false },
+          { e: e.newCol, envFlat, tail: false }
+        );
+        break;
+      case 'table-select':
+        stack.push({ e: e.tbl, envFlat, tail: false });
+        for (const c of e.cols) stack.push({ e: c, envFlat, tail: false });
+        break;
+      case 'alloc-ref':
+        stack.push({ e: e.init, envFlat, tail: false });
+        break;
+      case 'deref':
+        stack.push({ e: e.refExpr, envFlat, tail: false });
+        break;
+      case 'set-ref':
+        stack.push({ e: e.refExpr, envFlat, tail: false }, { e: e.val, envFlat, tail: false });
+        break;
+      case 'raw-array-of':
+        stack.push({ e: e.init, envFlat, tail: false }, { e: e.count, envFlat, tail: false });
+        break;
+      case 'raw-array-get':
+        stack.push({ e: e.arr, envFlat, tail: false }, { e: e.idx, envFlat, tail: false });
+        break;
+      case 'raw-array-set':
+        stack.push(
+          { e: e.arr, envFlat, tail: false },
+          { e: e.idx, envFlat, tail: false },
+          { e: e.val, envFlat, tail: false }
+        );
+        break;
+      case 'raw-array-len':
+        stack.push({ e: e.arr, envFlat, tail: false });
+        break;
+      case 'adt-ctor':
+        for (const a of e.args) stack.push({ e: a, envFlat, tail: false });
+        break;
+      case 'cases':
+        stack.push({ e: e.scrut, envFlat, tail: false });
+        for (const b of e.branches) {
+          const fCount = adts[e.adtId]?.variants[b.varIdx]?.fields.length ?? 0;
+          const bEnv = fCount > 0 ? [...new Array<number | undefined>(fCount).fill(undefined), ...envFlat] : envFlat;
+          stack.push({ e: b.body, envFlat: bEnv, tail });
+        }
+        if (e.elseBranch !== undefined) {
+          stack.push({ e: e.elseBranch, envFlat, tail });
+        }
+        break;
+      case 'let': {
+        stack.push({ e: e.val, envFlat, tail: false });
+        const vFlat = inferExprFlatLamArity(e.val, envFlat, knownFlatGvars);
+        stack.push({ e: e.body, envFlat: [vFlat, ...envFlat], tail });
+        break;
+      }
+      case 'seq':
+        stack.push({ e: e.first, envFlat, tail: false }, { e: e.second, envFlat, tail });
+        break;
+      case 'if':
+        stack.push(
+          { e: e.cond, envFlat, tail: false },
+          { e: e.thenBranch, envFlat, tail },
+          { e: e.elseBranch, envFlat, tail }
+        );
+        break;
+      case 'prim':
+        if (PAUSABLE_PRIMS.has(e.prim)) return true;
+        for (const a of e.args) stack.push({ e: a, envFlat, tail: false });
+        break;
+      case 'try-catch':
         return true;
+      case 'app': {
+        const uFn = unwrapErased(e.fn);
+        if (uFn.tag === 'lam' && uFn.params.length === e.args.length) {
+          const argFlats = e.args.map((a) => inferExprFlatLamArity(a, envFlat, knownFlatGvars));
+          for (const a of e.args) stack.push({ e: a, envFlat, tail: false });
+          stack.push({ e: uFn.body, envFlat: [...argFlats, ...envFlat], tail });
+          break;
+        }
+        if (uFn.tag === 'gvar' && knownFlatGvars.get(uFn.idx) === e.args.length) {
+          for (const a of e.args) stack.push({ e: a, envFlat, tail: false });
+          break;
+        }
+        if (uFn.tag === 'bvar' && envFlat[uFn.idx] === e.args.length) {
+          for (const a of e.args) stack.push({ e: a, envFlat, tail: false });
+          break;
+        }
+        if (
+          tail &&
+          selfTarget !== undefined &&
+          selfTarget.kind === 'gvar' &&
+          uFn.tag === 'gvar' &&
+          uFn.idx === selfTarget.defIdx &&
+          e.args.length === selfTarget.arity
+        ) {
+          for (const a of e.args) stack.push({ e: a, envFlat, tail: false });
+          break;
+        }
+        return true;
+      }
     }
   }
   return false;
@@ -405,7 +891,251 @@ function collectFreeBvars(root: Expr, initDepth: number, adts: readonly AdtDecl[
   }
 }
 
-function createCodegenContext(adts: readonly AdtDecl[]) {
+function classifyLocalRef(body: Expr, adts: readonly AdtDecl[]): 'unboxed' | 'init-ref' {
+  const stack: { e: Expr; depth: number }[] = [{ e: body, depth: 0 }];
+  while (stack.length > 0) {
+    const { e, depth } = stack.pop()!;
+    switch (e.tag) {
+      case 'bvar':
+        if (e.idx === depth) return 'init-ref';
+        break;
+      case 'gvar':
+      case 'lit':
+      case 'ref-val':
+      case 'arr-val':
+      case 'alloc-uninit':
+        break;
+      case 'deref': {
+        const uRef = unwrapErased(e.refExpr);
+        if (uRef.tag === 'bvar' && uRef.idx === depth) {
+          break;
+        }
+        stack.push({ e: e.refExpr, depth });
+        break;
+      }
+      case 'set-ref': {
+        stack.push({ e: e.val, depth });
+        const uRef = unwrapErased(e.refExpr);
+        if (uRef.tag === 'bvar' && uRef.idx === depth) {
+          break;
+        }
+        stack.push({ e: e.refExpr, depth });
+        break;
+      }
+      case 'lam': {
+        const free = new Set<number>();
+        collectFreeBvars(e.body, e.params.length, adts, free);
+        if (free.has(depth)) return 'init-ref';
+        break;
+      }
+      case 'meth-val': {
+        const free = new Set<number>();
+        collectFreeBvars(e.body, e.params.length + 1, adts, free);
+        if (free.has(depth)) return 'init-ref';
+        break;
+      }
+      case 'rec-lam': {
+        const k = e.sigs.length;
+        const free = new Set<number>();
+        for (let j = 0; j < k; j++) {
+          collectFreeBvars(e.bodies[j], e.sigs[j].params.length + k, adts, free);
+        }
+        if (free.has(depth)) return 'init-ref';
+        break;
+      }
+      case 'letrec': {
+        const k = e.sigs.length;
+        const free = new Set<number>();
+        for (let j = 0; j < k; j++) {
+          collectFreeBvars(e.bodies[j], e.sigs[j].params.length + k, adts, free);
+        }
+        if (free.has(depth)) return 'init-ref';
+        stack.push({ e: e.body, depth: depth + k });
+        break;
+      }
+      case 'ty-lam':
+      case 'key-lam':
+      case 'row-lam':
+        stack.push({ e: e.body, depth });
+        break;
+      case 'sub':
+      case 'ty-app':
+      case 'key-app':
+      case 'row-app':
+      case 'fold':
+      case 'unfold':
+      case 'get-field':
+      case 'is-adt':
+      case 'is-variant':
+      case 'raise':
+        stack.push({ e: e.expr, depth });
+        break;
+      case 'tuple':
+      case 'raw-array-lit':
+        for (const el of e.elems) stack.push({ e: el, depth });
+        break;
+      case 'tuple-get':
+        stack.push({ e: e.tup, depth });
+        break;
+      case 'record':
+      case 'row-lit':
+        for (const f of e.fields) stack.push({ e: f.expr, depth });
+        break;
+      case 'rec-extend':
+        stack.push({ e: e.base, depth });
+        for (const f of e.updates) stack.push({ e: f.expr, depth });
+        break;
+      case 'row-lit1':
+        stack.push({ e: e.col, depth }, { e: e.val, depth });
+        break;
+      case 'row-get':
+      case 'row-has':
+        stack.push({ e: e.row, depth }, { e: e.col, depth });
+        break;
+      case 'row-col-count':
+      case 'table-empty-from-row':
+        stack.push({ e: e.row, depth });
+        break;
+      case 'row-col-name-n':
+        stack.push({ e: e.row, depth }, { e: e.idx, depth });
+        break;
+      case 'table-lit':
+        for (const r of e.rows) {
+          for (const c of r) stack.push({ e: c, depth });
+        }
+        break;
+      case 'table-empty1':
+        stack.push({ e: e.col, depth });
+        break;
+      case 'table-len':
+      case 'table-col-count':
+      case 'table-empty':
+        stack.push({ e: e.tbl, depth });
+        break;
+      case 'table-col-name-n':
+      case 'table-row-n':
+        stack.push({ e: e.tbl, depth }, { e: e.idx, depth });
+        break;
+      case 'table-cell':
+        stack.push({ e: e.tbl, depth }, { e: e.rowIdx, depth }, { e: e.col, depth });
+        break;
+      case 'table-cell-index':
+        stack.push({ e: e.tbl, depth }, { e: e.rowIdx, depth }, { e: e.colIdx, depth });
+        break;
+      case 'table-row':
+        stack.push({ e: e.tbl, depth });
+        for (const a of e.args) stack.push({ e: a, depth });
+        break;
+      case 'table-add-row':
+        stack.push({ e: e.tbl, depth }, { e: e.row, depth });
+        break;
+      case 'table-stack':
+      case 'table-hconcat':
+        stack.push({ e: e.t1, depth }, { e: e.t2, depth });
+        break;
+      case 'table-replace-col':
+        stack.push({ e: e.tbl, depth }, { e: e.col, depth }, { e: e.valsTbl, depth });
+        break;
+      case 'table-drop':
+        stack.push({ e: e.tbl, depth }, { e: e.col, depth });
+        break;
+      case 'table-rename':
+        stack.push({ e: e.tbl, depth }, { e: e.oldCol, depth }, { e: e.newCol, depth });
+        break;
+      case 'table-select':
+        stack.push({ e: e.tbl, depth });
+        for (const c of e.cols) stack.push({ e: c, depth });
+        break;
+      case 'alloc-ref':
+        stack.push({ e: e.init, depth });
+        break;
+      case 'raw-array-of':
+        stack.push({ e: e.init, depth }, { e: e.count, depth });
+        break;
+      case 'raw-array-get':
+        stack.push({ e: e.arr, depth }, { e: e.idx, depth });
+        break;
+      case 'raw-array-set':
+        stack.push({ e: e.arr, depth }, { e: e.idx, depth }, { e: e.val, depth });
+        break;
+      case 'raw-array-len':
+        stack.push({ e: e.arr, depth });
+        break;
+      case 'adt-ctor':
+        for (const a of e.args) stack.push({ e: a, depth });
+        break;
+      case 'cases':
+        stack.push({ e: e.scrut, depth });
+        for (const br of e.branches) {
+          const fCount = adts[e.adtId].variants[br.varIdx].fields.length;
+          stack.push({ e: br.body, depth: depth + fCount });
+        }
+        if (e.elseBranch) {
+          stack.push({ e: e.elseBranch, depth });
+        }
+        break;
+      case 'seq':
+        stack.push({ e: e.first, depth }, { e: e.second, depth });
+        break;
+      case 'try-catch':
+        stack.push({ e: e.body, depth }, { e: e.handler, depth });
+        break;
+      case 'if':
+        stack.push({ e: e.cond, depth }, { e: e.thenBranch, depth }, { e: e.elseBranch, depth });
+        break;
+      case 'prim':
+        for (const a of e.args) stack.push({ e: a, depth });
+        break;
+      case 'app':
+        stack.push({ e: e.fn, depth });
+        for (const a of e.args) stack.push({ e: a, depth });
+        break;
+      case 'let':
+        stack.push({ e: e.val, depth }, { e: e.body, depth: depth + 1 });
+        break;
+    }
+  }
+  return 'unboxed';
+}
+
+function renderPrimRhs(prim: PrimName, argAtoms: readonly string[]): string {
+  switch (prim) {
+    case 'num-add':
+      return `$rt.numAdd(${argAtoms[0]}, ${argAtoms[1]})`;
+    case 'num-sub':
+      return `$rt.numSub(${argAtoms[0]}, ${argAtoms[1]})`;
+    case 'num-mul':
+      return `$rt.numMul(${argAtoms[0]}, ${argAtoms[1]})`;
+    case 'num-div':
+      return `$rt.numDiv(${argAtoms[0]}, ${argAtoms[1]})`;
+    case 'num-lt':
+      return `$rt.numLt(${argAtoms[0]}, ${argAtoms[1]})`;
+    case 'num-le':
+      return `$rt.numLe(${argAtoms[0]}, ${argAtoms[1]})`;
+    case 'num-gt':
+      return `$rt.numGt(${argAtoms[0]}, ${argAtoms[1]})`;
+    case 'num-ge':
+      return `$rt.numGe(${argAtoms[0]}, ${argAtoms[1]})`;
+    case 'str-equal':
+      return `(${argAtoms[0]} === ${argAtoms[1]})`;
+    case 'str-append':
+      return `(${argAtoms[0]} + ${argAtoms[1]})`;
+    case 'str-length':
+      return `${argAtoms[0]}.length`;
+    case 'bool-not':
+      return `(!${argAtoms[0]})`;
+    case 'is-boolean':
+      return `(typeof ${argAtoms[0]} === "boolean")`;
+    case 'is-string':
+      return `(typeof ${argAtoms[0]} === "string")`;
+    case 'is-nothing':
+      return `(${argAtoms[0]} === $NOTHING)`;
+    default:
+      return `$prims[${escapeJsString(prim)}](${argAtoms.join(', ')})`;
+  }
+}
+
+function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<number, number>) {
   const hoistedDecls: string[] = [];
   const litInits: string[] = [];
   const litMap = new Map<string, string>();
@@ -438,25 +1168,31 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
     baseName: string,
     paramCount: number,
     body: Expr,
-    baseEnv: readonly string[]
-  ): { entryName: string; resumeName: string; code: string } {
+    baseEnv: readonly EnvSlot[],
+    unitOpts?: { readonly allowFlat?: boolean; readonly selfTarget?: SelfTarget }
+  ): { entryName: string; resumeName: string; code: string; isFlat: boolean } {
     const entryName = baseName;
     const resumeName = `${baseName}_r`;
     const execName = `${baseName}_e`;
+    const selfTarget = unitOpts?.selfTarget;
 
     let localCount = paramCount;
     const allocLocal = (): string => `l${localCount++}`;
 
     const paramVars: string[] = [];
+    const paramSlots: EnvSlot[] = [];
     for (let i = 0; i < paramCount; i++) {
-      paramVars.push(`l${i}`);
+      const pv = `l${i}`;
+      paramVars.push(pv);
+      paramSlots.push({ sym: pv });
     }
-    const fullEnv = [...paramVars, ...baseEnv];
+    const fullEnv: EnvSlot[] = [...paramSlots, ...baseEnv];
 
     const blocks: Stmt[][] = [[]];
     let curBlock = 0;
     let hasCalls = false;
     let hasJumps = false;
+    let hasTailSelfCall = false;
 
     function newBlock(): number {
       const idx = blocks.length;
@@ -464,14 +1200,28 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
       return idx;
     }
 
-    function emitTo(target: Stmt[], s: Stmt): void {
-      target.push(s);
+    function matchesSelfCall(fnExpr: Expr, arity: number, env: readonly EnvSlot[]): boolean {
+      if (selfTarget === undefined || arity !== selfTarget.arity) return false;
+      const u = unwrapErased(fnExpr);
+      if (selfTarget.kind === 'gvar') {
+        return u.tag === 'gvar' && u.idx === selfTarget.defIdx;
+      }
+      if (u.tag === 'bvar') {
+        const sl = env[u.idx];
+        return Boolean(sl && sl.isSelfTarget && sl.sym === selfTarget.sym);
+      }
+      return false;
     }
 
-    function lowerInto(e: Expr, env: readonly string[], inlineBuf?: Stmt[]): string {
+    function lowerInto(
+      e: Expr,
+      env: readonly EnvSlot[],
+      inlineBuf?: Stmt[],
+      inTailPos: boolean = false
+    ): string {
       const push = (s: Stmt): void => {
         if (inlineBuf !== undefined) {
-          emitTo(inlineBuf, s);
+          inlineBuf.push(s);
         } else {
           blocks[curBlock].push(s);
         }
@@ -484,6 +1234,8 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
         }
       };
 
+      const envFlatFlags = (): (number | undefined)[] => env.map((x) => x.flatArity);
+
       switch (e.tag) {
         case 'sub':
         case 'ty-app':
@@ -491,13 +1243,13 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
         case 'row-app':
         case 'fold':
         case 'unfold':
-          return lowerInto(e.expr, env, inlineBuf);
+          return lowerInto(e.expr, env, inlineBuf, inTailPos);
         case 'ty-lam':
         case 'key-lam':
         case 'row-lam':
-          return lowerInto(e.body, env, inlineBuf);
+          return lowerInto(e.body, env, inlineBuf, inTailPos);
         case 'bvar':
-          return env[e.idx];
+          return env[e.idx].sym;
         case 'gvar':
           return `$defs[${e.idx}]`;
         case 'lit': {
@@ -513,9 +1265,9 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
           }
         }
         case 'lam': {
-          const factoryExpr = compileLamFactory(e.params.length, e.body, env);
+          const factoryRes = compileLamFactory(e.params.length, e.body, env);
           const slot = allocLocal();
-          push({ tag: 'assign', lhs: slot, rhs: factoryExpr });
+          push({ tag: 'assign', lhs: slot, rhs: factoryRes.expr });
           return slot;
         }
         case 'meth-val': {
@@ -533,12 +1285,15 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
         case 'letrec': {
           const k = e.sigs.length;
           const groupExpr = compileRecGroupFactory(e.sigs, e.bodies, env);
-          const fnSlots: string[] = [];
+          const fnVars: string[] = [];
+          const fnSlots: EnvSlot[] = [];
           for (let j = 0; j < k; j++) {
-            fnSlots.push(allocLocal());
+            const v = allocLocal();
+            fnVars.push(v);
+            fnSlots.push({ sym: v });
           }
-          push({ tag: 'letrec-init', slots: fnSlots, factoryCall: groupExpr });
-          return lowerInto(e.body, [...fnSlots, ...env], inlineBuf);
+          push({ tag: 'letrec-init', slots: fnVars, factoryCall: groupExpr });
+          return lowerInto(e.body, [...fnSlots, ...env], inlineBuf, inTailPos);
         }
         case 'tuple': {
           const elemAtoms = e.elems.map((el) => lowerInto(el, env, inlineBuf));
@@ -773,6 +1528,18 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
           return slot;
         }
         case 'deref': {
+          const uRef = unwrapErased(e.refExpr);
+          if (uRef.tag === 'bvar') {
+            const sl = env[uRef.idx];
+            if (sl.refKind === 'unboxed') {
+              return sl.sym;
+            }
+            if (sl.refKind === 'init-ref') {
+              const slot = allocLocal();
+              push({ tag: 'assign', lhs: slot, rhs: `${sl.sym}.val` });
+              return slot;
+            }
+          }
           const rAtom = lowerInto(e.refExpr, env, inlineBuf);
           const slot = allocLocal();
           pushLoc(e.loc);
@@ -780,6 +1547,20 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
           return slot;
         }
         case 'set-ref': {
+          const uRef = unwrapErased(e.refExpr);
+          if (uRef.tag === 'bvar') {
+            const sl = env[uRef.idx];
+            if (sl.refKind === 'unboxed') {
+              const vAtom = lowerInto(e.val, env, inlineBuf);
+              push({ tag: 'assign', lhs: sl.sym, rhs: vAtom });
+              return '$NOTHING';
+            }
+            if (sl.refKind === 'init-ref') {
+              const vAtom = lowerInto(e.val, env, inlineBuf);
+              push({ tag: 'expr', code: `${sl.sym}.val = ${vAtom};` });
+              return '$NOTHING';
+            }
+          }
           const rAtom = lowerInto(e.refExpr, env, inlineBuf);
           const vAtom = lowerInto(e.val, env, inlineBuf);
           const slot = allocLocal();
@@ -834,11 +1615,21 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
           }
           const argAtoms = e.args.map((a) => lowerInto(a, env, inlineBuf));
           const slot = allocLocal();
-          push({
-            tag: 'assign',
-            lhs: slot,
-            rhs: `$rt.mkAdt(${e.adtId}, ${e.varIdx}, [${argAtoms.join(', ')}], $adts)`,
-          });
+          const ar = argAtoms.length;
+          if (ar >= 1 && ar <= 4) {
+            const vName = escapeJsString(adts[e.adtId]?.variants[e.varIdx]?.name ?? `variant_${e.varIdx}`);
+            push({
+              tag: 'assign',
+              lhs: slot,
+              rhs: `$rt.mkAdt${ar}(${e.adtId}, ${e.varIdx}, ${vName}, ${argAtoms.join(', ')})`,
+            });
+          } else {
+            push({
+              tag: 'assign',
+              lhs: slot,
+              rhs: `$rt.mkAdt(${e.adtId}, ${e.varIdx}, [${argAtoms.join(', ')}], $adts)`,
+            });
+          }
           return slot;
         }
         case 'is-adt': {
@@ -858,28 +1649,34 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
           const scrutSlot = allocLocal();
           push({ tag: 'assign', lhs: scrutSlot, rhs: scrutAtom });
           const resSlot = allocLocal();
+          const curFlats = envFlatFlags();
           const branchesCanSuspend =
-            e.branches.some((b) => canSuspend(b.body)) ||
-            (e.elseBranch !== undefined && canSuspend(e.elseBranch));
+            e.branches.some((b) => {
+              const fCount = adts[e.adtId].variants[b.varIdx].fields.length;
+              const bFlats = fCount > 0 ? [...new Array<number | undefined>(fCount).fill(undefined), ...curFlats] : curFlats;
+              return canSuspendExpr(b.body, bFlats, adts, knownFlatGvars, selfTarget, inTailPos);
+            }) ||
+            (e.elseBranch !== undefined && canSuspendExpr(e.elseBranch, curFlats, adts, knownFlatGvars, selfTarget, inTailPos));
 
-          if (inlineBuf !== undefined || !branchesCanSuspend) {
+          if (inlineBuf !== undefined || (!branchesCanSuspend && !hasDeepInlineControl(e, 64))) {
             const inlineCases: { varIdx: number; stmts: Stmt[] }[] = [];
             for (const br of e.branches) {
               const fCount = adts[e.adtId].variants[br.varIdx].fields.length;
-              const fSlots: string[] = [];
+              const fSlots: EnvSlot[] = [];
               const brStmts: Stmt[] = [];
               for (let fi = 0; fi < fCount; fi++) {
                 const fs = allocLocal();
-                fSlots.push(fs);
-                brStmts.push({ tag: 'assign', lhs: fs, rhs: `${scrutSlot}.fields[${fi}]` });
+                fSlots.push({ sym: fs });
+                const proj = fCount <= 4 ? `${scrutSlot}.f${fi}` : `${scrutSlot}.fields[${fi}]`;
+                brStmts.push({ tag: 'assign', lhs: fs, rhs: proj });
               }
-              const bAtom = lowerInto(br.body, [...fSlots, ...env], brStmts);
+              const bAtom = lowerInto(br.body, [...fSlots, ...env], brStmts, inTailPos);
               brStmts.push({ tag: 'assign', lhs: resSlot, rhs: bAtom });
               inlineCases.push({ varIdx: br.varIdx, stmts: brStmts });
             }
             const defStmts: Stmt[] = [];
             if (e.elseBranch !== undefined) {
-              const eAtom = lowerInto(e.elseBranch, env, defStmts);
+              const eAtom = lowerInto(e.elseBranch, env, defStmts, inTailPos);
               defStmts.push({ tag: 'assign', lhs: resSlot, rhs: eAtom });
             } else {
               defStmts.push({ tag: 'raise', valAtom: escapeJsString('cases: unmatched variant') });
@@ -898,13 +1695,14 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
             switchCases.push({ varIdx: br.varIdx, pc: brPc });
             curBlock = brPc;
             const fCount = adts[e.adtId].variants[br.varIdx].fields.length;
-            const fSlots: string[] = [];
+            const fSlots: EnvSlot[] = [];
             for (let fi = 0; fi < fCount; fi++) {
               const fs = allocLocal();
-              fSlots.push(fs);
-              blocks[curBlock].push({ tag: 'assign', lhs: fs, rhs: `${scrutSlot}.fields[${fi}]` });
+              fSlots.push({ sym: fs });
+              const proj = fCount <= 4 ? `${scrutSlot}.f${fi}` : `${scrutSlot}.fields[${fi}]`;
+              blocks[curBlock].push({ tag: 'assign', lhs: fs, rhs: proj });
             }
-            const bAtom = lowerInto(br.body, [...fSlots, ...env]);
+            const bAtom = lowerInto(br.body, [...fSlots, ...env], undefined, inTailPos);
             blocks[curBlock].push({ tag: 'assign', lhs: resSlot, rhs: bAtom });
             blocks[curBlock].push({ tag: 'jump', pc: joinPc });
           }
@@ -912,7 +1710,7 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
           const defPc = newBlock();
           curBlock = defPc;
           if (e.elseBranch !== undefined) {
-            const eAtom = lowerInto(e.elseBranch, env);
+            const eAtom = lowerInto(e.elseBranch, env, undefined, inTailPos);
             blocks[curBlock].push({ tag: 'assign', lhs: resSlot, rhs: eAtom });
             blocks[curBlock].push({ tag: 'jump', pc: joinPc });
           } else {
@@ -932,45 +1730,60 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
           let cur: Expr = e;
           let curEnv = env;
           while (cur.tag === 'let') {
-            const valAtom = lowerInto(cur.val, curEnv, inlineBuf);
+            const uVal = unwrapErased(cur.val);
+            if (uVal.tag === 'alloc-ref') {
+              const refClass = classifyLocalRef(cur.body, adts);
+              const initAtom = lowerInto(uVal.init, curEnv, inlineBuf, false);
+              const slot = allocLocal();
+              if (refClass === 'unboxed') {
+                push({ tag: 'assign', lhs: slot, rhs: initAtom });
+                curEnv = [{ sym: slot, refKind: 'unboxed' }, ...curEnv];
+              } else {
+                push({ tag: 'assign', lhs: slot, rhs: `$rt.allocRef(${initAtom})` });
+                curEnv = [{ sym: slot, refKind: 'init-ref' }, ...curEnv];
+              }
+              cur = cur.body;
+              continue;
+            }
+            if (uVal.tag === 'lam') {
+              const lamRes = compileLamFactory(uVal.params.length, uVal.body, curEnv);
+              const slot = allocLocal();
+              push({ tag: 'assign', lhs: slot, rhs: lamRes.expr });
+              curEnv = [{ sym: slot, flatArity: lamRes.isFlat ? uVal.params.length : undefined }, ...curEnv];
+              cur = cur.body;
+              continue;
+            }
+            const curFlats = curEnv.map((x) => x.flatArity);
+            const aliasFlat = inferExprFlatLamArity(cur.val, curFlats, knownFlatGvars);
+            const valAtom = lowerInto(cur.val, curEnv, inlineBuf, false);
             const slot = allocLocal();
             push({ tag: 'assign', lhs: slot, rhs: valAtom });
-            curEnv = [slot, ...curEnv];
+            curEnv = [{ sym: slot, flatArity: aliasFlat }, ...curEnv];
             cur = cur.body;
           }
-          return lowerInto(cur, curEnv, inlineBuf);
+          return lowerInto(cur, curEnv, inlineBuf, inTailPos);
         }
         case 'seq': {
           let cur: Expr = e;
           while (cur.tag === 'seq') {
-            lowerInto(cur.first, env, inlineBuf);
+            lowerInto(cur.first, env, inlineBuf, false);
             cur = cur.second;
           }
-          return lowerInto(cur, env, inlineBuf);
+          return lowerInto(cur, env, inlineBuf, inTailPos);
         }
         case 'if': {
           const resSlot = allocLocal();
-          const unwrapErased = (x: Expr): Expr => {
-            let cur = x;
-            while (
-              cur.tag === 'sub' ||
-              cur.tag === 'ty-app' ||
-              cur.tag === 'key-app' ||
-              cur.tag === 'row-app' ||
-              cur.tag === 'fold' ||
-              cur.tag === 'unfold'
-            ) {
-              cur = cur.expr;
-            }
-            return cur;
-          };
-          if (inlineBuf !== undefined || (!canSuspend(e) && unwrapErased(e.elseBranch).tag !== 'if')) {
-            const condAtom = lowerInto(e.cond, env, inlineBuf);
+          const curFlats = envFlatFlags();
+          if (
+            inlineBuf !== undefined ||
+            (!canSuspendExpr(e, curFlats, adts, knownFlatGvars, selfTarget, inTailPos) && !hasDeepInlineControl(e, 64))
+          ) {
+            const condAtom = lowerInto(e.cond, env, inlineBuf, false);
             const thenStmts: Stmt[] = [];
-            const thenAtom = lowerInto(e.thenBranch, env, thenStmts);
+            const thenAtom = lowerInto(e.thenBranch, env, thenStmts, inTailPos);
             thenStmts.push({ tag: 'assign', lhs: resSlot, rhs: thenAtom });
             const elseStmts: Stmt[] = [];
-            const elseAtom = lowerInto(e.elseBranch, env, elseStmts);
+            const elseAtom = lowerInto(e.elseBranch, env, elseStmts, inTailPos);
             elseStmts.push({ tag: 'assign', lhs: resSlot, rhs: elseAtom });
             push({ tag: 'inline-if', cond: condAtom, thenStmts, elseStmts });
             return resSlot;
@@ -981,18 +1794,18 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
           while (true) {
             const uIf = unwrapErased(curIf);
             if (uIf.tag !== 'if') {
-              const finalAtom = lowerInto(curIf, env);
+              const finalAtom = lowerInto(curIf, env, undefined, inTailPos);
               blocks[curBlock].push({ tag: 'assign', lhs: resSlot, rhs: finalAtom });
               blocks[curBlock].push({ tag: 'jump', pc: joinPc });
               break;
             }
-            const condAtom = lowerInto(uIf.cond, env);
+            const condAtom = lowerInto(uIf.cond, env, undefined, false);
             const thenPc = newBlock();
             const elsePc = newBlock();
             blocks[curBlock].push({ tag: 'branch', cond: condAtom, thenPc, elsePc });
 
             curBlock = thenPc;
-            const thenAtom = lowerInto(uIf.thenBranch, env);
+            const thenAtom = lowerInto(uIf.thenBranch, env, undefined, inTailPos);
             blocks[curBlock].push({ tag: 'assign', lhs: resSlot, rhs: thenAtom });
             blocks[curBlock].push({ tag: 'jump', pc: joinPc });
 
@@ -1021,15 +1834,65 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
           }
           const argAtoms = e.args.map((a) => lowerInto(a, env, inlineBuf));
           const resSlot = allocLocal();
-          pushLoc(e.loc);
+          if (!PURE_NO_LOC_PRIMS.has(e.prim)) {
+            pushLoc(e.loc);
+          }
           push({
             tag: 'assign',
             lhs: resSlot,
-            rhs: `$prims[${escapeJsString(e.prim)}](${argAtoms.join(', ')})`,
+            rhs: renderPrimRhs(e.prim, argAtoms),
           });
           return resSlot;
         }
         case 'app': {
+          const uFn = unwrapErased(e.fn);
+          if (uFn.tag === 'lam' && uFn.params.length === e.args.length) {
+            const curFlats = envFlatFlags();
+            const argSlots: EnvSlot[] = [];
+            for (const a of e.args) {
+              const ua = unwrapErased(a);
+              if (ua.tag === 'lam') {
+                const lamRes = compileLamFactory(ua.params.length, ua.body, env);
+                const sl = allocLocal();
+                push({ tag: 'assign', lhs: sl, rhs: lamRes.expr });
+                argSlots.push({ sym: sl, flatArity: lamRes.isFlat ? ua.params.length : undefined });
+              } else {
+                const aFlat = inferExprFlatLamArity(a, curFlats, knownFlatGvars);
+                const aAtom = lowerInto(a, env, inlineBuf, false);
+                const sl = allocLocal();
+                push({ tag: 'assign', lhs: sl, rhs: aAtom });
+                argSlots.push({ sym: sl, flatArity: aFlat });
+              }
+            }
+            return lowerInto(uFn.body, [...argSlots, ...env], inlineBuf, inTailPos);
+          }
+          if (inTailPos && matchesSelfCall(e.fn, e.args.length, env)) {
+            hasTailSelfCall = true;
+            const tmpVars: string[] = [];
+            for (const a of e.args) {
+              const aAtom = lowerInto(a, env, inlineBuf, false);
+              const tv = allocLocal();
+              push({ tag: 'assign', lhs: tv, rhs: aAtom });
+              tmpVars.push(tv);
+            }
+            push({ tag: 'tail-self-call', tmpVars, callLoc: formatLoc(e.loc) });
+            return '$NOTHING';
+          }
+          if (uFn.tag === 'gvar' && knownFlatGvars.get(uFn.idx) === e.args.length) {
+            const argAtoms = e.args.map((a) => lowerInto(a, env, inlineBuf, false));
+            const resSlot = allocLocal();
+            pushLoc(e.loc);
+            push({ tag: 'assign', lhs: resSlot, rhs: `$defs[${uFn.idx}](${argAtoms.join(', ')})` });
+            return resSlot;
+          }
+          if (uFn.tag === 'bvar' && env[uFn.idx]?.flatArity === e.args.length) {
+            const fnSym = env[uFn.idx].sym;
+            const argAtoms = e.args.map((a) => lowerInto(a, env, inlineBuf, false));
+            const resSlot = allocLocal();
+            pushLoc(e.loc);
+            push({ tag: 'assign', lhs: resSlot, rhs: `${fnSym}(${argAtoms.join(', ')})` });
+            return resSlot;
+          }
           hasCalls = true;
           const fnAtom = lowerInto(e.fn, env);
           const argAtoms = e.args.map((a) => lowerInto(a, env));
@@ -1047,7 +1910,7 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
         }
         case 'try-catch': {
           hasCalls = true;
-          const bodyThunkExpr = compileLamFactory(0, e.body, env);
+          const bodyThunkExpr = compileLamFactory(0, e.body, env).expr;
           const bodySlot = allocLocal();
           blocks[curBlock].push({ tag: 'assign', lhs: bodySlot, rhs: bodyThunkExpr });
           const handlerFnExpr = compileTryHandlerExpr(e.handler, env);
@@ -1073,7 +1936,7 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
       }
     }
 
-    const resultAtom = lowerInto(body, fullEnv);
+    const resultAtom = lowerInto(body, fullEnv, undefined, true);
     blocks[curBlock].push({ tag: 'ret', expr: resultAtom });
 
     const allLocals: string[] = [];
@@ -1081,6 +1944,8 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
       allLocals.push(`l${i}`);
     }
     const extraLocals = allLocals.slice(paramCount);
+    const isFlat = Boolean(unitOpts?.allowFlat && !hasCalls && !hasJumps && !hasTailSelfCall);
+    const usesPcMachine = hasCalls || hasJumps;
 
     function renderStmtList(stmts: readonly Stmt[], indent: string): string {
       const lines: string[] = [];
@@ -1091,6 +1956,9 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
             break;
           case 'assign':
             lines.push(`${indent}${s.lhs} = ${s.rhs};`);
+            break;
+          case 'expr':
+            lines.push(`${indent}${s.code}`);
             break;
           case 'letrec-init': {
             lines.push(`${indent}{ const $rg = ${s.factoryCall}; ${s.slots.map((sl, idx) => `${sl} = $rg[${idx}];`).join(' ')} }`);
@@ -1112,10 +1980,26 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
             lines.push(`${indent}  return $SUSPEND;`);
             lines.push(`${indent}}`);
             lines.push(`${indent}$ans = ${s.lhs};`);
-            if (hasJumps) {
+            if (hasJumps || hasTailSelfCall) {
               lines.push(`${indent}$pc = ${s.resumePc};`);
               lines.push(`${indent}break;`);
             }
+            break;
+          }
+          case 'tail-self-call': {
+            const locJs = s.callLoc !== undefined ? escapeJsString(s.callLoc) : '""';
+            for (let pi = 0; pi < paramVars.length; pi++) {
+              lines.push(`${indent}${paramVars[pi]} = ${s.tmpVars[pi]};`);
+            }
+            lines.push(`${indent}if (--$rt.gas <= 0) {`);
+            lines.push(`${indent}  $rt.depth--;`);
+            lines.push(`${indent}  $rt.unwind.push({ fn: ${resumeName}, pc: 0, loc: ${locJs}, l: [${paramVars.join(', ')}] });`);
+            lines.push(`${indent}  return $SUSPEND;`);
+            lines.push(`${indent}}`);
+            if (usesPcMachine) {
+              lines.push(`${indent}$pc = 0;`);
+            }
+            lines.push(`${indent}continue $loop;`);
             break;
           }
           case 'branch':
@@ -1163,12 +2047,25 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
             lines.push(`${indent}return $rt.raiseUser(${s.valAtom});`);
             break;
           case 'ret':
-            lines.push(`${indent}$rt.depth--;`);
+            if (!isFlat) {
+              lines.push(`${indent}$rt.depth--;`);
+            }
             lines.push(`${indent}return ${s.expr};`);
             break;
         }
       }
       return lines.join('\n');
+    }
+
+    if (isFlat) {
+      const flatLines: string[] = [];
+      flatLines.push(`function ${entryName}(${paramVars.join(', ')}) {`);
+      if (extraLocals.length > 0) {
+        flatLines.push(`  let ${extraLocals.join(', ')};`);
+      }
+      flatLines.push(renderStmtList(blocks[0], '  '));
+      flatLines.push(`}`);
+      return { entryName, resumeName: entryName, code: flatLines.join('\n'), isFlat: true };
     }
 
     const lines: string[] = [];
@@ -1178,14 +2075,14 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
     lines.push(`    return $SUSPEND;`);
     lines.push(`  }`);
     lines.push(`  $rt.depth++;`);
-    if (!hasCalls && !hasJumps) {
+    if (!usesPcMachine) {
       lines.push(`  return ${execName}(${paramVars.join(', ')});`);
     } else {
       lines.push(`  return ${execName}(0, undefined, null${paramVars.length > 0 ? ', ' + paramVars.join(', ') : ''});`);
     }
     lines.push(`}`);
 
-    if (!hasCalls && !hasJumps) {
+    if (!usesPcMachine) {
       lines.push(`function ${resumeName}($fr) {`);
       if (paramCount > 0) {
         lines.push(`  const $l = $fr.l;`);
@@ -1199,7 +2096,13 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
       if (extraLocals.length > 0) {
         lines.push(`  let ${extraLocals.join(', ')};`);
       }
-      lines.push(renderStmtList(blocks[0], '  '));
+      if (hasTailSelfCall) {
+        lines.push(`  $loop: for (;;) {`);
+        lines.push(renderStmtList(blocks[0], '    '));
+        lines.push(`  }`);
+      } else {
+        lines.push(renderStmtList(blocks[0], '  '));
+      }
       lines.push(`}`);
     } else {
       lines.push(`function ${resumeName}($fr, $ans) {`);
@@ -1223,8 +2126,8 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
           }
         }
       }
-      if (hasJumps) {
-        lines.push(`  for (;;) {`);
+      if (hasJumps || hasTailSelfCall) {
+        lines.push(`  ${hasTailSelfCall ? '$loop: ' : ''}for (;;) {`);
         lines.push(`    switch ($pc) {`);
         for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
           lines.push(`      case ${bIdx}: {`);
@@ -1252,41 +2155,23 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
       lines.push(`}`);
     }
 
-    return { entryName, resumeName, code: lines.join('\n') };
+    return { entryName, resumeName, code: lines.join('\n'), isFlat: false };
   }
 
   function unwrapTwoArgLam(e: Expr): Expr | null {
-    let cur = e;
-    for (;;) {
-      if (
-        cur.tag === 'sub' ||
-        cur.tag === 'ty-app' ||
-        cur.tag === 'key-app' ||
-        cur.tag === 'row-app' ||
-        cur.tag === 'fold' ||
-        cur.tag === 'unfold'
-      ) {
-        cur = cur.expr;
-        continue;
-      }
-      if (cur.tag === 'ty-lam' || cur.tag === 'key-lam' || cur.tag === 'row-lam') {
-        cur = cur.body;
-        continue;
-      }
-      break;
-    }
+    const cur = unwrapErased(e);
     if (cur.tag === 'lam' && cur.params.length === 2) {
       return cur.body;
     }
     return null;
   }
 
-  function compileTryHandlerExpr(handler: Expr, outerEnv: readonly string[]): string {
+  function compileTryHandlerExpr(handler: Expr, outerEnv: readonly EnvSlot[]): string {
     const directBody = unwrapTwoArgLam(handler);
     if (directBody !== null) {
-      return compileLamFactory(2, directBody, outerEnv);
+      return compileLamFactory(2, directBody, outerEnv, false).expr;
     }
-    const thunkExpr = compileLamFactory(0, handler, outerEnv);
+    const thunkExpr = compileLamFactory(0, handler, outerEnv, false).expr;
     const id = nextFnId++;
     const fnName = `$tch${id}`;
     const resName = `$tch${id}_r`;
@@ -1338,58 +2223,73 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
     return `${mkName}(${thunkExpr})`;
   }
 
-  function compileLamFactory(paramCount: number, body: Expr, outerEnv: readonly string[]): string {
+  function compileLamFactory(
+    paramCount: number,
+    body: Expr,
+    outerEnv: readonly EnvSlot[],
+    allowFlat: boolean = true
+  ): { expr: string; isFlat: boolean } {
     const freeSet = new Set<number>();
     collectFreeBvars(body, paramCount, adts, freeSet);
     const sortedFree = Array.from(freeSet).sort((a, b) => a - b);
     const id = nextFnId++;
     if (sortedFree.length === 0) {
-      const unit = buildFunctionUnit(`$fn${id}`, paramCount, body, []);
+      const unit = buildFunctionUnit(`$fn${id}`, paramCount, body, [], { allowFlat });
       hoistedDecls.push(unit.code);
-      return unit.entryName;
+      return { expr: unit.entryName, isFlat: unit.isFlat };
     }
     const maxFree = sortedFree[sortedFree.length - 1];
-    const mappedOuter: string[] = new Array(maxFree + 1).fill('$UNREACHABLE');
+    const mappedOuter: EnvSlot[] = new Array(maxFree + 1).fill({ sym: '$UNREACHABLE' });
     const capParams: string[] = [];
     const capArgs: string[] = [];
     for (let r = 0; r < sortedFree.length; r++) {
       const u = sortedFree[r];
       const capVar = `c${r}`;
+      const orig = outerEnv[u];
       capParams.push(capVar);
-      capArgs.push(outerEnv[u]);
-      mappedOuter[u] = capVar;
+      capArgs.push(orig.sym);
+      mappedOuter[u] = {
+        sym: capVar,
+        refKind: orig.refKind === 'init-ref' ? 'init-ref' : undefined,
+        flatArity: orig.flatArity,
+      };
     }
-    const unit = buildFunctionUnit(`$fn${id}`, paramCount, body, mappedOuter);
+    const unit = buildFunctionUnit(`$fn${id}`, paramCount, body, mappedOuter, { allowFlat });
     const factoryName = `$mk_fn${id}`;
     hoistedDecls.push(
       `function ${factoryName}(${capParams.join(', ')}) {\n${unit.code}\nreturn ${unit.entryName};\n}`
     );
-    return `${factoryName}(${capArgs.join(', ')})`;
+    return { expr: `${factoryName}(${capArgs.join(', ')})`, isFlat: unit.isFlat };
   }
 
-  function compileMethFactory(nonSelfParamCount: number, body: Expr, outerEnv: readonly string[]): string {
+  function compileMethFactory(nonSelfParamCount: number, body: Expr, outerEnv: readonly EnvSlot[]): string {
     const totalParams = nonSelfParamCount + 1;
     const freeSet = new Set<number>();
     collectFreeBvars(body, totalParams, adts, freeSet);
     const sortedFree = Array.from(freeSet).sort((a, b) => a - b);
     const id = nextFnId++;
     if (sortedFree.length === 0) {
-      const unit = buildFunctionUnit(`$mth${id}`, totalParams, body, []);
+      const unit = buildFunctionUnit(`$mth${id}`, totalParams, body, [], { allowFlat: true });
       hoistedDecls.push(unit.code);
       return `$rt.mkMeth(${unit.entryName}, ${nonSelfParamCount})`;
     }
     const maxFree = sortedFree[sortedFree.length - 1];
-    const mappedOuter: string[] = new Array(maxFree + 1).fill('$UNREACHABLE');
+    const mappedOuter: EnvSlot[] = new Array(maxFree + 1).fill({ sym: '$UNREACHABLE' });
     const capParams: string[] = [];
     const capArgs: string[] = [];
     for (let r = 0; r < sortedFree.length; r++) {
       const u = sortedFree[r];
       const capVar = `c${r}`;
+      const orig = outerEnv[u];
       capParams.push(capVar);
-      capArgs.push(outerEnv[u]);
-      mappedOuter[u] = capVar;
+      capArgs.push(orig.sym);
+      mappedOuter[u] = {
+        sym: capVar,
+        refKind: orig.refKind === 'init-ref' ? 'init-ref' : undefined,
+        flatArity: orig.flatArity,
+      };
     }
-    const unit = buildFunctionUnit(`$mth${id}`, totalParams, body, mappedOuter);
+    const unit = buildFunctionUnit(`$mth${id}`, totalParams, body, mappedOuter, { allowFlat: true });
     const factoryName = `$mk_mth${id}`;
     hoistedDecls.push(
       `function ${factoryName}(${capParams.join(', ')}) {\n${unit.code}\nreturn $rt.mkMeth(${unit.entryName}, ${nonSelfParamCount});\n}`
@@ -1400,7 +2300,7 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
   function compileRecGroupFactory(
     sigs: readonly FixSig[],
     bodies: readonly Expr[],
-    outerEnv: readonly string[]
+    outerEnv: readonly EnvSlot[]
   ): string {
     const k = sigs.length;
     const freeSet = new Set<number>();
@@ -1412,25 +2312,42 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
     const capParams: string[] = [];
     const capArgs: string[] = [];
     const maxFree = sortedFree.length > 0 ? sortedFree[sortedFree.length - 1] : -1;
-    const mappedOuter: string[] = maxFree >= 0 ? new Array(maxFree + 1).fill('$UNREACHABLE') : [];
+    const mappedOuter: EnvSlot[] = maxFree >= 0 ? new Array(maxFree + 1).fill({ sym: '$UNREACHABLE' }) : [];
     for (let r = 0; r < sortedFree.length; r++) {
       const u = sortedFree[r];
       const capVar = `c${r}`;
+      const orig = outerEnv[u];
       capParams.push(capVar);
-      capArgs.push(outerEnv[u]);
-      mappedOuter[u] = capVar;
+      capArgs.push(orig.sym);
+      mappedOuter[u] = {
+        sym: capVar,
+        refKind: orig.refKind === 'init-ref' ? 'init-ref' : undefined,
+        flatArity: orig.flatArity,
+      };
     }
     const recVars: string[] = [];
     for (let j = 0; j < k; j++) {
       recVars.push(`$rec_${groupId}_${j}`);
     }
+    const recSlots: EnvSlot[] = recVars.map((rv) => ({
+      sym: rv,
+      isSelfTarget: k === 1,
+    }));
     const innerUnits: string[] = [];
     for (let j = 0; j < k; j++) {
+      const selfTarget: SelfTarget | undefined =
+        k === 1 ? { kind: 'self-bvar', sym: recVars[0], arity: sigs[0].params.length } : undefined;
+      const freeSelf = new Set<number>();
+      if (k === 1) {
+        collectFreeBvars(bodies[0], sigs[0].params.length, adts, freeSelf);
+      }
+      const isNonRecSingle = k === 1 && !freeSelf.has(0);
       const unit = buildFunctionUnit(
         recVars[j],
         sigs[j].params.length,
         bodies[j],
-        [...recVars, ...mappedOuter]
+        [...recSlots, ...mappedOuter],
+        { allowFlat: isNonRecSingle, selfTarget: isNonRecSingle ? undefined : selfTarget }
       );
       innerUnits.push(unit.code);
       const dispName = cleanFnName(sigs[j].name);
@@ -1445,45 +2362,52 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
     return `${factoryName}(${capArgs.join(', ')})`;
   }
 
-  function compileClosedValueExpr(e: Expr, defIdx: number): string {
-    if (e.tag === 'sub' || e.tag === 'ty-app' || e.tag === 'key-app' || e.tag === 'row-app' || e.tag === 'fold' || e.tag === 'unfold') {
-      return compileClosedValueExpr(e.expr, defIdx);
-    }
-    if (e.tag === 'ty-lam' || e.tag === 'key-lam' || e.tag === 'row-lam') {
-      return compileClosedValueExpr(e.body, defIdx);
-    }
-    if (e.tag === 'lam') {
-      const unit = buildFunctionUnit(`$def${defIdx}`, e.params.length, e.body, []);
+  function compileClosedValueExpr(
+    e: Expr,
+    defIdx: number,
+    allowSelfAndFlat: boolean = false
+  ): { rhs: string; flatArity?: number } {
+    const u = unwrapErased(e);
+    if (u.tag === 'lam') {
+      const nonRec = allowSelfAndFlat && !referencesGvarFrom(u.body, defIdx);
+      const selfTarget: SelfTarget | undefined =
+        allowSelfAndFlat && !nonRec ? { kind: 'gvar', defIdx, arity: u.params.length } : undefined;
+      const unit = buildFunctionUnit(`$def${defIdx}`, u.params.length, u.body, [], {
+        allowFlat: nonRec,
+        selfTarget,
+      });
       hoistedDecls.push(unit.code);
-      return unit.entryName;
+      return { rhs: unit.entryName, flatArity: unit.isFlat ? u.params.length : undefined };
     }
-    if (e.tag === 'meth-val') {
-      const unit = buildFunctionUnit(`$def_m${defIdx}`, e.params.length + 1, e.body, []);
+    if (u.tag === 'meth-val') {
+      const unit = buildFunctionUnit(`$def_m${defIdx}`, u.params.length + 1, u.body, [], {
+        allowFlat: allowSelfAndFlat && !referencesGvarFrom(u.body, defIdx),
+      });
       hoistedDecls.push(unit.code);
-      return `$rt.mkMeth(${unit.entryName}, ${e.params.length})`;
+      return { rhs: `$rt.mkMeth(${unit.entryName}, ${u.params.length})` };
     }
-    if (e.tag === 'rec-lam') {
-      const groupExpr = compileRecGroupFactory(e.sigs, e.bodies, []);
-      return `${groupExpr}[${e.idx}]`;
+    if (u.tag === 'rec-lam') {
+      const groupExpr = compileRecGroupFactory(u.sigs, u.bodies, []);
+      return { rhs: `${groupExpr}[${u.idx}]` };
     }
-    if (e.tag === 'adt-ctor' && e.args.length === 0) {
-      return `$singletons[${e.adtId}][${e.varIdx}]`;
+    if (u.tag === 'adt-ctor' && u.args.length === 0) {
+      return { rhs: `$singletons[${u.adtId}][${u.varIdx}]` };
     }
-    if (e.tag === 'lit') {
-      switch (e.lit.tag) {
+    if (u.tag === 'lit') {
+      switch (u.lit.tag) {
         case 'nothing':
-          return '$NOTHING';
+          return { rhs: '$NOTHING' };
         case 'bool':
-          return e.lit.val ? 'true' : 'false';
+          return { rhs: u.lit.val ? 'true' : 'false' };
         case 'str':
-          return escapeJsString(e.lit.val);
+          return { rhs: escapeJsString(u.lit.val) };
         case 'num':
-          return internNumLit(e.lit.val);
+          return { rhs: internNumLit(u.lit.val) };
       }
     }
     const wrapperUnit = buildFunctionUnit(`$def_thunk${defIdx}`, 0, e, []);
     hoistedDecls.push(wrapperUnit.code);
-    return `${wrapperUnit.entryName}()`;
+    return { rhs: `${wrapperUnit.entryName}()` };
   }
 
   return {
@@ -1496,7 +2420,8 @@ function createCodegenContext(adts: readonly AdtDecl[]) {
 
 export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions): string {
   const adts = program.adts;
-  const ctx = createCodegenContext(adts);
+  const knownFlatGvars = new Map<number, number>();
+  const ctx = createCodegenContext(adts, knownFlatGvars);
 
   const adtMetaJson = adts.map((a) => ({
     name: a.name,
@@ -1505,8 +2430,11 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
 
   const defAssigns: string[] = [];
   for (let i = 0; i < program.defs.length; i++) {
-    const rhs = ctx.compileClosedValueExpr(program.defs[i].body, i);
-    defAssigns.push(`$defs[${i}] = ${rhs};`);
+    const res = ctx.compileClosedValueExpr(program.defs[i].body, i, true);
+    if (res.flatArity !== undefined) {
+      knownFlatGvars.set(i, res.flatArity);
+    }
+    defAssigns.push(`$defs[${i}] = ${res.rhs};`);
     const dispName = cleanFnName(program.defs[i].name);
     if (dispName !== undefined) {
       defAssigns.push(`if (typeof $defs[${i}] === "function" && !$defs[${i}].$name) { $defs[${i}].$name = ${escapeJsString(dispName)}; }`);
@@ -1539,9 +2467,14 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
   return out.join('\n');
 }
 
-export function compileModuleUnitToJS(unit: CoreModuleUnit, priorAdts: readonly AdtDecl[] = []): string {
+export function compileModuleUnitToJS(
+  unit: CoreModuleUnit,
+  priorAdts: readonly AdtDecl[] = [],
+  sharedFlatGvars?: Map<number, number>
+): string {
   const allAdts = priorAdts.length > 0 ? [...priorAdts, ...unit.adts] : unit.adts;
-  const ctx = createCodegenContext(allAdts);
+  const knownFlatGvars = sharedFlatGvars ?? new Map<number, number>();
+  const ctx = createCodegenContext(allAdts, knownFlatGvars);
 
   const unitAdtMetaJson = unit.adts.map((a) => ({
     name: a.name,
@@ -1557,8 +2490,11 @@ export function compileModuleUnitToJS(unit: CoreModuleUnit, priorAdts: readonly 
     if (decl.tag === 'fun-group') {
       for (const d of decl.defs) {
         const defIdx = curDefIdx++;
-        const rhs = ctx.compileClosedValueExpr(d.body, defIdx);
-        funAssigns.push(`$defs[${defIdx}] = ${rhs};`);
+        const res = ctx.compileClosedValueExpr(d.body, defIdx, true);
+        if (res.flatArity !== undefined) {
+          knownFlatGvars.set(defIdx, res.flatArity);
+        }
+        funAssigns.push(`$defs[${defIdx}] = ${res.rhs};`);
         const dispName = cleanFnName(d.name);
         if (dispName !== undefined) {
           funAssigns.push(`if (typeof $defs[${defIdx}] === "function" && !$defs[${defIdx}].$name) { $defs[${defIdx}].$name = ${escapeJsString(dispName)}; }`);
@@ -1566,10 +2502,28 @@ export function compileModuleUnitToJS(unit: CoreModuleUnit, priorAdts: readonly 
       }
     } else {
       const defIdx = curDefIdx++;
-      const unitFn = ctx.buildFunctionUnit(`$val_${defIdx}`, 0, decl.init, []);
-      ctx.hoistedDecls.push(unitFn.code);
-      valSlots.push(defIdx);
-      valFnNames.push(unitFn.entryName);
+      const uInit = unwrapErased(decl.init);
+      if (uInit.tag === 'lam' && !referencesGvarFrom(uInit.body, defIdx)) {
+        const res = ctx.compileClosedValueExpr(decl.init, defIdx, true);
+        if (res.flatArity !== undefined) {
+          knownFlatGvars.set(defIdx, res.flatArity);
+        }
+        const dispName = cleanFnName(decl.name);
+        if (dispName !== undefined) {
+          ctx.hoistedDecls.push(
+            `if (typeof ${res.rhs} === "function" && !${res.rhs}.$name) { ${res.rhs}.$name = ${escapeJsString(dispName)}; }`
+          );
+        }
+        const valName = `$val_${defIdx}`;
+        ctx.hoistedDecls.push(`function ${valName}() { return ${res.rhs}; }`);
+        valSlots.push(defIdx);
+        valFnNames.push(valName);
+      } else {
+        const unitFn = ctx.buildFunctionUnit(`$val_${defIdx}`, 0, decl.init, []);
+        ctx.hoistedDecls.push(unitFn.code);
+        valSlots.push(defIdx);
+        valFnNames.push(unitFn.entryName);
+      }
     }
   }
 
@@ -1648,12 +2602,13 @@ export function compileModuleDAGToJS(dag: CoreModuleDAG): {
   readonly leafJs: string;
 } {
   const accAdts: AdtDecl[] = [];
+  const accFlatGvars = new Map<number, number>();
   const jsModules: string[] = [];
   for (const m of dag.modules) {
-    jsModules.push(compileModuleUnitToJS(m, accAdts));
+    jsModules.push(compileModuleUnitToJS(m, accAdts, accFlatGvars));
     for (const a of m.adts) accAdts.push(a);
   }
-  const leafJs = compileModuleUnitToJS(dag.leaf, accAdts);
+  const leafJs = compileModuleUnitToJS(dag.leaf, accAdts, accFlatGvars);
   return { jsModules, leafJs };
 }
 

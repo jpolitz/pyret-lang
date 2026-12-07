@@ -392,18 +392,33 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
   verifyDagWithSessionAndLean(session, dag, opts?.skipLeanCheck);
 
   const accAdts: AdtDecl[] = [];
+  const accFlatGvars = new Map<number, number>();
   const jsModules: string[] = [];
   const jsModuleFactories: ((rt: any) => any)[] = [];
   for (const cm of session.modules) {
-    if (cm.jsCode === undefined || cm.jsFactory === undefined) {
-      cm.jsCode = compileModuleUnitToJS(cm.unit, accAdts);
+    if (cm.jsCode === undefined || cm.jsFactory === undefined || cm.flatEntries === undefined) {
+      const prevSize = accFlatGvars.size;
+      cm.jsCode = compileModuleUnitToJS(cm.unit, accAdts, accFlatGvars);
       cm.jsFactory = compileProgramFactory(cm.jsCode);
+      if (accFlatGvars.size > prevSize) {
+        const added: [number, number][] = [];
+        for (const [k, v] of accFlatGvars) {
+          if (k >= cm.unit.baseDefs) added.push([k, v]);
+        }
+        cm.flatEntries = added;
+      } else {
+        cm.flatEntries = [];
+      }
+    } else {
+      for (const [k, v] of cm.flatEntries) {
+        accFlatGvars.set(k, v);
+      }
     }
     jsModules.push(cm.jsCode);
     jsModuleFactories.push(cm.jsFactory);
     for (const a of cm.unit.adts) accAdts.push(a);
   }
-  const leafJs = compileModuleUnitToJS(dag.leaf, accAdts);
+  const leafJs = compileModuleUnitToJS(dag.leaf, accAdts, accFlatGvars);
   const leafFactory = compileProgramFactory(leafJs);
   const allFactories = [...jsModuleFactories, leafFactory];
 
@@ -557,12 +572,13 @@ function instantiateIrOrJs(ir: CoreProgram | CoreModuleDAG | LegacyCompatIr, rt:
   }
   if ('leaf' in ir && 'modules' in ir) {
     const accAdts: AdtDecl[] = [];
+    const accFlatGvars = new Map<number, number>();
     const jsMods: string[] = [];
     for (const m of ir.modules) {
-      jsMods.push(compileModuleUnitToJS(m, accAdts));
+      jsMods.push(compileModuleUnitToJS(m, accAdts, accFlatGvars));
       for (const a of m.adts) accAdts.push(a);
     }
-    const lf = compileModuleUnitToJS(ir.leaf, accAdts);
+    const lf = compileModuleUnitToJS(ir.leaf, accAdts, accFlatGvars);
     return instantiateProgram(compileStandaloneDAGBundleJs(jsMods, lf), rt);
   }
   return instantiateProgram(compileProgramToJS(ir), rt);

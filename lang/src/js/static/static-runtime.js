@@ -68,10 +68,81 @@
     const FIX_MIN = -9000000000000000;
     const FIX_MAX = 9000000000000000;
     let nextAllocId = 1;
+    let nextStoreId = 0;
     const storeCells = [];
     const globalDefs = [];
     const adtsTable = [];
     const singletonsTable = [];
+
+    function SRef(id, hasVal, val) {
+      this.$id = id;
+      this.hasVal = hasVal;
+      this.val = val;
+    }
+    SRef.prototype.$ref = true;
+
+    function Adt1(adt, vIdx, name, id, f0) {
+      this.$adt = adt;
+      this.$var = vIdx;
+      this.$name = name;
+      this.$id = id;
+      this.f0 = f0;
+    }
+    Adt1.prototype.$singleton = false;
+    Object.defineProperty(Adt1.prototype, 'fields', {
+      get: function() { return [this.f0]; },
+    });
+
+    function Adt2(adt, vIdx, name, id, f0, f1) {
+      this.$adt = adt;
+      this.$var = vIdx;
+      this.$name = name;
+      this.$id = id;
+      this.f0 = f0;
+      this.f1 = f1;
+    }
+    Adt2.prototype.$singleton = false;
+    Object.defineProperty(Adt2.prototype, 'fields', {
+      get: function() { return [this.f0, this.f1]; },
+    });
+
+    function Adt3(adt, vIdx, name, id, f0, f1, f2) {
+      this.$adt = adt;
+      this.$var = vIdx;
+      this.$name = name;
+      this.$id = id;
+      this.f0 = f0;
+      this.f1 = f1;
+      this.f2 = f2;
+    }
+    Adt3.prototype.$singleton = false;
+    Object.defineProperty(Adt3.prototype, 'fields', {
+      get: function() { return [this.f0, this.f1, this.f2]; },
+    });
+
+    function Adt4(adt, vIdx, name, id, f0, f1, f2, f3) {
+      this.$adt = adt;
+      this.$var = vIdx;
+      this.$name = name;
+      this.$id = id;
+      this.f0 = f0;
+      this.f1 = f1;
+      this.f2 = f2;
+      this.f3 = f3;
+    }
+    Adt4.prototype.$singleton = false;
+    Object.defineProperty(Adt4.prototype, 'fields', {
+      get: function() { return [this.f0, this.f1, this.f2, this.f3]; },
+    });
+
+    function AdtN(adt, vIdx, name, id, fields) {
+      this.$adt = adt;
+      this.$var = vIdx;
+      this.$name = name;
+      this.$id = id;
+      this.fields = fields;
+    }
+    AdtN.prototype.$singleton = false;
 
     const errbacks = {
       throwDivByZero: function(msg) {
@@ -164,25 +235,34 @@
       return Boolean(v && v.$rawArray === true);
     }
 
+    function isSpecialStoreInit(init) {
+      if (isTupleVal(init) && init.elems.length >= 1 && typeof init.elems[0] === 'string') {
+        return init.elems[0].indexOf('__pyret_') === 0;
+      }
+      if (isAdtVal(init) && !init.$singleton) {
+        const f0 = init.f0 !== undefined ? init.f0 : (init.fields && init.fields[0]);
+        if (isTupleVal(f0) && f0.elems.length === 1 && typeof f0.elems[0] === 'string') {
+          return f0.elems[0].indexOf('__pyret_') === 0;
+        }
+      }
+      return false;
+    }
+
     function allocRef(init) {
-      const cell = {
-        $ref: true,
-        $id: storeCells.length,
-        hasVal: true,
-        val: init,
-      };
-      storeCells.push(cell);
+      const id = nextStoreId++;
+      const cell = new SRef(id, true, init);
+      if (id < 128 || isSpecialStoreInit(init)) {
+        storeCells.push(cell);
+      }
       return cell;
     }
 
     function allocUninit() {
-      const cell = {
-        $ref: true,
-        $id: storeCells.length,
-        hasVal: false,
-        val: undefined,
-      };
-      storeCells.push(cell);
+      const id = nextStoreId++;
+      const cell = new SRef(id, false, undefined);
+      if (id < 128) {
+        storeCells.push(cell);
+      }
       return cell;
     }
 
@@ -213,12 +293,15 @@
     }
 
     function mkRawArray(elems) {
+      const id = nextStoreId++;
       const cell = {
         $rawArray: true,
-        $id: storeCells.length,
+        $id: id,
         arr: elems,
       };
-      storeCells.push(cell);
+      if (id < 128) {
+        storeCells.push(cell);
+      }
       return cell;
     }
 
@@ -814,16 +897,33 @@
       }
     }
 
+    function mkAdt1(adtId, varIdx, name, f0) {
+      return new Adt1(adtId, varIdx, name, nextAllocId++, f0);
+    }
+
+    function mkAdt2(adtId, varIdx, name, f0, f1) {
+      return new Adt2(adtId, varIdx, name, nextAllocId++, f0, f1);
+    }
+
+    function mkAdt3(adtId, varIdx, name, f0, f1, f2) {
+      return new Adt3(adtId, varIdx, name, nextAllocId++, f0, f1, f2);
+    }
+
+    function mkAdt4(adtId, varIdx, name, f0, f1, f2, f3) {
+      return new Adt4(adtId, varIdx, name, nextAllocId++, f0, f1, f2, f3);
+    }
+
     function mkAdt(adtId, varIdx, fields, adtsMeta) {
       const vMeta = adtsMeta && adtsMeta[adtId] && adtsMeta[adtId].variants[varIdx];
-      return {
-        $adt: adtId,
-        $var: varIdx,
-        $singleton: false,
-        $name: vMeta ? vMeta.name : ('variant_' + varIdx),
-        $id: nextAllocId++,
-        fields: fields,
-      };
+      const nm = vMeta ? vMeta.name : ('variant_' + varIdx);
+      const id = nextAllocId++;
+      switch (fields.length) {
+        case 1: return new Adt1(adtId, varIdx, nm, id, fields[0]);
+        case 2: return new Adt2(adtId, varIdx, nm, id, fields[0], fields[1]);
+        case 3: return new Adt3(adtId, varIdx, nm, id, fields[0], fields[1], fields[2]);
+        case 4: return new Adt4(adtId, varIdx, nm, id, fields[0], fields[1], fields[2], fields[3]);
+        default: return new AdtN(adtId, varIdx, nm, id, fields);
+      }
     }
 
     function isAdt(v, adtId) {
@@ -4024,6 +4124,18 @@
       tableSelect: tableSelect,
       initAdtSingletons: initAdtSingletons,
       mkAdt: mkAdt,
+      mkAdt1: mkAdt1,
+      mkAdt2: mkAdt2,
+      mkAdt3: mkAdt3,
+      mkAdt4: mkAdt4,
+      numAdd: prims['num-add'],
+      numSub: prims['num-sub'],
+      numMul: prims['num-mul'],
+      numDiv: prims['num-div'],
+      numLt: prims['num-lt'],
+      numLe: prims['num-le'],
+      numGt: prims['num-gt'],
+      numGe: prims['num-ge'],
       isAdt: isAdt,
       isVariant: isVariant,
       toStringVal: toStringVal,

@@ -1680,6 +1680,7 @@ export interface SessionCachedModule {
   };
   jsCode?: string;
   jsFactory?: (rt: any) => any;
+  flatEntries?: readonly [number, number][];
   wasmRegistered: boolean;
 }
 
