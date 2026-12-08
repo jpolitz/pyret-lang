@@ -98,9 +98,9 @@ def δ_ty : Prim → (List Ty × Ty)
     ([.str, .top], .num)
   | .hostReactorStep =>
     ([.num, .top, .num, .bool, .bool], .tuple [.str, .str, .num, .num])
-  | .hostChartSpec =>
-    ([.top], .str)
-  | .hostChartImage | .hostChartDisplay | .hostImageRasterize =>
+  | .unmodeledHost =>
+    ([], .bot)
+  | .hostImageRasterize =>
     ([.top], .tuple [.num, .num, .rawArray .num])
   | .hostImageMeasureText =>
     ([.str, .num, .str, .str, .str, .str, .bool], .tuple [.num, .num, .num])
@@ -2095,7 +2095,8 @@ def δ_step (Δ : Adts) (σ : Store) : Prim → List Expr → Option (Except Dyn
   | .fsWriteFile | .fsAppendFile | .pathJoin | .pathRelative | .pathBasename
   | .sysExit | .hostSaveImage | .hostReactorOpen => hostPrimStep 2
   | .hostReactorStep => hostPrimStep 5
-  | .hostChartSpec | .hostChartImage | .hostChartDisplay | .hostImageRasterize => unmodeledHostPrimStep 1
+  | .unmodeledHost => unmodeledHostPrimStep 0
+  | .hostImageRasterize => unmodeledHostPrimStep 1
   | .hostImagesDifference | .hostImagesEqual => unmodeledHostPrimStep 2
   | .hostImageColorAt => unmodeledHostPrimStep 3
   | .hostImageMeasureText => unmodeledHostPrimStep 7

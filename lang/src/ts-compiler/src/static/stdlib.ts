@@ -1,4 +1,11 @@
 const registeredTroveSources = new Map<string, string>();
+const registeredJsTroveSources = new Map<string, string>();
+
+export const STATIC_JS_TROVE_MODULE_NAMES: readonly string[] = [
+  'charts-vega',
+];
+
+const KNOWN_JS_TROVE_SET = new Set<string>(STATIC_JS_TROVE_MODULE_NAMES);
 
 export const STATIC_TROVE_MODULE_NAMES: readonly string[] = [
   'option',
@@ -54,8 +61,16 @@ export function registerStaticTroveSource(modName: string, src: string): void {
   registeredTroveSources.set(modName, src);
 }
 
+export function registerStaticJsTroveSource(modName: string, src: string): void {
+  registeredJsTroveSources.set(modName, src);
+}
+
 export function isStaticTroveModule(modName: string): boolean {
   return KNOWN_TROVE_SET.has(modName);
+}
+
+export function isStaticJsTroveModule(modName: string): boolean {
+  return KNOWN_JS_TROVE_SET.has(modName);
 }
 
 export function getStaticTroveSource(modName: string): string | undefined {
@@ -74,6 +89,29 @@ export function getStaticTroveSource(modName: string): string | undefined {
       if (fsMod.existsSync(candidate)) {
         const src: string = fsMod.readFileSync(candidate, 'utf8');
         registeredTroveSources.set(modName, src);
+        return src;
+      }
+    }
+  }
+  return undefined;
+}
+
+export function getStaticJsTroveSource(modName: string): string | undefined {
+  const cached = registeredJsTroveSources.get(modName);
+  if (cached !== undefined) return cached;
+  if (!KNOWN_JS_TROVE_SET.has(modName)) return undefined;
+  if (typeof process !== 'undefined' && process.versions && process.versions.node) {
+    const fsMod = require('fs');
+    const pathMod = require('path');
+    const candidates = [
+      pathMod.join(__dirname, 'trove', `${modName}.js`),
+      pathMod.join(__dirname, '..', '..', '..', 'build', 'ts-compiler', 'static', 'trove', `${modName}.js`),
+      pathMod.join(__dirname, '..', '..', '..', '..', 'build', 'ts-compiler', 'static', 'trove', `${modName}.js`),
+    ];
+    for (const candidate of candidates) {
+      if (fsMod.existsSync(candidate)) {
+        const src: string = fsMod.readFileSync(candidate, 'utf8');
+        registeredJsTroveSources.set(modName, src);
         return src;
       }
     }

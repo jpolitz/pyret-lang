@@ -6,6 +6,7 @@ import color as C
 import image-structs as IS
 import image as I
 import valueskeleton as VS
+import js-file("charts-vega") as CV
 
 data StackType:
   | absolute
@@ -1847,21 +1848,21 @@ sharing:
     cases(ChartWindow) self:
       | chart-window(s, cfg) =>
         req = build-chart-host-request(s, cfg)
-        bitmap-from-host-tuple(prim-host-chart-image(req))
+        bitmap-from-host-tuple(CV.chart-image(req))
     end
   end,
   method display(self) -> I.Image:
     cases(ChartWindow) self:
       | chart-window(s, cfg) =>
         req = build-chart-host-request(s, cfg)
-        bitmap-from-host-tuple(prim-host-chart-display(req))
+        bitmap-from-host-tuple(CV.chart-display(req))
     end
   end,
   method get-spec(self) -> String:
     cases(ChartWindow) self:
       | chart-window(s, cfg) =>
         req = build-chart-host-request(s, cfg)
-        prim-host-chart-spec(req)
+        CV.chart-spec(req)
     end
   end
 end

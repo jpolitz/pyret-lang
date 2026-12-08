@@ -142,7 +142,7 @@ export type PrimName =
   | 'path-join' | 'path-resolve' | 'path-relative' | 'path-normalize' | 'path-dirname' | 'path-basename' | 'path-extname' | 'path-is-absolute' | 'path-sep'
   | 'sys-exit' | 'sys-get-cli-args'
   | 'host-image-url' | 'host-image-file' | 'host-save-image' | 'host-render-image' | 'host-reactor-open' | 'host-reactor-step'
-  | 'host-chart-spec' | 'host-chart-image' | 'host-chart-display'
+  | 'unmodeled-host'
   | 'host-image-measure-text' | 'host-image-rasterize' | 'host-image-color-at' | 'host-images-difference' | 'host-images-equal';
 
 export interface FixSig {
@@ -286,6 +286,23 @@ export type TopDecl =
   | { readonly tag: 'fun-group'; readonly defs: readonly DefEntry[] }
   | { readonly tag: 'val-decl'; readonly name?: string; readonly ty: Ty; readonly init: Expr };
 
+export interface JsFfiDepBinding {
+  readonly key: string;
+  readonly values: readonly { readonly name: string; readonly defIdx: number; readonly derefRef?: boolean }[];
+}
+
+export interface JsFfiExportSlot {
+  readonly name: string;
+  readonly defIdx: number;
+}
+
+export interface JsFfiModuleBinding {
+  readonly uri: string;
+  readonly source: string;
+  readonly deps: readonly JsFfiDepBinding[];
+  readonly exports: readonly JsFfiExportSlot[];
+}
+
 export interface CoreModuleUnit {
   readonly name: string;
   readonly baseAdts: number;
@@ -294,6 +311,7 @@ export interface CoreModuleUnit {
   readonly decls: readonly TopDecl[];
   readonly main?: Expr;
   readonly mainTy?: Ty;
+  readonly jsFfi?: JsFfiModuleBinding;
 }
 
 export interface CoreModuleDAG {

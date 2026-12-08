@@ -26,6 +26,17 @@ for (const fname of fs.readdirSync(troveDir)) {
   }
 }
 
+const jsTroveDir = path.join(langRoot, 'build', 'ts-compiler', 'static', 'trove');
+const jsTroveSources = {};
+if (fs.existsSync(jsTroveDir)) {
+  for (const fname of fs.readdirSync(jsTroveDir)) {
+    if (fname.endsWith('.js')) {
+      const modName = fname.slice(0, -3);
+      jsTroveSources[modName] = fs.readFileSync(path.join(jsTroveDir, fname), 'utf8');
+    }
+  }
+}
+
 const staticRuntimeSrc = fs.readFileSync(path.join(langRoot, 'src', 'js', 'static', 'static-runtime.js'), 'utf8');
 const entryPath = path.join(langRoot, 'build', 'ts-compiler', 'static', 'browser-entry.js');
 
@@ -46,6 +57,7 @@ b.bundle((err, buf) => {
     '  globalThis.StaticPyretRuntime = module.exports;',
     `  globalThis.__STATIC_PYRET_AMD_SOURCES__ = ${JSON.stringify(amdSources)};`,
     `  globalThis.__STATIC_PYRET_TROVE_SOURCES__ = ${JSON.stringify(troveSources)};`,
+    `  globalThis.__STATIC_PYRET_JS_TROVE_SOURCES__ = ${JSON.stringify(jsTroveSources)};`,
     '})();',
     buf.toString('utf8'),
   ].join('\n');

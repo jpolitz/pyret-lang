@@ -9,6 +9,7 @@ import {
   lookupBuiltin,
 } from './builtins';
 import { StaticCompileError, StaticTypeError } from './errors';
+import { FfiImportOrigin, FfiTypeDesc, isFfiTypeDesc } from './ffi';
 import {
   AdtDecl,
   CasesBranchExpr,
@@ -19,6 +20,8 @@ import {
   DefEntry,
   Expr,
   FixSig,
+  JsFfiDepBinding,
+  JsFfiExportSlot,
   Lit,
   NumVal,
   PolyArg,
@@ -66,6 +69,7 @@ import {
   isASingStr,
   staticSurfaceParse,
 } from './parse';
+import { loadJsModuleDescriptor, originToImportType } from './js-ffi-loader';
 import {
   fetchCsvSourceSync,
   loadCsvResourceFromText,
@@ -1808,6 +1812,15 @@ type GlobalSlot =
       readonly loc: Loc;
     }
   | {
+      readonly slotKind: 'exact-val';
+      readonly name: string;
+      readonly binders: readonly IPolyBinder[];
+      closedTy: Ty;
+      readonly init: Expr;
+      readonly scheme: PolyScheme;
+      readonly loc: Loc;
+    }
+  | {
       readonly slotKind: 'imported';
       readonly name: string;
       readonly binders: readonly IPolyBinder[];
@@ -1836,6 +1849,7 @@ export interface SessionCachedModule {
     readonly imports: readonly A.Import[];
     readonly loc: Loc;
   };
+  readonly jsDepSpecs?: readonly A.ImportType[];
   jsCode?: string;
   jsFactory?: (rt: any) => any;
   flatEntries?: readonly [number, number][];
@@ -3866,6 +3880,8 @@ function inferProgramWithSessionAttempt(
   const pendingDefs: GlobalSlot[] = [];
   const compiledTroveModules = new Map<string, ModuleExports>();
   const compilingTroveSet = new Set<string>();
+  const compiledJsTroveModules = new Map<string, ModuleExports>();
+  const compilingJsTroveSet = new Set<string>();
   const compiledUserModules = new Map<string, ModuleExports>();
   const compilingUserSet = new Set<string>();
   const visitedUserSessionKeys = new Set<string>();
@@ -3895,6 +3911,9 @@ function inferProgramWithSessionAttempt(
     }
     if (cm.key.startsWith('trove:')) {
       compiledTroveModules.set(cm.key.slice('trove:'.length), cm.exports);
+    }
+    if (cm.key.startsWith('trove-js:')) {
+      compiledJsTroveModules.set(cm.key.slice('trove-js:'.length), cm.exports);
     }
     if (cm.checkLogDefIdx !== undefined && checkLogTopLetId === undefined) {
       checkLogTopLetId = cm.checkLogDefIdx;
@@ -16794,6 +16813,16 @@ function inferProgramWithSessionAttempt(
     if (resolved.kind === 'resource-csv') {
       throw new StaticCompileError('module-load-error', 'CSV resource cannot be used in this module position', loc);
     }
+    if (resolved.kind === 'js-file') {
+      return compileJsFileModule(
+        resolved.canonicalKey,
+        resolved.uri,
+        resolved.baseDir,
+        resolved.source,
+        resolved.builtinJsName,
+        loc
+      );
+    }
     return compileUserModule(resolved.canonicalKey, resolved.uri, resolved.baseDir, resolved.source, loc);
   }
 
@@ -18197,6 +18226,9 @@ function inferProgramWithSessionAttempt(
         const cTy = slot.closedTy!;
         const cInit = zonkCheck(slot.val, cTy, EMPTY_ZONK_STACKS, 0, 0, slot.loc);
         unitDecls.push({ tag: 'val-decl', name: slot.name, ty: cTy, init: cInit });
+      } else if (slot.slotKind === 'exact-val') {
+        flushGroup();
+        unitDecls.push({ tag: 'val-decl', name: slot.name, ty: slot.closedTy, init: slot.init });
       } else if (slot.slotKind === 'eq-ctors-hook') {
         flushGroup();
         const [c0, c1, c2] = slot.ctorIdxs;
@@ -18430,6 +18462,590 @@ function inferProgramWithSessionAttempt(
     return finalExports;
   }
 
+  function compileJsFileModule(
+    canonicalKey: string,
+    uri: string,
+    modBaseDir: string,
+    source: string,
+    builtinJsName: string | undefined,
+    errLoc: Loc
+  ): ModuleExports {
+    const isBuiltinJs = builtinJsName !== undefined;
+    const sessionKey = isBuiltinJs ? `trove-js:${builtinJsName}` : `user:${canonicalKey}`;
+    if (isBuiltinJs) {
+      const existingBuiltin = compiledJsTroveModules.get(builtinJsName);
+      if (existingBuiltin !== undefined) return existingBuiltin;
+      if (compilingJsTroveSet.has(builtinJsName)) {
+        throw new StaticCompileError('cyclic-import', `Cyclic JS module dependency involving '${uri}'`, errLoc);
+      }
+    } else {
+      visitedUserSessionKeys.add(sessionKey);
+      const existingUser = compiledUserModules.get(canonicalKey);
+      if (existingUser !== undefined) return existingUser;
+      if (compilingUserSet.has(canonicalKey)) {
+        throw new StaticCompileError('cyclic-import', `Cyclic JS module dependency involving '${uri}'`, errLoc);
+      }
+    }
+
+    const curHash = isBuiltinJs ? fastContentHash(source) : computeUserModuleHash(source, false);
+    const cachedMod = session.get(sessionKey);
+    if (cachedMod !== undefined) {
+      if (cachedMod.contentHash === curHash) {
+        if (!isBuiltinJs && cachedMod.jsDepSpecs !== undefined) {
+          const prevBaseDirQ = currentModuleBaseDir;
+          currentModuleBaseDir = modBaseDir;
+          try {
+            for (const depSpec of cachedMod.jsDepSpecs) {
+              resolveAndCompileModule(depSpec, errLoc);
+            }
+          } finally {
+            currentModuleBaseDir = prevBaseDirQ;
+          }
+        }
+        if (isBuiltinJs) {
+          compiledJsTroveModules.set(builtinJsName, cachedMod.exports);
+        } else {
+          compiledUserModules.set(canonicalKey, cachedMod.exports);
+        }
+        return cachedMod.exports;
+      }
+      const staleIdx = session.indexOf(sessionKey)!;
+      session.truncate(staleIdx);
+      throw new SessionTruncatedRetry();
+    }
+
+    if (isBuiltinJs) {
+      compilingJsTroveSet.add(builtinJsName);
+    } else {
+      compilingUserSet.add(canonicalKey);
+    }
+    const prevBaseDir = currentModuleBaseDir;
+    const prevRunChecks = currentModuleRunChecks;
+    currentModuleBaseDir = modBaseDir;
+    currentModuleRunChecks = false;
+
+    let finalExports: ModuleExports;
+    try {
+      const desc = loadJsModuleDescriptor(source, uri, errLoc);
+      const jsDepSpecs: A.ImportType[] = [];
+      const reqModules = new Map<string, ModuleExports>();
+      const originModules = new Map<string, ModuleExports>();
+
+      for (const req of desc.requires) {
+        const impSpec = originToImportType(req.origin, errLoc);
+        jsDepSpecs.push(impSpec);
+        const depMod = resolveAndCompileModule(impSpec, errLoc);
+        if (depMod !== 'global') {
+          reqModules.set(req.key, depMod);
+          originModules.set(JSON.stringify(req.origin), depMod);
+        }
+      }
+      for (const orig of desc.importedTypeOrigins) {
+        const oKey = JSON.stringify(orig);
+        if (!originModules.has(oKey)) {
+          const impSpec = originToImportType(orig, errLoc);
+          jsDepSpecs.push(impSpec);
+          const depMod = resolveAndCompileModule(impSpec, errLoc);
+          if (depMod !== 'global') {
+            originModules.set(oKey, depMod);
+          }
+        }
+      }
+
+      const pyretAnnScope: ScopeEnv = {
+        values: new Map(),
+        types: new Map(),
+        typeParams: new Map(),
+        modules: new Map(),
+      };
+      populateDefaultContextScope(pyretAnnScope, undefined, errLoc);
+      compileTroveModule('lists', errLoc);
+      compileTroveModule('option', errLoc);
+      compileTroveModule('either', errLoc);
+      for (const [rk, rm] of reqModules) {
+        pyretAnnScope.modules.set(rk, rm);
+      }
+
+      const startSessionCount = session.modules.length;
+      const modBaseAdts = adts.length;
+      const modBaseDefs = pendingDefs.length;
+
+      finalExports = {
+        values: new Map(),
+        types: new Map(),
+        adts: new Map(),
+        modules: new Map(),
+      };
+
+      const localOpaqueAdts = new Map<string, number>();
+      const getOrCreateOpaqueAdt = (tagName: string): number => {
+        const hit = localOpaqueAdts.get(tagName);
+        if (hit !== undefined) return hit;
+        const adtId = adts.length;
+        adts.push({
+          adtId,
+          name: tagName,
+          paramIds: [],
+          variances: [],
+          variants: [],
+          variantFieldITys: [],
+          variantElemITys: [],
+          variantFieldMutable: [],
+          methods: new Map(),
+          isAdtDefIdx: -1,
+          variantCtorDefIdxs: [],
+          variantPredDefIdxs: [],
+        });
+        localOpaqueAdts.set(tagName, adtId);
+        return adtId;
+      };
+
+      const instantiateBoundType = (
+        tb: TypeBinding,
+        argTys: readonly ITy[],
+        tName: string
+      ): ITy => {
+        if (tb.kind === 'alias') {
+          return instantiateTypeAlias(tb, argTys.length > 0 ? argTys : undefined, false, 0, errLoc);
+        }
+        const meta = adts[tb.adtId];
+        if (argTys.length !== meta.paramIds.length) {
+          throw new StaticTypeError(
+            `FFI type '${tName}' expects ${meta.paramIds.length} type argument(s), got ${argTys.length}`,
+            errLoc
+          );
+        }
+        return makeAdtITy(tb.adtId, argTys);
+      };
+
+      const parsePyretTypeString = (
+        rawStr: string,
+        tvarEnv: ReadonlyMap<string, { readonly id: number; readonly name: string }>
+      ): ITy => {
+        const trimmed = rawStr.trim();
+        if (tvarEnv.size === 0) {
+          if (trimmed === 'Number') return ityNum;
+          if (trimmed === 'String') return ityStr;
+          if (trimmed === 'Boolean') return ityBool;
+          if (trimmed === 'Nothing') return ityNothing;
+          if (trimmed === 'Any' || trimmed === 'tany') return ityTop;
+          if (trimmed === 'RawArray') return ityRawArray(ityTop);
+          const builtinDirect = BUILTIN_TYPE_NAMES.get(trimmed);
+          if (builtinDirect !== undefined) return tyToITy(builtinDirect);
+        }
+        let bodySrc = trimmed;
+        const nextTpMap = new Map(pyretAnnScope.typeParams);
+        for (const [tnm, tv] of tvarEnv) {
+          nextTpMap.set(tnm, { kind: 'ty', id: tv.id, name: tv.name });
+        }
+        const outerBinders: { readonly id: number; readonly surfaceIdx: number }[] = [];
+        const polyMatch = /^\s*<([A-Za-z_][A-Za-z0-9_-]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_-]*)*)>\s*([\s\S]+)$/.exec(trimmed);
+        if (polyMatch) {
+          const pNames = polyMatch[1].split(',').map((s) => s.trim()).filter(Boolean);
+          bodySrc = polyMatch[2].trim();
+          if (bodySrc.startsWith('(') && bodySrc.endsWith(')')) {
+            bodySrc = bodySrc.slice(1, -1).trim();
+          }
+          for (let i = 0; i < pNames.length; i++) {
+            const pnm = pNames[i];
+            const pid = freshSkolemId();
+            nextTpMap.set(pnm, { kind: 'ty', id: pid, name: pnm });
+            outerBinders.push({ id: pid, surfaceIdx: i });
+          }
+        }
+        const scopedEnv: ScopeEnv = {
+          values: pyretAnnScope.values,
+          types: pyretAnnScope.types,
+          typeParams: nextTpMap,
+          modules: pyretAnnScope.modules,
+        };
+        let parsedAnn: A.Ann;
+        try {
+          const stubProg = staticSurfaceParse(`type __FfiTy = ${bodySrc}`, `${uri}#ffi-type`);
+          const stmts = A.isSBlock(stubProg.block) ? stubProg.block.stmts : [stubProg.block];
+          const firstStmt = stmts[0];
+          if (!firstStmt || !A.isSType(firstStmt)) {
+            throw new Error('Expected type alias');
+          }
+          parsedAnn = firstStmt.ann;
+        } catch (e: any) {
+          throw new StaticTypeError(
+            `Invalid Pyret type annotation '${rawStr}' in JS FFI module '${uri}'`,
+            errLoc
+          );
+        }
+        let res = resolveAnn(parsedAnn, scopedEnv, 0, [], false, false);
+        for (let i = outerBinders.length - 1; i >= 0; i--) {
+          res = {
+            tag: 'forall_skolem',
+            paramId: outerBinders[i].id,
+            surfaceIdx: outerBinders[i].surfaceIdx,
+            body: res,
+          };
+        }
+        return res;
+      };
+
+      const elaborateFfiSpec = (
+        spec: unknown,
+        tvarEnv: ReadonlyMap<string, { readonly id: number; readonly name: string }>
+      ): ITy => {
+        if (typeof spec === 'string') {
+          return parsePyretTypeString(spec, tvarEnv);
+        }
+        if (isFfiTypeDesc(spec)) {
+          const d = (spec as FfiTypeDesc<any>).desc;
+          switch (d.tag) {
+            case 'num': return ityNum;
+            case 'str': return ityStr;
+            case 'bool': return ityBool;
+            case 'nothing': return ityNothing;
+            case 'any': return ityTop;
+            case 'tvar': {
+              const hit = tvarEnv.get(d.name);
+              if (!hit) {
+                throw new StaticTypeError(`Unbound FFI type variable '${d.name}' in '${uri}'`, errLoc);
+              }
+              return { tag: 'skolem', id: hit.id, name: hit.name };
+            }
+            case 'list': {
+              const listAdtId = ensureListAdtId(errLoc);
+              return makeAdtITy(listAdtId, [elaborateFfiSpec(d.elem, tvarEnv)]);
+            }
+            case 'option': {
+              const optAdtId = ensureOptionAdtId(errLoc);
+              return makeAdtITy(optAdtId, [elaborateFfiSpec(d.elem, tvarEnv)]);
+            }
+            case 'either': {
+              const eitherMod = compiledTroveModules.get('either') ?? compileTroveModule('either', errLoc);
+              const eitherAdtId = eitherMod.adts.get('Either')!;
+              return makeAdtITy(eitherAdtId, [
+                elaborateFfiSpec(d.left, tvarEnv),
+                elaborateFfiSpec(d.right, tvarEnv),
+              ]);
+            }
+            case 'raw-array':
+              return ityRawArray(elaborateFfiSpec(d.elem, tvarEnv));
+            case 'ref':
+              return ityRef(elaborateFfiSpec(d.elem, tvarEnv));
+            case 'tuple':
+              return ityTuple(d.elems.map((e) => elaborateFfiSpec(e, tvarEnv)));
+            case 'record':
+              return ityRecord(
+                Object.keys(d.fields).map((k) => ({
+                  name: k,
+                  ty: elaborateFfiSpec(d.fields[k], tvarEnv),
+                }))
+              );
+            case 'table': {
+              if (d.columns && Object.keys(d.columns).length > 0) {
+                return ityTable({
+                  entries: Object.keys(d.columns).map((k) => ({
+                    key: iklit(k),
+                    ty: elaborateFfiSpec(d.columns![k], tvarEnv),
+                  })),
+                  tail: { tag: 'closed' },
+                  ordered: true,
+                });
+              }
+              return tyToITy(BUILTIN_TYPE_NAMES.get('Table')!);
+            }
+            case 'row': {
+              if (d.columns && Object.keys(d.columns).length > 0) {
+                return ityRow({
+                  entries: Object.keys(d.columns).map((k) => ({
+                    key: iklit(k),
+                    ty: elaborateFfiSpec(d.columns![k], tvarEnv),
+                  })),
+                  tail: { tag: 'closed' },
+                  ordered: false,
+                });
+              }
+              return tyToITy(BUILTIN_TYPE_NAMES.get('Row')!);
+            }
+            case 'fn':
+              return ityArrow(
+                d.params.map((p) => elaborateFfiSpec(p, tvarEnv)),
+                elaborateFfiSpec(d.ret, tvarEnv)
+              );
+            case 'forall': {
+              const nextEnv = new Map(tvarEnv);
+              const ids: number[] = [];
+              for (const pnm of d.params) {
+                const pid = freshSkolemId();
+                ids.push(pid);
+                nextEnv.set(pnm, { id: pid, name: pnm });
+              }
+              let inner = elaborateFfiSpec(d.body, nextEnv);
+              for (let i = ids.length - 1; i >= 0; i--) {
+                inner = {
+                  tag: 'forall_skolem',
+                  paramId: ids[i],
+                  surfaceIdx: i,
+                  body: inner,
+                };
+              }
+              return inner;
+            }
+            case 'opaque': {
+              const adtId = getOrCreateOpaqueAdt(d.name);
+              return makeAdtITy(adtId, []);
+            }
+            case 'local': {
+              const tb = finalExports.types.get(d.name);
+              if (!tb) {
+                throw new StaticTypeError(`Unknown local FFI type '${d.name}' in '${uri}'`, errLoc);
+              }
+              const argTys = (d.args ?? []).map((a) => elaborateFfiSpec(a, tvarEnv));
+              return instantiateBoundType(tb, argTys, d.name);
+            }
+            case 'imported': {
+              const oKey = JSON.stringify(d.from);
+              const srcMod = originModules.get(oKey);
+              if (!srcMod) {
+                throw new StaticTypeError(`Unresolved imported FFI module for type '${d.name}' in '${uri}'`, errLoc);
+              }
+              const tb = srcMod.types.get(d.name);
+              if (!tb) {
+                throw new StaticTypeError(`Imported module does not provide type '${d.name}'`, errLoc);
+              }
+              const argTys = (d.args ?? []).map((a) => elaborateFfiSpec(a, tvarEnv));
+              return instantiateBoundType(tb, argTys, d.name);
+            }
+            case 'pyret':
+              return parsePyretTypeString(d.source, tvarEnv);
+          }
+        }
+        if (Array.isArray(spec) && spec[0] === 'arrow' && Array.isArray(spec[1])) {
+          return ityArrow(
+            spec[1].map((p: unknown) => elaborateFfiSpec(p, tvarEnv)),
+            elaborateFfiSpec(spec[2], tvarEnv)
+          );
+        }
+        if (spec && typeof spec === 'object') {
+          const obj = spec as Record<string, any>;
+          if (obj.tag === 'arrow' && Array.isArray(obj.args)) {
+            return ityArrow(
+              obj.args.map((p: unknown) => elaborateFfiSpec(p, tvarEnv)),
+              elaborateFfiSpec(obj.ret, tvarEnv)
+            );
+          }
+          if (obj.tag === 'any') return ityTop;
+          if (obj.tag === 'record' && obj.fields && typeof obj.fields === 'object') {
+            return ityRecord(
+              Object.keys(obj.fields).map((k) => ({
+                name: k,
+                ty: elaborateFfiSpec(obj.fields[k], tvarEnv),
+              }))
+            );
+          }
+          if (obj.tag === 'name' && typeof obj.name === 'string') {
+            if (obj.origin && obj.origin['import-type'] === '$ELF') {
+              const adtId = getOrCreateOpaqueAdt(obj.name);
+              return makeAdtITy(adtId, []);
+            }
+            return parsePyretTypeString(obj.name, tvarEnv);
+          }
+        }
+        return ityTop;
+      };
+
+      const emptyTvarEnv = new Map<string, { readonly id: number; readonly name: string }>();
+      const aliasTypeEntries: [string, unknown][] = [];
+      for (const [tName, tSpec] of Object.entries(desc.types)) {
+        if (isFfiTypeDesc(tSpec) && tSpec.desc.tag === 'opaque') {
+          const adtId = getOrCreateOpaqueAdt(tSpec.desc.name);
+          const tb: TypeBinding = { kind: 'adt', adtId };
+          finalExports.types.set(tName, tb);
+          finalExports.adts.set(tName, adtId);
+          pyretAnnScope.types.set(tName, tb);
+        } else if (
+          tSpec === 'tany' ||
+          (tSpec && typeof tSpec === 'object' && (tSpec as any).tag === 'data') ||
+          (tSpec &&
+            typeof tSpec === 'object' &&
+            (tSpec as any).tag === 'name' &&
+            (tSpec as any).origin &&
+            (tSpec as any).origin['import-type'] === '$ELF')
+        ) {
+          const adtId = getOrCreateOpaqueAdt(tName);
+          const tb: TypeBinding = { kind: 'adt', adtId };
+          finalExports.types.set(tName, tb);
+          finalExports.adts.set(tName, adtId);
+          pyretAnnScope.types.set(tName, tb);
+        } else {
+          aliasTypeEntries.push([tName, tSpec]);
+        }
+      }
+
+      for (const [tName, tSpec] of aliasTypeEntries) {
+        const rawAliasITy = elaborateFfiSpec(tSpec, emptyTvarEnv);
+        const aliasBinders: IPolyBinder[] = [];
+        let aliasBody = deref(rawAliasITy);
+        while (aliasBody.tag === 'forall_skolem') {
+          aliasBinders.push({ kind: 'ty', id: aliasBody.paramId, surfaceIdx: aliasBody.surfaceIdx });
+          aliasBody = deref(aliasBody.body);
+        }
+        const tb: TypeBinding = { kind: 'alias', binders: aliasBinders, body: aliasBody };
+        finalExports.types.set(tName, tb);
+        pyretAnnScope.types.set(tName, tb);
+      }
+
+      const jsExportSlots: JsFfiExportSlot[] = [];
+      for (const [vName, vSpec] of Object.entries(desc.values)) {
+        const rawValITy = elaborateFfiSpec(vSpec, emptyTvarEnv);
+        const binders: IPolyBinder[] = [];
+        let bodyITy = deref(rawValITy);
+        while (true) {
+          if (bodyITy.tag === 'forall_skolem') {
+            binders.push({ kind: 'ty', id: bodyITy.paramId, surfaceIdx: bodyITy.surfaceIdx });
+            bodyITy = deref(bodyITy.body);
+          } else if (bodyITy.tag === 'forall_key_skolem') {
+            binders.push({
+              kind: 'key',
+              id: bodyITy.paramId,
+              avoid: [...bodyITy.avoid],
+              surfaceIdx: bodyITy.surfaceIdx,
+            });
+            bodyITy = deref(bodyITy.body);
+          } else if (bodyITy.tag === 'forall_row_skolem') {
+            binders.push({
+              kind: 'row',
+              id: bodyITy.paramId,
+              avoid: [...bodyITy.avoid],
+              surfaceIdx: bodyITy.surfaceIdx,
+            });
+            bodyITy = deref(bodyITy.body);
+          } else {
+            break;
+          }
+        }
+
+        const { cBinders, innerStacks } = pushBindersToZonkStacks(binders, EMPTY_ZONK_STACKS);
+        const defIdx = pendingDefs.length;
+        const scheme: PolyScheme = { binders, bodyTy: bodyITy };
+
+        if (bodyITy.tag === 'arrow') {
+          const cParams = bodyITy.params.map((p) => zonkTy(p, innerStacks));
+          const cRet = zonkTy(bodyITy.ret, innerStacks);
+          const closedTy = wrapPolyBinders(cBinders, tyArrow(cParams, cRet));
+          let stubExpr: Expr = {
+            tag: 'lam',
+            params: cParams,
+            body: {
+              tag: 'sub',
+              expr: { tag: 'prim', prim: 'unmodeled-host', args: [], loc: errLoc },
+              ty: cRet,
+              loc: errLoc,
+            },
+            loc: errLoc,
+          };
+          for (let i = cBinders.length - 1; i >= 0; i--) {
+            const cb = cBinders[i];
+            if (cb.tag === 'ty') stubExpr = { tag: 'ty-lam', body: stubExpr, loc: errLoc };
+            else if (cb.tag === 'key') stubExpr = { tag: 'key-lam', avoid: cb.avoid, body: stubExpr, loc: errLoc };
+            else stubExpr = { tag: 'row-lam', avoid: cb.avoid, body: stubExpr, loc: errLoc };
+          }
+          pendingDefs.push({
+            slotKind: 'def',
+            name: vName,
+            binders,
+            kind: { tag: 'exact-ir', ty: closedTy, body: stubExpr },
+            scheme,
+            closedTy,
+            loc: errLoc,
+          });
+          finalExports.values.set(vName, { kind: 'def', defIdx, scheme });
+        } else {
+          const cBody = zonkTy(bodyITy, innerStacks);
+          const closedTy = wrapPolyBinders(cBinders, cBody);
+          const stubInit: Expr = { tag: 'prim', prim: 'unmodeled-host', args: [], loc: errLoc };
+          pendingDefs.push({
+            slotKind: 'exact-val',
+            name: vName,
+            binders,
+            closedTy,
+            init: stubInit,
+            scheme,
+            loc: errLoc,
+          });
+          finalExports.values.set(vName, {
+            kind: 'val',
+            defIdx,
+            ty: rawValITy,
+            scheme: binders.length > 0 ? scheme : undefined,
+          });
+        }
+        jsExportSlots.push({ name: vName, defIdx });
+      }
+
+      if (session.modules.length !== startSessionCount) {
+        throw new Error(`Interleaved module compilation inside JS FFI module '${uri}'`);
+      }
+
+      const jsDeps: JsFfiDepBinding[] = [];
+      for (const req of desc.requires) {
+        const depMod = reqModules.get(req.key);
+        const vals: { name: string; defIdx: number; derefRef?: boolean }[] = [];
+        if (depMod) {
+          for (const [vn, vref] of depMod.values) {
+            vals.push({
+              name: vn,
+              defIdx: vref.defIdx,
+              derefRef: vref.kind === 'topref' ? true : undefined,
+            });
+          }
+        }
+        jsDeps.push({ key: req.key, values: vals });
+      }
+
+      const baseUnit = finalizeModuleUnit(
+        uri,
+        modBaseAdts,
+        modBaseDefs,
+        { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: errLoc },
+        ityNothing,
+        false,
+        errLoc
+      );
+      const unit: CoreModuleUnit = {
+        ...baseUnit,
+        jsFfi: {
+          uri,
+          source,
+          deps: jsDeps,
+          exports: jsExportSlots,
+        },
+      };
+      session.push({
+        key: sessionKey,
+        contentHash: curHash,
+        unit,
+        exports: finalExports,
+        adtMetas: adts.slice(modBaseAdts),
+        slotSigs: extractSessionSlotSigs(modBaseDefs),
+        maxSkolemId: nextSkolemId,
+        jsDepSpecs,
+        wasmRegistered: false,
+      });
+    } finally {
+      currentModuleBaseDir = prevBaseDir;
+      currentModuleRunChecks = prevRunChecks;
+      if (isBuiltinJs) {
+        compilingJsTroveSet.delete(builtinJsName);
+      } else {
+        compilingUserSet.delete(canonicalKey);
+      }
+    }
+
+    if (isBuiltinJs) {
+      compiledJsTroveModules.set(builtinJsName, finalExports);
+    } else {
+      compiledUserModules.set(canonicalKey, finalExports);
+    }
+    return finalExports;
+  }
+
   function compileTroveModule(modName: string, errLoc: Loc): ModuleExports {
     const existing = compiledTroveModules.get(modName);
     if (existing !== undefined) return existing;
@@ -18446,7 +19062,9 @@ function inferProgramWithSessionAttempt(
       throw new StaticTypeError(`Cyclic static-trove module dependency involving '${modName}'`, errLoc);
     }
     compilingTroveSet.add(modName);
+    const prevBaseDir = currentModuleBaseDir;
     const prevRunChecks = currentModuleRunChecks;
+    currentModuleBaseDir = 'builtin-trove://';
     currentModuleRunChecks = false;
     let modExports: ModuleExports;
     try {
@@ -18542,6 +19160,7 @@ function inferProgramWithSessionAttempt(
         wasmRegistered: false,
       });
     } finally {
+      currentModuleBaseDir = prevBaseDir;
       currentModuleRunChecks = prevRunChecks;
       compilingTroveSet.delete(modName);
     }

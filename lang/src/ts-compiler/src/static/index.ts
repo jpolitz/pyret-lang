@@ -11,3 +11,4 @@ export * from './infer';
 export * from './codegen';
 export * from './lean-bridge';
 export * from './runner';
+export * from './ffi';

@@ -4,7 +4,7 @@ import { Loc, dummyLoc } from '../srcloc';
 import { StaticCompileError } from './errors';
 import { CoreProgram } from './ir';
 import { UrlFileMode } from './resource-loader';
-import { isStaticTroveModule } from './stdlib';
+import { getStaticJsTroveSource, isStaticJsTroveModule, isStaticTroveModule } from './stdlib';
 
 export type { UrlFileMode };
 
@@ -28,9 +28,18 @@ export type ResolvedModuleSpec =
       readonly uri: string;
       readonly source: string;
       readonly localPath?: string;
+    }
+  | {
+      readonly kind: 'js-file';
+      readonly canonicalKey: string;
+      readonly baseDir: string;
+      readonly uri: string;
+      readonly source: string;
+      readonly localPath?: string;
+      readonly builtinJsName?: string;
     };
 
-const STATIC_CACHE_VERSION = 'static-v2-p10-1';
+const STATIC_CACHE_VERSION = 'static-v2-p12-awaitable-ffi-1';
 
 function isNodeRuntime(): boolean {
   return typeof process !== 'undefined' && Boolean(process.versions && process.versions.node);
@@ -182,6 +191,19 @@ export function resolveModuleImport(
     }
     if (isStaticTroveModule(m)) {
       return { kind: 'trove', modName: m };
+    }
+    if (isStaticJsTroveModule(m)) {
+      const jsSrc = getStaticJsTroveSource(m);
+      if (jsSrc !== undefined) {
+        return {
+          kind: 'js-file',
+          canonicalKey: `builtin-js://${m}`,
+          baseDir: 'builtin-trove://',
+          uri: `builtin-js://${m}`,
+          source: jsSrc,
+          builtinJsName: m,
+        };
+      }
     }
     const virt = tryResolveVirtualModule([m, `${m}.arr`], effDir, opts);
     if (virt) return virt;
@@ -373,6 +395,104 @@ export function resolveModuleImport(
       uri: remoteUrl,
       source: src,
     };
+  }
+
+  if (kind === 'js-file') {
+    if (args.length !== 1) {
+      throw new StaticCompileError('module-load-error', 'js-file(...) import expects 1 path argument', loc);
+    }
+    const relPath = args[0];
+    const relCands = relPath.endsWith('.js') ? [relPath] : [`${relPath}.js`, relPath];
+
+    if (effDir === 'builtin-trove://' && isStaticJsTroveModule(relPath)) {
+      const jsSrc = getStaticJsTroveSource(relPath);
+      if (jsSrc !== undefined) {
+        return {
+          kind: 'js-file',
+          canonicalKey: `builtin-js://${relPath}`,
+          baseDir: 'builtin-trove://',
+          uri: `builtin-js://${relPath}`,
+          source: jsSrc,
+          builtinJsName: relPath,
+        };
+      }
+    }
+
+    if (/^https?:\/\//i.test(effDir)) {
+      const baseWithSlash = effDir.endsWith('/') ? effDir : `${effDir}/`;
+      const urlCands = relCands.map((rc) => new URL(rc, baseWithSlash).toString());
+      const virtUrl = tryResolveVirtualModule([...urlCands, ...relCands], effDir, opts);
+      if (virtUrl && virtUrl.kind === 'user') {
+        return {
+          kind: 'js-file',
+          canonicalKey: `js-${virtUrl.canonicalKey}`,
+          baseDir: virtUrl.baseDir,
+          uri: virtUrl.uri,
+          source: virtUrl.source,
+        };
+      }
+      let lastErr: unknown = undefined;
+      for (const joinedUrl of urlCands) {
+        try {
+          const src = fetchUrlTextSync(joinedUrl, loc);
+          opts?.onResolvedRemoteUrl?.(joinedUrl, sha256(src));
+          return {
+            kind: 'js-file',
+            canonicalKey: `js-url://${joinedUrl}`,
+            baseDir: new URL('.', joinedUrl).toString(),
+            uri: joinedUrl,
+            source: src,
+          };
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+      if (lastErr) throw lastErr;
+    }
+
+    const joinedPosixCands = relCands.map((rc) => posixNormalize(`${effDir}/${rc}`));
+    const virt = tryResolveVirtualModule([...joinedPosixCands, ...relCands], effDir, opts);
+    if (virt && virt.kind === 'user') {
+      return {
+        kind: 'js-file',
+        canonicalKey: `js-${virt.canonicalKey}`,
+        baseDir: virt.baseDir,
+        uri: virt.uri,
+        source: virt.source,
+      };
+    }
+
+    if (isNodeRuntime() && effDir !== 'builtin-trove://') {
+      const pathMod = require('path');
+      const absCands = relCands.map((rc) => pathMod.resolve(effDir, rc));
+      const localFound = tryReadLocalModule(absCands, opts);
+      if (localFound && localFound.kind === 'user') {
+        return {
+          kind: 'js-file',
+          canonicalKey: `js-file://${localFound.localPath ?? localFound.uri}`,
+          baseDir: localFound.baseDir,
+          uri: localFound.uri,
+          source: localFound.source,
+          localPath: localFound.localPath,
+        };
+      }
+    }
+
+    if (isStaticJsTroveModule(relPath)) {
+      const jsSrc = getStaticJsTroveSource(relPath);
+      if (jsSrc !== undefined) {
+        return {
+          kind: 'js-file',
+          canonicalKey: `builtin-js://${relPath}`,
+          baseDir: 'builtin-trove://',
+          uri: `builtin-js://${relPath}`,
+          source: jsSrc,
+          builtinJsName: relPath,
+        };
+      }
+    }
+
+    throw new StaticCompileError('module-load-error', `JS module file not found: '${relPath}'`, loc);
   }
 
   throw new StaticCompileError('module-load-error', `Unsupported import specifier '${kind}'`, loc);

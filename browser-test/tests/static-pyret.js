@@ -324,4 +324,75 @@ module.exports = function registerStaticPyret(getSession) {
     const replOut = await evalAtReplNoError(page, "done-r.get-value().ticks + 40");
     assert.ok(replOut.some((s) => s.includes("42")), "expected 42 after REPL replay without modal hang, got " + JSON.stringify(replOut));
   });
+
+  test("imports user definePyretModule js-file with opaque handle and async reentrant Pyret callback", { timeout: 60000 }, async () => {
+    const page = getSession().page;
+    const http = require("http");
+    const jsModSrc = [
+      'const { definePyretModule, t } = require("static-pyret/ffi");',
+      'const Box = t.opaque("Box");',
+      'module.exports = definePyretModule({',
+      '  provides: {',
+      '    types: { Box },',
+      '    values: {',
+      '      "make-box": t.fn([t.num], Box),',
+      '      "read-box": t.fn([Box], t.num),',
+      '      "async-map": t.forall(["A", "B"], ([A, B]) => t.fn([t.fn([A], B), t.list(A)], t.list(B))),',
+      '    },',
+      '  },',
+      '  setup(rt) {',
+      '    return {',
+      '      "make-box": (n) => rt.opaque("Box", rt.toFloat(n)),',
+      '      "read-box": (b) => rt.int(rt.unwrapOpaque(b, "Box")),',
+      '      "async-map": async (fn, lst) => {',
+      '        const out = [];',
+      '        for (const item of rt.toArray(lst)) {',
+      '          await new Promise((r) => setTimeout(r, 1));',
+      '          out.push(await fn(item));',
+      '        }',
+      '        return rt.list(out);',
+      '      },',
+      '    };',
+      '  },',
+      '});',
+    ].join("\n");
+    const entryArrSrc = [
+      'import js-file("box-ffi") as B',
+      'provide: make-and-sum end',
+      'fun make-and-sum(xs :: List<Number>) -> Number:',
+      '  boxes = B.async-map(lam(n :: Number): B.make-box(n * 10) end, xs)',
+      '  nums = B.async-map(lam(b :: B.Box): B.read-box(b) end, boxes)',
+      '  nums.foldl(lam(x, acc): x + acc end, 0)',
+      'end',
+    ].join("\n");
+    const mockServer = http.createServer((req, res) => {
+      const u = req.url || "";
+      if (u === "/ffi-test/wrapper.arr") {
+        res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Access-Control-Allow-Origin": "*" });
+        res.end(entryArrSrc);
+        return;
+      }
+      if (u === "/ffi-test/box-ffi.js") {
+        res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8", "Access-Control-Allow-Origin": "*" });
+        res.end(jsModSrc);
+        return;
+      }
+      res.writeHead(404);
+      res.end("not found");
+    });
+    await new Promise((resolve) => mockServer.listen(0, "127.0.0.1", resolve));
+    const port = mockServer.address().port;
+    try {
+      const prog = [
+        "use context static-pyret",
+        `import url("http://127.0.0.1:${port}/ffi-test/wrapper.arr") as W`,
+        "check 'browser-js-ffi':",
+        "  W.make-and-sum([list: 1, 2, 3, 4]) is 100",
+        "end",
+      ].join("\n");
+      await runAndCheckAllTestsPassed(page, prog, "browser-js-ffi");
+    } finally {
+      await new Promise((resolve) => mockServer.close(resolve));
+    }
+  });
 };

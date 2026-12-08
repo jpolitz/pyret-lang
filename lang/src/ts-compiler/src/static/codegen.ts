@@ -10,8 +10,6 @@ const PAUSABLE_PRIMS: ReadonlySet<PrimName> = new Set<PrimName>([
   'host-render-image',
   'host-reactor-open',
   'host-reactor-step',
-  'host-chart-image',
-  'host-chart-display',
   'to-string',
   'to-repr',
   'print-val',
@@ -2037,10 +2035,9 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
               lines.push(`${indent}$rt.curLoc = $trace[$rt.depth] = ${locJs};`);
             }
             lines.push(`${indent}${s.lhs} = ${s.callExpr};`);
-            lines.push(`${indent}if (${s.lhs} === $SUSPEND) {`);
+            lines.push(`${indent}if ($isP(${s.lhs})) {`);
             lines.push(`${indent}  $rt.depth--;`);
-            lines.push(`${indent}  $rt.unwind.push({ fn: ${resumeName}, pc: ${s.resumePc}, loc: ${locJs ?? '""'}, l: [${allLocals.join(', ')}] });`);
-            lines.push(`${indent}  return $SUSPEND;`);
+            lines.push(`${indent}  return $rt.awaitThen(${s.lhs}, ${resumeName}, ${s.resumePc}, [${allLocals.join(', ')}], ${locJs ?? '""'});`);
             lines.push(`${indent}}`);
             lines.push(`${indent}$ans = ${s.lhs};`);
             if (hasJumps || hasTailSelfCall) {
@@ -2056,8 +2053,7 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
             }
             lines.push(`${indent}if (--$rt.gas <= 0) {`);
             lines.push(`${indent}  $rt.depth--;`);
-            lines.push(`${indent}  $rt.unwind.push({ fn: ${resumeName}, pc: 0, loc: ${locJs}, l: [${paramVars.join(', ')}] });`);
-            lines.push(`${indent}  return $SUSPEND;`);
+            lines.push(`${indent}  return $rt.yieldThen(${resumeName}, 0, [${paramVars.join(', ')}], ${locJs});`);
             lines.push(`${indent}}`);
             if (usesPcMachine) {
               lines.push(`${indent}$pc = 0;`);
@@ -2155,10 +2151,9 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
                 fastLines.push(`${indent}$rt.curLoc = $trace[$rt.depth] = ${locJs};`);
               }
               fastLines.push(`${indent}${s.lhs} = ${s.callExpr};`);
-              fastLines.push(`${indent}if (${s.lhs} === $SUSPEND) {`);
+              fastLines.push(`${indent}if ($isP(${s.lhs})) {`);
               fastLines.push(`${indent}  $rt.depth--;`);
-              fastLines.push(`${indent}  $rt.unwind.push({ fn: ${resumeName}, pc: ${s.resumePc}, loc: ${locJs ?? '""'}, l: [${allLocals.join(', ')}] });`);
-              fastLines.push(`${indent}  return $SUSPEND;`);
+              fastLines.push(`${indent}  return $rt.awaitThen(${s.lhs}, ${resumeName}, ${s.resumePc}, [${allLocals.join(', ')}], ${locJs ?? '""'});`);
               fastLines.push(`${indent}}`);
               nextPc = s.resumePc;
               terminated = true;
@@ -2171,8 +2166,7 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
               }
               fastLines.push(`${indent}if (--$rt.gas <= 0) {`);
               fastLines.push(`${indent}  $rt.depth--;`);
-              fastLines.push(`${indent}  $rt.unwind.push({ fn: ${resumeName}, pc: 0, loc: ${locJs}, l: [${paramVars.join(', ')}] });`);
-              fastLines.push(`${indent}  return $SUSPEND;`);
+              fastLines.push(`${indent}  return $rt.yieldThen(${resumeName}, 0, [${paramVars.join(', ')}], ${locJs});`);
               fastLines.push(`${indent}}`);
               fastLines.push(`${indent}continue $loop;`);
               nextPc = null;
@@ -2282,8 +2276,7 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
     const lines: string[] = [];
     lines.push(`function ${entryName}(${paramVars.join(', ')}) {`);
     lines.push(`  if (--$rt.gas <= 0 || $rt.depth >= $rt.maxDepth) {`);
-    lines.push(`    $rt.unwind.push({ fn: ${resumeName}, pc: 0, l: [${paramVars.join(', ')}] });`);
-    lines.push(`    return $SUSPEND;`);
+    lines.push(`    return $rt.yieldThen(${resumeName}, 0, [${paramVars.join(', ')}], "");`);
     lines.push(`  }`);
     lines.push(`  $rt.depth++;`);
     if (!usesPcMachine) {
@@ -2314,9 +2307,8 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
     lines.push(`}`);
 
     if (!usesPcMachine) {
-      lines.push(`function ${resumeName}($fr) {`);
+      lines.push(`function ${resumeName}(_pc, _ans, $l) {`);
       if (paramCount > 0) {
-        lines.push(`  const $l = $fr.l;`);
         lines.push(`  return ${execName}(${paramVars.map((_, i) => `$l[${i}]`).join(', ')});`);
       } else {
         lines.push(`  return ${execName}();`);
@@ -2336,8 +2328,8 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
       }
       lines.push(`}`);
     } else {
-      lines.push(`function ${resumeName}($fr, $ans) {`);
-      lines.push(`  return ${execName}($fr.pc, $ans, $fr.l);`);
+      lines.push(`function ${resumeName}($pc, $ans, $l) {`);
+      lines.push(`  return ${execName}($pc, $ans, $l);`);
       lines.push(`}`);
 
       lines.push(`function ${execName}($pc, $ans, $saved${paramVars.length > 0 ? ', ' + paramVars.join(', ') : ''}) {`);
@@ -2404,50 +2396,13 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
     }
     const thunkExpr = compileLamFactory(0, handler, outerEnv, false).expr;
     const id = nextFnId++;
-    const fnName = `$tch${id}`;
-    const resName = `$tch${id}_r`;
-    const execName = `$tch${id}_e`;
     const mkName = `$mk_tch${id}`;
     const wrapper = [
       `function ${mkName}($ht) {`,
-      `  function ${fnName}(l0, l1) {`,
-      `    if (--$rt.gas <= 0 || $rt.depth >= $rt.maxDepth) {`,
-      `      $rt.unwind.push({ fn: ${resName}, pc: 0, l: [l0, l1, undefined, undefined] });`,
-      `      return $SUSPEND;`,
-      `    }`,
-      `    $rt.depth++;`,
-      `    return ${execName}(0, undefined, l0, l1, undefined, undefined);`,
-      `  }`,
-      `  function ${resName}($fr, $ans) {`,
-      `    const $l = $fr.l;`,
-      `    return ${execName}($fr.pc, $ans, $l[0], $l[1], $l[2], $l[3]);`,
-      `  }`,
-      `  function ${execName}($pc, $ans, l0, l1, l2, l3) {`,
-      `    switch ($pc) {`,
-      `      case 0:`,
-      `        l2 = $ht();`,
-      `        if (l2 === $SUSPEND) {`,
-      `          $rt.depth--;`,
-      `          $rt.unwind.push({ fn: ${resName}, pc: 1, l: [l0, l1, l2, l3] });`,
-      `          return $SUSPEND;`,
-      `        }`,
-      `        $ans = l2;`,
-      `      case 1:`,
-      `        l2 = $ans;`,
-      `        l3 = l2(l0, l1);`,
-      `        if (l3 === $SUSPEND) {`,
-      `          $rt.depth--;`,
-      `          $rt.unwind.push({ fn: ${resName}, pc: 2, l: [l0, l1, l2, l3] });`,
-      `          return $SUSPEND;`,
-      `        }`,
-      `        $ans = l3;`,
-      `      case 2:`,
-      `        l3 = $ans;`,
-      `        $rt.depth--;`,
-      `        return l3;`,
-      `    }`,
-      `  }`,
-      `  return ${fnName};`,
+      `  return function(l0, l1) {`,
+      `    const $h = $ht();`,
+      `    return $isP($h) ? $h.then(function($fn) { return $fn(l0, l1); }) : $h(l0, l1);`,
+      `  };`,
       `}`,
     ].join('\n');
     hoistedDecls.push(wrapper);
@@ -2688,7 +2643,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
 
   const out: string[] = [];
   out.push('(function($rt) {');
-  out.push('const $SUSPEND = $rt.SUSPEND;');
+  out.push('const $isP = $rt.isPromise;');
   out.push('const $NOTHING = $rt.NOTHING;');
   out.push('const $prims = $rt.prims;');
   out.push('const $trace = $rt.trace;');
@@ -2705,7 +2660,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
   if (defAssigns.length > 0) {
     out.push(defAssigns.join('\n'));
   }
-  out.push(`return ${mainUnit.resumeName};`);
+  out.push(`return ${mainUnit.entryName};`);
   out.push('})');
 
   return out.join('\n');
@@ -2728,6 +2683,26 @@ export function compileModuleUnitToJS(
       fields: v.fields.map((f) => f.name),
     })),
   }));
+
+  if (unit.jsFfi !== undefined) {
+    const out: string[] = [];
+    out.push('(function($rt) {');
+    out.push(`const $modAdts = ${JSON.stringify(unitAdtMetaJson)};`);
+    out.push(`const $jsUri = ${JSON.stringify(unit.jsFfi.uri)};`);
+    out.push(`const $jsSrc = ${JSON.stringify(unit.jsFfi.source)};`);
+    out.push(`const $jsDeps = ${JSON.stringify(unit.jsFfi.deps)};`);
+    out.push(`const $jsExports = ${JSON.stringify(unit.jsFfi.exports)};`);
+    out.push('let $inited = false;');
+    out.push('function $mod_entry() {');
+    out.push('  if ($inited) return $rt.NOTHING;');
+    out.push('  $inited = true;');
+    out.push(`  $rt.registerAdts(${unit.baseAdts}, $modAdts);`);
+    out.push('  return $rt.initJsFfiModule($jsUri, $jsSrc, $jsDeps, $jsExports);');
+    out.push('}');
+    out.push('return $mod_entry;');
+    out.push('})');
+    return out.join('\n');
+  }
 
   const funAssigns: string[] = [];
   const valSlots: number[] = [];
@@ -2802,7 +2777,7 @@ export function compileModuleUnitToJS(
 
   const out: string[] = [];
   out.push('(function($rt) {');
-  out.push('const $SUSPEND = $rt.SUSPEND;');
+  out.push('const $isP = $rt.isPromise;');
   out.push('const $NOTHING = $rt.NOTHING;');
   out.push('const $prims = $rt.prims;');
   out.push('const $trace = $rt.trace;');
@@ -2820,11 +2795,8 @@ export function compileModuleUnitToJS(
     out.push(`const $valSlots = [${valSlots.join(', ')}];`);
     out.push(`const $valFns = [${valFnNames.join(', ')}];`);
   }
-  if (mainEntryName !== undefined) {
-    out.push('function $mod_done($fr, $ans) { return $ans; }');
-  }
   out.push('let $inited = false;');
-  out.push('function $mod_entry($fr, $ans) {');
+  out.push('function $mod_entry() {');
   out.push('  if (!$inited) {');
   out.push('    $inited = true;');
   out.push(`    $rt.registerAdts(${unit.baseAdts}, $modAdts);`);
@@ -2833,27 +2805,9 @@ export function compileModuleUnitToJS(
   }
   out.push('  }');
   if (valFnNames.length > 0) {
-    out.push('  let $s = $fr.pc;');
-    out.push('  if ($s > 0) {');
-    out.push('    $defs[$valSlots[$s - 1]] = $ans;');
-    out.push('  }');
-    out.push('  while ($s < $valFns.length) {');
-    out.push('    const $fn = $valFns[$s++];');
-    out.push('    const $v = $fn();');
-    out.push('    if ($v === $SUSPEND) {');
-    out.push('      $rt.unwind.push({ fn: $mod_entry, pc: $s, l: [] });');
-    out.push('      return $SUSPEND;');
-    out.push('    }');
-    out.push('    $defs[$valSlots[$s - 1]] = $v;');
-    out.push('  }');
-  }
-  if (mainEntryName !== undefined) {
-    out.push(`  const $m = ${mainEntryName}();`);
-    out.push('  if ($m === $SUSPEND) {');
-    out.push('    $rt.unwind.push({ fn: $mod_done, pc: 0, l: [] });');
-    out.push('    return $SUSPEND;');
-    out.push('  }');
-    out.push('  return $m;');
+    out.push(`  return $rt.runModInit($valSlots, $valFns, $defs, ${mainEntryName ?? 'null'});`);
+  } else if (mainEntryName !== undefined) {
+    out.push(`  return ${mainEntryName}();`);
   } else {
     out.push('  return $NOTHING;');
   }
@@ -2891,20 +2845,7 @@ export function compileStandaloneDAGBundleJs(jsModules: readonly string[], leafJ
   }
   parts.push(`(${leafJs})($rt)`);
   parts.push('];');
-  parts.push('function $dag_entry($fr, $ans) {');
-  parts.push('  let $i = $fr.pc;');
-  parts.push('  while ($i < $steps.length - 1) {');
-  parts.push('    const $fn = $steps[$i++];');
-  parts.push('    const $r = $fn({ fn: $fn, pc: 0, l: [] }, undefined);');
-  parts.push('    if ($r === $rt.SUSPEND) {');
-  parts.push('      $rt.unwind.push({ fn: $dag_entry, pc: $i, l: [] });');
-  parts.push('      return $rt.SUSPEND;');
-  parts.push('    }');
-  parts.push('  }');
-  parts.push('  const $last = $steps[$steps.length - 1];');
-  parts.push('  return $last({ fn: $last, pc: 0, l: [] }, undefined);');
-  parts.push('}');
-  parts.push('return $dag_entry;');
+  parts.push('return function $dag_entry() { return $rt.runSteps($steps); };');
   parts.push('})');
   return parts.join('\n');
 }

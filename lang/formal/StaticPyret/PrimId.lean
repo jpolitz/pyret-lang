@@ -48,7 +48,7 @@ inductive Prim where
   | pathJoin | pathResolve | pathRelative | pathNormalize | pathDirname | pathBasename | pathExtname | pathIsAbsolute | pathSep
   | sysExit | sysGetCliArgs
   | hostImageUrl | hostImageFile | hostSaveImage | hostRenderImage | hostReactorOpen | hostReactorStep
-  | hostChartSpec | hostChartImage | hostChartDisplay
+  | unmodeledHost
   | hostImageMeasureText | hostImageRasterize | hostImageColorAt | hostImagesDifference | hostImagesEqual
   deriving Repr, DecidableEq, BEq, Inhabited
 
@@ -191,9 +191,7 @@ def Prim.toWireName : Prim → String
   | .hostRenderImage => "host-render-image"
   | .hostReactorOpen => "host-reactor-open"
   | .hostReactorStep => "host-reactor-step"
-  | .hostChartSpec => "host-chart-spec"
-  | .hostChartImage => "host-chart-image"
-  | .hostChartDisplay => "host-chart-display"
+  | .unmodeledHost => "unmodeled-host"
   | .hostImageMeasureText => "host-image-measure-text"
   | .hostImageRasterize => "host-image-rasterize"
   | .hostImageColorAt => "host-image-color-at"
@@ -339,9 +337,7 @@ def Prim.fromWireName? : String → Option Prim
   | "host-render-image" => some .hostRenderImage
   | "host-reactor-open" => some .hostReactorOpen
   | "host-reactor-step" => some .hostReactorStep
-  | "host-chart-spec" => some .hostChartSpec
-  | "host-chart-image" => some .hostChartImage
-  | "host-chart-display" => some .hostChartDisplay
+  | "unmodeled-host" => some .unmodeledHost
   | "host-image-measure-text" => some .hostImageMeasureText
   | "host-image-rasterize" => some .hostImageRasterize
   | "host-image-color-at" => some .hostImageColorAt

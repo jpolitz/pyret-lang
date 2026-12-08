@@ -738,10 +738,10 @@ async function testCrossModuleFlatAndBoidsSpeedGate() {
     const c1 = SP.compileStatic(mainSrc, { uri: mainPath, baseDir: tmpDir, session });
     const c1Loop = c1.leafJs.slice(0, c1.leafJs.indexOf('function $main()'));
     assert.equal(c1Loop.includes('$loop: for (;;)'), true, 'Expected loop in leafJs to use $loop self-tail loop');
-    assert.equal(c1Loop.includes('=== $SUSPEND'), false, 'Expected calls to cross-module flat helpers to omit $SUSPEND checks');
+    assert.equal(c1Loop.includes('$isP('), false, 'Expected calls to cross-module flat helpers to omit Promise checks');
     const c2 = SP.compileStatic(mainSrc, { uri: mainPath, baseDir: tmpDir, session });
     const c2Loop = c2.leafJs.slice(0, c2.leafJs.indexOf('function $main()'));
-    assert.equal(c2Loop.includes('=== $SUSPEND'), false, 'Expected warm session leafJs to preserve cross-module flat metadata');
+    assert.equal(c2Loop.includes('$isP('), false, 'Expected warm session leafJs to preserve cross-module flat metadata');
 
     const constSmallSrc = fs.readFileSync(path.join(PAUSE_SCHED_DIR, 'const-small.js'), 'utf8');
     const rSync = SP.evalStaticProgramSync(c2.ir);

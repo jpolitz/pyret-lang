@@ -1057,6 +1057,61 @@ function bootStaticPyretCPO(deps) {
             await prefetchImportsFromRpc(text, '', seen, dir, signal, resolved, extraSources, extraCsvResources, stateObj);
           }
         }
+      } else if (kind === 'js-file' && args.length >= 1) {
+        const rel = args[0];
+        if (staticPyret.isStaticJsTroveModule && staticPyret.isStaticJsTroveModule(rel) && !rel.startsWith('.')) {
+          continue;
+        }
+        const relCands = rel.endsWith('.js') ? [rel] : [rel + '.js', rel];
+        if (HTTP_RE.test(baseDirOrUrl) || (typeof baseDirOrUrl === 'string' && baseDirOrUrl.startsWith('/'))) {
+          let loadedJs = false;
+          let lastJsErr = null;
+          for (const cand of relCands) {
+            const fullUrl = resolveUrlFileTarget(baseDirOrUrl, cand);
+            if (seen.has(fullUrl) && extraSources[fullUrl] !== undefined) {
+              loadedJs = true;
+              break;
+            }
+            try {
+              const text = await fetchTextBrowser(fullUrl, signal);
+              seen.add(fullUrl);
+              extraSources[fullUrl] = text;
+              loadedJs = true;
+              break;
+            } catch (e) {
+              lastJsErr = e;
+            }
+          }
+          if (!loadedJs && lastJsErr) throw lastJsErr;
+        } else if (hasHostFsRpc()) {
+          let chosenInfo = null;
+          for (const cand of relCands) {
+            try {
+              const info = await hostResolveRelative(loadPath, cand);
+              if (await hostExists(info.joined)) {
+                chosenInfo = info;
+                break;
+              }
+            } catch (_e) {}
+          }
+          if (!chosenInfo) {
+            throw new Error('Cannot resolve js-file("' + rel + '")');
+          }
+          if (stateObj) stateObj.usedHostFs = true;
+          const { joined, resolved } = chosenInfo;
+          if (!seen.has(resolved)) {
+            seen.add(resolved);
+            if (extraSources[resolved] === undefined) {
+              let text;
+              try {
+                text = await hostReadFileString(joined);
+              } catch (e) {
+                throw new Error('Cannot read js-file("' + rel + '"): ' + (e && e.message ? e.message : String(e)));
+              }
+              extraSources[resolved] = text;
+            }
+          }
+        }
       } else if ((kind === 'url' && args.length >= 1) || (kind === 'url-file' && args.length >= 2)) {
         const fullUrl = kind === 'url' ? args[0] : resolveUrlFileTarget(args[0], args[1]);
         if (kind === 'url-file' && urlFileMode !== 'all-remote' && hasHostFsRpc()) {

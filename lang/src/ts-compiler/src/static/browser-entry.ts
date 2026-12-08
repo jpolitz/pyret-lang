@@ -1,5 +1,5 @@
 import { registerModuleSource } from '../interop/amd';
-import { registerStaticTroveSource } from './stdlib';
+import { registerStaticJsTroveSource, registerStaticTroveSource } from './stdlib';
 
 if (typeof globalThis !== 'undefined') {
   const pre = (globalThis as any).__STATIC_PYRET_AMD_SOURCES__;
@@ -14,15 +14,22 @@ if (typeof globalThis !== 'undefined') {
       registerStaticTroveSource(k, v as string);
     }
   }
+  const jsTrovePre = (globalThis as any).__STATIC_PYRET_JS_TROVE_SOURCES__;
+  if (jsTrovePre && typeof jsTrovePre === 'object') {
+    for (const [k, v] of Object.entries(jsTrovePre)) {
+      registerStaticJsTroveSource(k, v as string);
+    }
+  }
 }
 
 const StaticPyret = require('./index');
 
-export { registerModuleSource, registerStaticTroveSource, StaticPyret };
+export { registerModuleSource, registerStaticJsTroveSource, registerStaticTroveSource, StaticPyret };
 
 if (typeof globalThis !== 'undefined') {
   (globalThis as any).StaticPyretBrowser = {
     registerModuleSource,
+    registerStaticJsTroveSource,
     registerStaticTroveSource,
     ...StaticPyret,
   };

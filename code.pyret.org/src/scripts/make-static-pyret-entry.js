@@ -69,6 +69,15 @@ for (const fname of troveFiles) {
   const src = fs.readFileSync(path.join(troveDir, fname), 'utf8');
   entry += 'stdlibPkg.registerStaticTroveSource(' + JSON.stringify(modName) + ', ' + JSON.stringify(src) + ');\n';
 }
+const jsTroveDir = path.join(pyretRoot, 'build', 'ts-compiler', 'static', 'trove');
+if (fs.existsSync(jsTroveDir)) {
+  const jsTroveFiles = fs.readdirSync(jsTroveDir).filter((f) => f.endsWith('.js')).sort();
+  for (const fname of jsTroveFiles) {
+    const modName = fname.slice(0, -3);
+    const src = fs.readFileSync(path.join(jsTroveDir, fname), 'utf8');
+    entry += 'stdlibPkg.registerStaticJsTroveSource(' + JSON.stringify(modName) + ', ' + JSON.stringify(src) + ');\n';
+  }
+}
 entry += 'function decodeWasmBytes(b64) {\n';
 entry += '  if (typeof atob === "function") {\n';
 entry += '    var bin = atob(b64);\n';
