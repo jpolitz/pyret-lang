@@ -1515,6 +1515,102 @@ async function testTypedJsFfiAndTypescriptBoundary(wasm) {
   }
 }
 
+async function testExtractedTroveFfiLibraries(wasm) {
+  const csvAndImageSrc = [
+    'use context static-pyret',
+    'import csv as CSV',
+    'import csv-lib as CL',
+    'import gdrive-sheets as GS',
+    'import image as I',
+    'import reactors as R',
+    'import option as O',
+    'import either as E',
+    '',
+    'block:',
+    '  rawCsv = "\\uFEFF# leading comment\\r\\nname;note;qty\\r\\n\\r\\n  \\"Ada\\"\\"L.\\"  ; \\"line1\\nline2\\" ; 12 \\r\\n# mid comment\\r\\nGrace;hopper;7\\r\\nExtra;ignored;99"',
+    '  rows = CL.parse-string(rawCsv, { delimiter: ";", trim: true, comment: "#", ignore-empty: true, max-rows: 3 })',
+    '  t1 = load-table: label :: String, score :: Number',
+    '    source: CSV.csv-table-str("header-row: false,10\\nalpha,25", { header-row: false, infer-content: true, orig-headers: O.some([raw-array: "header-row: false", "score"]) })',
+    '  end',
+    '  tUrl = load-table: k :: String, v :: Number',
+    '    source: CSV.csv-table-url("https://example.test/data.csv", { header-row: true, infer-content: true })',
+    '  end',
+    '  ss = GS.load-spreadsheet("MOCK_SHEET_ID")',
+    '  names = ss.sheet-names()',
+    '  ws = ss.sheet-by-index(1, false)',
+    '  tSheet = load-table: team :: String, pts :: Number',
+    '    source: ws',
+    '  end',
+    '  c1 = I.circle(16, "solid", "red")',
+    '  c2 = I.circle(16, "solid", "red")',
+    '  c3 = I.circle(16, "solid", "blue")',
+    '  eqSame = (c1 == c2) and equal-always(c1, c2)',
+    '  neqDiff = (c1 <> c3)',
+    '  pxMid = I.color-at-position(c1, 16, 16)',
+    '  diffZero = E.is-right(I.images-difference(c1, c2))',
+    '  txtImg = I.text("Pyret", 18, "black")',
+    '  rc = reactor:',
+    '    init: 0,',
+    '    on-tick: lam(n): n + 1 end,',
+    '    stop-when: lam(n): n >= 3 end',
+    '  end',
+    '  tr = R.simulate-trace(rc, 10)',
+    '  {',
+    '    raw-array-length(rows);',
+    '    raw-array-get(raw-array-get(rows, 1), 0);',
+    '    raw-array-get(raw-array-get(rows, 1), 1);',
+    '    t1.length();',
+    '    t1.row-n(1)["score"];',
+    '    tUrl.length();',
+    '    tSheet.length();',
+    '    eqSame;',
+    '    neqDiff;',
+    '    I.image-width(txtImg) > 0;',
+    '    diffZero;',
+    '    tr.length()',
+    '  }',
+    'end',
+  ].join('\n');
+
+  const compiled = SP.compileStatic(csvAndImageSrc, { uri: 'trove-ffi-check.arr' });
+  assert.equal(SP.checkDagWasm(compiled.dag, wasm).ok, true);
+  assert.equal(SP.checkDagCli(compiled.dag).ok, true);
+
+  const mockHtmlView =
+    '<html><body><script>items.push({name: "Overview", gid: "0"}); items.push({name: "Scores", gid: "42"})</script></body></html>';
+  const urlFiles = {
+    'https://example.test/data.csv': 'k,v\nx,1\ny,2\nz,3\n',
+    'https://docs.google.com/spreadsheets/d/MOCK_SHEET_ID/htmlview': mockHtmlView,
+    'https://docs.google.com/spreadsheets/d/MOCK_SHEET_ID/export?format=csv&gid=42': 'Alpha,100\nBeta,200\n',
+  };
+
+  const res = await SP.evalStaticProgramAsync(compiled.ir, { urlFiles }, compiled.js);
+  assert.equal(res.outcome.status, 'val');
+  const elems = res.outcome.value.elems;
+  assert.equal(elems[0].val.num, 3n);
+  assert.equal(elems[1].val, 'Ada"L.');
+  assert.equal(elems[2].val, 'line1\nline2');
+  assert.equal(elems[3].val.num, 2n);
+  assert.equal(elems[4].val.num, 25n);
+  assert.equal(elems[5].val.num, 3n);
+  assert.equal(elems[6].val.num, 2n);
+  assert.equal(elems[7].val, true);
+  assert.equal(elems[8].val, true);
+  assert.equal(elems[9].val, true);
+  assert.equal(elems[10].val, true);
+  assert.equal(elems[11].val.num, 4n);
+
+  const badCsvSrc = [
+    'use context static-pyret',
+    'import csv-lib as CL',
+    'CL.parse-string("a,\\"unterminated\\nb,c", {})',
+  ].join('\n');
+  const badCsvComp = SP.compileStatic(badCsvSrc, { uri: 'bad-csv-quote.arr' });
+  assert.equal(SP.checkDagWasm(badCsvComp.dag, wasm).ok, true);
+  const badCsvRes = await SP.evalStaticProgramAsync(badCsvComp.ir, {}, badCsvComp.js);
+  assert.equal(badCsvRes.outcome.status, 'dyn-err');
+}
+
 async function main() {
   const wasm = await SP.initLeanWasm();
   const workloads = buildMultiModuleWorkloads();
@@ -1525,8 +1621,9 @@ async function main() {
   const tamperCount = testModuleDagTamperRejection(wasm);
   const slmStatus = testSlmZeroCopyAndWarmLatencyGate();
   await testTypedJsFfiAndTypescriptBoundary(wasm);
+  await testExtractedTroveFfiLibraries(wasm);
   console.log(
-    `PHASE7_SUITE_OK: dag_6way=${workloads.length} session_cache=ok tamper=${tamperCount} js_ffi=ok slm=${slmStatus}`
+    `PHASE7_SUITE_OK: dag_6way=${workloads.length} session_cache=ok tamper=${tamperCount} js_ffi=ok trove_ffi=ok slm=${slmStatus}`
   );
 }
 

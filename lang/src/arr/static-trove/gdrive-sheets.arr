@@ -6,6 +6,7 @@ import csv as CSV
 import data-source as DS
 import string-dict as SD
 import valueskeleton as VS
+import js-file("sheets-lib") as SL
 
 type SheetLoader = {
   load :: (List<String>, List<DS.DataSourceLoaderOption<Any, Any>> -> {
@@ -43,187 +44,20 @@ fun trim-str(s :: String) -> String:
   string-substring(s, lo, hi)
 end
 
-fun hex-digit(n :: Number) -> String:
-  string-char-at("0123456789ABCDEF", num-modulo(n, 16))
-end
-
-fun pct-byte(b :: Number) -> String:
-  "%" + hex-digit(num-floor(b / 16)) + hex-digit(num-modulo(b, 16))
-end
-
-fun is-uri-unreserved(cp :: Number) -> Boolean:
-  ((cp >= 65) and (cp <= 90)) or
-  ((cp >= 97) and (cp <= 122)) or
-  ((cp >= 48) and (cp <= 57)) or
-  (cp == 45) or (cp == 95) or (cp == 46) or (cp == 126)
-end
-
-fun encode-cp-utf8(cp :: Number) -> String:
-  if is-uri-unreserved(cp):
-    string-from-code-point(cp)
-  else if cp <= 127:
-    pct-byte(cp)
-  else if cp <= 2047:
-    b1 = 192 + num-floor(cp / 64)
-    b2 = 128 + num-modulo(cp, 64)
-    pct-byte(b1) + pct-byte(b2)
-  else if cp <= 65535:
-    b1 = 224 + num-floor(cp / 4096)
-    rem = num-modulo(cp, 4096)
-    b2 = 128 + num-floor(rem / 64)
-    b3 = 128 + num-modulo(rem, 64)
-    pct-byte(b1) + pct-byte(b2) + pct-byte(b3)
-  else:
-    b1 = 240 + num-floor(cp / 262144)
-    rem1 = num-modulo(cp, 262144)
-    b2 = 128 + num-floor(rem1 / 4096)
-    rem2 = num-modulo(rem1, 4096)
-    b3 = 128 + num-floor(rem2 / 64)
-    b4 = 128 + num-modulo(rem2, 64)
-    pct-byte(b1) + pct-byte(b2) + pct-byte(b3) + pct-byte(b4)
-  end
-end
-
-fun encode-uri-component(s :: String) -> String:
-  cps = string-to-code-points(s)
-  cps.map(encode-cp-utf8).join-str("")
-end
-
-fun resolve-spreadsheet-base(raw :: String) -> {String; String}:
-  s = trim-str(raw)
-  if s == "":
-    raise("load-spreadsheet: expected a non-empty spreadsheet ID or URL")
-  else:
-    marker = "/spreadsheets/d/"
-    mIdx = string-index-of(s, marker)
-    if mIdx >= 0:
-      after = string-substring(s, mIdx + string-length(marker), string-length(s))
-      n = string-length(after)
-      fun end-id(i :: Number) -> Number:
-        if i >= n:
-          n
-        else:
-          ch = string-char-at(after, i)
-          if (ch == "/") or (ch == "?") or (ch == "#"):
-            i
-          else:
-            end-id(i + 1)
-          end
-        end
-      end
-       extracted = string-substring(after, 0, end-id(0))
-      if extracted == "":
-        raise("load-spreadsheet: could not extract spreadsheet ID from URL: " + s)
-      else:
-        {extracted; "https://docs.google.com/spreadsheets/d/" + extracted}
-      end
-    else if string-starts-with(s, "http://") or string-starts-with(s, "https://"):
-      clean = if string-ends-with(s, "/"): string-substring(s, 0, string-length(s) - 1) else: s end
-      {clean; clean}
-    else if string-contains(s, "/") or string-contains(s, " "):
-      raise("load-spreadsheet: invalid Google Spreadsheet ID: " + s)
-    else:
-      {s; "https://docs.google.com/spreadsheets/d/" + s}
-    end
-  end
-end
-
-fun parse-hex4(s :: String) -> Number:
-  fun hex-val(ch :: String) -> Number:
-    idx = string-index-of("0123456789abcdef", string-tolower(ch))
-    if idx < 0: 0 else: idx end
-  end
-  (((hex-val(string-char-at(s, 0)) * 4096) +
-    (hex-val(string-char-at(s, 1)) * 256)) +
-   (hex-val(string-char-at(s, 2)) * 16)) +
-  hex-val(string-char-at(s, 3))
-end
-
-fun parse-js-quoted(html :: String, startIdx :: Number, quoteCh :: String) -> {String; Number}:
-  n = string-length(html)
-  fun loop(i :: Number, acc :: List<String>) -> {String; Number}:
-    if i >= n:
-      {acc.reverse().join-str(""); n}
-    else:
-      ch = string-char-at(html, i)
-      if ch == quoteCh:
-        {acc.reverse().join-str(""); i + 1}
-      else if (ch == "\\") and ((i + 1) < n):
-        esc = string-char-at(html, i + 1)
-        if (esc == "u") and ((i + 6) <= n):
-          cp = parse-hex4(string-substring(html, i + 2, i + 6))
-          loop(i + 6, link(string-from-code-point(cp), acc))
-        else if esc == "n":
-          loop(i + 2, link("\n", acc))
-        else if esc == "r":
-          loop(i + 2, link("\r", acc))
-        else if esc == "t":
-          loop(i + 2, link("\t", acc))
-        else:
-          loop(i + 2, link(esc, acc))
-        end
-      else:
-        loop(i + 1, link(ch, acc))
-      end
-    end
-  end
-  loop(startIdx, empty)
-end
-
-fun parse-htmlview-tabs(html :: String) -> List<{String; String}>:
-  needle = "items.push({name: "
-  nLen = string-length(needle)
-  totalLen = string-length(html)
-  fun loop(rem :: String, acc :: List<{String; String}>) -> List<{String; String}>:
-    idx = string-index-of(rem, needle)
-    if idx < 0:
-      acc.reverse()
-    else:
-      afterName = string-substring(rem, idx + nLen, string-length(rem))
-      if string-length(afterName) == 0:
-        acc.reverse()
-      else:
-        q1 = string-char-at(afterName, 0)
-        if (q1 <> "\"") and (q1 <> "'"):
-          loop(afterName, acc)
-        else:
-          {tabName; posAfterName} = parse-js-quoted(afterName, 1, q1)
-          tail1 = string-substring(afterName, posAfterName, string-length(afterName))
-          gidMarker = "gid: "
-          gIdx = string-index-of(tail1, gidMarker)
-          closeIdx = string-index-of(tail1, "});")
-          if (gIdx >= 0) and ((closeIdx < 0) or (gIdx < closeIdx)):
-            afterGid = string-substring(tail1, gIdx + string-length(gidMarker), string-length(tail1))
-            if (string-length(afterGid) > 0) and ((string-char-at(afterGid, 0) == "\"") or (string-char-at(afterGid, 0) == "'")):
-              q2 = string-char-at(afterGid, 0)
-              {gidVal; posAfterGid} = parse-js-quoted(afterGid, 1, q2)
-              nextRem = string-substring(afterGid, posAfterGid, string-length(afterGid))
-              loop(nextRem, link({tabName; gidVal}, acc))
-            else:
-              loop(tail1, link({tabName; "0"}, acc))
-            end
-          else:
-            let _ = totalLen:
-              loop(tail1, link({tabName; "0"}, acc))
-            end
-          end
-        end
-      end
-    end
-  end
-  loop(html, empty)
-end
-
 fun has-leading-zero-digits(s :: String) -> Boolean:
   n = string-length(s)
-  start = if (n > 0) and ((string-char-at(s, 0) == "-") or (string-char-at(s, 0) == "+")): 1 else: 0 end
-  if (n - start) < 2:
+  if (n < 2) or (string-char-at(s, 0) <> "0"):
     false
   else:
-    c0 = string-char-at(s, start)
-    c1 = string-char-at(s, start + 1)
-    cp1 = string-to-code-point(c1)
-    (c0 == "0") and (cp1 >= 48) and (cp1 <= 57)
+    fun all-dig(i :: Number) -> Boolean:
+      if i >= n:
+        true
+      else:
+        cp = string-to-code-point(string-char-at(s, i))
+        (cp >= 48) and (cp <= 57) and all-dig(i + 1)
+      end
+    end
+    all-dig(1)
   end
 end
 
@@ -327,7 +161,7 @@ fun make-csv-url-sheet-loader(fetchUrlThunk :: (-> String), skipHeaders :: Boole
       Option<List<String>>
     }:
       url = fetchUrlThunk()
-      csvText = prim-fs-read-file("__pyret_fetch_url__:" + url)
+      csvText = SL.fetch-url(url)
       parsedArr = CSV.parse-string(csvText, {})
       allRows = raw-array-to-list(parsedArr).map(raw-array-to-list)
       nonEmptyRows = allRows.filter(row-is-non-empty)
@@ -393,14 +227,14 @@ fun make-csv-url-sheet-loader(fetchUrlThunk :: (-> String), skipHeaders :: Boole
 end
 
 fun make-public-spreadsheet(rawIdOrUrl :: String) -> Spreadsheet:
-  {dispId; baseUrl} = resolve-spreadsheet-base(rawIdOrUrl)
+  {dispId; baseUrl} = SL.resolve-spreadsheet-base(rawIdOrUrl)
   var cachedTabs :: Option<List<{String; String}>> = none
   fun get-tabs() -> List<{String; String}>:
     cases (Option<List<{String; String}>>) cachedTabs:
       | some(tabs) => tabs
       | none =>
-        html = prim-fs-read-file("__pyret_fetch_url__:" + baseUrl + "/htmlview")
-        parsed = parse-htmlview-tabs(html)
+        html = SL.fetch-url(baseUrl + "/htmlview")
+        parsed = SL.parse-htmlview-tabs(html)
         tabs = if is-empty(parsed): [list: {"Sheet1"; "0"}] else: parsed end
         block:
           cachedTabs := some(tabs)
@@ -415,7 +249,7 @@ fun make-public-spreadsheet(rawIdOrUrl :: String) -> Spreadsheet:
     sheet-by-name: lam(name :: String, skipHeaders :: Boolean) -> SheetLoader:
       make-csv-url-sheet-loader(
         lam() -> String:
-          baseUrl + "/gviz/tq?tqx=out:csv&sheet=" + encode-uri-component(name)
+          baseUrl + "/gviz/tq?tqx=out:csv&sheet=" + SL.encode-uri-component(name)
         end,
         skipHeaders)
     end,
@@ -435,7 +269,7 @@ fun make-public-spreadsheet(rawIdOrUrl :: String) -> Spreadsheet:
                   " out of bounds for spreadsheet with " + num-to-string(tabs.length()) + " sheets")
               else:
                 gid = tabs.get(idx).{1}
-                baseUrl + "/export?format=csv&gid=" + encode-uri-component(gid)
+                baseUrl + "/export?format=csv&gid=" + SL.encode-uri-component(gid)
               end
             end
           end,

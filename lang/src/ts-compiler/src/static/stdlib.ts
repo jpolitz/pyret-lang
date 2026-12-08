@@ -3,6 +3,10 @@ const registeredJsTroveSources = new Map<string, string>();
 
 export const STATIC_JS_TROVE_MODULE_NAMES: readonly string[] = [
   'charts-vega',
+  'csv-lib',
+  'sheets-lib',
+  'image-lib',
+  'reactor-lib',
 ];
 
 const KNOWN_JS_TROVE_SET = new Set<string>(STATIC_JS_TROVE_MODULE_NAMES);

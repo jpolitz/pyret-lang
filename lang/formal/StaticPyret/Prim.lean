@@ -88,28 +88,8 @@ def δ_ty : Prim → (List Ty × Ty)
     ([.num, .bool], .bot)
   | .sysGetCliArgs =>
     ([], .rawArray .str)
-  | .hostImageUrl | .hostImageFile =>
-    ([.str], .tuple [.num, .num, .rawArray .num])
-  | .hostSaveImage =>
-    ([.top, .str], .nothing)
-  | .hostRenderImage =>
-    ([.top], .tuple [.num, .num, .rawArray .num])
-  | .hostReactorOpen =>
-    ([.str, .top], .num)
-  | .hostReactorStep =>
-    ([.num, .top, .num, .bool, .bool], .tuple [.str, .str, .num, .num])
   | .unmodeledHost =>
     ([], .bot)
-  | .hostImageRasterize =>
-    ([.top], .tuple [.num, .num, .rawArray .num])
-  | .hostImageMeasureText =>
-    ([.str, .num, .str, .str, .str, .str, .bool], .tuple [.num, .num, .num])
-  | .hostImageColorAt =>
-    ([.top, .num, .num], .num)
-  | .hostImagesDifference =>
-    ([.top, .top], .tuple [.bool, .str, .num])
-  | .hostImagesEqual =>
-    ([.top, .top], .bool)
 
 private def minFixnum : Int := -9000000000000000
 private def maxFixnum : Int := 9000000000000000
@@ -2091,15 +2071,10 @@ def δ_step (Δ : Adts) (σ : Store) : Prim → List Expr → Option (Except Dyn
   | .timeNow | .ioInput | .pathSep | .sysGetCliArgs => hostPrimStep 0
   | .ioPrompt | .fsReadFile | .fsExists | .fsIsFile | .fsIsDir | .fsCreateDir | .fsListFiles
   | .fsStatTimes | .fsRealPath | .pathResolve | .pathNormalize | .pathDirname | .pathExtname
-  | .pathIsAbsolute | .hostImageUrl | .hostImageFile | .hostRenderImage => hostPrimStep 1
+  | .pathIsAbsolute => hostPrimStep 1
   | .fsWriteFile | .fsAppendFile | .pathJoin | .pathRelative | .pathBasename
-  | .sysExit | .hostSaveImage | .hostReactorOpen => hostPrimStep 2
-  | .hostReactorStep => hostPrimStep 5
+  | .sysExit => hostPrimStep 2
   | .unmodeledHost => unmodeledHostPrimStep 0
-  | .hostImageRasterize => unmodeledHostPrimStep 1
-  | .hostImagesDifference | .hostImagesEqual => unmodeledHostPrimStep 2
-  | .hostImageColorAt => unmodeledHostPrimStep 3
-  | .hostImageMeasureText => unmodeledHostPrimStep 7
 
 inductive PrimArgMatch : Expr → Ty → Prop where
   | num (nv : NumVal) : PrimArgMatch (.lit (.num nv)) .num

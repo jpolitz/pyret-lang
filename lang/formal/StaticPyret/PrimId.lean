@@ -47,9 +47,7 @@ inductive Prim where
   | fsReadFile | fsWriteFile | fsAppendFile | fsExists | fsIsFile | fsIsDir | fsCreateDir | fsListFiles | fsStatTimes | fsRealPath
   | pathJoin | pathResolve | pathRelative | pathNormalize | pathDirname | pathBasename | pathExtname | pathIsAbsolute | pathSep
   | sysExit | sysGetCliArgs
-  | hostImageUrl | hostImageFile | hostSaveImage | hostRenderImage | hostReactorOpen | hostReactorStep
   | unmodeledHost
-  | hostImageMeasureText | hostImageRasterize | hostImageColorAt | hostImagesDifference | hostImagesEqual
   deriving Repr, DecidableEq, BEq, Inhabited
 
 def Prim.toWireName : Prim → String
@@ -185,18 +183,7 @@ def Prim.toWireName : Prim → String
   | .pathSep => "path-sep"
   | .sysExit => "sys-exit"
   | .sysGetCliArgs => "sys-get-cli-args"
-  | .hostImageUrl => "host-image-url"
-  | .hostImageFile => "host-image-file"
-  | .hostSaveImage => "host-save-image"
-  | .hostRenderImage => "host-render-image"
-  | .hostReactorOpen => "host-reactor-open"
-  | .hostReactorStep => "host-reactor-step"
   | .unmodeledHost => "unmodeled-host"
-  | .hostImageMeasureText => "host-image-measure-text"
-  | .hostImageRasterize => "host-image-rasterize"
-  | .hostImageColorAt => "host-image-color-at"
-  | .hostImagesDifference => "host-images-difference"
-  | .hostImagesEqual => "host-images-equal"
 
 def Prim.fromWireName? : String → Option Prim
   | "num-add" => some .numAdd
@@ -331,18 +318,7 @@ def Prim.fromWireName? : String → Option Prim
   | "path-sep" => some .pathSep
   | "sys-exit" => some .sysExit
   | "sys-get-cli-args" => some .sysGetCliArgs
-  | "host-image-url" => some .hostImageUrl
-  | "host-image-file" => some .hostImageFile
-  | "host-save-image" => some .hostSaveImage
-  | "host-render-image" => some .hostRenderImage
-  | "host-reactor-open" => some .hostReactorOpen
-  | "host-reactor-step" => some .hostReactorStep
   | "unmodeled-host" => some .unmodeledHost
-  | "host-image-measure-text" => some .hostImageMeasureText
-  | "host-image-rasterize" => some .hostImageRasterize
-  | "host-image-color-at" => some .hostImageColorAt
-  | "host-images-difference" => some .hostImagesDifference
-  | "host-images-equal" => some .hostImagesEqual
   | _ => none
 
 def DynErr.toWireName : DynErr → String

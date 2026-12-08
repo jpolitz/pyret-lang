@@ -1965,16 +1965,6 @@
         if (isAdtVal(curA) && isAdtVal(curB)) {
           if (curA.$adt !== curB.$adt) return K_FALSE;
           if (!curA.$singleton && !curB.$singleton && curA.$id === curB.$id) return accPrefix;
-          if (isImageVal(curA) && isImageVal(curB)) {
-            if (!curA.$singleton && !curB.$singleton && curA.$id === curB.$id) return accPrefix;
-            const rA = rasterizeImageToRgba(curA);
-            const rB = rasterizeImageToRgba(curB);
-            if (rA.width !== rB.width || rA.height !== rB.height || rA.rgba.length !== rB.rgba.length) return K_FALSE;
-            for (let pi = 0; pi < rA.rgba.length; pi++) {
-              if (rA.rgba[pi] !== rB.rgba[pi]) return K_FALSE;
-            }
-            return accPrefix;
-          }
           const adtHook = adtEqualsHooks.get(curA.$adt);
           if (adtHook !== undefined) {
             if ((curA.$singleton && curB.$singleton && curA.$var === curB.$var) || (!curA.$singleton && curA.$id === curB.$id)) {
@@ -2173,12 +2163,9 @@
     );
     const nodeFs = isNodeEnv ? require('fs') : null;
     const nodePath = isNodeEnv ? require('path') : null;
-    const nodeZlib = isNodeEnv ? require('zlib') : null;
-    const nodeChildProcess = isNodeEnv ? require('child_process') : null;
     const dynNodeRequire = (isNodeEnv && typeof module !== 'undefined' && module.require)
       ? module.require.bind(module)
       : null;
-    const fetchedImageUrlCache = createStaticRuntime._imgUrlCache || (createStaticRuntime._imgUrlCache = new Map());
 
     function getNodeCanvasLib() {
       if (createStaticRuntime._canvasLib !== undefined) {
@@ -2347,991 +2334,79 @@
       return sp;
     }
 
-    const crcTable = (function() {
-      const tbl = new Uint32Array(256);
-      for (let n = 0; n < 256; n++) {
-        let c = n;
-        for (let k = 0; k < 8; k++) {
-          c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
-        }
-        tbl[n] = c >>> 0;
-      }
-      return tbl;
-    })();
-
-    function crc32Buf(buf) {
-      let c = 0xFFFFFFFF;
-      for (let i = 0; i < buf.length; i++) {
-        c = crcTable[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
-      }
-      return (c ^ 0xFFFFFFFF) >>> 0;
-    }
-
-    function makePngChunk(typeStr, dataBuf) {
-      const chunk = Buffer.alloc(12 + dataBuf.length);
-      chunk.writeUInt32BE(dataBuf.length >>> 0, 0);
-      chunk.write(typeStr, 4, 4, 'ascii');
-      if (dataBuf.length > 0) {
-        dataBuf.copy(chunk, 8);
-      }
-      const crc = crc32Buf(chunk.subarray(4, 8 + dataBuf.length));
-      chunk.writeUInt32BE(crc >>> 0, 8 + dataBuf.length);
-      return chunk;
-    }
-
-    function encodeRgbaToPngBuffer(w, h, rgba) {
-      const ww = Math.max(1, Math.floor(w));
-      const hh = Math.max(1, Math.floor(h));
-      const raw = Buffer.alloc(hh * (1 + ww * 4));
-      for (let y = 0; y < hh; y++) {
-        const rowOff = y * (1 + ww * 4);
-        raw[rowOff] = 0;
-        for (let x = 0; x < ww; x++) {
-          const si = (y * ww + x) * 4;
-          const di = rowOff + 1 + x * 4;
-          raw[di] = rgba[si] || 0;
-          raw[di + 1] = rgba[si + 1] || 0;
-          raw[di + 2] = rgba[si + 2] || 0;
-          raw[di + 3] = rgba[si + 3] || 0;
-        }
-      }
-      const ihdr = Buffer.alloc(13);
-      ihdr.writeUInt32BE(ww >>> 0, 0);
-      ihdr.writeUInt32BE(hh >>> 0, 4);
-      ihdr[8] = 8;
-      ihdr[9] = 6;
-      ihdr[10] = 0;
-      ihdr[11] = 0;
-      ihdr[12] = 0;
-      const compressed = nodeZlib.deflateSync(raw);
-      const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-      return Buffer.concat([
-        sig,
-        makePngChunk('IHDR', ihdr),
-        makePngChunk('IDAT', compressed),
-        makePngChunk('IEND', Buffer.alloc(0)),
-      ]);
-    }
-
-    function paethPred(a, b, c) {
-      const p = a + b - c;
-      const pa = Math.abs(p - a);
-      const pb = Math.abs(p - b);
-      const pc = Math.abs(p - c);
-      if (pa <= pb && pa <= pc) return a;
-      if (pb <= pc) return b;
-      return c;
-    }
-
-    function decodePngBufferToPacked(buf) {
-      if (buf && buf.length >= 4 && buf[0] === 0xff && buf[1] === 0xd8) {
-        let jPos = 2;
-        while (jPos + 9 < buf.length) {
-          if (buf[jPos] !== 0xff) {
-            jPos++;
-            continue;
-          }
-          while (jPos < buf.length && buf[jPos] === 0xff) jPos++;
-          if (jPos >= buf.length) break;
-          const marker = buf[jPos++];
-          if (marker === 0xd9 || marker === 0xda) break;
-          if (jPos + 2 > buf.length) break;
-          const segLen = buf.readUInt16BE(jPos);
-          if (segLen < 2 || jPos + segLen > buf.length) break;
-          if (
-            (marker >= 0xc0 && marker <= 0xc3) ||
-            (marker >= 0xc5 && marker <= 0xc7) ||
-            (marker >= 0xc9 && marker <= 0xcb) ||
-            (marker >= 0xcd && marker <= 0xcf)
-          ) {
-            const jh = Math.max(1, buf.readUInt16BE(jPos + 3));
-            const jw = Math.max(1, buf.readUInt16BE(jPos + 5));
-            const fallback = new Array(jw * jh).fill(200 * 16777216 + 200 * 65536 + 200 * 256 + 255);
-            return { width: jw, height: jh, packed: fallback };
-          }
-          jPos += segLen;
-        }
-        throw new StaticPyretError('host-io', 'Invalid JPEG image data');
-      }
-      if (!buf || buf.length < 33 || buf[0] !== 137 || buf[1] !== 80 || buf[2] !== 78 || buf[3] !== 71) {
-        throw new StaticPyretError('host-io', 'Invalid PNG image data');
-      }
-      let pos = 8;
-      let width = 0;
-      let height = 0;
-      let bitDepth = 8;
-      let colorType = 6;
-      const idats = [];
-      while (pos + 8 <= buf.length) {
-        const len = buf.readUInt32BE(pos);
-        const type = buf.toString('ascii', pos + 4, pos + 8);
-        const dataStart = pos + 8;
-        const dataEnd = dataStart + len;
-        if (dataEnd + 4 > buf.length) break;
-        const chunkData = buf.subarray(dataStart, dataEnd);
-        if (type === 'IHDR') {
-          width = chunkData.readUInt32BE(0);
-          height = chunkData.readUInt32BE(4);
-          bitDepth = chunkData[8];
-          colorType = chunkData[9];
-        } else if (type === 'IDAT') {
-          idats.push(chunkData);
-        } else if (type === 'IEND') {
-          break;
-        }
-        pos = dataEnd + 4;
-      }
-      if (width <= 0 || height <= 0) {
-        throw new StaticPyretError('host-io', 'Invalid PNG dimensions');
-      }
-      if (bitDepth !== 8 || (colorType !== 6 && colorType !== 2)) {
-        const fallback = new Array(width * height).fill(200 * 16777216 + 200 * 65536 + 200 * 256 + 255);
-        return { width: width, height: height, packed: fallback };
-      }
-      const bpp = colorType === 6 ? 4 : 3;
-      const stride = width * bpp;
-      const raw = nodeZlib.inflateSync(Buffer.concat(idats));
-      const recon = new Uint8Array(height * stride);
-      for (let y = 0; y < height; y++) {
-        const filterType = raw[y * (1 + stride)];
-        const srcRow = y * (1 + stride) + 1;
-        const dstRow = y * stride;
-        for (let i = 0; i < stride; i++) {
-          const xByte = raw[srcRow + i];
-          const a = i >= bpp ? recon[dstRow + i - bpp] : 0;
-          const b = y > 0 ? recon[dstRow - stride + i] : 0;
-          const c = (y > 0 && i >= bpp) ? recon[dstRow - stride + i - bpp] : 0;
-          let v = xByte;
-          if (filterType === 1) v = (xByte + a) & 255;
-          else if (filterType === 2) v = (xByte + b) & 255;
-          else if (filterType === 3) v = (xByte + ((a + b) >> 1)) & 255;
-          else if (filterType === 4) v = (xByte + paethPred(a, b, c)) & 255;
-          recon[dstRow + i] = v;
-        }
-      }
-      const packed = new Array(width * height);
-      for (let i = 0; i < width * height; i++) {
-        const o = i * bpp;
-        const r = recon[o];
-        const g = recon[o + 1];
-        const b = recon[o + 2];
-        const a = bpp === 4 ? recon[o + 3] : 255;
-        packed[i] = r * 16777216 + g * 65536 + b * 256 + a;
-      }
-      return { width: width, height: height, packed: packed };
-    }
-
+    const breakHooks = new Set();
+    let registeredImageHooks = null;
     function isImageVal(v) {
-      return Boolean(isAdtVal(v) && typeof v.$name === 'string' && v.$name.startsWith('img-'));
+      return registeredImageHooks ? Boolean(registeredImageHooks.isImage(v)) : false;
     }
-
-    function numToFloat(v) {
-      if (typeof v === 'number') return v;
-      return jsnums.toFixnum(v, errbacks);
-    }
-
-    function extractColorRgba(colorAdt, extraAlpha) {
-      if (!isAdtVal(colorAdt) || colorAdt.fields.length < 4) {
-        return [0, 0, 0, 255];
-      }
-      const r = Math.max(0, Math.min(255, Math.round(numToFloat(colorAdt.fields[0]))));
-      const g = Math.max(0, Math.min(255, Math.round(numToFloat(colorAdt.fields[1]))));
-      const b = Math.max(0, Math.min(255, Math.round(numToFloat(colorAdt.fields[2]))));
-      const a0 = Math.max(0, Math.min(1, numToFloat(colorAdt.fields[3])));
-      const mul = typeof extraAlpha === 'number' ? Math.max(0, Math.min(1, extraAlpha)) : 1;
-      return [r, g, b, Math.max(0, Math.min(255, Math.round(a0 * mul * 255)))];
-    }
-
-    function colorToCssString(colorAdt, extraAlpha) {
-      const rgba = extractColorRgba(colorAdt, extraAlpha);
-      return 'rgba(' + rgba[0] + ',' + rgba[1] + ',' + rgba[2] + ',' + (rgba[3] / 255) + ')';
-    }
-
-    function pyretListToJsArray(lst) {
-      const out = [];
-      let cur = lst;
-      while (isAdtVal(cur) && !cur.$singleton && cur.$name === 'link' && cur.fields.length === 2) {
-        out.push(cur.fields[0]);
-        cur = cur.fields[1];
-      }
-      return out;
-    }
-
     function getImageDims(img) {
-      if (!isImageVal(img) || img.$name === 'img-empty' || img.fields.length < 2) {
-        return { w: 0, h: 0 };
+      return registeredImageHooks ? registeredImageHooks.getDims(img) : { w: 0, h: 0 };
+    }
+    function renderImageOnCanvas(img, canvas) {
+      if (!registeredImageHooks) return { width: 0, height: 0, ctx2d: null };
+      return registeredImageHooks.renderOnCanvas(img, canvas);
+    }
+    function renderImageToContainer(img, container) {
+      if (!registeredImageHooks) return null;
+      return registeredImageHooks.renderToContainer(img, container);
+    }
+    function rasterizeImageToRgba(img) {
+      if (!registeredImageHooks) return { width: 0, height: 0, rgba: new Uint8Array(0) };
+      return registeredImageHooks.rasterizeRgba(img);
+    }
+    function fetchUrlTextRuntime(rawUrl) {
+      const urlMode = opts.urlFileMode || 'local-if-present';
+      if (opts.urlFiles && Object.prototype.hasOwnProperty.call(opts.urlFiles, rawUrl) && urlMode !== 'all-remote') {
+        return String(opts.urlFiles[rawUrl]);
       }
-      return {
-        w: Math.max(0, numToFloat(img.fields[0])),
-        h: Math.max(0, numToFloat(img.fields[1])),
-      };
-    }
-
-    function mapPyretFontFamilyCss(family) {
-      const fl = String(family || '').trim().toLowerCase();
-      if (fl === '') return '';
-      if (fl === 'roman' || fl === 'serif') return 'serif';
-      if (fl === 'modern' || fl === 'monospace') return 'monospace';
-      if (fl === 'script' || fl === 'cursive') return 'cursive';
-      if (fl === 'decorative' || fl === 'fantasy') return 'fantasy';
-      if (fl === 'optimer') return 'Optimer';
-      return 'sans-serif';
-    }
-
-    function buildPyretCanvasFont(sz, face, family, style, weight) {
-      const st = String(style || '').trim();
-      const wt = String(weight || '').trim();
-      const styleCss = st === 'slant' || st === 'oblique'
-        ? 'oblique '
-        : (st === 'italic' ? 'italic ' : (st === 'normal' ? 'normal ' : ''));
-      const weightCss = wt === 'light' || wt === 'lighter'
-        ? 'lighter '
-        : (wt === 'bold' ? 'bold ' : 'normal ');
-      const faceClean = String(face !== undefined && face !== null ? face : 'Arial').replace(/"/g, '');
-      const famCss = mapPyretFontFamilyCss(family);
-      return styleCss + weightCss + String(sz) + 'px "' + faceClean + '" ' + (famCss ? (', ' + famCss) : '');
-    }
-
-    function floatToExactPyretNum(n) {
-      if (!Number.isFinite(n) || n === 0) return 0;
-      if (Number.isInteger(n) && n >= FIX_MIN && n <= FIX_MAX) return n;
-      return normalizeNum(jsnums.toRational(jsnums.fromFixnum(n), errbacks));
-    }
-
-    function measurePyretText(txtVal, szVal, faceVal, familyVal, styleVal, weightVal) {
-      const txt = String(txtVal || '');
-      const sz = numToFloat(szVal);
-      if (!(sz > 0)) {
-        return mkTuple([0, 0, 0]);
-      }
-      if (hasCanvas2d()) {
-        let mCtx = createStaticRuntime._measureTextCtx || null;
-        if (!mCtx) {
-          mCtx = createOffscreenCanvas(1, 1).getContext('2d');
-          createStaticRuntime._measureTextCtx = mCtx;
+      if (urlMode !== 'all-remote' && !hasVirtualFs && nodeFs && nodePath) {
+        let pathname = rawUrl;
+        try {
+          pathname = new URL(rawUrl).pathname;
+        } catch (_e) {}
+        const relRoot = pathname.replace(/^\/+/, '');
+        const bDir = typeof opts.baseDir === 'string' && opts.baseDir ? opts.baseDir : process.cwd();
+        const cands = [];
+        if (relRoot) cands.push(nodePath.resolve(bDir, relRoot));
+        const baseName = posixBasename(pathname, '');
+        if (baseName) cands.push(nodePath.resolve(bDir, baseName));
+        const dsIdx = pathname.indexOf('/datasets/');
+        if (dsIdx >= 0) {
+          const dsRel = pathname.slice(dsIdx + 1);
+          cands.push(nodePath.resolve(bDir, dsRel));
+          cands.push(nodePath.resolve(bDir, '..', dsRel));
+          cands.push(nodePath.resolve(bDir, '../..', dsRel));
         }
-        mCtx.save();
-        mCtx.font = buildPyretCanvasFont(sz, faceVal, familyVal, styleVal, weightVal);
-        const m = mCtx.measureText(txt);
-        mCtx.restore();
-        const rawW = typeof m.width === 'number' && Number.isFinite(m.width) ? Math.max(0, m.width) : 0;
-        const asc = typeof m.actualBoundingBoxAscent === 'number' && Number.isFinite(m.actualBoundingBoxAscent)
-          ? Math.max(0, Math.ceil(m.actualBoundingBoxAscent))
-          : (txt === '' ? 0 : Math.ceil(sz * 0.75));
-        const desc = typeof m.actualBoundingBoxDescent === 'number' && Number.isFinite(m.actualBoundingBoxDescent)
-          ? Math.max(0, Math.ceil(m.actualBoundingBoxDescent))
-          : 0;
-        return mkTuple([floatToExactPyretNum(rawW), asc + desc, asc]);
-      }
-      if (txt === '') {
-        return mkTuple([0, 0, 0]);
-      }
-      const fallbackAsc = Math.max(1, Math.round(sz * 0.72));
-      const fallbackDesc = Math.round(sz * 0.18);
-      const fallbackW = Math.max(1, Math.round(txt.length * sz * 0.55));
-      return mkTuple([fallbackW, fallbackAsc + fallbackDesc, fallbackAsc]);
-    }
-
-    function drawImageNodeOnContext(ctx2d, img, docRef) {
-      if (!isImageVal(img) || img.$name === 'img-empty') return;
-      const f = img.fields;
-      const w = Math.max(0, numToFloat(f[0]));
-      const h = Math.max(0, numToFloat(f[1]));
-      const tag = img.$name;
-      if (tag === 'img-ellipse') {
-        const mode = String(f[4]);
-        const alpha = numToFloat(f[5]);
-        const css = colorToCssString(f[6], alpha);
-        const isSolid = mode !== 'outline';
-        const adjust = isSolid ? 0 : 0.5;
-        const ew = Math.max(0, w - 2 * adjust);
-        const eh = Math.max(0, h - 2 * adjust);
-        const aX = adjust;
-        const aY = adjust;
-        const hB = (ew / 2) * 0.5522848;
-        const vB = (eh / 2) * 0.5522848;
-        const eX = aX + ew;
-        const eY = aY + eh;
-        const mX = aX + ew / 2;
-        const mY = aY + eh / 2;
-        ctx2d.save();
-        ctx2d.beginPath();
-        ctx2d.moveTo(aX, mY);
-        ctx2d.bezierCurveTo(aX, mY - vB, mX - hB, aY, mX, aY);
-        ctx2d.bezierCurveTo(mX + hB, aY, eX, mY - vB, eX, mY);
-        ctx2d.bezierCurveTo(eX, mY + vB, mX + hB, eY, mX, eY);
-        ctx2d.bezierCurveTo(mX - hB, eY, aX, mY + vB, aX, mY);
-        ctx2d.closePath();
-        if (!isSolid) {
-          ctx2d.strokeStyle = css;
-          ctx2d.lineWidth = 1;
-          ctx2d.stroke();
-        } else {
-          ctx2d.fillStyle = css;
-          ctx2d.fill();
-        }
-        ctx2d.restore();
-        return;
-      }
-      if (tag === 'img-wedge') {
-        const px = numToFloat(f[2]);
-        const py = numToFloat(f[3]);
-        const rad = Math.max(0, numToFloat(f[4]));
-        const angDeg = numToFloat(f[5]);
-        const angRad = ((angDeg % 360) * Math.PI) / 180;
-        const mode = String(f[6]);
-        const alpha = numToFloat(f[7]);
-        const css = colorToCssString(f[8], alpha);
-        const isSolid = mode !== 'outline';
-        const adjust = isSolid ? 0 : 0.5;
-        ctx2d.save();
-        ctx2d.beginPath();
-        ctx2d.moveTo(px, py);
-        ctx2d.arc(px, py, Math.max(0, rad - 2 * adjust), 0, -angRad, true);
-        ctx2d.closePath();
-        if (!isSolid) {
-          ctx2d.strokeStyle = css;
-          ctx2d.lineWidth = 1;
-          ctx2d.stroke();
-        } else {
-          ctx2d.fillStyle = css;
-          ctx2d.fill();
-        }
-        ctx2d.restore();
-        return;
-      }
-      if (tag === 'img-rect') {
-        const mode = String(f[4]);
-        const alpha = numToFloat(f[5]);
-        const css = colorToCssString(f[6], alpha);
-        ctx2d.save();
-        if (mode === 'outline') {
-          ctx2d.strokeStyle = css;
-          ctx2d.lineWidth = 1;
-          ctx2d.strokeRect(0.5, 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
-        } else {
-          ctx2d.fillStyle = css;
-          ctx2d.fillRect(0, 0, w, h);
-        }
-        ctx2d.restore();
-        return;
-      }
-      if (tag === 'img-polygon') {
-        const pts = pyretListToJsArray(f[4]);
-        const ptsPerComp = Math.max(1, Math.round(numToFloat(f[5])));
-        const mode = String(f[6]);
-        const alpha = numToFloat(f[7]);
-        const css = colorToCssString(f[8], alpha);
-        if (pts.length === 0) return;
-        const isSolid = mode !== 'outline';
-        const midX = w / 2;
-        const midY = h / 2;
-        ctx2d.save();
-        for (let start = 0; start < pts.length; start += ptsPerComp) {
-          const end = Math.min(pts.length, start + ptsPerComp);
-          ctx2d.beginPath();
-          for (let i = start; i < end; i++) {
-            const pt = pts[i];
-            let vx = isTupleVal(pt) ? numToFloat(pt.elems[0]) : 0;
-            let vy = isTupleVal(pt) ? numToFloat(pt.elems[1]) : 0;
-            if (!isSolid) {
-              if (w > 0) vx += vx < midX ? 0.5 : -0.5;
-              if (h > 0) vy += vy < midY ? 0.5 : -0.5;
+        for (let ci = 0; ci < cands.length; ci++) {
+          try {
+            if (nodeFs.existsSync(cands[ci]) && nodeFs.statSync(cands[ci]).isFile()) {
+              return nodeFs.readFileSync(cands[ci], 'utf8');
             }
-            if (i === start) ctx2d.moveTo(vx, vy);
-            else ctx2d.lineTo(vx, vy);
-          }
-          ctx2d.closePath();
-          if (!isSolid) {
-            ctx2d.strokeStyle = css;
-            ctx2d.lineWidth = 1;
-            ctx2d.stroke();
-          } else {
-            ctx2d.fillStyle = css;
-            ctx2d.fill();
-          }
+          } catch (_e) {}
         }
-        ctx2d.restore();
-        return;
-      }
-      if (tag === 'img-line') {
-        const x1 = numToFloat(f[4]);
-        const y1 = numToFloat(f[5]);
-        const x2 = numToFloat(f[6]);
-        const y2 = numToFloat(f[7]);
-        const css = colorToCssString(f[8], 1);
-        ctx2d.save();
-        ctx2d.strokeStyle = css;
-        ctx2d.lineWidth = 1;
-        ctx2d.beginPath();
-        ctx2d.moveTo(x1, y1);
-        ctx2d.lineTo(x2, y2);
-        ctx2d.closePath();
-        ctx2d.stroke();
-        ctx2d.restore();
-        return;
-      }
-      if (tag === 'img-text') {
-        const base = numToFloat(f[4]);
-        const txt = String(f[5]);
-        const sz = numToFloat(f[6]);
-        if (!(sz > 0)) return;
-        const css = colorToCssString(f[7], 1);
-        const face = String(f[8]);
-        const family = String(f[9]);
-        const style = String(f[10]);
-        const weight = String(f[11]);
-        const underline = Boolean(f[12]);
-        ctx2d.save();
-        ctx2d.textAlign = 'left';
-        ctx2d.textBaseline = 'alphabetic';
-        ctx2d.font = buildPyretCanvasFont(sz, face, family, style, weight);
-        ctx2d.fillStyle = css;
-        ctx2d.fillText(txt, 0, base);
-        if (underline) {
-          ctx2d.beginPath();
-          ctx2d.moveTo(0, base);
-          ctx2d.lineTo(w, base);
-          ctx2d.closePath();
-          ctx2d.strokeStyle = css;
-          ctx2d.lineWidth = 1;
-          ctx2d.stroke();
+        if (urlMode === 'all-local') {
+          throw new StaticPyretError('user-raise', 'Failed to fetch local file for url: ' + rawUrl);
         }
-        ctx2d.restore();
-        return;
       }
-      if (tag === 'img-overlay') {
-        const topImg = f[5];
-        const topDx = numToFloat(f[6]);
-        const topDy = numToFloat(f[7]);
-        const botImg = f[8];
-        const botDx = numToFloat(f[9]);
-        const botDy = numToFloat(f[10]);
-        const clipToBot = Boolean(f[11]);
-        ctx2d.save();
-        if (clipToBot) {
-          ctx2d.beginPath();
-          ctx2d.rect(0, 0, w, h);
-          ctx2d.clip();
-        }
-        ctx2d.save();
-        ctx2d.translate(botDx, botDy);
-        drawImageNodeOnContext(ctx2d, botImg, docRef);
-        ctx2d.restore();
-        ctx2d.save();
-        ctx2d.translate(topDx, topDy);
-        drawImageNodeOnContext(ctx2d, topImg, docRef);
-        ctx2d.restore();
-        ctx2d.restore();
-        return;
+      if (opts.urlFiles && Object.prototype.hasOwnProperty.call(opts.urlFiles, rawUrl)) {
+        return String(opts.urlFiles[rawUrl]);
       }
-      if (tag === 'img-rotate') {
-        const deg = numToFloat(f[4]);
-        const tx = numToFloat(f[5]);
-        const ty = numToFloat(f[6]);
-        const inner = f[7];
-        ctx2d.save();
-        ctx2d.translate(tx, ty);
-        ctx2d.rotate((-deg * Math.PI) / 180);
-        drawImageNodeOnContext(ctx2d, inner, docRef);
-        ctx2d.restore();
-        return;
-      }
-      if (tag === 'img-scale') {
-        const sx = numToFloat(f[4]);
-        const sy = numToFloat(f[5]);
-        const inner = f[6];
-        ctx2d.save();
-        ctx2d.scale(sx, sy);
-        if (sx < 0) ctx2d.translate(w / sx, 0);
-        if (sy < 0) ctx2d.translate(0, h / sy);
-        drawImageNodeOnContext(ctx2d, inner, docRef);
-        ctx2d.restore();
-        return;
-      }
-      if (tag === 'img-crop') {
-        const cx = numToFloat(f[4]);
-        const cy = numToFloat(f[5]);
-        const cw = Math.max(0, numToFloat(f[6]));
-        const ch = Math.max(0, numToFloat(f[7]));
-        const inner = f[8];
-        ctx2d.save();
-        ctx2d.beginPath();
-        ctx2d.rect(0, 0, cw, ch);
-        ctx2d.clip();
-        ctx2d.translate(-cx, -cy);
-        drawImageNodeOnContext(ctx2d, inner, docRef);
-        ctx2d.restore();
-        return;
-      }
-      if (tag === 'img-frame') {
-        const inner = f[4];
-        ctx2d.save();
-        drawImageNodeOnContext(ctx2d, inner, docRef);
-        ctx2d.beginPath();
-        ctx2d.strokeStyle = 'black';
-        ctx2d.lineWidth = 1;
-        ctx2d.strokeRect(0, 0, w, h);
-        ctx2d.closePath();
-        ctx2d.restore();
-        return;
-      }
-      if (tag === 'img-pinhole') {
-        const px = numToFloat(f[2]);
-        const py = numToFloat(f[3]);
-        const drawMark = Boolean(f[5]);
-        const inner = f[6];
-        ctx2d.save();
-        ctx2d.save();
-        drawImageNodeOnContext(ctx2d, inner, docRef);
-        ctx2d.restore();
-        if (drawMark) {
-          ctx2d.beginPath();
-          ctx2d.strokeStyle = 'black';
-          ctx2d.lineWidth = 1.5;
-          ctx2d.moveTo(px - 5, py);
-          ctx2d.lineTo(px + 5, py);
-          ctx2d.moveTo(px, py - 5);
-          ctx2d.lineTo(px, py + 5);
-          ctx2d.closePath();
-          ctx2d.stroke();
-          ctx2d.beginPath();
-          ctx2d.strokeStyle = 'white';
-          ctx2d.lineWidth = 0.75;
-          ctx2d.moveTo(px - 5, py);
-          ctx2d.lineTo(px + 5, py);
-          ctx2d.moveTo(px, py - 5);
-          ctx2d.lineTo(px, py + 5);
-          ctx2d.closePath();
-          ctx2d.stroke();
-        }
-        ctx2d.restore();
-        return;
-      }
-      if (tag === 'img-bitmap') {
-        const bw = Math.max(1, Math.round(w));
-        const bh = Math.max(1, Math.round(h));
-        const arrVal = f[4];
-        if (!isRawArrayVal(arrVal) || !docRef) return;
-        const off = docRef.createElement('canvas');
-        off.width = bw;
-        off.height = bh;
-        const octx = off.getContext('2d');
-        const imgData = octx.createImageData(bw, bh);
-        const d = imgData.data;
-        const src = arrVal.arr;
-        const lim = Math.min(bw * bh, src.length);
-        for (let i = 0; i < lim; i++) {
-          const pk = Math.floor(numToFloat(src[i]));
-          const o = i * 4;
-          d[o] = Math.floor(pk / 16777216) & 255;
-          d[o + 1] = Math.floor(pk / 65536) & 255;
-          d[o + 2] = Math.floor(pk / 256) & 255;
-          d[o + 3] = pk & 255;
-        }
-        octx.putImageData(imgData, 0, 0);
-        ctx2d.drawImage(off, 0, 0);
-      }
-    }
-
-    function renderImageOnCanvas(imgVal, canvas) {
-      const dims = getImageDims(imgVal);
-      const cw = Math.max(1, Math.round(dims.w));
-      const ch = Math.max(1, Math.round(dims.h));
-      if (canvas.width !== cw) canvas.width = cw;
-      if (canvas.height !== ch) canvas.height = ch;
-      const ctx2d = canvas.getContext('2d');
-      ctx2d.clearRect(0, 0, cw, ch);
-      const docShim = canvas.ownerDocument || {
-        createElement: function() { return createOffscreenCanvas(1, 1); },
-      };
-      drawImageNodeOnContext(ctx2d, imgVal, docShim);
-      return { width: cw, height: ch, ctx2d: ctx2d };
-    }
-
-    function renderImageToContainer(imgVal, container) {
-      const target = container || opts.outputContainer || (typeof document !== 'undefined' ? document.getElementById('output') : null);
-      if (!target || !target.ownerDocument) return null;
-      const canvas = target.ownerDocument.createElement('canvas');
-      canvas.className = 'pyret-image-canvas';
-      renderImageOnCanvas(imgVal, canvas);
-      target.appendChild(canvas);
-      target.scrollTop = target.scrollHeight;
-      return canvas;
-    }
-
-    function blendPixel(buf, bw, bh, x, y, rgba) {
-      const ix = Math.floor(x);
-      const iy = Math.floor(y);
-      if (ix < 0 || iy < 0 || ix >= bw || iy >= bh) return;
-      const o = (iy * bw + ix) * 4;
-      const sa = rgba[3] / 255;
-      if (sa <= 0) return;
-      const da = buf[o + 3] / 255;
-      const outA = sa + da * (1 - sa);
-      if (outA <= 0) return;
-      buf[o] = Math.round((rgba[0] * sa + buf[o] * da * (1 - sa)) / outA);
-      buf[o + 1] = Math.round((rgba[1] * sa + buf[o + 1] * da * (1 - sa)) / outA);
-      buf[o + 2] = Math.round((rgba[2] * sa + buf[o + 2] * da * (1 - sa)) / outA);
-      buf[o + 3] = Math.round(outA * 255);
-    }
-
-    function blendPixelClipped(buf, bw, bh, x, y, rgba, minX, minY, maxX, maxY) {
-      const ix = Math.floor(x);
-      const iy = Math.floor(y);
-      if (ix < minX || iy < minY || ix >= maxX || iy >= maxY) return;
-      blendPixel(buf, bw, bh, x, y, rgba);
-    }
-
-    function rasterizeSwNode(buf, bw, bh, rootOx, rootOy, rootImg) {
-      const workStack = [[rootImg, rootOx, rootOy, 0, 0, bw, bh]];
-      while (workStack.length > 0) {
-        const item = workStack.pop();
-        const img = item[0];
-        const ox = item[1];
-        const oy = item[2];
-        const cMinX = item[3];
-        const cMinY = item[4];
-        const cMaxX = item[5];
-        const cMaxY = item[6];
-        if (cMinX >= cMaxX || cMinY >= cMaxY) continue;
-        if (!isImageVal(img) || img.$name === 'img-empty') continue;
-        const f = img.fields;
-        const w = Math.max(0, numToFloat(f[0]));
-        const h = Math.max(0, numToFloat(f[1]));
-        const tag = img.$name;
-        if (tag === 'img-overlay') {
-          const clipToBot = Boolean(f[11]);
-          const nMinX = clipToBot ? Math.max(cMinX, Math.floor(ox)) : cMinX;
-          const nMinY = clipToBot ? Math.max(cMinY, Math.floor(oy)) : cMinY;
-          const nMaxX = clipToBot ? Math.min(cMaxX, Math.ceil(ox + w)) : cMaxX;
-          const nMaxY = clipToBot ? Math.min(cMaxY, Math.ceil(oy + h)) : cMaxY;
-          workStack.push([f[5], ox + numToFloat(f[6]), oy + numToFloat(f[7]), nMinX, nMinY, nMaxX, nMaxY]);
-          workStack.push([f[8], ox + numToFloat(f[9]), oy + numToFloat(f[10]), nMinX, nMinY, nMaxX, nMaxY]);
-          continue;
-        }
-        if (tag === 'img-frame' || tag === 'img-pinhole') {
-          const inner = tag === 'img-frame' ? f[4] : f[6];
-          workStack.push([inner, ox, oy, cMinX, cMinY, cMaxX, cMaxY]);
-          continue;
-        }
-        if (tag === 'img-crop') {
-          const cx = numToFloat(f[4]);
-          const cy = numToFloat(f[5]);
-          const cw = Math.max(0, numToFloat(f[6]));
-          const ch = Math.max(0, numToFloat(f[7]));
-          const inner = f[8];
-          const nMinX = Math.max(cMinX, Math.floor(ox));
-          const nMinY = Math.max(cMinY, Math.floor(oy));
-          const nMaxX = Math.min(cMaxX, Math.floor(ox + cw));
-          const nMaxY = Math.min(cMaxY, Math.floor(oy + ch));
-          workStack.push([inner, ox - cx, oy - cy, nMinX, nMinY, nMaxX, nMaxY]);
-          continue;
-        }
-        if (tag === 'img-scale') {
-          const sx = numToFloat(f[4]);
-          const sy = numToFloat(f[5]);
-          const inner = f[6];
-          if (sx === 0 || sy === 0 || w <= 0 || h <= 0) continue;
-          const innerDims = getImageDims(inner);
-          const subW = Math.max(1, Math.ceil(innerDims.w));
-          const subH = Math.max(1, Math.ceil(innerDims.h));
-          const subBuf = new Uint8Array(subW * subH * 4);
-          rasterizeSwNode(subBuf, subW, subH, 0, 0, inner);
-          const iw = Math.ceil(w);
-          const ih = Math.ceil(h);
-          const absSx = Math.abs(sx);
-          const absSy = Math.abs(sy);
-          for (let y = 0; y < ih; y++) {
-            const rawY = sy > 0 ? (y + 0.5) / absSy : subH - (y + 0.5) / absSy;
-            const srcY = Math.min(subH - 1, Math.max(0, Math.floor(rawY)));
-            for (let x = 0; x < iw; x++) {
-              const rawX = sx > 0 ? (x + 0.5) / absSx : subW - (x + 0.5) / absSx;
-              const srcX = Math.min(subW - 1, Math.max(0, Math.floor(rawX)));
-              const so = (srcY * subW + srcX) * 4;
-              if (subBuf[so + 3] > 0) {
-                blendPixelClipped(
-                  buf,
-                  bw,
-                  bh,
-                  ox + x,
-                  oy + y,
-                  [subBuf[so], subBuf[so + 1], subBuf[so + 2], subBuf[so + 3]],
-                  cMinX,
-                  cMinY,
-                  cMaxX,
-                  cMaxY
-                );
-              }
+      if (typeof fetch === 'function') {
+        return rt.pauseStack(function(restarter) {
+          fetch(rawUrl).then(function(resp) {
+            if (!resp.ok) {
+              throw new Error('HTTP ' + String(resp.status) + ' fetching ' + rawUrl);
             }
-          }
-          continue;
-        }
-        if (tag === 'img-rotate') {
-          const deg = numToFloat(f[4]);
-          const inner = f.length >= 8 ? f[7] : f[5];
-          if (w <= 0 || h <= 0) continue;
-          const innerDims = getImageDims(inner);
-          const subW = Math.max(1, Math.ceil(innerDims.w));
-          const subH = Math.max(1, Math.ceil(innerDims.h));
-          const subBuf = new Uint8Array(subW * subH * 4);
-          rasterizeSwNode(subBuf, subW, subH, 0, 0, inner);
-          const iw = Math.ceil(w);
-          const ih = Math.ceil(h);
-          const rad = (deg * Math.PI) / 180;
-          const cosA = Math.cos(rad);
-          const sinA = Math.sin(rad);
-          for (let y = 0; y < ih; y++) {
-            const ry = y + 0.5 - h / 2;
-            for (let x = 0; x < iw; x++) {
-              const rx = x + 0.5 - w / 2;
-              const srcX = Math.floor(rx * cosA - ry * sinA + innerDims.w / 2);
-              const srcY = Math.floor(rx * sinA + ry * cosA + innerDims.h / 2);
-              if (srcX >= 0 && srcX < subW && srcY >= 0 && srcY < subH) {
-                const so = (srcY * subW + srcX) * 4;
-                if (subBuf[so + 3] > 0) {
-                  blendPixelClipped(
-                    buf,
-                    bw,
-                    bh,
-                    ox + x,
-                    oy + y,
-                    [subBuf[so], subBuf[so + 1], subBuf[so + 2], subBuf[so + 3]],
-                    cMinX,
-                    cMinY,
-                    cMaxX,
-                    cMaxY
-                  );
-                }
-              }
+            return resp.text();
+          }).then(
+            function(txt) { restarter.resume(txt); },
+            function(err) {
+              restarter.error(new StaticPyretError('user-raise', 'Failed to fetch ' + rawUrl + ': ' + String(err && err.message ? err.message : err)));
             }
-          }
-          continue;
-        }
-        if (tag === 'img-text') {
-          const txt = String(f[5]);
-          if (!txt || w <= 0 || h <= 0) continue;
-          const rgba = extractColorRgba(f[7], 1);
-          const iw = Math.max(1, Math.round(w));
-          const ih = Math.max(1, Math.round(h));
-          const y0 = Math.max(0, Math.floor(ih * 0.15));
-          const y1 = Math.max(y0 + 1, Math.ceil(ih * 0.85));
-          for (let ci = 0; ci < txt.length; ci++) {
-            const cp = txt.charCodeAt(ci);
-            if (cp === 32) continue;
-            const x0 = Math.floor((ci * iw) / txt.length);
-            const x1 = Math.max(x0 + 1, Math.floor(((ci + 1) * iw) / txt.length) - (iw >= txt.length * 3 ? 1 : 0));
-            for (let y = y0; y < y1; y++) {
-              for (let x = x0; x < x1; x++) {
-                if (((x + y + cp) % 3) !== 0 || x === x0 || y === y0) {
-                  blendPixelClipped(buf, bw, bh, ox + x, oy + y, rgba, cMinX, cMinY, cMaxX, cMaxY);
-                }
-              }
-            }
-          }
-          continue;
-        }
-        if (tag === 'img-rect') {
-          const mode = String(f[4]);
-          const rgba = extractColorRgba(f[6], numToFloat(f[5]));
-          const iw = Math.round(w);
-          const ih = Math.round(h);
-          for (let y = 0; y < ih; y++) {
-            for (let x = 0; x < iw; x++) {
-              if (mode !== 'outline' || x === 0 || y === 0 || x === iw - 1 || y === ih - 1) {
-                blendPixelClipped(buf, bw, bh, ox + x, oy + y, rgba, cMinX, cMinY, cMaxX, cMaxY);
-              }
-            }
-          }
-          continue;
-        }
-        if (tag === 'img-ellipse') {
-          const mode = String(f[4]);
-          const rgba = extractColorRgba(f[6], numToFloat(f[5]));
-          const rx = w / 2;
-          const ry = h / 2;
-          if (rx <= 0 || ry <= 0) continue;
-          const iw = Math.ceil(w);
-          const ih = Math.ceil(h);
-          for (let y = 0; y < ih; y++) {
-            for (let x = 0; x < iw; x++) {
-              const dx = (x + 0.5 - rx) / rx;
-              const dy = (y + 0.5 - ry) / ry;
-              const d2 = dx * dx + dy * dy;
-              if (mode === 'outline') {
-                const irx = Math.max(0.5, rx - 1);
-                const iry = Math.max(0.5, ry - 1);
-                const idx = (x + 0.5 - rx) / irx;
-                const idy = (y + 0.5 - ry) / iry;
-                if (d2 <= 1 && (idx * idx + idy * idy) >= 1) {
-                  blendPixelClipped(buf, bw, bh, ox + x, oy + y, rgba, cMinX, cMinY, cMaxX, cMaxY);
-                }
-              } else if (d2 <= 1) {
-                blendPixelClipped(buf, bw, bh, ox + x, oy + y, rgba, cMinX, cMinY, cMaxX, cMaxY);
-              }
-            }
-          }
-          continue;
-        }
-        if (tag === 'img-line') {
-          const x1 = numToFloat(f[4]);
-          const y1 = numToFloat(f[5]);
-          const x2 = numToFloat(f[6]);
-          const y2 = numToFloat(f[7]);
-          const rgba = extractColorRgba(f[8], 1);
-          const steps = Math.max(1, Math.ceil(Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1))));
-          for (let s = 0; s <= steps; s++) {
-            const t = s / steps;
-            blendPixelClipped(buf, bw, bh, ox + x1 + (x2 - x1) * t, oy + y1 + (y2 - y1) * t, rgba, cMinX, cMinY, cMaxX, cMaxY);
-          }
-          continue;
-        }
-        if (tag === 'img-polygon') {
-          const ptsRaw = pyretListToJsArray(f[4]);
-          const pts = ptsRaw.map(function(pt) {
-            return isTupleVal(pt) ? [numToFloat(pt.elems[0]), numToFloat(pt.elems[1])] : [0, 0];
-          });
-          if (pts.length === 0) continue;
-          const modeIdx = f.length >= 9 ? 6 : 5;
-          const mode = String(f[modeIdx]);
-          const rgba = extractColorRgba(f[modeIdx + 2], numToFloat(f[modeIdx + 1]));
-          if (mode === 'outline') {
-            for (let i = 0; i < pts.length; i++) {
-              const p1 = pts[i];
-              const p2 = pts[(i + 1) % pts.length];
-              const steps = Math.max(1, Math.ceil(Math.max(Math.abs(p2[0] - p1[0]), Math.abs(p2[1] - p1[1]))));
-              for (let s = 0; s <= steps; s++) {
-                const t = s / steps;
-                blendPixelClipped(buf, bw, bh, ox + p1[0] + (p2[0] - p1[0]) * t, oy + p1[1] + (p2[1] - p1[1]) * t, rgba, cMinX, cMinY, cMaxX, cMaxY);
-              }
-            }
-            continue;
-          }
-          const iw = Math.ceil(w);
-          const ih = Math.ceil(h);
-          for (let y = 0; y < ih; y++) {
-            const py = y + 0.499999;
-            for (let x = 0; x < iw; x++) {
-              const px = x + 0.499999;
-              let inside = false;
-              for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-                const xi = pts[i][0], yi = pts[i][1];
-                const xj = pts[j][0], yj = pts[j][1];
-                if (((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / (yj - yi) + xi)) {
-                  inside = !inside;
-                }
-              }
-              if (inside) blendPixelClipped(buf, bw, bh, ox + x, oy + y, rgba, cMinX, cMinY, cMaxX, cMaxY);
-            }
-          }
-          continue;
-        }
-        if (tag === 'img-bitmap') {
-          const iw = Math.max(1, Math.round(w));
-          const ih = Math.max(1, Math.round(h));
-          const arrVal = f[4];
-          if (!isRawArrayVal(arrVal)) continue;
-          const src = arrVal.arr;
-          for (let y = 0; y < ih; y++) {
-            for (let x = 0; x < iw; x++) {
-              const idx = y * iw + x;
-              if (idx < src.length) {
-                const pk = Math.floor(numToFloat(src[idx]));
-                blendPixelClipped(buf, bw, bh, ox + x, oy + y, [
-                  Math.floor(pk / 16777216) & 255,
-                  Math.floor(pk / 65536) & 255,
-                  Math.floor(pk / 256) & 255,
-                  pk & 255,
-                ], cMinX, cMinY, cMaxX, cMaxY);
-              }
-            }
-          }
-        }
+          );
+        });
       }
-    }
-
-    function rasterizeImageToRgba(imgVal) {
-      const canCache = Boolean(imgVal && typeof imgVal === 'object' && imgVal.$name !== 'img-bitmap');
-      if (canCache && imgVal.$rgbaCache) {
-        return imgVal.$rgbaCache;
-      }
-      const dims = getImageDims(imgVal);
-      const rw = Math.max(0, Math.round(dims.w));
-      const rh = Math.max(0, Math.round(dims.h));
-      if (rw <= 0 || rh <= 0) {
-        const emptyRes = { width: rw, height: rh, rgba: new Uint8Array(0) };
-        if (canCache) imgVal.$rgbaCache = emptyRes;
-        return emptyRes;
-      }
-      if (hasCanvas2d()) {
-        let c = createStaticRuntime._scratchRasterCanvas || null;
-        if (!c) {
-          c = createOffscreenCanvas(rw, rh);
-          createStaticRuntime._scratchRasterCanvas = c;
-        }
-        renderImageOnCanvas(imgVal, c);
-        const d = c.getContext('2d').getImageData(0, 0, rw, rh).data;
-        const res = { width: rw, height: rh, rgba: d };
-        if (canCache) imgVal.$rgbaCache = res;
-        return res;
-      }
-      const rgba = new Uint8Array(rw * rh * 4);
-      rasterizeSwNode(rgba, rw, rh, 0, 0, imgVal);
-      const swRes = { width: rw, height: rh, rgba: rgba };
-      if (canCache) imgVal.$rgbaCache = swRes;
-      return swRes;
-    }
-
-    function normalizePyretKey(ev) {
-      const k = ev.key;
-      if (k === 'ArrowLeft') return 'left';
-      if (k === 'ArrowRight') return 'right';
-      if (k === 'ArrowUp') return 'up';
-      if (k === 'ArrowDown') return 'down';
-      if (k === 'Backspace') return 'backspace';
-      if (k === 'Tab') return 'tab';
-      if (k === 'Enter') return 'enter';
-      if (k === 'Shift') return 'shift';
-      if (k === 'Control') return 'control';
-      if (k === 'Escape') return 'escape';
-      return String(k || '');
-    }
-
-    let nextReactorId = 1;
-    let reactorReplayCursor = 0;
-    const reactorSessions = new Map();
-    const reactorReplaySessions = new Map();
-    const scriptedReactorQueue = Array.isArray(opts.reactorEvents) ? opts.reactorEvents.slice() : null;
-
-    function emitReactorEvent(session, rawEvent) {
-      if (session && Array.isArray(session.historyLog)) {
-        session.historyLog.push(rawEvent);
-      }
-      return mkTuple(rawEvent);
-    }
-
-    function cleanupReactorSession(session, removeDom) {
-      if (!session || session.closed) return;
-      session.closed = true;
-      if (session.detachListeners) {
-        session.detachListeners();
-        session.detachListeners = null;
-      }
-      if (session.jqDialog) {
-        const jqd = session.jqDialog;
-        if (removeDom) {
-          session.jqDialog = null;
-          try { jqd.dialog('close'); } catch (_e) {}
-          try { jqd.dialog('destroy'); } catch (_e) {}
-          if (session.widget && session.widget.parentNode) {
-            session.widget.parentNode.removeChild(session.widget);
-          }
-        }
-        return;
-      }
-      if (removeDom && session.widget && session.widget.parentNode) {
-        session.widget.parentNode.removeChild(session.widget);
-      }
+      throw new StaticPyretError('host-io', 'Fetch unavailable for url: ' + rawUrl);
     }
 
     const prims = {
@@ -3726,62 +2801,6 @@
         return '';
       },
       'fs-read-file': function(p) {
-        const ps = String(p);
-        if (ps.startsWith('__pyret_fetch_url__:')) {
-          const rawUrl = ps.slice('__pyret_fetch_url__:'.length);
-          const urlMode = opts.urlFileMode || 'local-if-present';
-          if (opts.urlFiles && Object.prototype.hasOwnProperty.call(opts.urlFiles, rawUrl) && urlMode !== 'all-remote') {
-            return String(opts.urlFiles[rawUrl]);
-          }
-          if (urlMode !== 'all-remote' && !hasVirtualFs && nodeFs && nodePath) {
-            let pathname = rawUrl;
-            try {
-              pathname = new URL(rawUrl).pathname;
-            } catch (_e) {}
-            const relRoot = pathname.replace(/^\/+/, '');
-            const bDir = typeof opts.baseDir === 'string' && opts.baseDir ? opts.baseDir : process.cwd();
-            const cands = [];
-            if (relRoot) cands.push(nodePath.resolve(bDir, relRoot));
-            const baseName = posixBasename(pathname, '');
-            if (baseName) cands.push(nodePath.resolve(bDir, baseName));
-            const dsIdx = pathname.indexOf('/datasets/');
-            if (dsIdx >= 0) {
-              const dsRel = pathname.slice(dsIdx + 1);
-              cands.push(nodePath.resolve(bDir, dsRel));
-              cands.push(nodePath.resolve(bDir, '..', dsRel));
-              cands.push(nodePath.resolve(bDir, '../..', dsRel));
-            }
-            for (let ci = 0; ci < cands.length; ci++) {
-              try {
-                if (nodeFs.existsSync(cands[ci]) && nodeFs.statSync(cands[ci]).isFile()) {
-                  return nodeFs.readFileSync(cands[ci], 'utf8');
-                }
-              } catch (_e) {}
-            }
-            if (urlMode === 'all-local') {
-              throw new StaticPyretError('user-raise', 'Failed to fetch local file for url: ' + rawUrl);
-            }
-          }
-          if (opts.urlFiles && Object.prototype.hasOwnProperty.call(opts.urlFiles, rawUrl)) {
-            return String(opts.urlFiles[rawUrl]);
-          }
-          if (typeof fetch === 'function') {
-            return rt.pauseStack(function(restarter) {
-              fetch(rawUrl).then(function(resp) {
-                if (!resp.ok) {
-                  throw new Error('HTTP ' + String(resp.status) + ' fetching ' + rawUrl);
-                }
-                return resp.text();
-              }).then(
-                function(txt) { restarter.resume(txt); },
-                function(err) {
-                  restarter.error(new StaticPyretError('user-raise', 'Failed to fetch ' + rawUrl + ': ' + String(err && err.message ? err.message : err)));
-                }
-              );
-            });
-          }
-          throw new StaticPyretError('host-io', 'Fetch unavailable for url: ' + rawUrl);
-        }
         if (hasVirtualFs || !nodeFs) {
           const k = vfsKey(p);
           if (!Object.prototype.hasOwnProperty.call(vfsFiles, k)) {
@@ -4010,651 +3029,8 @@
         }
         return mkRawArray([]);
       },
-      'host-image-url': function(url) {
-        const u = String(url);
-        if (opts.imageUrls && Object.prototype.hasOwnProperty.call(opts.imageUrls, u)) {
-          const mock = opts.imageUrls[u];
-          const finishMock = function(spec) {
-            if (typeof spec === 'string' && spec.startsWith('data:image/png;base64,') && nodeZlib) {
-              const b64 = spec.slice('data:image/png;base64,'.length);
-              const dec = decodePngBufferToPacked(Buffer.from(b64, 'base64'));
-              return mkTuple([dec.width, dec.height, mkRawArray(dec.packed)]);
-            }
-            const mw = Math.max(1, Math.floor(spec.width || 1));
-            const mh = Math.max(1, Math.floor(spec.height || 1));
-            const px = Array.isArray(spec.pixels)
-              ? spec.pixels.slice()
-              : new Array(mw * mh).fill(255 * 16777216 + 255);
-            return mkTuple([mw, mh, mkRawArray(px)]);
-          };
-          if (typeof mock === 'function') {
-            const mr = mock(u);
-            if (mr && typeof mr.then === 'function') {
-              return rt.pauseStack(function(restarter) {
-                mr.then(
-                  function(sp) { restarter.resume(finishMock(sp)); },
-                  function(err) { restarter.error(new StaticPyretError('host-io', String(err))); }
-                );
-              });
-            }
-            return finishMock(mr);
-          }
-          return finishMock(mock);
-        }
-        if (typeof document !== 'undefined' && typeof Image !== 'undefined') {
-          return rt.pauseStack(function(restarter) {
-            const extractPixelsOrFallback = function(loadedImg) {
-              const w = Math.max(1, loadedImg.naturalWidth || loadedImg.width || 1);
-              const h = Math.max(1, loadedImg.naturalHeight || loadedImg.height || 1);
-              try {
-                const c = document.createElement('canvas');
-                c.width = w;
-                c.height = h;
-                const ctx2d = c.getContext('2d');
-                ctx2d.drawImage(loadedImg, 0, 0);
-                const d = ctx2d.getImageData(0, 0, w, h).data;
-                const packed = new Array(w * h);
-                for (let i = 0; i < w * h; i++) {
-                  const o = i * 4;
-                  packed[i] = d[o] * 16777216 + d[o + 1] * 65536 + d[o + 2] * 256 + d[o + 3];
-                }
-                return mkTuple([w, h, mkRawArray(packed)]);
-              } catch (_e) {
-                const fallbackPacked = new Array(w * h).fill(200 * 16777216 + 200 * 65536 + 200 * 256 + 255);
-                return mkTuple([w, h, mkRawArray(fallbackPacked)]);
-              }
-            };
-            const primaryUrl = typeof opts.transformImageUrl === 'function' ? String(opts.transformImageUrl(u)) : u;
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = function() {
-              restarter.resume(extractPixelsOrFallback(img));
-            };
-            img.onerror = function() {
-              const tryNoCors = function(targetUrl, onFail) {
-                const imgNoCors = new Image();
-                imgNoCors.onload = function() {
-                  restarter.resume(extractPixelsOrFallback(imgNoCors));
-                };
-                imgNoCors.onerror = onFail;
-                imgNoCors.src = targetUrl;
-              };
-              if (primaryUrl !== u) {
-                tryNoCors(u, function() {
-                  restarter.error(new StaticPyretError('host-io', 'Failed to load image from URL: ' + u));
-                });
-              } else {
-                tryNoCors(u, function() {
-                  restarter.error(new StaticPyretError('host-io', 'Failed to load image from URL: ' + u));
-                });
-              }
-            };
-            img.src = primaryUrl;
-          });
-        }
-        if (u.startsWith('data:image/png;base64,') && nodeZlib) {
-          const b64 = u.slice('data:image/png;base64,'.length);
-          const dec = decodePngBufferToPacked(Buffer.from(b64, 'base64'));
-          return mkTuple([dec.width, dec.height, mkRawArray(dec.packed)]);
-        }
-        if (fetchedImageUrlCache.has(u)) {
-          const cached = fetchedImageUrlCache.get(u);
-          return mkTuple([cached.width, cached.height, mkRawArray(cached.packed.slice())]);
-        }
-        if (!hasVirtualFs && nodeFs && nodePath && u.startsWith('/') && !u.startsWith('//') && nodeZlib) {
-          const relClean = u.replace(/^\/+/, '');
-          let curDir = nodePath.resolve(typeof opts.baseDir === 'string' && opts.baseDir ? opts.baseDir : '.');
-          while (true) {
-            const cand = nodePath.join(curDir, relClean);
-            if (nodeFs.existsSync(cand)) {
-              const dec = decodePngBufferToPacked(nodeFs.readFileSync(cand));
-              fetchedImageUrlCache.set(u, dec);
-              return mkTuple([dec.width, dec.height, mkRawArray(dec.packed.slice())]);
-            }
-            const parentDir = nodePath.dirname(curDir);
-            if (parentDir === curDir) break;
-            curDir = parentDir;
-          }
-        }
-        if (rt.inAsyncRun && typeof fetch === 'function' && /^https?:\/\//i.test(u) && nodeZlib) {
-          return rt.pauseStack(function(restarter) {
-            fetch(u).then(function(resp) {
-              if (!resp.ok) {
-                throw new Error('HTTP ' + String(resp.status) + ' fetching ' + u);
-              }
-              return resp.arrayBuffer();
-            }).then(
-              function(ab) {
-                try {
-                  const dec = decodePngBufferToPacked(Buffer.from(ab));
-                  fetchedImageUrlCache.set(u, dec);
-                  restarter.resume(mkTuple([dec.width, dec.height, mkRawArray(dec.packed.slice())]));
-                } catch (e) {
-                  restarter.error(e instanceof StaticPyretError ? e : new StaticPyretError('host-io', String(e)));
-                }
-              },
-              function(err) {
-                restarter.error(new StaticPyretError('host-io', 'Failed to load image from URL: ' + u + ' (' + String(err) + ')'));
-              }
-            );
-          });
-        }
-        if (!rt.inAsyncRun && nodeChildProcess && nodeZlib && /^https?:\/\//i.test(u)) {
-          try {
-            const b64 = nodeChildProcess.execFileSync(
-              process.execPath,
-              [
-                '-e',
-                'fetch(process.argv[1]).then(async r=>{if(!r.ok)process.exit(2);process.stdout.write(Buffer.from(await r.arrayBuffer()).toString("base64"))},()=>process.exit(2))',
-                u,
-              ],
-              { encoding: 'utf8', timeout: 10000, maxBuffer: 20 * 1024 * 1024 }
-            );
-            const dec = decodePngBufferToPacked(Buffer.from(b64, 'base64'));
-            fetchedImageUrlCache.set(u, dec);
-            return mkTuple([dec.width, dec.height, mkRawArray(dec.packed.slice())]);
-          } catch (e) {
-            if (e instanceof StaticPyretError) throw e;
-            throw new StaticPyretError('host-io', 'Failed to load image from URL: ' + u);
-          }
-        }
-        throw new StaticPyretError('host-io', 'Cannot load remote image URL in headless mode: ' + u);
-      },
-      'host-image-file': function(p) {
-        if (hasVirtualFs || !nodeFs) {
-          const k = vfsKey(p);
-          if (!Object.prototype.hasOwnProperty.call(vfsFiles, k)) {
-            throw new StaticPyretError('host-io', 'Image file not found: ' + String(p));
-          }
-          const raw = vfsFiles[k];
-          if (raw.startsWith('data:image/png;base64,') && nodeZlib) {
-            const dec = decodePngBufferToPacked(Buffer.from(raw.slice('data:image/png;base64,'.length), 'base64'));
-            return mkTuple([dec.width, dec.height, mkRawArray(dec.packed)]);
-          }
-          throw new StaticPyretError('host-io', 'Unsupported virtual image format: ' + String(p));
-        }
-        try {
-          const buf = nodeFs.readFileSync(resolveNodeFsPath(p));
-          const dec = decodePngBufferToPacked(buf);
-          return mkTuple([dec.width, dec.height, mkRawArray(dec.packed)]);
-        } catch (e) {
-          if (e instanceof StaticPyretError) throw e;
-          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to read image file');
-        }
-      },
-      'host-save-image': function(imgVal, p) {
-        const rast = rasterizeImageToRgba(imgVal);
-        if (hasVirtualFs) {
-          const k = vfsKey(p);
-          if (nodeZlib) {
-            const png = encodeRgbaToPngBuffer(rast.width, rast.height, rast.rgba);
-            vfsFiles[k] = 'data:image/png;base64,' + png.toString('base64');
-          } else {
-            vfsFiles[k] = 'IMAGE:' + rast.width + 'x' + rast.height;
-          }
-          return NOTHING;
-        }
-        if (nodeFs && nodeZlib) {
-          try {
-            const outP = resolveNodeFsPath(p);
-            if (nodePath) {
-              nodeFs.mkdirSync(nodePath.dirname(outP), { recursive: true });
-            }
-            const png = encodeRgbaToPngBuffer(rast.width, rast.height, rast.rgba);
-            nodeFs.writeFileSync(outP, png);
-            return NOTHING;
-          } catch (e) {
-            throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to save image');
-          }
-        }
-        return NOTHING;
-      },
-      'host-render-image': function(imgVal) {
-        const renderedCanvas = renderImageToContainer(imgVal, null);
-        if (renderedCanvas && !hasVirtualFs) {
-          return mkTuple([renderedCanvas.width, renderedCanvas.height, mkRawArray([])]);
-        }
-        const rast = rasterizeImageToRgba(imgVal);
-        const packed = new Array(rast.width * rast.height);
-        for (let i = 0; i < rast.width * rast.height; i++) {
-          const o = i * 4;
-          packed[i] = rast.rgba[o] * 16777216 + rast.rgba[o + 1] * 65536 + rast.rgba[o + 2] * 256 + rast.rgba[o + 3];
-        }
-        return mkTuple([rast.width, rast.height, mkRawArray(packed)]);
-      },
-      'host-image-measure-text': function(txt, sz, face, family, style, weight, _underline) {
-        return measurePyretText(txt, sz, face, family, style, weight);
-      },
-      'host-image-rasterize': function(imgVal) {
-        if (isImageVal(imgVal) && imgVal.$name === 'img-bitmap' && imgVal.fields.length >= 5) {
-          return mkTuple([imgVal.fields[0], imgVal.fields[1], imgVal.fields[4]]);
-        }
-        const canCache = Boolean(imgVal && typeof imgVal === 'object' && imgVal.$name !== 'img-bitmap');
-        if (canCache && imgVal.$packedRasterTuple) {
-          return imgVal.$packedRasterTuple;
-        }
-        const rast = rasterizeImageToRgba(imgVal);
-        if (rast.width <= 0 || rast.height <= 0) {
-          const emptyTup = mkTuple([rast.width, rast.height, mkRawArray([])]);
-          if (canCache) imgVal.$packedRasterTuple = emptyTup;
-          return emptyTup;
-        }
-        const total = rast.width * rast.height;
-        const packed = new Array(total);
-        const rgba = rast.rgba;
-        for (let i = 0; i < total; i++) {
-          const o = i * 4;
-          packed[i] = rgba[o] * 16777216 + ((rgba[o + 1] << 16) | (rgba[o + 2] << 8) | rgba[o + 3]);
-        }
-        const tup = mkTuple([rast.width, rast.height, mkRawArray(packed)]);
-        if (canCache) imgVal.$packedRasterTuple = tup;
-        return tup;
-      },
-      'host-image-color-at': function(imgVal, xVal, yVal) {
-        const px = Math.floor(numToFloat(xVal));
-        const py = Math.floor(numToFloat(yVal));
-        if (imgVal && typeof imgVal === 'object' && imgVal.$rgbaCache) {
-          const c = imgVal.$rgbaCache;
-          if (px < 0 || py < 0 || px >= c.width || py >= c.height) return 0;
-          const o = (py * c.width + px) * 4;
-          return c.rgba[o] * 16777216 + ((c.rgba[o + 1] << 16) | (c.rgba[o + 2] << 8) | c.rgba[o + 3]);
-        }
-        if (hasCanvas2d()) {
-          let probe = createStaticRuntime._probe1x1 || null;
-          if (!probe) {
-            const c = createOffscreenCanvas(1, 1);
-            probe = {
-              canvas: c,
-              ctx2d: c.getContext('2d'),
-              docShim: c.ownerDocument || {
-                createElement: function() { return createOffscreenCanvas(1, 1); },
-              },
-            };
-            createStaticRuntime._probe1x1 = probe;
-          }
-          const ctx2d = probe.ctx2d;
-          ctx2d.save();
-          ctx2d.clearRect(0, 0, 1, 1);
-          ctx2d.translate(-px, -py);
-          drawImageNodeOnContext(ctx2d, imgVal, probe.docShim);
-          ctx2d.restore();
-          const d = ctx2d.getImageData(0, 0, 1, 1).data;
-          return d[0] * 16777216 + ((d[1] << 16) | (d[2] << 8) | d[3]);
-        }
-        const rast = rasterizeImageToRgba(imgVal);
-        if (px < 0 || py < 0 || px >= rast.width || py >= rast.height) return 0;
-        const o = (py * rast.width + px) * 4;
-        return rast.rgba[o] * 16777216 + ((rast.rgba[o + 1] << 16) | (rast.rgba[o + 2] << 8) | rast.rgba[o + 3]);
-      },
-      'host-images-difference': function(img1, img2) {
-        const d1 = getImageDims(img1);
-        const d2 = getImageDims(img2);
-        const w1 = Math.round(d1.w);
-        const h1 = Math.round(d1.h);
-        const w2 = Math.round(d2.w);
-        const h2 = Math.round(d2.h);
-        if (Math.floor(w1) !== Math.floor(w2) || Math.floor(h1) !== Math.floor(h2)) {
-          return mkTuple([
-            false,
-            'different-size([' + String(w1) + ', ' + String(h1) + '], [' + String(w2) + ', ' + String(h2) + '])',
-            0,
-          ]);
-        }
-        if (w1 <= 0 || h1 <= 0) {
-          return mkTuple([true, '', jsnums.makeRoughnum(0)]);
-        }
-        const r1 = rasterizeImageToRgba(img1);
-        const r2 = rasterizeImageToRgba(img2);
-        if (r1.width !== r2.width || r1.height !== r2.height || r1.rgba.length !== r2.rgba.length) {
-          return mkTuple([
-            false,
-            'different-size-dom([' + String(r1.width) + ', ' + String(r1.height) + '], [' + String(r2.width) + ', ' + String(r2.height) + '])',
-            0,
-          ]);
-        }
-        let squares = 0;
-        const len = r1.rgba.length;
-        for (let i = 0; i < len; i++) {
-          const df = r1.rgba[i] - r2.rgba[i];
-          squares += df * df;
-        }
-        const rms = len > 0 ? Math.sqrt(squares / len) : 0;
-        return mkTuple([true, '', jsnums.makeRoughnum(rms)]);
-      },
-      'host-images-equal': function(img1, img2) {
-        if (!isImageVal(img1) || !isImageVal(img2)) return false;
-        if (!img1.$singleton && !img2.$singleton && img1.$id === img2.$id) return true;
-        const r1 = rasterizeImageToRgba(img1);
-        const r2 = rasterizeImageToRgba(img2);
-        if (r1.width !== r2.width || r1.height !== r2.height || r1.rgba.length !== r2.rgba.length) return false;
-        for (let i = 0; i < r1.rgba.length; i++) {
-          if (r1.rgba[i] !== r2.rgba[i]) return false;
-        }
-        return true;
-      },
-      'host-reactor-open': function(title, initView) {
-        const modalSuppressed =
-          typeof opts.suppressInteractiveModal === 'function' && Boolean(opts.suppressInteractiveModal());
-        const slotIdx = reactorReplayCursor++;
-        if (modalSuppressed) {
-          const replayId = -(slotIdx + 1);
-          const recorded = Array.isArray(opts.reactorHistory) && Array.isArray(opts.reactorHistory[slotIdx])
-            ? opts.reactorHistory[slotIdx]
-            : [];
-          reactorReplaySessions.set(replayId, { events: recorded, idx: 0 });
-          return replayId;
-        }
-        const historyLog = [];
-        if (Array.isArray(opts.reactorHistory)) {
-          opts.reactorHistory[slotIdx] = historyLog;
-        }
-        const id = nextReactorId++;
-        const session = {
-          id: id,
-          title: String(title || 'pyret-reactor'),
-          historyLog: historyLog,
-          queue: [],
-          wake: null,
-          widget: null,
-          jqDialog: null,
-          canvas: null,
-          statePre: null,
-          detachListeners: null,
-          closed: false,
-          frameCount: 0,
-        };
-        const renderSessionView = function(viewVal) {
-          const isRawState =
-            isTupleVal(viewVal) && viewVal.elems.length === 2 && viewVal.elems[0] === '__pyret_raw_state__';
-          if (isRawState) {
-            if (session.canvas) session.canvas.style.display = 'none';
-            if (session.statePre) {
-              session.statePre.style.display = 'block';
-              session.statePre.textContent = formatValueSync(viewVal.elems[1], true, [], false);
-            }
-          } else {
-            if (session.statePre) session.statePre.style.display = 'none';
-            if (session.canvas) {
-              session.canvas.style.display = 'block';
-              renderImageOnCanvas(viewVal, session.canvas);
-            }
-          }
-        };
-        session.renderView = renderSessionView;
-        const target = opts.outputContainer || (typeof document !== 'undefined' ? document.getElementById('output') : null);
-        if (!target && scriptedReactorQueue === null) {
-          throw new StaticPyretError('domain-error', 'No interaction set up');
-        }
-        if (target && target.ownerDocument) {
-          const doc = target.ownerDocument;
-          const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
-          const hasJqDialog = Boolean(win && win.$ && win.$.fn && typeof win.$.fn.dialog === 'function');
-          const widget = doc.createElement('div');
-          widget.className = hasJqDialog ? 'repl-animation reactor-widget' : 'reactor-widget';
-          widget.setAttribute('data-reactor-id', String(id));
-          const canvas = doc.createElement('canvas');
-          canvas.className = 'reactor-canvas';
-          canvas.tabIndex = 0;
-          const statePre = doc.createElement('pre');
-          statePre.className = 'reactor-state-view replTextOutput';
-          statePre.style.display = 'none';
-          statePre.style.margin = '8px';
-          statePre.style.minWidth = '160px';
-          statePre.style.minHeight = '40px';
-          statePre.tabIndex = 0;
-
-          const pushEvent = function(rawEv) {
-            if (session.closed) return;
-            if (session.wake) {
-              const w = session.wake;
-              session.wake = null;
-              w(rawEv);
-            } else {
-              session.queue.push(rawEv);
-            }
-          };
-          const triggerCloseStop = function() {
-            if (session.closed) return;
-            const wakeFn = session.wake;
-            session.wake = null;
-            cleanupReactorSession(session, true);
-            if (wakeFn) {
-              wakeFn(['stop', '', 0, 0]);
-            } else {
-              session.queue.push(['stop', '', 0, 0]);
-            }
-          };
-
-          if (hasJqDialog) {
-            widget.appendChild(canvas);
-            widget.appendChild(statePre);
-            target.appendChild(widget);
-            session.widget = widget;
-            session.canvas = canvas;
-            session.statePre = statePre;
-            renderSessionView(initView);
-            const jqDiv = win.$(widget);
-            session.jqDialog = jqDiv;
-            jqDiv.dialog({
-              title: session.title,
-              position: ['left', 'top'],
-              bgiframe: true,
-              modal: true,
-              overlay: { opacity: 0.5, background: 'black' },
-              width: 'auto',
-              height: 'auto',
-              closeOnEscape: true,
-              close: function() {
-                if (session.closed) {
-                  session.jqDialog = null;
-                  try { jqDiv.dialog('destroy'); } catch (_e) {}
-                  if (widget.parentNode) widget.parentNode.removeChild(widget);
-                  return;
-                }
-                triggerCloseStop();
-              },
-            });
-            const dialogMain = jqDiv.parent();
-            dialogMain.css({ 'z-index': 15001 });
-            dialogMain.prev().css({ 'z-index': 15000 });
-            const focusEl = canvas.style.display === 'none' ? statePre : canvas;
-            try { focusEl.focus({ preventScroll: true }); } catch (_e) { try { focusEl.focus(); } catch (_e2) {} }
-          } else {
-            const titleBar = doc.createElement('div');
-            titleBar.style.display = 'flex';
-            titleBar.style.justifyContent = 'space-between';
-            titleBar.style.alignItems = 'center';
-            const titleDiv = doc.createElement('div');
-            titleDiv.className = 'reactor-title ui-dialog-title';
-            titleDiv.textContent = session.title;
-            const closeBtn = doc.createElement('button');
-            closeBtn.type = 'button';
-            closeBtn.className = 'reactor-close-btn ui-icon-closethick';
-            closeBtn.textContent = '×';
-            titleBar.appendChild(titleDiv);
-            titleBar.appendChild(closeBtn);
-            widget.appendChild(titleBar);
-            widget.appendChild(canvas);
-            widget.appendChild(statePre);
-            target.appendChild(widget);
-            target.scrollTop = target.scrollHeight;
-            session.widget = widget;
-            session.canvas = canvas;
-            session.statePre = statePre;
-            renderSessionView(initView);
-            closeBtn.addEventListener('click', triggerCloseStop);
-          }
-
-          const onKeyDown = function(ev) {
-            if (session.closed) return;
-            const k = normalizePyretKey(ev);
-            if (k === 'escape' && session.jqDialog) {
-              return;
-            }
-            if (k === 'up' || k === 'down' || k === 'left' || k === 'right' || k === ' ') {
-              ev.preventDefault();
-            }
-            if (k) {
-              pushEvent(['keypress', k, 0, 0]);
-            }
-          };
-          const onKeyUp = function(ev) {
-            if (session.closed) return;
-            const k = normalizePyretKey(ev);
-            if (k === 'escape' && session.jqDialog) {
-              return;
-            }
-            if (k) {
-              pushEvent(['keyup', k, 0, 0]);
-            }
-          };
-          const mouseListener = function(kindName) {
-            return function(ev) {
-              const rect = canvas.getBoundingClientRect();
-              const mx = Math.round(ev.clientX - rect.left);
-              const my = Math.round(ev.clientY - rect.top);
-              pushEvent(['mouse', kindName, mx, my]);
-            };
-          };
-          const onMove = mouseListener('move');
-          const onDown = mouseListener('button-down');
-          const onUp = mouseListener('button-up');
-          if (win) {
-            win.addEventListener('keydown', onKeyDown);
-            win.addEventListener('keyup', onKeyUp);
-          }
-          canvas.addEventListener('mousemove', onMove);
-          canvas.addEventListener('mousedown', onDown);
-          canvas.addEventListener('mouseup', onUp);
-          session.detachListeners = function() {
-            if (win) {
-              win.removeEventListener('keydown', onKeyDown);
-              win.removeEventListener('keyup', onKeyUp);
-            }
-            canvas.removeEventListener('mousemove', onMove);
-            canvas.removeEventListener('mousedown', onDown);
-            canvas.removeEventListener('mouseup', onUp);
-          };
-        }
-        reactorSessions.set(id, session);
-        return id;
-      },
-      'host-reactor-step': function(idVal, viewVal, secPerTick, isStopped, closeWhenStop) {
-        const id = jsnums.toFixnum(idVal, errbacks);
-        if (id < 0) {
-          const slot = reactorReplaySessions.get(id);
-          if (!slot || isStopped || slot.idx >= slot.events.length) {
-            return mkTuple(['stop', '', 0, 0]);
-          }
-          return mkTuple(slot.events[slot.idx++]);
-        }
-        const modalSuppressed =
-          typeof opts.suppressInteractiveModal === 'function' && Boolean(opts.suppressInteractiveModal());
-        if (modalSuppressed) {
-          return mkTuple(['stop', '', 0, 0]);
-        }
-        const session = reactorSessions.get(id);
-        if (!session) {
-          return mkTuple(['stop', '', 0, 0]);
-        }
-        if (typeof session.renderView === 'function') {
-          session.renderView(viewVal);
-        } else if (session.canvas) {
-          renderImageOnCanvas(viewVal, session.canvas);
-        }
-        session.frameCount++;
-        if (isStopped) {
-          cleanupReactorSession(session, Boolean(closeWhenStop));
-          return emitReactorEvent(session, ['stop', '', 0, 0]);
-        }
-        if (scriptedReactorQueue !== null) {
-          return rt.pauseStack(function(restarter) {
-            const timer = setTimeout(function() {
-              if (scriptedReactorQueue.length === 0) {
-                cleanupReactorSession(session, Boolean(closeWhenStop));
-                restarter.resume(emitReactorEvent(session, ['stop', '', 0, 0]));
-                return;
-              }
-              const nextEv = scriptedReactorQueue.shift();
-              if (nextEv === 'tick') {
-                restarter.resume(emitReactorEvent(session, ['tick', '', 0, 0]));
-              } else if (nextEv === 'stop') {
-                cleanupReactorSession(session, Boolean(closeWhenStop));
-                restarter.resume(emitReactorEvent(session, ['stop', '', 0, 0]));
-              } else if (Array.isArray(nextEv) && nextEv[0] === 'keypress') {
-                restarter.resume(emitReactorEvent(session, ['keypress', String(nextEv[1] || ''), 0, 0]));
-              } else if (Array.isArray(nextEv) && nextEv[0] === 'keyup') {
-                restarter.resume(emitReactorEvent(session, ['keyup', String(nextEv[1] || ''), 0, 0]));
-              } else if (Array.isArray(nextEv) && nextEv[0] === 'mouse') {
-                restarter.resume(emitReactorEvent(session, ['mouse', String(nextEv[3] || 'move'), Number(nextEv[1] || 0), Number(nextEv[2] || 0)]));
-              } else {
-                restarter.resume(emitReactorEvent(session, ['tick', '', 0, 0]));
-              }
-            }, 0);
-            restarter.onCancel(function() {
-              clearTimeout(timer);
-              cleanupReactorSession(session, false);
-            });
-          });
-        }
-        if (session.queue.length > 0) {
-          const queued = session.queue.shift();
-          return rt.pauseStack(function(restarter) {
-            const timer = setTimeout(function() {
-              restarter.resume(emitReactorEvent(session, queued));
-            }, 0);
-            restarter.onCancel(function() {
-              clearTimeout(timer);
-              cleanupReactorSession(session, false);
-            });
-          });
-        }
-        const sec = numToFloat(secPerTick);
-        const delayMs = sec > 0 ? Math.max(4, Math.round(sec * 1000)) : 35;
-        return rt.pauseStack(function(restarter) {
-          let timer = null;
-          session.wake = function(rawEv) {
-            if (timer !== null) clearTimeout(timer);
-            session.wake = null;
-            restarter.resume(emitReactorEvent(session, rawEv));
-          };
-          timer = setTimeout(function() {
-            session.wake = null;
-            restarter.resume(emitReactorEvent(session, ['tick', '', 0, 0]));
-          }, delayMs);
-          restarter.onCancel(function() {
-            if (timer !== null) clearTimeout(timer);
-            session.wake = null;
-            cleanupReactorSession(session, false);
-          });
-        });
-      },
       'unmodeled-host': function() {
         throw new StaticPyretError('unmodeled-host', 'Unmodeled host operation');
-      },
-      'host-chart-display': function(reqVal) {
-        const built = buildVegaChartFromRequest(reqVal);
-        const target = opts.outputContainer || (typeof document !== 'undefined' ? document.getElementById('output') : null);
-        const modalSuppressed = typeof opts.suppressInteractiveModal === 'function'
-          ? Boolean(opts.suppressInteractiveModal())
-          : Boolean(target && target.isConnected === false);
-        if (!modalSuppressed && target && target.ownerDocument && !hasVirtualFs) {
-          const doc = target.ownerDocument;
-          const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
-          const hasJqDialog = Boolean(win && win.$ && win.$.fn && typeof win.$.fn.dialog === 'function');
-          if (hasJqDialog && rt.inAsyncRun) {
-            return rt.pauseStack(function(restarter) {
-              openInteractiveVegaModal(built, target, doc, win, restarter);
-            });
-          }
-          const rendered = renderVegaSpecToPackedTupleSync(built.spec, built.width, built.height);
-          rendered.canvas.className = 'pyret-image-canvas';
-          target.appendChild(rendered.canvas);
-          target.scrollTop = target.scrollHeight;
-          return rendered.tuple;
-        }
-        const rendered = renderVegaSpecToPackedTupleSync(built.spec, built.width, built.height);
-        return rendered.tuple;
       },
     };
 
@@ -5327,8 +3703,11 @@
       },
       breakAll: function() {
         rt.breakRequested = true;
-        for (const sess of reactorSessions.values()) {
-          cleanupReactorSession(sess, true);
+        if (breakHooks.size > 0) {
+          const bks = Array.from(breakHooks);
+          for (let i = 0; i < bks.length; i++) {
+            try { bks[i](); } catch (_e) {}
+          }
         }
         if (rt.activePauseCancels.size > 0) {
           const cancels = Array.from(rt.activePauseCancels);
@@ -5544,12 +3923,18 @@
       rat: function(num, den) {
         return exactLit(String(num), String(den));
       },
+      exact: function(n) {
+        const f = Number(n);
+        if (!Number.isFinite(f) || f === 0) return 0;
+        if (Number.isInteger(f) && f >= FIX_MIN && f <= FIX_MAX) return f;
+        return normalizeNum(jsnums.toRational(jsnums.fromFixnum(f), errbacks));
+      },
       rough: function(n) {
         const f = Number(n);
         if (!Number.isFinite(f)) {
           throw new StaticPyretError('domain-error', 'Expected finite Roughnum');
         }
-        return jsnums.makeFloat(f);
+        return jsnums.makeRoughnum(f, errbacks);
       },
       toFloat: function(n) {
         return typeof n === 'number' ? n : jsnums.toFixnum(n, errbacks);
@@ -5659,13 +4044,37 @@
             : Boolean(t && t.isConnected === false);
         },
         hasVirtualFs: hasVirtualFs,
+        runtimeOptions: opts,
+        readVirtualFile: function(p) {
+          const k = vfsKey(p);
+          return Object.prototype.hasOwnProperty.call(vfsFiles, k) ? vfsFiles[k] : undefined;
+        },
+        writeVirtualFile: function(p, content) {
+          const k = vfsKey(p);
+          vfsFiles[k] = String(content);
+          let d = posixDirname(k);
+          while (d && !vfsDirs.has(d)) {
+            vfsDirs.add(d);
+            if (d === '/') break;
+            d = posixDirname(d);
+          }
+        },
+        fetchUrlText: fetchUrlTextRuntime,
+        onBreak: function(fn) {
+          breakHooks.add(fn);
+          return function() { breakHooks.delete(fn); };
+        },
       },
       image: {
         isImage: isImageVal,
         getDims: getImageDims,
         createCanvas: createOffscreenCanvas,
         renderOnCanvas: renderImageOnCanvas,
+        renderToContainer: renderImageToContainer,
         rasterizeRgba: rasterizeImageToRgba,
+        registerRenderer: function(hooks) {
+          registeredImageHooks = hooks;
+        },
       },
       rawRuntime: rt,
     };
@@ -5676,7 +4085,7 @@
         if (typeof n === 'number' && Number.isInteger(n) && n >= FIX_MIN && n <= FIX_MAX) {
           return normalizeNum(n);
         }
-        return jsnums.makeFloat(Number(n));
+        return normalizeNum(jsnums.fromFixnum(Number(n)));
       },
       makeString: function(s) { return String(s); },
       makeBoolean: function(b) { return Boolean(b); },
@@ -5862,7 +4271,7 @@
     function normalizeLegacyExportValue(v) {
       if (typeof v === 'number') {
         if (Number.isInteger(v) && v >= FIX_MIN && v <= FIX_MAX) return normalizeNum(v);
-        return jsnums.makeFloat(v);
+        return normalizeNum(jsnums.fromFixnum(v));
       }
       return v;
     }

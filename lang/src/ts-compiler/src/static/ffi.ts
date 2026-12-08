@@ -248,14 +248,14 @@ export interface PauseRestarter<T> {
   onCancel(fn: () => void): void;
 }
 
-export interface HostImageBridge {
+export interface ImageRendererHooks {
   isImage(val: unknown): boolean;
   getDims(img: unknown): { readonly w: number; readonly h: number };
-  createCanvas(width: number, height: number): any;
   renderOnCanvas(
     img: unknown,
     canvas: any
   ): { readonly width: number; readonly height: number; readonly ctx2d: any };
+  renderToContainer(img: unknown, container?: any): any;
   rasterizeRgba(img: unknown): {
     readonly width: number;
     readonly height: number;
@@ -263,10 +263,20 @@ export interface HostImageBridge {
   };
 }
 
+export interface HostImageBridge extends ImageRendererHooks {
+  createCanvas(width: number, height: number): any;
+  registerRenderer(hooks: ImageRendererHooks): void;
+}
+
 export interface HostEnvironmentOptions {
   getOutputContainer(): any;
   isModalSuppressed(): boolean;
   readonly hasVirtualFs: boolean;
+  readonly runtimeOptions: Readonly<Record<string, any>>;
+  readVirtualFile(path: string): string | undefined;
+  writeVirtualFile(path: string, content: string): void;
+  fetchUrlText(url: string): Awaitable<string>;
+  onBreak(cleanupFn: () => void): () => void;
 }
 
 export interface RuntimeFFI {
@@ -287,6 +297,7 @@ export interface RuntimeFFI {
 
   int(n: number | bigint | string): PNumber;
   rat(num: number | bigint | string, den: number | bigint | string): PNumber;
+  exact(n: number): PNumber;
   rough(n: number): PNumber;
   toFloat(n: PNumber): number;
   toFixnum(n: PNumber): number;

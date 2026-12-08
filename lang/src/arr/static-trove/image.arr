@@ -5,7 +5,9 @@ include lists
 include option
 include image-structs
 import arrays as A
+import equality as EQ
 import valueskeleton as VS
+import js-file("image-lib") as IL
 
 type ImageColor = Any
 type ImageMode = Union<FillMode, Union<String, Number>>
@@ -284,6 +286,13 @@ data Image:
 sharing:
   method _output(self) -> VS.ValueSkeleton:
     VS.vs-str("<image>")
+  end,
+  method _equals(self, other :: Image, _eq :: (Any, Any -> EQ.EqualityResult)) -> EQ.EqualityResult:
+    if IL.images-equal(self, other):
+      EQ.Equal
+    else:
+      EQ.NotEqual("images differ", self, other)
+    end
   end
 end
 
@@ -792,7 +801,7 @@ fun text-font(s :: String, size :: Number, col :: ImageColor, face :: String, fa
   famStr = normalize-font-family(family)
   stStr = normalize-font-style(style)
   wtStr = normalize-font-weight(weight)
-  m = prim-host-image-measure-text(s, sz, face, famStr, stStr, wtStr, underline)
+  m = IL.measure-text(s, sz, face, famStr, stStr, wtStr, underline)
   w = m.{0}
   h = m.{1}
   base = m.{2}
@@ -801,7 +810,7 @@ end
 
 fun text(s :: String, size :: Number, col :: ImageColor) -> Image:
   sz = check-non-neg(size, "text")
-  m = prim-host-image-measure-text(s, sz, "normal", "Optimer", "", "", false)
+  m = IL.measure-text(s, sz, "normal", "Optimer", "", "", false)
   w = m.{0}
   h = m.{1}
   base = m.{2}
@@ -1235,7 +1244,7 @@ fun raster-pixels-for-image(img :: Image) -> {Number; Number; RawArray<Number>}:
     | img-empty => {0; 0; [raw-array: ]}
     | img-bitmap(bw, bh, _, _, pixels) =>
       {num-round(num-exact(bw)); num-round(num-exact(bh)); pixels}
-    | else => prim-host-image-rasterize(img)
+    | else => IL.rasterize(img)
   end
 end
 
@@ -1353,7 +1362,7 @@ fun color-at-position(img :: Image, x :: Number, y :: Number) -> Color:
           transparent
         end
       | else =>
-        unpack-color-int(prim-host-image-color-at(img, fx, fy))
+        unpack-color-int(IL.color-at(img, fx, fy))
     end
   end
 end
@@ -1376,7 +1385,7 @@ fun image-to-color-list(img :: Image) -> List<Color>:
 end
 
 fun images-difference(img1 :: Image, img2 :: Image) -> Either<String, Number>:
-  res = prim-host-images-difference(img1, img2)
+  res = IL.images-difference(img1, img2)
   if res.{0}:
     right(res.{2})
   else:
@@ -1385,11 +1394,11 @@ fun images-difference(img1 :: Image, img2 :: Image) -> Either<String, Number>:
 end
 
 fun images-equal(img1 :: Image, img2 :: Image) -> Boolean:
-  prim-host-images-equal(img1, img2)
+  IL.images-equal(img1, img2)
 end
 
 fun image-url(url :: String) -> Image:
-  res = prim-host-image-url(url)
+  res = IL.image-url(url)
   w = res.{0}
   h = res.{1}
   img-bitmap(w, h, w / 2, h / 2, res.{2})
@@ -1398,7 +1407,7 @@ end
 bitmap-url = image-url
 
 fun image-file(path :: String) -> Image:
-  res = prim-host-image-file(path)
+  res = IL.image-file(path)
   w = res.{0}
   h = res.{1}
   img-bitmap(w, h, w / 2, h / 2, res.{2})
@@ -1406,7 +1415,7 @@ end
 
 fun save-image(img :: Image, path :: String) -> Image:
   block:
-    prim-host-save-image(img, path)
+    IL.save-image(img, path)
     img
   end
 end

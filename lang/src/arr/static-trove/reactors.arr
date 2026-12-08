@@ -7,6 +7,7 @@ include tables
 include reactor-events
 import image as I
 import valueskeleton as VS
+import js-file("reactor-lib") as RL
 
 fun trace-list-to-table<W>(states :: List<W>) -> OrderedTable<{ tick :: Number, state :: W }>:
   ticks = range(0, states.length())
@@ -149,7 +150,7 @@ sharing:
       stopped = cur.is-stopped()
       cases (Reactor<W>) cur:
         | reactor-impl(_, _, spt, _, onKeyOpt, onKeyRelOpt, onMouseOpt, _, cws, _, _) =>
-          ev = prim-host-reactor-step(handle, view, spt, stopped, cws)
+          ev = RL.reactor-step(handle, view, spt, stopped, cws)
           kind = ev.{0}
           if stopped or (kind == "stop"):
             cur
@@ -185,7 +186,7 @@ sharing:
     cases (Reactor<W>) self:
       | reactor-impl(_, _, _, _, _, _, _, _, _, ttl, _) =>
         initView = self._host-view()
-        h = prim-host-reactor-open(ttl, initView)
+        h = RL.reactor-open(ttl, initView)
         step-loop(h, self, initView)
     end
   end,
