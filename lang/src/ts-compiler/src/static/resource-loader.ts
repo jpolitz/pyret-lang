@@ -292,7 +292,8 @@ export function fetchCsvSourceSync(
   overrideMap: Readonly<Record<string, string>> | undefined,
   loc: Loc = dummyLoc,
   urlFileMode: UrlFileMode = 'local-if-present',
-  baseDir?: string
+  baseDir?: string,
+  onResolvedLocalPath?: (absPath: string) => void
 ): string {
   if (overrideMap && Object.prototype.hasOwnProperty.call(overrideMap, target)) {
     return overrideMap[target];
@@ -330,6 +331,7 @@ export function fetchCsvSourceSync(
         for (const cand of cands) {
           try {
             if (fsMod.existsSync(cand) && fsMod.statSync(cand).isFile()) {
+              onResolvedLocalPath?.(fsMod.realpathSync(cand));
               return fsMod.readFileSync(cand, 'utf8');
             }
           } catch (_e) {}
@@ -381,6 +383,7 @@ export function fetchCsvSourceSync(
       if (!fsMod.existsSync(target)) {
         throw new StaticCompileError('resource-load-error', `CSV file not found: '${target}'`, loc);
       }
+      onResolvedLocalPath?.(fsMod.realpathSync(target));
       return fsMod.readFileSync(target, 'utf8');
     }
   }

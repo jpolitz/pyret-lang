@@ -141,7 +141,9 @@ export type PrimName =
   | 'fs-read-file' | 'fs-write-file' | 'fs-append-file' | 'fs-exists' | 'fs-is-file' | 'fs-is-dir' | 'fs-create-dir' | 'fs-list-files' | 'fs-stat-times' | 'fs-real-path'
   | 'path-join' | 'path-resolve' | 'path-relative' | 'path-normalize' | 'path-dirname' | 'path-basename' | 'path-extname' | 'path-is-absolute' | 'path-sep'
   | 'sys-exit' | 'sys-get-cli-args'
-  | 'host-image-url' | 'host-image-file' | 'host-save-image' | 'host-render-image' | 'host-reactor-open' | 'host-reactor-step';
+  | 'host-image-url' | 'host-image-file' | 'host-save-image' | 'host-render-image' | 'host-reactor-open' | 'host-reactor-step'
+  | 'host-chart-spec' | 'host-chart-image' | 'host-chart-display'
+  | 'host-image-measure-text' | 'host-image-rasterize' | 'host-image-color-at' | 'host-images-difference' | 'host-images-equal';
 
 export interface FixSig {
   readonly name?: string;
@@ -314,6 +316,7 @@ export type DynErrTag =
   | 'field-not-found'
   | 'uninitialized'
   | 'host-io'
+  | 'unmodeled-host'
   | 'user-raise';
 
 export type CanonicalOutcome =

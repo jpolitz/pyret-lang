@@ -59,6 +59,10 @@ b.bundle((err, buf) => {
     path.join(langRoot, 'formal', 'wasm', 'dist', 'checker.wasm'),
     path.join(outDir, 'checker.wasm')
   );
+  const vegaMinCandidate = path.join(langRoot, 'node_modules', 'vega', 'build', 'vega.min.js');
+  if (fs.existsSync(vegaMinCandidate)) {
+    fs.copyFileSync(vegaMinCandidate, path.join(outDir, 'vega.min.js'));
+  }
   fs.copyFileSync(
     path.join(__dirname, 'index.html'),
     path.join(outDir, 'index.html')

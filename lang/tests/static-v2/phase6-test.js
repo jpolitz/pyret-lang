@@ -325,6 +325,41 @@ function runDiagnosticAndNegativeTests() {
       'use context starter2024\nx = 5\nif x = 5: "five" else: "other" end',
       /==/,
     ],
+    [
+      'binding-context-type-mismatch',
+      'use context static-pyret\ny :: String = 42',
+      /Type mismatch for 'y': expected String, got Number/,
+    ],
+    [
+      'function-arg-context-type-mismatch',
+      'use context static-pyret\nfun greet(n :: Number, s :: String) -> String: s end\ngreet(1, 2)',
+      /Type mismatch in argument 2 of 'greet': expected String, got Number/,
+    ],
+    [
+      'function-return-context-type-mismatch',
+      'use context static-pyret\nfun bad-ret(x :: Number) -> String: x + 1 end\nbad-ret(1)',
+      /Type mismatch in return value of 'bad-ret': expected String, got Number/,
+    ],
+    [
+      'operator-plus-incompatible-types',
+      'use context static-pyret\n1 + "hello"',
+      /Type mismatch in '\+' operands: incompatible types Number and String/,
+    ],
+    [
+      'deferred-adt-dot-typo-suggestion',
+      'use context static-pyret\ndata World: world(cat-x :: Number, score :: Number) end\nfun gx(w): w.catx end\ngx(world(1, 2))',
+      /Type 'World' has no field or method 'catx'[\s\S]*did you mean 'cat-x'\?/,
+    ],
+    [
+      'row-column-typo-suggestion',
+      'use context static-pyret\nt = table: species :: String, pounds :: Number\n  row: "cat", 9\nend\nt.row-n(0)["poundz"]',
+      /Row does not have column 'poundz'[\s\S]*did you mean 'pounds'\?/,
+    ],
+    [
+      'non-function-call-shows-actual-type',
+      'use context static-pyret\nx = 5\nx(1)',
+      /Attempted to call a non-function value of type Number/,
+    ],
   ];
 
   for (const [name, src, expectedPattern] of negCases) {
@@ -335,7 +370,11 @@ function runDiagnosticAndNegativeTests() {
       caught = e;
     }
     assert.notEqual(caught, null, `[${name}] expected compile failure`);
-    assert.doesNotMatch(caught.message, /\b(open_rec|uvar|ruvar|kuvar|sing_str)\b/, `[${name}] leaked internal tag: ${caught.message}`);
+    if (caught instanceof SP.StaticTypeError) {
+      assert.equal(typeof caught.rawMessage, 'string', `[${name}] expected StaticTypeError.rawMessage`);
+      assert.ok(caught.rawMessage.length > 0, `[${name}] expected non-empty rawMessage`);
+    }
+    assert.doesNotMatch(caught.message, /\b(open_rec|uvar|ruvar|kuvar|sing_str|\$__sp_k)\b/, `[${name}] leaked internal tag: ${caught.message}`);
     assert.match(caught.message, expectedPattern, `[${name}] diagnostic mismatch: ${caught.message}`);
   }
 
@@ -345,6 +384,31 @@ function runDiagnosticAndNegativeTests() {
   });
   const shOut = SP.evalStaticProgramSync(allowedShadow.ir, undefined, allowedShadow.js);
   assert.equal(shOut.outcome.status, 'val');
+
+  const qMap = SP.queryStaticType('use context starter2024\nmap');
+  assert.equal(qMap.kind, 'value');
+  assert.equal(qMap.formatted, '<A, B>((A -> B), List<A> -> List<B>)');
+
+  const qId = SP.queryStaticType('use context static-pyret\nlam(x): x end');
+  assert.equal(qId.kind, 'value');
+  assert.equal(qId.formatted, '<A>(A -> A)');
+
+  const qListType = SP.queryStaticType('use context starter2024\nList');
+  assert.equal(qListType.kind, 'type');
+  assert.equal(qListType.formatted, 'data List<A>: empty | link(first :: A, rest :: List<A>)');
+
+  const qNestedTbl = SP.queryStaticType([
+    'use context static-pyret',
+    't = table: species :: String, pounds :: Number',
+    '  row: "cat", 8',
+    'end',
+    'sub = table: label :: String, subtable',
+    '  row: "cats", t',
+    'end',
+    'sub.row-n(0)["subtable"].row-n(0)["pounds"]',
+  ].join('\n'));
+  assert.equal(qNestedTbl.kind, 'value');
+  assert.equal(qNestedTbl.formatted, 'Number');
 }
 
 async function runRuntimeTraceAndTopOutputsTests() {
@@ -406,6 +470,221 @@ async function runRuntimeTraceAndTopOutputsTests() {
   assert.equal(rtTop.isImageVal(outs[1]), true);
 }
 
+async function runUnmodeledHostChartBoundaryTests() {
+  const preBoundaryValidationSrc = [
+    'use context starter2024',
+    'include charts',
+    'from-list.bar-chart([list: "a", "b"], [list: 1])',
+  ].join('\n');
+  const preComp = SP.compileStatic(preBoundaryValidationSrc, { uri: 'chart-pre-boundary.arr' });
+  assert.equal(SP.checkProgramWasm(preComp.ir).ok, true);
+  assert.equal(SP.checkProgramCli(preComp.ir).ok, true);
+  const preWasm = SP.evalProgramWasm(preComp.ir, 300000);
+  const preCli = SP.evalProgramCli(preComp.ir, 300000);
+  const preJs = SP.evalStaticProgramSync(preComp.ir, undefined, preComp.js);
+  assert.equal(preWasm.kind, 'done');
+  assert.deepEqual(preWasm, preCli);
+  assert.equal(preWasm.outcome.status, 'dyn-err');
+  assert.equal(preWasm.outcome.err, 'user-raise');
+  SP.assertCorrespondenceOutcomes(preWasm.outcome, preJs.outcome, 'chart-pre-boundary');
+
+  const specBoundarySrc = [
+    'use context starter2024',
+    'include charts',
+    'spec = render-chart(from-list.bar-chart([list: "Ada", "Grace"], [list: 3, 5])).width(240).height(180).get-spec()',
+    'string-contains(spec, "https://vega.github.io/schema/vega/v6.json")',
+  ].join('\n');
+  const specComp = SP.compileStatic(specBoundarySrc, { uri: 'chart-spec-boundary.arr' });
+  assert.equal(SP.checkProgramWasm(specComp.ir).ok, true);
+  assert.equal(SP.checkProgramCli(specComp.ir).ok, true);
+  const specWasm = SP.evalProgramWasm(specComp.ir, 400000);
+  const specCli = SP.evalProgramCli(specComp.ir, 400000);
+  assert.equal(specWasm.kind, 'done');
+  assert.deepEqual(specWasm, specCli);
+  assert.equal(SP.isUnmodeledHostOutcome(specWasm.outcome), true);
+  assert.deepEqual(specWasm.outcome, { status: 'dyn-err', err: 'unmodeled-host' });
+
+  const specJsSync = SP.evalStaticProgramSync(specComp.ir, undefined, specComp.js);
+  const specJsAsync = await SP.evalStaticProgramAsync(specComp.ir, { gasPerSlice: 5 }, specComp.js);
+  assert.deepEqual(specJsSync.outcome, { status: 'val', value: { kind: 'bool', val: true } });
+  assert.equal(SP.outcomesMatch(specJsSync.outcome, specJsAsync.outcome), true);
+
+  assert.throws(
+    () => SP.assertCorrespondenceOutcomes(specWasm.outcome, specJsSync.outcome, 'chart-spec-boundary'),
+    /unmodeled-host/
+  );
+
+  const tryCatchEscapeSrc = [
+    'use context starter2024',
+    'include charts',
+    'prim-try-catch(',
+    '  lam() -> Number:',
+    '    img = render-chart(from-list.pie-chart([list: "A", "B"], [list: 2, 3])).width(200).height(150).get-image()',
+    '    image-width(img)',
+    '  end,',
+    '  lam(_tag :: String, _payload :: Any) -> Number: -1 end)',
+  ].join('\n');
+  const tryComp = SP.compileStatic(tryCatchEscapeSrc, { uri: 'chart-uncatchable.arr' });
+  assert.equal(SP.checkProgramWasm(tryComp.ir).ok, true);
+  assert.equal(SP.checkProgramCli(tryComp.ir).ok, true);
+  const tryWasm = SP.evalProgramWasm(tryComp.ir, 400000);
+  const tryCli = SP.evalProgramCli(tryComp.ir, 400000);
+  assert.equal(tryWasm.kind, 'done');
+  assert.deepEqual(tryWasm, tryCli);
+  assert.deepEqual(tryWasm.outcome, { status: 'dyn-err', err: 'unmodeled-host' });
+
+  const tryJsSync = SP.evalStaticProgramSync(tryComp.ir, undefined, tryComp.js);
+  const tryJsAsync = await SP.evalStaticProgramAsync(tryComp.ir, { gasPerSlice: 5 }, tryComp.js);
+  assert.equal(tryJsSync.outcome.status, 'val');
+  assert.equal(tryJsSync.outcome.value.kind, 'num');
+  assert.equal(SP.outcomesMatch(tryJsSync.outcome, tryJsAsync.outcome), true);
+
+  const rtCheck = SP.createRuntime();
+  assert.throws(
+    () =>
+      rtCheck.runTryCatch(
+        () => {
+          throw new rtCheck.StaticPyretError('unmodeled-host', 'synthetic unmodeled host boundary');
+        },
+        () => 99
+      ),
+    (err) => Boolean(err && err.tag === 'unmodeled-host')
+  );
+}
+
+async function runImageTextSheetsDcicAndReactorTests() {
+  const textRasterSrc = [
+    'use context essentials2024',
+    'include either',
+    't1 = text("WWW", 36, tan)',
+    't2 = text("iii", 36, tan)',
+    'tf1 = text-font("Pyret", 28, black, "Helvetica", ff-modern, fs-normal, fw-normal, false)',
+    'tf2 = text-font("Pyret", 28, black, "Helvetica", ff-modern, fs-italic, fw-bold, true)',
+    'c1 = circle(15, "solid", red)',
+    'c2 = circle(15, "solid", blue)',
+    'diff0 = images-difference(c1, c1)',
+    'diff1 = images-difference(c1, c2)',
+    'ok0 = cases (Either) diff0: | left(_) => false | right(b) => b <= 0.0001 end',
+    'ok1 = cases (Either) diff1: | left(_) => false | right(b) => (b > 10) and (b < 256) end',
+    '(image-width(t1) > image-width(t2)) and images-equal(tf1, tf1) and not(images-equal(tf1, tf2)) and (color-at-position(c1, 15, 15) == red) and ok0 and ok1',
+  ].join('\n');
+  const textComp = SP.compileStatic(textRasterSrc, { uri: 'text-raster-boundary.arr' });
+  assert.equal(SP.checkProgramWasm(textComp.ir).ok, true);
+  assert.equal(SP.checkProgramCli(textComp.ir).ok, true);
+  const textWasm = SP.evalProgramWasm(textComp.ir, 300000);
+  const textCli = SP.evalProgramCli(textComp.ir, 300000);
+  assert.equal(textWasm.kind, 'done');
+  assert.deepEqual(textWasm, textCli);
+  assert.deepEqual(textWasm.outcome, { status: 'dyn-err', err: 'unmodeled-host' });
+
+  const textJsSync = SP.evalStaticProgramSync(textComp.ir, undefined, textComp.js);
+  const textJsAsync = await SP.evalStaticProgramAsync(textComp.ir, { gasPerSlice: 5 }, textComp.js);
+  assert.deepEqual(textJsSync.outcome, { status: 'val', value: { kind: 'bool', val: true } });
+  assert.equal(SP.outcomesMatch(textJsSync.outcome, textJsAsync.outcome), true);
+
+  const sheetsDcicSrc = [
+    'use context dcic2024',
+    'include gdrive-sheets',
+    'import data-source as DS',
+    'ss = load-spreadsheet("https://docs.google.com/spreadsheets/d/HERMETIC_SHEET_99/edit#gid=0")',
+    'pets = load-table: name :: String, species :: String, age :: Number, pounds :: Number, weight-opt :: Option<Number>',
+    '  source: ss.sheet-by-name("Pets Data", true)',
+    'end',
+    'zips = load-table: zip, qty :: Number',
+    '  source: open-sheet-by-index(ss, 1, true)',
+    '  sanitize zip using DS.string-sanitizer',
+    'end',
+    'g = group(pets, "species")',
+    'cnt = count(pets, "species")',
+    'sorted = order-by(pets, "age", true)',
+    'oz = build-column(pets, "oz", lam(r): r["pounds"] * 16 end)',
+    'check:',
+    '  ss.sheet-names() is [list: "Pets Data", "Zips"]',
+    '  get-row(sorted, 0)["name"] is "Mittens"',
+    '  oz.row-n(0)["oz"] is 560',
+    '  mean(pets, "age") is 4',
+    '  median(pets, "age") is 4',
+    '  modes(pets, "species") is [list: "dog"]',
+    '  sum(pets, "pounds") is 89',
+    '  g.length() is 2',
+    '  cnt.length() is 2',
+    '  pets.row-n(0)["weight-opt"] is some(35.5)',
+    '  pets.row-n(2)["weight-opt"] is none',
+    '  zips.row-n(0)["zip"] is "02912"',
+    '  zips.row-n(1)["qty"] is 8',
+    '  is-Color(tan) is true',
+    '  num-round(E) is 3',
+    'end',
+  ].join('\n');
+  const sdComp = SP.compileStatic(sheetsDcicSrc, { uri: 'sheets-dcic.arr' });
+  assert.equal(SP.checkProgramWasm(sdComp.ir).ok, true);
+  assert.equal(SP.checkProgramCli(sdComp.ir).ok, true);
+  const sdRes = await SP.evalStaticProgramAsync(
+    sdComp.ir,
+    {
+      urlFiles: {
+        'https://docs.google.com/spreadsheets/d/HERMETIC_SHEET_99/htmlview':
+          '<script>items.push({name: "Pets Data", pageUrl: "p1", gid: "0"}); items.push({name: "Zips", pageUrl: "p2", gid: "4242"});</script>',
+        'https://docs.google.com/spreadsheets/d/HERMETIC_SHEET_99/gviz/tq?tqx=out:csv&sheet=Pets%20Data':
+          'name,species,age,pounds,weight-opt,\nRex,dog,4,35,35.5,\n,,,,,\nFido,dog,6,45,45,\nMittens,cat,2,9,,\n',
+        'https://docs.google.com/spreadsheets/d/HERMETIC_SHEET_99/export?format=csv&gid=4242':
+          'zip,qty\n02912,5\n10001,8\n',
+      },
+    },
+    sdComp.js
+  );
+  assert.equal(sdRes.outcome.status, 'val');
+  assert.equal(sdRes.checkResults.failed, 0, sdRes.checkResults.message);
+
+  assert.throws(
+    () =>
+      SP.compileStatic(
+        [
+          'use context dcic2024',
+          't = table: name :: String, age :: Number row: "Rex", 4 end',
+          'scatter-plot(t, "name", "age")',
+        ].join('\n'),
+        { uri: 'bad-dcic-col.arr' }
+      ),
+    /Number[\s\S]*String/
+  );
+
+  const worldSrc = [
+    'use context starter2024',
+    'include world',
+    'big-bang(',
+    '  10,',
+    '  [list:',
+    '    on-tick(lam(n :: Number) -> Number: n + 1 end),',
+    '    on-key(lam(n :: Number, k :: String) -> Number: if k == "a": n + 100 else: n end end),',
+    '    on-key-release(lam(n :: Number, k :: String) -> Number: if k == "a": n + 50 else: n end end),',
+    '    close-when-stop(true),',
+    '    stop-when(lam(n :: Number) -> Boolean: n >= 162 end)',
+    '  ])',
+  ].join('\n');
+  const wComp = SP.compileStatic(worldSrc, { uri: 'world-keyup.arr' });
+  assert.equal(SP.checkProgramWasm(wComp.ir).ok, true);
+  assert.equal(SP.checkProgramCli(wComp.ir).ok, true);
+  const wRes = await SP.evalStaticProgramAsync(
+    wComp.ir,
+    { reactorEvents: [['keypress', 'a'], ['keyup', 'a'], 'tick', 'tick'] },
+    wComp.js
+  );
+  assert.deepEqual(wRes.outcome, {
+    status: 'val',
+    value: { kind: 'num', val: { tag: 'exact', num: 162n, den: 1n } },
+  });
+  const wSuppressed = await SP.evalStaticProgramAsync(
+    wComp.ir,
+    { suppressInteractiveModal: () => true },
+    wComp.js
+  );
+  assert.deepEqual(wSuppressed.outcome, {
+    status: 'val',
+    value: { kind: 'num', val: { tag: 'exact', num: 10n, den: 1n } },
+  });
+}
+
 function runTamperTests() {
   const cases = buildPhase6TamperCases();
   for (const [name, badProg] of cases) {
@@ -422,9 +701,11 @@ function runTamperTests() {
   await run6WayPositive();
   runDiagnosticAndNegativeTests();
   await runRuntimeTraceAndTopOutputsTests();
+  await runUnmodeledHostChartBoundaryTests();
+  await runImageTextSheetsDcicAndReactorTests();
   const tamperCount = runTamperTests();
   console.log(
-    `PHASE6_SUITE_OK: positive=${POSITIVE_6WAY_CASES.length} negative=7 runtime_ux=ok tamper=${tamperCount}`
+    `PHASE6_SUITE_OK: positive=${POSITIVE_6WAY_CASES.length} negative=14 runtime_ux=ok unmodeled_host=ok tamper=${tamperCount}`
   );
 })().catch((err) => {
   console.error('PHASE6_SUITE_FAILED:', err);

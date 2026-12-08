@@ -164,8 +164,8 @@ structure DefEntry where
 abbrev Defs := List DefEntry
 
 inductive StoreCell where
-  | refCell : Option Expr → StoreCell
-  | arrCell : List Expr → StoreCell
+  | refCell : Ty → Option Expr → StoreCell
+  | arrCell : Ty → List Expr → StoreCell
   deriving Repr, BEq, Inhabited
 
 abbrev Store := List StoreCell

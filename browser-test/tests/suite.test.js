@@ -18,7 +18,7 @@ const { warmUp } = require("../shared/cpo-assertions");
 
 const ENV = process.env.PYRET_ENV;
 const COMPILER = process.env.PYRET_COMPILER || "pyret";
-const DYNAMIC_CONTRACT_SUITES = new Set(["errors", "images", "image-equality", "charts"]);
+const DYNAMIC_CONTRACT_SUITES = new Set(["errors", "images", "charts"]);
 // A suite is a string naming a browser-test/cpo/test/*.js file (or a relative
 // path to a harness-local module exporting specs()), an { source, env } object
 // scoping that spec source to one env, or a function that registers its own

@@ -8,6 +8,7 @@ inductive DynErr where
   | fieldNotFound
   | uninitialized
   | hostIO
+  | unmodeledHost
   | userRaise
   deriving Repr, DecidableEq, BEq, Inhabited
 
@@ -47,6 +48,8 @@ inductive Prim where
   | pathJoin | pathResolve | pathRelative | pathNormalize | pathDirname | pathBasename | pathExtname | pathIsAbsolute | pathSep
   | sysExit | sysGetCliArgs
   | hostImageUrl | hostImageFile | hostSaveImage | hostRenderImage | hostReactorOpen | hostReactorStep
+  | hostChartSpec | hostChartImage | hostChartDisplay
+  | hostImageMeasureText | hostImageRasterize | hostImageColorAt | hostImagesDifference | hostImagesEqual
   deriving Repr, DecidableEq, BEq, Inhabited
 
 def Prim.toWireName : Prim → String
@@ -188,6 +191,14 @@ def Prim.toWireName : Prim → String
   | .hostRenderImage => "host-render-image"
   | .hostReactorOpen => "host-reactor-open"
   | .hostReactorStep => "host-reactor-step"
+  | .hostChartSpec => "host-chart-spec"
+  | .hostChartImage => "host-chart-image"
+  | .hostChartDisplay => "host-chart-display"
+  | .hostImageMeasureText => "host-image-measure-text"
+  | .hostImageRasterize => "host-image-rasterize"
+  | .hostImageColorAt => "host-image-color-at"
+  | .hostImagesDifference => "host-images-difference"
+  | .hostImagesEqual => "host-images-equal"
 
 def Prim.fromWireName? : String → Option Prim
   | "num-add" => some .numAdd
@@ -328,6 +339,14 @@ def Prim.fromWireName? : String → Option Prim
   | "host-render-image" => some .hostRenderImage
   | "host-reactor-open" => some .hostReactorOpen
   | "host-reactor-step" => some .hostReactorStep
+  | "host-chart-spec" => some .hostChartSpec
+  | "host-chart-image" => some .hostChartImage
+  | "host-chart-display" => some .hostChartDisplay
+  | "host-image-measure-text" => some .hostImageMeasureText
+  | "host-image-rasterize" => some .hostImageRasterize
+  | "host-image-color-at" => some .hostImageColorAt
+  | "host-images-difference" => some .hostImagesDifference
+  | "host-images-equal" => some .hostImagesEqual
   | _ => none
 
 def DynErr.toWireName : DynErr → String
@@ -338,6 +357,11 @@ def DynErr.toWireName : DynErr → String
   | .fieldNotFound => "field-not-found"
   | .uninitialized => "uninitialized"
   | .hostIO => "host-io"
+  | .unmodeledHost => "unmodeled-host"
   | .userRaise => "user-raise"
+
+def DynErr.isUncatchable : DynErr → Bool
+  | .hostIO | .unmodeledHost => true
+  | _ => false
 
 end StaticPyret

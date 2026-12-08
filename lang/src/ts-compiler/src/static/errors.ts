@@ -3,6 +3,7 @@ import { Loc, dummyLoc, isBuiltin } from '../srcloc';
 export class StaticTypeError extends Error {
   public readonly loc: Loc;
   public readonly code: string;
+  public readonly rawMessage: string;
 
   constructor(message: string, loc: Loc = dummyLoc, code: string = 'type-error') {
     const prefix = isBuiltin(loc) ? '' : `${loc.format(true)}: `;
@@ -10,6 +11,7 @@ export class StaticTypeError extends Error {
     this.name = 'StaticTypeError';
     this.loc = loc;
     this.code = code;
+    this.rawMessage = message;
   }
 }
 

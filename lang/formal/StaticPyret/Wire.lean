@@ -71,10 +71,11 @@ private def scanString (bs : ByteArray) : Nat → ByteArray → Nat → Option (
                     if 0xDC00 ≤ lo && lo ≤ 0xDFFF then
                       let cp := (0x10000 : UInt32) + (((u16 - 0xD800) <<< 10) ||| (lo - 0xDC00))
                       scanString bs fuel (pushUtf8CodePoint acc cp) (i + 12)
-                    else none
+                    else
+                      scanString bs fuel (pushUtf8CodePoint acc ((0x100000 : UInt32) + u16)) (i + 6)
                   | _, _, _, _ => none
                 else if 0xD800 ≤ u16 && u16 ≤ 0xDFFF then
-                  none
+                  scanString bs fuel (pushUtf8CodePoint acc ((0x100000 : UInt32) + u16)) (i + 6)
                 else
                   scanString bs fuel (pushUtf8CodePoint acc u16) (i + 6)
               | _, _, _, _ => none
@@ -185,10 +186,13 @@ def escapeWireString (s : String) : String := Id.run do
       i := i + 3
     else if i + 3 < bs.size then
       let cp := ((b0.toUInt32 &&& 0x07) <<< 18) ||| ((bs[i + 1]!.toUInt32 &&& 0x3F) <<< 12) ||| ((bs[i + 2]!.toUInt32 &&& 0x3F) <<< 6) ||| (bs[i + 3]!.toUInt32 &&& 0x3F)
-      let adj := cp - 0x10000
-      let hi := (0xD800 : UInt32) + (adj >>> 10)
-      let lo := (0xDC00 : UInt32) + (adj &&& 0x3FF)
-      out := pushHex4 (pushHex4 out hi) lo
+      if 0x10D800 ≤ cp && cp ≤ 0x10DFFF then
+        out := pushHex4 out (cp - 0x100000)
+      else
+        let adj := cp - 0x10000
+        let hi := (0xD800 : UInt32) + (adj >>> 10)
+        let lo := (0xDC00 : UInt32) + (adj &&& 0x3FF)
+        out := pushHex4 (pushHex4 out hi) lo
       i := i + 4
     else
       i := i + 1
@@ -840,7 +844,7 @@ partial def encodeValueSummaryWithStore (σ : Store) (seen : List Nat) : Expr �
     if seen.contains loc then "(vcycle)"
     else
       match σ[loc]? with
-      | some (.arrCell es) =>
+      | some (.arrCell _ es) =>
         let seen' := loc :: seen
         "(varr (" ++ String.intercalate " " (es.map (encodeValueSummaryWithStore σ seen')) ++ "))"
       | _ => "(vother)"

@@ -25,6 +25,7 @@ import {
   truncateModulesWasm,
 } from './lean-bridge';
 import { saveCachedBuild, tryLoadCachedBuild, UrlFileMode } from './module-loader';
+import { formatSurfaceTy } from './types';
 import { encodeCheckDagRequest } from './wire';
 
 let cachedRuntimeMod: any = undefined;
@@ -312,6 +313,40 @@ function verifyDagWithSessionAndLean(
   }
 }
 
+export interface QueryStaticTypeResult {
+  readonly kind: 'value' | 'type';
+  readonly ty?: Ty;
+  readonly adts: readonly AdtDecl[];
+  readonly formatted: string;
+  readonly multilineFormatted: string;
+}
+
+export function queryStaticType(src: string, opts?: CompileStaticOptions): QueryStaticTypeResult {
+  const meta = elaborateSourceWithMeta(src, {
+    ...opts,
+    queryTailType: true,
+    emitTopLevelOutputs: false,
+  });
+  verifyDagWithSessionAndLean(meta.session, meta.dag, opts?.skipLeanCheck);
+  const allAdts = meta.allAdts ?? [];
+  if (meta.queriedTypeDef !== undefined) {
+    return {
+      kind: 'type',
+      adts: allAdts,
+      formatted: meta.queriedTypeDef.replace(/\s*\n\s*/g, ' '),
+      multilineFormatted: meta.queriedTypeDef,
+    };
+  }
+  const ty = meta.queriedTy ?? meta.program.mainTy;
+  return {
+    kind: 'value',
+    ty,
+    adts: allAdts,
+    formatted: formatSurfaceTy(ty, allAdts, { multiline: false, botAsWildcard: true }),
+    multilineFormatted: formatSurfaceTy(ty, allAdts, { multiline: true, maxWidth: 76, botAsWildcard: true }),
+  };
+}
+
 export function instantiateCompiledStatic(compiled: CompileStaticResult, rt: any): any {
   const entries = new Array(compiled.jsModuleFactories.length + 1);
   for (let i = 0; i < compiled.jsModuleFactories.length; i++) {
@@ -324,7 +359,23 @@ export function instantiateCompiledStatic(compiled: CompileStaticResult, rt: any
 export function compileStatic(src: string, opts?: CompileStaticOptions): CompileStaticResult {
   const cacheDir = opts?.compiledDir ?? opts?.compiledCache;
   const entryFile = opts?.filePath ?? opts?.uri;
-  const flagsKey = `${opts?.checks ?? ''}|${Boolean(opts?.checkAll)}|${opts?.checkMode !== false}|${opts?.urlFileMode ?? 'local-if-present'}|${Boolean(opts?.noPrelude)}|${Boolean(opts?.allowShadow)}|${Boolean(opts?.emitTopLevelOutputs)}`;
+  const virtParts: string[] = [];
+  if (opts?.modules) {
+    for (const k of Object.keys(opts.modules).sort()) {
+      virtParts.push(`M:${k}=${opts.modules[k]}`);
+    }
+  }
+  const virtRes = opts?.resources ?? opts?.csvResources;
+  if (virtRes) {
+    for (const k of Object.keys(virtRes).sort()) {
+      virtParts.push(`R:${k}=${virtRes[k]}`);
+    }
+  }
+  const virtDigest =
+    virtParts.length > 0 && typeof process !== 'undefined' && process.versions && process.versions.node
+      ? require('crypto').createHash('sha256').update(virtParts.join('\0')).digest('hex')
+      : String(virtParts.length);
+  const flagsKey = `${opts?.checks ?? ''}|${Boolean(opts?.checkAll)}|${opts?.checkMode !== false}|${opts?.urlFileMode ?? 'local-if-present'}|${Boolean(opts?.noPrelude)}|${Boolean(opts?.allowShadow)}|${Boolean(opts?.emitTopLevelOutputs)}|${virtDigest}`;
 
   if (cacheDir && entryFile && typeof process !== 'undefined' && process.versions && process.versions.node) {
     const fsMod = require('fs');
@@ -542,6 +593,7 @@ const ALLOWED_DYN_ERRS = new Set<string>([
   'field-not-found',
   'uninitialized',
   'host-io',
+  'unmodeled-host',
   'user-raise',
 ]);
 

@@ -716,6 +716,54 @@ function buildMultiModuleWorkloads() {
         "M.poly-obj.tag(\"across\")",
       ].join('\n'),
     },
+    {
+      name: 'rt2-fix-empty-ctx-tbl-col-and-builtin-reexport-and-data-alias-checker',
+      files: {
+        'empty-tbl.arr': [
+          'use context empty-context',
+          'provide: get-xs end',
+          'fun get-xs(t :: Table<{ x :: Number }>):',
+          '  t.column("x")',
+          'end',
+        ].join('\n'),
+        'ren-builtin.arr': [
+          'provide: num-tostring as fmt-num end',
+        ].join('\n'),
+        'd-orig.arr': [
+          'provide: d, is-d, is-D, type D as Q end',
+          'data D:',
+          '  | d',
+          'end',
+        ].join('\n'),
+        'd-re.arr': [
+          'import file("d-orig.arr") as A',
+          'include from A: data Q end',
+          'provide: data Q end',
+        ].join('\n'),
+        'k-mod.arr': [
+          'provide: f, with-k end',
+          'fun f<K>(k :: K, r :: { "$k0" :: Number, [K] :: String }) -> String:',
+          '  k',
+          'end',
+          'fun with-k<K>(cb :: (Table<{ [K] :: String }> -> Number)) -> Number:',
+          '  0',
+          'end',
+        ].join('\n'),
+      },
+      main: [
+        'import file("empty-tbl.arr") as ET',
+        'import file("ren-builtin.arr") as RB',
+        'import file("d-re.arr") as DR',
+        'import file("k-mod.arr") as KM',
+        'include from DR: data Q end',
+        'm = KM',
+        'k-res = KM.with-k(lam(t): block:',
+        '  _ = t.add-column("$k0", [list: 1])',
+        '  5',
+        'end end)',
+        '{ ET.get-xs(table: x row: 9 end).length(); RB.fmt-num(42); is-Q(d); k-res }',
+      ].join('\n'),
+    },
   ];
 }
 
@@ -876,6 +924,71 @@ async function testSessionCachingInvalidationAndIsolation(wasm) {
     fs.utimesSync(cachedEntry, origSt.atime, origSt.mtime);
     const dc2 = SP.compileStatic(fs.readFileSync(cachedEntry, 'utf8'), { filePath: cachedEntry, compiledDir: diskCacheDir });
     assert.equal(SP.evalStaticProgramSync(dc2.ir, undefined, dc2.js).outcome.value.val.num, 20n);
+
+    const virtMain = path.join(tmpDir, 'virt_cache_main.arr');
+    fs.writeFileSync(virtMain, 'use context static-pyret\nimport virtdep as V\nV.x + 1\n', 'utf8');
+    const vc1 = SP.evalStaticStringSync(fs.readFileSync(virtMain, 'utf8'), {
+      uri: virtMain,
+      baseDir: tmpDir,
+      compiledDir: diskCacheDir,
+      modules: { virtdep: 'use context static-pyret\nprovide: x end\nx = 10\n' },
+    });
+    assert.equal(vc1.outcome.value.val.num, 11n);
+    const vc2 = SP.evalStaticStringSync(fs.readFileSync(virtMain, 'utf8'), {
+      uri: virtMain,
+      baseDir: tmpDir,
+      compiledDir: diskCacheDir,
+      modules: { virtdep: 'use context static-pyret\nprovide: x end\nx = 50\n' },
+    });
+    assert.equal(vc2.outcome.value.val.num, 51n);
+
+    const csvFile = path.join(tmpDir, 'scores.csv');
+    const csvEntry = path.join(tmpDir, 'csv_cache_main.arr');
+    fs.writeFileSync(csvFile, 'pts\n11\n', 'utf8');
+    fs.writeFileSync(
+      csvEntry,
+      'use context static-pyret\nresource csv-file(".", "scores.csv") as scores\nscores.row-n(0)["pts"]\n',
+      'utf8'
+    );
+    const cc1 = SP.evalStaticStringSync(fs.readFileSync(csvEntry, 'utf8'), {
+      uri: csvEntry,
+      baseDir: tmpDir,
+      compiledDir: diskCacheDir,
+    });
+    assert.equal(cc1.outcome.value.val.num, 11n);
+    fs.writeFileSync(csvFile, 'pts\n88\n', 'utf8');
+    const cc2 = SP.evalStaticStringSync(fs.readFileSync(csvEntry, 'utf8'), {
+      uri: csvEntry,
+      baseDir: tmpDir,
+      compiledDir: diskCacheDir,
+    });
+    assert.equal(cc2.outcome.value.val.num, 88n);
+
+    const mutVarMod = path.join(tmpDir, 'mut_var_mod.arr');
+    fs.writeFileSync(
+      mutVarMod,
+      'use context static-pyret\nprovide { secret: secret, read-secret: read-secret } end\nvar secret :: Number = 10\nfun read-secret() -> Number: secret end\n',
+      'utf8'
+    );
+    assert.throws(() => {
+      SP.compileStatic(
+        'use context static-pyret\ninclude file("mut_var_mod.arr")\nblock:\n  secret := 999\n  read-secret()\nend\n',
+        { baseDir: tmpDir }
+      );
+    });
+
+    const vaultMod = path.join(tmpDir, 'vault_mod.arr');
+    fs.writeFileSync(
+      vaultMod,
+      'use context static-pyret\nprovide: mint end\nprovide-types { Secret :: PrivateVault }\ndata PrivateVault: | private-vault(k :: String) end\nfun mint() -> PrivateVault: private-vault("tok") end\n',
+      'utf8'
+    );
+    assert.throws(() => {
+      SP.compileStatic(
+        'use context static-pyret\nimport file("vault_mod.arr") as V\ns :: V.Secret = V.mint()\ncases (V.Secret) s:\n  | private-vault(k) => k\nend\n',
+        { baseDir: tmpDir }
+      );
+    });
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

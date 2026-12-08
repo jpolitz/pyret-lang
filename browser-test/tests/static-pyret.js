@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const http = require("node:http");
 const { test } = require("node:test");
 const {
   runAndCheckAllTestsPassed,
@@ -198,5 +199,129 @@ module.exports = function registerStaticPyret(getSession) {
     })()`);
     assert.equal(wasmRejectedTamper.rejected, true, "expected in-browser Lean WASM checker to reject tampered Core IR: " + JSON.stringify(wasmRejectedTamper));
     assert.ok(wasmRejectedTamper.error.length > 0);
+  });
+
+  test("measures Canvas 2D text metrics and compares rasterized images", { timeout: 60000 }, async () => {
+    const page = getSession().page;
+    const textProg = [
+      "use context essentials2024",
+      "include either",
+      "w-wide = image-width(text('WWW', 36, tan))",
+      "w-narrow = image-width(text('iii', 36, tan))",
+      "t-norm = text-font('Pyret', 32, black, 'Arial', ff-swiss, fs-normal, fw-normal, false)",
+      "t-bold = text-font('Pyret', 32, black, 'Arial', ff-swiss, fs-normal, fw-bold, true)",
+      "t-norm-2 = text-font('Pyret', 32, black, 'Arial', ff-swiss, fs-normal, fw-normal, false)",
+      "padded = overlay(t-norm, rectangle(200, 100, 'solid', transparent))",
+      "trimmed = trim-image(padded)",
+      "diff-same = images-difference(t-norm, t-norm-2)",
+      "c1 = circle(20, 'solid', red)",
+      "c2 = circle(20, 'solid', blue)",
+      "diff-col = images-difference(c1, c2)",
+      "check 'canvas-text-and-raster':",
+      "  is-Color(tan) is true",
+      "  (w-wide > w-narrow) is true",
+      "  images-equal(t-norm, t-norm-2) is true",
+      "  (t-norm == t-norm-2) is true",
+      "  images-equal(t-norm, t-bold) is false",
+      "  (image-width(trimmed) < 200) is true",
+      "  (image-width(trimmed) > 0) is true",
+      "  color-at-position(c1, 20, 20) is red",
+      "  cases (Either) diff-same:",
+      "    | left(_) => false",
+      "    | right(b) => b <= 0.001",
+      "  end is true",
+      "  cases (Either) diff-col:",
+      "    | left(_) => false",
+      "    | right(b) => (b > 10) and (b < 256)",
+      "  end is true",
+      "end",
+    ].join("\n");
+    await runAndCheckAllTestsPassed(page, textProg, "canvas-text-and-raster");
+  });
+
+  test("loads public CSV gdrive-sheets endpoints and runs dcic2024 helpers", { timeout: 60000 }, async () => {
+    const page = getSession().page;
+    const mockServer = http.createServer((req, res) => {
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      const u = req.url || "";
+      if (u.startsWith("/mock-sheet/htmlview")) {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end('<script>items.push({name: "Pets Data", pageUrl: "p1", gid: "0"}); items.push({name: "Codes", pageUrl: "p2", gid: "777"});</script>');
+        return;
+      }
+      if (u.startsWith("/mock-sheet/gviz/tq?tqx=out:csv&sheet=Pets%20Data")) {
+        res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8" });
+        res.end("name,species,age,pounds,fixed\nRex,dog,4,35,TRUE\nFido,dog,6,45,FALSE\nMittens,cat,2,9,TRUE\n");
+        return;
+      }
+      if (u.startsWith("/mock-sheet/export?format=csv&gid=777")) {
+        res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8" });
+        res.end("zip,count\n02912,5\n10001,8\n");
+        return;
+      }
+      res.writeHead(404);
+      res.end("not found");
+    });
+    await new Promise((resolve) => mockServer.listen(0, "127.0.0.1", resolve));
+    const port = mockServer.address().port;
+    try {
+      const sheetBase = `http://127.0.0.1:${port}/mock-sheet`;
+      const dcicProg = [
+        "use context dcic2024",
+        "include gdrive-sheets",
+        "import data-source as DS",
+        `ss = load-spreadsheet(${JSON.stringify(sheetBase)})`,
+        "pets = load-table: name :: String, species :: String, age :: Number, pounds :: Number, fixed :: Boolean",
+        "  source: ss.sheet-by-name('Pets Data', true)",
+        "end",
+        "zips = load-table: zip, count :: Number",
+        "  source: open-sheet-by-index(ss, 1, true)",
+        "  sanitize zip using DS.string-sanitizer",
+        "end",
+        "g = group(pets, 'species')",
+        "cnt = count(pets, 'species')",
+        "with-oz = build-column(pets, 'oz', lam(r): r['pounds'] * 16 end)",
+        "sorted = order-by(pets, 'age', true)",
+        "check 'sheets-and-dcic':",
+        "  ss.sheet-names() is [list: 'Pets Data', 'Codes']",
+        "  pets.length() is 3",
+        "  get-row(sorted, 0)['name'] is 'Mittens'",
+        "  with-oz.row-n(0)['oz'] is 560",
+        "  mean(pets, 'age') is 4",
+        "  median(pets, 'age') is 4",
+        "  modes(pets, 'species') is [list: 'dog']",
+        "  sum(pets, 'pounds') is 89",
+        "  g.length() is 2",
+        "  cnt.length() is 2",
+        "  zips.row-n(0)['zip'] is '02912'",
+        "  zips.row-n(1)['count'] is 8",
+        "  num-round(E) is 3",
+        "end",
+      ].join("\n");
+      await runAndCheckAllTestsPassed(page, dcicProg, "sheets-and-dcic");
+    } finally {
+      await new Promise((resolve) => mockServer.close(resolve));
+    }
+  });
+
+  test("runs reactor without to-draw and suppresses modal replay on subsequent REPL evaluation", { timeout: 60000 }, async () => {
+    const page = getSession().page;
+    const rawReactorProg = [
+      "use context starter2024",
+      "include reactors",
+      "r = reactor:",
+      "  init: { ticks: 0, label: 'go' },",
+      "  on-tick: lam(st): { ticks: st.ticks + 1, label: st.label } end,",
+      "  stop-when: lam(st): st.ticks >= 2 end,",
+      "  close-when-stop: true",
+      "end",
+      "done-r = r.interact()",
+      "check 'raw-reactor-state':",
+      "  done-r.get-value().ticks is 2",
+      "end",
+    ].join("\n");
+    await runAndCheckAllTestsPassed(page, rawReactorProg, "raw-reactor-state");
+    const replOut = await evalAtReplNoError(page, "done-r.get-value().ticks + 40");
+    assert.ok(replOut.some((s) => s.includes("42")), "expected 42 after REPL replay without modal hang, got " + JSON.stringify(replOut));
   });
 };

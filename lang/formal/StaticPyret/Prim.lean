@@ -98,6 +98,18 @@ def δ_ty : Prim → (List Ty × Ty)
     ([.str, .top], .num)
   | .hostReactorStep =>
     ([.num, .top, .num, .bool, .bool], .tuple [.str, .str, .num, .num])
+  | .hostChartSpec =>
+    ([.top], .str)
+  | .hostChartImage | .hostChartDisplay | .hostImageRasterize =>
+    ([.top], .tuple [.num, .num, .rawArray .num])
+  | .hostImageMeasureText =>
+    ([.str, .num, .str, .str, .str, .str, .bool], .tuple [.num, .num, .num])
+  | .hostImageColorAt =>
+    ([.top, .num, .num], .num)
+  | .hostImagesDifference =>
+    ([.top, .top], .tuple [.bool, .str, .num])
+  | .hostImagesEqual =>
+    ([.top, .top], .bool)
 
 private def minFixnum : Int := -9000000000000000
 private def maxFixnum : Int := 9000000000000000
@@ -322,14 +334,14 @@ private def parseDecRational? (cs : List Char) : Option (Int × Nat) :=
       if expVal == 0 then
         some (signedNum, denTen)
       else if expVal > 0 then
-        if expVal > 10000 then
-          some (signedNum * (10 ^ 2000), denTen)
+        if expVal > 1000000 then
+          none
         else
           some (signedNum * Int.ofNat (10 ^ expVal.toNat), denTen)
       else
         let nexp := (-expVal).toNat
-        if nexp > 10000 then
-          some (signedNum, denTen * (10 ^ 2000))
+        if nexp > 1000000 then
+          none
         else
           some (signedNum, denTen * (10 ^ nexp))
 
@@ -683,11 +695,11 @@ private def numExptFn (x y : NumVal) : Except DynErr NumVal :=
           let rn := natNthRoot qy (bx.natAbs ^ ay)
           let rd := natNthRoot qy (bq ^ ay)
           if rn ^ qy == (bx.natAbs ^ ay) && rd ^ qy == (bq ^ ay) then
-            let sgn : Int := if bx < 0 then -1 else 1
+            let sgn : Int := if bx < 0 && ay % 2 == 1 then -1 else 1
             .ok (mkExact (sgn * Int.ofNat rn) rd)
           else
             let mag := Float.pow (exactToFloat (Int.ofNat bx.natAbs) bq) (exactToFloat (Int.ofNat ay) qy)
-            mkRough (if bx < 0 then -mag else mag)
+            mkRough (if bx < 0 && ay % 2 == 1 then -mag else mag)
       else
         if bx < 0 then .error .domainError
         else mkRough (Float.pow (exactToFloat bx bq) (exactToFloat (Int.ofNat ay) qy))
@@ -711,6 +723,22 @@ private def numModuloFn (a b : NumVal) : Except DynErr NumVal :=
       .ok (mkExact ans 1)
   | _, _ => .error .domainError
 
+private def floatExactRat (bits : UInt64) : Int × Nat :=
+  let mag := bits &&& 0x7FFFFFFFFFFFFFFF
+  if mag == 0 then (0, 1)
+  else
+    let neg := (bits >>> 63) == 1
+    let bexp := ((bits >>> 52) &&& 0x7FF).toNat
+    let frac := (bits &&& 0xFFFFFFFFFFFFF).toNat
+    let (f, e) : Nat × Int :=
+      if bexp == 0 then (frac, -1074)
+      else ((1 <<< 52) + frac, (Int.ofNat bexp) - 1075)
+    let sf : Int := if neg then -(Int.ofNat f) else Int.ofNat f
+    if e ≥ 0 then
+      (sf * Int.ofNat ((1 : Nat) <<< e.toNat), 1)
+    else
+      normRat sf ((1 : Nat) <<< (-e).toNat)
+
 private def numRemainderFn (a b : NumVal) : Except DynErr NumVal :=
   if equalsAnyZero b then .error .divByZero
   else match a, b with
@@ -728,25 +756,17 @@ private def numRemainderFn (a b : NumVal) : Except DynErr NumVal :=
     | _, _ =>
       let fx := numValToFloat a
       let fy := numValToFloat b
-      let q := Float.floor (Float.abs (fx / fy))
-      let mag := Float.abs fx - q * Float.abs fy
-      mkRough (if fx < 0.0 then -mag else mag)
-
-private def floatExactRat (bits : UInt64) : Int × Nat :=
-  let mag := bits &&& 0x7FFFFFFFFFFFFFFF
-  if mag == 0 then (0, 1)
-  else
-    let neg := (bits >>> 63) == 1
-    let bexp := ((bits >>> 52) &&& 0x7FF).toNat
-    let frac := (bits &&& 0xFFFFFFFFFFFFF).toNat
-    let (f, e) : Nat × Int :=
-      if bexp == 0 then (frac, -1074)
-      else ((1 <<< 52) + frac, (Int.ofNat bexp) - 1075)
-    let sf : Int := if neg then -(Int.ofNat f) else Int.ofNat f
-    if e ≥ 0 then
-      (sf * Int.ofNat ((1 : Nat) <<< e.toNat), 1)
-    else
-      normRat sf ((1 : Nat) <<< (-e).toNat)
+      if !fx.isFinite || !fy.isFinite then .error .domainError
+      else
+        let (m1, q1) := floatExactRat fx.toBits
+        let (m2, q2) := floatExactRat fy.toBits
+        let g := Nat.gcd q1 q2
+        let newD := (q1 / g) * q2
+        let newXn := m1 * Int.ofNat (newD / q1)
+        let newYn := m2 * Int.ofNat (newD / q2)
+        let rem := Int.tmod newXn newYn
+        if rem == 0 && (fx.toBits >>> 63) == 1 then mkRough (-0.0)
+        else mkRough (exactToFloat rem newD)
 
 private def exactFloorInt (n : Int) (d : Nat) : Int :=
   let (m, q) := normRat n d
@@ -863,14 +883,29 @@ private def ratMinAbs (n1 : Int) (d1 : Nat) (n2 : Int) (d2 : Nat) : Int × Nat :
 private def ratLe (n1 : Int) (d1 : Nat) (n2 : Int) (d2 : Nat) : Bool :=
   n1 * Int.ofNat d2 ≤ n2 * Int.ofNat d1
 
+private def isRoughNv : NumVal → Bool
+  | .rough _ => true
+  | .exact _ _ => false
+
 private def numWithinAbs3Fn (tol x y : NumVal) : Except DynErr Bool := do
   if numIsNeg tol then .error .domainError
   else
-    let (rx, dx) ← toRationalNv x
-    let (ry, dy) ← toRationalNv y
-    let (rt, dt) ← toRationalNv tol
-    let (en, ed) := ratSubAbs rx dx ry dy
-    .ok (ratLe en ed rt dt)
+    if tol == .rough 1 && (isRoughNv x || isRoughNv y) then
+      let diff ← numSubFn x y
+      if (Float.abs (numValToFloat diff)).toBits == 1 then
+        .error .domainError
+      else
+        let (rx, dx) ← toRationalNv x
+        let (ry, dy) ← toRationalNv y
+        let (rt, dt) ← toRationalNv tol
+        let (en, ed) := ratSubAbs rx dx ry dy
+        .ok (ratLe en ed rt dt)
+    else
+      let (rx, dx) ← toRationalNv x
+      let (ry, dy) ← toRationalNv y
+      let (rt, dt) ← toRationalNv tol
+      let (en, ed) := ratSubAbs rx dx ry dy
+      .ok (ratLe en ed rt dt)
 
 private def numWithinRelCore (smoothed : Bool) (tol x y : NumVal) : Except DynErr Bool := do
   if numIsNeg tol then .error .domainError
@@ -883,7 +918,11 @@ private def numWithinRelCore (smoothed : Bool) (tol x y : NumVal) : Except DynEr
     let (dn, dd) := if smoothed then normRat (mn0 + Int.ofNat md0) md0 else (mn0, md0)
     if ratLe rt dt 1 1 then
       let (adn, add) := normRat (rt * dn) (dt * dd)
-      .ok (ratLe en ed adn add)
+      if isRoughNv tol && (isRoughNv x || isRoughNv y) &&
+         (exactToFloat adn add).toBits == 1 && (Float.abs (exactToFloat en ed)).toBits == 1 then
+        .error .domainError
+      else
+        .ok (ratLe en ed adn add)
     else
       if dn == 0 then
         if en == 0 then .ok true else .error .divByZero
@@ -934,6 +973,8 @@ def toUtf16Units (s : String) : Array UInt16 := Id.run do
     let cp := c.toNat
     if cp ≤ 0xFFFF then
       out := out.push cp.toUInt16
+    else if 0x10D800 ≤ cp && cp ≤ 0x10DFFF then
+      out := out.push (cp - 0x100000).toUInt16
     else
       let adj := cp - 0x10000
       out := out.push (0xD800 + (adj >>> 10)).toUInt16
@@ -951,9 +992,9 @@ private def decodeUtf16Loop (u : Array UInt16) : Nat → Nat → List Char → L
           let cp := 0x10000 + (((w - 0xD800) <<< 10) ||| (w2 - 0xDC00))
           decodeUtf16Loop u fuel (i + 2) (Char.ofNat cp :: acc)
         else
-          decodeUtf16Loop u fuel (i + 1) (Char.ofNat 0xFFFD :: acc)
+          decodeUtf16Loop u fuel (i + 1) (Char.ofNat (0x100000 + w) :: acc)
       else if 0xD800 ≤ w && w ≤ 0xDFFF then
-        decodeUtf16Loop u fuel (i + 1) (Char.ofNat 0xFFFD :: acc)
+        decodeUtf16Loop u fuel (i + 1) (Char.ofNat (0x100000 + w) :: acc)
       else
         decodeUtf16Loop u fuel (i + 1) (Char.ofNat w :: acc)
     else
@@ -1243,21 +1284,191 @@ private def applyBmpRuns (runs : Array UInt64) (c : Char) : Char := Id.run do
       return c
   return c
 
+private def applyAstralUpper (c : Char) : Char :=
+  let cp := c.toNat
+  if cp < 66600 || cp > 125251 then c
+  else if 66600 ≤ cp && cp ≤ 66639 then Char.ofNat (cp - 40)
+  else if 66776 ≤ cp && cp ≤ 66811 then Char.ofNat (cp - 40)
+  else if 66967 ≤ cp && cp ≤ 66977 then Char.ofNat (cp - 39)
+  else if 66979 ≤ cp && cp ≤ 66993 then Char.ofNat (cp - 39)
+  else if 66995 ≤ cp && cp ≤ 67001 then Char.ofNat (cp - 39)
+  else if 67003 ≤ cp && cp ≤ 67004 then Char.ofNat (cp - 39)
+  else if 68800 ≤ cp && cp ≤ 68850 then Char.ofNat (cp - 64)
+  else if 68976 ≤ cp && cp ≤ 68997 then Char.ofNat (cp - 32)
+  else if 71872 ≤ cp && cp ≤ 71903 then Char.ofNat (cp - 32)
+  else if 93792 ≤ cp && cp ≤ 93823 then Char.ofNat (cp - 32)
+  else if 93883 ≤ cp && cp ≤ 93907 then Char.ofNat (cp - 27)
+  else if 125218 ≤ cp && cp ≤ 125251 then Char.ofNat (cp - 34)
+  else c
+
+private def applyAstralLower (c : Char) : Char :=
+  let cp := c.toNat
+  if cp < 66560 || cp > 125217 then c
+  else if 66560 ≤ cp && cp ≤ 66599 then Char.ofNat (cp + 40)
+  else if 66736 ≤ cp && cp ≤ 66771 then Char.ofNat (cp + 40)
+  else if 66928 ≤ cp && cp ≤ 66938 then Char.ofNat (cp + 39)
+  else if 66940 ≤ cp && cp ≤ 66954 then Char.ofNat (cp + 39)
+  else if 66956 ≤ cp && cp ≤ 66962 then Char.ofNat (cp + 39)
+  else if 66964 ≤ cp && cp ≤ 66965 then Char.ofNat (cp + 39)
+  else if 68736 ≤ cp && cp ≤ 68786 then Char.ofNat (cp + 64)
+  else if 68944 ≤ cp && cp ≤ 68965 then Char.ofNat (cp + 32)
+  else if 71840 ≤ cp && cp ≤ 71871 then Char.ofNat (cp + 32)
+  else if 93760 ≤ cp && cp ≤ 93791 then Char.ofNat (cp + 32)
+  else if 93856 ≤ cp && cp ≤ 93880 then Char.ofNat (cp + 27)
+  else if 125184 ≤ cp && cp ≤ 125217 then Char.ofNat (cp + 34)
+  else c
+
+private def casedExtraRanges : Array UInt64 := #[
+  0x0000aa0000aa, 0x0000ba0000ba, 0x000138000138, 0x00018d00018d, 0x0001aa0001ab, 0x0001ba0001ba, 0x0001be0001be, 0x000221000221,
+  0x000234000239, 0x000255000255, 0x000258000258, 0x00025a00025a, 0x00025d00025f, 0x000262000262, 0x000267000267, 0x00026d00026e,
+  0x000270000270, 0x000273000274, 0x00027600027c, 0x00027e00027f, 0x000281000281, 0x000284000286, 0x00028d000291, 0x000293000293,
+  0x00029600029c, 0x00029f0002af, 0x0003d20003d4, 0x0003fc0003fc, 0x000560000560, 0x000588000588, 0x001d00001d2b, 0x001d6b001d77,
+  0x001d7a001d7c, 0x001d7e001d8d, 0x001d8f001d9a, 0x001e9c001e9d, 0x001e9f001e9f, 0x002102002102, 0x002107002107, 0x00210a002113,
+  0x002115002115, 0x00211900211d, 0x002124002124, 0x002128002128, 0x00212c00212d, 0x00212f002131, 0x002133002134, 0x002139002139,
+  0x00213c00213f, 0x002145002149, 0x002c71002c71, 0x002c74002c74, 0x002c77002c7b, 0x002ce4002ce4, 0x00a73000a731, 0x00a77100a778,
+  0x00a78e00a78e, 0x00a79500a795, 0x00a7af00a7af, 0x00a7fa00a7fa, 0x00ab3000ab52, 0x00ab5400ab5a, 0x00ab6000ab68, 0x01d40001d454,
+  0x01d45601d49c, 0x01d49e01d49f, 0x01d4a201d4a2, 0x01d4a501d4a6, 0x01d4a901d4ac, 0x01d4ae01d4b9, 0x01d4bb01d4bb, 0x01d4bd01d4c3,
+  0x01d4c501d505, 0x01d50701d50a, 0x01d50d01d514, 0x01d51601d51c, 0x01d51e01d539, 0x01d53b01d53e, 0x01d54001d544, 0x01d54601d546,
+  0x01d54a01d550, 0x01d55201d6a5, 0x01d6a801d6c0, 0x01d6c201d6da, 0x01d6dc01d6fa, 0x01d6fc01d714, 0x01d71601d734, 0x01d73601d74e,
+  0x01d75001d76e, 0x01d77001d788, 0x01d78a01d7a8, 0x01d7aa01d7c2, 0x01d7c401d7cb, 0x01df0001df09, 0x01df0b01df1e, 0x01df2501df2a,
+  0x01f13001f149, 0x01f15001f169, 0x01f17001f189
+]
+
+private def caseIgnorableRanges : Array UInt64 := #[
+  0x000027000027, 0x00002e00002e, 0x00003a00003a, 0x00005e00005e, 0x000060000060, 0x0000a80000a8, 0x0000ad0000ad, 0x0000af0000af,
+  0x0000b40000b4, 0x0000b70000b8, 0x0002b000036f, 0x000374000375, 0x00037a00037a, 0x000384000385, 0x000387000387, 0x000483000489,
+  0x000559000559, 0x00055f00055f, 0x0005910005bd, 0x0005bf0005bf, 0x0005c10005c2, 0x0005c40005c5, 0x0005c70005c7, 0x0005f40005f4,
+  0x000600000605, 0x00061000061a, 0x00061c00061c, 0x000640000640, 0x00064b00065f, 0x000670000670, 0x0006d60006dd, 0x0006df0006e8,
+  0x0006ea0006ed, 0x00070f00070f, 0x000711000711, 0x00073000074a, 0x0007a60007b0, 0x0007eb0007f5, 0x0007fa0007fa, 0x0007fd0007fd,
+  0x00081600082d, 0x00085900085b, 0x000888000888, 0x000890000891, 0x00089700089f, 0x0008c9000902, 0x00093a00093a, 0x00093c00093c,
+  0x000941000948, 0x00094d00094d, 0x000951000957, 0x000962000963, 0x000971000971, 0x000981000981, 0x0009bc0009bc, 0x0009c10009c4,
+  0x0009cd0009cd, 0x0009e20009e3, 0x0009fe0009fe, 0x000a01000a02, 0x000a3c000a3c, 0x000a41000a42, 0x000a47000a48, 0x000a4b000a4d,
+  0x000a51000a51, 0x000a70000a71, 0x000a75000a75, 0x000a81000a82, 0x000abc000abc, 0x000ac1000ac5, 0x000ac7000ac8, 0x000acd000acd,
+  0x000ae2000ae3, 0x000afa000aff, 0x000b01000b01, 0x000b3c000b3c, 0x000b3f000b3f, 0x000b41000b44, 0x000b4d000b4d, 0x000b55000b56,
+  0x000b62000b63, 0x000b82000b82, 0x000bc0000bc0, 0x000bcd000bcd, 0x000c00000c00, 0x000c04000c04, 0x000c3c000c3c, 0x000c3e000c40,
+  0x000c46000c48, 0x000c4a000c4d, 0x000c55000c56, 0x000c62000c63, 0x000c81000c81, 0x000cbc000cbc, 0x000cbf000cbf, 0x000cc6000cc6,
+  0x000ccc000ccd, 0x000ce2000ce3, 0x000d00000d01, 0x000d3b000d3c, 0x000d41000d44, 0x000d4d000d4d, 0x000d62000d63, 0x000d81000d81,
+  0x000dca000dca, 0x000dd2000dd4, 0x000dd6000dd6, 0x000e31000e31, 0x000e34000e3a, 0x000e46000e4e, 0x000eb1000eb1, 0x000eb4000ebc,
+  0x000ec6000ec6, 0x000ec8000ece, 0x000f18000f19, 0x000f35000f35, 0x000f37000f37, 0x000f39000f39, 0x000f71000f7e, 0x000f80000f84,
+  0x000f86000f87, 0x000f8d000f97, 0x000f99000fbc, 0x000fc6000fc6, 0x00102d001030, 0x001032001037, 0x00103900103a, 0x00103d00103e,
+  0x001058001059, 0x00105e001060, 0x001071001074, 0x001082001082, 0x001085001086, 0x00108d00108d, 0x00109d00109d, 0x0010fc0010fc,
+  0x00135d00135f, 0x001712001714, 0x001732001733, 0x001752001753, 0x001772001773, 0x0017b40017b5, 0x0017b70017bd, 0x0017c60017c6,
+  0x0017c90017d3, 0x0017d70017d7, 0x0017dd0017dd, 0x00180b00180f, 0x001843001843, 0x001885001886, 0x0018a90018a9, 0x001920001922,
+  0x001927001928, 0x001932001932, 0x00193900193b, 0x001a17001a18, 0x001a1b001a1b, 0x001a56001a56, 0x001a58001a5e, 0x001a60001a60,
+  0x001a62001a62, 0x001a65001a6c, 0x001a73001a7c, 0x001a7f001a7f, 0x001aa7001aa7, 0x001ab0001add, 0x001ae0001aeb, 0x001b00001b03,
+  0x001b34001b34, 0x001b36001b3a, 0x001b3c001b3c, 0x001b42001b42, 0x001b6b001b73, 0x001b80001b81, 0x001ba2001ba5, 0x001ba8001ba9,
+  0x001bab001bad, 0x001be6001be6, 0x001be8001be9, 0x001bed001bed, 0x001bef001bf1, 0x001c2c001c33, 0x001c36001c37, 0x001c78001c7d,
+  0x001cd0001cd2, 0x001cd4001ce0, 0x001ce2001ce8, 0x001ced001ced, 0x001cf4001cf4, 0x001cf8001cf9, 0x001d2c001d6a, 0x001d78001d78,
+  0x001d9b001dff, 0x001fbd001fbd, 0x001fbf001fc1, 0x001fcd001fcf, 0x001fdd001fdf, 0x001fed001fef, 0x001ffd001ffe, 0x00200b00200f,
+  0x002018002019, 0x002024002024, 0x002027002027, 0x00202a00202e, 0x002060002064, 0x00206600206f, 0x002071002071, 0x00207f00207f,
+  0x00209000209c, 0x0020d00020f0, 0x002c7c002c7d, 0x002cef002cf1, 0x002d6f002d6f, 0x002d7f002d7f, 0x002de0002dff, 0x002e2f002e2f,
+  0x003005003005, 0x00302a00302d, 0x003031003035, 0x00303b00303b, 0x00309900309e, 0x0030fc0030fe, 0x00a01500a015, 0x00a4f800a4fd,
+  0x00a60c00a60c, 0x00a66f00a672, 0x00a67400a67d, 0x00a67f00a67f, 0x00a69c00a69f, 0x00a6f000a6f1, 0x00a70000a721, 0x00a77000a770,
+  0x00a78800a78a, 0x00a7f100a7f4, 0x00a7f800a7f9, 0x00a80200a802, 0x00a80600a806, 0x00a80b00a80b, 0x00a82500a826, 0x00a82c00a82c,
+  0x00a8c400a8c5, 0x00a8e000a8f1, 0x00a8ff00a8ff, 0x00a92600a92d, 0x00a94700a951, 0x00a98000a982, 0x00a9b300a9b3, 0x00a9b600a9b9,
+  0x00a9bc00a9bd, 0x00a9cf00a9cf, 0x00a9e500a9e6, 0x00aa2900aa2e, 0x00aa3100aa32, 0x00aa3500aa36, 0x00aa4300aa43, 0x00aa4c00aa4c,
+  0x00aa7000aa70, 0x00aa7c00aa7c, 0x00aab000aab0, 0x00aab200aab4, 0x00aab700aab8, 0x00aabe00aabf, 0x00aac100aac1, 0x00aadd00aadd,
+  0x00aaec00aaed, 0x00aaf300aaf4, 0x00aaf600aaf6, 0x00ab5b00ab5f, 0x00ab6900ab6b, 0x00abe500abe5, 0x00abe800abe8, 0x00abed00abed,
+  0x00fb1e00fb1e, 0x00fbb200fbc2, 0x00fe0000fe0f, 0x00fe1300fe13, 0x00fe2000fe2f, 0x00fe5200fe52, 0x00fe5500fe55, 0x00feff00feff,
+  0x00ff0700ff07, 0x00ff0e00ff0e, 0x00ff1a00ff1a, 0x00ff3e00ff3e, 0x00ff4000ff40, 0x00ff7000ff70, 0x00ff9e00ff9f, 0x00ffe300ffe3,
+  0x00fff900fffb, 0x0101fd0101fd, 0x0102e00102e0, 0x01037601037a, 0x010780010785, 0x0107870107b0, 0x0107b20107ba, 0x010a01010a03,
+  0x010a05010a06, 0x010a0c010a0f, 0x010a38010a3a, 0x010a3f010a3f, 0x010ae5010ae6, 0x010d24010d27, 0x010d4e010d4e, 0x010d69010d6d,
+  0x010d6f010d6f, 0x010eab010eac, 0x010ec5010ec5, 0x010efa010eff, 0x010f46010f50, 0x010f82010f85, 0x011001011001, 0x011038011046,
+  0x011070011070, 0x011073011074, 0x01107f011081, 0x0110b30110b6, 0x0110b90110ba, 0x0110bd0110bd, 0x0110c20110c2, 0x0110cd0110cd,
+  0x011100011102, 0x01112701112b, 0x01112d011134, 0x011173011173, 0x011180011181, 0x0111b60111be, 0x0111c90111cc, 0x0111cf0111cf,
+  0x01122f011231, 0x011234011234, 0x011236011237, 0x01123e01123e, 0x011241011241, 0x0112df0112df, 0x0112e30112ea, 0x011300011301,
+  0x01133b01133c, 0x011340011340, 0x01136601136c, 0x011370011374, 0x0113bb0113c0, 0x0113ce0113ce, 0x0113d00113d0, 0x0113d20113d2,
+  0x0113e10113e2, 0x01143801143f, 0x011442011444, 0x011446011446, 0x01145e01145e, 0x0114b30114b8, 0x0114ba0114ba, 0x0114bf0114c0,
+  0x0114c20114c3, 0x0115b20115b5, 0x0115bc0115bd, 0x0115bf0115c0, 0x0115dc0115dd, 0x01163301163a, 0x01163d01163d, 0x01163f011640,
+  0x0116ab0116ab, 0x0116ad0116ad, 0x0116b00116b5, 0x0116b70116b7, 0x01171d01171d, 0x01171f01171f, 0x011722011725, 0x01172701172b,
+  0x01182f011837, 0x01183901183a, 0x01193b01193c, 0x01193e01193e, 0x011943011943, 0x0119d40119d7, 0x0119da0119db, 0x0119e00119e0,
+  0x011a01011a0a, 0x011a33011a38, 0x011a3b011a3e, 0x011a47011a47, 0x011a51011a56, 0x011a59011a5b, 0x011a8a011a96, 0x011a98011a99,
+  0x011b60011b60, 0x011b62011b64, 0x011b66011b66, 0x011c30011c36, 0x011c38011c3d, 0x011c3f011c3f, 0x011c92011ca7, 0x011caa011cb0,
+  0x011cb2011cb3, 0x011cb5011cb6, 0x011d31011d36, 0x011d3a011d3a, 0x011d3c011d3d, 0x011d3f011d45, 0x011d47011d47, 0x011d90011d91,
+  0x011d95011d95, 0x011d97011d97, 0x011dd9011dd9, 0x011ef3011ef4, 0x011f00011f01, 0x011f36011f3a, 0x011f40011f40, 0x011f42011f42,
+  0x011f5a011f5a, 0x013430013440, 0x013447013455, 0x01611e016129, 0x01612d01612f, 0x016af0016af4, 0x016b30016b36, 0x016b40016b43,
+  0x016d40016d42, 0x016d6b016d6c, 0x016f4f016f4f, 0x016f8f016f9f, 0x016fe0016fe1, 0x016fe3016fe4, 0x016ff2016ff3, 0x01aff001aff3,
+  0x01aff501affb, 0x01affd01affe, 0x01bc9d01bc9e, 0x01bca001bca3, 0x01cf0001cf2d, 0x01cf3001cf46, 0x01d16701d169, 0x01d17301d182,
+  0x01d18501d18b, 0x01d1aa01d1ad, 0x01d24201d244, 0x01da0001da36, 0x01da3b01da6c, 0x01da7501da75, 0x01da8401da84, 0x01da9b01da9f,
+  0x01daa101daaf, 0x01e00001e006, 0x01e00801e018, 0x01e01b01e021, 0x01e02301e024, 0x01e02601e02a, 0x01e03001e06d, 0x01e08f01e08f,
+  0x01e13001e13d, 0x01e2ae01e2ae, 0x01e2ec01e2ef, 0x01e4eb01e4ef, 0x01e5ee01e5ef, 0x01e6e301e6e3, 0x01e6e601e6e6, 0x01e6ee01e6ef,
+  0x01e6f501e6f5, 0x01e6ff01e6ff, 0x01e8d001e8d6, 0x01e94401e94b, 0x01f3fb01f3ff, 0x0e00010e0001, 0x0e00200e007f, 0x0e01000e01ef
+]
+
+private def inRanges24 (ranges : Array UInt64) (cp : Nat) : Bool := Id.run do
+  for w in ranges do
+    let hi := (w &&& 0xFFFFFF).toNat
+    if cp ≤ hi then
+      let lo := ((w >>> 24) &&& 0xFFFFFF).toNat
+      return lo ≤ cp
+  return false
+
+private def isCharCaseIgnorable (c : Char) : Bool :=
+  inRanges24 caseIgnorableRanges c.toNat
+
+private def isCharCased (c : Char) : Bool :=
+  let cp := c.toNat
+  (bmpUpperMulti cp).isSome || (bmpLowerMulti cp).isSome ||
+  applyBmpRuns bmpUpperRuns c != c || applyBmpRuns bmpLowerRuns c != c ||
+  applyAstralUpper c != c || applyAstralLower c != c ||
+  inRanges24 casedExtraRanges cp
+
+private def hasPrevCased (arr : Array Char) (idx : Nat) : Bool := Id.run do
+  let mut k := idx
+  while k > 0 do
+    k := k - 1
+    let ch := arr[k]!
+    if !isCharCaseIgnorable ch then
+      return isCharCased ch
+  return false
+
+private def hasNextCased (arr : Array Char) (start : Nat) : Bool := Id.run do
+  let mut k := start
+  while k < arr.size do
+    let ch := arr[k]!
+    if !isCharCaseIgnorable ch then
+      return isCharCased ch
+    k := k + 1
+  return false
+
 private def strToUpperStr (s : String) : String := Id.run do
   let mut out := ""
   for c in s.toList do
     match bmpUpperMulti c.toNat with
     | some m => out := out ++ m
-    | none => out := out.push (applyBmpRuns bmpUpperRuns c)
+    | none =>
+      if c.toNat ≤ 0xFFFF then out := out.push (applyBmpRuns bmpUpperRuns c)
+      else out := out.push (applyAstralUpper c)
   return out
 
 private def strToLowerStr (s : String) : String := Id.run do
-  let mut out := ""
-  for c in s.toList do
-    match bmpLowerMulti c.toNat with
-    | some m => out := out ++ m
-    | none => out := out.push (applyBmpRuns bmpLowerRuns c)
-  return out
+  let cs := s.toList
+  if !cs.any (fun c => c.toNat == 0x03A3) then
+    let mut out := ""
+    for c in cs do
+      match bmpLowerMulti c.toNat with
+      | some m => out := out ++ m
+      | none =>
+        if c.toNat ≤ 0xFFFF then out := out.push (applyBmpRuns bmpLowerRuns c)
+        else out := out.push (applyAstralLower c)
+    return out
+  else
+    let arr := cs.toArray
+    let mut out := ""
+    for i in [0:arr.size] do
+      let c := arr[i]!
+      if c.toNat == 0x03A3 then
+        if hasPrevCased arr i && !hasNextCased arr (i + 1) then
+          out := out.push (Char.ofNat 0x03C2)
+        else
+          out := out.push (Char.ofNat 0x03C3)
+      else
+        match bmpLowerMulti c.toNat with
+        | some m => out := out ++ m
+        | none =>
+          if c.toNat ≤ 0xFFFF then out := out.push (applyBmpRuns bmpLowerRuns c)
+          else out := out.push (applyAstralLower c)
+    return out
 
 private def strIsNumberFn (s : String) : Except DynErr Bool :=
   match parsePyretNumStr? s with
@@ -1277,7 +1488,7 @@ private def strFromCodePointFn (nv : NumVal) : Except DynErr String :=
     if c < 0 || c > 65535 then .error .domainError
     else
       let cp := c.toNat
-      if 0xD800 ≤ cp && cp ≤ 0xDFFF then .error .domainError
+      if 0xD800 ≤ cp && cp ≤ 0xDFFF then .ok (String.singleton (Char.ofNat (0x100000 + cp)))
       else .ok (String.singleton (Char.ofNat cp))
 
 private def strParseNumFn (s : String) : Except DynErr NumVal :=
@@ -1430,16 +1641,16 @@ private def eqValNowLoop (σ : Store) (numLeaf : NumVal → NumVal → Except Dy
         if l1 == l2 || seenPairs.contains (l1, l2) then .ok .eqTrue
         else
           match σ[l1]?, σ[l2]? with
-          | some (.refCell none), _ => .error .uninitialized
-          | _, some (.refCell none) => .error .uninitialized
-          | some (.refCell (some a1)), some (.refCell (some a2)) =>
+          | some (.refCell _ none), _ => .error .uninitialized
+          | _, some (.refCell _ none) => .error .uninitialized
+          | some (.refCell _ (some a1)), some (.refCell _ (some a2)) =>
             eqValNowLoop σ numLeaf fuel ((l1, l2) :: seenPairs) a1 a2
           | _, _ => .ok .eqFalse
       | .arrVal l1, .arrVal l2 =>
         if l1 == l2 || seenPairs.contains (l1, l2) then .ok .eqTrue
         else
           match σ[l1]?, σ[l2]? with
-          | some (.arrCell es1), some (.arrCell es2) =>
+          | some (.arrCell _ es1), some (.arrCell _ es2) =>
             if es1.length != es2.length then .ok .eqFalse
             else
               let seen' := (l1, l2) :: seenPairs
@@ -1522,9 +1733,9 @@ private def valDepthRows : List (List Expr) → Nat
 end
 
 private def cellDepth : StoreCell → Nat
-  | .refCell none => 1
-  | .refCell (some e) => valDepth e + 1
-  | .arrCell es => valDepthList es + 1
+  | .refCell _ none => 1
+  | .refCell _ (some e) => valDepth e + 1
+  | .arrCell _ es => valDepthList es + 1
 
 private def maxStoreDepth : Store → Nat
   | [] => 1
@@ -1605,17 +1816,17 @@ private def fmtValLoop (Δ : Adts) (σ : Store) :
       | some (_, fid) => fmtHitCycle "<cyclic-ref-" fid st
       | none =>
         match σ[loc]? with
-        | some (.refCell (some inner)) =>
+        | some (.refCell _ (some inner)) =>
           let fid := st.nextFrame
           fmtValLoop Δ σ fuel isRepr ((loc, fid) :: activeLocs) { st with nextFrame := fid + 1 } inner
-        | some (.refCell none) => ("<uninitialized-ref>", st)
+        | some (.refCell _ none) => ("<uninitialized-ref>", st)
         | _ => ("<ref>", st)
     | .arrVal loc =>
       match activeLocs.find? (fun p => p.1 == loc) with
       | some (_, fid) => fmtHitCycle "<cyclic-array-" fid st
       | none =>
         match σ[loc]? with
-        | some (.arrCell es) =>
+        | some (.arrCell _ es) =>
           let fid := st.nextFrame
           let (parts, st') := fmtList true ((loc, fid) :: activeLocs) { st with nextFrame := fid + 1 } es
           ("[raw-array: " ++ String.intercalate ", " parts ++ "]", st')
@@ -1759,6 +1970,9 @@ private def recStrBool (f : List (String × Expr) → String → Except DynErr B
 private def hostPrimStep (arity : Nat) (args : List Expr) : Option (Except DynErr Expr) :=
   if args.length == arity && isValList args then some (.error .hostIO) else none
 
+private def unmodeledHostPrimStep (arity : Nat) (args : List Expr) : Option (Except DynErr Expr) :=
+  if args.length == arity && isValList args then some (.error .unmodeledHost) else none
+
 def δ_step (Δ : Adts) (σ : Store) : Prim → List Expr → Option (Except DynErr Expr)
   | .numAdd => binNumNum numAddFn
   | .numSub => binNumNum numSubFn
@@ -1818,7 +2032,7 @@ def δ_step (Δ : Adts) (σ : Store) : Prim → List Expr → Option (Except Dyn
   | .numWithinRel3 => triNumBool (numWithinRelCore false)
   | .numToString => unaryNumStr (fun a => .ok (numToStringStr a))
   | .numToStringDigits => binNumStr numToStringDigitsFn
-  | .strAppend => binStrStr (fun a b => .ok (a ++ b))
+  | .strAppend => binStrStr (fun a b => .ok (fromUtf16Units (toUtf16Units a ++ toUtf16Units b)))
   | .strEqual => binStrBool (fun a b => .ok (a == b))
   | .strLt => binStrBool (fun a b => .ok (utf16Cmp (toUtf16Units a) (toUtf16Units b) == .lt))
   | .strLe => binStrBool (fun a b => .ok (utf16Cmp (toUtf16Units a) (toUtf16Units b) != .gt))
@@ -1881,6 +2095,10 @@ def δ_step (Δ : Adts) (σ : Store) : Prim → List Expr → Option (Except Dyn
   | .fsWriteFile | .fsAppendFile | .pathJoin | .pathRelative | .pathBasename
   | .sysExit | .hostSaveImage | .hostReactorOpen => hostPrimStep 2
   | .hostReactorStep => hostPrimStep 5
+  | .hostChartSpec | .hostChartImage | .hostChartDisplay | .hostImageRasterize => unmodeledHostPrimStep 1
+  | .hostImagesDifference | .hostImagesEqual => unmodeledHostPrimStep 2
+  | .hostImageColorAt => unmodeledHostPrimStep 3
+  | .hostImageMeasureText => unmodeledHostPrimStep 7
 
 inductive PrimArgMatch : Expr → Ty → Prop where
   | num (nv : NumVal) : PrimArgMatch (.lit (.num nv)) .num
@@ -2171,6 +2389,14 @@ private theorem spec_hostPrimStep (argTys : List Ty) (retTy : Ty) :
   refine ⟨.error .hostIO, by simp [hostPrimStep, hlen, hvl], ?_⟩
   intro _ hok; cases hok
 
+private theorem spec_unmodeledHostPrimStep (argTys : List Ty) (retTy : Ty) :
+    PrimStepSpec (unmodeledHostPrimStep argTys.length) argTys retTy := by
+  intro vs h
+  have hlen : vs.length = argTys.length := h.length_eq
+  have hvl : isValList vs = true := forall2_primArgMatch_isValList h
+  refine ⟨.error .unmodeledHost, by simp [unmodeledHostPrimStep, hlen, hvl], ?_⟩
+  intro _ hok; cases hok
+
 theorem δ_step_typed (Δ : Adts) (σ : Store) (p : Prim) {vs : List Expr}
     (hargs : List.Forall₂ PrimArgMatch vs (δ_ty p).1) :
     ∃ res, δ_step Δ σ p vs = some res ∧
@@ -2284,6 +2510,6 @@ theorem δ_step_typed (Δ : Adts) (σ : Store) (p : Prim) {vs : List Expr}
   · exact spec_unaryTopBool _ hargs
   · exact spec_recStrBool _ hargs
   · exact spec_unaryTopNothing hargs
-  all_goals exact spec_hostPrimStep _ _ hargs
+  all_goals (first | exact spec_hostPrimStep _ _ hargs | exact spec_unmodeledHostPrimStep _ _ hargs)
 
 end StaticPyret

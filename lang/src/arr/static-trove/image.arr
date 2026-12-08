@@ -15,7 +15,7 @@ type ImageFontFamily = Union<FontFamily, String>
 type ImageFontStyle = Union<FontStyle, String>
 type ImageFontWeight = Union<FontWeight, String>
 
-PI-IMG = 355 / 113
+PI-IMG = 884279719003555 / 281474976710656
 
 fun deg-to-rad(d :: Number) -> Number:
   (d * PI-IMG) / 180
@@ -223,7 +223,15 @@ fun normalize-yplace(yp :: ImageYPlace) -> String:
 end
 
 fun normalize-font-family(ff :: ImageFontFamily) -> String:
-  if is-string(ff): to-string(ff)
+  if is-string(ff):
+    s = string-to-lower(to-string(ff))
+    if (s == "roman") or (s == "serif"): "serif"
+    else if (s == "modern") or (s == "monospace"): "monospace"
+    else if (s == "script") or (s == "cursive"): "cursive"
+    else if (s == "decorative") or (s == "fantasy"): "fantasy"
+    else if s == "optimer": "Optimer"
+    else: "sans-serif"
+    end
   else if is-ff-roman(ff): "serif"
   else if is-ff-modern(ff): "monospace"
   else if is-ff-script(ff): "cursive"
@@ -233,7 +241,12 @@ fun normalize-font-family(ff :: ImageFontFamily) -> String:
 end
 
 fun normalize-font-style(fs :: ImageFontStyle) -> String:
-  if is-string(fs): to-string(fs)
+  if is-string(fs):
+    s = string-to-lower(to-string(fs))
+    if s == "italic": "italic"
+    else if (s == "slant") or (s == "oblique"): "slant"
+    else: "normal"
+    end
   else if is-fs-italic(fs): "italic"
   else if is-fs-slant(fs): "slant"
   else: "normal"
@@ -241,7 +254,12 @@ fun normalize-font-style(fs :: ImageFontStyle) -> String:
 end
 
 fun normalize-font-weight(fw :: ImageFontWeight) -> String:
-  if is-string(fw): to-string(fw)
+  if is-string(fw):
+    s = string-to-lower(to-string(fw))
+    if s == "bold": "bold"
+    else if (s == "light") or (s == "lighter"): "light"
+    else: "normal"
+    end
   else if is-fw-bold(fw): "bold"
   else if is-fw-light(fw): "light"
   else: "normal"
@@ -253,14 +271,14 @@ data Image:
   | img-ellipse(w :: Number, h :: Number, px :: Number, py :: Number, mode :: String, alpha :: Number, c :: Color)
   | img-wedge(w :: Number, h :: Number, px :: Number, py :: Number, rad :: Number, angle :: Number, mode :: String, alpha :: Number, c :: Color)
   | img-rect(w :: Number, h :: Number, px :: Number, py :: Number, mode :: String, alpha :: Number, c :: Color)
-  | img-polygon(w :: Number, h :: Number, px :: Number, py :: Number, pts :: List<{Number; Number}>, mode :: String, alpha :: Number, c :: Color)
+  | img-polygon(w :: Number, h :: Number, px :: Number, py :: Number, pts :: List<{Number; Number}>, ptsPerComp :: Number, mode :: String, alpha :: Number, c :: Color)
   | img-line(w :: Number, h :: Number, px :: Number, py :: Number, x1 :: Number, y1 :: Number, x2 :: Number, y2 :: Number, c :: Color)
   | img-text(w :: Number, h :: Number, px :: Number, py :: Number, base :: Number, txt :: String, size :: Number, c :: Color, face :: String, family :: String, style :: String, weight :: String, underline :: Boolean)
   | img-overlay(w :: Number, h :: Number, px :: Number, py :: Number, base :: Number, top :: Image, topDx :: Number, topDy :: Number, bot :: Image, botDx :: Number, botDy :: Number, clipToBot :: Boolean)
-  | img-rotate(w :: Number, h :: Number, px :: Number, py :: Number, deg :: Number, inner :: Image)
+  | img-rotate(w :: Number, h :: Number, px :: Number, py :: Number, deg :: Number, tx :: Number, ty :: Number, inner :: Image)
   | img-scale(w :: Number, h :: Number, px :: Number, py :: Number, sx :: Number, sy :: Number, inner :: Image)
   | img-crop(w :: Number, h :: Number, px :: Number, py :: Number, cx :: Number, cy :: Number, cw :: Number, ch :: Number, inner :: Image)
-  | img-frame(w :: Number, h :: Number, px :: Number, py :: Number, inner :: Image)
+  | img-frame(w :: Number, h :: Number, px :: Number, py :: Number, inner :: Image, isScene :: Boolean)
   | img-pinhole(w :: Number, h :: Number, px :: Number, py :: Number, base :: Number, drawMark :: Boolean, inner :: Image)
   | img-bitmap(w :: Number, h :: Number, px :: Number, py :: Number, pixels :: RawArray<Number>)
 sharing:
@@ -272,44 +290,50 @@ end
 is-image = is-Image
 empty-image = img-empty
 
-fun image-width(img :: Image) -> Number:
-  raw = cases (Image) img:
+fun image-raw-width(img :: Image) -> Number:
+  cases (Image) img:
     | img-empty => 0
     | img-ellipse(w, _, _, _, _, _, _) => w
     | img-wedge(w, _, _, _, _, _, _, _, _) => w
     | img-rect(w, _, _, _, _, _, _) => w
-    | img-polygon(w, _, _, _, _, _, _, _) => w
+    | img-polygon(w, _, _, _, _, _, _, _, _) => w
     | img-line(w, _, _, _, _, _, _, _, _) => w
     | img-text(w, _, _, _, _, _, _, _, _, _, _, _, _) => w
     | img-overlay(w, _, _, _, _, _, _, _, _, _, _, _) => w
-    | img-rotate(w, _, _, _, _, _) => w
+    | img-rotate(w, _, _, _, _, _, _, _) => w
     | img-scale(w, _, _, _, _, _, _) => w
     | img-crop(w, _, _, _, _, _, _, _, _) => w
-    | img-frame(w, _, _, _, _) => w
-    | img-bitmap(w, _, _, _, _) => w
+    | img-frame(w, _, _, _, _, _) => w
     | img-pinhole(w, _, _, _, _, _, _) => w
+    | img-bitmap(w, _, _, _, _) => w
   end
-  num-round(num-exact(raw))
 end
 
-fun image-height(img :: Image) -> Number:
-  raw = cases (Image) img:
+fun image-raw-height(img :: Image) -> Number:
+  cases (Image) img:
     | img-empty => 0
     | img-ellipse(_, h, _, _, _, _, _) => h
     | img-wedge(_, h, _, _, _, _, _, _, _) => h
     | img-rect(_, h, _, _, _, _, _) => h
-    | img-polygon(_, h, _, _, _, _, _, _) => h
+    | img-polygon(_, h, _, _, _, _, _, _, _) => h
     | img-line(_, h, _, _, _, _, _, _, _) => h
     | img-text(_, h, _, _, _, _, _, _, _, _, _, _, _) => h
     | img-overlay(_, h, _, _, _, _, _, _, _, _, _, _) => h
-    | img-rotate(_, h, _, _, _, _) => h
+    | img-rotate(_, h, _, _, _, _, _, _) => h
     | img-scale(_, h, _, _, _, _, _) => h
     | img-crop(_, h, _, _, _, _, _, _, _) => h
-    | img-frame(_, h, _, _, _) => h
+    | img-frame(_, h, _, _, _, _) => h
     | img-pinhole(_, h, _, _, _, _, _) => h
     | img-bitmap(_, h, _, _, _) => h
   end
-  num-round(num-exact(raw))
+end
+
+fun image-width(img :: Image) -> Number:
+  num-round(num-exact(image-raw-width(img)))
+end
+
+fun image-height(img :: Image) -> Number:
+  num-round(num-exact(image-raw-height(img)))
 end
 
 fun image-pinhole-x(img :: Image) -> Number:
@@ -318,14 +342,14 @@ fun image-pinhole-x(img :: Image) -> Number:
     | img-ellipse(_, _, px, _, _, _, _) => px
     | img-wedge(_, _, px, _, _, _, _, _, _) => px
     | img-rect(_, _, px, _, _, _, _) => px
-    | img-polygon(_, _, px, _, _, _, _, _) => px
+    | img-polygon(_, _, px, _, _, _, _, _, _) => px
     | img-line(_, _, px, _, _, _, _, _, _) => px
     | img-text(_, _, px, _, _, _, _, _, _, _, _, _, _) => px
     | img-overlay(_, _, px, _, _, _, _, _, _, _, _, _) => px
-    | img-rotate(_, _, px, _, _, _) => px
+    | img-rotate(_, _, px, _, _, _, _, _) => px
     | img-scale(_, _, px, _, _, _, _) => px
     | img-crop(_, _, px, _, _, _, _, _, _) => px
-    | img-frame(_, _, px, _, _) => px
+    | img-frame(_, _, px, _, _, _) => px
     | img-pinhole(_, _, px, _, _, _, _) => px
     | img-bitmap(_, _, px, _, _) => px
   end
@@ -337,16 +361,29 @@ fun image-pinhole-y(img :: Image) -> Number:
     | img-ellipse(_, _, _, py, _, _, _) => py
     | img-wedge(_, _, _, py, _, _, _, _, _) => py
     | img-rect(_, _, _, py, _, _, _) => py
-    | img-polygon(_, _, _, py, _, _, _, _) => py
+    | img-polygon(_, _, _, py, _, _, _, _, _) => py
     | img-line(_, _, _, py, _, _, _, _, _) => py
     | img-text(_, _, _, py, _, _, _, _, _, _, _, _, _) => py
     | img-overlay(_, _, _, py, _, _, _, _, _, _, _, _) => py
-    | img-rotate(_, _, _, py, _, _) => py
+    | img-rotate(_, _, _, py, _, _, _, _) => py
     | img-scale(_, _, _, py, _, _, _) => py
     | img-crop(_, _, _, py, _, _, _, _, _) => py
-    | img-frame(_, _, _, py, _) => py
+    | img-frame(_, _, _, py, _, _) => py
     | img-pinhole(_, _, _, py, _, _, _) => py
     | img-bitmap(_, _, _, py, _) => py
+  end
+end
+
+fun has-alpha-baseline(img :: Image) -> Boolean:
+  cases (Image) img:
+    | img-text(_, _, _, _, _, _, _, _, _, _, _, _, _) => true
+    | img-frame(_, _, _, _, inner, isScene) =>
+      if isScene: false else: has-alpha-baseline(inner) end
+    | img-pinhole(_, _, _, _, _, drawMark, inner) =>
+      if drawMark: false else: has-alpha-baseline(inner) end
+    | img-overlay(_, _, _, _, _, top, _, _, bot, _, _, clipToBot) =>
+      if clipToBot: false else: has-alpha-baseline(top) or has-alpha-baseline(bot) end
+    | else => false
   end
 end
 
@@ -354,7 +391,10 @@ fun image-baseline(img :: Image) -> Number:
   cases (Image) img:
     | img-text(_, _, _, _, base, _, _, _, _, _, _, _, _) => base
     | img-overlay(_, _, _, _, base, _, _, _, _, _, _, _) => base
-    | img-pinhole(_, _, _, _, base, _, _) => base
+    | img-frame(_, _, _, _, inner, isScene) =>
+      if isScene: image-height(img) else: image-baseline(inner) end
+    | img-pinhole(_, _, _, _, base, drawMark, _) =>
+      if drawMark: image-height(img) else: base end
     | else => image-height(img)
   end
 end
@@ -364,6 +404,92 @@ fun check-non-neg(n :: Number, who :: String) -> Number:
     raise(who + ": expected non-negative number")
   else:
     n
+  end
+end
+
+fun bbox-of-pts(pts :: List<{Number; Number}>) -> {Number; Number; Number; Number}:
+  cases (List<{Number; Number}>) pts:
+    | empty => {0; 0; 0; 0}
+    | link(p0, rest) =>
+      minX = fold(lam(acc :: Number, p :: {Number; Number}) -> Number: num-min(acc, p.{0}) end, p0.{0}, rest)
+      maxX = fold(lam(acc :: Number, p :: {Number; Number}) -> Number: num-max(acc, p.{0}) end, p0.{0}, rest)
+      minY = fold(lam(acc :: Number, p :: {Number; Number}) -> Number: num-min(acc, p.{1}) end, p0.{1}, rest)
+      maxY = fold(lam(acc :: Number, p :: {Number; Number}) -> Number: num-max(acc, p.{1}) end, p0.{1}, rest)
+      {minX; minY; maxX; maxY}
+  end
+end
+
+fun shift-pts(pts :: List<{Number; Number}>, dx :: Number, dy :: Number) -> List<{Number; Number}>:
+  pts.map(lam(p :: {Number; Number}) -> {Number; Number}: {p.{0} + dx; p.{1} + dy} end)
+end
+
+fun wedge-raw-vertices(r :: Number, angle :: Number) -> List<{Number; Number}>:
+  effAng = num-remainder(angle, 360)
+  endRad = deg-to-rad(effAng)
+  endPt = {r * num-cos(endRad); (0 - r) * num-sin(endRad)}
+  fun arc-pts(deg :: Number) -> List<{Number; Number}>:
+    if deg >= angle:
+      [list: endPt]
+    else:
+      ir = deg-to-rad(deg)
+      link({r * num-cos(ir); (0 - r) * num-sin(ir)}, arc-pts(deg + 5))
+    end
+  end
+  link({0; 0}, link({r; 0}, arc-pts(5)))
+end
+
+fun num-is-zero-any(x :: Number) -> Boolean:
+  (x <= 0) and (x >= 0)
+end
+
+fun is-circle-ellipse(img :: Image) -> Boolean:
+  cases (Image) img:
+    | img-ellipse(w, h, _, _, _, _, _) => (w <= h) and (w >= h)
+    | else => false
+  end
+end
+
+fun image-vertices(img :: Image) -> List<{Number; Number}>:
+  cases (Image) img:
+    | img-empty => [list: {0; 0}]
+    | img-polygon(_, _, _, _, pts, _, _, _, _) => pts
+    | img-wedge(_, _, _, _, rad, angle, _, _, _) =>
+      raw = wedge-raw-vertices(rad, angle)
+      bb = bbox-of-pts(raw)
+      shift-pts(raw, 0 - bb.{0}, 0 - bb.{1})
+    | img-line(_, _, _, _, x1, y1, x2, y2, _) =>
+      [list: {x1; y1}, {x2; y2}]
+    | img-overlay(w, h, _, _, _, top, topDx, topDy, bot, botDx, botDy, clipToBot) =>
+      if clipToBot:
+        [list: {0; 0}, {w; 0}, {0; h}, {w; h}]
+      else:
+        append(shift-pts(image-vertices(top), topDx, topDy), shift-pts(image-vertices(bot), botDx, botDy))
+      end
+    | img-rotate(_, _, _, _, deg, tx, ty, inner) =>
+      if is-circle-ellipse(inner):
+        image-vertices(inner)
+      else:
+        rad = deg-to-rad(0 - deg)
+        c = num-cos(rad)
+        s = num-sin(rad)
+        image-vertices(inner).map(
+          lam(v :: {Number; Number}) -> {Number; Number}:
+            {((v.{0} * c) - (v.{1} * s)) + tx; ((v.{0} * s) + (v.{1} * c)) + ty}
+          end)
+      end
+    | img-scale(w, h, _, _, sx, sy, inner) =>
+      dx = if sx < 0: w else: 0 end
+      dy = if sy < 0: h else: 0 end
+      image-vertices(inner).map(
+        lam(v :: {Number; Number}) -> {Number; Number}:
+          {(v.{0} * sx) + dx; (v.{1} * sy) + dy}
+        end)
+    | img-pinhole(_, _, _, _, _, _, inner) =>
+      image-vertices(inner)
+    | else =>
+      rw = image-raw-width(img)
+      rh = image-raw-height(img)
+      [list: {0; 0}, {rw; 0}, {0; rh}, {rw; rh}]
   end
 end
 
@@ -384,8 +510,13 @@ end
 fun wedge(radius :: Number, angle :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
   r = check-non-neg(radius, "wedge")
   ma = normalize-mode(mode)
-  d = 2 * r
-  img-wedge(d, d, r, r, r, angle, ma.{0}, ma.{1}, coerce-color(col))
+  raw = wedge-raw-vertices(r, angle)
+  bb = bbox-of-pts(raw)
+  w = bb.{2} - bb.{0}
+  h = bb.{3} - bb.{1}
+  px = 0 - bb.{0}
+  py = 0 - bb.{1}
+  img-wedge(w, h, px, py, r, angle, ma.{0}, ma.{1}, coerce-color(col))
 end
 
 fun rectangle(width :: Number, height :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
@@ -399,26 +530,30 @@ fun square(side :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
   rectangle(side, side, mode, col)
 end
 
-fun build-poly-from-raw-pts(rawPts :: List<{Number; Number}>, mode :: ImageMode, col :: ImageColor) -> Image:
+fun build-poly-with-comp(rawPts :: List<{Number; Number}>, ptsPerComp :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
   ma = normalize-mode(mode)
   cc = coerce-color(col)
   cases (List<{Number; Number}>) rawPts:
     | empty => img-empty
-    | link(p0, rest) =>
-      minX = fold(lam(acc :: Number, p :: {Number; Number}) -> Number: num-min(acc, p.{0}) end, p0.{0}, rest)
-      maxX = fold(lam(acc :: Number, p :: {Number; Number}) -> Number: num-max(acc, p.{0}) end, p0.{0}, rest)
-      minY = fold(lam(acc :: Number, p :: {Number; Number}) -> Number: num-min(acc, p.{1}) end, p0.{1}, rest)
-      maxY = fold(lam(acc :: Number, p :: {Number; Number}) -> Number: num-max(acc, p.{1}) end, p0.{1}, rest)
-      w = maxX - minX
-      h = maxY - minY
-      shifted = rawPts.map(lam(p :: {Number; Number}) -> {Number; Number}: {p.{0} - minX; p.{1} - minY} end)
-      img-polygon(w, h, w / 2, h / 2, shifted, ma.{0}, ma.{1}, cc)
+    | link(_, _) =>
+      bb = bbox-of-pts(rawPts)
+      w = bb.{2} - bb.{0}
+      h = bb.{3} - bb.{1}
+      shifted = shift-pts(rawPts, 0 - bb.{0}, 0 - bb.{1})
+      cnt = shifted.length()
+      sumX = fold(lam(acc :: Number, p :: {Number; Number}) -> Number: acc + p.{0} end, 0, shifted)
+      sumY = fold(lam(acc :: Number, p :: {Number; Number}) -> Number: acc + p.{1} end, 0, shifted)
+      img-polygon(w, h, sumX / cnt, sumY / cnt, shifted, ptsPerComp, ma.{0}, ma.{1}, cc)
   end
+end
+
+fun build-poly-from-raw-pts(rawPts :: List<{Number; Number}>, mode :: ImageMode, col :: ImageColor) -> Image:
+  build-poly-with-comp(rawPts, num-max(1, rawPts.length()), mode, col)
 end
 
 fun point-to-xy(pt :: Point) -> {Number; Number}:
   cases (Point) pt:
-    | point-xy(x, y) => {x; y}
+    | point-xy(x, y) => {x; 0 - y}
     | point-polar(r, theta) =>
       rad = deg-to-rad(theta)
       {r * num-cos(rad); (0 - r) * num-sin(rad)}
@@ -426,69 +561,169 @@ fun point-to-xy(pt :: Point) -> {Number; Number}:
 end
 
 fun point-polygon(pts :: List<Point>, mode :: ImageMode, col :: ImageColor) -> Image:
-  build-poly-from-raw-pts(pts.map(point-to-xy), mode, col)
+  if pts.length() < 3:
+    raise("There must be at least three points to make a polygon.")
+  else:
+    build-poly-from-raw-pts(pts.map(point-to-xy), mode, col)
+  end
 end
 
 fun rhombus(side :: Number, angle :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
   s = check-non-neg(side, "rhombus")
   halfRad = deg-to-rad(angle / 2)
   dx = s * num-sin(halfRad)
-  dy = s * num-cos(halfRad)
+  dy = num-abs(s * num-cos(halfRad))
   build-poly-from-raw-pts([list: {dx; 0}, {2 * dx; dy}, {dx; 2 * dy}, {0; dy}], mode, col)
+end
+
+fun make-triangle-image(sideC :: Number, angleA :: Number, sideB :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
+  rad = deg-to-rad(angleA)
+  thirdX = sideB * num-cos(rad)
+  thirdY = sideB * num-sin(rad)
+  offsetX = 0 - num-min(0, thirdX)
+  pts =
+    if thirdY > 0:
+      [list: {offsetX; 0}, {offsetX + sideC; 0}, {offsetX + thirdX; thirdY}]
+    else:
+      [list: {offsetX; 0 - thirdY}, {offsetX + sideC; 0 - thirdY}, {offsetX + thirdX; 0}]
+    end
+  build-poly-from-raw-pts(pts, mode, col)
 end
 
 fun triangle(side :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
   s = check-non-neg(side, "triangle")
-  h = (s * num-sqrt(3)) / 2
-  build-poly-from-raw-pts([list: {s / 2; 0}, {s; h}, {0; h}], mode, col)
+  make-triangle-image(s, 300, s, mode, col)
 end
 
 fun right-triangle(side1 :: Number, side2 :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
   w = check-non-neg(side1, "right-triangle")
   h = check-non-neg(side2, "right-triangle")
-  build-poly-from-raw-pts([list: {0; 0}, {0; h}, {w; h}], mode, col)
+  make-triangle-image(w, 270, h, mode, col)
 end
 
 fun isosceles-triangle(side :: Number, angle :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
   s = check-non-neg(side, "isosceles-triangle")
-  halfRad = deg-to-rad(angle / 2)
-  halfBase = s * num-sin(halfRad)
-  h = s * num-cos(halfRad)
-  build-poly-from-raw-pts([list: {halfBase; 0}, {2 * halfBase; h}, {0; h}], mode, col)
+  angleAB = (180 - angle) / 2
+  base = 2 * s * num-sin(deg-to-rad(angle) / 2)
+  make-triangle-image(base, 360 - angleAB, s, mode, col)
+end
+
+fun triangle-angle-from-sides(sideA :: Number, sideB :: Number, sideC :: Number) -> Number:
+  denom = 2 * sideB * sideC
+  if num-is-zero-any(denom):
+    0
+  else:
+    cosA = (((sideB * sideB) + (sideC * sideC)) - (sideA * sideA)) / denom
+    (num-acos(num-max(-1, num-min(1, cosA))) * 180) / PI-IMG
+  end
 end
 
 fun triangle-sss(a :: Number, b :: Number, c :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
-  cosC = (((a * a) + (b * b)) - (c * c)) / (2 * a * b)
-  sinC = num-sqrt(num-max(0, 1 - (cosC * cosC)))
-  build-poly-from-raw-pts([list: {0; 0}, {c; 0}, {b * cosC; (0 - b) * sinC}], mode, col)
+  sa = check-non-neg(a, "triangle-sss")
+  sb = check-non-neg(b, "triangle-sss")
+  sc = check-non-neg(c, "triangle-sss")
+  if ((sa + sb) < sc) or ((sc + sb) < sa) or ((sa + sc) < sb):
+    raise("The given sides will not form a triangle")
+  else:
+    angA = triangle-angle-from-sides(sa, sb, sc)
+    make-triangle-image(sc, angA, sb, mode, col)
+  end
 end
 
 fun triangle-ass(angA :: Number, b :: Number, c :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
-  rad = deg-to-rad(angA)
-  build-poly-from-raw-pts([list: {0; 0}, {c; 0}, {b * num-cos(rad); (0 - b) * num-sin(rad)}], mode, col)
+  sb = check-non-neg(b, "triangle-ass")
+  sc = check-non-neg(c, "triangle-ass")
+  if angA > 180:
+    raise("The given angle, side and side will not form a triangle")
+  else:
+    make-triangle-image(sc, angA, sb, mode, col)
+  end
 end
 
 fun triangle-sas(a :: Number, angB :: Number, c :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
-  triangle-ass(angB, a, c, mode, col)
+  sa = check-non-neg(a, "triangle-sas")
+  sc = check-non-neg(c, "triangle-sas")
+  sb2 = ((sa * sa) + (sc * sc)) - (2 * sa * sc * num-cos(deg-to-rad(angB)))
+  if sb2 <= 0:
+    raise("The given side, angle and side will not form a triangle")
+  else:
+    sb = num-sqrt(sb2)
+    angA = triangle-angle-from-sides(sa, sb, sc)
+    make-triangle-image(sc, angA, sb, mode, col)
+  end
 end
 
 fun triangle-ssa(a :: Number, b :: Number, angC :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
-  triangle-ass(angC, a, b, mode, col)
+  sa = check-non-neg(a, "triangle-ssa")
+  sb = check-non-neg(b, "triangle-ssa")
+  if angC > 180:
+    raise("The given side, side and angle will not form a triangle")
+  else:
+    sc2 = ((sa * sa) + (sb * sb)) - (2 * sa * sb * num-cos(deg-to-rad(angC)))
+    if sc2 <= 0:
+      raise("The given side, side and angle will not form a triangle")
+    else:
+      sc = num-sqrt(sc2)
+      angA = triangle-angle-from-sides(sa, sb, sc)
+      make-triangle-image(sc, angA, sb, mode, col)
+    end
+  end
 end
 
 fun triangle-aas(angA :: Number, angB :: Number, c :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
+  sc = check-non-neg(c, "triangle-aas")
   angC = (180 - angA) - angB
-  sideA = (c * num-sin(deg-to-rad(angA))) / num-sin(deg-to-rad(angC))
-  triangle-ass(angB, sideA, c, mode, col)
+  if angC <= 0:
+    raise("The given angle, angle and side will not form a triangle")
+  else:
+    sb = (sc * num-sin(deg-to-rad(angB))) / num-sin(deg-to-rad(angC))
+    make-triangle-image(sc, angA, sb, mode, col)
+  end
 end
 
 fun triangle-asa(angA :: Number, b :: Number, angC :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
+  sb = check-non-neg(b, "triangle-asa")
   angB = (180 - angA) - angC
-  triangle-aas(angA, angB, b, mode, col)
+  if angB <= 0:
+    raise("The given angle, side and angle will not form a triangle")
+  else:
+    sc = (sb * num-sin(deg-to-rad(angC))) / num-sin(deg-to-rad(angB))
+    make-triangle-image(sc, angA, sb, mode, col)
+  end
 end
 
 fun triangle-saa(a :: Number, angB :: Number, angC :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
-  triangle-aas(angB, angC, a, mode, col)
+  sa = check-non-neg(a, "triangle-saa")
+  angA = (180 - angC) - angB
+  if angA <= 0:
+    raise("The given side, angle and angle will not form a triangle")
+  else:
+    hyp = sa / num-sin(deg-to-rad(angA))
+    sc = hyp * num-sin(deg-to-rad(angC))
+    sb = hyp * num-sin(deg-to-rad(angB))
+    make-triangle-image(sc, angA, sb, mode, col)
+  end
+end
+
+fun int-gcd(a :: Number, b :: Number) -> Number:
+  if b == 0: a else: int-gcd(b, num-modulo(a, b)) end
+end
+
+fun make-regular-polygon-image(length :: Number, count :: Number, step :: Number, mode :: ImageMode, col :: ImageColor, flatBottom :: Boolean) -> Image:
+  outerRadius = num-round(length / (2 * num-sin(PI-IMG / count)))
+  adjust = (PI-IMG / 2) + (if flatBottom and (num-modulo(count, 2) == 0): (PI-IMG / count) else: 0 end)
+  numComps = int-gcd(count, step)
+  ptsPerComp = count / numComps
+  angleStep = (2 * PI-IMG) / count
+  pts = build-list(
+    lam(idx :: Number) -> {Number; Number}:
+      curComp = num-floor(idx / ptsPerComp)
+      i = num-modulo(idx, ptsPerComp)
+      rads = (curComp * angleStep) + ((i + 1) * step * angleStep)
+      {num-round(outerRadius * num-cos(rads - adjust)); num-round(outerRadius * num-sin(rads - adjust))}
+    end,
+    count)
+  build-poly-with-comp(pts, ptsPerComp, mode, col)
 end
 
 fun regular-polygon(side :: Number, count :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
@@ -496,15 +731,7 @@ fun regular-polygon(side :: Number, count :: Number, mode :: ImageMode, col :: I
   if not(num-is-integer(count)) or num-is-roughnum(count) or (count < 3):
     raise("regular-polygon: side count must be an integer >= 3")
   else:
-    n = count
-    r = s / (2 * num-sin(PI-IMG / n))
-    pts = build-list(
-      lam(i :: Number) -> {Number; Number}:
-        ang = ((2 * PI-IMG * i) / n) - (PI-IMG / 2)
-        {r * num-cos(ang); r * num-sin(ang)}
-      end,
-      n)
-    build-poly-from-raw-pts(pts, mode, col)
+    make-regular-polygon-image(s, count, 1, mode, col, true)
   end
 end
 
@@ -515,13 +742,15 @@ fun radial-star(pointCount :: Number, outer :: Number, inner :: Number, mode :: 
     n = pointCount
     ro = check-non-neg(outer, "radial-star")
     ri = check-non-neg(inner, "radial-star")
+    maxR = num-max(ro, ri)
+    oneDeg = PI-IMG / 180
     pts = build-list(
-      lam(i :: Number) -> {Number; Number}:
-        rad = if num-modulo(i, 2) == 0: ro else: ri end
-        ang = ((PI-IMG * i) / n) - (PI-IMG / 2)
-        {rad * num-cos(ang); rad * num-sin(ang)}
+      lam(pt :: Number) -> {Number; Number}:
+        rads = (((360 / (2 * n)) * pt) * oneDeg) - 0.5
+        rad = if num-modulo(pt, 2) == 1: ri else: ro end
+        {maxR + (num-sin(rads) * rad); maxR + (num-cos(rads) * rad)}
       end,
-      2 * n)
+      (2 * n) + 1)
     build-poly-from-raw-pts(pts, mode, col)
   end
 end
@@ -532,9 +761,7 @@ end
 
 fun star(side :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
   s = check-non-neg(side, "star")
-  ro = s / (2 * num-sin(deg-to-rad(36)))
-  ri = ro * (num-sin(deg-to-rad(18)) / num-sin(deg-to-rad(54)))
-  radial-star(5, ro, ri, mode, col)
+  make-regular-polygon-image(s, 5, 2, mode, col, false)
 end
 
 fun star-polygon(side :: Number, count :: Number, step :: Number, mode :: ImageMode, col :: ImageColor) -> Image:
@@ -546,16 +773,7 @@ fun star-polygon(side :: Number, count :: Number, step :: Number, mode :: ImageM
   else if num-modulo(step, count) == 0:
     raise("star-polygon: step-count cannot be a multiple of side-count")
   else:
-    n = count
-    k = step
-    r = s / (2 * num-sin((PI-IMG * k) / n))
-    pts = build-list(
-      lam(i :: Number) -> {Number; Number}:
-        ang = ((2 * PI-IMG * i * k) / n) - (PI-IMG / 2)
-        {r * num-cos(ang); r * num-sin(ang)}
-      end,
-      n)
-    build-poly-from-raw-pts(pts, mode, col)
+    make-regular-polygon-image(s, count, step, mode, col, false)
   end
 end
 
@@ -569,51 +787,29 @@ fun line(x :: Number, y :: Number, col :: ImageColor) -> Image:
   img-line(w, h, w / 2, h / 2, x1, y1, x2, y2, coerce-color(col))
 end
 
-fun text-char-metrics(s :: String) -> {Boolean; Boolean; Boolean}:
-  len = string-length(s)
-  fun loop(i :: Number, hasCap :: Boolean, hasTall :: Boolean, hasDesc :: Boolean) -> {Boolean; Boolean; Boolean}:
-    if i >= len:
-      {hasCap; hasTall; hasDesc}
-    else:
-      ch = string-char-at(s, i)
-      cp = string-to-code-point(ch)
-      isCap = ((cp >= 65) and (cp <= 90)) or ((cp >= 48) and (cp <= 57))
-      isTall = (ch == "b") or (ch == "d") or (ch == "f") or (ch == "h") or (ch == "k") or (ch == "l") or (ch == "t")
-      isDesc = (ch == "g") or (ch == "j") or (ch == "p") or (ch == "q") or (ch == "y")
-      loop(i + 1, hasCap or isCap, hasTall or isTall, hasDesc or isDesc)
-    end
-  end
-  loop(0, false, false, false)
-end
-
 fun text-font(s :: String, size :: Number, col :: ImageColor, face :: String, family :: ImageFontFamily, style :: ImageFontStyle, weight :: ImageFontWeight, underline :: Boolean) -> Image:
   sz = check-non-neg(size, "text-font")
-  m = text-char-metrics(s)
-  ascent =
-    if s == "":
-      0
-    else if m.{0}:
-      sz * 0.73
-    else if m.{1}:
-      sz * 0.69
-    else:
-      sz * 0.52
-    end
-  descent = if m.{2}: sz * 0.17 else: 0 end
-  w = if (s == "") or (sz <= 0): 0 else: num-max(1, num-round(string-length(s) * sz * 0.55)) end
-  h = if (s == "") or (sz <= 0): 0 else: num-max(1, num-round(ascent + descent)) end
-  base = if (s == "") or (sz <= 0): 0 else: num-round(ascent) end
   famStr = normalize-font-family(family)
-  effFace = if face == "": famStr else: face end
-  img-text(w, h, w / 2, h / 2, base, s, sz, coerce-color(col), effFace, famStr, normalize-font-style(style), normalize-font-weight(weight), underline)
+  stStr = normalize-font-style(style)
+  wtStr = normalize-font-weight(weight)
+  m = prim-host-image-measure-text(s, sz, face, famStr, stStr, wtStr, underline)
+  w = m.{0}
+  h = m.{1}
+  base = m.{2}
+  img-text(w, h, w / 2, base, base, s, sz, coerce-color(col), face, famStr, stStr, wtStr, underline)
 end
 
 fun text(s :: String, size :: Number, col :: ImageColor) -> Image:
-  text-font(s, size, col, "", ff-default, fs-normal, fw-normal, false)
+  sz = check-non-neg(size, "text")
+  m = prim-host-image-measure-text(s, sz, "normal", "Optimer", "", "", false)
+  w = m.{0}
+  h = m.{1}
+  base = m.{2}
+  img-text(w, h, w / 2, base, base, s, sz, coerce-color(col), "normal", "Optimer", "", "", false)
 end
 
-fun anchor-x(img :: Image, xp :: String) -> Number:
-  w = image-width(img)
+fun anchor-x-raw(img :: Image, xp :: String) -> Number:
+  w = image-raw-width(img)
   if xp == "left": 0
   else if xp == "right": w
   else if xp == "pinhole": image-pinhole-x(img)
@@ -621,8 +817,8 @@ fun anchor-x(img :: Image, xp :: String) -> Number:
   end
 end
 
-fun anchor-y(img :: Image, yp :: String) -> Number:
-  h = image-height(img)
+fun anchor-y-raw(img :: Image, yp :: String) -> Number:
+  h = image-raw-height(img)
   if yp == "top": 0
   else if yp == "bottom": h
   else if yp == "pinhole": image-pinhole-y(img)
@@ -631,51 +827,59 @@ fun anchor-y(img :: Image, yp :: String) -> Number:
   end
 end
 
-fun overlay-core(top :: Image, bot :: Image, xp :: String, yp :: String, offX :: Number, offY :: Number) -> Image:
-  if is-img-empty(top):
-    bot
-  else if is-img-empty(bot):
-    top
+fun make-overlay-image(img1 :: Image, xp1 :: String, yp1 :: String, offsetX :: Number, offsetY :: Number, img2 :: Image, xp2 :: String, yp2 :: String) -> Image:
+  if is-img-empty(img1):
+    img2
+  else if is-img-empty(img2):
+    img1
   else:
-    tw = image-width(top)
-    th = image-height(top)
-    bw = image-width(bot)
-    bh = image-height(bot)
-    relTopX = (anchor-x(bot, xp) - anchor-x(top, xp)) - offX
-    relTopY = (anchor-y(bot, yp) - anchor-y(top, yp)) - offY
-    minX = num-min(0, relTopX)
-    minY = num-min(0, relTopY)
-    maxX = num-max(bw, relTopX + tw)
-    maxY = num-max(bh, relTopY + th)
-    w = maxX - minX
-    h = maxY - minY
-    botDx = 0 - minX
-    botDy = 0 - minY
-    topDx = relTopX - minX
-    topDy = relTopY - minY
-    base = num-max(botDy + image-baseline(bot), topDy + image-baseline(top))
-    img-overlay(w, h, w / 2, h / 2, base, top, topDx, topDy, bot, botDx, botDy, false)
+    x1Raw = 0 - anchor-x-raw(img1, xp1)
+    y1Raw = 0 - anchor-y-raw(img1, yp1)
+    x2Raw = (0 - anchor-x-raw(img2, xp2)) + offsetX
+    y2Raw = (0 - anchor-y-raw(img2, yp2)) + offsetY
+    minX = num-min(x1Raw, x2Raw)
+    minY = num-min(y1Raw, y2Raw)
+    x1 = x1Raw - minX
+    y1 = y1Raw - minY
+    x2 = x2Raw - minX
+    y2 = y2Raw - minY
+    w = num-max(x1 + image-raw-width(img1), x2 + image-raw-width(img2))
+    h = num-max(y1 + image-raw-height(img1), y2 + image-raw-height(img2))
+    px = image-pinhole-x(img1) + x1
+    py = image-pinhole-y(img1) + y1
+    b1 = image-baseline(img1)
+    base =
+      if has-alpha-baseline(img1) and not(num-is-zero-any(b1)):
+        y1 + b1
+      else:
+        y2 + image-baseline(img2)
+      end
+    img-overlay(w, h, px, py, base, img1, x1, y1, img2, x2, y2, false)
   end
 end
 
 fun overlay(img1 :: Image, img2 :: Image) -> Image:
-  overlay-core(img1, img2, "middle", "center", 0, 0)
+  make-overlay-image(img1, "pinhole", "pinhole", 0, 0, img2, "pinhole", "pinhole")
 end
 
 fun overlay-align(xp :: ImageXPlace, yp :: ImageYPlace, img1 :: Image, img2 :: Image) -> Image:
-  overlay-core(img1, img2, normalize-xplace(xp), normalize-yplace(yp), 0, 0)
+  nx = normalize-xplace(xp)
+  ny = normalize-yplace(yp)
+  make-overlay-image(img1, nx, ny, 0, 0, img2, nx, ny)
 end
 
 fun overlay-xy(img1 :: Image, dx :: Number, dy :: Number, img2 :: Image) -> Image:
-  overlay-core(img1, img2, "left", "top", dx, dy)
+  make-overlay-image(img1, "left", "top", dx, dy, img2, "left", "top")
 end
 
 fun overlay-offset(img1 :: Image, dx :: Number, dy :: Number, img2 :: Image) -> Image:
-  overlay-core(img1, img2, "middle", "center", dx, dy)
+  make-overlay-image(img1, "middle", "center", dx, dy, img2, "middle", "center")
 end
 
 fun overlay-align-offset(xp :: ImageXPlace, yp :: ImageYPlace, img1 :: Image, dx :: Number, dy :: Number, img2 :: Image) -> Image:
-  overlay-core(img1, img2, normalize-xplace(xp), normalize-yplace(yp), dx, dy)
+  nx = normalize-xplace(xp)
+  ny = normalize-yplace(yp)
+  make-overlay-image(img1, nx, ny, dx, dy, img2, nx, ny)
 end
 
 fun overlay-onto-offset(
@@ -687,34 +891,15 @@ fun overlay-onto-offset(
   img2 :: Image,
   xp2 :: ImageXPlace,
   yp2 :: ImageYPlace) -> Image:
-  if is-img-empty(img1):
-    img2
-  else if is-img-empty(img2):
-    img1
-  else:
-    nx1 = normalize-xplace(xp1)
-    ny1 = normalize-yplace(yp1)
-    nx2 = normalize-xplace(xp2)
-    ny2 = normalize-yplace(yp2)
-    tw = image-width(img1)
-    th = image-height(img1)
-    bw = image-width(img2)
-    bh = image-height(img2)
-    relTopX = (anchor-x(img2, nx2) - anchor-x(img1, nx1)) - dx
-    relTopY = (anchor-y(img2, ny2) - anchor-y(img1, ny1)) - dy
-    minX = num-min(0, relTopX)
-    minY = num-min(0, relTopY)
-    maxX = num-max(bw, relTopX + tw)
-    maxY = num-max(bh, relTopY + th)
-    w = maxX - minX
-    h = maxY - minY
-    botDx = 0 - minX
-    botDy = 0 - minY
-    topDx = relTopX - minX
-    topDy = relTopY - minY
-    base = num-max(botDy + image-baseline(img2), topDy + image-baseline(img1))
-    img-overlay(w, h, w / 2, h / 2, base, img1, topDx, topDy, img2, botDx, botDy, false)
-  end
+  make-overlay-image(
+    img1,
+    normalize-xplace(xp1),
+    normalize-yplace(yp1),
+    dx,
+    dy,
+    img2,
+    normalize-xplace(xp2),
+    normalize-yplace(yp2))
 end
 
 fun overlay-list(imgs :: List<Image>) -> Image:
@@ -766,27 +951,8 @@ fun underlay-align-list(xp :: ImageXPlace, yp :: ImageYPlace, imgs :: List<Image
 end
 
 fun beside-align(yp :: ImageYPlace, img1 :: Image, img2 :: Image) -> Image:
-  if is-img-empty(img1):
-    img2
-  else if is-img-empty(img2):
-    img1
-  else:
-    ys = normalize-yplace(yp)
-    w1 = image-width(img1)
-    h1 = image-height(img1)
-    w2 = image-width(img2)
-    h2 = image-height(img2)
-    ay1 = anchor-y(img1, ys)
-    ay2 = anchor-y(img2, ys)
-    topSpan = num-max(ay1, ay2)
-    botSpan = num-max(h1 - ay1, h2 - ay2)
-    w = w1 + w2
-    h = topSpan + botSpan
-    dy1 = topSpan - ay1
-    dy2 = topSpan - ay2
-    base = num-max(dy1 + image-baseline(img1), dy2 + image-baseline(img2))
-    img-overlay(w, h, w / 2, h / 2, base, img2, w1, dy2, img1, 0, dy1, false)
-  end
+  ys = normalize-yplace(yp)
+  make-overlay-image(img1, "right", ys, 0, 0, img2, "left", ys)
 end
 
 fun beside(img1 :: Image, img2 :: Image) -> Image:
@@ -808,26 +974,8 @@ fun beside-align-list(yp :: ImageYPlace, imgs :: List<Image>) -> Image:
 end
 
 fun above-align(xp :: ImageXPlace, img1 :: Image, img2 :: Image) -> Image:
-  if is-img-empty(img1):
-    img2
-  else if is-img-empty(img2):
-    img1
-  else:
-    xs = normalize-xplace(xp)
-    w1 = image-width(img1)
-    h1 = image-height(img1)
-    w2 = image-width(img2)
-    h2 = image-height(img2)
-    ax1 = anchor-x(img1, xs)
-    ax2 = anchor-x(img2, xs)
-    leftSpan = num-max(ax1, ax2)
-    rightSpan = num-max(w1 - ax1, w2 - ax2)
-    w = leftSpan + rightSpan
-    h = h1 + h2
-    dx1 = leftSpan - ax1
-    dx2 = leftSpan - ax2
-    img-overlay(w, h, w / 2, h / 2, h1 + image-baseline(img2), img2, dx2, h1, img1, dx1, 0, false)
-  end
+  xs = normalize-xplace(xp)
+  make-overlay-image(img1, xs, "bottom", 0, 0, img2, xs, "top")
 end
 
 fun above(img1 :: Image, img2 :: Image) -> Image:
@@ -874,20 +1022,46 @@ fun empty-color-scene(width :: Number, height :: Number, col :: ImageColor) -> I
   w = check-non-neg(width, "empty-color-scene")
   h = check-non-neg(height, "empty-color-scene")
   bg = rectangle(w, h, "solid", col)
-  border = rectangle(w, h, "outline", black)
-  img-overlay(w, h, w / 2, h / 2, h, border, 0, 0, bg, 0, 0, true)
+  img-frame(w, h, w / 2, h / 2, bg, true)
 end
 
 fun empty-scene(width :: Number, height :: Number) -> Image:
-  empty-color-scene(width, height, white)
+  empty-color-scene(width, height, transparent)
 end
 
 fun place-image-align(img :: Image, x :: Number, y :: Number, xp :: ImageXPlace, yp :: ImageYPlace, bg :: Image) -> Image:
   bw = image-width(bg)
   bh = image-height(bg)
-  dx = x - anchor-x(img, normalize-xplace(xp))
-  dy = y - anchor-y(img, normalize-yplace(yp))
-  img-overlay(bw, bh, bw / 2, bh / 2, image-baseline(bg), img, dx, dy, bg, 0, 0, true)
+  iw = image-width(img)
+  ih = image-height(img)
+  nx = normalize-xplace(xp)
+  ny = normalize-yplace(yp)
+  adjX =
+    if nx == "left": x + (iw / 2)
+    else if nx == "right": x - (iw / 2)
+    else if nx == "pinhole": (x + (iw / 2)) - image-pinhole-x(img)
+    else: x
+    end
+  adjY =
+    if ny == "top": y + (ih / 2)
+    else if ny == "bottom": y - (ih / 2)
+    else if ny == "pinhole": (y + (ih / 2)) - image-pinhole-y(img)
+    else if ny == "baseline": (y + (ih / 2)) - image-baseline(img)
+    else: y
+    end
+  dx = adjX - (iw / 2)
+  dy = adjY - (ih / 2)
+  cases (Image) bg:
+    | img-frame(_, _, _, _, innerBg, isScene) =>
+      if isScene:
+        placed = img-overlay(bw, bh, bw / 2, bh / 2, bh, img, dx, dy, innerBg, 0, 0, true)
+        img-frame(bw, bh, bw / 2, bh / 2, placed, true)
+      else:
+        img-overlay(bw, bh, bw / 2, bh / 2, bh, img, dx, dy, bg, 0, 0, true)
+      end
+    | else =>
+      img-overlay(bw, bh, bw / 2, bh / 2, bh, img, dx, dy, bg, 0, 0, true)
+  end
 end
 
 fun place-image(img :: Image, x :: Number, y :: Number, bg :: Image) -> Image:
@@ -906,37 +1080,57 @@ end
 fun scene-line(bg :: Image, x1 :: Number, y1 :: Number, x2 :: Number, y2 :: Number, col :: ImageColor) -> Image:
   bw = image-width(bg)
   bh = image-height(bg)
-  ln = img-line(bw, bh, bw / 2, bh / 2, x1, y1, x2, y2, coerce-color(col))
-  img-overlay(bw, bh, bw / 2, bh / 2, image-baseline(bg), ln, 0, 0, bg, 0, 0, true)
+  ln = line(x2 - x1, y2 - y1, col)
+  dx = num-min(x1, x2)
+  dy = num-min(y1, y2)
+  innerBg =
+    cases (Image) bg:
+      | img-frame(_, _, _, _, inBg, isScene) =>
+        if isScene: inBg else: bg end
+      | else => bg
+    end
+  placed = img-overlay(bw, bh, bw / 2, bh / 2, bh, ln, dx, dy, innerBg, 0, 0, true)
+  img-frame(bw, bh, bw / 2, bh / 2, placed, true)
 end
 
 fun add-line(bg :: Image, x1 :: Number, y1 :: Number, x2 :: Number, y2 :: Number, col :: ImageColor) -> Image:
-  bw = image-width(bg)
-  bh = image-height(bg)
-  minX = num-min(0, num-min(x1, x2))
-  minY = num-min(0, num-min(y1, y2))
-  maxX = num-max(bw, num-max(x1, x2))
-  maxY = num-max(bh, num-max(y1, y2))
-  w = maxX - minX
-  h = maxY - minY
-  ln = img-line(w, h, w / 2, h / 2, x1 - minX, y1 - minY, x2 - minX, y2 - minY, coerce-color(col))
-  img-overlay(w, h, w / 2, h / 2, h, ln, 0, 0, bg, 0 - minX, 0 - minY, false)
+  ln = line(x2 - x1, y2 - y1, col)
+  make-overlay-image(ln, "left", "top", 0 - num-min(x1, x2), 0 - num-min(y1, y2), bg, "left", "top")
+end
+
+fun canonicalize-angle(deg :: Number) -> Number:
+  rem = num-remainder(deg, 360)
+  if rem < 0: rem + 360 else: rem end
 end
 
 fun rotate(deg :: Number, img :: Image) -> Image:
-  w = image-width(img)
-  h = image-height(img)
-  rad = deg-to-rad(deg)
-  c = num-abs(num-cos(rad))
-  s = num-abs(num-sin(rad))
-  nw = (w * c) + (h * s)
-  nh = (w * s) + (h * c)
-  img-rotate(nw, nh, nw / 2, nh / 2, deg, img)
+  if is-img-empty(img):
+    img
+  else:
+    effDeg = if is-circle-ellipse(img): 0 else: canonicalize-angle(deg) end
+    rad = deg-to-rad(0 - effDeg)
+    c = num-cos(rad)
+    s = num-sin(rad)
+    rotVerts = image-vertices(img).map(
+      lam(v :: {Number; Number}) -> {Number; Number}:
+        {(v.{0} * c) - (v.{1} * s); (v.{0} * s) + (v.{1} * c)}
+      end)
+    bb = bbox-of-pts(rotVerts)
+    nw = bb.{2} - bb.{0}
+    nh = bb.{3} - bb.{1}
+    tx = 0 - bb.{0}
+    ty = 0 - bb.{1}
+    ipx = image-pinhole-x(img)
+    ipy = image-pinhole-y(img)
+    px = ((ipx * c) - (ipy * s)) + tx
+    py = ((ipx * s) + (ipy * c)) + ty
+    img-rotate(nw, nh, px, py, effDeg, tx, ty, img)
+  end
 end
 
 fun scale-xy(sx :: Number, sy :: Number, img :: Image) -> Image:
-  nw = image-width(img) * num-abs(sx)
-  nh = image-height(img) * num-abs(sy)
+  nw = image-raw-width(img) * num-abs(sx)
+  nh = image-raw-height(img) * num-abs(sy)
   npx = if sx >= 0: image-pinhole-x(img) * sx else: nw + (image-pinhole-x(img) * sx) end
   npy = if sy >= 0: image-pinhole-y(img) * sy else: nh + (image-pinhole-y(img) * sy) end
   img-scale(nw, nh, npx, npy, sx, sy, img)
@@ -958,62 +1152,28 @@ fun flip-diagonal(img :: Image) -> Image:
   flip-horizontal(rotate(-90, img))
 end
 
+reflect-y = flip-horizontal
+reflect-x = flip-vertical
+
 fun crop(x :: Number, y :: Number, width :: Number, height :: Number, img :: Image) -> Image:
   cw = check-non-neg(width, "crop")
   ch = check-non-neg(height, "crop")
-  img-crop(cw, ch, cw / 2, ch / 2, x, y, cw, ch, img)
-end
-
-fun pixel-alpha(c :: Color) -> Number:
-  cases (Color) c:
-    | color(_, _, _, a) => a
-  end
-end
-
-fun trim-image(img :: Image) -> Image:
-  w = num-floor(image-width(img))
-  h = num-floor(image-height(img))
-  if (w <= 0) or (h <= 0):
-    empty-image
-  else:
-    fun scan-y(py :: Number, minX :: Number, minY :: Number, maxX :: Number, maxY :: Number) -> {Number; Number; Number; Number}:
-      if py >= h:
-        {minX; minY; maxX; maxY}
-      else:
-        fun scan-x(px :: Number, mnx :: Number, mny :: Number, mxx :: Number, mxy :: Number) -> {Number; Number; Number; Number}:
-          if px >= w:
-            {mnx; mny; mxx; mxy}
-          else:
-            if pixel-alpha(sample-image-pixel(img, px, py)) > 0:
-              scan-x(px + 1, num-min(mnx, px), num-min(mny, py), num-max(mxx, px), num-max(mxy, py))
-            else:
-              scan-x(px + 1, mnx, mny, mxx, mxy)
-            end
-          end
-        end
-        nb = scan-x(0, minX, minY, maxX, maxY)
-        scan-y(py + 1, nb.{0}, nb.{1}, nb.{2}, nb.{3})
-      end
-    end
-    b = scan-y(0, w, h, -1, -1)
-    if b.{2} < 0:
-      empty-image
-    else if (b.{0} == 0) and (b.{1} == 0) and (b.{2} == (w - 1)) and (b.{3} == (h - 1)):
-      img
-    else:
-      crop(b.{0}, b.{1}, (b.{2} - b.{0}) + 1, (b.{3} - b.{1}) + 1, img)
-    end
-  end
+  ipx = image-pinhole-x(img)
+  ipy = image-pinhole-y(img)
+  inBounds = (ipx >= x) and (ipx <= (x + cw)) and (ipy >= y) and (ipy <= (y + ch))
+  px = if inBounds: ipx - x else: cw / 2 end
+  py = if inBounds: ipy - y else: ch / 2 end
+  img-crop(cw, ch, px, py, x, y, cw, ch, img)
 end
 
 fun frame(img :: Image) -> Image:
-  w = image-width(img)
-  h = image-height(img)
-  img-frame(w, h, image-pinhole-x(img), image-pinhole-y(img), img)
+  w = image-raw-width(img)
+  h = image-raw-height(img)
+  img-frame(w, h, image-pinhole-x(img), image-pinhole-y(img), img, false)
 end
 
 fun place-pinhole(x :: Number, y :: Number, img :: Image) -> Image:
-  img-pinhole(image-width(img), image-height(img), x, y, image-baseline(img), false, img)
+  img-pinhole(image-raw-width(img), image-raw-height(img), x, y, image-baseline(img), false, img)
 end
 
 fun move-pinhole(dx :: Number, dy :: Number, img :: Image) -> Image:
@@ -1025,15 +1185,15 @@ fun center-pinhole(img :: Image) -> Image:
 end
 
 fun draw-pinhole(img :: Image) -> Image:
-  img-pinhole(image-width(img), image-height(img), image-pinhole-x(img), image-pinhole-y(img), image-baseline(img), true, img)
+  img-pinhole(image-raw-width(img), image-raw-height(img), image-pinhole-x(img), image-pinhole-y(img), image-height(img), true, img)
 end
 
 fun pack-color-int(c :: Color) -> Number:
   cases (Color) c:
     | color(r, g, b, a) =>
-      ri = num-max(0, num-min(255, num-round(r)))
-      gi = num-max(0, num-min(255, num-round(g)))
-      bi = num-max(0, num-min(255, num-round(b)))
+      ri = num-max(0, num-min(255, num-floor(r)))
+      gi = num-max(0, num-min(255, num-floor(g)))
+      bi = num-max(0, num-min(255, num-floor(b)))
       ai = num-max(0, num-min(255, num-round(a * 255)))
       (((ri * 16777216) + (gi * 65536)) + (bi * 256)) + ai
   end
@@ -1057,7 +1217,7 @@ fun color-list-to-image(colors :: List<Color>, width :: Number, height :: Number
   else if colors.length() <> (w * h):
     raise("color-list-to-image: color list length does not match width * height")
   else if (w == 0) or (h == 0):
-    img-empty
+    rectangle(w, h, "solid", transparent)
   else:
     packed = A.raw-array-from-list(colors.map(pack-color-int))
     img-bitmap(w, h, pinholeX, pinholeY, packed)
@@ -1070,267 +1230,162 @@ fun color-list-to-bitmap(colors :: List<Color>, width :: Number, height :: Numbe
   color-list-to-image(colors, w, h, w / 2, h / 2)
 end
 
-fun blend-over(topC :: Color, botC :: Color) -> Color:
-  cases (Color) topC:
-    | color(tr, tg, tb, ta) =>
-      if ta <= 0:
-        botC
-      else if ta >= 1:
-        topC
-      else:
-        cases (Color) botC:
-          | color(br, bg, bb, ba) =>
-            outA = ta + (ba * (1 - ta))
-            if outA <= 0:
-              transparent
-            else:
-              color(
-                ((tr * ta) + (br * ba * (1 - ta))) / outA,
-                ((tg * ta) + (bg * ba * (1 - ta))) / outA,
-                ((tb * ta) + (bb * ba * (1 - ta))) / outA,
-                outA)
-            end
-        end
-      end
+fun raster-pixels-for-image(img :: Image) -> {Number; Number; RawArray<Number>}:
+  cases (Image) img:
+    | img-empty => {0; 0; [raw-array: ]}
+    | img-bitmap(bw, bh, _, _, pixels) =>
+      {num-round(num-exact(bw)); num-round(num-exact(bh)); pixels}
+    | else => prim-host-image-rasterize(img)
   end
 end
 
-fun scale-color-alpha(c :: Color, mul :: Number) -> Color:
-  cases (Color) c:
-    | color(r, g, b, a) => color(r, g, b, num-max(0, num-min(1, a * mul)))
-  end
-end
-
-fun point-in-poly(px :: Number, py :: Number, pts :: List<{Number; Number}>) -> Boolean:
-  cases (List<{Number; Number}>) pts:
-    | empty => false
-    | link(firstPt, _) =>
-      fun loop(cur :: List<{Number; Number}>, prev :: {Number; Number}, inside :: Boolean) -> Boolean:
-        cases (List<{Number; Number}>) cur:
-          | empty => inside
-          | link(pt, rst) =>
-            xi = pt.{0}
-            yi = pt.{1}
-            xj = prev.{0}
-            yj = prev.{1}
-            crosses =
-              ((yi > py) <> (yj > py)) and
-              (px < ((((xj - xi) * (py - yi)) / (yj - yi)) + xi))
-            nextInside = if crosses: not(inside) else: inside end
-            loop(rst, pt, nextInside)
-        end
-      end
-      lastPt = pts.last()
-      loop(pts, lastPt, false)
-  end
-end
-
-fun sample-image-pixel(img :: Image, x :: Number, y :: Number) -> Color:
-  w = image-width(img)
-  h = image-height(img)
-  if (x < 0) or (y < 0) or (x >= w) or (y >= h):
-    transparent
+fun trim-image(img :: Image) -> Image:
+  r = raster-pixels-for-image(img)
+  w = r.{0}
+  h = r.{1}
+  pxArr = r.{2}
+  if (w <= 0) or (h <= 0) or (raw-array-length(pxArr) == 0):
+    rectangle(0, 0, "solid", transparent)
   else:
-    cx = x + 0.5
-    cy = y + 0.5
-    cases (Image) img:
-      | img-empty => transparent
-      | img-rect(_, _, _, _, mode, alpha, c) =>
-        if mode == "outline":
-          if (x < 1) or (y < 1) or (x >= (w - 1)) or (y >= (h - 1)):
-            scale-color-alpha(c, alpha)
-          else:
-            transparent
-          end
+    fun row-blank(py :: Number) -> Boolean:
+      rowOff = py * w
+      fun scan-x(px :: Number) -> Boolean:
+        if px >= w:
+          true
+        else if num-modulo(raw-array-get(pxArr, rowOff + px), 256) <> 0:
+          false
         else:
-          scale-color-alpha(c, alpha)
+          scan-x(px + 1)
         end
-      | img-ellipse(_, _, _, _, mode, alpha, c) =>
-        rx = w / 2
-        ry = h / 2
-        if (rx <= 0) or (ry <= 0):
-          transparent
+      end
+      scan-x(0)
+    end
+    fun col-blank(px :: Number, topY :: Number, botY :: Number) -> Boolean:
+      fun scan-y(py :: Number) -> Boolean:
+        if py >= botY:
+          true
+        else if num-modulo(raw-array-get(pxArr, (py * w) + px), 256) <> 0:
+          false
         else:
-          dx = (cx - rx) / rx
-          dy = (cy - ry) / ry
-          d2 = (dx * dx) + (dy * dy)
-          if mode == "outline":
-            irx = num-max(0.5, rx - 1)
-            iry = num-max(0.5, ry - 1)
-            idx = (cx - rx) / irx
-            idy = (cy - ry) / iry
-            if (d2 <= 1) and (((idx * idx) + (idy * idy)) >= 1):
-              scale-color-alpha(c, alpha)
+          scan-y(py + 1)
+        end
+      end
+      scan-y(topY)
+    end
+    fun find-top(y :: Number) -> Number:
+      if y >= h: h
+      else if row-blank(y): find-top(y + 1)
+      else: y
+      end
+    end
+    topY = find-top(0)
+    if topY >= h:
+      rectangle(0, 0, "solid", transparent)
+    else:
+      fun find-bot(y :: Number) -> Number:
+        if (y - 1) <= topY: y
+        else if row-blank(y - 1): find-bot(y - 1)
+        else: y
+        end
+      end
+      botY = find-bot(h)
+      fun find-left(x :: Number) -> Number:
+        if x >= w: w
+        else if col-blank(x, topY, botY): find-left(x + 1)
+        else: x
+        end
+      end
+      leftX = find-left(0)
+      fun find-right(x :: Number) -> Number:
+        if (x - 1) <= leftX: x
+        else if col-blank(x - 1, topY, botY): find-right(x - 1)
+        else: x
+        end
+      end
+      rightX = find-right(w)
+      tw = rightX - leftX
+      th = botY - topY
+      outArr = raw-array-of(0, tw * th)
+      fun copy-rows(dy :: Number) -> Nothing:
+        if dy >= th:
+          nothing
+        else:
+          srcBase = ((topY + dy) * w) + leftX
+          dstBase = dy * tw
+          fun copy-cols(dx :: Number) -> Nothing:
+            if dx >= tw:
+              nothing
             else:
-              transparent
+              block:
+                raw-array-set(outArr, dstBase + dx, raw-array-get(pxArr, srcBase + dx))
+                copy-cols(dx + 1)
+              end
             end
-          else if d2 <= 1:
-            scale-color-alpha(c, alpha)
-          else:
-            transparent
+          end
+          block:
+            copy-cols(0)
+            copy-rows(dy + 1)
           end
         end
-      | img-wedge(_, _, _, _, rad, _, mode, alpha, c) =>
-        dx = cx - rad
-        dy = cy - rad
-        if ((dx * dx) + (dy * dy)) <= (rad * rad):
-          scale-color-alpha(c, alpha)
-        else:
-          transparent
-        end
-      | img-polygon(_, _, _, _, pts, mode, alpha, c) =>
-        if point-in-poly(x + 0.499999, y + 0.499999, pts):
-          scale-color-alpha(c, alpha)
-        else:
-          transparent
-        end
-      | img-line(_, _, _, _, x1, y1, x2, y2, c) =>
-        vx = x2 - x1
-        vy = y2 - y1
-        len2 = (vx * vx) + (vy * vy)
-        dist2 =
-          if len2 == 0:
-            ((cx - x1) * (cx - x1)) + ((cy - y1) * (cy - y1))
-          else:
-            t = num-max(0, num-min(1, (((cx - x1) * vx) + ((cy - y1) * vy)) / len2))
-            projX = x1 + (t * vx)
-            projY = y1 + (t * vy)
-            ((cx - projX) * (cx - projX)) + ((cy - projY) * (cy - projY))
-          end
-        if dist2 <= 0.75: c else: transparent end
-      | img-text(_, _, _, _, _, txt, _, c, _, _, _, _, _) =>
-        if txt == "": transparent else: c end
-      | img-overlay(_, _, _, _, _, top, topDx, topDy, bot, botDx, botDy, _) =>
-        tc = sample-image-pixel(top, x - topDx, y - topDy)
-        cases (Color) tc:
-          | color(_, _, _, ta) =>
-            if ta >= 1:
-              tc
-            else if ta <= 0:
-              sample-image-pixel(bot, x - botDx, y - botDy)
-            else:
-              blend-over(tc, sample-image-pixel(bot, x - botDx, y - botDy))
-            end
-        end
-      | img-rotate(_, _, _, _, deg, inner) =>
-        iw = image-width(inner)
-        ih = image-height(inner)
-        rad = deg-to-rad(deg)
-        rx = cx - (w / 2)
-        ry = cy - (h / 2)
-        ix = ((rx * num-cos(rad)) - (ry * num-sin(rad))) + (iw / 2)
-        iy = ((rx * num-sin(rad)) + (ry * num-cos(rad))) + (ih / 2)
-        sample-image-pixel(inner, num-floor(ix), num-floor(iy))
-      | img-scale(_, _, _, _, sx, sy, inner) =>
-        if (sx == 0) or (sy == 0):
-          transparent
-        else:
-          ix = if sx > 0: x / sx else: (w - 1 - x) / num-abs(sx) end
-          iy = if sy > 0: y / sy else: (h - 1 - y) / num-abs(sy) end
-          sample-image-pixel(inner, num-floor(ix), num-floor(iy))
-        end
-      | img-crop(_, _, _, _, cropX, cropY, _, _, inner) =>
-        sample-image-pixel(inner, x + cropX, y + cropY)
-      | img-frame(_, _, _, _, inner) =>
-        if (x < 1) or (y < 1) or (x >= (w - 1)) or (y >= (h - 1)):
-          black
-        else:
-          sample-image-pixel(inner, x, y)
-        end
-      | img-pinhole(_, _, _, _, _, _, inner) =>
-        sample-image-pixel(inner, x, y)
-      | img-bitmap(bw, _, _, _, pixels) =>
-        iw = num-max(1, num-round(bw))
-        idx = (num-floor(y) * iw) + num-floor(x)
-        if (idx >= 0) and (idx < raw-array-length(pixels)):
-          unpack-color-int(raw-array-get(pixels, idx))
-        else:
-          transparent
-        end
+      end
+      block:
+        copy-rows(0)
+        img-bitmap(tw, th, tw / 2, th / 2, outArr)
+      end
     end
   end
 end
 
 fun color-at-position(img :: Image, x :: Number, y :: Number) -> Color:
-  w = num-floor(image-width(img))
-  h = num-floor(image-height(img))
+  w = image-width(img)
+  h = image-height(img)
   if (x < 0) or (y < 0) or (x >= w) or (y >= h):
     raise("color-at-position: coordinates out of image bounds")
   else:
-    sample-image-pixel(img, num-floor(x), num-floor(y))
+    fx = num-floor(x)
+    fy = num-floor(y)
+    cases (Image) img:
+      | img-bitmap(bw, _, _, _, pxArr) =>
+        idx = (fy * bw) + fx
+        if (idx >= 0) and (idx < raw-array-length(pxArr)):
+          unpack-color-int(raw-array-get(pxArr, idx))
+        else:
+          transparent
+        end
+      | else =>
+        unpack-color-int(prim-host-image-color-at(img, fx, fy))
+    end
   end
 end
 
 fun image-to-color-list(img :: Image) -> List<Color>:
-  w = num-floor(image-width(img))
-  h = num-floor(image-height(img))
+  r = raster-pixels-for-image(img)
+  w = r.{0}
+  h = r.{1}
+  pxArr = r.{2}
   total = w * h
-  if total <= 0:
+  if (total <= 0) or (raw-array-length(pxArr) < total):
     empty
   else:
     build-list(
       lam(idx :: Number) -> Color:
-        px = num-modulo(idx, w)
-        py = num-floor(idx / w)
-        sample-image-pixel(img, px, py)
+        unpack-color-int(raw-array-get(pxArr, idx))
       end,
       total)
   end
 end
 
-fun pixel-color-diff(c1 :: Color, c2 :: Color) -> Number:
-  cases (Color) c1:
-    | color(rA, gA, bA, aA) =>
-      cases (Color) c2:
-        | color(rB, gB, bB, aB) =>
-          num-abs(rA - rB) + num-abs(gA - gB) + num-abs(bA - bB) + num-abs((aA - aB) * 255)
-      end
-  end
-end
-
 fun images-difference(img1 :: Image, img2 :: Image) -> Either<String, Number>:
-  w1 = num-round(image-width(img1))
-  h1 = num-round(image-height(img1))
-  w2 = num-round(image-width(img2))
-  h2 = num-round(image-height(img2))
-  if (w1 <> w2) or (h1 <> h2):
-    left("Images have different dimensions")
-  else if equal-now(img1, img2) or (w1 <= 0) or (h1 <= 0):
-    right(0)
+  res = prim-host-images-difference(img1, img2)
+  if res.{0}:
+    right(res.{2})
   else:
-    area = w1 * h1
-    stride = if area <= 256: 1 else: num-max(1, num-ceiling(num-sqrt(area / 144))) end
-    fun loop-y(py :: Number, acc :: Number) -> Number:
-      if py >= h1:
-        acc
-      else:
-        fun loop-x(px :: Number, row-acc :: Number) -> Number:
-          if px >= w1:
-            row-acc
-          else:
-            d = pixel-color-diff(sample-image-pixel(img1, px, py), sample-image-pixel(img2, px, py))
-            loop-x(px + stride, row-acc + d)
-          end
-        end
-        loop-y(py + stride, loop-x(0, acc))
-      end
-    end
-    right(loop-y(0, 0))
+    left(res.{1})
   end
 end
 
 fun images-equal(img1 :: Image, img2 :: Image) -> Boolean:
-  w1 = num-round(image-width(img1))
-  h1 = num-round(image-height(img1))
-  w2 = num-round(image-width(img2))
-  h2 = num-round(image-height(img2))
-  if (w1 <> w2) or (h1 <> h2):
-    false
-  else if (w1 <= 0) or (h1 <= 0):
-    true
-  else:
-    equal-now(img1, img2)
-  end
+  prim-host-images-equal(img1, img2)
 end
 
 fun image-url(url :: String) -> Image:
@@ -1339,6 +1394,8 @@ fun image-url(url :: String) -> Image:
   h = res.{1}
   img-bitmap(w, h, w / 2, h / 2, res.{2})
 end
+
+bitmap-url = image-url
 
 fun image-file(path :: String) -> Image:
   res = prim-host-image-file(path)

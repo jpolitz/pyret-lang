@@ -604,11 +604,14 @@ function collectMuCandidatesFromSelf(selfTy: Ty): Extract<Ty, { tag: 'mu' }>[] {
   return out;
 }
 
-export function validSelfCheck(recTy: Ty, selfTy: Ty): boolean {
-  if (isSubtype(recTy, selfTy)) return true;
+export const SUBTYPE_CHECK_FUEL = 512;
+
+export function validSelfCheck(recTy: Ty, selfTy: Ty, fuel: number = SUBTYPE_CHECK_FUEL): boolean {
+  if (fuel <= 0) return false;
+  if (isSubtype(recTy, selfTy, fuel)) return true;
   const mus = collectMuCandidatesFromSelf(selfTy);
   for (const m of mus) {
-    if (isSubtype(m, selfTy) && isSubtype(recTy, substTy0(m, m.body))) {
+    if (isSubtype(m, selfTy, fuel) && isSubtype(recTy, substTy0(m, m.body), fuel)) {
       return true;
     }
   }
@@ -619,12 +622,14 @@ function checkFieldSubtypeWithMethErase(
   ownerRecTy: Ty,
   sFieldTy: Ty,
   tFieldTy: Ty,
-  allowMethErase: boolean
+  allowMethErase: boolean,
+  fuel: number = SUBTYPE_CHECK_FUEL
 ): boolean {
-  if (isSubtype(sFieldTy, tFieldTy)) return true;
+  if (fuel <= 0) return false;
+  if (isSubtype(sFieldTy, tFieldTy, fuel)) return true;
   if (allowMethErase && sFieldTy.tag === 'meth') {
-    if (validSelfCheck(ownerRecTy, sFieldTy.selfTy)) {
-      return isSubtype(tyArrow(sFieldTy.params, sFieldTy.ret), tFieldTy);
+    if (validSelfCheck(ownerRecTy, sFieldTy.selfTy, fuel)) {
+      return isSubtype(tyArrow(sFieldTy.params, sFieldTy.ret), tFieldTy, fuel);
     }
   }
   return false;
@@ -634,8 +639,10 @@ export function isSchemaSubtype(
   s1: Schema,
   s2: Schema,
   allowWidthForget: boolean = false,
-  ownerRecTy?: Ty
+  ownerRecTy?: Ty,
+  fuel: number = SUBTYPE_CHECK_FUEL
 ): boolean {
+  if (fuel <= 0) return false;
   if (schemaEq(s1, s2)) return true;
   if (s2.ordered && !s1.ordered) return false;
 
@@ -644,12 +651,12 @@ export function isSchemaSubtype(
     for (let i = 0; i < s2.entries.length; i++) {
       if (!colKeyEq(s1.entries[i].key, s2.entries[i].key)) return false;
       const ok = ownerRecTy
-        ? checkFieldSubtypeWithMethErase(ownerRecTy, s1.entries[i].ty, s2.entries[i].ty, true)
-        : isSubtype(s1.entries[i].ty, s2.entries[i].ty);
+        ? checkFieldSubtypeWithMethErase(ownerRecTy, s1.entries[i].ty, s2.entries[i].ty, true, fuel)
+        : isSubtype(s1.entries[i].ty, s2.entries[i].ty, fuel);
       if (!ok) return false;
     }
     const extraEntries = s1.entries.slice(s2.entries.length);
-    return checkSchemaTailSub(extraEntries, s1.tail, s2.tail, allowWidthForget);
+    return checkSchemaTailSub(extraEntries, s1.tail, s2.tail, allowWidthForget, fuel);
   }
 
   const matchedS1 = new Uint8Array(s1.entries.length);
@@ -664,8 +671,8 @@ export function isSchemaSubtype(
     if (foundIdx < 0) return false;
     matchedS1[foundIdx] = 1;
     const ok = ownerRecTy
-      ? checkFieldSubtypeWithMethErase(ownerRecTy, s1.entries[foundIdx].ty, e2.ty, true)
-      : isSubtype(s1.entries[foundIdx].ty, e2.ty);
+      ? checkFieldSubtypeWithMethErase(ownerRecTy, s1.entries[foundIdx].ty, e2.ty, true, fuel)
+      : isSubtype(s1.entries[foundIdx].ty, e2.ty, fuel);
     if (!ok) return false;
   }
 
@@ -674,14 +681,15 @@ export function isSchemaSubtype(
     if (!matchedS1[i]) unmatchedS1.push(s1.entries[i]);
   }
 
-  return checkSchemaTailSub(unmatchedS1, s1.tail, s2.tail, allowWidthForget);
+  return checkSchemaTailSub(unmatchedS1, s1.tail, s2.tail, allowWidthForget, fuel);
 }
 
 function checkSchemaTailSub(
   extraS1: readonly SchemaEntry[],
   t1: RowTail,
   t2: RowTail,
-  allowWidthForget: boolean
+  allowWidthForget: boolean,
+  fuel: number = SUBTYPE_CHECK_FUEL
 ): boolean {
   if (t2.tag === 'closed') {
     if (allowWidthForget) return true;
@@ -691,10 +699,10 @@ function checkSchemaTailSub(
     return extraS1.length === 0 && t1.tag === 'rvar' && t1.idx === t2.idx;
   }
   for (const ex of extraS1) {
-    if (!isSubtype(ex.ty, t2.ty)) return false;
+    if (!isSubtype(ex.ty, t2.ty, fuel)) return false;
   }
   if (t1.tag === 'closed') return true;
-  if (t1.tag === 'slush') return isSubtype(t1.ty, t2.ty);
+  if (t1.tag === 'slush') return isSubtype(t1.ty, t2.ty, fuel);
   return t2.ty.tag === 'top';
 }
 
@@ -706,15 +714,17 @@ export function recordFieldsToSchema(fields: readonly RecordFieldTy[]): Schema {
   };
 }
 
-export function isSubtype(s: Ty, t: Ty): boolean {
+export function isSubtype(s: Ty, t: Ty, fuel: number = SUBTYPE_CHECK_FUEL): boolean {
+  if (fuel <= 0) return false;
+  const nextFuel = fuel - 1;
   if (tyEq(s, t)) return true;
   if (s.tag === 'bot') return true;
   if (s.tag === 'union') {
-    return isSubtype(s.left, t) && isSubtype(s.right, t);
+    return isSubtype(s.left, t, nextFuel) && isSubtype(s.right, t, nextFuel);
   }
   if (t.tag === 'top') return true;
   if (t.tag === 'union') {
-    return isSubtype(s, t.left) || isSubtype(s, t.right);
+    return isSubtype(s, t.left, nextFuel) || isSubtype(s, t.right, nextFuel);
   }
   if (s.tag === 'sing-str') {
     if (t.tag === 'str') return true;
@@ -727,26 +737,26 @@ export function isSubtype(s: Ty, t: Ty): boolean {
   if (s.tag === 'arrow' && t.tag === 'arrow') {
     if (s.params.length !== t.params.length) return false;
     for (let i = 0; i < s.params.length; i++) {
-      if (!isSubtype(t.params[i], s.params[i])) return false;
+      if (!isSubtype(t.params[i], s.params[i], nextFuel)) return false;
     }
-    return isSubtype(s.ret, t.ret);
+    return isSubtype(s.ret, t.ret, nextFuel);
   }
   if (s.tag === 'meth' && t.tag === 'meth') {
     if (s.params.length !== t.params.length) return false;
-    if (!isSubtype(t.selfTy, s.selfTy)) return false;
+    if (!isSubtype(t.selfTy, s.selfTy, nextFuel)) return false;
     for (let i = 0; i < s.params.length; i++) {
-      if (!isSubtype(t.params[i], s.params[i])) return false;
+      if (!isSubtype(t.params[i], s.params[i], nextFuel)) return false;
     }
-    return isSubtype(s.ret, t.ret);
+    return isSubtype(s.ret, t.ret, nextFuel);
   }
   if (s.tag === 'forall' && t.tag === 'forall') {
-    return isSubtype(s.body, t.body);
+    return isSubtype(s.body, t.body, nextFuel);
   }
   if (s.tag === 'forall-key' && t.tag === 'forall-key') {
-    return colKeyListEq(s.avoid, t.avoid) && isSubtype(s.body, t.body);
+    return colKeyListEq(s.avoid, t.avoid) && isSubtype(s.body, t.body, nextFuel);
   }
   if (s.tag === 'forall-row' && t.tag === 'forall-row') {
-    return colKeyListEq(s.avoid, t.avoid) && isSubtype(s.body, t.body);
+    return colKeyListEq(s.avoid, t.avoid) && isSubtype(s.body, t.body, nextFuel);
   }
   if (s.tag === 'mu' && t.tag === 'mu') {
     return tyEq(s.body, t.body);
@@ -754,7 +764,7 @@ export function isSubtype(s: Ty, t: Ty): boolean {
   if (s.tag === 'tuple' && t.tag === 'tuple') {
     if (s.elems.length !== t.elems.length) return false;
     for (let i = 0; i < s.elems.length; i++) {
-      if (!isSubtype(s.elems[i], t.elems[i])) return false;
+      if (!isSubtype(s.elems[i], t.elems[i], nextFuel)) return false;
     }
     return true;
   }
@@ -762,37 +772,37 @@ export function isSubtype(s: Ty, t: Ty): boolean {
     for (const tf of t.fields) {
       const sf = lookupRecordField(s.fields, tf.name);
       if (sf === undefined) return false;
-      if (!checkFieldSubtypeWithMethErase(s, sf, tf.ty, true)) return false;
+      if (!checkFieldSubtypeWithMethErase(s, sf, tf.ty, true, nextFuel)) return false;
     }
     return true;
   }
   if (s.tag === 'record' && t.tag === 'open-rec') {
     const okEntries = t.schema.entries.every((e) => noSurfaceMeth(e.ty));
     if (!okEntries) return false;
-    return isSchemaSubtype(recordFieldsToSchema(s.fields), { ...t.schema, ordered: false }, true, s);
+    return isSchemaSubtype(recordFieldsToSchema(s.fields), { ...t.schema, ordered: false }, true, s, nextFuel);
   }
   if (s.tag === 'open-rec' && t.tag === 'record') {
     const okEntries = s.schema.entries.every((e) => noSurfaceMeth(e.ty));
     if (!okEntries) return false;
-    return isSchemaSubtype({ ...s.schema, ordered: false }, recordFieldsToSchema(t.fields), true, s);
+    return isSchemaSubtype({ ...s.schema, ordered: false }, recordFieldsToSchema(t.fields), true, s, nextFuel);
   }
   if (s.tag === 'open-rec' && t.tag === 'open-rec') {
     if (!s.schema.entries.every((e) => noSurfaceMeth(e.ty)) || !t.schema.entries.every((e) => noSurfaceMeth(e.ty))) {
       return false;
     }
-    return isSchemaSubtype({ ...s.schema, ordered: false }, { ...t.schema, ordered: false }, true, s);
+    return isSchemaSubtype({ ...s.schema, ordered: false }, { ...t.schema, ordered: false }, true, s, nextFuel);
   }
   if (s.tag === 'table' && t.tag === 'table') {
-    return isSchemaSubtype(s.schema, t.schema, false);
+    return isSchemaSubtype(s.schema, t.schema, false, undefined, nextFuel);
   }
   if (s.tag === 'row' && t.tag === 'row') {
-    return isSchemaSubtype({ ...s.schema, ordered: false }, { ...t.schema, ordered: false }, false);
+    return isSchemaSubtype({ ...s.schema, ordered: false }, { ...t.schema, ordered: false }, false, undefined, nextFuel);
   }
   if (s.tag === 'ref' && t.tag === 'ref') {
-    return isSubtype(s.ty, t.ty) && isSubtype(t.ty, s.ty);
+    return isSubtype(s.ty, t.ty, nextFuel) && isSubtype(t.ty, s.ty, nextFuel);
   }
   if (s.tag === 'raw-array' && t.tag === 'raw-array') {
-    return isSubtype(s.ty, t.ty) && isSubtype(t.ty, s.ty);
+    return isSubtype(s.ty, t.ty, nextFuel) && isSubtype(t.ty, s.ty, nextFuel);
   }
   if (s.tag === 'data' && t.tag === 'data') {
     if (s.adtId !== t.adtId || s.args.length !== t.args.length) return false;
@@ -802,13 +812,13 @@ export function isSubtype(s: Ty, t: Ty): boolean {
       if (sa.variance !== ta.variance) return false;
       switch (sa.variance) {
         case 'cov':
-          if (!isSubtype(sa.ty, ta.ty)) return false;
+          if (!isSubtype(sa.ty, ta.ty, nextFuel)) return false;
           break;
         case 'contra':
-          if (!isSubtype(ta.ty, sa.ty)) return false;
+          if (!isSubtype(ta.ty, sa.ty, nextFuel)) return false;
           break;
         case 'inv':
-          if (!isSubtype(sa.ty, ta.ty) || !isSubtype(ta.ty, sa.ty)) return false;
+          if (!isSubtype(sa.ty, ta.ty, nextFuel) || !isSubtype(ta.ty, sa.ty, nextFuel)) return false;
           break;
         case 'bivar':
           break;
@@ -819,71 +829,281 @@ export function isSubtype(s: Ty, t: Ty): boolean {
   return false;
 }
 
-function formatColKey(k: ColKey): string {
-  if (k.tag === 'lit') {
-    return /^[A-Za-z_][A-Za-z0-9_-]*$/.test(k.name) ? k.name : JSON.stringify(k.name);
-  }
-  return `[K${k.idx}]`;
+export interface FormatSurfaceTyOptions {
+  readonly multiline?: boolean;
+  readonly maxWidth?: number;
+  readonly botAsWildcard?: boolean;
 }
 
-function formatSchema(s: Schema, adts?: readonly Pick<AdtDecl, 'name'>[]): string {
-  const es = s.entries.map((e) => `${formatColKey(e.key)} :: ${formatTy(e.ty, adts)}`).join(', ');
-  let tailStr = '';
-  if (s.tail.tag === 'slush') {
-    tailStr = s.tail.ty.tag === 'top' ? ' | ...Any' : ` | ...${formatTy(s.tail.ty, adts)}`;
-  } else if (s.tail.tag === 'rvar') {
-    tailStr = ` | R${s.tail.idx}`;
+interface TyFormatStacks {
+  readonly ty: readonly string[];
+  readonly key: readonly string[];
+  readonly row: readonly string[];
+}
+
+const TY_PARAM_LETTERS = [
+  'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'M', 'N',
+  'P', 'Q', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
+];
+
+function pickFreshName(base: string, used: ReadonlySet<string>): string {
+  if (!used.has(base)) return base;
+  let n = 2;
+  while (used.has(`${base}${n}`)) n++;
+  return `${base}${n}`;
+}
+
+function tyMentionsTVarAt(t: Ty, targetIdx: number): boolean {
+  switch (t.tag) {
+    case 'num':
+    case 'str':
+    case 'sing-str':
+    case 'bool':
+    case 'nothing':
+    case 'top':
+    case 'bot':
+      return false;
+    case 'tvar':
+      return t.idx === targetIdx;
+    case 'arrow':
+      return t.params.some((p) => tyMentionsTVarAt(p, targetIdx)) || tyMentionsTVarAt(t.ret, targetIdx);
+    case 'meth':
+      return (
+        tyMentionsTVarAt(t.selfTy, targetIdx) ||
+        t.params.some((p) => tyMentionsTVarAt(p, targetIdx)) ||
+        tyMentionsTVarAt(t.ret, targetIdx)
+      );
+    case 'forall':
+    case 'mu':
+      return tyMentionsTVarAt(t.body, targetIdx + 1);
+    case 'forall-key':
+    case 'forall-row':
+      return tyMentionsTVarAt(t.body, targetIdx);
+    case 'tuple':
+      return t.elems.some((e) => tyMentionsTVarAt(e, targetIdx));
+    case 'record':
+      return t.fields.some((f) => tyMentionsTVarAt(f.ty, targetIdx));
+    case 'open-rec':
+    case 'table':
+    case 'row':
+      return (
+        t.schema.entries.some((e) => tyMentionsTVarAt(e.ty, targetIdx)) ||
+        (t.schema.tail.tag === 'slush' && tyMentionsTVarAt(t.schema.tail.ty, targetIdx))
+      );
+    case 'ref':
+    case 'raw-array':
+      return tyMentionsTVarAt(t.ty, targetIdx);
+    case 'data':
+      return t.args.some((a) => tyMentionsTVarAt(a.ty, targetIdx));
+    case 'union':
+      return tyMentionsTVarAt(t.left, targetIdx) || tyMentionsTVarAt(t.right, targetIdx);
   }
-  if (es.length === 0 && tailStr.startsWith(' | ')) {
-    return `{ | ${tailStr.slice(3)} }`;
+}
+
+function collectUnionBranches(t: Ty, out: Ty[]): void {
+  if (t.tag === 'union') {
+    collectUnionBranches(t.left, out);
+    collectUnionBranches(t.right, out);
+  } else {
+    out.push(t);
   }
-  return `{ ${es}${tailStr} }`;
+}
+
+function formatColKeyWithStacks(k: ColKey, stacks: TyFormatStacks): string {
+  if (k.tag === 'lit') {
+    if (k.name.startsWith('$__sp_k')) return '_';
+    return /^[A-Za-z_][A-Za-z0-9_-]*$/.test(k.name) ? k.name : JSON.stringify(k.name);
+  }
+  const pos = stacks.key.length - 1 - k.idx;
+  const nm = pos >= 0 && pos < stacks.key.length ? stacks.key[pos] : `K${k.idx}`;
+  return `[${nm}]`;
+}
+
+function formatRecordKeyName(name: string): string {
+  return /^[A-Za-z_][A-Za-z0-9_-]*$/.test(name) ? name : JSON.stringify(name);
+}
+
+export function formatSurfaceTy(
+  t0: Ty,
+  adts?: readonly Pick<AdtDecl, 'name'>[],
+  opts?: FormatSurfaceTyOptions
+): string {
+  const multiline = Boolean(opts?.multiline);
+  const maxWidth = opts?.maxWidth ?? 76;
+  const botLabel = opts?.botAsWildcard ? '_' : 'Bot';
+
+  function fmt(t: Ty, stacks: TyFormatStacks, indent: number, inRecordField: boolean): string {
+    if (t.tag === 'forall' || t.tag === 'forall-key' || t.tag === 'forall-row') {
+      const used = new Set<string>([...stacks.ty, ...stacks.key, ...stacks.row]);
+      const kinds: ('ty' | 'key' | 'row')[] = [];
+      let cur: Ty = t;
+      while (cur.tag === 'forall' || cur.tag === 'forall-key' || cur.tag === 'forall-row') {
+        kinds.push(cur.tag === 'forall' ? 'ty' : cur.tag === 'forall-key' ? 'key' : 'row');
+        cur = cur.body;
+      }
+      const totalKeys = kinds.filter((k) => k === 'key').length;
+      const totalRows = kinds.filter((k) => k === 'row').length;
+      const nextTy = [...stacks.ty];
+      const nextKey = [...stacks.key];
+      const nextRow = [...stacks.row];
+      const headerNames: string[] = [];
+      let tyOrd = 0;
+      let keyOrd = 0;
+      let rowOrd = 0;
+      for (const k of kinds) {
+        let nm: string;
+        if (k === 'ty') {
+          const base = tyOrd < TY_PARAM_LETTERS.length ? TY_PARAM_LETTERS[tyOrd] : `T${tyOrd - TY_PARAM_LETTERS.length + 1}`;
+          tyOrd++;
+          nm = pickFreshName(base, used);
+          nextTy.push(nm);
+        } else if (k === 'key') {
+          keyOrd++;
+          const base = totalKeys === 1 && !used.has('K') ? 'K' : `K${keyOrd}`;
+          nm = pickFreshName(base, used);
+          nextKey.push(nm);
+        } else {
+          rowOrd++;
+          const base = totalRows === 1 && !used.has('R') ? 'R' : `R${rowOrd}`;
+          nm = pickFreshName(base, used);
+          nextRow.push(nm);
+        }
+        used.add(nm);
+        headerNames.push(nm);
+      }
+      const bodyStr = fmt(cur, { ty: nextTy, key: nextKey, row: nextRow }, indent, false);
+      return `<${headerNames.join(', ')}>${bodyStr}`;
+    }
+
+    switch (t.tag) {
+      case 'num': return 'Number';
+      case 'str': return 'String';
+      case 'sing-str': {
+        if (t.key.tag === 'lit') {
+          return t.key.name.startsWith('$__sp_k') ? 'String' : JSON.stringify(t.key.name);
+        }
+        const pos = stacks.key.length - 1 - t.key.idx;
+        return pos >= 0 && pos < stacks.key.length ? stacks.key[pos] : `K${t.key.idx}`;
+      }
+      case 'bool': return 'Boolean';
+      case 'nothing': return 'Nothing';
+      case 'top': return 'Any';
+      case 'bot': return botLabel;
+      case 'tvar': {
+        const pos = stacks.ty.length - 1 - t.idx;
+        return pos >= 0 && pos < stacks.ty.length ? stacks.ty[pos] : `'T${t.idx}`;
+      }
+      case 'arrow':
+        return `(${t.params.map((p) => fmt(p, stacks, indent, false)).join(', ')} -> ${fmt(t.ret, stacks, indent, false)})`;
+      case 'meth': {
+        if (inRecordField) {
+          const ps = t.params.map((p) => fmt(p, stacks, indent, false));
+          const head = ps.length > 0 ? `self, ${ps.join(', ')}` : 'self';
+          return `method(${head} -> ${fmt(t.ret, stacks, indent, false)})`;
+        }
+        return `method(${[t.selfTy, ...t.params].map((p) => fmt(p, stacks, indent, false)).join(', ')} -> ${fmt(t.ret, stacks, indent, false)})`;
+      }
+      case 'mu': {
+        const used = new Set<string>([...stacks.ty, ...stacks.key, ...stacks.row]);
+        const mentionsSelf = tyMentionsTVarAt(t.body, 0);
+        const selfName = mentionsSelf ? pickFreshName('Self', used) : '_';
+        return fmt(t.body, { ty: [...stacks.ty, selfName], key: stacks.key, row: stacks.row }, indent, false);
+      }
+      case 'tuple':
+        return `{${t.elems.map((e) => fmt(e, stacks, indent, false)).join('; ')}}`;
+      case 'record': {
+        if (t.fields.length === 0) return '{}';
+        const singleItems = t.fields.map(
+          (f) => `${formatRecordKeyName(f.name)} :: ${fmt(f.ty, stacks, indent, true)}`
+        );
+        const single = `{ ${singleItems.join(', ')} }`;
+        if (!multiline || t.fields.length < 2 || (indent + single.length <= maxWidth && !single.includes('\n'))) {
+          return single;
+        }
+        const pad = ' '.repeat(indent + 2);
+        const closePad = ' '.repeat(indent);
+        const multiItems = t.fields.map(
+          (f) => `${pad}${formatRecordKeyName(f.name)} :: ${fmt(f.ty, stacks, indent + 2, true)}`
+        );
+        return `{\n${multiItems.join(',\n')}\n${closePad}}`;
+      }
+      case 'open-rec':
+        return fmtSchema(t.schema, stacks, indent, '');
+      case 'table': {
+        const ctor = t.schema.ordered ? 'OrderedTable' : 'Table';
+        return fmtSchema(t.schema, stacks, indent, ctor);
+      }
+      case 'row':
+        return fmtSchema(t.schema, stacks, indent, 'Row');
+      case 'ref':
+        return `Ref<${fmt(t.ty, stacks, indent, false)}>`;
+      case 'raw-array':
+        return `RawArray<${fmt(t.ty, stacks, indent, false)}>`;
+      case 'data': {
+        const name = adts && adts[t.adtId] ? adts[t.adtId].name : `ADT#${t.adtId}`;
+        if (t.args.length === 0) return name;
+        return `${name}<${t.args.map((a) => fmt(a.ty, stacks, indent, false)).join(', ')}>`;
+      }
+      case 'union': {
+        const leaves: Ty[] = [];
+        collectUnionBranches(t, leaves);
+        const formattedLeaves: string[] = [];
+        for (const lf of leaves) {
+          const s = fmt(lf, stacks, indent, false);
+          if (!formattedLeaves.includes(s)) formattedLeaves.push(s);
+        }
+        if (formattedLeaves.length === 1) return formattedLeaves[0];
+        return `Union<${formattedLeaves.join(', ')}>`;
+      }
+    }
+  }
+
+  function fmtSchema(s: Schema, stacks: TyFormatStacks, indent: number, wrapperCtor: string): string {
+    const visibleEntries = s.entries.filter(
+      (e) => !(e.key.tag === 'lit' && e.key.name.startsWith('$__sp_k'))
+    );
+    let tailStr = '';
+    if (s.tail.tag === 'slush') {
+      tailStr = s.tail.ty.tag === 'top' ? ' | ...Any' : ` | ...${fmt(s.tail.ty, stacks, indent, false)}`;
+    } else if (s.tail.tag === 'rvar') {
+      const pos = stacks.row.length - 1 - s.tail.idx;
+      const rNm = pos >= 0 && pos < stacks.row.length ? stacks.row[pos] : `R${s.tail.idx}`;
+      tailStr = ` | ${rNm}`;
+    }
+
+    const wrap = (inner: string): string => (wrapperCtor ? `${wrapperCtor}<${inner}>` : inner);
+
+    if (visibleEntries.length === 0) {
+      if (tailStr.startsWith(' | ')) {
+        return wrap(`{ | ${tailStr.slice(3)} }`);
+      }
+      return wrap('{}');
+    }
+
+    const singleEntries = visibleEntries.map(
+      (e) => `${formatColKeyWithStacks(e.key, stacks)} :: ${fmt(e.ty, stacks, indent, false)}`
+    );
+    const singleInner = `{ ${singleEntries.join(', ')}${tailStr} }`;
+    const singleFull = wrap(singleInner);
+    if (!multiline || (visibleEntries.length < 2 && !singleInner.includes('\n')) || (indent + singleFull.length <= maxWidth && !singleFull.includes('\n'))) {
+      return singleFull;
+    }
+
+    const pad = ' '.repeat(indent + 2);
+    const closePad = ' '.repeat(indent);
+    const multiEntries = visibleEntries.map(
+      (e) => `${pad}${formatColKeyWithStacks(e.key, stacks)} :: ${fmt(e.ty, stacks, indent + 2, false)}`
+    );
+    const tailLine = tailStr.startsWith(' | ') ? `\n${pad}| ${tailStr.slice(3)}` : '';
+    const multiInner = `{\n${multiEntries.join(',\n')}${tailLine}\n${closePad}}`;
+    return wrap(multiInner);
+  }
+
+  return fmt(t0, { ty: [], key: [], row: [] }, 0, false);
 }
 
 export function formatTy(t: Ty, adts?: readonly Pick<AdtDecl, 'name'>[]): string {
-  switch (t.tag) {
-    case 'num': return 'Number';
-    case 'str': return 'String';
-    case 'sing-str': return t.key.tag === 'lit' ? JSON.stringify(t.key.name) : `SingStr(K${t.key.idx})`;
-    case 'bool': return 'Boolean';
-    case 'nothing': return 'Nothing';
-    case 'top': return 'Any';
-    case 'bot': return 'Bot';
-    case 'tvar': return `'T${t.idx}`;
-    case 'arrow':
-      return `(${t.params.map((p) => formatTy(p, adts)).join(', ')} -> ${formatTy(t.ret, adts)})`;
-    case 'meth':
-      return `method(${[t.selfTy, ...t.params].map((p) => formatTy(p, adts)).join(', ')} -> ${formatTy(t.ret, adts)})`;
-    case 'forall':
-      return `forall. ${formatTy(t.body, adts)}`;
-    case 'forall-key':
-      return `forall-key. ${formatTy(t.body, adts)}`;
-    case 'forall-row':
-      return `forall-row. ${formatTy(t.body, adts)}`;
-    case 'mu':
-      return `rec. ${formatTy(t.body, adts)}`;
-    case 'tuple':
-      return `{${t.elems.map((e) => formatTy(e, adts)).join('; ')}}`;
-    case 'record':
-      return `{${t.fields.map((f) => `${f.name}: ${formatTy(f.ty, adts)}`).join(', ')}}`;
-    case 'open-rec':
-      return formatSchema(t.schema, adts);
-    case 'table':
-      return `${t.schema.ordered ? 'OrderedTable' : 'Table'}<${formatSchema(t.schema, adts)}>`;
-    case 'row':
-      return `Row<${formatSchema(t.schema, adts)}>`;
-    case 'ref':
-      return `Ref<${formatTy(t.ty, adts)}>`;
-    case 'raw-array':
-      return `RawArray<${formatTy(t.ty, adts)}>`;
-    case 'data': {
-      const name = adts && adts[t.adtId] ? adts[t.adtId].name : `ADT#${t.adtId}`;
-      if (t.args.length === 0) return name;
-      return `${name}<${t.args.map((a) => formatTy(a.ty, adts)).join(', ')}>`;
-    }
-    case 'union':
-      return `Union<${formatTy(t.left, adts)}, ${formatTy(t.right, adts)}>`;
-  }
+  return formatSurfaceTy(t, adts);
 }
 
 export function checkVariance(pos: boolean, v: Variance, idx: number, t: Ty): boolean {

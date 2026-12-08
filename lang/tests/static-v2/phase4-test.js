@@ -81,8 +81,8 @@ const POSITIVE_6WAY_CASES = [
     'import image as I\nimport color as C\nblock:\n  c = I.circle(10, "solid", C.red)\n  r = I.rectangle(30, 15, "outline", C.blue)\n  comp = I.above(I.beside(c, r), I.empty-scene(50, 20))\n  bmp = I.color-list-to-bitmap([list: C.red, C.green, C.blue, C.black], 2, 2)\n  px = I.image-to-color-list(bmp)\n  {I.is-image(comp); I.image-width(c); I.image-width(comp); I.image-height(comp); px.length(); px.get(0) == C.red}\nend',
   ],
   [
-    'charts-pure-series-and-render-image',
-    'import charts as CH\nimport image as I\nblock:\n  bar = CH.from-list.bar-chart([list: "A", "B", "C"], [list: 10, 25, 15])\n  win = CH.render-chart(bar).title("Quarterly")\n  img = win.get-image()\n  {I.is-image(img); I.image-width(img) > 0; I.image-height(img) > 0}\nend',
+    'charts-pure-series-and-window',
+    'import charts as CH\nblock:\n  bar = CH.from-list.bar-chart([list: "A", "B", "C"], [list: 10, 25, 15]).sort()\n  win = CH.render-chart(bar).title("Quarterly").width(600).height(400)\n  {CH.is-DataSeries(bar); CH.is-ChartWindow(win); to-string(win._output())}\nend',
   ],
   [
     'reactor-pure-react-and-simulate-trace',
@@ -111,6 +111,67 @@ const POSITIVE_6WAY_CASES = [
   [
     'rt2-w3-num-log-bigint-gt-1e308',
     'num-log(num-expt(2, 1025))',
+  ],
+  [
+    'rt2-fix-runtime-method-self-store-ref-arr-table-ops',
+    [
+      'use context static-pyret',
+      'block:',
+      '  var count :: Number = 5',
+      '  arr = [raw-array: 10, 20]',
+      '  o = {',
+      '    arr: arr,',
+      '    method bump(self) -> Number:',
+      '      raw-array-get(self.arr, 0) + count',
+      '    end',
+      '  }',
+      '  t0 = table: item row: o end',
+      '  t1 = t0.select-columns([list: "item"])',
+      '  t2 = t1.transform-column("item", lam(x): x end)',
+      '  { t2.row-n(0)["item"].bump(); t1.empty().length() }',
+      'end',
+    ].join('\n'),
+  ],
+  [
+    'rt2-fix-nested-closed-open-rec-subtyping-and-deep-fuel',
+    [
+      'use context static-pyret',
+      'fun take-nested<R>(x :: { inner :: { a :: Number | R } }) -> { inner :: { a :: Number } }:',
+      '  x',
+      'end',
+      'v = take-nested({ inner: { a: 42, b: "extra", method m(self): self.a end } })',
+      'd = { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: 7 } } } } } } } } } } } } } } } } } }',
+      'v.inner.a + d.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a',
+    ].join('\n'),
+  ],
+  [
+    'rt2-fix-deferred-dot-and-mu-poly-meth-coercions',
+    [
+      'use context static-pyret',
+      'base = {',
+      '  n: 7,',
+      '  method me(self): self end,',
+      '  method tag<T>(self, x :: T) -> { Number; T }: { self.n; x } end',
+      '}',
+      'f = lam(o):',
+      '  r = o.tag("ok")',
+      '  _ = if true: o else: base end',
+      '  r',
+      'end',
+      'consume = lam(r :: { tag :: (String -> { Number; String }) }):',
+      '  r.tag("coerced")',
+      'end',
+      'fun mk<T>(x :: T):',
+      '  { val: x, method clone(self): self end, method get(self) -> T: self.val end }',
+      'end',
+      'block:',
+      '  var slot = mk(1)',
+      '  slot := mk(9)',
+      '  box = { base: 10, method _plus<T>(self, other :: T) -> { Number; T }: { self.base; other } end }',
+      '  u = if true: { a: 1, method id<T>(self, x :: T) -> T: x end } else: { b: "two", method id<T>(self, x :: T) -> T: x end } end',
+      '  { f(base).{0}; consume(base).{1}; slot.clone().get(); (box + "hi").{1}; u.id(33) }',
+      'end',
+    ].join('\n'),
   ],
 ];
 
@@ -206,6 +267,21 @@ const NEGATIVE_STATIC_CASES = [
   [
     'rt2-w2-bare-method-in-raw-array',
     'block:\n  arr = [raw-array: method(self :: { x :: Number }) -> Number: self.x end]\n  arr\nend',
+  ],
+  [
+    'rt2-fix-neg-sextend-imu-obj-incompat-self-no-stackoverflow',
+    [
+      'use context static-pyret',
+      'base = {',
+      '  n: 5,',
+      '  method self-ref(self): self end,',
+      '  method f(self, x :: Number) -> Number: x + self.n end',
+      '}',
+      'ext = base.{',
+      '  method f<T>(self, x :: T) -> { Number; T }: { self.n; x } end',
+      '}',
+      'ext.f("abc")',
+    ].join('\n'),
   ],
 ];
 
@@ -413,6 +489,37 @@ async function runHostIoTests(wasm, baseDir) {
     assert.equal(jsIo.outcome.status, 'val');
     assert.equal(jsIo.outcome.value.val, 'ans2:ans1:tail');
     assert.deepEqual(promptsSeen, ['Q2', 'Q1']);
+
+    const chartHostSrc = [
+      'import charts as CH',
+      'import image as I',
+      'block:',
+      '  bar = CH.from-list.bar-chart([list: "A", "B", "C"], [list: 10, 25, 15])',
+      '  win = CH.render-chart(bar).title("Quarterly")',
+      '  img = win.get-image()',
+      '  {I.is-image(img); I.image-width(img) == 800; I.image-height(img) == 600}',
+      'end',
+    ].join('\n');
+    const compiledChart = SP.compileStatic(chartHostSrc, {
+      uri: 'host-chart.arr',
+      baseDir,
+      skipLeanCheck: true,
+      session: new SP.StaticModuleSession(),
+    });
+    assert.equal(SP.checkProgramWasm(compiledChart.ir, wasm).ok, true);
+    assert.equal(SP.checkProgramCli(compiledChart.ir).ok, true);
+    const leanChart = SP.evalProgramWasm(compiledChart.ir, 300000, wasm);
+    const leanChartCli = SP.evalProgramCli(compiledChart.ir, 300000);
+    assert.equal(leanChart.kind, 'done');
+    assert.deepEqual(leanChart, leanChartCli);
+    assert.equal(leanChart.outcome.status, 'dyn-err');
+    assert.equal(leanChart.outcome.err, 'unmodeled-host');
+    const jsChartAsync = await SP.evalStaticProgramAsync(compiledChart.ir, { gasPerSlice: 5 }, compiledChart.js);
+    assert.equal(jsChartAsync.outcome.status, 'val');
+    assert.deepEqual(
+      jsChartAsync.outcome.value.elems.map((e) => e.val),
+      [true, true, true]
+    );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

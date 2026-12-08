@@ -2286,6 +2286,11 @@ inductive Sub : Ty → Ty → Prop where
       noSurfaceMethKeyFields s2.entries = true →
       SubSchema (s1.withOrdered false) (s2.withOrdered false) →
       Sub (.openRec s1) (.openRec s2)
+  | sub_open_closed {s1 es2 ord2} :
+      noSurfaceMethKeyFields s1.entries = true →
+      noSurfaceMethKeyFields es2 = true →
+      SubKeyLookup s1.entries es2 →
+      Sub (.openRec s1) (.openRec (.mk es2 .closed ord2))
   | sub_rec_to_open {fs s} :
       noSurfaceMethFields fs = true →
       noSurfaceMethKeyFields s.entries = true →
@@ -2454,6 +2459,7 @@ private theorem sub_preserves_arrowLike {t u : Ty} (h : Sub t u) :
     (fun _ _ h => by simp [canBeArrowLike] at h)
     (fun _ _ _ _ h => by simp [canBeArrowLike] at h)
     (fun _ _ _ _ h => by simp [canBeArrowLike] at h)
+    (fun _ _ _ _ h => by simp [canBeArrowLike] at h)
     (fun _ _ _ h => by simp [canBeArrowLike] at h)
     (fun _ ih ht => by simp [canBeArrowLike, ih ht])
     (fun _ ih ht => by simp [canBeArrowLike, ih ht])
@@ -2517,6 +2523,7 @@ private theorem sub_reflects_canReachMeth {t u : Ty} (h : Sub t u) :
     (fun _ _ h => by simp [canReachMeth] at h)
     (fun _ _ h => by simp [canReachMeth] at h)
     (fun _ _ h => by simp [canReachMeth] at h)
+    (fun _ _ _ _ h => by simp [canReachMeth] at h)
     (fun _ _ _ _ h => by simp [canReachMeth] at h)
     (fun _ _ _ _ h => by simp [canReachMeth] at h)
     (fun _ _ _ h => by simp [canReachMeth] at h)
@@ -3433,6 +3440,9 @@ theorem sub_to_subHead {t u : Ty} (h : Sub t u) : SubHead t u := by
     (fun hs _ => .sh_table hs)
     (fun hs _ => .sh_row hs)
     (fun hnm1 hnm2 hs _ => .sh_open (.sub_open hnm1 hnm2 hs) hnm1 hnm2 (subSchema_to_openSchemaSub hs))
+    (fun hnm1 hnm2 hkl _ =>
+      .sh_open (.sub_open_closed hnm1 hnm2 hkl) hnm1 hnm2
+        ⟨fun k2 t2 hlk2 => subKeyLookup_to_forall hkl k2 t2 (lookupColKey_mem hlk2), trivial⟩)
     (fun hnmf hnms hs _ =>
       .sh_rec_to_open (.sub_rec_to_open hnmf hnms hs) hnms (subSchema_lit_no_rvar hs) (subSchema_lit_lookup hs))
     (fun hnms hotr _ => .sh_open_to_rec (.sub_open_to_rec hnms hotr) hnms (subOpenToRec_to_forall hotr))
@@ -3662,6 +3672,14 @@ theorem sub_renameAll {t u : Ty} (h : Sub t u)
       have hnm2' : noSurfaceMethKeyFields (renameAllSchema ρT ρK ρR s2).entries = true := by
         cases s2; simp [renameAllSchema, Schema.entries, noSurfaceMethKeyFields_renameAll]; exact hnm2
       exact .sub_open hnm1' hnm2' hs')
+    (fun {s1 es2 _} hnm1 hnm2 _ ihkl ρT ρK ρR hi => by
+      have hnm1' : noSurfaceMethKeyFields (renameAllSchema ρT ρK ρR s1).entries = true := by
+        cases s1; simp [renameAllSchema, Schema.entries, noSurfaceMethKeyFields_renameAll]; exact hnm1
+      have hnm2' : noSurfaceMethKeyFields (renameAllKeyFields ρT ρK ρR es2) = true := by
+        rw [noSurfaceMethKeyFields_renameAll]; exact hnm2
+      have hkl' : SubKeyLookup (renameAllSchema ρT ρK ρR s1).entries (renameAllKeyFields ρT ρK ρR es2) := by
+        cases s1; exact ihkl ρT ρK ρR hi
+      exact .sub_open_closed hnm1' hnm2' hkl')
     (fun {fs s} hnmf hnms _ ihs ρT ρK ρR hi => by
       have hs' := ihs ρT ρK ρR hi
       simp only [renameAllSchema, renameAllRowTail, renameAllSchema_withOrdered,
@@ -5014,6 +5032,11 @@ inductive SepSub : List (List ColKey) → List (List ColKey) → Ty → Ty → P
       SepSchema ΓK ΓR s2 = true →
       SepSchemaSub ΓK ΓR (s1.withOrdered false) (s2.withOrdered false) →
       SepSub ΓK ΓR (.openRec s1) (.openRec s2)
+  | sep_open_closed {ΓK ΓR s1 es2 ord2} :
+      SepSchema ΓK ΓR s1 = true →
+      SepSchema ΓK ΓR (.mk es2 .closed ord2) = true →
+      SepKeyLookup ΓK ΓR s1.entries es2 →
+      SepSub ΓK ΓR (.openRec s1) (.openRec (.mk es2 .closed ord2))
   | sep_rec_to_open {ΓK ΓR fs es ord} :
       noSurfaceMethFields fs = true →
       SepTyFields ΓK ΓR fs = true →
@@ -5193,6 +5216,12 @@ theorem sepSub_to_sub {ΓK ΓR : List (List ColKey)} {t u : Ty} (h : SepSub ΓK 
       have hnm2 : noSurfaceMethKeyFields s2.entries = true := by
         cases s2; simp only [SepSchema, Bool.and_eq_true] at hs2; exact hs2.1.1.1.2
       exact .sub_open hnm1 hnm2 ihs)
+    (fun {_ _ s1 es2 _} hs1 hs2 _ ihkl => by
+      have hnm1 : noSurfaceMethKeyFields s1.entries = true := by
+        cases s1; simp only [SepSchema, Bool.and_eq_true] at hs1; exact hs1.1.1.1.2
+      have hnm2 : noSurfaceMethKeyFields es2 = true := by
+        simp only [SepSchema, Bool.and_eq_true] at hs2; exact hs2.1.1.1.2
+      exact .sub_open_closed hnm1 hnm2 ihkl)
     (fun {_ _ fs es _} hnmf _ hseps hpres _ ihkl => by
       have hnms : noSurfaceMethKeyFields es = true := by
         simp only [SepSchema, Bool.and_eq_true] at hseps; exact hseps.1.1.1.2
@@ -5277,6 +5306,7 @@ theorem sepSub_sepTy {ΓK ΓR : List (List ColKey)} {t u : Ty} (h : SepSub ΓK �
     (fun _ ihas => ihas)
     (fun hfs1 _ ihfs2 => ⟨hfs1, ihfs2⟩)
     (fun _ ihs => ihs)
+    (fun hs1 hs2 _ _ => ⟨hs1, hs2⟩)
     (fun hs1 hs2 _ _ => ⟨hs1, hs2⟩)
     (fun hs1 hs2 _ _ => ⟨hs1, hs2⟩)
     (fun _ hfs hseps _ _ _ => ⟨hfs, hseps⟩)
@@ -5372,6 +5402,11 @@ theorem sepSub_renameAll {ΓK ΓR ΓK' ΓR' : List (List ColKey)} {t u : Ty}
       have hs' := ihs _ _ ρT ρK ρR hv
       rw [renameAllSchema_withOrdered, renameAllSchema_withOrdered] at hs'
       exact .sep_open (sepSchema_renameAll hv hs1) (sepSchema_renameAll hv hs2) hs')
+    (fun {_ _ s1 es2 ord2} hs1 hs2 _ ihkl ΓK' ΓR' ρT ρK ρR hv => by
+      have hkl' : SepKeyLookup ΓK' ΓR' (renameAllSchema ρT ρK ρR s1).entries (renameAllKeyFields ρT ρK ρR es2) := by
+        cases s1; exact ihkl ΓK' ΓR' ρT ρK ρR hv
+      exact .sep_open_closed (sepSchema_renameAll hv hs1)
+        (sepSchema_renameAll (s := .mk es2 .closed ord2) hv hs2) hkl')
     (fun {_ _ fs es ord} hnmf hfs hseps hpres _ ihkl _ _ ρT ρK ρR hv => by
       have hnmf' : noSurfaceMethFields (renameAllFields ρT ρK ρR fs) = true := by
         rw [noSurfaceMethFields_renameAll]; exact hnmf
@@ -5738,6 +5773,26 @@ theorem sepSub_substAll {ΓK ΓR ΓK' ΓR' : List (List ColKey)} {t u : Ty}
       have hs' := ihs _ _ σT σK σR hv
       rw [substAllSchema_withOrdered, substAllSchema_withOrdered] at hs'
       exact .sep_open (sepSchema_substAll hv hs1) (sepSchema_substAll hv hs2) hs')
+    (fun {ΓK0 _ s1 es2 ord2} hs1 hs2 _ ihkl ΓK' ΓR' σT σK σR hv => by
+      cases s1 with
+      | mk es1 tl1 ord1 =>
+        have hpw : pairwiseKeyApart ΓK0 (es1.map Prod.fst) = true := by
+          simp only [SepSchema, Bool.and_eq_true] at hs1; exact hs1.1.1.1.1
+        have hs1' := sepSchema_substAll (s := .mk es1 tl1 ord1) hv hs1
+        have hs2' := sepSchema_substAll (s := .mk es2 .closed ord2) hv hs2
+        have h0 := ihkl hpw ΓK' ΓR' σT σK σR hv
+        cases tl1 with
+        | closed => exact .sep_open_closed hs1' hs2' h0
+        | slush _ => exact .sep_open_closed hs1' hs2' h0
+        | rvar r =>
+          cases hsr : σR r with
+          | mk res rtl rord =>
+            have hkl' : SepKeyLookup ΓK' ΓR'
+                (substAllSchema σT σK σR (.mk es1 (.rvar r) ord1)).entries
+                (substAllKeyFields σT σK σR es2) := by
+              simp [substAllSchema, hsr, Schema.entries]
+              exact sepKeyLookup_append_left h0
+            exact .sep_open_closed hs1' hs2' hkl')
     (fun {_ _ fs es ord} hnmf hfs hseps hpres _ ihkl _ _ σT σK σR hv => by
       have hT_nm : ∀ i, noSurfaceMeth (σT i) = true := fun i => (hv.2.1 i).2
       have hnmf' := noSurfaceMethFields_substAll σK σR hT_nm hnmf
@@ -7010,6 +7065,14 @@ def scSchema (sc : Ty → Ty → Bool) : Schema → Schema → Bool
     scKeyLookup sc es1 es2 && scSlushDropped sc es1 es2 u2 es1 && scTailSlush sc tl1 u2
   | .mk _ _ _, .mk _ _ false => false
 
+def extractLitFields? : List (ColKey × Ty) → Option (List (String × Ty))
+  | [] => some []
+  | (.lit k, t) :: rest =>
+    match extractLitFields? rest with
+    | some fs => some ((k, t) :: fs)
+    | none => none
+  | (.kvar _, _) :: _ => none
+
 def scStruct (sc : Ty → Ty → Bool) : Ty → Ty → Bool
   | .singStr _, .str => true
   | .arrow ps1 r1, .arrow ps2 r2 => scContra sc ps1 ps2 && sc r1 r2
@@ -7027,11 +7090,15 @@ def scStruct (sc : Ty → Ty → Bool) : Ty → Ty → Bool
   | .openRec s1, .openRec s2 =>
     !isSlushTail s1.tail && !isSlushTail s2.tail &&
     noSurfaceMethKeyFields s1.entries && noSurfaceMethKeyFields s2.entries &&
-    scSchema sc (s1.withOrdered false) (s2.withOrdered false)
+    (scSchema sc (s1.withOrdered false) (s2.withOrdered false) ||
+      match s2.tail with
+      | .closed => scKeyLookup sc s1.entries s2.entries
+      | _ => false)
   | .record fs1, .openRec (.mk es2 .closed _) =>
-    noSurfaceMethFields fs1 && noSurfaceMethKeyFields es2 &&
-    fs1.all (fun (k1, _) => (lookupColKey es2 (.lit k1)).isSome) &&
-    scLitKeyLookup sc fs1 es2
+    noSurfaceMethKeyFields es2 &&
+    match extractLitFields? es2 with
+    | some fs2 => scRecFields sc fs1 fs2
+    | none => false
   | .openRec s1, .record fs2 =>
     noSurfaceMethKeyFields s1.entries && scOpenToRec sc s1.entries fs2
   | _, _ => false
@@ -7055,7 +7122,48 @@ def validSelfCheck (fuel : Nat) (recTy selfTy : Ty) : Bool :=
   let sc := subCheck fuel
   sc recTy selfTy || scMuSelf sc recTy selfTy (extractMuBodies selfTy)
 
-def subCheckFuel : Nat := 64
+def subCheckFuel : Nat := 512
+
+private theorem extractLitFields?_map_eq :
+    ∀ {es : List (ColKey × Ty)} {fs : List (String × Ty)},
+      extractLitFields? es = some fs →
+      fs.map (fun (k, t) => (ColKey.lit k, t)) = es
+  | [], _, h => by simp [extractLitFields?] at h; subst h; rfl
+  | (.kvar _, _) :: _, _, h => by simp [extractLitFields?] at h
+  | (.lit k, t) :: rest, _, h => by
+    simp only [extractLitFields?] at h
+    cases hex : extractLitFields? rest with
+    | none => simp [hex] at h
+    | some fs0 =>
+      simp [hex] at h; subst h
+      simp [extractLitFields?_map_eq hex]
+
+private theorem sepTyFields_of_sepKeyFields_map_lit {ΓK ΓR : List (List ColKey)} :
+    ∀ {fs : List (String × Ty)},
+      SepKeyFields ΓK ΓR (fs.map (fun (k, t) => (.lit k, t))) = true →
+      SepTyFields ΓK ΓR fs = true
+  | [], _ => rfl
+  | _ :: _, h => by
+    simp [SepKeyFields] at h
+    simp [SepTyFields, h.1, sepTyFields_of_sepKeyFields_map_lit h.2]
+
+private theorem sepLitKeyLookup_refl_map {ΓK ΓR : List (List ColKey)}
+    (hwf : WfKeyCtx ΓK = true)
+    {fs : List (String × Ty)}
+    (hpw : pairwiseKeyApart ΓK ((fs.map (fun (k, t) => (ColKey.lit k, t))).map Prod.fst) = true)
+    (hsep : SepTyFields ΓK ΓR fs = true) :
+    ∀ {rem : List (String × Ty)},
+      (∀ p ∈ rem, p ∈ fs) →
+      SepLitKeyLookup ΓK ΓR fs (rem.map (fun (k, t) => (.lit k, t)))
+  | [], _ => .nil
+  | (k, t) :: rest, hmem => by
+    have hm_map : (ColKey.lit k, t) ∈ fs.map (fun (k0, t0) => (ColKey.lit k0, t0)) :=
+      List.mem_map.mpr ⟨(k, t), hmem (k, t) List.mem_cons_self, rfl⟩
+    have hlk_col := lookupColKey_of_mem_pairwise hwf hpw hm_map
+    have hlk : lookupField fs k = some t := by
+      rw [← lookupColKey_map_lit]; exact hlk_col
+    exact .cons hlk (.sep_refl (sepTy_of_lookupField hsep hlk))
+      (sepLitKeyLookup_refl_map hwf hpw hsep (fun p hp => hmem p (List.mem_cons_of_mem _ hp)))
 
 private theorem scCov_sepSub {ΓK ΓR : List (List ColKey)} {sc : Ty → Ty → Bool}
     (hsc : ∀ a b, SepTy ΓK ΓR a = true → SepTy ΓK ΓR b = true → sc a b = true → SepSub ΓK ΓR a b) :
@@ -7333,14 +7441,51 @@ private theorem scStruct_sepSub {ΓK ΓR : List (List ColKey)} {sc : Ty → Ty �
     exact .sep_table (scSchema_sepSub ih0 ht hu h)
   · simp [SepTy] at ht hu
     exact .sep_row ht hu (scSchema_sepSub ih0 (sepSchema_withOrdered ht) (sepSchema_withOrdered hu) h)
-  · simp [SepTy] at ht hu; simp at h
-    exact .sep_open ht hu (scSchema_sepSub ih0 (sepSchema_withOrdered ht) (sepSchema_withOrdered hu) h.2)
-  · rename_i fs1 es2 _
+  · rename_i s1 s2
+    simp [SepTy] at ht hu; simp only [Bool.and_eq_true, Bool.or_eq_true] at h
+    rcases h.2 with hsch | hclosed
+    · exact .sep_open ht hu (scSchema_sepSub ih0 (sepSchema_withOrdered ht) (sepSchema_withOrdered hu) hsch)
+    · cases s2 with
+      | mk es2 tl2 ord2 =>
+        cases tl2 with
+        | closed =>
+          have hkf1 : SepKeyFields ΓK ΓR s1.entries = true := by
+            cases s1; simp only [SepSchema, Bool.and_eq_true] at ht; exact ht.1.1.2
+          have hkf2 : SepKeyFields ΓK ΓR es2 = true := by
+            simp only [SepSchema, Bool.and_eq_true] at hu; exact hu.1.1.2
+          exact .sep_open_closed ht hu (scKeyLookup_sepSub hkf1 ih0 hkf2 hclosed)
+        | slush _ => cases hclosed
+        | rvar _ => cases hclosed
+  · rename_i fs1 es2 ord2
     simp [SepTy] at ht hu
-    have hu_kf : SepKeyFields ΓK ΓR es2 = true := by
-      simp only [SepSchema, Bool.and_eq_true] at hu; exact hu.1.1.2
-    simp at h
-    exact .sep_rec_to_open h.1.1.1 ht hu (fun p hp => h.1.2 p.1 p.2 hp) (scLitKeyLookup_sepSub ht ih0 hu_kf h.2)
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨hnm2, hrecOpt⟩ := h
+    cases hex : extractLitFields? es2 with
+    | none => rw [hex] at hrecOpt; cases hrecOpt
+    | some fs2 =>
+      rw [hex] at hrecOpt
+      dsimp only at hrecOpt
+      have hmap : fs2.map (fun (k, t) => (ColKey.lit k, t)) = es2 := extractLitFields?_map_eq hex
+      have hu_pw : pairwiseKeyApart ΓK (es2.map Prod.fst) = true := by
+        simp only [SepSchema, Bool.and_eq_true] at hu; exact hu.1.1.1.1
+      have hu_kf : SepKeyFields ΓK ΓR es2 = true := by
+        simp only [SepSchema, Bool.and_eq_true] at hu; exact hu.1.1.2
+      have hsep_fs2 : SepTyFields ΓK ΓR fs2 = true :=
+        sepTyFields_of_sepKeyFields_map_lit (by rw [hmap]; exact hu_kf)
+      have hnm_fs2 : noSurfaceMethFields fs2 = true := by
+        rw [← noSurfaceMethKeyFields_map_lit, hmap]; exact hnm2
+      have hstep1 : SepSub ΓK ΓR (.record fs1) (.record fs2) :=
+        .sep_record ht (scRecFields_sepSub hwf ht ih0 hsep_fs2 hrecOpt)
+      have hpres2 : ∀ p ∈ fs2, (lookupColKey es2 (.lit p.1)).isSome = true := by
+        intro p hp
+        rcases p with ⟨k, t⟩
+        have hm : (ColKey.lit k, t) ∈ es2 := by
+          rw [← hmap]; exact List.mem_map.mpr ⟨(k, t), hp, rfl⟩
+        exact isSome_lookupColKey_of_mem hm
+      have hlkl2 : SepLitKeyLookup ΓK ΓR fs2 es2 := by
+        rw [← hmap]
+        exact sepLitKeyLookup_refl_map hwf (by rw [hmap]; exact hu_pw) hsep_fs2 (fun _ hp => hp)
+      exact .sep_trans hstep1 (.sep_rec_to_open hnm_fs2 hsep_fs2 hu hpres2 hlkl2)
   · rename_i s1 _
     simp [SepTy] at ht hu; simp at h
     have hkf1 : SepKeyFields ΓK ΓR s1.entries = true := by
@@ -7557,14 +7702,34 @@ private theorem scStruct_sound {sc : Ty → Ty → Bool}
   · exact .sub_record (scRecFields_sound hsc h)
   · exact .sub_table (scSchema_sound hsc h)
   · exact .sub_row (scSchema_sound hsc h)
-  · simp at h; exact .sub_open h.1.1.2 h.1.2 (scSchema_sound hsc h.2)
-  · simp at h
-    rename_i fs1 es2 _
-    have hpres' : ∀ p ∈ fs1.map (fun (k, ft) => (ColKey.lit k, ft)), (lookupColKey es2 p.1).isSome = true := by
-      intro p hp
-      obtain ⟨⟨k, ft⟩, hm, rfl⟩ := List.mem_map.mp hp
-      exact h.1.2 k ft hm
-    exact .sub_rec_to_open h.1.1.1 h.1.1.2 (.unordered_closed hpres' (scLitKeyLookup_sound hsc h.2))
+  · rename_i s1 s2
+    simp only [Bool.and_eq_true, Bool.or_eq_true] at h
+    rcases h.2 with hsch | hclosed
+    · exact .sub_open h.1.1.2 h.1.2 (scSchema_sound hsc hsch)
+    · cases s2 with
+      | mk es2 tl2 ord2 =>
+        cases tl2 with
+        | closed =>
+          exact .sub_open_closed h.1.1.2 h.1.2 (scKeyLookup_sound hsc hclosed)
+        | slush _ => cases hclosed
+        | rvar _ => cases hclosed
+  · rename_i fs1 es2 ord2
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨hnm2, hrecOpt⟩ := h
+    cases hex : extractLitFields? es2 with
+    | none => rw [hex] at hrecOpt; cases hrecOpt
+    | some fs2 =>
+      rw [hex] at hrecOpt
+      dsimp only at hrecOpt
+      have hmap : fs2.map (fun (k, t) => (ColKey.lit k, t)) = es2 := extractLitFields?_map_eq hex
+      have hnm_fs2 : noSurfaceMethFields fs2 = true := by
+        rw [← noSurfaceMethKeyFields_map_lit, hmap]; exact hnm2
+      have hsch : SubSchema (.mk (fs2.map (fun (k, t) => (.lit k, t))) .closed false)
+          ((Schema.mk es2 .closed ord2).withOrdered false) := by
+        simp only [hmap, Schema.withOrdered]
+        exact .refl
+      exact .sub_trans (.sub_record (scRecFields_sound hsc hrecOpt))
+        (.sub_rec_to_open hnm_fs2 hnm2 hsch)
   · simp at h; exact .sub_open_to_rec h.1 (scOpenToRec_sound hsc h.2)
   · cases h
 

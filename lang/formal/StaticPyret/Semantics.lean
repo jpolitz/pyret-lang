@@ -644,19 +644,46 @@ def findMuBody (Δ : Adts) (recTy selfTy : Ty) : List Ty → Option Ty
 def substSelf (Δ : Adts) (selfVal : Expr) (arity : Nat) (body : Expr) : Expr :=
   subst Δ (liftN Δ arity (substEnv [selfVal])) body
 
-def synthRecValTy (Δ : Adts) (D : Defs) : Expr → Option Ty
+def synthRuntimeFieldTy (Δ : Adts) (D : Defs) (σ : Store) : Nat → Expr → Ty
+  | 0, _ => .top
+  | fuel + 1, fv =>
+    match synthExpr Δ D 0 [] [] [] fv with
+    | .ok ft => ft
+    | .error _ =>
+      match fv with
+      | .refVal loc =>
+        match σ[loc]? with
+        | some (.refCell ty _) => .ref ty
+        | _ => .top
+      | .arrVal loc =>
+        match σ[loc]? with
+        | some (.arrCell ty _) => .rawArray ty
+        | _ => .top
+      | .tuple (some _) es =>
+        .tuple (es.map (synthRuntimeFieldTy Δ D σ fuel))
+      | .record (some _) fs =>
+        .record (fs.map (fun (k, v) => (k, synthRuntimeFieldTy Δ D σ fuel v)))
+      | .rowLit (some _) fs =>
+        let fts := fs.map (fun (k, v) => (k, synthRuntimeFieldTy Δ D σ fuel v))
+        if distinctStrings (fs.map Prod.fst) && noSurfaceMethFields fts then
+          .row (.mk (fts.map (fun (k, t) => (.lit k, t))) .closed false)
+        else .top
+      | .fold (.mu b) inner =>
+        let innerTy := synthRuntimeFieldTy Δ D σ fuel inner
+        if WfTy Δ 0 [] [] (.mu b) && subCheck subCheckFuel innerTy (substTy0 (.mu b) b) then .mu b
+        else .top
+      | _ => .top
+
+def synthRecValTy (Δ : Adts) (D : Defs) (σ : Store) : Expr → Option Ty
   | .record (some _) vfs =>
-    some (.record (vfs.map (fun (k, fv) =>
-      match synthExpr Δ D 0 [] [] [] fv with
-      | .ok ft => (k, ft)
-      | .error _ => (k, .top))))
+    some (.record (vfs.map (fun (k, fv) => (k, synthRuntimeFieldTy Δ D σ 32 fv))))
   | e =>
     match synthExpr Δ D 0 [] [] [] e with
     | .ok t => some t
     | .error _ => none
 
-def bindMethodSelf (Δ : Adts) (D : Defs) (recVal : Expr) (selfTy : Ty) (ps : List Ty) (body : Expr) : Expr :=
-  match synthRecValTy Δ D recVal with
+def bindMethodSelf (Δ : Adts) (D : Defs) (σ : Store) (recVal : Expr) (selfTy : Ty) (ps : List Ty) (body : Expr) : Expr :=
+  match synthRecValTy Δ D σ recVal with
   | some recTy =>
     if subCheck subCheckFuel recTy selfTy then
       .lam ps (substSelf Δ recVal ps.length body)
@@ -667,7 +694,7 @@ def bindMethodSelf (Δ : Adts) (D : Defs) (recVal : Expr) (selfTy : Ty) (ps : Li
   | none =>
     .lam ps (.raise (.lit (.str "incompatible-self")))
 
-def replaceRecExtendFields (Δ : Adts) (D : Defs) (lateMeths : List String) (baseRec : Expr) (uvs : List (String × Expr)) :
+def replaceRecExtendFields (Δ : Adts) (D : Defs) (σ : Store) (lateMeths : List String) (baseRec : Expr) (uvs : List (String × Expr)) :
     List (String × Expr) → List (String × Expr)
   | [] => []
   | (k, fv) :: rest =>
@@ -678,9 +705,9 @@ def replaceRecExtendFields (Δ : Adts) (D : Defs) (lateMeths : List String) (bas
         if lateMeths.contains k then fv
         else
           match fv with
-          | .methVal selfTy ps body => bindMethodSelf Δ D baseRec selfTy ps body
+          | .methVal selfTy ps body => bindMethodSelf Δ D σ baseRec selfTy ps body
           | _ => fv
-    (k, fv') :: replaceRecExtendFields Δ D lateMeths baseRec uvs rest
+    (k, fv') :: replaceRecExtendFields Δ D σ lateMeths baseRec uvs rest
 
 def appendRecExtendFields (vfs : List (String × Expr)) :
     List (String × Expr) → List (String × Expr)
@@ -690,9 +717,9 @@ def appendRecExtendFields (vfs : List (String × Expr)) :
     | some _ => appendRecExtendFields vfs rest
     | none => (k, uv) :: appendRecExtendFields vfs rest
 
-def mergeRecExtend (Δ : Adts) (D : Defs) (lateMeths : List String) (baseRec : Expr) (vfs uvs : List (String × Expr)) :
+def mergeRecExtend (Δ : Adts) (D : Defs) (σ : Store) (lateMeths : List String) (baseRec : Expr) (vfs uvs : List (String × Expr)) :
     List (String × Expr) :=
-  replaceRecExtendFields Δ D lateMeths baseRec uvs vfs ++ appendRecExtendFields vfs uvs
+  replaceRecExtendFields Δ D σ lateMeths baseRec uvs vfs ++ appendRecExtendFields vfs uvs
 
 def checkExactIndex (nv : NumVal) (len : Nat) : Except DynErr Nat :=
   match nv with
@@ -858,7 +885,7 @@ def evalTableStack (cols1 : List String) (rows1 : List (List Expr))
   if cols1.length != cols2.length then .error .domainError
   else
     match evalTableColIdxs cols2 cols1 with
-    | none => .error .domainError
+    | none => .error .fieldNotFound
     | some perm =>
       match projectRows rows2 perm with
       | none => .error .domainError
@@ -872,8 +899,8 @@ def evalTableHConcat (cols1 : List String) (rows1 : List (List Expr))
     | none => .error .domainError
     | some outRows => .ok outRows
 
-def evalTableReplaceCol (cols : List String) (rows : List (List Expr)) (k : String)
-    (vCols : List String) (vRows : List (List Expr)) : Except DynErr (List (List Expr)) :=
+def evalTableReplaceCol (cols : List String) (hintTys : List Ty) (rows : List (List Expr)) (k : String)
+    (vCols : List String) (vHints : List Ty) (vRows : List (List Expr)) : Except DynErr (List Ty × List (List Expr)) :=
   match findColIdx cols k with
   | none => .error .fieldNotFound
   | some j =>
@@ -881,7 +908,9 @@ def evalTableReplaceCol (cols : List String) (rows : List (List Expr)) (k : Stri
     else
       match replaceColInRows j rows vRows with
       | none => .error .domainError
-      | some outRows => .ok outRows
+      | some outRows =>
+        let newHint := match vHints with | [vh] => vh | _ => .top
+        .ok (hintTys.set j newHint, outRows)
 
 def evalTableDrop (cols : List String) (hintTys : List Ty) (rows : List (List Expr)) (k : String) :
     Except DynErr (List String × List Ty × List (List Expr)) :=
@@ -894,8 +923,8 @@ def evalTableRename (cols : List String) (kOld kNew : String) : Except DynErr (L
   else if cols.contains kNew then .error .domainError
   else .ok (renameColNames kOld kNew cols)
 
-def evalTableSelect (cols : List String) (rows : List (List Expr)) (vs : List Expr) :
-    Except DynErr (List String × List (List Expr)) :=
+def evalTableSelect (cols : List String) (hintTys : List Ty) (rows : List (List Expr)) (vs : List Expr) :
+    Except DynErr (List String × List Ty × List (List Expr)) :=
   match extractStrList vs with
   | none => .error .domainError
   | some cs =>
@@ -906,7 +935,7 @@ def evalTableSelect (cols : List String) (rows : List (List Expr)) (vs : List Ex
       | some idxs =>
         match projectRows rows idxs with
         | none => .error .domainError
-        | some outRows => .ok (cs, outRows)
+        | some outRows => .ok (cs, idxs.map (fun j => hintTys[j]?.getD .top), outRows)
 
 def isAdtMatch (adtId : Nat) (v : Expr) : Bool :=
   match peelWrappers v with
@@ -1037,7 +1066,7 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
       (∀ p ∈ vfs, isVal p.2 = true) →
       (∀ p ∈ uvs, isVal p.2 = true) →
       Step Δ D σ alloc (.recExtend lateMeths (.record (some id) vfs) uvs)
-        σ (alloc + 1) (.step (.record (some alloc) (mergeRecExtend Δ D lateMeths (.record (some id) vfs) vfs uvs)))
+        σ (alloc + 1) (.step (.record (some alloc) (mergeRecExtend Δ D σ lateMeths (.record (some id) vfs) vfs uvs)))
   | s_getField_step {σ σ' alloc alloc' e e' k} :
       Step Δ D σ alloc e σ' alloc' (.step e') →
       Step Δ D σ alloc (.getField e k) σ' alloc' (.step (.getField e' k))
@@ -1048,7 +1077,7 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
       (∀ p ∈ vfs, isVal p.2 = true) →
       lookupFieldExpr vfs k = some (.methVal selfTy ps body) →
       Step Δ D σ alloc (.getField (.record (some id) vfs) k)
-        σ alloc (.step (bindMethodSelf Δ D (.record (some id) vfs) selfTy ps body))
+        σ alloc (.step (bindMethodSelf Δ D σ (.record (some id) vfs) selfTy ps body))
   | s_getField_val {σ alloc id vfs k fv} :
       (∀ p ∈ vfs, isVal p.2 = true) →
       lookupFieldExpr vfs k = some fv →
@@ -1195,7 +1224,7 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
   | s_tableEmptyFromRow_val {σ alloc id vfs} :
       (∀ p ∈ vfs, isVal p.2 = true) →
       Step Δ D σ alloc (.tableEmptyFromRow (.rowLit (some id) vfs))
-        σ (alloc + 1) (.step (.tableLit (some alloc) (vfs.map Prod.fst) (List.replicate vfs.length .top) []))
+        σ (alloc + 1) (.step (.tableLit (some alloc) (vfs.map Prod.fst) (vfs.map (fun (_, fv) => synthRuntimeFieldTy Δ D σ 32 fv)) []))
   | s_tableLen_step {σ σ' alloc alloc' tbl tbl'} :
       Step Δ D σ alloc tbl σ' alloc' (.step tbl') →
       Step Δ D σ alloc (.tableLen tbl) σ' alloc' (.step (.tableLen tbl'))
@@ -1472,16 +1501,16 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
       isVal col = true →
       Step Δ D σ alloc valsTbl σ' alloc' (.err err optV) →
       Step Δ D σ alloc (.tableReplaceCol tbl col valsTbl) σ' alloc' (.err err optV)
-  | s_tableReplaceCol_ok {σ alloc id1 cols hintTys rows k id2 vCols vHints vRows outRows} :
+  | s_tableReplaceCol_ok {σ alloc id1 cols hintTys rows k id2 vCols vHints vRows outHints outRows} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       (∀ r ∈ vRows, ∀ v ∈ r, isVal v = true) →
-      evalTableReplaceCol cols rows k vCols vRows = .ok outRows →
+      evalTableReplaceCol cols hintTys rows k vCols vHints vRows = .ok (outHints, outRows) →
       Step Δ D σ alloc (.tableReplaceCol (.tableLit (some id1) cols hintTys rows) (.lit (.str k)) (.tableLit (some id2) vCols vHints vRows))
-        σ (alloc + 1) (.step (.tableLit (some alloc) cols hintTys outRows))
+        σ (alloc + 1) (.step (.tableLit (some alloc) cols outHints outRows))
   | s_tableReplaceCol_err {σ alloc id1 cols hintTys rows k id2 vCols vHints vRows err} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       (∀ r ∈ vRows, ∀ v ∈ r, isVal v = true) →
-      evalTableReplaceCol cols rows k vCols vRows = .error err →
+      evalTableReplaceCol cols hintTys rows k vCols vHints vRows = .error err →
       Step Δ D σ alloc (.tableReplaceCol (.tableLit (some id1) cols hintTys rows) (.lit (.str k)) (.tableLit (some id2) vCols vHints vRows))
         σ alloc (.err err none)
   | s_tableDrop_tbl_step {σ σ' alloc alloc' tbl tbl' col} :
@@ -1558,16 +1587,16 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
       (∀ v ∈ vs, isVal v = true) →
       Step Δ D σ alloc e σ' alloc' (.err err optV) →
       Step Δ D σ alloc (.tableSelect tbl (vs ++ e :: rest)) σ' alloc' (.err err optV)
-  | s_tableSelect_ok {σ alloc id cols hintTys rows vs outCols outRows} :
+  | s_tableSelect_ok {σ alloc id cols hintTys rows vs outCols outHints outRows} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       (∀ v ∈ vs, isVal v = true) →
-      evalTableSelect cols rows vs = .ok (outCols, outRows) →
+      evalTableSelect cols hintTys rows vs = .ok (outCols, outHints, outRows) →
       Step Δ D σ alloc (.tableSelect (.tableLit (some id) cols hintTys rows) vs)
-        σ (alloc + 1) (.step (.tableLit (some alloc) outCols (List.replicate outCols.length .top) outRows))
+        σ (alloc + 1) (.step (.tableLit (some alloc) outCols outHints outRows))
   | s_tableSelect_err {σ alloc id cols hintTys rows vs err} :
       (∀ r ∈ rows, ∀ v ∈ r, isVal v = true) →
       (∀ v ∈ vs, isVal v = true) →
-      evalTableSelect cols rows vs = .error err →
+      evalTableSelect cols hintTys rows vs = .error err →
       Step Δ D σ alloc (.tableSelect (.tableLit (some id) cols hintTys rows) vs)
         σ alloc (.err err none)
   | s_allocRef_step {σ σ' alloc alloc' ty init init'} :
@@ -1578,20 +1607,20 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
       Step Δ D σ alloc (.allocRef ty init) σ' alloc' (.err err optV)
   | s_allocRef_val {σ alloc ty v} :
       isVal v = true →
-      Step Δ D σ alloc (.allocRef ty v) (σ ++ [.refCell (some v)]) alloc (.step (.refVal σ.length))
+      Step Δ D σ alloc (.allocRef ty v) (σ ++ [.refCell ty (some v)]) alloc (.step (.refVal σ.length))
   | s_allocUninit {σ alloc ty} :
-      Step Δ D σ alloc (.allocUninit ty) (σ ++ [.refCell none]) alloc (.step (.refVal σ.length))
+      Step Δ D σ alloc (.allocUninit ty) (σ ++ [.refCell ty none]) alloc (.step (.refVal σ.length))
   | s_deref_step {σ σ' alloc alloc' e e'} :
       Step Δ D σ alloc e σ' alloc' (.step e') →
       Step Δ D σ alloc (.deref e) σ' alloc' (.step (.deref e'))
   | s_deref_err {σ σ' alloc alloc' e err optV} :
       Step Δ D σ alloc e σ' alloc' (.err err optV) →
       Step Δ D σ alloc (.deref e) σ' alloc' (.err err optV)
-  | s_deref_some {σ alloc loc v} :
-      σ[loc]? = some (.refCell (some v)) →
+  | s_deref_some {σ alloc loc cellTy v} :
+      σ[loc]? = some (.refCell cellTy (some v)) →
       Step Δ D σ alloc (.deref (.refVal loc)) σ alloc (.step v)
-  | s_deref_uninit {σ alloc loc} :
-      σ[loc]? = some (.refCell none) →
+  | s_deref_uninit {σ alloc loc cellTy} :
+      σ[loc]? = some (.refCell cellTy none) →
       Step Δ D σ alloc (.deref (.refVal loc)) σ alloc (.err .uninitialized none)
   | s_setRef_ref_step {σ σ' alloc alloc' r r' val} :
       Step Δ D σ alloc r σ' alloc' (.step r') →
@@ -1607,10 +1636,10 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
       isVal r = true →
       Step Δ D σ alloc val σ' alloc' (.err err optV) →
       Step Δ D σ alloc (.setRef r val) σ' alloc' (.err err optV)
-  | s_setRef_ok {σ alloc loc opt v} :
-      σ[loc]? = some (.refCell opt) →
+  | s_setRef_ok {σ alloc loc cellTy opt v} :
+      σ[loc]? = some (.refCell cellTy opt) →
       isVal v = true →
-      Step Δ D σ alloc (.setRef (.refVal loc) v) (σ.set loc (.refCell (some v))) alloc (.step (.lit .nothing))
+      Step Δ D σ alloc (.setRef (.refVal loc) v) (σ.set loc (.refCell cellTy (some v))) alloc (.step (.lit .nothing))
   | s_rawArrayLit_elem_step {σ σ' alloc alloc' elemTy vs e e' rest} :
       (∀ v ∈ vs, isVal v = true) →
       Step Δ D σ alloc e σ' alloc' (.step e') →
@@ -1622,7 +1651,7 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
       Step Δ D σ alloc (.rawArrayLit elemTy (vs ++ e :: rest)) σ' alloc' (.err err optV)
   | s_rawArrayLit_alloc {σ alloc elemTy vs} :
       (∀ v ∈ vs, isVal v = true) →
-      Step Δ D σ alloc (.rawArrayLit elemTy vs) (σ ++ [.arrCell vs]) alloc (.step (.arrVal σ.length))
+      Step Δ D σ alloc (.rawArrayLit elemTy vs) (σ ++ [.arrCell elemTy vs]) alloc (.step (.arrVal σ.length))
   | s_rawArrayOf_init_step {σ σ' alloc alloc' elemTy init init' count} :
       Step Δ D σ alloc init σ' alloc' (.step init') →
       Step Δ D σ alloc (.rawArrayOf elemTy init count) σ' alloc' (.step (.rawArrayOf elemTy init' count))
@@ -1641,7 +1670,7 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
       isVal v = true →
       checkExactNonNegCount nv = .ok cnt →
       Step Δ D σ alloc (.rawArrayOf elemTy v (.lit (.num nv)))
-        (σ ++ [.arrCell (List.replicate cnt v)]) alloc (.step (.arrVal σ.length))
+        (σ ++ [.arrCell elemTy (List.replicate cnt v)]) alloc (.step (.arrVal σ.length))
   | s_rawArrayOf_err {σ alloc elemTy v nv err} :
       isVal v = true →
       checkExactNonNegCount nv = .error err →
@@ -1660,12 +1689,12 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
       isVal arr = true →
       Step Δ D σ alloc idx σ' alloc' (.err err optV) →
       Step Δ D σ alloc (.rawArrayGet arr idx) σ' alloc' (.err err optV)
-  | s_rawArrayGet_ok {σ alloc loc vs nv v} :
-      σ[loc]? = some (.arrCell vs) →
+  | s_rawArrayGet_ok {σ alloc loc cellTy vs nv v} :
+      σ[loc]? = some (.arrCell cellTy vs) →
       evalRawArrayGet vs nv = .ok v →
       Step Δ D σ alloc (.rawArrayGet (.arrVal loc) (.lit (.num nv))) σ alloc (.step v)
-  | s_rawArrayGet_err {σ alloc loc vs nv err} :
-      σ[loc]? = some (.arrCell vs) →
+  | s_rawArrayGet_err {σ alloc loc cellTy vs nv err} :
+      σ[loc]? = some (.arrCell cellTy vs) →
       evalRawArrayGet vs nv = .error err →
       Step Δ D σ alloc (.rawArrayGet (.arrVal loc) (.lit (.num nv))) σ alloc (.err err none)
   | s_rawArraySet_arr_step {σ σ' alloc alloc' arr arr' idx val} :
@@ -1692,14 +1721,14 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
       isVal idx = true →
       Step Δ D σ alloc val σ' alloc' (.err err optV) →
       Step Δ D σ alloc (.rawArraySet arr idx val) σ' alloc' (.err err optV)
-  | s_rawArraySet_ok {σ alloc loc vs nv v i} :
-      σ[loc]? = some (.arrCell vs) →
+  | s_rawArraySet_ok {σ alloc loc cellTy vs nv v i} :
+      σ[loc]? = some (.arrCell cellTy vs) →
       isVal v = true →
       checkExactIndex nv vs.length = .ok i →
       Step Δ D σ alloc (.rawArraySet (.arrVal loc) (.lit (.num nv)) v)
-        (σ.set loc (.arrCell (vs.set i v))) alloc (.step (.arrVal loc))
-  | s_rawArraySet_err {σ alloc loc vs nv v err} :
-      σ[loc]? = some (.arrCell vs) →
+        (σ.set loc (.arrCell cellTy (vs.set i v))) alloc (.step (.arrVal loc))
+  | s_rawArraySet_err {σ alloc loc cellTy vs nv v err} :
+      σ[loc]? = some (.arrCell cellTy vs) →
       isVal v = true →
       checkExactIndex nv vs.length = .error err →
       Step Δ D σ alloc (.rawArraySet (.arrVal loc) (.lit (.num nv)) v) σ alloc (.err err none)
@@ -1709,8 +1738,8 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
   | s_rawArrayLen_err {σ σ' alloc alloc' arr err optV} :
       Step Δ D σ alloc arr σ' alloc' (.err err optV) →
       Step Δ D σ alloc (.rawArrayLen arr) σ' alloc' (.err err optV)
-  | s_rawArrayLen_ok {σ alloc loc vs} :
-      σ[loc]? = some (.arrCell vs) →
+  | s_rawArrayLen_ok {σ alloc loc cellTy vs} :
+      σ[loc]? = some (.arrCell cellTy vs) →
       Step Δ D σ alloc (.rawArrayLen (.arrVal loc))
         σ alloc (.step (.lit (.num (mkExact (Int.ofNat vs.length) 1))))
   | s_adtCtor_arg_step {σ σ' alloc alloc' adtId varIdx tyArgs optId vs e e' rest} :
@@ -1851,11 +1880,12 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
   | s_tryCatch_step {σ σ' alloc alloc' body body' handler} :
       Step Δ D σ alloc body σ' alloc' (.step body') →
       Step Δ D σ alloc (.tryCatch body handler) σ' alloc' (.step (.tryCatch body' handler))
-  | s_tryCatch_host {σ σ' alloc alloc' body handler optV} :
-      Step Δ D σ alloc body σ' alloc' (.err .hostIO optV) →
-      Step Δ D σ alloc (.tryCatch body handler) σ' alloc' (.err .hostIO optV)
+  | s_tryCatch_host {σ σ' alloc alloc' body handler err optV} :
+      err.isUncatchable = true →
+      Step Δ D σ alloc body σ' alloc' (.err err optV) →
+      Step Δ D σ alloc (.tryCatch body handler) σ' alloc' (.err err optV)
   | s_tryCatch_catch {σ σ' alloc alloc' body handler err optV} :
-      err ≠ .hostIO →
+      err.isUncatchable = false →
       Step Δ D σ alloc body σ' alloc' (.err err optV) →
       Step Δ D σ alloc (.tryCatch body handler) σ' alloc'
         (.step (.app handler [.lit (.str err.toWireName),

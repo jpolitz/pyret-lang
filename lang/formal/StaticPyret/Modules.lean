@@ -1134,8 +1134,8 @@ theorem stepFn_complete {Δ : Adts} {D : Defs} {σ σ' : Store} {alloc alloc' : 
   | s_sub_val hv => simp [stepFn, hv]
   | s_tryCatch_val hv => simp [stepFn, hv]
   | s_tryCatch_step hs ih => simp [stepFn, step_not_val hs, ih]
-  | s_tryCatch_host hs ih => simp [stepFn, step_not_val hs, ih]
-  | s_tryCatch_catch hne hs ih => simp [stepFn, step_not_val hs, ih, hne] <;> rfl
+  | s_tryCatch_host hunc hs ih => simp [stepFn, step_not_val hs, ih, hunc]
+  | s_tryCatch_catch hunc hs ih => simp [stepFn, step_not_val hs, ih, hunc] <;> rfl
   | s_raise_step hs ih | s_raise_err hs ih => simp [stepFn, step_not_val hs, ih]
   | s_raise_val hv => simp [stepFn, hv]
 

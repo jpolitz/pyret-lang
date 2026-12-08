@@ -101,6 +101,7 @@ import {
 import {
   colKeyEq,
   computeAdtVariances,
+  formatSurfaceTy,
   formatTy,
   isSubtype,
   keyApart,
@@ -125,6 +126,7 @@ import { floatToBits } from './wire';
 
 export {
   computeAdtVariances,
+  formatSurfaceTy,
   formatTy,
   isSubtype,
   shiftTy,
@@ -286,11 +288,11 @@ type ITy =
   | { readonly tag: 'dbvar'; readonly idx: number }
   | { readonly tag: 'arrow'; readonly params: readonly ITy[]; readonly ret: ITy; readonly isPolyMeth?: boolean }
   | { readonly tag: 'meth'; readonly selfTy: ITy; readonly params: readonly ITy[]; readonly ret: ITy; readonly isPolyMeth?: boolean }
-  | { readonly tag: 'forall_skolem'; readonly paramId: number; readonly body: ITy }
+  | { readonly tag: 'forall_skolem'; readonly paramId: number; readonly surfaceIdx?: number; readonly body: ITy }
   | { readonly tag: 'forall_db'; readonly body: ITy }
-  | { readonly tag: 'forall_key_skolem'; readonly paramId: number; readonly avoid: readonly IColKey[]; readonly body: ITy }
+  | { readonly tag: 'forall_key_skolem'; readonly paramId: number; readonly surfaceIdx?: number; readonly avoid: readonly IColKey[]; readonly body: ITy }
   | { readonly tag: 'forall_key_db'; readonly avoid: readonly IColKey[]; readonly body: ITy }
-  | { readonly tag: 'forall_row_skolem'; readonly paramId: number; readonly avoid: readonly IColKey[]; readonly body: ITy }
+  | { readonly tag: 'forall_row_skolem'; readonly paramId: number; readonly surfaceIdx?: number; readonly avoid: readonly IColKey[]; readonly body: ITy }
   | { readonly tag: 'forall_row_db'; readonly avoid: readonly IColKey[]; readonly body: ITy }
   | { readonly tag: 'mu_db'; readonly body: ITy }
   | IMuObjNode
@@ -427,11 +429,28 @@ function wrapPolyBindersITy(binders: readonly IPolyBinder[], body: ITy): ITy {
   for (let i = binders.length - 1; i >= 0; i--) {
     const b = binders[i];
     if (b.kind === 'ty') {
-      acc = { tag: 'forall_skolem', paramId: b.id, body: acc };
+      acc = {
+        tag: 'forall_skolem',
+        paramId: b.id,
+        ...(b.surfaceIdx !== undefined ? { surfaceIdx: b.surfaceIdx } : {}),
+        body: acc,
+      };
     } else if (b.kind === 'key') {
-      acc = { tag: 'forall_key_skolem', paramId: b.id, avoid: b.avoid, body: acc };
+      acc = {
+        tag: 'forall_key_skolem',
+        paramId: b.id,
+        ...(b.surfaceIdx !== undefined ? { surfaceIdx: b.surfaceIdx } : {}),
+        avoid: b.avoid,
+        body: acc,
+      };
     } else {
-      acc = { tag: 'forall_row_skolem', paramId: b.id, avoid: b.avoid, body: acc };
+      acc = {
+        tag: 'forall_row_skolem',
+        paramId: b.id,
+        ...(b.surfaceIdx !== undefined ? { surfaceIdx: b.surfaceIdx } : {}),
+        avoid: b.avoid,
+        body: acc,
+      };
     }
   }
   return acc;
@@ -535,14 +554,16 @@ function substSkolemsAll(maps: SkolemSubstMaps, t: ITy, seenMu?: Map<number, IMu
         d.isPolyMeth
       );
     case 'forall_skolem': {
+      const sOpt = d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {};
       if (maps.ty.has(d.paramId)) {
         const nextTy = new Map(maps.ty);
         nextTy.delete(d.paramId);
-        return { tag: 'forall_skolem', paramId: d.paramId, body: substSkolemsAll({ ...maps, ty: nextTy }, d.body, seenMu) };
+        return { tag: 'forall_skolem', paramId: d.paramId, ...sOpt, body: substSkolemsAll({ ...maps, ty: nextTy }, d.body, seenMu) };
       }
-      return { tag: 'forall_skolem', paramId: d.paramId, body: substSkolemsAll(maps, d.body, seenMu) };
+      return { tag: 'forall_skolem', paramId: d.paramId, ...sOpt, body: substSkolemsAll(maps, d.body, seenMu) };
     }
     case 'forall_key_skolem': {
+      const sOpt = d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {};
       const nextAvoid = d.avoid.map((av) => substSkolemsColKey(maps, av));
       if (maps.key.has(d.paramId)) {
         const nextKey = new Map(maps.key);
@@ -550,6 +571,7 @@ function substSkolemsAll(maps: SkolemSubstMaps, t: ITy, seenMu?: Map<number, IMu
         return {
           tag: 'forall_key_skolem',
           paramId: d.paramId,
+          ...sOpt,
           avoid: nextAvoid,
           body: substSkolemsAll({ ...maps, key: nextKey }, d.body, seenMu),
         };
@@ -557,11 +579,13 @@ function substSkolemsAll(maps: SkolemSubstMaps, t: ITy, seenMu?: Map<number, IMu
       return {
         tag: 'forall_key_skolem',
         paramId: d.paramId,
+        ...sOpt,
         avoid: nextAvoid,
         body: substSkolemsAll(maps, d.body, seenMu),
       };
     }
     case 'forall_row_skolem': {
+      const sOpt = d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {};
       const nextAvoid = d.avoid.map((av) => substSkolemsColKey(maps, av));
       if (maps.row.has(d.paramId)) {
         const nextRow = new Map(maps.row);
@@ -569,6 +593,7 @@ function substSkolemsAll(maps: SkolemSubstMaps, t: ITy, seenMu?: Map<number, IMu
         return {
           tag: 'forall_row_skolem',
           paramId: d.paramId,
+          ...sOpt,
           avoid: nextAvoid,
           body: substSkolemsAll({ ...maps, row: nextRow }, d.body, seenMu),
         };
@@ -576,6 +601,7 @@ function substSkolemsAll(maps: SkolemSubstMaps, t: ITy, seenMu?: Map<number, IMu
       return {
         tag: 'forall_row_skolem',
         paramId: d.paramId,
+        ...sOpt,
         avoid: nextAvoid,
         body: substSkolemsAll(maps, d.body, seenMu),
       };
@@ -715,13 +741,19 @@ function shiftITyAllDb(
         d.isPolyMeth
       );
     case 'forall_skolem':
-      return { tag: 'forall_skolem', paramId: d.paramId, body: shiftITyAllDb(dt, dk, dr, d.body, ct + 1, ck, cr, seenMu) };
+      return {
+        tag: 'forall_skolem',
+        paramId: d.paramId,
+        ...(d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {}),
+        body: shiftITyAllDb(dt, dk, dr, d.body, ct + 1, ck, cr, seenMu),
+      };
     case 'forall_db':
       return { tag: 'forall_db', body: shiftITyAllDb(dt, dk, dr, d.body, ct + 1, ck, cr, seenMu) };
     case 'forall_key_skolem':
       return {
         tag: 'forall_key_skolem',
         paramId: d.paramId,
+        ...(d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {}),
         avoid: d.avoid.map((av) => shiftIKeyDb(dk, av, ck)),
         body: shiftITyAllDb(dt, dk, dr, d.body, ct, ck + 1, cr, seenMu),
       };
@@ -735,6 +767,7 @@ function shiftITyAllDb(
       return {
         tag: 'forall_row_skolem',
         paramId: d.paramId,
+        ...(d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {}),
         avoid: d.avoid.map((av) => shiftIKeyDb(dk, av, ck)),
         body: shiftITyAllDb(dt, dk, dr, d.body, ct, ck, cr + 1, seenMu),
       };
@@ -844,13 +877,19 @@ function substITyDb0(
         d.isPolyMeth
       );
     case 'forall_skolem':
-      return { tag: 'forall_skolem', paramId: d.paramId, body: substITyDb0(replacement, d.body, depth + 1, dk, dr, seenMu) };
+      return {
+        tag: 'forall_skolem',
+        paramId: d.paramId,
+        ...(d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {}),
+        body: substITyDb0(replacement, d.body, depth + 1, dk, dr, seenMu),
+      };
     case 'forall_db':
       return { tag: 'forall_db', body: substITyDb0(replacement, d.body, depth + 1, dk, dr, seenMu) };
     case 'forall_key_skolem':
       return {
         tag: 'forall_key_skolem',
         paramId: d.paramId,
+        ...(d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {}),
         avoid: d.avoid,
         body: substITyDb0(replacement, d.body, depth, dk + 1, dr, seenMu),
       };
@@ -864,6 +903,7 @@ function substITyDb0(
       return {
         tag: 'forall_row_skolem',
         paramId: d.paramId,
+        ...(d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {}),
         avoid: d.avoid,
         body: substITyDb0(replacement, d.body, depth, dk, dr + 1, seenMu),
       };
@@ -945,13 +985,19 @@ function substIKeyDb0(repl: IColKey, body: ITy, dk: number = 0, seenMu?: Map<num
         d.isPolyMeth
       );
     case 'forall_skolem':
-      return { tag: 'forall_skolem', paramId: d.paramId, body: substIKeyDb0(repl, d.body, dk, seenMu) };
+      return {
+        tag: 'forall_skolem',
+        paramId: d.paramId,
+        ...(d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {}),
+        body: substIKeyDb0(repl, d.body, dk, seenMu),
+      };
     case 'forall_db':
       return { tag: 'forall_db', body: substIKeyDb0(repl, d.body, dk, seenMu) };
     case 'forall_key_skolem':
       return {
         tag: 'forall_key_skolem',
         paramId: d.paramId,
+        ...(d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {}),
         avoid: d.avoid.map((av) => substIKeyColDb0(repl, av, dk)),
         body: substIKeyDb0(repl, d.body, dk + 1, seenMu),
       };
@@ -965,6 +1011,7 @@ function substIKeyDb0(repl: IColKey, body: ITy, dk: number = 0, seenMu?: Map<num
       return {
         tag: 'forall_row_skolem',
         paramId: d.paramId,
+        ...(d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {}),
         avoid: d.avoid.map((av) => substIKeyColDb0(repl, av, dk)),
         body: substIKeyDb0(repl, d.body, dk, seenMu),
       };
@@ -1048,15 +1095,32 @@ function substIRowDb0(
         d.isPolyMeth
       );
     case 'forall_skolem':
-      return { tag: 'forall_skolem', paramId: d.paramId, body: substIRowDb0(repl, d.body, dt + 1, dk, dr, seenMu) };
+      return {
+        tag: 'forall_skolem',
+        paramId: d.paramId,
+        ...(d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {}),
+        body: substIRowDb0(repl, d.body, dt + 1, dk, dr, seenMu),
+      };
     case 'forall_db':
       return { tag: 'forall_db', body: substIRowDb0(repl, d.body, dt + 1, dk, dr, seenMu) };
     case 'forall_key_skolem':
-      return { tag: 'forall_key_skolem', paramId: d.paramId, avoid: d.avoid, body: substIRowDb0(repl, d.body, dt, dk + 1, dr, seenMu) };
+      return {
+        tag: 'forall_key_skolem',
+        paramId: d.paramId,
+        ...(d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {}),
+        avoid: d.avoid,
+        body: substIRowDb0(repl, d.body, dt, dk + 1, dr, seenMu),
+      };
     case 'forall_key_db':
       return { tag: 'forall_key_db', avoid: d.avoid, body: substIRowDb0(repl, d.body, dt, dk + 1, dr, seenMu) };
     case 'forall_row_skolem':
-      return { tag: 'forall_row_skolem', paramId: d.paramId, avoid: d.avoid, body: substIRowDb0(repl, d.body, dt, dk, dr + 1, seenMu) };
+      return {
+        tag: 'forall_row_skolem',
+        paramId: d.paramId,
+        ...(d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {}),
+        avoid: d.avoid,
+        body: substIRowDb0(repl, d.body, dt, dk, dr + 1, seenMu),
+      };
     case 'forall_row_db':
       return { tag: 'forall_row_db', avoid: d.avoid, body: substIRowDb0(repl, d.body, dt, dk, dr + 1, seenMu) };
     case 'mu_db':
@@ -1578,6 +1642,18 @@ type IExpr =
   | { readonly tag: 'iascribe'; readonly expr: IExpr; readonly targetTy: ITy; readonly loc?: Loc }
   | { readonly tag: 'ioverload'; readonly op: OverloadOp; readonly operandTy: ITy; readonly left: IExpr; readonly right: IExpr; readonly loc: Loc }
   | { readonly tag: 'ideferred_dot'; readonly expr: IExpr; readonly objTy: ITy; readonly field: string; readonly resTy: ITy; readonly loc: Loc }
+  | {
+      readonly tag: 'ideferred_poly_dot';
+      readonly expr: IExpr;
+      readonly objTy: ITy;
+      readonly field: string;
+      readonly explicitTyArgs: readonly ITy[];
+      readonly callArgs?: readonly { readonly ir: IExpr; readonly ty: ITy; readonly loc: Loc }[];
+      readonly resTy: ITy;
+      readonly level: number;
+      resolvedIr?: IExpr;
+      readonly loc: Loc;
+    }
   | { readonly tag: 'iconst'; readonly expr: Expr; readonly ty: Ty };
 
 function isPolySafeIExpr(ie: IExpr): boolean {
@@ -1843,6 +1919,7 @@ export interface InferOptions {
   readonly emitTopLevelOutputs?: boolean;
   readonly requireContextHeader?: boolean;
   readonly staticFlagEnabled?: boolean;
+  readonly queryTailType?: boolean;
   readonly session?: StaticModuleSession | null;
   readonly onResolvedLocalPath?: (absPath: string) => void;
   readonly onResolvedRemoteUrl?: (url: string, contentHash: string) => void;
@@ -1858,6 +1935,9 @@ export interface InferResultMeta {
   readonly session: StaticModuleSession;
   readonly program: LegacyCompatIr;
   readonly hasCheckLog: boolean;
+  readonly queriedTy?: Ty;
+  readonly queriedTypeDef?: string;
+  readonly allAdts?: readonly AdtDecl[];
 }
 
 function unwrapParens(e: A.Expr): A.Expr {
@@ -3034,6 +3114,84 @@ function inferTypeParamKinds(
   return params.map((p) => kinds.get(p.toname()) ?? 'ty');
 }
 
+function inferTypeParamKindsForScc(funs: readonly A.SFun[]): ('ty' | 'key' | 'row')[][] {
+  if (funs.length <= 1) {
+    return funs.map((f) => inferTypeParamKinds(f.params, [f.ann], f.args, f.body));
+  }
+  const states = funs.map((f) => {
+    const paramSet = new Set(f.params.map((p) => p.toname()));
+    const kinds = new Map<string, 'ty' | 'key' | 'row'>();
+    const valVarToTypeParam = new Map<string, string>();
+    for (const b of f.args) {
+      scanBindForParamKinds(b, paramSet, kinds, valVarToTypeParam);
+    }
+    scanAnnForParamKinds(f.ann, paramSet, kinds);
+    scanExprForKeyParamUsages(f.body, paramSet, kinds, valVarToTypeParam);
+    return { f, paramSet, kinds, valVarToTypeParam };
+  });
+  const nameToIdx = new Map<string, number>();
+  for (let i = 0; i < funs.length; i++) nameToIdx.set(funs[i].name, i);
+
+  const scanSiblingCalls = (callerIdx: number, node: any): boolean => {
+    if (!node || typeof node !== 'object') return false;
+    if (Array.isArray(node)) {
+      let ch = false;
+      for (const item of node) {
+        if (scanSiblingCalls(callerIdx, item)) ch = true;
+      }
+      return ch;
+    }
+    let changed = false;
+    if (A.isSApp(node)) {
+      let fnU = unwrapParens(node._fun);
+      if (A.isSInstantiate(fnU)) fnU = unwrapParens(fnU.expr);
+      if ((A.isSId(fnU) || A.isSIdLetrec(fnU)) && !A.isSUnderscore(fnU.id)) {
+        const calleeIdx = nameToIdx.get(fnU.id.toname());
+        if (calleeIdx !== undefined) {
+          const caller = states[callerIdx];
+          const callee = states[calleeIdx];
+          const lim = Math.min(node.args.length, callee.f.args.length);
+          for (let k = 0; k < lim; k++) {
+            const calleeBind = callee.f.args[k];
+            const argU = unwrapParens(node.args[k]);
+            if (A.isSBind(calleeBind) && !A.isSUnderscore(calleeBind.id) && A.isSId(argU) && !A.isSUnderscore(argU.id)) {
+              const calleeTp = callee.valVarToTypeParam.get(calleeBind.id.toname());
+              const callerTp = caller.valVarToTypeParam.get(argU.id.toname());
+              if (calleeTp !== undefined && callerTp !== undefined) {
+                if (callee.kinds.get(calleeTp) === 'key' && !caller.kinds.has(callerTp)) {
+                  caller.kinds.set(callerTp, 'key');
+                  changed = true;
+                } else if (caller.kinds.get(callerTp) === 'key' && !callee.kinds.has(calleeTp)) {
+                  callee.kinds.set(calleeTp, 'key');
+                  changed = true;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    for (const key of Object.keys(node)) {
+      if (key === 'l' || key === '$name') continue;
+      const child = node[key];
+      if (child && typeof child === 'object') {
+        if (scanSiblingCalls(callerIdx, child)) changed = true;
+      }
+    }
+    return changed;
+  };
+
+  for (let pass = 0; pass < funs.length; pass++) {
+    let anyChanged = false;
+    for (let i = 0; i < funs.length; i++) {
+      if (scanSiblingCalls(i, funs[i].body)) anyChanged = true;
+    }
+    if (!anyChanged) break;
+  }
+
+  return states.map((st) => st.f.params.map((p) => st.kinds.get(p.toname()) ?? 'ty'));
+}
+
 function stratifyFunGroupSCCs(funs: readonly A.SFun[]): A.SFun[][] {
   const n = funs.length;
   if (n <= 1) return n === 1 ? [[funs[0]]] : [];
@@ -3701,6 +3859,7 @@ function inferProgramWithSessionAttempt(
   const rowAvoidConstraints: { rowId: number; key: IColKey; loc: Loc }[] = [];
   const overloadNodes: Extract<IExpr, { tag: 'ioverload' }>[] = [];
   const deferredDotNodes: Extract<IExpr, { tag: 'ideferred_dot' }>[] = [];
+  const deferredPolyDotNodes: Extract<IExpr, { tag: 'ideferred_poly_dot' }>[] = [];
   const pendingBlankAdtUVars: UVarNode[] = [];
   const pendingBlankAdtFinalizers: (() => void)[] = [];
   const adts: AdtMeta[] = [];
@@ -3823,6 +3982,108 @@ function inferProgramWithSessionAttempt(
       case 'kdb': return `K#${k.idx}`;
       case 'kuvar': return `?K${k.id}`;
     }
+  }
+
+  const queryState: { scheme?: PolyScheme; typeDef?: string } = {};
+
+  const diagContextStack: string[] = [];
+  function withDiagContext<T>(label: string, fn: () => T): T {
+    diagContextStack.push(label);
+    try {
+      return fn();
+    } finally {
+      diagContextStack.pop();
+    }
+  }
+  function currentDiagContextSuffix(): string {
+    return diagContextStack.length > 0 ? ` ${diagContextStack[diagContextStack.length - 1]}` : '';
+  }
+
+  function collectAdtMemberNames(meta: AdtMeta): string[] {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const vfs of meta.variantFieldITys) {
+      for (const vf of vfs) {
+        if (!vf.name.startsWith('$') && !seen.has(vf.name)) {
+          seen.add(vf.name);
+          out.push(vf.name);
+        }
+      }
+    }
+    for (const mk of meta.methods.keys()) {
+      if (!mk.startsWith('_') && !mk.startsWith('$') && !seen.has(mk)) {
+        seen.add(mk);
+        out.push(mk);
+      }
+    }
+    return out;
+  }
+
+  function formatMissingAdtFieldMsg(meta: AdtMeta, field: string): string {
+    const avail = collectAdtMemberNames(meta);
+    const hint = suggestClosestIdentifier(field, avail);
+    const hintStr = hint !== undefined ? ` — did you mean '${hint}'?` : '';
+    const availStr = avail.length > 0 && avail.length <= 12 ? ` (available: ${avail.join(', ')})` : '';
+    return `Type '${meta.name}' has no field or method '${field}'${hintStr}${availStr}`;
+  }
+
+  function formatMissingRecordFieldMsg(availNames: readonly string[], field: string): string {
+    const clean = availNames.filter((n) => !n.startsWith('$') && !n.startsWith('_'));
+    const hint = suggestClosestIdentifier(field, clean);
+    const hintStr = hint !== undefined ? ` — did you mean '${hint}'?` : '';
+    const availStr = clean.length > 0 && clean.length <= 12 ? ` (available: ${clean.join(', ')})` : '';
+    return `Object has no field or method '${field}'${hintStr}${availStr}`;
+  }
+
+  function describeStructuralMismatch(expTy: Ty, gotTy: Ty): string {
+    if ((expTy.tag === 'table' && gotTy.tag === 'table') || (expTy.tag === 'row' && gotTy.tag === 'row')) {
+      const noun = 'column';
+      for (const ee of expTy.schema.entries) {
+        if (ee.key.tag !== 'lit' || ee.key.name.startsWith('$')) continue;
+        const ge = lookupSchemaEntry(gotTy.schema.entries, ee.key);
+        if (ge === undefined && gotTy.schema.tail.tag === 'closed') {
+          return `(missing ${noun} '${ee.key.name}')`;
+        }
+        if (ge !== undefined && !isSubtype(ge, ee.ty)) {
+          return `(${noun} '${ee.key.name}' has type ${formatTy(ge, adts)}, expected ${formatTy(ee.ty, adts)})`;
+        }
+      }
+    }
+    if (expTy.tag === 'record' && gotTy.tag === 'record') {
+      for (const ef of expTy.fields) {
+        const gf = lookupRecordField(gotTy.fields, ef.name);
+        if (gf === undefined) {
+          return `(missing field '${ef.name}')`;
+        }
+        if (!isSubtype(gf, ef.ty)) {
+          return `(field '${ef.name}' has type ${formatTy(gf, adts)}, expected ${formatTy(ef.ty, adts)})`;
+        }
+      }
+    }
+    return '';
+  }
+
+  function indentLinesAfterFirst(s: string, spaces: number): string {
+    const pad = ' '.repeat(spaces);
+    return s
+      .split('\n')
+      .map((line, idx) => (idx === 0 ? line : pad + line))
+      .join('\n');
+  }
+
+  function formatTypeMismatchMsg(expTy: Ty, gotTy0: Ty): string {
+    const gotTy = expTy.tag !== 'sing-str' && gotTy0.tag === 'sing-str' ? tyStr : gotTy0;
+    const ctxSuffix = currentDiagContextSuffix();
+    const expSingle = formatTy(expTy, adts);
+    const gotSingle = formatTy(gotTy, adts);
+    const detail = describeStructuralMismatch(expTy, gotTy);
+    if (expSingle.length + gotSingle.length <= 68 && !expSingle.includes('\n') && !gotSingle.includes('\n')) {
+      return `Type mismatch${ctxSuffix}: expected ${expSingle}, got ${gotSingle}${detail ? ' ' + detail : ''}`;
+    }
+    const expMulti = indentLinesAfterFirst(formatSurfaceTy(expTy, adts, { multiline: true, maxWidth: 64 }), 12);
+    const gotMulti = indentLinesAfterFirst(formatSurfaceTy(gotTy, adts, { multiline: true, maxWidth: 64 }), 12);
+    const detailLine = detail ? `\n      note: ${detail.replace(/^\(|\)$/g, '')}` : '';
+    return `Type mismatch${ctxSuffix}:\n  expected: ${expMulti}\n       got: ${gotMulti}${detailLine}`;
   }
 
   function canKeysBeApart(a0: IColKey, b0: IColKey): boolean {
@@ -4205,6 +4466,21 @@ function inferProgramWithSessionAttempt(
     return { cBinders, innerStacks: cur };
   }
 
+  function pickDefaultKeyName(id: number, avoid: readonly IColKey[]): string {
+    let cand = `$__sp_k${id}`;
+    let suffix = 0;
+    while (
+      avoid.some((av) => {
+        const d = derefKey(av);
+        return d.tag === 'klit' && d.name === cand;
+      })
+    ) {
+      suffix++;
+      cand = `$__sp_k${id}_${suffix}`;
+    }
+    return cand;
+  }
+
   function zonkColKey(k0: IColKey, keyStack: readonly number[]): ColKey {
     const k = derefKey(k0);
     switch (k.tag) {
@@ -4221,7 +4497,7 @@ function inferProgramWithSessionAttempt(
           const idx = keyStack.indexOf(k.generalizedParamId);
           if (idx >= 0) return colKeyVar(idx);
         }
-        return colKeyLit(`$k${k.id}`);
+        return colKeyLit(pickDefaultKeyName(k.id, k.avoid));
       }
     }
   }
@@ -4399,7 +4675,7 @@ function inferProgramWithSessionAttempt(
           }
         }
         if (joined === undefined) {
-          throw new StaticTypeError(`Type '${meta.name}' has no field or method '${fName}'`, info.loc);
+          throw new StaticTypeError(formatMissingAdtFieldMsg(meta, fName), info.loc);
         }
         if (deref(info.ty).tag === 'uvar' && (deref(info.ty) as UVarNode).generalizedParamId === undefined) {
           unify(info.ty, joined, info.loc);
@@ -4413,7 +4689,10 @@ function inferProgramWithSessionAttempt(
       for (const [fName, info] of fields) {
         const rf = dt.fields.find((x) => x.name === fName);
         if (!rf) {
-          throw new StaticTypeError(`Object has no field or method '${fName}'`, info.loc);
+          throw new StaticTypeError(
+            formatMissingRecordFieldMsg(dt.fields.map((x) => x.name), fName),
+            info.loc
+          );
         }
         const drf = deref(rf.ty);
         const baseResTy = drf.tag === 'meth' ? ityArrow(drf.params, drf.ret) : drf;
@@ -4440,7 +4719,11 @@ function inferProgramWithSessionAttempt(
           fEntry = { key: iklit(fName), ty: schemaJoinAllCols(ns, info.loc) };
         }
         if (!fEntry) {
-          throw new StaticTypeError(`Object has no field or method '${fName}'`, info.loc);
+          const openNames = ns.entries
+            .map((e) => derefKey(e.key))
+            .filter((k): k is Extract<IColKey, { tag: 'klit' }> => k.tag === 'klit')
+            .map((k) => k.name);
+          throw new StaticTypeError(formatMissingRecordFieldMsg(openNames, fName), info.loc);
         }
         const drf = deref(fEntry.ty);
         const baseResTy = drf.tag === 'meth' ? ityArrow(drf.params, drf.ret) : drf;
@@ -4450,9 +4733,14 @@ function inferProgramWithSessionAttempt(
     }
     const firstEntry = fields.entries().next().value as [string, { ty: ITy; loc: Loc }] | undefined;
     if (firstEntry !== undefined) {
-      throw new StaticTypeError(`Cannot access field '${firstEntry[0]}' on non-object value`, firstEntry[1].loc);
+      throw new StaticTypeError(
+        `Cannot access field '${firstEntry[0]}' on non-object value of type ${formatITyForUser(dt)}`,
+        firstEntry[1].loc
+      );
     }
   }
+
+  const activeMuUnifyStack = new Set<string>();
 
   function mergeUVarDeferredDotFields(src: UVarNode, dst: UVarNode): void {
     if (!src.deferredDotFields) return;
@@ -4530,7 +4818,27 @@ function inferProgramWithSessionAttempt(
     if (da.tag === 'skolem' && db.tag === 'skolem' && da.id === db.id) return;
     if (da.tag === 'uvar' && db.tag === 'uvar' && da.generalizedParamId !== undefined && da.generalizedParamId === db.generalizedParamId) return;
     if (da.tag === 'dbvar' && db.tag === 'dbvar' && da.idx === db.idx) return;
-    if (da.tag === 'imu_obj' && db.tag === 'imu_obj' && da.paramId === db.paramId) return;
+    if (da.tag === 'imu_obj' && db.tag === 'imu_obj') {
+      if (da.paramId === db.paramId) return;
+      const pairKey = `${da.paramId}==${db.paramId}`;
+      if (activeMuUnifyStack.has(pairKey)) return;
+      if (da.fields.length !== db.fields.length) {
+        throw new StaticTypeError(`Record field count mismatch: ${da.fields.length} vs ${db.fields.length}`, loc);
+      }
+      activeMuUnifyStack.add(pairKey);
+      try {
+        for (const fa of da.fields) {
+          const fb = db.fields.find((x) => x.name === fa.name);
+          if (!fb) {
+            throw new StaticTypeError(`Record missing field '${fa.name}'`, loc);
+          }
+          unify(fa.ty, fb.ty, loc);
+        }
+      } finally {
+        activeMuUnifyStack.delete(pairKey);
+      }
+      return;
+    }
     if (da.tag === 'arrow' && db.tag === 'arrow') {
       if (da.params.length !== db.params.length) {
         throw new StaticTypeError(`Function arity mismatch: ${da.params.length} vs ${db.params.length}`, loc);
@@ -4593,22 +4901,12 @@ function inferProgramWithSessionAttempt(
       unifySchema(da.schema, db.schema, loc);
       return;
     }
-    if (da.tag === 'record' && db.tag === 'open_rec') {
-      constrainSchemaSub(
-        { entries: da.fields.map((f) => ({ key: iklit(f.name), ty: f.ty })), tail: { tag: 'closed' }, ordered: false },
-        db.schema,
-        true,
-        loc
-      );
+    if ((da.tag === 'record' || da.tag === 'imu_obj' || da.tag === 'mu_db') && db.tag === 'open_rec') {
+      constrainSub(da, db, loc);
       return;
     }
-    if (da.tag === 'open_rec' && db.tag === 'record') {
-      constrainSchemaSub(
-        da.schema,
-        { entries: db.fields.map((f) => ({ key: iklit(f.name), ty: f.ty })), tail: { tag: 'closed' }, ordered: false },
-        true,
-        loc
-      );
+    if (da.tag === 'open_rec' && (db.tag === 'record' || db.tag === 'imu_obj' || db.tag === 'mu_db')) {
+      constrainSub(db, da, loc);
       return;
     }
     if (da.tag === 'table' && db.tag === 'table') {
@@ -4644,12 +4942,36 @@ function inferProgramWithSessionAttempt(
     ) {
       return;
     }
-    const ca = toConcreteIfGround(da);
-    const cb = toConcreteIfGround(db);
-    if (ca && cb) {
-      throw new StaticTypeError(`Type mismatch: cannot unify ${formatTy(ca, adts)} with ${formatTy(cb, adts)}`, loc);
+    if ((da.tag === 'data' && db.tag === 'open_rec') || (da.tag === 'open_rec' && db.tag === 'data')) {
+      const adtNode = da.tag === 'data' ? da : (db as Extract<ITy, { tag: 'data' }>);
+      const openNode = da.tag === 'open_rec' ? da : (db as Extract<ITy, { tag: 'open_rec' }>);
+      const meta = adts[adtNode.adtId];
+      if (meta) {
+        const avail = new Set(collectAdtMemberNames(meta));
+        const ns = normalizeISchema(openNode.schema);
+        for (const se of ns.entries) {
+          const dk = derefKey(se.key);
+          if (dk.tag === 'klit' && !dk.name.startsWith('$') && !avail.has(dk.name)) {
+            throw new StaticTypeError(formatMissingAdtFieldMsg(meta, dk.name), loc);
+          }
+        }
+      }
     }
-    throw new StaticTypeError(`Type mismatch: cannot unify ${formatITyForUser(da)} with ${formatITyForUser(db)}`, loc);
+    const dispA = db.tag !== 'sing_str' && da.tag === 'sing_str' ? ityStr : da;
+    const dispB = da.tag !== 'sing_str' && db.tag === 'sing_str' ? ityStr : db;
+    const ca = toConcreteIfGround(dispA);
+    const cb = toConcreteIfGround(dispB);
+    const ctxSuffix = currentDiagContextSuffix();
+    if (ca && cb) {
+      throw new StaticTypeError(
+        `Type mismatch${ctxSuffix}: incompatible types ${formatTy(ca, adts)} and ${formatTy(cb, adts)}`,
+        loc
+      );
+    }
+    throw new StaticTypeError(
+      `Type mismatch${ctxSuffix}: incompatible types ${formatITyForUser(dispA)} and ${formatITyForUser(dispB)}`,
+      loc
+    );
   }
 
   function formatISchemaForUser(s: ISchema, depth: number): string {
@@ -4657,7 +4979,7 @@ function inferProgramWithSessionAttempt(
     const parts: string[] = [];
     for (const e of ns.entries) {
       const k = derefKey(e.key);
-      if (k.tag === 'klit' && !k.name.startsWith('$')) {
+      if (k.tag === 'klit' && !k.name.startsWith('$__sp_k')) {
         parts.push(`${k.name} :: ${formatITyForUser(e.ty, depth + 1)}`);
       }
     }
@@ -4669,7 +4991,7 @@ function inferProgramWithSessionAttempt(
     if (depth > 4) return '...';
     const d = deref(ty);
     const c = toConcreteIfGround(d);
-    if (c && !formatTy(c, adts).includes('$k')) {
+    if (c && !formatTy(c, adts).includes('$__sp_k')) {
       return formatTy(c, adts);
     }
     switch (d.tag) {
@@ -4683,7 +5005,7 @@ function inferProgramWithSessionAttempt(
       case 'nothing': return 'Nothing';
       case 'top': return 'Any';
       case 'bot': return 'Bot';
-      case 'uvar': return 'inferred type';
+      case 'uvar': return '_';
       case 'skolem': return d.name;
       case 'arrow':
         return `(${d.params.map((p) => formatITyForUser(p, depth + 1)).join(', ')} -> ${formatITyForUser(d.ret, depth + 1)})`;
@@ -4722,11 +5044,11 @@ function inferProgramWithSessionAttempt(
       case 'union':
         return `${formatITyForUser(d.left, depth + 1)} | ${formatITyForUser(d.right, depth + 1)}`;
       default:
-        return 'inferred type';
+        return '_';
     }
   }
 
-  function formatAvailableColsSuffix(ns: ISchema): string {
+  function formatAvailableColsSuffix(ns: ISchema, targetKey?: IColKey): string {
     const cols: string[] = [];
     for (const e of ns.entries) {
       const k = derefKey(e.key);
@@ -4734,7 +5056,18 @@ function inferProgramWithSessionAttempt(
         cols.push(k.name);
       }
     }
-    return cols.length > 0 ? ` (available columns: ${cols.join(', ')})` : '';
+    let hintStr = '';
+    if (targetKey !== undefined) {
+      const dk = derefKey(targetKey);
+      if (dk.tag === 'klit') {
+        const hint = suggestClosestIdentifier(dk.name, cols);
+        if (hint !== undefined) {
+          hintStr = ` — did you mean '${hint}'?`;
+        }
+      }
+    }
+    const availStr = cols.length > 0 ? ` (available columns: ${cols.join(', ')})` : '';
+    return `${hintStr}${availStr}`;
   }
 
   const activeMuSubStack = new Set<string>();
@@ -4758,6 +5091,21 @@ function inferProgramWithSessionAttempt(
   ): void {
     let dsf = deref(sfTy);
     const dtf = deref(tfTy);
+    if (allowMethErase && dsf.tag === 'meth' && dtf.tag !== 'meth') {
+      if (srcObjForSelf !== undefined) {
+        constrainSub(srcObjForSelf, dsf.selfTy, loc);
+      }
+      dsf = ityArrow(dsf.params, dsf.ret, dsf.isPolyMeth);
+    }
+    if (
+      allowMethErase &&
+      dsf.tag === 'arrow' &&
+      dsf.isPolyMeth &&
+      dsf.params.length === 0 &&
+      !(dtf.tag === 'arrow' && dtf.isPolyMeth && dtf.params.length === 0)
+    ) {
+      dsf = deref(dsf.ret);
+    }
     while (
       (dsf.tag === 'forall_db' && dtf.tag !== 'forall_db') ||
       (dsf.tag === 'forall_skolem' && dtf.tag !== 'forall_skolem' && dtf.tag !== 'forall_db')
@@ -4768,22 +5116,18 @@ function inferProgramWithSessionAttempt(
         dsf = deref(substSkolemsITy(new Map([[dsf.paramId, freshUVar(0)]]), dsf.body));
       }
     }
-    if (allowMethErase && dsf.tag === 'meth' && dtf.tag !== 'meth') {
-      if (srcObjForSelf !== undefined) {
-        constrainSub(srcObjForSelf, dsf.selfTy, loc);
-      }
-      if (dsf.isPolyMeth && dsf.params.length === 0) {
-        if (dtf.tag === 'arrow' && dtf.isPolyMeth && dtf.params.length === 0) {
-          constrainFieldSub(dsf.ret, dtf.ret, false, loc);
-        } else {
-          constrainFieldSub(dsf.ret, dtf, false, loc);
-        }
-      } else {
-        constrainSub(ityArrow(dsf.params, dsf.ret, dsf.isPolyMeth), dtf, loc);
-      }
-    } else {
-      constrainSub(dsf, dtf, loc);
+    if (
+      dsf.tag === 'arrow' &&
+      dsf.isPolyMeth &&
+      dsf.params.length === 0 &&
+      dtf.tag === 'arrow' &&
+      dtf.isPolyMeth &&
+      dtf.params.length === 0
+    ) {
+      constrainFieldSub(dsf.ret, dtf.ret, false, loc);
+      return;
     }
+    constrainSub(dsf, dtf, loc);
   }
 
   function sameFixedRowTail(t1: IRowTail, t2: IRowTail): boolean {
@@ -4890,10 +5234,12 @@ function inferProgramWithSessionAttempt(
           const sk = derefKey(se.key);
           if (sk.tag === 'klit' && !sk.name.startsWith('$')) availCols.push(sk.name);
         }
+        const hint = k2.tag === 'klit' ? suggestClosestIdentifier(k2.name, availCols) : undefined;
+        const hintStr = hint !== undefined ? ` — did you mean '${hint}'?` : '';
         const availSuffix = availCols.length > 0 ? ` (available columns: ${availCols.join(', ')})` : '';
         throw new StaticCompileError(
           'missing-column',
-          `Missing required column/field ${formatIColKey(k2)}${availSuffix}`,
+          `Missing required column/field ${formatIColKey(k2)}${hintStr}${availSuffix}`,
           loc
         );
       }
@@ -5072,7 +5418,18 @@ function inferProgramWithSessionAttempt(
       }
     }
     if (ds.tag === 'skolem' && dt.tag === 'skolem' && ds.id === dt.id) return;
-    if (ds.tag === 'imu_obj' && dt.tag === 'imu_obj' && ds.paramId === dt.paramId) return;
+    if (ds.tag === 'imu_obj' && dt.tag === 'imu_obj') {
+      if (ds.paramId === dt.paramId) return;
+      const pairKey = `mu:${ds.paramId}<:mu:${dt.paramId}`;
+      if (activeMuSubStack.has(pairKey)) return;
+      activeMuSubStack.add(pairKey);
+      try {
+        constrainSub(ityRecord(ds.fields), ityRecord(dt.fields), loc);
+      } finally {
+        activeMuSubStack.delete(pairKey);
+      }
+      return;
+    }
     if (ds.tag === 'arrow' && dt.tag === 'arrow') {
       if (ds.params.length !== dt.params.length) {
         throw new StaticTypeError(
@@ -5302,12 +5659,7 @@ function inferProgramWithSessionAttempt(
     const cs = zonkTy(ds, allStacks);
     const ct = zonkTy(dt, allStacks);
     if (!isSubtype(cs, ct)) {
-      const gotStr = formatTy(cs, adts);
-      const expStr = formatTy(ct, adts);
-      throw new StaticTypeError(
-        `Type mismatch: expected ${expStr}, got ${gotStr} (${gotStr} is not a subtype of ${expStr})`,
-        loc
-      );
+      throw new StaticTypeError(formatTypeMismatchMsg(ct, cs), loc);
     }
   }
 
@@ -5350,6 +5702,14 @@ function inferProgramWithSessionAttempt(
       }
     }
     if (hasActiveUVar(da) || hasActiveUVar(db)) {
+      if (da.tag === 'open_rec' && (db.tag === 'record' || db.tag === 'imu_obj' || db.tag === 'mu_db')) {
+        constrainSub(db, da, loc);
+        return deref(da);
+      }
+      if (db.tag === 'open_rec' && (da.tag === 'record' || da.tag === 'imu_obj' || da.tag === 'mu_db')) {
+        constrainSub(da, db, loc);
+        return deref(db);
+      }
       unify(da, db, loc);
       return deref(da);
     }
@@ -6111,6 +6471,26 @@ function inferProgramWithSessionAttempt(
         collectActiveUVars(dr, tmp, out);
       }
     }
+    for (const dpd of deferredPolyDotNodes) {
+      if (dpd.resolvedIr !== undefined) continue;
+      const d = deref(dpd.objTy);
+      if (d.tag === 'uvar' && d.generalizedParamId === undefined) {
+        out.add(d.id);
+      } else {
+        collectActiveUVars(d, tmp, out);
+      }
+      const dr = deref(dpd.resTy);
+      if (dr.tag === 'uvar' && dr.generalizedParamId === undefined) {
+        out.add(dr.id);
+      } else {
+        collectActiveUVars(dr, tmp, out);
+      }
+      if (dpd.callArgs) {
+        for (const ca of dpd.callArgs) {
+          collectActiveUVars(ca.ty, tmp, out);
+        }
+      }
+    }
     for (const buv of pendingBlankAdtUVars) {
       const d = deref(buv);
       if (d.tag === 'uvar' && d.generalizedParamId === undefined) {
@@ -6245,7 +6625,7 @@ function inferProgramWithSessionAttempt(
       const f = d.fields.find((x) => x.name === fieldName);
       if (!f) return undefined;
       const df = deref(f.ty);
-      if (df.tag === 'meth') return ityArrow(df.params, df.ret);
+      if (df.tag === 'meth') return ityArrow(df.params, df.ret, df.isPolyMeth);
       return df;
     }
     if (d.tag === 'open_rec') {
@@ -6253,7 +6633,7 @@ function inferProgramWithSessionAttempt(
       const hit = ns.entries.find((e) => derefKey(e.key).tag === 'klit' && (derefKey(e.key) as Extract<IColKey, { tag: 'klit' }>).name === fieldName);
       if (!hit) return undefined;
       const df = deref(hit.ty);
-      if (df.tag === 'meth') return ityArrow(df.params, df.ret);
+      if (df.tag === 'meth') return ityArrow(df.params, df.ret, df.isPolyMeth);
       return df;
     }
     if (d.tag === 'union') {
@@ -6414,7 +6794,11 @@ function inferProgramWithSessionAttempt(
     for (let i = 0; i < mInfo.methodBinders.length; i++) {
       const mb = mInfo.methodBinders[i];
       if (explicitMethodTyArgs) {
-        const pa = explicitITyToPolyArg(mb, explicitMethodTyArgs[i], maps, loc);
+        const surfIdx =
+          mb.surfaceIdx !== undefined && mb.surfaceIdx >= 0 && mb.surfaceIdx < explicitMethodTyArgs.length
+            ? mb.surfaceIdx
+            : i;
+        const pa = explicitITyToPolyArg(mb, explicitMethodTyArgs[surfIdx], maps, loc);
         allPolyArgs.push(pa);
         if (pa.kind === 'ty') tyMap.set(mb.id, pa.ty);
         else if (pa.kind === 'key') keyMap.set(mb.id, pa.key);
@@ -6588,8 +6972,16 @@ function inferProgramWithSessionAttempt(
     let projIr = baseProjIr;
     let curTy: ITy = drf;
     if (explicitTyArgs) {
-      for (const targ of explicitTyArgs) {
+      for (let argIdx = 0; argIdx < explicitTyArgs.length; argIdx++) {
         const dc = deref(curTy);
+        const surfIdx =
+          ('surfaceIdx' in dc &&
+            dc.surfaceIdx !== undefined &&
+            dc.surfaceIdx >= 0 &&
+            dc.surfaceIdx < explicitTyArgs.length)
+            ? dc.surfaceIdx
+            : argIdx;
+        const targ = explicitTyArgs[surfIdx];
         if (dc.tag === 'forall_skolem') {
           curTy = substSkolemsITy(new Map([[dc.paramId, targ]]), dc.body);
           projIr = { tag: 'ityapp', expr: projIr, argTy: targ, resTy: curTy, loc };
@@ -6612,9 +7004,52 @@ function inferProgramWithSessionAttempt(
           for (const av of dc.avoid) requireKeyApart(dt.key, av, loc);
           curTy = substIKeyDb0(dt.key, dc.body, 0);
           projIr = { tag: 'ikeyapp', expr: projIr, argKey: dt.key, avoid: dc.avoid, resTy: curTy, loc };
+        } else if (dc.tag === 'forall_row_skolem') {
+          const dt = deref(targ);
+          let sch: ISchema;
+          if (dt.tag === 'record') {
+            sch = {
+              entries: dt.fields.map((f) => ({ key: iklit(f.name), ty: f.ty })),
+              tail: { tag: 'closed' },
+              ordered: false,
+            };
+          } else if (dt.tag === 'open_rec' || dt.tag === 'table' || dt.tag === 'row') {
+            sch = { ...normalizeISchema(dt.schema), ordered: false };
+          } else {
+            throw new StaticCompileError('type-error', 'Expected record/row schema argument for row type parameter', loc);
+          }
+          for (const av of dc.avoid) requireKeyApartFromSchema(av, sch, loc);
+          curTy = substSkolemsAll({ ty: new Map(), key: new Map(), row: new Map([[dc.paramId, sch]]) }, dc.body);
+          projIr = { tag: 'irowapp', expr: projIr, argSchema: sch, avoid: dc.avoid, resTy: curTy, loc };
+        } else if (dc.tag === 'forall_row_db') {
+          const dt = deref(targ);
+          let sch: ISchema;
+          if (dt.tag === 'record') {
+            sch = {
+              entries: dt.fields.map((f) => ({ key: iklit(f.name), ty: f.ty })),
+              tail: { tag: 'closed' },
+              ordered: false,
+            };
+          } else if (dt.tag === 'open_rec' || dt.tag === 'table' || dt.tag === 'row') {
+            sch = { ...normalizeISchema(dt.schema), ordered: false };
+          } else {
+            throw new StaticCompileError('type-error', 'Expected record/row schema argument for row type parameter', loc);
+          }
+          for (const av of dc.avoid) requireKeyApartFromSchema(av, sch, loc);
+          curTy = substIRowDb0(sch, dc.body, 0, 0, 0);
+          projIr = { tag: 'irowapp', expr: projIr, argSchema: sch, avoid: dc.avoid, resTy: curTy, loc };
         } else {
           throw new StaticTypeError(`Field '${field}' expects fewer type arguments`, loc);
         }
+      }
+      const dcAfter = deref(curTy);
+      if (
+        (dcAfter.tag === 'forall_skolem' ||
+          dcAfter.tag === 'forall_key_skolem' ||
+          dcAfter.tag === 'forall_row_skolem') &&
+        dcAfter.surfaceIdx !== undefined
+      ) {
+        throw new StaticTypeError(`Field '${field}' expects more type arguments`, loc);
       }
     } else {
       while (true) {
@@ -6727,7 +7162,7 @@ function inferProgramWithSessionAttempt(
       }
       throw new StaticCompileError(
         'missing-column',
-        `Row does not have column ${formatIColKey(colTy.key)}${formatAvailableColsSuffix(ns)}`,
+        `Row does not have column ${formatIColKey(colTy.key)}${formatAvailableColsSuffix(ns, colTy.key)}`,
         loc
       );
     }
@@ -6994,7 +7429,7 @@ function inferProgramWithSessionAttempt(
       }
       throw new StaticCompileError(
         'missing-column',
-        `${methodName}: Table does not have column ${formatIColKey(colTy.key)}${formatAvailableColsSuffix(ns)}`,
+        `${methodName}: Table does not have column ${formatIColKey(colTy.key)}${formatAvailableColsSuffix(ns, colTy.key)}`,
         loc
       );
     }
@@ -7043,20 +7478,60 @@ function inferProgramWithSessionAttempt(
         const mInfo = adts[dl.adtId].methods.get('_lessthan')!;
         const defScheme = pendingDefs[mInfo.defIdx].scheme;
         const gvarFullTy = wrapPolyBindersITy(defScheme.binders, defScheme.bodyTy);
-        const allArgs: IPolyArg[] = dl.args.map((a) => ({ kind: 'ty' as const, ty: a.ty }));
-        const fnTy = ityArrow([dl, dl], ityBool);
+        const tyMap = new Map<number, ITy>();
+        const keyMap = new Map<number, IColKey>();
+        const rowMap = new Map<number, ISchema>();
+        const maps: SkolemSubstMaps = { ty: tyMap, key: keyMap, row: rowMap };
+        const allArgs: IPolyArg[] = [];
+        for (let i = 0; i < mInfo.adtParamIds.length; i++) {
+          tyMap.set(mInfo.adtParamIds[i], dl.args[i].ty);
+          allArgs.push({ kind: 'ty', ty: dl.args[i].ty });
+        }
+        for (const mb of mInfo.methodBinders) {
+          if (mb.kind === 'ty') {
+            const uv = freshUVar(level);
+            tyMap.set(mb.id, uv);
+            allArgs.push({ kind: 'ty', ty: uv });
+          } else if (mb.kind === 'key') {
+            const instAvoid = mb.avoid.map((av) => substSkolemsColKey(maps, av));
+            const kv = freshKUVar(level, instAvoid);
+            keyMap.set(mb.id, kv);
+            allArgs.push({ kind: 'key', key: kv, avoid: instAvoid });
+          } else {
+            const instAvoid = mb.avoid.map((av) => substSkolemsColKey(maps, av));
+            const rv = freshRUVar(level, instAvoid);
+            const rSch: ISchema = { entries: [], tail: rv, ordered: false };
+            rowMap.set(mb.id, rSch);
+            allArgs.push({ kind: 'row', schema: rSch, avoid: instAvoid });
+          }
+        }
+        const instParams = mInfo.paramTys.map((p) => substSkolemsAll(maps, p));
+        const instRet = substSkolemsAll(maps, mInfo.retTy);
+        if (instParams.length !== 2) {
+          throw new StaticCompileError('type-error', 'Order column _lessthan must accept 1 comparison argument', loc);
+        }
+        constrainSub(dl, instParams[0], loc);
+        constrainSub(dc, instParams[1], loc);
+        constrainSub(instRet, ityBool, loc);
+        const fnTy = ityArrow(instParams, instRet);
         const fnIr = applyIPolyApps(
           { tag: 'igvar', idx: mInfo.defIdx, ty: gvarFullTy, capturedArity: defScheme.binders.length, loc },
           allArgs,
           fnTy,
           loc
         );
-        return { tag: 'iapp', fn: fnIr, fnParamTys: [dl, dl], fnRetTy: ityBool, args: [lhs, rhs], loc };
+        const lArg: IExpr = { tag: 'iascribe', expr: lhs, targetTy: instParams[0], loc };
+        const rArg: IExpr = { tag: 'iascribe', expr: rhs, targetTy: instParams[1], loc };
+        const callIr: IExpr = { tag: 'iapp', fn: fnIr, fnParamTys: instParams, fnRetTy: instRet, args: [lArg, rArg], loc };
+        return { tag: 'iascribe', expr: callIr, targetTy: ityBool, loc };
       }
-      if (dl.tag === 'record') {
-        const mf = dl.fields.find((x) => x.name === '_lessthan');
-        if (mf !== undefined) {
-          const dmf = deref(mf.ty);
+      if (dl.tag === 'record' || dl.tag === 'open_rec') {
+        const mfTy =
+          dl.tag === 'record'
+            ? dl.fields.find((x) => x.name === '_lessthan')?.ty
+            : lookupISchemaEntry(dl.schema, iklit('_lessthan'))?.ty;
+        if (mfTy !== undefined) {
+          const dmf = deref(mfTy);
           const isMeth = dmf.tag === 'meth';
           if (isMeth) {
             constrainSub(dl, dmf.selfTy, loc);
@@ -8521,6 +8996,13 @@ function inferProgramWithSessionAttempt(
           return { ...e, left: sh(e.left, cut), right: sh(e.right, cut) };
         case 'ideferred_dot':
           return { ...e, expr: sh(e.expr, cut) };
+        case 'ideferred_poly_dot':
+          return {
+            ...e,
+            expr: sh(e.expr, cut),
+            callArgs: e.callArgs ? e.callArgs.map((ca) => ({ ...ca, ir: sh(ca.ir, cut) })) : undefined,
+            resolvedIr: e.resolvedIr ? sh(e.resolvedIr, cut) : undefined,
+          };
       }
     };
     return sh(ie, cutoff);
@@ -9457,6 +9939,9 @@ function inferProgramWithSessionAttempt(
         }
         return { iexpr: memberIr, ty: memberTy };
       }
+      if (mod.types.has(field)) {
+        throw new StaticTypeError(`Module '${modName}' provides '${field}' as a type, not a value`, loc);
+      }
       if (!A.isSId(unwrappedObj) || !scope.values.has(modName)) {
         throw new StaticTypeError(`Module '${modName}' does not provide '${field}'`, loc);
       }
@@ -9612,6 +10097,31 @@ function inferProgramWithSessionAttempt(
               deferredDotNodes.push(ddNode);
               return { iexpr: ddNode, ty: existing.ty };
             }
+            if (explicitTyArgs && explicitTyArgs.length > 0) {
+              const inferredCallArgs = callArgs
+                ? callArgs.map((ca) => {
+                    const r = inferExpr(ca, ctx, scope, level);
+                    return { ir: r.iexpr, ty: r.ty, loc: ca.l };
+                  })
+                : undefined;
+              const resTy = freshUVar(level);
+              if (expectedTy !== undefined && callArgs !== undefined) {
+                constrainSub(resTy, expectedTy, loc);
+              }
+              const dpdNode: Extract<IExpr, { tag: 'ideferred_poly_dot' }> = {
+                tag: 'ideferred_poly_dot',
+                expr: objIr,
+                objTy: dObj,
+                field,
+                explicitTyArgs,
+                callArgs: inferredCallArgs,
+                resTy,
+                level,
+                loc,
+              };
+              deferredPolyDotNodes.push(dpdNode);
+              return { iexpr: dpdNode, ty: resTy };
+            }
             const fTy = freshUVar(dObj.level);
             const rTail = freshRUVar(dObj.level, [iklit(field)]);
             const openTy = ityOpenRec({
@@ -9629,7 +10139,10 @@ function inferProgramWithSessionAttempt(
     if (dObj.tag === 'record') {
       const rf = dObj.fields.find((x) => x.name === field);
       if (!rf) {
-        throw new StaticTypeError(`Object has no field or method '${field}'`, loc);
+        throw new StaticTypeError(
+          formatMissingRecordFieldMsg(dObj.fields.map((x) => x.name), field),
+          loc
+        );
       }
       const drf = deref(rf.ty);
       const isMeth = drf.tag === 'meth';
@@ -9683,7 +10196,11 @@ function inferProgramWithSessionAttempt(
         fEntry = { key: iklit(field), ty: schemaJoinAllCols(ns, loc) };
       }
       if (!fEntry) {
-        throw new StaticTypeError(`Object has no field or method '${field}'`, loc);
+        const openNames = ns.entries
+          .map((e) => derefKey(e.key))
+          .filter((k): k is Extract<IColKey, { tag: 'klit' }> => k.tag === 'klit')
+          .map((k) => k.name);
+        throw new StaticTypeError(formatMissingRecordFieldMsg(openNames, field), loc);
       }
       const drf = deref(fEntry.ty);
       const isMeth = drf.tag === 'meth';
@@ -9829,7 +10346,7 @@ function inferProgramWithSessionAttempt(
         }
       }
       if (matchingBranches.length === 0 || joinedFieldTy === undefined) {
-        throw new StaticTypeError(`Type '${meta.name}' has no field or method '${field}'`, loc);
+        throw new StaticTypeError(formatMissingAdtFieldMsg(meta, field), loc);
       }
       const allCovered = matchingBranches.length === meta.variants.length;
       const elseBr: IExpr | undefined = allCovered
@@ -9864,24 +10381,44 @@ function inferProgramWithSessionAttempt(
     if (dObj.tag === 'union') {
       const uFieldTy = collectUnionRecordField(dObj, field, loc);
       if (uFieldTy !== undefined) {
-        const coercedRecTy = ityRecord([{ name: field, ty: uFieldTy }]);
-        const projIr: IExpr = {
+        const duField = deref(uFieldTy);
+        const coercedRecTy = ityRecord([{ name: field, ty: duField }]);
+        const baseProjIr: IExpr = {
           tag: 'iget_field',
           expr: { tag: 'iascribe', expr: objIr, targetTy: coercedRecTy, loc },
           recTy: coercedRecTy,
           field,
-          resTy: uFieldTy,
+          resTy: duField,
           eraseMeth: false,
           loc,
         };
+        const unwUnionIr: IExpr =
+          duField.tag === 'arrow' && duField.isPolyMeth && duField.params.length === 0
+            ? { tag: 'iapp', fn: baseProjIr, fnParamTys: [], fnRetTy: duField.ret, args: [], loc }
+            : baseProjIr;
+        const unwUnionTy: ITy =
+          duField.tag === 'arrow' && duField.isPolyMeth && duField.params.length === 0
+            ? duField.ret
+            : duField;
+        const { ir: projIr, ty: curTy } = instantiateFieldForallIfNeeded(
+          unwUnionIr,
+          unwUnionTy,
+          field,
+          explicitTyArgs,
+          level,
+          loc
+        );
         if (callArgs !== undefined) {
-          return finishAppOnInferredFn(loc, projIr, uFieldTy, callArgs, ctx, scope, level, expectedTy);
+          return finishAppOnInferredFn(loc, projIr, curTy, callArgs, ctx, scope, level, expectedTy, field);
         }
-        return { iexpr: projIr, ty: uFieldTy };
+        return { iexpr: projIr, ty: curTy };
       }
     }
 
-    throw new StaticTypeError(`Cannot access field '${field}' on non-object value`, loc);
+    throw new StaticTypeError(
+      `Cannot access field '${field}' on non-object value of type ${formatITyForUser(dObj)}`,
+      loc
+    );
   }
 
   function isDeferredLamArg(arg: A.Expr): boolean {
@@ -9897,7 +10434,8 @@ function inferProgramWithSessionAttempt(
     ctx: readonly LocalEntry[],
     scope: ScopeEnv,
     level: number,
-    afterKeyStage?: () => void
+    afterKeyStage?: () => void,
+    calleeName?: string
   ): IExpr[] {
     const out: IExpr[] = new Array(args.length);
     const keyStage: number[] = [];
@@ -9927,7 +10465,12 @@ function inferProgramWithSessionAttempt(
         iexpr = inst.ir;
         ty = inst.ty;
       }
-      constrainSub(ty, paramTys[i], args[i].l);
+      const argCtxLabel = calleeName
+        ? `in argument ${i + 1} of '${calleeName}'`
+        : `in argument ${i + 1}`;
+      withDiagContext(argCtxLabel, () => {
+        constrainSub(ty, paramTys[i], args[i].l);
+      });
       out[i] = iexpr;
     };
     for (const i of keyStage) {
@@ -9998,11 +10541,19 @@ function inferProgramWithSessionAttempt(
           loc
         );
       }
-      const argIrs = inferCallArgsWithDeferredLams(args, dFn.params, ctx, scope, level, () => {
-        if (expectedTy !== undefined && hasActiveUVar(dFn.ret)) {
-          constrainSub(dFn.ret, expectedTy, loc);
-        }
-      });
+      const argIrs = inferCallArgsWithDeferredLams(
+        args,
+        dFn.params,
+        ctx,
+        scope,
+        level,
+        () => {
+          if (expectedTy !== undefined && hasActiveUVar(dFn.ret)) {
+            constrainSub(dFn.ret, expectedTy, loc);
+          }
+        },
+        calleeName
+      );
       return {
         iexpr: { tag: 'iapp', fn: fnIr, fnParamTys: dFn.params, fnRetTy: dFn.ret, args: argIrs, loc },
         ty: dFn.ret,
@@ -10055,7 +10606,10 @@ function inferProgramWithSessionAttempt(
         };
       }
     }
-    throw new StaticTypeError('Attempted to call a non-function value', loc);
+    throw new StaticTypeError(
+      `Attempted to call a non-function value of type ${formatITyForUser(dFn)}`,
+      loc
+    );
   }
 
   function tryInferStaticTableFromColumn(
@@ -10462,6 +11016,13 @@ function inferProgramWithSessionAttempt(
           ty: tyToITy(elab.ty),
         };
       }
+      const builtinTypeNames = new Set([
+        'Number', 'String', 'Boolean', 'Nothing', 'Any',
+        'Table', 'OrderedTable', 'Row', 'Ref', 'RawArray', 'Union',
+      ]);
+      if (scope.types.has(name) || builtinTypeNames.has(name)) {
+        throw new StaticTypeError(`Unbound identifier '${name}' ('${name}' is a type, not a value)`, expr.l);
+      }
       const candidates: string[] = [];
       for (const le of ctx) {
         if (le.name !== null) candidates.push(le.name);
@@ -10484,10 +11045,16 @@ function inferProgramWithSessionAttempt(
         const locHit = lookupLocal(name, ctx);
         if (locHit !== undefined) {
           if (locHit.refKind !== undefined) {
-            const elemTy = locHit.scheme.bodyTy;
+            const elemTy = deref(locHit.scheme.bodyTy);
             const refBvar: IExpr = { tag: 'ibvar', idx: locHit.idx, ty: ityRef(elemTy), loc: expr.l };
             const derefIr: IExpr = { tag: 'ideref', ref: refBvar, elemTy, loc: expr.l };
-            const inst = instantiateFieldForallIfNeeded(derefIr, elemTy, name, explicitTyArgs, level, expr.l);
+            const unwIr: IExpr =
+              elemTy.tag === 'arrow' && elemTy.isPolyMeth && elemTy.params.length === 0
+                ? { tag: 'iapp', fn: derefIr, fnParamTys: [], fnRetTy: elemTy.ret, args: [], loc: expr.l }
+                : derefIr;
+            const unwTy: ITy =
+              elemTy.tag === 'arrow' && elemTy.isPolyMeth && elemTy.params.length === 0 ? elemTy.ret : elemTy;
+            const inst = instantiateFieldForallIfNeeded(unwIr, unwTy, name, explicitTyArgs, level, expr.l);
             return { iexpr: inst.ir, ty: inst.ty };
           }
           const fullTy = wrapPolyBindersITy(locHit.scheme.binders, locHit.scheme.bodyTy);
@@ -10501,7 +11068,14 @@ function inferProgramWithSessionAttempt(
         }
       }
       const { iexpr: baseIr, ty: baseTy } = inferExpr(expr.expr, ctx, scope, level);
-      const inst = instantiateFieldForallIfNeeded(baseIr, baseTy, '<expr>', explicitTyArgs, level, expr.l);
+      const dBase = deref(baseTy);
+      const unwBaseIr: IExpr =
+        dBase.tag === 'arrow' && dBase.isPolyMeth && dBase.params.length === 0
+          ? { tag: 'iapp', fn: baseIr, fnParamTys: [], fnRetTy: dBase.ret, args: [], loc: expr.l }
+          : baseIr;
+      const unwBaseTy: ITy =
+        dBase.tag === 'arrow' && dBase.isPolyMeth && dBase.params.length === 0 ? dBase.ret : dBase;
+      const inst = instantiateFieldForallIfNeeded(unwBaseIr, unwBaseTy, '<expr>', explicitTyArgs, level, expr.l);
       return { iexpr: inst.ir, ty: inst.ty };
     }
     if (A.isSDot(expr)) {
@@ -12620,12 +13194,48 @@ function inferProgramWithSessionAttempt(
       const sanColCtorRef = dsMod.values.get('sanitize-col')!;
       const defaultStrSanRef = dsMod.values.get('string-sanitizer')!;
       const idSanRef = dsMod.values.get('id-sanitizer')!;
-      const inferContentAuto = hasLiteralInferContentTrue(srcAst);
+      const hasInferContentField =
+        dSrc.tag === 'record' && dSrc.fields.some((f) => f.name === 'infer-content');
+      const inferContentAuto = hasLiteralInferContentTrue(srcAst) || hasInferContentField;
       const emptyOptList = inferGlobalRefExpr(listsMod.values.get('empty')!, level, expr.l, [loaderOptAnyTy]).iexpr;
       const linkOptFn = inferGlobalRefExpr(listsMod.values.get('link')!, level, expr.l, [loaderOptAnyTy]).iexpr;
 
       const colBuildInfos: { colName: string; colTy: ITy; sanIr: IExpr; loc: Loc }[] = [];
       let optsListIr = emptyOptList;
+
+      const resolveAutoSanIr = (targetTy: ITy, loc: Loc): IExpr | undefined => {
+        const dt = deref(targetTy);
+        if (dt.tag === 'num') {
+          const ref = dsMod.values.get(hasInferContentField ? 'num-sanitizer' : 'strict-num-sanitizer') ?? defaultStrSanRef;
+          return inferGlobalRefExpr(ref, level, loc).iexpr;
+        }
+        if (dt.tag === 'bool') {
+          const ref = dsMod.values.get(hasInferContentField ? 'bool-sanitizer' : 'strict-bool-sanitizer') ?? defaultStrSanRef;
+          return inferGlobalRefExpr(ref, level, loc).iexpr;
+        }
+        if (dt.tag === 'str' || dt.tag === 'sing_str') {
+          return inferGlobalRefExpr(defaultStrSanRef, level, loc).iexpr;
+        }
+        if (dt.tag === 'data' && dt.adtId === optAdtId && dt.args.length === 1) {
+          const innerTy = dt.args[0].ty;
+          const innerSan = resolveAutoSanIr(innerTy, loc);
+          const optSanRef = dsMod.values.get('option-sanitizer');
+          if (innerSan !== undefined && optSanRef !== undefined) {
+            const { iexpr: optSanFn } = inferGlobalRefExpr(optSanRef, level, loc, [ityTop, innerTy]);
+            const innerSanTy = ityArrow([cellAnyTy, ityStr, ityNum], innerTy);
+            const optOutTy = ityArrow([cellAnyTy, ityStr, ityNum], makeAdtITy(optAdtId, [innerTy]));
+            return {
+              tag: 'iapp',
+              fn: optSanFn,
+              fnParamTys: [innerSanTy],
+              fnRetTy: optOutTy,
+              args: [{ tag: 'iascribe', expr: innerSan, targetTy: innerSanTy, loc }],
+              loc,
+            };
+          }
+        }
+        return undefined;
+      };
 
       for (const h of expr.headers) {
         const explicitSan = sanitizeMap.get(h.name);
@@ -12683,17 +13293,14 @@ function inferProgramWithSessionAttempt(
           });
         } else if (inferContentAuto && !A.isABlank(h.ann)) {
           const declTy = resolveAnn(h.ann, scope, level, ctx, false, true);
-          const dDecl = deref(declTy);
-          let chosenSanRef = idSanRef;
-          if (dDecl.tag === 'num') {
-            chosenSanRef = dsMod.values.get('strict-num-sanitizer') ?? defaultStrSanRef;
-          } else if (dDecl.tag === 'bool') {
-            chosenSanRef = dsMod.values.get('strict-bool-sanitizer') ?? defaultStrSanRef;
-          } else if (dDecl.tag === 'str' || dDecl.tag === 'sing_str') {
-            chosenSanRef = defaultStrSanRef;
+          const autoSan = resolveAutoSanIr(declTy, h.l);
+          let chosenSanIr: IExpr;
+          if (autoSan !== undefined) {
+            chosenSanIr = autoSan;
+          } else {
+            const sanArgs = idSanRef.kind === 'def' && idSanRef.scheme.binders.length > 0 ? [declTy] : undefined;
+            chosenSanIr = inferGlobalRefExpr(idSanRef, level, h.l, sanArgs).iexpr;
           }
-          const sanArgs = chosenSanRef.kind === 'def' && chosenSanRef.scheme.binders.length > 0 ? [declTy] : undefined;
-          const { iexpr: chosenSanIr } = inferGlobalRefExpr(chosenSanRef, level, h.l, sanArgs);
           colBuildInfos.push({
             colName: h.name,
             colTy: declTy,
@@ -12824,6 +13431,58 @@ function inferProgramWithSessionAttempt(
         throw new StaticTypeError('cases type annotation must be a data type', A.annLoc(expr.typ));
       }
       const meta = adts[dTarget.adtId];
+      let baseCasesAnn: A.Ann = expr.typ;
+      while (A.isAApp(baseCasesAnn)) {
+        baseCasesAnn = baseCasesAnn.ann;
+      }
+      if (A.isADot(baseCasesAnn)) {
+        const cMod = scope.modules.get(baseCasesAnn.obj.toname());
+        if (!cMod || cMod.adts.get(baseCasesAnn.field) !== dTarget.adtId) {
+          throw new StaticTypeError(
+            `Type '${baseCasesAnn.obj.toname()}.${baseCasesAnn.field}' is abstract and cannot be deconstructed with cases`,
+            A.annLoc(expr.typ)
+          );
+        }
+        for (const br of expr.branches) {
+          if (!cMod.values.has(br.name) && !cMod.values.has(A.makeCheckerName(br.name))) {
+            throw new StaticTypeError(
+              `Variant '${br.name}' is hidden or not exported by '${baseCasesAnn.obj.toname()}'`,
+              br.patLoc
+            );
+          }
+        }
+      } else if (A.isAName(baseCasesAnn)) {
+        const hasAdtInScope = Array.from(scope.types.values()).some(
+          (tb) => tb.kind === 'adt' && tb.adtId === dTarget.adtId
+        );
+        let visibleMod: ModuleExports | undefined = undefined;
+        if (!hasAdtInScope) {
+          for (const m of scope.modules.values()) {
+            if (Array.from(m.adts.values()).includes(dTarget.adtId)) {
+              visibleMod = m;
+              break;
+            }
+          }
+          if (!visibleMod) {
+            throw new StaticTypeError(
+              `Type '${baseCasesAnn.id.toname()}' is abstract and cannot be deconstructed with cases`,
+              A.annLoc(expr.typ)
+            );
+          }
+        }
+        for (const br of expr.branches) {
+          const varVisible =
+            (hasAdtInScope && (scope.values.has(br.name) || scope.values.has(A.makeCheckerName(br.name)))) ||
+            (visibleMod !== undefined &&
+              (visibleMod.values.has(br.name) || visibleMod.values.has(A.makeCheckerName(br.name))));
+          if (!varVisible) {
+            throw new StaticTypeError(
+              `Variant '${br.name}' of '${meta.name}' is hidden or not in scope`,
+              br.patLoc
+            );
+          }
+        }
+      }
       const map = new Map<number, ITy>();
       for (let i = 0; i < meta.paramIds.length; i++) {
         map.set(meta.paramIds[i], dTarget.args[i].ty);
@@ -13778,12 +14437,13 @@ function inferProgramWithSessionAttempt(
         if (expectedRetTy !== undefined) {
           constrainSub(retTy, expectedRetTy, rhs.l);
         }
+        const finalizedExplicit = finalizeBindersAvoids(explicitBinders);
         const arrowTy = ityArrow(paramTys, retTy);
         funSpecs.push({
           name: nm,
           lam: rhs,
           fnScope,
-          explicitBinders,
+          explicitBinders: finalizedExplicit,
           paramTys,
           baseParamEntries,
           destructOps,
@@ -13812,6 +14472,7 @@ function inferProgramWithSessionAttempt(
         constrainSub(bTy, s.retTy, bodyReturnLoc(s.lam.body));
         bodies.push(bIr);
       }
+      flushDeferredPolyDots(false);
       const finalSigs: IFixSig[] = [];
       const postRecEntries: LocalEntry[] = [];
       for (let i = 0; i < funSpecs.length; i++) {
@@ -13996,9 +14657,9 @@ function inferProgramWithSessionAttempt(
       }
       if (op === 'opand') {
         const { iexpr: lIr, ty: lTy } = inferExpr(expr.left, ctx, scope, level, ityBool);
-        constrainSub(lTy, ityBool, expr.left.l);
+        withDiagContext("in 'and' left operand", () => constrainSub(lTy, ityBool, expr.left.l));
         const { iexpr: rIr, ty: rTy } = inferExpr(expr.right, ctx, scope, level, ityBool);
-        constrainSub(rTy, ityBool, expr.right.l);
+        withDiagContext("in 'and' right operand", () => constrainSub(rTy, ityBool, expr.right.l));
         const falseLit: IExpr = { tag: 'ilit', lit: { tag: 'bool', val: false }, ty: tyBool, loc: expr.l };
         return {
           iexpr: { tag: 'iif', cond: lIr, thenBranch: rIr, elseBranch: falseLit, joinTy: ityBool, loc: expr.l },
@@ -14007,9 +14668,9 @@ function inferProgramWithSessionAttempt(
       }
       if (op === 'opor') {
         const { iexpr: lIr, ty: lTy } = inferExpr(expr.left, ctx, scope, level, ityBool);
-        constrainSub(lTy, ityBool, expr.left.l);
+        withDiagContext("in 'or' left operand", () => constrainSub(lTy, ityBool, expr.left.l));
         const { iexpr: rIr, ty: rTy } = inferExpr(expr.right, ctx, scope, level, ityBool);
-        constrainSub(rTy, ityBool, expr.right.l);
+        withDiagContext("in 'or' right operand", () => constrainSub(rTy, ityBool, expr.right.l));
         const trueLit: IExpr = { tag: 'ilit', lit: { tag: 'bool', val: true }, ty: tyBool, loc: expr.l };
         return {
           iexpr: { tag: 'iif', cond: lIr, thenBranch: trueLit, elseBranch: rIr, joinTy: ityBool, loc: expr.l },
@@ -14142,13 +14803,19 @@ function inferProgramWithSessionAttempt(
             expectedTy
           );
         }
-        if (dl.tag === 'record') {
-          const mf = dl.fields.find((x) => x.name === methodDispatchName);
-          if (mf !== undefined) {
-            const dmf = deref(mf.ty);
+        if (dl.tag === 'record' || dl.tag === 'open_rec') {
+          const mfTy =
+            dl.tag === 'record'
+              ? dl.fields.find((x) => x.name === methodDispatchName)?.ty
+              : lookupISchemaEntry(dl.schema, iklit(methodDispatchName))?.ty;
+          if (mfTy !== undefined) {
+            const dmf = deref(mfTy);
             const isMeth = dmf.tag === 'meth';
-            const projTy = isMeth ? ityArrow(dmf.params, dmf.ret) : dmf;
-            const projIr: IExpr = {
+            if (isMeth) {
+              constrainSub(dl, dmf.selfTy, expr.l);
+            }
+            const projTy = deref(isMeth ? ityArrow(dmf.params, dmf.ret, dmf.isPolyMeth) : dmf);
+            const baseProjIr: IExpr = {
               tag: 'iget_field',
               expr: lUnwrappedIr,
               recTy: dl,
@@ -14157,14 +14824,29 @@ function inferProgramWithSessionAttempt(
               eraseMeth: isMeth,
               loc: expr.l,
             };
-            return finishAppOnInferredFn(expr.l, projIr, projTy, [expr.right], ctx, scope, level, expectedTy);
+            const unwIr: IExpr =
+              projTy.tag === 'arrow' && projTy.isPolyMeth && projTy.params.length === 0
+                ? { tag: 'iapp', fn: baseProjIr, fnParamTys: [], fnRetTy: projTy.ret, args: [], loc: expr.l }
+                : baseProjIr;
+            const unwTy: ITy =
+              projTy.tag === 'arrow' && projTy.isPolyMeth && projTy.params.length === 0 ? projTy.ret : projTy;
+            const { ir: instIr, ty: instTy } = instantiateFieldForallIfNeeded(
+              unwIr,
+              unwTy,
+              methodDispatchName,
+              undefined,
+              level,
+              expr.l
+            );
+            return finishAppOnInferredFn(expr.l, instIr, instTy, [expr.right], ctx, scope, level, expectedTy);
           }
         }
 
         if (op === 'op-' || op === 'op*' || op === 'op/') {
-          constrainSub(lRawTy, ityNum, expr.left.l);
+          const shortArith = op.substring(2);
+          withDiagContext(`in '${shortArith}' left operand`, () => constrainSub(lRawTy, ityNum, expr.left.l));
           const { iexpr: rIr, ty: rTy } = inferExpr(expr.right, ctx, scope, level, ityNum);
-          constrainSub(rTy, ityNum, expr.right.l);
+          withDiagContext(`in '${shortArith}' right operand`, () => constrainSub(rTy, ityNum, expr.right.l));
           const primMap: Record<string, PrimName> = {
             'op-': 'num-sub',
             'op*': 'num-mul',
@@ -14188,7 +14870,7 @@ function inferProgramWithSessionAttempt(
           const { iexpr: rIr, ty: rRawTy } = inferExpr(expr.right, ctx, scope, level, effectiveLTy);
           const dR0 = deref(rRawTy);
           const effectiveRTy = dR0.tag === 'sing_str' ? ityStr : dR0.tag === 'bot' ? effectiveLTy : rRawTy;
-          unify(effectiveLTy, effectiveRTy, expr.l);
+          withDiagContext("in '+' operands", () => unify(effectiveLTy, effectiveRTy, expr.l));
           const dlResolved = deref(effectiveLTy);
           if (dlResolved.tag === 'num') {
             return {
@@ -14217,10 +14899,11 @@ function inferProgramWithSessionAttempt(
           throw new StaticTypeError("Operator '+' requires Number, String, or a type with _plus", expr.l);
         }
         if (op === 'op<' || op === 'op<=' || op === 'op>' || op === 'op>=') {
+          const shortCmp = op.substring(2);
           const { iexpr: rIr, ty: rRawTy } = inferExpr(expr.right, ctx, scope, level, effectiveLTy);
           const dR0 = deref(rRawTy);
           const effectiveRTy = dR0.tag === 'sing_str' ? ityStr : dR0.tag === 'bot' ? effectiveLTy : rRawTy;
-          unify(effectiveLTy, effectiveRTy, expr.l);
+          withDiagContext(`in '${shortCmp}' operands`, () => unify(effectiveLTy, effectiveRTy, expr.l));
           const dlResolved = deref(effectiveLTy);
           const shortOp = op.substring(2) as '<' | '<=' | '>' | '>=';
           if (dlResolved.tag === 'num') {
@@ -14318,7 +15001,7 @@ function inferProgramWithSessionAttempt(
     }
     if (A.isSWhen(expr)) {
       const { iexpr: condIr, ty: condTy } = inferExpr(expr.test, ctx, scope, level, ityBool);
-      constrainSub(condTy, ityBool, expr.test.l);
+      withDiagContext("in 'when' condition", () => constrainSub(condTy, ityBool, expr.test.l));
       const { iexpr: bodyIr } = inferExpr(expr.block, ctx, scope, level);
       const nothingIr: IExpr = { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: expr.l };
       const thenSeq: IExpr = { tag: 'iseq', first: bodyIr, second: nothingIr, loc: expr.l };
@@ -14865,7 +15548,7 @@ function inferProgramWithSessionAttempt(
     const elabBranches: { condIr: IExpr; bodyIr: IExpr; bodyTy: ITy; loc: Loc }[] = [];
     for (const br of branches) {
       const { iexpr: condIr, ty: condTy } = inferExpr(br.test, ctx, scope, level, ityBool);
-      constrainSub(condTy, ityBool, br.test.l);
+      withDiagContext('in condition', () => constrainSub(condTy, ityBool, br.test.l));
       const narrow = tryDetectNarrowingTest(br.test, ctx, scope);
       if (narrow !== undefined) {
         const thenCtx: LocalEntry[] = [
@@ -15427,15 +16110,32 @@ function inferProgramWithSessionAttempt(
             d.isPolyMeth
           );
         case 'forall_skolem':
-          return { tag: 'forall_skolem', paramId: d.paramId, body: refreshGroupVariancesInITy(d.body) };
+          return {
+            tag: 'forall_skolem',
+            paramId: d.paramId,
+            ...(d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {}),
+            body: refreshGroupVariancesInITy(d.body),
+          };
         case 'forall_db':
           return { tag: 'forall_db', body: refreshGroupVariancesInITy(d.body) };
         case 'forall_key_skolem':
-          return { tag: 'forall_key_skolem', paramId: d.paramId, avoid: d.avoid, body: refreshGroupVariancesInITy(d.body) };
+          return {
+            tag: 'forall_key_skolem',
+            paramId: d.paramId,
+            ...(d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {}),
+            avoid: d.avoid,
+            body: refreshGroupVariancesInITy(d.body),
+          };
         case 'forall_key_db':
           return { tag: 'forall_key_db', avoid: d.avoid, body: refreshGroupVariancesInITy(d.body) };
         case 'forall_row_skolem':
-          return { tag: 'forall_row_skolem', paramId: d.paramId, avoid: d.avoid, body: refreshGroupVariancesInITy(d.body) };
+          return {
+            tag: 'forall_row_skolem',
+            paramId: d.paramId,
+            ...(d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {}),
+            avoid: d.avoid,
+            body: refreshGroupVariancesInITy(d.body),
+          };
         case 'forall_row_db':
           return { tag: 'forall_row_db', avoid: d.avoid, body: refreshGroupVariancesInITy(d.body) };
         case 'mu_db':
@@ -16064,9 +16764,11 @@ function inferProgramWithSessionAttempt(
         outTypes.set(targetTypeName, tbFallback);
         if (outAdts) outAdts.set(targetTypeName, tbFallback.adtId);
         const meta = adts[tbFallback.adtId];
+        const aliasCheckerNm = A.makeCheckerName(adtName);
         const isAdtNm = A.makeCheckerName(meta.name);
-        if (!hiddenSet.has(isAdtNm) && srcMod.values.has(isAdtNm)) {
-          outValues.set(A.makeCheckerName(targetTypeName), srcMod.values.get(isAdtNm)!);
+        const checkerRef = srcMod.values.get(aliasCheckerNm) ?? srcMod.values.get(isAdtNm);
+        if (!hiddenSet.has(aliasCheckerNm) && !hiddenSet.has(isAdtNm) && checkerRef !== undefined) {
+          outValues.set(A.makeCheckerName(targetTypeName), checkerRef);
         }
         for (const vd of meta.variants) {
           if (!hiddenSet.has(vd.name) && srcMod.values.has(vd.name)) {
@@ -16084,9 +16786,11 @@ function inferProgramWithSessionAttempt(
     outTypes.set(targetTypeName, { kind: 'adt', adtId: aId });
     if (outAdts) outAdts.set(targetTypeName, aId);
     const meta = adts[aId];
+    const aliasCheckerNm = A.makeCheckerName(adtName);
     const isAdtNm = A.makeCheckerName(meta.name);
-    if (!hiddenSet.has(isAdtNm) && srcMod.values.has(isAdtNm)) {
-      outValues.set(A.makeCheckerName(targetTypeName), srcMod.values.get(isAdtNm)!);
+    const checkerRef = srcMod.values.get(aliasCheckerNm) ?? srcMod.values.get(isAdtNm);
+    if (!hiddenSet.has(aliasCheckerNm) && !hiddenSet.has(isAdtNm) && checkerRef !== undefined) {
+      outValues.set(A.makeCheckerName(targetTypeName), checkerRef);
     }
     for (const vd of meta.variants) {
       if (!hiddenSet.has(vd.name) && srcMod.values.has(vd.name)) {
@@ -16183,7 +16887,7 @@ function inferProgramWithSessionAttempt(
     const effBaseDir = currentModuleBaseDir ?? opts?.baseDir;
     if (isUrl) {
       targetUri = specImp.args[0];
-      csvText = fetchCsvSourceSync(targetUri, resMap, loc, urlMode, effBaseDir);
+      csvText = fetchCsvSourceSync(targetUri, resMap, loc, urlMode, effBaseDir, opts?.onResolvedLocalPath);
     } else {
       const joinedKey = `${specImp.args[0].replace(/\/+$/, '')}/${specImp.args[1]}`;
       const resolvedPath = resolveCsvFileTarget(specImp.args[0], specImp.args[1], opts?.uri, effBaseDir);
@@ -16195,7 +16899,7 @@ function inferProgramWithSessionAttempt(
         csvText = resMap[specImp.args[1]];
       } else {
         targetUri = resolvedPath;
-        csvText = fetchCsvSourceSync(targetUri, resMap, loc, urlMode, effBaseDir);
+        csvText = fetchCsvSourceSync(targetUri, resMap, loc, urlMode, effBaseDir, opts?.onResolvedLocalPath);
       }
     }
     const loaded = loadCsvResourceFromText(targetUri, csvText, resOpts, loc);
@@ -16639,6 +17343,10 @@ function inferProgramWithSessionAttempt(
       if (!v) {
         const bEntry = lookupBuiltin(inName, contextName);
         if (bEntry !== undefined) {
+          const elab = elaborateBuiltinValue(bEntry, loc);
+          const expTy = tyToITy(elab.ty);
+          const tlId = addValSlot(outName, expTy, { tag: 'iconst', expr: elab.expr, ty: elab.ty }, loc);
+          out.values.set(outName, { kind: 'val', defIdx: tlId, ty: expTy });
           return;
         }
         throw new StaticTypeError(`Cannot provide unbound value '${inName}'`, loc);
@@ -16661,7 +17369,11 @@ function inferProgramWithSessionAttempt(
         for (const f of inner.fields) {
           if (A.isSDataField(f)) {
             const fVal = unwrapParens(f.value);
-            if (A.isSId(fVal) && !A.isSUnderscore(fVal.id)) {
+            const candRef =
+              A.isSId(fVal) && !A.isSUnderscore(fVal.id)
+                ? (localDefs.values.get(fVal.id.toname()) ?? fullScope.values.get(fVal.id.toname()))
+                : undefined;
+            if (A.isSId(fVal) && !A.isSUnderscore(fVal.id) && candRef?.kind !== 'topref') {
               exportValue(fVal.id.toname(), f.name, f.l);
             } else {
               const { iexpr: expIr, ty: expTy } = inferExpr(f.value, [], fullScope, 0);
@@ -16686,10 +17398,6 @@ function inferProgramWithSessionAttempt(
       for (const af of modProg.providedTypes.ann) {
         const resolved = resolveAnn(af.ann, fullScope, 0, [], false, false);
         out.types.set(af.name, { kind: 'alias', binders: [], body: resolved });
-        if (A.isAName(af.ann)) {
-          const dId = localDefs.adts.get(af.ann.id.toname());
-          if (dId !== undefined) out.adts.set(af.name, dId);
-        }
       }
     }
 
@@ -16806,7 +17514,204 @@ function inferProgramWithSessionAttempt(
     return out;
   }
 
+  function resolveOneDeferredPolyDot(
+    dpd: Extract<IExpr, { tag: 'ideferred_poly_dot' }>,
+    requireResolved: boolean
+  ): boolean {
+    if (dpd.resolvedIr !== undefined) return true;
+    const rawObjTy = deref(dpd.objTy);
+    if (rawObjTy.tag === 'uvar' && rawObjTy.generalizedParamId === undefined) {
+      if (requireResolved) {
+        throw new StaticTypeError(`Field '${dpd.field}' is not polymorphic`, dpd.loc);
+      }
+      return false;
+    }
+    const { ir: objIr, ty: unwObjTy } = unwrapMuExpr(dpd.expr, rawObjTy, dpd.loc);
+    const dObj = deref(unwObjTy);
+    let projIr: IExpr;
+    let curTy: ITy;
+    if (dObj.tag === 'record') {
+      const rf = dObj.fields.find((x) => x.name === dpd.field);
+      if (!rf) {
+        throw new StaticTypeError(`Object has no field or method '${dpd.field}'`, dpd.loc);
+      }
+      const drf = deref(rf.ty);
+      const isMeth = drf.tag === 'meth';
+      if (isMeth) {
+        constrainSub(dObj, drf.selfTy, dpd.loc);
+      }
+      const baseResTy = isMeth ? ityArrow(drf.params, drf.ret, drf.isPolyMeth) : drf;
+      const baseProjIr: IExpr = {
+        tag: 'iget_field',
+        expr: objIr,
+        recTy: dObj,
+        field: dpd.field,
+        resTy: baseResTy,
+        eraseMeth: isMeth,
+        loc: dpd.loc,
+      };
+      const unwPolyIr: IExpr =
+        baseResTy.tag === 'arrow' && baseResTy.isPolyMeth && baseResTy.params.length === 0
+          ? { tag: 'iapp', fn: baseProjIr, fnParamTys: [], fnRetTy: baseResTy.ret, args: [], loc: dpd.loc }
+          : baseProjIr;
+      const unwPolyTy: ITy =
+        baseResTy.tag === 'arrow' && baseResTy.isPolyMeth && baseResTy.params.length === 0
+          ? baseResTy.ret
+          : baseResTy;
+      const inst = instantiateFieldForallIfNeeded(
+        unwPolyIr,
+        unwPolyTy,
+        dpd.field,
+        dpd.explicitTyArgs,
+        dpd.level,
+        dpd.loc
+      );
+      projIr = inst.ir;
+      curTy = inst.ty;
+    } else if (dObj.tag === 'open_rec') {
+      const ns = normalizeISchema(dObj.schema);
+      const fEntry = lookupISchemaEntry(ns, iklit(dpd.field));
+      if (!fEntry) {
+        throw new StaticTypeError(`Object has no field or method '${dpd.field}'`, dpd.loc);
+      }
+      const drf = deref(fEntry.ty);
+      const isMeth = drf.tag === 'meth';
+      const baseResTy = isMeth ? ityArrow(drf.params, drf.ret, drf.isPolyMeth) : drf;
+      const baseProjIr: IExpr = {
+        tag: 'iget_field',
+        expr: objIr,
+        recTy: dObj,
+        field: dpd.field,
+        resTy: baseResTy,
+        eraseMeth: isMeth,
+        loc: dpd.loc,
+      };
+      const unwPolyIr: IExpr =
+        baseResTy.tag === 'arrow' && baseResTy.isPolyMeth && baseResTy.params.length === 0
+          ? { tag: 'iapp', fn: baseProjIr, fnParamTys: [], fnRetTy: baseResTy.ret, args: [], loc: dpd.loc }
+          : baseProjIr;
+      const unwPolyTy: ITy =
+        baseResTy.tag === 'arrow' && baseResTy.isPolyMeth && baseResTy.params.length === 0
+          ? baseResTy.ret
+          : baseResTy;
+      const inst = instantiateFieldForallIfNeeded(
+        unwPolyIr,
+        unwPolyTy,
+        dpd.field,
+        dpd.explicitTyArgs,
+        dpd.level,
+        dpd.loc
+      );
+      projIr = inst.ir;
+      curTy = inst.ty;
+    } else if (dObj.tag === 'data') {
+      const meta = adts[dObj.adtId];
+      const mInfo = meta.methods.get(dpd.field);
+      if (!mInfo) {
+        throw new StaticTypeError(`Data type '${meta.name}' has no method '${dpd.field}'`, dpd.loc);
+      }
+      const emptyScopeEnv: ScopeEnv = {
+        values: new Map(),
+        types: new Map(),
+        typeParams: new Map(),
+        modules: new Map(),
+      };
+      const adtProj = inferAdtMethodProjection(
+        objIr,
+        dObj.adtId,
+        dObj.args,
+        mInfo,
+        dpd.explicitTyArgs,
+        undefined,
+        [],
+        emptyScopeEnv,
+        dpd.level,
+        dpd.loc
+      );
+      projIr = adtProj.iexpr;
+      curTy = adtProj.ty;
+    } else {
+      throw new StaticTypeError(`Cannot access polymorphic member '${dpd.field}' on non-object value`, dpd.loc);
+    }
+
+    if (dpd.callArgs !== undefined) {
+      const dFn = deref(curTy);
+      if (dFn.tag !== 'arrow') {
+        throw new StaticTypeError(`Member '${dpd.field}' is not a function`, dpd.loc);
+      }
+      if (dFn.params.length !== dpd.callArgs.length) {
+        throw new StaticTypeError(
+          `Method '${dpd.field}' expects ${dFn.params.length} argument(s), got ${dpd.callArgs.length}`,
+          dpd.loc
+        );
+      }
+      const coercedArgs: IExpr[] = [];
+      for (let i = 0; i < dpd.callArgs.length; i++) {
+        constrainSub(dpd.callArgs[i].ty, dFn.params[i], dpd.callArgs[i].loc);
+        coercedArgs.push({
+          tag: 'iascribe',
+          expr: dpd.callArgs[i].ir,
+          targetTy: dFn.params[i],
+          loc: dpd.callArgs[i].loc,
+        });
+      }
+      const dRes = deref(dpd.resTy);
+      if (dRes.tag === 'uvar' && dRes.generalizedParamId === undefined && dRes.upperBounds.length === 0) {
+        unify(dRes, dFn.ret, dpd.loc);
+      } else {
+        constrainSub(dFn.ret, dpd.resTy, dpd.loc);
+      }
+      dpd.resolvedIr = {
+        tag: 'iascribe',
+        expr: {
+          tag: 'iapp',
+          fn: projIr,
+          fnParamTys: dFn.params,
+          fnRetTy: dFn.ret,
+          args: coercedArgs,
+          loc: dpd.loc,
+        },
+        targetTy: dpd.resTy,
+        loc: dpd.loc,
+      };
+    } else {
+      const dRes = deref(dpd.resTy);
+      if (dRes.tag === 'uvar' && dRes.generalizedParamId === undefined && dRes.upperBounds.length === 0) {
+        unify(dRes, curTy, dpd.loc);
+      } else {
+        constrainSub(curTy, dpd.resTy, dpd.loc);
+      }
+      dpd.resolvedIr = {
+        tag: 'iascribe',
+        expr: projIr,
+        targetTy: dpd.resTy,
+        loc: dpd.loc,
+      };
+    }
+    return true;
+  }
+
+  function flushDeferredPolyDots(requireResolved: boolean): void {
+    let progress = true;
+    while (progress) {
+      progress = false;
+      for (const dpd of deferredPolyDotNodes) {
+        if (dpd.resolvedIr === undefined && resolveOneDeferredPolyDot(dpd, false)) {
+          progress = true;
+        }
+      }
+    }
+    if (requireResolved) {
+      for (const dpd of deferredPolyDotNodes) {
+        if (dpd.resolvedIr === undefined) {
+          resolveOneDeferredPolyDot(dpd, true);
+        }
+      }
+    }
+  }
+
   function resolveModuleDeferredDotsAndBlankAdts(dotStart: number, blankFinalizerStart: number): void {
+    flushDeferredPolyDots(false);
     for (let i = dotStart; i < deferredDotNodes.length; i++) {
       const dd = deferredDotNodes[i];
       const dObj = deref(dd.objTy);
@@ -16879,7 +17784,7 @@ function inferProgramWithSessionAttempt(
     for (let i = kuvStart; i < allKUVars.length; i++) {
       const kv = allKUVars[i];
       if (kv.link === undefined && kv.generalizedParamId === undefined) {
-        kv.link = iklit(`$k${kv.id}`);
+        kv.link = iklit(pickDefaultKeyName(kv.id, kv.avoid));
       }
     }
     for (let i = ruvStart; i < allRUVars.length; i++) {
@@ -16934,6 +17839,13 @@ function inferProgramWithSessionAttempt(
       if (isStaticTroveModule(m)) {
         const trMod = compileTroveModule(m, loc);
         mergeModuleIntoScope(trMod, targetScope);
+        if (m === 'essentials2024' || m === 'dcic2024') {
+          for (const nm of defaultNamedMods) {
+            if (!targetScope.modules.has(nm)) {
+              targetScope.modules.set(nm, compileTroveModule(nm, loc));
+            }
+          }
+        }
         return m;
       }
     }
@@ -16957,6 +17869,8 @@ function inferProgramWithSessionAttempt(
     lists: ['option', 'either'],
     prelude: ['option', 'either', 'lists', 'tables', 'arrays'],
     starter2024: ['prelude', 'image', 'constants'],
+    essentials2024: ['prelude', 'image', 'constants'],
+    dcic2024: ['essentials2024', 'tables', 'charts', 'constants'],
     'image-structs': ['color'],
     image: ['image-structs'],
     'image-typed': ['image'],
@@ -16981,7 +17895,30 @@ function inferProgramWithSessionAttempt(
     let needsLists = false;
     let needsDataSource = false;
     let needsReactors = false;
-    const stack: any[] = [prog.block, prog._provide, prog.provides];
+    const stack: any[] = [prog.block, prog._provide, prog.providedTypes, prog.provides];
+    const tableRowLazyMethods = new Set([
+      'column',
+      'all-rows',
+      'all-columns',
+      'get-column-names',
+      'get',
+      'row-n',
+      'build-column',
+      'add-column',
+      'select-columns',
+      'filter',
+      'filter-by',
+      'order-by',
+      'sort',
+      'stable-sort',
+      'decrease-by',
+      'increase-by',
+      'transform-column',
+      'drop',
+      'rename-column',
+      'empty',
+      'stack',
+    ]);
     while (stack.length > 0) {
       const node = stack.pop();
       if (!node || typeof node !== 'object') continue;
@@ -17021,6 +17958,16 @@ function inferProgramWithSessionAttempt(
       ) {
         needsLists = true;
         needsOption = true;
+      } else if (tag === 's-dot' && typeof node.field === 'string' && tableRowLazyMethods.has(node.field)) {
+        needsLists = true;
+        needsOption = true;
+      } else if (tag === 's-id' && node.id && typeof node.id.toname === 'function') {
+        const idNm = node.id.toname();
+        if (idNm === 'string-to-number') {
+          needsOption = true;
+        } else if (idNm === 'string-explode' || idNm === 'string-to-code-points' || idNm === 'raw-array-to-list') {
+          needsLists = true;
+        }
       }
       for (const k of Object.keys(node)) {
         if (k === 'l' || k === '$name') continue;
@@ -17541,7 +18488,8 @@ function inferProgramWithSessionAttempt(
     isTopLevel: boolean,
     moduleExports?: ModuleExports,
     expectedTy?: ITy,
-    logTopOutputs: boolean = false
+    logTopOutputs: boolean = false,
+    isQueryRootBlock: boolean = false
   ): { iexpr: IExpr; ty: ITy } {
     let stmts = stmts0;
     const deferredTopChecks: A.SCheck[] = [];
@@ -17859,6 +18807,10 @@ function inferProgramWithSessionAttempt(
         if (!isTopLevel) {
           throw new StaticTypeError('Block must end with an expression', blockLoc);
         }
+        if (isQueryRootBlock && queryState.scheme === undefined && queryState.typeDef === undefined) {
+          const errLoc = stmts.length > 0 ? stmts[stmts.length - 1].l : blockLoc;
+          throw new StaticTypeError('Type query expects an expression, not a definition', errLoc);
+        }
         for (const [cName, cInfo] of pendingContracts) {
           throw new StaticTypeError(`Contract for '${cName}' has no matching definition`, cInfo.loc);
         }
@@ -18133,15 +19085,92 @@ function inferProgramWithSessionAttempt(
           return { iexpr: seqOut, ty: innerRes.ty };
         };
 
+        const itMentionsForeignSccSkolem = (
+          t0: ITy,
+          ownIds: ReadonlySet<number>,
+          allIds: ReadonlySet<number>,
+          seenMu?: Set<number>
+        ): boolean => {
+          const d = deref(t0);
+          switch (d.tag) {
+            case 'skolem':
+              return allIds.has(d.id) && !ownIds.has(d.id);
+            case 'sing_str': {
+              const dk = derefKey(d.key);
+              return dk.tag === 'kskolem' && allIds.has(dk.id) && !ownIds.has(dk.id);
+            }
+            case 'arrow':
+              return (
+                d.params.some((p) => itMentionsForeignSccSkolem(p, ownIds, allIds, seenMu)) ||
+                itMentionsForeignSccSkolem(d.ret, ownIds, allIds, seenMu)
+              );
+            case 'meth':
+              return (
+                itMentionsForeignSccSkolem(d.selfTy, ownIds, allIds, seenMu) ||
+                d.params.some((p) => itMentionsForeignSccSkolem(p, ownIds, allIds, seenMu)) ||
+                itMentionsForeignSccSkolem(d.ret, ownIds, allIds, seenMu)
+              );
+            case 'forall_skolem':
+            case 'forall_db':
+            case 'forall_key_skolem':
+            case 'forall_key_db':
+            case 'forall_row_skolem':
+            case 'forall_row_db':
+            case 'mu_db':
+              return itMentionsForeignSccSkolem(d.body, ownIds, allIds, seenMu);
+            case 'imu_obj': {
+              const s = seenMu ?? new Set<number>();
+              if (s.has(d.paramId)) return false;
+              s.add(d.paramId);
+              return d.fields.some((f) => itMentionsForeignSccSkolem(f.ty, ownIds, allIds, s));
+            }
+            case 'tuple':
+              return d.elems.some((e) => itMentionsForeignSccSkolem(e, ownIds, allIds, seenMu));
+            case 'record':
+              return d.fields.some((f) => itMentionsForeignSccSkolem(f.ty, ownIds, allIds, seenMu));
+            case 'open_rec':
+            case 'table':
+            case 'row': {
+              const ns = normalizeISchema(d.schema);
+              if (ns.tail.tag === 'rskolem' && allIds.has(ns.tail.id) && !ownIds.has(ns.tail.id)) {
+                return true;
+              }
+              if (ns.tail.tag === 'slush' && itMentionsForeignSccSkolem(ns.tail.ty, ownIds, allIds, seenMu)) {
+                return true;
+              }
+              return ns.entries.some((e) => {
+                const dk = derefKey(e.key);
+                if (dk.tag === 'kskolem' && allIds.has(dk.id) && !ownIds.has(dk.id)) return true;
+                return itMentionsForeignSccSkolem(e.ty, ownIds, allIds, seenMu);
+              });
+            }
+            case 'ref':
+            case 'raw_array':
+              return itMentionsForeignSccSkolem(d.ty, ownIds, allIds, seenMu);
+            case 'data':
+              return d.args.some((a) => itMentionsForeignSccSkolem(a.ty, ownIds, allIds, seenMu));
+            case 'union':
+              return (
+                itMentionsForeignSccSkolem(d.left, ownIds, allIds, seenMu) ||
+                itMentionsForeignSccSkolem(d.right, ownIds, allIds, seenMu)
+              );
+            default:
+              return false;
+          }
+        };
+
         if (isTopLevel && curCtx.length === 0) {
           funOrMethodNesting++;
           try {
             for (const sccFuns of sccs) {
+              const sccParamKinds = inferTypeParamKindsForScc(sccFuns);
               const groupSpecs: {
                 f: A.SFun;
                 defIdx: number;
                 fnScope: ScopeEnv;
                 explicitBinders: IPolyBinder[];
+                ownSkolemIds: ReadonlySet<number>;
+                blankUnconstrainedRet: boolean;
                 paramTys: ITy[];
                 baseParamEntries: LocalEntry[];
                 destructOps: DestructOp[];
@@ -18149,8 +19178,9 @@ function inferProgramWithSessionAttempt(
                 arrowTy: ITy;
               }[] = [];
 
-              for (const f of sccFuns) {
-                const fKinds = inferTypeParamKinds(f.params, [f.ann], f.args, f.body);
+              for (let fIdx = 0; fIdx < sccFuns.length; fIdx++) {
+                const f = sccFuns[fIdx];
+                const fKinds = sccParamKinds[fIdx];
                 const { nextScope: fnScope, binders: explicitBinders } = withPolyTypeParams(f.params, nextScope, fKinds);
                 const contract = pendingContracts.get(f.name);
                 let expParams: readonly ITy[] | undefined = undefined;
@@ -18181,6 +19211,7 @@ function inferProgramWithSessionAttempt(
                   expParams,
                   f.body
                 );
+                const blankUnconstrainedRet = A.isABlank(f.ann) && expRet === undefined;
                 const retTy = A.isABlank(f.ann)
                   ? (expRet ?? freshUVar(groupLevel))
                   : resolveAnn(f.ann, finalFnScope, groupLevel, baseParamEntries, false, true);
@@ -18188,6 +19219,7 @@ function inferProgramWithSessionAttempt(
                   constrainSub(retTy, expRet, f.l);
                 }
                 finalBinders = finalizeBindersAvoids(finalBinders);
+                const ownSkolemIds = new Set(finalBinders.map((b) => b.id));
                 const arrowTy = ityArrow(paramTys, retTy);
                 const defIdx = pendingDefs.length;
                 const scheme: PolyScheme = { binders: finalBinders, bodyTy: arrowTy };
@@ -18207,6 +19239,8 @@ function inferProgramWithSessionAttempt(
                   defIdx,
                   fnScope: finalFnScope,
                   explicitBinders: finalBinders,
+                  ownSkolemIds,
+                  blankUnconstrainedRet,
                   paramTys,
                   baseParamEntries,
                   destructOps,
@@ -18215,17 +19249,62 @@ function inferProgramWithSessionAttempt(
                 });
               }
 
+              const hasPolyRowOrKey =
+                groupSpecs.length > 1 &&
+                groupSpecs.some((gs) => gs.explicitBinders.some((b) => b.kind === 'row' || b.kind === 'key'));
+              const allSccIds = new Set<number>();
               for (const gs of groupSpecs) {
-                const { iexpr: bIr, ty: bTy } = applyDestructOps(gs.baseParamEntries, gs.destructOps, (innerCtx) =>
-                  inferExpr(gs.f.body, innerCtx, gs.fnScope, groupLevel, gs.retTy)
+                for (const b of gs.explicitBinders) allSccIds.add(b.id);
+              }
+              const maxPasses = hasPolyRowOrKey ? groupSpecs.length + 2 : 1;
+              for (let pass = 0; pass < maxPasses; pass++) {
+                const prevAvoidSnap = groupSpecs.map((gs) =>
+                  gs.explicitBinders.map((b) => (b.kind === 'ty' ? '' : `${b.kind}:${b.id}:${b.avoid.length}`)).join('|')
                 );
-                const retLoc = bodyReturnLoc(gs.f.body);
-                constrainSub(bTy, gs.retTy, retLoc);
-                const d = pendingDefs[gs.defIdx] as PendingDef;
-                if (d.kind.tag === 'fun') {
-                  d.kind.body = bIr;
-                  d.kind.bodyLoc = retLoc;
+                for (const gs of groupSpecs) {
+                  const { iexpr: bIr, ty: bTy } = applyDestructOps(gs.baseParamEntries, gs.destructOps, (innerCtx) =>
+                    inferExpr(gs.f.body, innerCtx, gs.fnScope, groupLevel, gs.retTy)
+                  );
+                  const retLoc = bodyReturnLoc(gs.f.body);
+                  withDiagContext(`in return value of '${gs.f.name}'`, () => {
+                    constrainSub(bTy, gs.retTy, retLoc);
+                  });
+                  const d = pendingDefs[gs.defIdx] as PendingDef;
+                  if (d.kind.tag === 'fun') {
+                    d.kind.body = bIr;
+                    d.kind.bodyLoc = retLoc;
+                  }
                 }
+                flushDeferredPolyDots(false);
+                if (!hasPolyRowOrKey) break;
+                let anyChanged = false;
+                for (let gi = 0; gi < groupSpecs.length; gi++) {
+                  const gs = groupSpecs[gi];
+                  if (gs.blankUnconstrainedRet && itMentionsForeignSccSkolem(gs.retTy, gs.ownSkolemIds, allSccIds)) {
+                    gs.retTy = freshUVar(groupLevel);
+                    gs.arrowTy = ityArrow(gs.paramTys, gs.retTy);
+                    const d = pendingDefs[gs.defIdx] as PendingDef;
+                    if (d.kind.tag === 'fun') {
+                      d.kind = { ...d.kind, retTy: gs.retTy };
+                    }
+                    anyChanged = true;
+                  }
+                  if (gs.explicitBinders.length > 0) {
+                    const finalized = finalizeBindersAvoids(gs.explicitBinders);
+                    gs.explicitBinders = finalized;
+                    const nextSnap = finalized
+                      .map((b) => (b.kind === 'ty' ? '' : `${b.kind}:${b.id}:${b.avoid.length}`))
+                      .join('|');
+                    if (nextSnap !== prevAvoidSnap[gi]) anyChanged = true;
+                    const d = pendingDefs[gs.defIdx] as PendingDef;
+                    d.binders = finalized;
+                    d.scheme = { binders: finalized, bodyTy: gs.arrowTy };
+                    const updatedRef: GlobalValRef = { kind: 'def', defIdx: gs.defIdx, scheme: d.scheme };
+                    nextScope.values.set(gs.f.name, updatedRef);
+                    if (moduleExports) moduleExports.values.set(gs.f.name, updatedRef);
+                  }
+                }
+                if (!anyChanged) break;
               }
 
               if (groupSpecs.length === 1 && groupSpecs[0].explicitBinders.length === 0) {
@@ -18274,10 +19353,13 @@ function inferProgramWithSessionAttempt(
               return wrapFunWhereChecks(sccCtx, nextScope, () => step(scan, sccCtx, nextScope));
             }
             const sccFuns = sccs[sccIdx];
+            const sccParamKinds = inferTypeParamKindsForScc(sccFuns);
             const specs: {
               f: A.SFun;
               fnScope: ScopeEnv;
               explicitBinders: IPolyBinder[];
+              ownSkolemIds: ReadonlySet<number>;
+              blankUnconstrainedRet: boolean;
               paramTys: ITy[];
               baseParamEntries: LocalEntry[];
               destructOps: DestructOp[];
@@ -18285,8 +19367,9 @@ function inferProgramWithSessionAttempt(
               arrowTy: ITy;
             }[] = [];
 
-            for (const f of sccFuns) {
-              const fKinds = inferTypeParamKinds(f.params, [f.ann], f.args, f.body);
+            for (let fIdx = 0; fIdx < sccFuns.length; fIdx++) {
+              const f = sccFuns[fIdx];
+              const fKinds = sccParamKinds[fIdx];
               const { nextScope: fnScope, binders: explicitBinders } = withPolyTypeParams(f.params, nextScope, fKinds);
               const contract = pendingContracts.get(f.name);
               let expParams: readonly ITy[] | undefined = undefined;
@@ -18314,6 +19397,7 @@ function inferProgramWithSessionAttempt(
                 expParams,
                 f.body
               );
+              const blankUnconstrainedRet = A.isABlank(f.ann) && expRet === undefined;
               const retTy = A.isABlank(f.ann)
                 ? (expRet ?? freshUVar(groupLevel))
                 : resolveAnn(f.ann, fnScope, groupLevel, [...baseParamEntries, ...sccCtx], false, true);
@@ -18321,11 +19405,14 @@ function inferProgramWithSessionAttempt(
                 constrainSub(retTy, expRet, f.l);
               }
               finalBinders = finalizeBindersAvoids(finalBinders);
+              const ownSkolemIds = new Set(finalBinders.map((b) => b.id));
               const arrowTy = ityArrow(paramTys, retTy);
               specs.push({
                 f,
                 fnScope,
                 explicitBinders: finalBinders,
+                ownSkolemIds,
+                blankUnconstrainedRet,
                 paramTys,
                 baseParamEntries,
                 destructOps,
@@ -18346,13 +19433,53 @@ function inferProgramWithSessionAttempt(
               shadowedInFrame: false,
             }));
             const bodies: IExpr[] = [];
+            const hasPolyRowOrKey =
+              specs.length > 1 &&
+              specs.some((s) => s.explicitBinders.some((b) => b.kind === 'row' || b.kind === 'key'));
+            const allSccIds = new Set<number>();
             for (const s of specs) {
-              const fnBaseCtx = [...s.baseParamEntries, ...recEntries, ...sccCtx];
-              const { iexpr: bIr, ty: bTy } = applyDestructOps(fnBaseCtx, s.destructOps, (innerCtx) =>
-                inferExpr(s.f.body, innerCtx, s.fnScope, groupLevel, s.retTy)
+              for (const b of s.explicitBinders) allSccIds.add(b.id);
+            }
+            const maxPasses = hasPolyRowOrKey ? specs.length + 2 : 1;
+            for (let pass = 0; pass < maxPasses; pass++) {
+              bodies.length = 0;
+              const prevAvoidSnap = specs.map((s) =>
+                s.explicitBinders.map((b) => (b.kind === 'ty' ? '' : `${b.kind}:${b.id}:${b.avoid.length}`)).join('|')
               );
-              constrainSub(bTy, s.retTy, bodyReturnLoc(s.f.body));
-              bodies.push(bIr);
+              for (const s of specs) {
+                const fnBaseCtx = [...s.baseParamEntries, ...recEntries, ...sccCtx];
+                const { iexpr: bIr, ty: bTy } = applyDestructOps(fnBaseCtx, s.destructOps, (innerCtx) =>
+                  inferExpr(s.f.body, innerCtx, s.fnScope, groupLevel, s.retTy)
+                );
+                withDiagContext(`in return value of '${s.f.name}'`, () => {
+                  constrainSub(bTy, s.retTy, bodyReturnLoc(s.f.body));
+                });
+                bodies.push(bIr);
+              }
+              flushDeferredPolyDots(false);
+              if (!hasPolyRowOrKey) break;
+              let anyChanged = false;
+              for (let si = 0; si < specs.length; si++) {
+                const s = specs[si];
+                if (s.blankUnconstrainedRet && itMentionsForeignSccSkolem(s.retTy, s.ownSkolemIds, allSccIds)) {
+                  s.retTy = freshUVar(groupLevel);
+                  s.arrowTy = ityArrow(s.paramTys, s.retTy);
+                  anyChanged = true;
+                }
+                if (s.explicitBinders.length > 0) {
+                  const finalized = finalizeBindersAvoids(s.explicitBinders);
+                  s.explicitBinders = finalized;
+                  const nextSnap = finalized
+                    .map((b) => (b.kind === 'ty' ? '' : `${b.kind}:${b.id}:${b.avoid.length}`))
+                    .join('|');
+                  if (nextSnap !== prevAvoidSnap[si]) anyChanged = true;
+                }
+                recEntries[si] = {
+                  ...recEntries[si],
+                  scheme: { binders: s.explicitBinders, bodyTy: s.arrowTy },
+                };
+              }
+              if (!anyChanged) break;
             }
 
             const sigs: IFixSig[] = [];
@@ -18425,7 +19552,11 @@ function inferProgramWithSessionAttempt(
         if (!hasAnn && deref(initTy).tag === 'sing_str') {
           unify(elemTy, ityStr, stmt.l);
         }
-        constrainSub(initTy, elemTy, stmt.l);
+        if (nm !== null) {
+          withDiagContext(`for '${nm}'`, () => constrainSub(initTy, elemTy, stmt.l));
+        } else {
+          constrainSub(initTy, elemTy, stmt.l);
+        }
 
         if (fwdPlan !== undefined) {
           const slotHit = lookupLocal(fwdPlan.name, curCtx)!;
@@ -18520,7 +19651,11 @@ function inferProgramWithSessionAttempt(
           level + 1,
           hasActiveUVar(boundTy) ? undefined : boundTy
         );
-        constrainSub(valTy, boundTy, stmt.l);
+        if (nm !== null) {
+          withDiagContext(`for '${nm}'`, () => constrainSub(valTy, boundTy, stmt.l));
+        } else {
+          constrainSub(valTy, boundTy, stmt.l);
+        }
         if (explicitBinders.length > 0 && !isPolySafeIExpr(rawValIr)) {
           throw new StaticTypeError('Polymorphic rec binding must be a syntactic value', stmt.l);
         }
@@ -18593,7 +19728,7 @@ function inferProgramWithSessionAttempt(
               level + 1,
               hasActiveUVar(boundTy) ? undefined : boundTy
             );
-            constrainSub(valTy, boundTy, stmt.l);
+            withDiagContext(`for '${nm}'`, () => constrainSub(valTy, boundTy, stmt.l));
             if (explicitBinders.length > 0 && !isPolySafeIExpr(rawValIr)) {
               throw new StaticTypeError('Polymorphic let binding must be a syntactic value', stmt.l);
             }
@@ -18635,7 +19770,11 @@ function inferProgramWithSessionAttempt(
             rhsLevel,
             hasActiveUVar(boundTy) ? undefined : boundTy
           );
-          constrainSub(valTy, boundTy, stmt.l);
+          if (nm !== null) {
+            withDiagContext(`for '${nm}'`, () => constrainSub(valTy, boundTy, stmt.l));
+          } else {
+            constrainSub(valTy, boundTy, stmt.l);
+          }
           if (explicitBinders.length > 0 && !isPolySafeIExpr(rawValIr)) {
             throw new StaticTypeError('Polymorphic let binding must be a syntactic value', stmt.l);
           }
@@ -18767,6 +19906,130 @@ function inferProgramWithSessionAttempt(
       if (idx === stmts.length - 1) {
         for (const [cName, cInfo] of pendingContracts) {
           throw new StaticTypeError(`Contract for '${cName}' has no matching definition`, cInfo.loc);
+        }
+        if (isQueryRootBlock) {
+          if (A.isSCheck(stmt) || A.isSCheckTest(stmt)) {
+            throw new StaticTypeError('Type query expects an expression, not a check block', stmt.l);
+          }
+          const describeTypeBinding = (label: string, tb: TypeBinding | undefined): string => {
+            if (!tb) return `type ${label}`;
+            if (tb.kind === 'alias') {
+              const { cBinders, innerStacks } = pushBindersToZonkStacks(tb.binders, EMPTY_ZONK_STACKS);
+              const zTy = wrapPolyBinders(cBinders, zonkTy(tb.body, innerStacks));
+              const fmtStr = formatSurfaceTy(zTy, adts, { multiline: true, maxWidth: 72 });
+              return `type ${label} = ${fmtStr}`;
+            }
+            const meta = adts[tb.adtId];
+            if (!meta) return `type ${label}`;
+            const arity = Math.max(meta.paramIds.length, meta.variances.length);
+            const adtStacks: ZonkStacks = {
+              ty: [...meta.paramIds].reverse(),
+              key: [],
+              row: [],
+              keyAvoids: [],
+              rowAvoids: [],
+            };
+            const formatWithParamHeader = (innerTy: Ty): string => {
+              const wrapped = wrapForall(arity, innerTy);
+              const full = formatSurfaceTy(wrapped, adts);
+              const closeIdx = arity > 0 ? full.indexOf('>') : -1;
+              return closeIdx >= 0 ? full.slice(closeIdx + 1) : full;
+            };
+            const sampleHdr = arity > 0 ? formatSurfaceTy(wrapForall(arity, tyNum), adts).slice(0, -'Number'.length) : '';
+            const vStrs = meta.variants.map((v, vi) => {
+              const vfs = meta.variantFieldITys[vi] ?? [];
+              if (v.isSingleton || vfs.length === 0) return v.name;
+              const fParts = vfs.map((vf, fi) => {
+                const fTy: Ty = v.fields && v.fields[fi] !== undefined
+                  ? v.fields[fi].ty
+                  : zonkTy(vf.ty, adtStacks);
+                return `${vf.name} :: ${formatWithParamHeader(fTy)}`;
+              });
+              return `${v.name}(${fParts.join(', ')})`;
+            });
+            return `data ${meta.name}${sampleHdr}: ${vStrs.join(' | ')}`;
+          };
+
+          const unw = unwrapParens(stmt);
+          const primTypes = new Set(['Number', 'String', 'Boolean', 'Nothing', 'Any']);
+          if (A.isSId(unw) && !A.isSUnderscore(unw.id)) {
+            const nm = unw.id.toname();
+            const locHit = lookupLocal(nm, curCtx);
+            if (locHit !== undefined) {
+              queryState.scheme = locHit.scheme;
+            } else {
+              const gRef = curScope.values.get(nm);
+              if (gRef !== undefined) {
+                if (gRef.kind === 'def') queryState.scheme = gRef.scheme;
+                else if (gRef.kind === 'val') queryState.scheme = gRef.scheme ?? { binders: [], bodyTy: gRef.ty };
+                else queryState.scheme = { binders: [], bodyTy: gRef.elemTy };
+              } else if (!lookupBuiltin(nm, contextName)) {
+                if (curScope.types.has(nm)) {
+                  queryState.typeDef = describeTypeBinding(nm, curScope.types.get(nm));
+                  return runDeferredTopChecksAfter(
+                    { iexpr: { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: stmt.l }, ty: ityNothing },
+                    curCtx,
+                    curScope
+                  );
+                }
+                if (primTypes.has(nm)) {
+                  queryState.typeDef = `type ${nm}`;
+                  return runDeferredTopChecksAfter(
+                    { iexpr: { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: stmt.l }, ty: ityNothing },
+                    curCtx,
+                    curScope
+                  );
+                }
+              }
+            }
+          } else if (A.isSDot(unw)) {
+            const modChain = tryResolveModuleExprChain(unwrapParens(unw.obj), curCtx, curScope);
+            if (modChain !== undefined) {
+              const vRef = modChain.mod.values.get(unw.field);
+              if (vRef !== undefined) {
+                if (vRef.kind === 'def') queryState.scheme = vRef.scheme;
+                else if (vRef.kind === 'val') queryState.scheme = vRef.scheme ?? { binders: [], bodyTy: vRef.ty };
+                else queryState.scheme = { binders: [], bodyTy: vRef.elemTy };
+              } else if (!modChain.mod.modules.has(unw.field) && modChain.mod.types.has(unw.field)) {
+                queryState.typeDef = describeTypeBinding(
+                  `${modChain.modName}.${unw.field}`,
+                  modChain.mod.types.get(unw.field)
+                );
+                return runDeferredTopChecksAfter(
+                  { iexpr: { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: stmt.l }, ty: ityNothing },
+                  curCtx,
+                  curScope
+                );
+              }
+            }
+          }
+
+          if (queryState.scheme !== undefined) {
+            const lastRes = inferExpr(stmt, curCtx, curScope, level, expectedTy);
+            return runDeferredTopChecksAfter(lastRes, curCtx, curScope);
+          }
+
+          const qDotStart = deferredDotNodes.length;
+          const qBlankStart = pendingBlankAdtFinalizers.length;
+          const rhsLevel = level + 1;
+          const qRes = inferExpr(stmt, curCtx, curScope, rhsLevel, expectedTy);
+          resolveModuleDeferredDotsAndBlankAdts(qDotStart, qBlankStart);
+          const canGen = isPolySafeIExpr(qRes.iexpr);
+          const genBinders = finalizeBindersAvoids(
+            defaultDirectionalAndGeneralize([qRes.ty], level, curCtx, canGen)
+          );
+          queryState.scheme = { binders: genBinders, bodyTy: qRes.ty };
+          const valIr = wrapIPolyLams(genBinders, qRes.iexpr, stmt.l);
+          const slotTy = wrapPolyBindersITy(genBinders, qRes.ty);
+          const nothingIr: IExpr = { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: stmt.l };
+          return runDeferredTopChecksAfter(
+            {
+              iexpr: { tag: 'ilet', ty: slotTy, val: valIr, body: nothingIr, loc: stmt.l },
+              ty: ityNothing,
+            },
+            curCtx,
+            curScope
+          );
         }
         const lastRes = inferExpr(stmt, curCtx, curScope, level, expectedTy);
         if (logTopOutputs && !A.isSCheck(stmt) && !A.isSCheckTest(stmt) && deref(lastRes.ty).tag !== 'nothing') {
@@ -18904,7 +20167,8 @@ function inferProgramWithSessionAttempt(
     true,
     mainLocalDefs,
     undefined,
-    Boolean(opts?.emitTopLevelOutputs)
+    Boolean(opts?.emitTopLevelOutputs),
+    Boolean(opts?.queryTailType)
   );
 
   resolveModuleDeferredDotsAndBlankAdts(mainDotStart, mainBlankStart);
@@ -18976,6 +20240,13 @@ function inferProgramWithSessionAttempt(
         if (!validSelfCheck(srcRec, fTy.selfTy)) return undefined;
         const mParams = fTy.params;
         const mRet = fTy.ret;
+        const erasedRecTy = tyRecord([{ name: ef.name, ty: tyArrow(mParams, mRet) }]);
+        fExpr = {
+          tag: 'get-field',
+          expr: { tag: 'sub', expr: { tag: 'bvar', idx: 0, loc }, ty: erasedRecTy, loc },
+          field: ef.name,
+          loc,
+        };
         if (
           mParams.length === 0 &&
           (mRet.tag === 'forall' || mRet.tag === 'forall-key' || mRet.tag === 'forall-row') &&
@@ -19059,18 +20330,39 @@ function inferProgramWithSessionAttempt(
       }
     }
     if (!isSubtype(ty, expected)) {
-      if (ty.tag === 'record' && expected.tag === 'record') {
-        const polyRecCoerced = tryCoercePolyRecordToMono(expr, ty, expected, loc);
-        if (polyRecCoerced !== undefined) {
-          return polyRecCoerced;
+      let polySrcExpr = expr;
+      let polySrcTy = ty;
+      if (polySrcTy.tag === 'mu') {
+        const unf = unfoldMu(polySrcTy);
+        if (unf.tag === 'record') {
+          polySrcExpr = { tag: 'unfold', expr: polySrcExpr, loc };
+          polySrcTy = unf;
         }
       }
-      const gotStr = formatTy(ty, adts);
-      const expStr = formatTy(expected, adts);
-      throw new StaticTypeError(
-        `Type mismatch: expected ${expStr}, got ${gotStr} (${gotStr} is not a subtype of ${expStr})`,
-        loc ?? dummyLoc
-      );
+      if (polySrcTy.tag === 'record') {
+        if (expected.tag === 'record') {
+          const polyRecCoerced = tryCoercePolyRecordToMono(polySrcExpr, polySrcTy, expected, loc);
+          if (polyRecCoerced !== undefined) {
+            return polyRecCoerced;
+          }
+        } else if (
+          expected.tag === 'open-rec' &&
+          expected.schema.tail.tag === 'closed' &&
+          expected.schema.entries.every((e) => e.key.tag === 'lit')
+        ) {
+          const midRec: Extract<Ty, { tag: 'record' }> = {
+            tag: 'record',
+            fields: expected.schema.entries.map((e) => ({ name: (e.key as Extract<ColKey, { tag: 'lit' }>).name, ty: e.ty })),
+          };
+          const polyRecCoerced = tryCoercePolyRecordToMono(polySrcExpr, polySrcTy, midRec, loc);
+          if (polyRecCoerced !== undefined) {
+            return { tag: 'sub', expr: polyRecCoerced, ty: expected, loc };
+          }
+        }
+      }
+      if (!tyEq(ty, expected) && !isSubtype(ty, expected)) {
+        throw new StaticTypeError(formatTypeMismatchMsg(expected, ty), loc ?? dummyLoc);
+      }
     }
     if (
       ty.tag === 'record' &&
@@ -19126,7 +20418,7 @@ function inferProgramWithSessionAttempt(
         curTy = substTy0(cArg, curTy.body);
       } else if (b.kind === 'key') {
         const pos = stacks.key.indexOf(b.id);
-        const cArg = pos >= 0 ? colKeyVar(pos) : colKeyLit(`$k${b.id}`);
+        const cArg = pos >= 0 ? colKeyVar(pos) : colKeyLit(pickDefaultKeyName(b.id, b.avoid));
         if (curTy.tag !== 'forall-key') {
           throw new StaticTypeError('Internal key-polymorphic self-application mismatch', loc ?? dummyLoc);
         }
@@ -20506,7 +21798,7 @@ function inferProgramWithSessionAttempt(
             }
           }
           if (matchingBranches.length === 0 || joinedFieldTy === undefined) {
-            throw new StaticTypeError(`Type '${meta.name}' has no field or method '${ie.field}'`, ie.loc);
+            throw new StaticTypeError(formatMissingAdtFieldMsg(meta, ie.field), ie.loc);
           }
           const allCovered = matchingBranches.length === meta.variants.length;
           const elseBr: IExpr | undefined = allCovered
@@ -20566,6 +21858,10 @@ function inferProgramWithSessionAttempt(
           activeTopLetCount
         );
       }
+      case 'ideferred_poly_dot': {
+        resolveOneDeferredPolyDot(ie, true);
+        return zonkExpr(ie.resolvedIr!, stacks, valDepth, activeTopLetCount);
+      }
     }
   }
 
@@ -20591,11 +21887,27 @@ function inferProgramWithSessionAttempt(
     mainTy: leafUnit.mainTy!,
   };
 
+  let queriedTy: Ty | undefined = undefined;
+  if (queryState.scheme !== undefined) {
+    const { cBinders, innerStacks } = pushBindersToZonkStacks(queryState.scheme.binders, EMPTY_ZONK_STACKS);
+    let qBody = zonkTy(queryState.scheme.bodyTy, innerStacks);
+    if (cBinders.length === 0 && qBody.tag === 'sing-str' && qBody.key.tag === 'lit') {
+      qBody = tyStr;
+    }
+    queriedTy = wrapPolyBinders(cBinders, qBody);
+  }
+  const allAdts: AdtDecl[] | undefined = opts?.queryTailType
+    ? adts.map((am) => ({ name: am.name, variances: am.variances, variants: am.variants }))
+    : undefined;
+
   return {
     dag,
     session,
     program: compatIr,
     hasCheckLog: checkLogTopLetId !== undefined,
+    queriedTy,
+    queriedTypeDef: queryState.typeDef,
+    allAdts,
   };
 }
 

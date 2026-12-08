@@ -439,6 +439,31 @@ const POSITIVE_6WAY_CASES = [
       "loop-even<String>(\"ok\", 4, { a: 1, b: 3, extra: \"ok\" })",
     ].join('\n'),
   ],
+  [
+    'rt2-fix-numeric-and-unicode-runtime-confluence',
+    [
+      'use context static-pyret',
+      'hi = string-from-code-point(55357)',
+      'lo = string-from-code-point(56832)',
+      'pair = hi + lo',
+      'c1 = string-to-code-points(hi)',
+      'c2 = string-to-code-points(pair)',
+      'r-expt = num-expt(-8, 2 / 3)',
+      'r-big = string-to-number("1e10001")',
+      'r-huge = string-to-number("1e1000001")',
+      'z-sub = 1 / (0 - ~0)',
+      'z-add = 1 / (0 + (0 - ~0))',
+      'w-rel = within-rel(2)(~0, 0)',
+      'w-min = prim-try-catch(',
+      '  lam(): within-abs(~5e-324)(~12e-324, ~5e-324) end,',
+      '  lam(tag :: String, _m :: Any): tag == "domain-error" end',
+      ')',
+      'rem = num-remainder(~1e23, ~3)',
+      'u1 = string-tolower("ΣΟΣ")',
+      'u2 = string-toupper(string-from-code-point(66600))',
+      '{ c1; c2; r-expt; is-some(r-big); is-none(r-huge); z-sub < 0; z-add < 0; w-rel; w-min; rem; u1; string-to-code-points(u2) }',
+    ].join('\n'),
+  ],
 ];
 
 function buildPhase5TamperCases() {

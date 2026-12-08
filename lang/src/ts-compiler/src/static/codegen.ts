@@ -10,6 +10,8 @@ const PAUSABLE_PRIMS: ReadonlySet<PrimName> = new Set<PrimName>([
   'host-render-image',
   'host-reactor-open',
   'host-reactor-step',
+  'host-chart-image',
+  'host-chart-display',
   'to-string',
   'to-repr',
   'print-val',
@@ -74,8 +76,8 @@ type Stmt =
   | { readonly tag: 'letrec-init'; readonly slots: readonly string[]; readonly factoryCall: string }
   | { readonly tag: 'call'; readonly lhs: string; readonly callExpr: string; readonly resumePc: number; readonly callLoc?: string }
   | { readonly tag: 'tail-self-call'; readonly tmpVars: readonly string[]; readonly callLoc?: string }
-  | { readonly tag: 'branch'; readonly cond: string; readonly thenPc: number; readonly elsePc: number }
-  | { readonly tag: 'cases-switch'; readonly scrutVar: string; readonly cases: readonly { readonly varIdx: number; readonly pc: number }[]; readonly defaultPc: number }
+  | { readonly tag: 'branch'; readonly cond: string; readonly thenPc: number; readonly elsePc: number; readonly joinPc: number }
+  | { readonly tag: 'cases-switch'; readonly scrutVar: string; readonly cases: readonly { readonly varIdx: number; readonly pc: number }[]; readonly defaultPc: number; readonly joinPc: number }
   | { readonly tag: 'jump'; readonly pc: number }
   | { readonly tag: 'inline-if'; readonly cond: string; readonly thenStmts: readonly Stmt[]; readonly elseStmts: readonly Stmt[] }
   | { readonly tag: 'inline-cases'; readonly scrutVar: string; readonly cases: readonly { readonly varIdx: number; readonly stmts: readonly Stmt[] }[]; readonly defaultStmts: readonly Stmt[] }
@@ -1102,38 +1104,88 @@ function classifyLocalRef(body: Expr, adts: readonly AdtDecl[]): 'unboxed' | 'in
   return 'unboxed';
 }
 
-function renderPrimRhs(prim: PrimName, argAtoms: readonly string[]): string {
+function isSmallIntAtom(s: string, maxAbs: number = 1073741823): boolean {
+  if (!/^-?\d+$/.test(s)) return false;
+  const n = Number(s);
+  return Number.isInteger(n) && Math.abs(n) <= maxAbs;
+}
+
+function wrapSlowLoc(locStr: string | undefined, callCode: string): string {
+  return locStr !== undefined ? `($rt.curLoc = ${escapeJsString(locStr)}, ${callCode})` : callCode;
+}
+
+const LAZY_LOC_NUM_PRIMS: ReadonlySet<PrimName> = new Set<PrimName>([
+  'num-add',
+  'num-sub',
+  'num-mul',
+]);
+
+function renderPrimRhs(prim: PrimName, argAtoms: readonly string[], locStr?: string): string {
+  const a = argAtoms[0];
+  const b = argAtoms[1];
   switch (prim) {
-    case 'num-add':
-      return `$rt.numAdd(${argAtoms[0]}, ${argAtoms[1]})`;
-    case 'num-sub':
-      return `$rt.numSub(${argAtoms[0]}, ${argAtoms[1]})`;
-    case 'num-mul':
-      return `$rt.numMul(${argAtoms[0]}, ${argAtoms[1]})`;
+    case 'num-add': {
+      const slow = wrapSlowLoc(locStr, `$rt.numAdd(${a}, ${b})`);
+      if (isSmallIntAtom(b)) {
+        return `(typeof ${a} === "number" && (${a} | 0) === ${a} ? (${a} + ${b}) || 0 : ${slow})`;
+      }
+      if (isSmallIntAtom(a)) {
+        return `(typeof ${b} === "number" && (${b} | 0) === ${b} ? (${a} + ${b}) || 0 : ${slow})`;
+      }
+      return `(typeof ${a} === "number" && typeof ${b} === "number" && (${a} | 0) === ${a} && (${b} | 0) === ${b} ? (${a} + ${b}) || 0 : ${slow})`;
+    }
+    case 'num-sub': {
+      const slow = wrapSlowLoc(locStr, `$rt.numSub(${a}, ${b})`);
+      if (isSmallIntAtom(b)) {
+        return `(typeof ${a} === "number" && (${a} | 0) === ${a} ? (${a} - ${b}) || 0 : ${slow})`;
+      }
+      if (isSmallIntAtom(a)) {
+        return `(typeof ${b} === "number" && (${b} | 0) === ${b} ? (${a} - ${b}) || 0 : ${slow})`;
+      }
+      return `(typeof ${a} === "number" && typeof ${b} === "number" && (${a} | 0) === ${a} && (${b} | 0) === ${b} ? (${a} - ${b}) || 0 : ${slow})`;
+    }
+    case 'num-mul': {
+      const slow = wrapSlowLoc(locStr, `$rt.numMul(${a}, ${b})`);
+      if (isSmallIntAtom(b, 1000000)) {
+        return `(typeof ${a} === "number" && (${a} | 0) === ${a} ? (${a} * ${b}) || 0 : ${slow})`;
+      }
+      if (isSmallIntAtom(a, 1000000)) {
+        return `(typeof ${b} === "number" && (${b} | 0) === ${b} ? (${a} * ${b}) || 0 : ${slow})`;
+      }
+      return slow;
+    }
     case 'num-div':
-      return `$rt.numDiv(${argAtoms[0]}, ${argAtoms[1]})`;
+      return `$rt.numDiv(${a}, ${b})`;
     case 'num-lt':
-      return `$rt.numLt(${argAtoms[0]}, ${argAtoms[1]})`;
+      if (isSmallIntAtom(b)) return `(typeof ${a} === "number" ? ${a} < ${b} : $rt.numLt(${a}, ${b}))`;
+      if (isSmallIntAtom(a)) return `(typeof ${b} === "number" ? ${a} < ${b} : $rt.numLt(${a}, ${b}))`;
+      return `(typeof ${a} === "number" && typeof ${b} === "number" ? ${a} < ${b} : $rt.numLt(${a}, ${b}))`;
     case 'num-le':
-      return `$rt.numLe(${argAtoms[0]}, ${argAtoms[1]})`;
+      if (isSmallIntAtom(b)) return `(typeof ${a} === "number" ? ${a} <= ${b} : $rt.numLe(${a}, ${b}))`;
+      if (isSmallIntAtom(a)) return `(typeof ${b} === "number" ? ${a} <= ${b} : $rt.numLe(${a}, ${b}))`;
+      return `(typeof ${a} === "number" && typeof ${b} === "number" ? ${a} <= ${b} : $rt.numLe(${a}, ${b}))`;
     case 'num-gt':
-      return `$rt.numGt(${argAtoms[0]}, ${argAtoms[1]})`;
+      if (isSmallIntAtom(b)) return `(typeof ${a} === "number" ? ${a} > ${b} : $rt.numGt(${a}, ${b}))`;
+      if (isSmallIntAtom(a)) return `(typeof ${b} === "number" ? ${a} > ${b} : $rt.numGt(${a}, ${b}))`;
+      return `(typeof ${a} === "number" && typeof ${b} === "number" ? ${a} > ${b} : $rt.numGt(${a}, ${b}))`;
     case 'num-ge':
-      return `$rt.numGe(${argAtoms[0]}, ${argAtoms[1]})`;
+      if (isSmallIntAtom(b)) return `(typeof ${a} === "number" ? ${a} >= ${b} : $rt.numGe(${a}, ${b}))`;
+      if (isSmallIntAtom(a)) return `(typeof ${b} === "number" ? ${a} >= ${b} : $rt.numGe(${a}, ${b}))`;
+      return `(typeof ${a} === "number" && typeof ${b} === "number" ? ${a} >= ${b} : $rt.numGe(${a}, ${b}))`;
     case 'str-equal':
-      return `(${argAtoms[0]} === ${argAtoms[1]})`;
+      return `(${a} === ${b})`;
     case 'str-append':
-      return `(${argAtoms[0]} + ${argAtoms[1]})`;
+      return `(${a} + ${b})`;
     case 'str-length':
-      return `${argAtoms[0]}.length`;
+      return `${a}.length`;
     case 'bool-not':
-      return `(!${argAtoms[0]})`;
+      return `(!${a})`;
     case 'is-boolean':
-      return `(typeof ${argAtoms[0]} === "boolean")`;
+      return `(typeof ${a} === "boolean")`;
     case 'is-string':
-      return `(typeof ${argAtoms[0]} === "string")`;
+      return `(typeof ${a} === "string")`;
     case 'is-nothing':
-      return `(${argAtoms[0]} === $NOTHING)`;
+      return `(${a} === $NOTHING)`;
     default:
       return `$prims[${escapeJsString(prim)}](${argAtoms.join(', ')})`;
   }
@@ -1143,6 +1195,7 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
   const hoistedDecls: string[] = [];
   const litInits: string[] = [];
   const litMap = new Map<string, string>();
+  const localFunGvars = new Map<number, { readonly fnName: string; readonly arity: number }>();
   let nextFnId = 0;
   let nextLitId = 0;
 
@@ -1728,6 +1781,7 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
             scrutVar: scrutSlot,
             cases: switchCases,
             defaultPc: defPc,
+            joinPc,
           });
           curBlock = joinPc;
           return resSlot;
@@ -1808,7 +1862,7 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
             const condAtom = lowerInto(uIf.cond, env, undefined, false);
             const thenPc = newBlock();
             const elsePc = newBlock();
-            blocks[curBlock].push({ tag: 'branch', cond: condAtom, thenPc, elsePc });
+            blocks[curBlock].push({ tag: 'branch', cond: condAtom, thenPc, elsePc, joinPc });
 
             curBlock = thenPc;
             const thenAtom = lowerInto(uIf.thenBranch, env, undefined, inTailPos);
@@ -1840,13 +1894,14 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
           }
           const argAtoms = e.args.map((a) => lowerInto(a, env, inlineBuf));
           const resSlot = allocLocal();
-          if (!PURE_NO_LOC_PRIMS.has(e.prim)) {
+          const lazyLoc = LAZY_LOC_NUM_PRIMS.has(e.prim);
+          if (!lazyLoc && !PURE_NO_LOC_PRIMS.has(e.prim)) {
             pushLoc(e.loc);
           }
           push({
             tag: 'assign',
             lhs: resSlot,
-            rhs: renderPrimRhs(e.prim, argAtoms),
+            rhs: renderPrimRhs(e.prim, argAtoms, lazyLoc ? pLoc : undefined),
           });
           return resSlot;
         }
@@ -1887,8 +1942,10 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
           if (uFn.tag === 'gvar' && knownFlatGvars.get(uFn.idx) === e.args.length) {
             const argAtoms = e.args.map((a) => lowerInto(a, env, inlineBuf, false));
             const resSlot = allocLocal();
+            const directFlat = localFunGvars.get(uFn.idx);
+            const calleeJs = directFlat && directFlat.arity === e.args.length ? directFlat.fnName : `$defs[${uFn.idx}]`;
             pushLoc(e.loc);
-            push({ tag: 'assign', lhs: resSlot, rhs: `$defs[${uFn.idx}](${argAtoms.join(', ')})` });
+            push({ tag: 'assign', lhs: resSlot, rhs: `${calleeJs}(${argAtoms.join(', ')})` });
             return resSlot;
           }
           if (uFn.tag === 'bvar' && env[uFn.idx]?.flatArity === e.args.length) {
@@ -1900,7 +1957,11 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
             return resSlot;
           }
           hasCalls = true;
-          const fnAtom = lowerInto(e.fn, env);
+          const directNonFlat = uFn.tag === 'gvar' ? localFunGvars.get(uFn.idx) : undefined;
+          const fnAtom =
+            directNonFlat && directNonFlat.arity === e.args.length
+              ? directNonFlat.fnName
+              : lowerInto(e.fn, env);
           const argAtoms = e.args.map((a) => lowerInto(a, env));
           const resSlot = allocLocal();
           const resumePc = newBlock();
@@ -1973,13 +2034,9 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
           case 'call': {
             const locJs = s.callLoc !== undefined ? escapeJsString(s.callLoc) : undefined;
             if (locJs !== undefined) {
-              lines.push(`${indent}$rt.curLoc = ${locJs};`);
-              lines.push(`${indent}$rt.pushCall(${locJs});`);
+              lines.push(`${indent}$rt.curLoc = $trace[$rt.depth] = ${locJs};`);
             }
             lines.push(`${indent}${s.lhs} = ${s.callExpr};`);
-            if (locJs !== undefined) {
-              lines.push(`${indent}$rt.popCall();`);
-            }
             lines.push(`${indent}if (${s.lhs} === $SUSPEND) {`);
             lines.push(`${indent}  $rt.depth--;`);
             lines.push(`${indent}  $rt.unwind.push({ fn: ${resumeName}, pc: ${s.resumePc}, loc: ${locJs ?? '""'}, l: [${allLocals.join(', ')}] });`);
@@ -2063,6 +2120,149 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
       return lines.join('\n');
     }
 
+    function tryRenderStructuredFastPath(
+      startPc: number,
+      stopPc: number | null,
+      indent: string,
+      depth: number
+    ): string | null {
+      if (depth > 32) return null;
+      const fastLines: string[] = [];
+      let cur: number | null = startPc;
+      let steps = 0;
+      while (cur !== null && cur !== stopPc) {
+        if (++steps > 96) return null;
+        const stmts = blocks[cur];
+        let nextPc: number | null = null;
+        let terminated = false;
+        for (const s of stmts) {
+          switch (s.tag) {
+            case 'loc':
+              fastLines.push(`${indent}$rt.curLoc = ${escapeJsString(s.locStr)};`);
+              break;
+            case 'assign':
+              fastLines.push(`${indent}${s.lhs} = ${s.rhs};`);
+              break;
+            case 'expr':
+              fastLines.push(`${indent}${s.code}`);
+              break;
+            case 'letrec-init':
+              fastLines.push(`${indent}{ const $rg = ${s.factoryCall}; ${s.slots.map((sl, idx) => `${sl} = $rg[${idx}];`).join(' ')} }`);
+              break;
+            case 'call': {
+              const locJs = s.callLoc !== undefined ? escapeJsString(s.callLoc) : undefined;
+              if (locJs !== undefined) {
+                fastLines.push(`${indent}$rt.curLoc = $trace[$rt.depth] = ${locJs};`);
+              }
+              fastLines.push(`${indent}${s.lhs} = ${s.callExpr};`);
+              fastLines.push(`${indent}if (${s.lhs} === $SUSPEND) {`);
+              fastLines.push(`${indent}  $rt.depth--;`);
+              fastLines.push(`${indent}  $rt.unwind.push({ fn: ${resumeName}, pc: ${s.resumePc}, loc: ${locJs ?? '""'}, l: [${allLocals.join(', ')}] });`);
+              fastLines.push(`${indent}  return $SUSPEND;`);
+              fastLines.push(`${indent}}`);
+              nextPc = s.resumePc;
+              terminated = true;
+              break;
+            }
+            case 'tail-self-call': {
+              const locJs = s.callLoc !== undefined ? escapeJsString(s.callLoc) : '""';
+              for (let pi = 0; pi < paramVars.length; pi++) {
+                fastLines.push(`${indent}${paramVars[pi]} = ${s.tmpVars[pi]};`);
+              }
+              fastLines.push(`${indent}if (--$rt.gas <= 0) {`);
+              fastLines.push(`${indent}  $rt.depth--;`);
+              fastLines.push(`${indent}  $rt.unwind.push({ fn: ${resumeName}, pc: 0, loc: ${locJs}, l: [${paramVars.join(', ')}] });`);
+              fastLines.push(`${indent}  return $SUSPEND;`);
+              fastLines.push(`${indent}}`);
+              fastLines.push(`${indent}continue $loop;`);
+              nextPc = null;
+              terminated = true;
+              break;
+            }
+            case 'branch': {
+              const thenBody = tryRenderStructuredFastPath(s.thenPc, s.joinPc, indent + '  ', depth + 1);
+              if (thenBody === null) return null;
+              const elseBody = tryRenderStructuredFastPath(s.elsePc, s.joinPc, indent + '  ', depth + 1);
+              if (elseBody === null) return null;
+              fastLines.push(`${indent}if (${s.cond}) {`);
+              if (thenBody.length > 0) fastLines.push(thenBody);
+              fastLines.push(`${indent}} else {`);
+              if (elseBody.length > 0) fastLines.push(elseBody);
+              fastLines.push(`${indent}}`);
+              nextPc = s.joinPc;
+              terminated = true;
+              break;
+            }
+            case 'cases-switch': {
+              fastLines.push(`${indent}switch (${s.scrutVar}.$var) {`);
+              for (const c of s.cases) {
+                const cBody = tryRenderStructuredFastPath(c.pc, s.joinPc, indent + '    ', depth + 1);
+                if (cBody === null) return null;
+                fastLines.push(`${indent}  case ${c.varIdx}: {`);
+                if (cBody.length > 0) fastLines.push(cBody);
+                fastLines.push(`${indent}    break;`);
+                fastLines.push(`${indent}  }`);
+              }
+              const dBody = tryRenderStructuredFastPath(s.defaultPc, s.joinPc, indent + '    ', depth + 1);
+              if (dBody === null) return null;
+              fastLines.push(`${indent}  default: {`);
+              if (dBody.length > 0) fastLines.push(dBody);
+              fastLines.push(`${indent}    break;`);
+              fastLines.push(`${indent}  }`);
+              fastLines.push(`${indent}}`);
+              nextPc = s.joinPc;
+              terminated = true;
+              break;
+            }
+            case 'jump':
+              if (s.pc !== stopPc) return null;
+              nextPc = null;
+              terminated = true;
+              break;
+            case 'inline-if':
+              fastLines.push(`${indent}if (${s.cond}) {`);
+              fastLines.push(renderStmtList(s.thenStmts, indent + '  '));
+              fastLines.push(`${indent}} else {`);
+              fastLines.push(renderStmtList(s.elseStmts, indent + '  '));
+              fastLines.push(`${indent}}`);
+              break;
+            case 'inline-cases': {
+              fastLines.push(`${indent}switch (${s.scrutVar}.$var) {`);
+              for (const c of s.cases) {
+                fastLines.push(`${indent}  case ${c.varIdx}: {`);
+                fastLines.push(renderStmtList(c.stmts, indent + '    '));
+                fastLines.push(`${indent}    break;`);
+                fastLines.push(`${indent}  }`);
+              }
+              fastLines.push(`${indent}  default: {`);
+              fastLines.push(renderStmtList(s.defaultStmts, indent + '    '));
+              fastLines.push(`${indent}    break;`);
+              fastLines.push(`${indent}  }`);
+              fastLines.push(`${indent}}`);
+              break;
+            }
+            case 'raise':
+              if (s.raiseLoc !== undefined) {
+                fastLines.push(`${indent}$rt.curLoc = ${escapeJsString(s.raiseLoc)};`);
+              }
+              fastLines.push(`${indent}return $rt.raiseUser(${s.valAtom});`);
+              nextPc = null;
+              terminated = true;
+              break;
+            case 'ret':
+              fastLines.push(`${indent}$rt.depth--;`);
+              fastLines.push(`${indent}return ${s.expr};`);
+              nextPc = null;
+              terminated = true;
+              break;
+          }
+          if (terminated) break;
+        }
+        cur = nextPc;
+      }
+      return fastLines.join('\n');
+    }
+
     if (isFlat) {
       const flatLines: string[] = [];
       flatLines.push(`function ${entryName}(${paramVars.join(', ')}) {`);
@@ -2074,6 +2274,11 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
       return { entryName, resumeName: entryName, code: flatLines.join('\n'), isFlat: true };
     }
 
+    const structuredFastBody =
+      usesPcMachine && blocks.length <= 48
+        ? tryRenderStructuredFastPath(0, null, hasTailSelfCall ? '    ' : '  ', 0)
+        : null;
+
     const lines: string[] = [];
     lines.push(`function ${entryName}(${paramVars.join(', ')}) {`);
     lines.push(`  if (--$rt.gas <= 0 || $rt.depth >= $rt.maxDepth) {`);
@@ -2082,7 +2287,27 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
     lines.push(`  }`);
     lines.push(`  $rt.depth++;`);
     if (!usesPcMachine) {
-      lines.push(`  return ${execName}(${paramVars.join(', ')});`);
+      if (extraLocals.length > 0) {
+        lines.push(`  let ${extraLocals.join(', ')};`);
+      }
+      if (hasTailSelfCall) {
+        lines.push(`  $loop: for (;;) {`);
+        lines.push(renderStmtList(blocks[0], '    '));
+        lines.push(`  }`);
+      } else {
+        lines.push(renderStmtList(blocks[0], '  '));
+      }
+    } else if (structuredFastBody !== null) {
+      if (extraLocals.length > 0) {
+        lines.push(`  let ${extraLocals.join(', ')};`);
+      }
+      if (hasTailSelfCall) {
+        lines.push(`  $loop: for (;;) {`);
+        lines.push(structuredFastBody);
+        lines.push(`  }`);
+      } else {
+        lines.push(structuredFastBody);
+      }
     } else {
       lines.push(`  return ${execName}(0, undefined, null${paramVars.length > 0 ? ', ' + paramVars.join(', ') : ''});`);
     }
@@ -2419,6 +2644,7 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
   return {
     hoistedDecls,
     litInits,
+    localFunGvars,
     buildFunctionUnit,
     compileClosedValueExpr,
   };
@@ -2428,6 +2654,13 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
   const adts = program.adts;
   const knownFlatGvars = new Map<number, number>();
   const ctx = createCodegenContext(adts, knownFlatGvars);
+
+  for (let i = 0; i < program.defs.length; i++) {
+    const uDef = unwrapErased(program.defs[i].body);
+    if (uDef.tag === 'lam') {
+      ctx.localFunGvars.set(i, { fnName: `$def${i}`, arity: uDef.params.length });
+    }
+  }
 
   const adtMetaJson = adts.map((a) => ({
     name: a.name,
@@ -2458,6 +2691,7 @@ export function compileProgramToJS(program: CoreProgram, _opts?: CodegenOptions)
   out.push('const $SUSPEND = $rt.SUSPEND;');
   out.push('const $NOTHING = $rt.NOTHING;');
   out.push('const $prims = $rt.prims;');
+  out.push('const $trace = $rt.trace;');
   out.push(`const $adts = ${JSON.stringify(adtMetaJson)};`);
   out.push('const $singletons = $rt.initAdtSingletons($adts);');
   if (ctx.litInits.length > 0) {
@@ -2498,6 +2732,24 @@ export function compileModuleUnitToJS(
   const funAssigns: string[] = [];
   const valSlots: number[] = [];
   const valFnNames: string[] = [];
+  let scanDefIdx = unit.baseDefs;
+  for (const decl of unit.decls) {
+    if (decl.tag === 'fun-group') {
+      for (const d of decl.defs) {
+        const defIdx = scanDefIdx++;
+        const uBody = unwrapErased(d.body);
+        if (uBody.tag === 'lam') {
+          ctx.localFunGvars.set(defIdx, { fnName: `$def${defIdx}`, arity: uBody.params.length });
+        }
+      }
+    } else {
+      const defIdx = scanDefIdx++;
+      const uInit = unwrapErased(decl.init);
+      if (uInit.tag === 'lam' && !referencesGvarFrom(uInit.body, defIdx)) {
+        ctx.localFunGvars.set(defIdx, { fnName: `$def${defIdx}`, arity: uInit.params.length });
+      }
+    }
+  }
   let curDefIdx = unit.baseDefs;
 
   for (const decl of unit.decls) {
@@ -2553,6 +2805,7 @@ export function compileModuleUnitToJS(
   out.push('const $SUSPEND = $rt.SUSPEND;');
   out.push('const $NOTHING = $rt.NOTHING;');
   out.push('const $prims = $rt.prims;');
+  out.push('const $trace = $rt.trace;');
   out.push('const $adts = $rt.adts;');
   out.push('const $singletons = $rt.singletons;');
   out.push('const $defs = $rt.g;');

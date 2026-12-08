@@ -537,6 +537,19 @@ function bootStaticPyretCPO(deps) {
   }
 
   async function renderValueInnerNode(rt, val, isRepr = true, active = [], cycleState = { next: 1 }) {
+    if (
+      rt.isAdtVal &&
+      rt.isAdtVal(val) &&
+      (val.$name === 'chart-window' || val.$name === 'data-series') &&
+      typeof rt.evalChartPreviewAsync === 'function'
+    ) {
+      try {
+        const previewImg = await rt.evalChartPreviewAsync(val);
+        if (rt.isImageVal && rt.isImageVal(previewImg)) {
+          return renderValueInnerNode(rt, previewImg, isRepr, active, cycleState);
+        }
+      } catch (_e) {}
+    }
     if (rt.isImageVal && rt.isImageVal(val)) {
       const dims = rt.getImageDims ? rt.getImageDims(val) : { w: 0, h: 0 };
       const realW = Math.max(1, Math.ceil(dims.w || 1));
@@ -1114,7 +1127,7 @@ function bootStaticPyretCPO(deps) {
         endCol: parseInt(m[5], 10),
       };
     }
-    m = /(?:at\s+)?([^\s:,]+(?:\.arr)?),\s*(\d+):(\d+)-(\d+):(\d+)/.exec(raw);
+    m = /(?:^|\bat\s+)([^\n:,]+(?:\.arr)?),\s*(\d+):(\d+)-(\d+):(\d+)/.exec(raw);
     if (m) {
       return {
         source: m[1].trim(),
@@ -1124,7 +1137,7 @@ function bootStaticPyretCPO(deps) {
         endCol: parseInt(m[5], 10),
       };
     }
-    m = /(?:at\s+)?([^\s:]+):(\d+):(\d+)-(\d+):(\d+)/.exec(raw);
+    m = /(?:^|\bat\s+)([^\n:]+):(\d+):(\d+)-(\d+):(\d+)/.exec(raw);
     if (m) {
       return {
         source: m[1].trim(),
@@ -1564,15 +1577,26 @@ function bootStaticPyretCPO(deps) {
     return root;
   }
 
+  function extractErrorMessage(err) {
+    if (!err) return 'Unknown error';
+    if (typeof err.rawMessage === 'string' && err.rawMessage.length > 0) {
+      return err.rawMessage;
+    }
+    if (typeof err.message === 'string' && err.message.length > 0) {
+      return err.message;
+    }
+    return String(err);
+  }
+
   function stripLeadingLocPrefix(msg, locInfo) {
     if (!msg) return '';
     let cleaned = String(msg);
-    cleaned = cleaned.replace(/^(?:[^\s:]+:\d+:\d+-\d+:\d+:\s*)/, '');
     if (locInfo && locInfo.source) {
       const esc = locInfo.source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const re = new RegExp('^' + esc + '[:,]\\s*\\d+:\\d+-\\d+:\\d+:\\s*');
       cleaned = cleaned.replace(re, '');
     }
+    cleaned = cleaned.replace(/^(?:[^\n:]+:\d+:\d+-\d+:\d+:\s*)/, '');
     return cleaned;
   }
 
@@ -1865,6 +1889,105 @@ function bootStaticPyretCPO(deps) {
     };
   }
 
+  function parseReplTypeQuery(rawSrc) {
+    if (typeof rawSrc !== 'string') return null;
+    const trimmed = rawSrc.trim();
+    if (trimmed.startsWith('::')) {
+      return { prefix: '::', exprSrc: trimmed.slice(2).trim() };
+    }
+    const m = /^:(type|t)(?=$|\s)([\s\S]*)$/i.exec(trimmed);
+    if (m) {
+      return { prefix: ':' + m[1], exprSrc: m[2].trim() };
+    }
+    return null;
+  }
+
+  function combineReplTypeQuerySource(defsSrc, priorInteractions, exprSrc) {
+    let useSlice = '';
+    const importSlices = [];
+    const defBodySlices = [];
+    if (defsSrc && defsSrc.trim() !== '') {
+      const defsProg = staticPyret.staticSurfaceParse(defsSrc, 'definitions');
+      if (defsProg._use) {
+        useSlice = sliceLoc(defsSrc, defsProg._use.l);
+      }
+      for (const imp of defsProg.imports || []) {
+        importSlices.push(sliceLoc(defsSrc, imp.l));
+      }
+      const defStmts = (defsProg.block && defsProg.block.stmts) ? defsProg.block.stmts : [];
+      for (const st of defStmts) {
+        if (st.$name === 's-check') continue;
+        defBodySlices.push(sliceLoc(defsSrc, st.l));
+      }
+    }
+    const priorSlices = [];
+    for (let i = 0; i < priorInteractions.length; i++) {
+      const pSrc = priorInteractions[i];
+      const pProg = staticPyret.staticSurfaceParse(pSrc, 'interactions-' + i);
+      for (const imp of pProg.imports || []) {
+        importSlices.push(sliceLoc(pSrc, imp.l));
+      }
+      const pStmts = (pProg.block && pProg.block.stmts) ? pProg.block.stmts : [];
+      for (const st of pStmts) {
+        if (st.$name === 's-check') continue;
+        priorSlices.push(sliceLoc(pSrc, st.l));
+      }
+    }
+    const curProg = staticPyret.staticSurfaceParse(exprSrc, 'interactions');
+    if (curProg.imports && curProg.imports.length > 0) {
+      const impErr = new Error('Type query expects an expression, not an import statement');
+      impErr.rawMessage = impErr.message;
+      impErr.loc = curProg.imports[0].l;
+      throw impErr;
+    }
+    const curStmts = (curProg.block && curProg.block.stmts) ? curProg.block.stmts : [];
+    if (curStmts.length !== 1) {
+      const cntErr = new Error(
+        curStmts.length === 0
+          ? 'Type query expects an expression after ::'
+          : 'Type query expects a single expression'
+      );
+      cntErr.rawMessage = cntErr.message;
+      if (curStmts.length > 1) cntErr.loc = curStmts[1].l;
+      throw cntErr;
+    }
+    const curExprSlice = sliceLoc(exprSrc, curStmts[0].l) || exprSrc;
+    const prefixParts = [
+      useSlice,
+      ...importSlices,
+      ...defBodySlices,
+      ...priorSlices,
+    ].filter((s) => s !== '');
+    const prefixText = prefixParts.join('\n');
+    const curStartLine = prefixText === '' ? 1 : (prefixText.split('\n').length + 1);
+    const combinedText = [prefixText, curExprSlice].filter((s) => s !== '').join('\n');
+    return {
+      combinedText,
+      curStartLine,
+    };
+  }
+
+  function cloneReplErrorWithLoc(err, newLoc, msg) {
+    const proto = (err && typeof err === 'object') ? Object.getPrototypeOf(err) : Error.prototype;
+    const cloned = Object.assign(Object.create(proto), err, {
+      loc: newLoc,
+      rawMessage: msg,
+    });
+    Object.defineProperty(cloned, 'message', {
+      value: msg,
+      writable: true,
+      configurable: true,
+    });
+    if (err && err.stack) {
+      Object.defineProperty(cloned, 'stack', {
+        value: err.stack,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return cloned;
+  }
+
   function installPasteAutoCorrect(cm) {
     if (!cm || typeof cm.on !== 'function') return;
     cm.on('beforeChange', (_instance, changeObj) => {
@@ -1918,7 +2041,7 @@ function bootStaticPyretCPO(deps) {
     promptContainer.className = 'prompt-container';
     const promptInner = document.createElement('span');
     promptInner.className = 'repl-prompt';
-    promptInner.title = 'Enter Pyret code here';
+    promptInner.title = 'Enter Pyret code here (prefix with :: to print an expression\'s type)';
     const promptSign = document.createElement('span');
     promptSign.className = 'repl-prompt-sign';
     promptSign.setAttribute('aria-hidden', 'true');
@@ -1993,6 +2116,7 @@ function bootStaticPyretCPO(deps) {
   let lastAcceptedDefsSrc = '';
   let lastAcceptedShareUrl = '';
   let acceptedInteractions = [];
+  let activeReactorHistory = [];
   let activeExtraSources = Object.create(null);
   let activeExtraCsvResources = Object.create(null);
   let activePrefetchState = { usedHostFs: false };
@@ -2090,6 +2214,8 @@ function bootStaticPyretCPO(deps) {
       stdout: opts.onStdout,
       outputContainer: opts.outputContainer,
       reactorEvents: opts.reactorEvents,
+      reactorHistory: opts.reactorHistory,
+      suppressInteractiveModal: opts.suppressInteractiveModal,
       onTopOutput: opts.onTopOutput ? (v) => opts.onTopOutput(rtRef, v) : undefined,
       onDisplay: opts.onDisplay ? (v) => opts.onDisplay(rtRef, v) : undefined,
       onSpy: opts.onSpy ? (msg, items) => opts.onSpy(rtRef, msg, items) : undefined,
@@ -2127,6 +2253,7 @@ function bootStaticPyretCPO(deps) {
       activeRuntime.breakAll();
     }
     acceptedInteractions = [];
+    activeReactorHistory = [];
     lastAcceptedDefsSrc = '';
     const extraSources = Object.create(null);
     const extraCsvResources = Object.create(null);
@@ -2163,6 +2290,7 @@ function bootStaticPyretCPO(deps) {
         checkMode,
         emitTopLevelOutputs: true,
         outputContainer: outputEl,
+        reactorHistory: activeReactorHistory,
         onStdout: (s) => {
           if (myRunId !== activeRunId) return;
           const pre = document.createElement('pre');
@@ -2251,7 +2379,7 @@ function bootStaticPyretCPO(deps) {
       const isAbort = Boolean(
         err && (err.name === 'AbortError' || err.isUserBreak === true || err.tag === 'user-break')
       );
-      const msg = isAbort ? 'Program stopped by user' : (err && err.message ? err.message : String(err));
+      const msg = isAbort ? 'Program stopped by user' : extractErrorMessage(err);
       appendOutputChild(renderErrorsDOM([msg], isAbort ? null : err, src, extraSources));
       return { ok: false, errors: [msg] };
     } finally {
@@ -2290,19 +2418,72 @@ function bootStaticPyretCPO(deps) {
     setRunningUI(true);
     let streamedRenderChain = Promise.resolve();
     let curStartLine = 1;
+    let combinedSourceForErr = '';
+    let effectiveInterSrc = src;
+    const prevReactorHistoryLen = activeReactorHistory.length;
+    let interactionAccepted = false;
+    const typeQuery = parseReplTypeQuery(src);
     try {
       const shareUrl = lastAcceptedShareUrl || detectCurrentShareUrl();
       const prefetchBase = shareUrl && shareUrl.includes('/') ? shareUrl.slice(0, shareUrl.lastIndexOf('/')) : '';
+      if (typeQuery !== null) {
+        if (!typeQuery.exprSrc) {
+          const hintWrap = document.createElement('div');
+          hintWrap.className = 'trace repl-type-query-output';
+          const hintPre = document.createElement('pre');
+          hintPre.className = 'replPrint replTextOutput';
+          hintPre.textContent = 'Usage: :: <expr> (or :type <expr>) — prints the static type of <expr> without evaluating it.';
+          hintWrap.appendChild(hintPre);
+          appendOutputChild(hintWrap);
+          return { ok: true, isTypeQuery: true };
+        }
+        effectiveInterSrc = typeQuery.exprSrc;
+        await initBundledLeanWasm();
+        if (myRunId !== activeRunId) {
+          return { ok: false, errors: ['Program stopped by user'] };
+        }
+        const combinedQ = combineReplTypeQuerySource(lastAcceptedDefsSrc, acceptedInteractions, typeQuery.exprSrc);
+        curStartLine = combinedQ.curStartLine;
+        combinedSourceForErr = combinedQ.combinedText;
+        const effBaseDir = await resolveEffectiveBaseDir(shareUrl, activePrefetchState.usedHostFs);
+        const qRes = staticPyret.queryStaticType(combinedQ.combinedText, {
+          uri: 'interactions',
+          baseDir: effBaseDir,
+          urlFileMode: window.URL_FILE_MODE || 'all-remote',
+          modules: activeExtraSources,
+          resources: activeExtraCsvResources,
+          checkMode: false,
+          allowShadow: true,
+          requireContextHeader: false,
+        });
+        const displayCode = qRes.kind === 'type'
+          ? qRes.multilineFormatted
+          : (':: ' + qRes.multilineFormatted);
+        const typeWrap = document.createElement('div');
+        typeWrap.className = 'trace repl-type-query-output';
+        typeWrap.style.borderLeft = '3px solid #3b82f6';
+        typeWrap.style.paddingLeft = '6px';
+        typeWrap.style.margin = '2px 0';
+        typeWrap.appendChild(makeSyntaxHighlightedCMBlock(displayCode));
+        appendOutputChild(typeWrap);
+        return {
+          ok: true,
+          isTypeQuery: true,
+          kind: qRes.kind,
+          typeText: qRes.formatted,
+          multilineTypeText: qRes.multilineFormatted,
+        };
+      }
+
       await prefetchImportsFromRpc(src, prefetchBase, new Set(), '.', null, 'interactions', activeExtraSources, activeExtraCsvResources, activePrefetchState);
       if (myRunId !== activeRunId) {
         return { ok: false, errors: ['Program stopped by user'] };
       }
       const combinedInfo = combineReplSource(lastAcceptedDefsSrc, acceptedInteractions, src);
       curStartLine = combinedInfo.curStartLine;
+      combinedSourceForErr = combinedInfo.combinedText;
       const effBaseDir = await resolveEffectiveBaseDir(shareUrl, activePrefetchState.usedHostFs);
       let replOutputStarted = false;
-      const sinkEl = document.createElement('div');
-      const interUsesInteractive = src.includes('interact') || src.includes('big-bang') || src.includes('display');
       const res = await compileVerifyAndRun(combinedInfo.combinedText, {
         uri: 'interactions',
         baseDir: effBaseDir,
@@ -2311,8 +2492,9 @@ function bootStaticPyretCPO(deps) {
         checkMode: combinedInfo.curHasChecks,
         allowShadow: true,
         emitTopLevelOutputs: false,
-        outputContainer: interUsesInteractive ? outputEl : sinkEl,
-        reactorEvents: interUsesInteractive ? undefined : ['stop', 'stop', 'stop', 'stop'],
+        outputContainer: outputEl,
+        reactorHistory: activeReactorHistory,
+        suppressInteractiveModal: () => !replOutputStarted,
         onStdout: (s) => {
           if (myRunId !== activeRunId) return;
           if (!replOutputStarted) {
@@ -2360,6 +2542,7 @@ function bootStaticPyretCPO(deps) {
         return { ok: false, errors: ['Program stopped by user'] };
       }
       acceptedInteractions.push(src);
+      interactionAccepted = true;
       if (res.rawValue !== res.rt.NOTHING) {
         const valSpan = await renderValueOutputSpan(res.rt, res.rawValue);
         if (myRunId !== activeRunId) {
@@ -2406,26 +2589,49 @@ function bootStaticPyretCPO(deps) {
       const isAbort = Boolean(
         err && (err.name === 'AbortError' || err.isUserBreak === true || err.tag === 'user-break')
       );
+      const msg = isAbort ? 'Program stopped by user' : extractErrorMessage(err);
+      let errSources = activeExtraSources;
       if (!isAbort && err && err.loc && curStartLine > 1) {
         const li = locObjToInfo(err.loc);
-        if (li && li.source === 'interactions' && li.startLine >= curStartLine) {
-          const adjStart = li.startLine - curStartLine + 1;
-          const adjEnd = Math.max(adjStart, li.endLine - curStartLine + 1);
-          err = Object.assign(Object.create(Object.getPrototypeOf(err)), err, {
-            loc: {
-              source: 'interactions',
-              startLine: adjStart,
-              startColumn: li.startCol,
-              endLine: adjEnd,
-              endColumn: li.endCol,
-            },
-          });
+        if (li && li.source === 'interactions') {
+          if (li.startLine >= curStartLine) {
+            const adjStart = li.startLine - curStartLine + 1;
+            const adjEnd = Math.max(adjStart, li.endLine - curStartLine + 1);
+            err = cloneReplErrorWithLoc(
+              err,
+              {
+                source: 'interactions',
+                startLine: adjStart,
+                startColumn: li.startCol,
+                endLine: adjEnd,
+                endColumn: li.endCol,
+              },
+              msg
+            );
+          } else if (combinedSourceForErr) {
+            errSources = Object.assign(Object.create(null), activeExtraSources, {
+              'interactions-context': combinedSourceForErr,
+            });
+            err = cloneReplErrorWithLoc(
+              err,
+              {
+                source: 'interactions-context',
+                startLine: li.startLine,
+                startColumn: li.startCol,
+                endLine: li.endLine,
+                endColumn: li.endCol,
+              },
+              msg
+            );
+          }
         }
       }
-      const msg = isAbort ? 'Program stopped by user' : (err && err.message ? err.message : String(err));
-      appendOutputChild(renderErrorsDOM([msg], isAbort ? null : err, lastAcceptedDefsSrc, activeExtraSources, src));
+      appendOutputChild(renderErrorsDOM([msg], isAbort ? null : err, lastAcceptedDefsSrc, errSources, effectiveInterSrc));
       return { ok: false, errors: [msg] };
     } finally {
+      if (!interactionAccepted && activeReactorHistory.length > prevReactorHistoryLen) {
+        activeReactorHistory.length = prevReactorHistoryLen;
+      }
       if (myRunId === activeRunId) {
         setRunningUI(false);
         promptCM.refresh();
@@ -2701,7 +2907,20 @@ function bootStaticPyretCPO(deps) {
     }
   }
 
-  initBundledLeanWasm().then(finishBoot, (err) => {
+  initBundledLeanWasm().then(() => {
+    try {
+      staticPyret.compileStatic('use context starter2024\n0', {
+        uri: '__warmup__',
+        baseDir: '.',
+        urlFileMode: window.URL_FILE_MODE || 'all-remote',
+        checkMode: true,
+        allowShadow: false,
+        emitTopLevelOutputs: true,
+        requireContextHeader: false,
+      });
+    } catch (_warmErr) {}
+    finishBoot();
+  }, (err) => {
     console.error('Failed to initialize bundled Lean WASM checker:', err);
     finishBoot();
   });

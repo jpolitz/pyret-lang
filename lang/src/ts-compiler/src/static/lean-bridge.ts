@@ -237,6 +237,30 @@ export function evalDagCli(
   return decodeEvalResponse(callSpCliRaw(encodeEvalDagRequest(dag, fuel)));
 }
 
+export function isUnmodeledHostOutcome(o: CanonicalOutcome): boolean {
+  return o.status === 'dyn-err' && o.err === 'unmodeled-host';
+}
+
+export function explainOutcomeMismatch(a: CanonicalOutcome, b: CanonicalOutcome): string | null {
+  if (outcomesMatch(a, b)) return null;
+  if (isUnmodeledHostOutcome(a) || isUnmodeledHostOutcome(b)) {
+    return 'Pure Lean reference stepper stopped at an unmodeled external host boundary (dyn-err "unmodeled-host"); Lean-vs-JS correspondence tests cannot cross unmodeled host primitives.';
+  }
+  return `Outcome mismatch: ${JSON.stringify(a)} vs ${JSON.stringify(b)}`;
+}
+
+export function assertCorrespondenceOutcomes(
+  leanOutcome: CanonicalOutcome,
+  jsOutcome: CanonicalOutcome,
+  label?: string
+): void {
+  const prefix = label ? `[${label}] ` : '';
+  const msg = explainOutcomeMismatch(leanOutcome, jsOutcome);
+  if (msg !== null) {
+    throw new Error(prefix + msg);
+  }
+}
+
 export function outcomesMatch(a: CanonicalOutcome, b: CanonicalOutcome): boolean {
   if (a.status !== b.status) return false;
   if (a.status === 'dyn-err' && b.status === 'dyn-err') {

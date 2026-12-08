@@ -5,6 +5,7 @@ include prelude
 import color as C
 import image-structs as IS
 import image as I
+import valueskeleton as VS
 
 data StackType:
   | absolute
@@ -32,20 +33,95 @@ data AxisType:
   | at-symlog(constant :: Number)
 end
 
+type PointerTick = {
+  label :: String,
+  value :: Number
+}
+
+type AxisDataRec = {
+  axisTop :: Number,
+  axisBottom :: Number,
+  ticks :: List<PointerTick>
+}
+
+type BarRow = {
+  label :: String,
+  value :: Number,
+  image :: Option<I.Image>,
+  annotation :: Any,
+  intervals :: Any,
+  has-error-pair :: Boolean,
+  error-pair :: Any
+}
+
+type MultiBarRow = {
+  label :: String,
+  values :: List<Number>,
+  has-annotations :: Boolean,
+  annotations :: Any,
+  has-intervals :: Boolean,
+  intervals :: Any,
+  has-error-pairs :: Boolean,
+  error-pairs :: Any
+}
+
+type PieRow = {
+  label :: String,
+  value :: Number,
+  offset :: Number,
+  image :: Option<I.Image>
+}
+
+type BoxSummary = {
+  label :: String,
+  max-val :: Number,
+  min-val :: Number,
+  first-quartile :: Number,
+  median :: Number,
+  third-quartile :: Number,
+  high-whisker :: Number,
+  low-whisker :: Number,
+  high-outliers :: List<Number>,
+  low-outliers :: List<Number>
+}
+
+type SamplePoint = {
+  x :: Number,
+  y :: Number
+}
+
 type SeriesConfig = {
   color :: Option<C.Color>,
   colors :: Option<List<C.Color>>,
+  pointer-color :: Option<C.Color>,
+  interval-color :: Option<C.Color>,
+  pointers :: Option<List<PointerTick>>,
+  axisdata :: Option<AxisDataRec>,
   legend :: String,
   labels :: Option<List<String>>,
   image-labels :: Option<List<I.Image>>,
   point-size :: Number,
+  has-point-size :: Boolean,
   use-image-sizes :: Boolean,
+  pointshape-type :: String,
+  pointshape-sides :: Number,
+  pointshape-dent :: Number,
+  pointshape-rotation :: Number,
+  trendline-type :: Option<String>,
+  trendline-color :: Option<C.Color>,
+  trendline-width :: Number,
+  trendline-opacity :: Number,
+  trendline-degree :: Number,
+  dashed-line :: Boolean,
+  dashline-style :: List<Number>,
   bin-width :: Option<Number>,
   min-num-bins :: Option<Number>,
   max-num-bins :: Option<Number>,
   horizontal :: Boolean,
   curved :: Boolean,
   linewidth :: Number,
+  stick-width :: Number,
+  style :: String,
   piehole :: Number,
   start-angle :: Number,
   three-d :: Boolean,
@@ -58,17 +134,35 @@ type SeriesConfig = {
 default-series-cfg :: SeriesConfig = {
   color: none,
   colors: none,
+  pointer-color: none,
+  interval-color: none,
+  pointers: none,
+  axisdata: none,
   legend: "",
   labels: none,
   image-labels: none,
-  point-size: 6,
+  point-size: 7,
+  has-point-size: false,
   use-image-sizes: true,
+  pointshape-type: "circle",
+  pointshape-sides: 5,
+  pointshape-dent: 0.5,
+  pointshape-rotation: 0,
+  trendline-type: none,
+  trendline-color: none,
+  trendline-width: 3,
+  trendline-opacity: 0.3,
+  trendline-degree: 3,
+  dashed-line: false,
+  dashline-style: [list: 2, 2],
   bin-width: none,
   min-num-bins: none,
   max-num-bins: none,
   horizontal: false,
   curved: false,
   linewidth: 2,
+  stick-width: 1,
+  style: "bars",
   piehole: 0,
   start-angle: 0,
   three-d: false,
@@ -78,17 +172,21 @@ default-series-cfg :: SeriesConfig = {
   bandwidth: 0.8
 }
 
+default-multi-bar-colors :: List<C.Color> = [list:
+  C.red, C.blue, C.green, C.orange, C.purple, C.black, C.brown
+]
+
 data SeriesPayload:
   | sp-scatter(xs :: List<Number>, ys :: List<Number>, lbls :: List<String>, imgs :: Option<List<I.Image>>)
   | sp-line(xs :: List<Number>, ys :: List<Number>, lbls :: List<String>, imgs :: Option<List<I.Image>>)
   | sp-func(fn :: (Number -> Number))
-  | sp-interval(xs :: List<Number>, ys :: List<Number>, deltas :: List<Number>, lbls :: List<String>)
-  | sp-bar(cats :: List<String>, vals :: List<Number>, imgs :: Option<List<I.Image>>)
-  | sp-multi-bar(cats :: List<String>, groups :: List<List<Number>>, legends :: List<String>, stacked :: Boolean)
-  | sp-pie(cats :: List<String>, vals :: List<Number>, offsets :: List<Number>, imgs :: Option<List<I.Image>>)
+  | sp-interval(xs :: List<Number>, ys :: List<Number>, deltas :: List<Number>, lbls :: List<String>, imgs :: Option<List<I.Image>>)
+  | sp-bar(rows :: List<BarRow>)
+  | sp-multi-bar(rows :: List<MultiBarRow>, legends :: List<String>)
+  | sp-pie(rows :: List<PieRow>)
   | sp-hist(lbls :: List<String>, vals :: List<Number>, imgs :: Option<List<I.Image>>)
   | sp-box(cats :: List<String>, samples :: List<List<Number>>)
-  | sp-cat-dot(cats :: List<String>, imgs :: Option<List<I.Image>>)
+  | sp-cat-dot(cats :: List<String>, lbls :: List<String>, imgs :: Option<List<I.Image>>)
   | sp-num-dot(vals :: List<Number>, lbls :: List<String>, imgs :: Option<List<I.Image>>)
 end
 
@@ -97,8 +195,226 @@ fun is-single-payload(p :: SeriesPayload) -> Boolean:
     | sp-scatter(_, _, _, _) => false
     | sp-line(_, _, _, _) => false
     | sp-func(_) => false
-    | sp-interval(_, _, _, _) => false
+    | sp-interval(_, _, _, _, _) => false
     | else => true
+  end
+end
+
+fun sort-nums-asc(ns :: List<Number>) -> List<Number>:
+  ns.sort-by(
+    lam(a :: Number, b :: Number) -> Boolean: a < b end,
+    lam(a :: Number, b :: Number) -> Boolean: a == b end
+  )
+end
+
+fun median-sorted(sorted :: List<Number>) -> Number:
+  n = sorted.length()
+  if n == 0:
+    0
+  else if num-modulo(n, 2) == 1:
+    sorted.get((n - 1) / 2)
+  else:
+    mid = n / 2
+    (sorted.get(mid - 1) + sorted.get(mid)) / 2
+  end
+end
+
+fun compute-box-summary(label :: String, lst :: List<Number>) -> BoxSummary:
+  sorted = sort-nums-asc(lst)
+  n = sorted.length()
+  med = median-sorted(sorted)
+  {q1; q3} = if num-modulo(n, 2) == 0:
+    sp = sorted.split-at(n / 2)
+    {median-sorted(sp.prefix); median-sorted(sp.suffix)}
+  else:
+    sp = sorted.split-at((n - 1) / 2)
+    {median-sorted(sp.prefix); median-sorted(sp.suffix.rest)}
+  end
+  iqr = q3 - q1
+  hi-fence = q3 + (1.5 * iqr)
+  lo-fence = q1 - (1.5 * iqr)
+  hi-out = sorted.filter(lam(x :: Number) -> Boolean: x > hi-fence end)
+  lo-out = sorted.filter(lam(x :: Number) -> Boolean: x < lo-fence end)
+  min-v = sorted.get(0)
+  max-v = sorted.get(n - 1)
+  lo-w = sorted.get(lo-out.length())
+  hi-w = sorted.get((n - hi-out.length()) - 1)
+  {
+    label: label,
+    max-val: max-v,
+    min-val: min-v,
+    first-quartile: q1,
+    median: med,
+    third-quartile: q3,
+    high-whisker: hi-w,
+    low-whisker: lo-w,
+    high-outliers: hi-out,
+    low-outliers: lo-out
+  }
+end
+
+fun sci-base10(n :: Number) -> { Number; Number }:
+  if n == 0:
+    {0; 0}
+  else:
+    pw = num-floor(num-log(num-abs(n)) / num-log(10))
+    coeff = n / num-expt(10, pw)
+    {coeff; pw}
+  end
+end
+
+fun distinct-ticks(ts :: List<PointerTick>) -> List<PointerTick>:
+  for fold(acc :: List<PointerTick> from empty, t :: PointerTick from ts):
+    exists = acc.any(lam(prev :: PointerTick) -> Boolean:
+      (prev.value == t.value) and (prev.label == t.label)
+    end)
+    if exists: acc else: link(t, acc) end
+  end.reverse()
+end
+
+fun range-by-num(start :: Number, stop :: Number, step :: Number) -> List<Number>:
+  fun loop-pos(cur :: Number, acc :: List<Number>) -> List<Number>:
+    if cur >= stop:
+      acc.reverse()
+    else:
+      loop-pos(cur + step, link(cur, acc))
+    end
+  end
+  fun loop-neg(cur :: Number, acc :: List<Number>) -> List<Number>:
+    if cur <= stop:
+      acc.reverse()
+    else:
+      loop-neg(cur + step, link(cur, acc))
+    end
+  end
+  if step > 0:
+    loop-pos(start, empty)
+  else if step < 0:
+    loop-neg(start, empty)
+  else:
+    empty
+  end
+end
+
+fun compute-axis-data(pos-h :: Number, neg-h :: Number) -> AxisDataRec:
+  step-types = [list: 0, 0.2, 0.25, 0.5, 1, 2]
+  {pos-c; pos-e} = sci-base10(pos-h)
+  {neg-c; neg-e} = sci-base10(neg-h)
+  pos-matches = step-types.filter(lam(s :: Number) -> Boolean: s >= num-abs(pos-c / 9) end)
+  neg-matches = step-types.filter(lam(s :: Number) -> Boolean: s >= num-abs(neg-c / 9) end)
+  pos-s0 = cases(List<Number>) pos-matches: | empty => 2 | link(h, _) => h end
+  neg-s0 = cases(List<Number>) neg-matches: | empty => 2 | link(h, _) => h end
+  pos-step = pos-s0 * num-expt(10, pos-e)
+  neg-step = neg-s0 * num-expt(10, neg-e)
+  step = num-max(pos-step, neg-step)
+  if step <= 0:
+    {
+      axisTop: 1,
+      axisBottom: 0,
+      ticks: [list: { label: "0", value: 0 }, { label: "1", value: 1 }]
+    }
+  else:
+    {step-c; step-e} = sci-base10(step)
+    name-tick = lam(n :: Number) -> PointerTick:
+      lbl = if (step-c == 2.5) and (step-e <= 0):
+        num-to-string-digits(n, 2 - step-e)
+      else if step-e < 0:
+        num-to-string-digits(n, 1 - step-e)
+      else:
+        num-to-string(n)
+      end
+      { label: lbl, value: n }
+    end
+    axis-top = num-max(0, step * num-ceiling(pos-h / step))
+    axis-bot = num-min(0, step * num-floor(neg-h / step))
+    pos-ticks = range-by-num(0, axis-top + (step / 2), step).map(name-tick)
+    neg-ticks = range-by-num(0, axis-bot - (step / 2), 0 - step).map(name-tick)
+    {
+      axisTop: axis-top,
+      axisBottom: axis-bot,
+      ticks: distinct-ticks(pos-ticks.append(neg-ticks))
+    }
+  end
+end
+
+fun prep-single-bar-axis(vals :: List<Number>) -> AxisDataRec:
+  pos-h = for fold(acc :: Number from 0, v :: Number from vals): num-max(acc, v) end
+  neg-h = for fold(acc :: Number from 0, v :: Number from vals): num-min(acc, v) end
+  compute-axis-data(pos-h, neg-h)
+end
+
+fun sum-nums(ns :: List<Number>) -> Number:
+  for fold(acc :: Number from 0, x :: Number from ns): acc + x end
+end
+
+fun prep-multi-bar-axis(st :: StackType, groups :: List<List<Number>>) -> AxisDataRec:
+  cases(StackType) st:
+    | grouped =>
+      pos-gs = for map(g :: List<Number> from groups):
+        cases(List<Number>) g:
+          | empty => 0
+          | link(hd, _) => for fold(acc :: Number from hd, x :: Number from g): num-max(acc, x) end
+        end
+      end
+      neg-gs = for map(g :: List<Number> from groups):
+        cases(List<Number>) g:
+          | empty => 0
+          | link(hd, _) => for fold(acc :: Number from hd, x :: Number from g): num-min(acc, x) end
+        end
+      end
+      pos-h = for fold(acc :: Number from 0, v :: Number from pos-gs): num-max(acc, v) end
+      neg-h = for fold(acc :: Number from 0, v :: Number from neg-gs): num-min(acc, v) end
+      compute-axis-data(pos-h, neg-h)
+    | absolute =>
+      pos-sums = groups.map(lam(g :: List<Number>) -> Number:
+        sum-nums(g.filter(lam(e :: Number) -> Boolean: e >= 0 end))
+      end)
+      neg-sums = groups.map(lam(g :: List<Number>) -> Number:
+        sum-nums(g.filter(lam(e :: Number) -> Boolean: e <= 0 end))
+      end)
+      pos-h = for fold(acc :: Number from 0, v :: Number from pos-sums): num-max(acc, v) end
+      neg-h = for fold(acc :: Number from 0, v :: Number from neg-sums): num-min(acc, v) end
+      compute-axis-data(pos-h, neg-h)
+    | percent =>
+      has-pos = groups.any(lam(g :: List<Number>) -> Boolean: g.any(lam(e :: Number) -> Boolean: e > 0 end) end)
+      has-neg = groups.any(lam(g :: List<Number>) -> Boolean: g.any(lam(e :: Number) -> Boolean: e < 0 end) end)
+      {ph; nh} = if has-pos and has-neg:
+        {1; -1}
+      else if has-pos:
+        {1; 0}
+      else if has-neg:
+        {0; -1}
+      else:
+        {1; -1}
+      end
+      ad = compute-axis-data(ph, nh)
+      ad.{
+        ticks: ad.ticks.map(lam(t :: PointerTick) -> PointerTick:
+          { label: num-to-string(t.value * 100) + "%", value: t.value }
+        end)
+      }
+    | relative =>
+      has-pos = groups.any(lam(g :: List<Number>) -> Boolean: g.any(lam(e :: Number) -> Boolean: e > 0 end) end)
+      has-neg = groups.any(lam(g :: List<Number>) -> Boolean: g.any(lam(e :: Number) -> Boolean: e < 0 end) end)
+      {ph; nh} = if has-pos and has-neg:
+        {1; -1}
+      else if has-pos:
+        {1; 0}
+      else if has-neg:
+        {0; -1}
+      else:
+        {1; -1}
+      end
+      compute-axis-data(ph, nh)
+  end
+end
+
+fun stack-type-wire(st :: StackType) -> String:
+  cases(StackType) st:
+    | grouped => "none"
+    | absolute => "absolute"
+    | relative => "relative"
+    | percent => "percent"
   end
 end
 
@@ -116,29 +432,91 @@ fun update-payload-labels(p :: SeriesPayload, ls :: List<String>) -> SeriesPaylo
       else:
         sp-line(xs, ys, ls, imgs)
       end
-    | sp-interval(xs, ys, ds, _) =>
+    | sp-interval(xs, ys, ds, _, imgs) =>
       if xs.length() <> ls.length():
         raise("plot: xs and labels should have the same length")
       else:
-        sp-interval(xs, ys, ds, ls)
+        sp-interval(xs, ys, ds, ls, imgs)
       end
     | sp-hist(_, vals, imgs) =>
       if vals.length() <> ls.length():
-        raise("histogram: values and labels should have the same length")
+        raise("histogram: xs and labels should have the same length")
       else:
         sp-hist(ls, vals, imgs)
       end
     | sp-box(_, samples) =>
       if samples.length() <> ls.length():
-        raise("box-plot: samples and labels should have the same length")
+        raise("labeled-box-plot: labels and values should have the same length")
+      else if ls.length() == 0:
+        raise("labeled-box-plot: expect at least one box")
       else:
         sp-box(ls, samples)
       end
     | sp-num-dot(vals, _, imgs) =>
       if vals.length() <> ls.length():
-        raise("num-dot-chart: values and labels should have the same length")
+        raise("plot: xs and labels should have the same length")
       else:
         sp-num-dot(vals, ls, imgs)
+      end
+    | sp-cat-dot(cats, _, imgs) =>
+      if cats.length() <> ls.length():
+        raise("plot: xs and labels should have the same length")
+      else:
+        sp-cat-dot(cats, ls, imgs)
+      end
+    | else => p
+  end
+end
+
+fun update-payload-images(p :: SeriesPayload, imgs :: List<I.Image>) -> SeriesPayload:
+  cases(SeriesPayload) p:
+    | sp-scatter(xs, ys, ls, _) =>
+      if xs.length() <> imgs.length():
+        raise("plot: xs and images should have the same length")
+      else:
+        sp-scatter(xs, ys, ls, some(imgs))
+      end
+    | sp-line(xs, ys, ls, _) =>
+      if xs.length() <> imgs.length():
+        raise("plot: xs and images should have the same length")
+      else:
+        sp-line(xs, ys, ls, some(imgs))
+      end
+    | sp-interval(xs, ys, ds, ls, _) =>
+      if xs.length() <> imgs.length():
+        raise("plot: xs and images should have the same length")
+      else:
+        sp-interval(xs, ys, ds, ls, some(imgs))
+      end
+    | sp-hist(ls, vals, _) =>
+      if vals.length() <> imgs.length():
+        raise("plot: xs and images should have the same length")
+      else:
+        sp-hist(ls, vals, some(imgs))
+      end
+    | sp-num-dot(vals, ls, _) =>
+      if vals.length() <> imgs.length():
+        raise("plot: xs and images should have the same length")
+      else:
+        sp-num-dot(vals, ls, some(imgs))
+      end
+    | sp-cat-dot(cats, ls, _) =>
+      if cats.length() <> imgs.length():
+        raise("plot: xs and images should have the same length")
+      else:
+        sp-cat-dot(cats, ls, some(imgs))
+      end
+    | sp-bar(rows) =>
+      if rows.length() <> imgs.length():
+        raise("bar-chart: labels and values should have the same length")
+      else:
+        sp-bar(map2(lam(r :: BarRow, im :: I.Image) -> BarRow: r.{ image: some(im) } end, rows, imgs))
+      end
+    | sp-pie(rows) =>
+      if rows.length() <> imgs.length():
+        raise("pie-chart: labels and values should have the same length")
+      else:
+        sp-pie(map2(lam(r :: PieRow, im :: I.Image) -> PieRow: r.{ image: some(im) } end, rows, imgs))
       end
     | else => p
   end
@@ -147,6 +525,9 @@ end
 data DataSeries:
   | data-series(payload :: SeriesPayload, cfg :: SeriesConfig)
 sharing:
+  method _output(self) -> VS.ValueSkeleton:
+    VS.vs-str("<DataSeries>")
+  end,
   method color(self, c :: C.Color) -> DataSeries:
     cases(DataSeries) self:
       | data-series(p, cfg) => data-series(p, cfg.{ color: some(c) })
@@ -154,12 +535,22 @@ sharing:
   end,
   method pointer-color(self, c :: C.Color) -> DataSeries:
     cases(DataSeries) self:
-      | data-series(p, cfg) => data-series(p, cfg.{ color: some(c) })
+      | data-series(p, cfg) => data-series(p, cfg.{ pointer-color: some(c) })
+    end
+  end,
+  method interval-color(self, c :: C.Color) -> DataSeries:
+    cases(DataSeries) self:
+      | data-series(p, cfg) => data-series(p, cfg.{ interval-color: some(c) })
     end
   end,
   method colors(self, cs :: List<C.Color>) -> DataSeries:
     cases(DataSeries) self:
-      | data-series(p, cfg) => data-series(p, cfg.{ colors: some(cs) })
+      | data-series(p, cfg) =>
+        next-cs = cases(List<C.Color>) cs:
+          | empty => none
+          | link(_, _) => some(cs)
+        end
+        data-series(p, cfg.{ colors: next-cs })
     end
   end,
   method legend(self, s :: String) -> DataSeries:
@@ -169,26 +560,116 @@ sharing:
   end,
   method labels(self, ls :: List<String>) -> DataSeries:
     cases(DataSeries) self:
-      | data-series(p, cfg) => data-series(update-payload-labels(p, ls), cfg.{ labels: some(ls) })
+      | data-series(p, cfg) =>
+        next-p = update-payload-labels(p, ls)
+        next-cfg = cases(SeriesPayload) p:
+          | sp-line(_, _, _, _) =>
+            if cfg.has-point-size:
+              cfg.{ labels: some(ls) }
+            else:
+              cfg.{ labels: some(ls), point-size: 7, has-point-size: true }
+            end
+          | else => cfg.{ labels: some(ls) }
+        end
+        data-series(next-p, next-cfg)
     end
   end,
   method image-labels(self, imgs :: List<I.Image>) -> DataSeries:
     cases(DataSeries) self:
-      | data-series(p, cfg) => data-series(p, cfg.{ image-labels: some(imgs) })
+      | data-series(p, cfg) =>
+        data-series(update-payload-images(p, imgs), cfg.{ image-labels: some(imgs) })
     end
   end,
   method point-size(self, sz :: Number) -> DataSeries:
-    if sz < 0:
-      raise("point-size: Point Size must be non-negative")
-    else:
-      cases(DataSeries) self:
-        | data-series(p, cfg) => data-series(p, cfg.{ point-size: sz })
-      end
+    cases(DataSeries) self:
+      | data-series(p, cfg) =>
+        is-scatter = cases(SeriesPayload) p:
+          | sp-scatter(_, _, _, _) => true
+          | else => false
+        end
+        if is-scatter and (sz <= 0):
+          raise("point-size: Point Size must be positive")
+        else if sz < 0:
+          raise("point-size: Point Size must be non-negative")
+        else:
+          data-series(p, cfg.{ point-size: sz, has-point-size: true })
+        end
     end
   end,
   method use-image-sizes(self, flag :: Boolean) -> DataSeries:
     cases(DataSeries) self:
       | data-series(p, cfg) => data-series(p, cfg.{ use-image-sizes: flag })
+    end
+  end,
+  method point-shape(self, ps :: PointShape) -> DataSeries:
+    cases(DataSeries) self:
+      | data-series(p, cfg) =>
+        cases(PointShape) ps:
+          | circle-shape =>
+            data-series(p, cfg.{ pointshape-type: "circle" })
+          | regular-polygon-shape(sides, dent) =>
+            if (sides < 0) or not(num-is-integer(sides)):
+              raise("regular-polygon-shape: number of sides must be non-negative")
+            else if (dent < 0) or (dent > 1):
+              raise("regular-polygon-shape: dent must be between 0 and 1")
+            else:
+              data-series(p, cfg.{ pointshape-type: "polygon", pointshape-sides: sides, pointshape-dent: dent })
+            end
+        end
+    end
+  end,
+  method trendline-type(self, tt :: TrendlineType) -> DataSeries:
+    cases(DataSeries) self:
+      | data-series(p, cfg) =>
+        cases(TrendlineType) tt:
+          | no-trendline => data-series(p, cfg.{ trendline-type: none })
+          | tl-linear => data-series(p, cfg.{ trendline-type: some("poly"), trendline-degree: 1 })
+          | tl-exponential => data-series(p, cfg.{ trendline-type: some("exp") })
+          | tl-polynomial(deg) =>
+            if (deg < 0) or not(num-is-integer(deg)):
+              raise("degree: degree must be non-negative")
+            else:
+              data-series(p, cfg.{ trendline-type: some("poly"), trendline-degree: deg })
+            end
+        end
+    end
+  end,
+  method trendline-color(self, c :: C.Color) -> DataSeries:
+    cases(DataSeries) self:
+      | data-series(p, cfg) => data-series(p, cfg.{ trendline-color: some(c) })
+    end
+  end,
+  method trendline-width(self, lw :: Number) -> DataSeries:
+    if lw < 0:
+      raise("trendline-width: Trendline Width must be non-negative")
+    else:
+      cases(DataSeries) self:
+        | data-series(p, cfg) => data-series(p, cfg.{ trendline-width: lw })
+      end
+    end
+  end,
+  method trendline-opacity(self, op :: Number) -> DataSeries:
+    if (op < 0) or (op > 1):
+      raise("Trendline opacity: Value must be between 0 and 1")
+    else:
+      cases(DataSeries) self:
+        | data-series(p, cfg) => data-series(p, cfg.{ trendline-opacity: op })
+      end
+    end
+  end,
+  method dashed-line(self, flag :: Boolean) -> DataSeries:
+    cases(DataSeries) self:
+      | data-series(p, cfg) => data-series(p, cfg.{ dashed-line: flag })
+    end
+  end,
+  method dashline-style(self, st :: List<Number>) -> DataSeries:
+    bad = st.any(lam(n :: Number) -> Boolean: (n < 0) or not(num-is-integer(n)) end)
+    if bad:
+      raise("Dashed Line Style: Values must be non-negative")
+    else:
+      cases(DataSeries) self:
+        | data-series(p, cfg) => data-series(p, cfg.{ dashed-line: true, dashline-style: st })
+      end
     end
   end,
   method bin-width(self, bw :: Number) -> DataSeries:
@@ -238,30 +719,50 @@ sharing:
     end
   end,
   method linewidth(self, lw :: Number) -> DataSeries:
-    cases(DataSeries) self:
-      | data-series(p, cfg) => data-series(p, cfg.{ linewidth: lw })
+    if lw < 0:
+      raise("line-width: Line Width must be non-negative")
+    else:
+      cases(DataSeries) self:
+        | data-series(p, cfg) => data-series(p, cfg.{ linewidth: lw })
+      end
     end
   end,
   method lineWidth(self, lw :: Number) -> DataSeries:
-    cases(DataSeries) self:
-      | data-series(p, cfg) => data-series(p, cfg.{ linewidth: lw })
-    end
+    self.linewidth(lw)
   end,
-  method style(self, _s :: String) -> DataSeries:
-    self
+  method style(self, s :: String) -> DataSeries:
+    if not((s == "sticks") or (s == "bars") or (s == "boxes")):
+      raise("style: must be either sticks, bars, or boxes")
+    else:
+      cases(DataSeries) self:
+        | data-series(p, cfg) => data-series(p, cfg.{ style: s })
+      end
+    end
   end,
   method explode(self, offsets :: List<Number>) -> DataSeries:
     cases(DataSeries) self:
       | data-series(p, cfg) =>
         cases(SeriesPayload) p:
-          | sp-pie(cats, vals, _, imgs) => data-series(sp-pie(cats, vals, offsets, imgs), cfg)
+          | sp-pie(rows) =>
+            if rows.length() <> offsets.length():
+              raise("exploding-pie-chart: labels and offsets should have the same length")
+            else if offsets.any(lam(o :: Number) -> Boolean: (o < 0) or (o > 1) end):
+              raise("exploding-pie-chart: offset must be between 0 and 1")
+            else:
+              next-rows = map2(lam(r :: PieRow, o :: Number) -> PieRow: r.{ offset: o } end, rows, offsets)
+              data-series(sp-pie(next-rows), cfg)
+            end
           | else => self
         end
     end
   end,
   method piehole(self, ph :: Number) -> DataSeries:
-    cases(DataSeries) self:
-      | data-series(p, cfg) => data-series(p, cfg.{ piehole: ph })
+    if (ph < 0) or (ph > 1):
+      raise("piehole: Value must be between 0 and 1")
+    else:
+      cases(DataSeries) self:
+        | data-series(p, cfg) => data-series(p, cfg.{ piehole: ph })
+      end
     end
   end,
   method rotate(self, ang :: Number) -> DataSeries:
@@ -275,13 +776,23 @@ sharing:
     end
   end,
   method collapse-threshold(self, th :: Number) -> DataSeries:
-    cases(DataSeries) self:
-      | data-series(p, cfg) => data-series(p, cfg.{ collapse-threshold: th })
+    if (th < 0) or (th > 1):
+      raise("collapse-threshold: Threshold must be between 0 and 1")
+    else:
+      cases(DataSeries) self:
+        | data-series(p, cfg) => data-series(p, cfg.{ collapse-threshold: th })
+      end
     end
   end,
   method stacking-type(self, st :: StackType) -> DataSeries:
     cases(DataSeries) self:
-      | data-series(p, cfg) => data-series(p, cfg.{ stacking: st })
+      | data-series(p, cfg) =>
+        next-ad = cases(SeriesPayload) p:
+          | sp-multi-bar(rows, _) =>
+            some(prep-multi-bar-axis(st, rows.map(lam(r :: MultiBarRow) -> List<Number>: r.values end)))
+          | else => cfg.axisdata
+        end
+        data-series(p, cfg.{ stacking: st, axisdata: next-ad })
     end
   end,
   method show-outliers(self, flag :: Boolean) -> DataSeries:
@@ -290,8 +801,277 @@ sharing:
     end
   end,
   method bandwidth(self, bw :: Number) -> DataSeries:
+    if (bw <= 0) or (bw > 1):
+      raise("bandwidth: must be greater than zero and at most 1, given " + num-to-string(bw))
+    else:
+      cases(DataSeries) self:
+        | data-series(p, cfg) => data-series(p, cfg.{ bandwidth: bw })
+      end
+    end
+  end,
+  method sort-by(self, cmp :: (Number, Number -> Boolean), eq :: (Number, Number -> Boolean)) -> DataSeries:
     cases(DataSeries) self:
-      | data-series(p, cfg) => data-series(p, cfg.{ bandwidth: bw })
+      | data-series(p, cfg) =>
+        cases(SeriesPayload) p:
+          | sp-bar(rows) =>
+            sorted = rows.sort-by(
+              lam(a :: BarRow, b :: BarRow) -> Boolean: cmp(a.value, b.value) end,
+              lam(a :: BarRow, b :: BarRow) -> Boolean: eq(a.value, b.value) end
+            )
+            data-series(sp-bar(sorted), cfg)
+          | sp-multi-bar(rows, legs) =>
+            sorted = rows.sort-by(
+              lam(a :: MultiBarRow, b :: MultiBarRow) -> Boolean: cmp(sum-nums(a.values), sum-nums(b.values)) end,
+              lam(a :: MultiBarRow, b :: MultiBarRow) -> Boolean: eq(sum-nums(a.values), sum-nums(b.values)) end
+            )
+            data-series(sp-multi-bar(sorted, legs), cfg)
+          | sp-pie(rows) =>
+            sorted = rows.sort-by(
+              lam(a :: PieRow, b :: PieRow) -> Boolean: cmp(a.value, b.value) end,
+              lam(a :: PieRow, b :: PieRow) -> Boolean: eq(a.value, b.value) end
+            )
+            data-series(sp-pie(sorted), cfg)
+          | else => self
+        end
+    end
+  end,
+  method sort(self) -> DataSeries:
+    self.sort-by(
+      lam(a :: Number, b :: Number) -> Boolean: a < b end,
+      lam(a :: Number, b :: Number) -> Boolean: a == b end
+    )
+  end,
+  method sort-by-data(
+    self,
+    scorer :: (List<Number> -> Number),
+    cmp :: (Number, Number -> Boolean),
+    eq :: (Number, Number -> Boolean)
+  ) -> DataSeries:
+    cases(DataSeries) self:
+      | data-series(p, cfg) =>
+        cases(SeriesPayload) p:
+          | sp-multi-bar(rows, legs) =>
+            sorted = rows.sort-by(
+              lam(a :: MultiBarRow, b :: MultiBarRow) -> Boolean: cmp(scorer(a.values), scorer(b.values)) end,
+              lam(a :: MultiBarRow, b :: MultiBarRow) -> Boolean: eq(scorer(a.values), scorer(b.values)) end
+            )
+            data-series(sp-multi-bar(sorted, legs), cfg)
+          | sp-bar(rows) =>
+            sorted = rows.sort-by(
+              lam(a :: BarRow, b :: BarRow) -> Boolean: cmp(scorer([list: a.value]), scorer([list: b.value])) end,
+              lam(a :: BarRow, b :: BarRow) -> Boolean: eq(scorer([list: a.value]), scorer([list: b.value])) end
+            )
+            data-series(sp-bar(sorted), cfg)
+          | else => self
+        end
+    end
+  end,
+  method sort-by-label(self, cmp :: (String, String -> Boolean), eq :: (String, String -> Boolean)) -> DataSeries:
+    cases(DataSeries) self:
+      | data-series(p, cfg) =>
+        cases(SeriesPayload) p:
+          | sp-bar(rows) =>
+            sorted = rows.sort-by(
+              lam(a :: BarRow, b :: BarRow) -> Boolean: cmp(a.label, b.label) end,
+              lam(a :: BarRow, b :: BarRow) -> Boolean: eq(a.label, b.label) end
+            )
+            data-series(sp-bar(sorted), cfg)
+          | sp-multi-bar(rows, legs) =>
+            sorted = rows.sort-by(
+              lam(a :: MultiBarRow, b :: MultiBarRow) -> Boolean: cmp(a.label, b.label) end,
+              lam(a :: MultiBarRow, b :: MultiBarRow) -> Boolean: eq(a.label, b.label) end
+            )
+            data-series(sp-multi-bar(sorted, legs), cfg)
+          | sp-pie(rows) =>
+            sorted = rows.sort-by(
+              lam(a :: PieRow, b :: PieRow) -> Boolean: cmp(a.label, b.label) end,
+              lam(a :: PieRow, b :: PieRow) -> Boolean: eq(a.label, b.label) end
+            )
+            data-series(sp-pie(sorted), cfg)
+          | else => self
+        end
+    end
+  end,
+  method add-pointers(self, tick-vals :: List<Number>, tick-lbls :: List<String>) -> DataSeries:
+    tv-len = tick-vals.length()
+    tl-len = tick-lbls.length()
+    unique-vals = for fold(acc :: List<Number> from empty, v :: Number from tick-vals):
+      if acc.member(v): acc else: link(v, acc) end
+    end
+    if unique-vals.length() <> tv-len:
+      raise("add-pointers: pointers cannot overlap")
+    else if tv-len <> tl-len:
+      raise("add-pointers: pointers values and names should have the same length")
+    else:
+      ticks = map2(lam(l :: String, v :: Number) -> PointerTick: { label: l, value: v } end, tick-lbls, tick-vals)
+      cases(DataSeries) self:
+        | data-series(p, cfg) => data-series(p, cfg.{ pointers: some(distinct-ticks(ticks)) })
+      end
+    end
+  end,
+  method make-axis(self, pos-h :: Number, neg-h :: Number) -> DataSeries:
+    cases(DataSeries) self:
+      | data-series(p, cfg) => data-series(p, cfg.{ axisdata: some(compute-axis-data(pos-h, neg-h)) })
+    end
+  end,
+  method format-axis(self, fmt :: (Number -> String)) -> DataSeries:
+    cases(DataSeries) self:
+      | data-series(p, cfg) =>
+        cases(Option<AxisDataRec>) cfg.axisdata:
+          | none => raise("Axis properties initialized improperly. Please report as a bug!")
+          | some(ad) =>
+            next-ticks = ad.ticks.map(lam(t :: PointerTick) -> PointerTick:
+              { label: fmt(t.value), value: t.value }
+            end)
+            data-series(p, cfg.{ axisdata: some(ad.{ ticks: next-ticks }) })
+        end
+    end
+  end,
+  method scale(self, scale-fn :: (Number -> Number)) -> DataSeries:
+    exact-sf = lam(n :: Number) -> Number: num-exact(scale-fn(n)) end
+    cases(DataSeries) self:
+      | data-series(p, cfg) =>
+        cases(SeriesPayload) p:
+          | sp-bar(rows) =>
+            next-rows = rows.map(lam(r :: BarRow) -> BarRow:
+              r.{ value: exact-sf(r.value) }
+            end)
+            next-vals = next-rows.map(lam(r :: BarRow) -> Number: r.value end)
+            data-series(sp-bar(next-rows), cfg.{ axisdata: some(prep-single-bar-axis(next-vals)) })
+          | sp-multi-bar(rows, legs) =>
+            next-rows = rows.map(lam(r :: MultiBarRow) -> MultiBarRow:
+              r.{ values: r.values.map(exact-sf) }
+            end)
+            next-groups = next-rows.map(lam(r :: MultiBarRow) -> List<Number>: r.values end)
+            data-series(sp-multi-bar(next-rows, legs), cfg.{ axisdata: some(prep-multi-bar-axis(cfg.stacking, next-groups)) })
+          | else => self
+        end
+    end
+  end,
+  method annotations(self, anns :: List<Any>) -> DataSeries:
+    cases(DataSeries) self:
+      | data-series(p, cfg) =>
+        cases(SeriesPayload) p:
+          | sp-bar(rows) =>
+            if anns.length() <> rows.length():
+              raise(
+                "annotations: input dimensions mismatch. Expected length "
+                  + num-to-string(rows.length())
+                  + ", received "
+                  + num-to-string(anns.length())
+              )
+            else:
+              next-rows = map2(lam(r :: BarRow, a :: Any) -> BarRow: r.{ annotation: a } end, rows, anns)
+              data-series(sp-bar(next-rows), cfg)
+            end
+          | sp-multi-bar(rows, legs) =>
+            if anns.length() <> rows.length():
+              raise(
+                "annotations: input dimensions mismatch. Expected length "
+                  + num-to-string(rows.length())
+                  + ", received "
+                  + num-to-string(anns.length())
+              )
+            else:
+              next-rows = map2(
+                lam(r :: MultiBarRow, a-row :: Any) -> MultiBarRow:
+                  r.{ has-annotations: true, annotations: a-row }
+                end,
+                rows,
+                anns
+              )
+              data-series(sp-multi-bar(next-rows, legs), cfg)
+            end
+          | else => self
+        end
+    end
+  end,
+  method intervals(self, ints :: List<Any>) -> DataSeries:
+    cases(DataSeries) self:
+      | data-series(p, cfg) =>
+        cases(SeriesPayload) p:
+          | sp-bar(rows) =>
+            if ints.length() <> rows.length():
+              raise(
+                "intervals: input dimensions mismatch. Expected length "
+                  + num-to-string(rows.length())
+                  + ", received "
+                  + num-to-string(ints.length())
+              )
+            else:
+              next-rows = map2(
+                lam(r :: BarRow, iv :: Any) -> BarRow:
+                  r.{ intervals: iv, has-error-pair: false }
+                end,
+                rows,
+                ints
+              )
+              data-series(sp-bar(next-rows), cfg.{ axisdata: none })
+            end
+          | sp-multi-bar(rows, legs) =>
+            if ints.length() <> rows.length():
+              raise(
+                "intervals: input dimensions mismatch. Expected length "
+                  + num-to-string(rows.length())
+                  + ", received "
+                  + num-to-string(ints.length())
+              )
+            else:
+              next-rows = map2(
+                lam(r :: MultiBarRow, iv-row :: Any) -> MultiBarRow:
+                  r.{ has-intervals: true, intervals: iv-row, has-error-pairs: false }
+                end,
+                rows,
+                ints
+              )
+              data-series(sp-multi-bar(next-rows, legs), cfg.{ axisdata: none })
+            end
+          | else => self
+        end
+    end
+  end,
+  method error-bars(self, errs :: List<Any>) -> DataSeries:
+    cases(DataSeries) self:
+      | data-series(p, cfg) =>
+        cases(SeriesPayload) p:
+          | sp-bar(rows) =>
+            if errs.length() <> rows.length():
+              raise(
+                "error-bars: input dimensions mismatch. Expected length "
+                  + num-to-string(rows.length())
+                  + ", received "
+                  + num-to-string(errs.length())
+              )
+            else:
+              next-rows = map2(
+                lam(r :: BarRow, ep :: Any) -> BarRow:
+                  r.{ has-error-pair: true, error-pair: ep }
+                end,
+                rows,
+                errs
+              )
+              data-series(sp-bar(next-rows), cfg.{ axisdata: none })
+            end
+          | sp-multi-bar(rows, legs) =>
+            if errs.length() <> rows.length():
+              raise(
+                "error-bars: input dimensions mismatch. Expected length "
+                  + num-to-string(rows.length())
+                  + ", received "
+                  + num-to-string(errs.length())
+              )
+            else:
+              next-rows = map2(
+                lam(r :: MultiBarRow, er-row :: Any) -> MultiBarRow:
+                  r.{ has-error-pairs: true, error-pairs: er-row }
+                end,
+                rows,
+                errs
+              )
+              data-series(sp-multi-bar(next-rows, legs), cfg.{ axisdata: none })
+            end
+          | else => self
+        end
     end
   end
 end
@@ -304,15 +1084,22 @@ type WindowConfig = {
   x-max :: Option<Number>,
   y-min :: Option<Number>,
   y-max :: Option<Number>,
+  min :: Option<Number>,
+  max :: Option<Number>,
   num-bins :: Option<Number>,
   num-samples :: Number,
   width :: Number,
   height :: Number,
-  bg-color :: C.Color,
+  bg-color :: Option<C.Color>,
   border-size :: Number,
-  border-color :: C.Color,
+  border-color :: Option<C.Color>,
   show-gridlines :: Boolean,
-  gridlines-color :: C.Color,
+  show-minor-gridlines :: Boolean,
+  gridlines-color :: Option<C.Color>,
+  gridlines-minspacing :: Option<Number>,
+  minor-gridlines-color :: Option<C.Color>,
+  minor-gridlines-minspacing :: Number,
+  multiple :: Boolean,
   x-axis-type :: AxisType,
   y-axis-type :: AxisType
 }
@@ -325,776 +1112,578 @@ default-window-cfg :: WindowConfig = {
   x-max: none,
   y-min: none,
   y-max: none,
+  min: none,
+  max: none,
   num-bins: none,
-  num-samples: 60,
-  width: 600,
-  height: 400,
-  bg-color: C.white,
-  border-size: 1,
-  border-color: C.color(200, 200, 200, 1),
+  num-samples: 1000,
+  width: 800,
+  height: 600,
+  bg-color: none,
+  border-size: 0,
+  border-color: none,
   show-gridlines: true,
-  gridlines-color: C.color(235, 235, 235, 1),
+  show-minor-gridlines: false,
+  gridlines-color: none,
+  gridlines-minspacing: none,
+  minor-gridlines-color: none,
+  minor-gridlines-minspacing: 10,
+  multiple: false,
   x-axis-type: at-linear,
   y-axis-type: at-linear
 }
 
-palette-colors :: List<C.Color> = [list:
-  C.color(51, 102, 204, 1),
-  C.color(220, 57, 18, 1),
-  C.color(255, 153, 0, 1),
-  C.color(16, 150, 24, 1),
-  C.color(153, 0, 153, 1),
-  C.color(0, 153, 198, 1),
-  C.color(221, 68, 119, 1),
-  C.color(102, 170, 0, 1)
-]
-
-fun palette-at(idx :: Number, custom :: Option<List<C.Color>>) -> C.Color:
-  pool = cases(Option<List<C.Color>>) custom:
-    | some(cs) =>
-      cases(List<C.Color>) cs:
-        | empty => palette-colors
-        | link(_, _) => cs
-      end
-    | none => palette-colors
-  end
-  pool.get(num-modulo(idx, pool.length()))
-end
-
-fun series-color(cfg :: SeriesConfig, idx :: Number) -> C.Color:
-  cases(Option<C.Color>) cfg.color:
-    | some(c) => c
-    | none => palette-at(idx, cfg.colors)
-  end
-end
-
-fun list-min-def(ns :: List<Number>, def-v :: Number) -> Number:
-  cases(List<Number>) ns:
-    | empty => def-v
-    | link(hd, tl) =>
-      for fold(acc :: Number from hd, x :: Number from tl):
-        if x < acc: x else: acc end
-      end
-  end
-end
-
-fun list-max-def(ns :: List<Number>, def-v :: Number) -> Number:
-  cases(List<Number>) ns:
-    | empty => def-v
-    | link(hd, tl) =>
-      for fold(acc :: Number from hd, x :: Number from tl):
-        if x > acc: x else: acc end
-      end
-  end
-end
-
-fun sort-nums(ns :: List<Number>) -> List<Number>:
-  ns.sort-by(
-    lam(a :: Number, b :: Number) -> Boolean: a < b end,
-    lam(a :: Number, b :: Number) -> Boolean: a == b end
-  )
-end
-
-fun non-zero-span(lo :: Number, hi :: Number) -> {Number; Number}:
-  if lo == hi:
-    if lo == 0:
-      {-1; 1}
-    else:
-      d = num-abs(lo) * 0.1
-      {lo - d; hi + d}
-    end
-  else if lo > hi:
-    {hi; lo}
-  else:
-    {lo; hi}
-  end
-end
-
-fun map-to-px-x(v :: Number, x-lo :: Number, x-hi :: Number, px0 :: Number, pw :: Number) -> Number:
-  span = x-hi - x-lo
-  if span == 0:
-    px0 + (pw / 2)
-  else:
-    px0 + (((v - x-lo) / span) * pw)
-  end
-end
-
-fun map-to-px-y(v :: Number, y-lo :: Number, y-hi :: Number, py0 :: Number, ph :: Number) -> Number:
-  span = y-hi - y-lo
-  if span == 0:
-    py0 + (ph / 2)
-  else:
-    (py0 + ph) - (((v - y-lo) / span) * ph)
-  end
-end
-
-fun fmt-tick(n :: Number) -> String:
-  if num-is-integer(n):
-    num-to-string(num-exact(n))
-  else:
-    num-to-string-digits(n, 2)
-  end
-end
-
-fun draw-base-canvas(wcfg :: WindowConfig) -> I.Image:
-  w = wcfg.width
-  h = wcfg.height
-  bg = I.empty-color-scene(w, h, wcfg.bg-color)
-  with-title = if wcfg.title == "":
-    bg
-  else:
-    t-img = I.text(wcfg.title, 16, C.black)
-    I.place-image(t-img, w / 2, 22, bg)
-  end
-  with-x = if wcfg.x-axis == "":
-    with-title
-  else:
-    x-img = I.text(wcfg.x-axis, 12, C.color(60, 60, 60, 1))
-    I.place-image(x-img, w / 2, h - 16, with-title)
-  end
-  if wcfg.y-axis == "":
-    with-x
-  else:
-    y-img = I.rotate(90, I.text(wcfg.y-axis, 12, C.color(60, 60, 60, 1)))
-    I.place-image(y-img, 18, h / 2, with-x)
-  end
-end
-
-fun draw-xy-axes(
-  scene :: I.Image,
-  wcfg :: WindowConfig,
-  px0 :: Number,
-  py0 :: Number,
-  pw :: Number,
-  ph :: Number,
-  x-lo :: Number,
-  x-hi :: Number,
-  y-lo :: Number,
-  y-hi :: Number,
-  draw-x-ticks :: Boolean
-) -> I.Image:
-  ax-col = C.color(90, 90, 90, 1)
-  lbl-col = C.color(80, 80, 80, 1)
-  s-grid = if wcfg.show-gridlines:
-    ticks = [list: 0, 1, 2, 3, 4]
-    s1 = for fold(acc :: I.Image from scene, k :: Number from ticks):
-      gy = py0 + ((k / 4) * ph)
-      I.scene-line(acc, px0, gy, px0 + pw, gy, wcfg.gridlines-color)
-    end
-    if draw-x-ticks:
-      for fold(acc :: I.Image from s1, k :: Number from ticks):
-        gx = px0 + ((k / 4) * pw)
-        I.scene-line(acc, gx, py0, gx, py0 + ph, wcfg.gridlines-color)
-      end
-    else:
-      s1
-    end
-  else:
-    scene
-  end
-  s-axes1 = I.scene-line(s-grid, px0, py0, px0, py0 + ph, ax-col)
-  s-axes2 = I.scene-line(s-axes1, px0, py0 + ph, px0 + pw, py0 + ph, ax-col)
-  y-lbl-top = I.text(fmt-tick(y-hi), 10, lbl-col)
-  y-lbl-bot = I.text(fmt-tick(y-lo), 10, lbl-col)
-  s-yt1 = I.place-image(y-lbl-top, num-max(28, px0 - 22), py0 + 6, s-axes2)
-  s-yt2 = I.place-image(y-lbl-bot, num-max(28, px0 - 22), (py0 + ph) - 6, s-yt1)
-  if draw-x-ticks:
-    x-lbl-lo = I.text(fmt-tick(x-lo), 10, lbl-col)
-    x-lbl-hi = I.text(fmt-tick(x-hi), 10, lbl-col)
-    sx1 = I.place-image(x-lbl-lo, px0 + 10, py0 + ph + 14, s-yt2)
-    I.place-image(x-lbl-hi, (px0 + pw) - 10, py0 + ph + 14, sx1)
-  else:
-    s-yt2
-  end
-end
-
-fun sample-function-pts(
-  fn :: (Number -> Number),
-  x-lo :: Number,
-  x-hi :: Number,
-  n-samples :: Number
-) -> List<{Number; Number}>:
-  steps = num-max(2, n-samples)
-  idxs = range(0, steps)
-  for fold(acc :: List<{Number; Number}> from empty, i :: Number from idxs):
-    x = x-lo + ((i / (steps - 1)) * (x-hi - x-lo))
-    y = fn(x)
-    link({x; y}, acc)
-  end.reverse()
-end
-
-fun collect-xy-bounds(
-  series-list :: List<DataSeries>,
-  wcfg :: WindowConfig
-) -> {Number; Number; Number; Number}:
-  raw-xs = for fold(acc :: List<Number> from empty, ds :: DataSeries from series-list):
-    cases(DataSeries) ds:
-      | data-series(p, _) =>
-        cases(SeriesPayload) p:
-          | sp-scatter(xs, _, _, _) => xs.append(acc)
-          | sp-line(xs, _, _, _) => xs.append(acc)
-          | sp-interval(xs, _, _, _) => xs.append(acc)
-          | else => acc
-        end
-    end
-  end
-  def-x-lo = cases(Option<Number>) wcfg.x-min:
-    | some(v) => v
-    | none => list-min-def(raw-xs, -10)
-  end
-  def-x-hi = cases(Option<Number>) wcfg.x-max:
-    | some(v) => v
-    | none => list-max-def(raw-xs, 10)
-  end
-  {x-lo; x-hi} = non-zero-span(def-x-lo, def-x-hi)
-  raw-ys = for fold(acc :: List<Number> from empty, ds :: DataSeries from series-list):
-    cases(DataSeries) ds:
-      | data-series(p, _) =>
-        cases(SeriesPayload) p:
-          | sp-scatter(_, ys, _, _) => ys.append(acc)
-          | sp-line(_, ys, _, _) => ys.append(acc)
-          | sp-interval(_, ys, deltas, _) =>
-            lows = map2(lam(y :: Number, d :: Number) -> Number: y - num-abs(d) end, ys, deltas)
-            highs = map2(lam(y :: Number, d :: Number) -> Number: y + num-abs(d) end, ys, deltas)
-            lows.append(highs.append(acc))
-          | sp-func(fn) =>
-            pts = sample-function-pts(fn, x-lo, x-hi, wcfg.num-samples)
-            pts.map(lam(pt :: {Number; Number}) -> Number: pt.{1} end).append(acc)
-          | else => acc
-        end
-    end
-  end
-  def-y-lo = cases(Option<Number>) wcfg.y-min:
-    | some(v) => v
-    | none => list-min-def(raw-ys, -10)
-  end
-  def-y-hi = cases(Option<Number>) wcfg.y-max:
-    | some(v) => v
-    | none => list-max-def(raw-ys, 10)
-  end
-  {y-lo; y-hi} = non-zero-span(def-y-lo, def-y-hi)
-  {x-lo; x-hi; y-lo; y-hi}
-end
-
-fun scale-marker-img(im :: I.Image, cfg :: SeriesConfig) -> I.Image:
-  if cfg.use-image-sizes:
-    im
-  else:
-    iw = num-max(1, I.image-width(im))
-    target = num-max(4, cfg.point-size * 2)
-    I.scale(target / iw, im)
-  end
-end
-
-fun draw-connected-pts(
-  scene :: I.Image,
-  pts :: List<{Number; Number}>,
-  col :: C.Color,
-  x-lo :: Number,
-  x-hi :: Number,
-  y-lo :: Number,
-  y-hi :: Number,
-  px0 :: Number,
-  py0 :: Number,
-  pw :: Number,
-  ph :: Number
-) -> I.Image:
-  cases(List<{Number; Number}>) pts:
-    | empty => scene
-    | link(first-pt, rest-pts) =>
-      {_; out-scene} = for fold(
-        st :: {{Number; Number}; I.Image} from {first-pt; scene},
-        cur :: {Number; Number} from rest-pts
-      ):
-        prev = st.{0}
-        sc = st.{1}
-        x1 = map-to-px-x(prev.{0}, x-lo, x-hi, px0, pw)
-        y1 = map-to-px-y(prev.{1}, y-lo, y-hi, py0, ph)
-        x2 = map-to-px-x(cur.{0}, x-lo, x-hi, px0, pw)
-        y2 = map-to-px-y(cur.{1}, y-lo, y-hi, py0, ph)
-        {cur; I.scene-line(sc, x1, y1, x2, y2, col)}
-      end
-      out-scene
-  end
-end
-
-fun render-xy-window(series-list :: List<DataSeries>, wcfg :: WindowConfig) -> I.Image:
-  px0 = 64
-  py0 = 44
-  pw = num-max(40, wcfg.width - 96)
-  ph = num-max(40, wcfg.height - 88)
-  {x-lo; x-hi; y-lo; y-hi} = collect-xy-bounds(series-list, wcfg)
-  base = draw-xy-axes(draw-base-canvas(wcfg), wcfg, px0, py0, pw, ph, x-lo, x-hi, y-lo, y-hi, true)
-  {_; drawn} = for fold(
-    st :: {Number; I.Image} from {0; base},
-    ds :: DataSeries from series-list
-  ):
-    idx = st.{0}
-    sc0 = st.{1}
-    cases(DataSeries) ds:
-      | data-series(p, cfg) =>
-        col = series-color(cfg, idx)
-        r = num-max(2, cfg.point-size / 2)
-        sc-next = cases(SeriesPayload) p:
-          | sp-scatter(xs, ys, lbls, opt-imgs) =>
-            n = xs.length()
-            for fold(sc :: I.Image from sc0, i :: Number from range(0, n)):
-              px = map-to-px-x(xs.get(i), x-lo, x-hi, px0, pw)
-              py = map-to-px-y(ys.get(i), y-lo, y-hi, py0, ph)
-              marker = cases(Option<List<I.Image>>) opt-imgs:
-                | some(ims) => scale-marker-img(ims.get(i), cfg)
-                | none => I.circle(r, "solid", col)
-              end
-              sc1 = I.place-image(marker, px, py, sc)
-              lbl = if i < lbls.length(): lbls.get(i) else: "" end
-              if lbl == "":
-                sc1
-              else:
-                I.place-image(I.text(lbl, 9, C.black), px, py - (r + 7), sc1)
-              end
-            end
-          | sp-line(xs, ys, lbls, opt-imgs) =>
-            pts = map2(lam(x :: Number, y :: Number) -> {Number; Number}: {x; y} end, xs, ys)
-            sc-ln = draw-connected-pts(sc0, pts, col, x-lo, x-hi, y-lo, y-hi, px0, py0, pw, ph)
-            n = xs.length()
-            for fold(sc :: I.Image from sc-ln, i :: Number from range(0, n)):
-              px = map-to-px-x(xs.get(i), x-lo, x-hi, px0, pw)
-              py = map-to-px-y(ys.get(i), y-lo, y-hi, py0, ph)
-              sc1 = cases(Option<List<I.Image>>) opt-imgs:
-                | some(ims) => I.place-image(scale-marker-img(ims.get(i), cfg), px, py, sc)
-                | none =>
-                  if cfg.point-size > 0:
-                    I.place-image(I.circle(num-max(2, cfg.point-size / 3), "solid", col), px, py, sc)
-                  else:
-                    sc
-                  end
-              end
-              lbl = if i < lbls.length(): lbls.get(i) else: "" end
-              if lbl == "":
-                sc1
-              else:
-                I.place-image(I.text(lbl, 9, C.black), px, py - 9, sc1)
-              end
-            end
-          | sp-func(fn) =>
-            pts = sample-function-pts(fn, x-lo, x-hi, wcfg.num-samples)
-            draw-connected-pts(sc0, pts, col, x-lo, x-hi, y-lo, y-hi, px0, py0, pw, ph)
-          | sp-interval(xs, ys, deltas, lbls) =>
-            n = xs.length()
-            for fold(sc :: I.Image from sc0, i :: Number from range(0, n)):
-              x = xs.get(i)
-              y = ys.get(i)
-              d = num-abs(deltas.get(i))
-              px = map-to-px-x(x, x-lo, x-hi, px0, pw)
-              py = map-to-px-y(y, y-lo, y-hi, py0, ph)
-              py-lo = map-to-px-y(y - d, y-lo, y-hi, py0, ph)
-              py-hi = map-to-px-y(y + d, y-lo, y-hi, py0, ph)
-              sc1 = I.scene-line(sc, px, py-lo, px, py-hi, col)
-              sc2 = I.place-image(I.circle(r, "solid", col), px, py, sc1)
-              lbl = if i < lbls.length(): lbls.get(i) else: "" end
-              if lbl == "": sc2 else: I.place-image(I.text(lbl, 9, C.black), px, py-hi - 8, sc2) end
-            end
-          | else => sc0
-        end
-        {idx + 1; sc-next}
-    end
-  end
-  drawn
-end
-
-fun render-bar-window(
-  cats :: List<String>,
-  vals :: List<Number>,
-  cfg :: SeriesConfig,
-  wcfg :: WindowConfig
-) -> I.Image:
-  px0 = 64
-  py0 = 44
-  pw = num-max(40, wcfg.width - 96)
-  ph = num-max(40, wcfg.height - 88)
-  lo0 = num-min(0, list-min-def(vals, 0))
-  hi0 = num-max(1, list-max-def(vals, 1))
-  y-lo = cases(Option<Number>) wcfg.y-min: | some(v) => v | none => lo0 end
-  y-hi = cases(Option<Number>) wcfg.y-max: | some(v) => v | none => hi0 end
-  {ylo; yhi} = non-zero-span(y-lo, y-hi)
-  base = draw-xy-axes(draw-base-canvas(wcfg), wcfg, px0, py0, pw, ph, 0, num-max(1, cats.length()), ylo, yhi, false)
-  n = cats.length()
-  if n == 0:
-    base
-  else:
-    slot-w = pw / n
-    bar-w = num-max(4, slot-w * 0.7)
-    y-zero = map-to-px-y(0, ylo, yhi, py0, ph)
-    for fold(sc :: I.Image from base, i :: Number from range(0, n)):
-      v = vals.get(i)
-      yv = map-to-px-y(v, ylo, yhi, py0, ph)
-      bh = num-max(1, num-abs(y-zero - yv))
-      cy = (y-zero + yv) / 2
-      cx = px0 + ((i + 0.5) * slot-w)
-      bcol = cases(Option<C.Color>) cfg.color:
-        | some(c) => c
-        | none => palette-at(i, cfg.colors)
-      end
-      bar-img = I.rectangle(bar-w, bh, "solid", bcol)
-      sc1 = I.place-image(bar-img, cx, cy, sc)
-      lbl-img = I.text(cats.get(i), 9, C.color(60, 60, 60, 1))
-      I.place-image(lbl-img, cx, py0 + ph + 12, sc1)
-    end
-  end
-end
-
-fun render-multi-bar-window(
-  cats :: List<String>,
-  groups :: List<List<Number>>,
-  stacked :: Boolean,
-  cfg :: SeriesConfig,
-  wcfg :: WindowConfig
-) -> I.Image:
-  is-stk = stacked or (cfg.stacking == absolute) or (cfg.stacking == relative) or (cfg.stacking == percent)
-  if is-stk:
-    totals = for map(g :: List<Number> from groups):
-      for fold(s :: Number from 0, x :: Number from g): s + num-max(0, x) end
-    end
-    px0 = 64
-    py0 = 44
-    pw = num-max(40, wcfg.width - 96)
-    ph = num-max(40, wcfg.height - 88)
-    {ylo; yhi} = non-zero-span(0, num-max(1, list-max-def(totals, 1)))
-    base = draw-xy-axes(draw-base-canvas(wcfg), wcfg, px0, py0, pw, ph, 0, num-max(1, cats.length()), ylo, yhi, false)
-    n = cats.length()
-    if n == 0:
-      base
-    else:
-      slot-w = pw / n
-      bar-w = num-max(4, slot-w * 0.7)
-      for fold(sc :: I.Image from base, i :: Number from range(0, n)):
-        g = groups.get(i)
-        cx = px0 + ((i + 0.5) * slot-w)
-        {_; _; sc-grp} = for fold(
-          gst :: {Number; Number; I.Image} from {0; 0; sc},
-          v :: Number from g
-        ):
-          j = gst.{0}
-          cum = gst.{1}
-          cur-sc = gst.{2}
-          pos-v = num-max(0, v)
-          y0 = map-to-px-y(cum, ylo, yhi, py0, ph)
-          y1 = map-to-px-y(cum + pos-v, ylo, yhi, py0, ph)
-          bh = num-max(1, num-abs(y0 - y1))
-          bcol = palette-at(j, cfg.colors)
-          next-sc = I.place-image(I.rectangle(bar-w, bh, "solid", bcol), cx, (y0 + y1) / 2, cur-sc)
-          {j + 1; cum + pos-v; next-sc}
-        end
-        I.place-image(I.text(cats.get(i), 9, C.color(60, 60, 60, 1)), cx, py0 + ph + 12, sc-grp)
-      end
-    end
-  else:
-    flat = for fold(acc :: List<Number> from empty, g :: List<Number> from groups):
-      g.append(acc)
-    end
-    px0 = 64
-    py0 = 44
-    pw = num-max(40, wcfg.width - 96)
-    ph = num-max(40, wcfg.height - 88)
-    {ylo; yhi} = non-zero-span(num-min(0, list-min-def(flat, 0)), num-max(1, list-max-def(flat, 1)))
-    base = draw-xy-axes(draw-base-canvas(wcfg), wcfg, px0, py0, pw, ph, 0, num-max(1, cats.length()), ylo, yhi, false)
-    n = cats.length()
-    if n == 0:
-      base
-    else:
-      slot-w = pw / n
-      y-zero = map-to-px-y(0, ylo, yhi, py0, ph)
-      for fold(sc :: I.Image from base, i :: Number from range(0, n)):
-        g = groups.get(i)
-        m = num-max(1, g.length())
-        grp-w = slot-w * 0.8
-        sub-w = num-max(2, grp-w / m)
-        gx0 = px0 + (i * slot-w) + (slot-w * 0.1)
-        sc-grp = for fold(sc-in :: I.Image from sc, j :: Number from range(0, g.length())):
-          v = g.get(j)
-          yv = map-to-px-y(v, ylo, yhi, py0, ph)
-          bh = num-max(1, num-abs(y-zero - yv))
-          cx = gx0 + ((j + 0.5) * sub-w)
-          cy = (y-zero + yv) / 2
-          I.place-image(I.rectangle(sub-w, bh, "solid", palette-at(j, cfg.colors)), cx, cy, sc-in)
-        end
-        I.place-image(I.text(cats.get(i), 9, C.color(60, 60, 60, 1)), px0 + ((i + 0.5) * slot-w), py0 + ph + 12, sc-grp)
-      end
-    end
-  end
-end
-
-fun render-pie-window(
-  cats :: List<String>,
-  vals :: List<Number>,
-  offsets :: List<Number>,
-  cfg :: SeriesConfig,
-  wcfg :: WindowConfig
-) -> I.Image:
-  base = draw-base-canvas(wcfg)
-  pos-vals = vals.map(lam(v :: Number) -> Number: num-max(0, v) end)
-  total = for fold(s :: Number from 0, v :: Number from pos-vals): s + v end
-  if (cats.length() == 0) or (total <= 0):
-    base
-  else:
-    cx = wcfg.width * 0.42
-    cy = wcfg.height * 0.53
-    rad = num-max(24, num-min(wcfg.width, wcfg.height) * 0.32)
-    n = cats.length()
-    {_; sc-slices} = for fold(
-      st :: {Number; I.Image} from {cfg.start-angle; base},
-      i :: Number from range(0, n)
-    ):
-      ang0 = st.{0}
-      sc = st.{1}
-      v = pos-vals.get(i)
-      sweep = (v / total) * 360
-      bcol = palette-at(i, cfg.colors)
-      off = if i < offsets.length(): num-max(0, offsets.get(i)) else: 0 end
-      mid-rad = ((ang0 + (sweep / 2)) * ~3.141592653589793) / 180
-      dx = off * rad * 0.4 * num-cos(mid-rad)
-      dy = (0 - (off * rad * 0.4)) * num-sin(mid-rad)
-      w-img = if sweep <= 0.01:
-        I.empty-image
+fun validate-axis-type(at :: AxisType) -> AxisType:
+  cases(AxisType) at:
+    | at-linear => at
+    | at-power(pw) =>
+      if pw <= 0:
+        raise("Axis scale: power must be positive")
       else:
-        I.rotate(ang0, I.center-pinhole(I.wedge(rad, sweep, "solid", bcol)))
+        at
       end
-      sc1 = I.place-image(w-img, cx + dx, cy + dy, sc)
-      leg-y = 56 + (i * 18)
-      sc2 = if leg-y < (wcfg.height - 24):
-        sw = I.place-image(I.square(10, "solid", bcol), wcfg.width - 135, leg-y, sc1)
-        I.place-image(I.text(cats.get(i), 10, C.black), wcfg.width - 80, leg-y, sw)
+    | at-log(b) =>
+      if b <= 0:
+        raise("Axis scale: exponential and logarithmic scales must have positive base")
       else:
-        sc1
+        at
       end
-      {ang0 + sweep; sc2}
-    end
-    if cfg.piehole > 0:
-      hole-r = rad * num-min(0.85, cfg.piehole)
-      I.place-image(I.circle(hole-r, "solid", wcfg.bg-color), cx, cy, sc-slices)
-    else:
-      sc-slices
-    end
-  end
-end
-
-fun render-hist-window(
-  vals :: List<Number>,
-  cfg :: SeriesConfig,
-  wcfg :: WindowConfig
-) -> I.Image:
-  cases(List<Number>) vals:
-    | empty => draw-base-canvas(wcfg)
-    | link(_, _) =>
-      lo = cases(Option<Number>) wcfg.x-min: | some(v) => v | none => list-min-def(vals, 0) end
-      hi-raw = cases(Option<Number>) wcfg.x-max: | some(v) => v | none => list-max-def(vals, 1) end
-      {xlo; xhi} = non-zero-span(lo, hi-raw)
-      nb0 = cases(Option<Number>) wcfg.num-bins:
-        | some(b) => b
-        | none =>
-          cases(Option<Number>) cfg.max-num-bins:
-            | some(b) => b
-            | none =>
-              cases(Option<Number>) cfg.min-num-bins:
-                | some(b) => b
-                | none =>
-                  cases(Option<Number>) cfg.bin-width:
-                    | some(bw) => num-max(1, num-ceiling((xhi - xlo) / bw))
-                    | none => 6
-                  end
-              end
-          end
-      end
-      nb = num-max(1, nb0)
-      bw = (xhi - xlo) / nb
-      counts = for map(b :: Number from range(0, nb)):
-        b-lo = xlo + (b * bw)
-        b-hi = b-lo + bw
-        vals.filter(lam(v :: Number) -> Boolean:
-          if b == (nb - 1):
-            (v >= b-lo) and (v <= b-hi)
-          else:
-            (v >= b-lo) and (v < b-hi)
-          end
-        end).length()
-      end
-      cats = for map(b :: Number from range(0, nb)):
-        fmt-tick(xlo + (b * bw))
-      end
-      col = series-color(cfg, 0)
-      render-bar-window(cats, counts, cfg.{ color: some(col) }, wcfg)
-  end
-end
-
-fun quantile-sorted(sorted :: List<Number>, q :: Number) -> Number:
-  n = sorted.length()
-  if n == 0:
-    0
-  else if n == 1:
-    sorted.get(0)
-  else:
-    pos = q * (n - 1)
-    lo-i = num-floor(pos)
-    hi-i = num-min(n - 1, lo-i + 1)
-    frac = pos - lo-i
-    (sorted.get(lo-i) * (1 - frac)) + (sorted.get(hi-i) * frac)
-  end
-end
-
-fun render-box-window(
-  cats :: List<String>,
-  samples :: List<List<Number>>,
-  cfg :: SeriesConfig,
-  wcfg :: WindowConfig
-) -> I.Image:
-  non-empty = samples.filter(lam(s :: List<Number>) -> Boolean: s.length() > 0 end)
-  flat = for fold(acc :: List<Number> from empty, s :: List<Number> from non-empty):
-    s.append(acc)
-  end
-  px0 = 64
-  py0 = 44
-  pw = num-max(40, wcfg.width - 96)
-  ph = num-max(40, wcfg.height - 88)
-  lo0 = cases(Option<Number>) wcfg.y-min: | some(v) => v | none => list-min-def(flat, 0) end
-  hi0 = cases(Option<Number>) wcfg.y-max: | some(v) => v | none => list-max-def(flat, 10) end
-  {ylo; yhi} = non-zero-span(lo0, hi0)
-  base = draw-xy-axes(draw-base-canvas(wcfg), wcfg, px0, py0, pw, ph, 0, num-max(1, samples.length()), ylo, yhi, false)
-  n = samples.length()
-  if n == 0:
-    base
-  else:
-    slot-w = pw / n
-    box-w = num-max(8, slot-w * 0.45)
-    col = series-color(cfg, 0)
-    for fold(sc :: I.Image from base, i :: Number from range(0, n)):
-      s = sort-nums(samples.get(i))
-      cx = px0 + ((i + 0.5) * slot-w)
-      lbl = if i < cats.length(): cats.get(i) else: num-to-string(i + 1) end
-      sc-lbl = I.place-image(I.text(lbl, 9, C.color(60, 60, 60, 1)), cx, py0 + ph + 12, sc)
-      if s.length() == 0:
-        sc-lbl
+    | at-symlog(c) =>
+      if c <= 0:
+        raise("Axis scale: exponential and logarithmic scales must have positive base")
       else:
-        v-min = s.get(0)
-        v-q1 = quantile-sorted(s, 0.25)
-        v-med = quantile-sorted(s, 0.5)
-        v-q3 = quantile-sorted(s, 0.75)
-        v-max = s.get(s.length() - 1)
-        y-min = map-to-px-y(v-min, ylo, yhi, py0, ph)
-        y-q1 = map-to-px-y(v-q1, ylo, yhi, py0, ph)
-        y-med = map-to-px-y(v-med, ylo, yhi, py0, ph)
-        y-q3 = map-to-px-y(v-q3, ylo, yhi, py0, ph)
-        y-max = map-to-px-y(v-max, ylo, yhi, py0, ph)
-        sc1 = I.scene-line(sc-lbl, cx, y-min, cx, y-max, C.black)
-        bh = num-max(2, num-abs(y-q1 - y-q3))
-        sc2 = I.place-image(I.rectangle(box-w, bh, "solid", col), cx, (y-q1 + y-q3) / 2, sc1)
-        I.scene-line(sc2, cx - (box-w / 2), y-med, cx + (box-w / 2), y-med, C.black)
+        at
       end
-    end
   end
 end
 
-fun render-cat-dot-window(
-  cats :: List<String>,
-  opt-imgs :: Option<List<I.Image>>,
-  cfg :: SeriesConfig,
-  wcfg :: WindowConfig
-) -> I.Image:
-  px0 = 64
-  py0 = 44
-  pw = num-max(40, wcfg.width - 96)
-  ph = num-max(40, wcfg.height - 88)
-  n = cats.length()
-  pairs :: List<{String; Option<I.Image>}> = for map(i :: Number from range(0, n)):
-    im-opt = cases(Option<List<I.Image>>) opt-imgs:
-      | some(ims) => some(ims.get(i))
-      | none => none
-    end
-    {cats.get(i); im-opt}
-  end
-  sorted-pairs = pairs.sort-by(
-    lam(a :: {String; Option<I.Image>}, b :: {String; Option<I.Image>}) -> Boolean:
-      a.{0} < b.{0}
-    end,
-    lam(a :: {String; Option<I.Image>}, b :: {String; Option<I.Image>}) -> Boolean:
-      a.{0} == b.{0}
-    end
-  )
-  unique-cats = for fold(acc :: List<String> from empty, p :: {String; Option<I.Image>} from sorted-pairs):
-    if acc.member(p.{0}): acc else: link(p.{0}, acc) end
-  end.reverse()
-  counts = for map(c :: String from unique-cats):
-    sorted-pairs.filter(lam(p :: {String; Option<I.Image>}) -> Boolean: p.{0} == c end).length()
-  end
-  max-cnt = num-max(1, list-max-def(counts, 1))
-  base = draw-xy-axes(draw-base-canvas(wcfg), wcfg, px0, py0, pw, ph, 0, num-max(1, unique-cats.length()), 0, max-cnt, false)
-  uc-len = unique-cats.length()
-  if uc-len == 0:
-    base
-  else:
-    slot-w = pw / uc-len
-    col = series-color(cfg, 0)
-    r = num-max(3, cfg.point-size)
-    for fold(sc :: I.Image from base, ci :: Number from range(0, uc-len)):
-      cat = unique-cats.get(ci)
-      cx = px0 + ((ci + 0.5) * slot-w)
-      matching = sorted-pairs.filter(lam(p :: {String; Option<I.Image>}) -> Boolean: p.{0} == cat end)
-      sc-dots = for fold(sc-in :: I.Image from sc, k :: Number from range(0, matching.length())):
-        py = (py0 + ph) - (((k + 0.5) / (max-cnt + 0.5)) * ph)
-        marker = cases(Option<I.Image>) matching.get(k).{1}:
-          | some(im) => scale-marker-img(im, cfg)
-          | none => I.circle(r, "solid", col)
-        end
-        I.place-image(marker, cx, py, sc-in)
-      end
-      I.place-image(I.text(cat, 9, C.color(60, 60, 60, 1)), cx, py0 + ph + 12, sc-dots)
-    end
-  end
-end
-
-fun render-num-dot-window(
-  vals :: List<Number>,
-  lbls :: List<String>,
-  opt-imgs :: Option<List<I.Image>>,
-  cfg :: SeriesConfig,
-  wcfg :: WindowConfig
-) -> I.Image:
-  ys = vals.map(lam(_ :: Number) -> Number: 1 end)
-  ds = data-series(sp-scatter(vals, ys, lbls, opt-imgs), cfg)
-  render-xy-window([list: ds], wcfg.{ y-min: some(0), y-max: some(2) })
-end
-
-fun render-window-image(series-list :: List<DataSeries>, wcfg :: WindowConfig) -> I.Image:
-  if (wcfg.width <= 0) or (wcfg.height <= 0):
+fun check-window-bounds(wcfg :: WindowConfig) -> Nothing:
+  _ = if (wcfg.width <= 0) or (wcfg.height <= 0):
     raise("render: width and height must be positive")
   else:
-    raw-img = cases(List<DataSeries>) series-list:
-      | empty => draw-base-canvas(wcfg)
-      | link(first-ds, rest-ds) =>
-        cases(List<DataSeries>) rest-ds:
-          | link(_, _) => render-xy-window(series-list, wcfg)
-          | empty =>
-            cases(DataSeries) first-ds:
-              | data-series(p, cfg) =>
-                cases(SeriesPayload) p:
-                  | sp-bar(cats, vals, _) => render-bar-window(cats, vals, cfg, wcfg)
-                  | sp-multi-bar(cats, grps, _, stk) => render-multi-bar-window(cats, grps, stk, cfg, wcfg)
-                  | sp-pie(cats, vals, offs, _) => render-pie-window(cats, vals, offs, cfg, wcfg)
-                  | sp-hist(_, vals, _) => render-hist-window(vals, cfg, wcfg)
-                  | sp-box(cats, samples) => render-box-window(cats, samples, cfg, wcfg)
-                  | sp-cat-dot(cats, opt-imgs) => render-cat-dot-window(cats, opt-imgs, cfg, wcfg)
-                  | sp-num-dot(vals, lbls, opt-imgs) => render-num-dot-window(vals, lbls, opt-imgs, cfg, wcfg)
-                  | else => render-xy-window(series-list, wcfg)
-                end
+    nothing
+  end
+  _ = cases(Option<Number>) wcfg.x-min:
+    | some(xlo) =>
+      cases(Option<Number>) wcfg.x-max:
+        | some(xhi) =>
+          if xlo >= xhi:
+            raise("render: x-min must be strictly less than x-max")
+          else:
+            nothing
+          end
+        | none => nothing
+      end
+    | none => nothing
+  end
+  cases(Option<Number>) wcfg.y-min:
+    | some(ylo) =>
+      cases(Option<Number>) wcfg.y-max:
+        | some(yhi) =>
+          if ylo >= yhi:
+            raise("render: y-min must be strictly less than y-max")
+          else:
+            nothing
+          end
+        | none => nothing
+      end
+    | none => nothing
+  end
+end
+
+fun check-dot-value-range(x-min :: Option<Number>, x-max :: Option<Number>, vals :: List<Number>) -> Nothing:
+  bad-lo = cases(Option<Number>) x-min:
+    | none => false
+    | some(lo) => vals.any(lam(v :: Number) -> Boolean: v < lo end)
+  end
+  bad-hi = cases(Option<Number>) x-max:
+    | none => false
+    | some(hi) => vals.any(lam(v :: Number) -> Boolean: v > hi end)
+  end
+  if bad-lo or bad-hi:
+    raise("render: All values must be between specified x-min and x-max bounds")
+  else:
+    nothing
+  end
+end
+
+fun compute-series-x-domain(
+  xs :: List<Number>,
+  opt-imgs :: Option<List<I.Image>>,
+  pt-size :: Number,
+  use-img-sz :: Boolean,
+  win-w :: Number
+) -> Option<{ Number; Number }>:
+  cases(List<Number>) xs:
+    | empty => none
+    | link(first-x, rest-xs) =>
+      raw-lo = for fold(acc :: Number from first-x, v :: Number from rest-xs): num-min(acc, v) end
+      raw-hi = for fold(acc :: Number from first-x, v :: Number from rest-xs): num-max(acc, v) end
+      overhang = cases(Option<List<I.Image>>) opt-imgs:
+        | none => pt-size
+        | some(ims) =>
+          if use-img-sz or (ims.length() == 0):
+            pt-size
+          else:
+            ws = ims.map(I.image-width)
+            w0 = ws.get(0)
+            w-lo = for fold(a :: Number from w0, x :: Number from ws): num-min(a, x) end
+            w-hi = for fold(a :: Number from w0, x :: Number from ws): num-max(a, x) end
+            w-hi - w-lo
+          end
+      end
+      span = if raw-hi == raw-lo: 1 else: raw-hi - raw-lo end
+      red-w = num-max(1, win-w - overhang)
+      unit-px = red-w / span
+      bounds = for fold(acc :: List<Number> from empty, idx :: Number from range(0, xs.length())):
+        vx = xs.get(idx)
+        cases(Option<List<I.Image>>) opt-imgs:
+          | none =>
+            hd = (pt-size / 2) / unit-px
+            link(vx + hd, link(vx - hd, acc))
+          | some(ims) =>
+            if not(use-img-sz):
+              hd = (pt-size / 2) / unit-px
+              link(vx + hd, link(vx - hd, acc))
+            else:
+              im = ims.get(idx)
+              iw = num-max(1, I.image-width(im))
+              ipx = I.image-pinhole-x(im)
+              left = vx - ((ipx / iw) * (iw / unit-px))
+              right = left + (iw / unit-px)
+              link(right, link(left, acc))
             end
         end
-    end
-    I.center-pinhole(raw-img)
+      end
+      b0 = bounds.get(0)
+      b-lo = for fold(a :: Number from b0, x :: Number from bounds): num-min(a, x) end
+      b-hi = for fold(a :: Number from b0, x :: Number from bounds): num-max(a, x) end
+      some({b-lo; b-hi})
   end
+end
+
+fun compute-clipped-plot-domain(series-list :: List<DataSeries>, wcfg :: WindowConfig) -> { Number; Number }:
+  domains = for fold(acc :: List<{ Number; Number }> from empty, ds :: DataSeries from series-list):
+    cases(DataSeries) ds:
+      | data-series(p, cfg) =>
+        cases(SeriesPayload) p:
+          | sp-scatter(xs, _, _, imgs) =>
+            cases(Option<{ Number; Number }>) compute-series-x-domain(xs, imgs, cfg.point-size, cfg.use-image-sizes, wcfg.width):
+              | none => acc
+              | some(d) => link(d, acc)
+            end
+          | sp-line(xs, _, _, imgs) =>
+            eff-ps = if cfg.has-point-size: cfg.point-size else: 0 end
+            cases(Option<{ Number; Number }>) compute-series-x-domain(xs, imgs, eff-ps, cfg.use-image-sizes, wcfg.width):
+              | none => acc
+              | some(d) => link(d, acc)
+            end
+          | sp-interval(xs, _, _, _, _) =>
+            cases(List<Number>) xs:
+              | empty => acc
+              | link(h, tl) =>
+                lo = for fold(a :: Number from h, v :: Number from tl): num-min(a, v) end
+                hi = for fold(a :: Number from h, v :: Number from tl): num-max(a, v) end
+                link({lo; hi}, acc)
+            end
+          | else => acc
+        end
+    end
+  end
+  union-opt = cases(List<{ Number; Number }>) domains:
+    | empty => none
+    | link(d0, rest-ds) =>
+      lo = for fold(a :: Number from d0.{0}, d :: { Number; Number } from rest-ds): num-min(a, d.{0}) end
+      hi = for fold(a :: Number from d0.{1}, d :: { Number; Number } from rest-ds): num-max(a, d.{1}) end
+      some({lo; hi})
+  end
+  opt-lo = cases(Option<Number>) wcfg.x-min:
+    | some(v) => some(v)
+    | none =>
+      cases(Option<{ Number; Number }>) union-opt:
+        | some(u) => some(u.{0})
+        | none => none
+      end
+  end
+  opt-hi = cases(Option<Number>) wcfg.x-max:
+    | some(v) => some(v)
+    | none =>
+      cases(Option<{ Number; Number }>) union-opt:
+        | some(u) => some(u.{1})
+        | none => none
+      end
+  end
+  cases(Option<Number>) opt-lo:
+    | none =>
+      cases(Option<Number>) opt-hi:
+        | none => {-10; 10}
+        | some(hi) => {hi - 10; hi}
+      end
+    | some(lo) =>
+      cases(Option<Number>) opt-hi:
+        | none => {lo; lo + 10}
+        | some(hi) =>
+          if lo == hi:
+            {lo - 1; hi + 1}
+          else:
+            {lo; hi}
+          end
+      end
+  end
+end
+
+fun sample-function-safe(fn :: (Number -> Number), x-lo :: Number, x-hi :: Number, n-samples :: Number) -> List<SamplePoint>:
+  steps = num-max(2, n-samples)
+  frac = (x-hi - x-lo) / (steps - 1)
+  for fold(acc :: List<SamplePoint> from empty, i :: Number from range(0, steps)):
+    sx = num-to-roughnum(x-lo + (frac * i))
+    evaled = prim-try-catch(
+      lam() -> Option<Number>:
+        some(fn(sx))
+      end,
+      lam(_tag :: String, _payload :: Any) -> Option<Number>:
+        none
+      end
+    )
+    cases(Option<Number>) evaled:
+      | none => acc
+      | some(vy) => link({ x: sx, y: vy }, acc)
+    end
+  end.reverse()
+end
+
+fun window-to-host-record(wcfg :: WindowConfig) -> Any:
+  {
+    title: wcfg.title,
+    width: wcfg.width,
+    height: wcfg.height,
+    backgroundColor: wcfg.bg-color,
+    borderSize: wcfg.border-size,
+    borderColor: wcfg.border-color,
+    x-axis: wcfg.x-axis,
+    y-axis: wcfg.y-axis,
+    x-axis-type: wcfg.x-axis-type,
+    y-axis-type: wcfg.y-axis-type,
+    x-min: wcfg.x-min,
+    x-max: wcfg.x-max,
+    y-min: wcfg.y-min,
+    y-max: wcfg.y-max,
+    min: wcfg.min,
+    max: wcfg.max,
+    num-bins: wcfg.num-bins,
+    num-samples: wcfg.num-samples,
+    show-grid-lines: wcfg.show-gridlines,
+    show-minor-grid-lines: wcfg.show-minor-gridlines,
+    gridlineColor: wcfg.gridlines-color,
+    gridlineMinspacing: wcfg.gridlines-minspacing,
+    minorGridlineColor: wcfg.minor-gridlines-color,
+    minorGridlineMinspacing: wcfg.minor-gridlines-minspacing,
+    multiple: wcfg.multiple
+  }
+end
+
+fun build-scatter-points(
+  xs :: List<Number>,
+  ys :: List<Number>,
+  lbls :: List<String>,
+  opt-imgs :: Option<List<I.Image>>
+) -> List<{ x :: Number, y :: Number, label :: String, image :: Option<I.Image> }>:
+  n = xs.length()
+  for map(i :: Number from range(0, n)):
+    lbl = if i < lbls.length(): lbls.get(i) else: "" end
+    im = cases(Option<List<I.Image>>) opt-imgs:
+      | none => none
+      | some(ims) => if i < ims.length(): some(ims.get(i)) else: none end
+    end
+    { x: xs.get(i), y: ys.get(i), label: lbl, image: im }
+  end
+end
+
+fun build-chart-host-request(series-list :: List<DataSeries>, wcfg :: WindowConfig) -> Any:
+  _ = check-window-bounds(wcfg)
+  w-rec = window-to-host-record(wcfg)
+  cases(List<DataSeries>) series-list:
+    | empty => raise("render-charts: need at least one series to plot")
+    | link(first-ds, rest-ds) =>
+      is-only-one = cases(List<DataSeries>) rest-ds: | empty => true | link(_, _) => false end
+      cases(DataSeries) first-ds:
+        | data-series(first-p, first-cfg) =>
+          if is-only-one and is-single-payload(first-p):
+            cases(SeriesPayload) first-p:
+              | sp-pie(rows) =>
+                {
+                  kind: "pie-chart",
+                  window: w-rec,
+                  payload: {
+                    rows: rows,
+                    colors: first-cfg.colors,
+                    threeD: first-cfg.three-d,
+                    piehole: first-cfg.piehole,
+                    startingAngle: first-cfg.start-angle,
+                    collapseThreshold: first-cfg.collapse-threshold
+                  }
+                }
+              | sp-bar(rows) =>
+                {
+                  kind: "bar-chart",
+                  window: w-rec,
+                  payload: {
+                    rows: rows,
+                    axisdata: first-cfg.axisdata,
+                    color: first-cfg.color,
+                    colors: first-cfg.colors,
+                    pointers: first-cfg.pointers,
+                    pointer-color: first-cfg.pointer-color,
+                    horizontal: first-cfg.horizontal,
+                    bandwidth: first-cfg.bandwidth,
+                    default-interval-color: first-cfg.interval-color
+                  }
+                }
+              | sp-multi-bar(rows, legends) =>
+                {
+                  kind: "multi-bar-chart",
+                  window: w-rec,
+                  payload: {
+                    rows: rows,
+                    legends: legends,
+                    is-stacked: stack-type-wire(first-cfg.stacking),
+                    axisdata: first-cfg.axisdata,
+                    colors: first-cfg.colors,
+                    pointers: first-cfg.pointers,
+                    pointer-color: first-cfg.pointer-color,
+                    horizontal: first-cfg.horizontal,
+                    bandwidth: first-cfg.bandwidth,
+                    default-interval-color: first-cfg.interval-color
+                  }
+                }
+              | sp-box(cats, samples) =>
+                boxes = map2(compute-box-summary, cats, samples)
+                {
+                  kind: "box-plot",
+                  window: w-rec,
+                  payload: {
+                    boxes: boxes,
+                    horizontal: first-cfg.horizontal,
+                    show-outliers: first-cfg.show-outliers,
+                    color: first-cfg.color
+                  }
+                }
+              | sp-hist(lbls, vals, opt-imgs) =>
+                _ = check-dot-value-range(wcfg.x-min, wcfg.x-max, vals)
+                n = vals.length()
+                h-vals = for map(i :: Number from range(0, n)):
+                  lbl = if i < lbls.length(): lbls.get(i) else: "" end
+                  im = cases(Option<List<I.Image>>) opt-imgs:
+                    | none => none
+                    | some(ims) => if i < ims.length(): some(ims.get(i)) else: none end
+                  end
+                  { value: vals.get(i), label: lbl, image: im }
+                end
+                {
+                  kind: "histogram",
+                  window: w-rec,
+                  payload: {
+                    vals: h-vals,
+                    bin-width: first-cfg.bin-width,
+                    max-num-bins: first-cfg.max-num-bins,
+                    min-num-bins: first-cfg.min-num-bins,
+                    color: first-cfg.color
+                  }
+                }
+              | sp-num-dot(vals, lbls, opt-imgs) =>
+                _ = check-dot-value-range(wcfg.x-min, wcfg.x-max, vals)
+                n = vals.length()
+                pts = for map(i :: Number from range(0, n)):
+                  lbl = if i < lbls.length(): lbls.get(i) else: "" end
+                  im = cases(Option<List<I.Image>>) opt-imgs:
+                    | none => none
+                    | some(ims) => if i < ims.length(): some(ims.get(i)) else: none end
+                  end
+                  { value: vals.get(i), label: lbl, image: im }
+                end
+                {
+                  kind: "dot-chart",
+                  window: w-rec,
+                  payload: {
+                    ps: pts,
+                    color: first-cfg.color,
+                    colors: first-cfg.colors,
+                    legend: first-cfg.legend,
+                    point-size: first-cfg.point-size,
+                    useImageSizes: first-cfg.use-image-sizes
+                  }
+                }
+              | sp-cat-dot(cats, lbls, opt-imgs) =>
+                n = cats.length()
+                pts = for map(i :: Number from range(0, n)):
+                  lbl = if i < lbls.length(): lbls.get(i) else: "" end
+                  im = cases(Option<List<I.Image>>) opt-imgs:
+                    | none => none
+                    | some(ims) => if i < ims.length(): some(ims.get(i)) else: none end
+                  end
+                  { category: cats.get(i), label: lbl, image: im }
+                end
+                {
+                  kind: "categorical-dot-chart",
+                  window: w-rec,
+                  payload: {
+                    ps: pts,
+                    color: first-cfg.color,
+                    colors: first-cfg.colors,
+                    legend: first-cfg.legend,
+                    useImageSizes: first-cfg.use-image-sizes
+                  }
+                }
+              | else => raise("render-chart: unexpected single-series payload")
+            end
+          else:
+            clipped = compute-clipped-plot-domain(series-list, wcfg)
+            scatters = for fold(acc :: List<Any> from empty, ds :: DataSeries from series-list):
+              cases(DataSeries) ds:
+                | data-series(p, cfg) =>
+                  cases(SeriesPayload) p:
+                    | sp-scatter(xs, ys, lbls, imgs) =>
+                      entry :: Any = {
+                        ps: build-scatter-points(xs, ys, lbls, imgs),
+                        color: cfg.color,
+                        legend: cfg.legend,
+                        point-size: cfg.point-size,
+                        useImageSizes: cfg.use-image-sizes,
+                        pointshapeType: cfg.pointshape-type,
+                        pointshapeSides: cfg.pointshape-sides,
+                        pointshapeDent: cfg.pointshape-dent,
+                        pointshapeRotation: cfg.pointshape-rotation,
+                        trendlineType: cfg.trendline-type,
+                        trendlineColor: cfg.trendline-color,
+                        trendlineWidth: cfg.trendline-width,
+                        trendlineOpacity: cfg.trendline-opacity,
+                        trendlineDegree: cfg.trendline-degree
+                      }
+                      link(entry, acc)
+                    | else => acc
+                  end
+              end
+            end.reverse()
+            lines = for fold(acc :: List<Any> from empty, ds :: DataSeries from series-list):
+              cases(DataSeries) ds:
+                | data-series(p, cfg) =>
+                  cases(SeriesPayload) p:
+                    | sp-line(xs, ys, lbls, imgs) =>
+                      pt-opt = if cfg.has-point-size: some(cfg.point-size) else: none end
+                      curved-str = if cfg.curved: "function" else: "none" end
+                      entry :: Any = {
+                        ps: build-scatter-points(xs, ys, lbls, imgs),
+                        color: cfg.color,
+                        legend: cfg.legend,
+                        lineWidth: cfg.linewidth,
+                        curved: curved-str,
+                        dashedLine: cfg.dashed-line,
+                        dashlineStyle: cfg.dashline-style,
+                        point-size: pt-opt,
+                        useImageSizes: cfg.use-image-sizes,
+                        pointshapeType: cfg.pointshape-type,
+                        pointshapeSides: cfg.pointshape-sides,
+                        pointshapeDent: cfg.pointshape-dent,
+                        pointshapeRotation: cfg.pointshape-rotation,
+                        trendlineType: cfg.trendline-type,
+                        trendlineColor: cfg.trendline-color,
+                        trendlineWidth: cfg.trendline-width,
+                        trendlineOpacity: cfg.trendline-opacity,
+                        trendlineDegree: cfg.trendline-degree
+                      }
+                      link(entry, acc)
+                    | else => acc
+                  end
+              end
+            end.reverse()
+            intervals = for fold(acc :: List<Any> from empty, ds :: DataSeries from series-list):
+              cases(DataSeries) ds:
+                | data-series(p, cfg) =>
+                  cases(SeriesPayload) p:
+                    | sp-interval(xs, ys, deltas, lbls, imgs) =>
+                      n = xs.length()
+                      pts = for map(i :: Number from range(0, n)):
+                        lbl = if i < lbls.length(): lbls.get(i) else: "" end
+                        im = cases(Option<List<I.Image>>) imgs:
+                          | none => none
+                          | some(ims) => if i < ims.length(): some(ims.get(i)) else: none end
+                        end
+                        {
+                          x: xs.get(i),
+                          y: ys.get(i),
+                          delta: deltas.get(i),
+                          label: lbl,
+                          image: im
+                        }
+                      end
+                      eff-color = cases(Option<C.Color>) cfg.color:
+                        | some(c) => some(c)
+                        | none => some(C.red)
+                      end
+                      eff-ptr = cases(Option<C.Color>) cfg.pointer-color:
+                        | some(c) => some(c)
+                        | none => some(C.color(228, 147, 7, 1))
+                      end
+                      eff-ps = if cfg.has-point-size: cfg.point-size else: 4 end
+                      entry :: Any = {
+                        ps: pts,
+                        color: eff-color,
+                        pointer-color: eff-ptr,
+                        legend: cfg.legend,
+                        point-size: eff-ps,
+                        stick-width: cfg.stick-width,
+                        style: cfg.style,
+                        lineWidth: cfg.linewidth
+                      }
+                      link(entry, acc)
+                    | else => acc
+                  end
+              end
+            end.reverse()
+            functions = for fold(acc :: List<Any> from empty, ds :: DataSeries from series-list):
+              cases(DataSeries) ds:
+                | data-series(p, cfg) =>
+                  cases(SeriesPayload) p:
+                    | sp-func(fn) =>
+                      samples = sample-function-safe(fn, clipped.{0}, clipped.{1}, wcfg.num-samples)
+                      entry :: Any = {
+                        fn: fn,
+                        samples: samples,
+                        color: cfg.color,
+                        legend: cfg.legend
+                      }
+                      link(entry, acc)
+                    | else => acc
+                  end
+              end
+            end.reverse()
+            {
+              kind: "plot",
+              window: w-rec,
+              payload: {
+                clipped-domain: clipped,
+                scatters: scatters,
+                lines: lines,
+                intervals: intervals,
+                functions: functions
+              }
+            }
+          end
+      end
+  end
+end
+
+fun bitmap-from-host-tuple(res :: { Number; Number; RawArray<Number> }) -> I.Image:
+  w = res.{0}
+  h = res.{1}
+  I.img-bitmap(w, h, w / 2, h / 2, res.{2})
 end
 
 data ChartWindow:
   | chart-window(series :: List<DataSeries>, cfg :: WindowConfig)
 sharing:
+  method _output(self) -> VS.ValueSkeleton:
+    VS.vs-str("<ChartWindow>")
+  end,
   method title(self, t :: String) -> ChartWindow:
     cases(ChartWindow) self:
       | chart-window(s, cfg) => chart-window(s, cfg.{ title: t })
@@ -1135,12 +1724,12 @@ sharing:
   end,
   method min(self, v :: Number) -> ChartWindow:
     cases(ChartWindow) self:
-      | chart-window(s, cfg) => chart-window(s, cfg.{ y-min: some(v), x-min: some(v) })
+      | chart-window(s, cfg) => chart-window(s, cfg.{ min: some(v) })
     end
   end,
   method max(self, v :: Number) -> ChartWindow:
     cases(ChartWindow) self:
-      | chart-window(s, cfg) => chart-window(s, cfg.{ y-max: some(v), x-max: some(v) })
+      | chart-window(s, cfg) => chart-window(s, cfg.{ max: some(v) })
     end
   end,
   method num-bins(self, nb :: Number) -> ChartWindow:
@@ -1161,6 +1750,11 @@ sharing:
       end
     end
   end,
+  method select-multiple(self, flag :: Boolean) -> ChartWindow:
+    cases(ChartWindow) self:
+      | chart-window(s, cfg) => chart-window(s, cfg.{ multiple: flag })
+    end
+  end,
   method width(self, w :: Number) -> ChartWindow:
     cases(ChartWindow) self:
       | chart-window(s, cfg) => chart-window(s, cfg.{ width: w })
@@ -1173,17 +1767,21 @@ sharing:
   end,
   method background-color(self, c :: C.Color) -> ChartWindow:
     cases(ChartWindow) self:
-      | chart-window(s, cfg) => chart-window(s, cfg.{ bg-color: c })
+      | chart-window(s, cfg) => chart-window(s, cfg.{ bg-color: some(c) })
     end
   end,
   method border-size(self, bsz :: Number) -> ChartWindow:
-    cases(ChartWindow) self:
-      | chart-window(s, cfg) => chart-window(s, cfg.{ border-size: bsz })
+    if bsz < 0:
+      raise("border-size: Border Size must be non-negative")
+    else:
+      cases(ChartWindow) self:
+        | chart-window(s, cfg) => chart-window(s, cfg.{ border-size: bsz })
+      end
     end
   end,
   method border-color(self, c :: C.Color) -> ChartWindow:
     cases(ChartWindow) self:
-      | chart-window(s, cfg) => chart-window(s, cfg.{ border-color: c })
+      | chart-window(s, cfg) => chart-window(s, cfg.{ border-color: some(c) })
     end
   end,
   method show-gridlines(self, flag :: Boolean) -> ChartWindow:
@@ -1191,19 +1789,49 @@ sharing:
       | chart-window(s, cfg) => chart-window(s, cfg.{ show-gridlines: flag })
     end
   end,
+  method show-minor-gridlines(self, flag :: Boolean) -> ChartWindow:
+    cases(ChartWindow) self:
+      | chart-window(s, cfg) => chart-window(s, cfg.{ show-minor-gridlines: flag })
+    end
+  end,
   method gridlines-color(self, c :: C.Color) -> ChartWindow:
     cases(ChartWindow) self:
-      | chart-window(s, cfg) => chart-window(s, cfg.{ gridlines-color: c })
+      | chart-window(s, cfg) => chart-window(s, cfg.{ show-gridlines: true, gridlines-color: some(c) })
+    end
+  end,
+  method minor-gridlines-color(self, c :: C.Color) -> ChartWindow:
+    cases(ChartWindow) self:
+      | chart-window(s, cfg) => chart-window(s, cfg.{ show-minor-gridlines: true, minor-gridlines-color: some(c) })
+    end
+  end,
+  method gridlines-minspacing(self, sp :: Number) -> ChartWindow:
+    if sp < 0:
+      raise("gridlines-minspacing: Min spacing must be non-negative")
+    else:
+      cases(ChartWindow) self:
+        | chart-window(s, cfg) => chart-window(s, cfg.{ gridlines-minspacing: some(sp) })
+      end
+    end
+  end,
+  method minor-gridlines-minspacing(self, sp :: Number) -> ChartWindow:
+    if sp < 0:
+      raise("minor-gridlines-minspacing: Min spacing must be non-negative")
+    else:
+      cases(ChartWindow) self:
+        | chart-window(s, cfg) => chart-window(s, cfg.{ show-minor-gridlines: true, minor-gridlines-minspacing: sp })
+      end
     end
   end,
   method x-axis-type(self, at :: AxisType) -> ChartWindow:
+    checked = validate-axis-type(at)
     cases(ChartWindow) self:
-      | chart-window(s, cfg) => chart-window(s, cfg.{ x-axis-type: at })
+      | chart-window(s, cfg) => chart-window(s, cfg.{ x-axis-type: checked })
     end
   end,
   method y-axis-type(self, at :: AxisType) -> ChartWindow:
+    checked = validate-axis-type(at)
     cases(ChartWindow) self:
-      | chart-window(s, cfg) => chart-window(s, cfg.{ y-axis-type: at })
+      | chart-window(s, cfg) => chart-window(s, cfg.{ y-axis-type: checked })
     end
   end,
   method z-axis-type(self, _at :: AxisType) -> ChartWindow:
@@ -1217,23 +1845,23 @@ sharing:
   end,
   method get-image(self) -> I.Image:
     cases(ChartWindow) self:
-      | chart-window(s, cfg) => render-window-image(s, cfg)
+      | chart-window(s, cfg) =>
+        req = build-chart-host-request(s, cfg)
+        bitmap-from-host-tuple(prim-host-chart-image(req))
     end
   end,
   method display(self) -> I.Image:
-    img = self.get-image()
-    _ = prim-host-render-image(img)
-    img
+    cases(ChartWindow) self:
+      | chart-window(s, cfg) =>
+        req = build-chart-host-request(s, cfg)
+        bitmap-from-host-tuple(prim-host-chart-display(req))
+    end
   end,
   method get-spec(self) -> String:
     cases(ChartWindow) self:
       | chart-window(s, cfg) =>
-        _ = if (cfg.width <= 0) or (cfg.height <= 0):
-          raise("render: width and height must be positive")
-        else:
-          nothing
-        end
-        "{\"title\":\"" + cfg.title + "\",\"width\":" + num-to-string(cfg.width) + ",\"height\":" + num-to-string(cfg.height) + ",\"series\":" + num-to-string(s.length()) + "}"
+        req = build-chart-host-request(s, cfg)
+        prim-host-chart-spec(req)
     end
   end
 end
@@ -1268,11 +1896,7 @@ fun scatter-plot-from-list(xs :: List<Number>, ys :: List<Number>) -> DataSeries
 end
 
 fun labeled-scatter-plot-from-list(lbls :: List<String>, xs :: List<Number>, ys :: List<Number>) -> DataSeries:
-  if (xs.length() <> ys.length()) or (xs.length() <> lbls.length()):
-    raise("labeled-scatter-plot: labels, xs, and ys should have the same length")
-  else:
-    data-series(sp-scatter(xs, ys, lbls, none), default-series-cfg)
-  end
+  scatter-plot-from-list(xs, ys).labels(lbls)
 end
 
 fun scatter-plot-3d-from-list(xs :: List<Number>, ys :: List<Number>, zs :: List<Number>) -> DataSeries:
@@ -1292,11 +1916,7 @@ fun labeled-scatter-plot-3d-from-list(lbls :: List<String>, xs :: List<Number>, 
 end
 
 fun image-scatter-plot-from-list(imgs :: List<I.Image>, xs :: List<Number>, ys :: List<Number>) -> DataSeries:
-  if (xs.length() <> ys.length()) or (xs.length() <> imgs.length()):
-    raise("image-scatter-plot: images, xs, and ys should have the same length")
-  else:
-    data-series(sp-scatter(xs, ys, xs.map(lam(_ :: Number) -> String: "" end), some(imgs)), default-series-cfg)
-  end
+  scatter-plot-from-list(xs, ys).image-labels(imgs)
 end
 
 fun line-plot-from-list(xs :: List<Number>, ys :: List<Number>) -> DataSeries:
@@ -1308,54 +1928,82 @@ fun line-plot-from-list(xs :: List<Number>, ys :: List<Number>) -> DataSeries:
 end
 
 fun labeled-line-plot-from-list(lbls :: List<String>, xs :: List<Number>, ys :: List<Number>) -> DataSeries:
-  if (xs.length() <> ys.length()) or (xs.length() <> lbls.length()):
-    raise("labeled-line-plot: labels, xs, and ys should have the same length")
-  else:
-    data-series(sp-line(xs, ys, lbls, none), default-series-cfg)
-  end
+  line-plot-from-list(xs, ys).labels(lbls)
 end
 
 fun image-line-plot-from-list(imgs :: List<I.Image>, xs :: List<Number>, ys :: List<Number>) -> DataSeries:
-  if (xs.length() <> ys.length()) or (xs.length() <> imgs.length()):
-    raise("image-line-plot: images, xs, and ys should have the same length")
-  else:
-    data-series(sp-line(xs, ys, xs.map(lam(_ :: Number) -> String: "" end), some(imgs)), default-series-cfg)
-  end
+  line-plot-from-list(xs, ys).image-labels(imgs)
 end
 
 fun function-plot-from-list(fn :: (Number -> Number)) -> DataSeries:
   data-series(sp-func(fn), default-series-cfg)
 end
 
-fun interval-chart-from-list(xs :: List<Number>, ys :: List<Number>, deltas :: List<Number>) -> DataSeries:
-  if (xs.length() <> ys.length()) or (xs.length() <> deltas.length()):
-    raise("interval-chart: xs, ys, and deltas should have the same length")
+fun labeled-interval-chart-from-list(
+  lbls :: List<String>,
+  xs :: List<Number>,
+  ys :: List<Number>,
+  deltas :: List<Number>
+) -> DataSeries:
+  if xs.length() <> ys.length():
+    raise("interval-chart: xs and ys should have the same length")
+  else if xs.length() <> deltas.length():
+    raise("interval-chart: deltas should have the same length as xs and ys")
+  else if xs.length() <> lbls.length():
+    raise("interval-chart: labels should have the same length as xs and ys")
+  else if xs.length() == 0:
+    raise("interval-chart: need at least one datum")
   else:
-    data-series(sp-interval(xs, ys, deltas, xs.map(lam(_ :: Number) -> String: "" end)), default-series-cfg)
+    data-series(
+      sp-interval(xs, ys, deltas, lbls, none),
+      default-series-cfg.{
+        color: some(C.red),
+        pointer-color: some(C.color(228, 147, 7, 1)),
+        point-size: 4,
+        linewidth: 0
+      }
+    )
   end
 end
 
-fun labeled-interval-chart-from-list(lbls :: List<String>, xs :: List<Number>, ys :: List<Number>, deltas :: List<Number>) -> DataSeries:
-  if (xs.length() <> ys.length()) or (xs.length() <> deltas.length()) or (xs.length() <> lbls.length()):
-    raise("labeled-interval-chart: labels, xs, ys, and deltas should have the same length")
-  else:
-    data-series(sp-interval(xs, ys, deltas, lbls), default-series-cfg)
-  end
+fun interval-chart-from-list(xs :: List<Number>, ys :: List<Number>, deltas :: List<Number>) -> DataSeries:
+  labeled-interval-chart-from-list(xs.map(lam(_ :: Number) -> String: "" end), xs, ys, deltas)
 end
 
 fun bar-chart-from-list(cats :: List<String>, vals :: List<Number>) -> DataSeries:
-  if cats.length() <> vals.length():
-    raise("bar-chart: categories and values should have the same length")
+  if vals.length() == 0:
+    raise("bar-chart: can't have empty data")
+  else if cats.length() <> vals.length():
+    raise("bar-chart: labels and values should have the same length")
   else:
-    data-series(sp-bar(cats, vals, none), default-series-cfg)
+    rat-vals = vals.map(num-exact)
+    rows = map2(
+      lam(c :: String, v :: Number) -> BarRow:
+        { label: c, value: v, image: none, annotation: none, intervals: empty, has-error-pair: false, error-pair: empty }
+      end,
+      cats,
+      rat-vals
+    )
+    data-series(sp-bar(rows), default-series-cfg.{ axisdata: some(prep-single-bar-axis(rat-vals)) })
   end
 end
 
 fun image-bar-chart-from-list(imgs :: List<I.Image>, cats :: List<String>, vals :: List<Number>) -> DataSeries:
-  if (cats.length() <> vals.length()) or (cats.length() <> imgs.length()):
-    raise("image-bar-chart: images, categories, and values should have the same length")
+  if vals.length() == 0:
+    raise("bar-chart: can't have empty data")
+  else if (cats.length() <> vals.length()) or (imgs.length() <> vals.length()):
+    raise("bar-chart: labels and values should have the same length")
   else:
-    data-series(sp-bar(cats, vals, some(imgs)), default-series-cfg)
+    rat-vals = vals.map(num-exact)
+    rows = map3(
+      lam(c :: String, v :: Number, im :: I.Image) -> BarRow:
+        { label: c, value: v, image: some(im), annotation: none, intervals: empty, has-error-pair: false, error-pair: empty }
+      end,
+      cats,
+      rat-vals,
+      imgs
+    )
+    data-series(sp-bar(rows), default-series-cfg.{ axisdata: some(prep-single-bar-axis(rat-vals)) })
   end
 end
 
@@ -1366,46 +2014,145 @@ fun freq-bar-chart-from-list(items :: List<String>) -> DataSeries:
   counts = for map(u :: String from unique-items):
     items.filter(lam(x :: String) -> Boolean: x == u end).length()
   end
-  data-series(sp-bar(unique-items, counts, none), default-series-cfg)
+  bar-chart-from-list(unique-items, counts)
 end
 
 fun grouped-bar-chart-from-list(cats :: List<String>, groups :: List<List<Number>>, legends :: List<String>) -> DataSeries:
-  if cats.length() <> groups.length():
-    raise("grouped-bar-chart: categories and groups should have the same length")
+  if groups.length() == 0:
+    raise("grouped-bar-chart: can't have empty data")
+  else if legends.length() == 0:
+    raise("grouped-bar-chart: can't have empty legends")
+  else if cats.length() <> groups.length():
+    raise("grouped-bar-chart: labels and values should have the same length")
+  else if groups.any(lam(g :: List<Number>) -> Boolean: g.length() <> legends.length() end):
+    raise("grouped-bar-chart: labels and legends should have the same length")
   else:
-    data-series(sp-multi-bar(cats, groups, legends, false), default-series-cfg.{ stacking: grouped })
+    rat-groups = groups.map(lam(g :: List<Number>) -> List<Number>: g.map(num-exact) end)
+    rows = map2(
+      lam(c :: String, g :: List<Number>) -> MultiBarRow:
+        {
+          label: c,
+          values: g,
+          has-annotations: false,
+          annotations: empty,
+          has-intervals: false,
+          intervals: empty,
+          has-error-pairs: false,
+          error-pairs: empty
+        }
+      end,
+      cats,
+      rat-groups
+    )
+    data-series(
+      sp-multi-bar(rows, legends),
+      default-series-cfg.{
+        stacking: grouped,
+        colors: some(default-multi-bar-colors),
+        axisdata: some(prep-multi-bar-axis(grouped, rat-groups))
+      }
+    )
   end
 end
 
 fun stacked-bar-chart-from-list(cats :: List<String>, groups :: List<List<Number>>, legends :: List<String>) -> DataSeries:
-  if cats.length() <> groups.length():
-    raise("stacked-bar-chart: categories and groups should have the same length")
+  if groups.length() == 0:
+    raise("stacked-bar-chart: can't have empty data")
+  else if legends.length() == 0:
+    raise("stacked-bar-chart: can't have empty legends")
+  else if cats.length() <> groups.length():
+    raise("stacked-bar-chart: labels and values should have the same length")
+  else if groups.any(lam(g :: List<Number>) -> Boolean: g.length() <> legends.length() end):
+    raise("stacked-bar-chart: labels and legends should have the same length")
   else:
-    data-series(sp-multi-bar(cats, groups, legends, true), default-series-cfg.{ stacking: absolute })
+    rat-groups = groups.map(lam(g :: List<Number>) -> List<Number>: g.map(num-exact) end)
+    rows = map2(
+      lam(c :: String, g :: List<Number>) -> MultiBarRow:
+        {
+          label: c,
+          values: g,
+          has-annotations: false,
+          annotations: empty,
+          has-intervals: false,
+          intervals: empty,
+          has-error-pairs: false,
+          error-pairs: empty
+        }
+      end,
+      cats,
+      rat-groups
+    )
+    data-series(
+      sp-multi-bar(rows, legends),
+      default-series-cfg.{
+        stacking: absolute,
+        colors: some(default-multi-bar-colors),
+        axisdata: some(prep-multi-bar-axis(absolute, rat-groups))
+      }
+    )
   end
 end
 
 fun pie-chart-from-list(cats :: List<String>, vals :: List<Number>) -> DataSeries:
-  if cats.length() <> vals.length():
+  if vals.any(lam(v :: Number) -> Boolean: v < 0 end):
+    raise("pie-chart: values must be non-negative")
+  else if cats.length() <> vals.length():
     raise("pie-chart: labels and values should have the same length")
+  else if cats.length() == 0:
+    raise("pie-chart: need at least one data")
   else:
-    data-series(sp-pie(cats, vals, cats.map(lam(_ :: String) -> Number: 0 end), none), default-series-cfg)
+    rows = map2(
+      lam(c :: String, v :: Number) -> PieRow:
+        { label: c, value: v, offset: 0, image: none }
+      end,
+      cats,
+      vals
+    )
+    data-series(sp-pie(rows), default-series-cfg)
   end
 end
 
 fun exploding-pie-chart-from-list(cats :: List<String>, vals :: List<Number>, offsets :: List<Number>) -> DataSeries:
-  if (cats.length() <> vals.length()) or (cats.length() <> offsets.length()):
-    raise("exploding-pie-chart: labels, values, and offsets should have the same length")
+  if vals.any(lam(v :: Number) -> Boolean: v < 0 end):
+    raise("exploding-pie-chart: values must be non-negative")
+  else if cats.length() <> vals.length():
+    raise("exploding-pie-chart: labels and values should have the same length")
+  else if cats.length() <> offsets.length():
+    raise("exploding-pie-chart: labels and offsets should have the same length")
+  else if cats.length() == 0:
+    raise("exploding-pie-chart: need at least one data")
+  else if offsets.any(lam(o :: Number) -> Boolean: (o < 0) or (o > 1) end):
+    raise("exploding-pie-chart: offset must be between 0 and 1")
   else:
-    data-series(sp-pie(cats, vals, offsets, none), default-series-cfg)
+    rows = map3(
+      lam(c :: String, v :: Number, o :: Number) -> PieRow:
+        { label: c, value: v, offset: o, image: none }
+      end,
+      cats,
+      vals,
+      offsets
+    )
+    data-series(sp-pie(rows), default-series-cfg)
   end
 end
 
 fun image-pie-chart-from-list(imgs :: List<I.Image>, cats :: List<String>, vals :: List<Number>) -> DataSeries:
-  if (cats.length() <> vals.length()) or (cats.length() <> imgs.length()):
-    raise("image-pie-chart: images, labels, and values should have the same length")
+  if vals.any(lam(v :: Number) -> Boolean: v < 0 end):
+    raise("pie-chart: values must be non-negative")
+  else if (cats.length() <> vals.length()) or (cats.length() <> imgs.length()):
+    raise("pie-chart: labels and values should have the same length")
+  else if cats.length() == 0:
+    raise("pie-chart: need at least one data")
   else:
-    data-series(sp-pie(cats, vals, cats.map(lam(_ :: String) -> Number: 0 end), some(imgs)), default-series-cfg)
+    rows = map3(
+      lam(c :: String, v :: Number, im :: I.Image) -> PieRow:
+        { label: c, value: v, offset: 0, image: some(im) }
+      end,
+      cats,
+      vals,
+      imgs
+    )
+    data-series(sp-pie(rows), default-series-cfg)
   end
 end
 
@@ -1429,51 +2176,54 @@ fun image-histogram-from-list(imgs :: List<I.Image>, vals :: List<Number>) -> Da
   end
 end
 
-fun box-plot-from-list(samples :: List<List<Number>>) -> DataSeries:
-  cats = for map(i :: Number from range(0, samples.length())):
-    "Box " + num-to-string(i + 1)
-  end
-  data-series(sp-box(cats, samples), default-series-cfg)
-end
-
 fun labeled-box-plot-from-list(cats :: List<String>, samples :: List<List<Number>>) -> DataSeries:
   if cats.length() <> samples.length():
-    raise("labeled-box-plot: labels and samples should have the same length")
+    raise("labeled-box-plot: labels and values should have the same length")
+  else if cats.length() == 0:
+    raise("labeled-box-plot: expect at least one box")
+  else if samples.any(lam(s :: List<Number>) -> Boolean: s.length() <= 1 end):
+    raise("labeled-box-plot: the list length should be at least 2")
   else:
     data-series(sp-box(cats, samples), default-series-cfg)
   end
 end
 
+fun box-plot-from-list(samples :: List<List<Number>>) -> DataSeries:
+  cats = for map(i :: Number from range(0, samples.length())):
+    "Box " + num-to-string(i + 1)
+  end
+  labeled-box-plot-from-list(cats, samples)
+end
+
 fun dot-chart-from-list(cats :: List<String>) -> DataSeries:
-  data-series(sp-cat-dot(cats, none), default-series-cfg)
+  if cats.length() == 0:
+    raise("dot-chart: can't have empty data")
+  else:
+    data-series(sp-cat-dot(cats, cats.map(lam(_ :: String) -> String: "" end), none), default-series-cfg)
+  end
 end
 
 fun image-dot-chart-from-list(imgs :: List<I.Image>, cats :: List<String>) -> DataSeries:
-  if imgs.length() <> cats.length():
-    raise("image-dot-chart: images and categories should have the same length")
-  else:
-    data-series(sp-cat-dot(cats, some(imgs)), default-series-cfg)
-  end
+  dot-chart-from-list(cats).image-labels(imgs)
 end
 
 fun num-dot-chart-from-list(vals :: List<Number>) -> DataSeries:
-  data-series(sp-num-dot(vals, vals.map(lam(_ :: Number) -> String: "" end), none), default-series-cfg)
+  if vals.length() == 0:
+    raise("num-dot-chart: can't have empty data")
+  else:
+    data-series(
+      sp-num-dot(vals, vals.map(lam(_ :: Number) -> String: "" end), none),
+      default-series-cfg.{ point-size: 8 }
+    )
+  end
 end
 
 fun labeled-num-dot-chart-from-list(lbls :: List<String>, vals :: List<Number>) -> DataSeries:
-  if lbls.length() <> vals.length():
-    raise("labeled-num-dot-chart: labels and values should have the same length")
-  else:
-    data-series(sp-num-dot(vals, lbls, none), default-series-cfg)
-  end
+  num-dot-chart-from-list(vals).labels(lbls)
 end
 
 fun image-num-dot-chart-from-list(imgs :: List<I.Image>, vals :: List<Number>) -> DataSeries:
-  if imgs.length() <> vals.length():
-    raise("image-num-dot-chart: images and values should have the same length")
-  else:
-    data-series(sp-num-dot(vals, vals.map(lam(_ :: Number) -> String: "" end), some(imgs)), default-series-cfg)
-  end
+  num-dot-chart-from-list(vals).image-labels(imgs)
 end
 
 from-list = {
@@ -1546,4 +2296,13 @@ fun histogram-table<K, R>(
 ) -> I.Image:
   vals = tab.column(col)
   render-chart(histogram-from-list(vals)).x-axis(to-string(col)).get-image()
+end
+
+_ = block:
+  var cw-hk = { "__pyret_chart_preview__"; lam(w :: ChartWindow) -> I.Image: w.get-image() end }
+  var ds-hk = { "__pyret_series_preview__"; lam(s :: DataSeries) -> I.Image: render-chart(s).get-image() end }
+  lam():
+    cw-hk := cw-hk
+    ds-hk := ds-hk
+  end
 end
