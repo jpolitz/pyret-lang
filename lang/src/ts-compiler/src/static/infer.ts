@@ -4016,6 +4016,10 @@ function inferProgramWithSessionAttempt(
         out.push(mk);
       }
     }
+    if (meta.name === 'Array' && !seen.has('sort-nums')) {
+      seen.add('sort-nums');
+      out.push('sort-nums');
+    }
     return out;
   }
 
@@ -9998,7 +10002,7 @@ function inferProgramWithSessionAttempt(
         for (const tEntry of scope.types.values()) {
           if (tEntry.kind === 'adt') {
             const m = adts[tEntry.adtId];
-            if (m && m.methods.has(field)) {
+            if (m && (m.methods.has(field) || (m.name === 'Array' && field === 'sort-nums'))) {
               matchedMethodAdts.add(tEntry.adtId);
             }
           }
@@ -10303,6 +10307,72 @@ function inferProgramWithSessionAttempt(
               ty: ityArrow([], targetListTy),
             };
           }
+        }
+      }
+
+      if (meta.name === 'Array' && field === 'sort-nums' && dObj.args.length === 1) {
+        const arraysMod = compiledTroveModules.get('arrays');
+        const troveArrType = arraysMod?.types.get('Array');
+        const sortRef = arraysMod?.values.get('array-sort-nums');
+        if (
+          troveArrType &&
+          troveArrType.kind === 'adt' &&
+          troveArrType.adtId === dObj.adtId &&
+          sortRef &&
+          sortRef.kind === 'def'
+        ) {
+          if (explicitTyArgs && explicitTyArgs.length > 0) {
+            throw new StaticTypeError(`Method 'sort-nums' does not take type arguments`, loc);
+          }
+          unify(dObj.args[0].ty, ityNum, loc);
+          const targetArrTy = makeAdtITy(dObj.adtId, [ityNum]);
+          const coercedObj: IExpr = { tag: 'iascribe', expr: objIr, targetTy: targetArrTy, loc };
+          const { iexpr: fnIr } = inferGlobalRefExpr(sortRef, level, loc);
+          if (callArgs !== undefined) {
+            if (callArgs.length !== 1) {
+              throw new StaticTypeError(`Method 'sort-nums' expects 1 argument, got ${callArgs.length}`, loc);
+            }
+            const { iexpr: ascRaw, ty: ascTy } = inferExpr(callArgs[0], ctx, scope, level, ityBool);
+            constrainSub(ascTy, ityBool, callArgs[0].l);
+            const ascIr: IExpr = { tag: 'iascribe', expr: ascRaw, targetTy: ityBool, loc: callArgs[0].l };
+            return {
+              iexpr: {
+                tag: 'iapp',
+                fn: fnIr,
+                fnParamTys: [targetArrTy, ityBool],
+                fnRetTy: targetArrTy,
+                args: [coercedObj, ascIr],
+                loc,
+              },
+              ty: targetArrTy,
+            };
+          }
+          return {
+            iexpr: {
+              tag: 'ilet',
+              ty: targetArrTy,
+              val: coercedObj,
+              body: {
+                tag: 'ilam',
+                params: [ityBool],
+                retTy: targetArrTy,
+                body: {
+                  tag: 'iapp',
+                  fn: fnIr,
+                  fnParamTys: [targetArrTy, ityBool],
+                  fnRetTy: targetArrTy,
+                  args: [
+                    { tag: 'ibvar', idx: 1, ty: targetArrTy, loc },
+                    { tag: 'ibvar', idx: 0, ty: ityBool, loc },
+                  ],
+                  loc,
+                },
+                loc,
+              },
+              loc,
+            },
+            ty: ityArrow([ityBool], targetArrTy),
+          };
         }
       }
 

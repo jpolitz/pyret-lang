@@ -679,6 +679,27 @@ const POSITIVE_CASES = [
       'g1(1, table: a row: 99 end, "b").row-n(0)["b"] + g2(1, [raw-row: {"b"; 5}], table: a row: 99 end, "b")',
     ].join('\n'),
   ],
+  [
+    'arrays-sort-nums-rough-rat-and-bound',
+    [
+      'use context starter2024',
+      'ra = [raw-array: ~3.5, 1/3, 2, ~-1.25]',
+      '_ = raw-array-sort-nums(ra, true)',
+      'a = [array: 9, 1/2, ~2.5, 1]',
+      'sorter = a.sort-nums',
+      '_ = sorter(false)',
+      'fun sort-unann(x): x.sort-nums(true) end',
+      'b = sort-unann([array: 4, 2, 3])',
+      '{ raw-array-get(ra, 1); a.get-now(0); b.get-now(0) }',
+    ].join('\n'),
+  ],
+  [
+    'arrays-build-invalid-len-raises',
+    [
+      'use context starter2024',
+      'raw-array-build(lam(x :: Number) -> Number: x end, 4294967296)',
+    ].join('\n'),
+  ],
 ];
 
 const NEGATIVE_STATIC_CASES = [
@@ -868,6 +889,22 @@ const NEGATIVE_STATIC_CASES = [
       'end',
       'picker.pick<"a", { b :: String }>(table: a, b row: 73, "ok" end, "a")',
     ].join('\n'),
+  ],
+  [
+    'arrays-raw-sort-nums-non-num',
+    'use context starter2024\nraw-array-sort-nums([raw-array: "b", "a"], true)',
+  ],
+  [
+    'arrays-array-sort-nums-non-num',
+    'use context starter2024\narray-sort-nums([array: "b", "a"], true)',
+  ],
+  [
+    'arrays-method-sort-nums-non-num',
+    'use context starter2024\n[array: "b", "a"].sort-nums(true)',
+  ],
+  [
+    'arrays-user-shadowed-data-array-no-sort-nums',
+    'use context starter2024\ndata Array<A>:\n  | my-arr(x :: A)\nend\nmy-arr(1).sort-nums(true)',
   ],
 ];
 

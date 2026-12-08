@@ -5,14 +5,6 @@ include option
 include lists
 import valueskeleton as VS
 
-fun any-to-num-arr(x :: Any) -> Number:
-  if is-number(x):
-    str-parse-num(to-string(x))
-  else:
-    raise("sort-nums: expected Number elements")
-  end
-end
-
 fun raw-array-to-list<A>(arr :: RawArray<A>) -> List<A>:
   len = raw-array-length(arr)
   fun loop(i :: Number, acc :: List<A>) -> List<A>:
@@ -47,12 +39,19 @@ fun raw-array-from-list<A>(l :: List<A>) -> RawArray<A>:
   end
 end
 
+fun raise-invalid-array-len<A>(fn-name :: String, len :: Number) -> RawArray<A>:
+  if not(num-is-integer(len)) or num-is-roughnum(len):
+    raise(fn-name + ": expected an exact integer length (NumInteger)")
+  else if len < 0:
+    raise(fn-name + ": length cannot be negative (NumNonNegative)")
+  else:
+    raise(fn-name + ": length is larger than maximum array length")
+  end
+end
+
 fun raw-array-build<A>(f :: (Number -> A), len :: Number) -> RawArray<A>:
-  if (not(num-is-integer(len)) or num-is-roughnum(len)) or (len < 0) or (len >= 4294967296):
-    block:
-      _ = raw-array-of(0, len)
-      [raw-array: ]
-    end
+  if (not(num-is-integer(len)) or num-is-roughnum(len)) or (len < 0) or (len >= 50000000):
+    raise-invalid-array-len("raw-array-build", len)
   else if len == 0:
     [raw-array: ]
   else:
@@ -75,11 +74,8 @@ fun raw-array-build<A>(f :: (Number -> A), len :: Number) -> RawArray<A>:
 end
 
 fun raw-array-build-opt<A>(f :: (Number -> Option<A>), len :: Number) -> RawArray<A>:
-  if (not(num-is-integer(len)) or num-is-roughnum(len)) or (len < 0) or (len >= 4294967296):
-    block:
-      _ = raw-array-of(0, len)
-      [raw-array: ]
-    end
+  if (not(num-is-integer(len)) or num-is-roughnum(len)) or (len < 0) or (len >= 50000000):
+    raise-invalid-array-len("raw-array-build-opt", len)
   else:
     block:
       fun loop(i :: Number, revAcc :: List<A>) -> List<A>:
@@ -144,12 +140,12 @@ fun merge-keyed-pairs<A>(l1 :: List<{Number; Number; A}>, l2 :: List<{Number; Nu
         | empty => l1
         | link(h2, t2) =>
           take1 =
-            if h1.{0} == h2.{0}:
-              h1.{1} <= h2.{1}
-            else if asc:
-              h1.{0} < h2.{0}
+            if h1.{0} < h2.{0}:
+              asc
+            else if h1.{0} > h2.{0}:
+              not(asc)
             else:
-              h1.{0} > h2.{0}
+              h1.{1} <= h2.{1}
             end
           if take1:
             link(h1, merge-keyed-pairs(t1, l2, asc))
@@ -202,10 +198,10 @@ fun raw-array-sort-by<A>(arr :: RawArray<A>, key :: (A -> Number), asc :: Boolea
   raw-array-from-list(sorted.map(lam(p :: {Number; Number; A}) -> A: p.{2} end))
 end
 
-fun raw-array-sort-nums<A>(arr :: RawArray<A>, asc :: Boolean) -> RawArray<A>:
-  sorted = raw-array-sort-by(arr, lam(x :: A) -> Number: any-to-num-arr(x) end, asc)
+fun raw-array-sort-nums(arr :: RawArray<Number>, asc :: Boolean) -> RawArray<Number>:
+  sorted = raw-array-sort-by(arr, lam(x :: Number) -> Number: x end, asc)
   len = raw-array-length(sorted)
-  fun write-back(i :: Number) -> RawArray<A>:
+  fun write-back(i :: Number) -> RawArray<Number>:
     if i >= len:
       arr
     else:
@@ -253,12 +249,6 @@ sharing:
   end,
   method duplicate(self) -> Array<A>:
     array-arr(raw-array-duplicate(self.arr))
-  end,
-  method sort-nums(self, asc :: Boolean) -> Array<A>:
-    block:
-      raw-array-sort-nums(self.arr, asc)
-      self
-    end
   end,
   method sort-by(self, key :: (A -> Number), asc :: Boolean) -> Array<A>:
     array-arr(raw-array-sort-by(self.arr, key, asc))
@@ -319,8 +309,11 @@ fun array-duplicate<A>(arr :: Array<A>) -> Array<A>:
   arr.duplicate()
 end
 
-fun array-sort-nums<A>(arr :: Array<A>, asc :: Boolean) -> Array<A>:
-  arr.sort-nums(asc)
+fun array-sort-nums(arr :: Array<Number>, asc :: Boolean) -> Array<Number>:
+  block:
+    raw-array-sort-nums(arr.arr, asc)
+    arr
+  end
 end
 
 fun array-sort-by<A>(arr :: Array<A>, key :: (A -> Number), asc :: Boolean) -> Array<A>:
