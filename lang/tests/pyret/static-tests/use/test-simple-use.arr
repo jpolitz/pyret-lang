@@ -1,4 +1,4 @@
-use context static-pyret
+use context global
 include lists
 
 check:

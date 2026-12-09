@@ -371,6 +371,7 @@ export function fetchCsvSourceSync(
         const fetched: string = cp.execFileSync(process.execPath, ['-e', script, target], {
           encoding: 'utf8',
           maxBuffer: 32 * 1024 * 1024,
+          stdio: ['ignore', 'pipe', 'pipe'],
         });
         registeredCsvResources.set(target, fetched);
         return fetched;

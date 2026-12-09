@@ -1,4 +1,13 @@
-provide *
-provide-types *
+provide from I:
+  *,
+  type *,
+  data *
+end
+provide from C:
+  *,
+  type *,
+  data *
+end
 
-include image
+import image as I
+import color as C

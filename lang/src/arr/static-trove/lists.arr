@@ -893,7 +893,7 @@ fun num-random(max :: Number) -> Number:
     raise("num-random: expected positive number, got " + to-string(max))
   else:
     block:
-      when not(_rng-seeded):
+      when not(_rng-seeded) block:
         _rng-seeded := true
         _rng-state := num-modulo(num-abs(prim-time-now()) + 1, 2147483647)
       end

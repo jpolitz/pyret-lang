@@ -77,20 +77,21 @@ fun check-random-removes(n :: Number, set-constructor :: { make :: (List<Number>
   result == expect
 end
 
+type SetMaker = {
+  make :: (List<Number> -> Set<Number>),
+  make0 :: ( -> Set<Number>),
+  make1 :: (Number -> Set<Number>),
+  make2 :: (Number, Number -> Set<Number>),
+  make3 :: (Number, Number, Number -> Set<Number>),
+  make4 :: (Number, Number, Number, Number -> Set<Number>),
+  make5 :: (Number, Number, Number, Number, Number -> Set<Number>)
+}
+
 check:
   fun canonicalize(s :: Set<Number>):
     s.to-list().sort()
   end
   c = canonicalize
-  type SetMaker = {
-    make :: (List<Number> -> Set<Number>),
-    make0 :: ( -> Set<Number>),
-    make1 :: (Number -> Set<Number>),
-    make2 :: (Number, Number -> Set<Number>),
-    make3 :: (Number, Number, Number -> Set<Number>),
-    make4 :: (Number, Number, Number, Number -> Set<Number>),
-    make5 :: (Number, Number, Number, Number, Number -> Set<Number>)
-  }
   fun test-constructor(s :: SetMaker) block:
     [s: 1, 2, 3].member(2) is true
     [s: 1, 2, 3].member(4) is false
@@ -128,15 +129,6 @@ check "Different constructors should work well together":
     s.to-list().sort()
   end
   c = canonicalize
-  type SetMaker = {
-    make :: (List<Number> -> Set<Number>),
-    make0 :: ( -> Set<Number>),
-    make1 :: (Number -> Set<Number>),
-    make2 :: (Number, Number -> Set<Number>),
-    make3 :: (Number, Number, Number -> Set<Number>),
-    make4 :: (Number, Number, Number, Number -> Set<Number>),
-    make5 :: (Number, Number, Number, Number, Number -> Set<Number>)
-  }
   fun test-constructor(s-a :: SetMaker, s-b :: SetMaker) block:
     [s-a: 1, 2].union([s-b: 2, 3]) is [s-a: 1, 2, 3]
     [s-a: 1, 2].union([s-b: 4]) is [s-a: 1, 2, 4]

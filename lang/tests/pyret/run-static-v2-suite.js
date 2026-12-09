@@ -26,6 +26,7 @@ const VALID_STATUSES = new Set([
   'unchanged',
   'adapted',
   'helper-module',
+  'ported-js',
   'skipped',
 ]);
 
@@ -171,7 +172,7 @@ function stripUseHeader(src) {
 }
 
 function hasValidStaticHeader(src) {
-  return /^use\s+(?:context\s+(?:static-pyret|starter2024|essentials2020)|language\s+static-pyret)\b/.test(src);
+  return /^use\s+(?:context\s+(?:static-pyret|starter2024|essentials2020|global)|language\s+static-pyret)\b/.test(src);
 }
 
 function loadPauseSchedule(spec) {
@@ -281,7 +282,7 @@ function verifyManifestAndFiles(SP) {
     );
   }
 
-  const tallied = { unchanged: 0, adapted: 0, 'helper-module': 0, skipped: 0 };
+  const tallied = { unchanged: 0, adapted: 0, 'helper-module': 0, 'ported-js': 0, skipped: 0 };
   for (const rel of origFiles) {
     const entry = manifest.files[rel];
     if (!entry || !VALID_STATUSES.has(entry.status) || typeof entry.tag !== 'string' || !entry.tag) {
@@ -427,7 +428,7 @@ async function main() {
   console.log(
     `Verified 108/108 static-tests manifest & zero-comment hygiene: ` +
       `unchanged=${tallied.unchanged}, adapted=${tallied.adapted}, ` +
-      `helper-module=${tallied['helper-module']}, skipped=${tallied.skipped}`
+      `helper-module=${tallied['helper-module']}, ported-js=${tallied['ported-js']}, skipped=${tallied.skipped}`
   );
 
   if (verifyOnly) {
@@ -458,6 +459,8 @@ async function main() {
   let skippedFiles = 0;
   let syncAssertions = 0;
 
+  const { runPortedSuite } = require(path.join(LANG_DIR, 'tests/static-v2/phase11-ported-compiler-suites-test.js'));
+
   try {
     for (const rel of origFiles) {
       if (filterSubstr && !rel.includes(filterSubstr)) continue;
@@ -465,6 +468,21 @@ async function main() {
       if (entry.status === 'skipped') {
         skippedFiles++;
         console.log(`SKIP [${entry.tag}]  ${rel}`);
+        continue;
+      }
+      if (entry.status === 'ported-js') {
+        try {
+          const portedRes = await runPortedSuite(rel);
+          const cnt = Number(portedRes && portedRes.passed ? portedRes.passed : 0);
+          executedFiles++;
+          syncAssertions += cnt;
+          const chkNote = cnt > 0 ? ` [${cnt} checks]` : '';
+          console.log(`PASS (${entry.status.padEnd(13)})  ${rel}${chkNote} (js-harness)`);
+        } catch (err) {
+          const msg = err && err.message ? err.message : String(err);
+          failures.push({ rel, mode: 'ported-js', reason: msg });
+          console.log(`FAIL (${entry.status}) [ported-js]  ${rel}`);
+        }
         continue;
       }
 

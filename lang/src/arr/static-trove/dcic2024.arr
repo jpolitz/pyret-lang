@@ -1,15 +1,27 @@
-provide *
-provide-types *
+provide from _Ess: * hiding (E), type *, data * end
+provide from _Tbls: *, type *, data * end
+provide from _Ch: *, type *, data * end
+provide from _Consts: * hiding (PI, E), type *, data * end
+provide:
+  *,
+  type *,
+  data *
+end
 
-include essentials2024
-include tables
-include charts
+import essentials2024 as _Ess
+import tables as _Tbls
+import charts as _Ch
+import constants as _Consts
+include from _Ess: *, type *, data * end
+include from _Tbls: *, type *, data * end
+include from _Ch: *, type *, data * end
+include from _Consts: * hiding (PI, E), type *, data * end
 import statistics as S
 import sets as ST
 
-E :: Number = ~2.718281828459045
+shadow E :: Number = ~2.718281828459045
 
-fun get-row<R>(t :: Table<{ | R }>, index :: Number) -> Row<{ | R }>:
+fun get-row<R>(t :: Table<{ | R }>, shadow index :: Number) -> Row<{ | R }>:
   t.row-n(index)
 end
 

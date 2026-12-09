@@ -359,12 +359,12 @@ const PHASE8_CASES = [
     [
       "use context static-pyret",
       "var trace = \"\"",
-      "fun step(lbl :: String, v :: Number) -> Number:",
+      "fun step(lbl :: String, v :: Number) -> Number block:",
       "  _ = to-string(v)",
       "  trace := trace + lbl",
       "  v",
       "end",
-      "fun fail-step(lbl :: String) -> Number:",
+      "fun fail-step(lbl :: String) -> Number block:",
       "  _ = to-string(lbl)",
       "  trace := trace + lbl",
       "  1 / 0",
@@ -416,13 +416,13 @@ const PHASE8_CASES = [
       "  outer-res = prim-try-catch(",
       "    lam() -> String:",
       "      inner-res = prim-try-catch(",
-      "        lam() -> Number:",
+      "        lam() -> Number block:",
       "          state := state + string-length(to-string(seed * 111))",
       "          raise({ \"boom\"; state })",
       "        end,",
       "        block:",
       "          _ = to-repr(seed)",
-      "          lam(tag :: String, payload :: Any) -> Number:",
+      "          lam(tag :: String, payload :: Any) -> Number block:",
       "            state := (state * 10) + string-length(to-string(tag))",
       "            raise(tag + \":\" + to-string(payload))",
       "          end",
@@ -430,7 +430,7 @@ const PHASE8_CASES = [
       "      )",
       "      to-string(inner-res)",
       "    end,",
-      "    lam(tag2 :: String, payload2 :: Any) -> String:",
+      "    lam(tag2 :: String, payload2 :: Any) -> String block:",
       "      state := state + 1",
       "      tag2 + \"|\" + to-string(payload2)",
       "    end",
@@ -445,7 +445,7 @@ const PHASE8_CASES = [
     [
       "use context static-pyret",
       "var seq-log = \"\"",
-      "fun mark(tag :: String, n :: Number) -> Number:",
+      "fun mark(tag :: String, n :: Number) -> Number block:",
       "  _ = to-repr(n)",
       "  seq-log := seq-log + tag",
       "  n",
@@ -505,9 +505,10 @@ const PHASE8_CASES = [
       "        narrow2(n, step-flat(n))",
       "      end",
       "      delta = cases (Wide) w:",
-      "        | wide6(a, b, c, d, e, f) =>",
+      "        | wide6(a, b, c, d, e, f) => block:",
       "          bumps := bumps + 1",
       "          (a + f) - c",
+      "        end",
       "        | narrow2(x, y) =>",
       "          _ = to-string(x)",
       "          x + y",
@@ -771,6 +772,229 @@ async function testCrossModuleFlatAndBoidsSpeedGate() {
   return `ok(${elapsed.toFixed(1)}ms)`;
 }
 
+async function testScalarEqNoGasLivePruningAndModulo(wasm) {
+  const scalarEqSrc = [
+    'use context static-pyret',
+    'fun post-uvar-num(x, y):',
+    '  eq = (x == y)',
+    '  neq = (x <> y)',
+    '  _ = x + 0',
+    '  _ = y + 0',
+    '  eq and not(neq)',
+    'end',
+    'fun post-uvar-bool(x, y):',
+    '  eq = (x == y)',
+    '  neq = (x <> y)',
+    '  _ = x and true',
+    '  _ = y or false',
+    '  { eq; neq }',
+    'end',
+    'fun eq-nothing(a :: Nothing, b :: Nothing):',
+    '  { a == b; a <> b }',
+    'end',
+    '{ post-uvar-num(12, 12); post-uvar-num(12, 13); post-uvar-bool(true, false); eq-nothing(nothing, nothing) }',
+  ].join('\n');
+  const cEq = SP.compileStatic(scalarEqSrc, { uri: 'scalar-eq.arr', checks: 'none', checkMode: false });
+  assert.equal(cEq.leafJs.includes('equal-always'), false, 'Scalar == / <> must not emit equal-always');
+  assert.equal(SP.checkDagWasm(cEq.dag, wasm).ok, true);
+  const rEq = SP.evalStaticProgramSync(cEq.ir);
+  assert.equal(rEq.outcome.status, 'val');
+  assert.equal(rEq.outcome.value.elems[0].val, true);
+  assert.equal(rEq.outcome.value.elems[1].val, false);
+  assert.equal(rEq.outcome.value.elems[2].elems[0].val, false);
+  assert.equal(rEq.outcome.value.elems[2].elems[1].val, true);
+  assert.equal(rEq.outcome.value.elems[3].elems[0].val, true);
+  assert.equal(rEq.outcome.value.elems[3].elems[1].val, false);
+
+  const roughBoth = SP.evalStaticStringSync('use context static-pyret\n~1.5 == ~1.5\n', { checks: 'none', checkMode: false });
+  assert.equal(roughBoth.outcome.status, 'dyn-err');
+  assert.equal(roughBoth.outcome.err, 'equality-failure');
+  assert.equal(roughBoth.errorMessage.includes('Roughnums cannot be compared for equality'), true);
+
+  const roughMix = SP.evalStaticStringSync('use context static-pyret\n~1.5 == 1.5\n', { checks: 'none', checkMode: false });
+  assert.equal(roughMix.outcome.status, 'dyn-err');
+  assert.equal(roughMix.outcome.err, 'equality-failure');
+  assert.equal(roughMix.errorMessage.includes('Roughnums cannot be compared for equality'), true);
+
+  const modRes = SP.evalStaticStringSync(
+    [
+      'use context static-pyret',
+      '{ num-modulo(7, 3); num-modulo(-7, 3); num-modulo(7, -3); num-modulo(-7, -3); num-modulo(-6, -3); num-modulo(100000000000000000007, 10) }',
+    ].join('\n'),
+    { checks: 'none', checkMode: false }
+  );
+  assert.equal(modRes.outcome.status, 'val');
+  const mElems = modRes.outcome.value.elems.map((e) => e.val.num);
+  assert.deepEqual(mElems, [1n, 2n, -2n, -1n, 0n, 7n]);
+
+  const noGasSrc = [
+    'use context static-pyret',
+    'fun sum-inner(n :: Number) -> Number:',
+    '  fun loop(i :: Number, acc :: Number) -> Number:',
+    '    if i > n: acc',
+    '    else: loop(i + 1, acc + i)',
+    '    end',
+    '  end',
+    '  loop(1, 0)',
+    'end',
+    'fun caller(k :: Number) -> Number:',
+    '  sum-inner(k) + sum-inner(10)',
+    'end',
+    'fun deep-nontail(n :: Number) -> Number:',
+    '  if n <= 0: 0',
+    '  else:',
+    '    d1 = n + 1',
+    '    d2 = d1 + 2',
+    '    d3 = d2 + 3',
+    '    d4 = d3 + 4',
+    '    1 + deep-nontail(n - 1)',
+    '  end',
+    'end',
+    '{ caller(100); deep-nontail(2500) }',
+  ].join('\n');
+  const cNoGas = SP.compileStatic(noGasSrc, { uri: 'no-gas-opt.arr', noGas: true, checks: 'none', checkMode: false });
+  assert.equal(cNoGas.leafJs.includes('--$rt.gas'), false, 'noGas build must omit gas decrements');
+  const defMatches = cNoGas.leafJs.match(/function \$def\d+_e\(/g) || [];
+  assert.equal(defMatches.length, 1, 'Only deep-nontail should remain a state machine; sum-inner and caller must be flat');
+  const rNoGasSync = SP.evalStaticProgramSync(cNoGas.ir, { maxDepth: 16 });
+  assert.equal(rNoGasSync.outcome.status, 'val');
+  assert.deepEqual(
+    rNoGasSync.outcome.value.elems.map((e) => e.val.num),
+    [5105n, 2500n]
+  );
+  const rNoGasAsync = await SP.evalStaticProgramAsync(cNoGas.ir, { maxDepth: 16 });
+  assert.equal(SP.outcomesMatch(rNoGasSync.outcome, rNoGasAsync.outcome), true);
+
+  const livePruneSrc = [
+    'use context static-pyret',
+    'fun many-dead-locals(x :: Number) -> Number:',
+    '  t1 = x + 1',
+    '  t2 = t1 + 2',
+    '  t3 = t2 + 3',
+    '  t4 = t3 + 4',
+    '  t5 = t4 + 5',
+    '  t6 = t5 + 6',
+    '  t7 = t6 + 7',
+    '  t8 = t7 + 8',
+    '  keep = x * 10',
+    '  s = to-string(t8)',
+    '  keep + string-length(s)',
+    'end',
+    'many-dead-locals(5)',
+  ].join('\n');
+  const cLive = SP.compileStatic(livePruneSrc, { uri: 'live-prune.arr', checks: 'none', checkMode: false });
+  const awaitArgs = Array.from(cLive.leafJs.matchAll(/awaitThen\([^,]+,\s*[^,]+,\s*\d+,\s*(\[[^\]]*\]|null)/g)).map((m) => m[1]);
+  assert.equal(awaitArgs.length >= 1, true);
+  for (const arrLit of awaitArgs) {
+    const slotCount = arrLit === 'null' ? 0 : arrLit.split(',').length;
+    assert.equal(slotCount <= 2, true, `Expected pruned $saved to hold <= 2 live vars, got ${arrLit}`);
+  }
+  await verifyCaseAcrossAllPauseSchedules('live-prune-schedules', livePruneSrc, wasm);
+}
+
+async function testInternedLocsAndTempInlining(wasm) {
+  const locSrc = [
+    'use context static-pyret',
+    'fun inner-boom(x :: Number) -> Number:',
+    '  s = to-string(x)',
+    '  if x > 0: raise("kaboom-" + s)',
+    '  else: x',
+    '  end',
+    'end',
+    'fun mid-call(y :: Number) -> Number:',
+    '  1 + inner-boom(y + 1)',
+    'end',
+    'fun outer-call(z :: Number) -> Number:',
+    '  mid-call(z * 2)',
+    'end',
+    'outer-call(3)',
+  ].join('\n');
+  const cLoc = SP.compileStatic(locSrc, { uri: '/virtual/loc-intern-check.arr', checks: 'none', checkMode: false });
+  assert.equal(cLoc.leafJs.includes('$rt.regLocs('), true);
+  assert.equal(cLoc.leafJs.includes('"/virtual/loc-intern-check.arr:'), false);
+  const rtSync = SP.createRuntime();
+  const entrySync = SP.instantiateProgram(cLoc.js, rtSync);
+  let errSync = null;
+  try {
+    rtSync.runSync(entrySync);
+  } catch (e) {
+    errSync = e;
+  }
+  assert.notEqual(errSync, null);
+  assert.equal(String(errSync.value || errSync.message).includes('kaboom-7'), true);
+  assert.equal(String(errSync.loc).includes('/virtual/loc-intern-check.arr:4:'), true);
+  assert.equal(Array.isArray(errSync.pyretStack) && errSync.pyretStack.some((s) => s.includes('/virtual/loc-intern-check.arr:9:')), true);
+  assert.equal(Array.isArray(errSync.pyretStack) && errSync.pyretStack.some((s) => s.includes('/virtual/loc-intern-check.arr:12:')), true);
+
+  const rtAsync = SP.createRuntime();
+  const entryAsync = SP.instantiateProgram(cLoc.js, rtAsync);
+  let errAsync = null;
+  try {
+    await rtAsync.runAsync(entryAsync, { gasPerSlice: 2 });
+  } catch (e) {
+    errAsync = e;
+  }
+  assert.notEqual(errAsync, null);
+  assert.equal(String(errAsync.value || errAsync.message).includes('kaboom-7'), true);
+  assert.equal(String(errAsync.loc).includes('/virtual/loc-intern-check.arr:4:'), true);
+  assert.equal(Array.isArray(errAsync.pyretStack) && errAsync.pyretStack.some((s) => s.includes('/virtual/loc-intern-check.arr:9:')), true);
+  assert.equal(Array.isArray(errAsync.pyretStack) && errAsync.pyretStack.some((s) => s.includes('/virtual/loc-intern-check.arr:12:')), true);
+
+  const inlineHazardSrc = [
+    'use context static-pyret',
+    'data Quad:',
+    '  | quad(a :: Number, b :: Number, c :: Number, d :: Number)',
+    'end',
+    'fun pick-second(q :: Quad) -> Number:',
+    '  cases (Quad) q:',
+    '    | quad(_, b, _, _) => b + 10',
+    '  end',
+    'end',
+    'fun swap-loop(n :: Number, a :: Number, b :: Number) -> Number:',
+    '  if n <= 0: (a * 100) + b',
+    '  else: swap-loop(n - 1, b, a)',
+    '  end',
+    'end',
+    'fun sum-thunks(ts :: List<( -> Number)>, acc :: Number) -> Number:',
+    '  cases (List<( -> Number)>) ts:',
+    '    | empty => acc',
+    '    | link(f, r) => sum-thunks(r, acc + f())',
+    '  end',
+    'end',
+    'fun make-thunks(i :: Number, acc :: List<( -> Number)>) -> List<( -> Number)>:',
+    '  if i <= 0: acc',
+    '  else: make-thunks(i - 1, link(lam(): i end, acc))',
+    '  end',
+    'end',
+    'fun ref-order-check() -> Number:',
+    '  var box = 10',
+    '  bump = lam():',
+    '    box := box + 50',
+    '  end',
+    '  snap = box',
+    '  _ = bump()',
+    '  (snap * 1000) + box',
+    'end',
+    '{ pick-second(quad(1, 2, 3, 4)); swap-loop(3, 7, 9); sum-thunks(make-thunks(4, empty), 0); ref-order-check() }',
+  ].join('\n');
+  const cHaz = SP.compileStatic(inlineHazardSrc, { uri: 'inline-hazards.arr', checks: 'none', checkMode: false });
+  const pickIdxMatch = cHaz.leafJs.match(/\$defs\[(\d+)\]\.\$name = "pick-second"/);
+  assert.notEqual(pickIdxMatch, null);
+  const pickFnRe = new RegExp(`function \\$def${pickIdxMatch[1]}\\(l0\\) \\{[\\s\\S]*?\\n\\}`);
+  const pickMatch = cHaz.leafJs.match(pickFnRe);
+  assert.notEqual(pickMatch, null);
+  assert.equal(pickMatch[0].includes('.f0'), false);
+  assert.equal(pickMatch[0].includes('.f2'), false);
+  assert.equal(pickMatch[0].includes('.f3'), false);
+  await verifyCaseAcrossAllPauseSchedules('inline-hazards-schedules', inlineHazardSrc, wasm);
+  const rHaz = SP.evalStaticProgramSync(cHaz.ir);
+  assert.equal(rHaz.outcome.status, 'val');
+  assert.deepEqual(
+    rHaz.outcome.value.elems.map((e) => e.val.num),
+    [12n, 907n, 10n, 10060n]
+  );
+}
+
 async function main() {
   const wasm = await SP.initLeanWasm();
   for (const [name, src] of PHASE8_CASES) {
@@ -778,6 +1002,8 @@ async function main() {
   }
   await testDeepSelfTailAndCancellation();
   const boidsGate = await testCrossModuleFlatAndBoidsSpeedGate();
+  await testScalarEqNoGasLivePruningAndModulo(wasm);
+  await testInternedLocsAndTempInlining(wasm);
   console.log(
     `PHASE8_SUITE_OK: cases=${PHASE8_CASES.length} schedules=${ALL_SCHEDULES.length + 3} deep_tail=ok boids=${boidsGate}`
   );

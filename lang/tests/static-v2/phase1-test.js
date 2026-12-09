@@ -40,7 +40,7 @@ const POSITIVE_CASES = [
   ['top-level-mutual-even-odd', 'use context static-pyret\nfun is-ev(n :: Number) -> Boolean:\n  if n == 0: true else: is-od(n - 1) end\nend\nfun is-od(n :: Number) -> Boolean:\n  if n == 0: false else: is-ev(n - 1) end\nend\nis-ev(18) and is-od(17)'],
   ['local-mutual-closure', 'block:\n  offset = 100\n  fun ping(n :: Number) -> Number:\n    if n <= 0: offset else: pong(n - 1) + 1 end\n  end\n  fun pong(n :: Number) -> Number:\n    if n <= 0: offset else: ping(n - 1) + 2 end\n  end\n  ping(5)\nend'],
   ['explicit-letrec', 'letrec f = lam(n :: Number) -> Number: if n == 0: 1 else: g(n - 1) * 2 end end, g = lam(n :: Number) -> Number: if n == 0: 3 else: f(n - 1) + 1 end end: f(4) end'],
-  ['type-alias-union-arrow', 'block:\n  type NumOrStr = Union<Number, String>\n  type Mapper = (Number -> NumOrStr)\n  m :: Mapper = lam(x): if x > 0: x else: "non-pos" end end\n  to-string(m(-3))\nend'],
+  ['type-alias-union-arrow', 'type NumOrStr = Union<Number, String>\ntype Mapper = (Number -> NumOrStr)\nm :: Mapper = lam(x): if x > 0: x else: "non-pos" end end\nto-string(m(-3))'],
   ['num-abs-max-min-sqr', 'num-abs(-7/2) + num-max(3, 9) + num-min(4, 2) + num-sqr(5)'],
   ['num-sqrt-exact-and-rough', 'num-to-string(num-sqrt(9/4)) + ":" + to-string(num-is-roughnum(num-sqrt(2)))'],
   ['num-trig-zero-identities', 'num-sin(0) + num-cos(0) + num-tan(0) + num-asin(0) + num-acos(1) + num-atan(0) + num-exp(0) + num-log(1)'],

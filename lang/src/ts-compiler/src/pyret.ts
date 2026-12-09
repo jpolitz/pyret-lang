@@ -170,6 +170,7 @@ export async function main(args: string[]): Promise<number> {
     const staticCliBase = {
       urlFileMode: (hasExplicitUrlMode ? urlFileModeStr : 'local-if-present') as 'all-remote' | 'all-local' | 'local-if-present',
       compiledDir: r.has('compiled-dir') ? compiledDir : undefined,
+      compiledReadOnlyDirs: r.has('compiled-read-only-dir') ? r.get('compiled-read-only-dir') : undefined,
       checks: r.has('checks') ? r.get('checks') : undefined,
       checkAll: r.has('check-all'),
       checkMode: !(r.has('no-check-mode') || r.has('library')),

@@ -18,23 +18,23 @@ const POSITIVE_6WAY_CASES = [
   ],
   [
     'forward-binding-initialized-ok',
-    'block:\n  fun read-later() -> Number: later + 2 end\n  later = 40\n  read-later()\nend',
+    'block:\n  fun read-later() -> Number: later + 2 end\n  rec later = 40\n  read-later()\nend',
   ],
   [
     'forward-binding-premature-read-uninitialized-err',
-    'block:\n  fun read-early() -> Number: later end\n  bad = read-early()\n  later = 10\n  bad\nend',
+    'block:\n  fun read-early() -> Number: later end\n  rec bad = read-early()\n  rec later = 10\n  bad\nend',
   ],
   [
     'adt-ref-fields-bang-update-and-equality',
-    'block:\n  data Box<A>:\n    | box(ref v :: A)\n  end\n  b1 = box(5)\n  b2 = box(5)\n  v0 = b1!v\n  _ = b1!{ v: 10 }\n  v1 = ref-get(b1.v)\n  _ = ref-set(b1.v, 20)\n  rc = { x: 7 }\n  {v0; v1; b1!v; b1 == b1; not(b1 == b2); equal-now(b1, box(20)); is-ref(b1.v); rc!x}\nend',
+    'data Box<A>:\n  | box(ref v :: A)\nend\nb1 = box(5)\nb2 = box(5)\nv0 = b1!v\n_ = b1!{ v: 10 }\nv1 = ref-get(b1.v)\n_ = ref-set(b1.v, 20)\nrc = { x: 7 }\n{v0; v1; b1!v; b1 == b1; not(b1 == b2); equal-now(b1, box(20)); is-ref(b1.v); rc!x}',
   ],
   [
     'adt-multi-ref-cases-pattern',
-    'block:\n  data MultiBox:\n    | mbox(ref v1 :: String, ref v2 :: Number, imm :: Boolean)\n  end\n  m = mbox("init", 1, true)\n  _ = m!{ v1: "updated", v2: 99 }\n  cases (MultiBox) m:\n    | mbox(ref s, ref n, flag) => {s; n; flag; m.imm; m!imm}\n  end\nend',
+    'data MultiBox:\n  | mbox(ref v1 :: String, ref v2 :: Number, imm :: Boolean)\nend\nm = mbox("init", 1, true)\n_ = m!{ v1: "updated", v2: 99 }\ncases (MultiBox) m:\n  | mbox(ref s, ref n, flag) => {s; n; flag; m.imm; m!imm}\nend',
   ],
   [
     'cyclic-ref-equal-now-and-torepr',
-    'block:\n  data Node:\n    | rnode(ref link-ref :: Any)\n  end\n  b = rnode("seed")\n  _ = ref-set(b.link-ref, b.link-ref)\n  c = rnode("seed")\n  _ = ref-set(c.link-ref, c.link-ref)\n  {to-repr(rnode(5)); to-repr(b); equal-now(b, c); not(b == c)}\nend',
+    'data Node:\n  | rnode(ref link-ref :: Any)\nend\nb = rnode("seed")\n_ = ref-set(b.link-ref, b.link-ref)\nc = rnode("seed")\n_ = ref-set(c.link-ref, c.link-ref)\n{to-repr(rnode(5)); to-repr(b); equal-now(b, c); not(b == c)}',
   ],
   [
     'raw-array-primitives-and-canonical-val',
@@ -198,6 +198,14 @@ const POSITIVE_6WAY_CASES = [
 
 const NEGATIVE_STATIC_CASES = [
   [
+    'image-color-rejects-non-color-non-string',
+    'import image as I\nI.circle(10, "solid", 42)',
+  ],
+  [
+    'starter2024-image-color-rejects-boolean',
+    'use context starter2024\nrectangle(20, 30, "outline", true)',
+  ],
+  [
     'value-restriction-mutable-var-empty-list',
     'block:\n  var xs = empty\n  xs := [list: 1]\n  xs := [list: "bad"]\n  xs\nend',
   ],
@@ -211,7 +219,7 @@ const NEGATIVE_STATIC_CASES = [
   ],
   [
     'adt-ref-field-invariance-rejected',
-    'block:\n  data Box<A>:\n    | box(ref v :: A)\n  end\n  b1 :: Box<"a"> = box("a")\n  b2 :: Box<String> = b1\n  b2\nend',
+    'data Box<A>:\n  | box(ref v :: A)\nend\nb1 :: Box<"a"> = box("a")\nb2 :: Box<String> = b1\nb2',
   ],
   [
     'mutable-string-dict-invariance-rejected',
@@ -227,19 +235,19 @@ const NEGATIVE_STATIC_CASES = [
   ],
   [
     'update-non-ref-adt-field-rejected',
-    'block:\n  data Pair:\n    | pair(ref a :: Number, b :: Number)\n  end\n  p = pair(1, 2)\n  p!{ b: 3 }\nend',
+    'data Pair:\n  | pair(ref a :: Number, b :: Number)\nend\np = pair(1, 2)\np!{ b: 3 }',
   ],
   [
     'record-extend-on-adt-rejected',
-    'block:\n  data Box:\n    | box(ref v :: Number)\n  end\n  b = box(1)\n  b.{ v: 2 }\nend',
+    'data Box:\n  | box(ref v :: Number)\nend\nb = box(1)\nb.{ v: 2 }',
   ],
   [
     'cases-missing-ref-keyword-on-ref-field',
-    'block:\n  data Box:\n    | box(ref v :: Number)\n  end\n  cases (Box) box(1):\n    | box(x) => x\n  end\nend',
+    'data Box:\n  | box(ref v :: Number)\nend\ncases (Box) box(1):\n  | box(x) => x\nend',
   ],
   [
     'cases-spurious-ref-keyword-on-imm-field',
-    'block:\n  data Box:\n    | box(v :: Number)\n  end\n  cases (Box) box(1):\n    | box(ref x) => x\n  end\nend',
+    'data Box:\n  | box(v :: Number)\nend\ncases (Box) box(1):\n  | box(ref x) => x\nend',
   ],
   [
     'reactor-on-tick-state-mismatch',
@@ -275,7 +283,7 @@ const NEGATIVE_STATIC_CASES = [
   ],
   [
     'rt-fix-blank-adt-field-bare-method-smuggle',
-    'block:\n  data Box:\n    | mk-box(x)\n  end\n  b = mk-box(method(self :: { a :: Number }) -> Number: self.a end)\n  cases (Box) b:\n    | mk-box(_) => 1\n  end\nend',
+    'data Box:\n  | mk-box(x)\nend\nb = mk-box(method(self :: { a :: Number }) -> Number: self.a end)\ncases (Box) b:\n  | mk-box(_) => 1\nend',
   ],
   [
     'rt2-w2-bare-method-in-var-ref',

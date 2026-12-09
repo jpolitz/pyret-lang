@@ -1,15 +1,105 @@
-provide *
-provide-types *
+provide from _IS:
+  color-named,
+  name-to-color,
+  point,
+  x-center,
+  y-middle,
+  is-transparency,
+  type Color,
+  type Point,
+  type Point2D,
+  type XPlace,
+  type YPlace,
+  type FillMode,
+  type FontFamily,
+  type FontStyle,
+  type FontWeight,
+  data Point,
+  data XPlace,
+  data YPlace,
+  data FillMode,
+  data FontFamily,
+  data FontStyle,
+  data FontWeight
+end
+provide:
+  * hiding (
+    PI-IMG,
+    deg-to-rad,
+    coerce-color,
+    normalize-mode,
+    normalize-xplace,
+    normalize-yplace,
+    normalize-font-family,
+    normalize-font-style,
+    normalize-font-weight,
+    is-Image,
+    is-img-empty,
+    is-img-ellipse,
+    is-img-wedge,
+    is-img-rect,
+    is-img-polygon,
+    is-img-line,
+    is-img-text,
+    is-img-overlay,
+    is-img-rotate,
+    is-img-scale,
+    is-img-crop,
+    is-img-frame,
+    is-img-pinhole,
+    is-img-bitmap,
+    img-empty,
+    img-ellipse,
+    img-wedge,
+    img-rect,
+    img-polygon,
+    img-line,
+    img-text,
+    img-overlay,
+    img-rotate,
+    img-scale,
+    img-crop,
+    img-frame,
+    img-pinhole,
+    image-raw-width,
+    image-raw-height,
+    has-alpha-baseline,
+    check-non-neg,
+    bbox-of-pts,
+    shift-pts,
+    wedge-raw-vertices,
+    num-is-zero-any,
+    is-circle-ellipse,
+    image-vertices,
+    build-poly-with-comp,
+    build-poly-from-raw-pts,
+    point-to-xy,
+    make-triangle-image,
+    triangle-angle-from-sides,
+    int-gcd,
+    make-regular-polygon-image,
+    anchor-x-raw,
+    anchor-y-raw,
+    make-overlay-image,
+    canonicalize-angle,
+    pack-color-int,
+    unpack-color-int,
+    raster-pixels-for-image
+  ),
+  type *
+end
 
 include lists
 include option
-include image-structs
+include either
+import image-structs as _IS
+include from _IS: *, type *, data * end
 import arrays as A
 import equality as EQ
 import valueskeleton as VS
 import js-file("image-lib") as IL
 
-type ImageColor = Any
+type ImageColor = Union<Color, String>
 type ImageMode = Union<FillMode, Union<String, Number>>
 type ImageXPlace = Union<XPlace, String>
 type ImageYPlace = Union<YPlace, String>
@@ -95,10 +185,8 @@ end
 fun coerce-color(c :: ImageColor) -> Color:
   if is-Color(c):
     c
-  else if is-string(c):
-    color-named(c)
   else:
-    raise("Expected a Color or color name string, got " + to-repr(c))
+    color-named(c)
   end
 end
 

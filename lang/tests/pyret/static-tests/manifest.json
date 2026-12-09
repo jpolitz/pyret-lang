@@ -4,7 +4,8 @@
     "unchanged": 36,
     "adapted": 28,
     "helper-module": 25,
-    "skipped": 19
+    "ported-js": 10,
+    "skipped": 9
   },
   "files": {
     "data1.arr": {
@@ -188,8 +189,8 @@
       "tag": "upstream-body-unchanged"
     },
     "test-compile-errors.arr": {
-      "status": "skipped",
-      "tag": "legacy-arr-compiler-internals"
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
     },
     "test-compile-lib.arr": {
       "status": "skipped",
@@ -228,8 +229,8 @@
       "tag": "datatype-and-equals-annotations"
     },
     "test-error-rendering.arr": {
-      "status": "skipped",
-      "tag": "legacy-arr-compiler-internals"
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
     },
     "test-errors.arr": {
       "status": "adapted",
@@ -280,8 +281,8 @@
       "tag": "unbound-id-omitted"
     },
     "test-include.arr": {
-      "status": "skipped",
-      "tag": "legacy-arr-compiler-internals"
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
     },
     "test-json.arr": {
       "status": "adapted",
@@ -316,8 +317,8 @@
       "tag": "upstream-body-unchanged"
     },
     "test-modules.arr": {
-      "status": "skipped",
-      "tag": "legacy-arr-compiler-internals"
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
     },
     "test-npm-import.arr": {
       "status": "unchanged",
@@ -332,12 +333,12 @@
       "tag": "container-type-annotations"
     },
     "test-parse-errors.arr": {
-      "status": "skipped",
-      "tag": "legacy-arr-compiler-internals"
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
     },
     "test-parse.arr": {
-      "status": "skipped",
-      "tag": "legacy-arr-compiler-internals"
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
     },
     "test-path.arr": {
       "status": "unchanged",
@@ -348,16 +349,16 @@
       "tag": "datatype-method-annotations"
     },
     "test-pprint.arr": {
-      "status": "skipped",
-      "tag": "legacy-arr-compiler-internals"
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
     },
     "test-reactor.arr": {
       "status": "adapted",
       "tag": "parse-pyret-omitted"
     },
     "test-rec.arr": {
-      "status": "skipped",
-      "tag": "legacy-arr-compiler-internals"
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
     },
     "test-record-concat.arr": {
       "status": "skipped",
@@ -372,8 +373,8 @@
       "tag": "parametric-boxes-and-static-errors-omitted"
     },
     "test-repl.arr": {
-      "status": "skipped",
-      "tag": "legacy-arr-compiler-internals"
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
     },
     "test-roughnum.arr": {
       "status": "unchanged",
@@ -424,8 +425,8 @@
       "tag": "parse-pyret-and-static-errors-omitted"
     },
     "test-well-formed.arr": {
-      "status": "skipped",
-      "tag": "legacy-arr-compiler-internals"
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
     },
     "test-within.arr": {
       "status": "adapted",

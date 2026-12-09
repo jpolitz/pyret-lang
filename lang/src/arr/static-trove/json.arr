@@ -1,10 +1,19 @@
-provide *
-provide-types *
+provide from _JS:
+  *,
+  type *,
+  data *
+end
+provide:
+  *,
+  type *,
+  data *
+end
 
 import lists as L
 import arrays as A
 import string-dict as SD
-include json-structs
+import json-structs as _JS
+include from _JS: *, type *, data * end
 
 fun json-is-ws(ch :: String) -> Boolean:
   (ch == " ") or (ch == "\t") or (ch == "\n") or (ch == "\r")

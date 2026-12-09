@@ -48,7 +48,7 @@ fun draw-inequality(points :: L.List<Number>, f :: (Number -> Boolean), msg-img 
       strip)
   end
 
-  fun draw-shade(rProject :: (Number -> Number), c :: Any) -> Image:
+  fun draw-shade(rProject :: (Number -> Number), c :: ImageColor) -> Image:
     range-by(0, STRIP-WIDTH, 2).foldl(lam(p, img):
         shadow color = if f(rProject(p)): c else: F.make-color(0, 0, 0, 0) end
         beside(img, rectangle(2, 15, "solid", color))

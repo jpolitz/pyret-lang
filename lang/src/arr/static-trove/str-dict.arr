@@ -1,5 +1,17 @@
 provide *
 provide-types *
+provide from _SD:
+  is-string-dict,
+  is-mutable-string-dict,
+  dict-each,
+  dict-each-loop,
+  map-keys,
+  map-keys-now,
+  fold-keys,
+  fold-keys-now,
+  each-key,
+  each-key-now
+end
 
 import lists as L
 import string-dict as _SD

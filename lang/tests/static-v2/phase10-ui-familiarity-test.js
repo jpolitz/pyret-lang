@@ -10,7 +10,7 @@ async function main() {
     'use context static-pyret',
     'include image',
     'include chart',
-    'data Point:',
+    'data Pt2D:',
     '  | pt(px :: Number, py :: Number)',
     'end',
     'p = pt(10, 20)',
@@ -62,8 +62,8 @@ async function main() {
     'top:"top-2"',
   ]);
 
-  const ptAdt = rt.adts.find((a) => a && a.name === 'Point' && a.variants[0] && a.variants[0].name === 'pt');
-  assert.ok(ptAdt, 'Expected Point ADT metadata in rt.adts');
+  const ptAdt = rt.adts.find((a) => a && a.name === 'Pt2D' && a.variants[0] && a.variants[0].name === 'pt');
+  assert.ok(ptAdt, 'Expected Pt2D ADT metadata in rt.adts');
   assert.deepEqual(ptAdt.variants[0].fields, ['px', 'py']);
 
   const summary = SP.extractCheckResultsFromRuntime(rt, 'text');

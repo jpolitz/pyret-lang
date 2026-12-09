@@ -10,6 +10,9 @@ export type { UrlFileMode };
 
 export interface ModuleResolverOptions {
   readonly baseDir?: string;
+  readonly projectDir?: string;
+  readonly compiledDir?: string;
+  readonly compiledReadOnlyDirs?: readonly string[];
   readonly urlFileMode?: UrlFileMode;
   readonly modules?: Readonly<Record<string, string>>;
   readonly resources?: Readonly<Record<string, string>>;
@@ -39,7 +42,85 @@ export type ResolvedModuleSpec =
       readonly builtinJsName?: string;
     };
 
-const STATIC_CACHE_VERSION = 'static-v2-p12-awaitable-ffi-5';
+const STATIC_CACHE_VERSION = 'static-v2-p12-awaitable-ffi-20';
+
+const registeredLogicalRoots = new Map<string, string>();
+
+function computeLogicalUri(realPath: string): string | undefined {
+  if (!isNodeRuntime() || registeredLogicalRoots.size === 0) return undefined;
+  const pathMod = require('path');
+  let bestRoot = '';
+  let bestPrefix = '';
+  for (const [rootDir, uriPrefix] of registeredLogicalRoots) {
+    const rel = pathMod.relative(rootDir, realPath);
+    if (rel !== '' && rel !== '..' && !rel.startsWith('..' + pathMod.sep) && !pathMod.isAbsolute(rel)) {
+      if (rootDir.length > bestRoot.length) {
+        bestRoot = rootDir;
+        bestPrefix = `${uriPrefix}/${rel.split(pathMod.sep).join('/')}`;
+      }
+    }
+  }
+  return bestPrefix || undefined;
+}
+
+function logicalArtifactBaseName(logicalUri: string, fileName: string): string {
+  return `${fileName}-${sha256(logicalUri)}`;
+}
+
+function tryLoadLogicalReadOnlyArtifact(
+  readOnlyDirs: readonly string[] | undefined,
+  logicalUri: string,
+  fileName: string,
+  fallbackBaseDir: string
+): ResolvedModuleSpec | undefined {
+  if (!readOnlyDirs || readOnlyDirs.length === 0 || !isNodeRuntime()) return undefined;
+  const fsMod = require('fs');
+  const pathMod = require('path');
+  const baseKey = logicalArtifactBaseName(logicalUri, fileName);
+  for (const dir of readOnlyDirs) {
+    if (!dir) continue;
+    const staticFile = pathMod.join(dir, `${baseKey}-static.js`);
+    const modFile = pathMod.join(dir, `${baseKey}-module.js`);
+    try {
+      if (fsMod.existsSync(staticFile) && fsMod.existsSync(modFile)) {
+        const raw = JSON.parse(fsMod.readFileSync(modFile, 'utf8'));
+        if (raw && raw.uri === logicalUri && typeof raw.source === 'string') {
+          return {
+            kind: 'user',
+            canonicalKey: logicalUri,
+            baseDir: fallbackBaseDir,
+            uri: logicalUri,
+            source: raw.source,
+          };
+        }
+      }
+    } catch (_e) {}
+  }
+  return undefined;
+}
+
+function saveLogicalModuleArtifact(
+  compiledDir: string | undefined,
+  logicalUri: string,
+  fileName: string,
+  source: string
+): void {
+  if (!compiledDir || !isNodeRuntime()) return;
+  const fsMod = require('fs');
+  const pathMod = require('path');
+  try {
+    fsMod.mkdirSync(compiledDir, { recursive: true });
+    const baseKey = logicalArtifactBaseName(logicalUri, fileName);
+    const payload = JSON.stringify({
+      version: STATIC_CACHE_VERSION,
+      uri: logicalUri,
+      sha256: sha256(source),
+      source,
+    });
+    fsMod.writeFileSync(pathMod.join(compiledDir, `${baseKey}-static.js`), payload, 'utf8');
+    fsMod.writeFileSync(pathMod.join(compiledDir, `${baseKey}-module.js`), payload, 'utf8');
+  } catch (_e) {}
+}
 
 function isNodeRuntime(): boolean {
   return typeof process !== 'undefined' && Boolean(process.versions && process.versions.node);
@@ -104,6 +185,7 @@ function fetchUrlTextSync(targetUrl: string, loc: Loc): string {
     return cp.execFileSync(process.execPath, ['-e', script, targetUrl], {
       encoding: 'utf8',
       maxBuffer: 32 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (e: any) {
     const detail = e && e.stderr ? String(e.stderr).trim() : e && e.message ? String(e.message) : String(e);
@@ -122,6 +204,30 @@ function tryReadLocalModule(
     try {
       if (fsMod.existsSync(cand) && fsMod.statSync(cand).isFile()) {
         const real = fsMod.realpathSync(cand);
+        const logicalUri = computeLogicalUri(real);
+        if (logicalUri !== undefined) {
+          const baseName = pathMod.basename(real);
+          const roHit = tryLoadLogicalReadOnlyArtifact(
+            opts?.compiledReadOnlyDirs,
+            logicalUri,
+            baseName,
+            pathMod.dirname(real)
+          );
+          if (roHit) {
+            return roHit;
+          }
+          const src: string = fsMod.readFileSync(real, 'utf8');
+          saveLogicalModuleArtifact(opts?.compiledDir, logicalUri, baseName, src);
+          opts?.onResolvedLocalPath?.(real);
+          return {
+            kind: 'user',
+            canonicalKey: logicalUri,
+            baseDir: pathMod.dirname(real),
+            uri: logicalUri,
+            source: src,
+            localPath: real,
+          };
+        }
         const src: string = fsMod.readFileSync(real, 'utf8');
         opts?.onResolvedLocalPath?.(real);
         return {
@@ -227,6 +333,11 @@ export function resolveModuleImport(
       let cur = pathMod.resolve(effDir);
       while (true) {
         const pkgDir = pathMod.join(cur, 'node_modules', pkgName);
+        try {
+          if (fsMod.existsSync(pkgDir) && fsMod.statSync(pkgDir).isDirectory()) {
+            registeredLogicalRoots.set(fsMod.realpathSync(pkgDir), `npm://${pkgName}`);
+          }
+        } catch (_e) {}
         if (relArg) {
           cands.push(pathMod.join(pkgDir, relArg));
           if (!relArg.endsWith('.arr')) {
@@ -268,6 +379,14 @@ export function resolveModuleImport(
     const virt = tryResolveVirtualModule([args[0] ?? '', shortName], effDir, opts);
     if (virt) return virt;
     throw new StaticCompileError('module-load-error', `Unsupported ${kind} import '${args.join(', ')}'`, loc);
+  }
+
+  if (kind === 'project-path') {
+    if (args.length !== 1) {
+      throw new StaticCompileError('module-load-error', 'project-path(...) import expects 1 path argument', loc);
+    }
+    const projDir = opts?.projectDir ?? (isNodeRuntime() ? process.cwd() : effDir);
+    return resolveModuleImport(new A.SSpecialImport(loc, 'file', args), projDir, opts, loc);
   }
 
   if (kind === 'file') {
@@ -539,6 +658,7 @@ export function checkStaticModeGate(
         m === 'essentials2020' ||
         m === 'essentials2021' ||
         m === 'empty-context' ||
+        m === 'global' ||
         isStaticTroveModule(m)
       ) {
         return;

@@ -44,6 +44,7 @@ const cpoStaticUiMain = path.resolve(__dirname, '..', 'web', 'js', 'cpo-static-m
 const amdModules = {
   'pyret-base/js/pyret-tokenizer': 'src/js/base/pyret-tokenizer.js',
   'pyret-base/js/static-pyret-parser': 'build/ts-compiler/js/static-pyret-parser.js',
+  'pyret-base/js/static-lezer-parser': 'src/js/static/static-lezer-parser.js',
   'pyret-base/js/pyret-parser': 'build/ts-compiler/js/pyret-parser.js',
   'pyret-base/js/js-numbers': 'src/js/base/js-numbers.js',
   'pyret-base/js/type-util': 'src/js/base/type-util.js',

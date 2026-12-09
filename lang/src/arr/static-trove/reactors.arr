@@ -1,10 +1,19 @@
-provide *
-provide-types *
+provide from _RE:
+  *,
+  type *,
+  data *
+end
+provide:
+  *,
+  type *,
+  data *
+end
 
 include option
 include lists
 include tables
-include reactor-events
+import reactor-events as _RE
+include from _RE: *, type *, data * end
 import image as I
 import valueskeleton as VS
 import js-file("reactor-lib") as RL
@@ -62,7 +71,7 @@ sharing:
     cases (Reactor<W>) self:
       | reactor-impl(w, _, _, toDrawOpt, _, _, _, _, _, _, _, _) =>
         cases (Option<(W -> I.Image)>) toDrawOpt:
-          | none => I.text(to-repr(w), 16, I.black)
+          | none => I.text(to-repr(w), 16, "black")
           | some(drawFn) => drawFn(w)
         end
     end

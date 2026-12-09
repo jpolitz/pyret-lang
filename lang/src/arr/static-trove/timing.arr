@@ -1,11 +1,12 @@
-provide *
-provide-types *
-
-fun _timing-now() -> Number:
-  prim-time-now()
+provide:
+  time-only,
+  time-value
+end
+provide from _Prel:
+  time-now
 end
 
-shadow time-now = _timing-now
+import prelude as _Prel
 
 fun time-only<T>(f :: ( -> T)) -> Number:
   start = prim-time-now()

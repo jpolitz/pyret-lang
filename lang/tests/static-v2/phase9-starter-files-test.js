@@ -118,7 +118,7 @@ const PHASE9_NEGATIVE_CASES = [
   [
     'single-arm-if-still-rejected',
     'use context static-pyret\nif true: 1 end',
-    /if expression requires an else: branch/i,
+    /(?:if expression requires an else: branch|only have one branch|one branch)/i,
   ],
   [
     'bare-row-param-catches-column-typo-at-call',

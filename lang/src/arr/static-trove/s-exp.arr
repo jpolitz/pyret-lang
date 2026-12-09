@@ -1,8 +1,17 @@
-provide *
-provide-types *
+provide from _SS:
+  *,
+  type *,
+  data *
+end
+provide:
+  *,
+  type *,
+  data *
+end
 
 include lists
-include s-exp-structs
+import s-exp-structs as _SS
+include from _SS: *, type *, data * end
 
 fun sexp-is-ws(ch :: String) -> Boolean:
   (ch == " ") or (ch == "\t") or (ch == "\n") or (ch == "\r")

@@ -2306,7 +2306,7 @@ end
 _ = block:
   var cw-hk = { "__pyret_chart_preview__"; lam(w :: ChartWindow) -> I.Image: w.get-image() end }
   var ds-hk = { "__pyret_series_preview__"; lam(s :: DataSeries) -> I.Image: render-chart(s).get-image() end }
-  lam():
+  lam() block:
     cw-hk := cw-hk
     ds-hk := ds-hk
   end

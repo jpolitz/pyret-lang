@@ -440,7 +440,14 @@
       numEqual: function(a, b) {
         if (typeof a === 'number' && typeof b === 'number') return a === b;
         if (jsnums.isRoughnum(a) || jsnums.isRoughnum(b)) {
-          throw new StaticPyretError('equality-failure', 'Roughnums cannot be compared for equality');
+          throw new StaticPyretError(
+            'equality-failure',
+            'Roughnums cannot be compared for equality (' +
+              String(a) +
+              ' and ' +
+              String(b) +
+              "). Consider using 'is-roughly' or 'within' instead."
+          );
         }
         return Boolean(jsnums.equals(a, b, errbacks));
       },
@@ -2172,8 +2179,8 @@
     );
     const nodeFs = isNodeEnv ? require('fs') : null;
     const nodePath = isNodeEnv ? require('path') : null;
-    const dynNodeRequire = (isNodeEnv && typeof module !== 'undefined' && module.require)
-      ? module.require.bind(module)
+    const dynNodeRequire = isNodeEnv
+      ? ((typeof module !== 'undefined' && module.require) ? module.require.bind(module) : require)
       : null;
 
     function getNodeCanvasLib() {
@@ -2460,6 +2467,11 @@
         return normalizeNum(jsnums.expt(n, p, errbacks));
       },
       'num-modulo': function(n, m) {
+        if (typeof n === 'number' && typeof m === 'number' && Number.isInteger(n) && Number.isInteger(m) && m !== 0) {
+          const r = n % m;
+          if (r === 0) return 0;
+          return (m < 0 ? (r < 0 ? r : r + m) : (r < 0 ? r + m : r)) || 0;
+        }
         requireInt(n, 'num-modulo');
         requireInt(m, 'num-modulo');
         return normalizeNum(jsnums.modulo(n, m, errbacks));
@@ -3140,39 +3152,103 @@
       );
     }
 
-    function appendPyretStackLoc(err, loc) {
+    const locTables = [];
+    function regLocs(files, packed) {
+      const id = (locTables.length + 1) * 524288;
+      locTables.push({ files: files, packed: packed, spans: null });
+      return id;
+    }
+
+    function resolveLoc(loc) {
+      if (!loc) return '';
+      if (typeof loc === 'string') return loc;
+      if (typeof loc === 'number' && loc > 0) {
+        let tIdx;
+        let sIdx;
+        if (loc < 1073741824) {
+          tIdx = (loc >>> 19) - 1;
+          sIdx = loc & 524287;
+        } else {
+          sIdx = loc % 524288;
+          tIdx = ((loc - sIdx) / 524288) - 1;
+        }
+        const entry = locTables[tIdx];
+        if (!entry) return '';
+        if (entry.spans === null) {
+          entry.spans = entry.packed ? entry.packed.split(';') : [];
+        }
+        const raw = entry.spans[sIdx];
+        if (!raw) return '';
+        const at = raw.indexOf('@');
+        if (at < 0) {
+          return (entry.files[0] || '') + ':' + raw;
+        }
+        const fIdx = Number(raw.slice(0, at));
+        return (entry.files[fIdx] || '') + ':' + raw.slice(at + 1);
+      }
+      return String(loc);
+    }
+
+    const MAX_PYRET_STACK = 2048;
+
+    function appendPyretStackLoc(err, rawLoc) {
+      const loc = resolveLoc(rawLoc);
       if (!err || typeof err !== 'object' || !loc) return;
       if (!err.loc) err.loc = loc;
       if (!Array.isArray(err.pyretStack)) {
         err.pyretStack = [loc];
         return;
       }
-      if (err.pyretStack.length < 32 && err.pyretStack[err.pyretStack.length - 1] !== loc) {
+      if (err.pyretStack.length < MAX_PYRET_STACK) {
         err.pyretStack.push(loc);
+      }
+    }
+
+    function unwindFlatCall(err, rawCallLoc) {
+      if (!err || typeof err !== 'object') return;
+      if (!Array.isArray(err.pyretStack)) {
+        const curLocStr = resolveLoc(rt.curLoc);
+        if (!err.loc && curLocStr) {
+          err.loc = curLocStr;
+        }
+        err.pyretStack = curLocStr ? [curLocStr] : [];
+        err.$needsOuterTrace = true;
+      }
+      if (rawCallLoc) {
+        appendPyretStackLoc(err, rawCallLoc);
       }
     }
 
     function attachRuntimeTrace(err) {
       if (!err || typeof err !== 'object') return err;
-      if (!err.loc && rt.curLoc) {
-        err.loc = rt.curLoc;
+      const curLocStr = resolveLoc(rt.curLoc);
+      if (!err.loc && curLocStr) {
+        err.loc = curLocStr;
       }
-      if (!Array.isArray(err.pyretStack)) {
-        const trace = [];
-        const pushLocUnique = function(ls) {
-          if (!ls || trace.length >= 32) return;
-          if (trace.length === 0 || trace[trace.length - 1] !== ls) {
-            trace.push(ls);
-          }
+      const hadFlatPrefix = Array.isArray(err.pyretStack) && err.$needsOuterTrace === true;
+      if (!Array.isArray(err.pyretStack) || hadFlatPrefix) {
+        const trace = hadFlatPrefix ? err.pyretStack : [];
+        if (hadFlatPrefix) {
+          err.$needsOuterTrace = false;
+        }
+        const pushLoc = function(rawLs) {
+          const ls = resolveLoc(rawLs);
+          if (!ls || trace.length >= MAX_PYRET_STACK) return;
+          trace.push(ls);
         };
-        pushLocUnique(rt.curLoc);
+        if (!hadFlatPrefix) {
+          pushLoc(curLocStr);
+        }
+        if (rt.depth >= 1 && rt.trace[rt.depth] && rt.trace[rt.depth] !== rt.curLoc) {
+          pushLoc(rt.trace[rt.depth]);
+        }
         for (let d = Math.min(rt.depth - 1, rt.trace.length - 1); d >= 1; d--) {
           if (rt.trace[d]) {
-            pushLocUnique(rt.trace[d]);
+            pushLoc(rt.trace[d]);
           }
         }
         for (let i = rt.syncTrace.length - 1; i >= 0; i--) {
-          pushLocUnique(rt.syncTrace[i]);
+          pushLoc(rt.syncTrace[i]);
         }
         err.pyretStack = trace;
       }
@@ -3339,6 +3415,7 @@
       return (async function() {
         await yieldTick();
         rt.depth = 1;
+        rt.trace[1] = 0;
         rt.syncTrace.length = 0;
         if (loc) rt.curLoc = loc;
         try {
@@ -3363,6 +3440,7 @@
       return (async function() {
         await yieldTick();
         rt.depth = 1;
+        rt.trace[1] = 0;
         rt.syncTrace.length = 0;
         try {
           const r = thunk();
@@ -3395,6 +3473,7 @@
           throw new StaticPyretError('user-break', 'Execution stopped by user');
         }
         rt.depth = 1;
+        rt.trace[1] = 0;
         rt.syncTrace.length = 0;
         if (loc) rt.curLoc = loc;
         try {
@@ -3494,6 +3573,7 @@
             rt.gas = nextSliceGas();
           }
           rt.depth = 1;
+          rt.trace[1] = 0;
           rt.syncTrace.length = 0;
           try {
             cur = cur.thunk();
@@ -3545,6 +3625,7 @@
           rt.gas = nextSliceGas();
         }
         rt.depth = 1;
+        rt.trace[1] = 0;
         rt.syncTrace.length = 0;
         if (nextCont.loc) rt.curLoc = nextCont.loc;
         try {
@@ -3593,10 +3674,12 @@
       adts: adtsTable,
       singletons: singletonsTable,
       registerAdts: registerAdts,
+      regLocs: regLocs,
+      resolveLoc: resolveLoc,
       gas: typeof opts.initialGas === 'number' ? opts.initialGas : 1000000,
       depth: 0,
-      maxDepth: typeof opts.maxDepth === 'number' ? opts.maxDepth : 200,
-      curLoc: '',
+      maxDepth: typeof opts.maxDepth === 'number' ? opts.maxDepth : 64,
+      curLoc: 0,
       trace: new Array(256),
       syncTrace: [],
       pushCall: function(locStr) {
@@ -3622,6 +3705,7 @@
       yieldThen: yieldThen,
       yieldCall: yieldCall,
       awaitThen: awaitThen,
+      unwindFlatCall: unwindFlatCall,
       runModInit: runModInit,
       runSteps: runSteps,
       exactLit: exactLit,
@@ -3685,6 +3769,7 @@
       numLe: prims['num-le'],
       numGt: prims['num-gt'],
       numGe: prims['num-ge'],
+      numEqual: prims['num-equal'],
       isAdt: isAdt,
       isVariant: isVariant,
       toStringVal: toStringVal,
@@ -3778,7 +3863,9 @@
         rt.breakRequested = false;
         rt.activePauseCancels.clear();
         rt.depth = 0;
-        rt.curLoc = '';
+        rt.trace[0] = 0;
+        rt.trace[1] = 0;
+        rt.curLoc = 0;
         rt.syncTrace.length = 0;
       },
       runSync: function(entryFn, runOpts) {
@@ -3801,7 +3888,9 @@
         const prevNextSliceGas = rt.nextSliceGas;
         rt.reset();
         rt.inAsyncRun = false;
-        rt.maxDepth = 350;
+        rt.maxDepth = typeof rOpts.maxDepth === 'number'
+          ? rOpts.maxDepth
+          : (typeof opts.maxDepth === 'number' ? opts.maxDepth : 64);
         rt.activeShouldStop = shouldStop;
         rt.nextSliceGas = nextSliceGas;
         rt.gas = initRunGas;
@@ -3849,7 +3938,9 @@
         const prevNextSliceGas = rt.nextSliceGas;
         rt.reset();
         rt.inAsyncRun = true;
-        rt.maxDepth = 350;
+        rt.maxDepth = typeof rOpts.maxDepth === 'number'
+          ? rOpts.maxDepth
+          : (typeof opts.maxDepth === 'number' ? opts.maxDepth : 64);
         rt.activeOnYield = rOpts.onYield || null;
         rt.activeShouldStop = rOpts.shouldStop || null;
         rt.timeBudgetYield = !explicitGas && !schedule;

@@ -1611,6 +1611,127 @@ async function testExtractedTroveFfiLibraries(wasm) {
   assert.equal(badCsvRes.outcome.status, 'dyn-err');
 }
 
+async function testSessionTransitiveReachabilityAndStandaloneRequire(wasm) {
+  SP.compileStatic(
+    ['use context static-pyret', 'import filesystem as FS', 'import csv-lib as CL', 'CL.parse-string("a,b\\n1,2", {})'].join('\n'),
+    { uri: 'default-sess-host.arr' }
+  );
+  const emptyAfterHost = SP.compileStatic(
+    ['use context empty-context', '1 + 2'].join('\n'),
+    { uri: 'default-sess-empty.arr' }
+  );
+  assert.equal(emptyAfterHost.dag.modules.length, 0);
+  const emptyWasm = SP.evalDagWasm(emptyAfterHost.dag, 50000, wasm);
+  assert.equal(emptyWasm.kind, 'done');
+  assert.deepEqual(emptyWasm.outcome, {
+    status: 'val',
+    value: { kind: 'num', val: { tag: 'exact', num: 3n, den: 1n } },
+  });
+
+  const sharedSess = new SP.StaticModuleSession();
+  SP.compileStatic(
+    ['use context starter2024', 'import filesystem as FS', 'import csv-lib as CL', '[list: 1, 2].length()'].join('\n'),
+    { uri: 'shared-with-fs.arr', session: sharedSess }
+  );
+  assert.equal(sharedSess.modules.some((m) => m.key === 'trove:filesystem'), true);
+  assert.equal(sharedSess.modules.some((m) => m.key === 'trove-js:csv-lib'), true);
+  const starterModRef = sharedSess.modules.find((m) => m.key === 'trove:starter2024');
+  assert.equal(Boolean(starterModRef), true);
+
+  const afterEvict = SP.compileStatic(
+    ['use context starter2024', '[list: 10, 20, 30].length()'].join('\n'),
+    { uri: 'shared-without-fs.arr', session: sharedSess }
+  );
+  assert.equal(sharedSess.modules.some((m) => m.key === 'trove:filesystem'), false);
+  assert.equal(sharedSess.modules.some((m) => m.key === 'trove-js:csv-lib'), false);
+  assert.equal(sharedSess.modules.find((m) => m.key === 'trove:starter2024'), starterModRef);
+  const afterEvictWasm = SP.evalDagWasm(afterEvict.dag, 200000, wasm);
+  assert.equal(afterEvictWasm.kind, 'done');
+  assert.equal(afterEvictWasm.outcome.value.val.num, 3n);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-p7-req-'));
+  try {
+    const ffiPath = path.join(tmpDir, 'node-path-ffi.js');
+    fs.writeFileSync(
+      ffiPath,
+      [
+        'const { definePyretModule, t } = require("static-pyret/ffi");',
+        'const nodePath = require("path");',
+        'module.exports = definePyretModule({',
+        '  provides: { values: { base: t.fn([t.String], t.String) } },',
+        '  setup() { return { base: function(p) { return nodePath.basename(p); } }; }',
+        '});',
+      ].join('\n'),
+      'utf8'
+    );
+    const appPath = path.join(tmpDir, 'app.arr');
+    fs.writeFileSync(
+      appPath,
+      [
+        'use context static-pyret',
+        'import js-file("node-path-ffi.js") as NP',
+        'print(NP.base("/alpha/beta/standalone-ok.arr"))',
+      ].join('\n'),
+      'utf8'
+    );
+    const outBundle = path.join(tmpDir, 'app.jarr');
+    SP.buildStaticStandaloneFile(appPath, outBundle, { checks: 'none', checkMode: false });
+    const cp = require('child_process');
+    const stdout = cp.execFileSync(process.execPath, [outBundle], { encoding: 'utf8' });
+    assert.equal(stdout.trim(), 'standalone-ok.arr');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  const lezerSyntaxComp = SP.compileStatic(
+    [
+      'use context static-pyret',
+      'include tables',
+      'type Fill = "solid"',
+      'fun get-k<R, C>(t0 :: Table<{ [C] :: Number, "a b" :: Fill | R }>, key :: C) -> Number:',
+      '  t0.row-n(0)[key]',
+      'end',
+      't = table: x :: Number, "a b" :: Fill, "col 1" :: Number',
+      '  row: 35, "solid", 7',
+      'end',
+      't2 = select "col 1" from t end',
+      'get-k(t, "x") + (extract "col 1" from t2 end).first',
+    ].join('\n'),
+    { uri: 'lezer-static-syntax.arr' }
+  );
+  const lezerSyntaxRes = SP.evalStaticProgramSync(lezerSyntaxComp.ir);
+  assert.equal(lezerSyntaxRes.outcome.value.val.num, 42n);
+
+  assert.throws(
+    () => SP.compileStatic('use context static-pyret\nif x = 1:\n  2\nelse:\n  3\nend\n', { uri: 'bad-if.arr' }),
+    (err) => err && typeof err.message === 'string' && err.message.includes("use '=='")
+  );
+  assert.throws(
+    () => SP.compileStatic('use context static-pyret\n"unterminated', { uri: 'bad-str.arr' }),
+    (err) => err && err.name === 'PyretParseError'
+  );
+}
+
+function testTroveExportSemanticsParity(wasm) {
+  assert.throws(() => SP.compileStatic('use context empty-context\nimport lists as L\nL.some(1)\n'));
+  assert.throws(() => SP.compileStatic('use context empty-context\nimport lists as L\nL.left(1)\n'));
+  assert.throws(() => SP.compileStatic('use context empty-context\nimport sets as S\nS.pick-none\n'));
+  assert.throws(() => SP.compileStatic('use context empty-context\nimport sets as S\nS.set-elem-lt\n'));
+  assert.throws(() => SP.compileStatic('use context empty-context\nimport world as W\nW.circle\n'));
+  assert.throws(() =>
+    SP.compileStatic('use context empty-context\ninclude mymod\ncircle(10, "solid", "red")\n', {
+      modules: {
+        mymod: 'use context empty-context\nprovide *\nprovide-types *\ninclude image\n',
+      },
+    })
+  );
+  const imgTypedComp = SP.compileStatic(
+    'use context empty-context\ninclude image-typed\nimage-width(circle(10, "solid", "red"))\n'
+  );
+  assert.equal(SP.checkDagWasm(imgTypedComp.dag, wasm).ok, true);
+  assert.equal(SP.evalStaticProgramSync(imgTypedComp.ir).outcome.value.val.num, 20n);
+}
+
 async function main() {
   const wasm = await SP.initLeanWasm();
   const workloads = buildMultiModuleWorkloads();
@@ -1622,6 +1743,8 @@ async function main() {
   const slmStatus = testSlmZeroCopyAndWarmLatencyGate();
   await testTypedJsFfiAndTypescriptBoundary(wasm);
   await testExtractedTroveFfiLibraries(wasm);
+  await testSessionTransitiveReachabilityAndStandaloneRequire(wasm);
+  testTroveExportSemanticsParity(wasm);
   console.log(
     `PHASE7_SUITE_OK: dag_6way=${workloads.length} session_cache=ok tamper=${tamperCount} js_ffi=ok trove_ffi=ok slm=${slmStatus}`
   );

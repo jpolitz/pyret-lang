@@ -1,9 +1,19 @@
-provide *
-provide-types *
+provide from _Prel: * hiding (PI), type *, data * end
+provide from _Img: * hiding (translate), type *, data * end
+provide from _Consts: * hiding (PI), type *, data * end
+provide:
+  *,
+  type *,
+  data *
+end
 
-include prelude
-include image
+import prelude as _Prel
+import image-typed as _Img
+import constants as _Consts
+include from _Prel: *, type *, data * end
+include from _Img: *, type *, data * end
+include from _Consts: * hiding (PI), type *, data * end
 
-PI :: Number = ~3.141592653589793
+shadow PI :: Number = ~3.141592653589793
 
 shadow translate = put-image

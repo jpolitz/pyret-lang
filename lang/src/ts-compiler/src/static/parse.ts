@@ -103,9 +103,15 @@ function colTokenToName(
 }
 
 export function maybeStaticSurfaceParse(code: string, uri: string): Either<ParseFailure, A.Program> {
-  const mod = getStaticParser();
-  const grammar = mod.StaticPyretGrammar ?? mod.Grammar;
-  return parseDataWithGrammar(code, uri, grammar, ({ tr, pos, name, symbol, string }) => ({
+  const getGrammar = () => {
+    const mod = getStaticParser();
+    return mod.StaticPyretGrammar ?? mod.Grammar;
+  };
+  return parseDataWithGrammar(
+    code,
+    uri,
+    getGrammar,
+    ({ tr, pos, name, symbol, string }) => ({
     'prelude': (node: ParseNode) => {
       let use: any = undefined;
       let provides: any = undefined;
@@ -289,7 +295,8 @@ export function maybeStaticSurfaceParse(code: string, uri: string): Either<Parse
       }
       throw new StaticCompileError('malformed-resource', `Unknown resource kind '${kind}' (supported: csv-url, csv-file)`, loc);
     },
-  }));
+  }),
+  true);
 }
 
 export function staticSurfaceParse(code: string, uri: string): A.Program {

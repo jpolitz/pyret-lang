@@ -1,7 +1,16 @@
-provide *
-provide-types *
+provide from _Col:
+  *,
+  type *,
+  data *
+end
+provide:
+  *,
+  type *,
+  data *
+end
 
-include color
+import color as _Col
+include from _Col: *, type *, data * end
 
 is-color = is-Color
 

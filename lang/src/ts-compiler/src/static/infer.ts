@@ -1,6 +1,9 @@
 import * as A from '../ast';
+import * as CS from '../compile-structs';
 import { jsnums, throwingErrbacks } from '../interop/js-numbers';
+import * as RED from '../render-error-display';
 import { Loc, dummyLoc } from '../srcloc';
+import { checkWellFormed } from '../well-formed';
 import {
   BUILTIN_TYPE_NAMES,
   BuiltinEntry,
@@ -1845,6 +1848,7 @@ export interface SessionCachedModule {
   readonly adtMetas: readonly AdtMeta[];
   readonly slotSigs: readonly SessionSlotSig[];
   readonly maxSkolemId: number;
+  readonly depKeys: readonly string[];
   readonly checkLogDefIdx?: number;
   readonly depSpecs?: {
     readonly useSpec?: A.ImportType;
@@ -1855,6 +1859,7 @@ export interface SessionCachedModule {
   jsCode?: string;
   jsFactory?: (rt: any) => any;
   flatEntries?: readonly [number, number][];
+  jsNoGas?: boolean;
   wasmRegistered: boolean;
 }
 
@@ -1920,9 +1925,35 @@ class SessionTruncatedRetry extends Error {
   }
 }
 
+export interface ValueOriginInfo {
+  readonly defKey: string;
+  readonly defUri?: string;
+  readonly defLoc?: Loc;
+  readonly importedAt?: Loc;
+}
+
+export interface ReplScopeState {
+  readonly contextName?: string;
+  readonly values: ReadonlyMap<string, any>;
+  readonly types: ReadonlyMap<string, any>;
+  readonly adts: ReadonlyMap<string, number>;
+  readonly modules: ReadonlyMap<string, any>;
+  readonly valOrigins: ReadonlyMap<string, ValueOriginInfo>;
+  readonly modOrigins: ReadonlyMap<string, ValueOriginInfo>;
+}
+
+export interface ReplTurnOptions {
+  readonly turnKey: string;
+  readonly priorScope?: ReplScopeState;
+  readonly replModules?: ReadonlyMap<string, any>;
+}
+
 export interface InferOptions {
   readonly uri?: string;
   readonly baseDir?: string;
+  readonly projectDir?: string;
+  readonly compiledDir?: string;
+  readonly compiledReadOnlyDirs?: readonly string[];
   readonly noPrelude?: boolean;
   readonly resources?: Readonly<Record<string, string>>;
   readonly csvResources?: Readonly<Record<string, string>>;
@@ -1932,11 +1963,13 @@ export interface InferOptions {
   readonly checkAll?: boolean;
   readonly checkMode?: boolean;
   readonly allowShadow?: boolean;
+  readonly skipWellFormed?: boolean;
   readonly emitTopLevelOutputs?: boolean;
   readonly requireContextHeader?: boolean;
   readonly staticFlagEnabled?: boolean;
   readonly queryTailType?: boolean;
   readonly session?: StaticModuleSession | null;
+  readonly replTurn?: ReplTurnOptions;
   readonly onResolvedLocalPath?: (absPath: string) => void;
   readonly onResolvedRemoteUrl?: (url: string, contentHash: string) => void;
 }
@@ -1954,6 +1987,9 @@ export interface InferResultMeta {
   readonly queriedTy?: Ty;
   readonly queriedTypeDef?: string;
   readonly allAdts?: readonly AdtDecl[];
+  readonly replNextScope?: ReplScopeState;
+  readonly replTurnExports?: any;
+  readonly replCacheEntry?: SessionCachedModule;
 }
 
 function unwrapParens(e: A.Expr): A.Expr {
@@ -3517,25 +3553,76 @@ function exprAccessesSelfFieldOutside(
   return false;
 }
 
-function checkUserLexicalShadowing(prog: A.Program): void {
-  function throwShadow(nm: string, prevLoc: Loc, curLoc: Loc): never {
-    const prevFmt = typeof (prevLoc as any).format === 'function' ? (prevLoc as any).format(true) : String(prevLoc);
-    throw new StaticCompileError(
-      'shadow-id',
-      `The declaration of '${nm}' shadows a previous declaration of '${nm}' at ${prevFmt} (use 'shadow ${nm}' if intentional, or 'var' / ':=' to mutate)`,
-      curLoc
-    );
-  }
+function formatLocForShadow(l: Loc): string {
+  return typeof (l as any).format === 'function' ? (l as any).format(true) : String(l);
+}
 
-  function bindName(env: Map<string, Loc>, nm: string, shadows: boolean, loc: Loc): void {
+function throwShadowDiagnostic(nm: string, prev: ValueOriginInfo, curLoc: Loc): never {
+  const curFmt = formatLocForShadow(curLoc);
+  const definedPart = prev.defLoc
+    ? formatLocForShadow(prev.defLoc)
+    : (prev.defUri ?? 'global');
+  const importedPart =
+    !prev.defLoc && prev.importedAt
+      ? ` and imported from ${formatLocForShadow(prev.importedAt)}`
+      : '';
+  throw new StaticCompileError(
+    'shadow-id',
+    `The declaration of \`${nm}\` at ${curFmt} shadows a previous declaration of \`${nm}\` defined at ${definedPart}${importedPart}`,
+    curLoc
+  );
+}
+
+function extractWfErrorLoc(err: any, fallback: Loc): Loc {
+  if (!err || typeof err !== 'object') return fallback;
+  if (err.loc) {
+    if (Array.isArray(err.loc) && err.loc.length > 0 && err.loc[0]) return err.loc[0];
+    if (!Array.isArray(err.loc)) return err.loc;
+  }
+  if (err.l) return err.l;
+  if (Array.isArray(err.locs) && err.locs.length > 0 && err.locs[0]) return err.locs[0];
+  if (err.expr && err.expr.l) return err.expr.l;
+  if (err.block && err.block.l) return err.block.l;
+  if (err.id && err.id.l) return err.id.l;
+  return fallback;
+}
+
+function enforceProgramWellFormed(prog: A.Program, allowShadow: boolean = false): void {
+  const wfRes = checkWellFormed(prog, true, allowShadow);
+  if (CS.isErr(wfRes)) {
+    const first = wfRes.problems[0];
+    const loc = extractWfErrorLoc(first, prog.l);
+    const msg = RED.displayToString(first.renderReason(), String, []).trim();
+    throw new StaticCompileError('well-formed', msg || 'Well-formedness error', loc);
+  }
+}
+
+const DEFAULT_PRELUDE_SHADOW_NAMES: ReadonlySet<string> = (() => {
+  const s = new Set<string>();
+  for (const [k] of CS.standardGlobals.values) {
+    s.add(k);
+  }
+  for (const ei of CS.standardImports.imports) {
+    for (const v of ei.values) {
+      s.add(v);
+    }
+  }
+  return s;
+})();
+
+function checkUserLexicalShadowing(
+  prog: A.Program,
+  initialValOrigins?: ReadonlyMap<string, ValueOriginInfo>
+): Map<string, ValueOriginInfo> {
+  function bindName(env: Map<string, ValueOriginInfo>, nm: string, shadows: boolean, loc: Loc): void {
     if (!nm || nm === '_' || nm.startsWith('$') || nm.startsWith('__pyret_')) return;
     if (!shadows && env.has(nm)) {
-      throwShadow(nm, env.get(nm)!, loc);
+      throwShadowDiagnostic(nm, env.get(nm)!, loc);
     }
-    env.set(nm, loc);
+    env.set(nm, { defKey: `local:${formatLocForShadow(loc)}:${nm}`, defLoc: loc });
   }
 
-  function bindPattern(env: Map<string, Loc>, pat: A.Bind): void {
+  function bindPattern(env: Map<string, ValueOriginInfo>, pat: A.Bind): void {
     if (A.isSBind(pat)) {
       if (!A.isSUnderscore(pat.id)) {
         bindName(env, pat.id.toname(), pat.shadows, pat.l);
@@ -3550,53 +3637,63 @@ function checkUserLexicalShadowing(prog: A.Program): void {
     }
   }
 
-  function walkBlock(stmts: readonly A.Expr[], outerEnv: ReadonlyMap<string, Loc>): void {
+  function isLetrecSegmentStmt(st: A.Expr): boolean {
+    return (
+      A.isSFun(st) ||
+      A.isSContract(st) ||
+      A.isSData(st) ||
+      A.isSRec(st) ||
+      A.isSType(st) ||
+      A.isSNewtype(st)
+    );
+  }
+
+  function walkBlock(
+    stmts: readonly A.Expr[],
+    outerEnv: ReadonlyMap<string, ValueOriginInfo>
+  ): Map<string, ValueOriginInfo> {
     const env = new Map(outerEnv);
     let i = 0;
     while (i < stmts.length) {
       const st = stmts[i];
-      if (A.isSFun(st) || A.isSContract(st)) {
+      if (isLetrecSegmentStmt(st)) {
         let j = i;
-        const funs: A.SFun[] = [];
-        while (j < stmts.length && (A.isSFun(stmts[j]) || A.isSContract(stmts[j]))) {
-          if (A.isSFun(stmts[j])) funs.push(stmts[j] as A.SFun);
+        while (j < stmts.length && isLetrecSegmentStmt(stmts[j])) {
           j++;
         }
-        for (const f of funs) {
-          bindName(env, f.name, false, f.l);
-        }
-        for (const f of funs) {
-          const fnEnv = new Map(env);
-          for (const a of f.args) {
-            bindPattern(fnEnv, a);
-          }
-          walkExpr(f.body, fnEnv);
-          if (f._check) walkExpr(f._check, env);
-        }
-        i = j;
-        continue;
-      }
-      if (A.isSData(st)) {
-        let j = i;
-        const datas: A.SData[] = [];
-        while (j < stmts.length && A.isSData(stmts[j])) {
-          datas.push(stmts[j] as A.SData);
-          j++;
-        }
-        for (const gd of datas) {
-          bindName(env, A.makeCheckerName(gd.name), false, gd.l);
-          for (const v of gd.variants) {
-            bindName(env, v.name, false, v.l);
-            bindName(env, A.makeCheckerName(v.name), false, v.l);
+        for (let k = i; k < j; k++) {
+          const cur = stmts[k];
+          if (A.isSFun(cur)) {
+            bindName(env, cur.name, false, cur.l);
+          } else if (A.isSData(cur)) {
+            bindName(env, A.makeCheckerName(cur.name), false, cur.l);
+            for (const v of cur.variants) {
+              bindName(env, v.name, false, v.l);
+              bindName(env, A.makeCheckerName(v.name), false, v.l);
+            }
+          } else if (A.isSRec(cur)) {
+            bindPattern(env, cur.name);
           }
         }
-        for (const gd of datas) {
-          for (const m of gd.mixins) walkExpr(m, env);
-          for (const v of gd.variants) {
-            for (const wm of v.withMembers) walkMember(wm, env);
+        for (let k = i; k < j; k++) {
+          const cur = stmts[k];
+          if (A.isSFun(cur)) {
+            const fnEnv = new Map(env);
+            for (const a of cur.args) {
+              bindPattern(fnEnv, a);
+            }
+            walkExpr(cur.body, fnEnv);
+            if (cur._check) walkExpr(cur._check, env);
+          } else if (A.isSData(cur)) {
+            for (const m of cur.mixins) walkExpr(m, env);
+            for (const v of cur.variants) {
+              for (const wm of v.withMembers) walkMember(wm, env);
+            }
+            for (const sm of cur.sharedMembers) walkMember(sm, env);
+            if (cur._check) walkExpr(cur._check, env);
+          } else if (A.isSRec(cur)) {
+            walkExpr(cur.value, env);
           }
-          for (const sm of gd.sharedMembers) walkMember(sm, env);
-          if (gd._check) walkExpr(gd._check, env);
         }
         i = j;
         continue;
@@ -3607,22 +3704,13 @@ function checkUserLexicalShadowing(prog: A.Program): void {
         i++;
         continue;
       }
-      if (A.isSRec(st)) {
-        bindPattern(env, st.name);
-        walkExpr(st.value, env);
-        i++;
-        continue;
-      }
-      if (A.isSType(st) || A.isSNewtype(st)) {
-        i++;
-        continue;
-      }
       walkExpr(st, env);
       i++;
     }
+    return env;
   }
 
-  function walkMember(m: A.Member, env: ReadonlyMap<string, Loc>): void {
+  function walkMember(m: A.Member, env: ReadonlyMap<string, ValueOriginInfo>): void {
     if (A.isSDataField(m) || A.isSMutableField(m)) {
       walkExpr(m.value, env);
     } else if (A.isSMethodField(m)) {
@@ -3633,7 +3721,7 @@ function checkUserLexicalShadowing(prog: A.Program): void {
     }
   }
 
-  function walkExpr(e: A.Expr, env: ReadonlyMap<string, Loc>): void {
+  function walkExpr(e: A.Expr, env: ReadonlyMap<string, ValueOriginInfo>): void {
     if (!e || typeof e !== 'object') return;
     if (A.isSParen(e)) {
       walkExpr(e.expr, env);
@@ -3769,37 +3857,9 @@ function checkUserLexicalShadowing(prog: A.Program): void {
     }
   }
 
-  const rootEnv = new Map<string, Loc>();
-  for (const imp of prog.imports) {
-    if (A.isSImport(imp) || A.isSImportTypes(imp)) {
-      if (!A.isSUnderscore(imp.name)) {
-        bindName(rootEnv, imp.name.toname(), false, imp.l);
-      }
-    } else if (A.isSImportFields(imp)) {
-      for (const f of imp.fields) {
-        if (!A.isSUnderscore(f)) {
-          bindName(rootEnv, f.toname(), false, (f as any).l ?? imp.l);
-        }
-      }
-    } else if (A.isSIncludeFrom(imp)) {
-      for (const sp of imp.specs) {
-        if (A.isSIncludeName(sp) || A.isSIncludeModule(sp)) {
-          const ns = sp.nameSpec;
-          if (A.isSModuleRef(ns) && ns.path.length > 0) {
-            const targetNm = ns.asName ?? ns.path[ns.path.length - 1];
-            if (!A.isSUnderscore(targetNm)) {
-              const nmStr = targetNm.toname();
-              if (nmStr && nmStr !== '_') {
-                rootEnv.set(nmStr, sp.l);
-              }
-            }
-          }
-        }
-      }
-    }
-  }
+  const rootEnv = new Map<string, ValueOriginInfo>(initialValOrigins);
   const topStmts = A.isSBlock(prog.block) ? prog.block.stmts : [prog.block];
-  walkBlock(topStmts, rootEnv);
+  return walkBlock(topStmts, rootEnv);
 }
 
 export function inferProgramWithMeta(program: A.Program, opts?: InferOptions): InferResultMeta {
@@ -3822,11 +3882,12 @@ function inferProgramWithSessionAttempt(
   session: StaticModuleSession
 ): InferResultMeta {
   checkStaticModeGate(program, opts?.staticFlagEnabled !== false, opts?.requireContextHeader === true);
-  if (opts?.allowShadow !== true) {
-    checkUserLexicalShadowing(program);
+  if (!opts?.skipWellFormed) {
+    enforceProgramWellFormed(program, opts?.allowShadow === true);
   }
-  let contextName: string | undefined = undefined;
+  let contextName: string | undefined = opts?.replTurn?.priorScope?.contextName;
   let customContextImport: A.ImportType | undefined = undefined;
+  let isEssentials2020 = false;
   if (program._use !== undefined) {
     const u = program._use;
     const kind = u.n.toname();
@@ -3836,8 +3897,14 @@ function inferProgramWithSessionAttempt(
         contextName = 'static-pyret';
       } else if (
         kind === 'context' &&
-        (modName === 'static-pyret' || modName === 'essentials2020' || modName === 'essentials2021' || modName === 'starter2024')
+        (modName === 'static-pyret' ||
+          modName === 'essentials2020' ||
+          modName === 'essentials2021' ||
+          modName === 'starter2024' ||
+          modName === 'global' ||
+          modName === 'empty-context')
       ) {
+        isEssentials2020 = modName === 'essentials2020';
         contextName = modName === 'essentials2020' || modName === 'essentials2021' ? 'starter2024' : modName;
       } else if (kind === 'context' && modName === 'empty-context') {
         contextName = 'empty-context';
@@ -3886,7 +3953,31 @@ function inferProgramWithSessionAttempt(
   const compilingJsTroveSet = new Set<string>();
   const compiledUserModules = new Map<string, ModuleExports>();
   const compilingUserSet = new Set<string>();
-  const visitedUserSessionKeys = new Set<string>();
+  const visitedSessionKeys = new Set<string>();
+  const activeDepCollectors: Set<string>[] = [];
+
+  function recordDepEdge(key: string): void {
+    if (activeDepCollectors.length > 0) {
+      activeDepCollectors[activeDepCollectors.length - 1].add(key);
+    }
+  }
+
+  function markSessionVisited(key: string): void {
+    if (visitedSessionKeys.has(key)) return;
+    visitedSessionKeys.add(key);
+    const cm = session.get(key);
+    if (cm !== undefined) {
+      if (key.startsWith('trove:')) {
+        compiledTroveModules.set(key.slice('trove:'.length), cm.exports);
+      } else if (key.startsWith('trove-js:')) {
+        compiledJsTroveModules.set(key.slice('trove-js:'.length), cm.exports);
+      }
+      for (const dk of cm.depKeys) {
+        markSessionVisited(dk);
+      }
+    }
+  }
+
   let funOrMethodNesting = 0;
   const deferredAdtHookSlots: GlobalSlot[] = [];
 
@@ -3910,12 +4001,6 @@ function inferProgramWithSessionAttempt(
         closedTy: sig.closedTy,
         scheme: sig.scheme,
       });
-    }
-    if (cm.key.startsWith('trove:')) {
-      compiledTroveModules.set(cm.key.slice('trove:'.length), cm.exports);
-    }
-    if (cm.key.startsWith('trove-js:')) {
-      compiledJsTroveModules.set(cm.key.slice('trove-js:'.length), cm.exports);
     }
     if (cm.checkLogDefIdx !== undefined && checkLogTopLetId === undefined) {
       checkLogTopLetId = cm.checkLogDefIdx;
@@ -11652,7 +11737,8 @@ function inferProgramWithSessionAttempt(
       const imageMod = compileTroveModule('image', expr.l);
       const optionMod = compileTroveModule('option', expr.l);
       const reactorAdtId = reactorsMod.adts.get('Reactor')!;
-      const imageAdtId = imageMod.adts.get('Image')!;
+      const imgTb = imageMod.types.get('Image');
+      const imageAdtId = (imageMod.adts.get('Image') ?? (imgTb && imgTb.kind === 'adt' ? imgTb.adtId : undefined))!;
       const imageITy = makeAdtITy(imageAdtId, []);
       const optAdtId = optionMod.adts.get('Option')!;
       const noneRef = optionMod.values.get('none')!;
@@ -14806,58 +14892,77 @@ function inferProgramWithSessionAttempt(
           ty: ityBool,
         };
       }
-      if (op === 'op==') {
+      if (op === 'op==' || op === 'op<>') {
+        const negate = op === 'op<>';
         const { iexpr: lIr, ty: lTy } = inferExpr(expr.left, ctx, scope, level);
         const { iexpr: rIr, ty: rTy } = inferExpr(expr.right, ctx, scope, level);
         const dl = deref(lTy);
         const dr = deref(rTy);
         if ((dl.tag === 'str' || dl.tag === 'sing_str') && (dr.tag === 'str' || dr.tag === 'sing_str')) {
-          return {
-            iexpr: {
-              tag: 'iprim',
-              prim: 'str-equal',
-              paramTys: [tyStr, tyStr],
-              retTy: tyBool,
-              args: [lIr, rIr],
-              loc: expr.l,
-            },
-            ty: ityBool,
-          };
-        }
-        return {
-          iexpr: {
+          const eqIr: IExpr = {
             tag: 'iprim',
-            prim: 'equal-always',
-            paramTys: [tyTop, tyTop],
+            prim: 'str-equal',
+            paramTys: [tyStr, tyStr],
             retTy: tyBool,
             args: [lIr, rIr],
             loc: expr.l,
-          },
-          ty: ityBool,
-        };
-      }
-      if (op === 'op<>') {
-        const { iexpr: lIr, ty: lTy } = inferExpr(expr.left, ctx, scope, level);
-        const { iexpr: rIr, ty: rTy } = inferExpr(expr.right, ctx, scope, level);
-        const dl = deref(lTy);
-        const dr = deref(rTy);
-        if ((dl.tag === 'str' || dl.tag === 'sing_str') && (dr.tag === 'str' || dr.tag === 'sing_str')) {
+          };
+          return {
+            iexpr: negate
+              ? { tag: 'iprim', prim: 'bool-not', paramTys: [tyBool], retTy: tyBool, args: [eqIr], loc: expr.l }
+              : eqIr,
+            ty: ityBool,
+          };
+        }
+        if (dl.tag === 'num' && dr.tag === 'num') {
+          const eqIr: IExpr = {
+            tag: 'iprim',
+            prim: 'num-equal',
+            paramTys: [tyNum, tyNum],
+            retTy: tyBool,
+            args: [lIr, rIr],
+            loc: expr.l,
+          };
+          return {
+            iexpr: negate
+              ? { tag: 'iprim', prim: 'bool-not', paramTys: [tyBool], retTy: tyBool, args: [eqIr], loc: expr.l }
+              : eqIr,
+            ty: ityBool,
+          };
+        }
+        if (dl.tag === 'bool' && dr.tag === 'bool') {
+          const rSh = shiftIExprBvars(rIr, 1, 0);
+          const bvL: IExpr = { tag: 'ibvar', idx: 1, ty: ityBool, loc: expr.l };
+          const bvR: IExpr = { tag: 'ibvar', idx: 0, ty: ityBool, loc: expr.l };
+          const notR: IExpr = {
+            tag: 'iprim',
+            prim: 'bool-not',
+            paramTys: [tyBool],
+            retTy: tyBool,
+            args: [bvR],
+            loc: expr.l,
+          };
+          const cmp: IExpr = negate
+            ? { tag: 'iif', cond: bvL, thenBranch: notR, elseBranch: bvR, joinTy: ityBool, loc: expr.l }
+            : { tag: 'iif', cond: bvL, thenBranch: bvR, elseBranch: notR, joinTy: ityBool, loc: expr.l };
           return {
             iexpr: {
-              tag: 'iprim',
-              prim: 'bool-not',
-              paramTys: [tyBool],
-              retTy: tyBool,
-              args: [
-                {
-                  tag: 'iprim',
-                  prim: 'str-equal',
-                  paramTys: [tyStr, tyStr],
-                  retTy: tyBool,
-                  args: [lIr, rIr],
-                  loc: expr.l,
-                },
-              ],
+              tag: 'ilet',
+              ty: ityBool,
+              val: lIr,
+              body: { tag: 'ilet', ty: ityBool, val: rSh, body: cmp, loc: expr.l },
+              loc: expr.l,
+            },
+            ty: ityBool,
+          };
+        }
+        if (dl.tag === 'nothing' && dr.tag === 'nothing') {
+          const ans: IExpr = { tag: 'ilit', lit: { tag: 'bool', val: !negate }, ty: tyBool, loc: expr.l };
+          return {
+            iexpr: {
+              tag: 'iseq',
+              first: lIr,
+              second: { tag: 'iseq', first: rIr, second: ans, loc: expr.l },
               loc: expr.l,
             },
             ty: ityBool,
@@ -14866,7 +14971,7 @@ function inferProgramWithSessionAttempt(
         return {
           iexpr: {
             tag: 'iprim',
-            prim: 'not-equal-always',
+            prim: negate ? 'not-equal-always' : 'equal-always',
             paramTys: [tyTop, tyTop],
             retTy: tyBool,
             args: [lIr, rIr],
@@ -16851,9 +16956,129 @@ function inferProgramWithSessionAttempt(
     }
   }
 
-  function mergeModuleIntoScope(mod: ModuleExports, scope: ScopeEnv, localExports?: ModuleExports): void {
+  function originUriForDefIdx(defIdx: number): string {
+    for (let i = 0; i < session.modules.length; i++) {
+      const cm = session.modules[i];
+      const start = cm.unit.baseDefs;
+      const end = start + cm.slotSigs.length;
+      if (defIdx >= start && defIdx < end) {
+        return cm.unit.name === 'builtin://prelude' ? 'builtin://global' : cm.unit.name;
+      }
+    }
+    return 'local';
+  }
+
+  function originForValRef(vRef: GlobalValRef, importedAt?: Loc): ValueOriginInfo {
+    const defUri = originUriForDefIdx(vRef.defIdx);
+    return {
+      defKey: `slot:${vRef.defIdx}`,
+      defUri,
+      importedAt,
+    };
+  }
+
+  function seedContextOrigins(
+    scope: ScopeEnv,
+    effCtx: string | undefined,
+    essentials2020Mode: boolean
+  ): { valOrigins: Map<string, ValueOriginInfo>; modOrigins: Map<string, ValueOriginInfo> } {
+    const valOrigins = new Map<string, ValueOriginInfo>();
+    const modOrigins = new Map<string, ValueOriginInfo>();
+    if (effCtx === 'empty-context') {
+      return { valOrigins, modOrigins };
+    }
+    if (effCtx === 'global') {
+      for (const [nm] of CS.standardGlobals.values) {
+        if (lookupBuiltin(nm, effCtx) !== undefined) {
+          valOrigins.set(nm, { defKey: `builtin:${nm}`, defUri: 'builtin://global' });
+        }
+      }
+      return { valOrigins, modOrigins };
+    }
+    if (effCtx === undefined || effCtx === 'static-pyret' || essentials2020Mode) {
+      for (const nm of DEFAULT_PRELUDE_SHADOW_NAMES) {
+        if (essentials2020Mode && (nm === 'PI' || nm === 'E')) continue;
+        const vRef = scope.values.get(nm);
+        if (vRef !== undefined) {
+          valOrigins.set(nm, originForValRef(vRef));
+        } else if (lookupBuiltin(nm, effCtx) !== undefined) {
+          valOrigins.set(nm, { defKey: `builtin:${nm}`, defUri: 'builtin://global' });
+        }
+      }
+      return { valOrigins, modOrigins };
+    }
+    for (const [nm, vRef] of scope.values) {
+      if (nm.startsWith('_') || nm.startsWith('$') || nm.startsWith('prim-')) continue;
+      valOrigins.set(nm, originForValRef(vRef));
+    }
+    for (const [nm] of CS.standardGlobals.values) {
+      if (!valOrigins.has(nm) && lookupBuiltin(nm, effCtx) !== undefined) {
+        valOrigins.set(nm, { defKey: `builtin:${nm}`, defUri: 'builtin://global' });
+      }
+    }
+    return { valOrigins, modOrigins };
+  }
+
+  function bindImportedValue(
+    nm: string,
+    vRef: GlobalValRef,
+    impLoc: Loc,
+    targetValues: Map<string, GlobalValRef>,
+    valOrigins: Map<string, ValueOriginInfo> | undefined,
+    enforceShadow: boolean
+  ): void {
+    const nextOrig = originForValRef(vRef, impLoc);
+    if (valOrigins) {
+      const prev = valOrigins.get(nm);
+      if (prev !== undefined && enforceShadow && prev.defUri !== nextOrig.defUri) {
+        throwShadowDiagnostic(nm, prev, impLoc);
+      }
+      valOrigins.set(nm, nextOrig);
+    }
+    targetValues.set(nm, vRef);
+  }
+
+  function bindImportedModule(
+    nm: string,
+    mod: ModuleExports,
+    modIdentity: string,
+    impLoc: Loc,
+    targetModules: Map<string, ModuleExports>,
+    modOrigins: Map<string, ValueOriginInfo> | undefined,
+    enforceShadow: boolean,
+    isDirectAlias: boolean
+  ): void {
+    if (nm === '_') return;
+    if (modOrigins) {
+      const prev = modOrigins.get(nm);
+      if (prev !== undefined && enforceShadow && (isDirectAlias || prev.defKey !== modIdentity)) {
+        throwShadowDiagnostic(nm, prev, impLoc);
+      }
+      modOrigins.set(nm, {
+        defKey: modIdentity,
+        defUri: modIdentity,
+        defLoc: isDirectAlias ? impLoc : undefined,
+        importedAt: isDirectAlias ? undefined : impLoc,
+      });
+    }
+    targetModules.set(nm, mod);
+  }
+
+  function mergeModuleIntoScope(
+    mod: ModuleExports,
+    scope: ScopeEnv,
+    localExports?: ModuleExports,
+    impLoc?: Loc,
+    valOrigins?: Map<string, ValueOriginInfo>,
+    modOrigins?: Map<string, ValueOriginInfo>,
+    enforceShadow: boolean = false
+  ): void {
     for (const [k, v] of mod.values) {
-      scope.values.set(k, v);
+      if (impLoc && valOrigins) {
+        bindImportedValue(k, v, impLoc, scope.values, valOrigins, enforceShadow);
+      } else {
+        scope.values.set(k, v);
+      }
       if (localExports) localExports.values.set(k, v);
     }
     for (const [k, t] of mod.types) {
@@ -16861,7 +17086,11 @@ function inferProgramWithSessionAttempt(
       if (localExports) localExports.types.set(k, t);
     }
     for (const [k, sub] of mod.modules) {
-      scope.modules.set(k, sub);
+      if (impLoc && modOrigins) {
+        bindImportedModule(k, sub, `submod:${k}`, impLoc, scope.modules, modOrigins, enforceShadow, false);
+      } else {
+        scope.modules.set(k, sub);
+      }
       if (localExports) localExports.modules.set(k, sub);
     }
     if (localExports) {
@@ -16874,6 +17103,9 @@ function inferProgramWithSessionAttempt(
   function resolverOptsForCurrentModule(): ModuleResolverOptions {
     return {
       baseDir: currentModuleBaseDir ?? opts?.baseDir,
+      projectDir: opts?.projectDir,
+      compiledDir: opts?.compiledDir,
+      compiledReadOnlyDirs: opts?.compiledReadOnlyDirs,
       urlFileMode: opts?.urlFileMode ?? 'local-if-present',
       modules: opts?.modules,
       resources: opts?.resources ?? opts?.csvResources,
@@ -16882,28 +17114,48 @@ function inferProgramWithSessionAttempt(
     };
   }
 
-  function resolveAndCompileModule(impType: A.ImportType, loc: Loc): ModuleExports | 'global' {
+  function resolveAndCompileModule(
+    impType: A.ImportType,
+    loc: Loc
+  ): { readonly mod: ModuleExports | 'global'; readonly modKey: string } {
+    if (A.isSSpecialImport(impType) && impType.kind === 'repl') {
+      if (impType.args.length !== 1) {
+        throw new StaticCompileError('module-load-error', 'repl(...) import expects 1 argument', loc);
+      }
+      const replKey = impType.args[0];
+      const replMod = opts?.replTurn?.replModules?.get(replKey) as ModuleExports | undefined;
+      if (!replMod) {
+        throw new StaticCompileError('module-load-error', `Unknown REPL module '${replKey}'`, loc);
+      }
+      return { mod: replMod, modKey: `repl:${replKey}` };
+    }
     const resolved = resolveModuleImport(impType, currentModuleBaseDir, resolverOptsForCurrentModule(), loc);
     if (resolved.kind === 'global') {
-      return 'global';
+      return { mod: 'global', modKey: 'builtin://global' };
     }
     if (resolved.kind === 'trove') {
-      return compileTroveModule(resolved.modName, loc);
+      return { mod: compileTroveModule(resolved.modName, loc), modKey: `builtin://${resolved.modName}` };
     }
     if (resolved.kind === 'resource-csv') {
       throw new StaticCompileError('module-load-error', 'CSV resource cannot be used in this module position', loc);
     }
     if (resolved.kind === 'js-file') {
-      return compileJsFileModule(
-        resolved.canonicalKey,
-        resolved.uri,
-        resolved.baseDir,
-        resolved.source,
-        resolved.builtinJsName,
-        loc
-      );
+      return {
+        mod: compileJsFileModule(
+          resolved.canonicalKey,
+          resolved.uri,
+          resolved.baseDir,
+          resolved.source,
+          resolved.builtinJsName,
+          loc
+        ),
+        modKey: resolved.canonicalKey,
+      };
     }
-    return compileUserModule(resolved.canonicalKey, resolved.uri, resolved.baseDir, resolved.source, loc);
+    return {
+      mod: compileUserModule(resolved.canonicalKey, resolved.uri, resolved.baseDir, resolved.source, loc),
+      modKey: resolved.canonicalKey,
+    };
   }
 
   function lookupNestedModulePath(scope: ScopeEnv, pathNames: readonly A.Name[], loc: Loc): ModuleExports {
@@ -16934,50 +17186,75 @@ function inferProgramWithSessionAttempt(
     outValues: Map<string, GlobalValRef>,
     outTypes: Map<string, TypeBinding>,
     outAdts: Map<string, number> | undefined,
-    loc: Loc
+    loc: Loc,
+    matchedHidden?: Set<string>,
+    requireComplete: boolean = false,
+    valOrigins?: Map<string, ValueOriginInfo>,
+    enforceShadow: boolean = false
   ): void {
-    const aId = srcMod.adts.get(adtName);
-    if (aId === undefined) {
+    let resolvedAdtId = srcMod.adts.get(adtName);
+    if (resolvedAdtId === undefined) {
       const tbFallback = srcMod.types.get(adtName);
       if (tbFallback && tbFallback.kind === 'adt') {
-        outTypes.set(targetTypeName, tbFallback);
-        if (outAdts) outAdts.set(targetTypeName, tbFallback.adtId);
-        const meta = adts[tbFallback.adtId];
-        const aliasCheckerNm = A.makeCheckerName(adtName);
-        const isAdtNm = A.makeCheckerName(meta.name);
-        const checkerRef = srcMod.values.get(aliasCheckerNm) ?? srcMod.values.get(isAdtNm);
-        if (!hiddenSet.has(aliasCheckerNm) && !hiddenSet.has(isAdtNm) && checkerRef !== undefined) {
-          outValues.set(A.makeCheckerName(targetTypeName), checkerRef);
-        }
-        for (const vd of meta.variants) {
-          if (!hiddenSet.has(vd.name) && srcMod.values.has(vd.name)) {
-            outValues.set(vd.name, srcMod.values.get(vd.name)!);
-          }
-          const vp = A.makeCheckerName(vd.name);
-          if (!hiddenSet.has(vp) && srcMod.values.has(vp)) {
-            outValues.set(vp, srcMod.values.get(vp)!);
-          }
-        }
-        return;
+        resolvedAdtId = tbFallback.adtId;
       }
+    }
+    if (resolvedAdtId === undefined) {
       throw new StaticTypeError(`Module does not provide data '${adtName}'`, loc);
     }
-    outTypes.set(targetTypeName, { kind: 'adt', adtId: aId });
-    if (outAdts) outAdts.set(targetTypeName, aId);
-    const meta = adts[aId];
+    if (hiddenSet.has(adtName)) {
+      matchedHidden?.add(adtName);
+    } else {
+      if (requireComplete && !srcMod.types.has(adtName) && !srcMod.adts.has(adtName)) {
+        throw new StaticTypeError(`Module does not provide type '${adtName}'`, loc);
+      }
+      outTypes.set(targetTypeName, { kind: 'adt', adtId: resolvedAdtId });
+      if (outAdts) outAdts.set(targetTypeName, resolvedAdtId);
+    }
+    const meta = adts[resolvedAdtId];
     const aliasCheckerNm = A.makeCheckerName(adtName);
     const isAdtNm = A.makeCheckerName(meta.name);
     const checkerRef = srcMod.values.get(aliasCheckerNm) ?? srcMod.values.get(isAdtNm);
-    if (!hiddenSet.has(aliasCheckerNm) && !hiddenSet.has(isAdtNm) && checkerRef !== undefined) {
-      outValues.set(A.makeCheckerName(targetTypeName), checkerRef);
+    if (hiddenSet.has(aliasCheckerNm) || hiddenSet.has(isAdtNm)) {
+      if (checkerRef !== undefined || !requireComplete) {
+        if (hiddenSet.has(aliasCheckerNm)) matchedHidden?.add(aliasCheckerNm);
+        if (hiddenSet.has(isAdtNm)) matchedHidden?.add(isAdtNm);
+      }
+    } else if (checkerRef !== undefined) {
+      const targetChecker = A.makeCheckerName(targetTypeName);
+      if (valOrigins) {
+        bindImportedValue(targetChecker, checkerRef, loc, outValues, valOrigins, enforceShadow);
+      } else {
+        outValues.set(targetChecker, checkerRef);
+      }
     }
     for (const vd of meta.variants) {
-      if (!hiddenSet.has(vd.name) && srcMod.values.has(vd.name)) {
-        outValues.set(vd.name, srcMod.values.get(vd.name)!);
+      const hasCtor = srcMod.values.has(vd.name);
+      if (hiddenSet.has(vd.name)) {
+        if (hasCtor || !requireComplete) matchedHidden?.add(vd.name);
+      } else if (hasCtor) {
+        const cRef = srcMod.values.get(vd.name)!;
+        if (valOrigins) {
+          bindImportedValue(vd.name, cRef, loc, outValues, valOrigins, enforceShadow);
+        } else {
+          outValues.set(vd.name, cRef);
+        }
+      } else if (requireComplete) {
+        throw new StaticTypeError(`Module does not provide '${vd.name}' required by data '${adtName}'`, loc);
       }
       const vp = A.makeCheckerName(vd.name);
-      if (!hiddenSet.has(vp) && srcMod.values.has(vp)) {
-        outValues.set(vp, srcMod.values.get(vp)!);
+      const hasPred = srcMod.values.has(vp);
+      if (hiddenSet.has(vp)) {
+        if (hasPred || !requireComplete) matchedHidden?.add(vp);
+      } else if (hasPred) {
+        const pRef = srcMod.values.get(vp)!;
+        if (valOrigins) {
+          bindImportedValue(vp, pRef, loc, outValues, valOrigins, enforceShadow);
+        } else {
+          outValues.set(vp, pRef);
+        }
+      } else if (requireComplete) {
+        throw new StaticTypeError(`Module does not provide '${vp}' required by data '${adtName}'`, loc);
       }
     }
   }
@@ -17338,11 +17615,37 @@ function inferProgramWithSessionAttempt(
     scope.modules.set(aliasName, resMod);
   }
 
-  function processImportStmt(imp: A.Import, scope: ScopeEnv, localExports?: ModuleExports): void {
+  function validateHiddenNamesExist(
+    hiddenList: readonly A.Name[],
+    hasKey: (nm: string) => boolean,
+    verb: 'provided' | 'included',
+    fallbackLoc: Loc
+  ): void {
+    for (const h of hiddenList) {
+      const hNm = h.toname();
+      if (!hasKey(hNm)) {
+        const hLoc = (h as any).l ?? fallbackLoc;
+        throw new StaticCompileError(
+          'provide-error',
+          `The name '${hNm}' is listed as hidden but was not ${verb}`,
+          hLoc
+        );
+      }
+    }
+  }
+
+  function processImportStmt(
+    imp: A.Import,
+    scope: ScopeEnv,
+    localExports?: ModuleExports,
+    valOrigins?: Map<string, ValueOriginInfo>,
+    modOrigins?: Map<string, ValueOriginInfo>,
+    enforceShadow: boolean = false
+  ): void {
     if (A.isSInclude(imp)) {
-      const mod = resolveAndCompileModule(imp.mod, imp.l);
+      const { mod } = resolveAndCompileModule(imp.mod, imp.l);
       if (mod === 'global') return;
-      mergeModuleIntoScope(mod, scope, localExports);
+      mergeModuleIntoScope(mod, scope, localExports, imp.l, valOrigins, modOrigins, enforceShadow);
       return;
     }
     if (A.isSImport(imp)) {
@@ -17351,9 +17654,22 @@ function inferProgramWithSessionAttempt(
         (imp.file.kind === 'resource-csv-url' || imp.file.kind === 'resource-csv-file')
       ) {
         processResourceCsvImport(imp.l, imp.file, imp.name.toname(), scope, localExports);
+        const resMod = scope.modules.get(imp.name.toname());
+        if (resMod && !A.isSUnderscore(imp.name)) {
+          bindImportedModule(
+            imp.name.toname(),
+            resMod,
+            `resource:${imp.file.args.join('|')}`,
+            imp.l,
+            scope.modules,
+            modOrigins,
+            enforceShadow,
+            true
+          );
+        }
         return;
       }
-      const mod = resolveAndCompileModule(imp.file, imp.l);
+      const { mod, modKey } = resolveAndCompileModule(imp.file, imp.l);
       if (mod === 'global') {
         const globVals = new Map<string, GlobalValRef>();
         const globTypes = new Map<string, TypeBinding>();
@@ -17364,34 +17680,46 @@ function inferProgramWithSessionAttempt(
         for (const [k, t] of prel.types) globTypes.set(k, t);
         for (const [k, a] of prel.adts) globAdts.set(k, a);
         for (const [k, m] of prel.modules) globMods.set(k, m);
-        scope.modules.set(imp.name.toname(), {
+        const globMod: ModuleExports = {
           values: globVals,
           types: globTypes,
           adts: globAdts,
           modules: globMods,
-        });
+        };
+        if (!A.isSUnderscore(imp.name)) {
+          bindImportedModule(imp.name.toname(), globMod, modKey, imp.l, scope.modules, modOrigins, enforceShadow, true);
+        }
         return;
       }
-      scope.modules.set(imp.name.toname(), mod);
+      if (!A.isSUnderscore(imp.name)) {
+        bindImportedModule(imp.name.toname(), mod, modKey, imp.l, scope.modules, modOrigins, enforceShadow, true);
+      }
       return;
     }
     if (A.isSImportTypes(imp)) {
-      const mod = resolveAndCompileModule(imp.file, imp.l);
+      const { mod, modKey } = resolveAndCompileModule(imp.file, imp.l);
       if (mod === 'global') return;
-      scope.modules.set(imp.name.toname(), mod);
-      scope.modules.set(imp.types.toname(), mod);
+      if (!A.isSUnderscore(imp.name)) {
+        bindImportedModule(imp.name.toname(), mod, modKey, imp.l, scope.modules, modOrigins, enforceShadow, true);
+      }
+      if (!A.isSUnderscore(imp.types) && imp.types.toname() !== imp.name.toname()) {
+        bindImportedModule(imp.types.toname(), mod, modKey, imp.l, scope.modules, modOrigins, enforceShadow, true);
+      } else if (!A.isSUnderscore(imp.types)) {
+        scope.modules.set(imp.types.toname(), mod);
+      }
       return;
     }
     if (A.isSImportFields(imp)) {
-      const mod = resolveAndCompileModule(imp.file, imp.l);
+      const { mod } = resolveAndCompileModule(imp.file, imp.l);
       if (mod === 'global') return;
       for (const f of imp.fields) {
         const fnm = f.toname();
+        const fLoc = (f as any).l ?? imp.l;
         const v = mod.values.get(fnm);
         if (!v) {
-          throw new StaticTypeError(`Module does not provide '${fnm}'`, (f as any).l ?? imp.l);
+          throw new StaticTypeError(`Module does not provide '${fnm}'`, fLoc);
         }
-        scope.values.set(fnm, v);
+        bindImportedValue(fnm, v, fLoc, scope.values, valOrigins, enforceShadow);
       }
       return;
     }
@@ -17400,9 +17728,12 @@ function inferProgramWithSessionAttempt(
       for (const sp of imp.specs) {
         if (A.isSIncludeName(sp)) {
           if (A.isSStar(sp.nameSpec)) {
+            validateHiddenNamesExist(sp.nameSpec.hidden, (nm) => mod.values.has(nm), 'included', sp.l);
             const hiddenSet = new Set(sp.nameSpec.hidden.map((h) => h.toname()));
             for (const [k, v] of mod.values) {
-              if (!hiddenSet.has(k)) scope.values.set(k, v);
+              if (!hiddenSet.has(k)) {
+                bindImportedValue(k, v, sp.l, scope.values, valOrigins, enforceShadow);
+              }
             }
           } else if (A.isSModuleRef(sp.nameSpec)) {
             const targetMod = sp.nameSpec.path.length > 1
@@ -17412,10 +17743,11 @@ function inferProgramWithSessionAttempt(
             const target = sp.nameSpec.asName ? sp.nameSpec.asName.toname() : orig;
             const v = targetMod.values.get(orig);
             if (!v) throw new StaticTypeError(`Module does not provide '${orig}'`, sp.l);
-            scope.values.set(target, v);
+            bindImportedValue(target, v, sp.l, scope.values, valOrigins, enforceShadow);
           }
         } else if (A.isSIncludeType(sp)) {
           if (A.isSStar(sp.nameSpec)) {
+            validateHiddenNamesExist(sp.nameSpec.hidden, (nm) => mod.types.has(nm), 'included', sp.l);
             const hiddenSet = new Set(sp.nameSpec.hidden.map((h) => h.toname()));
             for (const [k, t] of mod.types) {
               if (!hiddenSet.has(k)) scope.types.set(k, t);
@@ -17431,13 +17763,25 @@ function inferProgramWithSessionAttempt(
             scope.types.set(target, t);
           }
         } else if (A.isSIncludeData(sp)) {
-          const hiddenSet = new Set(sp.hidden.map((h) => h.toname()));
+          const allHiddenNodes = A.isSStar(sp.nameSpec) ? [...sp.hidden, ...sp.nameSpec.hidden] : sp.hidden;
+          const hiddenSet = new Set(allHiddenNodes.map((h) => h.toname()));
+          const matchedHidden = new Set<string>();
           if (A.isSStar(sp.nameSpec)) {
-            const starHidden = new Set(sp.nameSpec.hidden.map((h) => h.toname()));
             for (const [dName] of mod.adts) {
-              if (!starHidden.has(dName)) {
-                includeDataIntoTarget(mod, dName, dName, hiddenSet, scope.values, scope.types, undefined, sp.l);
-              }
+              includeDataIntoTarget(
+                mod,
+                dName,
+                dName,
+                hiddenSet,
+                scope.values,
+                scope.types,
+                undefined,
+                sp.l,
+                matchedHidden,
+                true,
+                valOrigins,
+                enforceShadow
+              );
             }
           } else if (A.isSModuleRef(sp.nameSpec)) {
             const targetMod = sp.nameSpec.path.length > 1
@@ -17445,20 +17789,37 @@ function inferProgramWithSessionAttempt(
               : mod;
             const orig = sp.nameSpec.path[sp.nameSpec.path.length - 1].toname();
             const target = sp.nameSpec.asName ? sp.nameSpec.asName.toname() : orig;
-            includeDataIntoTarget(targetMod, orig, target, hiddenSet, scope.values, scope.types, undefined, sp.l);
+            includeDataIntoTarget(
+              targetMod,
+              orig,
+              target,
+              hiddenSet,
+              scope.values,
+              scope.types,
+              undefined,
+              sp.l,
+              matchedHidden,
+              true,
+              valOrigins,
+              enforceShadow
+            );
           }
+          validateHiddenNamesExist(allHiddenNodes, (nm) => matchedHidden.has(nm), 'included', sp.l);
         } else if (A.isSIncludeModule(sp)) {
           if (A.isSStar(sp.nameSpec)) {
+            validateHiddenNamesExist(sp.nameSpec.hidden, (nm) => mod.modules.has(nm), 'included', sp.l);
             const hiddenSet = new Set(sp.nameSpec.hidden.map((h) => h.toname()));
             for (const [k, m] of mod.modules) {
-              if (!hiddenSet.has(k)) scope.modules.set(k, m);
+              if (!hiddenSet.has(k)) {
+                bindImportedModule(k, m, `submod:${k}`, sp.l, scope.modules, modOrigins, enforceShadow, false);
+              }
             }
           } else if (A.isSModuleRef(sp.nameSpec)) {
             const sub = lookupNestedModulePath({ ...scope, modules: mod.modules }, sp.nameSpec.path, sp.l);
             const target = sp.nameSpec.asName
               ? sp.nameSpec.asName.toname()
               : sp.nameSpec.path[sp.nameSpec.path.length - 1].toname();
-            scope.modules.set(target, sub);
+            bindImportedModule(target, sub, `submod:${target}`, sp.l, scope.modules, modOrigins, enforceShadow, false);
           }
         } else {
           throw new StaticTypeError('Unsupported include-from specification', (sp as any).l);
@@ -17587,18 +17948,19 @@ function inferProgramWithSessionAttempt(
           if (A.isSStar(sp.nameSpec)) {
             const hiddenSet = new Set(sp.nameSpec.hidden.map((h) => h.toname()));
             if (fromMod) {
+              validateHiddenNamesExist(sp.nameSpec.hidden, (nm) => fromMod.values.has(nm), 'provided', sp.l);
               for (const [k, v] of fromMod.values) {
                 if (!hiddenSet.has(k)) out.values.set(k, sanitizeExportedValRef(v, k, sp.l));
               }
             } else {
+              validateHiddenNamesExist(
+                sp.nameSpec.hidden,
+                (nm) => localDefs.values.has(nm) || fullScope.values.has(nm) || lookupBuiltin(nm, contextName) !== undefined,
+                'provided',
+                sp.l
+              );
               for (const [k, v] of localDefs.values) {
                 if (!hiddenSet.has(k)) out.values.set(k, sanitizeExportedValRef(v, k, sp.l));
-              }
-              for (const [k, t] of localDefs.types) {
-                if (!hiddenSet.has(k)) out.types.set(k, t);
-              }
-              for (const [k, a] of localDefs.adts) {
-                if (!hiddenSet.has(k)) out.adts.set(k, a);
               }
             }
           } else if (A.isSModuleRef(sp.nameSpec)) {
@@ -17624,11 +17986,14 @@ function inferProgramWithSessionAttempt(
             const hiddenSet = new Set(sp.nameSpec.hidden.map((h) => h.toname()));
             const srcTypes = fromMod ? fromMod.types : localDefs.types;
             const srcAdts = fromMod ? fromMod.adts : localDefs.adts;
+            validateHiddenNamesExist(
+              sp.nameSpec.hidden,
+              (nm) => srcTypes.has(nm) || srcAdts.has(nm) || (!fromMod && fullScope.types.has(nm)),
+              'provided',
+              sp.l
+            );
             for (const [k, t] of srcTypes) {
               if (!hiddenSet.has(k)) out.types.set(k, t);
-            }
-            for (const [k, a] of srcAdts) {
-              if (!hiddenSet.has(k)) out.adts.set(k, a);
             }
           } else if (A.isSModuleRef(sp.nameSpec)) {
             const baseMod = fromMod
@@ -17645,36 +18010,40 @@ function inferProgramWithSessionAttempt(
               : (localDefs.types.get(orig) ?? fullScope.types.get(orig));
             if (!t) throw new StaticTypeError(`Cannot provide unknown type '${orig}'`, sp.l);
             out.types.set(target, t);
-            if (t.kind === 'adt') {
-              out.adts.set(target, t.adtId);
-            }
           }
         } else if (A.isSProvideData(sp)) {
-          const hiddenSet = new Set(sp.hidden.map((h) => h.toname()));
-          const srcMod: ModuleExports = fromMod ?? {
-            values: fullScope.values,
-            types: fullScope.types,
-            adts: localDefs.adts,
-            modules: fullScope.modules,
-          };
+          const allHiddenNodes = A.isSStar(sp.nameSpec) ? [...sp.hidden, ...sp.nameSpec.hidden] : sp.hidden;
+          const hiddenSet = new Set(allHiddenNodes.map((h) => h.toname()));
+          const matchedHidden = new Set<string>();
           if (A.isSStar(sp.nameSpec)) {
-            const starHidden = new Set(sp.nameSpec.hidden.map((h) => h.toname()));
-            for (const [dName] of srcMod.adts) {
-              if (!starHidden.has(dName)) {
-                includeDataIntoTarget(srcMod, dName, dName, hiddenSet, out.values, out.types, out.adts, sp.l);
-              }
+            const starSrcMod: ModuleExports = fromMod ?? {
+              values: fullScope.values,
+              types: localDefs.types,
+              adts: localDefs.adts,
+              modules: fullScope.modules,
+            };
+            for (const [dName] of starSrcMod.adts) {
+              includeDataIntoTarget(starSrcMod, dName, dName, hiddenSet, out.values, out.types, out.adts, sp.l, matchedHidden, false);
             }
           } else if (A.isSModuleRef(sp.nameSpec)) {
+            const namedSrcMod: ModuleExports = fromMod ?? {
+              values: fullScope.values,
+              types: fullScope.types,
+              adts: localDefs.adts,
+              modules: fullScope.modules,
+            };
             const targetSrc = sp.nameSpec.path.length > 1
-              ? lookupNestedModulePath({ ...fullScope, modules: srcMod.modules }, sp.nameSpec.path.slice(0, -1), sp.l)
-              : srcMod;
+              ? lookupNestedModulePath({ ...fullScope, modules: namedSrcMod.modules }, sp.nameSpec.path.slice(0, -1), sp.l)
+              : namedSrcMod;
             const orig = sp.nameSpec.path[sp.nameSpec.path.length - 1].toname();
             const target = sp.nameSpec.asName ? sp.nameSpec.asName.toname() : orig;
-            includeDataIntoTarget(targetSrc, orig, target, hiddenSet, out.values, out.types, out.adts, sp.l);
+            includeDataIntoTarget(targetSrc, orig, target, hiddenSet, out.values, out.types, out.adts, sp.l, matchedHidden, false);
           }
+          validateHiddenNamesExist(allHiddenNodes, (nm) => matchedHidden.has(nm), 'provided', sp.l);
         } else if (A.isSProvideModule(sp)) {
           const baseMods = fromMod ? fromMod.modules : fullScope.modules;
           if (A.isSStar(sp.nameSpec)) {
+            validateHiddenNamesExist(sp.nameSpec.hidden, (nm) => baseMods.has(nm), 'provided', sp.l);
             const hiddenSet = new Set(sp.nameSpec.hidden.map((h) => h.toname()));
             for (const [k, m] of baseMods) {
               if (!hiddenSet.has(k)) out.modules.set(k, m);
@@ -17993,6 +18362,9 @@ function inferProgramWithSessionAttempt(
       if (m === 'empty-context') {
         return 'empty-context';
       }
+      if (m === 'global') {
+        return 'global';
+      }
       if (m === 'static-pyret') {
         if (opts?.noPrelude !== true) {
           const preludeMod = compileTroveModule('prelude', loc);
@@ -18008,6 +18380,10 @@ function inferProgramWithSessionAttempt(
       if (m === 'starter2024' || m === 'essentials2020' || m === 'essentials2021') {
         const stMod = compileTroveModule('starter2024', loc);
         mergeModuleIntoScope(stMod, targetScope);
+        if (m === 'essentials2020') {
+          targetScope.values.delete('PI');
+          targetScope.values.delete('E');
+        }
         for (const nm of defaultNamedMods) {
           if (!targetScope.modules.has(nm)) {
             targetScope.modules.set(nm, compileTroveModule(nm, loc));
@@ -18037,28 +18413,12 @@ function inferProgramWithSessionAttempt(
         }
       }
     }
-    const ctxMod = resolveAndCompileModule(useContextMod, loc);
+    const { mod: ctxMod } = resolveAndCompileModule(useContextMod, loc);
     if (ctxMod !== 'global') {
       mergeModuleIntoScope(ctxMod, targetScope);
     }
     return 'starter2024';
   }
-
-  const ALLOWED_TROVE_REEXPORTS: Readonly<Record<string, readonly string[]>> = {
-    lists: ['option', 'either'],
-    prelude: ['option', 'either', 'lists', 'tables', 'arrays'],
-    starter2024: ['prelude', 'image', 'constants'],
-    essentials2024: ['prelude', 'image', 'constants'],
-    dcic2024: ['essentials2024', 'tables', 'charts', 'constants'],
-    'image-structs': ['color'],
-    image: ['image-structs'],
-    'image-typed': ['image'],
-    json: ['json-structs'],
-    's-exp': ['s-exp-structs'],
-    reactors: ['reactor-events'],
-    sets: ['pick'],
-    world: ['image'],
-  };
 
   function tryWarmTrove(nm: string, loc: Loc): void {
     if (!compiledTroveModules.has(nm) && !compilingTroveSet.has(nm)) {
@@ -18183,7 +18543,7 @@ function inferProgramWithSessionAttempt(
           tryWarmTrove('lists', imp.l);
           tryWarmTrove('data-source', imp.l);
         } else {
-          const m = resolveAndCompileModule(imp.file, imp.l);
+          const { mod: m } = resolveAndCompileModule(imp.file, imp.l);
           if (m === 'global') {
             tryWarmTrove('prelude', imp.l);
           }
@@ -18416,9 +18776,12 @@ function inferProgramWithSessionAttempt(
     errLoc: Loc
   ): ModuleExports {
     const sessionKey = `user:${canonicalKey}`;
-    visitedUserSessionKeys.add(sessionKey);
+    recordDepEdge(sessionKey);
     const existing = compiledUserModules.get(canonicalKey);
-    if (existing !== undefined) return existing;
+    if (existing !== undefined) {
+      markSessionVisited(sessionKey);
+      return existing;
+    }
     if (compilingUserSet.has(canonicalKey)) {
       throw new StaticCompileError('cyclic-import', `Cyclic module dependency involving '${uri}'`, errLoc);
     }
@@ -18441,6 +18804,7 @@ function inferProgramWithSessionAttempt(
         } finally {
           currentModuleBaseDir = prevBaseDirQ;
         }
+        markSessionVisited(sessionKey);
         compiledUserModules.set(canonicalKey, cachedMod.exports);
         return cachedMod.exports;
       }
@@ -18450,6 +18814,8 @@ function inferProgramWithSessionAttempt(
     }
 
     compilingUserSet.add(canonicalKey);
+    const myDeps = new Set<string>();
+    activeDepCollectors.push(myDeps);
     const prevBaseDir = currentModuleBaseDir;
     const prevRunChecks = currentModuleRunChecks;
     const prevContextName = contextName;
@@ -18460,8 +18826,8 @@ function inferProgramWithSessionAttempt(
     try {
       const modProg = staticSurfaceParse(source, uri);
       checkStaticModeGate(modProg, true, false);
-      if (opts?.allowShadow !== true) {
-        checkUserLexicalShadowing(modProg);
+      if (!opts?.skipWellFormed) {
+        enforceProgramWellFormed(modProg, opts?.allowShadow === true);
       }
       const modScope: ScopeEnv = {
         values: new Map(),
@@ -18476,6 +18842,7 @@ function inferProgramWithSessionAttempt(
         modules: new Map(),
       };
       const modUseSpec = modProg._use ? modProg._use.mod : undefined;
+      const modIsEss2020 = Boolean(modUseSpec && A.isSConstImport(modUseSpec) && modUseSpec.mod === 'essentials2020');
       contextName = populateDefaultContextScope(modScope, modUseSpec, modProg.l);
       precompileImportDeps(modProg.imports, modProg.l);
       const hasChecks = scanAndWarmAstPredeps(modProg, currentModuleRunChecks, modProg.l);
@@ -18489,8 +18856,17 @@ function inferProgramWithSessionAttempt(
         ensureCheckLogRef();
       }
 
+      const enforceModShadow = opts?.allowShadow !== true;
+      const { valOrigins: modValOrigins, modOrigins: modModOrigins } = seedContextOrigins(
+        modScope,
+        contextName,
+        modIsEss2020
+      );
       for (const imp of modProg.imports) {
-        processImportStmt(imp, modScope, undefined);
+        processImportStmt(imp, modScope, undefined, modValOrigins, modModOrigins, enforceModShadow);
+      }
+      if (enforceModShadow) {
+        checkUserLexicalShadowing(modProg, modValOrigins);
       }
 
       const uvStart = allUVars.length;
@@ -18523,6 +18899,7 @@ function inferProgramWithSessionAttempt(
         adtMetas: adts.slice(modBaseAdts),
         slotSigs: extractSessionSlotSigs(modBaseDefs),
         maxSkolemId: nextSkolemId,
+        depKeys: Array.from(myDeps),
         checkLogDefIdx: checkLogTopLetId !== prevCheckLogId ? checkLogTopLetId : undefined,
         depSpecs: {
           useSpec: modUseSpec,
@@ -18531,7 +18908,9 @@ function inferProgramWithSessionAttempt(
         },
         wasmRegistered: false,
       });
+      visitedSessionKeys.add(sessionKey);
     } finally {
+      activeDepCollectors.pop();
       currentModuleBaseDir = prevBaseDir;
       currentModuleRunChecks = prevRunChecks;
       contextName = prevContextName;
@@ -18552,16 +18931,22 @@ function inferProgramWithSessionAttempt(
   ): ModuleExports {
     const isBuiltinJs = builtinJsName !== undefined;
     const sessionKey = isBuiltinJs ? `trove-js:${builtinJsName}` : `user:${canonicalKey}`;
+    recordDepEdge(sessionKey);
     if (isBuiltinJs) {
       const existingBuiltin = compiledJsTroveModules.get(builtinJsName);
-      if (existingBuiltin !== undefined) return existingBuiltin;
+      if (existingBuiltin !== undefined) {
+        markSessionVisited(sessionKey);
+        return existingBuiltin;
+      }
       if (compilingJsTroveSet.has(builtinJsName)) {
         throw new StaticCompileError('cyclic-import', `Cyclic JS module dependency involving '${uri}'`, errLoc);
       }
     } else {
-      visitedUserSessionKeys.add(sessionKey);
       const existingUser = compiledUserModules.get(canonicalKey);
-      if (existingUser !== undefined) return existingUser;
+      if (existingUser !== undefined) {
+        markSessionVisited(sessionKey);
+        return existingUser;
+      }
       if (compilingUserSet.has(canonicalKey)) {
         throw new StaticCompileError('cyclic-import', `Cyclic JS module dependency involving '${uri}'`, errLoc);
       }
@@ -18582,6 +18967,7 @@ function inferProgramWithSessionAttempt(
             currentModuleBaseDir = prevBaseDirQ;
           }
         }
+        markSessionVisited(sessionKey);
         if (isBuiltinJs) {
           compiledJsTroveModules.set(builtinJsName, cachedMod.exports);
         } else {
@@ -18599,6 +18985,8 @@ function inferProgramWithSessionAttempt(
     } else {
       compilingUserSet.add(canonicalKey);
     }
+    const myDeps = new Set<string>();
+    activeDepCollectors.push(myDeps);
     const prevBaseDir = currentModuleBaseDir;
     const prevRunChecks = currentModuleRunChecks;
     currentModuleBaseDir = modBaseDir;
@@ -18614,7 +19002,7 @@ function inferProgramWithSessionAttempt(
       for (const req of desc.requires) {
         const impSpec = originToImportType(req.origin, errLoc);
         jsDepSpecs.push(impSpec);
-        const depMod = resolveAndCompileModule(impSpec, errLoc);
+        const { mod: depMod } = resolveAndCompileModule(impSpec, errLoc);
         if (depMod !== 'global') {
           reqModules.set(req.key, depMod);
           originModules.set(JSON.stringify(req.origin), depMod);
@@ -18625,7 +19013,7 @@ function inferProgramWithSessionAttempt(
         if (!originModules.has(oKey)) {
           const impSpec = originToImportType(orig, errLoc);
           jsDepSpecs.push(impSpec);
-          const depMod = resolveAndCompileModule(impSpec, errLoc);
+          const { mod: depMod } = resolveAndCompileModule(impSpec, errLoc);
           if (depMod !== 'global') {
             originModules.set(oKey, depMod);
           }
@@ -19105,10 +19493,13 @@ function inferProgramWithSessionAttempt(
         adtMetas: adts.slice(modBaseAdts),
         slotSigs: extractSessionSlotSigs(modBaseDefs),
         maxSkolemId: nextSkolemId,
+        depKeys: Array.from(myDeps),
         jsDepSpecs,
         wasmRegistered: false,
       });
+      visitedSessionKeys.add(sessionKey);
     } finally {
+      activeDepCollectors.pop();
       currentModuleBaseDir = prevBaseDir;
       currentModuleRunChecks = prevRunChecks;
       if (isBuiltinJs) {
@@ -19127,14 +19518,19 @@ function inferProgramWithSessionAttempt(
   }
 
   function compileTroveModule(modName: string, errLoc: Loc): ModuleExports {
-    const existing = compiledTroveModules.get(modName);
-    if (existing !== undefined) return existing;
     if (!isStaticTroveModule(modName)) {
       throw new StaticTypeError(`Unknown module '${modName}'`, errLoc);
     }
     const sessionKey = `trove:${modName}`;
+    recordDepEdge(sessionKey);
+    const existing = compiledTroveModules.get(modName);
+    if (existing !== undefined) {
+      markSessionVisited(sessionKey);
+      return existing;
+    }
     const cachedTrove = session.get(sessionKey);
     if (cachedTrove !== undefined) {
+      markSessionVisited(sessionKey);
       compiledTroveModules.set(modName, cachedTrove.exports);
       return cachedTrove.exports;
     }
@@ -19142,10 +19538,14 @@ function inferProgramWithSessionAttempt(
       throw new StaticTypeError(`Cyclic static-trove module dependency involving '${modName}'`, errLoc);
     }
     compilingTroveSet.add(modName);
+    const myDeps = new Set<string>();
+    activeDepCollectors.push(myDeps);
     const prevBaseDir = currentModuleBaseDir;
     const prevRunChecks = currentModuleRunChecks;
+    const prevContextName = contextName;
     currentModuleBaseDir = 'builtin-trove://';
     currentModuleRunChecks = false;
+    contextName = 'static-pyret';
     let modExports: ModuleExports;
     try {
       const modProg = getParsedTroveProgram(modName);
@@ -19155,7 +19555,7 @@ function inferProgramWithSessionAttempt(
         typeParams: new Map(),
         modules: new Map(),
       };
-      modExports = {
+      const localDefs: ModuleExports = {
         values: new Map(),
         types: new Map(),
         adts: new Map(),
@@ -19163,12 +19563,6 @@ function inferProgramWithSessionAttempt(
       };
 
       precompileImportDeps(modProg.imports, modProg.l);
-      const reexportList = ALLOWED_TROVE_REEXPORTS[modName];
-      if (reexportList) {
-        for (const incName of reexportList) {
-          compileTroveModule(incName, modProg.l);
-        }
-      }
       scanAndWarmAstPredeps(modProg, false, modProg.l);
 
       const startSessionCount = session.modules.length;
@@ -19185,33 +19579,12 @@ function inferProgramWithSessionAttempt(
         processImportStmt(imp, modScope, undefined);
       }
       const stmts = A.isSBlock(modProg.block) ? modProg.block.stmts : [modProg.block];
-      const { iexpr: modBodyIr, ty: modBodyTy } = inferBlock(modProg.l, stmts, [], modScope, 0, true, modExports);
+      const { iexpr: modBodyIr, ty: modBodyTy } = inferBlock(modProg.l, stmts, [], modScope, 0, true, localDefs);
       resolveModuleDeferredDotsAndBlankAdts(dotStart, blankStart);
-      if (modName === 'str-dict') {
-        for (const [k, v] of modScope.values) {
-          if (!modExports.values.has(k)) modExports.values.set(k, v);
-        }
-        for (const [k, t] of modScope.types) {
-          if (!modExports.types.has(k)) modExports.types.set(k, t);
-        }
-      }
-      if (reexportList) {
-        for (const incName of reexportList) {
-          const incMod = compiledTroveModules.get(incName)!;
-          for (const [k, v] of incMod.values) {
-            if (!modExports.values.has(k)) modExports.values.set(k, v);
-          }
-          for (const [k, t] of incMod.types) {
-            if (!modExports.types.has(k)) modExports.types.set(k, t);
-          }
-          for (const [k, a] of incMod.adts) {
-            if (!modExports.adts.has(k)) modExports.adts.set(k, a);
-          }
-          for (const [k, m] of incMod.modules) {
-            if (!modExports.modules.has(k)) modExports.modules.set(k, m);
-          }
-        }
-      }
+      const postExportDotStart = deferredDotNodes.length;
+      const postExportBlankStart = pendingBlankAdtFinalizers.length;
+      modExports = computeUserModuleExports(modProg, modScope, localDefs);
+      resolveModuleDeferredDotsAndBlankAdts(postExportDotStart, postExportBlankStart);
 
       closeModuleInternalUVars(uvStart, kuvStart, ruvStart, ovStart, modBodyTy);
 
@@ -19237,11 +19610,15 @@ function inferProgramWithSessionAttempt(
         adtMetas: adts.slice(modBaseAdts),
         slotSigs: extractSessionSlotSigs(modBaseDefs),
         maxSkolemId: nextSkolemId,
+        depKeys: Array.from(myDeps),
         wasmRegistered: false,
       });
+      visitedSessionKeys.add(sessionKey);
     } finally {
+      activeDepCollectors.pop();
       currentModuleBaseDir = prevBaseDir;
       currentModuleRunChecks = prevRunChecks;
+      contextName = prevContextName;
       compilingTroveSet.delete(modName);
     }
     compiledTroveModules.set(modName, modExports);
@@ -19370,178 +19747,191 @@ function inferProgramWithSessionAttempt(
         }
       }
     }
+    const isLetrecGroupMember = (s: A.Expr): boolean =>
+      A.isSRec(s) ||
+      A.isSFun(s) ||
+      A.isSData(s) ||
+      A.isSType(s) ||
+      A.isSNewtype(s) ||
+      A.isSContract(s) ||
+      A.isSCheck(s);
+
+    if (stmts.some((s) => A.isSRec(s))) {
+      const reordered: A.Expr[] = [];
+      let si = 0;
+      while (si < stmts.length) {
+        if (!isLetrecGroupMember(stmts[si])) {
+          reordered.push(stmts[si]);
+          si++;
+          continue;
+        }
+        let sj = si;
+        let segHasRec = false;
+        let segHasTypeOrData = false;
+        while (sj < stmts.length && isLetrecGroupMember(stmts[sj])) {
+          if (A.isSRec(stmts[sj])) segHasRec = true;
+          if (A.isSType(stmts[sj]) || A.isSNewtype(stmts[sj]) || A.isSData(stmts[sj])) segHasTypeOrData = true;
+          sj++;
+        }
+        if (segHasRec && segHasTypeOrData) {
+          const early: A.Expr[] = [];
+          const late: A.Expr[] = [];
+          for (let k = si; k < sj; k++) {
+            const cur = stmts[k];
+            if (
+              A.isSType(cur) ||
+              A.isSNewtype(cur) ||
+              (A.isSData(cur) &&
+                cur.sharedMembers.length === 0 &&
+                cur._check === undefined &&
+                cur.mixins.length === 0 &&
+                cur.variants.every((v) => v.withMembers.length === 0))
+            ) {
+              early.push(cur);
+            } else {
+              late.push(cur);
+            }
+          }
+          reordered.push(...early, ...late);
+        } else {
+          for (let k = si; k < sj; k++) reordered.push(stmts[k]);
+        }
+        si = sj;
+      }
+      stmts = reordered;
+    }
+
     const pendingContracts = new Map<string, { binders: IPolyBinder[]; ty: ITy; loc: Loc }>();
     const pendingTopDataMethods: ((extraValues?: ReadonlyMap<string, GlobalValRef>) => void)[] = [];
 
     interface ForwardSlotPlan {
       readonly stmtIdx: number;
+      readonly segStart: number;
       readonly name: string;
+      readonly isFun: boolean;
       elemTy: ITy;
       readonly refKind: 'var' | 'forward';
       readonly loc: Loc;
+      topDefIdx?: number;
     }
 
     const forwardByStmtIdx = new Map<number, ForwardSlotPlan>();
-    const forwardList: ForwardSlotPlan[] = [];
+    const forwardFunsBySeg = new Map<number, Map<string, ForwardSlotPlan>>();
+    const forwardPlansBySegStart = new Map<number, ForwardSlotPlan[]>();
+    const stmtToSegStart = new Map<number, number>();
+    const enteredSegments = new Set<number>();
 
-    if (!moduleExports && stmts.length > 0) {
-      const candidateByStmt: {
-        stmtIdx: number;
-        name: string;
-        isVar: boolean;
-        isRec: boolean;
-        shadows: boolean;
-        value: A.Expr;
-        loc: Loc;
-      }[] = [];
-      const definedBeforeIdx = new Set<string>();
-      for (let i = 0; i < stmts.length; i++) {
-        const st = stmts[i];
-        if (A.isSRec(st) && A.isSBind(st.name) && !A.isSUnderscore(st.name.id)) {
-          const nm = st.name.id.toname();
-          if (!definedBeforeIdx.has(nm)) {
-            candidateByStmt.push({
-              stmtIdx: i,
-              name: nm,
-              isVar: false,
-              isRec: true,
-              shadows: st.name.shadows,
-              value: st.value,
-              loc: st.l,
-            });
-          }
-          definedBeforeIdx.add(nm);
-        } else if (A.isSVar(st) && A.isSBind(st.name) && !A.isSUnderscore(st.name.id)) {
-          const nm = st.name.id.toname();
-          if (!definedBeforeIdx.has(nm)) {
-            candidateByStmt.push({
-              stmtIdx: i,
-              name: nm,
-              isVar: true,
-              isRec: false,
-              shadows: st.name.shadows,
-              value: st.value,
-              loc: st.l,
-            });
-          }
-          definedBeforeIdx.add(nm);
-        } else if (A.isSLet(st) && A.isSBind(st.name) && !A.isSUnderscore(st.name.id)) {
-          const nm = st.name.id.toname();
-          if (!definedBeforeIdx.has(nm)) {
-            candidateByStmt.push({
-              stmtIdx: i,
-              name: nm,
-              isVar: false,
-              isRec: false,
-              shadows: st.name.shadows,
-              value: st.value,
-              loc: st.l,
-            });
-          }
-          definedBeforeIdx.add(nm);
-        } else if (A.isSLet(st)) {
-          bindNamesInPat(st.name, definedBeforeIdx);
-        } else if (A.isSFun(st)) {
-          definedBeforeIdx.add(st.name);
-        } else if (A.isSData(st)) {
-          definedBeforeIdx.add(`is-${st.name}`);
-          for (const v of st.variants) {
-            definedBeforeIdx.add(v.name);
-            definedBeforeIdx.add(`is-${v.name}`);
-          }
-        }
-      }
-
-      if (candidateByStmt.length > 0) {
-        const allCandNames = new Set(candidateByStmt.map((c) => c.name));
-        const freeAtStmt: Set<string>[] = [];
-        const boundBeforeStmt = new Set<string>();
-        let p = 0;
-        while (p < stmts.length) {
-          const st = stmts[p];
-          if (A.isSFun(st) || A.isSContract(st)) {
-            let q = p;
-            const grpSh = new Set(boundBeforeStmt);
-            while (q < stmts.length && (A.isSFun(stmts[q]) || A.isSContract(stmts[q]))) {
-              const cur = stmts[q];
-              if (A.isSFun(cur)) grpSh.add(cur.name);
-              q++;
-            }
-            const grpFree = new Set<string>();
-            for (let t = p; t < q; t++) {
-              const cur = stmts[t];
-              if (A.isSFun(cur)) {
-                const fnSh = new Set(grpSh);
-                for (const a of cur.args) {
-                  collectFreeTargetRefsInBind(a, allCandNames, grpSh, grpFree);
-                  bindNamesInPat(a, fnSh);
-                }
-                collectFreeTargetRefsInAnn(cur.ann, allCandNames, fnSh, grpFree);
-                collectFreeTargetRefsInExpr(cur.body, allCandNames, fnSh, grpFree);
-                boundBeforeStmt.add(cur.name);
-              } else if (A.isSContract(cur)) {
-                collectFreeTargetRefsInAnn(cur.ann, allCandNames, grpSh, grpFree);
-              }
-            }
-            for (let t = p; t < q; t++) {
-              freeAtStmt.push(grpFree);
-            }
-            p = q;
-            continue;
-          }
-          const stFree = new Set<string>();
-          if (A.isSLet(st) || A.isSVar(st)) {
-            collectFreeTargetRefsInBind(st.name, allCandNames, boundBeforeStmt, stFree);
-            collectFreeTargetRefsInExpr(st.value, allCandNames, boundBeforeStmt, stFree);
-            bindNamesInPat(st.name, boundBeforeStmt);
-          } else if (A.isSRec(st)) {
-            collectFreeTargetRefsInBind(st.name, allCandNames, boundBeforeStmt, stFree);
-            collectFreeTargetRefsInExpr(st.value, allCandNames, boundBeforeStmt, stFree);
-            bindNamesInPat(st.name, boundBeforeStmt);
-          } else if (A.isSData(st)) {
-            boundBeforeStmt.add(`is-${st.name}`);
-            for (const v of st.variants) {
-              boundBeforeStmt.add(v.name);
-              boundBeforeStmt.add(`is-${v.name}`);
-            }
-          } else if (!A.isSType(st)) {
-            collectFreeTargetRefsInExpr(st, allCandNames, boundBeforeStmt, stFree);
-          }
-          freeAtStmt.push(stFree);
-          p++;
-        }
-
-        for (const cand of candidateByStmt) {
-          let isForward = cand.isRec;
-          if (!isForward) {
-            for (let j = 0; j < cand.stmtIdx; j++) {
-              if (freeAtStmt[j].has(cand.name)) {
-                isForward = true;
-                break;
-              }
-            }
-          }
+    if (stmts.length > 0) {
+      let si = 0;
+      while (si < stmts.length) {
+        if (!isLetrecGroupMember(stmts[si])) {
+          const single = stmts[si];
           if (
-            !isForward &&
-            !cand.shadows &&
-            lookupLocal(cand.name, ctx) === undefined &&
-            !scope.values.has(cand.name) &&
-            freeAtStmt[cand.stmtIdx].has(cand.name)
+            !moduleExports &&
+            (A.isSLet(single) || A.isSVar(single)) &&
+            A.isSBind(single.name) &&
+            !A.isSUnderscore(single.name.id) &&
+            !single.name.shadows
           ) {
-            isForward = true;
+            const nm = single.name.id.toname();
+            if (lookupLocal(nm, ctx) === undefined && !scope.values.has(nm)) {
+              const selfFree = new Set<string>();
+              const selfTargets = new Set<string>([nm]);
+              const emptySh = new Set<string>();
+              collectFreeTargetRefsInBind(single.name, selfTargets, emptySh, selfFree);
+              collectFreeTargetRefsInExpr(single.value, selfTargets, emptySh, selfFree);
+              if (selfFree.has(nm)) {
+                const plan: ForwardSlotPlan = {
+                  stmtIdx: si,
+                  segStart: si,
+                  name: nm,
+                  isFun: false,
+                  elemTy: freshUVar(level),
+                  refKind: A.isSVar(single) ? 'var' : 'forward',
+                  loc: single.l,
+                };
+                forwardByStmtIdx.set(si, plan);
+                forwardPlansBySegStart.set(si, [plan]);
+                stmtToSegStart.set(si, si);
+              }
+            }
           }
-          if (isForward) {
-            const plan: ForwardSlotPlan = {
-              stmtIdx: cand.stmtIdx,
-              name: cand.name,
+          si++;
+          continue;
+        }
+        let sj = si;
+        let segHasRec = false;
+        while (sj < stmts.length && isLetrecGroupMember(stmts[sj])) {
+          if (A.isSRec(stmts[sj])) segHasRec = true;
+          stmtToSegStart.set(sj, si);
+          sj++;
+        }
+        if (segHasRec) {
+          const segPlans: ForwardSlotPlan[] = [];
+          const segFunMap = new Map<string, ForwardSlotPlan>();
+          const funNamesInSeg = new Map<string, { idx: number; loc: Loc }>();
+          for (let k = si; k < sj; k++) {
+            const cur = stmts[k];
+            if (A.isSFun(cur) && !funNamesInSeg.has(cur.name)) {
+              funNamesInSeg.set(cur.name, { idx: k, loc: cur.l });
+            }
+          }
+          const neededFuns = new Set<string>();
+          const allFunTargets = new Set<string>(funNamesInSeg.keys());
+          const seenNames = new Set<string>();
+          for (let k = si; k < sj; k++) {
+            const cur = stmts[k];
+            if (A.isSRec(cur) && A.isSBind(cur.name) && !A.isSUnderscore(cur.name.id)) {
+              const nm = cur.name.id.toname();
+              if (!seenNames.has(nm)) {
+                seenNames.add(nm);
+                const plan: ForwardSlotPlan = {
+                  stmtIdx: k,
+                  segStart: si,
+                  name: nm,
+                  isFun: false,
+                  elemTy: freshUVar(level),
+                  refKind: 'forward',
+                  loc: cur.l,
+                };
+                forwardByStmtIdx.set(k, plan);
+                segPlans.push(plan);
+              }
+              if (allFunTargets.size > 0) {
+                const recFree = new Set<string>();
+                collectFreeTargetRefsInExpr(cur.value, allFunTargets, new Set<string>(), recFree);
+                for (const fnm of recFree) {
+                  const fInfo = funNamesInSeg.get(fnm);
+                  if (fInfo && fInfo.idx > k) {
+                    neededFuns.add(fnm);
+                  }
+                }
+              }
+            }
+          }
+          for (const fnm of neededFuns) {
+            if (seenNames.has(fnm)) continue;
+            const fInfo = funNamesInSeg.get(fnm)!;
+            const fPlan: ForwardSlotPlan = {
+              stmtIdx: fInfo.idx,
+              segStart: si,
+              name: fnm,
+              isFun: true,
               elemTy: freshUVar(level),
-              refKind: cand.isVar ? 'var' : 'forward',
-              loc: cand.loc,
+              refKind: 'forward',
+              loc: fInfo.loc,
             };
-            forwardByStmtIdx.set(cand.stmtIdx, plan);
-            forwardList.push(plan);
+            segFunMap.set(fnm, fPlan);
+            segPlans.push(fPlan);
+          }
+          if (segPlans.length > 0) {
+            forwardPlansBySegStart.set(si, segPlans);
+          }
+          if (segFunMap.size > 0) {
+            forwardFunsBySeg.set(si, segFunMap);
           }
         }
+        si = sj;
       }
     }
 
@@ -19591,6 +19981,58 @@ function inferProgramWithSessionAttempt(
           curCtx,
           curScope
         );
+      }
+
+      const segPlans = !enteredSegments.has(idx) ? forwardPlansBySegStart.get(idx) : undefined;
+      if (segPlans && segPlans.length > 0) {
+        enteredSegments.add(idx);
+        if (isTopLevel && moduleExports && curCtx.length === 0) {
+          const nextValues = new Map(curScope.values);
+          for (const fwd of segPlans) {
+            const tlId = addValSlot(
+              fwd.name,
+              ityRef(fwd.elemTy),
+              { tag: 'ialloc_uninit', elemTy: fwd.elemTy, loc: fwd.loc },
+              fwd.loc
+            );
+            fwd.topDefIdx = tlId;
+            const tlRef: GlobalValRef = { kind: 'topref', defIdx: tlId, elemTy: fwd.elemTy, mutable: false };
+            nextValues.set(fwd.name, tlRef);
+            moduleExports.values.set(fwd.name, tlRef);
+          }
+          const segScope: ScopeEnv = {
+            values: nextValues,
+            types: curScope.types,
+            typeParams: curScope.typeParams,
+            modules: curScope.modules,
+          };
+          return step(idx, curCtx, segScope);
+        }
+        let segCtx = curCtx;
+        for (const fwd of segPlans) {
+          segCtx = [
+            {
+              name: fwd.name,
+              scheme: { binders: [], bodyTy: fwd.elemTy },
+              refKind: fwd.refKind,
+              shadowedInFrame: false,
+            },
+            ...segCtx,
+          ];
+        }
+        const segRes = step(idx, segCtx, curScope);
+        let wrappedIr = segRes.iexpr;
+        for (let i = segPlans.length - 1; i >= 0; i--) {
+          const fwd = segPlans[i];
+          wrappedIr = {
+            tag: 'ilet',
+            ty: ityRef(fwd.elemTy),
+            val: { tag: 'ialloc_uninit', elemTy: fwd.elemTy, loc: fwd.loc },
+            body: wrappedIr,
+            loc: fwd.loc,
+          };
+        }
+        return { iexpr: wrappedIr, ty: segRes.ty };
       }
 
       const stmt = stmts[idx];
@@ -20115,11 +20557,85 @@ function inferProgramWithSessionAttempt(
             funOrMethodNesting--;
           }
           flushDeferredAdtHooks();
+          const curSegStart = stmtToSegStart.get(idx);
+          const segFuns = curSegStart !== undefined ? forwardFunsBySeg.get(curSegStart) : undefined;
+          if (segFuns) {
+            for (const gf of groupFuns) {
+              const fPlan = segFuns.get(gf.name);
+              if (fPlan && fPlan.topDefIdx !== undefined) {
+                const gRef = nextScope.values.get(gf.name);
+                if (gRef) {
+                  const { iexpr: fValIr, ty: fValTy } = inferGlobalRefExpr(gRef, level, gf.l);
+                  constrainSub(fValTy, fPlan.elemTy, gf.l);
+                  addValSlot(
+                    `$fun_fwd_init_${pendingDefs.length}`,
+                    ityNothing,
+                    {
+                      tag: 'iset_ref',
+                      ref: { tag: 'igvar', idx: fPlan.topDefIdx, ty: ityRef(fPlan.elemTy), capturedArity: 0, loc: gf.l },
+                      elemTy: fPlan.elemTy,
+                      val: fValIr,
+                      loc: gf.l,
+                    },
+                    gf.l
+                  );
+                }
+              }
+            }
+          }
           return wrapFunWhereChecks(curCtx, nextScope, () => step(scan, curCtx, nextScope));
         } else {
           const stepScc = (sccIdx: number, sccCtx: readonly LocalEntry[]): { iexpr: IExpr; ty: ITy } => {
             if (sccIdx >= sccs.length) {
-              return wrapFunWhereChecks(sccCtx, nextScope, () => step(scan, sccCtx, nextScope));
+              const afterFunsRes = wrapFunWhereChecks(sccCtx, nextScope, () => step(scan, sccCtx, nextScope));
+              const curSegStart = stmtToSegStart.get(idx);
+              const segFuns = curSegStart !== undefined ? forwardFunsBySeg.get(curSegStart) : undefined;
+              if (!segFuns) return afterFunsRes;
+              let bodyIr = afterFunsRes.iexpr;
+              for (let fi = groupFuns.length - 1; fi >= 0; fi--) {
+                const gf = groupFuns[fi];
+                const fPlan = segFuns.get(gf.name);
+                if (!fPlan) continue;
+                let valSlotIdx = -1;
+                let valScheme: PolyScheme | undefined = undefined;
+                let refSlotIdx = -1;
+                for (let ci = 0; ci < sccCtx.length; ci++) {
+                  const ce = sccCtx[ci];
+                  if (ce.name === gf.name) {
+                    if (valSlotIdx < 0 && ce.refKind === undefined) {
+                      valSlotIdx = ci;
+                      valScheme = ce.scheme;
+                    } else if (refSlotIdx < 0 && ce.refKind === 'forward') {
+                      refSlotIdx = ci;
+                    }
+                  }
+                }
+                if (valSlotIdx >= 0 && refSlotIdx >= 0 && valScheme) {
+                  const rawBvar: IExpr = {
+                    tag: 'ibvar',
+                    idx: valSlotIdx,
+                    ty: wrapPolyBindersITy(valScheme.binders, valScheme.bodyTy),
+                    loc: gf.l,
+                  };
+                  let fnValIr: IExpr = rawBvar;
+                  let fnValTy = valScheme.bodyTy;
+                  if (valScheme.binders.length > 0) {
+                    const inst = instantiateScheme(valScheme, level, undefined, gf.l);
+                    fnValIr = applyIPolyApps(rawBvar, inst.polyArgs, inst.ty, gf.l);
+                    fnValTy = inst.ty;
+                  }
+                  constrainSub(fnValTy, fPlan.elemTy, gf.l);
+                  const setIr: IExpr = {
+                    tag: 'iset_ref',
+                    ref: { tag: 'ibvar', idx: refSlotIdx, ty: ityRef(fPlan.elemTy), loc: gf.l },
+                    elemTy: fPlan.elemTy,
+                    val: fnValIr,
+                    loc: gf.l,
+                  };
+                  bodyIr = { tag: 'iseq', first: setIr, second: bodyIr, loc: gf.l };
+                }
+              }
+              return { iexpr: bodyIr, ty: afterFunsRes.ty };
             }
             const sccFuns = sccs[sccIdx];
             const sccParamKinds = inferTypeParamKindsForScc(sccFuns);
@@ -20430,6 +20946,21 @@ function inferProgramWithSessionAttempt(
         }
         const valIr = wrapIPolyLams(explicitBinders, rawValIr, stmt.l);
         if (fwdPlan !== undefined) {
+          if (fwdPlan.topDefIdx !== undefined) {
+            addValSlot(
+              `$rec_init_${pendingDefs.length}`,
+              ityNothing,
+              {
+                tag: 'iset_ref',
+                ref: { tag: 'igvar', idx: fwdPlan.topDefIdx, ty: ityRef(slotElemTy), capturedArity: 0, loc: stmt.l },
+                elemTy: slotElemTy,
+                val: valIr,
+                loc: stmt.l,
+              },
+              stmt.l
+            );
+            return step(idx + 1, curCtx, curScope);
+          }
           const slotHit = lookupLocal(fwdPlan.name, curCtx)!;
           const setIr: IExpr = {
             tag: 'iset_ref',
@@ -20443,6 +20974,24 @@ function inferProgramWithSessionAttempt(
             iexpr: { tag: 'iseq', first: setIr, second: restIr, loc: stmt.l },
             ty: restTy,
           };
+        }
+        if (isTopLevel && moduleExports && curCtx.length === 0 && nm !== null) {
+          const tlId = addValSlot(
+            nm,
+            ityRef(slotElemTy),
+            { tag: 'ialloc_ref', elemTy: slotElemTy, init: valIr, loc: stmt.l },
+            stmt.l
+          );
+          const tlRef: GlobalValRef = { kind: 'topref', defIdx: tlId, elemTy: slotElemTy, mutable: false };
+          const nextScope: ScopeEnv = {
+            values: new Map(curScope.values),
+            types: curScope.types,
+            typeParams: curScope.typeParams,
+            modules: curScope.modules,
+          };
+          nextScope.values.set(nm, tlRef);
+          moduleExports.values.set(nm, tlRef);
+          return step(idx + 1, curCtx, nextScope);
         }
         const nextCtx: LocalEntry[] = [
           {
@@ -20655,6 +21204,84 @@ function inferProgramWithSessionAttempt(
             hasActiveUVar(patTy) ? undefined : patTy
           );
           constrainSub(valTy, patTy, stmt.l);
+          if (isTopLevel && moduleExports && curCtx.length === 0) {
+            const rootTupSlot = addValSlot(`$tup_${pendingDefs.length}`, patTy, valIr, stmt.l);
+            const nextValues = new Map(curScope.values);
+            const bindTopTuplePat = (pat: A.Bind, srcIr: IExpr, srcTy: ITy): void => {
+              if (A.isSBind(pat)) {
+                if (!A.isSUnderscore(pat.id)) {
+                  const nm = pat.id.toname();
+                  const sId = addValSlot(nm, srcTy, srcIr, pat.l);
+                  const ref: GlobalValRef = {
+                    kind: 'val',
+                    defIdx: sId,
+                    ty: srcTy,
+                    scheme: { binders: [], bodyTy: srcTy },
+                  };
+                  nextValues.set(nm, ref);
+                  moduleExports.values.set(nm, ref);
+                }
+                return;
+              }
+              if (A.isSTupleBind(pat)) {
+                if (pat.asName && A.isSBind(pat.asName) && !A.isSUnderscore(pat.asName.id)) {
+                  const asNm = pat.asName.id.toname();
+                  const sId = addValSlot(asNm, srcTy, srcIr, pat.asName.l);
+                  const ref: GlobalValRef = {
+                    kind: 'val',
+                    defIdx: sId,
+                    ty: srcTy,
+                    scheme: { binders: [], bodyTy: srcTy },
+                  };
+                  nextValues.set(asNm, ref);
+                  moduleExports.values.set(asNm, ref);
+                }
+                const dSrc = deref(srcTy);
+                const elemTys: ITy[] =
+                  dSrc.tag === 'tuple' && dSrc.elems.length === pat.fields.length
+                    ? [...dSrc.elems]
+                    : pat.fields.map(() => freshUVar(level));
+                const canonTupTy = ityTuple(elemTys);
+                if (!(dSrc.tag === 'tuple' && dSrc.elems.length === pat.fields.length)) {
+                  unify(srcTy, canonTupTy, pat.l);
+                }
+                for (let fi = 0; fi < pat.fields.length; fi++) {
+                  const fPat = pat.fields[fi];
+                  const eTy = elemTys[fi];
+                  const projIr: IExpr = {
+                    tag: 'ituple_get',
+                    tup: srcIr,
+                    tupTy: canonTupTy,
+                    idx: fi,
+                    elemTy: eTy,
+                    loc: fPat.l,
+                  };
+                  if (A.isSTupleBind(fPat)) {
+                    const subSlot = addValSlot(`$tup_${pendingDefs.length}`, eTy, projIr, fPat.l);
+                    bindTopTuplePat(
+                      fPat,
+                      { tag: 'igvar', idx: subSlot, ty: eTy, capturedArity: 0, loc: fPat.l },
+                      eTy
+                    );
+                  } else {
+                    bindTopTuplePat(fPat, projIr, eTy);
+                  }
+                }
+              }
+            };
+            bindTopTuplePat(
+              stmt.name,
+              { tag: 'igvar', idx: rootTupSlot, ty: patTy, capturedArity: 0, loc: stmt.l },
+              patTy
+            );
+            const nextScope: ScopeEnv = {
+              values: nextValues,
+              types: curScope.types,
+              typeParams: curScope.typeParams,
+              modules: curScope.modules,
+            };
+            return step(idx + 1, curCtx, nextScope);
+          }
           const ops: DestructOp[] = [];
           const frameNames = new Map<string, boolean>();
           planDestructuringFromSlot(stmt.name, (added) => added, patTy, ops, frameNames);
@@ -20843,34 +21470,7 @@ function inferProgramWithSessionAttempt(
       };
     }
 
-    let initCtx = ctx;
-    for (const fwd of forwardList) {
-      initCtx = [
-        {
-          name: fwd.name,
-          scheme: { binders: [], bodyTy: fwd.elemTy },
-          refKind: fwd.refKind,
-          shadowedInFrame: false,
-        },
-        ...initCtx,
-      ];
-    }
-    const blockRes = step(0, initCtx, scope);
-    if (forwardList.length === 0) {
-      return blockRes;
-    }
-    let wrappedIr = blockRes.iexpr;
-    for (let i = forwardList.length - 1; i >= 0; i--) {
-      const fwd = forwardList[i];
-      wrappedIr = {
-        tag: 'ilet',
-        ty: ityRef(fwd.elemTy),
-        val: { tag: 'ialloc_uninit', elemTy: fwd.elemTy, loc: fwd.loc },
-        body: wrappedIr,
-        loc: fwd.loc,
-      };
-    }
-    return { iexpr: wrappedIr, ty: blockRes.ty };
+    return step(0, ctx, scope);
   }
 
   const rootScope: ScopeEnv = {
@@ -20880,7 +21480,23 @@ function inferProgramWithSessionAttempt(
     modules: new Map(),
   };
 
-  if (customContextImport !== undefined) {
+  let rootAdts = new Map<string, number>();
+  const priorRepl = opts?.replTurn?.priorScope;
+  if (opts?.replTurn) {
+    for (let i = 0; i < session.modules.length; i++) {
+      const cm = session.modules[i];
+      markSessionVisited(cm.key);
+      if (cm.key.startsWith('user:')) {
+        compiledUserModules.set(cm.key.slice('user:'.length), cm.exports);
+      }
+    }
+  }
+  if (priorRepl) {
+    for (const [k, v] of priorRepl.values) rootScope.values.set(k, v as GlobalValRef);
+    for (const [k, t] of priorRepl.types) rootScope.types.set(k, t as TypeBinding);
+    for (const [k, a] of priorRepl.adts) rootAdts.set(k, a);
+    for (const [k, m] of priorRepl.modules) rootScope.modules.set(k, m as ModuleExports);
+  } else if (customContextImport !== undefined) {
     populateDefaultContextScope(rootScope, customContextImport, program.l);
   } else {
     populateDefaultContextScope(rootScope, program._use?.mod, program.l);
@@ -20891,7 +21507,7 @@ function inferProgramWithSessionAttempt(
 
   for (let i = 0; i < session.modules.length; i++) {
     const cm = session.modules[i];
-    if (cm.key.startsWith('user:') && !visitedUserSessionKeys.has(cm.key)) {
+    if (!visitedSessionKeys.has(cm.key)) {
       session.truncate(i);
       throw new SessionTruncatedRetry();
     }
@@ -20900,6 +21516,7 @@ function inferProgramWithSessionAttempt(
   const leafStartSessionCount = session.modules.length;
   const leafBaseAdts = adts.length;
   const leafBaseDefs = pendingDefs.length;
+  const prevLeafCheckLogId = checkLogTopLetId;
 
   if (currentModuleRunChecks && mainHasChecks) {
     ensureCheckLogRef();
@@ -20915,8 +21532,24 @@ function inferProgramWithSessionAttempt(
     modules: new Map(),
   };
 
+  const enforceMainShadow = opts?.allowShadow !== true;
+  let rootValOrigins: Map<string, ValueOriginInfo>;
+  let rootModOrigins: Map<string, ValueOriginInfo>;
+  if (priorRepl) {
+    rootValOrigins = new Map(priorRepl.valOrigins);
+    rootModOrigins = new Map(priorRepl.modOrigins);
+  } else {
+    const seeded = seedContextOrigins(rootScope, contextName, isEssentials2020);
+    rootValOrigins = seeded.valOrigins;
+    rootModOrigins = seeded.modOrigins;
+  }
+
   for (const imp of program.imports) {
-    processImportStmt(imp, rootScope);
+    processImportStmt(imp, rootScope, undefined, rootValOrigins, rootModOrigins, enforceMainShadow);
+  }
+  let postTopValOrigins = rootValOrigins;
+  if (enforceMainShadow) {
+    postTopValOrigins = checkUserLexicalShadowing(program, rootValOrigins);
   }
 
   const mainUvStart = allUVars.length;
@@ -21064,15 +21697,14 @@ function inferProgramWithSessionAttempt(
     };
   }
 
-  function zonkCheck(
-    ie: IExpr,
+  function zonkCoerce(
+    expr0: Expr,
+    ty0: Ty,
     expected: Ty,
-    stacks: ZonkStacks,
-    valDepth: number,
-    activeTopLetCount: number,
     fallbackLoc?: Loc
   ): Expr {
-    let { expr, ty } = zonkExpr(ie, stacks, valDepth, activeTopLetCount);
+    let expr = expr0;
+    let ty = ty0;
     if (tyEq(ty, expected)) {
       return expr;
     }
@@ -21165,6 +21797,18 @@ function inferProgramWithSessionAttempt(
       return { tag: 'sub', expr: expr.expr, ty: expected, loc };
     }
     return { tag: 'sub', expr, ty: expected, loc };
+  }
+
+  function zonkCheck(
+    ie: IExpr,
+    expected: Ty,
+    stacks: ZonkStacks,
+    valDepth: number,
+    activeTopLetCount: number,
+    fallbackLoc?: Loc
+  ): Expr {
+    const { expr, ty } = zonkExpr(ie, stacks, valDepth, activeTopLetCount);
+    return zonkCoerce(expr, ty, expected, fallbackLoc);
   }
 
   function applySelfPolyBindersInZonk(
@@ -22335,6 +22979,73 @@ function inferProgramWithSessionAttempt(
         };
       }
       case 'iprim': {
+        if ((ie.prim === 'equal-always' || ie.prim === 'not-equal-always') && ie.args.length === 2) {
+          const negate = ie.prim === 'not-equal-always';
+          const z0 = zonkExpr(ie.args[0], stacks, valDepth, activeTopLetCount);
+          const z1 = zonkExpr(ie.args[1], stacks, valDepth, activeTopLetCount);
+          const t0 = z0.ty;
+          const t1 = z1.ty;
+          if (t0.tag === 'num' && t1.tag === 'num') {
+            const eqE: Expr = { tag: 'prim', prim: 'num-equal', args: [z0.expr, z1.expr], loc: ie.loc };
+            return {
+              expr: negate ? { tag: 'prim', prim: 'bool-not', args: [eqE], loc: ie.loc } : eqE,
+              ty: tyBool,
+            };
+          }
+          if ((t0.tag === 'str' || t0.tag === 'sing-str') && (t1.tag === 'str' || t1.tag === 'sing-str')) {
+            const s0: Expr = t0.tag === 'str' ? z0.expr : { tag: 'sub', expr: z0.expr, ty: tyStr, loc: ie.loc };
+            const s1: Expr = t1.tag === 'str' ? z1.expr : { tag: 'sub', expr: z1.expr, ty: tyStr, loc: ie.loc };
+            const eqE: Expr = { tag: 'prim', prim: 'str-equal', args: [s0, s1], loc: ie.loc };
+            return {
+              expr: negate ? { tag: 'prim', prim: 'bool-not', args: [eqE], loc: ie.loc } : eqE,
+              ty: tyBool,
+            };
+          }
+          if (t0.tag === 'bool' && t1.tag === 'bool') {
+            const cRSh = zonkCheck(
+              shiftIExprBvars(ie.args[1], 1, 0),
+              tyBool,
+              stacks,
+              valDepth + 1,
+              activeTopLetCount,
+              ie.loc
+            );
+            const bvL: Expr = { tag: 'bvar', idx: 1, loc: ie.loc };
+            const bvR: Expr = { tag: 'bvar', idx: 0, loc: ie.loc };
+            const notR: Expr = { tag: 'prim', prim: 'bool-not', args: [bvR], loc: ie.loc };
+            const cmp: Expr = negate
+              ? { tag: 'if', cond: bvL, thenBranch: notR, elseBranch: bvR, loc: ie.loc }
+              : { tag: 'if', cond: bvL, thenBranch: bvR, elseBranch: notR, loc: ie.loc };
+            return {
+              expr: {
+                tag: 'let',
+                ty: tyBool,
+                val: z0.expr,
+                body: { tag: 'let', ty: tyBool, val: cRSh, body: cmp, loc: ie.loc },
+                loc: ie.loc,
+              },
+              ty: tyBool,
+            };
+          }
+          if (t0.tag === 'nothing' && t1.tag === 'nothing') {
+            const ans: Expr = { tag: 'lit', lit: { tag: 'bool', val: !negate }, loc: ie.loc };
+            return {
+              expr: {
+                tag: 'seq',
+                first: z0.expr,
+                second: { tag: 'seq', first: z1.expr, second: ans, loc: ie.loc },
+                loc: ie.loc,
+              },
+              ty: tyBool,
+            };
+          }
+          const c0 = zonkCoerce(z0.expr, t0, tyTop, ie.loc);
+          const c1 = zonkCoerce(z1.expr, t1, tyTop, ie.loc);
+          return {
+            expr: { tag: 'prim', prim: ie.prim, args: [c0, c1], loc: ie.loc },
+            ty: tyBool,
+          };
+        }
         const cArgs = ie.args.map((a, i) =>
           zonkCheck(
             a,
@@ -22687,6 +23398,75 @@ function inferProgramWithSessionAttempt(
     ? adts.map((am) => ({ name: am.name, variances: am.variances, variants: am.variants }))
     : undefined;
 
+  let replNextScope: ReplScopeState | undefined = undefined;
+  let replTurnExports: ModuleExports | undefined = undefined;
+  let replCacheEntry: SessionCachedModule | undefined = undefined;
+  if (opts?.replTurn) {
+    const turnUri = opts.uri ?? opts.replTurn.turnKey;
+    const nextValues = new Map(rootScope.values);
+    const nextTypes = new Map(rootScope.types);
+    const nextAdts = new Map(rootAdts);
+    const nextModules = new Map(rootScope.modules);
+    const nextValOrigins = new Map(postTopValOrigins);
+    const turnExports: ModuleExports = {
+      values: new Map(),
+      types: new Map(),
+      adts: new Map(),
+      modules: new Map(),
+    };
+    for (const [k, v] of mainLocalDefs.values) {
+      const sv = sanitizeExportedValRef(v, k, program.l);
+      nextValues.set(k, sv);
+      turnExports.values.set(k, sv);
+      nextValOrigins.set(k, {
+        defKey: `slot:${sv.defIdx}`,
+        defUri: turnUri,
+        defLoc: postTopValOrigins.get(k)?.defLoc,
+      });
+    }
+    for (const [k, t] of mainLocalDefs.types) {
+      nextTypes.set(k, t);
+      turnExports.types.set(k, t);
+    }
+    for (const [k, a] of mainLocalDefs.adts) {
+      nextAdts.set(k, a);
+      turnExports.adts.set(k, a);
+    }
+    for (const [k, m] of mainLocalDefs.modules) {
+      nextModules.set(k, m);
+      turnExports.modules.set(k, m);
+    }
+    replTurnExports = turnExports;
+    replNextScope = {
+      contextName,
+      values: nextValues,
+      types: nextTypes,
+      adts: nextAdts,
+      modules: nextModules,
+      valOrigins: nextValOrigins,
+      modOrigins: new Map(rootModOrigins),
+    };
+    const replModUnit: CoreModuleUnit = {
+      name: leafUnit.name,
+      baseAdts: leafUnit.baseAdts,
+      baseDefs: leafUnit.baseDefs,
+      adts: leafUnit.adts,
+      decls: leafUnit.decls,
+    };
+    replCacheEntry = {
+      key: `repl:${opts.replTurn.turnKey}`,
+      contentHash: fastContentHash(turnUri),
+      unit: replModUnit,
+      exports: turnExports,
+      adtMetas: adts.slice(leafBaseAdts),
+      slotSigs: extractSessionSlotSigs(leafBaseDefs),
+      maxSkolemId: nextSkolemId,
+      depKeys: [],
+      checkLogDefIdx: checkLogTopLetId !== prevLeafCheckLogId ? checkLogTopLetId : undefined,
+      wasmRegistered: false,
+    };
+  }
+
   return {
     dag,
     session,
@@ -22695,6 +23475,9 @@ function inferProgramWithSessionAttempt(
     queriedTy,
     queriedTypeDef: queryState.typeDef,
     allAdts,
+    replNextScope,
+    replTurnExports,
+    replCacheEntry,
   };
 }
 

@@ -34,7 +34,7 @@ data RuntimeError:
   | user-exception(value :: Any)
   | row-length-mismatch(colnames :: RawArray<String>, provided-vals :: RawArray<Any>)
   | col-length-mismatch(colname :: String, expected :: Number, actual :: Number, value :: Any)
-  | header-row-length-mismatch(colnames :: RawArray<String>, header-row :: RawArray<Any>, provided-row :: Option<RawArray<Any>>)
+  | header-row-length-mismatch(colnames :: RawArray<String>, header-row :: RawArray<Any>, provided-row :: O.Option<RawArray<Any>>)
   | template-not-finished(loc :: Any)
   | no-cases-matched(loc :: Any, val :: Any)
   | no-branches-matched(loc :: Any, expression :: String)

@@ -1,5 +1,20 @@
-provide *
-provide-types *
+provide:
+  set,
+  list-set,
+  tree-set,
+  empty-set,
+  empty-list-set,
+  empty-tree-set,
+  list-to-set,
+  list-to-list-set,
+  list-to-tree-set,
+  is-set,
+  fold,
+  all,
+  any,
+  data Set,
+  data AVLTree
+end
 
 include option
 include pick

@@ -79,7 +79,7 @@ sharing:
     fun emit-spaces(n :: Number) -> Nothing:
       emit-text(string-repeat(" ", num-max(0, n)))
     end
-    fun emit-newline(i :: Number) -> Nothing:
+    fun emit-newline(i :: Number) -> Nothing block:
       output := link(cur-line, output)
       cur-line := link(string-repeat(" ", num-max(0, i)), empty)
     end

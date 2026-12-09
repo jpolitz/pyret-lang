@@ -10,6 +10,7 @@ import {
   elaborateSourceWithMeta,
   InferOptions,
   LegacyCompatIr,
+  ReplScopeState,
   SessionCachedModule,
   StaticModuleSession,
 } from './infer';
@@ -242,6 +243,7 @@ export interface CompileStaticOptions extends InferOptions {
   readonly compiledDir?: string;
   readonly compiledCache?: string;
   readonly filePath?: string;
+  readonly noGas?: boolean;
 }
 
 export interface CompileStaticResult {
@@ -375,7 +377,8 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
     virtParts.length > 0 && typeof process !== 'undefined' && process.versions && process.versions.node
       ? require('crypto').createHash('sha256').update(virtParts.join('\0')).digest('hex')
       : String(virtParts.length);
-  const flagsKey = `${opts?.checks ?? ''}|${Boolean(opts?.checkAll)}|${opts?.checkMode !== false}|${opts?.urlFileMode ?? 'local-if-present'}|${Boolean(opts?.noPrelude)}|${Boolean(opts?.allowShadow)}|${Boolean(opts?.emitTopLevelOutputs)}|${virtDigest}`;
+  const noGas = Boolean(opts?.noGas);
+  const flagsKey = `${opts?.checks ?? ''}|${Boolean(opts?.checkAll)}|${opts?.checkMode !== false}|${opts?.urlFileMode ?? 'local-if-present'}|${Boolean(opts?.noPrelude)}|${Boolean(opts?.allowShadow)}|${Boolean(opts?.emitTopLevelOutputs)}|${noGas}|${virtDigest}`;
 
   if (cacheDir && entryFile && typeof process !== 'undefined' && process.versions && process.versions.node) {
     const fsMod = require('fs');
@@ -446,11 +449,18 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
   const accFlatGvars = new Map<number, number>();
   const jsModules: string[] = [];
   const jsModuleFactories: ((rt: any) => any)[] = [];
+  const cgOpts = noGas ? { noGas: true } : undefined;
   for (const cm of session.modules) {
-    if (cm.jsCode === undefined || cm.jsFactory === undefined || cm.flatEntries === undefined) {
+    if (
+      cm.jsCode === undefined ||
+      cm.jsFactory === undefined ||
+      cm.flatEntries === undefined ||
+      Boolean(cm.jsNoGas) !== noGas
+    ) {
       const prevSize = accFlatGvars.size;
-      cm.jsCode = compileModuleUnitToJS(cm.unit, accAdts, accFlatGvars);
+      cm.jsCode = compileModuleUnitToJS(cm.unit, accAdts, accFlatGvars, cgOpts);
       cm.jsFactory = compileProgramFactory(cm.jsCode);
+      cm.jsNoGas = noGas;
       if (accFlatGvars.size > prevSize) {
         const added: [number, number][] = [];
         for (const [k, v] of accFlatGvars) {
@@ -469,7 +479,7 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
     jsModuleFactories.push(cm.jsFactory);
     for (const a of cm.unit.adts) accAdts.push(a);
   }
-  const leafJs = compileModuleUnitToJS(dag.leaf, accAdts, accFlatGvars);
+  const leafJs = compileModuleUnitToJS(dag.leaf, accAdts, accFlatGvars, cgOpts);
   const leafFactory = compileProgramFactory(leafJs);
   const allFactories = [...jsModuleFactories, leafFactory];
 
@@ -813,6 +823,7 @@ export interface StaticCliOptions {
   readonly cliArgs?: readonly string[];
   readonly urlFileMode?: UrlFileMode;
   readonly compiledDir?: string;
+  readonly compiledReadOnlyDirs?: readonly string[];
   readonly checks?: string;
   readonly checkAll?: boolean;
   readonly checkMode?: boolean;
@@ -820,6 +831,7 @@ export interface StaticCliOptions {
   readonly allowShadow?: boolean;
   readonly pauseSchedulePath?: string;
   readonly stdinText?: string;
+  readonly noGas?: boolean;
 }
 
 function loadPauseScheduleFromPath(schedulePath?: string): { src: string; obj: any } | undefined {
@@ -857,10 +869,12 @@ export async function runStaticFileCli(
       baseDir: pathMod.dirname(absPath),
       urlFileMode: cliOpts?.urlFileMode,
       compiledDir: cliOpts?.compiledDir,
+      compiledReadOnlyDirs: cliOpts?.compiledReadOnlyDirs,
       checks: cliOpts?.checks,
       checkAll: cliOpts?.checkAll,
       checkMode: cliOpts?.checkMode,
       allowShadow: cliOpts?.allowShadow,
+      noGas: cliOpts?.noGas ?? !cliOpts?.pauseSchedulePath,
       requireContextHeader: true,
       staticFlagEnabled: true,
     });
@@ -909,6 +923,7 @@ export async function compileStaticCheckOnly(
       baseDir: pathMod.dirname(absPath),
       urlFileMode: cliOpts?.urlFileMode,
       compiledDir: cliOpts?.compiledDir,
+      compiledReadOnlyDirs: cliOpts?.compiledReadOnlyDirs,
       checks: cliOpts?.checks ?? 'none',
       checkAll: cliOpts?.checkAll,
       checkMode: cliOpts?.checkMode ?? false,
@@ -939,10 +954,12 @@ export function buildStaticStandaloneFile(
     baseDir: pathMod.dirname(absPath),
     urlFileMode: cliOpts?.urlFileMode,
     compiledDir: cliOpts?.compiledDir,
+    compiledReadOnlyDirs: cliOpts?.compiledReadOnlyDirs,
     checks: cliOpts?.checks,
     checkAll: cliOpts?.checkAll,
     checkMode: cliOpts?.checkMode,
     allowShadow: cliOpts?.allowShadow,
+    noGas: cliOpts?.noGas ?? !cliOpts?.pauseSchedulePath,
     requireContextHeader: true,
     staticFlagEnabled: true,
   });
@@ -1064,4 +1081,186 @@ export function buildStaticStandaloneFile(
 
   fsMod.mkdirSync(pathMod.dirname(pathMod.resolve(outfile)), { recursive: true });
   fsMod.writeFileSync(outfile, bundle, 'utf8');
+}
+
+export interface StaticReplResult {
+  readonly ok: boolean;
+  readonly isCompileError: boolean;
+  readonly uri: string;
+  readonly outcome?: CanonicalOutcome;
+  readonly hasAnswer: boolean;
+  readonly answer?: any;
+  readonly rawValue?: any;
+  readonly stdout: string;
+  readonly checkResults?: CheckSummary;
+  readonly error?: any;
+  readonly message?: string;
+  readonly pyretStack?: readonly string[];
+  readonly stacktrace?: readonly string[];
+}
+
+export interface StaticReplSession {
+  restart(defsSrc: string, turnOpts?: EvalStaticOptions): StaticReplResult;
+  runInteraction(interSrc: string, turnOpts?: EvalStaticOptions): StaticReplResult;
+  getRuntime(): any;
+}
+
+function formatReplStackFrame(rawFrame: string): string {
+  const m = /^(.*):(\d+):(\d+)-\d+:\d+$/.exec(rawFrame);
+  if (!m) return rawFrame;
+  return `${m[1]}: line ${m[2]}, column ${m[3]}`;
+}
+
+export function createStaticRepl(baseOpts?: EvalStaticOptions): StaticReplSession {
+  let session = new StaticModuleSession();
+  let rt: any = undefined;
+  let replScope: ReplScopeState | undefined = undefined;
+  let replModules = new Map<string, any>();
+  let interactionCount = 0;
+  let executedModCount = 0;
+  let accAdts: AdtDecl[] = [];
+  let accFlatGvars = new Map<number, number>();
+
+  function executeTurn(src: string, isRestart: boolean, turnOpts?: EvalStaticOptions): StaticReplResult {
+    const effOpts: EvalStaticOptions = { ...baseOpts, ...turnOpts };
+    if (isRestart) {
+      session = new StaticModuleSession();
+      rt = undefined;
+      replScope = undefined;
+      replModules = new Map<string, any>();
+      interactionCount = 0;
+      executedModCount = 0;
+      accAdts = [];
+      accFlatGvars = new Map<number, number>();
+    }
+
+    const turnNum = isRestart ? 0 : interactionCount + 1;
+    const turnUri = effOpts.uri ?? (isRestart ? 'definitions://' : `interactions://${turnNum}`);
+    const prevModLen = session.modules.length;
+
+    let meta;
+    try {
+      meta = elaborateSourceWithMeta(src, {
+        ...effOpts,
+        uri: turnUri,
+        session,
+        replTurn: {
+          turnKey: turnUri,
+          priorScope: replScope,
+          replModules,
+        },
+      });
+      verifyDagWithSessionAndLean(session, meta.dag, effOpts.skipLeanCheck);
+    } catch (err: any) {
+      session.truncate(prevModLen);
+      const msg = err && err.message ? String(err.message) : String(err);
+      return {
+        ok: false,
+        isCompileError: true,
+        uri: turnUri,
+        hasAnswer: false,
+        stdout: '',
+        error: err,
+        message: msg,
+      };
+    }
+
+    let capturedStdout = '';
+    const outFn = (s: string): void => {
+      capturedStdout += s;
+      if (effOpts.stdout) effOpts.stdout(s);
+    };
+    if (!rt) {
+      rt = effOpts.runtime ?? createRuntime({
+        ...effOpts,
+        stdout: outFn,
+        maxDepth: effOpts.maxDepth,
+        initialGas: effOpts.initialGas,
+      });
+    } else {
+      rt.setStdout(outFn);
+    }
+
+    const newDepFactories: ((r: any) => any)[] = [];
+    for (let i = executedModCount; i < session.modules.length; i++) {
+      const cm = session.modules[i];
+      if (!cm.jsFactory || !cm.jsCode) {
+        cm.jsCode = compileModuleUnitToJS(cm.unit, accAdts, accFlatGvars);
+        cm.jsFactory = compileProgramFactory(cm.jsCode);
+      }
+      newDepFactories.push(cm.jsFactory);
+      for (const a of cm.unit.adts) accAdts.push(a);
+    }
+
+    const leafJs = compileModuleUnitToJS(meta.dag.leaf, accAdts, accFlatGvars);
+    const leafFactory = compileProgramFactory(leafJs);
+
+    if (meta.replCacheEntry) {
+      for (const a of meta.replCacheEntry.unit.adts) accAdts.push(a);
+      session.push(meta.replCacheEntry);
+    }
+    executedModCount = session.modules.length;
+    if (!isRestart) {
+      interactionCount = turnNum;
+    }
+
+    const entries = [...newDepFactories.map((f) => f(rt)), leafFactory(rt)];
+    const schedObj = resolvePauseScheduleObj(effOpts);
+    try {
+      const rawValue = rt.runSync(entries, {
+        initialGas: effOpts.initialGas,
+        shouldStop: effOpts.shouldStop,
+        pauseSchedule: schedObj,
+      });
+      if (meta.replNextScope) {
+        replScope = meta.replNextScope;
+      }
+      if (meta.replTurnExports) {
+        replModules.set(turnUri, meta.replTurnExports);
+      }
+      const canonical = rt.toCanonicalValue(rawValue);
+      const checkResults = extractCheckResultsFromRuntime(rt, effOpts.checksFormat);
+      const hasAnswer = canonical.kind !== 'nothing';
+      return {
+        ok: true,
+        isCompileError: false,
+        uri: turnUri,
+        outcome: { status: 'val', value: canonical },
+        hasAnswer,
+        answer: hasAnswer ? canonical : undefined,
+        rawValue,
+        stdout: capturedStdout,
+        checkResults,
+      };
+    } catch (err: any) {
+      const rawStack: string[] = Array.isArray(err?.pyretStack) ? err.pyretStack.map(String) : [];
+      const formattedStack = rawStack.map(formatReplStackFrame);
+      const msg = err && err.message ? String(err.message) : String(err);
+      const isAllowedDyn = Boolean(err && typeof err.tag === 'string' && ALLOWED_DYN_ERRS.has(err.tag));
+      return {
+        ok: false,
+        isCompileError: false,
+        uri: turnUri,
+        outcome: isAllowedDyn ? { status: 'dyn-err', err: err.tag as DynErrTag } : undefined,
+        hasAnswer: false,
+        stdout: capturedStdout,
+        error: err,
+        message: msg,
+        pyretStack: rawStack,
+        stacktrace: formattedStack,
+      };
+    }
+  }
+
+  return {
+    restart(defsSrc: string, turnOpts?: EvalStaticOptions): StaticReplResult {
+      return executeTurn(defsSrc, true, turnOpts);
+    },
+    runInteraction(interSrc: string, turnOpts?: EvalStaticOptions): StaticReplResult {
+      return executeTurn(interSrc, false, turnOpts);
+    },
+    getRuntime(): any {
+      return rt;
+    },
+  };
 }

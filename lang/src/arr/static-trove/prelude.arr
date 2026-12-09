@@ -1,11 +1,24 @@
-provide *
-provide-types *
+provide from _Opt: *, type *, data * end
+provide from _Eith: *, type *, data * end
+provide from _Lists: *, type *, data * end
+provide from _Tbls: *, type *, data * end
+provide from _Arrs: *, type *, data * end
+provide:
+  *,
+  type *,
+  data *
+end
 
-include option
-include either
-include lists
-include tables
-include arrays
+import option as _Opt
+import either as _Eith
+import lists as _Lists
+import tables as _Tbls
+import arrays as _Arrs
+include from _Opt: *, type *, data * end
+include from _Eith: *, type *, data * end
+include from _Lists: *, type *, data * end
+include from _Tbls: *, type *, data * end
+include from _Arrs: *, type *, data * end
 import sets as _Sets
 import error as _Err
 import constants as _Consts
@@ -60,6 +73,12 @@ end
 
 shadow string-find = _global-str-find
 shadow string-get-index = _global-str-find
+
+fun _global-time-now() -> Number:
+  prim-time-now()
+end
+
+shadow time-now = _global-time-now
 
 fun string-explode(s :: String) -> List<String>:
   build-list(lam(i :: Number) -> String: string-char-at(s, i) end, string-length(s))
