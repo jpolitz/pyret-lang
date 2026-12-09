@@ -161,6 +161,13 @@ export interface CasesBranchExpr {
   readonly body: Expr;
 }
 
+export type GroundTag =
+  | { readonly kind: 'num' }
+  | { readonly kind: 'str' }
+  | { readonly kind: 'bool' }
+  | { readonly kind: 'nothing' }
+  | { readonly kind: 'adt0'; readonly adtId: number };
+
 export interface VariantDecl {
   readonly name: string;
   readonly isSingleton: boolean;
@@ -265,6 +272,7 @@ export type Expr =
     }
   | { readonly tag: 'is-adt'; readonly adtId: number; readonly expr: Expr; readonly loc?: Loc }
   | { readonly tag: 'is-variant'; readonly adtId: number; readonly varIdx: number; readonly expr: Expr; readonly loc?: Loc }
+  | { readonly tag: 'as-tag'; readonly groundTag: GroundTag; readonly scrut: Expr; readonly elseBranch: Expr; readonly loc?: Loc }
   | { readonly tag: 'app'; readonly fn: Expr; readonly args: readonly Expr[]; readonly loc?: Loc }
   | { readonly tag: 'prim'; readonly prim: PrimName; readonly args: readonly Expr[]; readonly loc?: Loc }
   | { readonly tag: 'let'; readonly ty: Ty; readonly val: Expr; readonly body: Expr; readonly loc?: Loc }

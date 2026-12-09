@@ -132,6 +132,7 @@ def renameAllExpr (ρT ρK ρR : Nat → Nat) : Expr → Expr
       (renameAllExprOpt ρT ρK ρR elseBr)
   | .isAdt adtId e => .isAdt adtId (renameAllExpr ρT ρK ρR e)
   | .isVariant adtId varIdx e => .isVariant adtId varIdx (renameAllExpr ρT ρK ρR e)
+  | .asTag tag s e => .asTag tag (renameAllExpr ρT ρK ρR s) (renameAllExpr ρT ρK ρR e)
   | .app fn args => .app (renameAllExpr ρT ρK ρR fn) (renameAllExprList ρT ρK ρR args)
   | .primApp p args => .primApp p (renameAllExprList ρT ρK ρR args)
   | .let_ ty val body =>
@@ -304,6 +305,7 @@ def substAllExpr (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema
       (substAllExprOpt σT σK σR elseBr)
   | .isAdt adtId e => .isAdt adtId (substAllExpr σT σK σR e)
   | .isVariant adtId varIdx e => .isVariant adtId varIdx (substAllExpr σT σK σR e)
+  | .asTag tag s e => .asTag tag (substAllExpr σT σK σR s) (substAllExpr σT σK σR e)
   | .app fn args => .app (substAllExpr σT σK σR fn) (substAllExprList σT σK σR args)
   | .primApp p args => .primApp p (substAllExprList σT σK σR args)
   | .let_ ty val body =>
@@ -453,6 +455,7 @@ def rename (Δ : Adts) (ρ : Nat → Nat) : Expr → Expr
       (renameBranches Δ adtId ρ branches) (renameOpt Δ ρ elseBr)
   | .isAdt adtId e => .isAdt adtId (rename Δ ρ e)
   | .isVariant adtId varIdx e => .isVariant adtId varIdx (rename Δ ρ e)
+  | .asTag tag s e => .asTag tag (rename Δ ρ s) (rename Δ ρ e)
   | .app fn args => .app (rename Δ ρ fn) (renameExprs Δ ρ args)
   | .primApp p args => .primApp p (renameExprs Δ ρ args)
   | .let_ ty val body => .let_ ty (rename Δ ρ val) (rename Δ (liftRen 1 ρ) body)
@@ -574,6 +577,7 @@ def subst (Δ : Adts) (σ : Nat → Expr) : Expr → Expr
       (substBranches Δ adtId σ branches) (substOpt Δ σ elseBr)
   | .isAdt adtId e => .isAdt adtId (subst Δ σ e)
   | .isVariant adtId varIdx e => .isVariant adtId varIdx (subst Δ σ e)
+  | .asTag tag s e => .asTag tag (subst Δ σ s) (subst Δ σ e)
   | .app fn args => .app (subst Δ σ fn) (substExprs Δ σ args)
   | .primApp p args => .primApp p (substExprs Δ σ args)
   | .let_ ty val body => .let_ ty (subst Δ σ val) (subst Δ (liftN Δ 1 σ) body)
@@ -946,6 +950,22 @@ def isVariantMatch (adtId varIdx : Nat) (v : Expr) : Bool :=
   match peelWrappers v with
   | .adtCtor a c _ (some _) _ => a == adtId && c == varIdx
   | _ => false
+
+def peelFold : Expr → Expr
+  | .fold _ e => peelFold e
+  | e => e
+
+def extractGroundVal (tag : GroundTag) (v : Expr) : Option Expr :=
+  match tag with
+  | .num => match peelWrappers v with | .lit (.num n) => some (.lit (.num n)) | _ => none
+  | .str => match peelWrappers v with | .lit (.str s) => some (.lit (.str s)) | _ => none
+  | .bool => match peelWrappers v with | .lit (.bool b) => some (.lit (.bool b)) | _ => none
+  | .nothing => match peelWrappers v with | .lit .nothing => some (.lit .nothing) | _ => none
+  | .adt0 adtId =>
+    match peelFold v with
+    | .adtCtor a varIdx tyArgs (some id) vs =>
+      if a == adtId then some (.adtCtor a varIdx tyArgs (some id) vs) else none
+    | _ => none
 
 inductive StepOutcome where
   | step : Expr → StepOutcome
@@ -1792,6 +1812,20 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
   | s_isVariant_val {σ alloc adtId varIdx v} :
       isVal v = true →
       Step Δ D σ alloc (.isVariant adtId varIdx v) σ alloc (.step (.lit (.bool (isVariantMatch adtId varIdx v))))
+  | s_asTag_step {σ σ' alloc alloc' tag s s' elseE} :
+      Step Δ D σ alloc s σ' alloc' (.step s') →
+      Step Δ D σ alloc (.asTag tag s elseE) σ' alloc' (.step (.asTag tag s' elseE))
+  | s_asTag_err {σ σ' alloc alloc' tag s elseE err optV} :
+      Step Δ D σ alloc s σ' alloc' (.err err optV) →
+      Step Δ D σ alloc (.asTag tag s elseE) σ' alloc' (.err err optV)
+  | s_asTag_hit {σ alloc tag v elseE w} :
+      isVal v = true →
+      extractGroundVal tag v = some w →
+      Step Δ D σ alloc (.asTag tag v elseE) σ alloc (.step w)
+  | s_asTag_miss {σ alloc tag v elseE} :
+      isVal v = true →
+      extractGroundVal tag v = none →
+      Step Δ D σ alloc (.asTag tag v elseE) σ alloc (.step elseE)
   | s_app_fn_step {σ σ' alloc alloc' fn fn' args} :
       Step Δ D σ alloc fn σ' alloc' (.step fn') →
       Step Δ D σ alloc (.app fn args) σ' alloc' (.step (.app fn' args))

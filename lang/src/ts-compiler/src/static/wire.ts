@@ -10,6 +10,7 @@ import {
   DynErrTag,
   Expr,
   FixSig,
+  GroundTag,
   Lit,
   NumVal,
   PolyArg,
@@ -283,6 +284,10 @@ export function encodeExpr(e: Expr): string {
       return `(is-adt ${e.adtId} ${encodeExpr(e.expr)})`;
     case 'is-variant':
       return `(is-variant ${e.adtId} ${e.varIdx} ${encodeExpr(e.expr)})`;
+    case 'as-tag': {
+      const tagStr = e.groundTag.kind === 'adt0' ? `(adt0 ${e.groundTag.adtId})` : e.groundTag.kind;
+      return `(as-tag ${tagStr} ${encodeExpr(e.scrut)} ${encodeExpr(e.elseBranch)})`;
+    }
     case 'app':
       return `(app ${encodeExpr(e.fn)} (${e.args.map(encodeExpr).join(' ')}))`;
     case 'prim':

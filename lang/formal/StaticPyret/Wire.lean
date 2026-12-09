@@ -403,6 +403,16 @@ def decodeLit : SExp → Option Lit
   | .list [.atom "lnothing"] => some .nothing
   | _ => none
 
+private def decodeGroundTag : SExp → Option GroundTag
+  | .atom "num" => some .num
+  | .atom "str" => some .str
+  | .atom "bool" => some .bool
+  | .atom "nothing" => some .nothing
+  | .list [.atom "adt0", .atom aS] => do
+    let adtId ← parseNatDec? aS
+    pure (.adt0 adtId)
+  | _ => none
+
 private def decodeSigEntry : SExp → Option RecSig
   | .list [.atom arS, .list ps, r] => do
     let ar ← parseNatDec? arS
@@ -709,6 +719,11 @@ partial def decodeExpr : SExp → Option Expr
     let varIdx ← parseNatDec? vS
     let ev ← decodeExpr e
     pure (.isVariant adtId varIdx ev)
+  | .list [.atom "as-tag", tagS, scrutS, elseS] => do
+    let tag ← decodeGroundTag tagS
+    let s ← decodeExpr scrutS
+    let e ← decodeExpr elseS
+    pure (.asTag tag s e)
   | .list [.atom "app", fn, .list args] => do
     let f ← decodeExpr fn
     let as_ ← mapOpt decodeExpr args

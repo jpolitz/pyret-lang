@@ -37,6 +37,28 @@ structure AdtDecl where
 
 abbrev Adts := List AdtDecl
 
+inductive GroundTag where
+  | num
+  | str
+  | bool
+  | nothing
+  | adt0 : Nat → GroundTag
+  deriving Repr, DecidableEq, BEq, Inhabited
+
+def GroundTag.toTy : GroundTag → Ty
+  | .num => .num
+  | .str => .str
+  | .bool => .bool
+  | .nothing => .nothing
+  | .adt0 adtId => .data adtId []
+
+def validGroundTag (Δ : Adts) : GroundTag → Bool
+  | .num | .str | .bool | .nothing => true
+  | .adt0 adtId =>
+    match Δ[adtId]? with
+    | some adt => adt.variances.isEmpty
+    | none => false
+
 abbrev RecSig := List PolyBinder × List Ty × Ty
 
 inductive Expr where
@@ -99,6 +121,7 @@ inductive Expr where
   | cases_            : Nat → List Ty → Ty → Expr → List (Nat × Expr) → Option Expr → Expr
   | isAdt             : Nat → Expr → Expr
   | isVariant         : Nat → Nat → Expr → Expr
+  | asTag             : GroundTag → Expr → Expr → Expr
   | app               : Expr → List Expr → Expr
   | primApp           : Prim → List Expr → Expr
   | let_              : Ty → Expr → Expr → Expr

@@ -161,6 +161,39 @@ const POSITIVE_6WAY_CASES = [
       'end',
     ].join('\n'),
   ],
+  [
+    'ground-as-tag-adt0-and-union-narrowing',
+    [
+      'import image as I',
+      'import color as C',
+      'data Tok:',
+      '  | tok-num(n :: Number)',
+      '  | tok-eof',
+      'end',
+      'fun unpack-tok(x :: Union<Tok, Union<String, Number>>) -> Number:',
+      '  if is-Tok(x):',
+      '    cases (Tok) x:',
+      '      | tok-num(n) => n',
+      '      | tok-eof => 0',
+      '    end',
+      '  else if is-string(x):',
+      '    string-length(x)',
+      '  else:',
+      '    x + 100',
+      '  end',
+      'end',
+      'fun pick-color(x :: Any) -> C.Color:',
+      '  if C.is-Color(x): x else: C.black end',
+      'end',
+      'block:',
+      '  r0 = C.color(200, 100, 50, 1)',
+      '  r1 = I.coerce-color(r0)',
+      '  r2 = pick-color(r0)',
+      '  circ = I.circle(12, I.mode-fade(0.5), r0)',
+      '  { r1 <=> r0; r2 <=> r0; I.image-width(circ); unpack-tok(tok-num(42)); unpack-tok("hello"); unpack-tok(7) }',
+      'end',
+    ].join('\n'),
+  ],
 ];
 
 const NEGATIVE_STATIC_CASES = [
@@ -270,6 +303,14 @@ const NEGATIVE_STATIC_CASES = [
       '}',
       'ext.f("abc")',
     ].join('\n'),
+  ],
+  [
+    'union-adt0-or-string-non-member-rejected',
+    'import color as C\nfun take-col(c :: Union<C.Color, String>) -> C.Color:\n  if C.is-Color(c): c else: C.color-named(c) end\nend\ntake-col(42)',
+  ],
+  [
+    'poly-adt-is-pred-not-unsafely-narrowed',
+    'block:\n  x :: Any = [list: "hi"]\n  if is-List(x): x.first + 1 else: 0 end\nend',
   ],
 ];
 
@@ -387,6 +428,32 @@ function buildPhase4TamperCases() {
           val: { tag: 'lit', lit: { tag: 'str', val: 'wrong' } },
         },
         mainTy: SP.tyNothing,
+      },
+    ],
+    [
+      'as-tag-poly-adt-rejected-ir',
+      {
+        adts: [
+          {
+            name: 'PolyBox',
+            variances: ['cov'],
+            variants: [
+              {
+                name: 'pbox',
+                isSingleton: false,
+                fields: [{ name: 'v', ty: SP.tyVar(0) }],
+              },
+            ],
+          },
+        ],
+        defs: [],
+        main: {
+          tag: 'as-tag',
+          groundTag: { kind: 'adt0', adtId: 0 },
+          scrut: { tag: 'sub', expr: { tag: 'lit', lit: { tag: 'nothing' } }, ty: SP.tyTop },
+          elseBranch: { tag: 'raise', expr: { tag: 'lit', lit: { tag: 'str', val: 'bad' } } },
+        },
+        mainTy: SP.tyData(0, []),
       },
     ],
   ];

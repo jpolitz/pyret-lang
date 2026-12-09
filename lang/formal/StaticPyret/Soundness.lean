@@ -180,7 +180,7 @@ theorem isPolySafe_renameAllExpr :
   | _, _, _, .refVal _ | _, _, _, .allocRef _ _ | _, _, _, .allocUninit _ | _, _, _, .deref _ | _, _, _, .setRef _ _
   | _, _, _, .arrVal _ | _, _, _, .rawArrayLit _ _ | _, _, _, .rawArrayOf _ _ _ | _, _, _, .rawArrayGet _ _
   | _, _, _, .rawArraySet _ _ _ | _, _, _, .rawArrayLen _
-  | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _ | _, _, _, .isVariant _ _ _
+  | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _ | _, _, _, .isVariant _ _ _ | _, _, _, .asTag _ _ _
   | _, _, _, .app _ _ | _, _, _, .primApp _ _ | _, _, _, .let_ _ _ _
   | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => rfl
 
@@ -213,7 +213,7 @@ theorem isPolySafe_substAllExpr :
   | _, _, _, .refVal _ | _, _, _, .allocRef _ _ | _, _, _, .allocUninit _ | _, _, _, .deref _ | _, _, _, .setRef _ _
   | _, _, _, .arrVal _ | _, _, _, .rawArrayLit _ _ | _, _, _, .rawArrayOf _ _ _ | _, _, _, .rawArrayGet _ _
   | _, _, _, .rawArraySet _ _ _ | _, _, _, .rawArrayLen _
-  | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _ | _, _, _, .isVariant _ _ _
+  | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _ | _, _, _, .isVariant _ _ _ | _, _, _, .asTag _ _ _
   | _, _, _, .app _ _ | _, _, _, .primApp _ _ | _, _, _, .let_ _ _ _
   | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => rfl
 
@@ -762,6 +762,7 @@ theorem hasType_sepTy {Δ : Adts} {D : Defs} {ST : StoreTy} :
   case t_cases_else => intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hsepR _ _ _ _ _ _ _ _ _; exact hsepR
   case t_isAdt => intros; rfl
   case t_isVariant => intros; rfl
+  case t_asTag => intro _ _ _ _ tag _ _ _ _ _ _ _ _ _; cases tag <;> rfl
   case t_app =>
     intro _ _ _ _ _ _ _ _ _ _ ihFn _ hwfK hsΓ
     have hf := ihFn hwfK hsΓ
@@ -1761,6 +1762,13 @@ theorem typing_renameAll {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_isVariant =>
     intro _ _ _ _ _ _ _ _ hadt hlt _ ihe _ _ _ _ _ _ hv
     exact .t_isVariant hadt hlt (ihe hv)
+  case t_asTag =>
+    intro _ _ _ _ tag _ _ hvalid _ _ ihs ihe _ _ _ ρT ρK ρR hv
+    have htag : renameAll ρT ρK ρR tag.toTy = tag.toTy := by cases tag <;> rfl
+    rw [htag]
+    have ie := ihe hv
+    rw [htag] at ie
+    exact .t_asTag hvalid (ihs hv) ie
   case t_app =>
     intro _ _ _ _ _ _ paramTys _ _ _ ihFn ihArgs _ _ _ ρT ρK ρR hv
     have ha := ihArgs hv
@@ -3428,6 +3436,13 @@ theorem typing_substAll {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_isVariant =>
     intro _ _ _ _ _ _ _ _ hadt hlt _ ihe hfΓ _ _ _ _ _ _ hv
     exact .t_isVariant hadt hlt (ihe hfΓ hv)
+  case t_asTag =>
+    intro _ _ _ _ tag _ _ hvalid _ _ ihs ihe hfΓ _ _ _ σT σK σR hv
+    have htag : substAll σT σK σR tag.toTy = tag.toTy := by cases tag <;> rfl
+    rw [htag]
+    have ie := ihe hfΓ hv
+    rw [htag] at ie
+    exact .t_asTag hvalid (ihs hfΓ hv) ie
   case t_app =>
     intro _ _ _ _ _ _ paramTys _ _ _ ihFn ihArgs hfΓ _ _ _ σT σK σR hv
     have ha := ihArgs hfΓ hv
@@ -3889,7 +3904,7 @@ theorem isPolySafe_rename (Δ : Adts) : ∀ (ρ : Nat → Nat) (e : Expr), isPol
   | _, .refVal _ | _, .allocRef _ _ | _, .allocUninit _ | _, .deref _ | _, .setRef _ _
   | _, .arrVal _ | _, .rawArrayLit _ _ | _, .rawArrayOf _ _ _ | _, .rawArrayGet _ _
   | _, .rawArraySet _ _ _ | _, .rawArrayLen _
-  | _, .cases_ _ _ _ _ _ _ | _, .isAdt _ _ | _, .isVariant _ _ _
+  | _, .cases_ _ _ _ _ _ _ | _, .isAdt _ _ | _, .isVariant _ _ _ | _, .asTag _ _ _
   | _, .app _ _ | _, .primApp _ _ | _, .let_ _ _ _ | _, .if_ _ _ _ | _, .seq _ _ | _, .tryCatch _ _ | _, .raise _ => rfl
 
 theorem isPolySafe_subst (Δ : Adts) :
@@ -3916,7 +3931,7 @@ theorem isPolySafe_subst (Δ : Adts) :
   | _, .refVal _, h | _, .allocRef _ _, h | _, .allocUninit _, h | _, .deref _, h | _, .setRef _ _, h
   | _, .arrVal _, h | _, .rawArrayLit _ _, h | _, .rawArrayOf _ _ _, h | _, .rawArrayGet _ _, h
   | _, .rawArraySet _ _ _, h | _, .rawArrayLen _, h
-  | _, .cases_ _ _ _ _ _ _, h | _, .isAdt _ _, h | _, .isVariant _ _ _, h
+  | _, .cases_ _ _ _ _ _ _, h | _, .isAdt _ _, h | _, .isVariant _ _ _, h | _, .asTag _ _ _, h
   | _, .app _ _, h | _, .primApp _ _, h | _, .let_ _ _ _, h | _, .if_ _ _ _, h | _, .seq _ _, h | _, .tryCatch _ _, h | _, .raise _, h => by
     simp [isPolySafe] at h
 
@@ -4252,6 +4267,9 @@ theorem typing_rename {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_isVariant =>
     intro _ _ _ _ _ _ _ _ hadt hlt _ ihe _ _ hρ
     exact .t_isVariant hadt hlt (ihe hρ)
+  case t_asTag =>
+    intro _ _ _ _ _ _ _ hvalid _ _ ihs ihe _ _ hρ
+    exact .t_asTag hvalid (ihs hρ) (ihe hρ)
   case t_app =>
     intro _ _ _ _ _ _ _ _ _ _ ihFn ihArgs _ _ hρ
     exact .t_app (ihFn hρ) (ihArgs hρ)
@@ -4729,6 +4747,9 @@ theorem typing_subst {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_isVariant =>
     intro _ _ _ _ _ _ _ _ hadt hlt _ ihe hwfK _ _ hσ
     exact .t_isVariant hadt hlt (ihe hwfK hσ)
+  case t_asTag =>
+    intro _ _ _ _ _ _ _ hvalid _ _ ihs ihe hwfK _ _ hσ
+    exact .t_asTag hvalid (ihs hwfK hσ) (ihe hwfK hσ)
   case t_app =>
     intro _ _ _ _ _ _ _ _ _ _ ihFn ihArgs hwfK _ _ hσ
     exact .t_app (ihFn hwfK hσ) (ihArgs hwfK hσ)
@@ -11875,6 +11896,10 @@ private theorem step_err_some_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ _ _ _ _ _ _ ihe htv hgk hgr hg _ _ _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with | s_isVariant_err hse => exact ihe rfl rfl rfl rfl hse
+  case t_asTag =>
+    intro _ _ _ _ _ _ _ _ _ _ ihs _ htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_asTag_err hss => exact ihs rfl rfl rfl rfl hss
   case t_app =>
     intro _ _ _ _ _ _ _ _ _ _ ihFn ihArgs htv hgk hgr hg _ _ _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
@@ -11997,6 +12022,67 @@ private theorem catchPayload_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
       HasType Δ D ST 0 [] [] [] (match optV with | some v => v | none => .lit (.str err.toWireName)) .top
   | none, _ => .t_subsumption .t_lit_str rfl (.sep_top rfl)
   | some _, hpay => hpay.2
+
+private theorem peelFold_adt_typing {Δ : Adts} {D : Defs} {ST : StoreTy} {adtId : Nat}
+    (hvalid : validGroundTag Δ (.adt0 adtId) = true)
+    (v : Expr) {T : Ty} {w : Expr}
+    (hv : isVal v = true)
+    (ht : HasType Δ D ST 0 [] [] [] v T)
+    (hext : extractGroundVal (.adt0 adtId) v = some w) :
+    HasType Δ D ST 0 [] [] [] w (.data adtId []) := by
+  cases v with
+  | fold _ inner =>
+    cases val_typing_inv hv ht with
+    | cvi_fold hvInner _ _ htInner _ =>
+      exact peelFold_adt_typing hvalid inner hvInner htInner hext
+  | adtCtor a varIdx tyArgs alloc vs =>
+    cases alloc with
+    | none => simp [extractGroundVal, peelFold] at hext
+    | some id =>
+      cases val_typing_inv hv ht with
+      | cvi_adtCtor _ hadt hvar hlen hsepA hfA hnmA hargs _ =>
+        simp only [extractGroundVal, peelFold] at hext
+        split at hext
+        · rename_i heq
+          simp only [Option.some.injEq] at hext
+          have ha : a = adtId := beq_iff_eq.mp heq
+          subst ha; subst hext
+          simp only [validGroundTag, hadt, List.isEmpty_iff] at hvalid
+          have hnil : tyArgs = [] := List.eq_nil_of_length_eq_zero (by rw [hlen, hvalid]; rfl)
+          subst hnil
+          have ht0 := HasType.t_adtCtor (alloc := some id) hadt hvar hlen hsepA hfA hnmA hargs
+          rw [hvalid] at ht0
+          exact ht0
+        · simp at hext
+  | _ => simp [extractGroundVal, peelFold] at hext
+termination_by sizeOf v
+
+private theorem extractGroundVal_typing {Δ : Adts} {D : Defs} {ST : StoreTy}
+    {tag : GroundTag} {v w : Expr}
+    (hvalid : validGroundTag Δ tag = true)
+    (hv : isVal v = true)
+    (ht : HasType Δ D ST 0 [] [] [] v .top)
+    (hext : extractGroundVal tag v = some w) :
+    HasType Δ D ST 0 [] [] [] w tag.toTy := by
+  cases tag with
+  | num =>
+    simp only [extractGroundVal] at hext
+    split at hext <;> simp at hext
+    subst hext; exact .t_lit_num
+  | str =>
+    simp only [extractGroundVal] at hext
+    split at hext <;> simp at hext
+    subst hext; exact .t_subsumption .t_lit_str rfl .sep_sing_str
+  | bool =>
+    simp only [extractGroundVal] at hext
+    split at hext <;> simp at hext
+    subst hext; exact .t_lit_bool
+  | nothing =>
+    simp only [extractGroundVal] at hext
+    split at hext <;> simp at hext
+    subst hext; exact .t_lit_nothing
+  | adt0 adtId =>
+    exact peelFold_adt_typing hvalid v hv ht hext
 
 set_option maxHeartbeats 2000000 in
 theorem preservation_step_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {alloc alloc' : Nat} {e e' : Expr} {T : Ty}
@@ -12836,6 +12922,17 @@ theorem preservation_step_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Sto
       obtain ⟨ST', hExt, hwt', he'⟩ := ihe rfl rfl rfl rfl hse
       exact ⟨ST', hExt, hwt', .t_isVariant hadt hlt he'⟩
     | s_isVariant_val _ => exact ⟨ST, storeTyExt_refl ST, hwt, .t_lit_bool⟩
+  case t_asTag =>
+    intro _ _ _ _ tag s elseE hvalid hs helse ihs _ htv hgk hgr hg _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_asTag_step hss =>
+      obtain ⟨ST', hExt, hwt', hs'⟩ := ihs rfl rfl rfl rfl hss
+      exact ⟨ST', hExt, hwt', .t_asTag hvalid hs' (hasType_storeExt hExt helse)⟩
+    | s_asTag_hit hv hex =>
+      exact ⟨ST, storeTyExt_refl ST, hwt, extractGroundVal_typing hvalid hv hs hex⟩
+    | s_asTag_miss _ _ =>
+      exact ⟨ST, storeTyExt_refl ST, hwt, helse⟩
   case t_app =>
     intro _ _ _ _ fn args paramTys retTy hfn hargs ihFn ihArgs htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
@@ -13984,6 +14081,16 @@ theorem progress_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : 
     · cases outE with
       | step e' => exact Or.inr ⟨σ', alloc', .step (.isVariant adtId varIdx e'), .s_isVariant_step hsE⟩
       | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_isVariant_err hsE⟩
+  case t_asTag =>
+    intro _ _ _ _ tag s elseE _ _ _ ihs _ htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases ihs rfl rfl rfl rfl with hvs | ⟨σ', alloc', outS, hsS⟩
+    · cases hex : extractGroundVal tag s with
+      | some w => exact Or.inr ⟨σ, alloc, .step w, .s_asTag_hit hvs hex⟩
+      | none => exact Or.inr ⟨σ, alloc, .step elseE, .s_asTag_miss hvs hex⟩
+    · cases outS with
+      | step s' => exact Or.inr ⟨σ', alloc', .step (.asTag tag s' elseE), .s_asTag_step hsS⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_asTag_err hsS⟩
   case t_app =>
     intro _ _ _ _ fn args paramTys _ hfn hargs ihFn ihArgs htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg

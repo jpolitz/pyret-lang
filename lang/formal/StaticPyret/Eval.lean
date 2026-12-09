@@ -812,6 +812,16 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
       | some (σ', alloc', .step e') => some (σ', alloc', .step (.isVariant adtId varIdx e'))
       | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
+  | .asTag tag s elseE =>
+    if isVal s then
+      match extractGroundVal tag s with
+      | some w => some (σ, alloc, .step w)
+      | none => some (σ, alloc, .step elseE)
+    else
+      match stepFn Δ D σ alloc s with
+      | some (σ', alloc', .step s') => some (σ', alloc', .step (.asTag tag s' elseE))
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
+      | none => none
   | .app fn args =>
     if isVal fn then
       match stepArgList Δ D σ alloc args with
@@ -2496,6 +2506,28 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_isVariant_err (stepFn_sound_main hs)
+  | σ, alloc, .asTag tag s elseE, _, _, _, h => by
+    unfold stepFn at h
+    split at h
+    · rename_i hv
+      cases hex : extractGroundVal tag s with
+      | some w =>
+        simp [hex] at h; obtain ⟨rfl, rfl, rfl⟩ := h
+        exact .s_asTag_hit hv hex
+      | none =>
+        simp [hex] at h; obtain ⟨rfl, rfl, rfl⟩ := h
+        exact .s_asTag_miss hv hex
+    · cases hs : stepFn Δ D σ alloc s with
+      | none => simp [hs] at h
+      | some pair =>
+        rcases pair with ⟨σ1, a1, outS⟩
+        cases outS with
+        | step s' =>
+          simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
+          exact .s_asTag_step (stepFn_sound_main hs)
+        | err err _ =>
+          simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
+          exact .s_asTag_err (stepFn_sound_main hs)
   | σ, alloc, .app fn args, _, _, _, h => by
     unfold stepFn at h
     split at h

@@ -1,4 +1,4 @@
-import { AdtDecl, CoreModuleDAG, CoreModuleUnit, CoreProgram, Expr, FixSig, NumVal, PrimName } from './ir';
+import { AdtDecl, CoreModuleDAG, CoreModuleUnit, CoreProgram, Expr, FixSig, GroundTag, NumVal, PrimName } from './ir';
 
 const PAUSABLE_PRIMS: ReadonlySet<PrimName> = new Set<PrimName>([
   'io-input',
@@ -268,6 +268,9 @@ function referencesGvarFrom(root: Expr, minIdx: number): boolean {
       case 'if':
         stack.push(e.cond, e.thenBranch, e.elseBranch);
         break;
+      case 'as-tag':
+        stack.push(e.scrut, e.elseBranch);
+        break;
       case 'prim':
         for (const a of e.args) stack.push(a);
         break;
@@ -448,6 +451,12 @@ function hasDeepInlineControl(root: Expr, limit: number): boolean {
         stack.push(
           { e: e.cond, depth },
           { e: e.thenBranch, depth: depth + 1 },
+          { e: e.elseBranch, depth: depth + 1 }
+        );
+        break;
+      case 'as-tag':
+        stack.push(
+          { e: e.scrut, depth },
           { e: e.elseBranch, depth: depth + 1 }
         );
         break;
@@ -658,6 +667,12 @@ function canSuspendExpr(
           { e: e.elseBranch, envFlat, tail }
         );
         break;
+      case 'as-tag':
+        stack.push(
+          { e: e.scrut, envFlat, tail: false },
+          { e: e.elseBranch, envFlat, tail }
+        );
+        break;
       case 'prim':
         if (PAUSABLE_PRIMS.has(e.prim)) return true;
         for (const a of e.args) stack.push({ e: a, envFlat, tail: false });
@@ -849,6 +864,9 @@ function collectFreeBvars(root: Expr, initDepth: number, adts: readonly AdtDecl[
         break;
       case 'if':
         stack.push({ e: e.cond, depth }, { e: e.thenBranch, depth }, { e: e.elseBranch, depth });
+        break;
+      case 'as-tag':
+        stack.push({ e: e.scrut, depth }, { e: e.elseBranch, depth });
         break;
       case 'prim':
         for (const a of e.args) stack.push({ e: a, depth });
@@ -1081,6 +1099,9 @@ function classifyLocalRef(body: Expr, adts: readonly AdtDecl[]): 'unboxed' | 'in
       case 'if':
         stack.push({ e: e.cond, depth }, { e: e.thenBranch, depth }, { e: e.elseBranch, depth });
         break;
+      case 'as-tag':
+        stack.push({ e: e.scrut, depth }, { e: e.elseBranch, depth });
+        break;
       case 'prim':
         for (const a of e.args) stack.push({ e: a, depth });
         break;
@@ -1111,6 +1132,21 @@ const LAZY_LOC_NUM_PRIMS: ReadonlySet<PrimName> = new Set<PrimName>([
   'num-sub',
   'num-mul',
 ]);
+
+function renderGroundTagTest(g: GroundTag, atom: string): string {
+  switch (g.kind) {
+    case 'num':
+      return `$prims["is-number"](${atom})`;
+    case 'str':
+      return `(typeof ${atom} === "string")`;
+    case 'bool':
+      return `(typeof ${atom} === "boolean")`;
+    case 'nothing':
+      return `(${atom} === $NOTHING)`;
+    case 'adt0':
+      return `$rt.isAdt(${atom}, ${g.adtId})`;
+  }
+}
 
 function renderPrimRhs(prim: PrimName, argAtoms: readonly string[], locStr?: string): string {
   const a = argAtoms[0];
@@ -1694,6 +1730,40 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
           const slot = allocLocal();
           push({ tag: 'assign', lhs: slot, rhs: `$rt.isVariant(${valAtom}, ${e.adtId}, ${e.varIdx})` });
           return slot;
+        }
+        case 'as-tag': {
+          const scrutAtom = lowerInto(e.scrut, env, inlineBuf, false);
+          const scrutSlot = allocLocal();
+          push({ tag: 'assign', lhs: scrutSlot, rhs: scrutAtom });
+          const resSlot = allocLocal();
+          const condExpr = renderGroundTagTest(e.groundTag, scrutSlot);
+          const curFlats = envFlatFlags();
+          if (
+            inlineBuf !== undefined ||
+            (!canSuspendExpr(e.elseBranch, curFlats, adts, knownFlatGvars, selfTarget, inTailPos) &&
+              !hasDeepInlineControl(e.elseBranch, 64))
+          ) {
+            const thenStmts: Stmt[] = [{ tag: 'assign', lhs: resSlot, rhs: scrutSlot }];
+            const elseStmts: Stmt[] = [];
+            const elseAtom = lowerInto(e.elseBranch, env, elseStmts, inTailPos);
+            elseStmts.push({ tag: 'assign', lhs: resSlot, rhs: elseAtom });
+            push({ tag: 'inline-if', cond: condExpr, thenStmts, elseStmts });
+            return resSlot;
+          }
+          hasJumps = true;
+          const thenPc = newBlock();
+          const elsePc = newBlock();
+          const joinPc = newBlock();
+          blocks[curBlock].push({ tag: 'branch', cond: condExpr, thenPc, elsePc, joinPc });
+          curBlock = thenPc;
+          blocks[curBlock].push({ tag: 'assign', lhs: resSlot, rhs: scrutSlot });
+          blocks[curBlock].push({ tag: 'jump', pc: joinPc });
+          curBlock = elsePc;
+          const elseAtom = lowerInto(e.elseBranch, env, undefined, inTailPos);
+          blocks[curBlock].push({ tag: 'assign', lhs: resSlot, rhs: elseAtom });
+          blocks[curBlock].push({ tag: 'jump', pc: joinPc });
+          curBlock = joinPc;
+          return resSlot;
         }
         case 'cases': {
           const scrutAtom = lowerInto(e.scrut, env, inlineBuf);

@@ -25,8 +25,7 @@ end
 
 fun is-angle(x :: Any) -> Boolean:
   if is-number(x):
-    n = str-parse-num(to-string(x))
-    (n >= 0) and (n < 360)
+    (x >= 0) and (x < 360)
   else:
     false
   end
@@ -34,8 +33,7 @@ end
 
 fun is-side-count(x :: Any) -> Boolean:
   if is-number(x):
-    n = str-parse-num(to-string(x))
-    num-is-integer(n) and not(num-is-roughnum(n)) and (n >= 3)
+    num-is-integer(x) and not(num-is-roughnum(x)) and (x >= 3)
   else:
     false
   end
@@ -43,8 +41,7 @@ end
 
 fun is-step-count(x :: Any) -> Boolean:
   if is-number(x):
-    n = str-parse-num(to-string(x))
-    num-is-integer(n) and not(num-is-roughnum(n)) and (n >= 1)
+    num-is-integer(x) and not(num-is-roughnum(x)) and (x >= 1)
   else:
     false
   end
@@ -54,7 +51,7 @@ fun is-image-color(x :: Any) -> Boolean:
   if is-Color(x):
     true
   else if is-string(x):
-    is-some(name-to-color(to-string(x)))
+    is-some(name-to-color(x))
   else:
     false
   end
@@ -64,11 +61,10 @@ fun is-mode(x :: Any) -> Boolean:
   if is-FillMode(x):
     true
   else if is-string(x):
-    ms = string-to-lower(to-string(x))
+    ms = string-to-lower(x)
     (ms == "solid") or (ms == "outline")
   else if is-number(x):
-    v = str-parse-num(to-string(x))
-    (v >= 0) and (v <= 255)
+    (x >= 0) and (x <= 255)
   else:
     false
   end
@@ -78,7 +74,7 @@ fun is-x-place(x :: Any) -> Boolean:
   if is-XPlace(x):
     true
   else if is-string(x):
-    s = string-to-lower(to-string(x))
+    s = string-to-lower(x)
     (s == "left") or (s == "right") or (s == "middle") or (s == "center") or (s == "pinhole")
   else:
     false
@@ -89,116 +85,53 @@ fun is-y-place(x :: Any) -> Boolean:
   if is-YPlace(x):
     true
   else if is-string(x):
-    s = string-to-lower(to-string(x))
+    s = string-to-lower(x)
     (s == "top") or (s == "bottom") or (s == "middle") or (s == "center") or (s == "pinhole") or (s == "baseline")
   else:
     false
   end
 end
 
-fun resolve-color-str(name :: String) -> Color:
-  color-named(name)
-end
-
-fun trim-ws(s :: String) -> String:
-  len = string-length(s)
-  fun left-idx(i :: Number) -> Number:
-    if i >= len: i
-    else if string-char-at(s, i) == " ": left-idx(i + 1)
-    else: i
-    end
-  end
-  fun right-idx(j :: Number, l :: Number) -> Number:
-    if j <= l: l
-    else if string-char-at(s, j - 1) == " ": right-idx(j - 1, l)
-    else: j
-    end
-  end
-  l = left-idx(0)
-  r = right-idx(len, l)
-  string-substring(s, l, r)
-end
-
-fun split-comma-trimmed(s :: String) -> List<String>:
-  fun loop(rem :: String) -> List<String>:
-    idx = string-index-of(rem, ",")
-    if idx < 0:
-      [list: trim-ws(rem)]
-    else:
-      link(
-        trim-ws(string-substring(rem, 0, idx)),
-        loop(string-substring(rem, idx + 1, string-length(rem))))
-    end
-  end
-  loop(s)
-end
-
-fun parse-color-repr(c :: Any) -> Color:
-  s = to-string(c)
-  if string-starts-with(s, "color(") and string-ends-with(s, ")"):
-    inner = string-substring(s, 6, string-length(s) - 1)
-    parts = split-comma-trimmed(inner)
-    if parts.length() == 4:
-      r = str-parse-num(parts.get(0))
-      g = str-parse-num(parts.get(1))
-      b = str-parse-num(parts.get(2))
-      a = str-parse-num(parts.get(3))
-      color(r, g, b, a)
-    else:
-      black
-    end
-  else:
-    black
-  end
-end
-
 fun coerce-color(c :: ImageColor) -> Color:
-  if is-string(c):
-    resolve-color-str(to-string(c))
-  else if is-Color(c):
-    parse-color-repr(c)
+  if is-Color(c):
+    c
+  else if is-string(c):
+    color-named(c)
   else:
     raise("Expected a Color or color name string, got " + to-repr(c))
   end
 end
 
 fun normalize-mode(m :: ImageMode) -> {String; Number}:
-  if is-string(m):
-    ms = string-to-lower(to-string(m))
+  if is-FillMode(m):
+    cases (FillMode) m:
+      | mode-solid => {"solid"; 1}
+      | mode-outline => {"outline"; 1}
+      | mode-fade(v) => {"solid"; num-max(0, num-min(1, v))}
+    end
+  else if is-string(m):
+    ms = string-to-lower(m)
     if ms == "solid": {"solid"; 1}
     else if ms == "outline": {"outline"; 1}
-    else: raise("Unknown fill mode: " + to-string(m))
+    else: raise("Unknown fill mode: " + m)
     end
-  else if is-number(m):
-    v = str-parse-num(to-string(m))
-    if (v < 0) or (v > 255):
-      raise("Fade number must be between 0 and 255")
-    else if v <= 1:
-      {"solid"; v}
-    else:
-      {"solid"; v / 255}
-    end
-  else if is-mode-solid(m):
-    {"solid"; 1}
-  else if is-mode-outline(m):
-    {"outline"; 1}
   else:
-    s = to-string(m)
-    if string-starts-with(s, "mode-fade(") and string-ends-with(s, ")"):
-      v = str-parse-num(trim-ws(string-substring(s, 10, string-length(s) - 1)))
-      {"solid"; num-max(0, num-min(1, v))}
+    if (m < 0) or (m > 255):
+      raise("Fade number must be between 0 and 255")
+    else if m <= 1:
+      {"solid"; m}
     else:
-      {"solid"; 1}
+      {"solid"; m / 255}
     end
   end
 end
 
 fun normalize-xplace(xp :: ImageXPlace) -> String:
   if is-string(xp):
-    s = string-to-lower(to-string(xp))
+    s = string-to-lower(xp)
     if (s == "center") or (s == "middle"): "middle"
     else if (s == "left") or (s == "right") or (s == "pinhole"): s
-    else: raise("Unknown XPlace: " + to-string(xp))
+    else: raise("Unknown XPlace: " + xp)
     end
   else if is-x-left(xp): "left"
   else if is-x-middle(xp): "middle"
@@ -210,10 +143,10 @@ end
 
 fun normalize-yplace(yp :: ImageYPlace) -> String:
   if is-string(yp):
-    s = string-to-lower(to-string(yp))
+    s = string-to-lower(yp)
     if (s == "center") or (s == "middle"): "center"
     else if (s == "top") or (s == "bottom") or (s == "pinhole") or (s == "baseline"): s
-    else: raise("Unknown YPlace: " + to-string(yp))
+    else: raise("Unknown YPlace: " + yp)
     end
   else if is-y-top(yp): "top"
   else if is-y-center(yp): "center"
@@ -226,7 +159,7 @@ end
 
 fun normalize-font-family(ff :: ImageFontFamily) -> String:
   if is-string(ff):
-    s = string-to-lower(to-string(ff))
+    s = string-to-lower(ff)
     if (s == "roman") or (s == "serif"): "serif"
     else if (s == "modern") or (s == "monospace"): "monospace"
     else if (s == "script") or (s == "cursive"): "cursive"
@@ -244,7 +177,7 @@ end
 
 fun normalize-font-style(fs :: ImageFontStyle) -> String:
   if is-string(fs):
-    s = string-to-lower(to-string(fs))
+    s = string-to-lower(fs)
     if s == "italic": "italic"
     else if (s == "slant") or (s == "oblique"): "slant"
     else: "normal"
@@ -257,7 +190,7 @@ end
 
 fun normalize-font-weight(fw :: ImageFontWeight) -> String:
   if is-string(fw):
-    s = string-to-lower(to-string(fw))
+    s = string-to-lower(fw)
     if s == "bold": "bold"
     else if (s == "light") or (s == "lighter"): "light"
     else: "normal"

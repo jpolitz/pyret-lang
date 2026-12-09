@@ -230,6 +230,19 @@ theorem hasType_envExt {Δ Δ' : Adts} {D D' : Defs} {ST : StoreTy} :
   case t_isVariant =>
     intro _ _ _ _ _ _ _ _ h1 h2 _ ih
     exact .t_isVariant (getElem?_append_of_some h1) h2 ih
+  case t_asTag =>
+    intro _ _ _ _ tag _ _ hvalid _ _ ih1 ih2
+    have hvalid' : validGroundTag (Δ ++ Δ') tag = true := by
+      cases tag with
+      | adt0 adtId =>
+        simp [validGroundTag] at hvalid ⊢
+        cases hadt : Δ[adtId]? with
+        | none => simp [hadt] at hvalid
+        | some adt =>
+          simp [hadt] at hvalid
+          simp [getElem?_append_of_some hadt, hvalid]
+      | _ => rfl
+    exact .t_asTag hvalid' ih1 ih2
   case t_app => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_app ih1 ih2
   case t_primApp => intro _ _ _ _ _ _ _ _ h1 _ ih; exact .t_primApp h1 ih
   case t_let => intro _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_let h1 h2 ih1 ih2
@@ -382,6 +395,7 @@ theorem hasType_sameDefTys {Δ : Adts} {D1 D2 : Defs} {ST : StoreTy}
   case t_cases_else => intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 _ _ _ ih1 ih2 ih3; exact .t_cases_else h1 h2 h3 h4 h5 h6 h7 ih1 ih2 ih3
   case t_isAdt => intro _ _ _ _ _ _ hlt _ ih; exact .t_isAdt hlt ih
   case t_isVariant => intro _ _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_isVariant h1 h2 ih
+  case t_asTag => intro _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_asTag h1 ih1 ih2
   case t_app => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_app ih1 ih2
   case t_primApp => intro _ _ _ _ _ _ _ _ h1 _ ih; exact .t_primApp h1 ih
   case t_let => intro _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_let h1 h2 ih1 ih2
@@ -1110,6 +1124,8 @@ theorem stepFn_complete {Δ : Adts} {D : Defs} {σ σ' : Store} {alloc alloc' : 
   | s_isAdt_val hv => simp [stepFn, hv]
   | s_isVariant_step hs ih | s_isVariant_err hs ih => simp [stepFn, step_not_val hs, ih]
   | s_isVariant_val hv => simp [stepFn, hv]
+  | s_asTag_step hs ih | s_asTag_err hs ih => simp [stepFn, step_not_val hs, ih]
+  | s_asTag_hit hv hex | s_asTag_miss hv hex => simp [stepFn, hv, hex]
   | s_app_fn_step hs ih | s_app_fn_err hs ih => simp [stepFn, step_not_val hs, ih]
   | s_app_arg_step hvf hvs hs ih =>
     simp [stepFn, hvf, stepArgList_step _ _ _ _ _ _ _ (step_not_val hs) ih hvs]

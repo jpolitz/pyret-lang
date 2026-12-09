@@ -89,6 +89,7 @@ def checkInputAllocs (Δ : Adts) : Expr → Bool
     checkInputAllocsOpt Δ elseBr
   | .isAdt _ e => checkInputAllocs Δ e
   | .isVariant _ _ e => checkInputAllocs Δ e
+  | .asTag _ s e => checkInputAllocs Δ s && checkInputAllocs Δ e
   | .app fn args => checkInputAllocs Δ fn && checkInputAllocsList Δ args
   | .primApp _ args => checkInputAllocsList Δ args
   | .let_ _ val body => checkInputAllocs Δ val && checkInputAllocs Δ body
@@ -658,6 +659,14 @@ def synthExpr (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)
         .ok .bool
       else .error "is-variant unknown variant index"
     | none => .error "is-variant unknown adt id"
+  | .asTag tag s e =>
+    if validGroundTag Δ tag then do
+      let _ ← synthExpr Δ D tvars ΓK ΓR Γ s
+      let eTy ← synthExpr Δ D tvars ΓK ΓR Γ e
+      if subCheck subCheckFuel eTy tag.toTy then
+        .ok tag.toTy
+      else .error "as-tag fallback type mismatch"
+    else .error "as-tag invalid ground tag"
   | .app fn args => do
     let fnTy ← synthExpr Δ D tvars ΓK ΓR Γ fn
     match fnTy with
@@ -3171,6 +3180,23 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
         obtain ⟨htE, hsepE⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
         exact ⟨.t_isVariant hadt hlt (hasType_to_top hsepE htE), rfl⟩
       · cases h
+  | tvars, ΓK, ΓR, _, .asTag tag s e, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+    unfold synthExpr at h
+    split at h
+    · rename_i hvalid
+      obtain ⟨_, hs, hrest⟩ := bind_ok_inv h
+      obtain ⟨eTy, he, hrest2⟩ := bind_ok_inv hrest
+      obtain ⟨htS, hsepS⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hs
+      obtain ⟨htE, hsepE⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
+      split at hrest2
+      · rename_i hsub
+        cases hrest2
+        have hsepT : SepTy ΓK ΓR tag.toTy = true := by cases tag <;> rfl
+        have hfT : freeFrom tvars ΓK.length ΓR.length tag.toTy = true := by cases tag <;> rfl
+        exact ⟨.t_asTag hvalid (hasType_to_top hsepS htS)
+          (hasType_subCheck hwfK hsepE hsepT hfT htE hsub), hsepT⟩
+      · cases hrest2
+    · cases h
   | _, _, _, _, .app fn args, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr at h
     obtain ⟨fnTy, hfn, hrest⟩ := bind_ok_inv h

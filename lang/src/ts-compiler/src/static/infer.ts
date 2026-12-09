@@ -20,6 +20,7 @@ import {
   DefEntry,
   Expr,
   FixSig,
+  GroundTag,
   JsFfiDepBinding,
   JsFfiExportSlot,
   Lit,
@@ -1635,6 +1636,7 @@ type IExpr =
   | { readonly tag: 'icases'; readonly adtId: number; readonly tyArgs: readonly ITy[]; readonly scrutExpectedTy: ITy; readonly retTy: ITy; readonly scrut: IExpr; readonly branches: readonly ICasesBranch[]; readonly elseBranch?: IExpr; readonly loc?: Loc }
   | { readonly tag: 'iis_adt'; readonly adtId: number; readonly expr: IExpr; readonly loc?: Loc }
   | { readonly tag: 'iis_variant'; readonly adtId: number; readonly varIdx: number; readonly expr: IExpr; readonly loc?: Loc }
+  | { readonly tag: 'ias_tag'; readonly groundTag: GroundTag; readonly scrut: IExpr; readonly elseBranch: IExpr; readonly loc?: Loc }
   | { readonly tag: 'iletrec'; readonly sigs: readonly IFixSig[]; readonly bodies: readonly IExpr[]; readonly body: IExpr; readonly loc?: Loc }
   | { readonly tag: 'iapp'; readonly fn: IExpr; readonly fnParamTys: readonly ITy[]; readonly fnRetTy: ITy; readonly args: readonly IExpr[]; readonly loc?: Loc }
   | { readonly tag: 'iprim'; readonly prim: PrimName; readonly paramTys: readonly Ty[]; readonly retTy: Ty; readonly args: readonly IExpr[]; readonly loc?: Loc }
@@ -8877,6 +8879,8 @@ function inferProgramWithSessionAttempt(
         case 'iraise':
         case 'iascribe':
           return { ...e, expr: sh(e.expr, cut) };
+        case 'ias_tag':
+          return { ...e, scrut: sh(e.scrut, cut), elseBranch: sh(e.elseBranch, cut) };
         case 'ituple':
           return { ...e, elems: e.elems.map((x) => sh(x, cut)) };
         case 'ituple_get':
@@ -15484,92 +15488,90 @@ function inferProgramWithSessionAttempt(
     }
   }
 
-  type NarrowPrimKind = 'num' | 'str' | 'bool' | 'nothing';
-
-  function narrowTargetITy(kind: NarrowPrimKind): ITy {
-    if (kind === 'num') return ityNum;
-    if (kind === 'str') return ityStr;
-    if (kind === 'bool') return ityBool;
-    return ityNothing;
+  function groundTagKey(tag: GroundTag): string {
+    return tag.kind === 'adt0' ? `adt0:${tag.adtId}` : tag.kind;
   }
 
-  function collectPrimUnionKinds(t0: ITy, out: Set<NarrowPrimKind>): boolean {
+  function narrowTargetITy(tag: GroundTag): ITy {
+    if (tag.kind === 'num') return ityNum;
+    if (tag.kind === 'str') return ityStr;
+    if (tag.kind === 'bool') return ityBool;
+    if (tag.kind === 'nothing') return ityNothing;
+    return makeAdtITy(tag.adtId, []);
+  }
+
+  function collectGroundUnionTags(t0: ITy, out: Map<string, GroundTag>): boolean {
     const t = deref(t0);
     if (t.tag === 'num') {
-      out.add('num');
+      out.set('num', { kind: 'num' });
       return true;
     }
     if (t.tag === 'str' || t.tag === 'sing_str') {
-      out.add('str');
+      out.set('str', { kind: 'str' });
       return true;
     }
     if (t.tag === 'bool') {
-      out.add('bool');
+      out.set('bool', { kind: 'bool' });
       return true;
     }
     if (t.tag === 'nothing') {
-      out.add('nothing');
+      out.set('nothing', { kind: 'nothing' });
+      return true;
+    }
+    if (t.tag === 'data') {
+      if (t.args.length !== 0) return false;
+      const g: GroundTag = { kind: 'adt0', adtId: t.adtId };
+      out.set(groundTagKey(g), g);
       return true;
     }
     if (t.tag === 'bot') {
       return true;
     }
     if (t.tag === 'union') {
-      return collectPrimUnionKinds(t.left, out) && collectPrimUnionKinds(t.right, out);
+      return collectGroundUnionTags(t.left, out) && collectGroundUnionTags(t.right, out);
     }
     return false;
   }
 
-  function buildPureNarrowedIr(kind: NarrowPrimKind, locIdx: number, origTy: ITy, loc: Loc): IExpr {
+  function buildPureNarrowedIr(tag: GroundTag, locIdx: number, origTy: ITy, loc: Loc): IExpr {
     const origBvar: IExpr = { tag: 'ibvar', idx: locIdx, ty: origTy, loc };
-    const origAsTop: IExpr = { tag: 'iascribe', expr: origBvar, targetTy: ityTop, loc };
-    const toStrExpr: IExpr = {
-      tag: 'iprim',
-      prim: 'to-string',
-      paramTys: [tyTop],
-      retTy: tyStr,
-      args: [origAsTop],
+    const unreachableElse: IExpr = {
+      tag: 'iraise',
+      expr: { tag: 'ilit', lit: { tag: 'str', val: 'unreachable ground tag narrowing' }, ty: tyStr, loc },
       loc,
     };
-    if (kind === 'str') {
-      return toStrExpr;
+    return {
+      tag: 'ias_tag',
+      groundTag: tag,
+      scrut: origBvar,
+      elseBranch: unreachableElse,
+      loc,
+    };
+  }
+
+  function resolveGroundAdtPredDefIdx(
+    defIdx: number
+  ): { readonly adtId: number; readonly excludesAll: boolean } | undefined {
+    for (let i = 0; i < adts.length; i++) {
+      const meta = adts[i];
+      if (meta.paramIds.length !== 0 || meta.variants.length === 0) continue;
+      if (meta.isAdtDefIdx === defIdx) {
+        return { adtId: meta.adtId, excludesAll: true };
+      }
+      for (let v = 0; v < meta.variantPredDefIdxs.length; v++) {
+        if (meta.variantPredDefIdxs[v] === defIdx) {
+          return { adtId: meta.adtId, excludesAll: meta.variants.length === 1 };
+        }
+      }
     }
-    if (kind === 'num') {
-      return {
-        tag: 'iprim',
-        prim: 'str-parse-num',
-        paramTys: [tyStr],
-        retTy: tyNum,
-        args: [toStrExpr],
-        loc,
-      };
-    }
-    if (kind === 'bool') {
-      return {
-        tag: 'iprim',
-        prim: 'equal-always',
-        paramTys: [tyTop, tyTop],
-        retTy: tyBool,
-        args: [
-          origAsTop,
-          {
-            tag: 'iascribe',
-            expr: { tag: 'ilit', lit: { tag: 'bool', val: true }, ty: tyBool, loc },
-            targetTy: ityTop,
-            loc,
-          },
-        ],
-        loc,
-      };
-    }
-    return { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc };
+    return undefined;
   }
 
   function tryDetectNarrowingTest(
     testAst: A.Expr,
     ctx: readonly LocalEntry[],
     scope: ScopeEnv
-  ): { varName: string; locIdx: number; origTy: ITy; kind: NarrowPrimKind; targetTy: ITy } | undefined {
+  ): { varName: string; locIdx: number; origTy: ITy; kind: GroundTag; targetTy: ITy; excludesAll: boolean } | undefined {
     const u = unwrapParens(testAst);
     if (!A.isSApp(u) || u.args.length !== 1) return undefined;
     const argUnw = unwrapParens(u.args[0]);
@@ -15581,20 +15583,62 @@ function inferProgramWithSessionAttempt(
     if (dOrig.tag !== 'top' && dOrig.tag !== 'union') return undefined;
 
     const fnUnw = unwrapParens(u._fun);
-    if (!A.isSId(fnUnw) || A.isSUnderscore(fnUnw.id)) return undefined;
-    const fnName = fnUnw.id.toname();
-    if (lookupLocal(fnName, ctx) !== undefined || scope.values.has(fnName)) return undefined;
-    if (fnName === 'is-number') {
-      return { varName, locIdx: locHit.idx, origTy: locHit.scheme.bodyTy, kind: 'num', targetTy: ityNum };
+    if (A.isSId(fnUnw) && !A.isSUnderscore(fnUnw.id)) {
+      const fnName = fnUnw.id.toname();
+      if (lookupLocal(fnName, ctx) !== undefined) return undefined;
+      const scopedVal = scope.values.get(fnName);
+      if (scopedVal === undefined) {
+        if (fnName === 'is-number') {
+          return { varName, locIdx: locHit.idx, origTy: locHit.scheme.bodyTy, kind: { kind: 'num' }, targetTy: ityNum, excludesAll: true };
+        }
+        if (fnName === 'is-string') {
+          return { varName, locIdx: locHit.idx, origTy: locHit.scheme.bodyTy, kind: { kind: 'str' }, targetTy: ityStr, excludesAll: true };
+        }
+        if (fnName === 'is-boolean') {
+          return { varName, locIdx: locHit.idx, origTy: locHit.scheme.bodyTy, kind: { kind: 'bool' }, targetTy: ityBool, excludesAll: true };
+        }
+        if (fnName === 'is-nothing') {
+          return { varName, locIdx: locHit.idx, origTy: locHit.scheme.bodyTy, kind: { kind: 'nothing' }, targetTy: ityNothing, excludesAll: true };
+        }
+        return undefined;
+      }
+      if (scopedVal.kind === 'def') {
+        const adtHit = resolveGroundAdtPredDefIdx(scopedVal.defIdx);
+        if (adtHit !== undefined) {
+          const g: GroundTag = { kind: 'adt0', adtId: adtHit.adtId };
+          return {
+            varName,
+            locIdx: locHit.idx,
+            origTy: locHit.scheme.bodyTy,
+            kind: g,
+            targetTy: makeAdtITy(adtHit.adtId, []),
+            excludesAll: adtHit.excludesAll,
+          };
+        }
+      }
+      return undefined;
     }
-    if (fnName === 'is-string') {
-      return { varName, locIdx: locHit.idx, origTy: locHit.scheme.bodyTy, kind: 'str', targetTy: ityStr };
-    }
-    if (fnName === 'is-boolean') {
-      return { varName, locIdx: locHit.idx, origTy: locHit.scheme.bodyTy, kind: 'bool', targetTy: ityBool };
-    }
-    if (fnName === 'is-nothing') {
-      return { varName, locIdx: locHit.idx, origTy: locHit.scheme.bodyTy, kind: 'nothing', targetTy: ityNothing };
+    if (A.isSDot(fnUnw)) {
+      const objUnw = unwrapParens(fnUnw.obj);
+      if (!A.isSId(objUnw) || A.isSUnderscore(objUnw.id)) return undefined;
+      const modAlias = objUnw.id.toname();
+      if (lookupLocal(modAlias, ctx) !== undefined || scope.values.has(modAlias)) return undefined;
+      const modExp = scope.modules.get(modAlias);
+      const scopedVal = modExp?.values.get(fnUnw.field);
+      if (scopedVal && scopedVal.kind === 'def') {
+        const adtHit = resolveGroundAdtPredDefIdx(scopedVal.defIdx);
+        if (adtHit !== undefined) {
+          const g: GroundTag = { kind: 'adt0', adtId: adtHit.adtId };
+          return {
+            varName,
+            locIdx: locHit.idx,
+            origTy: locHit.scheme.bodyTy,
+            kind: g,
+            targetTy: makeAdtITy(adtHit.adtId, []),
+            excludesAll: adtHit.excludesAll,
+          };
+        }
+      }
     }
     return undefined;
   }
@@ -15608,25 +15652,25 @@ function inferProgramWithSessionAttempt(
     level: number,
     expectedTy?: ITy
   ): { iexpr: IExpr; ty: ITy } {
-    const excludedByVar = new Map<string, { locIdx: number; origTy: ITy; kinds: Set<NarrowPrimKind> }>();
+    const excludedByVar = new Map<string, { locIdx: number; origTy: ITy; kinds: Set<string> }>();
     for (const br of branches) {
       const n = tryDetectNarrowingTest(br.test, ctx, scope);
-      if (n !== undefined) {
+      if (n !== undefined && n.excludesAll) {
         let ent = excludedByVar.get(n.varName);
         if (!ent) {
-          ent = { locIdx: n.locIdx, origTy: n.origTy, kinds: new Set<NarrowPrimKind>() };
+          ent = { locIdx: n.locIdx, origTy: n.origTy, kinds: new Set<string>() };
           excludedByVar.set(n.varName, ent);
         }
-        ent.kinds.add(n.kind);
+        ent.kinds.add(groundTagKey(n.kind));
       }
     }
-    let elseNarrow: { varName: string; locIdx: number; origTy: ITy; remKind: NarrowPrimKind } | undefined;
+    let elseNarrow: { varName: string; locIdx: number; origTy: ITy; remKind: GroundTag } | undefined;
     for (const [varName, ent] of excludedByVar.entries()) {
-      const unionMembers = new Set<NarrowPrimKind>();
-      if (deref(ent.origTy).tag === 'union' && collectPrimUnionKinds(ent.origTy, unionMembers)) {
+      const unionMembers = new Map<string, GroundTag>();
+      if (deref(ent.origTy).tag === 'union' && collectGroundUnionTags(ent.origTy, unionMembers)) {
         for (const k of ent.kinds) unionMembers.delete(k);
         if (unionMembers.size === 1) {
-          const remKind = Array.from(unionMembers)[0];
+          const remKind = Array.from(unionMembers.values())[0];
           elseNarrow = { varName, locIdx: ent.locIdx, origTy: ent.origTy, remKind };
           break;
         }
@@ -22225,6 +22269,24 @@ function inferProgramWithSessionAttempt(
         return {
           expr: { tag: 'is-variant', adtId: ie.adtId, varIdx: ie.varIdx, expr: cArg, loc: ie.loc },
           ty: tyBool,
+        };
+      }
+      case 'ias_tag': {
+        const cScrut = zonkCheck(ie.scrut, tyTop, stacks, valDepth, activeTopLetCount, ie.loc);
+        const targetTy: Ty =
+          ie.groundTag.kind === 'num'
+            ? tyNum
+            : ie.groundTag.kind === 'str'
+              ? tyStr
+              : ie.groundTag.kind === 'bool'
+                ? tyBool
+                : ie.groundTag.kind === 'nothing'
+                  ? tyNothing
+                  : tyData(ie.groundTag.adtId, []);
+        const cElse = zonkCheck(ie.elseBranch, targetTy, stacks, valDepth, activeTopLetCount, ie.loc);
+        return {
+          expr: { tag: 'as-tag', groundTag: ie.groundTag, scrut: cScrut, elseBranch: cElse, loc: ie.loc },
+          ty: targetTy,
         };
       }
       case 'iletrec': {

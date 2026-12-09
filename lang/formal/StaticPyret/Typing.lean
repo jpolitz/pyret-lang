@@ -896,6 +896,11 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
       varIdx < adt.variants.length →
       HasType Δ D ST tvars ΓK ΓR Γ e .top →
       HasType Δ D ST tvars ΓK ΓR Γ (.isVariant adtId varIdx e) .bool
+  | t_asTag {tvars ΓK ΓR Γ tag scrut elseE} :
+      validGroundTag Δ tag = true →
+      HasType Δ D ST tvars ΓK ΓR Γ scrut .top →
+      HasType Δ D ST tvars ΓK ΓR Γ elseE tag.toTy →
+      HasType Δ D ST tvars ΓK ΓR Γ (.asTag tag scrut elseE) tag.toTy
   | t_app {tvars ΓK ΓR Γ fn args paramTys retTy} :
       HasType Δ D ST tvars ΓK ΓR Γ fn (.arrow paramTys retTy) →
       HasTypeArgs Δ D ST tvars ΓK ΓR Γ args paramTys →
@@ -2011,6 +2016,7 @@ theorem hasType_freeFrom {Δ : Adts} {D : Defs} {ST : StoreTy} :
     (fun _ _ _ _ _ _ hfr _ _ _ _ _ _ _ => hfr)
     (fun _ _ _ _ => rfl)
     (fun _ _ _ _ _ => rfl)
+    (fun {tvars0 ΓK0 ΓR0 _ tag _ _} _ _ _ _ _ _ => by cases tag <;> rfl)
     (fun _ _ ihf _ hfΓ => by
       have hf := ihf hfΓ
       simp [freeFrom] at hf
@@ -2132,6 +2138,7 @@ theorem hasType_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
   case t_cases_else => intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 _ _ _ ih1 ih2 ih3; exact .t_cases_else h1 h2 h3 h4 h5 h6 h7 ih1 ih2 ih3
   case t_isAdt => intro _ _ _ _ _ _ hlt _ ih; exact .t_isAdt hlt ih
   case t_isVariant => intro _ _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_isVariant h1 h2 ih
+  case t_asTag => intro _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_asTag h1 ih1 ih2
   case t_app => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_app ih1 ih2
   case t_primApp => intro _ _ _ _ _ _ _ _ h1 _ ih; exact .t_primApp h1 ih
   case t_let => intro _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_let h1 h2 ih1 ih2
