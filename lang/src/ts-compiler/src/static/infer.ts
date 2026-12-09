@@ -4671,9 +4671,9 @@ function inferProgramWithSessionAttempt(
     return zonkTy(t, EMPTY_ZONK_STACKS);
   }
 
-  function unifySchema(s1: ISchema, s2: ISchema, loc: Loc): void {
-    constrainSchemaSub(s1, s2, false, loc);
-    constrainSchemaSub(s2, s1, false, loc);
+  function unifySchema(s1: ISchema, s2: ISchema, loc: Loc, entryKind: 'column' | 'field' = 'column'): void {
+    constrainSchemaSub(s1, s2, false, loc, entryKind);
+    constrainSchemaSub(s2, s1, false, loc, entryKind);
   }
 
   function applyDeferredDotFieldsToResolvedTy(
@@ -4921,7 +4921,7 @@ function inferProgramWithSessionAttempt(
       return;
     }
     if (da.tag === 'open_rec' && db.tag === 'open_rec') {
-      unifySchema(da.schema, db.schema, loc);
+      unifySchema(da.schema, db.schema, loc, 'field');
       return;
     }
     if ((da.tag === 'record' || da.tag === 'imu_obj' || da.tag === 'mu_db') && db.tag === 'open_rec') {
@@ -5171,7 +5171,8 @@ function inferProgramWithSessionAttempt(
     s1Raw: ISchema,
     s2Raw: ISchema,
     allowWidthForget: boolean,
-    loc: Loc
+    loc: Loc,
+    entryKind: 'column' | 'field' = 'column'
   ): void {
     const s1 = normalizeISchema(s1Raw);
     const s2 = normalizeISchema(s2Raw);
@@ -5208,7 +5209,7 @@ function inferProgramWithSessionAttempt(
         constrainFieldSub(s1Entries[i].ty, s2.entries[i].ty, allowWidthForget, loc);
       }
       const unmatchedOrdered = s1Entries.slice(s2.entries.length);
-      constrainSchemaTailSub(unmatchedOrdered, curTail1, s2.tail, allowWidthForget, loc);
+      constrainSchemaTailSub(unmatchedOrdered, curTail1, s2.tail, allowWidthForget, loc, entryKind);
       return;
     }
 
@@ -5259,10 +5260,17 @@ function inferProgramWithSessionAttempt(
         }
         const hint = k2.tag === 'klit' ? suggestClosestIdentifier(k2.name, availCols) : undefined;
         const hintStr = hint !== undefined ? ` — did you mean '${hint}'?` : '';
+        if (entryKind === 'field') {
+          const availSuffix = availCols.length > 0 ? ` (available fields: ${availCols.join(', ')})` : '';
+          throw new StaticTypeError(
+            `Record is missing required field ${formatIColKey(k2)}${hintStr}${availSuffix}`,
+            loc
+          );
+        }
         const availSuffix = availCols.length > 0 ? ` (available columns: ${availCols.join(', ')})` : '';
         throw new StaticCompileError(
           'missing-column',
-          `Missing required column/field ${formatIColKey(k2)}${hintStr}${availSuffix}`,
+          `Missing required column ${formatIColKey(k2)}${hintStr}${availSuffix}`,
           loc
         );
       }
@@ -5272,7 +5280,7 @@ function inferProgramWithSessionAttempt(
     for (let i = 0; i < s1Entries.length; i++) {
       if (!matchedS1[i]) unmatchedUnordered.push(s1Entries[i]);
     }
-    constrainSchemaTailSub(unmatchedUnordered, curTail1, s2.tail, allowWidthForget, loc);
+    constrainSchemaTailSub(unmatchedUnordered, curTail1, s2.tail, allowWidthForget, loc, entryKind);
   }
 
   function constrainSchemaTailSub(
@@ -5280,12 +5288,13 @@ function inferProgramWithSessionAttempt(
     tail1Raw: IRowTail,
     tail2Raw: IRowTail,
     allowWidthForget: boolean,
-    loc: Loc
+    loc: Loc,
+    entryKind: 'column' | 'field' = 'column'
   ): void {
     const norm1 = normalizeISchema({ entries: unmatchedS1, tail: tail1Raw, ordered: false });
     const norm2 = normalizeISchema({ entries: [], tail: tail2Raw, ordered: false });
     if (norm2.entries.length > 0) {
-      constrainSchemaSub(norm1, norm2, allowWidthForget, loc);
+      constrainSchemaSub(norm1, norm2, allowWidthForget, loc, entryKind);
       return;
     }
     const extra1 = norm1.entries;
@@ -5599,7 +5608,11 @@ function inferProgramWithSessionAttempt(
       for (const tf of dt.fields) {
         const sf = ds.fields.find((x) => x.name === tf.name);
         if (!sf) {
-          throw new StaticTypeError(`Record is missing required field '${tf.name}'`, loc);
+          const availFields = ds.fields.map((x) => x.name).filter((n) => !n.startsWith('$'));
+          const hint = suggestClosestIdentifier(tf.name, availFields);
+          const hintStr = hint !== undefined ? ` — did you mean '${hint}'?` : '';
+          const availSuffix = availFields.length > 0 ? ` (available fields: ${availFields.join(', ')})` : '';
+          throw new StaticTypeError(`Record is missing required field '${tf.name}'${hintStr}${availSuffix}`, loc);
         }
         constrainFieldSub(sf.ty, tf.ty, true, loc, ds);
       }
@@ -5618,7 +5631,8 @@ function inferProgramWithSessionAttempt(
         { entries: recAsEntries, tail: { tag: 'closed' }, ordered: false },
         { ...dt.schema, ordered: false },
         true,
-        loc
+        loc,
+        'field'
       );
       return;
     }
@@ -5627,12 +5641,13 @@ function inferProgramWithSessionAttempt(
         { ...ds.schema, ordered: false },
         { entries: dt.fields.map((f) => ({ key: iklit(f.name), ty: f.ty })), tail: { tag: 'closed' }, ordered: false },
         true,
-        loc
+        loc,
+        'field'
       );
       return;
     }
     if (ds.tag === 'open_rec' && dt.tag === 'open_rec') {
-      constrainSchemaSub({ ...ds.schema, ordered: false }, { ...dt.schema, ordered: false }, true, loc);
+      constrainSchemaSub({ ...ds.schema, ordered: false }, { ...dt.schema, ordered: false }, true, loc, 'field');
       return;
     }
     if (ds.tag === 'table' && dt.tag === 'table') {
@@ -11638,7 +11653,7 @@ function inferProgramWithSessionAttempt(
       const optAdtId = optionMod.adts.get('Option')!;
       const noneRef = optionMod.values.get('none')!;
       const someRef = optionMod.values.get('some')!;
-      const makeReactorRef = reactorsMod.values.get('make-reactor')!;
+      const makeReactorRawRef = reactorsMod.values.get('make-reactor-raw')!;
 
       const allowedFields = new Set([
         'init',
@@ -11692,8 +11707,32 @@ function inferProgramWithSessionAttempt(
           const { iexpr: nIr } = inferGlobalRefExpr(noneRef, level, expr.l, [handlerTy]);
           return { ir: nIr, optTy };
         }
-        const { iexpr: hIr, ty: hInferred } = inferExpr(f.value, ctx, scope, level, handlerTy);
-        constrainSub(hInferred, handlerTy, f.value.l);
+        let hIr: IExpr;
+        try {
+          const inf = inferExpr(f.value, ctx, scope, level, handlerTy);
+          hIr = inf.iexpr;
+          constrainSub(inf.ty, handlerTy, f.value.l);
+        } catch (subErr: any) {
+          const sameHandlerLoc =
+            subErr &&
+            subErr.loc &&
+            f.value.l &&
+            (subErr.loc === f.value.l ||
+              (typeof subErr.loc.format === 'function' &&
+                typeof f.value.l.format === 'function' &&
+                subErr.loc.format(true) === f.value.l.format(true)));
+          if (subErr instanceof StaticTypeError && sameHandlerLoc) {
+            const initLineNote =
+              initField.l && 'startLine' in initField.l && typeof initField.l.startLine === 'number' && initField.l.startLine >= 1
+                ? ` (from 'init' at line ${initField.l.startLine})`
+                : ` (from 'init')`;
+            throw new StaticTypeError(
+              `Reactor '${fieldName}' handler is incompatible with state type ${formatITyForUser(wTy)}${initLineNote}: ${subErr.rawMessage}`,
+              f.value.l
+            );
+          }
+          throw subErr;
+        }
         const { iexpr: someFnIr } = inferGlobalRefExpr(someRef, level, f.l, [handlerTy]);
         return {
           ir: {
@@ -11711,9 +11750,18 @@ function inferProgramWithSessionAttempt(
       const onTickOpt = buildHandlerOpt('on-tick', ityArrow([wTy], wTy));
       const toDrawOpt = buildHandlerOpt('to-draw', ityArrow([wTy], imageITy));
       const onKeyOpt = buildHandlerOpt('on-key', ityArrow([wTy, ityStr], wTy));
+      const modifiersTy = ityRecord([
+        { name: 'alt', ty: ityBool },
+        { name: 'control', ty: ityBool },
+        { name: 'meta', ty: ityBool },
+        { name: 'shift', ty: ityBool },
+      ]);
       const rawKeyEventTy = ityRecord([
         { name: 'action', ty: ityStr },
+        { name: 'code', ty: ityNum },
         { name: 'key', ty: ityStr },
+        { name: 'modifiers', ty: modifiersTy },
+        { name: 'symbol', ty: ityStr },
       ]);
       const onRawKeyOpt = buildHandlerOpt('on-raw-key', ityArrow([wTy, rawKeyEventTy], wTy));
       const onMouseOpt = buildHandlerOpt('on-mouse', ityArrow([wTy, ityNum, ityNum, ityStr], wTy));
@@ -11770,13 +11818,14 @@ function inferProgramWithSessionAttempt(
       }
 
       const reactorTy = makeAdtITy(reactorAdtId, [wTy]);
-      const { iexpr: mkFnIr } = inferGlobalRefExpr(makeReactorRef, level, expr.l, [wTy]);
+      const { iexpr: mkFnIr } = inferGlobalRefExpr(makeReactorRawRef, level, expr.l, [wTy]);
       const paramTys: ITy[] = [
         wTy,
         onTickOpt.optTy,
         ityNum,
         toDrawOpt.optTy,
         onKeyOpt.optTy,
+        onRawKeyOpt.optTy,
         onMouseOpt.optTy,
         stopWhenOpt.optTy,
         ityBool,
@@ -11793,6 +11842,7 @@ function inferProgramWithSessionAttempt(
           secPerTickIr,
           toDrawOpt.ir,
           onKeyOpt.ir,
+          onRawKeyOpt.ir,
           onMouseOpt.ir,
           stopWhenOpt.ir,
           closeWhenStopIr,
@@ -11801,9 +11851,7 @@ function inferProgramWithSessionAttempt(
         loc: expr.l,
       };
       return {
-        iexpr: byName.has('on-raw-key')
-          ? { tag: 'iseq', first: onRawKeyOpt.ir, second: reactorAppIr, loc: expr.l }
-          : reactorAppIr,
+        iexpr: reactorAppIr,
         ty: reactorTy,
       };
     }

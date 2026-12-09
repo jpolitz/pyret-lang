@@ -201,10 +201,14 @@ fun is-single-payload(p :: SeriesPayload) -> Boolean:
   end
 end
 
+fun num-same(a :: Number, b :: Number) -> Boolean:
+  not(a < b) and not(b < a)
+end
+
 fun sort-nums-asc(ns :: List<Number>) -> List<Number>:
   ns.sort-by(
     lam(a :: Number, b :: Number) -> Boolean: a < b end,
-    lam(a :: Number, b :: Number) -> Boolean: a == b end
+    lam(a :: Number, b :: Number) -> Boolean: num-same(a, b) end
   )
 end
 
@@ -255,7 +259,7 @@ fun compute-box-summary(label :: String, lst :: List<Number>) -> BoxSummary:
 end
 
 fun sci-base10(n :: Number) -> { Number; Number }:
-  if n == 0:
+  if num-same(n, 0):
     {0; 0}
   else:
     pw = num-floor(num-log(num-abs(n)) / num-log(10))
@@ -267,7 +271,7 @@ end
 fun distinct-ticks(ts :: List<PointerTick>) -> List<PointerTick>:
   for fold(acc :: List<PointerTick> from empty, t :: PointerTick from ts):
     exists = acc.any(lam(prev :: PointerTick) -> Boolean:
-      (prev.value == t.value) and (prev.label == t.label)
+      num-same(prev.value, t.value) and (prev.label == t.label)
     end)
     if exists: acc else: link(t, acc) end
   end.reverse()
@@ -317,7 +321,7 @@ fun compute-axis-data(pos-h :: Number, neg-h :: Number) -> AxisDataRec:
   else:
     {step-c; step-e} = sci-base10(step)
     name-tick = lam(n :: Number) -> PointerTick:
-      lbl = if (step-c == 2.5) and (step-e <= 0):
+      lbl = if (num-abs(step-c - 2.5) < 0.000001) and (step-e <= 0):
         num-to-string-digits(n, 2 - step-e)
       else if step-e < 0:
         num-to-string-digits(n, 1 - step-e)
@@ -839,7 +843,7 @@ sharing:
   method sort(self) -> DataSeries:
     self.sort-by(
       lam(a :: Number, b :: Number) -> Boolean: a < b end,
-      lam(a :: Number, b :: Number) -> Boolean: a == b end
+      lam(a :: Number, b :: Number) -> Boolean: num-same(a, b) end
     )
   end,
   method sort-by-data(
@@ -897,7 +901,7 @@ sharing:
     tv-len = tick-vals.length()
     tl-len = tick-lbls.length()
     unique-vals = for fold(acc :: List<Number> from empty, v :: Number from tick-vals):
-      if acc.member(v): acc else: link(v, acc) end
+      if acc.any(lam(u :: Number) -> Boolean: num-same(u, v) end): acc else: link(v, acc) end
     end
     if unique-vals.length() <> tv-len:
       raise("add-pointers: pointers cannot overlap")
@@ -1232,7 +1236,7 @@ fun compute-series-x-domain(
             w-hi - w-lo
           end
       end
-      span = if raw-hi == raw-lo: 1 else: raw-hi - raw-lo end
+      span = if num-same(raw-hi, raw-lo): 1 else: raw-hi - raw-lo end
       red-w = num-max(1, win-w - overhang)
       unit-px = red-w / span
       bounds = for fold(acc :: List<Number> from empty, idx :: Number from range(0, xs.length())):
@@ -1323,7 +1327,7 @@ fun compute-clipped-plot-domain(series-list :: List<DataSeries>, wcfg :: WindowC
       cases(Option<Number>) opt-hi:
         | none => {lo; lo + 10}
         | some(hi) =>
-          if lo == hi:
+          if num-same(lo, hi):
             {lo - 1; hi + 1}
           else:
             {lo; hi}

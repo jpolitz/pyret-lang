@@ -395,4 +395,113 @@ module.exports = function registerStaticPyret(getSession) {
       await new Promise((resolve) => mockServer.close(resolve));
     }
   });
+
+  test("remaps REPL runtime evaluation trace frames back to definitions and 1-based interactions lines", { timeout: 60000 }, async () => {
+    const page = getSession().page;
+    const defsProg = [
+      "use context static-pyret",
+      "include image",
+      "",
+      "fun draw(pos):",
+      '  put-image(circle(10, "solid", "red"), 15, pos,',
+      '    rectangle(30, 200, "outline", "blac"))',
+      "end",
+    ].join("\n");
+    await installDefs(page, defsProg);
+    await page.eval("window.PA.clearOutput()");
+    await page.eval("window.PA.run()");
+    await page.waitFor("window.replWidget.isRunning() !== true", 20000);
+    const interRes = await page.eval(`(async function() {
+      const r = await window.RUN_INTERACTION("draw(50)");
+      const toggles = document.querySelectorAll(".stack-trace-toggle");
+      if (toggles.length > 0) {
+        toggles[toggles.length - 1].click();
+      }
+      const traces = document.querySelectorAll(".pyret-stack-trace");
+      const lastTrace = traces.length > 0 ? traces[traces.length - 1] : null;
+      const headers = lastTrace
+        ? Array.from(lastTrace.querySelectorAll(".cm-snippet header a, a.srcloc")).map((el) => el.textContent.trim())
+        : [];
+      const snippetCount = lastTrace ? lastTrace.querySelectorAll(".cm-snippet").length : 0;
+      const snippetText = lastTrace
+        ? Array.from(lastTrace.querySelectorAll(".cm-snippet")).map((el) => el.textContent).join("\\n")
+        : "";
+      return { ok: r && r.ok, headers, snippetCount, snippetText };
+    })()`);
+    assert.equal(interRes.ok, false);
+    assert.ok(
+      interRes.headers.some((h) => /(?:definitions|\.arr):6:4-6:41$/.test(h)),
+      "expected definitions:6:4-6:41 (or <file>.arr:6:4-6:41) in trace headers, got " + JSON.stringify(interRes.headers)
+    );
+    assert.ok(
+      interRes.headers.includes("interactions:1:0-1:8"),
+      "expected interactions:1:0-1:8 in trace headers, got " + JSON.stringify(interRes.headers)
+    );
+    assert.ok(
+      !interRes.headers.some((h) => /^interactions:[58]:/.test(h)),
+      "expected no unmapped combined-buffer interactions lines, got " + JSON.stringify(interRes.headers)
+    );
+    assert.ok(interRes.snippetCount >= 2, "expected inline snippets for definitions and interactions frames, got " + interRes.snippetCount);
+    assert.ok(interRes.snippetText.includes("blac") && interRes.snippetText.includes("draw(50)"));
+  });
+
+  test("renders Roughnum scatter/function plots to Image and steers on-raw-key reactor with ArrowLeft/ArrowRight", { timeout: 60000 }, async () => {
+    const page = getSession().page;
+    const prog = [
+      "use context starter2024",
+      "include chart",
+      "include image",
+      "include reactors",
+      "",
+      "xs = [list: ~3.705252470818071, ~-1.1214553836787655, ~0.42]",
+      "ys = [list: ~-15.2, ~18.4, ~1.1]",
+      "sc = from-list.scatter-plot(xs, ys)",
+      "fn-s = from-list.function-plot(lam(x): (~-4.2 * x) + ~0.5 end)",
+      "plot-img = render-charts([list: sc, fn-s]).get-image()",
+      "bp-img = render-chart(from-list.box-plot([list: xs, ys])).get-image()",
+      "",
+      "type Car = { steer :: Number, left-held :: Boolean, right-held :: Boolean, ticks :: Number }",
+      "fun on-raw(c :: Car, ev) -> Car:",
+      '  down = ev.action == "keydown"',
+      '  up = ev.action == "keyup"',
+      "  nl = if (ev.key == \"left\") and down: true else if (ev.key == \"left\") and up: false else: c.left-held end",
+      "  nr = if (ev.key == \"right\") and down: true else if (ev.key == \"right\") and up: false else: c.right-held end",
+      "  c.{ left-held: nl, right-held: nr }",
+      "end",
+      "fun step-car(c :: Car) -> Car:",
+      "  delta = if c.left-held: -8 else if c.right-held: 8 else: 0 end",
+      "  c.{ steer: c.steer + delta, ticks: c.ticks + 1 }",
+      "end",
+      "r = reactor:",
+      "  init: { steer: 0, left-held: false, right-held: false, ticks: 0 },",
+      "  on-tick: step-car,",
+      "  on-raw-key: on-raw,",
+      "  seconds-per-tick: 0.02,",
+      '  to-draw: lam(c :: Car): circle(20, "solid", "royalblue") end,',
+      "  stop-when: lam(c :: Car): (c.ticks >= 4) and (c.steer < 0) end,",
+      "  close-when-stop: true",
+      "end",
+      "final-car = r.interact().get-value()",
+      "",
+      "check 'roughnum-chart-and-on-raw-key':",
+      "  (image-width(plot-img) > 100) is true",
+      "  (image-width(bp-img) > 100) is true",
+      "  (final-car.steer < 0) is true",
+      "end",
+    ].join("\n");
+    await installDefs(page, prog);
+    await page.eval("window.PA.clearOutput()");
+    await page.eval(`(function() {
+      setTimeout(function() {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", keyCode: 37, bubbles: true }));
+      }, 80);
+      window.PA.run();
+    })()`);
+    await page.waitFor("window.replWidget.isRunning() !== true", 20000);
+    const out = await page.eval("window.PA.outputText()");
+    assert.ok(
+      out.includes("Looks shipshape, all 3 tests passed, mate!"),
+      "expected all 3 Roughnum chart + on-raw-key tests to pass, got: " + out
+    );
+  });
 };

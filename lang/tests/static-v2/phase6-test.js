@@ -360,6 +360,35 @@ function runDiagnosticAndNegativeTests() {
       'use context static-pyret\nx = 5\nx(1)',
       /Attempted to call a non-function value of type Number/,
     ],
+    [
+      'reactor-handler-missing-field-annotated-explains-init-state',
+      [
+        'use context starter2024',
+        'include image',
+        'include reactors',
+        'type State = { vy :: Number, y :: Number, color :: String }',
+        'fun draw(state :: State): circle(state.y, "solid", state.color) end',
+        'r = reactor:',
+        '  init: { vy: 0, y: 100 },',
+        '  to-draw: draw',
+        'end',
+      ].join('\n'),
+      /Reactor 'to-draw' handler is incompatible with state type[\s\S]*from 'init' at line 7[\s\S]*Record is missing required field 'color' \(available fields: vy, y\)/,
+    ],
+    [
+      'reactor-handler-missing-field-unannotated-uses-fields-not-columns',
+      [
+        'use context starter2024',
+        'include image',
+        'include reactors',
+        'fun draw(state): circle(state.y, "solid", state.color) end',
+        'r = reactor:',
+        '  init: { vy: 0, y: 100 },',
+        '  to-draw: draw',
+        'end',
+      ].join('\n'),
+      /Reactor 'to-draw' handler is incompatible with state type[\s\S]*Record is missing required field 'color' \(available fields: vy, y\)/,
+    ],
   ];
 
   for (const [name, src, expectedPattern] of negCases) {

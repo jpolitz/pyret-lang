@@ -9,8 +9,8 @@ import {
   t,
 } from '../ffi';
 
-type RawReactorEvent = [string, string, number, number];
-type PyretReactorEventTuple = PTuple<[PString, PString, PNumber, PNumber]>;
+type RawReactorEvent = [string, string, number, number, string];
+type PyretReactorEventTuple = PTuple<[PString, PString, PNumber, PNumber, PString]>;
 
 function normalizePyretKey(ev: any): string {
   const k = ev.key;
@@ -23,8 +23,32 @@ function normalizePyretKey(ev: any): string {
   if (k === 'Enter') return 'enter';
   if (k === 'Shift') return 'shift';
   if (k === 'Control') return 'control';
+  if (k === 'Alt') return 'alt';
+  if (k === 'Meta') return 'meta';
+  if (k === 'Pause') return 'pause';
   if (k === 'Escape') return 'escape';
+  if (k === 'PageUp') return 'prior';
+  if (k === 'PageDown') return 'next';
+  if (k === 'End') return 'end';
+  if (k === 'Home') return 'home';
+  if (k === 'Insert') return 'insert';
+  if (k === 'Delete') return 'delete';
+  if (typeof k === 'string' && /^F(?:[1-9]|1[0-2])$/.test(k)) return k.toLowerCase();
   return String(k || '');
+}
+
+function packModifierBits(ev: any): number {
+  return (
+    (ev && ev.shiftKey ? 1 : 0) |
+    (ev && ev.altKey ? 2 : 0) |
+    (ev && ev.metaKey ? 4 : 0) |
+    (ev && ev.ctrlKey ? 8 : 0)
+  );
+}
+
+function extractKeyCode(ev: any): number {
+  const c = ev ? (ev.charCode || ev.keyCode || 0) : 0;
+  return Number.isFinite(c) ? Math.trunc(c) : 0;
 }
 
 function cleanupReactorSession(session: any, removeDom: boolean): void {
@@ -51,7 +75,7 @@ function cleanupReactorSession(session: any, removeDom: boolean): void {
   }
 }
 
-const ReactorStepEventTy = t.tuple([t.str, t.str, t.num, t.num]);
+const ReactorStepEventTy = t.tuple([t.str, t.str, t.num, t.num, t.str]);
 
 const reactorLibModule = definePyretModule({
   provides: {
@@ -76,8 +100,21 @@ const reactorLibModule = definePyretModule({
       }
     });
 
+    function normalizeRecordedEvent(ev: any): RawReactorEvent {
+      if (Array.isArray(ev)) {
+        return [
+          String(ev[0] || 'tick'),
+          String(ev[1] || ''),
+          Number(ev[2] || 0),
+          Number(ev[3] || 0),
+          String(ev[4] || ''),
+        ];
+      }
+      return ['tick', '', 0, 0, ''];
+    }
+
     function toPyretEventTuple(rawEv: RawReactorEvent): PyretReactorEventTuple {
-      return rt.tuple([rawEv[0], rawEv[1], rt.int(rawEv[2]), rt.int(rawEv[3])]);
+      return rt.tuple([rawEv[0], rawEv[1], rt.int(rawEv[2]), rt.int(rawEv[3]), rawEv[4]]);
     }
 
     function emitReactorEvent(session: any, rawEv: RawReactorEvent): PyretReactorEventTuple {
@@ -107,7 +144,7 @@ const reactorLibModule = definePyretModule({
           const replayId = -(slotIdx + 1);
           const recorded: RawReactorEvent[] =
             Array.isArray(hostOpts.reactorHistory) && Array.isArray(hostOpts.reactorHistory[slotIdx])
-              ? hostOpts.reactorHistory[slotIdx]
+              ? hostOpts.reactorHistory[slotIdx].map(normalizeRecordedEvent)
               : [];
           reactorReplaySessions.set(replayId, { events: recorded, idx: 0 });
           return rt.int(replayId);
@@ -130,6 +167,7 @@ const reactorLibModule = definePyretModule({
           detachListeners: null,
           closed: false,
           frameCount: 0,
+          nextTickAt: 0,
         };
         const renderSessionView = (viewVal: unknown): void => {
           const isRawState =
@@ -190,7 +228,7 @@ const reactorLibModule = definePyretModule({
             const wakeFn = session.wake;
             session.wake = null;
             cleanupReactorSession(session, true);
-            const stopEv: RawReactorEvent = ['stop', '', 0, 0];
+            const stopEv: RawReactorEvent = ['stop', '', 0, 0, ''];
             if (wakeFn) {
               wakeFn(stopEv);
             } else {
@@ -206,6 +244,9 @@ const reactorLibModule = definePyretModule({
             session.canvas = canvas;
             session.statePre = statePre;
             renderSessionView(initView);
+            if (doc.activeElement && typeof doc.activeElement.blur === 'function') {
+              try { doc.activeElement.blur(); } catch (_e) {}
+            }
             const jqDiv = win.$(widget);
             session.jqDialog = jqDiv;
             jqDiv.dialog({
@@ -265,38 +306,61 @@ const reactorLibModule = definePyretModule({
           const onKeyDown = (ev: any): void => {
             if (session.closed) return;
             const k = normalizePyretKey(ev);
-            if (k === 'escape' && session.jqDialog) return;
+            if (k === 'escape' && session.jqDialog) {
+              ev.preventDefault();
+              triggerCloseStop();
+              return;
+            }
             if (k === 'up' || k === 'down' || k === 'left' || k === 'right' || k === ' ') {
               ev.preventDefault();
             }
-            if (k) pushEvent(['keypress', k, 0, 0]);
+            if (k) {
+              pushEvent([
+                'keypress',
+                k,
+                extractKeyCode(ev),
+                packModifierBits(ev),
+                String(ev.key || k),
+              ]);
+            }
           };
           const onKeyUp = (ev: any): void => {
             if (session.closed) return;
             const k = normalizePyretKey(ev);
             if (k === 'escape' && session.jqDialog) return;
-            if (k) pushEvent(['keyup', k, 0, 0]);
+            if (k) {
+              pushEvent([
+                'keyup',
+                k,
+                extractKeyCode(ev),
+                packModifierBits(ev),
+                String(ev.key || k),
+              ]);
+            }
           };
           const mouseListener = (kindName: string) => (ev: any): void => {
+            if (kindName === 'button-down') {
+              try { canvas.focus({ preventScroll: true }); } catch (_e) {}
+            }
             const rect = canvas.getBoundingClientRect();
             const mx = Math.round(ev.clientX - rect.left);
             const my = Math.round(ev.clientY - rect.top);
-            pushEvent(['mouse', kindName, mx, my]);
+            pushEvent(['mouse', kindName, mx, my, '']);
           };
           const onMove = mouseListener('move');
           const onDown = mouseListener('button-down');
           const onUp = mouseListener('button-up');
           if (win) {
-            win.addEventListener('keydown', onKeyDown);
-            win.addEventListener('keyup', onKeyUp);
+            win.addEventListener('keydown', onKeyDown, true);
+            win.addEventListener('keyup', onKeyUp, true);
           }
           canvas.addEventListener('mousemove', onMove);
           canvas.addEventListener('mousedown', onDown);
           canvas.addEventListener('mouseup', onUp);
           session.detachListeners = () => {
             if (win) {
-              win.removeEventListener('keydown', onKeyDown);
-              win.removeEventListener('keyup', onKeyUp);
+              win.removeEventListener('keydown', onKeyDown, true);
+              win.removeEventListener('keyup', onKeyUp, true);
             }
             canvas.removeEventListener('mousemove', onMove);
             canvas.removeEventListener('mousedown', onDown);
@@ -318,7 +382,7 @@ const reactorLibModule = definePyretModule({
         if (id < 0) {
           const slot = reactorReplaySessions.get(id);
           if (!slot || isStopped || slot.idx >= slot.events.length) {
-            return toPyretEventTuple(['stop', '', 0, 0]);
+            return toPyretEventTuple(['stop', '', 0, 0, '']);
           }
           return toPyretEventTuple(slot.events[slot.idx++]);
         }
@@ -326,11 +390,11 @@ const reactorLibModule = definePyretModule({
           typeof hostOpts.suppressInteractiveModal === 'function' &&
           Boolean(hostOpts.suppressInteractiveModal());
         if (modalSuppressed) {
-          return toPyretEventTuple(['stop', '', 0, 0]);
+          return toPyretEventTuple(['stop', '', 0, 0, '']);
         }
         const session = reactorSessions.get(id);
         if (!session) {
-          return toPyretEventTuple(['stop', '', 0, 0]);
+          return toPyretEventTuple(['stop', '', 0, 0, '']);
         }
         if (typeof session.renderView === 'function') {
           session.renderView(viewVal);
@@ -340,26 +404,44 @@ const reactorLibModule = definePyretModule({
         session.frameCount++;
         if (isStopped) {
           cleanupReactorSession(session, Boolean(closeWhenStop));
-          return emitReactorEvent(session, ['stop', '', 0, 0]);
+          return emitReactorEvent(session, ['stop', '', 0, 0, '']);
         }
         if (scriptedReactorQueue !== null) {
           return rt.pause<PyretReactorEventTuple>((restarter) => {
             const timer = setTimeout(() => {
               if (scriptedReactorQueue.length === 0) {
                 cleanupReactorSession(session, Boolean(closeWhenStop));
-                restarter.resume(emitReactorEvent(session, ['stop', '', 0, 0]));
+                restarter.resume(emitReactorEvent(session, ['stop', '', 0, 0, '']));
                 return;
               }
               const nextEv = scriptedReactorQueue.shift();
               if (nextEv === 'tick') {
-                restarter.resume(emitReactorEvent(session, ['tick', '', 0, 0]));
+                restarter.resume(emitReactorEvent(session, ['tick', '', 0, 0, '']));
               } else if (nextEv === 'stop') {
                 cleanupReactorSession(session, Boolean(closeWhenStop));
-                restarter.resume(emitReactorEvent(session, ['stop', '', 0, 0]));
-              } else if (Array.isArray(nextEv) && nextEv[0] === 'keypress') {
-                restarter.resume(emitReactorEvent(session, ['keypress', String(nextEv[1] || ''), 0, 0]));
+                restarter.resume(emitReactorEvent(session, ['stop', '', 0, 0, '']));
+              } else if (Array.isArray(nextEv) && (nextEv[0] === 'keypress' || nextEv[0] === 'keydown')) {
+                const kStr = String(nextEv[1] || '');
+                restarter.resume(
+                  emitReactorEvent(session, [
+                    'keypress',
+                    kStr,
+                    Number(nextEv[2] || 0),
+                    Number(nextEv[3] || 0),
+                    String(nextEv[4] || kStr),
+                  ])
+                );
               } else if (Array.isArray(nextEv) && nextEv[0] === 'keyup') {
-                restarter.resume(emitReactorEvent(session, ['keyup', String(nextEv[1] || ''), 0, 0]));
+                const kStr = String(nextEv[1] || '');
+                restarter.resume(
+                  emitReactorEvent(session, [
+                    'keyup',
+                    kStr,
+                    Number(nextEv[2] || 0),
+                    Number(nextEv[3] || 0),
+                    String(nextEv[4] || kStr),
+                  ])
+                );
               } else if (Array.isArray(nextEv) && nextEv[0] === 'mouse') {
                 restarter.resume(
                   emitReactorEvent(session, [
@@ -367,11 +449,31 @@ const reactorLibModule = definePyretModule({
                     String(nextEv[3] || 'move'),
                     Number(nextEv[1] || 0),
                     Number(nextEv[2] || 0),
+                    '',
                   ])
                 );
               } else {
-                restarter.resume(emitReactorEvent(session, ['tick', '', 0, 0]));
+                restarter.resume(emitReactorEvent(session, ['tick', '', 0, 0, '']));
               }
+            }, 0);
+            restarter.onCancel(() => {
+              clearTimeout(timer);
+              cleanupReactorSession(session, false);
+            });
+          });
+        }
+        const sec = rt.toFloat(secPerTick);
+        const hasTickTimer = sec > 0;
+        const delayMs = hasTickTimer ? Math.max(4, Math.round(sec * 1000)) : 0;
+        const now = Date.now();
+        if (hasTickTimer && session.nextTickAt <= 0) {
+          session.nextTickAt = now + delayMs;
+        }
+        if (hasTickTimer && now >= session.nextTickAt) {
+          session.nextTickAt = Math.max(now + 1, session.nextTickAt + delayMs);
+          return rt.pause<PyretReactorEventTuple>((restarter) => {
+            const timer = setTimeout(() => {
+              restarter.resume(emitReactorEvent(session, ['tick', '', 0, 0, '']));
             }, 0);
             restarter.onCancel(() => {
               clearTimeout(timer);
@@ -391,8 +493,7 @@ const reactorLibModule = definePyretModule({
             });
           });
         }
-        const sec = rt.toFloat(secPerTick);
-        const delayMs = sec > 0 ? Math.max(4, Math.round(sec * 1000)) : 35;
+        const waitMs = hasTickTimer ? Math.max(0, session.nextTickAt - now) : 0;
         return rt.pause<PyretReactorEventTuple>((restarter) => {
           let timer: any = null;
           session.wake = (rawEv: RawReactorEvent) => {
@@ -400,10 +501,14 @@ const reactorLibModule = definePyretModule({
             session.wake = null;
             restarter.resume(emitReactorEvent(session, rawEv));
           };
-          timer = setTimeout(() => {
-            session.wake = null;
-            restarter.resume(emitReactorEvent(session, ['tick', '', 0, 0]));
-          }, delayMs);
+          if (hasTickTimer) {
+            timer = setTimeout(() => {
+              session.wake = null;
+              const firedAt = Date.now();
+              session.nextTickAt = Math.max(firedAt + 1, session.nextTickAt + delayMs);
+              restarter.resume(emitReactorEvent(session, ['tick', '', 0, 0, '']));
+            }, waitMs);
+          }
           restarter.onCancel(() => {
             if (timer !== null) clearTimeout(timer);
             session.wake = null;

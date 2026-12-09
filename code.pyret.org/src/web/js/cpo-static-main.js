@@ -1655,7 +1655,7 @@ function bootStaticPyretCPO(deps) {
     return cleaned;
   }
 
-  function renderErrorDisplayTree(ed, defsSrc, extraSources, interSrc, collectedLocs) {
+  function renderErrorDisplayTree(ed, defsSrc, extraSources, interSrc, collectedLocs, locMapper) {
     if (!ed || typeof ed !== 'object') {
       return document.createTextNode(String(ed == null ? '' : ed));
     }
@@ -1668,23 +1668,23 @@ function bootStaticPyretCPO(deps) {
     }
     if (kind === 'code') {
       const c = document.createElement('code');
-      c.appendChild(renderErrorDisplayTree(ed.contents, defsSrc, extraSources, interSrc, collectedLocs));
+      c.appendChild(renderErrorDisplayTree(ed.contents, defsSrc, extraSources, interSrc, collectedLocs, locMapper));
       return c;
     }
     if (kind === 'paragraph') {
       const p = document.createElement('p');
       for (const ch of ed.contents || []) {
-        p.appendChild(renderErrorDisplayTree(ch, defsSrc, extraSources, interSrc, collectedLocs));
+        p.appendChild(renderErrorDisplayTree(ch, defsSrc, extraSources, interSrc, collectedLocs, locMapper));
       }
       return p;
     }
     if (kind === 'v-sequence' || kind === 'optional') {
       const div = document.createElement('div');
       if (kind === 'optional') {
-        div.appendChild(renderErrorDisplayTree(ed.contents, defsSrc, extraSources, interSrc, collectedLocs));
+        div.appendChild(renderErrorDisplayTree(ed.contents, defsSrc, extraSources, interSrc, collectedLocs, locMapper));
       } else {
         for (const ch of ed.contents || []) {
-          div.appendChild(renderErrorDisplayTree(ch, defsSrc, extraSources, interSrc, collectedLocs));
+          div.appendChild(renderErrorDisplayTree(ch, defsSrc, extraSources, interSrc, collectedLocs, locMapper));
         }
       }
       return div;
@@ -1699,7 +1699,7 @@ function bootStaticPyretCPO(deps) {
             : (typeof ed.sep === 'string' ? ed.sep : '');
           if (sep) sp.appendChild(document.createTextNode(sep));
         }
-        sp.appendChild(renderErrorDisplayTree(arr[i], defsSrc, extraSources, interSrc, collectedLocs));
+        sp.appendChild(renderErrorDisplayTree(arr[i], defsSrc, extraSources, interSrc, collectedLocs, locMapper));
       }
       return sp;
     }
@@ -1707,14 +1707,17 @@ function bootStaticPyretCPO(deps) {
       const ul = document.createElement('ul');
       for (const ch of ed.contents || []) {
         const li = document.createElement('li');
-        li.appendChild(renderErrorDisplayTree(ch, defsSrc, extraSources, interSrc, collectedLocs));
+        li.appendChild(renderErrorDisplayTree(ch, defsSrc, extraSources, interSrc, collectedLocs, locMapper));
         ul.appendChild(li);
       }
       return ul;
     }
     if (kind === 'loc' || kind === 'loc-display' || kind === 'highlight') {
       const rawLoc = kind === 'highlight' ? (ed.locs && ed.locs[0]) : ed.loc;
-      const info = locObjToInfo(rawLoc);
+      let info = locObjToInfo(rawLoc);
+      if (info && typeof locMapper === 'function') {
+        info = locMapper(info) || info;
+      }
       if (info) collectedLocs.push(info);
       const a = document.createElement('a');
       a.href = 'javascript:void(0)';
@@ -1722,7 +1725,7 @@ function bootStaticPyretCPO(deps) {
       if (kind === 'loc') {
         a.textContent = info ? formatLocDisplay(info) : String(rawLoc);
       } else {
-        a.appendChild(renderErrorDisplayTree(ed.contents, defsSrc, extraSources, interSrc, collectedLocs));
+        a.appendChild(renderErrorDisplayTree(ed.contents, defsSrc, extraSources, interSrc, collectedLocs, locMapper));
       }
       if (info) {
         a.addEventListener('click', (ev) => {
@@ -1734,7 +1737,10 @@ function bootStaticPyretCPO(deps) {
       return a;
     }
     if (kind === 'cmcode') {
-      const info = locObjToInfo(ed.loc);
+      let info = locObjToInfo(ed.loc);
+      if (info && typeof locMapper === 'function') {
+        info = locMapper(info) || info;
+      }
       if (info) {
         collectedLocs.push(info);
         const sn = buildSnippetDOM(info, defsSrc, extraSources, interSrc, true);
@@ -1743,12 +1749,12 @@ function bootStaticPyretCPO(deps) {
       return document.createTextNode('');
     }
     if (kind === 'maybe-stack-loc') {
-      return renderErrorDisplayTree(ed.contentsWithoutLoc, defsSrc, extraSources, interSrc, collectedLocs);
+      return renderErrorDisplayTree(ed.contentsWithoutLoc, defsSrc, extraSources, interSrc, collectedLocs, locMapper);
     }
     return document.createTextNode('');
   }
 
-  function renderErrorsDOM(errors, rawErr, defsSrc, extraSources, interSrc) {
+  function renderErrorsDOM(errors, rawErr, defsSrc, extraSources, interSrc, locMapper) {
     const errDiv = document.createElement('div');
     errDiv.className = 'compile-error highlights-active';
 
@@ -1757,11 +1763,14 @@ function bootStaticPyretCPO(deps) {
     if (!locInfo && rawErr) {
       locInfo = parsePyretLoc(mainText);
     }
+    if (locInfo && typeof locMapper === 'function') {
+      locInfo = locMapper(locInfo) || locInfo;
+    }
 
     if (rawErr && typeof rawErr.renderReason === 'function') {
       try {
         const collectedLocs = [];
-        const edDom = renderErrorDisplayTree(rawErr.renderReason(), defsSrc, extraSources, interSrc, collectedLocs);
+        const edDom = renderErrorDisplayTree(rawErr.renderReason(), defsSrc, extraSources, interSrc, collectedLocs, locMapper);
         errDiv.appendChild(edDom);
         const primaryLoc = locInfo || collectedLocs[0] || null;
         if (primaryLoc) {
@@ -1884,63 +1893,182 @@ function bootStaticPyretCPO(deps) {
     return '';
   }
 
-  function combineReplSource(defsSrc, priorInteractions, interSrc) {
-    let useSlice = '';
-    const importSlices = [];
-    const defBodySlices = [];
+  function sliceChunkWithOrigin(src, loc, originSource) {
+    const raw = sliceLoc(src, loc).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    if (!raw) return null;
+    const padCols = Math.max(0, (loc && typeof loc.startColumn === 'number') ? loc.startColumn : 0);
+    const text = (padCols > 0 ? ' '.repeat(padCols) : '') + raw;
+    const origStartLine = (loc && typeof loc.startLine === 'number' && loc.startLine >= 1) ? loc.startLine : 1;
+    return {
+      text,
+      source: originSource,
+      origStartLine,
+      isSentinel: false,
+    };
+  }
+
+  function assembleReplChunks(prefixChunks, curChunks, priorInteractions) {
+    const lineMap = [null];
+    const prefixTexts = [];
+    for (const chunk of prefixChunks) {
+      if (!chunk || !chunk.text) continue;
+      prefixTexts.push(chunk.text);
+      const lines = chunk.text.split('\n');
+      for (let k = 0; k < lines.length; k++) {
+        lineMap.push(
+          chunk.isSentinel
+            ? { source: null, line: 0, isSentinel: true }
+            : { source: chunk.source, line: chunk.origStartLine + k, isSentinel: false }
+        );
+      }
+    }
+    const curStartLine = lineMap.length;
+    const curTexts = [];
+    for (const chunk of curChunks) {
+      if (!chunk || !chunk.text) continue;
+      curTexts.push(chunk.text);
+      const lines = chunk.text.split('\n');
+      for (let k = 0; k < lines.length; k++) {
+        lineMap.push({ source: chunk.source, line: chunk.origStartLine + k, isSentinel: false });
+      }
+    }
+    const priorSources = Object.create(null);
+    for (let i = 0; i < priorInteractions.length; i++) {
+      priorSources['interactions-' + (i + 1)] = priorInteractions[i];
+    }
+    return {
+      combinedText: [...prefixTexts, ...curTexts].join('\n'),
+      curStartLine,
+      lineMap,
+      priorSources,
+    };
+  }
+
+  function formatFullLocString(locInfo) {
+    return (
+      locInfo.source +
+      ':' +
+      locInfo.startLine +
+      ':' +
+      locInfo.startCol +
+      '-' +
+      locInfo.endLine +
+      ':' +
+      locInfo.endCol
+    );
+  }
+
+  function remapReplLocInfo(locInfo, lineMap) {
+    if (!locInfo || !Array.isArray(lineMap) || lineMap.length <= 1) return locInfo;
+    if (locInfo.source !== 'interactions') return locInfo;
+    const maxIdx = lineMap.length - 1;
+    const sIdx = Math.min(Math.max(1, locInfo.startLine || 1), maxIdx);
+    const startEntry = lineMap[sIdx];
+    if (!startEntry) return locInfo;
+    if (startEntry.isSentinel) return null;
+    const rawEndLine = Math.max(locInfo.startLine || 1, locInfo.endLine || locInfo.startLine || 1);
+    const eIdx = Math.min(Math.max(1, rawEndLine), maxIdx);
+    const endEntry = lineMap[eIdx];
+    const mappedStartLine = startEntry.line;
+    const mappedEndLine =
+      endEntry && !endEntry.isSentinel && endEntry.source === startEntry.source
+        ? Math.max(mappedStartLine, endEntry.line)
+        : mappedStartLine + Math.max(0, rawEndLine - (locInfo.startLine || 1));
+    return {
+      source: startEntry.source,
+      startLine: mappedStartLine,
+      startCol: locInfo.startCol || 0,
+      endLine: mappedEndLine,
+      endCol: locInfo.endCol != null ? locInfo.endCol : ((locInfo.startCol || 0) + 1),
+    };
+  }
+
+  function remapReplMessageText(msg, lineMap) {
+    if (typeof msg !== 'string' || !Array.isArray(lineMap) || lineMap.length <= 1) return msg;
+    return msg.replace(/\binteractions:(\d+):(\d+)-(\d+):(\d+)\b/g, (full, sl, sc, el, ec) => {
+      const mapped = remapReplLocInfo(
+        {
+          source: 'interactions',
+          startLine: parseInt(sl, 10),
+          startCol: parseInt(sc, 10),
+          endLine: parseInt(el, 10),
+          endCol: parseInt(ec, 10),
+        },
+        lineMap
+      );
+      return mapped ? formatLocDisplay(mapped) : full;
+    });
+  }
+
+  function combineReplSource(defsSrc, priorInteractions, interSrc, defsOrigin) {
+    const effDefsOrigin = defsOrigin || 'definitions';
+    let useChunk = null;
+    const importChunks = [];
+    const defBodyChunks = [];
     if (defsSrc && defsSrc.trim() !== '') {
-      const defsProg = staticPyret.staticSurfaceParse(defsSrc, 'definitions');
+      const defsProg = staticPyret.staticSurfaceParse(defsSrc, effDefsOrigin);
       if (defsProg._use) {
-        useSlice = sliceLoc(defsSrc, defsProg._use.l);
+        useChunk = sliceChunkWithOrigin(defsSrc, defsProg._use.l, effDefsOrigin);
       }
       for (const imp of defsProg.imports || []) {
-        importSlices.push(sliceLoc(defsSrc, imp.l));
+        importChunks.push(sliceChunkWithOrigin(defsSrc, imp.l, effDefsOrigin));
       }
       const defStmts = (defsProg.block && defsProg.block.stmts) ? defsProg.block.stmts : [];
       for (const st of defStmts) {
         if (st.$name === 's-check') continue;
-        defBodySlices.push(sliceLoc(defsSrc, st.l));
+        defBodyChunks.push(sliceChunkWithOrigin(defsSrc, st.l, effDefsOrigin));
       }
     }
-    const priorSlices = [];
+    const priorChunks = [];
     for (let i = 0; i < priorInteractions.length; i++) {
       const pSrc = priorInteractions[i];
-      const pProg = staticPyret.staticSurfaceParse(pSrc, 'interactions-' + i);
+      const pOrigin = 'interactions-' + (i + 1);
+      const pProg = staticPyret.staticSurfaceParse(pSrc, pOrigin);
       for (const imp of pProg.imports || []) {
-        importSlices.push(sliceLoc(pSrc, imp.l));
+        importChunks.push(sliceChunkWithOrigin(pSrc, imp.l, pOrigin));
       }
       const pStmts = (pProg.block && pProg.block.stmts) ? pProg.block.stmts : [];
       for (const st of pStmts) {
         if (st.$name === 's-check') continue;
-        priorSlices.push(sliceLoc(pSrc, st.l));
+        priorChunks.push(sliceChunkWithOrigin(pSrc, st.l, pOrigin));
       }
     }
     const curProg = staticPyret.staticSurfaceParse(interSrc, 'interactions');
     for (const imp of curProg.imports || []) {
-      importSlices.push(sliceLoc(interSrc, imp.l));
+      importChunks.push(sliceChunkWithOrigin(interSrc, imp.l, 'interactions'));
     }
     const curStmts = (curProg.block && curProg.block.stmts) ? curProg.block.stmts : [];
     const curHasChecks = curStmts.some(
       (st) => st.$name === 's-check' || Boolean(st._check)
     );
-    const curBodySlices = curStmts.map((st) => sliceLoc(interSrc, st.l));
-    if (curBodySlices.length === 0) {
-      curBodySlices.push('nothing');
+    const curBodyChunks = curStmts
+      .map((st) => sliceChunkWithOrigin(interSrc, st.l, 'interactions'))
+      .filter(Boolean);
+    if (curBodyChunks.length === 0) {
+      curBodyChunks.push({
+        text: 'nothing',
+        source: 'interactions',
+        origStartLine: 1,
+        isSentinel: false,
+      });
     }
-    const prefixParts = [
-      useSlice,
-      ...importSlices,
-      ...defBodySlices,
-      ...priorSlices,
-      '_ = print("' + REPL_SENTINEL + '")',
-    ].filter((s) => s !== '');
-    const prefixText = prefixParts.join('\n');
-    const curStartLine = prefixText === '' ? 1 : (prefixText.split('\n').length + 1);
-    const combinedText = [prefixText, ...curBodySlices].filter((s) => s !== '').join('\n');
+    const sentinelChunk = {
+      text: '_ = print("' + REPL_SENTINEL + '")',
+      source: null,
+      origStartLine: 0,
+      isSentinel: true,
+    };
+    const assembled = assembleReplChunks(
+      [useChunk, ...importChunks, ...defBodyChunks, ...priorChunks, sentinelChunk],
+      curBodyChunks,
+      priorInteractions
+    );
     return {
-      combinedText,
+      combinedText: assembled.combinedText,
       curHasChecks,
-      curStartLine,
+      curStartLine: assembled.curStartLine,
+      lineMap: assembled.lineMap,
+      priorSources: assembled.priorSources,
     };
   }
 
@@ -1957,35 +2085,37 @@ function bootStaticPyretCPO(deps) {
     return null;
   }
 
-  function combineReplTypeQuerySource(defsSrc, priorInteractions, exprSrc) {
-    let useSlice = '';
-    const importSlices = [];
-    const defBodySlices = [];
+  function combineReplTypeQuerySource(defsSrc, priorInteractions, exprSrc, defsOrigin) {
+    const effDefsOrigin = defsOrigin || 'definitions';
+    let useChunk = null;
+    const importChunks = [];
+    const defBodyChunks = [];
     if (defsSrc && defsSrc.trim() !== '') {
-      const defsProg = staticPyret.staticSurfaceParse(defsSrc, 'definitions');
+      const defsProg = staticPyret.staticSurfaceParse(defsSrc, effDefsOrigin);
       if (defsProg._use) {
-        useSlice = sliceLoc(defsSrc, defsProg._use.l);
+        useChunk = sliceChunkWithOrigin(defsSrc, defsProg._use.l, effDefsOrigin);
       }
       for (const imp of defsProg.imports || []) {
-        importSlices.push(sliceLoc(defsSrc, imp.l));
+        importChunks.push(sliceChunkWithOrigin(defsSrc, imp.l, effDefsOrigin));
       }
       const defStmts = (defsProg.block && defsProg.block.stmts) ? defsProg.block.stmts : [];
       for (const st of defStmts) {
         if (st.$name === 's-check') continue;
-        defBodySlices.push(sliceLoc(defsSrc, st.l));
+        defBodyChunks.push(sliceChunkWithOrigin(defsSrc, st.l, effDefsOrigin));
       }
     }
-    const priorSlices = [];
+    const priorChunks = [];
     for (let i = 0; i < priorInteractions.length; i++) {
       const pSrc = priorInteractions[i];
-      const pProg = staticPyret.staticSurfaceParse(pSrc, 'interactions-' + i);
+      const pOrigin = 'interactions-' + (i + 1);
+      const pProg = staticPyret.staticSurfaceParse(pSrc, pOrigin);
       for (const imp of pProg.imports || []) {
-        importSlices.push(sliceLoc(pSrc, imp.l));
+        importChunks.push(sliceChunkWithOrigin(pSrc, imp.l, pOrigin));
       }
       const pStmts = (pProg.block && pProg.block.stmts) ? pProg.block.stmts : [];
       for (const st of pStmts) {
         if (st.$name === 's-check') continue;
-        priorSlices.push(sliceLoc(pSrc, st.l));
+        priorChunks.push(sliceChunkWithOrigin(pSrc, st.l, pOrigin));
       }
     }
     const curProg = staticPyret.staticSurfaceParse(exprSrc, 'interactions');
@@ -2006,28 +2136,37 @@ function bootStaticPyretCPO(deps) {
       if (curStmts.length > 1) cntErr.loc = curStmts[1].l;
       throw cntErr;
     }
-    const curExprSlice = sliceLoc(exprSrc, curStmts[0].l) || exprSrc;
-    const prefixParts = [
-      useSlice,
-      ...importSlices,
-      ...defBodySlices,
-      ...priorSlices,
-    ].filter((s) => s !== '');
-    const prefixText = prefixParts.join('\n');
-    const curStartLine = prefixText === '' ? 1 : (prefixText.split('\n').length + 1);
-    const combinedText = [prefixText, curExprSlice].filter((s) => s !== '').join('\n');
+    const curExprChunk = sliceChunkWithOrigin(exprSrc, curStmts[0].l, 'interactions') || {
+      text: exprSrc,
+      source: 'interactions',
+      origStartLine: 1,
+      isSentinel: false,
+    };
+    const assembled = assembleReplChunks(
+      [useChunk, ...importChunks, ...defBodyChunks, ...priorChunks],
+      [curExprChunk],
+      priorInteractions
+    );
     return {
-      combinedText,
-      curStartLine,
+      combinedText: assembled.combinedText,
+      curStartLine: assembled.curStartLine,
+      lineMap: assembled.lineMap,
+      priorSources: assembled.priorSources,
     };
   }
 
-  function cloneReplErrorWithLoc(err, newLoc, msg) {
+  function cloneReplErrorWithLoc(err, newLoc, msg, newStack) {
     const proto = (err && typeof err === 'object') ? Object.getPrototypeOf(err) : Error.prototype;
-    const cloned = Object.assign(Object.create(proto), err, {
-      loc: newLoc,
+    const overrides = {
       rawMessage: msg,
-    });
+    };
+    if (newLoc !== undefined) {
+      overrides.loc = newLoc;
+    }
+    if (Array.isArray(newStack)) {
+      overrides.pyretStack = newStack;
+    }
+    const cloned = Object.assign(Object.create(proto), err, overrides);
     Object.defineProperty(cloned, 'message', {
       value: msg,
       writable: true,
@@ -2473,13 +2612,15 @@ function bootStaticPyretCPO(deps) {
     setRunningUI(true);
     let streamedRenderChain = Promise.resolve();
     let curStartLine = 1;
-    let combinedSourceForErr = '';
+    let replLineMap = null;
+    let replPriorSources = null;
     let effectiveInterSrc = src;
     const prevReactorHistoryLen = activeReactorHistory.length;
     let interactionAccepted = false;
     const typeQuery = parseReplTypeQuery(src);
     try {
       const shareUrl = lastAcceptedShareUrl || detectCurrentShareUrl();
+      const defsOrigin = shareUrl || 'definitions';
       const prefetchBase = shareUrl && shareUrl.includes('/') ? shareUrl.slice(0, shareUrl.lastIndexOf('/')) : '';
       if (typeQuery !== null) {
         if (!typeQuery.exprSrc) {
@@ -2497,9 +2638,10 @@ function bootStaticPyretCPO(deps) {
         if (myRunId !== activeRunId) {
           return { ok: false, errors: ['Program stopped by user'] };
         }
-        const combinedQ = combineReplTypeQuerySource(lastAcceptedDefsSrc, acceptedInteractions, typeQuery.exprSrc);
+        const combinedQ = combineReplTypeQuerySource(lastAcceptedDefsSrc, acceptedInteractions, typeQuery.exprSrc, defsOrigin);
         curStartLine = combinedQ.curStartLine;
-        combinedSourceForErr = combinedQ.combinedText;
+        replLineMap = combinedQ.lineMap;
+        replPriorSources = combinedQ.priorSources;
         const effBaseDir = await resolveEffectiveBaseDir(shareUrl, activePrefetchState.usedHostFs);
         const qRes = staticPyret.queryStaticType(combinedQ.combinedText, {
           uri: 'interactions',
@@ -2534,9 +2676,10 @@ function bootStaticPyretCPO(deps) {
       if (myRunId !== activeRunId) {
         return { ok: false, errors: ['Program stopped by user'] };
       }
-      const combinedInfo = combineReplSource(lastAcceptedDefsSrc, acceptedInteractions, src);
+      const combinedInfo = combineReplSource(lastAcceptedDefsSrc, acceptedInteractions, src, defsOrigin);
       curStartLine = combinedInfo.curStartLine;
-      combinedSourceForErr = combinedInfo.combinedText;
+      replLineMap = combinedInfo.lineMap;
+      replPriorSources = combinedInfo.priorSources;
       const effBaseDir = await resolveEffectiveBaseDir(shareUrl, activePrefetchState.usedHostFs);
       let replOutputStarted = false;
       const res = await compileVerifyAndRun(combinedInfo.combinedText, {
@@ -2617,16 +2760,24 @@ function bootStaticPyretCPO(deps) {
           if (firstLoc && firstLoc.source === 'interactions' && firstLoc.startLine < curStartLine) {
             continue;
           }
-          filteredBlocks.push(blk);
+          const mappedTests = blk.tests.map((t) => {
+            const ti = parsePyretLoc(t.loc);
+            const mappedTi = ti ? remapReplLocInfo(ti, combinedInfo.lineMap) : null;
+            return mappedTi ? Object.assign({}, t, { loc: formatFullLocString(mappedTi) }) : t;
+          });
+          filteredBlocks.push(Object.assign({}, blk, { tests: mappedTests }));
           passed += blk.passed;
           failed += blk.failed;
         }
         if (filteredBlocks.length > 0) {
+          const chkExtraSources = replPriorSources
+            ? Object.assign(Object.create(null), activeExtraSources, replPriorSources)
+            : activeExtraSources;
           const chkDom = await renderCheckSummaryDOM(
             res.rt,
             { total: passed + failed, passed, failed, blocks: filteredBlocks },
             lastAcceptedDefsSrc,
-            activeExtraSources,
+            chkExtraSources,
             src
           );
           if (myRunId !== activeRunId) {
@@ -2644,44 +2795,47 @@ function bootStaticPyretCPO(deps) {
       const isAbort = Boolean(
         err && (err.name === 'AbortError' || err.isUserBreak === true || err.tag === 'user-break')
       );
-      const msg = isAbort ? 'Program stopped by user' : extractErrorMessage(err);
-      let errSources = activeExtraSources;
-      if (!isAbort && err && err.loc && curStartLine > 1) {
-        const li = locObjToInfo(err.loc);
-        if (li && li.source === 'interactions') {
-          if (li.startLine >= curStartLine) {
-            const adjStart = li.startLine - curStartLine + 1;
-            const adjEnd = Math.max(adjStart, li.endLine - curStartLine + 1);
-            err = cloneReplErrorWithLoc(
-              err,
-              {
-                source: 'interactions',
-                startLine: adjStart,
-                startColumn: li.startCol,
-                endLine: adjEnd,
-                endColumn: li.endCol,
-              },
-              msg
-            );
-          } else if (combinedSourceForErr) {
-            errSources = Object.assign(Object.create(null), activeExtraSources, {
-              'interactions-context': combinedSourceForErr,
-            });
-            err = cloneReplErrorWithLoc(
-              err,
-              {
-                source: 'interactions-context',
-                startLine: li.startLine,
-                startColumn: li.startCol,
-                endLine: li.endLine,
-                endColumn: li.endCol,
-              },
-              msg
-            );
+      let msg = isAbort ? 'Program stopped by user' : extractErrorMessage(err);
+      const errSources = replPriorSources
+        ? Object.assign(Object.create(null), activeExtraSources, replPriorSources)
+        : activeExtraSources;
+      const locMapper = (!isAbort && replLineMap)
+        ? (info) => remapReplLocInfo(info, replLineMap)
+        : null;
+      if (!isAbort && err && replLineMap) {
+        msg = remapReplMessageText(msg, replLineMap);
+        let nextLoc = undefined;
+        if (err.loc) {
+          const li = locObjToInfo(err.loc);
+          const mappedLi = li ? remapReplLocInfo(li, replLineMap) : null;
+          if (mappedLi) {
+            nextLoc = {
+              source: mappedLi.source,
+              startLine: mappedLi.startLine,
+              startColumn: mappedLi.startCol,
+              endLine: mappedLi.endLine,
+              endColumn: mappedLi.endCol,
+            };
           }
         }
+        let nextStack = undefined;
+        if (Array.isArray(err.pyretStack)) {
+          nextStack = [];
+          for (const frameStr of err.pyretStack) {
+            const fi = parsePyretLoc(frameStr);
+            if (!fi || fi.source !== 'interactions') {
+              nextStack.push(frameStr);
+            } else {
+              const mappedFi = remapReplLocInfo(fi, replLineMap);
+              if (mappedFi) {
+                nextStack.push(formatFullLocString(mappedFi));
+              }
+            }
+          }
+        }
+        err = cloneReplErrorWithLoc(err, nextLoc, msg, nextStack);
       }
-      appendOutputChild(renderErrorsDOM([msg], isAbort ? null : err, lastAcceptedDefsSrc, errSources, effectiveInterSrc));
+      appendOutputChild(renderErrorsDOM([msg], isAbort ? null : err, lastAcceptedDefsSrc, errSources, effectiveInterSrc, locMapper));
       return { ok: false, errors: [msg] };
     } finally {
       if (!interactionAccepted && activeReactorHistory.length > prevReactorHistoryLen) {

@@ -8,6 +8,14 @@ type Modifiers = {
   control :: Boolean
 }
 
+type RawKeyEvent = {
+  symbol :: String,
+  code :: Number,
+  key :: String,
+  action :: String,
+  modifiers :: Modifiers
+}
+
 data Event:
   | time-tick
   | mouse(x :: Number, y :: Number, kind :: String)

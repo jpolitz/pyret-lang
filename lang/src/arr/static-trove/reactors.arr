@@ -14,6 +14,18 @@ fun trace-list-to-table<W>(states :: List<W>) -> OrderedTable<{ tick :: Number, 
   [table-from-columns: {"tick"; ticks}, {"state"; states}]
 end
 
+fun unpack-modifiers(bits :: Number) -> Modifiers:
+  b0 = num-floor(num-max(0, bits))
+  shift = num-modulo(b0, 2) == 1
+  b1 = num-floor(b0 / 2)
+  alt = num-modulo(b1, 2) == 1
+  b2 = num-floor(b1 / 2)
+  meta = num-modulo(b2, 2) == 1
+  b3 = num-floor(b2 / 2)
+  control = num-modulo(b3, 2) == 1
+  { shift: shift, alt: alt, meta: meta, control: control }
+end
+
 data Reactor<W>:
   | reactor-impl(
       value :: W,
@@ -22,6 +34,7 @@ data Reactor<W>:
       to-draw :: Option<(W -> I.Image)>,
       on-key :: Option<(W, String -> W)>,
       on-key-release :: Option<(W, String -> W)>,
+      on-raw-key :: Option<(W, RawKeyEvent -> W)>,
       on-mouse :: Option<(W, Number, Number, String -> W)>,
       stop-when :: Option<(W -> Boolean)>,
       close-when-stop :: Boolean,
@@ -33,12 +46,12 @@ sharing:
   end,
   method get-value(self) -> W:
     cases (Reactor<W>) self:
-      | reactor-impl(w, _, _, _, _, _, _, _, _, _, _) => w
+      | reactor-impl(w, _, _, _, _, _, _, _, _, _, _, _) => w
     end
   end,
   method is-stopped(self) -> Boolean:
     cases (Reactor<W>) self:
-      | reactor-impl(w, _, _, _, _, _, _, stopWhenOpt, _, _, _) =>
+      | reactor-impl(w, _, _, _, _, _, _, _, stopWhenOpt, _, _, _) =>
         cases (Option<(W -> Boolean)>) stopWhenOpt:
           | none => false
           | some(pred) => pred(w)
@@ -47,7 +60,7 @@ sharing:
   end,
   method draw(self) -> I.Image:
     cases (Reactor<W>) self:
-      | reactor-impl(w, _, _, toDrawOpt, _, _, _, _, _, _, _) =>
+      | reactor-impl(w, _, _, toDrawOpt, _, _, _, _, _, _, _, _) =>
         cases (Option<(W -> I.Image)>) toDrawOpt:
           | none => I.text(to-repr(w), 16, I.black)
           | some(drawFn) => drawFn(w)
@@ -56,7 +69,7 @@ sharing:
   end,
   method _host-view(self) -> Any:
     cases (Reactor<W>) self:
-      | reactor-impl(w, _, _, toDrawOpt, _, _, _, _, _, _, _) =>
+      | reactor-impl(w, _, _, toDrawOpt, _, _, _, _, _, _, _, _) =>
         cases (Option<(W -> I.Image)>) toDrawOpt:
           | none => {"__pyret_raw_state__"; w}
           | some(drawFn) => drawFn(w)
@@ -65,7 +78,7 @@ sharing:
   end,
   method react(self, ev :: Event) -> Reactor<W>:
     cases (Reactor<W>) self:
-      | reactor-impl(w, onTickOpt, spt, toDrawOpt, onKeyOpt, onKeyRelOpt, onMouseOpt, stopWhenOpt, cws, ttl, traceOpt) =>
+      | reactor-impl(w, onTickOpt, spt, toDrawOpt, onKeyOpt, onKeyRelOpt, onRawKeyOpt, onMouseOpt, stopWhenOpt, cws, ttl, traceOpt) =>
         nextW =
           if self.is-stopped():
             w
@@ -86,17 +99,22 @@ sharing:
                   | none => raise("No on-mouse handler defined")
                   | some(f) => f(w, mx, my, kind)
                 end
-              | raw-key(_, _, k, action, _) =>
-                if (action == "keyup") or (action == "key-up"):
-                  cases (Option<(W, String -> W)>) onKeyRelOpt:
-                    | none => w
-                    | some(f) => f(w, k)
-                  end
-                else:
-                  cases (Option<(W, String -> W)>) onKeyOpt:
-                    | none => raise("No on-key handler defined")
-                    | some(f) => f(w, k)
-                  end
+              | raw-key(sym, code, k, action, mods) =>
+                cases (Option<(W, RawKeyEvent -> W)>) onRawKeyOpt:
+                  | some(rawFn) =>
+                    rawFn(w, { symbol: sym, code: code, key: k, action: action, modifiers: mods })
+                  | none =>
+                    if (action == "keyup") or (action == "key-up"):
+                      cases (Option<(W, String -> W)>) onKeyRelOpt:
+                        | none => w
+                        | some(f) => f(w, k)
+                      end
+                    else:
+                      cases (Option<(W, String -> W)>) onKeyOpt:
+                        | none => raise("No on-key handler defined")
+                        | some(f) => f(w, k)
+                      end
+                    end
                 end
             end
           end
@@ -105,24 +123,24 @@ sharing:
             | none => none
             | some(revHist) => some(link(nextW, revHist))
           end
-        reactor-impl(nextW, onTickOpt, spt, toDrawOpt, onKeyOpt, onKeyRelOpt, onMouseOpt, stopWhenOpt, cws, ttl, nextTrace)
+        reactor-impl(nextW, onTickOpt, spt, toDrawOpt, onKeyOpt, onKeyRelOpt, onRawKeyOpt, onMouseOpt, stopWhenOpt, cws, ttl, nextTrace)
     end
   end,
   method start-trace(self) -> Reactor<W>:
     cases (Reactor<W>) self:
-      | reactor-impl(w, onTickOpt, spt, toDrawOpt, onKeyOpt, onKeyRelOpt, onMouseOpt, stopWhenOpt, cws, ttl, _) =>
-        reactor-impl(w, onTickOpt, spt, toDrawOpt, onKeyOpt, onKeyRelOpt, onMouseOpt, stopWhenOpt, cws, ttl, some([list: w]))
+      | reactor-impl(w, onTickOpt, spt, toDrawOpt, onKeyOpt, onKeyRelOpt, onRawKeyOpt, onMouseOpt, stopWhenOpt, cws, ttl, _) =>
+        reactor-impl(w, onTickOpt, spt, toDrawOpt, onKeyOpt, onKeyRelOpt, onRawKeyOpt, onMouseOpt, stopWhenOpt, cws, ttl, some([list: w]))
     end
   end,
   method stop-trace(self) -> Reactor<W>:
     cases (Reactor<W>) self:
-      | reactor-impl(w, onTickOpt, spt, toDrawOpt, onKeyOpt, onKeyRelOpt, onMouseOpt, stopWhenOpt, cws, ttl, _) =>
-        reactor-impl(w, onTickOpt, spt, toDrawOpt, onKeyOpt, onKeyRelOpt, onMouseOpt, stopWhenOpt, cws, ttl, none)
+      | reactor-impl(w, onTickOpt, spt, toDrawOpt, onKeyOpt, onKeyRelOpt, onRawKeyOpt, onMouseOpt, stopWhenOpt, cws, ttl, _) =>
+        reactor-impl(w, onTickOpt, spt, toDrawOpt, onKeyOpt, onKeyRelOpt, onRawKeyOpt, onMouseOpt, stopWhenOpt, cws, ttl, none)
     end
   end,
   method get-trace(self) -> List<W>:
     cases (Reactor<W>) self:
-      | reactor-impl(_, _, _, _, _, _, _, _, _, _, traceOpt) =>
+      | reactor-impl(_, _, _, _, _, _, _, _, _, _, _, traceOpt) =>
         cases (Option<List<W>>) traceOpt:
           | none => raise("Tried to get trace of a reactor when tracing was not started")
           | some(revHist) => revHist.reverse()
@@ -145,12 +163,15 @@ sharing:
     done.get-trace-as-table()
   end,
   method interact(self) -> Reactor<W>:
-    noMods :: Modifiers = { shift: false, alt: false, meta: false, control: false }
     fun step-loop(handle :: Number, cur :: Reactor<W>, view :: Any) -> Reactor<W>:
       stopped = cur.is-stopped()
       cases (Reactor<W>) cur:
-        | reactor-impl(_, _, spt, _, onKeyOpt, onKeyRelOpt, onMouseOpt, _, cws, _, _) =>
-          ev = RL.reactor-step(handle, view, spt, stopped, cws)
+        | reactor-impl(_, onTickOpt, spt, _, onKeyOpt, onKeyRelOpt, onRawKeyOpt, onMouseOpt, _, cws, _, _) =>
+          effSpt = cases (Option<(W -> W)>) onTickOpt:
+            | none => 0
+            | some(_) => spt
+          end
+          ev = RL.reactor-step(handle, view, effSpt, stopped, cws)
           kind = ev.{0}
           if stopped or (kind == "stop"):
             cur
@@ -158,18 +179,38 @@ sharing:
             next = cur.react(time-tick)
             step-loop(handle, next, next._host-view())
           else if kind == "keypress":
-            cases (Option<(W, String -> W)>) onKeyOpt:
-              | none => step-loop(handle, cur, view)
-              | some(_) =>
-                next = cur.react(keypress(ev.{1}))
-                step-loop(handle, next, next._host-view())
+            k = ev.{1}
+            sym = if ev.{4} == "": k else: ev.{4} end
+            mods = unpack-modifiers(ev.{3})
+            afterKey = cases (Option<(W, String -> W)>) onKeyOpt:
+              | none => cur
+              | some(_) => cur.react(keypress(k))
+            end
+            afterRaw = cases (Option<(W, RawKeyEvent -> W)>) onRawKeyOpt:
+              | none => afterKey
+              | some(_) => afterKey.react(raw-key(sym, ev.{2}, k, "keydown", mods))
+            end
+            if is-some(onKeyOpt) or is-some(onRawKeyOpt):
+              step-loop(handle, afterRaw, afterRaw._host-view())
+            else:
+              step-loop(handle, cur, view)
             end
           else if kind == "keyup":
-            cases (Option<(W, String -> W)>) onKeyRelOpt:
-              | none => step-loop(handle, cur, view)
-              | some(_) =>
-                next = cur.react(raw-key(ev.{1}, 0, ev.{1}, "keyup", noMods))
-                step-loop(handle, next, next._host-view())
+            k = ev.{1}
+            sym = if ev.{4} == "": k else: ev.{4} end
+            mods = unpack-modifiers(ev.{3})
+            afterRel = cases (Option<(W, String -> W)>) onKeyRelOpt:
+              | none => cur
+              | some(_) => cur.react(raw-key(sym, ev.{2}, k, "keyup", mods))
+            end
+            afterRaw = cases (Option<(W, RawKeyEvent -> W)>) onRawKeyOpt:
+              | none => afterRel
+              | some(_) => afterRel.react(raw-key(sym, ev.{2}, k, "keyup", mods))
+            end
+            if is-some(onKeyRelOpt) or is-some(onRawKeyOpt):
+              step-loop(handle, afterRaw, afterRaw._host-view())
+            else:
+              step-loop(handle, cur, view)
             end
           else if kind == "mouse":
             cases (Option<(W, Number, Number, String -> W)>) onMouseOpt:
@@ -184,7 +225,7 @@ sharing:
       end
     end
     cases (Reactor<W>) self:
-      | reactor-impl(_, _, _, _, _, _, _, _, _, ttl, _) =>
+      | reactor-impl(_, _, _, _, _, _, _, _, _, _, ttl, _) =>
         initView = self._host-view()
         h = RL.reactor-open(ttl, initView)
         step-loop(h, self, initView)
@@ -207,7 +248,21 @@ fun make-reactor<W>(
     stop-when :: Option<(W -> Boolean)>,
     close-when-stop :: Boolean,
     title :: String) -> Reactor<W>:
-  reactor-impl(init, on-tick, seconds-per-tick, to-draw, on-key, none, on-mouse, stop-when, close-when-stop, title, none)
+  reactor-impl(init, on-tick, seconds-per-tick, to-draw, on-key, none, none, on-mouse, stop-when, close-when-stop, title, none)
+end
+
+fun make-reactor-raw<W>(
+    init :: W,
+    on-tick :: Option<(W -> W)>,
+    seconds-per-tick :: Number,
+    to-draw :: Option<(W -> I.Image)>,
+    on-key :: Option<(W, String -> W)>,
+    on-raw-key :: Option<(W, RawKeyEvent -> W)>,
+    on-mouse :: Option<(W, Number, Number, String -> W)>,
+    stop-when :: Option<(W -> Boolean)>,
+    close-when-stop :: Boolean,
+    title :: String) -> Reactor<W>:
+  reactor-impl(init, on-tick, seconds-per-tick, to-draw, on-key, none, on-raw-key, on-mouse, stop-when, close-when-stop, title, none)
 end
 
 fun make-reactor-ext<W>(
@@ -221,7 +276,7 @@ fun make-reactor-ext<W>(
     stop-when :: Option<(W -> Boolean)>,
     close-when-stop :: Boolean,
     title :: String) -> Reactor<W>:
-  reactor-impl(init, on-tick, seconds-per-tick, to-draw, on-key, on-key-release, on-mouse, stop-when, close-when-stop, title, none)
+  reactor-impl(init, on-tick, seconds-per-tick, to-draw, on-key, on-key-release, none, on-mouse, stop-when, close-when-stop, title, none)
 end
 
 fun get-value<W>(r :: Reactor<W>) -> W:
