@@ -6,51 +6,14 @@ import lists as L
 import sets as S
 import equality as EQ
 import valueskeleton as VS
-
-fun sd-insert-sorted<V>(k :: String, v :: V, xs :: L.List<{String; V}>) -> L.List<{String; V}>:
-  cases (L.List<{String; V}>) xs:
-    | empty => L.link({k; v}, L.empty)
-    | link(h, t) =>
-      if h.{0} == k:
-        L.link({k; v}, t)
-      else if k < h.{0}:
-        L.link({k; v}, xs)
-      else:
-        L.link(h, sd-insert-sorted(k, v, t))
-      end
-  end
-end
-
-fun sd-remove-sorted<V>(k :: String, xs :: L.List<{String; V}>) -> L.List<{String; V}>:
-  cases (L.List<{String; V}>) xs:
-    | empty => L.empty
-    | link(h, t) =>
-      if h.{0} == k:
-        t
-      else if k < h.{0}:
-        xs
-      else:
-        L.link(h, sd-remove-sorted(k, t))
-      end
-  end
-end
-
-fun sd-lookup-sorted<V>(k :: String, xs :: L.List<{String; V}>) -> Option<V>:
-  cases (L.List<{String; V}>) xs:
-    | empty => none
-    | link(h, t) =>
-      if h.{0} == k:
-        some(h.{1})
-      else if k < h.{0}:
-        none
-      else:
-        sd-lookup-sorted(k, t)
-      end
-  end
-end
+import js-file("string-dict-lib") as SDL
 
 data MutCell<V>:
-  | mut-cell(ref entries :: L.List<{String; V}>)
+  | mut-cell(raw :: SDL.MutDict, ref _inv :: Option<V>)
+end
+
+fun _mk-mut-cell<V>(raw :: SDL.MutDict) -> MutCell<V>:
+  mut-cell(raw, none)
 end
 
 fun _sd-vs-items<V>(es :: L.List<{String; V}>, tuple-fmt :: Boolean) -> L.List<VS.ValueSkeleton>:
@@ -67,119 +30,176 @@ fun _sd-vs-items<V>(es :: L.List<{String; V}>, tuple-fmt :: Boolean) -> L.List<V
 end
 
 data AnyStringDict<V>:
-  | string-dict-impl(entries :: L.List<{String; V}>, tuple-fmt :: Boolean)
+  | string-dict-impl(box :: SDL.ImmDict, tuple-fmt :: Boolean)
   | mutable-string-dict-impl(cell :: MutCell<V>, sealed :: Boolean, tuple-fmt :: Boolean)
 sharing:
-  method _entries(self) -> L.List<{String; V}>:
-    cases (AnyStringDict<V>) self:
-      | string-dict-impl(es, _) => es
-      | mutable-string-dict-impl(c, _, _) => c!entries
-    end
-  end,
   method _tuple-fmt(self) -> Boolean:
     cases (AnyStringDict<V>) self:
       | string-dict-impl(_, tf) => tf
       | mutable-string-dict-impl(_, _, tf) => tf
     end
   end,
+  method _to-imm-box(self) -> SDL.ImmDict:
+    cases (AnyStringDict<V>) self:
+      | string-dict-impl(b, _) => b
+      | mutable-string-dict-impl(c, _, _) => SDL.mut-to-imm(c.raw)
+    end
+  end,
   method _output(self) -> VS.ValueSkeleton:
     cases (AnyStringDict<V>) self:
-      | string-dict-impl(es, tf) =>
-        VS.vs-collection("string-dict", _sd-vs-items(es, tf))
+      | string-dict-impl(b, tf) =>
+        VS.vs-collection("string-dict", _sd-vs-items(SDL.imm-items(b), tf))
       | mutable-string-dict-impl(c, _, tf) =>
-        VS.vs-collection("mutable-string-dict", _sd-vs-items(c!entries, tf))
+        VS.vs-collection("mutable-string-dict", _sd-vs-items(SDL.mut-items(c.raw), tf))
     end
   end,
   method _equals(self, other :: AnyStringDict<V>, eq :: (Any, Any -> EQ.EqualityResult)) -> EQ.EqualityResult:
-    if is-string-dict-impl(self) <> is-string-dict-impl(other):
-      EQ.NotEqual("dict-mutability", self, other)
-    else:
-      es1 = self._entries()
-      es2 = other._entries()
-      if es1.length() <> es2.length():
-        EQ.NotEqual("dict-length", self, other)
-      else:
-        fun loop(l1 :: L.List<{String; V}>, l2 :: L.List<{String; V}>, acc :: EQ.EqualityResult) -> EQ.EqualityResult:
-          cases (L.List<{String; V}>) l1:
-            | empty => acc
-            | link(p1, r1) =>
-              cases (L.List<{String; V}>) l2:
-                | empty => EQ.NotEqual("dict-length", self, other)
-                | link(p2, r2) =>
-                  if p1.{0} <> p2.{0}:
-                    EQ.NotEqual("dict-key", self, other)
-                  else:
-                    vr = eq(p1.{1}, p2.{1})
-                    cases (EQ.EqualityResult) vr:
-                      | NotEqual(_, _, _) => vr
-                      | else => loop(r1, r2, EQ.equal-and(acc, vr))
-                    end
+    cases (AnyStringDict<V>) self:
+      | string-dict-impl(b1, _) =>
+        cases (AnyStringDict<V>) other:
+          | mutable-string-dict-impl(_, _, _) =>
+            EQ.NotEqual("dict-mutability", self, other)
+          | string-dict-impl(b2, _) =>
+            if not(SDL.imm-same-keys(b1, b2)):
+              EQ.NotEqual("dict-key", self, other)
+            else:
+              ks = SDL.imm-keys-raw(b1)
+              len = raw-array-length(ks)
+              fun loop-imm(i :: Number, acc :: EQ.EqualityResult) -> EQ.EqualityResult:
+                if i >= len:
+                  acc
+                else:
+                  k = raw-array-get(ks, i)
+                  vr = eq(SDL.imm-get-value(b1, k), SDL.imm-get-value(b2, k))
+                  cases (EQ.EqualityResult) vr:
+                    | NotEqual(_, _, _) => vr
+                    | else => loop-imm(i + 1, EQ.equal-and(acc, vr))
                   end
+                end
               end
-          end
+              loop-imm(0, EQ.Equal)
+            end
         end
-        loop(es1, es2, EQ.Equal)
-      end
+      | mutable-string-dict-impl(c1, _, _) =>
+        cases (AnyStringDict<V>) other:
+          | string-dict-impl(_, _) =>
+            EQ.NotEqual("dict-mutability", self, other)
+          | mutable-string-dict-impl(c2, _, _) =>
+            b1 = c1.raw
+            b2 = c2.raw
+            if not(SDL.mut-same-keys(b1, b2)):
+              EQ.NotEqual("dict-key", self, other)
+            else:
+              ks = SDL.mut-keys-raw(b1)
+              len = raw-array-length(ks)
+              fun loop-mut(i :: Number, acc :: EQ.EqualityResult) -> EQ.EqualityResult:
+                if i >= len:
+                  acc
+                else:
+                  k = raw-array-get(ks, i)
+                  vr = eq(SDL.mut-get-value(b1, k), SDL.mut-get-value(b2, k))
+                  cases (EQ.EqualityResult) vr:
+                    | NotEqual(_, _, _) => vr
+                    | else => loop-mut(i + 1, EQ.equal-and(acc, vr))
+                  end
+                end
+              end
+              loop-mut(0, EQ.Equal)
+            end
+        end
     end
   end,
   method get(self, key :: String) -> Option<V>:
-    sd-lookup-sorted(key, self._entries())
+    cases (AnyStringDict<V>) self:
+      | string-dict-impl(b, _) => SDL.imm-get(b, key)
+      | mutable-string-dict-impl(c, _, _) => SDL.mut-get(c.raw, key)
+    end
   end,
   method get-value(self, key :: String) -> V:
-    cases (Option<V>) sd-lookup-sorted(key, self._entries()):
-      | none => raise("Key " + key + " not found in dictionary")
-      | some(v) => v
+    cases (AnyStringDict<V>) self:
+      | string-dict-impl(b, _) => SDL.imm-get-value(b, key)
+      | mutable-string-dict-impl(c, _, _) => SDL.mut-get-value(c.raw, key)
     end
   end,
   method set(self, key :: String, val :: V) -> AnyStringDict<V>:
-    string-dict-impl(sd-insert-sorted(key, val, self._entries()), self._tuple-fmt())
+    string-dict-impl(SDL.imm-set(self._to-imm-box(), key, val), self._tuple-fmt())
   end,
   method remove(self, key :: String) -> AnyStringDict<V>:
-    string-dict-impl(sd-remove-sorted(key, self._entries()), self._tuple-fmt())
+    string-dict-impl(SDL.imm-remove(self._to-imm-box(), key), self._tuple-fmt())
   end,
   method has-key(self, key :: String) -> Boolean:
-    is-some(sd-lookup-sorted(key, self._entries()))
+    cases (AnyStringDict<V>) self:
+      | string-dict-impl(b, _) => SDL.imm-has-key(b, key)
+      | mutable-string-dict-impl(c, _, _) => SDL.mut-has-key(c.raw, key)
+    end
   end,
   method keys-list(self) -> L.List<String>:
-    self._entries().map(lam(p :: {String; V}) -> String: p.{0} end)
+    cases (AnyStringDict<V>) self:
+      | string-dict-impl(b, _) => SDL.imm-keys-list(b)
+      | mutable-string-dict-impl(c, _, _) => SDL.mut-keys-list(c.raw)
+    end
   end,
   method keys(self) -> S.Set<String>:
-    S.list-to-list-set(self.keys-list())
+    S.list-to-tree-set(self.keys-list())
   end,
   method items(self) -> L.List<{String; V}>:
-    self._entries()
+    cases (AnyStringDict<V>) self:
+      | string-dict-impl(b, _) => SDL.imm-items(b)
+      | mutable-string-dict-impl(c, _, _) => SDL.mut-items(c.raw)
+    end
+  end,
+  method items-now(self) -> L.List<{String; V}>:
+    self.items()
   end,
   method each(self, f :: ({String; V} -> Any)) -> Nothing:
-    L.each(lam(p :: {String; V}) -> Nothing:
-      block:
-        _ = f(p)
-        nothing
-      end
-    end, self._entries())
+    cases (AnyStringDict<V>) self:
+      | string-dict-impl(b, _) => SDL.imm-each(b, f)
+      | mutable-string-dict-impl(c, _, _) => SDL.mut-each(c.raw, f)
+    end
+  end,
+  method each-loop(self, f :: ({String; V} -> Any)) -> Nothing:
+    self.each(f)
   end,
   method count(self) -> Number:
-    self._entries().length()
+    cases (AnyStringDict<V>) self:
+      | string-dict-impl(b, _) => SDL.imm-count(b)
+      | mutable-string-dict-impl(c, _, _) => SDL.mut-count(c.raw)
+    end
   end,
   method merge(self, other :: AnyStringDict<V>) -> AnyStringDict<V>:
-    L.fold(
-      lam(acc :: AnyStringDict<V>, p :: {String; V}) -> AnyStringDict<V>: acc.set(p.{0}, p.{1}) end,
-      string-dict-impl(self._entries(), self._tuple-fmt()),
-      other._entries())
+    base = self._to-imm-box()
+    merged = cases (AnyStringDict<V>) other:
+      | string-dict-impl(b2, _) => SDL.imm-merge-imm(base, b2)
+      | mutable-string-dict-impl(c2, _, _) => SDL.imm-merge-mut(base, c2.raw)
+    end
+    string-dict-impl(merged, self._tuple-fmt())
   end,
   method map-keys<B>(self, f :: (String -> B)) -> L.List<B>:
-    self.keys-list().map(f)
+    cases (AnyStringDict<V>) self:
+      | string-dict-impl(b, _) => SDL.imm-map-keys(b, f)
+      | mutable-string-dict-impl(c, _, _) => SDL.mut-map-keys(c.raw, f)
+    end
   end,
   method fold-keys<B>(self, f :: (String, B -> B), init :: B) -> B:
-    L.fold(lam(acc :: B, k :: String) -> B: f(k, acc) end, init, self.keys-list())
+    cases (AnyStringDict<V>) self:
+      | string-dict-impl(b, _) => SDL.imm-fold-keys-method(b, f, init)
+      | mutable-string-dict-impl(c, _, _) => SDL.mut-fold-keys-method(c.raw, f, init)
+    end
   end,
   method each-key(self, f :: (String -> Nothing)) -> Nothing:
-    L.each(f, self.keys-list())
+    cases (AnyStringDict<V>) self:
+      | string-dict-impl(b, _) => SDL.imm-each-key(b, f)
+      | mutable-string-dict-impl(c, _, _) => SDL.mut-each-key(c.raw, f)
+    end
   end,
   method unfreeze(self) -> AnyStringDict<V>:
-    mutable-string-dict-impl(mut-cell(self._entries()), false, self._tuple-fmt())
+    cases (AnyStringDict<V>) self:
+      | string-dict-impl(b, tf) => mutable-string-dict-impl(_mk-mut-cell(SDL.imm-to-mut(b)), false, tf)
+      | mutable-string-dict-impl(c, _, tf) => mutable-string-dict-impl(_mk-mut-cell(SDL.mut-clone(c.raw)), false, tf)
+    end
   end,
   method get-now(self, key :: String) -> Option<V>:
-    sd-lookup-sorted(key, self._entries())
+    self.get(key)
   end,
   method get-value-now(self, key :: String) -> V:
     self.get-value(key)
@@ -191,10 +211,7 @@ sharing:
         if isSealed:
           raise("Cannot modify sealed string dict")
         else:
-          block:
-            c!{ entries: sd-insert-sorted(key, val, c!entries) }
-            nothing
-          end
+          SDL.mut-set(c.raw, key, val)
         end
     end
   end,
@@ -205,10 +222,7 @@ sharing:
         if isSealed:
           raise("Cannot modify sealed string dict")
         else:
-          block:
-            c!{ entries: sd-remove-sorted(key, c!entries) }
-            nothing
-          end
+          SDL.mut-remove(c.raw, key)
         end
     end
   end,
@@ -231,30 +245,27 @@ sharing:
         if isSealed:
           raise("Cannot modify sealed string dict")
         else:
-          block:
-            merged = L.fold(
-              lam(acc :: L.List<{String; V}>, p :: {String; V}) -> L.List<{String; V}>:
-                sd-insert-sorted(p.{0}, p.{1}, acc)
-              end,
-              c!entries,
-              other._entries())
-            c!{ entries: merged }
-            nothing
+          cases (AnyStringDict<V>) other:
+            | string-dict-impl(b2, _) => SDL.mut-merge-imm(c.raw, b2)
+            | mutable-string-dict-impl(c2, _, _) => SDL.mut-merge-mut(c.raw, c2.raw)
           end
         end
     end
   end,
   method seal(self) -> AnyStringDict<V>:
     cases (AnyStringDict<V>) self:
-      | string-dict-impl(es, tf) => mutable-string-dict-impl(mut-cell(es), true, tf)
+      | string-dict-impl(b, tf) => mutable-string-dict-impl(_mk-mut-cell(SDL.imm-to-mut(b)), true, tf)
       | mutable-string-dict-impl(c, _, tf) => mutable-string-dict-impl(c, true, tf)
     end
   end,
   method freeze(self) -> AnyStringDict<V>:
-    string-dict-impl(self._entries(), self._tuple-fmt())
+    cases (AnyStringDict<V>) self:
+      | string-dict-impl(_, _) => self
+      | mutable-string-dict-impl(c, _, tf) => string-dict-impl(SDL.mut-to-imm(c.raw), tf)
+    end
   end,
   method duplicate(self) -> AnyStringDict<V>:
-    mutable-string-dict-impl(mut-cell(self._entries()), false, self._tuple-fmt())
+    self.unfreeze()
   end,
   method map-keys-now<B>(self, f :: (String -> B)) -> L.List<B>:
     self.map-keys(f)
@@ -273,30 +284,36 @@ type MutableStringDict<V> = AnyStringDict<V>
 is-string-dict = is-string-dict-impl
 is-mutable-string-dict = is-mutable-string-dict-impl
 
+fun _make-empty-sd-fmt<V>(tf :: Boolean) -> StringDict<V>:
+  string-dict-impl(SDL.imm-empty(), tf)
+end
+
+fun _make-empty-msd-fmt<V>(tf :: Boolean) -> MutableStringDict<V>:
+  mutable-string-dict-impl(_mk-mut-cell(SDL.mut-empty()), false, tf)
+end
+
 fun make-string-dict<V>() -> StringDict<V>:
-  string-dict-impl(L.empty, false)
+  _make-empty-sd-fmt(false)
 end
 
 fun make-mutable-string-dict<V>() -> MutableStringDict<V>:
-  mutable-string-dict-impl(mut-cell(L.empty), false, false)
+  _make-empty-msd-fmt(false)
 end
 
 fun _make-sd-from-pairs-fmt<V>(pairs :: L.List<{String; V}>, tf :: Boolean) -> StringDict<V>:
-  L.fold(
-    lam(acc :: StringDict<V>, p :: {String; V}) -> StringDict<V>:
-      if acc.has-key(p.{0}):
-        raise("Creating immutable string dict with duplicate key " + p.{0})
-      else:
-        acc.set(p.{0}, p.{1})
-      end
-    end,
-    string-dict-impl(L.empty, tf),
-    pairs)
+  string-dict-impl(SDL.imm-from-list-pairs(pairs), tf)
+end
+
+fun _make-sd-from-raw-fmt<V>(pairs :: RawArray<{String; V}>, tf :: Boolean) -> StringDict<V>:
+  string-dict-impl(SDL.imm-from-raw-pairs(pairs), tf)
 end
 
 fun _make-msd-from-pairs-fmt<V>(pairs :: L.List<{String; V}>, tf :: Boolean) -> MutableStringDict<V>:
-  checked = _make-sd-from-pairs-fmt(pairs, tf)
-  mutable-string-dict-impl(mut-cell(checked._entries()), false, tf)
+  mutable-string-dict-impl(_mk-mut-cell(SDL.mut-from-list-pairs(pairs)), false, tf)
+end
+
+fun _make-msd-from-raw-fmt<V>(pairs :: RawArray<{String; V}>, tf :: Boolean) -> MutableStringDict<V>:
+  mutable-string-dict-impl(_mk-mut-cell(SDL.mut-from-raw-pairs(pairs)), false, tf)
 end
 
 fun make-string-dict-from-pairs<V>(pairs :: L.List<{String; V}>) -> StringDict<V>:
@@ -308,10 +325,7 @@ fun make-mutable-string-dict-from-pairs<V>(pairs :: L.List<{String; V}>) -> Muta
 end
 
 fun _string-dict-of-fmt<V>(keys :: L.List<String>, val :: V, tf :: Boolean) -> StringDict<V>:
-  L.fold(
-    lam(acc :: StringDict<V>, k :: String) -> StringDict<V>: acc.set(k, val) end,
-    string-dict-impl(L.empty, tf),
-    keys)
+  string-dict-impl(SDL.imm-from-keys-val(keys, val), tf)
 end
 
 fun string-dict-of<V>(keys :: L.List<String>, val :: V) -> StringDict<V>:
@@ -335,11 +349,11 @@ fun map-keys-now<V, B>(f :: (String -> B), d :: MutableStringDict<V>) -> L.List<
 end
 
 fun fold-keys<V, B>(f :: (B, String -> B), init :: B, d :: StringDict<V>) -> B:
-  L.fold(f, init, d.keys-list())
+  d.fold-keys(lam(k :: String, acc :: B) -> B: f(acc, k) end, init)
 end
 
 fun fold-keys-now<V, B>(f :: (B, String -> B), init :: B, d :: MutableStringDict<V>) -> B:
-  L.fold(f, init, d.keys-list-now())
+  d.fold-keys-now(lam(k :: String, acc :: B) -> B: f(acc, k) end, init)
 end
 
 fun each-key<V>(f :: (String -> Nothing), d :: StringDict<V>) -> Nothing:
@@ -352,10 +366,12 @@ end
 
 string-dict = {
   make: lam<V>(pairs :: L.List<{String; V}>) -> StringDict<V>: _make-sd-from-pairs-fmt(pairs, false) end,
-  make0: lam<V>() -> StringDict<V>: string-dict-impl(L.empty, false) end
+  make-raw: lam<V>(pairs :: RawArray<{String; V}>) -> StringDict<V>: _make-sd-from-raw-fmt(pairs, false) end,
+  make0: lam<V>() -> StringDict<V>: _make-empty-sd-fmt(false) end
 }
 
 mutable-string-dict = {
   make: lam<V>(pairs :: L.List<{String; V}>) -> MutableStringDict<V>: _make-msd-from-pairs-fmt(pairs, false) end,
-  make0: lam<V>() -> MutableStringDict<V>: mutable-string-dict-impl(mut-cell(L.empty), false, false) end
+  make-raw: lam<V>(pairs :: RawArray<{String; V}>) -> MutableStringDict<V>: _make-msd-from-raw-fmt(pairs, false) end,
+  make0: lam<V>() -> MutableStringDict<V>: _make-empty-msd-fmt(false) end
 }

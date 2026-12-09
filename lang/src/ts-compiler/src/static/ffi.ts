@@ -282,6 +282,7 @@ export interface HostEnvironmentOptions {
 export interface RuntimeFFI {
   readonly NOTHING: PNothing;
   isPromise(v: unknown): v is PromiseLike<unknown>;
+  then<A, B>(val: Awaitable<A>, onFulfilled: (resolved: A) => Awaitable<B>): Awaitable<B>;
   isNumber(v: unknown): v is PNumber;
   isString(v: unknown): v is string;
   isBoolean(v: unknown): v is boolean;

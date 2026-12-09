@@ -57,20 +57,8 @@ const POSITIVE_6WAY_CASES = [
     'import sets as S\nblock:\n  s1 = [S.set: 3, 1, 2, 1]\n  s2 = [S.tree-set: 2, 3, 4]\n  u = s1.union(s2)\n  inter = s1.intersect(s2)\n  diff = s1.difference(s2)\n  sym = s1.symmetric-difference(s2)\n  {s1.size(); s1.member(2); not(s1.member(9)); u.size(); inter.size(); diff.to-list(); sym.size()}\nend',
   ],
   [
-    'string-dict-immutable-mutable-seal-freeze',
-    'import string-dict as SD\nblock:\n  d1 = [SD.string-dict: "a", 15, "b", 10]\n  d2 = [SD.string-dict: "b", 10, "a", 15]\n  d3 = d1.set("c", 99).remove("a")\n  msd = [SD.mutable-string-dict: "a", 1, "b", 2]\n  frz = msd.freeze()\n  sealed = msd.seal()\n  _ = msd.set-now("b", 20)\n  {d1 == d2; d3.count(); d3.get-value("c"); d3.get("a"); sealed.get-value-now("b"); frz.get-value("b"); equal-now(msd, [SD.mutable-string-dict: "b", 20, "a", 1]); not(msd <=> [SD.mutable-string-dict: "b", 20, "a", 1])}\nend',
-  ],
-  [
-    'sealed-string-dict-mutation-dyn-err',
-    'import string-dict as SD\nblock:\n  s = [SD.mutable-string-dict: "a", 1].seal()\n  s.set-now("a", 2)\nend',
-  ],
-  [
     's-exp-stdlib-suite',
     'import s-exp as SE\nblock:\n  sx = SE.read-s-exp("(define (add2 x) (+ x 2 \\"ok\\"))")\n  cases (SE.S-Exp) sx:\n    | s-list(items) => items.length()\n    | else => -1\n  end\nend',
-  ],
-  [
-    'json-stdlib-suite',
-    'import json as J\nblock:\n  parsed = J.read-json("{\\"name\\": \\"Ada\\", \\"nums\\": [10, 20], \\"ok\\": true, \\"nil\\": null}")\n  ser1 = parsed.serialize()\n  re = J.read-json(ser1)\n  j2 = J.tojson({ a: 1, b: [list: true, "hi"] })\n  {parsed == re; j2.serialize()}\nend',
   ],
   [
     'pprint-stdlib-suite',
@@ -519,6 +507,86 @@ async function runHostIoTests(wasm, baseDir) {
     assert.deepEqual(
       jsChartAsync.outcome.value.elems.map((e) => e.val),
       [true, true, true]
+    );
+
+    const sdHostSrc = [
+      'import string-dict as SD',
+      'data Cyc: | cyc-d(d :: SD.MutableStringDict<Cyc>) end',
+      'block:',
+      '  d1 = [SD.string-dict: "a", 15, "b", 10]',
+      '  d2 = [SD.string-dict: "b", 10, "a", 15]',
+      '  d3 = d1.set("c", 99).remove("a")',
+      '  msd = [SD.mutable-string-dict: "a", 1, "b", 2]',
+      '  frz = msd.freeze()',
+      '  sealed = msd.seal()',
+      '  _ = msd.set-now("b", 20)',
+      '  c1 :: SD.MutableStringDict<Cyc> = [SD.mutable-string-dict:]',
+      '  c2 :: SD.MutableStringDict<Cyc> = [SD.mutable-string-dict:]',
+      '  _ = c1.set-now("self", cyc-d(c1))',
+      '  _ = c2.set-now("self", cyc-d(c2))',
+      '  {d1 == d2; d3.count(); d3.get-value("c"); is-none(d3.get("a")); sealed.get-value-now("b"); frz.get-value("b"); equal-now(msd, [SD.mutable-string-dict: "b", 20, "a", 1]); not(msd <=> [SD.mutable-string-dict: "b", 20, "a", 1]); equal-now(c1, c2)}',
+      'end',
+    ].join('\n');
+    const compiledSd = SP.compileStatic(sdHostSrc, {
+      uri: 'host-sd.arr',
+      baseDir,
+      skipLeanCheck: true,
+      session: new SP.StaticModuleSession(),
+    });
+    assert.equal(SP.checkProgramWasm(compiledSd.ir, wasm).ok, true);
+    assert.equal(SP.checkProgramCli(compiledSd.ir).ok, true);
+    const leanSd = SP.evalProgramWasm(compiledSd.ir, 300000, wasm);
+    assert.equal(leanSd.kind, 'done');
+    assert.equal(leanSd.outcome.status, 'dyn-err');
+    assert.equal(leanSd.outcome.err, 'unmodeled-host');
+    const jsSdSync = SP.evalStaticProgramSync(compiledSd.ir, undefined, compiledSd.js);
+    const jsSdP1 = await SP.evalStaticProgramAsync(compiledSd.ir, { gasPerSlice: 1 }, compiledSd.js);
+    const jsSdP5 = await SP.evalStaticProgramAsync(compiledSd.ir, { gasPerSlice: 5 }, compiledSd.js);
+    assert.equal(jsSdSync.outcome.status, 'val');
+    assert.equal(SP.outcomesMatch(jsSdSync.outcome, jsSdP1.outcome), true);
+    assert.equal(SP.outcomesMatch(jsSdSync.outcome, jsSdP5.outcome), true);
+    assert.deepEqual(
+      jsSdSync.outcome.value.elems.map((e) => (e.kind === 'num' ? e.val.num : e.val)),
+      [true, 2n, 99n, true, 20n, 2n, true, true, true]
+    );
+
+    const sealedErrSrc = 'import string-dict as SD\nblock:\n  s = [SD.mutable-string-dict: "a", 1].seal()\n  s.set-now("a", 2)\nend';
+    const compiledSealed = SP.compileStatic(sealedErrSrc, {
+      uri: 'host-sd-sealed.arr',
+      baseDir,
+      skipLeanCheck: true,
+      session: new SP.StaticModuleSession(),
+    });
+    assert.equal(SP.checkProgramWasm(compiledSealed.ir, wasm).ok, true);
+    const jsSealedSync = SP.evalStaticProgramSync(compiledSealed.ir, undefined, compiledSealed.js);
+    const jsSealedP1 = await SP.evalStaticProgramAsync(compiledSealed.ir, { gasPerSlice: 1 }, compiledSealed.js);
+    assert.equal(jsSealedSync.outcome.status, 'dyn-err');
+    assert.equal(jsSealedSync.outcome.err, 'user-raise');
+    assert.equal(SP.outcomesMatch(jsSealedSync.outcome, jsSealedP1.outcome), true);
+
+    const jsonHostSrc =
+      'import json as J\nblock:\n  parsed = J.read-json("{\\"name\\": \\"Ada\\", \\"nums\\": [10, 20], \\"ok\\": true, \\"nil\\": null}")\n  ser1 = parsed.serialize()\n  re = J.read-json(ser1)\n  j2 = J.tojson({ a: 1, b: [list: true, "hi"] })\n  {parsed == re; j2.serialize()}\nend';
+    const compiledJson = SP.compileStatic(jsonHostSrc, {
+      uri: 'host-json.arr',
+      baseDir,
+      skipLeanCheck: true,
+      session: new SP.StaticModuleSession(),
+    });
+    assert.equal(SP.checkProgramWasm(compiledJson.ir, wasm).ok, true);
+    assert.equal(SP.checkProgramCli(compiledJson.ir).ok, true);
+    const leanJson = SP.evalProgramWasm(compiledJson.ir, 300000, wasm);
+    assert.equal(leanJson.kind, 'done');
+    assert.equal(leanJson.outcome.status, 'dyn-err');
+    assert.equal(leanJson.outcome.err, 'unmodeled-host');
+    const jsJsonSync = SP.evalStaticProgramSync(compiledJson.ir, undefined, compiledJson.js);
+    const jsJsonP1 = await SP.evalStaticProgramAsync(compiledJson.ir, { gasPerSlice: 1 }, compiledJson.js);
+    const jsJsonP5 = await SP.evalStaticProgramAsync(compiledJson.ir, { gasPerSlice: 5 }, compiledJson.js);
+    assert.equal(jsJsonSync.outcome.status, 'val');
+    assert.equal(SP.outcomesMatch(jsJsonSync.outcome, jsJsonP1.outcome), true);
+    assert.equal(SP.outcomesMatch(jsJsonSync.outcome, jsJsonP5.outcome), true);
+    assert.deepEqual(
+      jsJsonSync.outcome.value.elems.map((e) => e.val),
+      [true, '{"a": 1, "b": [true, "hi"]}']
     );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

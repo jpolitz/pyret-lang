@@ -1929,10 +1929,13 @@
           if (curA.$id === curB.$id) return accPrefix;
           if (Object.prototype.hasOwnProperty.call(curA.dict, '_equals')) {
             if (!Object.prototype.hasOwnProperty.call(curB.dict, '_equals')) return K_FALSE;
-            if (curA.$id === curB.$id) return accPrefix;
+            const pKey = 'o:' + String(curA.$id) + ':' + String(curB.$id);
+            if (curA.$id === curB.$id || seenPairs.has(pKey)) return accPrefix;
             const recA = curA;
             const recB = curB;
-            const eqCb = makeEqCallback(mode, numLeaf, seenPairs);
+            const nextSeen = new Set(seenPairs);
+            nextSeen.add(pKey);
+            const eqCb = makeEqCallback(mode, numLeaf, nextSeen);
             return rtStep(
               rtCall(function() {
                 const m = getField(recA, '_equals');
@@ -1967,12 +1970,18 @@
           if (!curA.$singleton && !curB.$singleton && curA.$id === curB.$id) return accPrefix;
           const adtHook = adtEqualsHooks.get(curA.$adt);
           if (adtHook !== undefined) {
-            if ((curA.$singleton && curB.$singleton && curA.$var === curB.$var) || (!curA.$singleton && curA.$id === curB.$id)) {
+            const pKey = 'd:' + String(curA.$id) + ':' + String(curB.$id);
+            if (
+              (curA.$singleton && curB.$singleton && curA.$var === curB.$var) ||
+              (!curA.$singleton && (curA.$id === curB.$id || seenPairs.has(pKey)))
+            ) {
               return accPrefix;
             }
             const adtA = curA;
             const adtB = curB;
-            const eqCb = makeEqCallback(mode, numLeaf, seenPairs);
+            const nextSeen = new Set(seenPairs);
+            if (!curA.$singleton && !curB.$singleton) nextSeen.add(pKey);
+            const eqCb = makeEqCallback(mode, numLeaf, nextSeen);
             return rtStep(
               rtCall(function() { return adtHook(adtA, adtB, eqCb); }),
               function(er) { return combineKleeneObj(accPrefix, eqResultToKleene(er)); }
@@ -3893,6 +3902,32 @@
     const ffiHandle = {
       NOTHING: NOTHING,
       isPromise: isPromise,
+      then: function(val, onFulfilled) {
+        if (!isPromise(val)) {
+          return onFulfilled(val);
+        }
+        if (val && val.$syncBounce === true) {
+          val.conts.push({ kind: 'map', fn: onFulfilled });
+          return val;
+        }
+        return (async function() {
+          const ans = await val;
+          if (rt.breakRequested || (rt.activeShouldStop && rt.activeShouldStop())) {
+            throw new StaticPyretError('user-break', 'Execution stopped by user');
+          }
+          rt.depth = 1;
+          rt.syncTrace.length = 0;
+          try {
+            const r = onFulfilled(ans);
+            return isPromise(r) ? await r : r;
+          } catch (err) {
+            attachRuntimeTrace(err);
+            throw err;
+          } finally {
+            rt.depth = 0;
+          }
+        })();
+      },
       isNumber: isNum,
       isString: function(v) { return typeof v === 'string'; },
       isBoolean: function(v) { return typeof v === 'boolean'; },

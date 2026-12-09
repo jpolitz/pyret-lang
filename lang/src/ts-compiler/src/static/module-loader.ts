@@ -39,7 +39,7 @@ export type ResolvedModuleSpec =
       readonly builtinJsName?: string;
     };
 
-const STATIC_CACHE_VERSION = 'static-v2-p12-awaitable-ffi-3';
+const STATIC_CACHE_VERSION = 'static-v2-p12-awaitable-ffi-4';
 
 function isNodeRuntime(): boolean {
   return typeof process !== 'undefined' && Boolean(process.versions && process.versions.node);

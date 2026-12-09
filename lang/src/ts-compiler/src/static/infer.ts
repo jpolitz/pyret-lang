@@ -14162,21 +14162,15 @@ function inferProgramWithSessionAttempt(
             expr.l
           );
         }
-        ensureListAdtId(expr.l);
         const pairTuples: A.Expr[] = [];
         for (let i = 0; i < expr.values.length; i += 2) {
           pairTuples.push(new A.STuple(expr.values[i].l, [expr.values[i], expr.values[i + 1]]));
         }
-        const pairsListAst = new A.SConstruct(
-          expr.l,
-          new A.SConstructNormal(),
-          new A.SId(expr.l, new A.SName(expr.l, 'list')),
-          pairTuples
-        );
+        const pairsRawAst = new A.SArray(expr.l, pairTuples);
         const desugaredDict = new A.SApp(
           expr.l,
-          new A.SDot(expr.l, expr.constructorVal, 'make'),
-          [pairsListAst]
+          new A.SDot(expr.l, expr.constructorVal, 'make-raw'),
+          [pairsRawAst]
         );
         return inferExpr(desugaredDict, ctx, scope, level, expectedTy);
       }
@@ -14193,17 +14187,11 @@ function inferProgramWithSessionAttempt(
           );
           return inferExpr(desugared0, ctx, scope, level, expectedTy);
         }
-        ensureListAdtId(expr.l);
-        const pairsListAst = new A.SConstruct(
-          expr.l,
-          new A.SConstructNormal(),
-          new A.SId(expr.l, new A.SName(expr.l, 'list')),
-          expr.values
-        );
+        const pairsRawAst = new A.SArray(expr.l, expr.values);
         const desugaredDict = new A.SApp(
           expr.l,
-          new A.SDot(expr.l, expr.constructorVal, 'make'),
-          [pairsListAst]
+          new A.SDot(expr.l, expr.constructorVal, 'make-raw'),
+          [pairsRawAst]
         );
         return inferExpr(desugaredDict, ctx, scope, level, expectedTy);
       }

@@ -7,6 +7,7 @@ export const STATIC_JS_TROVE_MODULE_NAMES: readonly string[] = [
   'sheets-lib',
   'image-lib',
   'reactor-lib',
+  'string-dict-lib',
 ];
 
 const KNOWN_JS_TROVE_SET = new Set<string>(STATIC_JS_TROVE_MODULE_NAMES);
