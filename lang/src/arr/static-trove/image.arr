@@ -359,11 +359,11 @@ fun image-raw-height(img :: Image) -> Number:
 end
 
 fun image-width(img :: Image) -> Number:
-  num-round(num-exact(image-raw-width(img)))
+  num-round(image-raw-width(img))
 end
 
 fun image-height(img :: Image) -> Number:
-  num-round(num-exact(image-raw-height(img)))
+  num-round(image-raw-height(img))
 end
 
 fun image-pinhole-x(img :: Image) -> Number:
@@ -1264,7 +1264,7 @@ fun raster-pixels-for-image(img :: Image) -> {Number; Number; RawArray<Number>}:
   cases (Image) img:
     | img-empty => {0; 0; [raw-array: ]}
     | img-bitmap(bw, bh, _, _, pixels) =>
-      {num-round(num-exact(bw)); num-round(num-exact(bh)); pixels}
+      {num-round(bw); num-round(bh); pixels}
     | else => IL.rasterize(img)
   end
 end

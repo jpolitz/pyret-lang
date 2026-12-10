@@ -3244,6 +3244,177 @@ function inferTypeParamKindsForScc(funs: readonly A.SFun[]): ('ty' | 'key' | 'ro
   return states.map((st) => st.f.params.map((p) => st.kinds.get(p.toname()) ?? 'ty'));
 }
 
+type FunOrDataScc = {
+  readonly funs: A.SFun[];
+  readonly includeData: boolean;
+};
+
+function collectFreeTargetRefsInDataMethods(
+  datas: readonly A.SData[],
+  targets: ReadonlySet<string>
+): Set<string> {
+  const refs = new Set<string>();
+  if (targets.size === 0) return refs;
+  for (const d of datas) {
+    const methods: A.Member[] = [...d.sharedMembers];
+    for (const v of d.variants) {
+      for (const m of v.withMembers) methods.push(m);
+    }
+    for (const m of methods) {
+      if (!A.isSMethodField(m)) continue;
+      const mSh = new Set<string>();
+      for (const a of m.args) {
+        collectFreeTargetRefsInBind(a, targets, new Set(), refs);
+        bindNamesInPat(a, mSh);
+      }
+      collectFreeTargetRefsInAnn(m.ann, targets, mSh, refs);
+      collectFreeTargetRefsInExpr(m.body, targets, mSh, refs);
+    }
+  }
+  return refs;
+}
+
+function collectMethodNamesInDatas(datas: readonly A.SData[]): Set<string> {
+  const names = new Set<string>();
+  for (const d of datas) {
+    for (const m of d.sharedMembers) {
+      if (A.isSMethodField(m)) names.add(m.name);
+    }
+    for (const v of d.variants) {
+      for (const m of v.withMembers) {
+        if (A.isSMethodField(m)) names.add(m.name);
+      }
+    }
+  }
+  return names;
+}
+
+function exprMayInvokeMethodFromSet(root: A.Expr, methodNames: ReadonlySet<string>): boolean {
+  if (methodNames.size === 0) return false;
+  const stack: any[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== 'object') continue;
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i++) stack.push(node[i]);
+      continue;
+    }
+    if (node.$name === 'srcloc') continue;
+    if (A.isSDot(node) && methodNames.has(node.field)) return true;
+    if (A.isSBracket(node)) {
+      if (A.isSStr(node.key)) {
+        if (methodNames.has(node.key.s)) return true;
+      } else {
+        return true;
+      }
+    }
+    if (A.isSOp(node)) {
+      const mapped = OP_METHOD_NAMES[node.op];
+      if (mapped !== undefined && methodNames.has(mapped)) return true;
+    }
+    if (A.isSTableOrder(node) && methodNames.has('_lessthan')) return true;
+    for (const k of Object.keys(node)) {
+      if (k === 'l' || k === '$name' || k === '_check' || k === '_checkLoc') continue;
+      const child = node[k];
+      if (child && typeof child === 'object') {
+        stack.push(child);
+      }
+    }
+  }
+  return false;
+}
+
+function stratifyFunAndDataSCCs(
+  funs: readonly A.SFun[],
+  dataFunRefs: ReadonlySet<string>,
+  dataMethodNames: ReadonlySet<string>
+): FunOrDataScc[] {
+  if (dataFunRefs.size === 0) {
+    return stratifyFunGroupSCCs(funs).map((scc) => ({ funs: scc, includeData: false }));
+  }
+  const n = funs.length;
+  const total = n + 1;
+  const dataNode = n;
+  const nameToIdx = new Map<string, number>();
+  const targetNames = new Set<string>();
+  for (let i = 0; i < n; i++) {
+    nameToIdx.set(funs[i].name, i);
+    targetNames.add(funs[i].name);
+  }
+  const adj: number[][] = Array.from({ length: total }, () => []);
+  for (let i = 0; i < n; i++) {
+    const f = funs[i];
+    const refs = new Set<string>();
+    const fnSh = new Set<string>();
+    for (const a of f.args) {
+      collectFreeTargetRefsInBind(a, targetNames, new Set(), refs);
+      bindNamesInPat(a, fnSh);
+    }
+    collectFreeTargetRefsInAnn(f.ann, targetNames, fnSh, refs);
+    collectFreeTargetRefsInExpr(f.body, targetNames, fnSh, refs);
+    for (const rName of refs) {
+      const targetIdx = nameToIdx.get(rName);
+      if (targetIdx !== undefined && targetIdx !== i) {
+        adj[i].push(targetIdx);
+      }
+    }
+    if (exprMayInvokeMethodFromSet(f.body, dataMethodNames)) {
+      adj[i].push(dataNode);
+    }
+  }
+  for (const rName of dataFunRefs) {
+    const targetIdx = nameToIdx.get(rName);
+    if (targetIdx !== undefined) {
+      adj[dataNode].push(targetIdx);
+    }
+  }
+  let indexCounter = 0;
+  const indices = new Int32Array(total).fill(-1);
+  const lowlink = new Int32Array(total).fill(-1);
+  const onStack = new Uint8Array(total);
+  const stack: number[] = [];
+  const sccs: FunOrDataScc[] = [];
+
+  function strongConnect(v: number): void {
+    indices[v] = indexCounter;
+    lowlink[v] = indexCounter;
+    indexCounter++;
+    stack.push(v);
+    onStack[v] = 1;
+
+    for (const w of adj[v]) {
+      if (indices[w] === -1) {
+        strongConnect(w);
+        if (lowlink[w] < lowlink[v]) lowlink[v] = lowlink[w];
+      } else if (onStack[w] === 1) {
+        if (indices[w] < lowlink[v]) lowlink[v] = indices[w];
+      }
+    }
+
+    if (lowlink[v] === indices[v]) {
+      const compIndices: number[] = [];
+      while (true) {
+        const w = stack.pop()!;
+        onStack[w] = 0;
+        compIndices.push(w);
+        if (w === v) break;
+      }
+      compIndices.sort((a, b) => a - b);
+      const includeData = compIndices.includes(dataNode);
+      const compFuns = compIndices.filter((idx) => idx < n).map((idx) => funs[idx]);
+      sccs.push({ funs: compFuns, includeData });
+    }
+  }
+
+  for (let i = 0; i < total; i++) {
+    if (indices[i] === -1) {
+      strongConnect(i);
+    }
+  }
+
+  return sccs;
+}
+
 function stratifyFunGroupSCCs(funs: readonly A.SFun[]): A.SFun[][] {
   const n = funs.length;
   if (n <= 1) return n === 1 ? [[funs[0]]] : [];
@@ -16127,7 +16298,10 @@ function inferProgramWithSessionAttempt(
     level: number,
     ctx: readonly LocalEntry[],
     localModuleExports?: ModuleExports,
-    deferredMethodSink?: ((extraValues?: ReadonlyMap<string, GlobalValRef>) => void)[]
+    deferredMethodSink?: ((
+      extraValues?: ReadonlyMap<string, GlobalValRef>,
+      skipDirectionalDefault?: boolean
+    ) => readonly ITy[])[]
   ): void {
     const entries = groupDatas.map((stmt) => {
       if (stmt.mixins.length > 0) {
@@ -16456,6 +16630,7 @@ function inferProgramWithSessionAttempt(
     }
 
     const methodPhases: ((extraValues?: ReadonlyMap<string, GlobalValRef>) => void)[] = [];
+    const allGroupMethodBodyTys: ITy[] = [];
 
     for (const ent of entries) {
       const { stmt, adtId, adtScope, adtParamIds, k, meta, rawVariantElemConcreteTys } = ent;
@@ -16811,16 +16986,23 @@ function inferProgramWithSessionAttempt(
           if (def.kind.tag === 'fun') {
             def.kind.body = finalBodyIr;
           }
-          defaultDirectionalAndGeneralize([def.scheme.bodyTy], level, [], false);
+          allGroupMethodBodyTys.push(def.scheme.bodyTy);
         }
       });
     }
 
-    const runMethodsAndHooks = (extraValues?: ReadonlyMap<string, GlobalValRef>): void => {
+    const runMethodsAndHooks = (
+      extraValues?: ReadonlyMap<string, GlobalValRef>,
+      skipDirectionalDefault: boolean = false
+    ): readonly ITy[] => {
       funOrMethodNesting++;
       try {
         for (const runMethods of methodPhases) {
           runMethods(extraValues);
+        }
+        flushDeferredPolyDots(false);
+        if (!skipDirectionalDefault && allGroupMethodBodyTys.length > 0) {
+          defaultDirectionalAndGeneralize(allGroupMethodBodyTys, level, [], false);
         }
       } finally {
         funOrMethodNesting--;
@@ -16947,6 +17129,7 @@ function inferProgramWithSessionAttempt(
         }
       }
       flushDeferredAdtHooks();
+      return allGroupMethodBodyTys;
     };
 
     if (deferredMethodSink !== undefined) {
@@ -19801,8 +19984,16 @@ function inferProgramWithSessionAttempt(
       stmts = reordered;
     }
 
+    interface PendingTopDataMethodGroup {
+      readonly run: (
+        extraValues?: ReadonlyMap<string, GlobalValRef>,
+        skipDirectionalDefault?: boolean
+      ) => readonly ITy[];
+      readonly funRefs: ReadonlySet<string>;
+      readonly methodNames: ReadonlySet<string>;
+    }
     const pendingContracts = new Map<string, { binders: IPolyBinder[]; ty: ITy; loc: Loc }>();
-    const pendingTopDataMethods: ((extraValues?: ReadonlyMap<string, GlobalValRef>) => void)[] = [];
+    const pendingTopDataMethods: PendingTopDataMethodGroup[] = [];
 
     interface ForwardSlotPlan {
       readonly stmtIdx: number;
@@ -20076,23 +20267,58 @@ function inferProgramWithSessionAttempt(
           typeParams: curScope.typeParams,
           modules: curScope.modules,
         };
+        const hasAnyDataMethods = groupDatas.some(
+          (d) => d.sharedMembers.length > 0 || d.variants.some((v) => v.withMembers.length > 0)
+        );
+        let dataFunRefs = new Set<string>();
+        let dataMethodNames = new Set<string>();
+        let upcomingFunNames = new Set<string>();
+        if (isTopLevel && curCtx.length === 0 && hasAnyDataMethods) {
+          let probe = scan;
+          while (
+            probe < stmts.length &&
+            (A.isSType(stmts[probe]) || A.isSNewtype(stmts[probe]) || A.isSData(stmts[probe]))
+          ) {
+            probe++;
+          }
+          while (probe < stmts.length && (A.isSContract(stmts[probe]) || A.isSFun(stmts[probe]))) {
+            const stProbe = stmts[probe];
+            if (A.isSFun(stProbe)) upcomingFunNames.add(stProbe.name);
+            probe++;
+          }
+          if (upcomingFunNames.size > 0) {
+            dataFunRefs = collectFreeTargetRefsInDataMethods(groupDatas, upcomingFunNames);
+            dataMethodNames = collectMethodNamesInDatas(groupDatas);
+          }
+        }
         const deferDataMethodsToAdjacentFun =
           isTopLevel &&
           curCtx.length === 0 &&
-          scan < stmts.length &&
-          (A.isSFun(stmts[scan]) || A.isSContract(stmts[scan])) &&
-          groupDatas.some((d) => d.sharedMembers.length > 0 || d.variants.some((v) => v.withMembers.length > 0));
+          hasAnyDataMethods &&
+          upcomingFunNames.size > 0 &&
+          (dataFunRefs.size > 0 || pendingTopDataMethods.length > 0);
         if (deferDataMethodsToAdjacentFun) {
           funOrMethodNesting++;
           try {
+            const localMethodSinks: ((
+              extraValues?: ReadonlyMap<string, GlobalValRef>,
+              skipDirectionalDefault?: boolean
+            ) => readonly ITy[])[] = [];
             elaborateSDataGroup(
               groupDatas,
               nextScope,
               level,
               curCtx,
               isTopLevel ? moduleExports : undefined,
-              pendingTopDataMethods
+              localMethodSinks
             );
+            for (const runFn of localMethodSinks) {
+              pendingTopDataMethods.push({
+                run: runFn,
+                funRefs: dataFunRefs,
+                methodNames: dataMethodNames,
+              });
+            }
             const dataWhereChecks: IExpr[] = [];
             const contRes = step(scan, curCtx, nextScope);
             for (const gd of groupDatas) {
@@ -20373,7 +20599,32 @@ function inferProgramWithSessionAttempt(
         if (isTopLevel && curCtx.length === 0) {
           funOrMethodNesting++;
           try {
-            for (const sccFuns of sccs) {
+            const allDataFunRefs = new Set<string>();
+            const allDataMethodNames = new Set<string>();
+            for (const pdm of pendingTopDataMethods) {
+              for (const r of pdm.funRefs) allDataFunRefs.add(r);
+              for (const m of pdm.methodNames) allDataMethodNames.add(m);
+            }
+            const topSccs =
+              pendingTopDataMethods.length > 0
+                ? stratifyFunAndDataSCCs(groupFuns, allDataFunRefs, allDataMethodNames)
+                : sccs.map((scc) => ({ funs: scc, includeData: false }));
+            for (const topScc of topSccs) {
+              const sccFuns = topScc.funs;
+              if (sccFuns.length === 0) {
+                if (topScc.includeData) {
+                  const deferredDataBodyTys: ITy[] = [];
+                  while (pendingTopDataMethods.length > 0) {
+                    const ent = pendingTopDataMethods.shift()!;
+                    deferredDataBodyTys.push(...ent.run(nextScope.values, true));
+                  }
+                  flushDeferredPolyDots(false);
+                  if (deferredDataBodyTys.length > 0) {
+                    defaultDirectionalAndGeneralize(deferredDataBodyTys, level, [], false);
+                  }
+                }
+                continue;
+              }
               const sccParamKinds = inferTypeParamKindsForScc(sccFuns);
               const groupSpecs: {
                 f: A.SFun;
@@ -20518,7 +20769,16 @@ function inferProgramWithSessionAttempt(
                 if (!anyChanged) break;
               }
 
-              if (groupSpecs.length === 1 && groupSpecs[0].explicitBinders.length === 0) {
+              const deferredDataBodyTys: ITy[] = [];
+              if (topScc.includeData) {
+                while (pendingTopDataMethods.length > 0) {
+                  const ent = pendingTopDataMethods.shift()!;
+                  deferredDataBodyTys.push(...ent.run(nextScope.values, true));
+                }
+                flushDeferredPolyDots(false);
+              }
+
+              if (!topScc.includeData && groupSpecs.length === 1 && groupSpecs[0].explicitBinders.length === 0) {
                 const gs = groupSpecs[0];
                 const extraBinders = defaultDirectionalAndGeneralize([gs.arrowTy], level, [], true);
                 if (extraBinders.length > 0) {
@@ -20542,16 +20802,23 @@ function inferProgramWithSessionAttempt(
                   }
                 }
                 defaultDirectionalAndGeneralize(
-                  groupSpecs.map((gs) => gs.arrowTy),
+                  [...groupSpecs.map((gs) => gs.arrowTy), ...deferredDataBodyTys],
                   level,
                   [],
                   false
                 );
               }
             }
-            while (pendingTopDataMethods.length > 0) {
-              const fn = pendingTopDataMethods.shift()!;
-              fn(nextScope.values);
+            if (pendingTopDataMethods.length > 0) {
+              const leftoverDataBodyTys: ITy[] = [];
+              while (pendingTopDataMethods.length > 0) {
+                const ent = pendingTopDataMethods.shift()!;
+                leftoverDataBodyTys.push(...ent.run(nextScope.values, true));
+              }
+              flushDeferredPolyDots(false);
+              if (leftoverDataBodyTys.length > 0) {
+                defaultDirectionalAndGeneralize(leftoverDataBodyTys, level, [], false);
+              }
             }
           } finally {
             funOrMethodNesting--;

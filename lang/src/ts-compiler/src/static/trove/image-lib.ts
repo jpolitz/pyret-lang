@@ -56,14 +56,25 @@ const imageLibModule = definePyretModule({
     },
   },
   setup(rt: RuntimeFFI) {
+    let cachedHasCanvas2d: boolean | undefined = undefined;
+    const textMetricsCache = new Map<string, any>();
+
     function hasCanvas2dEnv(): boolean {
+      if (cachedHasCanvas2d !== undefined) return cachedHasCanvas2d;
       if (typeof (globalThis as any).document !== 'undefined' && typeof (globalThis as any).document.createElement === 'function') {
+        cachedHasCanvas2d = true;
         return true;
       }
       try {
         const c = rt.image.createCanvas(1, 1);
-        return Boolean(c && typeof c.getContext === 'function');
+        const ok = Boolean(c && typeof c.getContext === 'function');
+        if (ok && !cachedMeasureTextCtx) {
+          cachedMeasureTextCtx = c.getContext('2d');
+        }
+        cachedHasCanvas2d = ok;
+        return ok;
       } catch (_e) {
+        cachedHasCanvas2d = false;
         return false;
       }
     }
@@ -326,6 +337,13 @@ const imageLibModule = definePyretModule({
     if (!(sz > 0)) {
       return rt.tuple([0, 0, 0]);
     }
+    const fontStr = buildPyretCanvasFont(sz, faceVal, familyVal, styleVal, weightVal);
+    const cacheKey = fontStr + '\n' + txt;
+    const hit = textMetricsCache.get(cacheKey);
+    if (hit !== undefined) {
+      return hit;
+    }
+    let res;
     if (hasCanvas2dEnv()) {
       let mCtx = cachedMeasureTextCtx || null;
       if (!mCtx) {
@@ -333,7 +351,7 @@ const imageLibModule = definePyretModule({
         cachedMeasureTextCtx = mCtx;
       }
       mCtx.save();
-      mCtx.font = buildPyretCanvasFont(sz, faceVal, familyVal, styleVal, weightVal);
+      mCtx.font = fontStr;
       const m = mCtx.measureText(txt);
       mCtx.restore();
       const rawW = typeof m.width === 'number' && Number.isFinite(m.width) ? Math.max(0, m.width) : 0;
@@ -343,15 +361,20 @@ const imageLibModule = definePyretModule({
       const desc = typeof m.actualBoundingBoxDescent === 'number' && Number.isFinite(m.actualBoundingBoxDescent)
         ? Math.max(0, Math.ceil(m.actualBoundingBoxDescent))
         : 0;
-      return rt.tuple([floatToExactPyretNum(rawW), asc + desc, asc]);
+      res = rt.tuple([floatToExactPyretNum(rawW), asc + desc, asc]);
+    } else if (txt === '') {
+      res = rt.tuple([0, 0, 0]);
+    } else {
+      const fallbackAsc = Math.max(1, Math.round(sz * 0.72));
+      const fallbackDesc = Math.round(sz * 0.18);
+      const fallbackW = Math.max(1, Math.round(txt.length * sz * 0.55));
+      res = rt.tuple([fallbackW, fallbackAsc + fallbackDesc, fallbackAsc]);
     }
-    if (txt === '') {
-      return rt.tuple([0, 0, 0]);
+    if (textMetricsCache.size > 4096) {
+      textMetricsCache.clear();
     }
-    const fallbackAsc = Math.max(1, Math.round(sz * 0.72));
-    const fallbackDesc = Math.round(sz * 0.18);
-    const fallbackW = Math.max(1, Math.round(txt.length * sz * 0.55));
-    return rt.tuple([fallbackW, fallbackAsc + fallbackDesc, fallbackAsc]);
+    textMetricsCache.set(cacheKey, res);
+    return res;
   }
 
   function drawImageNodeOnContext(ctx2d, img, docRef) {

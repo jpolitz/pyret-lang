@@ -42,7 +42,7 @@ export type ResolvedModuleSpec =
       readonly builtinJsName?: string;
     };
 
-const STATIC_CACHE_VERSION = 'static-v2-p12-awaitable-ffi-20';
+const STATIC_CACHE_VERSION = 'static-v2-p12-awaitable-ffi-21';
 
 const registeredLogicalRoots = new Map<string, string>();
 

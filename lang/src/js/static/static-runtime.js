@@ -2479,11 +2479,23 @@
       'num-remainder': function(n, m) {
         return normalizeNum(jsnums.remainder(n, m, errbacks));
       },
-      'num-floor': function(n) { return normalizeNum(jsnums.floor(n, errbacks)); },
-      'num-ceiling': function(n) { return normalizeNum(jsnums.ceiling(n, errbacks)); },
+      'num-floor': function(n) {
+        if (typeof n === 'number' && Number.isInteger(n)) return n === 0 ? 0 : n;
+        return normalizeNum(jsnums.floor(n, errbacks));
+      },
+      'num-ceiling': function(n) {
+        if (typeof n === 'number' && Number.isInteger(n)) return n === 0 ? 0 : n;
+        return normalizeNum(jsnums.ceiling(n, errbacks));
+      },
       'num-truncate': numTruncate,
-      'num-round': function(n) { return normalizeNum(jsnums.round(n, errbacks)); },
-      'num-round-even': function(n) { return normalizeNum(jsnums.roundEven(n, errbacks)); },
+      'num-round': function(n) {
+        if (typeof n === 'number' && Number.isInteger(n)) return n === 0 ? 0 : n;
+        return normalizeNum(jsnums.round(n, errbacks));
+      },
+      'num-round-even': function(n) {
+        if (typeof n === 'number' && Number.isInteger(n)) return n === 0 ? 0 : n;
+        return normalizeNum(jsnums.roundEven(n, errbacks));
+      },
       'num-floor-digits': function(n, d) {
         return roundDigitsHelper(n, d, function(x) { return jsnums.floor(x, errbacks); }, 'num-floor-digits');
       },
