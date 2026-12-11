@@ -1620,7 +1620,7 @@ type IExpr =
   | { readonly tag: 'itable_row_n'; readonly tbl: IExpr; readonly tblTy: ITy; readonly idx: IExpr; readonly resTy: ITy; readonly loc?: Loc }
   | { readonly tag: 'itable_add_row'; readonly tbl: IExpr; readonly tblTy: ITy; readonly row: IExpr; readonly expectedRowTy: ITy; readonly loc?: Loc }
   | { readonly tag: 'itable_stack'; readonly t1: IExpr; readonly t1Ty: ITy; readonly t2: IExpr; readonly expectedT2Ty: ITy; readonly loc?: Loc }
-  | { readonly tag: 'itable_hconcat'; readonly t1: IExpr; readonly t1Ty: ITy; readonly t2: IExpr; readonly t2Ty: ITy; readonly resTy: ITy; readonly slushJoinTy?: ITy; readonly loc?: Loc }
+  | { readonly tag: 'itable_hconcat'; readonly t1: IExpr; readonly t1Ty: ITy; readonly t2: IExpr; readonly t2Ty: ITy; readonly resTy: ITy; readonly slushJoinTy?: ITy; readonly slushKeepEntries?: boolean; readonly loc?: Loc }
   | { readonly tag: 'itable_replace_col'; readonly tbl: IExpr; readonly tblTy: ITy; readonly col: IExpr; readonly colTy: ITy; readonly valsTbl: IExpr; readonly valsTblTy: ITy; readonly resTy: ITy; readonly slushJoinTy?: ITy; readonly loc?: Loc }
   | { readonly tag: 'itable_drop'; readonly tbl: IExpr; readonly tblTy: ITy; readonly col: IExpr; readonly colTy: ITy; readonly resTy: ITy; readonly slushJoinTy?: ITy; readonly loc?: Loc }
   | { readonly tag: 'itable_rename'; readonly tbl: IExpr; readonly tblTy: ITy; readonly oldCol: IExpr; readonly oldColTy: ITy; readonly newCol: IExpr; readonly newColTy: ITy; readonly resTy: ITy; readonly slushJoinTy?: ITy; readonly loc?: Loc }
@@ -7602,14 +7602,15 @@ function inferProgramWithSessionAttempt(
     colStrIr: IExpr,
     resTy: ITy,
     slushJoinTy: ITy | undefined,
-    loc: Loc
+    loc: Loc,
+    slushKeepEntries?: boolean
   ): IExpr {
     const errMod = compiledTroveModules.get('error');
     const colMismatchRef = errMod?.values.get('col-length-mismatch');
     const raiseRtErrRef = errMod?.values.get('raise-runtime-error');
     const rtErrAdtId = errMod?.adts.get('RuntimeError');
     if (colMismatchRef === undefined || raiseRtErrRef === undefined || rtErrAdtId === undefined) {
-      return { tag: 'itable_hconcat', t1: t1Ir, t1Ty, t2: t2Ir, t2Ty, resTy, slushJoinTy, loc };
+      return { tag: 'itable_hconcat', t1: t1Ir, t1Ty, t2: t2Ir, t2Ty, resTy, slushJoinTy, slushKeepEntries, loc };
     }
     const rtErrTy = makeAdtITy(rtErrAdtId, []);
     const bT1: IExpr = { tag: 'ibvar', idx: 2, ty: t1Ty, loc };
@@ -7656,6 +7657,7 @@ function inferProgramWithSessionAttempt(
       t2Ty,
       resTy,
       slushJoinTy,
+      slushKeepEntries,
       loc,
     };
     const bodyIr: IExpr = {
@@ -8728,8 +8730,14 @@ function inferProgramWithSessionAttempt(
         };
       }
 
-      const joinTy = joinInferTypes(schemaJoinAllCols(nsAfter, loc), valTy, loc);
+      const keepEntries = nsAfter.tail.tag === 'closed' || nsAfter.tail.tag === 'slush';
+      const joinTy = keepEntries
+        ? joinInferTypes(nsAfter.tail.tag === 'slush' ? nsAfter.tail.ty : ityBot, valTy, loc)
+        : joinInferTypes(schemaJoinAllCols(nsAfter, loc), valTy, loc);
       const slushTblTy = ityTable({ entries: [], tail: { tag: 'slush', ty: joinTy }, ordered: false });
+      const addColResTy = keepEntries
+        ? ityTable({ entries: nsAfter.entries, tail: { tag: 'slush', ty: joinTy }, ordered: false })
+        : slushTblTy;
       const valsIr: IExpr = {
         tag: 'itable_helper',
         op: {
@@ -8751,11 +8759,12 @@ function inferProgramWithSessionAttempt(
           valsIr,
           slushTblTy,
           { tag: 'iascribe', expr: colIr, targetTy: ityStr, loc },
-          slushTblTy,
+          addColResTy,
           joinTy,
-          loc
+          loc,
+          keepEntries
         ),
-        ty: slushTblTy,
+        ty: addColResTy,
       };
     }
 
@@ -22690,11 +22699,12 @@ function inferProgramWithSessionAttempt(
         if (ie.slushJoinTy !== undefined) {
           const cJoin = zonkTy(ie.slushJoinTy, stacks);
           const slushTblTy = tyTable({ entries: [], tail: { tag: 'slush', ty: cJoin }, ordered: false });
-          const cT1 = zonkCheck(ie.t1, slushTblTy, stacks, valDepth, activeTopLetCount, ie.loc);
+          const cT1Ty = ie.slushKeepEntries ? zonkTy(ie.resTy, stacks) : slushTblTy;
+          const cT1 = zonkCheck(ie.t1, cT1Ty, stacks, valDepth, activeTopLetCount, ie.loc);
           const cT2 = zonkCheck(ie.t2, slushTblTy, stacks, valDepth, activeTopLetCount, ie.loc);
           return {
             expr: { tag: 'table-hconcat', t1: cT1, t2: cT2, loc: ie.loc },
-            ty: slushTblTy,
+            ty: cT1Ty,
           };
         }
         const cT1Expected = zonkTy(ie.t1Ty, stacks);

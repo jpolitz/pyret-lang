@@ -459,12 +459,12 @@ def synthExpr (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)
         if !isSlushTail s1.tail && es2.all (fun (k2, _) => KeyApartFromSchema ΓK ΓR k2 s1) then
           .ok (.table (.mk (s1.entries ++ es2) s1.tail (s1.ordered && ord2)))
         else if isSlushTail s1.tail then
-          let slushTy := joinTyList [schemaAllColsTy s1, schemaAllColsTy (.mk es2 .closed ord2)]
+          let slushTy := joinTyList [schemaTailColsTy s1, schemaAllColsTy (.mk es2 .closed ord2)]
           .ok (.table (.mk s1.entries (.slush slushTy) false))
         else .error "table-hconcat schema apartness mismatch"
       | s2' =>
         if isSlushTail s1.tail || isSlushTail s2'.tail then
-          let slushTy := joinTyList [schemaAllColsTy s1, schemaAllColsTy s2']
+          let slushTy := joinTyList [schemaTailColsTy s1, schemaAllColsTy s2']
           .ok (.table (.mk s1.entries (.slush slushTy) false))
         else .error "table-hconcat requires closed right table or slush"
     | _, _ => .error "table-hconcat on non-table"
@@ -1429,6 +1429,43 @@ private theorem sepSchemaSub_of_schemaAllColsTy {ΓK ΓR : List (List ColKey)}
       | rvar _ => exact .rvar hsub
   exact ⟨sepSchemaSub_to_empty_slush hs hv hnm hcols htl,
     sepSchemaSub_keep_entries_slush hwfK hs hv hnm htl⟩
+
+private theorem schemaTailColsTy_props {nt nk nr : Nat} {ΓK ΓR : List (List ColKey)} {s : Schema}
+    (hs : SepSchema ΓK ΓR s = true)
+    (hf : freeFromSchema nt nk nr s = true) :
+    SepTy ΓK ΓR (schemaTailColsTy s) = true ∧
+    noSurfaceMeth (schemaTailColsTy s) = true ∧
+    freeFrom nt nk nr (schemaTailColsTy s) = true := by
+  cases s with
+  | mk es tl ord =>
+    cases tl with
+    | closed => exact ⟨rfl, rfl, rfl⟩
+    | slush u =>
+      have hu_sep : SepTy ΓK ΓR u = true := by
+        simp only [SepSchema, SepRowTail, Bool.and_eq_true] at hs; exact hs.1.2.1
+      have hu_nm : noSurfaceMeth u = true := by
+        simp only [SepSchema, SepRowTail, Bool.and_eq_true] at hs; exact hs.1.2.2
+      have hu_ff : freeFrom nt nk nr u = true := by
+        simp [freeFromSchema, freeFromRowTail] at hf; exact hf.2
+      exact ⟨hu_sep, hu_nm, hu_ff⟩
+    | rvar _ => exact ⟨rfl, rfl, rfl⟩
+
+private theorem sepSchemaSub_keep_of_schemaTailColsTy {ΓK ΓR : List (List ColKey)}
+    (hwfK : WfKeyCtx ΓK = true)
+    {s : Schema} {v : Ty}
+    (hs : SepSchema ΓK ΓR s = true)
+    (hv : SepTy ΓK ΓR v = true)
+    (hnm : noSurfaceMeth v = true)
+    (hsub : SepSub ΓK ΓR (schemaTailColsTy s) v) :
+    SepSchemaSub ΓK ΓR s (.mk s.entries (.slush v) false) := by
+  have htl : SepTailSlush ΓK ΓR s.tail v := by
+    cases s with
+    | mk es tl ord =>
+      cases tl with
+      | closed => exact .closed
+      | slush u => exact .slush hsub
+      | rvar _ => exact .rvar hsub
+  exact sepSchemaSub_keep_entries_slush hwfK hs hv hnm htl
 
 private theorem sepSchema_hconcat_static {ΓK ΓR : List (List ColKey)}
     {s1 : Schema} {es2 : List (ColKey × Ty)} {ord2 : Bool}
@@ -2586,21 +2623,21 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
         have hf1 : freeFromSchema tvars ΓK.length ΓR.length s1 = true := hasType_freeFrom h1 hfΓ
         have hf2 : freeFromSchema tvars ΓK.length ΓR.length s2 = true := hasType_freeFrom h2 hfΓ
         have hslush_both :
-            let slushTy := joinTyList [schemaAllColsTy s1, schemaAllColsTy s2]
+            let slushTy := joinTyList [schemaTailColsTy s1, schemaAllColsTy s2]
             HasType Δ D [] tvars ΓK ΓR Γ (.tableHConcat t1 t2) (.table (.mk s1.entries (.slush slushTy) false)) ∧
             SepTy ΓK ΓR (.table (.mk s1.entries (.slush slushTy) false)) = true := by
-          let slushTy := joinTyList [schemaAllColsTy s1, schemaAllColsTy s2]
-          obtain ⟨hs1_c, hnm1_c, hf1_c⟩ := schemaAllColsTy_props hsep1 hf1
+          let slushTy := joinTyList [schemaTailColsTy s1, schemaAllColsTy s2]
+          obtain ⟨hs1_c, hnm1_c, hf1_c⟩ := schemaTailColsTy_props hsep1 hf1
           obtain ⟨hs2_c, hnm2_c, hf2_c⟩ := schemaAllColsTy_props hsep2 hf2
-          have hsl_list : SepTyList ΓK ΓR [schemaAllColsTy s1, schemaAllColsTy s2] = true := by
+          have hsl_list : SepTyList ΓK ΓR [schemaTailColsTy s1, schemaAllColsTy s2] = true := by
             simp [SepTyList, hs1_c, hs2_c]
           have hu_sep : SepTy ΓK ΓR slushTy = true := sepTy_joinTyList hsl_list
           have hu_nm : noSurfaceMeth slushTy = true :=
             noSurfaceMeth_joinTyList (by simp [noSurfaceMethList, hnm1_c, hnm2_c])
           have hu_ff : freeFrom tvars ΓK.length ΓR.length slushTy = true :=
             freeFrom_joinTyList (by simp [freeFromList, hf1_c, hf2_c])
-          have hsub1 := (sepSchemaSub_of_schemaAllColsTy hwfK hsep1 hu_sep hu_nm
-            (mem_sepSub_joinTyList hwfK hsl_list List.mem_cons_self)).2
+          have hsub1 := sepSchemaSub_keep_of_schemaTailColsTy hwfK hsep1 hu_sep hu_nm
+            (mem_sepSub_joinTyList hwfK hsl_list List.mem_cons_self)
           have hsub2 := (sepSchemaSub_of_schemaAllColsTy hwfK hsep2 hu_sep hu_nm
             (mem_sepSub_joinTyList hwfK hsl_list (List.mem_cons_of_mem _ List.mem_cons_self))).1
           have hf1_es : freeFromKeyFields tvars ΓK.length ΓR.length s1.entries = true := by

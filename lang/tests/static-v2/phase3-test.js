@@ -133,6 +133,18 @@ const POSITIVE_CASES = [
     'block:\n  sales = table: item, qty\n    row: "pen", 10\n    row: "book", 3\n  end\n  dyn = sales.add-column("dyn" + "-col", [list: 100, 200])\n  {dyn.row-n(0)["item"]; dyn.row-n(1)["dyn-col"]; dyn.column-names()}\nend',
   ],
   [
+    'table-dynamic-add-column-keeps-named-entries',
+    'block:\n  sales = table: item, qty\n    row: "pen", 10\n    row: "book", 3\n  end\n  dyn = sales.add-column("dyn" + "-col", [list: 100, 200])\n  {string-length(dyn.row-n(0)["item"]); dyn.row-n(1)["qty"] + 1; dyn.column-names()}\nend',
+  ],
+  [
+    'table-dynamic-add-column-glue-prefix-and-slush',
+    'g = table: email :: String, pid :: String, q1 :: Number, q2 :: Number\n  row: "a@x", "A1", 1, 2\n  row: "b@x", "A2", 4, 5\nend\nfun scale(t :: Table<{ | ...Number }>, k :: Number) -> Table<{ | ...Number }>:\n  for fold(acc from t, c from t.column-names()):\n    acc.transform-column(c, lam(x): x * k end)\n  end\nend\nfun glue(ids :: Table<{ email :: String, pid :: String | ...Number }>, nums :: Table<{ | ...Number }>) -> Table<{ email :: String, pid :: String | ...Number }>:\n  for fold(acc from ids, c from nums.column-names()):\n    acc.add-column(c, nums.column(c))\n  end\nend\nids = g.select-columns([list: "email", "pid"])\nscaled = glue(ids, scale(g.drop("email").drop("pid"), 2))\n{scaled.column("email").map(string-length); scaled.column("q2"); scaled.column-names()}',
+  ],
+  [
+    'table-dyn-err-glue-duplicate-named-col',
+    'g = table: email :: String, pid :: String, q1 :: Number, q2 :: Number\n  row: "a@x", "A1", 1, 2\n  row: "b@x", "A2", 4, 5\nend\nfun scale(t :: Table<{ | ...Number }>, k :: Number) -> Table<{ | ...Number }>:\n  for fold(acc from t, c from t.column-names()):\n    acc.transform-column(c, lam(x): x * k end)\n  end\nend\nfun glue(ids :: Table<{ email :: String, pid :: String | ...Number }>, nums :: Table<{ | ...Number }>) -> Table<{ email :: String, pid :: String | ...Number }>:\n  for fold(acc from ids, c from nums.column-names()):\n    acc.add-column(c, nums.column(c))\n  end\nend\nids = g.select-columns([list: "email", "pid"])\nglue(ids, table: email :: Number row: 1 row: 2 end)',
+  ],
+  [
     'table-dyn-err-oob-row-n',
     'block:\n  t = table: a row: 1 end\n  t.row-n(5)\nend',
   ],
@@ -855,6 +867,10 @@ const NEGATIVE_STATIC_CASES = [
   [
     'key-apartness-violation-same-col',
     `${B2T2_PRELUDE}\nfun dot-product<C1, C2, R>(t :: Table<{ [C1] :: Number, [C2] :: Number | R }>, c1 :: C1, c2 :: C2) -> Number:\n  t.column(c1).length() + t.column(c2).length()\nend\ndot-product(gradebook, "quiz1", "quiz1")`,
+  ],
+  [
+    'dynamic-add-column-slush-type-mismatch',
+    'fun f(t :: Table<{ a :: String | ...Number }>, c :: String) -> Table<{ a :: String | ...Number }>:\n  t.add-column(c, [list: "x"])\nend\nf(table: a row: "p" end, "b")',
   ],
   [
     'duplicate-static-add-column',

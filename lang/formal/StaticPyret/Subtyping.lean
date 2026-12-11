@@ -7783,6 +7783,12 @@ def schemaAllColsTy (s : Schema) : Ty :=
   | .slush u => schemaSlushRetTy s u
   | .rvar _ => .top
 
+def schemaTailColsTy (s : Schema) : Ty :=
+  match s.tail with
+  | .closed => .bot
+  | .slush u => u
+  | .rvar _ => .top
+
 theorem sepTy_joinTyList {ΓK ΓR : List (List ColKey)} :
     ∀ {ts : List Ty}, SepTyList ΓK ΓR ts = true → SepTy ΓK ΓR (joinTyList ts) = true
   | [], _ => rfl
