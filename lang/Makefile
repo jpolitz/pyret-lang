@@ -364,10 +364,15 @@ $(TS_COMP_OUT)/js/pyret-parser.js: src/$(JSBASE)/pyret-grammar.bnf src/$(JSBASE)
 	$(NODE) lib/jglr/parser-generator.js src/$(JSBASE)/pyret-grammar.bnf $(TS_COMP_OUT)/js/pyret-grammar.js "../../../lib/jglr" "jglr/jglr" "pyret-base/js/pyret-parser"
 	$(NODE) $(TS_COMP_OUT)/js/pyret-grammar.js $(TS_COMP_OUT)/js/pyret-parser.js
 
+$(TS_COMP_OUT)/js/static-pyret-parser.js: src/js/static/static-pyret-grammar.bnf src/$(JSBASE)/pyret-tokenizer.js $(wildcard lib/jglr/*.js)
+	@$(call MKDIR,$(TS_COMP_OUT)/js)
+	$(NODE) lib/jglr/parser-generator.js src/js/static/static-pyret-grammar.bnf $(TS_COMP_OUT)/js/static-pyret-grammar.js "../../../lib/jglr" "jglr/jglr" "pyret-base/js/static-pyret-parser"
+	$(NODE) $(TS_COMP_OUT)/js/static-pyret-grammar.js $(TS_COMP_OUT)/js/static-pyret-parser.js
+
 $(TS_COMP_DIR)/node_modules/.bin/tsc:
 	npm --prefix $(TS_COMP_DIR) install --no-audit --no-fund
 
-$(TS_COMP_OUT)/pyret.js: $(TS_COMP_SRC) $(TS_COMP_DIR)/tsconfig.json $(TS_COMP_DIR)/node_modules/.bin/tsc $(TS_COMP_OUT)/js/pyret-parser.js
+$(TS_COMP_OUT)/pyret.js: $(TS_COMP_SRC) $(TS_COMP_DIR)/tsconfig.json $(TS_COMP_DIR)/node_modules/.bin/tsc $(TS_COMP_OUT)/js/pyret-parser.js $(TS_COMP_OUT)/js/static-pyret-parser.js
 	$(TS_COMP_DIR)/node_modules/.bin/tsc -p $(TS_COMP_DIR)
 
 

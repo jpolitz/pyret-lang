@@ -16,6 +16,7 @@ type Loc = SL.Loc;
 let errors: C.CompileError[] = [];
 let inCheckBlock = false;
 let curShared: A.Bind[] = [];
+let allowShadowBindings = false;
 let paramCurrentWhereEverywhere = false; // TODO: What does this mean? (used by ensureEmptyBlock)
 
 const reservedNames: Map<string, boolean> = new Map([
@@ -165,6 +166,7 @@ function ensureUniqueIds(bindings: A.Bind[]): void {
 // This function checks that the bindings within a block are either distinct
 // or explicitly shadowed -- even before scope-resolution has a chance to kick in
 function ensureUniqueBindings(bindings: A.Bind[]): void {
+  if (allowShadowBindings) return;
   const ad = new Map<string, Loc>();
   function help(bind: A.Bind): void {
     switch (bind.$name) {
@@ -1041,7 +1043,20 @@ class WellFormedVisitor extends DefaultIterVisitor {
   }
   aRecord(node: A.ARecord): boolean {
     ensureUniqueFields(node.fields.slice().reverse());
-    return true;
+    const kf: any[] = Array.isArray((node as any).keyFields) ? (node as any).keyFields : [];
+    const rt: any = (node as any).rowTail;
+    let ok = node.fields.every((f) => f.visit(this));
+    for (const k of kf) {
+      if (k && k.ann && typeof k.ann.visit === 'function') {
+        ok = k.ann.visit(this) && ok;
+      }
+    }
+    if (rt && rt.kind === 'slush' && rt.ty && typeof rt.ty.visit === 'function') {
+      ok = rt.ty.visit(this) && ok;
+    } else if (rt && rt.kind === 'row-var' && rt.ann && typeof rt.ann.visit === 'function') {
+      ok = rt.ann.visit(this) && ok;
+    }
+    return ok;
   }
 }
 
@@ -1409,18 +1424,24 @@ class TopLevelVisitor extends DefaultIterVisitor {
 
 const topLevelVisitor = new TopLevelVisitor();
 
-export function checkWellFormed(ast: A.Program): C.CompileResult<A.Program> {
+export function checkWellFormed(
+  ast: A.Program,
+  allowStaticContext: boolean = false,
+  allowShadow: boolean = false
+): C.CompileResult<A.Program> {
   curShared = [];
   errors = [];
   inCheckBlock = false;
-  // errors are accumulated with push (chronological); the Pyret original
-  // prepends and reverses, which yields the same final order.
+  allowShadowBindings = allowShadow;
+  if (!allowStaticContext && ast._use && A.isSConstImport(ast._use.mod) && ast._use.mod.mod === 'static-pyret') {
+    wfError([new ED.Text("Context 'static-pyret' requires Static Pyret mode (--static / -static)")], ast._use.l);
+  }
   const ans = (ast.visit(topLevelVisitor) && (errors.length === 0))
     ? C.ok(ast)
     : C.err(errors.slice());
-  // cleanup
   curShared = [];
   errors = [];
   inCheckBlock = false;
+  allowShadowBindings = false;
   return ans;
 }

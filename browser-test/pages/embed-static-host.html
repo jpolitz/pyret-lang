@@ -25,15 +25,14 @@
 <div id="container"></div>
 <script type="module">
   import { makeEmbedConfig } from "/pyret.js";
+  const selectedCompiler = new URLSearchParams(location.search).get("compiler") || "pyret";
   makeEmbedConfig({
     container: document.getElementById("container"),
     src: "/editor.embed.html",
-    // 'pyret' is the library's default and adds no query parameter.
-    compiler: new URLSearchParams(location.search).get("compiler") || "pyret",
-    // Same initial state the embed env resets to (envs/embed.js).
+    compiler: selectedCompiler,
     state: {
       definitionsAtLastRun: false,
-      editorContents: "use context starter2024\n\n",
+      editorContents: selectedCompiler === "static" ? "use context static-pyret\n\n" : "use context starter2024\n\n",
       replContents: "",
       interactionsSinceLastRun: [],
     },

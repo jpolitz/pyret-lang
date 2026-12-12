@@ -53,6 +53,8 @@ install-link: link-pyret
 
 build/web/editor.embed.html: src/web/editor.html .env.embed
 	node make-template.js $< .env.embed > $@
+build/web/editor.static.embed.html: src/web/editor.html .env.static.embed
+	node make-template.js $< .env.static.embed > $@
 build/web/editor.html: src/web/editor.html
 	cp $< $@
 
@@ -495,6 +497,24 @@ $(TS_CPOGZ): $(TS_CPOMAIN)
 
 .PHONY: web-ts
 web-ts: $(TS_CPOMAIN) $(TS_CPOGZ) $(TS_COMPILER_GZ)
+
+STATIC_PYRET_JS=build/static-pyret.js
+STATIC_PYRET_GZ=build/web/js/static-pyret.gz.js
+
+$(STATIC_PYRET_JS): src/scripts/make-static-pyret-entry.js src/web/js/cpo-static-main.js ts-libpyret $(wildcard pyret/build/ts-compiler/static/*.js) $(wildcard pyret/src/arr/static-trove/*.arr) pyret/src/js/static/static-runtime.js pyret/src/js/static/static-lezer-parser.js
+	@$(call MKDIR,build)
+	node src/scripts/make-static-pyret-entry.js build/static-pyret-entry.js
+	npx browserify -i fs -i child_process -i vm build/static-pyret-entry.js -s StaticPyretBundle -o $(STATIC_PYRET_JS)
+	node src/scripts/make-static-pyret-entry.js --wrap $(STATIC_PYRET_JS)
+
+$(STATIC_PYRET_GZ): $(STATIC_PYRET_JS)
+	@$(call MKDIR,build/web/js)
+	cp $(STATIC_PYRET_JS) build/web/js/static-pyret-bundle.js
+	npx uglifyjs --compress -o $(STATIC_PYRET_JS).min -- $(STATIC_PYRET_JS)
+	gzip -c -f $(STATIC_PYRET_JS).min > $(STATIC_PYRET_GZ)
+
+.PHONY: web-static
+web-static: $(STATIC_PYRET_GZ) build/web/editor.static.embed.html
 
 clean:
 	rm -rf build/

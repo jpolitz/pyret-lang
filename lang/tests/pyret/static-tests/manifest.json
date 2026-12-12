@@ -1,0 +1,444 @@
+{
+  "totalFiles": 108,
+  "counts": {
+    "unchanged": 36,
+    "adapted": 28,
+    "helper-module": 25,
+    "ported-js": 10,
+    "skipped": 9
+  },
+  "files": {
+    "data1.arr": {
+      "status": "helper-module",
+      "tag": "annotated-export-module"
+    },
+    "data2.arr": {
+      "status": "helper-module",
+      "tag": "annotated-export-module"
+    },
+    "defines-vars.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "exporter.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "modules/alias-x.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "modules/aliased-name-re-provided.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "modules/aliased-names-same-type.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "modules/double-rename.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "modules/import-data.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "modules/import-datatype-as-type-alias.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "modules/import-re-provided.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "modules/include-shadow-same.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "modules/provide-arrow-using-datatype.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "modules/provide-as-simple.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "modules/provide-data-star.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "modules/provide-data-with-provide-star.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "modules/provide-data.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "modules/provide-datatype-as-type-alias.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "modules/provide-provide-x.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "modules/provide-type-as-simple.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "modules/provide-x.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "modules/re-provide-data.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "modules/re-re-provide-data.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "modules/test-aliased-names-same-type.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "modules/test-double-rename.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "modules/test-import-arrow-using-datatype.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "modules/test-import-data-from-data-star.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "modules/test-import-re-provided-data.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "modules/test-import-re-re-provide-data.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "modules/test-provide-as-simple.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "modules/test-provide-data-with-provide-star.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "modules/test-provide-type-as-simple.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "node_modules/pyret-test-files/lib/nested-in-lib.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "node_modules/pyret-test-files/require-nested.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "node_modules/pyret-test-files/root-of-package.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "provide-modules.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "provider.arr": {
+      "status": "helper-module",
+      "tag": "annotated-export-module"
+    },
+    "reexports-vars.arr": {
+      "status": "helper-module",
+      "tag": "unchanged-export-module"
+    },
+    "test-adaptive-simpson.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-array.arr": {
+      "status": "adapted",
+      "tag": "static-type-and-container-annotations"
+    },
+    "test-bar-chart.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-binops.arr": {
+      "status": "adapted",
+      "tag": "static-type-errors-omitted"
+    },
+    "test-builtin-locator.arr": {
+      "status": "skipped",
+      "tag": "legacy-arr-compiler-internals"
+    },
+    "test-cases.arr": {
+      "status": "adapted",
+      "tag": "static-ref-mismatch-omitted"
+    },
+    "test-charts.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-compile-errors.arr": {
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
+    },
+    "test-compile-lib.arr": {
+      "status": "skipped",
+      "tag": "legacy-arr-compiler-internals"
+    },
+    "test-constants-scope.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-constants.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-constructors.arr": {
+      "status": "adapted",
+      "tag": "homogeneous-collection-makers"
+    },
+    "test-contracts.arr": {
+      "status": "skipped",
+      "tag": "dynamic-runtime-contracts"
+    },
+    "test-csv-table.arr": {
+      "status": "adapted",
+      "tag": "typed-load-table-columns"
+    },
+    "test-dup-names.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-each-loop.arr": {
+      "status": "skipped",
+      "tag": "legacy-js-ffi-helper"
+    },
+    "test-equality.arr": {
+      "status": "adapted",
+      "tag": "datatype-and-equals-annotations"
+    },
+    "test-error-rendering.arr": {
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
+    },
+    "test-errors.arr": {
+      "status": "adapted",
+      "tag": "static-compile-errors-omitted"
+    },
+    "test-examples.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-file-locators.arr": {
+      "status": "skipped",
+      "tag": "legacy-arr-compiler-internals"
+    },
+    "test-file.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-filesystem.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-flatness.arr": {
+      "status": "skipped",
+      "tag": "legacy-arr-compiler-internals"
+    },
+    "test-format.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-images.arr": {
+      "status": "adapted",
+      "tag": "static-arity-and-type-errors-omitted"
+    },
+    "test-import-variable-reexport.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-import-variable.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-import.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-include-block.arr": {
+      "status": "adapted",
+      "tag": "unbound-id-omitted"
+    },
+    "test-include.arr": {
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
+    },
+    "test-json.arr": {
+      "status": "adapted",
+      "tag": "untyped-native-and-container-annotations"
+    },
+    "test-letrec.arr": {
+      "status": "adapted",
+      "tag": "uninitialized-letrec-annotations"
+    },
+    "test-lists.arr": {
+      "status": "adapted",
+      "tag": "parametric-box-and-sort-annotations"
+    },
+    "test-match.arr": {
+      "status": "skipped",
+      "tag": "reflective-match-protocol"
+    },
+    "test-math.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-matrices.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-matrices2.arr": {
+      "status": "adapted",
+      "tag": "typed-matrix-maker-and-static-errors-omitted"
+    },
+    "test-module-syntax.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-modules.arr": {
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
+    },
+    "test-npm-import.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-numbers.arr": {
+      "status": "adapted",
+      "tag": "static-string-arg-errors-omitted"
+    },
+    "test-output.arr": {
+      "status": "adapted",
+      "tag": "container-type-annotations"
+    },
+    "test-parse-errors.arr": {
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
+    },
+    "test-parse.arr": {
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
+    },
+    "test-path.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-pause-schedule.arr": {
+      "status": "adapted",
+      "tag": "datatype-method-annotations"
+    },
+    "test-pprint.arr": {
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
+    },
+    "test-reactor.arr": {
+      "status": "adapted",
+      "tag": "parse-pyret-omitted"
+    },
+    "test-rec.arr": {
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
+    },
+    "test-record-concat.arr": {
+      "status": "skipped",
+      "tag": "reflective-record-concat"
+    },
+    "test-refined-refs.arr": {
+      "status": "skipped",
+      "tag": "dynamic-refinement-contracts"
+    },
+    "test-refs.arr": {
+      "status": "adapted",
+      "tag": "parametric-boxes-and-static-errors-omitted"
+    },
+    "test-repl.arr": {
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
+    },
+    "test-roughnum.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-rounding.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-s-exp.arr": {
+      "status": "adapted",
+      "tag": "sexp-param-unwrapping"
+    },
+    "test-sets.arr": {
+      "status": "adapted",
+      "tag": "set-maker-annotations"
+    },
+    "test-statistics.arr": {
+      "status": "adapted",
+      "tag": "static-type-errors-omitted"
+    },
+    "test-str-dict.arr": {
+      "status": "adapted",
+      "tag": "dict-and-var-type-annotations"
+    },
+    "test-string-dict.arr": {
+      "status": "adapted",
+      "tag": "dict-annotations-and-static-errors-omitted"
+    },
+    "test-strings.arr": {
+      "status": "adapted",
+      "tag": "static-type-and-arity-errors-omitted"
+    },
+    "test-tables.arr": {
+      "status": "adapted",
+      "tag": "table-schema-annotations-and-static-errors-omitted"
+    },
+    "test-tail-call.arr": {
+      "status": "adapted",
+      "tag": "static-arity-and-refinement-omitted"
+    },
+    "test-timing.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "test-tuple.arr": {
+      "status": "adapted",
+      "tag": "parse-pyret-and-static-errors-omitted"
+    },
+    "test-well-formed.arr": {
+      "status": "ported-js",
+      "tag": "ported-ts-compiler-suite"
+    },
+    "test-within.arr": {
+      "status": "adapted",
+      "tag": "parametric-box-and-symmetric-within-rel"
+    },
+    "use/test-essentials.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    },
+    "use/test-simple-use.arr": {
+      "status": "unchanged",
+      "tag": "upstream-body-unchanged"
+    }
+  }
+}

@@ -279,7 +279,9 @@ window.CPO = {
   documents : new Documents()
 };
 $(function() {
-  const CONTEXT_FOR_NEW_FILES = "use context starter2024\n";
+  const CONTEXT_FOR_NEW_FILES = window.CPO_COMPILER === "static"
+    ? "use context static-pyret\n"
+    : "use context starter2024\n";
   const CONTEXT_PREFIX = /^use context\s+/;
 
   function merge(obj, extension) {
@@ -1531,7 +1533,7 @@ $(function() {
   }
 
   function recordPrimaryFailure() {
-    if (primaryPyret === window.PYRET && !window.PYRET_GZIPPED && window.CPO_COMPILER !== "ts") {
+    if (primaryPyret === window.PYRET && !window.PYRET_GZIPPED && window.CPO_COMPILER !== "ts" && window.CPO_COMPILER !== "static") {
       localSettings.setItem(PYRET_FAILED_KEY, String(Date.now()));
     }
   }
@@ -1540,7 +1542,7 @@ $(function() {
   // `requirejs`; if neither exists after a script's "load" event, whatever
   // the network handed us was not Pyret (e.g. a filter's empty 200).
   function pyretActuallyLoaded() {
-    return !(typeof window.define === "undefined" && typeof window.requirejs === "undefined");
+    return Boolean(window.STATIC_PYRET_LOADED) || !(typeof window.define === "undefined" && typeof window.requirejs === "undefined");
   }
 
   var primaryPyret = window.PYRET;
@@ -1548,7 +1550,7 @@ $(function() {
   // No swapping in the gzipped (webview) configuration, where the two URLs
   // are fetched by different mechanisms, or in the ts flavor, where the
   // primary is the ts jarr but every fallback goes to the plain compiler.
-  if (!window.PYRET_GZIPPED && window.CPO_COMPILER !== "ts" && backupPyret && primaryFailedRecently()) {
+  if (!window.PYRET_GZIPPED && window.CPO_COMPILER !== "ts" && window.CPO_COMPILER !== "static" && backupPyret && primaryFailedRecently()) {
     console.log("Primary Pyret URL failed recently; loading from backup first");
     primaryPyret = process.env.PYRET_BACKUP;
     backupPyret = window.PYRET;

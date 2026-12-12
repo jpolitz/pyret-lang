@@ -53,7 +53,7 @@ export type EmbedConfig = {
   // parameter. 'ts' selects the TypeScript port of the compiler; omitting
   // it (or 'pyret') keeps the stock Pyret-hosted compiler. Self-hosted
   // builds have the ts artifacts when built via `npm run build:ts`.
-  compiler?: 'pyret' | 'ts',
+  compiler?: 'pyret' | 'ts' | 'static',
   options: {
     footerStyle?: 'hide' | 'normal',
     warnOnExit?: boolean,
@@ -138,7 +138,7 @@ export function makeEmbedConfig(config : EmbedConfig) : Promise<API> {
       state = {
         definitionsAtLastRun: false,
         interactionsSinceLastRun: [],
-        editorContents: "use context starter2024",
+        editorContents: mergedConfig.compiler === "static" ? "use context static-pyret" : "use context starter2024",
         replContents: ""
       };
     }

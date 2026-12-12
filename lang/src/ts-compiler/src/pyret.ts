@@ -11,6 +11,9 @@ import * as S from './server';
 import * as PP from './parse-pyret';
 import * as RED from './render-error-display';
 import { raise } from './shared';
+import { StaticTypeError } from './static/errors';
+import { hasStaticUseHeaderInSource } from './static/infer';
+import { buildStaticStandaloneFile, compileStaticCheckOnly, runStaticFileCli } from './static/runner';
 
 // this value is the limit of number of steps that could be inlined in case body
 export const defaultInlineCaseLimit = 5;
@@ -101,9 +104,16 @@ export async function main(args: string[]): Promise<number> {
       C.nextValDefault(C.Str, 'all-remote', undefined, C.once, 'How to handle url-file imports (all-remote, all-local, or local-if-present)')],
     ['pause-schedule',
       C.nextVal(C.Str, C.once, 'JS file computing initial GAS/RUNGAS for the runtime; its code is baked into the standalone')],
+    ['static',
+      C.flag(C.once, 'Compile and run in Static Pyret mode')],
   ]);
 
-  const paramsParsed = C.parseArgs(options, args);
+  const normalizedArgs = args.map((a) => {
+    if (a === '--static') return '-static';
+    if (a === '-c') return '--build';
+    return a;
+  });
+  const paramsParsed = C.parseArgs(options, normalizedArgs);
 
   if (C.isSuccess(paramsParsed)) {
     const r = paramsParsed.parsed;
@@ -121,6 +131,7 @@ export async function main(args: string[]): Promise<number> {
     void moduleDir;
     const inlineCaseBodyLimit = r.get('inline-case-body-limit');
     const typeCheck = r.has('type-check');
+    const staticMode = r.has('static');
     const tailCalls = !r.has('improper-tail-calls');
     const compiledDir = r.get('compiled-dir');
     const standaloneFile = r.get('standalone-file');
@@ -149,6 +160,24 @@ export async function main(args: string[]): Promise<number> {
       : urlFileModeStr === 'all-local' ? CS.allLocal
       : urlFileModeStr === 'local-if-present' ? CS.localIfPresent
       : raise('Unknown url-file-mode: ' + urlFileModeStr);
+    const hasExplicitUrlMode = normalizedArgs.some(
+      (a) =>
+        a === '--url-file-mode' ||
+        a === '-url-file-mode' ||
+        a.startsWith('--url-file-mode=') ||
+        a.startsWith('-url-file-mode=')
+    );
+    const staticCliBase = {
+      urlFileMode: (hasExplicitUrlMode ? urlFileModeStr : 'local-if-present') as 'all-remote' | 'all-local' | 'local-if-present',
+      compiledDir: r.has('compiled-dir') ? compiledDir : undefined,
+      compiledReadOnlyDirs: r.has('compiled-read-only-dir') ? r.get('compiled-read-only-dir') : undefined,
+      checks: r.has('checks') ? r.get('checks') : undefined,
+      checkAll: r.has('check-all'),
+      checkMode: !(r.has('no-check-mode') || r.has('library')),
+      checksFormat: checksFormat,
+      allowShadow: allowShadowed,
+      pauseSchedulePath: r.has('pause-schedule') ? r.get('pause-schedule') : undefined,
+    };
     if (r.has('checks') && r.has('no-check-mode') && !(r.get('checks') === 'none')) {
       printError("Can't use --checks " + r.get('checks') + ' with -no-check-mode\n');
       return failureCode;
@@ -156,8 +185,18 @@ export async function main(args: string[]): Promise<number> {
       printError("Can't use --checks " + r.get('checks') + ' with -check-all\n');
       return failureCode;
     } else if (r.has('run')) {
+      const targetFile = r.get('run');
       const runArgs = rest.length === 0 ? [] : rest.slice(1);
-      const result = await CLI.run(r.get('run'), {
+      if (staticMode) {
+        return await runStaticFileCli(targetFile, print, printError, {
+          ...staticCliBase,
+          cliArgs: [targetFile, ...runArgs],
+        });
+      }
+      if (fs.existsSync(targetFile) && hasStaticUseHeaderInSource(fs.readFileSync(targetFile, 'utf8'), targetFile)) {
+        throw new StaticTypeError("Module specifies 'static-pyret', which requires the -static (--static) compiler flag");
+      }
+      const result = await CLI.run(targetFile, {
         ...CS.defaultCompileOptions,
         standaloneFile: standaloneFile,
         displayProgress: displayProgress,
@@ -169,9 +208,17 @@ export async function main(args: string[]): Promise<number> {
       printError('Invalid extra arguments ' + C.stringListToRepr(rest) + '. Option may no longer be supported.\n');
       return failureCode;
     } else if (r.has('build-runnable')) {
+      const targetFile = r.get('build-runnable');
       const outfile = r.has('outfile')
         ? r.get('outfile')
-        : r.get('build-runnable') + '.jarr';
+        : targetFile + '.jarr';
+      if (staticMode) {
+        buildStaticStandaloneFile(targetFile, outfile, staticCliBase);
+        return successCode;
+      }
+      if (fs.existsSync(targetFile) && hasStaticUseHeaderInSource(fs.readFileSync(targetFile, 'utf8'), targetFile)) {
+        throw new StaticTypeError("Module specifies 'static-pyret', which requires the -static (--static) compiler flag");
+      }
       const compileOpts = CS.makeDefaultCompileOptions(thisPyretDir);
       await CLI.buildRunnableStandalone(
         r.get('build-runnable'),
@@ -217,7 +264,14 @@ export async function main(args: string[]): Promise<number> {
       printError('Use build-runnable instead of build-standalone\n');
       return failureCode;
     } else if (r.has('build')) {
-      const result = await CLI.compile(r.get('build'), {
+      const targetFile = r.get('build');
+      if (staticMode) {
+        return await compileStaticCheckOnly(targetFile, print, printError, staticCliBase);
+      }
+      if (fs.existsSync(targetFile) && hasStaticUseHeaderInSource(fs.readFileSync(targetFile, 'utf8'), targetFile)) {
+        throw new StaticTypeError("Module specifies 'static-pyret', which requires the -static (--static) compiler flag");
+      }
+      const result = await CLI.compile(targetFile, {
         ...CS.defaultCompileOptions,
         checks: checks,
         typeCheck: typeCheck,

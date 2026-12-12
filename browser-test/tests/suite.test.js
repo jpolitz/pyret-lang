@@ -17,6 +17,8 @@ const { runSpec, specTimeout } = require("../shared/dispatch");
 const { warmUp } = require("../shared/cpo-assertions");
 
 const ENV = process.env.PYRET_ENV;
+const COMPILER = process.env.PYRET_COMPILER || "pyret";
+const DYNAMIC_CONTRACT_SUITES = new Set(["errors", "images", "charts"]);
 // A suite is a string naming a browser-test/cpo/test/*.js file (or a relative
 // path to a harness-local module exporting specs()), an { source, env } object
 // scoping that spec source to one env, or a function that registers its own
@@ -41,6 +43,7 @@ const SUITES = {
   "folding": require("./folding"),
   "effective-ids": require("./effective-ids"),
   "fs-rpc-failures": require("./fs-rpc-failures"),
+  "static-pyret": require("./static-pyret"),
 };
 
 if (!ENV || !["cpo", "embed", "embed-static", "vscode", "vscode-ovsx"].includes(ENV)) {
@@ -120,6 +123,12 @@ before(async () => {
   if (gotCompiler !== wantCompiler) {
     throw new Error("expected the " + wantCompiler + " compiler flavor, but the editor loaded " + gotCompiler);
   }
+  if (wantCompiler === "static") {
+    const hasStatic = await page.eval("typeof window.StaticPyretBundle !== 'undefined'");
+    if (!hasStatic) {
+      throw new Error("the static compiler flavor was requested, but StaticPyretBundle is not loaded");
+    }
+  }
   if (wantCompiler === "ts") {
     // CPO_COMPILER only records the request; the proof the TS backend is
     // really in play is its browser bundle (the PyretTSCompiler global that
@@ -142,13 +151,19 @@ for (const suite of chosen) {
   const entry = SUITES[suite];
   describe(suite, () => {
     if (typeof entry === "function") {
+      if (suite === "static-pyret" && COMPILER !== "static") {
+        test("static-pyret suite", { skip: "runs only with --compiler=static" }, () => {});
+        return;
+      }
       entry(() => session);
       return;
     }
     const source = typeof entry === "string" ? entry : entry.source;
     const skip = typeof entry === "object" && entry.env && entry.env !== ENV
       ? "runs only in the " + entry.env + " env"
-      : false;
+      : COMPILER === "static" && DYNAMIC_CONTRACT_SUITES.has(suite)
+        ? "dynamic runtime contract suite"
+        : false;
     for (const s of loadSpecs(source)) {
       test(s.name || s.program, { timeout: specTimeout(s), skip }, async () => {
         await runSpec(session.page, s);
