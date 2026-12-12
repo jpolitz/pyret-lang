@@ -8063,6 +8063,7 @@ function inferProgramWithSessionAttempt(
         'row-n': 1,
         'add-row': 1,
         'stack': 1,
+        'adjoin': 1,
         'drop': 1,
         'rename-column': 2,
         'select-columns': 1,
@@ -8367,6 +8368,57 @@ function inferProgramWithSessionAttempt(
         throw new StaticTypeError(`Table.${field} expects 1 argument, got ${callArgs.length}`, loc);
       }
       const listAdtId = ensureListAdtId(loc);
+      const nsCol = normalizeISchema(tblTy.schema);
+      const unwCol = unwrapParens(callArgs[0]);
+      if (
+        A.isSStr(unwCol) &&
+        nsCol.tail.tag === 'slush' &&
+        nsCol.entries.length > 0 &&
+        nsCol.entries.every((e) => derefKey(e.key).tag === 'klit') &&
+        lookupISchemaEntry(nsCol, iklit(unwCol.s)) === undefined
+      ) {
+        const tailTy = nsCol.tail.ty;
+        let curIr: IExpr = tblIr;
+        let curTy: ITy = tblTy;
+        for (let i = 0; i < nsCol.entries.length; i++) {
+          const dk = derefKey(nsCol.entries[i].key);
+          if (dk.tag !== 'klit') continue;
+          const nextTy = ityTable({ entries: nsCol.entries.slice(i + 1), tail: nsCol.tail, ordered: nsCol.ordered });
+          curIr = {
+            tag: 'itable_drop',
+            tbl: curIr,
+            tblTy: curTy,
+            col: { tag: 'ilit', lit: { tag: 'str', val: dk.name }, ty: tySingStr(colKeyLit(dk.name)), loc },
+            colTy: itySingStr(iklit(dk.name)),
+            resTy: nextTy,
+            loc,
+          };
+          curTy = nextTy;
+        }
+        const narrowResTy = makeAdtITy(listAdtId, [tailTy]);
+        return {
+          iexpr: {
+            tag: 'itable_helper',
+            op: {
+              kind: 'tbl-extract-col',
+              tbl: curIr,
+              tblTy: curTy,
+              col: {
+                tag: 'iascribe',
+                expr: { tag: 'ilit', lit: { tag: 'str', val: unwCol.s }, ty: tySingStr(colKeyLit(unwCol.s)), loc: unwCol.l },
+                targetTy: ityStr,
+                loc,
+              },
+              colArgTy: ityStr,
+              elemTy: tailTy,
+              listAdtId,
+            },
+            resTy: narrowResTy,
+            loc,
+          },
+          ty: narrowResTy,
+        };
+      }
       const spec = inferTableColLookupSpec(loc, ns, callArgs[0], ctx, scope, level, `Table.${field}`);
       const effTblTy = spec.isSlushFallback
         ? ityTable({ entries: [], tail: { tag: 'slush', ty: spec.cellTy }, ordered: false })
@@ -8765,6 +8817,58 @@ function inferProgramWithSessionAttempt(
           keepEntries
         ),
         ty: addColResTy,
+      };
+    }
+
+    if (field === 'adjoin') {
+      if (callArgs.length !== 1) {
+        throw new StaticTypeError(`Table.adjoin expects 1 argument, got ${callArgs.length}`, loc);
+      }
+      const { iexpr: t2Ir, ty: t2RawTy } = inferExpr(callArgs[0], ctx, scope, level);
+      const t2Ty = deref(t2RawTy);
+      if (t2Ty.tag !== 'table') {
+        throw new StaticTypeError('Table.adjoin expects a Table argument', callArgs[0].l);
+      }
+      const ns1 = normalizeISchema(tblTy.schema);
+      const ns2 = normalizeISchema(t2Ty.schema);
+      if (ns2.tail.tag === 'closed' && ns1.tail.tag !== 'slush') {
+        for (const e2 of ns2.entries) {
+          requireKeyApartFromSchema(e2.key, ns1, callArgs[0].l);
+        }
+        const resTy = ityTable({
+          entries: [...ns1.entries, ...ns2.entries],
+          tail: ns1.tail,
+          ordered: ns1.ordered && ns2.ordered,
+        });
+        return {
+          iexpr: { tag: 'itable_hconcat', t1: tblIr, t1Ty: tblTy, t2: t2Ir, t2Ty, resTy, loc },
+          ty: resTy,
+        };
+      }
+      const tailOk = (t: ISchema['tail']): boolean => t.tag === 'closed' || t.tag === 'slush';
+      if (!tailOk(ns1.tail) || !tailOk(ns2.tail)) {
+        throw new StaticTypeError('Table.adjoin requires tables with closed or slush schemas', loc);
+      }
+      const joinTy = joinInferTypes(
+        ns1.tail.tag === 'slush' ? ns1.tail.ty : ityBot,
+        schemaJoinAllCols(ns2, loc),
+        loc
+      );
+      const slushTblTy = ityTable({ entries: [], tail: { tag: 'slush', ty: joinTy }, ordered: false });
+      const resTy = ityTable({ entries: ns1.entries, tail: { tag: 'slush', ty: joinTy }, ordered: false });
+      return {
+        iexpr: {
+          tag: 'itable_hconcat',
+          t1: tblIr,
+          t1Ty: tblTy,
+          t2: t2Ir,
+          t2Ty: slushTblTy,
+          resTy,
+          slushJoinTy: joinTy,
+          slushKeepEntries: true,
+          loc,
+        },
+        ty: resTy,
       };
     }
 
