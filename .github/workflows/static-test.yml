@@ -1,0 +1,97 @@
+name: Static Pyret
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  EMSDK_VERSION: 7.0.3
+
+jobs:
+  proofs:
+    name: Lean proofs
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    defaults:
+      run:
+        working-directory: ./lang
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: install elan
+      run: |
+        curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+        echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+    - uses: actions/cache@v4
+      with:
+        path: lang/formal/.lake
+        key: static-lake-${{ hashFiles('lang/formal/lean-toolchain', 'lang/formal/lake-manifest.json', 'lang/formal/**/*.lean') }}
+        restore-keys: static-lake-
+
+    - name: build proofs
+      run: make static-proofs
+
+  test:
+    name: Static Pyret tests
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    defaults:
+      run:
+        working-directory: ./lang
+
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+
+    - name: install elan
+      run: |
+        curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+        echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+    - uses: mymindstorm/setup-emsdk@v14
+      with:
+        version: ${{ env.EMSDK_VERSION }}
+
+    - name: keep node ahead of emsdk on PATH
+      run: echo "$(dirname "$(command -v node)")" >> "$GITHUB_PATH"
+
+    - uses: actions/cache@v4
+      with:
+        path: lang/formal/.lake
+        key: static-lake-${{ hashFiles('lang/formal/lean-toolchain', 'lang/formal/lake-manifest.json', 'lang/formal/**/*.lean') }}
+        restore-keys: static-lake-
+
+    - uses: actions/cache@v4
+      with:
+        path: lang/formal/wasm/lean-runtime
+        key: static-lean-wasm-runtime-${{ env.EMSDK_VERSION }}-${{ hashFiles('lang/formal/lean-toolchain', 'lang/formal/wasm/build-lean-runtime.sh', 'lang/formal/wasm/lean-runtime-emscripten.patch') }}
+
+    - name: install
+      run: make install
+
+    - name: build
+      run: make static
+
+    - name: run tests
+      run: make static-test
+
+    - name: run ported suite
+      run: make static-suite-test
+
+    - name: install browser
+      working-directory: ./browser-test
+      run: |
+        npm ci
+        npx playwright install --with-deps chromium
+
+    - name: run browser tests
+      run: make static-browser-test

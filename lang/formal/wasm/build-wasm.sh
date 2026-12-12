@@ -2,16 +2,20 @@
 set -euo pipefail
 
 FORMAL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CACHE_DIR="${LEAN_WASM_CACHE:-/home/exedev/.cache/lean4-wasm-v4.36.0}"
-EMSDK_ENV="${EMSDK_ENV_PATH:-/home/exedev/.cache/emsdk/emsdk_env.sh}"
+CACHE_DIR="${LEAN_WASM_CACHE:-$FORMAL_DIR/wasm/lean-runtime}"
 OUT_DIR="${FORMAL_DIR}/wasm/dist"
 
-if [ -f "$EMSDK_ENV" ]; then
-  source "$EMSDK_ENV" >/dev/null 2>&1
-fi
+for tool in lake emcc em++; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "build-wasm.sh: '$tool' not found on PATH" >&2
+    exit 1
+  fi
+done
+
+LEAN_WASM_CACHE="$CACHE_DIR" "$FORMAL_DIR/wasm/build-lean-runtime.sh"
 
 cd "$FORMAL_DIR"
-~/.elan/bin/lake build
+lake build
 
 mkdir -p "$OUT_DIR" "$FORMAL_DIR/.lake/build/wasm_obj"
 rm -rf "$FORMAL_DIR/.lake/build/wasm_obj"/*

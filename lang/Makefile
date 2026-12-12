@@ -357,7 +357,7 @@ no-diff-standalone: phaseB phaseC
 TS_COMP_DIR      = src/ts-compiler
 TS_COMP_OUT      = build/ts-compiler
 TS_PYRET         = $(NODE) $(TS_COMP_OUT)/pyret.js
-TS_COMP_SRC      = $(wildcard $(TS_COMP_DIR)/src/*.ts) $(wildcard $(TS_COMP_DIR)/src/*/*.ts)
+TS_COMP_SRC      = $(wildcard $(TS_COMP_DIR)/src/*.ts) $(wildcard $(TS_COMP_DIR)/src/*/*.ts) $(wildcard $(TS_COMP_DIR)/src/*/*/*.ts)
 
 $(TS_COMP_OUT)/js/pyret-parser.js: src/$(JSBASE)/pyret-grammar.bnf src/$(JSBASE)/pyret-tokenizer.js $(wildcard lib/jglr/*.js)
 	@$(call MKDIR,$(TS_COMP_OUT)/js)
@@ -384,6 +384,7 @@ $(TS_COMP_DIR)/node_modules/.bin/tsc:
 
 $(TS_COMP_OUT)/pyret.js: $(TS_COMP_SRC) $(TS_COMP_DIR)/tsconfig.json $(TS_COMP_DIR)/node_modules/.bin/tsc $(TS_COMP_OUT)/js/pyret-parser.js $(TS_COMP_OUT)/js/static-pyret-parser.js $(TS_COMP_OUT)/js/static-lezer-parser.js
 	$(TS_COMP_DIR)/node_modules/.bin/tsc -p $(TS_COMP_DIR)
+	$(TS_COMP_DIR)/node_modules/.bin/tsc $(TS_COMP_DIR)/src/static/ffi.ts --declaration --emitDeclarationOnly --outDir $(TS_COMP_OUT)/static
 
 
 # Runtime/support files for the TS compiler's output dir (mirrors PHASEA_ALL_DEPS)
@@ -808,3 +809,74 @@ pause-schedule-clean:
 	$(call RM,tests/pyret/main2-ps-alternate.jarr)
 	$(call RM,tests/pyret/main2-ps-sawtooth.jarr)
 	$(call RM,tests/pyret/main2-ps-ts-rand-small.jarr)
+
+# ============================================================
+# Static Pyret
+# ============================================================
+
+STATIC_FORMAL    = formal
+STATIC_SP_CLI    = $(STATIC_FORMAL)/.lake/build/bin/sp-cli
+STATIC_WASM      = $(STATIC_FORMAL)/wasm/dist/checker.js
+STATIC_LEAN_SRC  = $(wildcard $(STATIC_FORMAL)/*.lean) $(wildcard $(STATIC_FORMAL)/StaticPyret/*.lean) $(STATIC_FORMAL)/lean-toolchain $(STATIC_FORMAL)/lake-manifest.json
+STATIC_WASM_SRC  = $(STATIC_FORMAL)/wasm/entry.c $(STATIC_FORMAL)/wasm/build-wasm.sh $(STATIC_FORMAL)/wasm/build-lean-runtime.sh
+STATIC_BROWSER   = build/static-browser/static-pyret-browser.js
+STATIC_TESTS     = phase1 phase2 phase3 phase4 phase5 phase6 phase7-modules-dag phase8-codegen-pause phase9-starter-files phase10-ui-familiarity phase11-ported-compiler-suites phase12-io-and-loader
+STATIC_BROWSER_TESTS = phase1 phase2 phase3 phase4
+
+$(STATIC_SP_CLI): $(STATIC_LEAN_SRC)
+	cd $(STATIC_FORMAL) && lake build
+	@touch $@
+
+$(STATIC_WASM): $(STATIC_LEAN_SRC) $(STATIC_WASM_SRC)
+	$(STATIC_FORMAL)/wasm/build-wasm.sh
+
+$(STATIC_BROWSER): $(TS_COMP_OUT)/pyret.js $(STATIC_WASM) src/static-web/build-browser.js src/static-web/index.html $(wildcard src/arr/static-trove/*.arr) src/js/static/static-runtime.js
+	$(NODE) src/static-web/build-browser.js
+
+.PHONY : static-checker
+static-checker: $(STATIC_SP_CLI)
+
+.PHONY : static-proofs
+static-proofs: $(STATIC_SP_CLI)
+	@if grep -nE '\bsorry\b|\badmit\b|^axiom\b|native_decide' $(STATIC_FORMAL)/*.lean $(STATIC_FORMAL)/StaticPyret/*.lean; then exit 1; fi
+
+.PHONY : static-wasm
+static-wasm: $(STATIC_WASM)
+
+.PHONY : static
+static: ts-compiler static-checker static-wasm
+
+.PHONY : static-test
+static-test: static
+	set -e; for t in $(STATIC_TESTS); do \
+	  echo "== $$t"; \
+	  $(NODE) tests/static-v2/$$t-test.js; \
+	done
+
+.PHONY : static-suite-test
+static-suite-test: static
+	$(NODE) tests/pyret/run-static-v2-suite.js
+
+.PHONY : static-browser
+static-browser: $(STATIC_BROWSER)
+
+.PHONY : static-browser-test
+static-browser-test: static-browser
+	set -e; for t in $(STATIC_BROWSER_TESTS); do \
+	  echo "== $$t-browser"; \
+	  $(NODE) tests/static-v2/$$t-browser-test.js; \
+	done
+
+.PHONY : static-test-full
+static-test-full: static-proofs static-test static-suite-test static-browser-test
+
+.PHONY : static-clean
+static-clean:
+	$(call RMDIR,$(STATIC_FORMAL)/.lake)
+	$(call RMDIR,$(STATIC_FORMAL)/wasm/dist)
+	$(call RMDIR,build/static-browser)
+	$(call RMDIR,src/js/static/lezer/node_modules)
+
+.PHONY : static-distclean
+static-distclean: static-clean
+	$(call RMDIR,$(STATIC_FORMAL)/wasm/lean-runtime)

@@ -85,5 +85,5 @@ tests/jsnums-test/oracle/.freeze-stamp
 tests/jsnums-test/oracle/disagreements.md
 formal/.lake/
 formal/wasm/dist/
-compiled-static/
+formal/wasm/lean-runtime/
 build/static-browser/

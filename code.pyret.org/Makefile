@@ -501,7 +501,13 @@ web-ts: $(TS_CPOMAIN) $(TS_CPOGZ) $(TS_COMPILER_GZ)
 STATIC_PYRET_JS=build/static-pyret.js
 STATIC_PYRET_GZ=build/web/js/static-pyret.gz.js
 
-$(STATIC_PYRET_JS): src/scripts/make-static-pyret-entry.js src/web/js/cpo-static-main.js ts-libpyret $(wildcard pyret/build/ts-compiler/static/*.js) $(wildcard pyret/src/arr/static-trove/*.arr) pyret/src/js/static/static-runtime.js
+STATIC_CHECKER=pyret/formal/wasm/dist/checker.js
+
+.PHONY: static-checker
+static-checker:
+	$(MAKE) static-wasm -C pyret/
+
+$(STATIC_PYRET_JS): src/scripts/make-static-pyret-entry.js src/web/js/cpo-static-main.js $(wildcard pyret/build/ts-compiler/static/*.js) $(wildcard pyret/build/ts-compiler/static/trove/*.js) $(wildcard pyret/build/ts-compiler/js/static-*.js) $(wildcard pyret/src/arr/static-trove/*.arr) pyret/src/js/static/static-runtime.js $(wildcard $(STATIC_CHECKER)) | ts-libpyret static-checker
 	@$(call MKDIR,build)
 	node src/scripts/make-static-pyret-entry.js build/static-pyret-entry.js
 	npx browserify -i fs -i child_process -i vm build/static-pyret-entry.js -s StaticPyretBundle -o $(STATIC_PYRET_JS)
