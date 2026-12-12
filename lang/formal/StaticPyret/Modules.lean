@@ -176,6 +176,7 @@ theorem hasType_envExt {Δ Δ' : Adts} {D D' : Defs} {ST : StoreTy} :
   case t_rowLit1_slush => intro _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowLit1_slush h1 ih1 ih2
   case t_rowGet_static => intro _ _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_rowGet_static h1 h2 ih1 ih2
   case t_rowGet_slush => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_rowGet_slush ih1 ih2
+  case t_rowGet_slush_apart => intro _ _ _ _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowGet_slush_apart h1 ih1 ih2
   case t_rowHas => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_rowHas ih1 ih2
   case t_rowColCount => intro _ _ _ _ _ _ _ ih; exact .t_rowColCount ih
   case t_rowColNameN => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_rowColNameN ih1 ih2
@@ -189,6 +190,7 @@ theorem hasType_envExt {Δ Δ' : Adts} {D D' : Defs} {ST : StoreTy} :
   case t_tableRowN => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tableRowN ih1 ih2
   case t_tableCell_static => intro _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ _ ih1 ih2 ih3; exact .t_tableCell_static h1 h2 ih1 ih2 ih3
   case t_tableCell_slush => intro _ _ _ _ _ _ _ _ _ _ _ ih1 ih2 ih3; exact .t_tableCell_slush ih1 ih2 ih3
+  case t_tableCell_slush_apart => intro _ _ _ _ _ _ _ _ _ _ _ h1 _ _ _ ih1 ih2 ih3; exact .t_tableCell_slush_apart h1 ih1 ih2 ih3
   case t_tableCellIndex => intro _ _ _ _ _ _ _ _ _ _ _ ih1 ih2 ih3; exact .t_tableCellIndex ih1 ih2 ih3
   case t_tableRow => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tableRow ih1 ih2
   case t_tableEmpty => intro _ _ _ _ _ _ _ ih; exact .t_tableEmpty ih
@@ -351,6 +353,7 @@ theorem hasType_sameDefTys {Δ : Adts} {D1 D2 : Defs} {ST : StoreTy}
   case t_rowLit1_slush => intro _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowLit1_slush h1 ih1 ih2
   case t_rowGet_static => intro _ _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_rowGet_static h1 h2 ih1 ih2
   case t_rowGet_slush => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_rowGet_slush ih1 ih2
+  case t_rowGet_slush_apart => intro _ _ _ _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowGet_slush_apart h1 ih1 ih2
   case t_rowHas => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_rowHas ih1 ih2
   case t_rowColCount => intro _ _ _ _ _ _ _ ih; exact .t_rowColCount ih
   case t_rowColNameN => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_rowColNameN ih1 ih2
@@ -364,6 +367,7 @@ theorem hasType_sameDefTys {Δ : Adts} {D1 D2 : Defs} {ST : StoreTy}
   case t_tableRowN => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tableRowN ih1 ih2
   case t_tableCell_static => intro _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ _ ih1 ih2 ih3; exact .t_tableCell_static h1 h2 ih1 ih2 ih3
   case t_tableCell_slush => intro _ _ _ _ _ _ _ _ _ _ _ ih1 ih2 ih3; exact .t_tableCell_slush ih1 ih2 ih3
+  case t_tableCell_slush_apart => intro _ _ _ _ _ _ _ _ _ _ _ h1 _ _ _ ih1 ih2 ih3; exact .t_tableCell_slush_apart h1 ih1 ih2 ih3
   case t_tableCellIndex => intro _ _ _ _ _ _ _ _ _ _ _ ih1 ih2 ih3; exact .t_tableCellIndex ih1 ih2 ih3
   case t_tableRow => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tableRow ih1 ih2
   case t_tableEmpty => intro _ _ _ _ _ _ _ ih; exact .t_tableEmpty ih

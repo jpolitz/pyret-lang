@@ -316,11 +316,14 @@ def synthExpr (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)
       match (match colTy with | .singStr k => lookupColKey s.entries k | _ => none) with
       | some t => .ok t
       | none =>
-        if subCheck subCheckFuel colTy .str then
-          match s.tail with
-          | .slush u => .ok (schemaSlushRetTy s u)
-          | _ => .error "row-get dynamic lookup requires slush row"
-        else .error "row-get column must be string"
+        match slushApartTy ΓK ΓR colTy s with
+        | some u => .ok u
+        | none =>
+          if subCheck subCheckFuel colTy .str then
+            match s.tail with
+            | .slush u => .ok (schemaSlushRetTy s u)
+            | _ => .error "row-get dynamic lookup requires slush row"
+          else .error "row-get column must be string"
     | _ => .error "row-get on non-row"
   | .rowHas row col => do
     let rowTy ← synthExpr Δ D tvars ΓK ΓR Γ row
@@ -400,11 +403,14 @@ def synthExpr (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)
         match (match colTy with | .singStr k => lookupColKey s.entries k | _ => none) with
         | some t => .ok t
         | none =>
-          if subCheck subCheckFuel colTy .str then
-            match s.tail with
-            | .slush u => .ok (schemaSlushRetTy s u)
-            | _ => .error "table-cell dynamic lookup requires slush table"
-          else .error "table-cell column must be string"
+          match slushApartTy ΓK ΓR colTy s with
+          | some u => .ok u
+          | none =>
+            if subCheck subCheckFuel colTy .str then
+              match s.tail with
+              | .slush u => .ok (schemaSlushRetTy s u)
+              | _ => .error "table-cell dynamic lookup requires slush table"
+            else .error "table-cell column must be string"
       else .error "table-cell row index must be num"
     | _ => .error "table-cell on non-table"
   | .tableCellIndex tbl rowIdx colIdx => do
@@ -2290,6 +2296,28 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
           | closed => rw [htl] at hsrest; cases hsrest
           | rvar _ => rw [htl] at hsrest; cases hsrest
         · cases hsrest
+      have hapart_case :
+          (match slushApartTy ΓK ΓR colTy s with
+            | some u => Except.ok u
+            | none =>
+              if subCheck subCheckFuel colTy .str then
+                match s.tail with | .slush u => Except.ok (schemaSlushRetTy s u) | _ => Except.error "row-get dynamic lookup requires slush row"
+              else Except.error "row-get column must be string") = Except.ok T →
+          HasType Δ D [] tvars ΓK ΓR Γ (.rowGet row col) T ∧ SepTy ΓK ΓR T = true := by
+        intro hr
+        cases hapt : slushApartTy ΓK ΓR colTy s with
+        | none => simp only [hapt] at hr; exact hslush_case hr
+        | some u =>
+          simp only [hapt] at hr
+          cases hr
+          obtain ⟨k, hcT, htl, hapk⟩ := slushApartTy_some hapt
+          subst hcT
+          rcases s with ⟨es, tl, ord⟩
+          simp only [Schema.tail] at htl
+          subst htl
+          have hsepU : SepTy ΓK ΓR T = true := by
+            simp only [SepTy, SepSchema, SepRowTail, Bool.and_eq_true] at hsepRow; exact hsepRow.1.2.1
+          exact ⟨.t_rowGet_slush_apart hapk htRow htCol, hsepU⟩
       cases colTy with
       | singStr k =>
         cases hlk : lookupColKey s.entries k with
@@ -2298,8 +2326,8 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
           exact ⟨.t_rowGet_static hsepRow hlk htRow htCol, sepTy_of_lookupColKey hkf hlk⟩
         | none =>
           simp only [hlk] at hrest2
-          exact hslush_case hrest2
-      | _ => exact hslush_case hrest2
+          exact hapart_case hrest2
+      | _ => exact hapart_case hrest2
     | _ => cases hrest2
   | _, _, _, _, .rowHas row col, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr at h
@@ -2497,14 +2525,36 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
             | closed => rw [htl] at hsrest; cases hsrest
             | rvar _ => rw [htl] at hsrest; cases hsrest
           · cases hsrest
+        have hapart_case :
+            (match slushApartTy ΓK ΓR colTy s with
+              | some u => Except.ok u
+              | none =>
+                if subCheck subCheckFuel colTy .str then
+                  match s.tail with | .slush u => Except.ok (schemaSlushRetTy s u) | _ => Except.error "table-cell dynamic lookup requires slush table"
+                else Except.error "table-cell column must be string") = Except.ok T →
+            HasType Δ D [] tvars ΓK ΓR Γ (.tableCell tbl rowIdx col) T ∧ SepTy ΓK ΓR T = true := by
+          intro hr
+          cases hapt : slushApartTy ΓK ΓR colTy s with
+          | none => simp only [hapt] at hr; exact hslush_case hr
+          | some u =>
+            simp only [hapt] at hr
+            cases hr
+            obtain ⟨k, hcT, htl, hapk⟩ := slushApartTy_some hapt
+            subst hcT
+            rcases s with ⟨es, tl, ord⟩
+            simp only [Schema.tail] at htl
+            subst htl
+            have hsepU : SepTy ΓK ΓR T = true := by
+              simp only [SepTy, SepSchema, SepRowTail, Bool.and_eq_true] at hsepTbl; exact hsepTbl.1.2.1
+            exact ⟨.t_tableCell_slush_apart hapk htTbl htRIdx' htCol, hsepU⟩
         cases colTy with
         | singStr k =>
           cases hlk : lookupColKey s.entries k with
           | some t =>
             simp [hlk] at hrest3; cases hrest3
             exact ⟨.t_tableCell_static hsepTbl hlk htTbl htRIdx' htCol, sepTy_of_lookupColKey hkf hlk⟩
-          | none => simp only [hlk] at hrest3; exact hslush_case hrest3
-        | _ => exact hslush_case hrest3
+          | none => simp only [hlk] at hrest3; exact hapart_case hrest3
+        | _ => exact hapart_case hrest3
       · cases hrest3
     | _ => cases hrest3
   | tvars, ΓK, ΓR, Γ, .tableCellIndex tbl rowIdx colIdx, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by

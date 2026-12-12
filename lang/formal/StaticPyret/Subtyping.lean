@@ -7789,6 +7789,32 @@ def schemaTailColsTy (s : Schema) : Ty :=
   | .slush u => u
   | .rvar _ => .top
 
+def slushApartTy (ΓK ΓR : List (List ColKey)) (colTy : Ty) (s : Schema) : Option Ty :=
+  match colTy with
+  | .singStr k =>
+    match s.tail with
+    | .slush u => if KeyApartFromSchema ΓK ΓR k (.mk s.entries .closed false) then some u else none
+    | _ => none
+  | _ => none
+
+theorem slushApartTy_some {ΓK ΓR : List (List ColKey)} {colTy : Ty} {s : Schema} {u : Ty}
+    (h : slushApartTy ΓK ΓR colTy s = some u) :
+    ∃ k, colTy = .singStr k ∧ s.tail = .slush u ∧
+      KeyApartFromSchema ΓK ΓR k (.mk s.entries .closed false) = true := by
+  cases colTy with
+  | singStr k =>
+    cases htl : s.tail with
+    | slush u' =>
+      simp only [slushApartTy, htl] at h
+      split at h
+      · rename_i hk
+        cases h
+        exact ⟨k, rfl, rfl, hk⟩
+      · cases h
+    | closed => simp [slushApartTy, htl] at h
+    | rvar _ => simp [slushApartTy, htl] at h
+  | _ => simp [slushApartTy] at h
+
 theorem sepTy_joinTyList {ΓK ΓR : List (List ColKey)} :
     ∀ {ts : List Ty}, SepTyList ΓK ΓR ts = true → SepTy ΓK ΓR (joinTyList ts) = true
   | [], _ => rfl

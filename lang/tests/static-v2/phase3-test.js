@@ -169,6 +169,18 @@ const POSITIVE_CASES = [
     'g = table: email :: String, pid :: String, q1 :: Number, q2 :: Number\n  row: "a@x", "A1", 1, 2\n  row: "b@x", "A2", 4, 5\nend\nfun scale-all(t :: Table<{ | ...Number }>, k :: Number) -> Table<{ | ...Number }>:\n  for fold(acc from t, c from t.column-names()):\n    acc.transform-column(c, lam(x): x * k end)\n  end\nend\nids = g.select-columns([list: "email", "pid"])\nscores = g.drop("email").drop("pid")\nids.adjoin(table: z row: 1 end)',
   ],
   [
+    'row-get-literal-in-slush-tail-narrows',
+    'g = table: email :: String, pid :: String, q1 :: Number, q2 :: Number\n  row: "a@x", "A1", 3, 2\n  row: "b@x", "A2", 1, 5\nend\nfun scale-all(t :: Table<{ | ...Number }>, k :: Number) -> Table<{ | ...Number }>:\n  for fold(acc from t, c from t.column-names()):\n    acc.transform-column(c, lam(x): x * k end)\n  end\nend\nscaled = g.select-columns([list: "email", "pid"]).adjoin(scale-all(g.drop("email").drop("pid"), 2))\nfun total(r :: Row<{ email :: String, pid :: String | ...Number }>) -> Number:\n  r["q1"] + r["q2"]\nend\n{total(scaled.row-n(1)); string-length(scaled.row-n(0)["email"])}',
+  ],
+  [
+    'table-slush-tail-literal-filter-order-extract-reduce',
+    'g = table: email :: String, pid :: String, q1 :: Number, q2 :: Number\n  row: "a@x", "A1", 3, 2\n  row: "b@x", "A2", 1, 5\nend\nfun scale-all(t :: Table<{ | ...Number }>, k :: Number) -> Table<{ | ...Number }>:\n  for fold(acc from t, c from t.column-names()):\n    acc.transform-column(c, lam(x): x * k end)\n  end\nend\nscaled = g.select-columns([list: "email", "pid"]).adjoin(scale-all(g.drop("email").drop("pid"), 2))\n{scaled.filter-by("q1", lam(n): n > 3 end).column("email"); scaled.order-by("q1", true).column("email"); (order scaled: q2 descending end).column("pid"); (extract q2 from scaled end).map(lam(n): n + 1 end); scaled.reduce("q1", running-sum)}',
+  ],
+  [
+    'row-dyn-err-literal-missing-from-slush-tail',
+    'g = table: email :: String, pid :: String, q1 :: Number, q2 :: Number\n  row: "a@x", "A1", 3, 2\n  row: "b@x", "A2", 1, 5\nend\nfun scale-all(t :: Table<{ | ...Number }>, k :: Number) -> Table<{ | ...Number }>:\n  for fold(acc from t, c from t.column-names()):\n    acc.transform-column(c, lam(x): x * k end)\n  end\nend\nscaled = g.select-columns([list: "email", "pid"]).adjoin(scale-all(g.drop("email").drop("pid"), 2))\nscaled.row-n(0)["q9"] + 1',
+  ],
+  [
     'table-dyn-err-oob-row-n',
     'block:\n  t = table: a row: 1 end\n  t.row-n(5)\nend',
   ],
@@ -907,6 +919,14 @@ const NEGATIVE_STATIC_CASES = [
   [
     'column-literal-in-slush-tail-is-not-named-type',
     'fun f(t :: Table<{ a :: String | ...Number }>) -> List<String>:\n  t.column("b")\nend\nf(table: a row: "p" end)',
+  ],
+  [
+    'row-get-literal-in-slush-tail-is-not-named-type',
+    'fun f(r :: Row<{ a :: String | ...Number }>) -> String:\n  r["b"]\nend\nf([raw-row: {"a"; "x"}])',
+  ],
+  [
+    'row-with-string-column-is-not-number-slush',
+    'fun f(r :: Row<{ a :: String | ...Number }>) -> Number:\n  r["b"]\nend\nt = table: a, c row: "x", "y" end\nf(t.row-n(0))',
   ],
   [
     'duplicate-static-add-column',

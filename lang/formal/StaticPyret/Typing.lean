@@ -644,6 +644,11 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
       HasType Δ D ST tvars ΓK ΓR Γ row (.row (.mk [] (.slush u) false)) →
       HasType Δ D ST tvars ΓK ΓR Γ col .str →
       HasType Δ D ST tvars ΓK ΓR Γ (.rowGet row col) u
+  | t_rowGet_slush_apart {tvars ΓK ΓR Γ row col es u ord k} :
+      KeyApartFromSchema ΓK ΓR k (.mk es .closed false) = true →
+      HasType Δ D ST tvars ΓK ΓR Γ row (.row (.mk es (.slush u) ord)) →
+      HasType Δ D ST tvars ΓK ΓR Γ col (.singStr k) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.rowGet row col) u
   | t_rowHas {tvars ΓK ΓR Γ row col s} :
       HasType Δ D ST tvars ΓK ΓR Γ row (.row s) →
       HasType Δ D ST tvars ΓK ΓR Γ col .str →
@@ -704,6 +709,12 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
       HasType Δ D ST tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
       HasType Δ D ST tvars ΓK ΓR Γ rowIdx .num →
       HasType Δ D ST tvars ΓK ΓR Γ col .str →
+      HasType Δ D ST tvars ΓK ΓR Γ (.tableCell tbl rowIdx col) u
+  | t_tableCell_slush_apart {tvars ΓK ΓR Γ tbl rowIdx col es u ord k} :
+      KeyApartFromSchema ΓK ΓR k (.mk es .closed false) = true →
+      HasType Δ D ST tvars ΓK ΓR Γ tbl (.table (.mk es (.slush u) ord)) →
+      HasType Δ D ST tvars ΓK ΓR Γ rowIdx .num →
+      HasType Δ D ST tvars ΓK ΓR Γ col (.singStr k) →
       HasType Δ D ST tvars ΓK ΓR Γ (.tableCell tbl rowIdx col) u
   | t_tableCellIndex {tvars ΓK ΓR Γ tbl rowIdx colIdx u} :
       HasType Δ D ST tvars ΓK ΓR Γ tbl (.table (.mk [] (.slush u) false)) →
@@ -1922,6 +1933,10 @@ theorem hasType_freeFrom {Δ : Adts} {D : Defs} {ST : StoreTy} :
     (fun _ _ ihr _ hfΓ => by
       have hr := ihr hfΓ
       simpa [freeFrom, freeFromSchema, freeFromKeyFields, freeFromRowTail] using hr)
+    (fun _ _ _ ihr _ hfΓ => by
+      have hr := ihr hfΓ
+      simp [freeFrom, freeFromSchema, freeFromRowTail] at hr
+      exact hr.2)
     (fun _ _ _ _ _ => rfl)
     (fun _ _ _ => rfl)
     (fun _ _ _ _ _ => rfl)
@@ -1953,6 +1968,10 @@ theorem hasType_freeFrom {Δ : Adts} {D : Defs} {ST : StoreTy} :
     (fun _ _ _ iht _ _ hfΓ => by
       have ht := iht hfΓ
       simpa [freeFrom, freeFromSchema, freeFromKeyFields, freeFromRowTail] using ht)
+    (fun _ _ _ _ iht _ _ hfΓ => by
+      have ht := iht hfΓ
+      simp [freeFrom, freeFromSchema, freeFromRowTail] at ht
+      exact ht.2)
     (fun _ _ _ iht _ _ hfΓ => by
       have ht := iht hfΓ
       simpa [freeFrom, freeFromSchema, freeFromKeyFields, freeFromRowTail] using ht)
@@ -2094,6 +2113,7 @@ theorem hasType_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
   case t_rowLit1_slush => intro _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowLit1_slush h1 ih1 ih2
   case t_rowGet_static => intro _ _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_rowGet_static h1 h2 ih1 ih2
   case t_rowGet_slush => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_rowGet_slush ih1 ih2
+  case t_rowGet_slush_apart => intro _ _ _ _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowGet_slush_apart h1 ih1 ih2
   case t_rowHas => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_rowHas ih1 ih2
   case t_rowColCount => intro _ _ _ _ _ _ _ ih; exact .t_rowColCount ih
   case t_rowColNameN => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_rowColNameN ih1 ih2
@@ -2107,6 +2127,7 @@ theorem hasType_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
   case t_tableRowN => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tableRowN ih1 ih2
   case t_tableCell_static => intro _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ _ ih1 ih2 ih3; exact .t_tableCell_static h1 h2 ih1 ih2 ih3
   case t_tableCell_slush => intro _ _ _ _ _ _ _ _ _ _ _ ih1 ih2 ih3; exact .t_tableCell_slush ih1 ih2 ih3
+  case t_tableCell_slush_apart => intro _ _ _ _ _ _ _ _ _ _ _ h1 _ _ _ ih1 ih2 ih3; exact .t_tableCell_slush_apart h1 ih1 ih2 ih3
   case t_tableCellIndex => intro _ _ _ _ _ _ _ _ _ _ _ ih1 ih2 ih3; exact .t_tableCellIndex ih1 ih2 ih3
   case t_tableRow => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tableRow ih1 ih2
   case t_tableEmpty => intro _ _ _ _ _ _ _ ih; exact .t_tableEmpty ih

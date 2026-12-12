@@ -7441,6 +7441,13 @@ function inferProgramWithSessionAttempt(
         };
       }
       if (ns.tail.tag === 'slush') {
+        const apartTy = slushApartCellTy(ns, colTy);
+        if (apartTy !== undefined) {
+          return {
+            iexpr: { tag: 'irow_get', row: rowIr, rowTy, col: colIr, colTy, resTy: apartTy, loc },
+            ty: apartTy,
+          };
+        }
         const joinTy = schemaJoinAllCols(ns, loc);
         return {
           iexpr: {
@@ -7689,6 +7696,18 @@ function inferProgramWithSessionAttempt(
     };
   }
 
+  function slushApartCellTy(s0: ISchema, colTy: ITy): ITy | undefined {
+    const s = normalizeISchema(s0);
+    if (colTy.tag !== 'sing_str' || s.tail.tag !== 'slush') return undefined;
+    const k = derefKey(colTy.key);
+    if (k.tag !== 'klit') return undefined;
+    for (const e of s.entries) {
+      const ek = derefKey(e.key);
+      if (ek.tag !== 'klit' || ek.name === k.name) return undefined;
+    }
+    return s.tail.ty;
+  }
+
   function inferTableColLookupSpec(
     loc: Loc,
     tblSchema: ISchema,
@@ -7696,7 +7715,8 @@ function inferProgramWithSessionAttempt(
     ctx: readonly LocalEntry[],
     scope: ScopeEnv,
     level: number,
-    methodName: string
+    methodName: string,
+    allowSlushApart: boolean = false
   ): { colIr: IExpr; colTy: ITy; cellTy: ITy; isSlushFallback: boolean } {
     const { ir: colIr, ty: colTy } = inferColKeyArg(colAst, ctx, scope, level);
     const ns = normalizeISchema(tblSchema);
@@ -7717,6 +7737,10 @@ function inferProgramWithSessionAttempt(
         return { colIr, colTy, cellTy: fTy, isSlushFallback: false };
       }
       if (ns.tail.tag === 'slush') {
+        const apartTy = allowSlushApart ? slushApartCellTy(ns, colTy) : undefined;
+        if (apartTy !== undefined) {
+          return { colIr, colTy, cellTy: apartTy, isSlushFallback: false };
+        }
         const joinTy = schemaJoinAllCols(ns, loc);
         return {
           colIr: { tag: 'iascribe', expr: colIr, targetTy: ityStr, loc },
@@ -8368,58 +8392,7 @@ function inferProgramWithSessionAttempt(
         throw new StaticTypeError(`Table.${field} expects 1 argument, got ${callArgs.length}`, loc);
       }
       const listAdtId = ensureListAdtId(loc);
-      const nsCol = normalizeISchema(tblTy.schema);
-      const unwCol = unwrapParens(callArgs[0]);
-      if (
-        A.isSStr(unwCol) &&
-        nsCol.tail.tag === 'slush' &&
-        nsCol.entries.length > 0 &&
-        nsCol.entries.every((e) => derefKey(e.key).tag === 'klit') &&
-        lookupISchemaEntry(nsCol, iklit(unwCol.s)) === undefined
-      ) {
-        const tailTy = nsCol.tail.ty;
-        let curIr: IExpr = tblIr;
-        let curTy: ITy = tblTy;
-        for (let i = 0; i < nsCol.entries.length; i++) {
-          const dk = derefKey(nsCol.entries[i].key);
-          if (dk.tag !== 'klit') continue;
-          const nextTy = ityTable({ entries: nsCol.entries.slice(i + 1), tail: nsCol.tail, ordered: nsCol.ordered });
-          curIr = {
-            tag: 'itable_drop',
-            tbl: curIr,
-            tblTy: curTy,
-            col: { tag: 'ilit', lit: { tag: 'str', val: dk.name }, ty: tySingStr(colKeyLit(dk.name)), loc },
-            colTy: itySingStr(iklit(dk.name)),
-            resTy: nextTy,
-            loc,
-          };
-          curTy = nextTy;
-        }
-        const narrowResTy = makeAdtITy(listAdtId, [tailTy]);
-        return {
-          iexpr: {
-            tag: 'itable_helper',
-            op: {
-              kind: 'tbl-extract-col',
-              tbl: curIr,
-              tblTy: curTy,
-              col: {
-                tag: 'iascribe',
-                expr: { tag: 'ilit', lit: { tag: 'str', val: unwCol.s }, ty: tySingStr(colKeyLit(unwCol.s)), loc: unwCol.l },
-                targetTy: ityStr,
-                loc,
-              },
-              colArgTy: ityStr,
-              elemTy: tailTy,
-              listAdtId,
-            },
-            resTy: narrowResTy,
-            loc,
-          },
-          ty: narrowResTy,
-        };
-      }
-      const spec = inferTableColLookupSpec(loc, ns, callArgs[0], ctx, scope, level, `Table.${field}`);
+      const spec = inferTableColLookupSpec(loc, ns, callArgs[0], ctx, scope, level, `Table.${field}`, true);
       const effTblTy = spec.isSlushFallback
         ? ityTable({ entries: [], tail: { tag: 'slush', ty: spec.cellTy }, ordered: false })
         : tblTy;
@@ -8542,7 +8515,7 @@ function inferProgramWithSessionAttempt(
       if (callArgs.length !== 2) {
         throw new StaticTypeError(`Table.filter-by expects 2 arguments, got ${callArgs.length}`, loc);
       }
-      const spec = inferTableColLookupSpec(loc, ns, callArgs[0], ctx, scope, level, 'Table.filter-by');
+      const spec = inferTableColLookupSpec(loc, ns, callArgs[0], ctx, scope, level, 'Table.filter-by', true);
       const predExpected = ityArrow([spec.cellTy], ityBool);
       const { iexpr: predIr, ty: predTy } = inferExpr(callArgs[1], ctx, scope, level, predExpected);
       constrainSub(predTy, predExpected, callArgs[1].l);
@@ -9000,7 +8973,7 @@ function inferProgramWithSessionAttempt(
         throw new StaticTypeError(`Table.order-by expects 2 arguments, got ${callArgs.length}`, loc);
       }
       const listAdtId = ensureListAdtId(loc);
-      const spec = inferTableColLookupSpec(loc, ns, callArgs[0], ctx, scope, level, 'Table.order-by');
+      const spec = inferTableColLookupSpec(loc, ns, callArgs[0], ctx, scope, level, 'Table.order-by', true);
       const { iexpr: ascIr, ty: ascTy } = inferExpr(callArgs[1], ctx, scope, level, ityBool);
       constrainSub(ascTy, ityBool, callArgs[1].l);
       const bvarTbl: IExpr = { tag: 'ibvar', idx: 2, ty: tblTy, loc };
@@ -9086,7 +9059,7 @@ function inferProgramWithSessionAttempt(
             const { iexpr: ascIr, ty: ascTy } = inferExpr(tp.ascAst, ctx, scope, level, ityBool);
             constrainSub(ascTy, ityBool, tp.ascAst.l);
             try {
-              const spec = inferTableColLookupSpec(tp.colAst.l, tblTy.schema, tp.colAst, ctx, scope, level, 'Table.order-by-columns');
+              const spec = inferTableColLookupSpec(tp.colAst.l, tblTy.schema, tp.colAst, ctx, scope, level, 'Table.order-by-columns', true);
               rawSpecs.push({ spec, ascIr });
             } catch (colErr: any) {
               const cu = unwrapParens(tp.colAst);
@@ -9166,7 +9139,7 @@ function inferProgramWithSessionAttempt(
       if (callArgs.length !== 2) {
         throw new StaticTypeError(`Table.reduce expects 2 arguments, got ${callArgs.length}`, loc);
       }
-      const spec = inferTableColLookupSpec(loc, ns, callArgs[0], ctx, scope, level, 'Table.reduce');
+      const spec = inferTableColLookupSpec(loc, ns, callArgs[0], ctx, scope, level, 'Table.reduce', true);
       const redParts = inferReducerParts(loc, callArgs[1], spec.cellTy, ctx, scope, level);
       const effTblTy = spec.isSlushFallback
         ? ityTable({ entries: [], tail: { tag: 'slush', ty: spec.cellTy }, ordered: false })
@@ -13110,7 +13083,8 @@ function inferProgramWithSessionAttempt(
           ctx,
           scope,
           level,
-          'order'
+          'order',
+          true
         );
         const isAsc = ord.direction.$name === 'ASCENDING';
         return {
@@ -13158,7 +13132,7 @@ function inferProgramWithSessionAttempt(
       const listAdtId = ensureListAdtId(expr.l);
       const colName = expr.column.toname();
       const cLoc = (expr.column as any).l ?? expr.l;
-      const spec = inferTableColLookupSpec(cLoc, dTbl.schema, new A.SStr(cLoc, colName), ctx, scope, level, 'extract');
+      const spec = inferTableColLookupSpec(cLoc, dTbl.schema, new A.SStr(cLoc, colName), ctx, scope, level, 'extract', true);
       const effTblTy = spec.isSlushFallback
         ? ityTable({ entries: [], tail: { tag: 'slush', ty: spec.cellTy }, ordered: false })
         : dTbl;

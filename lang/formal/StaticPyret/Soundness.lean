@@ -633,6 +633,11 @@ theorem hasType_sepTy {Δ : Adts} {D : Defs} {ST : StoreTy} :
     have hr := ihRow hwfK hsΓ
     simp only [SepTy, SepSchema, SepRowTail, Bool.and_eq_true] at hr
     exact hr.1.2.1
+  case t_rowGet_slush_apart =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ ihRow _ hwfK hsΓ
+    have hr := ihRow hwfK hsΓ
+    simp only [SepTy, SepSchema, SepRowTail, Bool.and_eq_true] at hr
+    exact hr.1.2.1
   case t_rowHas => intros; rfl
   case t_rowColCount => intros; rfl
   case t_rowColNameN => intros; rfl
@@ -681,6 +686,11 @@ theorem hasType_sepTy {Δ : Adts} {D : Defs} {ST : StoreTy} :
     exact sepTy_of_lookupColKey hkf hlk
   case t_tableCell_slush =>
     intro _ _ _ _ _ _ _ _ _ _ _ ihTbl _ _ hwfK hsΓ
+    have hr := ihTbl hwfK hsΓ
+    simp only [SepTy, SepSchema, SepRowTail, Bool.and_eq_true] at hr
+    exact hr.1.2.1
+  case t_tableCell_slush_apart =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihTbl _ _ hwfK hsΓ
     have hr := ihTbl hwfK hsΓ
     simp only [SepTy, SepSchema, SepRowTail, Bool.and_eq_true] at hr
     exact hr.1.2.1
@@ -1513,6 +1523,9 @@ theorem typing_renameAll {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_rowGet_slush =>
     intro _ _ _ _ _ _ _ _ _ ihRow ihCol _ _ _ _ _ _ hv
     exact .t_rowGet_slush (ihRow hv) (ihCol hv)
+  case t_rowGet_slush_apart =>
+    intro _ _ _ _ _ _ _ _ _ _ hap _ _ ihRow ihCol _ _ _ _ _ _ hv
+    exact .t_rowGet_slush_apart (keyApartFromSchema_renameAll hv.allRen hap) (ihRow hv) (ihCol hv)
   case t_rowHas =>
     intro _ _ _ _ _ _ _ _ _ ihRow ihCol _ _ _ _ _ _ hv
     exact .t_rowHas (ihRow hv) (ihCol hv)
@@ -1567,6 +1580,9 @@ theorem typing_renameAll {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_tableCell_slush =>
     intro _ _ _ _ _ _ _ _ _ _ _ ihTbl ihRIdx ihCol _ _ _ _ _ _ hv
     exact .t_tableCell_slush (ihTbl hv) (ihRIdx hv) (ihCol hv)
+  case t_tableCell_slush_apart =>
+    intro _ _ _ _ _ _ _ _ _ _ _ hap _ _ _ ihTbl ihRIdx ihCol _ _ _ _ _ _ hv
+    exact .t_tableCell_slush_apart (keyApartFromSchema_renameAll hv.allRen hap) (ihTbl hv) (ihRIdx hv) (ihCol hv)
   case t_tableCellIndex =>
     intro _ _ _ _ _ _ _ _ _ _ _ ihTbl ihRIdx ihCIdx _ _ _ _ _ _ hv
     exact .t_tableCellIndex (ihTbl hv) (ihRIdx hv) (ihCIdx hv)
@@ -3151,6 +3167,9 @@ theorem typing_substAll {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_rowGet_slush =>
     intro _ _ _ _ _ _ _ _ _ ihRow ihCol hfΓ _ _ _ _ _ _ hv
     exact .t_rowGet_slush (ihRow hfΓ hv) (ihCol hfΓ hv)
+  case t_rowGet_slush_apart =>
+    intro _ _ _ _ _ _ _ _ _ _ hap _ _ ihRow ihCol hfΓ _ _ _ _ _ _ hv
+    exact .t_rowGet_slush_apart (keyApartFromSchema_substAll hv.allSubst hap) (ihRow hfΓ hv) (ihCol hfΓ hv)
   case t_rowHas =>
     intro _ _ _ _ _ _ _ _ _ ihRow ihCol hfΓ _ _ _ _ _ _ hv
     exact .t_rowHas (ihRow hfΓ hv) (ihCol hfΓ hv)
@@ -3202,6 +3221,10 @@ theorem typing_substAll {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_tableCell_slush =>
     intro _ _ _ _ _ _ _ _ _ _ _ ihTbl ihRIdx ihCol hfΓ _ _ _ _ _ _ hv
     exact .t_tableCell_slush (ihTbl hfΓ hv) (ihRIdx hfΓ hv) (ihCol hfΓ hv)
+  case t_tableCell_slush_apart =>
+    intro _ _ _ _ _ _ _ _ _ _ _ hap _ _ _ ihTbl ihRIdx ihCol hfΓ _ _ _ _ _ _ hv
+    exact .t_tableCell_slush_apart (keyApartFromSchema_substAll hv.allSubst hap)
+      (ihTbl hfΓ hv) (ihRIdx hfΓ hv) (ihCol hfΓ hv)
   case t_tableCellIndex =>
     intro _ _ _ _ _ _ _ _ _ _ _ ihTbl ihRIdx ihCIdx hfΓ _ _ _ _ _ _ hv
     exact .t_tableCellIndex (ihTbl hfΓ hv) (ihRIdx hfΓ hv) (ihCIdx hfΓ hv)
@@ -4126,6 +4149,9 @@ theorem typing_rename {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_rowGet_slush =>
     intro _ _ _ _ _ _ _ _ _ ihRow ihCol _ _ hρ
     exact .t_rowGet_slush (ihRow hρ) (ihCol hρ)
+  case t_rowGet_slush_apart =>
+    intro _ _ _ _ _ _ _ _ _ _ hap _ _ ihRow ihCol _ _ hρ
+    exact .t_rowGet_slush_apart hap (ihRow hρ) (ihCol hρ)
   case t_rowHas =>
     intro _ _ _ _ _ _ _ _ _ ihRow ihCol _ _ hρ
     exact .t_rowHas (ihRow hρ) (ihCol hρ)
@@ -4165,6 +4191,9 @@ theorem typing_rename {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_tableCell_slush =>
     intro _ _ _ _ _ _ _ _ _ _ _ ihTbl ihRIdx ihCol _ _ hρ
     exact .t_tableCell_slush (ihTbl hρ) (ihRIdx hρ) (ihCol hρ)
+  case t_tableCell_slush_apart =>
+    intro _ _ _ _ _ _ _ _ _ _ _ hap _ _ _ ihTbl ihRIdx ihCol _ _ hρ
+    exact .t_tableCell_slush_apart hap (ihTbl hρ) (ihRIdx hρ) (ihCol hρ)
   case t_tableCellIndex =>
     intro _ _ _ _ _ _ _ _ _ _ _ ihTbl ihRIdx ihCIdx _ _ hρ
     exact .t_tableCellIndex (ihTbl hρ) (ihRIdx hρ) (ihCIdx hρ)
@@ -4605,6 +4634,9 @@ theorem typing_subst {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_rowGet_slush =>
     intro _ _ _ _ _ _ _ _ _ ihRow ihCol hwfK _ _ hσ
     exact .t_rowGet_slush (ihRow hwfK hσ) (ihCol hwfK hσ)
+  case t_rowGet_slush_apart =>
+    intro _ _ _ _ _ _ _ _ _ _ hap _ _ ihRow ihCol hwfK _ _ hσ
+    exact .t_rowGet_slush_apart hap (ihRow hwfK hσ) (ihCol hwfK hσ)
   case t_rowHas =>
     intro _ _ _ _ _ _ _ _ _ ihRow ihCol hwfK _ _ hσ
     exact .t_rowHas (ihRow hwfK hσ) (ihCol hwfK hσ)
@@ -4644,6 +4676,9 @@ theorem typing_subst {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_tableCell_slush =>
     intro _ _ _ _ _ _ _ _ _ _ _ ihTbl ihRIdx ihCol hwfK _ _ hσ
     exact .t_tableCell_slush (ihTbl hwfK hσ) (ihRIdx hwfK hσ) (ihCol hwfK hσ)
+  case t_tableCell_slush_apart =>
+    intro _ _ _ _ _ _ _ _ _ _ _ hap _ _ _ ihTbl ihRIdx ihCol hwfK _ _ hσ
+    exact .t_tableCell_slush_apart hap (ihTbl hwfK hσ) (ihRIdx hwfK hσ) (ihCol hwfK hσ)
   case t_tableCellIndex =>
     intro _ _ _ _ _ _ _ _ _ _ _ ihTbl ihRIdx ihCIdx hwfK _ _ hσ
     exact .t_tableCellIndex (ihTbl hwfK hσ) (ihRIdx hwfK hσ) (ihCIdx hwfK hσ)
@@ -9558,6 +9593,38 @@ theorem rowGet_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
   have hsl := (hrel.2.2.2.2 u rfl).1 (.lit k) ft0 rfl hlk0_ck
   exact .t_subsumption hft0 hfU hsl
 
+private theorem lookupColKey_none_of_keyApartFromClosed {es : List (ColKey × Ty)} {k : ColKey}
+    (hap : KeyApartFromSchema [] [] k (.mk es .closed false) = true) :
+    lookupColKey es k = none := by
+  simp only [KeyApartFromSchema, Schema.entries, Schema.tail, Bool.and_eq_true, List.all_eq_true] at hap
+  apply lookupColKey_none_of_apart (ΓK := []) rfl
+  intro x hx
+  obtain ⟨⟨k0, t0⟩, hp, rfl⟩ := List.mem_map.mp hx
+  rw [keyApart_symm]
+  exact hap.1 (k0, t0) hp
+
+theorem rowGet_slush_apart_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
+    {id : Nat} {vfs : List (String × Expr)} {k : String} {fv : Expr}
+    {es : List (ColKey × Ty)} {u : Ty} {ord : Bool} {ck : ColKey}
+    (hvs : ∀ p ∈ vfs, isVal p.2 = true)
+    (hlkv : lookupFieldExpr vfs k = some fv)
+    (hap : KeyApartFromSchema [] [] ck (.mk es .closed false) = true)
+    (hrow : HasType Δ D ST 0 [] [] [] (.rowLit (some id) vfs) (.row (.mk es (.slush u) ord)))
+    (hcol : HasType Δ D ST 0 [] [] [] (.lit (.str k)) (.singStr ck)) :
+    HasType Δ D ST 0 [] [] [] fv u := by
+  obtain ⟨k', hck, hveq⟩ := canonical_singStr rfl hcol
+  cases hveq; subst hck
+  have hfRow : freeFrom 0 0 0 (.row (.mk es (.slush u) ord)) = true := hasType_freeFrom hrow rfl
+  have hfU : freeFrom 0 0 0 u = true := by
+    simp [freeFrom, freeFromSchema, freeFromRowTail] at hfRow; exact hfRow.2
+  obtain ⟨fts0, _, _, hfs0, hsub⟩ := rowLit_val_inv hvs hrow
+  have hrel := sepSub_row_inv hsub
+  obtain ⟨ft0, hlk0, hft0⟩ := hasTypeFields_lookup_rev hfs0 hlkv
+  have hlk0_ck : lookupColKey ((Schema.mk (fts0.map (fun (k, t) => (.lit k, t))) .closed false).withOrdered false).entries (.lit k) = some ft0 := by
+    simp [Schema.withOrdered, Schema.entries, lookupColKey_map_lit, hlk0]
+  have hsl := (hrel.2.2.2.2 u rfl).1 (.lit k) ft0 (lookupColKey_none_of_keyApartFromClosed hap) hlk0_ck
+  exact .t_subsumption hft0 hfU hsl
+
 theorem tableEmpty1_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {alloc : Nat} {s : String} {k : ColKey} {valTy : Ty}
     (hsepV : SepTy [] [] valTy = true)
@@ -9752,6 +9819,44 @@ theorem tableCell_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
           have hcell0 := hasTypeArgs_get? (hasTypeRows_get? hrows hri) hrj hget0
           obtain ⟨_, _, _, hsl1⟩ := sepSchemaRel_closed_spec (sepSub_table_inv hsub)
           have hsl := hsl1 u rfl (.lit k) ct0 rfl hlk0
+          exact .t_subsumption hcell0 hfU hsl
+
+theorem tableCell_slush_apart_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
+    {id : Nat} {cols : List String} {hintTys : List Ty} {rows : List (List Expr)}
+    {nv : NumVal} {k : String} {cell : Expr}
+    {es : List (ColKey × Ty)} {u : Ty} {ord : Bool} {ck : ColKey}
+    (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
+    (hev : evalTableCell cols rows nv k = .ok cell)
+    (hap : KeyApartFromSchema [] [] ck (.mk es .closed false) = true)
+    (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table (.mk es (.slush u) ord)))
+    (hcol : HasType Δ D ST 0 [] [] [] (.lit (.str k)) (.singStr ck)) :
+    HasType Δ D ST 0 [] [] [] cell u := by
+  obtain ⟨k', hck, hveq⟩ := canonical_singStr rfl hcol
+  cases hveq; subst hck
+  have hfTbl : freeFrom 0 0 0 (.table (.mk es (.slush u) ord)) = true := hasType_freeFrom htbl rfl
+  have hfU : freeFrom 0 0 0 u = true := by
+    simp [freeFrom, freeFromSchema, freeFromRowTail] at hfTbl; exact hfTbl.2
+  unfold evalTableCell at hev
+  cases hci : checkExactIndex nv rows.length with
+  | error _ => simp [hci] at hev
+  | ok i =>
+    simp only [hci] at hev
+    cases hfc : findColIdx cols k with
+    | none => cases hri : rows[i]? <;> simp [hri, hfc] at hev
+    | some j =>
+      cases hri : rows[i]? with
+      | none => simp [hri, hfc] at hev
+      | some r =>
+        simp only [hri, hfc] at hev
+        cases hrj : r[j]? with
+        | none => simp [hrj] at hev
+        | some cval =>
+          simp [hrj] at hev; subst hev
+          obtain ⟨colTys, _, hlen, _, _, _, hrows, hsub⟩ := tableLit_val_inv hrowsV htbl
+          obtain ⟨ct0, hget0, hlk0⟩ := findColIdx_lookupColKey hlen hfc
+          have hcell0 := hasTypeArgs_get? (hasTypeRows_get? hrows hri) hrj hget0
+          obtain ⟨_, _, _, hsl1⟩ := sepSchemaRel_closed_spec (sepSub_table_inv hsub)
+          have hsl := hsl1 u rfl (.lit k) ct0 (lookupColKey_none_of_keyApartFromClosed hap) hlk0
           exact .t_subsumption hcell0 hfU hsl
 
 theorem tableCellIndex_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
@@ -11673,6 +11778,12 @@ private theorem step_err_some_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     cases hs0 with
     | s_rowGet_row_err hsr => exact ihRow rfl rfl rfl rfl hsr
     | s_rowGet_col_err _ hsc => exact ihCol rfl rfl rfl rfl hsc
+  case t_rowGet_slush_apart =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ ihRow ihCol htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_rowGet_row_err hsr => exact ihRow rfl rfl rfl rfl hsr
+    | s_rowGet_col_err _ hsc => exact ihCol rfl rfl rfl rfl hsc
   case t_rowHas =>
     intro _ _ _ _ _ _ _ _ _ ihRow ihCol htv hgk hgr hg _ _ _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
@@ -11734,6 +11845,13 @@ private theorem step_err_some_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     | s_tableCell_col_err _ _ hsc => exact ihCol rfl rfl rfl rfl hsc
   case t_tableCell_slush =>
     intro _ _ _ _ _ _ _ _ _ _ _ ihTbl ihRIdx ihCol htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableCell_tbl_err hst => exact ihTbl rfl rfl rfl rfl hst
+    | s_tableCell_ridx_err _ hsr => exact ihRIdx rfl rfl rfl rfl hsr
+    | s_tableCell_col_err _ _ hsc => exact ihCol rfl rfl rfl rfl hsc
+  case t_tableCell_slush_apart =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihTbl ihRIdx ihCol htv hgk hgr hg _ _ _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_tableCell_tbl_err hst => exact ihTbl rfl rfl rfl rfl hst
@@ -12394,6 +12512,17 @@ theorem preservation_step_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Sto
       obtain ⟨ST', hExt, hwt', hcol'⟩ := ihCol rfl rfl rfl rfl hsc
       exact ⟨ST', hExt, hwt', .t_rowGet_slush (hasType_storeExt hExt hrow) hcol'⟩
     | s_rowGet_val hvs hlkv => exact ⟨ST, storeTyExt_refl ST, hwt, rowGet_slush_typed hvs hlkv hrow⟩
+  case t_rowGet_slush_apart =>
+    intro _ _ _ _ _ _ _ _ _ _ hap hrow hcol ihRow ihCol htv hgk hgr hg _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_rowGet_row_step hsr =>
+      obtain ⟨ST', hExt, hwt', hrow'⟩ := ihRow rfl rfl rfl rfl hsr
+      exact ⟨ST', hExt, hwt', .t_rowGet_slush_apart hap hrow' (hasType_storeExt hExt hcol)⟩
+    | s_rowGet_col_step _ hsc =>
+      obtain ⟨ST', hExt, hwt', hcol'⟩ := ihCol rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_rowGet_slush_apart hap (hasType_storeExt hExt hrow) hcol'⟩
+    | s_rowGet_val hvs hlkv => exact ⟨ST, storeTyExt_refl ST, hwt, rowGet_slush_apart_typed hvs hlkv hap hrow hcol⟩
   case t_rowHas =>
     intro _ _ _ _ _ _ _ hrow hcol ihRow ihCol htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
@@ -12522,6 +12651,20 @@ theorem preservation_step_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Sto
       obtain ⟨ST', hExt, hwt', hcol'⟩ := ihCol rfl rfl rfl rfl hsc
       exact ⟨ST', hExt, hwt', .t_tableCell_slush (hasType_storeExt hExt htbl) (hasType_storeExt hExt hridx) hcol'⟩
     | s_tableCell_ok hrowsV hev => exact ⟨ST, storeTyExt_refl ST, hwt, tableCell_slush_typed hrowsV hev htbl⟩
+  case t_tableCell_slush_apart =>
+    intro _ _ _ _ _ _ _ _ _ _ _ hap htbl hridx hcol ihTbl ihRIdx ihCol htv hgk hgr hg _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_tableCell_tbl_step hst =>
+      obtain ⟨ST', hExt, hwt', htbl'⟩ := ihTbl rfl rfl rfl rfl hst
+      exact ⟨ST', hExt, hwt', .t_tableCell_slush_apart hap htbl' (hasType_storeExt hExt hridx) (hasType_storeExt hExt hcol)⟩
+    | s_tableCell_ridx_step _ hsr =>
+      obtain ⟨ST', hExt, hwt', hridx'⟩ := ihRIdx rfl rfl rfl rfl hsr
+      exact ⟨ST', hExt, hwt', .t_tableCell_slush_apart hap (hasType_storeExt hExt htbl) hridx' (hasType_storeExt hExt hcol)⟩
+    | s_tableCell_col_step _ _ hsc =>
+      obtain ⟨ST', hExt, hwt', hcol'⟩ := ihCol rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_tableCell_slush_apart hap (hasType_storeExt hExt htbl) (hasType_storeExt hExt hridx) hcol'⟩
+    | s_tableCell_ok hrowsV hev => exact ⟨ST, storeTyExt_refl ST, hwt, tableCell_slush_apart_typed hrowsV hev hap htbl hcol⟩
   case t_tableCellIndex =>
     intro _ _ _ _ _ _ _ _ htbl hridx hcidx ihTbl ihRIdx ihCIdx htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
@@ -13402,6 +13545,23 @@ theorem progress_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : 
     · cases outR with
       | step r' => exact Or.inr ⟨σ', alloc', .step (.rowGet r' col), .s_rowGet_row_step hsR⟩
       | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowGet_row_err hsR⟩
+  case t_rowGet_slush_apart =>
+    intro _ _ _ _ row col _ _ _ _ _ hrow hcol ihRow ihCol htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases ihRow rfl rfl rfl rfl with hvR | ⟨σ', alloc', outR, hsR⟩
+    · rcases ihCol rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
+      · obtain ⟨id, vfs, rfl, hvf⟩ := canonical_row hvR hrow
+        obtain ⟨k, _, rfl⟩ := canonical_singStr hvC hcol
+        have hvfs := isValFields_to_forall_val hvf
+        cases hlkv : lookupFieldExpr vfs k with
+        | some fv => exact Or.inr ⟨σ, alloc, .step fv, .s_rowGet_val hvfs hlkv⟩
+        | none => exact Or.inr ⟨σ, alloc, .err .fieldNotFound none, .s_rowGet_missing hvfs hlkv⟩
+      · cases outC with
+        | step c' => exact Or.inr ⟨σ', alloc', .step (.rowGet row c'), .s_rowGet_col_step hvR hsC⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowGet_col_err hvR hsC⟩
+    · cases outR with
+      | step r' => exact Or.inr ⟨σ', alloc', .step (.rowGet r' col), .s_rowGet_row_step hsR⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowGet_row_err hsR⟩
   case t_rowHas =>
     intro _ _ _ _ row col _ hrow hcol ihRow ihCol htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13571,6 +13731,28 @@ theorem progress_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : 
         · obtain ⟨id, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
           obtain ⟨nv, rfl⟩ := canonical_num hvR hridx
           obtain ⟨k, rfl⟩ := canonical_str hvC hcol
+          have hrowsV := isValRows_to_forall_val hvr
+          cases hev : evalTableCell cols rows nv k with
+          | ok cell => exact Or.inr ⟨σ, alloc, .step cell, .s_tableCell_ok hrowsV hev⟩
+          | error err => exact Or.inr ⟨σ, alloc, .err err none, .s_tableCell_err hrowsV hev⟩
+        · cases outC with
+          | step c' => exact Or.inr ⟨σ', alloc', .step (.tableCell tbl rowIdx c'), .s_tableCell_col_step hvT hvR hsC⟩
+          | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableCell_col_err hvT hvR hsC⟩
+      · cases outR with
+        | step r' => exact Or.inr ⟨σ', alloc', .step (.tableCell tbl r' col), .s_tableCell_ridx_step hvT hsR⟩
+        | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableCell_ridx_err hvT hsR⟩
+    · cases outT with
+      | step t' => exact Or.inr ⟨σ', alloc', .step (.tableCell t' rowIdx col), .s_tableCell_tbl_step hsT⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_tableCell_tbl_err hsT⟩
+  case t_tableCell_slush_apart =>
+    intro _ _ _ _ tbl rowIdx col _ _ _ _ _ htbl hridx hcol ihTbl ihRIdx ihCol htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases ihTbl rfl rfl rfl rfl with hvT | ⟨σ', alloc', outT, hsT⟩
+    · rcases ihRIdx rfl rfl rfl rfl with hvR | ⟨σ', alloc', outR, hsR⟩
+      · rcases ihCol rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
+        · obtain ⟨id, cols, hintTys, rows, rfl, hvr⟩ := canonical_table hvT htbl
+          obtain ⟨nv, rfl⟩ := canonical_num hvR hridx
+          obtain ⟨k, _, rfl⟩ := canonical_singStr hvC hcol
           have hrowsV := isValRows_to_forall_val hvr
           cases hev : evalTableCell cols rows nv k with
           | ok cell => exact Or.inr ⟨σ, alloc, .step cell, .s_tableCell_ok hrowsV hev⟩
