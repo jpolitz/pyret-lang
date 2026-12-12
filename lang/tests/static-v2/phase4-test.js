@@ -187,7 +187,7 @@ const POSITIVE_6WAY_CASES = [
       'end',
       'block:',
       '  r0 = C.color(200, 100, 50, 1)',
-      '  r1 = I.coerce-color(r0)',
+      '  r1 = pick-color(r0)',
       '  r2 = pick-color(r0)',
       '  circ = I.circle(12, I.mode-fade(0.5), r0)',
       '  { r1 <=> r0; r2 <=> r0; I.image-width(circ); unpack-tok(tok-num(42)); unpack-tok("hello"); unpack-tok(7) }',
