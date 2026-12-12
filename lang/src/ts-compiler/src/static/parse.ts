@@ -102,6 +102,29 @@ function colTokenToName(
   return nameFn(tok);
 }
 
+let lezerParserMod: any = undefined;
+function getLezerParser(): any {
+  if (lezerParserMod === undefined) {
+    try {
+      lezerParserMod = amdRequire('pyret-base/js/static-lezer-parser');
+    } catch (_e) {
+      lezerParserMod = null;
+    }
+  }
+  return lezerParserMod;
+}
+
+function lezerParse(toks: any, data: string): ParseNode | undefined {
+  const lezerMod = getLezerParser();
+  if (!lezerMod || typeof lezerMod.parseToRnglr !== 'function') return undefined;
+  try {
+    return lezerMod.parseToRnglr(toks, data);
+  } catch (le: any) {
+    if (le && le.lezerParseError) return undefined;
+    throw le;
+  }
+}
+
 export function maybeStaticSurfaceParse(code: string, uri: string): Either<ParseFailure, A.Program> {
   const getGrammar = () => {
     const mod = getStaticParser();
@@ -296,7 +319,7 @@ export function maybeStaticSurfaceParse(code: string, uri: string): Either<Parse
       throw new StaticCompileError('malformed-resource', `Unknown resource kind '${kind}' (supported: csv-url, csv-file)`, loc);
     },
   }),
-  true);
+  lezerParse);
 }
 
 export function staticSurfaceParse(code: string, uri: string): A.Program {

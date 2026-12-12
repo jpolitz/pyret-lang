@@ -48,7 +48,6 @@ export interface ParseNode {
 // pyret-parser is generated at build time).
 let tokenizerMod: any = undefined;
 let parserMod: any = undefined;
-let lezerParserMod: any = undefined;
 function getTokenizer(): any {
   if (tokenizerMod === undefined) tokenizerMod = amdRequire('pyret-base/js/pyret-tokenizer');
   return tokenizerMod;
@@ -56,16 +55,6 @@ function getTokenizer(): any {
 function getParser(): any {
   if (parserMod === undefined) parserMod = amdRequire('pyret-base/js/pyret-parser');
   return parserMod;
-}
-function getLezerParser(): any {
-  if (lezerParserMod === undefined) {
-    try {
-      lezerParserMod = amdRequire('pyret-base/js/static-lezer-parser');
-    } catch (_e) {
-      lezerParserMod = null;
-    }
-  }
-  return lezerParserMod;
 }
 
 // ---------- srcloc construction (RUNTIME.ffi.makePyretPos / combinePyretPos) ----------
@@ -1662,33 +1651,22 @@ function translate(node: ParseNode, fileName: string, extraFactory?: ExtraTransl
 
 export type ParseFailure = { exn: PyretParseError; message: string };
 
+export type AltParse = (toks: any, data: string) => ParseNode | undefined;
+
 export function parseDataWithGrammar(
   data: string,
   fileName: string,
   grammarObj?: any,
   extraFactory?: ExtraTranslatorsFactory,
-  useStaticLezer?: boolean
+  altParse?: AltParse
 ): Either<ParseFailure, A.Program> {
   let message = '';
   try {
     const toks = getTokenizer().Tokenizer;
-    if (grammarObj === undefined || useStaticLezer === true) {
-      const lezerMod = getLezerParser();
-      if (lezerMod && typeof lezerMod.parseToRnglr === 'function') {
-        let lezerTree: ParseNode | undefined = undefined;
-        let fellBack = false;
-        try {
-          lezerTree = lezerMod.parseToRnglr(toks, data, Boolean(useStaticLezer));
-        } catch (le: any) {
-          if (le && le.lezerParseError) {
-            fellBack = true;
-          } else {
-            throw le;
-          }
-        }
-        if (!fellBack && lezerTree !== undefined) {
-          return right(translate(lezerTree, fileName, extraFactory));
-        }
+    if (altParse !== undefined) {
+      const altTree = altParse(toks, data);
+      if (altTree !== undefined) {
+        return right(translate(altTree, fileName, extraFactory));
       }
     }
     const resolvedGrammar = typeof grammarObj === 'function' ? grammarObj() : grammarObj;

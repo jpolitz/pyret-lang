@@ -369,10 +369,20 @@ $(TS_COMP_OUT)/js/static-pyret-parser.js: src/js/static/static-pyret-grammar.bnf
 	$(NODE) lib/jglr/parser-generator.js src/js/static/static-pyret-grammar.bnf $(TS_COMP_OUT)/js/static-pyret-grammar.js "../../../lib/jglr" "jglr/jglr" "pyret-base/js/static-pyret-parser"
 	$(NODE) $(TS_COMP_OUT)/js/static-pyret-grammar.js $(TS_COMP_OUT)/js/static-pyret-parser.js
 
+STATIC_LEZER_DIR = src/js/static/lezer
+
+$(STATIC_LEZER_DIR)/node_modules/@lezer/generator/package.json: $(STATIC_LEZER_DIR)/package.json $(STATIC_LEZER_DIR)/package-lock.json
+	npm --prefix $(STATIC_LEZER_DIR) ci --no-audit --no-fund
+	@touch $@
+
+$(TS_COMP_OUT)/js/static-lezer-parser.js: $(STATIC_LEZER_DIR)/static-pyret.grammar $(STATIC_LEZER_DIR)/adapter.js $(STATIC_LEZER_DIR)/build.js $(STATIC_LEZER_DIR)/node_modules/@lezer/generator/package.json
+	@$(call MKDIR,$(TS_COMP_OUT)/js)
+	$(NODE) $(STATIC_LEZER_DIR)/build.js $@
+
 $(TS_COMP_DIR)/node_modules/.bin/tsc:
 	npm --prefix $(TS_COMP_DIR) install --no-audit --no-fund
 
-$(TS_COMP_OUT)/pyret.js: $(TS_COMP_SRC) $(TS_COMP_DIR)/tsconfig.json $(TS_COMP_DIR)/node_modules/.bin/tsc $(TS_COMP_OUT)/js/pyret-parser.js $(TS_COMP_OUT)/js/static-pyret-parser.js
+$(TS_COMP_OUT)/pyret.js: $(TS_COMP_SRC) $(TS_COMP_DIR)/tsconfig.json $(TS_COMP_DIR)/node_modules/.bin/tsc $(TS_COMP_OUT)/js/pyret-parser.js $(TS_COMP_OUT)/js/static-pyret-parser.js $(TS_COMP_OUT)/js/static-lezer-parser.js
 	$(TS_COMP_DIR)/node_modules/.bin/tsc -p $(TS_COMP_DIR)
 
 

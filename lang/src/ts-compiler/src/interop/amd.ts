@@ -48,7 +48,7 @@ function defaultPathFor(name: string): string {
     case 'pyret-base/js/static-pyret-parser':
       return path.join(pyretLangRoot, 'build', 'ts-compiler', 'js', 'static-pyret-parser.js');
     case 'pyret-base/js/static-lezer-parser':
-      return path.join(pyretLangRoot, 'src', 'js', 'static', 'static-lezer-parser.js');
+      return path.join(pyretLangRoot, 'build', 'ts-compiler', 'js', 'static-lezer-parser.js');
     case 'jglr/jglr':
       return path.join(pyretLangRoot, 'lib', 'jglr', 'jglr.js');
     case 'jglr/rnglr':
