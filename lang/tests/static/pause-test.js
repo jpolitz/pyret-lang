@@ -2,10 +2,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const util = require('node:util');
 
-const SP = require('../../build/ts-compiler/static/index.js');
-const fmt = (x) => util.inspect(x, { depth: 8 });
+const { SP, fmt, runMain } = require('./harness');
 
 const PAUSE_SCHED_DIR = path.resolve(__dirname, '..', 'pause-schedules');
 const ALL_SCHEDULES = [
@@ -17,7 +15,7 @@ const ALL_SCHEDULES = [
   'rand-wide',
 ];
 
-const PHASE8_CASES = [
+const PAUSE_CASES = [
   [
     'flat-leaf-iife-and-self-tail-loop',
     [
@@ -130,7 +128,7 @@ const PHASE8_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-w1-unboxed-vs-captured-var-pair-v2',
+    'unboxed-vs-captured-var-pair-v2',
     [
       "use context static-pyret",
       "fun pause-step(n :: Number) -> Number:",
@@ -164,7 +162,7 @@ const PHASE8_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-w1-unboxed-var-across-paused-recursion',
+    'unboxed-var-across-paused-recursion',
     [
       "use context static-pyret",
       "fun rec-frames(n :: Number) -> Number:",
@@ -185,7 +183,7 @@ const PHASE8_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-w1-tail-self-loop-arg-alias-v2',
+    'tail-self-loop-arg-alias-v2',
     [
       "use context static-pyret",
       "arr = [raw-array: 0]",
@@ -207,7 +205,7 @@ const PHASE8_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-w1-tail-self-loop-with-prior-call',
+    'tail-self-loop-with-prior-call',
     [
       "use context static-pyret",
       "fun slow-id(x :: Number) -> Number:",
@@ -232,7 +230,7 @@ const PHASE8_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-w1-local-rec-tail-self-bvar-v2',
+    'local-rec-tail-self-bvar-v2',
     [
       "use context static-pyret",
       "fun outer(limit :: Number) -> Number:",
@@ -256,7 +254,7 @@ const PHASE8_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-w2-pause-rec-extend-order',
+    'pause-rec-extend-order',
     [
       "use context static-pyret",
       "fun pause-n(n :: Number) -> Number:",
@@ -290,7 +288,7 @@ const PHASE8_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-w3-deep-paused-try-catch-multi-frame',
+    'deep-paused-try-catch-multi-frame',
     [
       "use context static-pyret",
       "fun deep-throw(n :: Number, msg :: String) -> Number:",
@@ -316,7 +314,7 @@ const PHASE8_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-fix-unboxed-var-across-check-is',
+    'unboxed-var-across-check-is',
     [
       "use context static-pyret",
       "var g = 0",
@@ -333,7 +331,7 @@ const PHASE8_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-fix-cbv-unboxed-var-binop-and-tuple-clobber',
+    'cbv-unboxed-var-binop-and-tuple-clobber',
     [
       "use context static-pyret",
       "fun test-binop() -> Number:",
@@ -355,7 +353,7 @@ const PHASE8_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-w3-eval-order-side-effects-and-exns',
+    'eval-order-side-effects-and-exns',
     [
       "use context static-pyret",
       "var trace = \"\"",
@@ -408,7 +406,7 @@ const PHASE8_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-w3-nested-prim-try-catch-tch-pause-reraise',
+    'nested-prim-try-catch-tch-pause-reraise',
     [
       "use context static-pyret",
       "fun run-nested(seed :: Number) -> { String; Number }:",
@@ -441,7 +439,7 @@ const PHASE8_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-w3-rec-extend-multi-hop-override-and-pause',
+    'rec-extend-multi-hop-override-and-pause',
     [
       "use context static-pyret",
       "var seq-log = \"\"",
@@ -476,7 +474,7 @@ const PHASE8_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-w3-local-letrec-self-bvar-and-adtn-cyclic-eq',
+    'local-letrec-self-bvar-and-adtn-cyclic-eq',
     [
       "use context static-pyret",
       "data Wide:",
@@ -527,7 +525,7 @@ const PHASE8_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-w3-self-tail-call-pc-machine-and-flat-dag',
+    'self-tail-call-pc-machine-and-flat-dag',
     [
       "use context static-pyret",
       "fun flat1(x :: Number) -> Number:",
@@ -553,7 +551,7 @@ const PHASE8_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-fix-imu-obj-poly-meth-higher-order-pause-stress',
+    'imu-obj-poly-meth-higher-order-pause-stress',
     [
       'use context static-pyret',
       'fun mk-stepper(n0 :: Number):',
@@ -709,7 +707,7 @@ async function testDeepSelfTailAndCancellation() {
   assert.equal(yields >= 4, true);
 }
 
-async function testCrossModuleFlatAndBoidsSpeedGate() {
+async function testCrossModuleFlatCalls() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-p8-xmod-'));
   try {
     fs.writeFileSync(
@@ -751,25 +749,6 @@ async function testCrossModuleFlatAndBoidsSpeedGate() {
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-
-  const h2hHtmlPath = path.resolve(__dirname, '..', '..', '..', '..', 'showcase', '06-head-to-head-comparison.html');
-  if (!fs.existsSync(h2hHtmlPath)) {
-    return 'skipped-no-showcase';
-  }
-  const html = fs.readFileSync(h2hHtmlPath, 'utf8');
-  const fnStart = html.indexOf('function makeBoidsProgram(');
-  const fnEnd = html.indexOf('function makeTablePipelineProgram(');
-  const makeBoidsFn = new Function('return (' + html.slice(fnStart, fnEnd) + ')')();
-  const boidsSrc = makeBoidsFn({ isStatic: true, birds: 50, interactive: false, frames: 250 });
-  const cBoids = SP.compileStatic(boidsSrc, { uri: 'boids-gate.arr' });
-  SP.evalStaticProgramSync(cBoids.ir);
-  const t0 = performance.now();
-  const rBoids = await SP.evalStaticProgramAsync(cBoids.ir);
-  const elapsed = performance.now() - t0;
-  assert.equal(rBoids.exitCode, 0);
-  assert.equal(rBoids.checkResults.passed, 1);
-  assert.equal(elapsed < 750, true, `Expected 250-frame Boids async < 750ms, got ${elapsed.toFixed(1)}ms`);
-  return `ok(${elapsed.toFixed(1)}ms)`;
 }
 
 async function testScalarEqNoGasLivePruningAndModulo(wasm) {
@@ -995,21 +974,52 @@ async function testInternedLocsAndTempInlining(wasm) {
   );
 }
 
-async function main() {
-  const wasm = await SP.initLeanWasm();
-  for (const [name, src] of PHASE8_CASES) {
-    await verifyCaseAcrossAllPauseSchedules(name, src, wasm);
-  }
-  await testDeepSelfTailAndCancellation();
-  const boidsGate = await testCrossModuleFlatAndBoidsSpeedGate();
-  await testScalarEqNoGasLivePruningAndModulo(wasm);
-  await testInternedLocsAndTempInlining(wasm);
-  console.log(
-    `PHASE8_SUITE_OK: cases=${PHASE8_CASES.length} schedules=${ALL_SCHEDULES.length + 3} deep_tail=ok boids=${boidsGate}`
+async function testDeepRecursionAndUserBreak() {
+  const deepSrc = `use context static-pyret
+fun sum-to(n :: Number) -> Number:
+  if n <= 0: 0 else: n + sum-to(n - 1) end
+end
+sum-to(20000)`;
+  const deepSync = await SP.evalStaticString(deepSrc);
+  assert.deepEqual(deepSync.outcome, {
+    status: 'val',
+    value: { kind: 'num', val: { tag: 'exact', num: 200010000n, den: 1n } },
+  });
+  const deepAsync = await SP.evalStaticString(deepSrc, { gasPerSlice: 150 });
+  assert.deepEqual(deepAsync.outcome, deepSync.outcome);
+
+  let yields = 0;
+  const rt = SP.createRuntime();
+  const infSrc = `use context static-pyret
+fun spin(n :: Number) -> Number:
+  spin(n + 1)
+end
+spin(0)`;
+  await assert.rejects(
+    async () => {
+      await SP.evalStaticString(infSrc, {
+        runtime: rt,
+        gasPerSlice: 25,
+        onYield: () => {
+          yields++;
+          if (yields >= 4) rt.breakAll();
+        },
+      });
+    },
+    (err) => err && err.tag === 'user-break'
   );
+  assert.equal(yields >= 4, true);
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
+runMain(async () => {
+  const wasm = await SP.initLeanWasm();
+  for (const [name, src] of PAUSE_CASES) {
+    await verifyCaseAcrossAllPauseSchedules(name, src, wasm);
+  }
+  await testDeepRecursionAndUserBreak();
+  await testDeepSelfTailAndCancellation();
+  await testCrossModuleFlatCalls();
+  await testScalarEqNoGasLivePruningAndModulo(wasm);
+  await testInternedLocsAndTempInlining(wasm);
+  console.log(`PAUSE_OK: cases=${PAUSE_CASES.length} schedules=${ALL_SCHEDULES.length + 3}`);
 });

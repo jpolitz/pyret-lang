@@ -820,8 +820,7 @@ STATIC_WASM      = $(STATIC_FORMAL)/wasm/dist/checker.js
 STATIC_LEAN_SRC  = $(wildcard $(STATIC_FORMAL)/*.lean) $(wildcard $(STATIC_FORMAL)/StaticPyret/*.lean) $(STATIC_FORMAL)/lean-toolchain $(STATIC_FORMAL)/lake-manifest.json
 STATIC_WASM_SRC  = $(STATIC_FORMAL)/wasm/entry.c $(STATIC_FORMAL)/wasm/build-wasm.sh $(STATIC_FORMAL)/wasm/build-lean-runtime.sh
 STATIC_BROWSER   = build/static-browser/static-pyret-browser.js
-STATIC_TESTS     = phase1 phase2 phase3 phase4 phase5 phase6 phase7-modules-dag phase8-codegen-pause phase9-starter-files phase10-ui-familiarity phase11-ported-compiler-suites phase12-io-and-loader
-STATIC_BROWSER_TESTS = phase1 phase2 phase3 phase4
+STATIC_TESTS     = language diagnostics modules ffi pause output-events host-libraries cli io-loader
 
 $(STATIC_SP_CLI): $(STATIC_LEAN_SRC)
 	cd $(STATIC_FORMAL) && lake build
@@ -850,22 +849,27 @@ static: ts-compiler static-checker static-wasm
 static-test: static
 	set -e; for t in $(STATIC_TESTS); do \
 	  echo "== $$t"; \
-	  $(NODE) tests/static-v2/$$t-test.js; \
+	  $(NODE) tests/static/$$t-test.js; \
 	done
 
 .PHONY : static-suite-test
 static-suite-test: static
-	$(NODE) tests/pyret/run-static-v2-suite.js
+	$(NODE) tests/pyret/run-static-suite.js
 
 .PHONY : static-browser
 static-browser: $(STATIC_BROWSER)
 
 .PHONY : static-browser-test
 static-browser-test: static-browser
-	set -e; for t in $(STATIC_BROWSER_TESTS); do \
-	  echo "== $$t-browser"; \
-	  $(NODE) tests/static-v2/$$t-browser-test.js; \
-	done
+	$(NODE) tests/static/browser/page-test.js
+
+.PHONY : static-bench
+static-bench: static
+	$(NODE) tests/static/bench/bench.js $(BENCH_ARGS)
+
+.PHONY : static-bench-quick
+static-bench-quick: static
+	$(NODE) tests/static/bench/bench.js --quick
 
 .PHONY : static-test-full
 static-test-full: static-proofs static-test static-suite-test static-browser-test

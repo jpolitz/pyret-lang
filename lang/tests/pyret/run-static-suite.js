@@ -452,14 +452,14 @@ async function main() {
     }
   }
 
-  const cacheDir = explicitCacheDir || fs.mkdtempSync(path.join(os.tmpdir(), 'pyret-static-v2-suite-'));
+  const cacheDir = explicitCacheDir || fs.mkdtempSync(path.join(os.tmpdir(), 'pyret-static-suite-'));
   const moduleCache = new Map();
   const failures = [];
   let executedFiles = 0;
   let skippedFiles = 0;
   let syncAssertions = 0;
 
-  const { runPortedSuite } = require(path.join(LANG_DIR, 'tests/static-v2/phase11-ported-compiler-suites-test.js'));
+  const { runPortedSuite } = require(path.join(LANG_DIR, 'tests/pyret/static-suite-ported-js.js'));
 
   try {
     for (const rel of origFiles) {

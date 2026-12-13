@@ -1,9 +1,9 @@
 const assert = require('node:assert/strict');
-const SP = require('../../build/ts-compiler/static/index.js');
+const { SP, fmt, runMain } = require('./harness');
 const runtimePkg = require('../../src/js/static/static-runtime.js');
 const { jsnums } = require('../../build/ts-compiler/interop/js-numbers.js');
 
-async function main() {
+async function testOutputEventOrderAndCheckSummary() {
   await SP.initLeanWasm();
 
   const src = [
@@ -83,10 +83,69 @@ async function main() {
   await cliRt.runAsync(cliEntry);
   assert.ok(cliOut.includes('trace-pt:\nSpying p-val: pt(10, 20)\nSpying sum-xy: 30\n'));
 
-  console.log('PHASE10_UI_FAMILIARITY_OK');
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
+async function runRuntimeTraceAndTopOutputsTests() {
+  const divSrc = [
+    'use context starter2024',
+    'fun inner-div(a :: Number, b :: Number) -> Number:',
+    '  a / b',
+    'end',
+    'fun outer-calc(x :: Number) -> Number:',
+    '  inner-div(x + 10, x - x)',
+    'end',
+    'outer-calc(7)',
+  ].join('\n');
+  const divComp = SP.compileStatic(divSrc, { uri: 'trace-test.arr' });
+  const rt = SP.createRuntime();
+  const entry = SP.instantiateProgram(divComp.js, rt);
+  let rtErr = null;
+  try {
+    await rt.runAsync(entry, { gasPerSlice: 2 });
+  } catch (e) {
+    rtErr = e;
+  }
+  assert.notEqual(rtErr, null, 'Expected div-by-zero runtime error');
+  assert.ok(rtErr.loc && rtErr.loc.includes('trace-test.arr:3:'), `Expected loc at line 3, got ${rtErr.loc}`);
+  assert.ok(Array.isArray(rtErr.pyretStack) && rtErr.pyretStack.length >= 1, `Expected non-empty pyretStack, got ${fmt(rtErr.pyretStack)}`);
+
+  const reprSrc = [
+    'use context starter2024',
+    'import matrices as M',
+    'fun my-double(x :: Number) -> Number: x * 2 end',
+    'mat = [M.matrix(2, 2): 1, 2, 3, 4]',
+    'img = circle(10, "solid", "red")',
+    '{ to-repr(my-double); to-repr(img); to-repr(mat) }',
+  ].join('\n');
+  const reprComp = SP.compileStatic(reprSrc, { uri: 'repr-ux.arr' });
+  const reprSync = SP.evalStaticProgramSync(reprComp.ir, undefined, reprComp.js);
+  const reprGas1 = await SP.evalStaticProgramAsync(reprComp.ir, { gasPerSlice: 1 }, reprComp.js);
+  assert.equal(SP.outcomesMatch(reprSync.outcome, reprGas1.outcome), true);
+  assert.equal(reprSync.outcome.status, 'val');
+  assert.deepEqual(
+    reprSync.outcome.value.elems.map((e) => e.val),
+    ['<function:my-double>', '<image>', '[matrix(2, 2): 1, 2, 3, 4]']
+  );
+
+  const topSrc = [
+    'use context starter2024',
+    '10 + 5',
+    'circle(12, "solid", "blue")',
+    'examples:',
+    '  (2 + 2) is 4',
+    'end',
+  ].join('\n');
+  const topComp = SP.compileStatic(topSrc, { uri: 'top-outputs.arr', emitTopLevelOutputs: true });
+  const rtTop = SP.createRuntime();
+  await rtTop.runAsync(SP.instantiateProgram(topComp.js, rtTop), { gasPerSlice: 10 });
+  const outs = SP.extractTopOutputsFromRuntime(rtTop);
+  assert.equal(outs.length, 2, `Expected 2 top-level outputs before examples:, got ${outs.length}`);
+  assert.equal(String(outs[0]), '15');
+  assert.equal(rtTop.isImageVal(outs[1]), true);
+}
+
+runMain(async () => {
+  await testOutputEventOrderAndCheckSummary();
+  await runRuntimeTraceAndTopOutputsTests();
+  console.log('OUTPUT_EVENTS_OK');
 });

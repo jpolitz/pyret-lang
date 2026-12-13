@@ -1253,7 +1253,7 @@ async function main() {
     counts[rel] = res.passed;
     total += res.passed;
   }
-  console.log('PHASE11_PORTED_COMPILER_SUITES_OK', JSON.stringify({ total, counts }));
+  console.log('PORTED_JS_SUITES_OK', JSON.stringify({ total, counts }));
 }
 
 if (require.main === module) {

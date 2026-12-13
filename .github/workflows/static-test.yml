@@ -87,6 +87,9 @@ jobs:
     - name: run ported suite
       run: make static-suite-test
 
+    - name: run benchmarks once
+      run: make static-bench-quick
+
     - name: install browser
       working-directory: ./browser-test
       run: |

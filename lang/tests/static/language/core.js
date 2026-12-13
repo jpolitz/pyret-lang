@@ -1,14 +1,6 @@
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const cp = require('node:child_process');
-const util = require('node:util');
-const fmt = (x) => util.inspect(x, { depth: 6 });
+const { SP } = require('../harness');
 
-const SP = require('../../build/ts-compiler/static/index.js');
-
-const POSITIVE_CASES = [
+const accepts = [
   ['int-literal', '42'],
   ['neg-int-literal', '-17'],
   ['zero-literal', '0'],
@@ -83,9 +75,104 @@ const POSITIVE_CASES = [
   ['dyn-err-user-raise', 'raise("custom failure")'],
   ['eval-order-left-to-right-err', 'block:\n  f = lam(a :: Number, b :: Number): a + b end\n  f(1 / 0, raise("second"))\nend'],
   ['eval-order-fn-before-arg', '(if true: raise("fn-first") else: lam(x :: Number): x end end)(1 / 0)'],
+  [
+    'to-string-named-fun-and-unicode-case',
+    'block:\n  fun alpha(x :: Number) -> Number: x + 1 end\n  { to-string(alpha); string-toupper("ﬁﬂßéΩ"); string-tolower("ÉΩİ") }\nend',
+  ],
+  [
+    'num-expt-rat-nthroot-bits',
+    'num-expt(2 / 3, 1 / 3)',
+  ],
+  [
+    'num-log-bigint-gt-1e308',
+    'num-log(num-expt(2, 1025))',
+  ],
+  [
+    'numeric-and-unicode-runtime-confluence',
+    [
+      'use context static-pyret',
+      'hi = string-from-code-point(55357)',
+      'lo = string-from-code-point(56832)',
+      'pair = hi + lo',
+      'c1 = string-to-code-points(hi)',
+      'c2 = string-to-code-points(pair)',
+      'r-expt = num-expt(-8, 2 / 3)',
+      'r-big = string-to-number("1e10001")',
+      'r-huge = string-to-number("1e1000001")',
+      'z-sub = 1 / (0 - ~0)',
+      'z-add = 1 / (0 + (0 - ~0))',
+      'w-rel = within-rel(2)(~0, 0)',
+      'w-min = prim-try-catch(',
+      '  lam(): within-abs(~5e-324)(~12e-324, ~5e-324) end,',
+      '  lam(tag :: String, _m :: Any): tag == "domain-error" end',
+      ')',
+      'rem = num-remainder(~1e23, ~3)',
+      'u1 = string-tolower("ΣΟΣ")',
+      'u2 = string-toupper(string-from-code-point(66600))',
+      '{ c1; c2; r-expt; is-some(r-big); is-none(r-huge); z-sub < 0; z-add < 0; w-rel; w-min; rem; u1; string-to-code-points(u2) }',
+    ].join('\n'),
+    { compile: { checkMode: true } },
+  ],
+  [
+    'within-always-vs-within-now-and-roughly-equal',
+    [
+      'use context starter2024',
+      'data Box<A>:',
+      '  | box(ref v :: A)',
+      'end',
+      'b1 = box(~1.0)',
+      'b2 = box(~1.0000001)',
+      'r1 = [raw-array: ~2.0, ~3.0]',
+      'r2 = [raw-array: ~2.02, ~2.99]',
+      '{ not(within-abs(0.05)(r1, r2)); within-abs-now(0.05)(r1, r2); not(roughly-equal-always(b1, b2)); roughly-equal-now(b1, b2) }',
+    ].join('\n'),
+    { value: true },
+  ],
+  [
+    'if-is-predicate-narrowing-and-explicit-shadow',
+    [
+      'use context static-pyret',
+      'fun as-len(v :: Union<Number, String>) -> Number:',
+      '  if is-string(v):',
+      '    string-length(v)',
+      '  else:',
+      '    v + 10',
+      '  end',
+      'end',
+      'score = 10',
+      'shadow score = 25',
+      'as-len("hello") + score',
+    ].join('\n'),
+    { value: true },
+  ],
+  [
+    'multi-branch-if-else-if-match-and-fallthrough',
+    [
+      'use context static-pyret',
+      'fun classify-num(n :: Number) -> String:',
+      '  if n == 1: "one"',
+      '  else if n == 2: "two"',
+      '  else if n == 3: "three"',
+      '  end',
+      'end',
+      'classify-num(2)',
+    ].join('\n'),
+  ],
+  [
+    'multi-branch-if-fallthrough-raises',
+    [
+      'use context static-pyret',
+      'fun classify-num(n :: Number) -> String:',
+      '  if n == 1: "one"',
+      '  else if n == 2: "two"',
+      '  end',
+      'end',
+      'classify-num(99)',
+    ].join('\n'),
+  ],
 ];
 
-const NEGATIVE_STATIC_CASES = [
+const rejects = [
   ['add-num-str', '1 + "two"'],
   ['add-bool-bool', 'true + false'],
   ['cmp-num-str', '1 < "two"'],
@@ -111,9 +198,14 @@ const NEGATIVE_STATIC_CASES = [
   ['var-init-type-mismatch', 'block:\n  var x :: Number = "bad"\n  x\nend'],
   ['let-expr-type-mismatch', 'let x :: Number = true: x end'],
   ['fun-body-arg-mismatch', 'block:\n  fun f(x :: String) -> Number: x end\n  f("a")\nend'],
+  [
+    'single-arm-if-still-rejected',
+    'use context static-pyret\nif true: 1 end',
+    /(?:if expression requires an else: branch|only have one branch|one branch)/i,
+  ],
 ];
 
-function buildTamperCases() {
+function forgedPhase1() {
   const base = SP.compileStatic('1 + 2', { skipLeanCheck: true }).ir;
   return [
     ['unbound-bvar', { adts: [], defs: [], main: { tag: 'bvar', idx: 0 }, mainTy: SP.tyNum }],
@@ -248,7 +340,7 @@ function buildTamperCases() {
   ];
 }
 
-const RAW_WIRE_TAMPER_CASES = [
+const forgedWire = [
   ['zero-denominator-exact', '(check (program () (lit (lnum (exact 5 0))) num))'],
   ['nan-rough-bits', '(check (program () (lit (lnum (rough 9221120237041090560))) num))'],
   ['inf-rough-bits', '(check (program () (lit (lnum (rough 9218868437227405312))) num))'],
@@ -256,150 +348,8 @@ const RAW_WIRE_TAMPER_CASES = [
   ['malformed-sexp', '(check (program () (lit (lnothing))'],
 ];
 
-async function main() {
-  const wasm = await SP.initLeanWasm();
-
-  let posCount = 0;
-  for (const [name, src] of POSITIVE_CASES) {
-    const compiled = SP.compileStatic(src, { uri: `${name}.arr`, skipLeanCheck: true });
-
-    const wasmChk = SP.checkProgramWasm(compiled.ir, wasm);
-    assert.equal(wasmChk.ok, true, `[${name}] checker.wasm rejected IR: ${fmt(wasmChk)}`);
-
-    const cliChk = SP.checkProgramCli(compiled.ir);
-    assert.equal(cliChk.ok, true, `[${name}] sp-cli rejected IR: ${fmt(cliChk)}`);
-
-    const wasmEval = SP.evalProgramWasm(compiled.ir, 300000, wasm);
-    assert.equal(wasmEval.kind, 'done', `[${name}] checker.wasm eval did not finish: ${fmt(wasmEval)}`);
-
-    const cliEval = SP.evalProgramCli(compiled.ir, 300000);
-    assert.equal(cliEval.kind, 'done', `[${name}] sp-cli eval did not finish: ${fmt(cliEval)}`);
-
-    assert.equal(
-      SP.outcomesMatch(wasmEval.outcome, cliEval.outcome),
-      true,
-      `[${name}] Lean WASM vs CLI mismatch: ${fmt(wasmEval.outcome)} vs ${fmt(cliEval.outcome)}`
-    );
-
-    const jsSync = SP.evalStaticProgramSync(compiled.ir, undefined, compiled.js);
-    assert.equal(
-      SP.outcomesMatch(wasmEval.outcome, jsSync.outcome),
-      true,
-      `[${name}] Lean vs JS sync mismatch: ${fmt(wasmEval.outcome)} vs ${fmt(jsSync.outcome)}`
-    );
-
-    const jsPaused1 = await SP.evalStaticProgramAsync(compiled.ir, { gasPerSlice: 1 }, compiled.js);
-    assert.equal(
-      SP.outcomesMatch(wasmEval.outcome, jsPaused1.outcome),
-      true,
-      `[${name}] Lean vs JS gas=1 mismatch: ${fmt(wasmEval.outcome)} vs ${fmt(jsPaused1.outcome)}`
-    );
-
-    const jsPaused5 = await SP.evalStaticProgramAsync(compiled.ir, { gasPerSlice: 5 }, compiled.js);
-    assert.equal(
-      SP.outcomesMatch(wasmEval.outcome, jsPaused5.outcome),
-      true,
-      `[${name}] Lean vs JS gas=5 mismatch: ${fmt(wasmEval.outcome)} vs ${fmt(jsPaused5.outcome)}`
-    );
-
-    assert.equal(jsSync.stdout, jsPaused1.stdout, `[${name}] stdout mismatch under gas=1`);
-    posCount++;
-  }
-
-  let negCount = 0;
-  for (const [name, src] of NEGATIVE_STATIC_CASES) {
-    let threw = false;
-    try {
-      SP.compileStatic(src, { uri: `${name}.arr` });
-    } catch (err) {
-      threw = true;
-      assert.equal(
-        err instanceof SP.StaticTypeError || err.name === 'PyretParseError',
-        true,
-        `[${name}] unexpected error type: ${err && err.stack ? err.stack : err}`
-      );
-    }
-    assert.equal(threw, true, `[${name}] expected static rejection but compiled cleanly`);
-    negCount++;
-  }
-
-  let tamperCount = 0;
-  for (const [name, badIr] of buildTamperCases()) {
-    const wasmRes = SP.checkProgramWasm(badIr, wasm);
-    const cliRes = SP.checkProgramCli(badIr);
-    assert.equal(wasmRes.ok, false, `[tamper:${name}] checker.wasm accepted forged IR`);
-    assert.equal(cliRes.ok, false, `[tamper:${name}] sp-cli accepted forged IR`);
-    tamperCount++;
-  }
-
-  for (const [name, rawWire] of RAW_WIRE_TAMPER_CASES) {
-    const wRaw = SP.callLeanWasmRaw(rawWire, wasm);
-    const cRaw = SP.callSpCliRaw(rawWire);
-    assert.equal(wRaw.startsWith('(ok)'), false, `[wire-tamper:${name}] checker.wasm accepted bad wire`);
-    assert.equal(cRaw.startsWith('(ok)'), false, `[wire-tamper:${name}] sp-cli accepted bad wire`);
-    tamperCount++;
-  }
-
-  const deepSrc = `use context static-pyret
-fun sum-to(n :: Number) -> Number:
-  if n <= 0: 0 else: n + sum-to(n - 1) end
-end
-sum-to(20000)`;
-  const deepSync = await SP.evalStaticString(deepSrc);
-  assert.deepEqual(deepSync.outcome, {
-    status: 'val',
-    value: { kind: 'num', val: { tag: 'exact', num: 200010000n, den: 1n } },
-  });
-  const deepAsync = await SP.evalStaticString(deepSrc, { gasPerSlice: 150 });
-  assert.deepEqual(deepAsync.outcome, deepSync.outcome);
-
-  let yields = 0;
-  const rt = SP.createRuntime();
-  const infSrc = `use context static-pyret
-fun spin(n :: Number) -> Number:
-  spin(n + 1)
-end
-spin(0)`;
-  await assert.rejects(
-    async () => {
-      await SP.evalStaticString(infSrc, {
-        runtime: rt,
-        gasPerSlice: 25,
-        onYield: () => {
-          yields++;
-          if (yields >= 4) rt.breakAll();
-        },
-      });
-    },
-    (err) => err && err.tag === 'user-break'
-  );
-  assert.equal(yields >= 4, true);
-
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v2-p1-'));
-  try {
-    const arrFile = path.join(tmpDir, 'prog.arr');
-    const outFile = path.join(tmpDir, 'prog.jarr');
-    fs.writeFileSync(
-      arrFile,
-      'use context static-pyret\nfun fib(n :: Number) -> Number:\n  if n <= 1: n else: fib(n - 1) + fib(n - 2) end\nend\nprint(fib(10))\n',
-      'utf8'
-    );
-    const pyretCli = path.resolve(__dirname, '..', '..', 'build', 'ts-compiler', 'pyret.js');
-    const runOut = cp.execFileSync(process.execPath, [pyretCli, '-static', '--run', arrFile], { encoding: 'utf8' });
-    assert.equal(runOut.trim(), '55');
-    cp.execFileSync(process.execPath, [pyretCli, '-static', '--build-runnable', arrFile, '--outfile', outFile], { encoding: 'utf8' });
-    const standaloneOut = cp.execFileSync(process.execPath, [outFile], { encoding: 'utf8' });
-    assert.equal(standaloneOut.trim(), '55');
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
-
-  console.log(
-    `PHASE1_SUITE_OK: positive=${posCount} negative=${negCount} tamper=${tamperCount} deep_stack=ok cancel=ok cli=ok`
-  );
+function forged() {
+  return [...forgedPhase1()];
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+module.exports = { accepts, rejects, forged, forgedWire };

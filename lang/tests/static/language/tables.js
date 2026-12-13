@@ -1,81 +1,7 @@
-const assert = require('node:assert/strict');
-const path = require('node:path');
-const util = require('node:util');
+const { SP } = require('../harness');
+const { B2T2_PRELUDE } = require('./fixtures');
 
-const SP = require('../../build/ts-compiler/static/index.js');
-const fmt = (x) => util.inspect(x, { depth: 8 });
-
-const B2T2_PRELUDE = [
-  'import tables as TS',
-  'import math as M',
-  'students = table: name, age, fav-color',
-  '  row: "Bob", 12, "blue"',
-  '  row: "Alice", 17, "green"',
-  '  row: "Eve", 13, "red"',
-  'end',
-  'students-missing = table: name, age, fav-color',
-  '  row: "Bob", none, some("blue")',
-  '  row: "Alice", some(17), some("green")',
-  '  row: "Eve", some(13), none',
-  'end',
-  'gradebook = table: name, age, quiz1, quiz2, midterm, quiz3, quiz4, final',
-  '  row: "Bob", 12, 8, 9, 77, 7, 9, 87',
-  '  row: "Alice", 17, 6, 8, 88, 8, 7, 85',
-  '  row: "Eve", 13, 7, 9, 84, 8, 8, 77',
-  'end',
-  'gradebook-missing = table: name, age, quiz1, quiz2, midterm, quiz3, quiz4, final',
-  '  row: "Bob", 12, some(8), 9, 77, some(7), 9, 87',
-  '  row: "Alice", 17, some(6), 8, 88, none, 7, 85',
-  '  row: "Eve", 13, none, 9, 84, some(8), 8, 77',
-  'end',
-  'gradebook-seq = table: name, age, quizzes, midterm, final',
-  '  row: "Bob", 12, [list: 8, 9, 7, 9], 77, 87',
-  '  row: "Alice", 17, [list: 6, 8, 8, 7], 88, 85',
-  '  row: "Eve", 13, [list: 7, 9, 8, 8], 84, 77',
-  'end',
-  'gradebook-table = table: name, age, quizzes, midterm, final',
-  '  row: "Bob", 12, (table: quiz-no, grade row: 1, 8 row: 2, 9 end), 77, 87',
-  '  row: "Alice", 17, (table: quiz-no, grade row: 1, 6 row: 2, 8 end), 88, 85',
-  'end',
-  'jelly-anon = table: get-acne, red, black, white, orange, brown',
-  '  row: true, false, false, false, true, false',
-  '  row: true, false, true, false, false, false',
-  '  row: false, false, false, false, false, false',
-  '  row: true, false, true, false, true, false',
-  '  row: true, false, false, false, true, true',
-  '  row: true, false, false, false, true, false',
-  'end',
-  'jelly-named = table: name, get-acne, red, black, white, orange, brown',
-  '  row: "Emily", true, false, false, false, true, false',
-  '  row: "Jacob", true, false, true, false, false, false',
-  '  row: "Emma", false, false, false, false, false, false',
-  '  row: "Ethan", true, false, true, false, true, false',
-  '  row: "Matthew", true, false, false, false, true, true',
-  '  row: "Hailey", true, false, false, false, true, false',
-  'end',
-  'employees = table: last-name, dept-id',
-  '  row: "Rafferty", 31',
-  '  row: "Jones", 33',
-  '  row: "Heisenberg", 33',
-  '  row: "Robinson", 34',
-  'end',
-  'departments = table: dept-id, dept-name',
-  '  row: 31, "Sales"',
-  '  row: 33, "Engineering"',
-  '  row: 34, "Clerical"',
-  '  row: 35, "Marketing"',
-  'end',
-].join('\n');
-
-const INLINE_COUNTRIES_CSV = [
-  'Country Name,Continent,Population,Has Coast',
-  'Norway,Europe,5.5,TRUE',
-  'Bolivia,South America,12.2,FALSE',
-  'Japan,Asia,124.5,TRUE',
-  'Switzerland,Europe,,FALSE',
-].join('\n');
-
-const POSITIVE_CASES = [
+const accepts = [
   [
     'sing-str-subtyping-and-widening',
     'block:\n  k :: "alpha" = "alpha"\n  s :: String = k\n  xs :: List<String> = [list: "alpha", "beta", "gamma"]\n  s + ":" + xs.join-str(",")\nend',
@@ -83,14 +9,6 @@ const POSITIVE_CASES = [
   [
     'open-rec-row-poly-move',
     'block:\n  fun move(b): b.{ x: b.x + b.vx, y: b.y + b.vy } end\n  p1 = move({ x: 1, y: 2, vx: 3, vy: 4, color: "red" })\n  p2 = move({ x: 10, y: 20, vx: -2, vy: 5, mass: 99, active: true })\n  {p1.x; p1.y; p1.color; p2.x; p2.y; p2.mass; p2.active}\nend',
-  ],
-  [
-    'closed-rec-extend-type-change-and-identity',
-    'block:\n  base = { x: 1, y: 2 }\n  upd = base.{ y: "two", z: true }\n  same = base.{ y: 3 }\n  {upd.x; upd.y; upd.z; same == { x: 1, y: 3 }; not(same <=> { x: 1, y: 3 })}\nend',
-  ],
-  [
-    'rec-extend-with-method',
-    'block:\n  o = { m: 50, x: 100 }\n  merged = o.{ method m(self): self.x + 1 end, x: 99 }\n  merged.m()\nend',
   ],
   [
     'table-lit-ordered-row-and-add-row-value',
@@ -225,45 +143,7 @@ const POSITIVE_CASES = [
     `${B2T2_PRELUDE}\nfun count-participants<C, R>(t :: Table<{ [C] :: Boolean | R }>, col :: C) -> Number:\n  t.filter(lam(r): r[col] end).length()\nend\nfun dept-id-to-name<R>(dept-tab :: Table<{ dept-id :: Number, dept-name :: String | R }>, id :: Number) -> String:\n  dept-tab.filter(lam(r): r["dept-id"] == id end).row-n(0)["dept-name"]\nend\nfun employee-to-dept<R1, R2>(nm :: String, empl-tab :: Table<{ last-name :: String, dept-id :: Number | R1 }>, dept-tab :: Table<{ dept-id :: Number, dept-name :: String | R2 }>) -> String:\n  did = empl-tab.filter(lam(r): r["last-name"] == nm end).row-n(0)["dept-id"]\n  dept-id-to-name(dept-tab, did)\nend\n{count-participants(jelly-anon, "brown"); count-participants(jelly-anon, "orange"); employee-to-dept("Jones", employees, departments)}`,
   ],
   [
-    'data-source-sanitizers-and-load-table',
-    'import data-source as DS\nblock:\n  mk-src = {\n    load: lam(titles :: List<String>, _opts :: List<DS.DataSourceLoaderOption<Any, Any>>):\n      headers = [list: {titles.get(0); DS.string-sanitizer}, {titles.get(1); DS.string-sanitizer}, {titles.get(2); DS.string-sanitizer}]\n      rows = [list:\n        [list: DS.c-str("Bob"), DS.c-str("1,200"), DS.c-str("yes")],\n        [list: DS.c-str("Alice"), DS.c-num(45), DS.c-bool(false)]\n      ]\n      {headers; rows; none}\n    end\n  }\n  loaded = load-table: name :: String, score :: Number, active :: Boolean\n    source: mk-src\n    sanitize name using DS.string-sanitizer\n    sanitize score using DS.num-sanitizer\n    sanitize active using DS.bool-sanitizer\n  end\n  {loaded; DS.option-sanitizer(DS.num-sanitizer)(DS.c-empty, "x", 0)}\nend',
-  ],
-  [
-    'resource-csv-file-animals',
-    'import statistics as S\nresource csv-file("tests/io-tests/tests", "animals-ds-2024.csv") as animals\nblock:\n  dogs = sieve animals using Species, Fixed:\n    (Species == "dog") and Fixed\n  end\n  ages = extract "Age (years)" from dogs end\n  {animals.length(); dogs.length(); S.mean(ages); animals.row(  "Pip", "cat", "male", 2, true, 4, 8, 3)["Name"]}\nend',
-  ],
-  [
-    'resource-csv-url-inline-options',
-    'resource csv-url("https://example.test/countries.csv", { emptyStringsAsNone: true }) as countries\nblock:\n  euro = sieve countries using Continent:\n    Continent == "Europe"\n  end\n  {countries.length(); euro.length(); euro.row-n(0)["Country Name"]; euro.row-n(1)["Population"]}\nend',
-    { resources: { 'https://example.test/countries.csv': INLINE_COUNTRIES_CSV } },
-  ],
-  [
-    'statistics-stdlib-suite',
-    'import statistics as S\nblock:\n  xs = [list: 2, 4, 4, 4, 5, 5, 7, 9]\n  ev = [list: 10, 2, 8, 4]\n  reg = S.linear-regression([list: 1, 2, 3, 4], [list: 3, 5, 7, 9])\n  r2 = S.r-squared([list: 1, 2, 3, 4], [list: 3, 5, 7, 9], reg)\n  {S.mean(xs); S.median(xs); S.median(ev); S.modes(xs); S.variance(xs); num-round(S.stdev(xs)); reg(10); r2}\nend',
-  ],
-  [
-    'matrices-stdlib-suite',
-    'import matrices as MTX\nblock:\n  a = MTX.lists-to-matrix([list: [list: 2, 1], [list: 5, 3]])\n  inv = MTX.mtx-inverse(a)\n  prod = MTX.mtx-mult(a, inv)\n  b = MTX.col-matrix([list: 4, 11])\n  sol = MTX.mtx-solve(a, b)\n  v1 = MTX.vector([list: 1, 0, 0])\n  v2 = MTX.vector([list: 0, 1, 0])\n  v3 = MTX.vec-cross(v1, v2)\n  tbl = table: c1, c2\n    row: 1, 2\n    row: 3, 4\n  end\n  tm = MTX.table-to-matrix(tbl)\n  {MTX.mtx-determinant(a); prod == MTX.identity-matrix(2); MTX.mtx-get(sol, 0, 0); MTX.mtx-get(sol, 1, 0); MTX.vec-get(v3, 2); MTX.mtx-trace(tm)}\nend',
-  ],
-  [
-    'rt-w1-rec-poly-reordered-binders',
-    [
-      "use context static-pyret",
-      "include tables",
-      "",
-      "fun sum-down<R, C1>(n :: Number, t :: Table<{ [C1] :: Number | R }>, c1 :: C1) -> Number:",
-      "  if n <= 0:",
-      "    t.column(c1).first",
-      "  else:",
-      "    sum-down(n - 1, t, c1)",
-      "  end",
-      "end",
-      "",
-      "sum-down(2, table: a, b row: 10, \"x\" end, \"a\")",
-    ].join('\n'),
-  ],
-  [
-    'rt-w1-rec-poly-late-apart-valid',
+    'rec-poly-late-apart-valid',
     [
       "use context static-pyret",
       "include tables",
@@ -281,7 +161,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-w1-open-rec-vs-table-shared-rowvar',
+    'open-rec-vs-table-shared-rowvar',
     [
       "use context static-pyret",
       "include tables",
@@ -294,7 +174,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-w1-higher-order-row-poly-pipeline',
+    'higher-order-row-poly-pipeline',
     [
       "use context static-pyret",
       "include tables",
@@ -324,7 +204,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-w1-ordered-vs-unordered-stack-subtyping',
+    'ordered-vs-unordered-stack-subtyping',
     [
       "use context static-pyret",
       "include tables",
@@ -345,7 +225,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-w2-empty-table-bot-col-subtyping-and-ops',
+    'empty-table-bot-col-subtyping-and-ops',
     [
       "use context static-pyret",
       "include tables",
@@ -367,7 +247,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-w3-slush-pipeline-dyn-select-valid',
+    'slush-pipeline-dyn-select-valid',
     [
       "use context static-pyret",
       "include tables",
@@ -389,7 +269,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-w3b-query-shadow-outer-bindings-clean',
+    'query-shadow-outer-bindings-clean',
     [
       "use context static-pyret",
       "include tables",
@@ -435,7 +315,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-fix-order-unann-obj-method-lessthan',
+    'order-unann-obj-method-lessthan',
     [
       "use context static-pyret",
       "include tables",
@@ -451,7 +331,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-fix-slush-table-select-and-load',
+    'slush-table-select-and-load',
     [
       "use context static-pyret",
       "include tables",
@@ -466,7 +346,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-fix-explicit-tyapp-declared-order-row-then-key',
+    'explicit-tyapp-declared-order-row-then-key',
     [
       "use context static-pyret",
       "include tables",
@@ -480,7 +360,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-fix-contract-row-key-reorder-no-swap',
+    'contract-row-key-reorder-no-swap',
     [
       "use context static-pyret",
       "include tables",
@@ -495,7 +375,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-w1-adt-variant-with-lessthan-order',
+    'adt-variant-with-lessthan-order',
     [
       "use context static-pyret",
       "data Item:",
@@ -515,7 +395,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-w1-mixed-schema-transform-slush-collapse',
+    'mixed-schema-transform-slush-collapse',
     [
       "use context static-pyret",
       "fun f(t :: Table<{ a :: Number | ...Boolean }>):",
@@ -531,7 +411,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-w1-mixed-slush-transform-col-type-change',
+    'mixed-slush-transform-col-type-change',
     [
       "use context static-pyret",
       "fun f(t :: Table<{ a :: Number | ...Boolean }>):",
@@ -545,7 +425,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-w3-reducers-empty-1row-3row',
+    'reducers-empty-1row-3row',
     [
       "use context static-pyret",
       "include tables",
@@ -589,32 +469,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-w3-load-table-custom-sanitizers',
-    [
-      "use context static-pyret",
-      "import data-source as DS",
-      "src = {",
-      "  load: lam(headers, _opts):",
-      "    {",
-      "      empty;",
-      "      [list:",
-      "        [list: DS.c-str(\"alice\"), DS.c-num(12)],",
-      "        [list: DS.c-str(\"bob\"), DS.c-str(\"30\")]",
-      "      ];",
-      "      none",
-      "    }",
-      "  end",
-      "}",
-      "tbl = load-table: name :: String, score :: Number",
-      "  source: src",
-      "  sanitize name using DS.string-sanitizer",
-      "  sanitize score using DS.num-sanitizer",
-      "end",
-      "{ tbl.length(); tbl.row-n(0)[\"name\"]; tbl.row-n(1)[\"score\"] }",
-    ].join('\n'),
-  ],
-  [
-    'rt2-w3-mixed-schema-and-row-methods',
+    'mixed-schema-and-row-methods',
     [
       "use context static-pyret",
       "include tables",
@@ -641,7 +496,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-fix-letrec-reordered-row-key-binders',
+    'letrec-reordered-row-key-binders',
     [
       'use context static-pyret',
       'include tables',
@@ -653,7 +508,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-fix-table-stack-missing-col-err-tag',
+    'table-stack-missing-col-err-tag',
     [
       'use context static-pyret',
       'block:',
@@ -667,7 +522,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-fix-adt-method-and-first-class-lam-reordered-row-key',
+    'adt-method-and-first-class-lam-reordered-row-key',
     [
       'use context static-pyret',
       'include tables',
@@ -686,7 +541,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-fix-adt-poly-lessthan-and-open-rec-order',
+    'adt-poly-lessthan-and-open-rec-order',
     [
       'use context static-pyret',
       'data Tag:',
@@ -708,7 +563,7 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-fix-mutual-rec-valid-apartness-top-and-unannotated',
+    'mutual-rec-valid-apartness-top-and-unannotated',
     [
       'use context static-pyret',
       'include tables',
@@ -728,161 +583,111 @@ const POSITIVE_CASES = [
     ].join('\n'),
   ],
   [
-    'arrays-sort-nums-rough-rat-and-bound',
-    [
-      'use context starter2024',
-      'ra = [raw-array: ~3.5, 1/3, 2, ~-1.25]',
-      '_ = raw-array-sort-nums(ra, true)',
-      'a = [array: 9, 1/2, ~2.5, 1]',
-      'sorter = a.sort-nums',
-      '_ = sorter(false)',
-      'fun sort-unann(x): x.sort-nums(true) end',
-      'b = sort-unann([array: 4, 2, 3])',
-      '{ raw-array-get(ra, 1); a.get-now(0); b.get-now(0) }',
-    ].join('\n'),
+    'b2t2-stateful-sample-rows',
+    'block:\n  fun sample-rows<R>(t :: Table<{ | R }>, k :: Number) -> Table<{ | R }>:\n    var count = 0\n    t.filter(lam(_r) block:\n      keep = count < k\n      count := count + 1\n      keep\n    end)\n  end\n  tbl = table: name, score\n    row: "Ada", 95\n    row: "Grace", 98\n    row: "Alan", 92\n  end\n  sample-rows(tbl, 2)\nend',
   ],
   [
-    'arrays-build-invalid-len-raises',
+    'row-poly-extend-closed-meth-obj-fixed',
     [
-      'use context starter2024',
-      'raw-array-build(lam(x :: Number) -> Number: x end, 4294967296)',
+      "use context static-pyret",
+      "",
+      "fun bump-x<R>(o :: { x :: Number | R }) -> { x :: Number | R }:",
+      "  o.{ x: o.x + 1 }",
+      "end",
+      "",
+      "base = {",
+      "  x: 10,",
+      "  method orig-x(self) -> Number: self.x end",
+      "}",
+      "bumped = bump-x(base)",
+      "(bumped.x * 100) + bumped.orig-x()",
     ].join('\n'),
+    { compile: { checkMode: true } },
   ],
   [
-    'adt-unann-times-method-before-fun',
+    'poly-meth-row-key-reordered-infer',
     [
-      'data Matrix:',
-      '  | mat',
-      'sharing:',
-      '  method _times(self, other :: Matrix):',
-      '    mat',
-      '  end',
-      'end',
-      'fun sq(x :: Matrix): x * x end',
-      'is-mat(sq(mat))',
+      "use context static-pyret",
+      "tbl = table: a, b",
+      "  row: 42, \"hi\"",
+      "end",
+      "reader = {",
+      "  method cell<R, K>(self, t :: Table<{ [K] :: Number | R }>, k :: K) -> Number:",
+      "    t.row-n(0)[k]",
+      "  end",
+      "}",
+      "reader.cell(tbl, \"a\")",
     ].join('\n'),
+    { compile: { checkMode: true } },
   ],
   [
-    'adt-two-unann-methods-forward-self-call',
+    'poly-rec-scc-row-poly-open-extend',
     [
-      'data Foo:',
-      '  | foo',
-      'sharing:',
-      '  method m1(self):',
-      '    self.m2()',
-      '  end,',
-      '  method m2(self):',
-      '    42',
-      '  end',
-      'end',
-      'foo.m1()',
+      "use context static-pyret",
+      "fun attach-sum<R>(o :: { a :: Number, b :: Number | R }) -> { a :: Number, b :: Number | R }:",
+      "  o.{ a: o.a + o.b }",
+      "end",
+      "fun loop-even<T>(tag :: T, n :: Number, st :: { a :: Number, b :: Number, extra :: T }) -> { Number; T }:",
+      "  if n <= 0:",
+      "    { st.a; st.extra }",
+      "  else:",
+      "    loop-odd<T>(tag, n - 1, attach-sum(st))",
+      "  end",
+      "end",
+      "fun loop-odd<U>(tag :: U, n :: Number, st :: { a :: Number, b :: Number, extra :: U }) -> { Number; U }:",
+      "  if n <= 0:",
+      "    { st.a; st.extra }",
+      "  else:",
+      "    loop-even<U>(tag, n - 1, attach-sum(st))",
+      "  end",
+      "end",
+      "loop-even<String>(\"ok\", 4, { a: 1, b: 3, extra: \"ok\" })",
     ].join('\n'),
+    { compile: { checkMode: true } },
   ],
   [
-    'adt-group-unann-methods-cross-call',
+    'unannotated-table-receiver-filter-and-build',
     [
-      'data D1:',
-      '  | d1(x :: D2)',
-      'sharing:',
-      '  method get(self):',
-      '    self.x.val()',
-      '  end',
+      'use context static-pyret',
+      'fun count-true-brown(t):',
+      '  t.filter(lam(r): r["brown"] end).length()',
       'end',
-      'data D2:',
-      '  | d2',
-      'sharing:',
-      '  method val(self):',
-      '    42',
-      '  end',
+      'fun first-age(t):',
+      '  t.row-n(0)["age"]',
       'end',
-      'd1(d2).get()',
+      'jelly = table: name, brown, age',
+      '  row: "Ada", true, 12',
+      '  row: "Bob", false, 13',
+      '  row: "Cam", true, 14',
+      'end',
+      '{ count-true-brown(jelly); first-age(jelly) }',
     ].join('\n'),
+    { value: true },
   ],
   [
-    'adt-mutual-unann-method-and-fun',
+    'row-bracket-template-and-bare-row-param',
     [
-      'data Tree:',
-      '  | leaf(n :: Number)',
-      '  | node(l :: Tree, r :: Tree)',
-      'sharing:',
-      '  method first-leaf(self):',
-      '    cases (Tree) self:',
-      '      | leaf(n) => n',
-      '      | node(l, _) => left-leaf(l)',
-      '    end',
+      'use context static-pyret',
+      't = table: name :: String, age :: Number',
+      '  row: "Ada", 12',
+      '  row: "Bob", 15',
+      'end',
+      'fun unfinished-classifier(r):',
+      '  if r[...] == ... :',
+      '    ...',
+      '  else:',
+      '    ...',
       '  end',
       'end',
-      'fun left-leaf(t :: Tree):',
-      '  t.first-leaf()',
+      'fun scaled-age(r :: Row) -> Number:',
+      '  5 * r["age"]',
       'end',
-      'node(node(leaf(99), leaf(1)), leaf(2)).first-leaf()',
-    ].join('\n'),
-  ],
-  [
-    'adt-method-forward-call-to-poly-fun',
-    [
-      'data Box:',
-      '  | box(n :: Number)',
-      'sharing:',
-      '  method demo(self):',
-      '    a = pick-second(self, 41)',
-      '    b = pick-second(self, "ok")',
-      '    if b == "ok": a + 1 else: 0 end',
-      '  end',
-      'end',
-      'fun pick-second(b :: Box, y):',
-      '  y',
-      'end',
-      '{ box(0).demo(); pick-second(box(1), true) }',
-    ].join('\n'),
-  ],
-  [
-    'adt-three-node-mutual-cycle-with-poly-driver',
-    [
-      'data Expr:',
-      '  | lit(n :: Number)',
-      '  | dbl(e :: Expr)',
-      'sharing:',
-      '  method eval(self):',
-      '    helper-after(self)',
-      '  end',
-      'end',
-      'fun eval-expr(e :: Expr):',
-      '  cases (Expr) e:',
-      '    | lit(n) => n',
-      '    | dbl(inner) => inner.eval() * 2',
-      '  end',
-      'end',
-      'fun helper-after(e :: Expr):',
-      '  eval-expr(e)',
-      'end',
-      'fun tag-eval(e :: Expr, tag):',
-      '  { eval-expr(e); tag }',
-      'end',
-      '{ tag-eval(dbl(lit(21)), "done"); tag-eval(lit(5), true) }',
-    ].join('\n'),
-  ],
-  [
-    'adt-separated-by-type-alias-before-fun',
-    [
-      'data D1:',
-      '  | d1',
-      'sharing:',
-      '  method m1(self): f(self) end',
-      'end',
-      'type Alias = D1',
-      'data D2:',
-      '  | d2(x :: Alias)',
-      'sharing:',
-      '  method m2(self): self.x.m1() end',
-      'end',
-      'fun f(x :: D1): 42 end',
-      'd2(d1).m2()',
+      't.build-column("scaled", scaled-age).row-n(1)["scaled"]',
     ].join('\n'),
   ],
 ];
 
-const NEGATIVE_STATIC_CASES = [
+const rejects = [
   ['mismatched-sing-str', 'k :: "alpha" = "beta"\nk'],
   [
     'row-ctor-on-unordered-table',
@@ -977,15 +782,7 @@ const NEGATIVE_STATIC_CASES = [
     `${B2T2_PRELUDE}\nfun last-name-to-dept-id<R>(dept-tab :: Table<{ last-name :: String, dept-id :: Number | R }>, nm :: String) -> Number:\n  dept-tab.filter(lam(r): r["last-name"] == nm end).row-n(0)["dept-id"]\nend\nlast-name-to-dept-id(departments, "Jones")`,
   ],
   [
-    'methods-contested-extension-rejected',
-    'block:\n  r = {\n    a: 1,\n    method b(self): self.{d: 1}.{method e(self2): self2.d + 1 end} end,\n    method c(self): self.{d: "one"} end\n  }\n  r.b().c().e()\nend',
-  ],
-  [
-    'rec-extend-on-non-record-rejected',
-    '"hello".{ x: 1 }',
-  ],
-  [
-    'rt-w1-rec-poly-late-apart-alias',
+    'rec-poly-late-apart-alias',
     [
       "use context static-pyret",
       "include tables",
@@ -1003,7 +800,7 @@ const NEGATIVE_STATIC_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-w1-rename-alias-on-open-row-reject',
+    'rename-alias-on-open-row-reject',
     [
       "use context static-pyret",
       "include tables",
@@ -1016,7 +813,7 @@ const NEGATIVE_STATIC_CASES = [
     ].join('\n'),
   ],
   [
-    'rt-w2-order-record-nonfn-lessthan',
+    'order-record-nonfn-lessthan',
     [
       "use context static-pyret",
       "include tables",
@@ -1030,7 +827,7 @@ const NEGATIVE_STATIC_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-w1-adt-bad-lessthan-sig-order',
+    'adt-bad-lessthan-sig-order',
     [
       "use context static-pyret",
       "data BadCmp:",
@@ -1050,7 +847,7 @@ const NEGATIVE_STATIC_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-w3-neg-table-from-columns-key-alias',
+    'table-from-columns-key-alias',
     [
       "use context static-pyret",
       "include tables",
@@ -1064,7 +861,7 @@ const NEGATIVE_STATIC_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-fix-neg-local-mutual-rec-apartness',
+    'local-mutual-rec-apartness',
     [
       'use context static-pyret',
       'include tables',
@@ -1080,7 +877,7 @@ const NEGATIVE_STATIC_CASES = [
     ].join('\n'),
   ],
   [
-    'rt2-fix-neg-adt-method-swapped-row-key-tyapp',
+    'adt-method-swapped-row-key-tyapp',
     [
       'use context static-pyret',
       'include tables',
@@ -1095,24 +892,26 @@ const NEGATIVE_STATIC_CASES = [
     ].join('\n'),
   ],
   [
-    'arrays-raw-sort-nums-non-num',
-    'use context starter2024\nraw-array-sort-nums([raw-array: "b", "a"], true)',
+    'row-poly-smuggle-poly-meth-incompat-extend',
+    'block:\n  obj = {\n    x: 10,\n    method m<A>(self :: { x :: Number }, y :: A) -> Number: self.x end\n  }\n  bad = obj.{ x: "not-a-num" }\n  bad.m<Boolean>(true)\nend',
   ],
   [
-    'arrays-array-sort-nums-non-num',
-    'use context starter2024\narray-sort-nums([array: "b", "a"], true)',
-  ],
-  [
-    'arrays-method-sort-nums-non-num',
-    'use context starter2024\n[array: "b", "a"].sort-nums(true)',
-  ],
-  [
-    'arrays-user-shadowed-data-array-no-sort-nums',
-    'use context starter2024\ndata Array<A>:\n  | my-arr(x :: A)\nend\nmy-arr(1).sort-nums(true)',
+    'bare-row-param-catches-column-typo-at-call',
+    [
+      'use context static-pyret',
+      't = table: species :: String, age :: Number',
+      '  row: "cat", 4',
+      'end',
+      'fun is-cat(r :: Row) -> Boolean:',
+      '  r["speceis"] == "cat"',
+      'end',
+      't.filter(is-cat)',
+    ].join('\n'),
+    /speceis/i,
   ],
 ];
 
-function buildPhase3TamperCases() {
+function forgedPhase3() {
   const closedNumSchema = (cols, ordered) => ({
     entries: cols.map((c) => ({ key: SP.colKeyLit(c), ty: SP.tyNum })),
     tail: { tag: 'closed' },
@@ -1278,87 +1077,8 @@ function buildPhase3TamperCases() {
   ];
 }
 
-async function main() {
-  const wasm = await SP.initLeanWasm();
-  const baseDir = path.resolve(__dirname, '..', '..');
-
-  let posCount = 0;
-  for (const entry of POSITIVE_CASES) {
-    const [name, src, extraOpts] = entry;
-    const compiled = SP.compileStatic(src, {
-      uri: path.join(baseDir, `${name}.arr`),
-      baseDir,
-      skipLeanCheck: true,
-      ...(extraOpts || {}),
-    });
-
-    const wasmChk = SP.checkProgramWasm(compiled.ir, wasm);
-    assert.equal(wasmChk.ok, true, `[${name}] checker.wasm rejected IR: ${fmt(wasmChk)}`);
-
-    const cliChk = SP.checkProgramCli(compiled.ir);
-    assert.equal(cliChk.ok, true, `[${name}] sp-cli rejected IR: ${fmt(cliChk)}`);
-
-    const wasmEval = SP.evalProgramWasm(compiled.ir, 800000, wasm);
-    assert.equal(wasmEval.kind, 'done', `[${name}] checker.wasm eval did not finish: ${fmt(wasmEval)}`);
-
-    const cliEval = SP.evalProgramCli(compiled.ir, 800000);
-    assert.equal(cliEval.kind, 'done', `[${name}] sp-cli eval did not finish: ${fmt(cliEval)}`);
-
-    assert.equal(
-      SP.outcomesMatch(wasmEval.outcome, cliEval.outcome),
-      true,
-      `[${name}] Lean WASM vs CLI mismatch: ${fmt(wasmEval.outcome)} vs ${fmt(cliEval.outcome)}`
-    );
-
-    const jsSync = SP.evalStaticProgramSync(compiled.ir, undefined, compiled.js);
-    assert.equal(
-      SP.outcomesMatch(wasmEval.outcome, jsSync.outcome),
-      true,
-      `[${name}] Lean vs JS sync mismatch: ${fmt(wasmEval.outcome)} vs ${fmt(jsSync.outcome)}`
-    );
-
-    const jsPaused1 = await SP.evalStaticProgramAsync(compiled.ir, { gasPerSlice: 1 }, compiled.js);
-    assert.equal(
-      SP.outcomesMatch(wasmEval.outcome, jsPaused1.outcome),
-      true,
-      `[${name}] Lean vs JS gas=1 mismatch: ${fmt(wasmEval.outcome)} vs ${fmt(jsPaused1.outcome)}`
-    );
-
-    const jsPaused5 = await SP.evalStaticProgramAsync(compiled.ir, { gasPerSlice: 5 }, compiled.js);
-    assert.equal(
-      SP.outcomesMatch(wasmEval.outcome, jsPaused5.outcome),
-      true,
-      `[${name}] Lean vs JS gas=5 mismatch: ${fmt(wasmEval.outcome)} vs ${fmt(jsPaused5.outcome)}`
-    );
-
-    posCount++;
-  }
-
-  let negCount = 0;
-  for (const [name, src] of NEGATIVE_STATIC_CASES) {
-    let threw = false;
-    try {
-      SP.compileStatic(src, { uri: `${name}.arr`, baseDir });
-    } catch (_) {
-      threw = true;
-    }
-    assert.equal(threw, true, `[negative:${name}] expected static type error, but compilation succeeded`);
-    negCount++;
-  }
-
-  let tamperCount = 0;
-  for (const [name, forgedIr] of buildPhase3TamperCases()) {
-    const wRes = SP.checkProgramWasm(forgedIr, wasm);
-    const cRes = SP.checkProgramCli(forgedIr);
-    assert.equal(wRes.ok, false, `[tamper:${name}] checker.wasm accepted forged IR!`);
-    assert.equal(cRes.ok, false, `[tamper:${name}] sp-cli accepted forged IR!`);
-    tamperCount++;
-  }
-
-  console.log(`PHASE3_SUITE_OK: positive=${posCount} negative=${negCount} tamper=${tamperCount}`);
+function forged() {
+  return [...forgedPhase3()];
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+module.exports = { accepts, rejects, forged };

@@ -362,7 +362,7 @@ async function runLoaderTests() {
 async function main() {
   const ioPassed = await runIoTests();
   const loaderPassed = await runLoaderTests();
-  console.log('PHASE12_IO_AND_LOADER_OK', JSON.stringify({ ioPassed, loaderPassed }));
+  console.log('IO_LOADER_OK', JSON.stringify({ ioPassed, loaderPassed }));
 }
 
 main().catch((err) => {
