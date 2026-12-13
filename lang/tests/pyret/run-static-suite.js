@@ -200,13 +200,28 @@ function loadPauseSchedule(spec) {
   };
 }
 
+function failedChecksText(res) {
+  const stats = res.checkResults || res.checks || res.checkSummary;
+  if (!stats || !Array.isArray(stats.blocks)) return '';
+  const lines = [];
+  for (const b of stats.blocks) {
+    for (const t of b.tests || []) {
+      if (!t.passed) lines.push(`check "${t.blockName}" at ${t.loc}: ${t.message}`);
+    }
+  }
+  return lines.join('\n');
+}
+
 function parseCheckSummary(res) {
   if (!res) return { ok: false, passed: 0, reason: 'No execution result returned' };
   if (typeof res.exitCode === 'number' && res.exitCode !== 0) {
+    const parts = [res.stderr, res.errorMessage || res.message, failedChecksText(res), res.stdout]
+      .map((p) => String(p || '').trim())
+      .filter((p) => p.length > 0);
     return {
       ok: false,
       passed: 0,
-      reason: String(res.stderr || res.message || res.stdout || `exit ${res.exitCode}`).trim(),
+      reason: `exit ${res.exitCode}` + (parts.length > 0 ? '\n' + parts.join('\n') : ''),
     };
   }
   if (res.outcome && res.outcome.status === 'dyn-err') {
@@ -341,13 +356,17 @@ async function compileTestFile(SP, staticPath, staticSrc, opts) {
   return SP.compileStatic(staticSrc, compileOpts);
 }
 
+const IMAGE_URLS = {
+  'https://bootstrapworld.org/images/icon.png': { width: 16, height: 16 },
+};
+
 async function executeCompiledInMode(SP, compiled, staticPath, mode, opts) {
   const baseDir = LANG_DIR;
   if (mode.kind === 'sync') {
     if (typeof SP.runCompiledStaticSync === 'function') {
-      return SP.runCompiledStaticSync(compiled, { baseDir });
+      return SP.runCompiledStaticSync(compiled, { baseDir, imageUrls: IMAGE_URLS });
     }
-    return SP.evalStaticProgramSync(compiled.ir, { baseDir }, compiled.js);
+    return SP.evalStaticProgramSync(compiled.ir, { baseDir, imageUrls: IMAGE_URLS }, compiled.js);
   }
 
   const schedInst = mode.schedule.instantiate();
@@ -363,6 +382,7 @@ async function executeCompiledInMode(SP, compiled, staticPath, mode, opts) {
   let capturedStdout = '';
   const rt = SP.createRuntime({
     baseDir,
+    imageUrls: IMAGE_URLS,
     maxDepth: nextDepth(),
     initialGas: nextRunGas(),
     stdout: (s) => {
