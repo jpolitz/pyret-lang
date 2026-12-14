@@ -51,6 +51,28 @@ export interface CodegenOptions {
   readonly noGas?: boolean;
 }
 
+export interface JsUnitLinkMeta {
+  readonly defaultUri: string;
+  readonly baseDefs: number;
+  readonly numDefs: number;
+  readonly baseAdts: number;
+  readonly numAdts: number;
+  readonly importGvars: readonly number[];
+  readonly importAdts: readonly number[];
+}
+
+export interface CompiledJsModuleUnit {
+  readonly code: string;
+  readonly meta: JsUnitLinkMeta;
+}
+
+export interface JsModuleLinkInput {
+  readonly uri?: string;
+  readonly imps?: readonly (readonly [any[], number])[];
+  readonly impAdts?: readonly number[];
+  readonly cal?: [any];
+}
+
 interface EnvSlot {
   readonly sym: string;
   readonly refKind?: 'unboxed' | 'init-ref';
@@ -1194,7 +1216,11 @@ const LAZY_LOC_NUM_PRIMS: ReadonlySet<PrimName> = new Set<PrimName>([
   'num-equal',
 ]);
 
-function renderGroundTagTest(g: GroundTag, atom: string): string {
+function renderGroundTagTest(
+  g: GroundTag,
+  atom: string,
+  resolveAdtId: (adtId: number) => string = String
+): string {
   switch (g.kind) {
     case 'num':
       return `$prims["is-number"](${atom})`;
@@ -1205,7 +1231,7 @@ function renderGroundTagTest(g: GroundTag, atom: string): string {
     case 'nothing':
       return `(${atom} === $NOTHING)`;
     case 'adt0':
-      return `$rt.isAdt(${atom}, ${g.adtId})`;
+      return `$rt.isAdt(${atom}, ${resolveAdtId(g.adtId)})`;
   }
 }
 
@@ -1795,7 +1821,7 @@ function optimizeFunctionBlocks(
       for (let p = out.length - 1; p >= minP; p--) {
         const st = out[p];
         if (st.tag !== 'assign' || !st.pure) continue;
-        if (p < out.length - 1 && st.rhs.includes('$defs[')) continue;
+        if (p < out.length - 1 && (st.rhs.includes('$defs[') || st.rhs.includes('$imp'))) continue;
         const pk = parseLocalIdx(st.lhs);
         if (pk < paramCount || defCounts[pk] !== 1) continue;
         const totalUses = useCounts[pk];
@@ -1949,7 +1975,7 @@ function optimizeFunctionBlocks(
           for (let p = out.length - 1; p >= minP; p--) {
             const st = out[p];
             if (st.tag !== 'assign' || !st.pure) continue;
-            if (p < out.length - 1 && st.rhs.includes('$defs[')) continue;
+            if (p < out.length - 1 && (st.rhs.includes('$defs[') || st.rhs.includes('$imp'))) continue;
             const pk = parseLocalIdx(st.lhs);
             if (pk < paramCount || defCounts[pk] !== 1 || useCounts[pk] !== 1 || st.rhs.length > 140) continue;
             const curArr = nextTmp ?? cur.tmpVars;
@@ -2058,7 +2084,25 @@ function optimizeFunctionBlocks(
   return liveExtraLocals;
 }
 
-function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<number, number>, cgOpts?: CodegenOptions) {
+interface RelocatableUnitContext {
+  readonly ownUri: string;
+  readonly baseDefs: number;
+  readonly baseAdts: number;
+  readonly importGvars: number[];
+  readonly importGvarMap: Map<number, number>;
+  readonly importAdts: number[];
+  readonly importAdtMap: Map<number, number>;
+  usesOwnAdtBase: boolean;
+  usesAdtsTable: boolean;
+  usesSingletons: boolean;
+}
+
+function createCodegenContext(
+  adts: readonly AdtDecl[],
+  knownFlatGvars: Map<number, number>,
+  cgOpts?: CodegenOptions,
+  relocCtx?: RelocatableUnitContext
+) {
   const noGas = Boolean(cgOpts?.noGas);
   const hoistedDecls: string[] = [];
   const litInits: string[] = [];
@@ -2066,10 +2110,44 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
   const localFunGvars = new Map<number, { readonly fnName: string; readonly arity: number }>();
   const locFiles: string[] = [];
   const locFileMap = new Map<string, number>();
+  if (relocCtx !== undefined) {
+    locFiles.push('$__OWN_URI__');
+    locFileMap.set(relocCtx.ownUri, 0);
+  }
   const locSpans: string[] = [];
   const locSpanMap = new Map<string, number>();
   let nextFnId = 0;
   let nextLitId = 0;
+
+  function resolveGvarSlotExpr(gvarIdx: number): string {
+    if (!relocCtx) return `$defs[${gvarIdx}]`;
+    if (gvarIdx >= relocCtx.baseDefs) {
+      return `$defs[${gvarIdx - relocCtx.baseDefs}]`;
+    }
+    let impIdx = relocCtx.importGvarMap.get(gvarIdx);
+    if (impIdx === undefined) {
+      impIdx = relocCtx.importGvars.length;
+      relocCtx.importGvars.push(gvarIdx);
+      relocCtx.importGvarMap.set(gvarIdx, impIdx);
+    }
+    return `$imp${impIdx}`;
+  }
+
+  function resolveAdtIdExpr(adtId: number): string {
+    if (!relocCtx) return String(adtId);
+    if (adtId >= relocCtx.baseAdts) {
+      relocCtx.usesOwnAdtBase = true;
+      const off = adtId - relocCtx.baseAdts;
+      return off === 0 ? '$adtBase' : `($adtBase + ${off})`;
+    }
+    let impIdx = relocCtx.importAdtMap.get(adtId);
+    if (impIdx === undefined) {
+      impIdx = relocCtx.importAdts.length;
+      relocCtx.importAdts.push(adtId);
+      relocCtx.importAdtMap.set(adtId, impIdx);
+    }
+    return `$impAdt${impIdx}`;
+  }
 
   function internLoc(loc?: Expr['loc']): string | undefined {
     if (!loc || loc.$name !== 'srcloc') return undefined;
@@ -2199,7 +2277,7 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
         case 'bvar':
           return env[e.idx].sym;
         case 'gvar':
-          return `$defs[${e.idx}]`;
+          return resolveGvarSlotExpr(e.idx);
         case 'lit': {
           switch (e.lit.tag) {
             case 'nothing':
@@ -2244,7 +2322,27 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
           return lowerInto(e.body, [...fnSlots, ...env], inlineBuf, inTailPos);
         }
         case 'tuple': {
-          const elemAtoms = e.elems.map((el) => lowerInto(el, env, inlineBuf));
+          let isRelocAdtHook = false;
+          let relocHookAdtId = -1;
+          if (relocCtx && e.elems.length === 4) {
+            const u0 = unwrapErased(e.elems[0]);
+            const u1 = unwrapErased(e.elems[1]);
+            if (
+              u0.tag === 'lit' &&
+              u0.lit.tag === 'str' &&
+              u0.lit.val === '__pyret_adt_hook__' &&
+              u1.tag === 'lit' &&
+              u1.lit.tag === 'num' &&
+              u1.lit.val.tag === 'exact' &&
+              u1.lit.val.den === 1n
+            ) {
+              isRelocAdtHook = true;
+              relocHookAdtId = Number(u1.lit.val.num);
+            }
+          }
+          const elemAtoms = e.elems.map((el, idx) =>
+            isRelocAdtHook && idx === 1 ? resolveAdtIdExpr(relocHookAdtId) : lowerInto(el, env, inlineBuf)
+          );
           const slot = allocLocal();
           push({ tag: 'assign', lhs: slot, rhs: `$rt.mkTuple([${elemAtoms.join(', ')}])`, pure: true });
           return slot;
@@ -2560,8 +2658,10 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
           return slot;
         }
         case 'adt-ctor': {
+          const adtIdJs = resolveAdtIdExpr(e.adtId);
           if (e.args.length === 0 && adts[e.adtId]?.variants[e.varIdx]?.isSingleton) {
-            return `$singletons[${e.adtId}][${e.varIdx}]`;
+            if (relocCtx) relocCtx.usesSingletons = true;
+            return `$singletons[${adtIdJs}][${e.varIdx}]`;
           }
           const argAtoms = e.args.map((a) => lowerInto(a, env, inlineBuf));
           const slot = allocLocal();
@@ -2571,14 +2671,15 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
             push({
               tag: 'assign',
               lhs: slot,
-              rhs: `$rt.mkAdt${ar}(${e.adtId}, ${e.varIdx}, ${vName}, ${argAtoms.join(', ')})`,
+              rhs: `$rt.mkAdt${ar}(${adtIdJs}, ${e.varIdx}, ${vName}, ${argAtoms.join(', ')})`,
               pure: true,
             });
           } else {
+            if (relocCtx) relocCtx.usesAdtsTable = true;
             push({
               tag: 'assign',
               lhs: slot,
-              rhs: `$rt.mkAdt(${e.adtId}, ${e.varIdx}, [${argAtoms.join(', ')}], $adts)`,
+              rhs: `$rt.mkAdt(${adtIdJs}, ${e.varIdx}, [${argAtoms.join(', ')}], $adts)`,
               pure: true,
             });
           }
@@ -2587,13 +2688,13 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
         case 'is-adt': {
           const valAtom = lowerInto(e.expr, env, inlineBuf);
           const slot = allocLocal();
-          push({ tag: 'assign', lhs: slot, rhs: `$rt.isAdt(${valAtom}, ${e.adtId})`, pure: true });
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.isAdt(${valAtom}, ${resolveAdtIdExpr(e.adtId)})`, pure: true });
           return slot;
         }
         case 'is-variant': {
           const valAtom = lowerInto(e.expr, env, inlineBuf);
           const slot = allocLocal();
-          push({ tag: 'assign', lhs: slot, rhs: `$rt.isVariant(${valAtom}, ${e.adtId}, ${e.varIdx})`, pure: true });
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.isVariant(${valAtom}, ${resolveAdtIdExpr(e.adtId)}, ${e.varIdx})`, pure: true });
           return slot;
         }
         case 'as-tag': {
@@ -2601,7 +2702,7 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
           const scrutSlot = allocLocal();
           push({ tag: 'assign', lhs: scrutSlot, rhs: scrutAtom, pure: true });
           const resSlot = allocLocal();
-          const condExpr = renderGroundTagTest(e.groundTag, scrutSlot);
+          const condExpr = renderGroundTagTest(e.groundTag, scrutSlot, resolveAdtIdExpr);
           const curFlats = envFlatFlags();
           if (
             inlineBuf !== undefined ||
@@ -2874,7 +2975,7 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
             const argAtoms = e.args.map((a) => lowerInto(a, env, inlineBuf, false));
             const resSlot = allocLocal();
             const directFlat = localFunGvars.get(uFn.idx);
-            const calleeJs = directFlat && directFlat.arity === e.args.length ? directFlat.fnName : `$defs[${uFn.idx}]`;
+            const calleeJs = directFlat && directFlat.arity === e.args.length ? directFlat.fnName : resolveGvarSlotExpr(uFn.idx);
             const fLoc = internLoc(e.loc);
             push({ tag: 'assign', lhs: resSlot, rhs: `${calleeJs}(${argAtoms.join(', ')})`, flatCallLoc: fLoc });
             return resSlot;
@@ -3524,12 +3625,13 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
     defIdx: number,
     allowSelfAndFlat: boolean = false
   ): { rhs: string; flatArity?: number } {
+    const localIdx = relocCtx ? defIdx - relocCtx.baseDefs : defIdx;
     const u = unwrapErased(e);
     if (u.tag === 'lam') {
       const nonRec = allowSelfAndFlat && !referencesGvarFrom(u.body, defIdx);
       const selfTarget: SelfTarget | undefined =
         allowSelfAndFlat && !nonRec ? { kind: 'gvar', defIdx, arity: u.params.length } : undefined;
-      const unit = buildFunctionUnit(`$def${defIdx}`, u.params.length, u.body, [], {
+      const unit = buildFunctionUnit(`$def${localIdx}`, u.params.length, u.body, [], {
         allowFlat: allowSelfAndFlat && (noGas || nonRec),
         selfTarget,
       });
@@ -3537,7 +3639,7 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
       return { rhs: unit.entryName, flatArity: unit.isFlat ? u.params.length : undefined };
     }
     if (u.tag === 'meth-val') {
-      const unit = buildFunctionUnit(`$def_m${defIdx}`, u.params.length + 1, u.body, [], {
+      const unit = buildFunctionUnit(`$def_m${localIdx}`, u.params.length + 1, u.body, [], {
         allowFlat: allowSelfAndFlat && !referencesGvarFrom(u.body, defIdx),
       });
       hoistedDecls.push(unit.code);
@@ -3548,7 +3650,8 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
       return { rhs: `${groupRes.expr}[${u.idx}]`, flatArity: groupRes.flatArities[u.idx] };
     }
     if (u.tag === 'adt-ctor' && u.args.length === 0) {
-      return { rhs: `$singletons[${u.adtId}][${u.varIdx}]` };
+      if (relocCtx) relocCtx.usesSingletons = true;
+      return { rhs: `$singletons[${resolveAdtIdExpr(u.adtId)}][${u.varIdx}]` };
     }
     if (u.tag === 'lit') {
       switch (u.lit.tag) {
@@ -3562,7 +3665,7 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
           return { rhs: internNumLit(u.lit.val) };
       }
     }
-    const wrapperUnit = buildFunctionUnit(`$def_thunk${defIdx}`, 0, e, []);
+    const wrapperUnit = buildFunctionUnit(`$def_thunk${localIdx}`, 0, e, []);
     hoistedDecls.push(wrapperUnit.code);
     return { rhs: `${wrapperUnit.entryName}()` };
   }
@@ -3615,7 +3718,8 @@ export function compileProgramToJS(program: CoreProgram, opts?: CodegenOptions):
   const mainUnit = ctx.buildFunctionUnit('$main', 0, program.main, []);
 
   const out: string[] = [];
-  out.push('(function($rt, $cal) {');
+  out.push('(function($rt, $link) {');
+  out.push('const $cal = $link && $link.cal;');
   out.push('const $isP = $rt.isPromise;');
   out.push('const $NOTHING = $rt.NOTHING;');
   out.push('const $prims = $rt.prims;');
@@ -3641,15 +3745,27 @@ export function compileProgramToJS(program: CoreProgram, opts?: CodegenOptions):
   return finalizeCodeWithLineMap(out.join('\n'));
 }
 
-export function compileModuleUnitToJS(
+export function compileModuleUnitWithMeta(
   unit: CoreModuleUnit,
   priorAdts: readonly AdtDecl[] = [],
   sharedFlatGvars?: Map<number, number>,
   opts?: CodegenOptions
-): string {
+): CompiledJsModuleUnit {
   const allAdts = priorAdts.length > 0 ? [...priorAdts, ...unit.adts] : unit.adts;
   const knownFlatGvars = sharedFlatGvars ?? new Map<number, number>();
-  const ctx = createCodegenContext(allAdts, knownFlatGvars, opts);
+  const relocCtx: RelocatableUnitContext = {
+    ownUri: unit.name,
+    baseDefs: unit.baseDefs,
+    baseAdts: unit.baseAdts,
+    importGvars: [],
+    importGvarMap: new Map<number, number>(),
+    importAdts: [],
+    importAdtMap: new Map<number, number>(),
+    usesOwnAdtBase: false,
+    usesAdtsTable: false,
+    usesSingletons: false,
+  };
+  const ctx = createCodegenContext(allAdts, knownFlatGvars, opts, relocCtx);
 
   const unitAdtMetaJson = unit.adts.map((a) => ({
     name: a.name,
@@ -3661,23 +3777,56 @@ export function compileModuleUnitToJS(
   }));
 
   if (unit.jsFfi !== undefined) {
+    const relocDeps = unit.jsFfi.deps.map((d) => ({
+      key: d.key,
+      values: d.values.map((vs) => {
+        let impIdx = relocCtx.importGvarMap.get(vs.defIdx);
+        if (impIdx === undefined) {
+          impIdx = relocCtx.importGvars.length;
+          relocCtx.importGvars.push(vs.defIdx);
+          relocCtx.importGvarMap.set(vs.defIdx, impIdx);
+        }
+        return { name: vs.name, impIdx, derefRef: vs.derefRef };
+      }),
+    }));
+    const expNames = unit.jsFfi.exports.map((ex) => ex.name);
+    const numOwnDefs = expNames.length;
     const out: string[] = [];
-    out.push('(function($rt) {');
-    out.push(`const $modAdts = ${JSON.stringify(unitAdtMetaJson)};`);
-    out.push(`const $jsUri = ${JSON.stringify(unit.jsFfi.uri)};`);
+    out.push('(function($rt, $link) {');
+    out.push('const $uri = ($link && $link.uri) || "";');
+    out.push('const $imps = ($link && $link.imps) || [];');
+    if (unit.adts.length > 0) {
+      out.push(`const $modAdts = ${JSON.stringify(unitAdtMetaJson)};`);
+      out.push('const $adtBase = $rt.allocAdts($modAdts);');
+    } else {
+      out.push('const $adtBase = $rt.adts.length;');
+    }
+    out.push(`const $defs = new Array(${numOwnDefs});`);
     out.push(`const $jsSrc = ${JSON.stringify(unit.jsFfi.source)};`);
-    out.push(`const $jsDeps = ${JSON.stringify(unit.jsFfi.deps)};`);
-    out.push(`const $jsExports = ${JSON.stringify(unit.jsFfi.exports)};`);
+    out.push(`const $jsDeps = ${JSON.stringify(relocDeps)};`);
+    out.push(`const $jsExports = ${JSON.stringify(expNames)};`);
     out.push('let $inited = false;');
     out.push('function $mod_entry() {');
     out.push('  if ($inited) return $rt.NOTHING;');
     out.push('  $inited = true;');
-    out.push(`  $rt.registerAdts(${unit.baseAdts}, $modAdts);`);
-    out.push('  return $rt.initJsFfiModule($jsUri, $jsSrc, $jsDeps, $jsExports);');
+    out.push('  return $rt.initJsFfiModule($uri, $jsSrc, $jsDeps, $jsExports, $imps, $defs);');
     out.push('}');
+    out.push('$mod_entry.$defs = $defs;');
+    out.push('$mod_entry.$adtBase = $adtBase;');
     out.push('return $mod_entry;');
     out.push('})');
-    return out.join('\n');
+    return {
+      code: out.join('\n'),
+      meta: {
+        defaultUri: unit.jsFfi.uri,
+        baseDefs: unit.baseDefs,
+        numDefs: numOwnDefs,
+        baseAdts: unit.baseAdts,
+        numAdts: unit.adts.length,
+        importGvars: relocCtx.importGvars,
+        importAdts: relocCtx.importAdts,
+      },
+    };
   }
 
   const funAssigns: string[] = [];
@@ -3688,37 +3837,42 @@ export function compileModuleUnitToJS(
     if (decl.tag === 'fun-group') {
       for (const d of decl.defs) {
         const defIdx = scanDefIdx++;
+        const localIdx = defIdx - unit.baseDefs;
         const uBody = unwrapErased(d.body);
         if (uBody.tag === 'lam') {
-          ctx.localFunGvars.set(defIdx, { fnName: `$def${defIdx}`, arity: uBody.params.length });
+          ctx.localFunGvars.set(defIdx, { fnName: `$def${localIdx}`, arity: uBody.params.length });
         }
       }
     } else {
       const defIdx = scanDefIdx++;
+      const localIdx = defIdx - unit.baseDefs;
       const uInit = unwrapErased(decl.init);
       if (uInit.tag === 'lam' && !referencesGvarFrom(uInit.body, defIdx)) {
-        ctx.localFunGvars.set(defIdx, { fnName: `$def${defIdx}`, arity: uInit.params.length });
+        ctx.localFunGvars.set(defIdx, { fnName: `$def${localIdx}`, arity: uInit.params.length });
       }
     }
   }
+  const numOwnDefs = scanDefIdx - unit.baseDefs;
   let curDefIdx = unit.baseDefs;
 
   for (const decl of unit.decls) {
     if (decl.tag === 'fun-group') {
       for (const d of decl.defs) {
         const defIdx = curDefIdx++;
+        const localIdx = defIdx - unit.baseDefs;
         const res = ctx.compileClosedValueExpr(d.body, defIdx, true);
         if (res.flatArity !== undefined) {
           knownFlatGvars.set(defIdx, res.flatArity);
         }
-        funAssigns.push(`$defs[${defIdx}] = ${res.rhs};`);
+        funAssigns.push(`$defs[${localIdx}] = ${res.rhs};`);
         const dispName = cleanFnName(d.name);
         if (dispName !== undefined) {
-          funAssigns.push(`if (typeof $defs[${defIdx}] === "function" && !$defs[${defIdx}].$name) { $defs[${defIdx}].$name = ${escapeJsString(dispName)}; }`);
+          funAssigns.push(`if (typeof $defs[${localIdx}] === "function" && !$defs[${localIdx}].$name) { $defs[${localIdx}].$name = ${escapeJsString(dispName)}; }`);
         }
       }
     } else {
       const defIdx = curDefIdx++;
+      const localIdx = defIdx - unit.baseDefs;
       const uInit = unwrapErased(decl.init);
       if (uInit.tag === 'lam' && !referencesGvarFrom(uInit.body, defIdx)) {
         const res = ctx.compileClosedValueExpr(decl.init, defIdx, true);
@@ -3731,14 +3885,14 @@ export function compileModuleUnitToJS(
             `if (typeof ${res.rhs} === "function" && !${res.rhs}.$name) { ${res.rhs}.$name = ${escapeJsString(dispName)}; }`
           );
         }
-        const valName = `$val_${defIdx}`;
+        const valName = `$val_${localIdx}`;
         ctx.hoistedDecls.push(`function ${valName}() { return ${res.rhs}; }`);
-        valSlots.push(defIdx);
+        valSlots.push(localIdx);
         valFnNames.push(valName);
       } else {
-        const unitFn = ctx.buildFunctionUnit(`$val_${defIdx}`, 0, decl.init, []);
+        const unitFn = ctx.buildFunctionUnit(`$val_${localIdx}`, 0, decl.init, []);
         ctx.hoistedDecls.push(unitFn.code);
-        valSlots.push(defIdx);
+        valSlots.push(localIdx);
         valFnNames.push(unitFn.entryName);
       }
     }
@@ -3751,18 +3905,39 @@ export function compileModuleUnitToJS(
     mainEntryName = mainUnit.entryName;
   }
 
+  const hasOwnAdts = unit.adts.length > 0 || relocCtx.usesOwnAdtBase;
   const out: string[] = [];
-  out.push('(function($rt, $cal) {');
+  out.push('(function($rt, $link) {');
   out.push('const $isP = $rt.isPromise;');
   out.push('const $NOTHING = $rt.NOTHING;');
   out.push('const $prims = $rt.prims;');
   if (ctx.locSpans.length > 0) {
-    out.push(`const $L = $rt.regLocs([${ctx.locFiles.map(escapeJsString).join(', ')}], ${escapeJsString(ctx.locSpans.join(';'))}, ${REG_LOCS_PLACEHOLDER});`);
+    out.push('const $uri = ($link && $link.uri) || "";');
+    out.push('const $cal = $link && $link.cal;');
+    const locFileExprs = ctx.locFiles.map((f, idx) => (idx === 0 && f === '$__OWN_URI__' ? '$uri' : escapeJsString(f)));
+    out.push(`const $L = $rt.regLocs([${locFileExprs.join(', ')}], ${escapeJsString(ctx.locSpans.join(';'))}, ${REG_LOCS_PLACEHOLDER});`);
   }
-  out.push('const $adts = $rt.adts;');
-  out.push('const $singletons = $rt.singletons;');
-  out.push('const $defs = $rt.g;');
-  out.push(`const $modAdts = ${JSON.stringify(unitAdtMetaJson)};`);
+  if (relocCtx.usesAdtsTable) {
+    out.push('const $adts = $rt.adts;');
+  }
+  if (relocCtx.usesSingletons) {
+    out.push('const $singletons = $rt.singletons;');
+  }
+  if (hasOwnAdts) {
+    out.push(`const $modAdts = ${JSON.stringify(unitAdtMetaJson)};`);
+    out.push('const $adtBase = $rt.allocAdts($modAdts);');
+  } else {
+    out.push('const $adtBase = $rt.adts.length;');
+  }
+  if (relocCtx.importAdts.length > 0) {
+    out.push('const $impAdts = $link.impAdts;');
+    out.push(`const ${relocCtx.importAdts.map((_, i) => `$impAdt${i} = $impAdts[${i}]`).join(', ')};`);
+  }
+  if (relocCtx.importGvars.length > 0) {
+    out.push('const $imps = $link.imps;');
+    out.push(`let ${relocCtx.importGvars.map((_, i) => `$imp${i}`).join(', ')};`);
+  }
+  out.push(`const $defs = new Array(${numOwnDefs});`);
   if (ctx.litInits.length > 0) {
     out.push(ctx.litInits.join('\n'));
   }
@@ -3777,7 +3952,9 @@ export function compileModuleUnitToJS(
   out.push('function $mod_entry() {');
   out.push('  if (!$inited) {');
   out.push('    $inited = true;');
-  out.push(`    $rt.registerAdts(${unit.baseAdts}, $modAdts);`);
+  for (let i = 0; i < relocCtx.importGvars.length; i++) {
+    out.push(`    $imp${i} = $imps[${i}][0][$imps[${i}][1]];`);
+  }
   for (const fa of funAssigns) {
     out.push(`    ${fa}`);
   }
@@ -3790,58 +3967,191 @@ export function compileModuleUnitToJS(
     out.push('  return $NOTHING;');
   }
   out.push('}');
+  out.push('$mod_entry.$defs = $defs;');
+  out.push('$mod_entry.$adtBase = $adtBase;');
   out.push('return $mod_entry;');
   out.push('})');
 
-  return finalizeCodeWithLineMap(out.join('\n'));
+  return {
+    code: finalizeCodeWithLineMap(out.join('\n')),
+    meta: {
+      defaultUri: unit.name,
+      baseDefs: unit.baseDefs,
+      numDefs: numOwnDefs,
+      baseAdts: unit.baseAdts,
+      numAdts: unit.adts.length,
+      importGvars: relocCtx.importGvars,
+      importAdts: relocCtx.importAdts,
+    },
+  };
+}
+
+export function compileModuleUnitToJS(
+  unit: CoreModuleUnit,
+  priorAdts: readonly AdtDecl[] = [],
+  sharedFlatGvars?: Map<number, number>,
+  opts?: CodegenOptions
+): string {
+  return compileModuleUnitWithMeta(unit, priorAdts, sharedFlatGvars, opts).code;
+}
+
+function findOwnerModuleForDef(metas: readonly JsUnitLinkMeta[], gvarIdx: number): { modIdx: number; slotIdx: number } {
+  for (let i = metas.length - 1; i >= 0; i--) {
+    const m = metas[i];
+    if (gvarIdx >= m.baseDefs && gvarIdx < m.baseDefs + m.numDefs) {
+      return { modIdx: i, slotIdx: gvarIdx - m.baseDefs };
+    }
+  }
+  throw new Error(`Unresolved imported gvar ${gvarIdx} during JS module linking`);
+}
+
+function findOwnerModuleForAdt(metas: readonly JsUnitLinkMeta[], adtId: number): { modIdx: number; adtOffset: number } {
+  for (let i = metas.length - 1; i >= 0; i--) {
+    const m = metas[i];
+    if (adtId >= m.baseAdts && adtId < m.baseAdts + m.numAdts) {
+      return { modIdx: i, adtOffset: adtId - m.baseAdts };
+    }
+  }
+  throw new Error(`Unresolved imported adtId ${adtId} during JS module linking`);
 }
 
 export function compileModuleDAGToJS(dag: CoreModuleDAG, opts?: CodegenOptions): {
   readonly jsModules: readonly string[];
   readonly leafJs: string;
+  readonly moduleMetas: readonly JsUnitLinkMeta[];
+  readonly leafMeta: JsUnitLinkMeta;
 } {
   const accAdts: AdtDecl[] = [];
   const accFlatGvars = new Map<number, number>();
   const jsModules: string[] = [];
+  const moduleMetas: JsUnitLinkMeta[] = [];
   for (const m of dag.modules) {
-    jsModules.push(compileModuleUnitToJS(m, accAdts, accFlatGvars, opts));
+    const res = compileModuleUnitWithMeta(m, accAdts, accFlatGvars, opts);
+    jsModules.push(res.code);
+    moduleMetas.push(res.meta);
     for (const a of m.adts) accAdts.push(a);
   }
-  const leafJs = compileModuleUnitToJS(dag.leaf, accAdts, accFlatGvars, opts);
-  return { jsModules, leafJs };
+  const leafRes = compileModuleUnitWithMeta(dag.leaf, accAdts, accFlatGvars, opts);
+  return { jsModules, leafJs: leafRes.code, moduleMetas, leafMeta: leafRes.meta };
 }
 
-export function compileStandaloneDAGBundleJs(jsModules: readonly string[], leafJs: string): string {
-  if (jsModules.length === 0) {
-    return leafJs;
+export function compileStandaloneDAGBundleJs(
+  jsModules: readonly string[],
+  leafJs: string,
+  moduleMetas?: readonly JsUnitLinkMeta[],
+  leafMeta?: JsUnitLinkMeta
+): string {
+  if (!moduleMetas || !leafMeta) {
+    if (jsModules.length === 0) {
+      return leafJs;
+    }
+    const fallbackParts: string[] = ['(function($rt) {', 'const $steps = ['];
+    for (const jm of jsModules) fallbackParts.push(`(${jm})($rt),`);
+    fallbackParts.push(`(${leafJs})($rt)`, '];', 'return function $dag_entry() { return $rt.runSteps($steps); };', '})');
+    return fallbackParts.join('\n');
   }
-  const parts: string[] = [];
-  parts.push('(function($rt) {');
-  parts.push('const $steps = [');
-  for (const jm of jsModules) {
-    parts.push(`(${jm})($rt),`);
+
+  const allCodes = [...jsModules, leafJs];
+  const allMetas = [...moduleMetas, leafMeta];
+  const parts: string[] = ['(function($rt) {'];
+  const stepVars: string[] = [];
+  for (let k = 0; k < allCodes.length; k++) {
+    const m = allMetas[k];
+    const priorMetas = allMetas.slice(0, k);
+    const linkFields: string[] = [`uri: ${escapeJsString(m.defaultUri)}`];
+    if (m.importAdts.length > 0) {
+      const adtItems = m.importAdts.map((aId) => {
+        const owner = findOwnerModuleForAdt(priorMetas, aId);
+        return owner.adtOffset === 0
+          ? `$m${owner.modIdx}.$adtBase`
+          : `($m${owner.modIdx}.$adtBase + ${owner.adtOffset})`;
+      });
+      linkFields.push(`impAdts: [${adtItems.join(', ')}]`);
+    }
+    if (m.importGvars.length > 0) {
+      const impItems = m.importGvars.map((gIdx) => {
+        const owner = findOwnerModuleForDef(priorMetas, gIdx);
+        return `[$m${owner.modIdx}.$defs, ${owner.slotIdx}]`;
+      });
+      linkFields.push(`imps: [${impItems.join(', ')}]`);
+    }
+    const varName = `$m${k}`;
+    stepVars.push(varName);
+    parts.push(`const ${varName} = (${allCodes[k]})($rt, { ${linkFields.join(', ')} });`);
   }
-  parts.push(`(${leafJs})($rt)`);
-  parts.push('];');
-  parts.push('return function $dag_entry() { return $rt.runSteps($steps); };');
+  if (stepVars.length === 1) {
+    parts.push('return $m0;');
+  } else {
+    parts.push(`const $steps = [${stepVars.join(', ')}];`);
+    parts.push('return function $dag_entry() { return $rt.runSteps($steps); };');
+  }
   parts.push('})');
   return parts.join('\n');
 }
 
+export function instantiateLinkedFactories(
+  factories: readonly ((rt: any, link?: JsModuleLinkInput) => any)[],
+  rt: any,
+  uriOverrides?: readonly (string | undefined)[],
+  priorInstances?: { readonly inst: any; readonly meta: JsUnitLinkMeta }[]
+): any[] {
+  const placed: { inst: any; meta: JsUnitLinkMeta }[] = priorInstances ? [...priorInstances] : [];
+  const entries: any[] = [];
+  for (let i = 0; i < factories.length; i++) {
+    const fn: any = factories[i];
+    const meta: JsUnitLinkMeta | undefined = fn && fn.$linkMeta;
+    if (!meta) {
+      entries.push(fn(rt));
+      continue;
+    }
+    const priorMetas = placed.map((p) => p.meta);
+    const impAdts = meta.importAdts.map((aId) => {
+      const owner = findOwnerModuleForAdt(priorMetas, aId);
+      return placed[owner.modIdx].inst.$adtBase + owner.adtOffset;
+    });
+    const imps = meta.importGvars.map((gIdx) => {
+      const owner = findOwnerModuleForDef(priorMetas, gIdx);
+      return [placed[owner.modIdx].inst.$defs, owner.slotIdx] as const;
+    });
+    const inst = fn(rt, {
+      uri: uriOverrides?.[i] ?? meta.defaultUri,
+      impAdts,
+      imps,
+    });
+    placed.push({ inst, meta });
+    entries.push(inst);
+  }
+  if (priorInstances) {
+    priorInstances.length = 0;
+    priorInstances.push(...placed);
+  }
+  return entries;
+}
+
 let nextCompiledUnitSeq = 0;
 
-export function compileProgramFactory(jsCode: string, label?: string): (rt: any) => any {
+export function compileProgramFactory(
+  jsCode: string,
+  label?: string,
+  linkMeta?: JsUnitLinkMeta
+): (rt: any, link?: JsModuleLinkInput) => any {
   const seq = ++nextCompiledUnitSeq;
   const cleanLabel = label ? label.replace(/[^a-zA-Z0-9._/-]/g, '_') : 'unit';
   const scriptName = `pyret-static://${seq}/${cleanLabel}`;
   const calBox: [any] = [null];
+  const attachMeta = <T extends (...args: any[]) => any>(fn: T): T => {
+    if (linkMeta !== undefined) {
+      (fn as any).$linkMeta = linkMeta;
+    }
+    return fn;
+  };
 
   if (typeof process !== 'undefined' && process.versions && process.versions.node) {
     const vmMod = require('vm');
     const rawFn = vmMod.runInThisContext('(' + jsCode + ')', { filename: scriptName });
-    return function $unitFactory(rt: any) {
-      return rawFn(rt, calBox);
-    };
+    return attachMeta(function $unitFactory(rt: any, link?: JsModuleLinkInput) {
+      return rawFn(rt, link ? { ...link, cal: calBox } : { cal: calBox });
+    });
   }
 
   const g = typeof globalThis !== 'undefined' ? (globalThis as any) : undefined;
@@ -3861,9 +4171,9 @@ export function compileProgramFactory(jsCode: string, label?: string): (rt: any)
       g.importScripts(url);
       const rawFn = g[regKey];
       delete g[regKey];
-      return function $unitFactory(rt: any) {
-        return rawFn(rt, calBox);
-      };
+      return attachMeta(function $unitFactory(rt: any, link?: JsModuleLinkInput) {
+        return rawFn(rt, link ? { ...link, cal: calBox } : { cal: calBox });
+      });
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -3902,19 +4212,19 @@ export function compileProgramFactory(jsCode: string, label?: string): (rt: any)
     });
     scriptEl.src = url;
     doc.head.appendChild(scriptEl);
-    const wrapper: any = function $unitFactory(rt: any) {
+    const wrapper: any = function $unitFactory(rt: any, link?: JsModuleLinkInput) {
       if (blobFn !== undefined) {
-        return blobFn(rt, blobCalBox);
+        return blobFn(rt, link ? { ...link, cal: blobCalBox } : { cal: blobCalBox });
       }
-      return evalFn(rt, calBox);
+      return evalFn(rt, link ? { ...link, cal: calBox } : { cal: calBox });
     };
     wrapper.$blobReady = ready;
-    return wrapper;
+    return attachMeta(wrapper);
   }
 
-  return function $unitFactory(rt: any) {
-    return evalFn(rt, calBox);
-  };
+  return attachMeta(function $unitFactory(rt: any, link?: JsModuleLinkInput) {
+    return evalFn(rt, link ? { ...link, cal: calBox } : { cal: calBox });
+  });
 }
 
 export function instantiateProgram(jsCode: string, rt: any): any {

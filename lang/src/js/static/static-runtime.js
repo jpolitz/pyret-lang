@@ -1238,6 +1238,13 @@
       }
     }
 
+    function allocAdts(adtsMeta) {
+      const base = adtsTable.length;
+      if (adtsMeta && adtsMeta.length > 0) {
+        registerAdts(base, adtsMeta);
+      }
+      return base;
+    }
     function mkAdt1(adtId, varIdx, name, f0) {
       return new Adt1(adtId, varIdx, name, nextAllocId++, f0);
     }
@@ -3837,6 +3844,7 @@
       adts: adtsTable,
       singletons: singletonsTable,
       registerAdts: registerAdts,
+      allocAdts: allocAdts,
       regLocs: regLocs,
       resolveLoc: resolveLoc,
       gas: typeof opts.initialGas === 'number' ? opts.initialGas : 1000000,
@@ -4564,25 +4572,29 @@
       return v;
     }
 
-    function populateJsFfiExports(exportsMap, exportSlots, isLegacy) {
+    function populateJsFfiExports(exportsMap, exportSlots, isLegacy, ownDefs) {
       const pending = [];
+      const useOwn = Array.isArray(ownDefs);
       for (let i = 0; i < exportSlots.length; i++) {
         const slot = exportSlots[i];
-        let val = exportsMap ? exportsMap[slot.name] : undefined;
+        const expName = typeof slot === 'string' ? slot : slot.name;
+        const targetIdx = useOwn ? i : slot.defIdx;
+        const targetArr = useOwn ? ownDefs : globalDefs;
+        let val = exportsMap ? exportsMap[expName] : undefined;
         if (isLegacy) {
           val = normalizeLegacyExportValue(val);
         }
         if (typeof val === 'function' && !val.$name) {
-          try { val.$name = slot.name; } catch (_e) {}
+          try { val.$name = expName; } catch (_e) {}
         }
         if (isPromise(val)) {
           pending.push(
             Promise.resolve(val).then(function(resolved) {
-              globalDefs[slot.defIdx] = isLegacy ? normalizeLegacyExportValue(resolved) : resolved;
+              targetArr[targetIdx] = isLegacy ? normalizeLegacyExportValue(resolved) : resolved;
             })
           );
         } else {
-          globalDefs[slot.defIdx] = val;
+          targetArr[targetIdx] = val;
         }
       }
       if (pending.length > 0) {
@@ -4591,16 +4603,23 @@
       return NOTHING;
     }
 
-    function initJsFfiModule(uri, source, depSpecs, exportSlots) {
+    function initJsFfiModule(uri, source, depSpecs, exportSlots, imps, ownDefs) {
       const rawMod = evaluateJsFfiDescriptorRuntime(uri, source);
       const depMap = Object.create(null);
       const positionalDeps = [];
+      const hasLinkedImps = Array.isArray(imps);
       for (let i = 0; i < depSpecs.length; i++) {
         const dSpec = depSpecs[i];
         const obj = Object.create(null);
         for (let j = 0; j < dSpec.values.length; j++) {
           const vs = dSpec.values[j];
-          const rawSlotVal = globalDefs[vs.defIdx];
+          let rawSlotVal;
+          if (hasLinkedImps && typeof vs.impIdx === 'number') {
+            const pair = imps[vs.impIdx];
+            rawSlotVal = pair[0][pair[1]];
+          } else {
+            rawSlotVal = globalDefs[vs.defIdx];
+          }
           obj[vs.name] = vs.derefRef && isRefVal(rawSlotVal) ? rawSlotVal.val : rawSlotVal;
         }
         depMap[dSpec.key] = obj;
@@ -4610,17 +4629,17 @@
         const out = rawMod.setup(ffiHandle, depMap);
         if (isPromise(out)) {
           return Promise.resolve(out).then(function(resolvedOut) {
-            return populateJsFfiExports(resolvedOut, exportSlots, false);
+            return populateJsFfiExports(resolvedOut, exportSlots, false, ownDefs);
           });
         }
-        return populateJsFfiExports(out, exportSlots, false);
+        return populateJsFfiExports(out, exportSlots, false, ownDefs);
       }
       if (rawMod && typeof rawMod.theModule === 'function') {
         const legacyArgs = [legacyJsRuntime, {}, uri].concat(positionalDeps);
         const out = rawMod.theModule.apply(null, legacyArgs);
         const extractVals = function(retObj) {
           const vals = retObj && retObj.__legacyModuleReturn ? retObj.vals : retObj;
-          return populateJsFfiExports(vals, exportSlots, true);
+          return populateJsFfiExports(vals, exportSlots, true, ownDefs);
         };
         if (isPromise(out)) {
           return Promise.resolve(out).then(extractVals);

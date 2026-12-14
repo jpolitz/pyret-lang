@@ -1,10 +1,14 @@
 import { jsnums } from '../interop/js-numbers';
 import {
   compileModuleUnitToJS,
+  compileModuleUnitWithMeta,
   compileProgramFactory,
   compileProgramToJS,
   compileStandaloneDAGBundleJs,
+  instantiateLinkedFactories,
   instantiateProgram,
+  JsModuleLinkInput,
+  JsUnitLinkMeta,
 } from './codegen';
 import {
   elaborateSourceWithMeta,
@@ -350,12 +354,7 @@ export function queryStaticType(src: string, opts?: CompileStaticOptions): Query
 }
 
 export function instantiateCompiledStatic(compiled: CompileStaticResult, rt: any): any {
-  const entries = new Array(compiled.jsModuleFactories.length + 1);
-  for (let i = 0; i < compiled.jsModuleFactories.length; i++) {
-    entries[i] = compiled.jsModuleFactories[i](rt);
-  }
-  entries[compiled.jsModuleFactories.length] = compiled.leafFactory(rt);
-  return entries;
+  return instantiateLinkedFactories([...compiled.jsModuleFactories, compiled.leafFactory], rt);
 }
 
 export function compileStatic(src: string, opts?: CompileStaticOptions): CompileStaticResult {
@@ -448,18 +447,22 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
   const accAdts: AdtDecl[] = [];
   const accFlatGvars = new Map<number, number>();
   const jsModules: string[] = [];
-  const jsModuleFactories: ((rt: any) => any)[] = [];
+  const jsModuleMetas: JsUnitLinkMeta[] = [];
+  const jsModuleFactories: ((rt: any, link?: JsModuleLinkInput) => any)[] = [];
   const cgOpts = noGas ? { noGas: true } : undefined;
   for (const cm of session.modules) {
     if (
       cm.jsCode === undefined ||
       cm.jsFactory === undefined ||
+      cm.jsLinkMeta === undefined ||
       cm.flatEntries === undefined ||
       Boolean(cm.jsNoGas) !== noGas
     ) {
       const prevSize = accFlatGvars.size;
-      cm.jsCode = compileModuleUnitToJS(cm.unit, accAdts, accFlatGvars, cgOpts);
-      cm.jsFactory = compileProgramFactory(cm.jsCode, cm.unit.name);
+      const compiledUnit = compileModuleUnitWithMeta(cm.unit, accAdts, accFlatGvars, cgOpts);
+      cm.jsCode = compiledUnit.code;
+      cm.jsLinkMeta = compiledUnit.meta;
+      cm.jsFactory = compileProgramFactory(cm.jsCode, cm.unit.name, compiledUnit.meta);
       cm.jsNoGas = noGas;
       if (accFlatGvars.size > prevSize) {
         const added: [number, number][] = [];
@@ -476,11 +479,13 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
       }
     }
     jsModules.push(cm.jsCode);
+    jsModuleMetas.push(cm.jsLinkMeta);
     jsModuleFactories.push(cm.jsFactory);
     for (const a of cm.unit.adts) accAdts.push(a);
   }
-  const leafJs = compileModuleUnitToJS(dag.leaf, accAdts, accFlatGvars, cgOpts);
-  const leafFactory = compileProgramFactory(leafJs, dag.leaf.name);
+  const leafCompiled = compileModuleUnitWithMeta(dag.leaf, accAdts, accFlatGvars, cgOpts);
+  const leafJs = leafCompiled.code;
+  const leafFactory = compileProgramFactory(leafJs, dag.leaf.name, leafCompiled.meta);
   const allFactories = [...jsModuleFactories, leafFactory];
 
   Object.defineProperty(ir, '__factories', {
@@ -493,7 +498,7 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
   let memoWire: string | undefined = undefined;
   const getBundleJs = (): string => {
     if (memoBundleJs === undefined) {
-      memoBundleJs = compileStandaloneDAGBundleJs(jsModules, leafJs);
+      memoBundleJs = compileStandaloneDAGBundleJs(jsModules, leafJs, jsModuleMetas, leafCompiled.meta);
     }
     return memoBundleJs;
   };
@@ -627,7 +632,7 @@ function resolvePauseScheduleObj(opts?: EvalRuntimeOptions): any {
 function instantiateIrOrJs(ir: CoreProgram | CoreModuleDAG | LegacyCompatIr, rt: any, precompiledJs?: string): any {
   const attached = ir && (ir as any).__factories;
   if (Array.isArray(attached)) {
-    return attached.map((f: (r: any) => any) => f(rt));
+    return instantiateLinkedFactories(attached, rt);
   }
   if (precompiledJs !== undefined) {
     return instantiateProgram(precompiledJs, rt);
@@ -636,12 +641,15 @@ function instantiateIrOrJs(ir: CoreProgram | CoreModuleDAG | LegacyCompatIr, rt:
     const accAdts: AdtDecl[] = [];
     const accFlatGvars = new Map<number, number>();
     const jsMods: string[] = [];
+    const modMetas: JsUnitLinkMeta[] = [];
     for (const m of ir.modules) {
-      jsMods.push(compileModuleUnitToJS(m, accAdts, accFlatGvars));
+      const res = compileModuleUnitWithMeta(m, accAdts, accFlatGvars);
+      jsMods.push(res.code);
+      modMetas.push(res.meta);
       for (const a of m.adts) accAdts.push(a);
     }
-    const lf = compileModuleUnitToJS(ir.leaf, accAdts, accFlatGvars);
-    return instantiateProgram(compileStandaloneDAGBundleJs(jsMods, lf), rt);
+    const lf = compileModuleUnitWithMeta(ir.leaf, accAdts, accFlatGvars);
+    return instantiateProgram(compileStandaloneDAGBundleJs(jsMods, lf.code, modMetas, lf.meta), rt);
   }
   return instantiateProgram(compileProgramToJS(ir), rt);
 }
@@ -1130,6 +1138,7 @@ export function createStaticRepl(baseOpts?: EvalStaticOptions): StaticReplSessio
   let executedModCount = 0;
   let accAdts: AdtDecl[] = [];
   let accFlatGvars = new Map<number, number>();
+  let replPlacedInstances: { readonly inst: any; readonly meta: JsUnitLinkMeta }[] = [];
 
   function executeTurn(src: string, isRestart: boolean, turnOpts?: EvalStaticOptions): StaticReplResult {
     const effOpts: EvalStaticOptions = { ...baseOpts, ...turnOpts };
@@ -1142,6 +1151,7 @@ export function createStaticRepl(baseOpts?: EvalStaticOptions): StaticReplSessio
       executedModCount = 0;
       accAdts = [];
       accFlatGvars = new Map<number, number>();
+      replPlacedInstances = [];
     }
 
     const turnNum = isRestart ? 0 : interactionCount + 1;
@@ -1191,21 +1201,26 @@ export function createStaticRepl(baseOpts?: EvalStaticOptions): StaticReplSessio
       rt.setStdout(outFn);
     }
 
-    const newDepFactories: ((r: any) => any)[] = [];
+    const newDepFactories: ((r: any, link?: JsModuleLinkInput) => any)[] = [];
     for (let i = executedModCount; i < session.modules.length; i++) {
       const cm = session.modules[i];
-      if (!cm.jsFactory || !cm.jsCode) {
-        cm.jsCode = compileModuleUnitToJS(cm.unit, accAdts, accFlatGvars);
-        cm.jsFactory = compileProgramFactory(cm.jsCode, cm.unit.name);
+      if (!cm.jsFactory || !cm.jsCode || !cm.jsLinkMeta) {
+        const res = compileModuleUnitWithMeta(cm.unit, accAdts, accFlatGvars);
+        cm.jsCode = res.code;
+        cm.jsLinkMeta = res.meta;
+        cm.jsFactory = compileProgramFactory(cm.jsCode, cm.unit.name, res.meta);
       }
       newDepFactories.push(cm.jsFactory);
       for (const a of cm.unit.adts) accAdts.push(a);
     }
 
-    const leafJs = compileModuleUnitToJS(meta.dag.leaf, accAdts, accFlatGvars);
-    const leafFactory = compileProgramFactory(leafJs, meta.dag.leaf.name);
+    const leafRes = compileModuleUnitWithMeta(meta.dag.leaf, accAdts, accFlatGvars);
+    const leafFactory = compileProgramFactory(leafRes.code, meta.dag.leaf.name, leafRes.meta);
 
     if (meta.replCacheEntry) {
+      meta.replCacheEntry.jsCode = leafRes.code;
+      meta.replCacheEntry.jsLinkMeta = leafRes.meta;
+      meta.replCacheEntry.jsFactory = leafFactory;
       for (const a of meta.replCacheEntry.unit.adts) accAdts.push(a);
       session.push(meta.replCacheEntry);
     }
@@ -1214,7 +1229,15 @@ export function createStaticRepl(baseOpts?: EvalStaticOptions): StaticReplSessio
       interactionCount = turnNum;
     }
 
-    const entries = [...newDepFactories.map((f) => f(rt)), leafFactory(rt)];
+    const entries = instantiateLinkedFactories(
+      [...newDepFactories, leafFactory],
+      rt,
+      undefined,
+      replPlacedInstances
+    );
+    if (!meta.replCacheEntry) {
+      replPlacedInstances.pop();
+    }
     const schedObj = resolvePauseScheduleObj(effOpts);
     try {
       const rawValue = rt.runSync(entries, {

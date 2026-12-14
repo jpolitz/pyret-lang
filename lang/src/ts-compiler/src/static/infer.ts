@@ -1857,7 +1857,8 @@ export interface SessionCachedModule {
   };
   readonly jsDepSpecs?: readonly A.ImportType[];
   jsCode?: string;
-  jsFactory?: (rt: any) => any;
+  jsFactory?: (rt: any, link?: any) => any;
+  jsLinkMeta?: any;
   flatEntries?: readonly [number, number][];
   jsNoGas?: boolean;
   wasmRegistered: boolean;

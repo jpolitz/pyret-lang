@@ -941,6 +941,54 @@ async function testSessionCachingInvalidationAndIsolation(wasm) {
     });
     assert.equal(vc2.outcome.value.val.num, 51n);
 
+    const relocBody = [
+      'import image as I',
+      'fun bad-dot(r :: Number): I.circle(r, "solid", "blac") end',
+      'bad-dot(10)',
+    ].join('\n');
+    const relA = SP.compileStatic(`use context static-pyret\n\n${relocBody}`, {
+      uri: '/alpha/one/reloc-unit.arr',
+      checks: 'none',
+      checkMode: false,
+    });
+    const relB = SP.compileStatic(`use context static-pyret\nimport file("extra.arr") as EX\n${relocBody}`, {
+      uri: '/beta/two/completely-different.arr',
+      checks: 'none',
+      checkMode: false,
+      modules: {
+        '/beta/two/extra.arr': [
+          'use context static-pyret',
+          'provide *',
+          'provide-types *',
+          'data PadA: | pa1 | pa2(v :: Number) end',
+          'data PadB: | pb1 end',
+          'fun pad-fn(x :: Number): x + 99 end',
+        ].join('\n'),
+      },
+    });
+    assert.equal(relA.leafJs.includes('reloc-unit.arr'), false);
+    assert.notEqual(relA.dag.leaf.baseDefs, relB.dag.leaf.baseDefs);
+    assert.notEqual(relA.dag.leaf.baseAdts, relB.dag.leaf.baseAdts);
+    assert.equal(relA.leafJs, relB.leafJs);
+    const relRt = SP.createRuntime();
+    const relocatedOverrides = [...relA.jsModuleFactories.map(() => undefined), '/moved/custom/location.arr'];
+    const relocatedEntries = SP.instantiateLinkedFactories(
+      [...relA.jsModuleFactories, relA.leafFactory],
+      relRt,
+      relocatedOverrides
+    );
+    let relErr = null;
+    try {
+      relRt.runSync(relocatedEntries);
+    } catch (e) {
+      relErr = e;
+    }
+    assert.notEqual(relErr, null);
+    assert.equal(
+      Array.isArray(relErr.pyretStack) && relErr.pyretStack.some((s) => s.includes('/moved/custom/location.arr:4:')),
+      true
+    );
+
     const csvFile = path.join(tmpDir, 'scores.csv');
     const csvEntry = path.join(tmpDir, 'csv_cache_main.arr');
     fs.writeFileSync(csvFile, 'pts\n11\n', 'utf8');
