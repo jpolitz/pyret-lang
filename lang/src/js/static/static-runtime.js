@@ -9,6 +9,10 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function() {
   'use strict';
 
+  if (typeof Error === 'function' && (typeof Error.stackTraceLimit !== 'number' || Error.stackTraceLimit < 256)) {
+    Error.stackTraceLimit = 256;
+  }
+
   class StaticPyretError extends Error {
     constructor(tag, message, value) {
       super(message);
@@ -3165,10 +3169,150 @@
     }
 
     const locTables = [];
-    function regLocs(files, packed) {
-      const id = (locTables.length + 1) * 524288;
+    const scriptModulesMap = new Map();
+
+    function parseStackFrames(stackStr) {
+      if (typeof stackStr !== 'string' || !stackStr) return [];
+      const lines = stackStr.split('\n');
+      const out = [];
+      for (let i = 0; i < lines.length; i++) {
+        const raw = lines[i].trim();
+        if (!raw) continue;
+        let fnName = '';
+        let locPart = '';
+        if (raw.startsWith('at ')) {
+          const rest = raw.slice(3).trim();
+          if (rest.endsWith(')')) {
+            const openIdx = rest.indexOf('(');
+            if (openIdx >= 0) {
+              fnName = rest.slice(0, openIdx).trim();
+              locPart = rest.slice(openIdx + 1, -1);
+              if (locPart.startsWith('eval at ')) {
+                const commaIdx = locPart.lastIndexOf(', ');
+                if (commaIdx >= 0) locPart = locPart.slice(commaIdx + 2);
+              }
+            } else {
+              locPart = rest;
+            }
+          } else {
+            locPart = rest;
+          }
+        } else {
+          const atIdx = raw.indexOf('@');
+          if (atIdx >= 0) {
+            fnName = raw.slice(0, atIdx).trim();
+            locPart = raw.slice(atIdx + 1).trim();
+          } else {
+            continue;
+          }
+        }
+        const m = /^(.*):(\d+):(\d+)$/.exec(locPart) || /^(.*):(\d+)$/.exec(locPart);
+        if (m && m[1]) {
+          out.push({ fnName: fnName, scriptId: m[1], line: Number(m[2]) });
+        }
+      }
+      return out;
+    }
+
+    function parsePackedLineMap(packedLineMap) {
+      const map = new Map();
+      if (!packedLineMap) return map;
+      const entries = packedLineMap.split(';');
+      for (let i = 0; i < entries.length; i++) {
+        const item = entries[i];
+        if (!item) continue;
+        const colon = item.indexOf(':');
+        if (colon <= 0) continue;
+        const relLine = Number(item.slice(0, colon));
+        const rhs = item.slice(colon + 1);
+        if (rhs.indexOf(',') < 0) {
+          map.set(relLine, Number(rhs));
+        } else {
+          const parts = rhs.split(',');
+          const arr = new Array(parts.length);
+          for (let j = 0; j < parts.length; j++) arr[j] = Number(parts[j]);
+          map.set(relLine, arr);
+        }
+      }
+      return map;
+    }
+
+    function spanEntryPrimary(entry) {
+      return Array.isArray(entry) ? entry[0] : entry;
+    }
+
+    function spanEntryHas(entry, sIdx) {
+      return Array.isArray(entry) ? entry.indexOf(sIdx) >= 0 : entry === sIdx;
+    }
+
+    function regLocs(files, packed, anchorLine, totalLines, packedLineMap, calBox) {
+      const tIdx = locTables.length;
+      const id = (tIdx + 1) * 524288;
       locTables.push({ files: files, packed: packed, spans: null });
+      if (typeof anchorLine === 'number' && anchorLine > 0 && typeof totalLines === 'number' && totalLines > 0 && typeof packedLineMap === 'string') {
+        let cal = calBox && Array.isArray(calBox) ? calBox[0] : null;
+        if (!cal) {
+          let probeStack = '';
+          const hasLimit = typeof Error === 'function' && 'stackTraceLimit' in Error;
+          const prevLimit = hasLimit ? Error.stackTraceLimit : 0;
+          try {
+            if (hasLimit) Error.stackTraceLimit = 6;
+            probeStack = (new Error()).stack || '';
+          } finally {
+            if (hasLimit) Error.stackTraceLimit = prevLimit;
+          }
+          const pfs = parseStackFrames(probeStack);
+          let regIdx = -1;
+          for (let i = 0; i < pfs.length; i++) {
+            if (/(?:^|\.)regLocs(?:\b|\[|$)/.test(pfs[i].fnName)) {
+              regIdx = i;
+              break;
+            }
+          }
+          const caller = pfs[regIdx >= 0 ? regIdx + 1 : 1] || pfs[pfs.length - 1];
+          if (caller && caller.scriptId && caller.line > 0) {
+            const baseLine = caller.line - anchorLine;
+            cal = {
+              scriptId: caller.scriptId,
+              baseLine: baseLine,
+              startLine: baseLine + 1,
+              endLine: baseLine + totalLines,
+              lineMap: parsePackedLineMap(packedLineMap),
+            };
+            if (calBox && Array.isArray(calBox)) {
+              calBox[0] = cal;
+            }
+          }
+        }
+        if (cal) {
+          let list = scriptModulesMap.get(cal.scriptId);
+          if (!list) {
+            list = [];
+            scriptModulesMap.set(cal.scriptId, list);
+          }
+          list.push({
+            tIdx: tIdx,
+            baseId: id,
+            baseLine: cal.baseLine,
+            startLine: cal.startLine,
+            endLine: cal.endLine,
+            lineMap: cal.lineMap,
+          });
+        }
+      }
       return id;
+    }
+
+    function locTableIdxOf(loc) {
+      if (typeof loc !== 'number' || loc <= 0) return -1;
+      if (loc < 1073741824) return (loc >>> 19) - 1;
+      const sIdx = loc % 524288;
+      return ((loc - sIdx) / 524288) - 1;
+    }
+
+    function locSpanIdxOf(loc) {
+      if (typeof loc !== 'number' || loc <= 0) return -1;
+      return loc < 1073741824 ? (loc & 524287) : (loc % 524288);
     }
 
     function resolveLoc(loc) {
@@ -3216,53 +3360,60 @@
       }
     }
 
-    function unwindFlatCall(err, rawCallLoc) {
-      if (!err || typeof err !== 'object') return;
-      if (!Array.isArray(err.pyretStack)) {
-        const curLocStr = resolveLoc(rt.curLoc);
-        if (!err.loc && curLocStr) {
-          err.loc = curLocStr;
-        }
-        err.pyretStack = curLocStr ? [curLocStr] : [];
-        err.$needsOuterTrace = true;
-      }
-      if (rawCallLoc) {
-        appendPyretStackLoc(err, rawCallLoc);
-      }
-    }
-
     function attachRuntimeTrace(err) {
       if (!err || typeof err !== 'object') return err;
       const curLocStr = resolveLoc(rt.curLoc);
-      if (!err.loc && curLocStr) {
-        err.loc = curLocStr;
-      }
-      const hadFlatPrefix = Array.isArray(err.pyretStack) && err.$needsOuterTrace === true;
-      if (!Array.isArray(err.pyretStack) || hadFlatPrefix) {
-        const trace = hadFlatPrefix ? err.pyretStack : [];
-        if (hadFlatPrefix) {
-          err.$needsOuterTrace = false;
-        }
+      if (!Array.isArray(err.pyretStack)) {
+        const trace = [];
         const pushLoc = function(rawLs) {
           const ls = resolveLoc(rawLs);
           if (!ls || trace.length >= MAX_PYRET_STACK) return;
           trace.push(ls);
         };
-        if (!hadFlatPrefix) {
-          pushLoc(curLocStr);
-        }
-        if (rt.depth >= 1 && rt.trace[rt.depth] && rt.trace[rt.depth] !== rt.curLoc) {
-          pushLoc(rt.trace[rt.depth]);
-        }
-        for (let d = Math.min(rt.depth - 1, rt.trace.length - 1); d >= 1; d--) {
-          if (rt.trace[d]) {
-            pushLoc(rt.trace[d]);
+        const frames = typeof err.stack === 'string' ? parseStackFrames(err.stack) : [];
+        let sawPyretFrame = false;
+        const curTIdx = locTableIdxOf(rt.curLoc);
+        const curSIdx = locSpanIdxOf(rt.curLoc);
+        for (let fi = 0; fi < frames.length; fi++) {
+          const f = frames[fi];
+          const modList = scriptModulesMap.get(f.scriptId);
+          if (!modList) continue;
+          let matchedMod = null;
+          for (let mi = modList.length - 1; mi >= 0; mi--) {
+            const cand = modList[mi];
+            if (f.line >= cand.startLine && f.line <= cand.endLine) {
+              matchedMod = cand;
+              break;
+            }
           }
+          if (!matchedMod) continue;
+          const relLine = f.line - matchedMod.baseLine;
+          const entry = matchedMod.lineMap.get(relLine);
+          if (!sawPyretFrame) {
+            sawPyretFrame = true;
+            if (curTIdx === matchedMod.tIdx && (entry === undefined || spanEntryHas(entry, curSIdx))) {
+              pushLoc(rt.curLoc);
+            } else if (entry !== undefined) {
+              pushLoc(matchedMod.baseId + spanEntryPrimary(entry));
+            }
+          } else if (entry !== undefined) {
+            pushLoc(matchedMod.baseId + spanEntryPrimary(entry));
+          }
+        }
+        if (!sawPyretFrame && curLocStr) {
+          pushLoc(curLocStr);
         }
         for (let i = rt.syncTrace.length - 1; i >= 0; i--) {
           pushLoc(rt.syncTrace[i]);
         }
         err.pyretStack = trace;
+      }
+      if (!err.loc) {
+        if (Array.isArray(err.pyretStack) && err.pyretStack.length > 0) {
+          err.loc = err.pyretStack[0];
+        } else if (curLocStr) {
+          err.loc = curLocStr;
+        }
       }
       return err;
     }
@@ -3717,7 +3868,6 @@
       yieldThen: yieldThen,
       yieldCall: yieldCall,
       awaitThen: awaitThen,
-      unwindFlatCall: unwindFlatCall,
       runModInit: runModInit,
       runSteps: runSteps,
       exactLit: exactLit,

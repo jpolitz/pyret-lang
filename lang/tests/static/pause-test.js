@@ -918,6 +918,28 @@ async function testInternedLocsAndTempInlining(wasm) {
   assert.equal(String(errAsync.loc).includes('/virtual/loc-intern-check.arr:4:'), true);
   assert.equal(Array.isArray(errAsync.pyretStack) && errAsync.pyretStack.some((s) => s.includes('/virtual/loc-intern-check.arr:9:')), true);
   assert.equal(Array.isArray(errAsync.pyretStack) && errAsync.pyretStack.some((s) => s.includes('/virtual/loc-intern-check.arr:12:')), true);
+  assert.equal(cLoc.js.includes('unwindFlatCall'), false);
+  assert.equal(cLoc.leafJs.includes('try {'), false);
+
+  const replFlat = SP.createStaticRepl();
+  const defsFlat = replFlat.restart(
+    [
+      'use context static-pyret',
+      'include image',
+      'fun draw(pos :: Number):',
+      '  put-image(circle(10, "solid", "red"), 15, pos,',
+      '    rectangle(30, 200, "outline", "blac"))',
+      'end',
+    ].join('\n'),
+    { uri: 'definitions' }
+  );
+  assert.equal(defsFlat.ok, true);
+  const interFlat = replFlat.runInteraction('draw(50)', { uri: 'interactions://1' });
+  assert.equal(interFlat.ok, false);
+  assert.equal(Array.isArray(interFlat.pyretStack) && interFlat.pyretStack.some((s) => s.includes('color.arr:')), true);
+  assert.equal(Array.isArray(interFlat.pyretStack) && interFlat.pyretStack.some((s) => s.includes('image.arr:')), true);
+  assert.equal(Array.isArray(interFlat.pyretStack) && interFlat.pyretStack.some((s) => s.includes('definitions:5:')), true);
+  assert.equal(Array.isArray(interFlat.pyretStack) && interFlat.pyretStack.some((s) => s.includes('interactions://1:1:')), true);
 
   const inlineHazardSrc = [
     'use context static-pyret',

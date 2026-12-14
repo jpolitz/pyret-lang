@@ -392,7 +392,7 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
             modules: cached.program.modules,
             leaf: cached.program.leaf,
           };
-          const bundleFactory = compileProgramFactory(cached.jsCode);
+          const bundleFactory = compileProgramFactory(cached.jsCode, cached.program.leaf.name);
           Object.defineProperty(cached.program, '__factories', {
             value: [bundleFactory],
             enumerable: false,
@@ -459,7 +459,7 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
     ) {
       const prevSize = accFlatGvars.size;
       cm.jsCode = compileModuleUnitToJS(cm.unit, accAdts, accFlatGvars, cgOpts);
-      cm.jsFactory = compileProgramFactory(cm.jsCode);
+      cm.jsFactory = compileProgramFactory(cm.jsCode, cm.unit.name);
       cm.jsNoGas = noGas;
       if (accFlatGvars.size > prevSize) {
         const added: [number, number][] = [];
@@ -480,7 +480,7 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
     for (const a of cm.unit.adts) accAdts.push(a);
   }
   const leafJs = compileModuleUnitToJS(dag.leaf, accAdts, accFlatGvars, cgOpts);
-  const leafFactory = compileProgramFactory(leafJs);
+  const leafFactory = compileProgramFactory(leafJs, dag.leaf.name);
   const allFactories = [...jsModuleFactories, leafFactory];
 
   Object.defineProperty(ir, '__factories', {
@@ -740,6 +740,16 @@ export async function evalStaticProgramAsync(
     rt.setStdout(outFn);
   }
   const schedObj = resolvePauseScheduleObj(opts);
+  const attachedFactories = ir && (ir as any).__factories;
+  if (Array.isArray(attachedFactories)) {
+    const pendingBlobs: Promise<void>[] = [];
+    for (const f of attachedFactories) {
+      if (f && f.$blobReady) pendingBlobs.push(f.$blobReady);
+    }
+    if (pendingBlobs.length > 0) {
+      await Promise.all(pendingBlobs);
+    }
+  }
   const entry = instantiateIrOrJs(ir, rt, precompiledJs);
   try {
     const rawValue = await rt.runAsync(entry, {
@@ -1186,14 +1196,14 @@ export function createStaticRepl(baseOpts?: EvalStaticOptions): StaticReplSessio
       const cm = session.modules[i];
       if (!cm.jsFactory || !cm.jsCode) {
         cm.jsCode = compileModuleUnitToJS(cm.unit, accAdts, accFlatGvars);
-        cm.jsFactory = compileProgramFactory(cm.jsCode);
+        cm.jsFactory = compileProgramFactory(cm.jsCode, cm.unit.name);
       }
       newDepFactories.push(cm.jsFactory);
       for (const a of cm.unit.adts) accAdts.push(a);
     }
 
     const leafJs = compileModuleUnitToJS(meta.dag.leaf, accAdts, accFlatGvars);
-    const leafFactory = compileProgramFactory(leafJs);
+    const leafFactory = compileProgramFactory(leafJs, meta.dag.leaf.name);
 
     if (meta.replCacheEntry) {
       for (const a of meta.replCacheEntry.unit.adts) accAdts.push(a);

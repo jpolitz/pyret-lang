@@ -83,6 +83,67 @@ function escapeJsString(s: string): string {
     .replace(/\u2029/g, '\\u2029');
 }
 
+function locExprToSpanIdx(locExpr: string): number {
+  return locExpr === '$L' ? 0 : Number(locExpr.slice(3));
+}
+
+function extractInlineSpanIndices(code: string): number[] {
+  const out: number[] = [];
+  const re = /\$L(?:\+(\d+))?\b/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(code)) !== null) {
+    const idx = m[1] !== undefined ? Number(m[1]) : 0;
+    if (!out.includes(idx)) out.push(idx);
+  }
+  return out;
+}
+
+function tagStmtLineWithSpans(line: string, primarySpan: number | undefined, fallbackActiveSpan: number | undefined): string {
+  const inlineSpans = extractInlineSpanIndices(line);
+  if (primarySpan !== undefined) {
+    if (!inlineSpans.includes(primarySpan)) inlineSpans.unshift(primarySpan);
+    return `\0@${inlineSpans.join(',')}\0${line}`;
+  }
+  if (inlineSpans.length > 0) {
+    return `\0@${inlineSpans.join(',')}\0${line}`;
+  }
+  if (fallbackActiveSpan !== undefined) {
+    return `\0@${fallbackActiveSpan}\0${line}`;
+  }
+  return line;
+}
+
+const REG_LOCS_PLACEHOLDER = '__REG_LOCS_CALIBRATION__';
+
+function finalizeCodeWithLineMap(rawCode: string): string {
+  const lines = rawCode.split('\n');
+  let anchorLine = 0;
+  let anchorIdx = -1;
+  const mapEntries: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    let ln = lines[i];
+    if (ln.startsWith('\0@')) {
+      const end = ln.indexOf('\0', 2);
+      if (end > 2) {
+        const spans = ln.slice(2, end);
+        ln = ln.slice(end + 1);
+        lines[i] = ln;
+        mapEntries.push(`${i + 1}:${spans}`);
+      }
+    }
+    if (anchorIdx < 0 && ln.includes(REG_LOCS_PLACEHOLDER)) {
+      anchorIdx = i;
+      anchorLine = i + 1;
+    }
+  }
+  if (anchorIdx >= 0) {
+    lines[anchorIdx] = lines[anchorIdx].replace(
+      REG_LOCS_PLACEHOLDER,
+      `${anchorLine}, ${lines.length}, ${escapeJsString(mapEntries.join(';'))}, $cal`
+    );
+  }
+  return lines.join('\n');
+}
 function cleanFnName(raw?: string): string | undefined {
   if (!raw || raw.startsWith('$') || raw.startsWith('__pyret_')) return undefined;
   return raw;
@@ -2078,7 +2139,6 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
     const blocks: Stmt[][] = [[]];
     let curBlock = 0;
     let hasCalls = false;
-    let hasFlatCalls = false;
     let hasJumps = false;
     let hasTailSelfCall = false;
 
@@ -2816,7 +2876,6 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
             const directFlat = localFunGvars.get(uFn.idx);
             const calleeJs = directFlat && directFlat.arity === e.args.length ? directFlat.fnName : `$defs[${uFn.idx}]`;
             const fLoc = internLoc(e.loc);
-            if (fLoc !== undefined) hasFlatCalls = true;
             push({ tag: 'assign', lhs: resSlot, rhs: `${calleeJs}(${argAtoms.join(', ')})`, flatCallLoc: fLoc });
             return resSlot;
           }
@@ -2825,7 +2884,6 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
             const argAtoms = e.args.map((a) => lowerInto(a, env, inlineBuf, false));
             const resSlot = allocLocal();
             const fLoc = internLoc(e.loc);
-            if (fLoc !== undefined) hasFlatCalls = true;
             push({ tag: 'assign', lhs: resSlot, rhs: `${fnSym}(${argAtoms.join(', ')})`, flatCallLoc: fLoc });
             return resSlot;
           }
@@ -2887,38 +2945,35 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
       : new Map<number, readonly string[]>();
     const yieldParamsJs = paramVars.length > 0 ? `[${paramVars.join(', ')}]` : 'null';
 
-    function renderStmtList(stmts: readonly Stmt[]): string {
+    function renderStmtList(stmts: readonly Stmt[], inheritedSpan?: number): string {
       const lines: string[] = [];
+      let activeSpan: number | undefined = inheritedSpan;
       for (const s of stmts) {
         switch (s.tag) {
           case 'loc':
+            activeSpan = locExprToSpanIdx(s.locExpr);
             lines.push(`$rt.curLoc = ${s.locExpr};`);
             break;
-          case 'assign':
-            if (s.flatCallLoc !== undefined) {
-              lines.push(`$rt.curLoc = $fl = ${s.flatCallLoc}; ${s.lhs} = ${s.rhs}; $fl = 0;`);
-            } else {
-              lines.push(`${s.lhs} = ${s.rhs};`);
-            }
+          case 'assign': {
+            const fSpan = s.flatCallLoc !== undefined ? locExprToSpanIdx(s.flatCallLoc) : undefined;
+            if (fSpan !== undefined) activeSpan = undefined;
+            lines.push(tagStmtLineWithSpans(`${s.lhs} = ${s.rhs};`, fSpan, activeSpan));
             break;
+          }
           case 'expr':
-            lines.push(s.code);
+            lines.push(tagStmtLineWithSpans(s.code, undefined, activeSpan));
             break;
           case 'letrec-init': {
             lines.push(`{ const $rg = ${s.factoryCall}; ${s.slots.map((sl, idx) => `${sl} = $rg[${idx}];`).join(' ')} }`);
             break;
           }
           case 'call': {
-            if (s.callLoc !== undefined) {
-              lines.push(`$rt.curLoc = $trace[$rt.depth] = ${s.callLoc};`);
-            }
-            lines.push(`${s.lhs} = ${s.callExpr};`);
+            const cSpan = s.callLoc !== undefined ? locExprToSpanIdx(s.callLoc) : undefined;
+            activeSpan = undefined;
+            lines.push(tagStmtLineWithSpans(`${s.lhs} = ${s.callExpr};`, cSpan, undefined));
             const savedVars = resumeSavedMap.get(s.resumePc) ?? [];
             const savedJs = savedVars.length > 0 ? `[${savedVars.join(', ')}]` : 'null';
-            lines.push(`if ($isP(${s.lhs})) { ${s.callLoc !== undefined ? '$trace[$rt.depth] = 0; ' : ''}$rt.depth--; return $rt.awaitThen(${s.lhs}, ${resumeName}, ${s.resumePc}, ${savedJs}, ${s.callLoc ?? '0'}); }`);
-            if (s.callLoc !== undefined) {
-              lines.push(`$trace[$rt.depth] = 0;`);
-            }
+            lines.push(`if ($isP(${s.lhs})) { $rt.depth--; return $rt.awaitThen(${s.lhs}, ${resumeName}, ${s.resumePc}, ${savedJs}, ${s.callLoc ?? '0'}); }`);
             lines.push(`$ans = ${s.lhs};`);
             if (hasJumps || hasTailSelfCall) {
               lines.push(`$pc = ${s.resumePc}; break;`);
@@ -2958,10 +3013,10 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
             break;
           case 'inline-if': {
             lines.push(`if (${s.cond}) {`);
-            const tBody = renderStmtList(s.thenStmts);
+            const tBody = renderStmtList(s.thenStmts, activeSpan);
             if (tBody.length > 0) lines.push(tBody);
             lines.push(`} else {`);
-            const eBody = renderStmtList(s.elseStmts);
+            const eBody = renderStmtList(s.elseStmts, activeSpan);
             if (eBody.length > 0) lines.push(eBody);
             lines.push(`}`);
             break;
@@ -2970,28 +3025,31 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
             lines.push(`switch (${s.scrutVar}.$var) {`);
             for (const c of s.cases) {
               lines.push(`case ${c.varIdx}: {`);
-              const cBody = renderStmtList(c.stmts);
+              const cBody = renderStmtList(c.stmts, activeSpan);
               if (cBody.length > 0) lines.push(cBody);
               lines.push(`break; }`);
             }
             lines.push(`default: {`);
-            const dBody = renderStmtList(s.defaultStmts);
+            const dBody = renderStmtList(s.defaultStmts, activeSpan);
             if (dBody.length > 0) lines.push(dBody);
             lines.push(`break; }`);
             lines.push(`}`);
             break;
           }
-          case 'raise':
+          case 'raise': {
+            const rSpan = s.raiseLoc !== undefined ? locExprToSpanIdx(s.raiseLoc) : undefined;
             if (s.raiseLoc !== undefined) {
               lines.push(`$rt.curLoc = ${s.raiseLoc};`);
             }
-            lines.push(`return $rt.raiseUser(${s.valAtom});`);
+            lines.push(tagStmtLineWithSpans(`return $rt.raiseUser(${s.valAtom});`, rSpan, activeSpan));
+            activeSpan = undefined;
             break;
+          }
           case 'ret':
             if (!isFlat) {
               lines.push(`$rt.depth--;`);
             }
-            lines.push(`return ${s.expr};`);
+            lines.push(tagStmtLineWithSpans(`return ${s.expr};`, undefined, activeSpan));
             break;
         }
       }
@@ -3007,6 +3065,7 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
       const fastLines: string[] = [];
       let cur: number | null = startPc;
       let steps = 0;
+      let activeSpan: number | undefined = undefined;
       while (cur !== null && cur !== stopPc) {
         if (++steps > 96) return null;
         const stmts = blocks[cur];
@@ -3015,32 +3074,28 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
         for (const s of stmts) {
           switch (s.tag) {
             case 'loc':
+              activeSpan = locExprToSpanIdx(s.locExpr);
               fastLines.push(`$rt.curLoc = ${s.locExpr};`);
               break;
-            case 'assign':
-              if (s.flatCallLoc !== undefined) {
-                fastLines.push(`$rt.curLoc = $fl = ${s.flatCallLoc}; ${s.lhs} = ${s.rhs}; $fl = 0;`);
-              } else {
-                fastLines.push(`${s.lhs} = ${s.rhs};`);
-              }
+            case 'assign': {
+              const fSpan = s.flatCallLoc !== undefined ? locExprToSpanIdx(s.flatCallLoc) : undefined;
+              if (fSpan !== undefined) activeSpan = undefined;
+              fastLines.push(tagStmtLineWithSpans(`${s.lhs} = ${s.rhs};`, fSpan, activeSpan));
               break;
+            }
             case 'expr':
-              fastLines.push(s.code);
+              fastLines.push(tagStmtLineWithSpans(s.code, undefined, activeSpan));
               break;
             case 'letrec-init':
               fastLines.push(`{ const $rg = ${s.factoryCall}; ${s.slots.map((sl, idx) => `${sl} = $rg[${idx}];`).join(' ')} }`);
               break;
             case 'call': {
-              if (s.callLoc !== undefined) {
-                fastLines.push(`$rt.curLoc = $trace[$rt.depth] = ${s.callLoc};`);
-              }
-              fastLines.push(`${s.lhs} = ${s.callExpr};`);
+              const cSpan = s.callLoc !== undefined ? locExprToSpanIdx(s.callLoc) : undefined;
+              activeSpan = undefined;
+              fastLines.push(tagStmtLineWithSpans(`${s.lhs} = ${s.callExpr};`, cSpan, undefined));
               const savedVars = resumeSavedMap.get(s.resumePc) ?? [];
               const savedJs = savedVars.length > 0 ? `[${savedVars.join(', ')}]` : 'null';
-              fastLines.push(`if ($isP(${s.lhs})) { ${s.callLoc !== undefined ? '$trace[$rt.depth] = 0; ' : ''}$rt.depth--; return $rt.awaitThen(${s.lhs}, ${resumeName}, ${s.resumePc}, ${savedJs}, ${s.callLoc ?? '0'}); }`);
-              if (s.callLoc !== undefined) {
-                fastLines.push(`$trace[$rt.depth] = 0;`);
-              }
+              fastLines.push(`if ($isP(${s.lhs})) { $rt.depth--; return $rt.awaitThen(${s.lhs}, ${resumeName}, ${s.resumePc}, ${savedJs}, ${s.callLoc ?? '0'}); }`);
               nextPc = s.resumePc;
               terminated = true;
               break;
@@ -3099,10 +3154,10 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
               break;
             case 'inline-if': {
               fastLines.push(`if (${s.cond}) {`);
-              const tBody = renderStmtList(s.thenStmts);
+              const tBody = renderStmtList(s.thenStmts, activeSpan);
               if (tBody.length > 0) fastLines.push(tBody);
               fastLines.push(`} else {`);
-              const eBody = renderStmtList(s.elseStmts);
+              const eBody = renderStmtList(s.elseStmts, activeSpan);
               if (eBody.length > 0) fastLines.push(eBody);
               fastLines.push(`}`);
               break;
@@ -3111,28 +3166,31 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
               fastLines.push(`switch (${s.scrutVar}.$var) {`);
               for (const c of s.cases) {
                 fastLines.push(`case ${c.varIdx}: {`);
-                const cBody = renderStmtList(c.stmts);
+                const cBody = renderStmtList(c.stmts, activeSpan);
                 if (cBody.length > 0) fastLines.push(cBody);
                 fastLines.push(`break; }`);
               }
               fastLines.push(`default: {`);
-              const dBody = renderStmtList(s.defaultStmts);
+              const dBody = renderStmtList(s.defaultStmts, activeSpan);
               if (dBody.length > 0) fastLines.push(dBody);
               fastLines.push(`break; }`);
               fastLines.push(`}`);
               break;
             }
-            case 'raise':
+            case 'raise': {
+              const rSpan = s.raiseLoc !== undefined ? locExprToSpanIdx(s.raiseLoc) : undefined;
               if (s.raiseLoc !== undefined) {
                 fastLines.push(`$rt.curLoc = ${s.raiseLoc};`);
               }
-              fastLines.push(`return $rt.raiseUser(${s.valAtom});`);
+              fastLines.push(tagStmtLineWithSpans(`return $rt.raiseUser(${s.valAtom});`, rSpan, activeSpan));
+              activeSpan = undefined;
               nextPc = null;
               terminated = true;
               break;
+            }
             case 'ret':
               fastLines.push(`$rt.depth--;`);
-              fastLines.push(`return ${s.expr};`);
+              fastLines.push(tagStmtLineWithSpans(`return ${s.expr};`, undefined, activeSpan));
               nextPc = null;
               terminated = true;
               break;
@@ -3144,44 +3202,31 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
       return fastLines.join('\n');
     }
 
-    const pushWithFlatGuard = (dst: string[], bodyFn: (inner: string[]) => void): void => {
-      if (!hasFlatCalls) {
-        bodyFn(dst);
-        return;
-      }
-      dst.push('let $fl = 0;');
-      dst.push('try {');
-      bodyFn(dst);
-      dst.push('} catch ($e) { if ($fl) $rt.unwindFlatCall($e, $fl); throw $e; }');
-    };
-
     if (isFlat) {
       const flatLines: string[] = [];
       flatLines.push(`function ${entryName}(${paramVars.join(', ')}) {`);
       if (extraLocals.length > 0) {
         flatLines.push(`let ${extraLocals.join(', ')};`);
       }
-      pushWithFlatGuard(flatLines, (dst) => {
-        if (hasJumps) {
-          dst.push(`let $pc = 0;`);
-          dst.push(`${hasTailSelfCall ? '$loop: ' : ''}for (;;) { switch ($pc) {`);
-          for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
-            dst.push(`case ${bIdx}: {`);
-            const bBody = renderStmtList(blocks[bIdx]);
-            if (bBody.length > 0) dst.push(bBody);
-            dst.push(`}`);
-          }
-          dst.push(`} }`);
-        } else if (hasTailSelfCall) {
-          dst.push(`$loop: for (;;) {`);
-          const bBody = renderStmtList(blocks[0]);
-          if (bBody.length > 0) dst.push(bBody);
-          dst.push(`}`);
-        } else {
-          const bBody = renderStmtList(blocks[0]);
-          if (bBody.length > 0) dst.push(bBody);
+      if (hasJumps) {
+        flatLines.push(`let $pc = 0;`);
+        flatLines.push(`${hasTailSelfCall ? '$loop: ' : ''}for (;;) { switch ($pc) {`);
+        for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
+          flatLines.push(`case ${bIdx}: {`);
+          const bBody = renderStmtList(blocks[bIdx]);
+          if (bBody.length > 0) flatLines.push(bBody);
+          flatLines.push(`}`);
         }
-      });
+        flatLines.push(`} }`);
+      } else if (hasTailSelfCall) {
+        flatLines.push(`$loop: for (;;) {`);
+        const bBody = renderStmtList(blocks[0]);
+        if (bBody.length > 0) flatLines.push(bBody);
+        flatLines.push(`}`);
+      } else {
+        const bBody = renderStmtList(blocks[0]);
+        if (bBody.length > 0) flatLines.push(bBody);
+      }
       flatLines.push(`}`);
       return { entryName, resumeName: entryName, code: flatLines.join('\n'), isFlat: true };
     }
@@ -3194,35 +3239,31 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
     const lines: string[] = [];
     lines.push(`function ${entryName}(${paramVars.join(', ')}) {`);
     lines.push(`if (${noGas ? '$rt.depth >= $rt.maxDepth' : '--$rt.gas <= 0 || $rt.depth >= $rt.maxDepth'}) { return $rt.yieldThen(${resumeName}, 0, ${yieldParamsJs}, 0); }`);
-    lines.push(`$rt.depth++; $trace[$rt.depth] = 0;`);
+    lines.push(`$rt.depth++;`);
     if (!usesPcMachine) {
       if (extraLocals.length > 0) {
         lines.push(`let ${extraLocals.join(', ')};`);
       }
-      pushWithFlatGuard(lines, (dst) => {
-        if (hasTailSelfCall) {
-          dst.push(`$loop: for (;;) {`);
-          const bBody = renderStmtList(blocks[0]);
-          if (bBody.length > 0) dst.push(bBody);
-          dst.push(`}`);
-        } else {
-          const bBody = renderStmtList(blocks[0]);
-          if (bBody.length > 0) dst.push(bBody);
-        }
-      });
+      if (hasTailSelfCall) {
+        lines.push(`$loop: for (;;) {`);
+        const bBody = renderStmtList(blocks[0]);
+        if (bBody.length > 0) lines.push(bBody);
+        lines.push(`}`);
+      } else {
+        const bBody = renderStmtList(blocks[0]);
+        if (bBody.length > 0) lines.push(bBody);
+      }
     } else if (structuredFastBody !== null) {
       if (extraLocals.length > 0) {
         lines.push(`let ${extraLocals.join(', ')};`);
       }
-      pushWithFlatGuard(lines, (dst) => {
-        if (hasTailSelfCall) {
-          dst.push(`$loop: for (;;) {`);
-          if (structuredFastBody.length > 0) dst.push(structuredFastBody);
-          dst.push(`}`);
-        } else if (structuredFastBody.length > 0) {
-          dst.push(structuredFastBody);
-        }
-      });
+      if (hasTailSelfCall) {
+        lines.push(`$loop: for (;;) {`);
+        if (structuredFastBody.length > 0) lines.push(structuredFastBody);
+        lines.push(`}`);
+      } else if (structuredFastBody.length > 0) {
+        lines.push(structuredFastBody);
+      }
     } else {
       lines.push(`return ${execName}(0, undefined, null${paramVars.length > 0 ? ', ' + paramVars.join(', ') : ''});`);
     }
@@ -3241,17 +3282,15 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
       if (extraLocals.length > 0) {
         lines.push(`let ${extraLocals.join(', ')};`);
       }
-      pushWithFlatGuard(lines, (dst) => {
-        if (hasTailSelfCall) {
-          dst.push(`$loop: for (;;) {`);
-          const bBody = renderStmtList(blocks[0]);
-          if (bBody.length > 0) dst.push(bBody);
-          dst.push(`}`);
-        } else {
-          const bBody = renderStmtList(blocks[0]);
-          if (bBody.length > 0) dst.push(bBody);
-        }
-      });
+      if (hasTailSelfCall) {
+        lines.push(`$loop: for (;;) {`);
+        const bBody = renderStmtList(blocks[0]);
+        if (bBody.length > 0) lines.push(bBody);
+        lines.push(`}`);
+      } else {
+        const bBody = renderStmtList(blocks[0]);
+        if (bBody.length > 0) lines.push(bBody);
+      }
       lines.push(`}`);
     } else {
       lines.push(`function ${resumeName}($pc, $ans, $l) { return ${execName}($pc, $ans, $l); }`);
@@ -3284,28 +3323,26 @@ function createCodegenContext(adts: readonly AdtDecl[], knownFlatGvars: Map<numb
           dst.push(`${targetVar} = $ans;`);
         }
       };
-      pushWithFlatGuard(lines, (dst) => {
-        if (hasJumps || hasTailSelfCall) {
-          dst.push(`${hasTailSelfCall ? '$loop: ' : ''}for (;;) { switch ($pc) {`);
-          for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
-            dst.push(`case ${bIdx}: {`);
-            renderResumeRestore(dst, bIdx);
-            const bBody = renderStmtList(blocks[bIdx]);
-            if (bBody.length > 0) dst.push(bBody);
-            dst.push(`}`);
-          }
-          dst.push(`} }`);
-        } else {
-          dst.push(`switch ($pc) {`);
-          for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
-            dst.push(`case ${bIdx}:`);
-            renderResumeRestore(dst, bIdx);
-            const bBody = renderStmtList(blocks[bIdx]);
-            if (bBody.length > 0) dst.push(bBody);
-          }
-          dst.push(`}`);
+      if (hasJumps || hasTailSelfCall) {
+        lines.push(`${hasTailSelfCall ? '$loop: ' : ''}for (;;) { switch ($pc) {`);
+        for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
+          lines.push(`case ${bIdx}: {`);
+          renderResumeRestore(lines, bIdx);
+          const bBody = renderStmtList(blocks[bIdx]);
+          if (bBody.length > 0) lines.push(bBody);
+          lines.push(`}`);
         }
-      });
+        lines.push(`} }`);
+      } else {
+        lines.push(`switch ($pc) {`);
+        for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
+          lines.push(`case ${bIdx}:`);
+          renderResumeRestore(lines, bIdx);
+          const bBody = renderStmtList(blocks[bIdx]);
+          if (bBody.length > 0) lines.push(bBody);
+        }
+        lines.push(`}`);
+      }
       lines.push(`}`);
     }
 
@@ -3578,13 +3615,12 @@ export function compileProgramToJS(program: CoreProgram, opts?: CodegenOptions):
   const mainUnit = ctx.buildFunctionUnit('$main', 0, program.main, []);
 
   const out: string[] = [];
-  out.push('(function($rt) {');
+  out.push('(function($rt, $cal) {');
   out.push('const $isP = $rt.isPromise;');
   out.push('const $NOTHING = $rt.NOTHING;');
   out.push('const $prims = $rt.prims;');
-  out.push('const $trace = $rt.trace;');
   if (ctx.locSpans.length > 0) {
-    out.push(`const $L = $rt.regLocs([${ctx.locFiles.map(escapeJsString).join(', ')}], ${escapeJsString(ctx.locSpans.join(';'))});`);
+    out.push(`const $L = $rt.regLocs([${ctx.locFiles.map(escapeJsString).join(', ')}], ${escapeJsString(ctx.locSpans.join(';'))}, ${REG_LOCS_PLACEHOLDER});`);
   }
   out.push(`const $adts = ${JSON.stringify(adtMetaJson)};`);
   out.push('const $singletons = $rt.initAdtSingletons($adts);');
@@ -3602,7 +3638,7 @@ export function compileProgramToJS(program: CoreProgram, opts?: CodegenOptions):
   out.push(`return ${mainUnit.entryName};`);
   out.push('})');
 
-  return out.join('\n');
+  return finalizeCodeWithLineMap(out.join('\n'));
 }
 
 export function compileModuleUnitToJS(
@@ -3716,13 +3752,12 @@ export function compileModuleUnitToJS(
   }
 
   const out: string[] = [];
-  out.push('(function($rt) {');
+  out.push('(function($rt, $cal) {');
   out.push('const $isP = $rt.isPromise;');
   out.push('const $NOTHING = $rt.NOTHING;');
   out.push('const $prims = $rt.prims;');
-  out.push('const $trace = $rt.trace;');
   if (ctx.locSpans.length > 0) {
-    out.push(`const $L = $rt.regLocs([${ctx.locFiles.map(escapeJsString).join(', ')}], ${escapeJsString(ctx.locSpans.join(';'))});`);
+    out.push(`const $L = $rt.regLocs([${ctx.locFiles.map(escapeJsString).join(', ')}], ${escapeJsString(ctx.locSpans.join(';'))}, ${REG_LOCS_PLACEHOLDER});`);
   }
   out.push('const $adts = $rt.adts;');
   out.push('const $singletons = $rt.singletons;');
@@ -3758,7 +3793,7 @@ export function compileModuleUnitToJS(
   out.push('return $mod_entry;');
   out.push('})');
 
-  return out.join('\n');
+  return finalizeCodeWithLineMap(out.join('\n'));
 }
 
 export function compileModuleDAGToJS(dag: CoreModuleDAG, opts?: CodegenOptions): {
@@ -3793,8 +3828,93 @@ export function compileStandaloneDAGBundleJs(jsModules: readonly string[], leafJ
   return parts.join('\n');
 }
 
-export function compileProgramFactory(jsCode: string): (rt: any) => any {
-  return new Function('return ' + jsCode)();
+let nextCompiledUnitSeq = 0;
+
+export function compileProgramFactory(jsCode: string, label?: string): (rt: any) => any {
+  const seq = ++nextCompiledUnitSeq;
+  const cleanLabel = label ? label.replace(/[^a-zA-Z0-9._/-]/g, '_') : 'unit';
+  const scriptName = `pyret-static://${seq}/${cleanLabel}`;
+  const calBox: [any] = [null];
+
+  if (typeof process !== 'undefined' && process.versions && process.versions.node) {
+    const vmMod = require('vm');
+    const rawFn = vmMod.runInThisContext('(' + jsCode + ')', { filename: scriptName });
+    return function $unitFactory(rt: any) {
+      return rawFn(rt, calBox);
+    };
+  }
+
+  const g = typeof globalThis !== 'undefined' ? (globalThis as any) : undefined;
+  if (
+    g &&
+    typeof g.importScripts === 'function' &&
+    typeof Blob === 'function' &&
+    typeof URL !== 'undefined' &&
+    typeof URL.createObjectURL === 'function'
+  ) {
+    const regKey = `__sp_unit_${seq}`;
+    const blob = new Blob([`globalThis[${JSON.stringify(regKey)}] = (${jsCode});\n//# sourceURL=${scriptName}`], {
+      type: 'text/javascript',
+    });
+    const url = URL.createObjectURL(blob);
+    try {
+      g.importScripts(url);
+      const rawFn = g[regKey];
+      delete g[regKey];
+      return function $unitFactory(rt: any) {
+        return rawFn(rt, calBox);
+      };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  const evalFn = (0, eval)(`(${jsCode})\n//# sourceURL=${scriptName}`);
+  const doc = g && g.document;
+  if (
+    doc &&
+    doc.head &&
+    typeof Blob === 'function' &&
+    typeof URL !== 'undefined' &&
+    typeof URL.createObjectURL === 'function'
+  ) {
+    let blobFn: any = undefined;
+    const blobCalBox: [any] = [null];
+    const regKey = `__sp_unit_${seq}`;
+    const blob = new Blob([`globalThis[${JSON.stringify(regKey)}] = (${jsCode});\n//# sourceURL=${scriptName}`], {
+      type: 'text/javascript',
+    });
+    const url = URL.createObjectURL(blob);
+    const scriptEl = doc.createElement('script');
+    const ready = new Promise<void>((resolve) => {
+      scriptEl.onload = () => {
+        blobFn = g[regKey];
+        delete g[regKey];
+        URL.revokeObjectURL(url);
+        scriptEl.remove();
+        resolve();
+      };
+      scriptEl.onerror = () => {
+        URL.revokeObjectURL(url);
+        scriptEl.remove();
+        resolve();
+      };
+    });
+    scriptEl.src = url;
+    doc.head.appendChild(scriptEl);
+    const wrapper: any = function $unitFactory(rt: any) {
+      if (blobFn !== undefined) {
+        return blobFn(rt, blobCalBox);
+      }
+      return evalFn(rt, calBox);
+    };
+    wrapper.$blobReady = ready;
+    return wrapper;
+  }
+
+  return function $unitFactory(rt: any) {
+    return evalFn(rt, calBox);
+  };
 }
 
 export function instantiateProgram(jsCode: string, rt: any): any {
