@@ -360,6 +360,10 @@ async function runTestWellFormed() {
     'include reactors\nreactor: init: 5, todraw: 67 end',
     'include reactors\nreactor: method f(self): 5 end end',
     'include reactors\nreactor: init: 5, init: 10 end',
+    'include reactors\nreactor: on(x): 10 end',
+    'include reactors\nx = 5\nreactor: init: 5, on-to(x, _): 10 end',
+    'include reactors\nx = 5\nreactor: init: 5, on(x): _ end',
+    'include reactors\nreactor: init: 5, on(_): 10 end',
     'data Foo: is-Foo end',
     'data Foo: Foo end',
     'data is-Foo3: Foo3 | baz end',
@@ -419,6 +423,13 @@ async function runTestWellFormed() {
     ['check: _ end', 'standalone variable name'],
     ['provide _ end', 'provide statement must contain an object literal'],
     ['x = {1; 2; 3}\nx.{-1}', 'negative index'],
+    ['include reactors\nreactor: init: 5, foo(x): 10 end', 'must be written `on(event-source)`'],
+    ['include reactors\nreactor: init: 5, foo(x): 10 end', 'found one named `foo`'],
+    ['include reactors\nreactor: init: 5, on(x, y): 10 end', 'must be written `on(event-source)`, but found 2 arguments'],
+    ['include reactors\nreactor: init: 5, to(x, y): 10 end', 'must be written `to(event-sink)`, but found 2 arguments'],
+    ['include reactors\nreactor: init: 5, on-to(x): 10 end', 'must be written `on-to(event-source, event-sink)`, but found 1 arguments'],
+    ['include reactors\nreactor: init: 5, on-to(x, y, z): 10 end', 'but found 3 arguments'],
+    ['include reactors\nreactor: init: 5, on-key: lam(s, k): s end, on-raw-key: lam(s, k): s end end', 'only specify one of on-key and on-raw-key'],
   ]) {
     expectFail(src, sub);
   }

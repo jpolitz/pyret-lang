@@ -1302,6 +1302,7 @@
     let scannedHookCellCount = 0;
     const adtOutputHooks = new Map();
     const adtEqualsHooks = new Map();
+    const adtLegacyMethodHooks = [];
     let eqCtors = null;
     let chartWindowPreviewFn = null;
     let dataSeriesPreviewFn = null;
@@ -3878,6 +3879,9 @@
       awaitThen: awaitThen,
       runModInit: runModInit,
       runSteps: runSteps,
+      driveSync: function(v) {
+        return driveSyncValue(v, rt.activeShouldStop, rt.nextSliceGas);
+      },
       exactLit: exactLit,
       roughLit: roughLit,
       allocRef: allocRef,
@@ -3957,6 +3961,9 @@
       isRefVal: isRefVal,
       isRawArrayVal: isRawArrayVal,
       isMethVal: isMethVal,
+      registerAdtLegacyMethods: function(predFn, methodsObj) {
+        adtLegacyMethodHooks.push({ pred: predFn, methods: methodsObj });
+      },
       runTryCatch: runTryCatch,
       setStdout: function(fn) {
         stdoutFn = fn;
@@ -4377,11 +4384,15 @@
 
     const legacyJsRuntime = {
       nothing: NOTHING,
+      jsnums: jsnums,
       makeNumber: function(n) {
         if (typeof n === 'number' && Number.isInteger(n) && n >= FIX_MIN && n <= FIX_MAX) {
           return normalizeNum(n);
         }
         return normalizeNum(jsnums.fromFixnum(Number(n)));
+      },
+      makeNumberFromString: function(s) {
+        return normalizeNum(jsnums.fromString(String(s)));
       },
       makeString: function(s) { return String(s); },
       makeBoolean: function(b) { return Boolean(b); },
@@ -4405,18 +4416,71 @@
       makeOpaque: function(val) {
         return ffiHandle.opaque('Opaque', val);
       },
-      makeModuleReturn: function(vals, types) {
-        return { __legacyModuleReturn: true, vals: vals || {}, types: types || {} };
+      makeModuleReturn: function(vals, types, internal) {
+        return { __legacyModuleReturn: true, vals: vals || {}, types: types || {}, internal: internal };
       },
       isNumber: isNum,
       isString: ffiHandle.isString,
       isBoolean: ffiHandle.isBoolean,
       isNothing: ffiHandle.isNothing,
       isObject: isRecordVal,
+      isDataValue: isAdtVal,
       isArray: isRawArrayVal,
       isFunction: function(v) { return typeof v === 'function'; },
       isOpaque: isOpaqueVal,
-      getField: getField,
+      getField: function(obj, name) {
+        if (isAdtVal(obj)) {
+          for (let i = 0; i < adtLegacyMethodHooks.length; i++) {
+            const entry = adtLegacyMethodHooks[i];
+            if (entry.pred(obj) && Object.prototype.hasOwnProperty.call(entry.methods, name)) {
+              const fn = entry.methods[name];
+              const bound = function() {
+                const callArgs = [obj];
+                for (let j = 0; j < arguments.length; j++) callArgs.push(arguments[j]);
+                const prevAsync = rt.inAsyncRun;
+                const prevDepth = rt.depth;
+                rt.inAsyncRun = false;
+                try {
+                  let out = fn.apply(null, callArgs);
+                  if (out && out.$syncBounce === true) {
+                    out = driveSyncValue(out, rt.activeShouldStop, rt.nextSliceGas);
+                  }
+                  return out;
+                } finally {
+                  rt.inAsyncRun = prevAsync;
+                  rt.depth = prevDepth;
+                }
+              };
+              bound.app = bound;
+              return bound;
+            }
+          }
+        }
+        const res = getField(obj, name);
+        if (typeof res === 'function' && !res.app) {
+          const wrapped = function() {
+            const prevAsync = rt.inAsyncRun;
+            const prevDepth = rt.depth;
+            rt.inAsyncRun = false;
+            try {
+              let out = res.apply(null, arguments);
+              if (out && out.$syncBounce === true) {
+                out = driveSyncValue(out, rt.activeShouldStop, rt.nextSliceGas);
+              }
+              return out;
+            } finally {
+              rt.inAsyncRun = prevAsync;
+              rt.depth = prevDepth;
+            }
+          };
+          wrapped.app = wrapped;
+          return wrapped;
+        }
+        return res;
+      },
+      getFields: function(obj) {
+        return isRecordVal(obj) ? obj.keys.slice() : [];
+      },
       hasField: function(obj, name) {
         return Boolean(isRecordVal(obj) && Object.prototype.hasOwnProperty.call(obj.dict, name));
       },
@@ -4424,6 +4488,9 @@
         return rt.pauseStack(setupFn);
       },
       ffi: {
+        isList: function(v) {
+          return Boolean(isAdtVal(v) && v.$adt === findStdAdtId('List', 'empty'));
+        },
         makeList: ffiHandle.list,
         toArray: ffiHandle.toArray,
         makeNone: ffiHandle.none,
@@ -4623,7 +4690,21 @@
           obj[vs.name] = vs.derefRef && isRefVal(rawSlotVal) ? rawSlotVal.val : rawSlotVal;
         }
         depMap[dSpec.key] = obj;
-        positionalDeps.push(ffiHandle.record({ 'provide-plus-types': ffiHandle.record({ values: ffiHandle.record(obj) }), values: ffiHandle.record(obj) }));
+        const recFields = {
+          'provide-plus-types': ffiHandle.record({ values: ffiHandle.record(obj) }),
+          values: ffiHandle.record(obj),
+        };
+        if (
+          Object.prototype.hasOwnProperty.call(obj, '_internal-hooks') &&
+          typeof rt.getOrInitReactorsInternal === 'function'
+        ) {
+          const intApi = rt.getOrInitReactorsInternal(obj['_internal-hooks']);
+          obj._internal = intApi;
+          recFields.internal = intApi;
+        } else if (Object.prototype.hasOwnProperty.call(obj, '_internal')) {
+          recFields.internal = obj._internal;
+        }
+        positionalDeps.push(ffiHandle.record(recFields));
       }
       if (rawMod && (rawMod.__staticPyretFfiModule === true || typeof rawMod.setup === 'function')) {
         const out = rawMod.setup(ffiHandle, depMap);

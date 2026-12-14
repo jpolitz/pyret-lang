@@ -2,6 +2,7 @@ import {
   Awaitable,
   definePyretModule,
   PBoolean,
+  PList,
   PNumber,
   PString,
   PTuple,
@@ -9,8 +10,20 @@ import {
   t,
 } from '../ffi';
 
-type RawReactorEvent = [string, string, number, number, string];
-type PyretReactorEventTuple = PTuple<[PString, PString, PNumber, PNumber, PString]>;
+type RawReactorEvent = [string, string, number, number, string, unknown];
+type PyretReactorEventTuple = PTuple<[PString, PString, PNumber, PNumber, PString, unknown]>;
+
+interface RegisteredSourceInfo {
+  readonly id: number;
+  readonly name: string;
+  readonly subscribe: (emit: (val: unknown) => void, context: any) => unknown;
+}
+
+interface RegisteredSinkInfo {
+  readonly id: number;
+  readonly name: string;
+  readonly open: (context: any) => any;
+}
 
 function normalizePyretKey(ev: any): string {
   const k = ev.key;
@@ -54,6 +67,24 @@ function extractKeyCode(ev: any): number {
 function cleanupReactorSession(session: any, removeDom: boolean): void {
   if (!session || session.closed) return;
   session.closed = true;
+  if (Array.isArray(session.unsubscribes)) {
+    const unsubs = session.unsubscribes;
+    session.unsubscribes = null;
+    for (const u of unsubs) {
+      if (typeof u === 'function') {
+        try { u(); } catch (_e) {}
+      }
+    }
+  }
+  if (session.sinkSessions instanceof Map) {
+    const entries = Array.from(session.sinkSessions.values()) as any[];
+    session.sinkSessions.clear();
+    for (const entry of entries) {
+      if (entry && entry.session && typeof entry.session.close === 'function') {
+        try { entry.session.close(); } catch (_e) {}
+      }
+    }
+  }
   if (session.detachListeners) {
     session.detachListeners();
     session.detachListeners = null;
@@ -75,30 +106,246 @@ function cleanupReactorSession(session: any, removeDom: boolean): void {
   }
 }
 
-const ReactorStepEventTy = t.tuple([t.str, t.str, t.num, t.num, t.str]);
+const ReactorStepEventTy = t.tuple([t.str, t.str, t.num, t.num, t.str, t.any]);
+const CustomInteractResultTy = t.tuple([
+  t.any,
+  t.list(t.any),
+  t.list(t.tuple([t.num, t.any, t.any])),
+]);
 
 const reactorLibModule = definePyretModule({
   provides: {
     values: {
-      'reactor-open': t.fn([t.str, t.any], t.num),
+      'unsafe-host-cast': t.forall(['B'], ([B]) => t.fn([t.any], B)),
+      'has-custom-interact': t.fn([], t.bool),
+      'run-custom-interact': t.fn([t.any, t.any, t.bool, t.num], CustomInteractResultTy),
+      'reactor-open': t.fn([t.str, t.any, t.any], t.num),
       'reactor-step': t.fn([t.num, t.any, t.num, t.bool, t.bool], ReactorStepEventTy),
+      'reactor-send-sink': t.fn([t.num, t.num, t.any], t.nothing),
+      'reactor-close': t.fn([t.num, t.bool], t.nothing),
+      'reactor-guard': t.forall(['R'], ([R]) => t.fn([t.num, t.fn([], R)], R)),
     },
   },
   setup(rt: RuntimeFFI) {
     const hostOpts = rt.host.runtimeOptions;
     let nextReactorId = 1;
+    let nextSourceId = 1;
+    let nextSinkId = 1;
+    let nextHandlerId = 1;
     let reactorReplayCursor = 0;
+
     const reactorSessions = new Map<number, any>();
     const reactorReplaySessions = new Map<number, { events: RawReactorEvent[]; idx: number }>();
+    const sourceRegistry = new Map<number, RegisteredSourceInfo>();
+    const sinkRegistry = new Map<number, RegisteredSinkInfo>();
+
+    let allocIdPyretFn: (() => PNumber) | null = null;
+    let mkSourceAdt: ((id: PNumber, name: PString, constr: PString, args: PList<unknown>) => unknown) | null = null;
+    let getSourceIdFn: ((src: unknown) => PNumber) | null = null;
+    let isSourcePredFn: ((val: unknown) => boolean) | null = null;
+    let mkSinkAdt: ((id: PNumber, name: PString, constr: PString, args: PList<unknown>) => unknown) | null = null;
+    let getSinkIdFn: ((snk: unknown) => PNumber) | null = null;
+    let isSinkPredFn: ((val: unknown) => boolean) | null = null;
+    let hooksInitialized = false;
+
+    let externalInteractionHandler: ((init: unknown, handlers: any, tracer: any, messageTracer: any) => unknown) | null = null;
+
     const scriptedReactorQueue: any[] | null = Array.isArray(hostOpts.reactorEvents)
       ? hostOpts.reactorEvents.slice()
       : null;
+
+    sinkRegistry.set(0, {
+      id: 0,
+      name: 'spy-on',
+      open: () => ({
+        send: (message: unknown) => {
+          const spyPayload = rt.tuple([
+            '__pyret_spy__',
+            'spy-on',
+            rt.tuple([rt.tuple(['sent', 'reactors', message])]),
+          ]);
+          const res = rt.rawRuntime.prims['print-val'](spyPayload);
+          if (res && res.$syncBounce === true && typeof rt.rawRuntime.driveSync === 'function') {
+            return Promise.resolve(rt.rawRuntime.driveSync(res));
+          }
+          if (res && typeof res.then === 'function') {
+            return res;
+          }
+          return undefined;
+        },
+      }),
+    });
 
     rt.host.onBreak(() => {
       for (const sess of reactorSessions.values()) {
         cleanupReactorSession(sess, true);
       }
     });
+
+    function normalizeLegacyPayloads(v: unknown): unknown {
+      if (typeof v === 'number') {
+        if (Number.isInteger(v)) return rt.int(v);
+        return rt.exact(v);
+      }
+      return v;
+    }
+
+    function makeEventSourceInternal(
+      name: string,
+      subscribe: (emit: (val: unknown) => void, context: any) => unknown,
+      shownAs?: { constr?: string; args?: unknown[] }
+    ): unknown {
+      if (typeof name !== 'string') {
+        throw new Error('makeEventSource: name must be a string');
+      }
+      if (typeof subscribe !== 'function') {
+        throw new Error('makeEventSource: subscribe must be a function');
+      }
+      if (!mkSourceAdt) {
+        throw new Error('reactors module ADT hooks not initialized');
+      }
+      const id = allocIdPyretFn ? Math.trunc(rt.toFloat(wrapFnWithApp(allocIdPyretFn)())) : (100000 + nextSourceId++);
+      sourceRegistry.set(id, { id, name, subscribe });
+      const constr = shownAs && typeof shownAs.constr === 'string' ? shownAs.constr : 'event-source';
+      const argsArr = shownAs && Array.isArray(shownAs.args) ? shownAs.args.map(normalizeLegacyPayloads) : [name];
+      return wrapFnWithApp(mkSourceAdt)(rt.int(id), name, constr, rt.list(argsArr));
+    }
+
+    function isEventSourceInternal(v: unknown): boolean {
+      return Boolean(isSourcePredFn && wrapFnWithApp(isSourcePredFn)(v));
+    }
+
+    function registerEveryIfNeeded(id: number, v: any): RegisteredSourceInfo | undefined {
+      if (!rt.isAdt(v) || !Array.isArray(v.fields) || v.fields.length < 4) return undefined;
+      if (v.fields[2] !== 'every') return undefined;
+      const argsArr = rt.toArray(v.fields[3]);
+      if (argsArr.length < 1 || !rt.isNumber(argsArr[0])) return undefined;
+      const delayMs = rt.toFloat(argsArr[0]) * 1000;
+      const name = String(v.fields[1]);
+      const info: RegisteredSourceInfo = {
+        id,
+        name,
+        subscribe: function(emit) {
+          let count = 0;
+          const win = typeof (globalThis as any).window !== 'undefined' ? (globalThis as any).window : null;
+          const setInt = win && typeof win.setInterval === 'function' ? win.setInterval.bind(win) : setInterval;
+          const clrInt = win && typeof win.clearInterval === 'function' ? win.clearInterval.bind(win) : clearInterval;
+          const timerId = setInt(function() {
+            count += 1;
+            emit(rt.int(count));
+          }, delayMs);
+          return function() {
+            clrInt(timerId);
+          };
+        },
+      };
+      sourceRegistry.set(id, info);
+      return info;
+    }
+
+    function getSourceInfoInternal(v: unknown): RegisteredSourceInfo {
+      if (isSourcePredFn && getSourceIdFn) {
+        if (!isEventSourceInternal(v)) {
+          rt.raise('Expected EventSource');
+        }
+        const id = Math.trunc(rt.toFloat(wrapFnWithApp(getSourceIdFn)(v)));
+        const info = sourceRegistry.get(id) ?? registerEveryIfNeeded(id, v);
+        if (!info) {
+          rt.raise('Unknown EventSource');
+        }
+        return info;
+      }
+      if (rt.isAdt(v) && Array.isArray((v as any).fields) && (v as any).fields.length >= 4) {
+        const id = Math.trunc(rt.toFloat((v as any).fields[0]));
+        const info = sourceRegistry.get(id) ?? registerEveryIfNeeded(id, v);
+        if (info) return info;
+      }
+      rt.raise('Expected EventSource');
+    }
+
+    function makeEventSinkInternal(
+      name: string,
+      open: (context: any) => any,
+      shownAs?: { constr?: string; args?: unknown[] }
+    ): unknown {
+      if (typeof name !== 'string') {
+        throw new Error('makeEventSink: name must be a string');
+      }
+      if (typeof open !== 'function') {
+        throw new Error('makeEventSink: open must be a function');
+      }
+      if (!mkSinkAdt) {
+        throw new Error('reactors module ADT hooks not initialized');
+      }
+      const id = allocIdPyretFn ? Math.trunc(rt.toFloat(wrapFnWithApp(allocIdPyretFn)())) : (100000 + nextSinkId++);
+      sinkRegistry.set(id, { id, name, open });
+      const constr = shownAs && typeof shownAs.constr === 'string' ? shownAs.constr : 'event-sink';
+      const argsArr = shownAs && Array.isArray(shownAs.args) ? shownAs.args.map(normalizeLegacyPayloads) : [name];
+      return wrapFnWithApp(mkSinkAdt)(rt.int(id), name, constr, rt.list(argsArr));
+    }
+
+    function isEventSinkInternal(v: unknown): boolean {
+      return Boolean(isSinkPredFn && wrapFnWithApp(isSinkPredFn)(v));
+    }
+
+    function getSinkInfoInternal(v: unknown): RegisteredSinkInfo {
+      if (isSinkPredFn && getSinkIdFn) {
+        if (!isEventSinkInternal(v)) {
+          rt.raise('Expected EventSink');
+        }
+        const id = Math.trunc(rt.toFloat(wrapFnWithApp(getSinkIdFn)(v)));
+        const info = sinkRegistry.get(id);
+        if (!info) {
+          rt.raise('Unknown EventSink');
+        }
+        return info;
+      }
+      if (rt.isAdt(v)) {
+        const va = v as any;
+        const id = va.$singleton ? 0 : (Array.isArray(va.fields) && va.fields.length >= 1 ? Math.trunc(rt.toFloat(va.fields[0])) : -1);
+        const info = sinkRegistry.get(id);
+        if (info) return info;
+      }
+      rt.raise('Expected EventSink');
+    }
+
+    function openSinkSession(sinkVal: unknown, context: any): { sinkName: string; session: { send: (msg: unknown) => any; close?: () => void } } {
+      const info = getSinkInfoInternal(sinkVal);
+      let session = info.open(context);
+      if (typeof session === 'function') {
+        session = { send: session };
+      }
+      if (!session || typeof session.send !== 'function') {
+        throw new Error('The event sink ' + JSON.stringify(info.name) + ' did not provide a send function');
+      }
+      return { sinkName: info.name, session };
+    }
+
+    function splitReplyTuple(sourceName: string, sinkName: string, result: unknown): { state: unknown; message: unknown } {
+      if (!rt.isTuple(result) || result.elems.length !== 2) {
+        rt.raise(
+          'The on-to handler for the event source ' +
+            JSON.stringify(sourceName) +
+            ' and the sink ' +
+            JSON.stringify(sinkName) +
+            ' must return a tuple {new-state; message}'
+        );
+      }
+      const tup = result as PTuple<[unknown, unknown]>;
+      return { state: tup.elems[0], message: tup.elems[1] };
+    }
+
+    const internalApi = {
+      setInteract: (fn: any) => {
+        externalInteractionHandler = typeof fn === 'function' ? fn : null;
+      },
+      makeEventSource: makeEventSourceInternal,
+      isEventSource: isEventSourceInternal,
+      getSourceInfo: getSourceInfoInternal,
+      makeEventSink: makeEventSinkInternal,
+      isEventSink: isEventSinkInternal,
+      getSinkInfo: getSinkInfoInternal,
+    };
 
     function normalizeRecordedEvent(ev: any): RawReactorEvent {
       if (Array.isArray(ev)) {
@@ -108,13 +355,14 @@ const reactorLibModule = definePyretModule({
           Number(ev[2] || 0),
           Number(ev[3] || 0),
           String(ev[4] || ''),
+          ev.length > 5 ? ev[5] : rt.NOTHING,
         ];
       }
-      return ['tick', '', 0, 0, ''];
+      return ['tick', '', 0, 0, '', rt.NOTHING];
     }
 
     function toPyretEventTuple(rawEv: RawReactorEvent): PyretReactorEventTuple {
-      return rt.tuple([rawEv[0], rawEv[1], rt.int(rawEv[2]), rt.int(rawEv[3]), rawEv[4]]);
+      return rt.tuple([rawEv[0], rawEv[1], rt.int(rawEv[2]), rt.int(rawEv[3]), rawEv[4], rawEv[5]]);
     }
 
     function emitReactorEvent(session: any, rawEv: RawReactorEvent): PyretReactorEventTuple {
@@ -134,8 +382,150 @@ const reactorLibModule = definePyretModule({
       return typeof res === 'string' ? res : String(stateVal);
     }
 
+    function wrapFnWithApp(fn: any): any {
+      if (typeof fn === 'function') {
+        const wrapped: any = function(...callArgs: any[]) {
+          const rawRt = rt.rawRuntime;
+          const prevAsync = rawRt ? rawRt.inAsyncRun : false;
+          const prevDepth = rawRt ? rawRt.depth : 0;
+          if (rawRt) rawRt.inAsyncRun = false;
+          try {
+            let out = fn(...callArgs);
+            if (out && out.$syncBounce === true && rawRt && typeof rawRt.driveSync === 'function') {
+              out = rawRt.driveSync(out);
+            }
+            return out;
+          } finally {
+            if (rawRt) {
+              rawRt.inAsyncRun = prevAsync;
+              rawRt.depth = prevDepth;
+            }
+          }
+        };
+        wrapped.app = wrapped;
+        return wrapped;
+      }
+      return fn;
+    }
+
+    function unpackBindingSpecs(bindingSpecsList: unknown): {
+      idx: number;
+      kind: string;
+      value: unknown;
+      source: unknown;
+      sink: unknown;
+      fn: any;
+    }[] {
+      const rawItems = rt.toArray(bindingSpecsList as any);
+      return rawItems.map((item: any, idx: number) => {
+        const elems = item.elems;
+        return {
+          idx,
+          kind: String(elems[0]),
+          value: elems[1],
+          source: elems[2],
+          sink: elems[3],
+          fn: wrapFnWithApp(elems[4]),
+        };
+      });
+    }
+
+    if (rt.rawRuntime) {
+      rt.rawRuntime.getOrInitReactorsInternal = (hooksRec: any) => {
+        if (!hooksInitialized && rt.isRecord(hooksRec)) {
+          hooksInitialized = true;
+          const d = hooksRec.dict as Record<string, any>;
+          allocIdPyretFn = d['alloc-id'] || null;
+          mkSourceAdt = d['mk-source'] || null;
+          getSourceIdFn = d['source-id'] || null;
+          isSourcePredFn = d['is-source'] || null;
+          mkSinkAdt = d['mk-sink'] || null;
+          getSinkIdFn = d['sink-id'] || null;
+          isSinkPredFn = d['is-sink'] || null;
+          if (
+            typeof rt.rawRuntime.registerAdtLegacyMethods === 'function' &&
+            typeof d['is-reactor'] === 'function' &&
+            rt.isRecord(d.methods)
+          ) {
+            rt.rawRuntime.registerAdtLegacyMethods(wrapFnWithApp(d['is-reactor']), d.methods.dict);
+          }
+        }
+        return internalApi;
+      };
+    }
+
     return {
-      'reactor-open': (title: PString, initView: unknown): PNumber => {
+      'unsafe-host-cast': <B>(val: unknown): B => val as B,
+
+      'has-custom-interact': (): PBoolean => externalInteractionHandler !== null,
+
+      'run-custom-interact': (
+        initVal: unknown,
+        bindingSpecsList: unknown,
+        isTracing: PBoolean,
+        curTraceLenVal: PNumber
+      ) => {
+        const ext = externalInteractionHandler;
+        if (!ext) {
+          rt.raise('No interaction set up');
+        }
+        const specs = unpackBindingSpecs(bindingSpecsList);
+        const onBindings: any[] = [];
+        const toBindings: any[] = [];
+        for (const sp of specs) {
+          const paired = sp.kind === 'on-to';
+          const bObj: any = {
+            kind: sp.kind,
+            value: sp.value,
+            handler: sp.fn,
+          };
+          if (sp.kind === 'on' || sp.kind === 'on-to') {
+            const sInfo = getSourceInfoInternal(sp.source);
+            const sCtx = paired ? { paired: true, sink: sp.sink } : { paired: false };
+            bObj.source = sp.source;
+            bObj.name = sInfo.name;
+            bObj.subscribe = (emit: (val: unknown) => void) =>
+              sInfo.subscribe((v: unknown) => emit(normalizeLegacyPayloads(v)), sCtx);
+          }
+          if (sp.kind === 'to' || sp.kind === 'on-to') {
+            const kInfo = getSinkInfoInternal(sp.sink);
+            const kCtx = paired ? { paired: true, source: sp.source } : { paired: false };
+            bObj.sink = sp.sink;
+            bObj.sinkName = kInfo.name;
+            bObj.openSink = () => openSinkSession(sp.sink, kCtx).session;
+          }
+          if (paired) {
+            bObj.splitReply = (res: unknown) => splitReplyTuple(bObj.name, bObj.sinkName, res);
+          }
+          if (sp.kind === 'to') toBindings.push(bObj);
+          else onBindings.push(bObj);
+        }
+        const handlersDict: Record<string, any> = {};
+        if (onBindings.length > 0) handlersDict['on-event'] = onBindings;
+        if (toBindings.length > 0) handlersDict['to-sink'] = toBindings;
+
+        const thisInteractTrace: unknown[] = [];
+        const thisInteractMessages: PTuple<[PNumber, unknown, unknown]>[] = [];
+        const baseTraceLen = Math.trunc(rt.toFloat(curTraceLenVal));
+        let tracer: any = null;
+        let messageTracer: any = null;
+        if (isTracing) {
+          tracer = (newVal: unknown, _oldVal: unknown, k?: () => void) => {
+            thisInteractTrace.push(newVal);
+            if (typeof k === 'function') k();
+          };
+          messageTracer = (binding: any, message: unknown) => {
+            const current = baseTraceLen + thisInteractTrace.length - 2;
+            const tick = binding && binding.kind === 'on-to' ? current + 1 : current;
+            thisInteractMessages.push(rt.tuple([rt.int(tick), binding.value, message]));
+          };
+        }
+        const finalVal = ext!(initVal, handlersDict, tracer, messageTracer);
+        thisInteractTrace.shift();
+        return rt.tuple([finalVal, rt.list(thisInteractTrace), rt.list(thisInteractMessages)]);
+      },
+
+      'reactor-open': (title: PString, initView: unknown, bindingSpecsList: unknown): PNumber => {
         const modalSuppressed =
           typeof hostOpts.suppressInteractiveModal === 'function' &&
           Boolean(hostOpts.suppressInteractiveModal());
@@ -165,9 +555,21 @@ const reactorLibModule = definePyretModule({
           canvas: null,
           statePre: null,
           detachListeners: null,
+          unsubscribes: [] as unknown[],
+          sinkSessions: new Map<number, { sinkName: string; session: { send: (msg: unknown) => any; close?: () => void } }>(),
           closed: false,
           frameCount: 0,
           nextTickAt: 0,
+        };
+        const pushEvent = (rawEv: RawReactorEvent): void => {
+          if (session.closed) return;
+          if (session.wake) {
+            const w = session.wake;
+            session.wake = null;
+            w(rawEv);
+          } else {
+            session.queue.push(rawEv);
+          }
         };
         const renderSessionView = (viewVal: unknown): void => {
           const isRawState =
@@ -213,22 +615,12 @@ const reactorLibModule = definePyretModule({
           statePre.style.minHeight = '40px';
           statePre.tabIndex = 0;
 
-          const pushEvent = (rawEv: RawReactorEvent): void => {
-            if (session.closed) return;
-            if (session.wake) {
-              const w = session.wake;
-              session.wake = null;
-              w(rawEv);
-            } else {
-              session.queue.push(rawEv);
-            }
-          };
           const triggerCloseStop = (): void => {
             if (session.closed) return;
             const wakeFn = session.wake;
             session.wake = null;
             cleanupReactorSession(session, true);
-            const stopEv: RawReactorEvent = ['stop', '', 0, 0, ''];
+            const stopEv: RawReactorEvent = ['stop', '', 0, 0, '', rt.NOTHING];
             if (wakeFn) {
               wakeFn(stopEv);
             } else {
@@ -321,6 +713,7 @@ const reactorLibModule = definePyretModule({
                 extractKeyCode(ev),
                 packModifierBits(ev),
                 String(ev.key || k),
+                rt.NOTHING,
               ]);
             }
           };
@@ -335,6 +728,7 @@ const reactorLibModule = definePyretModule({
                 extractKeyCode(ev),
                 packModifierBits(ev),
                 String(ev.key || k),
+                rt.NOTHING,
               ]);
             }
           };
@@ -345,7 +739,7 @@ const reactorLibModule = definePyretModule({
             const rect = canvas.getBoundingClientRect();
             const mx = Math.round(ev.clientX - rect.left);
             const my = Math.round(ev.clientY - rect.top);
-            pushEvent(['mouse', kindName, mx, my, '']);
+            pushEvent(['mouse', kindName, mx, my, '', rt.NOTHING]);
           };
           const onMove = mouseListener('move');
           const onDown = mouseListener('button-down');
@@ -367,8 +761,121 @@ const reactorLibModule = definePyretModule({
             canvas.removeEventListener('mouseup', onUp);
           };
         }
+
+        const specs = unpackBindingSpecs(bindingSpecsList);
+        try {
+          for (const sp of specs) {
+            const paired = sp.kind === 'on-to';
+            if (sp.kind === 'to' || sp.kind === 'on-to') {
+              const kInfo = getSinkInfoInternal(sp.sink);
+              const kCtx = paired ? { paired: true, source: sp.source } : { paired: false };
+              try {
+                session.sinkSessions.set(sp.idx, openSinkSession(sp.sink, kCtx));
+              } catch (e: any) {
+                throw new Error(
+                  'The event sink ' +
+                    JSON.stringify(kInfo.name) +
+                    ' failed to start: ' +
+                    String((e && e.message) || e)
+                );
+              }
+            }
+            if (sp.kind === 'on' || sp.kind === 'on-to') {
+              const sInfo = getSourceInfoInternal(sp.source);
+              const sCtx = paired ? { paired: true, sink: sp.sink } : { paired: false };
+              const bIdx = sp.idx;
+              try {
+                const unsub = sInfo.subscribe((payload: unknown) => {
+                  pushEvent(['custom', sInfo.name, bIdx, 0, '', normalizeLegacyPayloads(payload)]);
+                }, sCtx);
+                session.unsubscribes.push(unsub);
+              } catch (e: any) {
+                throw new Error(
+                  'The event source ' +
+                    JSON.stringify(sInfo.name) +
+                    ' failed to start: ' +
+                    String((e && e.message) || e)
+                );
+              }
+            }
+          }
+        } catch (err: any) {
+          cleanupReactorSession(session, true);
+          if (err && err.name === 'StaticPyretError') throw err;
+          rt.raise(String((err && err.message) || err));
+        }
+
         reactorSessions.set(id, session);
         return rt.int(id);
+      },
+
+      'reactor-send-sink': (idVal: PNumber, bindingIdxVal: PNumber, message: unknown): Awaitable<any> => {
+        const id = Math.trunc(rt.toFloat(idVal));
+        if (id < 0) return rt.NOTHING;
+        const session = reactorSessions.get(id);
+        if (!session || session.closed) return rt.NOTHING;
+        const bIdx = Math.trunc(rt.toFloat(bindingIdxVal));
+        const entry = session.sinkSessions.get(bIdx);
+        if (!entry) return rt.NOTHING;
+        let result: any;
+        try {
+          result = entry.session.send(message);
+        } catch (e: any) {
+          cleanupReactorSession(session, true);
+          if (e && e.name === 'StaticPyretError') throw e;
+          rt.raise(
+            'The event sink ' +
+              JSON.stringify(entry.sinkName) +
+              ' failed to send: ' +
+              String((e && e.message) || e)
+          );
+        }
+        if (result && typeof result.then === 'function') {
+          return rt.pause((restarter) => {
+            result.then(
+              () => {
+                restarter.resume(rt.NOTHING);
+              },
+              (e: any) => {
+                cleanupReactorSession(session, true);
+                if (e && e.name === 'StaticPyretError') {
+                  restarter.error(e);
+                  return;
+                }
+                const msg =
+                  'The event sink ' +
+                  JSON.stringify(entry.sinkName) +
+                  ' failed to send: ' +
+                  String((e && e.message) || e);
+                restarter.error(new rt.rawRuntime.StaticPyretError('user-raise', msg, msg));
+              }
+            );
+          });
+        }
+        return rt.NOTHING;
+      },
+
+      'reactor-close': (idVal: PNumber, removeDom: PBoolean) => {
+        const id = Math.trunc(rt.toFloat(idVal));
+        const session = reactorSessions.get(id);
+        if (session) {
+          cleanupReactorSession(session, Boolean(removeDom));
+        }
+        return rt.NOTHING;
+      },
+
+      'reactor-guard': <R>(idVal: PNumber, bodyFn: () => Awaitable<R>): Awaitable<R> => {
+        const id = Math.trunc(rt.toFloat(idVal));
+        const session = reactorSessions.get(id);
+        return rt.rawRuntime.runTryCatch(
+          () => bodyFn(),
+          (tag: string, payload: unknown) => {
+            if (session) {
+              cleanupReactorSession(session, true);
+            }
+            throw new rt.rawRuntime.StaticPyretError(tag, String(payload), payload);
+          }
+        );
       },
 
       'reactor-step': (
@@ -382,7 +889,7 @@ const reactorLibModule = definePyretModule({
         if (id < 0) {
           const slot = reactorReplaySessions.get(id);
           if (!slot || isStopped || slot.idx >= slot.events.length) {
-            return toPyretEventTuple(['stop', '', 0, 0, '']);
+            return toPyretEventTuple(['stop', '', 0, 0, '', rt.NOTHING]);
           }
           return toPyretEventTuple(slot.events[slot.idx++]);
         }
@@ -390,11 +897,11 @@ const reactorLibModule = definePyretModule({
           typeof hostOpts.suppressInteractiveModal === 'function' &&
           Boolean(hostOpts.suppressInteractiveModal());
         if (modalSuppressed) {
-          return toPyretEventTuple(['stop', '', 0, 0, '']);
+          return toPyretEventTuple(['stop', '', 0, 0, '', rt.NOTHING]);
         }
         const session = reactorSessions.get(id);
         if (!session) {
-          return toPyretEventTuple(['stop', '', 0, 0, '']);
+          return toPyretEventTuple(['stop', '', 0, 0, '', rt.NOTHING]);
         }
         if (typeof session.renderView === 'function') {
           session.renderView(viewVal);
@@ -404,22 +911,22 @@ const reactorLibModule = definePyretModule({
         session.frameCount++;
         if (isStopped) {
           cleanupReactorSession(session, Boolean(closeWhenStop));
-          return emitReactorEvent(session, ['stop', '', 0, 0, '']);
+          return emitReactorEvent(session, ['stop', '', 0, 0, '', rt.NOTHING]);
         }
         if (scriptedReactorQueue !== null) {
           return rt.pause<PyretReactorEventTuple>((restarter) => {
             const timer = setTimeout(() => {
               if (scriptedReactorQueue.length === 0) {
                 cleanupReactorSession(session, Boolean(closeWhenStop));
-                restarter.resume(emitReactorEvent(session, ['stop', '', 0, 0, '']));
+                restarter.resume(emitReactorEvent(session, ['stop', '', 0, 0, '', rt.NOTHING]));
                 return;
               }
               const nextEv = scriptedReactorQueue.shift();
               if (nextEv === 'tick') {
-                restarter.resume(emitReactorEvent(session, ['tick', '', 0, 0, '']));
+                restarter.resume(emitReactorEvent(session, ['tick', '', 0, 0, '', rt.NOTHING]));
               } else if (nextEv === 'stop') {
                 cleanupReactorSession(session, Boolean(closeWhenStop));
-                restarter.resume(emitReactorEvent(session, ['stop', '', 0, 0, '']));
+                restarter.resume(emitReactorEvent(session, ['stop', '', 0, 0, '', rt.NOTHING]));
               } else if (Array.isArray(nextEv) && (nextEv[0] === 'keypress' || nextEv[0] === 'keydown')) {
                 const kStr = String(nextEv[1] || '');
                 restarter.resume(
@@ -429,6 +936,7 @@ const reactorLibModule = definePyretModule({
                     Number(nextEv[2] || 0),
                     Number(nextEv[3] || 0),
                     String(nextEv[4] || kStr),
+                    rt.NOTHING,
                   ])
                 );
               } else if (Array.isArray(nextEv) && nextEv[0] === 'keyup') {
@@ -440,6 +948,7 @@ const reactorLibModule = definePyretModule({
                     Number(nextEv[2] || 0),
                     Number(nextEv[3] || 0),
                     String(nextEv[4] || kStr),
+                    rt.NOTHING,
                   ])
                 );
               } else if (Array.isArray(nextEv) && nextEv[0] === 'mouse') {
@@ -450,11 +959,24 @@ const reactorLibModule = definePyretModule({
                     Number(nextEv[1] || 0),
                     Number(nextEv[2] || 0),
                     '',
+                    rt.NOTHING,
                   ])
                 );
               } else {
-                restarter.resume(emitReactorEvent(session, ['tick', '', 0, 0, '']));
+                restarter.resume(emitReactorEvent(session, ['tick', '', 0, 0, '', rt.NOTHING]));
               }
+            }, 0);
+            restarter.onCancel(() => {
+              clearTimeout(timer);
+              cleanupReactorSession(session, false);
+            });
+          });
+        }
+        if (session.queue.length > 0) {
+          const queued = session.queue.shift()!;
+          return rt.pause<PyretReactorEventTuple>((restarter) => {
+            const timer = setTimeout(() => {
+              restarter.resume(emitReactorEvent(session, queued));
             }, 0);
             restarter.onCancel(() => {
               clearTimeout(timer);
@@ -473,19 +995,7 @@ const reactorLibModule = definePyretModule({
           session.nextTickAt = Math.max(now + 1, session.nextTickAt + delayMs);
           return rt.pause<PyretReactorEventTuple>((restarter) => {
             const timer = setTimeout(() => {
-              restarter.resume(emitReactorEvent(session, ['tick', '', 0, 0, '']));
-            }, 0);
-            restarter.onCancel(() => {
-              clearTimeout(timer);
-              cleanupReactorSession(session, false);
-            });
-          });
-        }
-        if (session.queue.length > 0) {
-          const queued = session.queue.shift()!;
-          return rt.pause<PyretReactorEventTuple>((restarter) => {
-            const timer = setTimeout(() => {
-              restarter.resume(emitReactorEvent(session, queued));
+              restarter.resume(emitReactorEvent(session, ['tick', '', 0, 0, '', rt.NOTHING]));
             }, 0);
             restarter.onCancel(() => {
               clearTimeout(timer);
@@ -506,7 +1016,7 @@ const reactorLibModule = definePyretModule({
               session.wake = null;
               const firedAt = Date.now();
               session.nextTickAt = Math.max(firedAt + 1, session.nextTickAt + delayMs);
-              restarter.resume(emitReactorEvent(session, ['tick', '', 0, 0, '']));
+              restarter.resume(emitReactorEvent(session, ['tick', '', 0, 0, '', rt.NOTHING]));
             }, waitMs);
           }
           restarter.onCancel(() => {

@@ -1,8 +1,8 @@
 {
-  "totalFiles": 108,
+  "totalFiles": 110,
   "counts": {
     "unchanged": 36,
-    "adapted": 28,
+    "adapted": 30,
     "helper-module": 25,
     "ported-js": 10,
     "skipped": 9
@@ -355,6 +355,14 @@
     "test-reactor.arr": {
       "status": "adapted",
       "tag": "parse-pyret-omitted"
+    },
+    "test-reactor-events.arr": {
+      "status": "adapted",
+      "tag": "static-type-errors-omitted"
+    },
+    "test-reactor-sinks.arr": {
+      "status": "adapted",
+      "tag": "static-type-errors-omitted"
     },
     "test-rec.arr": {
       "status": "ported-js",

@@ -281,17 +281,18 @@ function verifyManifestAndFiles(SP) {
   const missingManifest = origFiles.filter((f) => !manifestSet.has(f));
   const extraManifest = manifestKeys.filter((f) => !origSet.has(f));
 
+  const expectedCount = typeof manifest.totalFiles === 'number' ? manifest.totalFiles : 110;
   if (
-    origFiles.length !== 108 ||
-    staticFiles.length !== 108 ||
-    manifestKeys.length !== 108 ||
+    origFiles.length !== expectedCount ||
+    staticFiles.length !== expectedCount ||
+    manifestKeys.length !== expectedCount ||
     missingStatic.length > 0 ||
     extraStatic.length > 0 ||
     missingManifest.length > 0 ||
     extraManifest.length > 0
   ) {
     throw new Error(
-      `108-file parity mismatch: orig=${origFiles.length}, static=${staticFiles.length}, manifest=${manifestKeys.length}, ` +
+      `${expectedCount}-file parity mismatch: orig=${origFiles.length}, static=${staticFiles.length}, manifest=${manifestKeys.length}, ` +
         `missingStatic=[${missingStatic.join(',')}], extraStatic=[${extraStatic.join(',')}], ` +
         `missingManifest=[${missingManifest.join(',')}], extraManifest=[${extraManifest.join(',')}]`
     );

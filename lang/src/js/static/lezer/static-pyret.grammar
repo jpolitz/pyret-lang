@@ -131,7 +131,10 @@ Table_rows { (Table_row* Table_row)? }
 Table_row { ROW Table_items }
 Table_items { (List_table_item* Binop_expr)? }
 List_table_item { Binop_expr COMMA }
-Reactor_expr { REACTOR COLON Fields END }
+Reactor_expr { REACTOR COLON Reactor_fields END }
+Reactor_fields { Reactor_field (COMMA Reactor_field)* (COMMA)? }
+Reactor_field { Field | Event_field }
+Event_field { NAME PARENNOSPACE Binop_expr (COMMA Binop_expr)* RPAREN COLON Binop_expr }
 Dot_expr { Expr !postfix DOT NAME }
 Bracket_expr { Expr ~spaceapp LBRACK Binop_expr RBRACK }
 Get_bang_expr { Expr !postfix BANG NAME }

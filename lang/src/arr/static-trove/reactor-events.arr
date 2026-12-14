@@ -21,6 +21,7 @@ data Event:
   | mouse(x :: Number, y :: Number, kind :: String)
   | keypress(key :: String)
   | raw-key(symbol :: String, code :: Number, key :: String, action :: String, modifiers :: Modifiers)
+  | custom-event(source-id :: Number, source-name :: String, deliver :: (-> Nothing), clear :: (-> Nothing))
 end
 
 data RawKeyEventType:

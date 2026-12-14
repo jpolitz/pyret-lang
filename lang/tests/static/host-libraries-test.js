@@ -419,6 +419,75 @@ async function runImageTextSheetsDcicAndReactorTests() {
     status: 'val',
     value: { kind: 'num', val: { tag: 'exact', num: 10n, den: 1n } },
   });
+
+  const fs = require('fs');
+  const path = require('path');
+  const goodReactorTypeTests = [
+    'tests/type-check/good/good-reactor-events.arr',
+    'tests/type-check/good/good-reactor-event-syntax.arr',
+    'tests/type-check/good/good-reactor-sinks.arr',
+  ];
+  for (const rel of goodReactorTypeTests) {
+    const full = path.join(LANG_DIR, rel);
+    const src = 'use context static-pyret\n' + fs.readFileSync(full, 'utf8');
+    const c = SP.compileStatic(src, { uri: full });
+    assert.equal(SP.checkProgramWasm(c.ir).ok, true, rel);
+    assert.equal(SP.checkProgramCli(c.ir).ok, true, rel);
+  }
+  const badReactorDir = path.join(LANG_DIR, 'tests/type-check/bad');
+  for (const fn of fs.readdirSync(badReactorDir).filter((n) => n.startsWith('bad-reactor-')).sort()) {
+    const full = path.join(badReactorDir, fn);
+    const src = 'use context static-pyret\n' + fs.readFileSync(full, 'utf8');
+    assert.throws(() => SP.compileStatic(src, { uri: full }), /.+/, `Expected static rejection on ${fn}`);
+  }
+
+  const liveCustomEventsSrc = [
+    'use context static-pyret',
+    'import reactors as R',
+    'r = reactor:',
+    '  init: 0,',
+    '  on-to(R.every(0.01), R.spy-on): lam(w, n):',
+    '    {w + n; "reply " + to-string(n)}',
+    '  end,',
+    '  to(R.spy-on): lam(w): "state " + to-string(w) end,',
+    '  stop-when: lam(w): w >= 3 end,',
+    '  close-when-stop: true',
+    'end',
+    't = r.start-trace().interact()',
+    'msgs = t.get-message-trace-as-table()',
+    'check:',
+    '  t.get-trace() is [list: 0, 1, 3]',
+    '  msgs.get-column("message") is [list: "state 0", "reply 1", "state 1", "reply 2", "state 3"]',
+    '  msgs.get-column("tick") is [list: 0, 1, 1, 2, 2]',
+    '  msgs.get-column("handler").map(lam(h): R.event-sink-name(h.sink) end)',
+    '    is [list: "spy-on", "spy-on", "spy-on", "spy-on", "spy-on"]',
+    '  torepr(msgs.get-column("handler").get(1).source) is "every(1/100)"',
+    'end',
+    't.get-value()',
+  ].join('\n');
+  const ceComp = SP.compileStatic(liveCustomEventsSrc, { uri: 'live-custom-events.arr', checks: 'main' });
+  assert.equal(SP.checkProgramWasm(ceComp.ir).ok, true);
+  assert.equal(SP.checkProgramCli(ceComp.ir).ok, true);
+  const spiedMsgs = [];
+  const fakeDomContainer = {};
+  const ceRes = await SP.evalStaticProgramAsync(
+    ceComp.ir,
+    {
+      outputContainer: fakeDomContainer,
+      onSpy: (msg, items) => {
+        if (msg === 'spy-on' && items.length > 0) {
+          spiedMsgs.push(items[0].val);
+        }
+      },
+    },
+    ceComp.js
+  );
+  assert.deepEqual(ceRes.outcome, {
+    status: 'val',
+    value: { kind: 'num', val: { tag: 'exact', num: 3n, den: 1n } },
+  });
+  assert.equal(ceRes.checkResults.failed, 0, ceRes.checkResults.message);
+  assert.deepEqual(spiedMsgs, ['state 0', 'reply 1', 'state 1', 'reply 2', 'state 3']);
 }
 
 runMain(async () => {

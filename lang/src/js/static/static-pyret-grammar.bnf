@@ -211,8 +211,11 @@ table-items: [list-table-item* binop-expr]
 list-table-item: binop-expr COMMA
 
 reactor-expr: REACTOR COLON
-  fields
+  reactor-fields
 END
+reactor-fields: reactor-field (COMMA reactor-field)* [COMMA]
+reactor-field: field | event-field
+event-field: NAME PARENNOSPACE binop-expr (COMMA binop-expr)* RPAREN COLON binop-expr
 
 dot-expr: expr DOT NAME
 bracket-expr: expr LBRACK binop-expr RBRACK

@@ -13,6 +13,7 @@ export interface LoadedJsModuleDescriptor {
   readonly format: 'modern' | 'legacy';
   readonly requires: readonly NormalizedJsRequire[];
   readonly importedTypeOrigins: readonly FfiImportOrigin[];
+  readonly shorthands?: Readonly<Record<string, unknown>>;
   readonly types: Readonly<Record<string, unknown>>;
   readonly values: Readonly<Record<string, unknown>>;
 }
@@ -119,10 +120,13 @@ function collectImportedOriginsFromDesc(
   }
 }
 
-function parseLegacyOrigin(raw: any, uri: string, loc: Loc): FfiImportOrigin {
+export function parseLegacyOrigin(raw: any, uri: string, loc: Loc): FfiImportOrigin {
   if (raw && typeof raw === 'object') {
     if (raw['import-type'] === 'builtin' && typeof raw.name === 'string') {
       return { builtin: raw.name };
+    }
+    if (raw['import-type'] === 'uri' && typeof raw.uri === 'string' && raw.uri.startsWith('builtin://')) {
+      return { builtin: raw.uri.slice('builtin://'.length) };
     }
     if (raw['import-type'] === 'dependency' && typeof raw.protocol === 'string' && Array.isArray(raw.args)) {
       const arg0 = String(raw.args[0] ?? '');
@@ -269,16 +273,45 @@ export function loadJsModuleDescriptor(
       }
     }
     const prov = rawMod.provides && typeof rawMod.provides === 'object' ? rawMod.provides : {};
+    const shorthandsObj: Record<string, unknown> =
+      prov.shorthands && typeof prov.shorthands === 'object' ? prov.shorthands : {};
     const mergedTypes: Record<string, unknown> = {};
     if (prov.types && typeof prov.types === 'object') Object.assign(mergedTypes, prov.types);
     if (prov.aliases && typeof prov.aliases === 'object') Object.assign(mergedTypes, prov.aliases);
     if (prov.datatypes && typeof prov.datatypes === 'object') Object.assign(mergedTypes, prov.datatypes);
     const valuesObj: Record<string, unknown> =
       prov.values && typeof prov.values === 'object' ? prov.values : {};
+    const importedTypeOrigins: FfiImportOrigin[] = [];
+    const seenOrigins = new Set<string>();
+    const collectLegacyOrigins = (val: unknown): void => {
+      if (!val || typeof val !== 'object') return;
+      if (Array.isArray(val)) {
+        for (const item of val) collectLegacyOrigins(item);
+        return;
+      }
+      const obj = val as Record<string, any>;
+      if (obj.tag === 'name' && obj.origin && obj.origin['import-type'] !== '$ELF') {
+        try {
+          const orig = parseLegacyOrigin(obj.origin, uri, loc);
+          const key = JSON.stringify(orig);
+          if (!seenOrigins.has(key)) {
+            seenOrigins.add(key);
+            importedTypeOrigins.push(orig);
+          }
+        } catch (_e) {}
+      }
+      for (const k of Object.keys(obj)) {
+        if (k !== 'origin') collectLegacyOrigins(obj[k]);
+      }
+    };
+    collectLegacyOrigins(shorthandsObj);
+    collectLegacyOrigins(mergedTypes);
+    collectLegacyOrigins(valuesObj);
     return {
       format: 'legacy',
       requires: reqs,
-      importedTypeOrigins: [],
+      importedTypeOrigins,
+      shorthands: shorthandsObj,
       types: mergedTypes,
       values: valuesObj,
     };

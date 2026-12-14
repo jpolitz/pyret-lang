@@ -695,6 +695,29 @@ well-formed-visitor = A.default-iter-visitor.{
     end
     ann.visit(self) and value.visit(self)
   end,
+  method s-event-field(self, l, name, args, value) block:
+    expected = ask:
+      | name == "on" then: some({"on(event-source)"; 1})
+      | name == "to" then: some({"to(event-sink)"; 1})
+      | name == "on-to" then: some({"on-to(event-source, event-sink)"; 2})
+      | otherwise: none
+    end
+    cases(Option) expected:
+      | none =>
+        wf-error([list: ED.text("A reactor option with arguments must be written "),
+            ED.code(ED.text("on(event-source)")), ED.text(", "),
+            ED.code(ED.text("to(event-sink)")), ED.text(", or "),
+            ED.code(ED.text("on-to(event-source, event-sink)")), ED.text(", but found one named "),
+            ED.code(ED.text(name)), ED.text(" ")], l)
+      | some(e) =>
+        when args.length() <> e.{1}:
+          wf-error([list: ED.text("The reactor option "), ED.code(ED.text(name)),
+              ED.text(" must be written "), ED.code(ED.text(e.{0})),
+              ED.text(", but found " + tostring(args.length()) + " arguments ")], l)
+        end
+    end
+    lists.all(_.visit(self), args) and value.visit(self)
+  end,
   method s-method(self, l, name, params, args, ann, doc, body, _check-loc, _check, blocky) block:
     old-pbl = parent-block-loc
     parent-block-loc := cases(Option) _check-loc:
@@ -917,7 +940,10 @@ well-formed-visitor = A.default-iter-visitor.{
     end
     true
   end,
-  method s-reactor(self, l, fields):
+  method s-reactor(self, l, shadow fields) block:
+    event-fields = for filter(f from fields): A.is-s-event-field(f) end
+    for each(f from event-fields): f.visit(self) end
+    shadow fields = for filter(f from fields): not(A.is-s-event-field(f)) end
     method-fields = for filter(f from fields): A.is-s-method-field(f) end
     fun has-field(name):
       is-some(for find(f from fields): f.name == name end)
@@ -1346,6 +1372,9 @@ top-level-visitor = A.default-iter-visitor.{
   end,
   method s-mutable-field(_, l :: Loc, name :: String, ann :: A.Ann, value :: A.Expr):
     well-formed-visitor.s-mutable-field(l, name, ann, value)
+  end,
+  method s-event-field(_, l :: Loc, name :: String, args :: List<A.Expr>, value :: A.Expr):
+    well-formed-visitor.s-event-field(l, name, args, value)
   end,
   method s-method-field(_, l :: Loc, name :: String, params :: List<A.Name>, args :: List<A.Bind>, ann :: A.Ann, doc :: String, body :: A.Expr, _check-loc :: Option<Loc>, _check :: Option<A.Expr>, blocky):
     well-formed-visitor.s-method-field(l, name, params, args, ann, doc, body, _check-loc, _check, blocky)

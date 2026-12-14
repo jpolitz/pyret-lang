@@ -43,6 +43,7 @@ const SUITES = {
   "folding": require("./folding"),
   "effective-ids": require("./effective-ids"),
   "fs-rpc-failures": require("./fs-rpc-failures"),
+  "reactor-events": require("./reactor-events"),
   "static-pyret": require("./static-pyret"),
 };
 

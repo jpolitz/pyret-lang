@@ -691,6 +691,26 @@ class WellFormedVisitor extends DefaultIterVisitor {
     }
     return node.value.visit(this);
   }
+  sEventField(node: A.SEventField): boolean {
+    const forms: { [name: string]: [string, number] } = {
+      'on': ['on(event-source)', 1],
+      'to': ['to(event-sink)', 1],
+      'on-to': ['on-to(event-source, event-sink)', 2],
+    };
+    const expected = Object.prototype.hasOwnProperty.call(forms, node.name) ? forms[node.name] : undefined;
+    if (expected === undefined) {
+      wfError([ED.text('A reactor option with arguments must be written '),
+        ED.code(ED.text('on(event-source)')), ED.text(', '),
+        ED.code(ED.text('to(event-sink)')), ED.text(', or '),
+        ED.code(ED.text('on-to(event-source, event-sink)')), ED.text(', but found one named '),
+        ED.code(ED.text(node.name)), ED.text(' ')], node.l);
+    } else if (node.args.length !== expected[1]) {
+      wfError([ED.text('The reactor option '), ED.code(ED.text(node.name)),
+        ED.text(' must be written '), ED.code(ED.text(expected[0])),
+        ED.text(', but found ' + String(node.args.length) + ' arguments ')], node.l);
+    }
+    return node.args.every((a) => a.visit(this)) && node.value.visit(this);
+  }
   sMutableField(node: A.SMutableField): boolean {
     if (reservedNames.has(node.name)) {
       reservedName(node.l, node.name);
@@ -915,9 +935,12 @@ class WellFormedVisitor extends DefaultIterVisitor {
     return true;
   }
   sReactor(node: A.SReactor): boolean {
-    const methodFields = node.fields.filter((f) => A.isSMethodField(f));
+    const eventFields = node.fields.filter((f) => A.isSEventField(f));
+    for (const f of eventFields) { f.visit(this); }
+    const fields = node.fields.filter((f) => !A.isSEventField(f));
+    const methodFields = fields.filter((f) => A.isSMethodField(f));
     const hasField = (name: string): boolean =>
-      node.fields.find((f) => f.name === name) !== undefined;
+      fields.find((f) => f.name === name) !== undefined;
     if (methodFields.length !== 0) {
       wfError([ED.text('A reactor cannot contain method fields ')], methodFields[0].l);
       return true;
@@ -932,7 +955,7 @@ class WellFormedVisitor extends DefaultIterVisitor {
         wfError([ED.text('A reactor can only specify one of on-key and on-raw-key')], node.l);
       }
 
-      for (const f of node.fields) {
+      for (const f of fields) {
         if (!okFields.has(f.name)) {
           wfError([ED.text('Valid options for reactors are '),
             // Canonicalize with sort() so the message is deterministic and
@@ -1368,6 +1391,9 @@ class TopLevelVisitor extends DefaultIterVisitor {
   }
   sMutableField(node: A.SMutableField): boolean {
     return wellFormedVisitor.sMutableField(node);
+  }
+  sEventField(node: A.SEventField): boolean {
+    return wellFormedVisitor.sEventField(node);
   }
   sMethodField(node: A.SMethodField): boolean {
     return wellFormedVisitor.sMethodField(node);

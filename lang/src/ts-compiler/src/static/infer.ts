@@ -73,7 +73,7 @@ import {
   isASingStr,
   staticSurfaceParse,
 } from './parse';
-import { loadJsModuleDescriptor, originToImportType } from './js-ffi-loader';
+import { loadJsModuleDescriptor, originToImportType, parseLegacyOrigin } from './js-ffi-loader';
 import {
   fetchCsvSourceSync,
   loadCsvResourceFromText,
@@ -2305,7 +2305,12 @@ function analyzeSelfUsageInExpr(
   }
   if (A.isSReactor(expr)) {
     for (const m of expr.fields) {
-      if (A.isSDataField(m)) analyzeSelfUsageInExpr(selfName, methodNames, m.value, shadowed, res);
+      if (A.isSDataField(m)) {
+        analyzeSelfUsageInExpr(selfName, methodNames, m.value, shadowed, res);
+      } else if (A.isSEventField(m)) {
+        for (const a of m.args) analyzeSelfUsageInExpr(selfName, methodNames, a, shadowed, res);
+        analyzeSelfUsageInExpr(selfName, methodNames, m.value, shadowed, res);
+      }
     }
     return;
   }
@@ -2718,7 +2723,12 @@ function collectFreeTargetRefsInExpr(
   }
   if (A.isSReactor(expr)) {
     for (const m of expr.fields) {
-      if (A.isSDataField(m)) collectFreeTargetRefsInExpr(m.value, targets, shadowed, out);
+      if (A.isSDataField(m)) {
+        collectFreeTargetRefsInExpr(m.value, targets, shadowed, out);
+      } else if (A.isSEventField(m)) {
+        for (const a of m.args) collectFreeTargetRefsInExpr(a, targets, shadowed, out);
+        collectFreeTargetRefsInExpr(m.value, targets, shadowed, out);
+      }
     }
     return;
   }
@@ -3899,6 +3909,9 @@ function checkUserLexicalShadowing(
 
   function walkMember(m: A.Member, env: ReadonlyMap<string, ValueOriginInfo>): void {
     if (A.isSDataField(m) || A.isSMutableField(m)) {
+      walkExpr(m.value, env);
+    } else if (A.isSEventField(m)) {
+      for (const a of m.args) walkExpr(a, env);
       walkExpr(m.value, env);
     } else if (A.isSMethodField(m)) {
       const mEnv = new Map(env);
@@ -12325,14 +12338,30 @@ function inferProgramWithSessionAttempt(
       const reactorsMod = compileTroveModule('reactors', expr.l);
       const imageMod = compileTroveModule('image', expr.l);
       const optionMod = compileTroveModule('option', expr.l);
-      const reactorAdtId = reactorsMod.adts.get('Reactor')!;
-      const imgTb = imageMod.types.get('Image');
-      const imageAdtId = (imageMod.adts.get('Image') ?? (imgTb && imgTb.kind === 'adt' ? imgTb.adtId : undefined))!;
+      const listsMod = compileTroveModule('lists', expr.l);
+      const getModAdtId = (mod: ModuleExports, nm: string): number => {
+        const direct = mod.adts.get(nm);
+        if (direct !== undefined) return direct;
+        const tb = mod.types.get(nm);
+        if (tb && tb.kind === 'adt') return tb.adtId;
+        throw new Error(`Missing ADT '${nm}' in module`);
+      };
+      const reactorAdtId = getModAdtId(reactorsMod, 'Reactor');
+      const eventSourceAdtId = getModAdtId(reactorsMod, 'EventSource');
+      const eventSinkAdtId = getModAdtId(reactorsMod, 'EventSink');
+      const eventHandlerAdtId = getModAdtId(reactorsMod, 'EventHandler');
+      const imageAdtId = getModAdtId(imageMod, 'Image');
       const imageITy = makeAdtITy(imageAdtId, []);
       const optAdtId = optionMod.adts.get('Option')!;
       const noneRef = optionMod.values.get('none')!;
       const someRef = optionMod.values.get('some')!;
-      const makeReactorRawRef = reactorsMod.values.get('make-reactor-raw')!;
+      const listAdtId = listsMod.adts.get('List')!;
+      const emptyRef = listsMod.values.get('empty')!;
+      const linkRef = listsMod.values.get('link')!;
+      const onRef = reactorsMod.values.get('on')!;
+      const toRef = reactorsMod.values.get('to')!;
+      const onToRef = reactorsMod.values.get('on-to')!;
+      const makeReactorEventsRef = reactorsMod.values.get('make-reactor-events')!;
 
       const allowedFields = new Set([
         'init',
@@ -12342,12 +12371,51 @@ function inferProgramWithSessionAttempt(
         'on-key',
         'on-raw-key',
         'on-mouse',
+        'on-event',
         'stop-when',
         'close-when-stop',
         'title',
       ]);
+      const eventFormArity: Record<string, [string, number]> = {
+        on: ['on(event-source)', 1],
+        to: ['to(event-sink)', 1],
+        'on-to': ['on-to(event-source, event-sink)', 2],
+      };
       const byName = new Map<string, A.SDataField>();
+      const eventFields: A.SEventField[] = [];
       for (const m of expr.fields) {
+        if (A.isSEventField(m)) {
+          const spec = Object.prototype.hasOwnProperty.call(eventFormArity, m.name)
+            ? eventFormArity[m.name]
+            : undefined;
+          if (!spec) {
+            throw new StaticCompileError(
+              'well-formed-error',
+              'A reactor option with arguments must be written `on(event-source)`, `to(event-sink)`, or `on-to(event-source, event-sink)`, but found one named `' +
+                m.name +
+                '`',
+              m.l
+            );
+          }
+          if (m.args.length !== spec[1]) {
+            throw new StaticCompileError(
+              'well-formed-error',
+              'The reactor option `' +
+                m.name +
+                '` must be written `' +
+                spec[0] +
+                '`, but found ' +
+                String(m.args.length) +
+                ' arguments',
+              m.l
+            );
+          }
+          eventFields.push(m);
+          continue;
+        }
+        if (A.isSMethodField(m)) {
+          throw new StaticCompileError('well-formed-error', 'A reactor cannot contain method fields', m.l);
+        }
         if (!A.isSDataField(m)) {
           throw new StaticTypeError('Reactor specification only accepts field: value entries', m.l);
         }
@@ -12358,6 +12426,13 @@ function inferProgramWithSessionAttempt(
           throw new StaticTypeError(`Duplicate reactor configuration field '${m.name}'`, m.l);
         }
         byName.set(m.name, m);
+      }
+      if (byName.has('on-key') && byName.has('on-raw-key')) {
+        throw new StaticCompileError(
+          'well-formed-error',
+          'A reactor can only specify one of on-key and on-raw-key',
+          expr.l
+        );
       }
       const initField = byName.get('init');
       if (!initField) {
@@ -12370,13 +12445,43 @@ function inferProgramWithSessionAttempt(
           expWTy = de.args[0].ty;
         }
       }
+      const widenSingStrForReactorInit = (t0: ITy): ITy => {
+        const dt = deref(t0);
+        if (dt.tag === 'sing_str') return ityStr;
+        if (dt.tag === 'record') {
+          let changed = false;
+          const nextFields = dt.fields.map((f) => {
+            const wf = widenSingStrForReactorInit(f.ty);
+            if (wf !== f.ty) changed = true;
+            return { name: f.name, ty: wf };
+          });
+          return changed ? ityRecord(nextFields) : dt;
+        }
+        if (dt.tag === 'tuple') {
+          let changed = false;
+          const nextElems = dt.elems.map((el) => {
+            const wel = widenSingStrForReactorInit(el);
+            if (wel !== el) changed = true;
+            return wel;
+          });
+          return changed ? ityTuple(nextElems) : dt;
+        }
+        if (dt.tag === 'data') {
+          let changed = false;
+          const nextArgs = dt.args.map((a) => {
+            if (a.variance === 'cov' || a.variance === 'bivar') {
+              const wa = widenSingStrForReactorInit(a.ty);
+              if (wa !== a.ty) changed = true;
+              return { variance: a.variance, ty: wa };
+            }
+            return a;
+          });
+          return changed ? { tag: 'data', adtId: dt.adtId, args: nextArgs } : dt;
+        }
+        return t0;
+      };
       const { iexpr: initIr, ty: rawInitTy } = inferExpr(initField.value, ctx, scope, level, expWTy);
-      const wTy: ITy =
-        expWTy !== undefined
-          ? expWTy
-          : deref(rawInitTy).tag === 'sing_str'
-            ? ityStr
-            : rawInitTy;
+      const wTy: ITy = expWTy !== undefined ? expWTy : widenSingStrForReactorInit(rawInitTy);
       constrainSub(rawInitTy, wTy, initField.l);
 
       const buildHandlerOpt = (fieldName: string, handlerTy: ITy): { ir: IExpr; optTy: ITy } => {
@@ -12446,6 +12551,112 @@ function inferProgramWithSessionAttempt(
       const onMouseOpt = buildHandlerOpt('on-mouse', ityArrow([wTy, ityNum, ityNum, ityStr], wTy));
       const stopWhenOpt = buildHandlerOpt('stop-when', ityArrow([wTy], ityBool));
 
+      const evHandlerTy = makeAdtITy(eventHandlerAdtId, [wTy]);
+      const evHandlerListTy = makeAdtITy(listAdtId, [evHandlerTy]);
+      const syntaxEventHandlerIrs: { ir: IExpr; loc: Loc }[] = [];
+      for (const ef of eventFields) {
+        if (ef.name === 'on') {
+          const elemTy = freshUVar(level);
+          const expSrcTy = makeAdtITy(eventSourceAdtId, [elemTy]);
+          const srcInf = inferExpr(ef.args[0], ctx, scope, level, expSrcTy);
+          constrainSub(srcInf.ty, expSrcTy, ef.args[0].l);
+          const expHandlerTy = ityArrow([wTy, elemTy], wTy);
+          const hInf = inferExpr(ef.value, ctx, scope, level, expHandlerTy);
+          constrainSub(hInf.ty, expHandlerTy, ef.value.l);
+          const { iexpr: onFnIr } = inferGlobalRefExpr(onRef, level, ef.l, [wTy, elemTy]);
+          syntaxEventHandlerIrs.push({
+            ir: {
+              tag: 'iapp',
+              fn: onFnIr,
+              fnParamTys: [expSrcTy, expHandlerTy],
+              fnRetTy: evHandlerTy,
+              args: [srcInf.iexpr, hInf.iexpr],
+              loc: ef.l,
+            },
+            loc: ef.l,
+          });
+        } else if (ef.name === 'to') {
+          const msgTy = freshUVar(level);
+          const expSinkTy = makeAdtITy(eventSinkAdtId, [msgTy]);
+          const sinkInf = inferExpr(ef.args[0], ctx, scope, level, expSinkTy);
+          constrainSub(sinkInf.ty, expSinkTy, ef.args[0].l);
+          const expProjTy = ityArrow([wTy], msgTy);
+          const pInf = inferExpr(ef.value, ctx, scope, level, expProjTy);
+          constrainSub(pInf.ty, expProjTy, ef.value.l);
+          const { iexpr: toFnIr } = inferGlobalRefExpr(toRef, level, ef.l, [wTy, msgTy]);
+          syntaxEventHandlerIrs.push({
+            ir: {
+              tag: 'iapp',
+              fn: toFnIr,
+              fnParamTys: [expSinkTy, expProjTy],
+              fnRetTy: evHandlerTy,
+              args: [sinkInf.iexpr, pInf.iexpr],
+              loc: ef.l,
+            },
+            loc: ef.l,
+          });
+        } else {
+          const elemTy = freshUVar(level);
+          const msgTy = freshUVar(level);
+          const expSrcTy = makeAdtITy(eventSourceAdtId, [elemTy]);
+          const expSinkTy = makeAdtITy(eventSinkAdtId, [msgTy]);
+          const srcInf = inferExpr(ef.args[0], ctx, scope, level, expSrcTy);
+          constrainSub(srcInf.ty, expSrcTy, ef.args[0].l);
+          const sinkInf = inferExpr(ef.args[1], ctx, scope, level, expSinkTy);
+          constrainSub(sinkInf.ty, expSinkTy, ef.args[1].l);
+          const expReplyTy = ityArrow([wTy, elemTy], ityTuple([wTy, msgTy]));
+          let rIr: IExpr;
+          try {
+            const rInf = inferExpr(ef.value, ctx, scope, level, expReplyTy);
+            rIr = rInf.iexpr;
+            constrainSub(rInf.ty, expReplyTy, ef.value.l);
+          } catch (subErr: any) {
+            if (subErr instanceof StaticTypeError) {
+              throw new StaticTypeError(
+                `The on-to handler must return a tuple {new-state; message}: ${subErr.rawMessage}`,
+                subErr.loc || ef.value.l
+              );
+            }
+            throw subErr;
+          }
+          const { iexpr: onToFnIr } = inferGlobalRefExpr(onToRef, level, ef.l, [wTy, elemTy, msgTy]);
+          syntaxEventHandlerIrs.push({
+            ir: {
+              tag: 'iapp',
+              fn: onToFnIr,
+              fnParamTys: [expSrcTy, expSinkTy, expReplyTy],
+              fnRetTy: evHandlerTy,
+              args: [srcInf.iexpr, sinkInf.iexpr, rIr],
+              loc: ef.l,
+            },
+            loc: ef.l,
+          });
+        }
+      }
+
+      let evHandlersListIr: IExpr;
+      const onEventField = byName.get('on-event');
+      if (onEventField) {
+        const oeInf = inferExpr(onEventField.value, ctx, scope, level, evHandlerListTy);
+        constrainSub(oeInf.ty, evHandlerListTy, onEventField.value.l);
+        evHandlersListIr = oeInf.iexpr;
+      } else {
+        const { iexpr: empIr } = inferGlobalRefExpr(emptyRef, level, expr.l, [evHandlerTy]);
+        evHandlersListIr = empIr;
+      }
+      for (let i = syntaxEventHandlerIrs.length - 1; i >= 0; i--) {
+        const item = syntaxEventHandlerIrs[i];
+        const { iexpr: lnkFnIr } = inferGlobalRefExpr(linkRef, level, item.loc, [evHandlerTy]);
+        evHandlersListIr = {
+          tag: 'iapp',
+          fn: lnkFnIr,
+          fnParamTys: [evHandlerTy, evHandlerListTy],
+          fnRetTy: evHandlerListTy,
+          args: [item.ir, evHandlersListIr],
+          loc: item.loc,
+        };
+      }
+
       let secPerTickIr: IExpr;
       const sptField = byName.get('seconds-per-tick');
       if (sptField) {
@@ -12497,7 +12708,7 @@ function inferProgramWithSessionAttempt(
       }
 
       const reactorTy = makeAdtITy(reactorAdtId, [wTy]);
-      const { iexpr: mkFnIr } = inferGlobalRefExpr(makeReactorRawRef, level, expr.l, [wTy]);
+      const { iexpr: mkFnIr } = inferGlobalRefExpr(makeReactorEventsRef, level, expr.l, [wTy]);
       const paramTys: ITy[] = [
         wTy,
         onTickOpt.optTy,
@@ -12509,6 +12720,7 @@ function inferProgramWithSessionAttempt(
         stopWhenOpt.optTy,
         ityBool,
         ityStr,
+        evHandlerListTy,
       ];
       const reactorAppIr: IExpr = {
         tag: 'iapp',
@@ -12526,6 +12738,7 @@ function inferProgramWithSessionAttempt(
           stopWhenOpt.ir,
           closeWhenStopIr,
           titleIr,
+          evHandlersListIr,
         ],
         loc: expr.l,
       };
@@ -19913,11 +20126,64 @@ function inferProgramWithSessionAttempt(
         return res;
       };
 
+      const shorthandsMap: Readonly<Record<string, unknown>> = desc.shorthands ?? {};
+      const activeShorthands = new Set<string>();
+
+      const resolveLegacyTypeBinding = (
+        headSpec: unknown,
+        tvarEnv: ReadonlyMap<string, { readonly id: number; readonly name: string }>
+      ): { tb: TypeBinding; name: string } | undefined => {
+        if (typeof headSpec === 'string') {
+          if (Object.prototype.hasOwnProperty.call(shorthandsMap, headSpec) && !activeShorthands.has(headSpec)) {
+            activeShorthands.add(headSpec);
+            try {
+              return resolveLegacyTypeBinding(shorthandsMap[headSpec], tvarEnv);
+            } finally {
+              activeShorthands.delete(headSpec);
+            }
+          }
+          const localTb = finalExports.types.get(headSpec) ?? pyretAnnScope.types.get(headSpec);
+          if (localTb) return { tb: localTb, name: headSpec };
+          return undefined;
+        }
+        if (Array.isArray(headSpec) && headSpec[0] === 'local' && typeof headSpec[1] === 'string') {
+          const tb = finalExports.types.get(headSpec[1]);
+          return tb ? { tb, name: headSpec[1] } : undefined;
+        }
+        if (headSpec && typeof headSpec === 'object' && (headSpec as any).tag === 'name' && typeof (headSpec as any).name === 'string') {
+          const nm = (headSpec as any).name as string;
+          const origRaw = (headSpec as any).origin;
+          if (origRaw && origRaw['import-type'] === '$ELF') {
+            const tb = finalExports.types.get(nm);
+            return tb ? { tb, name: nm } : undefined;
+          }
+          if (origRaw) {
+            try {
+              const orig = parseLegacyOrigin(origRaw, uri, errLoc);
+              const srcMod = originModules.get(JSON.stringify(orig));
+              const tb = srcMod?.types.get(nm);
+              if (tb) return { tb, name: nm };
+            } catch (_e) {}
+          }
+          const fallbackTb = pyretAnnScope.types.get(nm);
+          return fallbackTb ? { tb: fallbackTb, name: nm } : undefined;
+        }
+        return undefined;
+      };
+
       const elaborateFfiSpec = (
         spec: unknown,
         tvarEnv: ReadonlyMap<string, { readonly id: number; readonly name: string }>
       ): ITy => {
         if (typeof spec === 'string') {
+          if (Object.prototype.hasOwnProperty.call(shorthandsMap, spec) && !activeShorthands.has(spec)) {
+            activeShorthands.add(spec);
+            try {
+              return elaborateFfiSpec(shorthandsMap[spec], tvarEnv);
+            } finally {
+              activeShorthands.delete(spec);
+            }
+          }
           return parsePyretTypeString(spec, tvarEnv);
         }
         if (isFfiTypeDesc(spec)) {
@@ -20043,11 +20309,69 @@ function inferProgramWithSessionAttempt(
               return parsePyretTypeString(d.source, tvarEnv);
           }
         }
-        if (Array.isArray(spec) && spec[0] === 'arrow' && Array.isArray(spec[1])) {
-          return ityArrow(
-            spec[1].map((p: unknown) => elaborateFfiSpec(p, tvarEnv)),
-            elaborateFfiSpec(spec[2], tvarEnv)
-          );
+        if (Array.isArray(spec)) {
+          const tag = spec[0];
+          if (tag === 'arrow' && Array.isArray(spec[1])) {
+            return ityArrow(
+              spec[1].map((p: unknown) => elaborateFfiSpec(p, tvarEnv)),
+              elaborateFfiSpec(spec[2], tvarEnv)
+            );
+          }
+          if (tag === 'tid' && typeof spec[1] === 'string') {
+            const hit = tvarEnv.get(spec[1]);
+            if (hit) return { tag: 'skolem', id: hit.id, name: hit.name };
+            return ityTop;
+          }
+          if (tag === 'local' && typeof spec[1] === 'string') {
+            const tb = finalExports.types.get(spec[1]);
+            if (tb) return instantiateBoundType(tb, [], spec[1]);
+            return ityTop;
+          }
+          if (tag === 'tuple' && Array.isArray(spec[1])) {
+            return ityTuple(spec[1].map((e: unknown) => elaborateFfiSpec(e, tvarEnv)));
+          }
+          if (tag === 'record' && spec[1] && typeof spec[1] === 'object') {
+            const fObj = spec[1] as Record<string, unknown>;
+            return ityRecord(
+              Object.keys(fObj).map((k) => ({
+                name: k,
+                ty: elaborateFfiSpec(fObj[k], tvarEnv),
+              }))
+            );
+          }
+          if (tag === 'forall' && Array.isArray(spec[1])) {
+            const nextEnv = new Map(tvarEnv);
+            const ids: number[] = [];
+            for (const pnm of spec[1]) {
+              const pid = freshSkolemId();
+              ids.push(pid);
+              nextEnv.set(String(pnm), { id: pid, name: String(pnm) });
+            }
+            let inner = elaborateFfiSpec(spec[2], nextEnv);
+            for (let i = ids.length - 1; i >= 0; i--) {
+              inner = {
+                tag: 'forall_skolem',
+                paramId: ids[i],
+                surfaceIdx: i,
+                body: inner,
+              };
+            }
+            return inner;
+          }
+          if (tag === 'tyapp' && Array.isArray(spec[2])) {
+            const argTys = spec[2].map((a: unknown) => elaborateFfiSpec(a, tvarEnv));
+            const resolved = resolveLegacyTypeBinding(spec[1], tvarEnv);
+            if (resolved) {
+              return instantiateBoundType(resolved.tb, argTys, resolved.name);
+            }
+            return ityTop;
+          }
+          if (tag === 'List' && spec.length === 2) {
+            return makeAdtITy(ensureListAdtId(errLoc), [elaborateFfiSpec(spec[1], tvarEnv)]);
+          }
+          if (tag === 'Option' && spec.length === 2) {
+            return makeAdtITy(ensureOptionAdtId(errLoc), [elaborateFfiSpec(spec[1], tvarEnv)]);
+          }
         }
         if (spec && typeof spec === 'object') {
           const obj = spec as Record<string, any>;
@@ -20070,6 +20394,10 @@ function inferProgramWithSessionAttempt(
             if (obj.origin && obj.origin['import-type'] === '$ELF') {
               const adtId = getOrCreateOpaqueAdt(obj.name);
               return makeAdtITy(adtId, []);
+            }
+            const resolved = resolveLegacyTypeBinding(obj, tvarEnv);
+            if (resolved) {
+              return instantiateBoundType(resolved.tb, [], resolved.name);
             }
             return parsePyretTypeString(obj.name, tvarEnv);
           }

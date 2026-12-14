@@ -106,6 +106,10 @@ const accepts = [
     'import reactors as R\nimport image as I\nimport color as C\nblock:\n  w = reactor:\n    init: 0,\n    on-tick: lam(n :: Number) -> Number: n + 2 end,\n    on-key: lam(n :: Number, k :: String) -> Number: if k == "r": 0 else: n + 10 end end,\n    to-draw: lam(n :: Number) -> I.Image: I.circle(10 + n, "solid", C.blue) end,\n    stop-when: lam(n :: Number) -> Boolean: n >= 6 end\n  end\n  w2 = R.react(R.react(w, R.time-tick), R.keypress("x"))\n  trace-tbl = R.simulate-trace(w, 5)\n  {R.get-value(w2); R.is-stopped(w2); I.image-width(R.draw(w2)); trace-tbl}\nend',
   ],
   [
+    'reactor-custom-events-and-sinks-pure-trace',
+    'import reactors as R\nblock:\n  src = R.every(1/2)\n  r = reactor:\n    init: 10,\n    on(src): lam(w, n): w + n end,\n    on-to(src, R.spy-on): lam(w, n): {w * 2; "doubled " + to-string(n)} end,\n    to(R.spy-on): lam(w): "state " + to-string(w) end\n  end\n  t = r.start-trace().react(R.custom-event(src, 5))\n  mt = t.get-message-trace-as-table()\n  {t.get-value(); t.get-trace(); mt.get-column("tick"); mt.get-column("message"); R.event-source-name(src)}\nend',
+  ],
+  [
     'list-get-set-oob-and-template-dots-messages',
     [
       'use context starter2024',
