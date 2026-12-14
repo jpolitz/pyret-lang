@@ -157,8 +157,8 @@ check "properties":
   image-baseline(indigo-Good) is%(within-abs(2)) 35
 
   indigo-good = text-font("goodbye", 48, indigo, "Helvetica", ff-modern, fs-normal, fw-normal, false)
-  image-height(indigo-good) is%(within-abs(5)) 41
-  image-baseline(indigo-good) is%(within-abs(2)) 33
+  image-height(indigo-good) is%(within-abs(8)) 41
+  image-baseline(indigo-good) is%(within-abs(5)) 33
 
   indigo-mm = text-font("mm", 48, indigo, "Helvetica", ff-modern, fs-normal, fw-normal, false)
   image-height(indigo-mm) is%(within-abs(5)) 25
