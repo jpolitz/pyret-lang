@@ -29,9 +29,9 @@ function runDiagnosticAndNegativeTests() {
       /(?:shadows a previous declaration|another declaration also named [`']score[`'])/i,
     ],
     [
-      'adt-dot-brace-friendly-diagnostic',
-      'use context static-pyret\ndata Game: | game(x :: Number, score :: Number) end\ng = game(1, 0)\ng.{ x: 2 }',
-      /Game[\s\S]*game/i,
+      'adt-dot-brace-missing-field-typo-diagnostic',
+      'use context static-pyret\ndata Game: | game(x :: Number, score :: Number) end\ng = game(1, 0)\ng.{ scroe: 2 }',
+      /Type 'Game' has no field or method 'scroe'[\s\S]*did you mean 'score'\?/,
     ],
     [
       'typo-unbound-identifier-did-you-mean',
@@ -146,6 +146,12 @@ function runDiagnosticAndNegativeTests() {
   const qListType = SP.queryStaticType('use context starter2024\nList');
   assert.equal(qListType.kind, 'type');
   assert.equal(qListType.formatted, 'data List<A>: empty | link(first :: A, rest :: List<A>)');
+
+  const qAdtUpdate = SP.queryStaticType(
+    'use context static-pyret\ndata Game: | game(x :: Number, score :: Number) end\ng = game(1, 0)\ng.{ x: 2 }'
+  );
+  assert.equal(qAdtUpdate.kind, 'value');
+  assert.equal(qAdtUpdate.formatted, 'Game');
 
   const qNestedTbl = SP.queryStaticType([
     'use context static-pyret',

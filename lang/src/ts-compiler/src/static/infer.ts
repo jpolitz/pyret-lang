@@ -206,6 +206,12 @@ export function mkExactNumVal(num: bigint, den: bigint): NumVal {
   return { tag: 'exact', num: n / g, den: d / g };
 }
 
+interface DeferredExtendInfo {
+  readonly updates: readonly { readonly name: string; readonly ty: ITy; readonly fieldLoc: Loc; readonly valLoc: Loc }[];
+  readonly resTy: ITy;
+  readonly loc: Loc;
+}
+
 interface UVarNode {
   readonly tag: 'uvar';
   readonly id: number;
@@ -214,6 +220,7 @@ interface UVarNode {
   upperBounds: ITy[];
   generalizedParamId?: number;
   deferredDotFields?: Map<string, { ty: ITy; loc: Loc }>;
+  deferredExtends?: DeferredExtendInfo[];
 }
 
 interface KUVarNode {
@@ -1651,6 +1658,14 @@ type IExpr =
   | { readonly tag: 'iascribe'; readonly expr: IExpr; readonly targetTy: ITy; readonly loc?: Loc }
   | { readonly tag: 'ioverload'; readonly op: OverloadOp; readonly operandTy: ITy; readonly left: IExpr; readonly right: IExpr; readonly loc: Loc }
   | { readonly tag: 'ideferred_dot'; readonly expr: IExpr; readonly objTy: ITy; readonly field: string; readonly resTy: ITy; readonly loc: Loc }
+  | {
+      readonly tag: 'ideferred_extend';
+      readonly base: IExpr;
+      readonly baseTy: ITy;
+      readonly updates: readonly { readonly name: string; readonly expr: IExpr; readonly ty: ITy; readonly fieldLoc: Loc; readonly valLoc: Loc }[];
+      readonly resTy: ITy;
+      readonly loc: Loc;
+    }
   | {
       readonly tag: 'ideferred_poly_dot';
       readonly expr: IExpr;
@@ -4114,6 +4129,7 @@ function inferProgramWithSessionAttempt(
   const rowAvoidConstraints: { rowId: number; key: IColKey; loc: Loc }[] = [];
   const overloadNodes: Extract<IExpr, { tag: 'ioverload' }>[] = [];
   const deferredDotNodes: Extract<IExpr, { tag: 'ideferred_dot' }>[] = [];
+  const deferredExtendNodes: Extract<IExpr, { tag: 'ideferred_extend' }>[] = [];
   const deferredPolyDotNodes: Extract<IExpr, { tag: 'ideferred_poly_dot' }>[] = [];
   const pendingBlankAdtUVars: UVarNode[] = [];
   const pendingBlankAdtFinalizers: (() => void)[] = [];
@@ -5024,7 +5040,288 @@ function inferProgramWithSessionAttempt(
 
   const activeMuUnifyStack = new Set<string>();
 
+  function checkAdtFunctionalUpdateTypes(
+    dBase: Extract<ITy, { tag: 'data' }>,
+    updates: readonly { readonly name: string; readonly ty: ITy; readonly fieldLoc: Loc; readonly valLoc: Loc }[],
+    extLoc: Loc
+  ): number[] {
+    const meta = adts[dBase.adtId];
+    const map = new Map<number, ITy>();
+    for (let i = 0; i < meta.paramIds.length; i++) {
+      map.set(meta.paramIds[i], dBase.args[i].ty);
+    }
+    for (const u of updates) {
+      const existsAnywhere = meta.variantFieldITys.some((vfs) => vfs.some((vf) => vf.name === u.name));
+      if (!existsAnywhere) {
+        throw new StaticTypeError(formatMissingAdtFieldMsg(meta, u.name), u.fieldLoc);
+      }
+    }
+    const matchingVariants: number[] = [];
+    for (let vIdx = 0; vIdx < meta.variantFieldITys.length; vIdx++) {
+      const vfs = meta.variantFieldITys[vIdx];
+      if (updates.every((u) => vfs.some((vf) => vf.name === u.name))) {
+        matchingVariants.push(vIdx);
+      }
+    }
+    if (matchingVariants.length === 0) {
+      throw new StaticTypeError(
+        `No variant of '${meta.name}' has all updated fields (${updates.map((u) => `'${u.name}'`).join(', ')})`,
+        extLoc
+      );
+    }
+    for (const vIdx of matchingVariants) {
+      const vFields = meta.variantFieldITys[vIdx];
+      const vMut = meta.variantFieldMutable[vIdx];
+      for (const u of updates) {
+        const fPos = vFields.findIndex((vf) => vf.name === u.name);
+        if (vMut[fPos]) {
+          throw new StaticTypeError(
+            `Cannot update mutable 'ref' field '${u.name}' on '${meta.name}' via .{ ... }; use !{ ${u.name}: ... } instead`,
+            u.fieldLoc
+          );
+        }
+        const instFTy = substSkolemsITy(map, vFields[fPos].ty);
+        constrainSub(u.ty, instFTy, u.valLoc);
+      }
+    }
+    return matchingVariants;
+  }
+
+  function buildAdtFunctionalUpdateIExpr(
+    baseIr: IExpr,
+    dBase: Extract<ITy, { tag: 'data' }>,
+    updates: readonly { readonly name: string; readonly expr: IExpr; readonly ty: ITy; readonly fieldLoc: Loc; readonly valLoc: Loc }[],
+    extLoc: Loc
+  ): IExpr {
+    const m = updates.length;
+    if (m === 0) return baseIr;
+    const meta = adts[dBase.adtId];
+    const tyArgs = dBase.args.map((a) => a.ty);
+    const map = new Map<number, ITy>();
+    for (let i = 0; i < meta.paramIds.length; i++) {
+      map.set(meta.paramIds[i], tyArgs[i]);
+    }
+    const matchingSet = new Set(checkAdtFunctionalUpdateTypes(dBase, updates, extLoc));
+    const updIdxByName = new Map<string, number>();
+    for (let k = 0; k < m; k++) {
+      updIdxByName.set(updates[k].name, k);
+    }
+    const mkMissingFieldRaise = (fieldName: string): IExpr => {
+      const msg = `field '${fieldName}' not found`;
+      return {
+        tag: 'iraise',
+        expr: {
+          tag: 'iascribe',
+          expr: {
+            tag: 'ilit',
+            lit: { tag: 'str', val: msg },
+            ty: tySingStr(colKeyLit(msg)),
+            loc: extLoc,
+          },
+          targetTy: ityStr,
+          loc: extLoc,
+        },
+        loc: extLoc,
+      };
+    };
+
+    const branches: ICasesBranch[] = [];
+    const nonMatching: { vIdx: number; missingField: string }[] = [];
+    for (let vIdx = 0; vIdx < meta.variantFieldITys.length; vIdx++) {
+      const vFields = meta.variantFieldITys[vIdx];
+      if (matchingSet.has(vIdx)) {
+        const fCount = vFields.length;
+        const instFieldTys = vFields.map((vf) => substSkolemsITy(map, vf.ty));
+        const ctorArgs: IExpr[] = vFields.map((vf, fPos) => {
+          const k = updIdxByName.get(vf.name);
+          if (k !== undefined) {
+            return {
+              tag: 'ibvar',
+              idx: fCount + (m - 1 - k),
+              ty: updates[k].ty,
+              loc: updates[k].valLoc,
+            };
+          }
+          return {
+            tag: 'ibvar',
+            idx: fPos,
+            ty: instFieldTys[fPos],
+            loc: extLoc,
+          };
+        });
+        branches.push({
+          varIdx: vIdx,
+          body: {
+            tag: 'iadt_ctor',
+            adtId: dBase.adtId,
+            varIdx: vIdx,
+            tyArgs,
+            fieldTys: instFieldTys,
+            resTy: dBase,
+            args: ctorArgs,
+            loc: extLoc,
+          },
+        });
+      } else {
+        const missingU = updates.find((u) => !vFields.some((vf) => vf.name === u.name))!;
+        nonMatching.push({ vIdx, missingField: missingU.name });
+      }
+    }
+
+    let elseBranch: IExpr | undefined = undefined;
+    if (nonMatching.length > 0) {
+      const firstMissing = nonMatching[0].missingField;
+      if (nonMatching.every((nm) => nm.missingField === firstMissing)) {
+        elseBranch = mkMissingFieldRaise(firstMissing);
+      } else {
+        for (const nm of nonMatching) {
+          branches.push({
+            varIdx: nm.vIdx,
+            body: mkMissingFieldRaise(nm.missingField),
+          });
+        }
+        branches.sort((a, b) => a.varIdx - b.varIdx);
+      }
+    }
+
+    let curBody: IExpr = {
+      tag: 'icases',
+      adtId: dBase.adtId,
+      tyArgs,
+      scrutExpectedTy: dBase,
+      retTy: dBase,
+      scrut: { tag: 'ibvar', idx: m, ty: dBase, loc: extLoc },
+      branches,
+      elseBranch,
+      loc: extLoc,
+    };
+    for (let k = m - 1; k >= 0; k--) {
+      curBody = {
+        tag: 'ilet',
+        ty: updates[k].ty,
+        val: shiftIExprBvars(updates[k].expr, k + 1, 0),
+        body: curBody,
+        loc: updates[k].fieldLoc,
+      };
+    }
+    curBody = {
+      tag: 'ilet',
+      ty: dBase,
+      val: baseIr,
+      body: curBody,
+      loc: extLoc,
+    };
+    return curBody;
+  }
+
+  function applyDeferredExtendsToResolvedTy(
+    targetTy: ITy,
+    exts: readonly DeferredExtendInfo[]
+  ): void {
+    let dt = deref(targetTy);
+    if (dt.tag === 'data') {
+      for (const ext of exts) {
+        checkAdtFunctionalUpdateTypes(dt, ext.updates, ext.loc);
+        unify(ext.resTy, dt, ext.loc);
+      }
+      return;
+    }
+    if (dt.tag === 'imu_obj') {
+      dt = ityRecord(dt.fields);
+    } else if (dt.tag === 'mu_db') {
+      dt = substITyDb0(dt, dt.body, 0);
+    }
+    if (dt.tag === 'record') {
+      for (const ext of exts) {
+        const updateMap = new Map<string, { ty: ITy; valLoc: Loc }>();
+        for (const u of ext.updates) {
+          updateMap.set(u.name, { ty: u.ty, valLoc: u.valLoc });
+        }
+        for (const bf of dt.fields) {
+          if (updateMap.has(bf.name)) continue;
+          const dbf = deref(bf.ty);
+          if (dbf.tag === 'meth') {
+            const dSelf = deref(dbf.selfTy);
+            if (dSelf.tag === 'record') {
+              for (const sf of dSelf.fields) {
+                if (updateMap.has(sf.name)) {
+                  const du = updateMap.get(sf.name)!;
+                  const uConc = toConcreteIfGround(du.ty);
+                  const sfConc = toConcreteIfGround(sf.ty);
+                  if (uConc && sfConc && !isSubtype(uConc, sfConc)) {
+                    throw new StaticTypeError(
+                      `Cannot extend field '${sf.name}' with type ${formatITyForUser(du.ty)}: method '${bf.name}' requires '${sf.name}' to have type ${formatITyForUser(sf.ty)} on 'self'`,
+                      ext.loc
+                    );
+                  }
+                }
+              }
+            }
+          }
+        }
+        const mergedFields: IRecordField[] = dt.fields.map((bf) =>
+          updateMap.has(bf.name) ? { name: bf.name, ty: updateMap.get(bf.name)!.ty } : bf
+        );
+        for (const u of ext.updates) {
+          if (!mergedFields.some((mf) => mf.name === u.name)) {
+            mergedFields.push({ name: u.name, ty: u.ty });
+          }
+        }
+        unify(ext.resTy, ityRecord(mergedFields), ext.loc);
+      }
+      return;
+    }
+    if (dt.tag === 'open_rec') {
+      for (const ext of exts) {
+        const updateMap = new Map<string, ITy>();
+        for (const u of ext.updates) {
+          updateMap.set(u.name, u.ty);
+        }
+        const ns = normalizeISchema(dt.schema);
+        const mergedEntries: ISchemaEntry[] = ns.entries.map((be) => {
+          const bk = derefKey(be.key);
+          if (bk.tag === 'klit' && updateMap.has(bk.name)) {
+            return { key: be.key, ty: updateMap.get(bk.name)! };
+          }
+          const dbe = deref(be.ty);
+          if (dbe.tag === 'meth') {
+            return { key: be.key, ty: ityArrow(dbe.params, dbe.ret) };
+          }
+          return be;
+        });
+        for (const u of ext.updates) {
+          const alreadyPresent = mergedEntries.some((me) => {
+            const mk = derefKey(me.key);
+            return mk.tag === 'klit' && mk.name === u.name;
+          });
+          if (!alreadyPresent) {
+            requireKeyApartFromSchema(iklit(u.name), ns, ext.loc);
+            mergedEntries.push({ key: iklit(u.name), ty: u.ty });
+          }
+        }
+        unify(ext.resTy, ityOpenRec({ entries: mergedEntries, tail: ns.tail, ordered: false }), ext.loc);
+      }
+      return;
+    }
+    if (exts.length > 0) {
+      throw new StaticCompileError(
+        'extend-non-object',
+        `Record extension .{ ... } requires an object/record value, got ${formatITyForUser(dt)}`,
+        exts[0].loc
+      );
+    }
+  }
+
   function mergeUVarDeferredDotFields(src: UVarNode, dst: UVarNode): void {
+    if (src.deferredExtends) {
+      const srcExts = src.deferredExtends;
+      src.deferredExtends = undefined;
+      if (!dst.deferredExtends) {
+        dst.deferredExtends = srcExts.slice();
+      } else {
+        dst.deferredExtends.push(...srcExts);
+      }
+    }
     if (!src.deferredDotFields) return;
     const srcMap = src.deferredDotFields;
     src.deferredDotFields = undefined;
@@ -5065,10 +5362,15 @@ function inferProgramWithSessionAttempt(
       }
       const ubs = da.upperBounds.slice();
       const dFields = da.deferredDotFields;
+      const dExts = da.deferredExtends;
       da.deferredDotFields = undefined;
+      da.deferredExtends = undefined;
       da.link = db;
       if (dFields !== undefined) {
         applyDeferredDotFieldsToResolvedTy(db, dFields);
+      }
+      if (dExts !== undefined) {
+        applyDeferredExtendsToResolvedTy(db, dExts);
       }
       for (const ub of ubs) {
         constrainSub(db, ub, loc);
@@ -5083,10 +5385,15 @@ function inferProgramWithSessionAttempt(
       }
       const ubs = db.upperBounds.slice();
       const dFields = db.deferredDotFields;
+      const dExts = db.deferredExtends;
       db.deferredDotFields = undefined;
+      db.deferredExtends = undefined;
       db.link = da;
       if (dFields !== undefined) {
         applyDeferredDotFieldsToResolvedTy(da, dFields);
+      }
+      if (dExts !== undefined) {
+        applyDeferredExtendsToResolvedTy(da, dExts);
       }
       for (const ub of ubs) {
         constrainSub(da, ub, loc);
@@ -5934,7 +6241,8 @@ function inferProgramWithSessionAttempt(
       (ds.tag === 'record' || ds.tag === 'open_rec' || ds.tag === 'imu_obj' || ds.tag === 'mu_db') &&
       dt.tag === 'uvar' &&
       dt.generalizedParamId === undefined &&
-      dt.deferredDotFields !== undefined
+      dt.deferredDotFields !== undefined &&
+      dt.deferredExtends === undefined
     ) {
       const recFields = Array.from(dt.deferredDotFields.entries()).map(([name, info]) => ({ name, ty: info.ty }));
       dt.deferredDotFields = undefined;
@@ -6766,6 +7074,23 @@ function inferProgramWithSessionAttempt(
         out.add(dr.id);
       } else {
         collectActiveUVars(dr, tmp, out);
+      }
+    }
+    for (const de of deferredExtendNodes) {
+      const d = deref(de.baseTy);
+      if (d.tag === 'uvar' && d.generalizedParamId === undefined) {
+        out.add(d.id);
+      } else {
+        collectActiveUVars(d, tmp, out);
+      }
+      const dr = deref(de.resTy);
+      if (dr.tag === 'uvar' && dr.generalizedParamId === undefined) {
+        out.add(dr.id);
+      } else {
+        collectActiveUVars(dr, tmp, out);
+      }
+      for (const u of de.updates) {
+        collectActiveUVars(u.ty, tmp, out);
       }
     }
     for (const dpd of deferredPolyDotNodes) {
@@ -9381,6 +9706,12 @@ function inferProgramWithSessionAttempt(
           return { ...e, left: sh(e.left, cut), right: sh(e.right, cut) };
         case 'ideferred_dot':
           return { ...e, expr: sh(e.expr, cut) };
+        case 'ideferred_extend':
+          return {
+            ...e,
+            base: sh(e.base, cut),
+            updates: e.updates.map((u) => ({ ...u, expr: sh(u.expr, cut) })),
+          };
         case 'ideferred_poly_dot':
           return {
             ...e,
@@ -12350,27 +12681,167 @@ function inferProgramWithSessionAttempt(
         }
       }
 
+      const isDataFieldMeth = (f: A.Member): boolean =>
+        A.isSDataField(f) && A.isSMethod(unwrapParens(f.value));
+
       const { iexpr: rawBaseIr, ty: rawBaseTy } = inferExpr(expr.supe, ctx, scope, level);
       const dRawBase = deref(rawBaseTy);
-      const { ir: unwBaseIr, ty: unwBaseTy } = unwrapMuExpr(rawBaseIr, rawBaseTy, expr.l);
+      let { ir: unwBaseIr, ty: unwBaseTy } = unwrapMuExpr(rawBaseIr, rawBaseTy, expr.l);
       let dBase = deref(unwBaseTy);
+
+      let preInferredPlainUpdates:
+        | { name: string; expr: IExpr; ty: ITy; fieldLoc: Loc; valLoc: Loc }[]
+        | undefined = undefined;
+
       if (dBase.tag === 'uvar' && dBase.generalizedParamId === undefined) {
-        const rTail = freshRUVar(dBase.level);
-        unify(dBase, ityOpenRec({ entries: [], tail: rTail, ordered: false }), expr.supe.l);
-        dBase = deref(dBase);
+        let anyAdtMatchesExtend = false;
+        if (
+          expr.fields.length > 0 &&
+          expr.fields.every((f) => A.isSDataField(f) && !isDataFieldMeth(f))
+        ) {
+          for (const tEntry of scope.types.values()) {
+            if (tEntry.kind === 'adt') {
+              const m = adts[tEntry.adtId];
+              if (
+                m &&
+                m.variantFieldITys.some((vfs, vIdx) =>
+                  expr.fields.every((ef) => {
+                    const fp = vfs.findIndex((vf) => vf.name === ef.name);
+                    return fp >= 0 && !m.variantFieldMutable[vIdx][fp];
+                  })
+                )
+              ) {
+                anyAdtMatchesExtend = true;
+                break;
+              }
+            }
+          }
+        }
+        if (anyAdtMatchesExtend) {
+          preInferredPlainUpdates = [];
+          for (const f of expr.fields) {
+            const sf = f as A.SDataField;
+            const { iexpr: fIr, ty: fTy } = inferExpr(sf.value, ctx, scope, level);
+            preInferredPlainUpdates.push({
+              name: sf.name,
+              expr: fIr,
+              ty: fTy,
+              fieldLoc: sf.l,
+              valLoc: sf.value.l,
+            });
+          }
+          const postUnw = unwrapMuExpr(unwBaseIr, unwBaseTy, expr.l);
+          unwBaseIr = postUnw.ir;
+          unwBaseTy = postUnw.ty;
+          dBase = deref(unwBaseTy);
+          if (dBase.tag === 'uvar' && dBase.generalizedParamId === undefined) {
+            const resTy = freshUVar(dBase.level);
+            if (!dBase.deferredExtends) {
+              dBase.deferredExtends = [];
+            }
+            dBase.deferredExtends.push({
+              updates: preInferredPlainUpdates.map((u) => ({
+                name: u.name,
+                ty: u.ty,
+                fieldLoc: u.fieldLoc,
+                valLoc: u.valLoc,
+              })),
+              resTy,
+              loc: expr.l,
+            });
+            const deNode: Extract<IExpr, { tag: 'ideferred_extend' }> = {
+              tag: 'ideferred_extend',
+              base: unwBaseIr,
+              baseTy: dBase,
+              updates: preInferredPlainUpdates,
+              resTy,
+              loc: expr.l,
+            };
+            deferredExtendNodes.push(deNode);
+            return { iexpr: deNode, ty: resTy };
+          }
+        } else {
+          const rTail = freshRUVar(dBase.level);
+          unify(dBase, ityOpenRec({ entries: [], tail: rTail, ordered: false }), expr.supe.l);
+          dBase = deref(dBase);
+        }
+      }
+
+      if (dBase.tag === 'data') {
+        const meta = adts[dBase.adtId];
+        for (const f of expr.fields) {
+          if (A.isSMethodField(f) || isDataFieldMeth(f)) {
+            throw new StaticTypeError(
+              `Cannot add or override method '${f.name}' via .{ ... } on '${meta.name}' (a 'data' value)`,
+              f.l
+            );
+          }
+          if (A.isSMutableField(f)) {
+            throw new StaticTypeError(
+              `Cannot add mutable field '${f.name}' via .{ ... } on '${meta.name}' (a 'data' value)`,
+              f.l
+            );
+          }
+        }
+        let adtUpdates: { name: string; expr: IExpr; ty: ITy; fieldLoc: Loc; valLoc: Loc }[];
+        if (preInferredPlainUpdates !== undefined) {
+          adtUpdates = preInferredPlainUpdates;
+        } else {
+          for (const f of expr.fields) {
+            const existsAnywhere = meta.variantFieldITys.some((vfs) => vfs.some((vf) => vf.name === f.name));
+            if (!existsAnywhere) {
+              throw new StaticTypeError(formatMissingAdtFieldMsg(meta, f.name), f.l);
+            }
+          }
+          const matchingVariants: number[] = [];
+          for (let vIdx = 0; vIdx < meta.variantFieldITys.length; vIdx++) {
+            const vfs = meta.variantFieldITys[vIdx];
+            if (expr.fields.every((ef) => vfs.some((vf) => vf.name === ef.name))) {
+              matchingVariants.push(vIdx);
+            }
+          }
+          if (matchingVariants.length === 0 && expr.fields.length > 0) {
+            throw new StaticTypeError(
+              `No variant of '${meta.name}' has all updated fields (${expr.fields.map((f) => `'${f.name}'`).join(', ')})`,
+              expr.l
+            );
+          }
+          const substMap = new Map<number, ITy>();
+          for (let i = 0; i < meta.paramIds.length; i++) {
+            substMap.set(meta.paramIds[i], dBase.args[i].ty);
+          }
+          adtUpdates = [];
+          for (const f of expr.fields) {
+            const sf = f as A.SDataField;
+            for (const vIdx of matchingVariants) {
+              const fPos = meta.variantFieldITys[vIdx].findIndex((vf) => vf.name === sf.name);
+              if (meta.variantFieldMutable[vIdx][fPos]) {
+                throw new StaticTypeError(
+                  `Cannot update mutable 'ref' field '${sf.name}' on '${meta.name}' via .{ ... }; use !{ ${sf.name}: ... } instead`,
+                  sf.l
+                );
+              }
+            }
+            const instTys = matchingVariants.map((vIdx) =>
+              substSkolemsITy(substMap, meta.variantFieldITys[vIdx].find((vf) => vf.name === sf.name)!.ty)
+            );
+            const expectedFTy =
+              instTys.length === 1 && !hasActiveUVar(instTys[0]) ? instTys[0] : undefined;
+            const { iexpr: fIr, ty: fTy } = inferExpr(sf.value, ctx, scope, level, expectedFTy);
+            adtUpdates.push({
+              name: sf.name,
+              expr: fIr,
+              ty: fTy,
+              fieldLoc: sf.l,
+              valLoc: sf.value.l,
+            });
+          }
+        }
+        const lowered = buildAdtFunctionalUpdateIExpr(unwBaseIr, dBase, adtUpdates, expr.l);
+        return { iexpr: lowered, ty: dBase };
       }
 
       if (dBase.tag !== 'record' && dBase.tag !== 'open_rec') {
-        if (dBase.tag === 'data') {
-          const adtMeta = adts[dBase.adtId];
-          const adtName = adtMeta ? adtMeta.name : formatITyForUser(dBase);
-          const exVar = adtMeta && adtMeta.variants.length > 0 ? adtMeta.variants[0].name : adtName;
-          throw new StaticCompileError(
-            'extend-non-object',
-            `Cannot use .{ ... } record extension on '${adtName}' (a 'data' value); construct a variant such as '${exVar}(...)' instead`,
-            expr.supe.l
-          );
-        }
         throw new StaticCompileError(
           'extend-non-object',
           `Record extension .{ ... } requires an object/record value, got ${formatITyForUser(dBase)}`,
@@ -12378,28 +12849,31 @@ function inferProgramWithSessionAttempt(
         );
       }
 
-      const isDataFieldMeth = (f: A.Member): boolean =>
-        A.isSDataField(f) && A.isSMethod(unwrapParens(f.value));
-
       const dataUpdates = new Map<string, { ir: IExpr; ty: ITy }>();
-      for (const f of expr.fields) {
-        if (A.isSDataField(f) && !isDataFieldMeth(f)) {
-          const { iexpr: fIr, ty: fTy } = inferExpr(f.value, ctx, scope, level);
-          dataUpdates.set(f.name, { ir: fIr, ty: fTy });
-        } else if (A.isSMutableField(f)) {
-          const elemTy = A.isABlank(f.ann) ? freshUVar(level) : resolveAnn(f.ann, scope, level, ctx, false, true);
-          const { iexpr: vIr, ty: vTy } = inferExpr(
-            f.value,
-            ctx,
-            scope,
-            level,
-            hasActiveUVar(elemTy) ? undefined : elemTy
-          );
-          constrainSub(vTy, elemTy, f.value.l);
-          dataUpdates.set(f.name, {
-            ir: { tag: 'ialloc_ref', elemTy, init: vIr, loc: f.l },
-            ty: ityRef(elemTy),
-          });
+      if (preInferredPlainUpdates !== undefined) {
+        for (const u of preInferredPlainUpdates) {
+          dataUpdates.set(u.name, { ir: u.expr, ty: u.ty });
+        }
+      } else {
+        for (const f of expr.fields) {
+          if (A.isSDataField(f) && !isDataFieldMeth(f)) {
+            const { iexpr: fIr, ty: fTy } = inferExpr(f.value, ctx, scope, level);
+            dataUpdates.set(f.name, { ir: fIr, ty: fTy });
+          } else if (A.isSMutableField(f)) {
+            const elemTy = A.isABlank(f.ann) ? freshUVar(level) : resolveAnn(f.ann, scope, level, ctx, false, true);
+            const { iexpr: vIr, ty: vTy } = inferExpr(
+              f.value,
+              ctx,
+              scope,
+              level,
+              hasActiveUVar(elemTy) ? undefined : elemTy
+            );
+            constrainSub(vTy, elemTy, f.value.l);
+            dataUpdates.set(f.name, {
+              ir: { tag: 'ialloc_ref', elemTy, init: vIr, loc: f.l },
+              ty: ityRef(elemTy),
+            });
+          }
         }
       }
 
@@ -18529,7 +19003,11 @@ function inferProgramWithSessionAttempt(
     }
   }
 
-  function resolveModuleDeferredDotsAndBlankAdts(dotStart: number, blankFinalizerStart: number): void {
+  function resolveModuleDeferredDotsAndBlankAdts(
+    dotStart: number,
+    blankFinalizerStart: number,
+    extStart: number = 0
+  ): void {
     flushDeferredPolyDots(false);
     for (let i = dotStart; i < deferredDotNodes.length; i++) {
       const dd = deferredDotNodes[i];
@@ -18538,6 +19016,14 @@ function inferProgramWithSessionAttempt(
         const recFields = Array.from(dObj.deferredDotFields.entries()).map(([name, info]) => ({ name, ty: info.ty }));
         dObj.deferredDotFields = undefined;
         unify(dObj, ityRecord(recFields), dd.loc);
+      }
+    }
+    for (let i = extStart; i < deferredExtendNodes.length; i++) {
+      const de = deferredExtendNodes[i];
+      const dObj = deref(de.baseTy);
+      if (dObj.tag === 'uvar' && dObj.generalizedParamId === undefined) {
+        const rTail = freshRUVar(dObj.level);
+        unify(dObj, ityOpenRec({ entries: [], tail: rTail, ordered: false }), de.loc);
       }
     }
     while (pendingBlankAdtFinalizers.length > blankFinalizerStart) {
@@ -19145,16 +19631,18 @@ function inferProgramWithSessionAttempt(
       const ruvStart = allRUVars.length;
       const ovStart = overloadNodes.length;
       const dotStart = deferredDotNodes.length;
+      const extStart = deferredExtendNodes.length;
       const blankStart = pendingBlankAdtFinalizers.length;
 
       const stmts = A.isSBlock(modProg.block) ? modProg.block.stmts : [modProg.block];
       const { iexpr: modBodyIr, ty: modBodyTy } = inferBlock(modProg.l, stmts, [], modScope, 0, true, localDefs);
 
-      resolveModuleDeferredDotsAndBlankAdts(dotStart, blankStart);
+      resolveModuleDeferredDotsAndBlankAdts(dotStart, blankStart, extStart);
       const postExportDotStart = deferredDotNodes.length;
+      const postExportExtStart = deferredExtendNodes.length;
       const postExportBlankStart = pendingBlankAdtFinalizers.length;
       finalExports = computeUserModuleExports(modProg, modScope, localDefs);
-      resolveModuleDeferredDotsAndBlankAdts(postExportDotStart, postExportBlankStart);
+      resolveModuleDeferredDotsAndBlankAdts(postExportDotStart, postExportBlankStart, postExportExtStart);
       closeModuleInternalUVars(uvStart, kuvStart, ruvStart, ovStart, modBodyTy);
 
       if (session.modules.length !== startSessionCount) {
@@ -19844,6 +20332,7 @@ function inferProgramWithSessionAttempt(
       const ruvStart = allRUVars.length;
       const ovStart = overloadNodes.length;
       const dotStart = deferredDotNodes.length;
+      const extStart = deferredExtendNodes.length;
       const blankStart = pendingBlankAdtFinalizers.length;
 
       for (const imp of modProg.imports) {
@@ -19851,11 +20340,12 @@ function inferProgramWithSessionAttempt(
       }
       const stmts = A.isSBlock(modProg.block) ? modProg.block.stmts : [modProg.block];
       const { iexpr: modBodyIr, ty: modBodyTy } = inferBlock(modProg.l, stmts, [], modScope, 0, true, localDefs);
-      resolveModuleDeferredDotsAndBlankAdts(dotStart, blankStart);
+      resolveModuleDeferredDotsAndBlankAdts(dotStart, blankStart, extStart);
       const postExportDotStart = deferredDotNodes.length;
+      const postExportExtStart = deferredExtendNodes.length;
       const postExportBlankStart = pendingBlankAdtFinalizers.length;
       modExports = computeUserModuleExports(modProg, modScope, localDefs);
-      resolveModuleDeferredDotsAndBlankAdts(postExportDotStart, postExportBlankStart);
+      resolveModuleDeferredDotsAndBlankAdts(postExportDotStart, postExportBlankStart, postExportExtStart);
 
       closeModuleInternalUVars(uvStart, kuvStart, ruvStart, ovStart, modBodyTy);
 
@@ -21761,10 +22251,11 @@ function inferProgramWithSessionAttempt(
           }
 
           const qDotStart = deferredDotNodes.length;
+          const qExtStart = deferredExtendNodes.length;
           const qBlankStart = pendingBlankAdtFinalizers.length;
           const rhsLevel = level + 1;
           const qRes = inferExpr(stmt, curCtx, curScope, rhsLevel, expectedTy);
-          resolveModuleDeferredDotsAndBlankAdts(qDotStart, qBlankStart);
+          resolveModuleDeferredDotsAndBlankAdts(qDotStart, qBlankStart, qExtStart);
           const canGen = isPolySafeIExpr(qRes.iexpr);
           const genBinders = finalizeBindersAvoids(
             defaultDirectionalAndGeneralize([qRes.ty], level, curCtx, canGen)
@@ -21912,6 +22403,7 @@ function inferProgramWithSessionAttempt(
   const mainRuvStart = allRUVars.length;
   const mainOvStart = overloadNodes.length;
   const mainDotStart = deferredDotNodes.length;
+  const mainExtStart = deferredExtendNodes.length;
   const mainBlankStart = pendingBlankAdtFinalizers.length;
 
   const topBlock = A.isSBlock(program.block) ? program.block.stmts : [program.block];
@@ -21928,11 +22420,12 @@ function inferProgramWithSessionAttempt(
     Boolean(opts?.queryTailType)
   );
 
-  resolveModuleDeferredDotsAndBlankAdts(mainDotStart, mainBlankStart);
+  resolveModuleDeferredDotsAndBlankAdts(mainDotStart, mainBlankStart, mainExtStart);
   const postMainExportDotStart = deferredDotNodes.length;
+  const postMainExportExtStart = deferredExtendNodes.length;
   const postMainExportBlankStart = pendingBlankAdtFinalizers.length;
   computeUserModuleExports(program, rootScope, mainLocalDefs);
-  resolveModuleDeferredDotsAndBlankAdts(postMainExportDotStart, postMainExportBlankStart);
+  resolveModuleDeferredDotsAndBlankAdts(postMainExportDotStart, postMainExportBlankStart, postMainExportExtStart);
   closeModuleInternalUVars(mainUvStart, mainKuvStart, mainRuvStart, mainOvStart, mainITy);
 
   if (session.modules.length !== leafStartSessionCount) {
@@ -23705,6 +24198,49 @@ function inferProgramWithSessionAttempt(
             field: ie.field,
             resTy: ie.resTy,
             eraseMeth: isMeth,
+            loc: ie.loc,
+          },
+          stacks,
+          valDepth,
+          activeTopLetCount
+        );
+      }
+      case 'ideferred_extend': {
+        const dBase0 = deref(ie.baseTy);
+        if (dBase0.tag === 'data') {
+          const lowered = buildAdtFunctionalUpdateIExpr(ie.base, dBase0, ie.updates, ie.loc);
+          return zonkExpr(lowered, stacks, valDepth, activeTopLetCount);
+        }
+        const { ir: unwBaseIr, ty: unwBaseTy } = unwrapMuExpr(ie.base, dBase0, ie.loc);
+        const dBase = deref(unwBaseTy);
+        let coercedBaseIr = unwBaseIr;
+        let effectiveBaseTy: ITy = dBase;
+        if (dBase.tag === 'open_rec') {
+          const updNames = new Set(ie.updates.map((u) => u.name));
+          const ns = normalizeISchema(dBase.schema);
+          let erasedAnyMeth = false;
+          const cleanedEntries: ISchemaEntry[] = ns.entries.map((be) => {
+            const bk = derefKey(be.key);
+            if (bk.tag === 'klit' && updNames.has(bk.name)) return be;
+            const dbe = deref(be.ty);
+            if (dbe.tag === 'meth') {
+              erasedAnyMeth = true;
+              return { key: be.key, ty: ityArrow(dbe.params, dbe.ret) };
+            }
+            return be;
+          });
+          if (erasedAnyMeth) {
+            effectiveBaseTy = ityOpenRec({ entries: cleanedEntries, tail: ns.tail, ordered: false });
+            coercedBaseIr = { tag: 'iascribe', expr: unwBaseIr, targetTy: effectiveBaseTy, loc: ie.loc };
+          }
+        }
+        return zonkExpr(
+          {
+            tag: 'irec_extend',
+            base: coercedBaseIr,
+            baseTy: effectiveBaseTy,
+            updates: ie.updates.map((u) => ({ name: u.name, expr: u.expr })),
+            resTy: ie.resTy,
             loc: ie.loc,
           },
           stacks,

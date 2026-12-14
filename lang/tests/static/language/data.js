@@ -353,6 +353,53 @@ const accepts = [
       'branch(leaf(7), branch(leaf(8), leaf(9)))._output()',
     ].join('\n'),
   ],
+  [
+    'adt-functional-update-single-multi-and-unann',
+    [
+      'data State:',
+      '  | state(x :: Number, y :: Number, vy :: Number, label :: String)',
+      'end',
+      'fun tick(s):',
+      '  s.{ x: s.x + 1, y: s.y + s.vy }',
+      'end',
+      'data Shape:',
+      '  | dot(x :: Number, y :: Number, r :: Number)',
+      '  | box-shape(w :: Number, x :: Number, y :: Number)',
+      '  | blank-shape',
+      'end',
+      'fun shift-shape(sh :: Shape, dx :: Number, dy :: Number) -> Shape:',
+      '  sh.{ x: sh.x + dx, y: sh.y + dy }',
+      'end',
+      'fun bump-rec(r):',
+      '  r.{ x: r.x + 100 }',
+      'end',
+      'block:',
+      '  s1 = tick(state(10, 50, -5, "ok"))',
+      '  var trace = ""',
+      '  sh1 = (block:',
+      '    trace := trace + "A"',
+      '    box-shape(9, 1, 2)',
+      '  end).{',
+      '    y: block:',
+      '      trace := trace + "B"',
+      '      20',
+      '    end,',
+      '    x: block:',
+      '      trace := trace + "C"',
+      '      10',
+      '    end',
+      '  }',
+      '  sh2 = shift-shape(dot(3, 4, 8), 5, 6)',
+      '  xs = [list: 1, 2, 3].{ first: 99 }',
+      '  r1 = bump-rec({ x: 7, extra: "keep" })',
+      '  (s1 == state(11, 45, -5, "ok")) and is-State(s1) and (sh1 == box-shape(9, 10, 20)) and (sh2 == dot(8, 10, 8)) and (trace == "ABC") and (xs == [list: 99, 2, 3]) and (r1.x == 107) and (r1.extra == "keep")',
+      'end',
+    ].join('\n'),
+  ],
+  [
+    'adt-functional-update-partial-missing-variant-dyn-err',
+    'block:\n  xs :: List<Number> = empty\n  xs.{ first: 99 }\nend',
+  ],
 ];
 
 const rejects = [
@@ -383,6 +430,22 @@ const rejects = [
   [
     'poly-adt-is-pred-not-unsafely-narrowed',
     'block:\n  x :: Any = [list: "hi"]\n  if is-List(x): x.first + 1 else: 0 end\nend',
+  ],
+  [
+    'adt-functional-update-unknown-field-rejected',
+    'data Pt:\n  | pt(x :: Number, y :: Number)\nend\npt(1, 2).{ z: 3 }',
+  ],
+  [
+    'adt-functional-update-disjoint-variants-rejected',
+    'data Two:\n  | left-v(a :: Number)\n  | right-v(b :: Number)\nend\nleft-v(1).{ a: 2, b: 3 }',
+  ],
+  [
+    'adt-functional-update-wrong-field-type-rejected',
+    'data Pt:\n  | pt(x :: Number, y :: Number)\nend\npt(1, 2).{ x: "bad" }',
+  ],
+  [
+    'adt-functional-update-method-rejected',
+    'data Pt:\n  | pt(x :: Number)\nend\npt(1).{ method m(self): self.x end }',
   ],
 ];
 
