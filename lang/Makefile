@@ -820,7 +820,7 @@ STATIC_WASM      = $(STATIC_FORMAL)/wasm/dist/checker.js
 STATIC_LEAN_SRC  = $(wildcard $(STATIC_FORMAL)/*.lean) $(wildcard $(STATIC_FORMAL)/StaticPyret/*.lean) $(STATIC_FORMAL)/lean-toolchain $(STATIC_FORMAL)/lake-manifest.json
 STATIC_WASM_SRC  = $(STATIC_FORMAL)/wasm/entry.c $(STATIC_FORMAL)/wasm/build-wasm.sh $(STATIC_FORMAL)/wasm/build-lean-runtime.sh
 STATIC_BROWSER   = build/static-browser/static-pyret-browser.js
-STATIC_TESTS     = language diagnostics modules ffi pause output-events host-libraries cli io-loader
+STATIC_TESTS     = language diagnostics modules module-cache repartee ffi pause output-events host-libraries cli io-loader
 
 $(STATIC_SP_CLI): $(STATIC_LEAN_SRC)
 	cd $(STATIC_FORMAL) && lake build
