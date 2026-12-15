@@ -1168,6 +1168,14 @@ export function compileDAGToC(dag: CoreModuleDAG, opts?: CCodegenOptions): strin
 
   const fnPrototypes: string[] = [];
   const fnDefs: string[] = [];
+  const cLabelStack: string[] = [];
+  let cDefLabel: string | undefined;
+  let cDefUnit: string | undefined;
+  const shortUnit = (n: string | undefined): string => {
+    if (!n) return '?';
+    const tail = n.split(/[\/:]/).filter((x) => x.length > 0).pop() ?? n;
+    return tail.replace(/\.arr$/, '');
+  };
   let nextFnId = 0;
 
   const directGvars = new Map<number, DirectTarget>();
@@ -1289,6 +1297,9 @@ export function compileDAGToC(dag: CoreModuleDAG, opts?: CCodegenOptions): strin
 
     const proto = `static sp_val ${fnName}(${sigParams})`;
     fnPrototypes.push(`${proto};`);
+    const myLabel =
+      cLabelStack.length > 0 ? cLabelStack[cLabelStack.length - 1] + '.lam' : (cDefLabel ?? fnName);
+    const myUnit = cDefUnit;
 
     let nextTmp = 0;
     const allocTmp = (): string => `t${nextTmp++}`;
@@ -1947,10 +1958,16 @@ export function compileDAGToC(dag: CoreModuleDAG, opts?: CCodegenOptions): strin
     }
 
     const bodyStmts: string[] = [];
-    const retAtom = lower(body, [...paramSlots, ...baseEnv], bodyStmts, true);
+    cLabelStack.push(myLabel);
+    let retAtom: string;
+    try {
+      retAtom = lower(body, [...paramSlots, ...baseEnv], bodyStmts, true);
+    } finally {
+      cLabelStack.pop();
+    }
     bodyStmts.push(`return ${retAtom};`);
 
-    const lines: string[] = [`${proto} {`];
+    const lines: string[] = [`/* @pyret ${myUnit ?? '-'} :: ${myLabel} */`, `${proto} {`];
     for (const p of prolog) lines.push(`  ${p}`);
     if (hasTailLoop) {
       lines.push(`  for (;;) {`);
@@ -2105,10 +2122,12 @@ export function compileDAGToC(dag: CoreModuleDAG, opts?: CCodegenOptions): strin
   let modMainCounter = 0;
 
   for (const ur of unitRanges) {
+    cDefUnit = ur.unit.name;
     for (let i = ur.startDef; i < ur.endDef; i++) {
       if (!liveDefs.has(i)) continue;
       const sl = slots[i];
       if (!sl) continue;
+      cDefLabel = `${shortUnit(ur.unit.name)}.${(sl as any).kind === 'fun' ? (sl as any).entry.name : (sl as any).name}`;
       if (sl.kind === 'native-ffi') {
         initStmts.push(`g_defs[${i}] = ${internStaticClosure(sl.ffi.cSym, sl.ffi.arity, sl.name)};`);
       } else if (sl.kind === 'unmodeled-ffi') {
@@ -2151,6 +2170,7 @@ export function compileDAGToC(dag: CoreModuleDAG, opts?: CCodegenOptions): strin
       if (!liveDefs.has(i)) continue;
       const sl = slots[i];
       if (!sl || sl.kind !== 'val') continue;
+      cDefLabel = `${shortUnit(ur.unit.name)}.${sl.name}`;
       const disp = cleanFnName(sl.name);
       const u = unwrapErased(sl.init);
       if (u.tag === 'lam' && !referencesGvarFrom(u.body, i)) {
@@ -2164,6 +2184,7 @@ export function compileDAGToC(dag: CoreModuleDAG, opts?: CCodegenOptions): strin
       }
     }
 
+    cDefLabel = `${shortUnit(ur.unit.name)}.$main`;
     if (ur.unit.main !== undefined && ur.unit.jsFfi === undefined) {
       const uMain = unwrapErased(ur.unit.main);
       if (ur.unit === dag.leaf) {
@@ -2178,6 +2199,8 @@ export function compileDAGToC(dag: CoreModuleDAG, opts?: CCodegenOptions): strin
     }
   }
 
+  cDefLabel = undefined;
+  cDefUnit = undefined;
   const adtDecls: string[] = [];
   const adtMetaEntries: string[] = [];
   for (let i = 0; i < allAdts.length; i++) {
