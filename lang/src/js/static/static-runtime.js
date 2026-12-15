@@ -1306,6 +1306,8 @@
     let eqCtors = null;
     let chartWindowPreviewFn = null;
     let dataSeriesPreviewFn = null;
+    let reactorViewFn = null;
+    let reactorInteractFn = null;
     let hasHooksActive = false;
 
     function syncHooksFromStore() {
@@ -1331,6 +1333,14 @@
           chartWindowPreviewFn = elems[1];
         } else if (elems.length === 2 && elems[0] === '__pyret_series_preview__' && typeof elems[1] === 'function') {
           dataSeriesPreviewFn = elems[1];
+        } else if (
+          elems.length === 3 &&
+          elems[0] === '__pyret_reactor_ui__' &&
+          typeof elems[1] === 'function' &&
+          typeof elems[2] === 'function'
+        ) {
+          reactorViewFn = elems[1];
+          reactorInteractFn = elems[2];
         }
       }
     }
@@ -3464,6 +3474,22 @@
       return undefined;
     }
 
+    function isReactorVal(v) {
+      return Boolean(isAdtVal(v) && v.$name === 'reactor-impl');
+    }
+
+    async function evalReactorPreviewAsync(v) {
+      syncHooksFromStore();
+      if (!isReactorVal(v) || typeof reactorViewFn !== 'function') return undefined;
+      return await evalSubThunkAsync(function() { return reactorViewFn(v); });
+    }
+
+    async function evalReactorInteractAsync(v) {
+      syncHooksFromStore();
+      if (!isReactorVal(v) || typeof reactorInteractFn !== 'function') return undefined;
+      return await evalSubThunkAsync(function() { return reactorInteractFn(v); });
+    }
+
     async function evalChartPreviewAsync(v) {
       syncHooksFromStore();
       if (!isAdtVal(v)) return undefined;
@@ -3952,6 +3978,9 @@
       hasOutputHook: hasOutputHook,
       evalOutputSkeletonAsync: evalOutputSkeletonAsync,
       evalChartPreviewAsync: evalChartPreviewAsync,
+      isReactorVal: isReactorVal,
+      evalReactorPreviewAsync: evalReactorPreviewAsync,
+      evalReactorInteractAsync: evalReactorInteractAsync,
       unrollSeqItems: unrollSeqItems,
       isRecordVal: isRecordVal,
       isTupleVal: isTupleVal,

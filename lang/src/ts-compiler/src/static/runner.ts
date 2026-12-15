@@ -29,7 +29,15 @@ import {
   resetModulesWasm,
   truncateModulesWasm,
 } from './lean-bridge';
-import { saveCachedBuild, tryLoadCachedBuild, UrlFileMode } from './module-loader';
+import { UrlFileMode } from './module-loader';
+import {
+  createDiskModuleStore,
+  saveLeafJsToStore,
+  saveModuleJsToStore,
+  StaticModuleStore,
+  tryLoadLeafJsFromStore,
+  tryLoadModuleJsFromStore,
+} from './module-store';
 import { formatSurfaceTy } from './types';
 import { encodeCheckDagRequest } from './wire';
 
@@ -106,12 +114,13 @@ export interface CheckSummary {
 
 export function extractCheckResultsFromRuntime(
   rt: any,
-  checksFormat: string = 'text'
+  checksFormat: string = 'text',
+  startCellIdx: number = 0
 ): CheckSummary | undefined {
   if (!rt || typeof rt.getStoreCells !== 'function') return undefined;
   const cells: any[] = rt.getStoreCells();
   let foundEntries: CheckTestEntry[] | undefined = undefined;
-  for (let i = 0; i < cells.length; i++) {
+  for (let i = Math.max(0, startCellIdx); i < cells.length; i++) {
     const cell = cells[i];
     if (!cell || cell.$ref !== true || !cell.hasVal) continue;
     let cur = cell.val;
@@ -142,8 +151,8 @@ export function extractCheckResultsFromRuntime(
     }
     if (isSentinel) {
       rev.reverse();
-      foundEntries = rev;
-      break;
+      if (!foundEntries) foundEntries = [];
+      for (const item of rev) foundEntries.push(item);
     }
   }
   if (!foundEntries) return undefined;
@@ -210,10 +219,11 @@ export function extractCheckResultsFromRuntime(
   };
 }
 
-export function extractTopOutputsFromRuntime(rt: any): any[] {
+export function extractTopOutputsFromRuntime(rt: any, startCellIdx: number = 0): any[] {
   if (!rt || typeof rt.getStoreCells !== 'function') return [];
   const cells: any[] = rt.getStoreCells();
-  for (let i = 0; i < cells.length; i++) {
+  let found: any[] | undefined = undefined;
+  for (let i = Math.max(0, startCellIdx); i < cells.length; i++) {
     const cell = cells[i];
     if (!cell || cell.$ref !== true || !cell.hasVal) continue;
     let cur = cell.val;
@@ -236,10 +246,11 @@ export function extractTopOutputsFromRuntime(rt: any): any[] {
     }
     if (isSentinel) {
       rev.reverse();
-      return rev;
+      if (!found) found = [];
+      for (const v of rev) found.push(v);
     }
   }
-  return [];
+  return found ?? [];
 }
 
 export interface CompileStaticOptions extends InferOptions {
@@ -267,7 +278,7 @@ let syncedWasmSession: StaticModuleSession | undefined = undefined;
 let syncedWasmModRefs: SessionCachedModule[] = [];
 let syncedWasmEpoch = -1;
 
-function verifyDagWithSessionAndLean(
+export function verifyDagWithSessionAndLean(
   session: StaticModuleSession,
   dag: CoreModuleDAG,
   skipLeanCheck?: boolean
@@ -359,86 +370,14 @@ export function instantiateCompiledStatic(compiled: CompileStaticResult, rt: any
 
 export function compileStatic(src: string, opts?: CompileStaticOptions): CompileStaticResult {
   const cacheDir = opts?.compiledDir ?? opts?.compiledCache;
-  const entryFile = opts?.filePath ?? opts?.uri;
-  const virtParts: string[] = [];
-  if (opts?.modules) {
-    for (const k of Object.keys(opts.modules).sort()) {
-      virtParts.push(`M:${k}=${opts.modules[k]}`);
-    }
-  }
-  const virtRes = opts?.resources ?? opts?.csvResources;
-  if (virtRes) {
-    for (const k of Object.keys(virtRes).sort()) {
-      virtParts.push(`R:${k}=${virtRes[k]}`);
-    }
-  }
-  const virtDigest =
-    virtParts.length > 0 && typeof process !== 'undefined' && process.versions && process.versions.node
-      ? require('crypto').createHash('sha256').update(virtParts.join('\0')).digest('hex')
-      : String(virtParts.length);
   const noGas = Boolean(opts?.noGas);
-  const flagsKey = `${opts?.checks ?? ''}|${Boolean(opts?.checkAll)}|${opts?.checkMode !== false}|${opts?.urlFileMode ?? 'local-if-present'}|${Boolean(opts?.noPrelude)}|${Boolean(opts?.allowShadow)}|${Boolean(opts?.emitTopLevelOutputs)}|${noGas}|${virtDigest}`;
-
-  if (cacheDir && entryFile && typeof process !== 'undefined' && process.versions && process.versions.node) {
-    const fsMod = require('fs');
-    const pathMod = require('path');
-    try {
-      const absEntry = pathMod.resolve(entryFile);
-      if (fsMod.existsSync(absEntry)) {
-        const cached = tryLoadCachedBuild(cacheDir, absEntry, flagsKey, src);
-        if (cached && cached.program && cached.program.leaf) {
-          const cachedDag: CoreModuleDAG = {
-            modules: cached.program.modules,
-            leaf: cached.program.leaf,
-          };
-          const bundleFactory = compileProgramFactory(cached.jsCode, cached.program.leaf.name);
-          Object.defineProperty(cached.program, '__factories', {
-            value: [bundleFactory],
-            enumerable: false,
-            configurable: true,
-          });
-          return {
-            dag: cachedDag,
-            ir: cached.program,
-            get wire(): string {
-              return encodeCheckDagRequest(cachedDag);
-            },
-            js: cached.jsCode,
-            leafJs: cached.jsCode,
-            jsModules: [],
-            jsModuleFactories: [],
-            leafFactory: bundleFactory,
-            mainTy: cached.program.mainTy,
-            hasCheckLog: cached.hasCheckLog,
-          };
-        }
-      }
-    } catch (_e) {}
-  }
-
-  const resolvedLocalPaths: string[] = [];
-  let sawRemoteUrl = false;
-  if (entryFile && typeof process !== 'undefined' && process.versions && process.versions.node) {
-    const fsMod = require('fs');
-    const pathMod = require('path');
-    try {
-      const absEntry = pathMod.resolve(entryFile);
-      if (fsMod.existsSync(absEntry)) {
-        resolvedLocalPaths.push(fsMod.realpathSync(absEntry));
-      }
-    } catch (_e) {}
-  }
+  const activeStore: StaticModuleStore | undefined =
+    opts?.moduleStore ?? createDiskModuleStore(cacheDir, opts?.compiledReadOnlyDirs);
 
   const meta = elaborateSourceWithMeta(src, {
     ...opts,
-    onResolvedLocalPath: (p: string) => {
-      resolvedLocalPaths.push(p);
-      opts?.onResolvedLocalPath?.(p);
-    },
-    onResolvedRemoteUrl: (u: string, h: string) => {
-      sawRemoteUrl = true;
-      opts?.onResolvedRemoteUrl?.(u, h);
-    },
+    compiledDir: cacheDir ?? opts?.compiledDir,
+    moduleStore: activeStore,
   });
 
   const { dag, session, program: ir } = meta;
@@ -458,32 +397,57 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
       cm.flatEntries === undefined ||
       Boolean(cm.jsNoGas) !== noGas
     ) {
-      const prevSize = accFlatGvars.size;
-      const compiledUnit = compileModuleUnitWithMeta(cm.unit, accAdts, accFlatGvars, cgOpts);
-      cm.jsCode = compiledUnit.code;
-      cm.jsLinkMeta = compiledUnit.meta;
-      cm.jsFactory = compileProgramFactory(cm.jsCode, cm.unit.name, compiledUnit.meta);
-      cm.jsNoGas = noGas;
-      if (accFlatGvars.size > prevSize) {
-        const added: [number, number][] = [];
-        for (const [k, v] of accFlatGvars) {
-          if (k >= cm.unit.baseDefs) added.push([k, v]);
+      const loadedJs =
+        activeStore !== undefined &&
+        tryLoadModuleJsFromStore(
+          activeStore,
+          session,
+          cm,
+          noGas,
+          accFlatGvars,
+          compileProgramFactory,
+          opts?.storeStats
+        );
+      if (!loadedJs) {
+        const prevSize = accFlatGvars.size;
+        const compiledUnit = compileModuleUnitWithMeta(cm.unit, accAdts, accFlatGvars, cgOpts);
+        cm.jsCode = compiledUnit.code;
+        cm.jsLinkMeta = compiledUnit.meta;
+        cm.jsFactory = compileProgramFactory(cm.jsCode, cm.unit.name, compiledUnit.meta);
+        cm.jsNoGas = noGas;
+        if (accFlatGvars.size > prevSize) {
+          const added: [number, number][] = [];
+          for (const [k, v] of accFlatGvars) {
+            if (k >= cm.unit.baseDefs) added.push([k, v]);
+          }
+          cm.flatEntries = added;
+        } else {
+          cm.flatEntries = [];
         }
-        cm.flatEntries = added;
-      } else {
-        cm.flatEntries = [];
+        if (activeStore !== undefined) {
+          saveModuleJsToStore(activeStore, session, cm, noGas, accFlatGvars, opts?.storeStats);
+        }
       }
     } else {
       for (const [k, v] of cm.flatEntries) {
         accFlatGvars.set(k, v);
       }
     }
-    jsModules.push(cm.jsCode);
-    jsModuleMetas.push(cm.jsLinkMeta);
-    jsModuleFactories.push(cm.jsFactory);
+    jsModules.push(cm.jsCode!);
+    jsModuleMetas.push(cm.jsLinkMeta!);
+    jsModuleFactories.push(cm.jsFactory!);
     for (const a of cm.unit.adts) accAdts.push(a);
   }
-  const leafCompiled = compileModuleUnitWithMeta(dag.leaf, accAdts, accFlatGvars, cgOpts);
+  let leafCompiled =
+    activeStore !== undefined
+      ? tryLoadLeafJsFromStore(activeStore, session, dag.leaf, noGas, accFlatGvars)
+      : undefined;
+  if (leafCompiled === undefined) {
+    leafCompiled = compileModuleUnitWithMeta(dag.leaf, accAdts, accFlatGvars, cgOpts);
+    if (activeStore !== undefined) {
+      saveLeafJsToStore(activeStore, session, dag.leaf, noGas, accFlatGvars, leafCompiled.code, leafCompiled.meta);
+    }
+  }
   const leafJs = leafCompiled.code;
   const leafFactory = compileProgramFactory(leafJs, dag.leaf.name, leafCompiled.meta);
   const allFactories = [...jsModuleFactories, leafFactory];
@@ -508,30 +472,6 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
     }
     return memoWire;
   };
-
-  if (
-    cacheDir &&
-    entryFile &&
-    !sawRemoteUrl &&
-    typeof process !== 'undefined' &&
-    process.versions &&
-    process.versions.node
-  ) {
-    const pathMod = require('path');
-    try {
-      saveCachedBuild(
-        cacheDir,
-        pathMod.resolve(entryFile),
-        flagsKey,
-        resolvedLocalPaths,
-        sawRemoteUrl,
-        ir,
-        getBundleJs(),
-        meta.hasCheckLog,
-        src
-      );
-    } catch (_e) {}
-  }
 
   return {
     dag,

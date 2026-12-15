@@ -87,6 +87,24 @@ import {
   ModuleResolverOptions,
   resolveModuleImport,
 } from './module-loader';
+import {
+  computeModuleBuildKey,
+  computeModuleSourceKey,
+  createDiskModuleStore,
+  deserializeImportType,
+  ensureModuleSymbolsAndHash,
+  ModuleStoreStats,
+  saveLeafToStore,
+  saveModuleHeaderToStore,
+  saveModuleToStore,
+  SerializedDepStep,
+  serializeImportType,
+  sha256Hex,
+  StaticModuleStore,
+  tryLoadLeafFromStore,
+  tryLoadModuleFromStore,
+  tryLoadModuleHeaderFromStore,
+} from './module-store';
 import { getStaticTroveSource, isStaticTroveModule } from './stdlib';
 import {
   buildColValsTableFn,
@@ -241,31 +259,31 @@ interface RUVarNode {
   avoid: IColKey[];
 }
 
-type IColKey =
+export type IColKey =
   | { readonly tag: 'klit'; readonly name: string }
   | { readonly tag: 'kskolem'; readonly id: number; readonly name: string }
   | { readonly tag: 'kdb'; readonly idx: number }
   | KUVarNode;
 
-interface ISchemaEntry {
+export interface ISchemaEntry {
   readonly key: IColKey;
   readonly ty: ITy;
 }
 
-type IRowTail =
+export type IRowTail =
   | { readonly tag: 'closed' }
   | { readonly tag: 'slush'; readonly ty: ITy }
   | { readonly tag: 'rskolem'; readonly id: number; readonly name: string }
   | { readonly tag: 'rdb'; readonly idx: number }
   | RUVarNode;
 
-interface ISchema {
+export interface ISchema {
   readonly entries: readonly ISchemaEntry[];
   readonly tail: IRowTail;
   readonly ordered: boolean;
 }
 
-type IPolyBinder =
+export type IPolyBinder =
   | { readonly kind: 'ty'; readonly id: number; readonly name?: string; surfaceIdx?: number }
   | { readonly kind: 'key'; readonly id: number; readonly name?: string; avoid: IColKey[]; surfaceIdx?: number }
   | { readonly kind: 'row'; readonly id: number; readonly name?: string; avoid: IColKey[]; surfaceIdx?: number };
@@ -275,23 +293,23 @@ type IPolyArg =
   | { readonly kind: 'key'; readonly key: IColKey; readonly avoid: readonly IColKey[] }
   | { readonly kind: 'row'; readonly schema: ISchema; readonly avoid: readonly IColKey[] };
 
-interface IRecordField {
+export interface IRecordField {
   readonly name: string;
   readonly ty: ITy;
 }
 
-interface IDataArg {
+export interface IDataArg {
   readonly variance: Variance;
   readonly ty: ITy;
 }
 
-interface IMuObjNode {
+export interface IMuObjNode {
   readonly tag: 'imu_obj';
   readonly paramId: number;
   fields: IRecordField[];
 }
 
-type ITy =
+export type ITy =
   | { readonly tag: 'num' }
   | { readonly tag: 'str' }
   | { readonly tag: 'sing_str'; readonly key: IColKey }
@@ -336,7 +354,7 @@ const ityMeth = (selfTy: ITy, params: readonly ITy[], ret: ITy, isPolyMeth?: boo
   isPolyMeth ? { tag: 'meth', selfTy, params, ret, isPolyMeth: true } : { tag: 'meth', selfTy, params, ret };
 
 let nextClonedMuParamId = -1000000;
-function freshClonedMuParamId(): number {
+export function freshClonedMuParamId(): number {
   nextClonedMuParamId -= 1;
   return nextClonedMuParamId;
 }
@@ -395,7 +413,7 @@ function tyToITy(t: Ty): ITy {
   }
 }
 
-function deref(t: ITy): ITy {
+export function deref(t: ITy): ITy {
   let cur = t;
   while (cur.tag === 'uvar' && cur.link !== undefined) {
     cur = cur.link;
@@ -403,7 +421,7 @@ function deref(t: ITy): ITy {
   return cur;
 }
 
-function derefKey(k: IColKey): IColKey {
+export function derefKey(k: IColKey): IColKey {
   let cur = k;
   while (cur.tag === 'kuvar' && cur.link !== undefined) {
     cur = cur.link;
@@ -411,7 +429,7 @@ function derefKey(k: IColKey): IColKey {
   return cur;
 }
 
-function normalizeISchema(s: ISchema): ISchema {
+export function normalizeISchema(s: ISchema): ISchema {
   const entries: ISchemaEntry[] = s.entries.map((e) => ({
     key: derefKey(e.key),
     ty: e.ty,
@@ -1710,7 +1728,7 @@ function isPolySafeIExpr(ie: IExpr): boolean {
   }
 }
 
-interface PolyScheme {
+export interface PolyScheme {
   readonly binders: readonly IPolyBinder[];
   readonly bodyTy: ITy;
 }
@@ -1724,7 +1742,7 @@ interface LocalEntry {
   shadowedInFrame: boolean;
 }
 
-type GlobalValRef =
+export type GlobalValRef =
   | {
       readonly kind: 'def';
       readonly defIdx: number;
@@ -1740,7 +1758,7 @@ type GlobalValRef =
     }
   | { readonly kind: 'topref'; readonly defIdx: number; readonly elemTy: ITy; readonly mutable: boolean };
 
-interface AdtMethodInfo {
+export interface AdtMethodInfo {
   readonly name: string;
   readonly defIdx: number;
   readonly adtParamIds: readonly number[];
@@ -1749,7 +1767,7 @@ interface AdtMethodInfo {
   readonly retTy: ITy;
 }
 
-interface AdtMeta {
+export interface AdtMeta {
   readonly adtId: number;
   readonly name: string;
   readonly paramIds: readonly number[];
@@ -1769,11 +1787,11 @@ type TypeParamBinding =
   | { readonly kind: 'key'; readonly id: number; readonly name: string }
   | { readonly kind: 'row'; readonly id: number; readonly name: string };
 
-type TypeBinding =
+export type TypeBinding =
   | { readonly kind: 'alias'; readonly binders: readonly IPolyBinder[]; readonly body: ITy }
   | { readonly kind: 'adt'; readonly adtId: number };
 
-interface ModuleExports {
+export interface ModuleExports {
   readonly values: Map<string, GlobalValRef>;
   readonly types: Map<string, TypeBinding>;
   readonly adts: Map<string, number>;
@@ -1970,6 +1988,9 @@ export interface InferOptions {
   readonly projectDir?: string;
   readonly compiledDir?: string;
   readonly compiledReadOnlyDirs?: readonly string[];
+  readonly moduleStore?: StaticModuleStore;
+  readonly storeStats?: ModuleStoreStats;
+  readonly rawSource?: string;
   readonly noPrelude?: boolean;
   readonly resources?: Readonly<Record<string, string>>;
   readonly csvResources?: Readonly<Record<string, string>>;
@@ -4156,10 +4177,22 @@ function inferProgramWithSessionAttempt(
   const compilingUserSet = new Set<string>();
   const visitedSessionKeys = new Set<string>();
   const activeDepCollectors: Set<string>[] = [];
+  const activeStore: StaticModuleStore | undefined =
+    opts?.moduleStore ?? createDiskModuleStore(opts?.compiledDir, opts?.compiledReadOnlyDirs);
+  const activeStepCollectors: { steps: SerializedDepStep[]; enabled: boolean; pausedDepth: number }[] = [];
 
   function recordDepEdge(key: string): void {
     if (activeDepCollectors.length > 0) {
       activeDepCollectors[activeDepCollectors.length - 1].add(key);
+    }
+  }
+
+  function recordDepStep(step: SerializedDepStep): void {
+    if (activeStepCollectors.length > 0) {
+      const top = activeStepCollectors[activeStepCollectors.length - 1];
+      if (top.enabled && top.pausedDepth === 0) {
+        top.steps.push(step);
+      }
     }
   }
 
@@ -4172,11 +4205,23 @@ function inferProgramWithSessionAttempt(
         compiledTroveModules.set(key.slice('trove:'.length), cm.exports);
       } else if (key.startsWith('trove-js:')) {
         compiledJsTroveModules.set(key.slice('trove-js:'.length), cm.exports);
+      } else if (key.startsWith('user:')) {
+        compiledUserModules.set(key.slice('user:'.length), cm.exports);
       }
       for (const dk of cm.depKeys) {
         markSessionVisited(dk);
       }
     }
+  }
+
+  function getLoadedTroveWithDep(modName: string): ModuleExports | undefined {
+    const hit = compiledTroveModules.get(modName);
+    if (hit !== undefined && !compilingTroveSet.has(modName)) {
+      const sk = `trove:${modName}`;
+      recordDepEdge(sk);
+      markSessionVisited(sk);
+    }
+    return hit;
   }
 
   let funOrMethodNesting = 0;
@@ -4186,6 +4231,37 @@ function inferProgramWithSessionAttempt(
   let currentModuleRunChecks = checksOpt !== 'none' && opts?.checkMode !== false;
   let currentCheckBlockName: string | undefined = undefined;
   let checkLogTopLetId: number | undefined = undefined;
+
+  function hydrateLoadedModuleIntoElaborator(loadedCm: SessionCachedModule): void {
+    if (loadedCm.maxSkolemId >= nextSkolemId) {
+      nextSkolemId = loadedCm.maxSkolemId + 1;
+    }
+    for (const am of loadedCm.adtMetas) {
+      adts.push(am);
+    }
+    for (const sig of loadedCm.slotSigs) {
+      pendingDefs.push({
+        slotKind: 'imported',
+        name: sig.name,
+        binders: sig.binders,
+        closedTy: sig.closedTy,
+        scheme: sig.scheme,
+      });
+    }
+    session.push(loadedCm);
+    visitedSessionKeys.add(loadedCm.key);
+  }
+
+  function collectDepIfacePairs(depKeys: ReadonlySet<string>): [string, string][] {
+    const sorted = Array.from(depKeys).sort();
+    return sorted.map((dk) => {
+      const depCm = session.get(dk);
+      if (!depCm) {
+        throw new Error(`Missing dependency '${dk}' in session while computing module key`);
+      }
+      return [dk, ensureModuleSymbolsAndHash(session, depCm).ifaceHash];
+    });
+  }
 
   for (const cm of session.modules) {
     if (cm.maxSkolemId >= nextSkolemId) {
@@ -4202,9 +4278,6 @@ function inferProgramWithSessionAttempt(
         closedTy: sig.closedTy,
         scheme: sig.scheme,
       });
-    }
-    if (cm.checkLogDefIdx !== undefined && checkLogTopLetId === undefined) {
-      checkLogTopLetId = cm.checkLogDefIdx;
     }
   }
 
@@ -7951,7 +8024,7 @@ function inferProgramWithSessionAttempt(
     loc: Loc,
     slushKeepEntries?: boolean
   ): IExpr {
-    const errMod = compiledTroveModules.get('error');
+    const errMod = getLoadedTroveWithDep('error');
     const colMismatchRef = errMod?.values.get('col-length-mismatch');
     const raiseRtErrRef = errMod?.values.get('raise-runtime-error');
     const rtErrAdtId = errMod?.adts.get('RuntimeError');
@@ -10985,7 +11058,7 @@ function inferProgramWithSessionAttempt(
         const elemTy = deref(dObj.args[0].ty);
         const helperName = elemTy.tag === 'num' ? 'sort-nums' : (elemTy.tag === 'str' || elemTy.tag === 'sing_str') ? 'sort-strs' : undefined;
         if (helperName !== undefined) {
-          const listsMod = compiledTroveModules.get('lists');
+          const listsMod = getLoadedTroveWithDep('lists');
           const sortRef = listsMod?.values.get(helperName);
           if (sortRef && sortRef.kind === 'def') {
             const targetListTy = makeAdtITy(dObj.adtId, [elemTy.tag === 'num' ? ityNum : ityStr]);
@@ -11036,7 +11109,7 @@ function inferProgramWithSessionAttempt(
       }
 
       if (meta.name === 'Array' && field === 'sort-nums' && dObj.args.length === 1) {
-        const arraysMod = compiledTroveModules.get('arrays');
+        const arraysMod = getLoadedTroveWithDep('arrays');
         const troveArrType = arraysMod?.types.get('Array');
         const sortRef = arraysMod?.values.get('array-sort-nums');
         if (
@@ -18076,44 +18149,52 @@ function inferProgramWithSessionAttempt(
     impType: A.ImportType,
     loc: Loc
   ): { readonly mod: ModuleExports | 'global'; readonly modKey: string } {
-    if (A.isSSpecialImport(impType) && impType.kind === 'repl') {
-      if (impType.args.length !== 1) {
-        throw new StaticCompileError('module-load-error', 'repl(...) import expects 1 argument', loc);
+    recordDepStep({ step: 'import', spec: serializeImportType(impType) });
+    const topCollector =
+      activeStepCollectors.length > 0 ? activeStepCollectors[activeStepCollectors.length - 1] : undefined;
+    if (topCollector) topCollector.pausedDepth++;
+    try {
+      if (A.isSSpecialImport(impType) && impType.kind === 'repl') {
+        if (impType.args.length !== 1) {
+          throw new StaticCompileError('module-load-error', 'repl(...) import expects 1 argument', loc);
+        }
+        const replKey = impType.args[0];
+        const replMod = opts?.replTurn?.replModules?.get(replKey) as ModuleExports | undefined;
+        if (!replMod) {
+          throw new StaticCompileError('module-load-error', `Unknown REPL module '${replKey}'`, loc);
+        }
+        return { mod: replMod, modKey: `repl:${replKey}` };
       }
-      const replKey = impType.args[0];
-      const replMod = opts?.replTurn?.replModules?.get(replKey) as ModuleExports | undefined;
-      if (!replMod) {
-        throw new StaticCompileError('module-load-error', `Unknown REPL module '${replKey}'`, loc);
+      const resolved = resolveModuleImport(impType, currentModuleBaseDir, resolverOptsForCurrentModule(), loc);
+      if (resolved.kind === 'global') {
+        return { mod: 'global', modKey: 'builtin://global' };
       }
-      return { mod: replMod, modKey: `repl:${replKey}` };
-    }
-    const resolved = resolveModuleImport(impType, currentModuleBaseDir, resolverOptsForCurrentModule(), loc);
-    if (resolved.kind === 'global') {
-      return { mod: 'global', modKey: 'builtin://global' };
-    }
-    if (resolved.kind === 'trove') {
-      return { mod: compileTroveModule(resolved.modName, loc), modKey: `builtin://${resolved.modName}` };
-    }
-    if (resolved.kind === 'resource-csv') {
-      throw new StaticCompileError('module-load-error', 'CSV resource cannot be used in this module position', loc);
-    }
-    if (resolved.kind === 'js-file') {
+      if (resolved.kind === 'trove') {
+        return { mod: compileTroveModule(resolved.modName, loc), modKey: `builtin://${resolved.modName}` };
+      }
+      if (resolved.kind === 'resource-csv') {
+        throw new StaticCompileError('module-load-error', 'CSV resource cannot be used in this module position', loc);
+      }
+      if (resolved.kind === 'js-file') {
+        return {
+          mod: compileJsFileModule(
+            resolved.canonicalKey,
+            resolved.uri,
+            resolved.baseDir,
+            resolved.source,
+            resolved.builtinJsName,
+            loc
+          ),
+          modKey: resolved.canonicalKey,
+        };
+      }
       return {
-        mod: compileJsFileModule(
-          resolved.canonicalKey,
-          resolved.uri,
-          resolved.baseDir,
-          resolved.source,
-          resolved.builtinJsName,
-          loc
-        ),
+        mod: compileUserModule(resolved.canonicalKey, resolved.uri, resolved.baseDir, resolved.source, loc),
         modKey: resolved.canonicalKey,
       };
+    } finally {
+      if (topCollector) topCollector.pausedDepth--;
     }
-    return {
-      mod: compileUserModule(resolved.canonicalKey, resolved.uri, resolved.baseDir, resolved.source, loc),
-      modKey: resolved.canonicalKey,
-    };
   }
 
   function lookupNestedModulePath(scope: ScopeEnv, pathNames: readonly A.Name[], loc: Loc): ModuleExports {
@@ -18277,6 +18358,54 @@ function inferProgramWithSessionAttempt(
     };
   }
 
+  function resolveCsvResourceText(
+    isUrl: boolean,
+    args: readonly string[],
+    modUri: string | undefined,
+    loc: Loc
+  ): { readonly targetUri: string; readonly csvText: string } {
+    const resMap = opts?.resources ?? opts?.csvResources;
+    const urlMode: UrlFileMode = opts?.urlFileMode ?? 'local-if-present';
+    const effBaseDir = currentModuleBaseDir ?? opts?.baseDir;
+    if (isUrl) {
+      const targetUri = args[0];
+      const csvText = fetchCsvSourceSync(targetUri, resMap, loc, urlMode, effBaseDir, opts?.onResolvedLocalPath);
+      return { targetUri, csvText };
+    }
+    const joinedKey = `${args[0].replace(/\/+$/, '')}/${args[1]}`;
+    const resolvedPath = resolveCsvFileTarget(args[0], args[1], modUri ?? opts?.uri, effBaseDir);
+    if (resMap && Object.prototype.hasOwnProperty.call(resMap, joinedKey)) {
+      return { targetUri: joinedKey, csvText: resMap[joinedKey] };
+    }
+    if (resMap && Object.prototype.hasOwnProperty.call(resMap, args[1])) {
+      return { targetUri: args[1], csvText: resMap[args[1]] };
+    }
+    const csvText = fetchCsvSourceSync(resolvedPath, resMap, loc, urlMode, effBaseDir, opts?.onResolvedLocalPath);
+    return { targetUri: resolvedPath, csvText };
+  }
+
+  function replaySerializedDepSteps(
+    depSteps: readonly SerializedDepStep[],
+    modUri: string | undefined,
+    loc: Loc
+  ): string[] {
+    const csvDigests: string[] = [];
+    for (const st of depSteps) {
+      if (st.step === 'trove') {
+        compileTroveModule(st.modName, loc);
+      } else if (st.step === 'import') {
+        const { mod: m } = resolveAndCompileModule(deserializeImportType(st.spec, loc), loc);
+        if (m === 'global') {
+          tryWarmTrove('prelude', loc);
+        }
+      } else if (st.step === 'csv-resource') {
+        const { csvText } = resolveCsvResourceText(st.isUrl, st.args, modUri, loc);
+        csvDigests.push(sha256Hex(csvText));
+      }
+    }
+    return csvDigests;
+  }
+
   function processResourceCsvImport(
     loc: Loc,
     specImp: A.SSpecialImport,
@@ -18284,7 +18413,6 @@ function inferProgramWithSessionAttempt(
     scope: ScopeEnv,
     localExports?: ModuleExports
   ): void {
-    const resMap = opts?.resources ?? opts?.csvResources;
     const isUrl = specImp.kind === 'resource-csv-url';
     const rawOptsJson = isUrl ? specImp.args[1] : specImp.args[2];
     let resOpts: ResourceCsvOptions = {};
@@ -18295,27 +18423,7 @@ function inferProgramWithSessionAttempt(
         throw new StaticCompileError('malformed-resource', 'Invalid resource options JSON', loc);
       }
     }
-    let targetUri: string;
-    let csvText: string;
-    const urlMode: UrlFileMode = opts?.urlFileMode ?? 'local-if-present';
-    const effBaseDir = currentModuleBaseDir ?? opts?.baseDir;
-    if (isUrl) {
-      targetUri = specImp.args[0];
-      csvText = fetchCsvSourceSync(targetUri, resMap, loc, urlMode, effBaseDir, opts?.onResolvedLocalPath);
-    } else {
-      const joinedKey = `${specImp.args[0].replace(/\/+$/, '')}/${specImp.args[1]}`;
-      const resolvedPath = resolveCsvFileTarget(specImp.args[0], specImp.args[1], opts?.uri, effBaseDir);
-      if (resMap && Object.prototype.hasOwnProperty.call(resMap, joinedKey)) {
-        targetUri = joinedKey;
-        csvText = resMap[joinedKey];
-      } else if (resMap && Object.prototype.hasOwnProperty.call(resMap, specImp.args[1])) {
-        targetUri = specImp.args[1];
-        csvText = resMap[specImp.args[1]];
-      } else {
-        targetUri = resolvedPath;
-        csvText = fetchCsvSourceSync(targetUri, resMap, loc, urlMode, effBaseDir, opts?.onResolvedLocalPath);
-      }
-    }
+    const { targetUri, csvText } = resolveCsvResourceText(isUrl, specImp.args, undefined, loc);
     const loaded = loadCsvResourceFromText(targetUri, csvText, resOpts, loc);
 
     const anyOptional = loaded.colSpecs.some((cs) => Boolean(cs.optional));
@@ -19391,7 +19499,7 @@ function inferProgramWithSessionAttempt(
   }
 
   function tryWarmTrove(nm: string, loc: Loc): void {
-    if (!compiledTroveModules.has(nm) && !compilingTroveSet.has(nm)) {
+    if (!compilingTroveSet.has(nm)) {
       compileTroveModule(nm, loc);
     }
   }
@@ -19509,6 +19617,11 @@ function inferProgramWithSessionAttempt(
           A.isSSpecialImport(imp.file) &&
           (imp.file.kind === 'resource-csv-url' || imp.file.kind === 'resource-csv-file')
         ) {
+          recordDepStep({
+            step: 'csv-resource',
+            isUrl: imp.file.kind === 'resource-csv-url',
+            args: imp.file.args.slice(),
+          });
           tryWarmTrove('option', imp.l);
           tryWarmTrove('lists', imp.l);
           tryWarmTrove('data-source', imp.l);
@@ -19765,11 +19878,14 @@ function inferProgramWithSessionAttempt(
         currentModuleBaseDir = modBaseDir;
         try {
           const ds = cachedMod.depSpecs;
+          const hdrSteps = (cachedMod as any).hdrDepSteps as readonly SerializedDepStep[] | undefined;
           if (ds !== undefined) {
             if (ds.useSpec !== undefined && !A.isSConstImport(ds.useSpec)) {
               resolveAndCompileModule(ds.useSpec, ds.loc);
             }
             precompileImportDeps(ds.imports, ds.loc);
+          } else if (hdrSteps !== undefined) {
+            replaySerializedDepSteps(hdrSteps, uri, errLoc);
           }
         } finally {
           currentModuleBaseDir = prevBaseDirQ;
@@ -19785,15 +19901,61 @@ function inferProgramWithSessionAttempt(
 
     compilingUserSet.add(canonicalKey);
     const myDeps = new Set<string>();
+    const myStepCollector = { steps: [] as SerializedDepStep[], enabled: true, pausedDepth: 0 };
     activeDepCollectors.push(myDeps);
+    activeStepCollectors.push(myStepCollector);
     const prevBaseDir = currentModuleBaseDir;
     const prevRunChecks = currentModuleRunChecks;
     const prevContextName = contextName;
+    const savedCheckLogId = checkLogTopLetId;
     currentModuleBaseDir = modBaseDir;
     currentModuleRunChecks = modRunChecks;
+    checkLogTopLetId = undefined;
+
+    const userNormOptsJson = JSON.stringify({
+      kind: 'user-arr',
+      runChecks: modRunChecks,
+      allowShadow: Boolean(opts?.allowShadow),
+      noPrelude: Boolean(opts?.noPrelude),
+      urlFileMode: opts?.urlFileMode ?? 'local-if-present',
+    });
+    const userSrcKey = activeStore
+      ? computeModuleSourceKey(activeStore, sessionKey, source, userNormOptsJson)
+      : undefined;
 
     let finalExports: ModuleExports;
     try {
+      if (activeStore && userSrcKey !== undefined) {
+        const hdr = tryLoadModuleHeaderFromStore(activeStore, sessionKey, userSrcKey, opts?.storeStats);
+        if (hdr !== undefined) {
+          myStepCollector.enabled = false;
+          const csvDigests = replaySerializedDepSteps(hdr.depSteps, uri, errLoc);
+          const depIfacePairs = collectDepIfacePairs(myDeps);
+          const modKey = computeModuleBuildKey(userSrcKey, depIfacePairs, csvDigests);
+          const loadedCm = tryLoadModuleFromStore(
+            activeStore,
+            session,
+            sessionKey,
+            uri,
+            curHash,
+            modKey,
+            pendingDefs.length,
+            adts.length,
+            nextSkolemId,
+            opts?.storeStats
+          );
+          if (loadedCm !== undefined) {
+            (loadedCm as any).hdrDepSteps = hdr.depSteps;
+            hydrateLoadedModuleIntoElaborator(loadedCm);
+            compiledUserModules.set(canonicalKey, loadedCm.exports);
+            return loadedCm.exports;
+          }
+          myDeps.clear();
+          myStepCollector.steps.length = 0;
+          myStepCollector.enabled = true;
+        }
+      }
+
       const modProg = staticSurfaceParse(source, uri);
       checkStaticModeGate(modProg, true, false);
       if (!opts?.skipWellFormed) {
@@ -19816,11 +19978,11 @@ function inferProgramWithSessionAttempt(
       contextName = populateDefaultContextScope(modScope, modUseSpec, modProg.l);
       precompileImportDeps(modProg.imports, modProg.l);
       const hasChecks = scanAndWarmAstPredeps(modProg, currentModuleRunChecks, modProg.l);
+      myStepCollector.enabled = false;
 
       const startSessionCount = session.modules.length;
       const modBaseAdts = adts.length;
       const modBaseDefs = pendingDefs.length;
-      const prevCheckLogId = checkLogTopLetId;
 
       if (currentModuleRunChecks && hasChecks) {
         ensureCheckLogRef();
@@ -19832,7 +19994,17 @@ function inferProgramWithSessionAttempt(
         contextName,
         modIsEss2020
       );
+      const freshCsvDigests: string[] = [];
       for (const imp of modProg.imports) {
+        if (
+          activeStore &&
+          A.isSImport(imp) &&
+          A.isSSpecialImport(imp.file) &&
+          (imp.file.kind === 'resource-csv-url' || imp.file.kind === 'resource-csv-file')
+        ) {
+          const { csvText } = resolveCsvResourceText(imp.file.kind === 'resource-csv-url', imp.file.args, uri, imp.l);
+          freshCsvDigests.push(sha256Hex(csvText));
+        }
         processImportStmt(imp, modScope, undefined, modValOrigins, modModOrigins, enforceModShadow);
       }
       if (enforceModShadow) {
@@ -19863,7 +20035,7 @@ function inferProgramWithSessionAttempt(
       }
 
       const unit = finalizeModuleUnit(uri, modBaseAdts, modBaseDefs, modBodyIr, modBodyTy, false, modProg.l);
-      session.push({
+      const newCm: SessionCachedModule = {
         key: sessionKey,
         contentHash: curHash,
         unit,
@@ -19872,20 +20044,31 @@ function inferProgramWithSessionAttempt(
         slotSigs: extractSessionSlotSigs(modBaseDefs),
         maxSkolemId: nextSkolemId,
         depKeys: Array.from(myDeps),
-        checkLogDefIdx: checkLogTopLetId !== prevCheckLogId ? checkLogTopLetId : undefined,
+        checkLogDefIdx: checkLogTopLetId,
         depSpecs: {
           useSpec: modUseSpec,
           imports: modProg.imports,
           loc: modProg.l,
         },
         wasmRegistered: false,
-      });
+      };
+      (newCm as any).hasCheckLog = checkLogTopLetId !== undefined;
+      session.push(newCm);
       visitedSessionKeys.add(sessionKey);
+      ensureModuleSymbolsAndHash(session, newCm);
+      if (activeStore && userSrcKey !== undefined) {
+        const depIfacePairs = collectDepIfacePairs(myDeps);
+        const modKey = computeModuleBuildKey(userSrcKey, depIfacePairs, freshCsvDigests);
+        saveModuleHeaderToStore(activeStore, sessionKey, userSrcKey, myStepCollector.steps);
+        saveModuleToStore(activeStore, session, newCm, modKey, opts?.storeStats);
+      }
     } finally {
+      activeStepCollectors.pop();
       activeDepCollectors.pop();
       currentModuleBaseDir = prevBaseDir;
       currentModuleRunChecks = prevRunChecks;
       contextName = prevContextName;
+      checkLogTopLetId = savedCheckLogId;
       compilingUserSet.delete(canonicalKey);
     }
 
@@ -19928,6 +20111,7 @@ function inferProgramWithSessionAttempt(
     const cachedMod = session.get(sessionKey);
     if (cachedMod !== undefined) {
       if (cachedMod.contentHash === curHash) {
+        const hdrSteps = (cachedMod as any).hdrDepSteps as readonly SerializedDepStep[] | undefined;
         if (!isBuiltinJs && cachedMod.jsDepSpecs !== undefined) {
           const prevBaseDirQ = currentModuleBaseDir;
           currentModuleBaseDir = modBaseDir;
@@ -19935,6 +20119,14 @@ function inferProgramWithSessionAttempt(
             for (const depSpec of cachedMod.jsDepSpecs) {
               resolveAndCompileModule(depSpec, errLoc);
             }
+          } finally {
+            currentModuleBaseDir = prevBaseDirQ;
+          }
+        } else if (!isBuiltinJs && hdrSteps !== undefined) {
+          const prevBaseDirQ = currentModuleBaseDir;
+          currentModuleBaseDir = modBaseDir;
+          try {
+            replaySerializedDepSteps(hdrSteps, uri, errLoc);
           } finally {
             currentModuleBaseDir = prevBaseDirQ;
           }
@@ -19958,14 +20150,57 @@ function inferProgramWithSessionAttempt(
       compilingUserSet.add(canonicalKey);
     }
     const myDeps = new Set<string>();
+    const myStepCollector = { steps: [] as SerializedDepStep[], enabled: true, pausedDepth: 0 };
     activeDepCollectors.push(myDeps);
+    activeStepCollectors.push(myStepCollector);
     const prevBaseDir = currentModuleBaseDir;
     const prevRunChecks = currentModuleRunChecks;
     currentModuleBaseDir = modBaseDir;
     currentModuleRunChecks = false;
 
+    const jsNormOptsJson = JSON.stringify({
+      kind: isBuiltinJs ? 'trove-js' : 'user-js',
+      name: isBuiltinJs ? builtinJsName : undefined,
+      urlFileMode: isBuiltinJs ? undefined : opts?.urlFileMode ?? 'local-if-present',
+    });
+    const jsSrcKey = activeStore ? computeModuleSourceKey(activeStore, sessionKey, source, jsNormOptsJson) : undefined;
+
     let finalExports: ModuleExports;
     try {
+      if (activeStore && jsSrcKey !== undefined) {
+        const hdr = tryLoadModuleHeaderFromStore(activeStore, sessionKey, jsSrcKey, opts?.storeStats);
+        if (hdr !== undefined) {
+          myStepCollector.enabled = false;
+          replaySerializedDepSteps(hdr.depSteps, uri, errLoc);
+          const depIfacePairs = collectDepIfacePairs(myDeps);
+          const modKey = computeModuleBuildKey(jsSrcKey, depIfacePairs);
+          const loadedCm = tryLoadModuleFromStore(
+            activeStore,
+            session,
+            sessionKey,
+            uri,
+            curHash,
+            modKey,
+            pendingDefs.length,
+            adts.length,
+            nextSkolemId,
+            opts?.storeStats
+          );
+          if (loadedCm !== undefined) {
+            (loadedCm as any).hdrDepSteps = hdr.depSteps;
+            hydrateLoadedModuleIntoElaborator(loadedCm);
+            if (isBuiltinJs) {
+              compiledJsTroveModules.set(builtinJsName, loadedCm.exports);
+            } else {
+              compiledUserModules.set(canonicalKey, loadedCm.exports);
+            }
+            return loadedCm.exports;
+          }
+          myDeps.clear();
+          myStepCollector.steps.length = 0;
+          myStepCollector.enabled = true;
+        }
+      }
       const desc = loadJsModuleDescriptor(source, uri, errLoc);
       const jsDepSpecs: A.ImportType[] = [];
       const reqModules = new Map<string, ModuleExports>();
@@ -20002,6 +20237,7 @@ function inferProgramWithSessionAttempt(
       compileTroveModule('lists', errLoc);
       compileTroveModule('option', errLoc);
       compileTroveModule('either', errLoc);
+      myStepCollector.enabled = false;
       for (const [rk, rm] of reqModules) {
         pyretAnnScope.modules.set(rk, rm);
       }
@@ -20572,7 +20808,7 @@ function inferProgramWithSessionAttempt(
           exports: jsExportSlots,
         },
       };
-      session.push({
+      const newJsCm: SessionCachedModule = {
         key: sessionKey,
         contentHash: curHash,
         unit,
@@ -20583,9 +20819,18 @@ function inferProgramWithSessionAttempt(
         depKeys: Array.from(myDeps),
         jsDepSpecs,
         wasmRegistered: false,
-      });
+      };
+      session.push(newJsCm);
       visitedSessionKeys.add(sessionKey);
+      ensureModuleSymbolsAndHash(session, newJsCm);
+      if (activeStore && jsSrcKey !== undefined) {
+        const depIfacePairs = collectDepIfacePairs(myDeps);
+        const modKey = computeModuleBuildKey(jsSrcKey, depIfacePairs);
+        saveModuleHeaderToStore(activeStore, sessionKey, jsSrcKey, myStepCollector.steps);
+        saveModuleToStore(activeStore, session, newJsCm, modKey, opts?.storeStats);
+      }
     } finally {
+      activeStepCollectors.pop();
       activeDepCollectors.pop();
       currentModuleBaseDir = prevBaseDir;
       currentModuleRunChecks = prevRunChecks;
@@ -20609,6 +20854,7 @@ function inferProgramWithSessionAttempt(
       throw new StaticTypeError(`Unknown module '${modName}'`, errLoc);
     }
     const sessionKey = `trove:${modName}`;
+    recordDepStep({ step: 'trove', modName });
     recordDepEdge(sessionKey);
     const existing = compiledTroveModules.get(modName);
     if (existing !== undefined) {
@@ -20626,15 +20872,57 @@ function inferProgramWithSessionAttempt(
     }
     compilingTroveSet.add(modName);
     const myDeps = new Set<string>();
+    const myStepCollector = { steps: [] as SerializedDepStep[], enabled: true, pausedDepth: 0 };
     activeDepCollectors.push(myDeps);
+    activeStepCollectors.push(myStepCollector);
     const prevBaseDir = currentModuleBaseDir;
     const prevRunChecks = currentModuleRunChecks;
     const prevContextName = contextName;
+    const savedCheckLogId = checkLogTopLetId;
     currentModuleBaseDir = 'builtin-trove://';
     currentModuleRunChecks = false;
     contextName = 'static-pyret';
+    checkLogTopLetId = undefined;
+
+    const rawSrc = getStaticTroveSource(modName) ?? '';
+    const curTroveHash = fastContentHash(rawSrc);
+    const troveSrcKey = activeStore
+      ? computeModuleSourceKey(activeStore, sessionKey, rawSrc, JSON.stringify({ kind: 'trove', modName }))
+      : undefined;
+
     let modExports: ModuleExports;
     try {
+      if (activeStore && troveSrcKey !== undefined) {
+        const hdr = tryLoadModuleHeaderFromStore(activeStore, sessionKey, troveSrcKey, opts?.storeStats);
+        if (hdr !== undefined) {
+          myStepCollector.enabled = false;
+          replaySerializedDepSteps(hdr.depSteps, `builtin://${modName}`, errLoc);
+          const depIfacePairs = collectDepIfacePairs(myDeps);
+          const modKey = computeModuleBuildKey(troveSrcKey, depIfacePairs);
+          const loadedCm = tryLoadModuleFromStore(
+            activeStore,
+            session,
+            sessionKey,
+            `builtin://${modName}`,
+            curTroveHash,
+            modKey,
+            pendingDefs.length,
+            adts.length,
+            nextSkolemId,
+            opts?.storeStats
+          );
+          if (loadedCm !== undefined) {
+            (loadedCm as any).hdrDepSteps = hdr.depSteps;
+            hydrateLoadedModuleIntoElaborator(loadedCm);
+            compiledTroveModules.set(modName, loadedCm.exports);
+            return loadedCm.exports;
+          }
+          myDeps.clear();
+          myStepCollector.steps.length = 0;
+          myStepCollector.enabled = true;
+        }
+      }
+
       const modProg = getParsedTroveProgram(modName);
       const modScope: ScopeEnv = {
         values: new Map(),
@@ -20651,6 +20939,7 @@ function inferProgramWithSessionAttempt(
 
       precompileImportDeps(modProg.imports, modProg.l);
       scanAndWarmAstPredeps(modProg, false, modProg.l);
+      myStepCollector.enabled = false;
 
       const startSessionCount = session.modules.length;
       const modBaseAdts = adts.length;
@@ -20690,10 +20979,9 @@ function inferProgramWithSessionAttempt(
         false,
         modProg.l
       );
-      const rawSrc = getStaticTroveSource(modName) ?? '';
-      session.push({
+      const newTroveCm: SessionCachedModule = {
         key: sessionKey,
-        contentHash: fastContentHash(rawSrc),
+        contentHash: curTroveHash,
         unit,
         exports: modExports,
         adtMetas: adts.slice(modBaseAdts),
@@ -20701,13 +20989,23 @@ function inferProgramWithSessionAttempt(
         maxSkolemId: nextSkolemId,
         depKeys: Array.from(myDeps),
         wasmRegistered: false,
-      });
+      };
+      session.push(newTroveCm);
       visitedSessionKeys.add(sessionKey);
+      ensureModuleSymbolsAndHash(session, newTroveCm);
+      if (activeStore && troveSrcKey !== undefined) {
+        const depIfacePairs = collectDepIfacePairs(myDeps);
+        const modKey = computeModuleBuildKey(troveSrcKey, depIfacePairs);
+        saveModuleHeaderToStore(activeStore, sessionKey, troveSrcKey, myStepCollector.steps);
+        saveModuleToStore(activeStore, session, newTroveCm, modKey, opts?.storeStats);
+      }
     } finally {
+      activeStepCollectors.pop();
       activeDepCollectors.pop();
       currentModuleBaseDir = prevBaseDir;
       currentModuleRunChecks = prevRunChecks;
       contextName = prevContextName;
+      checkLogTopLetId = savedCheckLogId;
       compilingTroveSet.delete(modName);
     }
     compiledTroveModules.set(modName, modExports);
@@ -22692,6 +22990,67 @@ function inferProgramWithSessionAttempt(
   const leafBaseDefs = pendingDefs.length;
   const prevLeafCheckLogId = checkLogTopLetId;
 
+  const leafUri = opts?.uri ?? 'interactions';
+  let leafBuildKey: string | undefined = undefined;
+  if (activeStore && !opts?.replTurn && !opts?.queryTailType && typeof opts?.rawSource === 'string') {
+    const leafNormOpts = JSON.stringify({
+      kind: 'leaf',
+      uri: leafUri,
+      runChecks: currentModuleRunChecks,
+      checks: checksOpt,
+      allowShadow: Boolean(opts?.allowShadow),
+      noPrelude: Boolean(opts?.noPrelude),
+      emitTopLevelOutputs: Boolean(opts?.emitTopLevelOutputs),
+      urlFileMode: opts?.urlFileMode ?? 'local-if-present',
+    });
+    const leafSrcKey = computeModuleSourceKey(activeStore, 'leaf', opts.rawSource, leafNormOpts);
+    const leafDepPairs: [string, string][] = session.modules.map((cm) => [
+      cm.key,
+      ensureModuleSymbolsAndHash(session, cm).ifaceHash,
+    ]);
+    const leafCsvDigests: string[] = [];
+    for (const imp of program.imports) {
+      if (
+        A.isSImport(imp) &&
+        A.isSSpecialImport(imp.file) &&
+        (imp.file.kind === 'resource-csv-url' || imp.file.kind === 'resource-csv-file')
+      ) {
+        const { csvText } = resolveCsvResourceText(imp.file.kind === 'resource-csv-url', imp.file.args, leafUri, imp.l);
+        leafCsvDigests.push(sha256Hex(csvText));
+      }
+    }
+    leafBuildKey = computeModuleBuildKey(leafSrcKey, leafDepPairs, leafCsvDigests);
+    const cachedLeaf = tryLoadLeafFromStore(
+      activeStore,
+      session,
+      leafUri,
+      leafBuildKey,
+      leafBaseDefs,
+      leafBaseAdts
+    );
+    if (cachedLeaf !== undefined) {
+      const cachedDag: CoreModuleDAG = {
+        modules: session.modules.map((cm) => cm.unit),
+        leaf: cachedLeaf.unit,
+      };
+      const cachedCompatIr: LegacyCompatIr = {
+        modules: cachedDag.modules,
+        leaf: cachedDag.leaf,
+        main: cachedLeaf.unit.main!,
+        mainTy: cachedLeaf.unit.mainTy!,
+      };
+      const hasChk =
+        cachedLeaf.hasCheckLog ||
+        session.modules.some((m) => Boolean((m as any).hasCheckLog || m.checkLogDefIdx !== undefined));
+      return {
+        dag: cachedDag,
+        session,
+        program: cachedCompatIr,
+        hasCheckLog: hasChk,
+      };
+    }
+  }
+
   if (currentModuleRunChecks && mainHasChecks) {
     ensureCheckLogRef();
   }
@@ -24584,7 +24943,7 @@ function inferProgramWithSessionAttempt(
   }
 
   const leafUnit = finalizeModuleUnit(
-    opts?.uri ?? 'interactions',
+    leafUri,
     leafBaseAdts,
     leafBaseDefs,
     rawMainIExpr,
@@ -24592,6 +24951,16 @@ function inferProgramWithSessionAttempt(
     true,
     program.l
   );
+  if (activeStore && leafBuildKey !== undefined) {
+    saveLeafToStore(
+      activeStore,
+      session,
+      leafUri,
+      leafBuildKey,
+      leafUnit,
+      checkLogTopLetId !== prevLeafCheckLogId
+    );
+  }
 
   const dag: CoreModuleDAG = {
     modules: session.modules.map((cm) => cm.unit),
@@ -24685,13 +25054,18 @@ function inferProgramWithSessionAttempt(
       checkLogDefIdx: checkLogTopLetId !== prevLeafCheckLogId ? checkLogTopLetId : undefined,
       wasmRegistered: false,
     };
+    (replCacheEntry as any).hasCheckLog = checkLogTopLetId !== prevLeafCheckLogId;
   }
+
+  const anyHasCheckLog =
+    checkLogTopLetId !== undefined ||
+    session.modules.some((m) => Boolean((m as any).hasCheckLog || m.checkLogDefIdx !== undefined));
 
   return {
     dag,
     session,
     program: compatIr,
-    hasCheckLog: checkLogTopLetId !== undefined,
+    hasCheckLog: anyHasCheckLog,
     queriedTy,
     queriedTypeDef: queryState.typeDef,
     allAdts,
@@ -24703,7 +25077,7 @@ function inferProgramWithSessionAttempt(
 
 export function elaborateSourceWithMeta(src: string, opts?: InferOptions): InferResultMeta {
   const prog = parseStaticSurface(src, opts?.uri ?? 'interactions');
-  return inferProgramWithMeta(prog, opts);
+  return inferProgramWithMeta(prog, opts?.rawSource !== undefined ? opts : { ...opts, rawSource: src });
 }
 
 export function elaborateSource(src: string, opts?: InferOptions): LegacyCompatIr {

@@ -899,3 +899,14 @@ _internal-hooks :: Any = {
     interact-trace: interact-trace<Any>
   }
 }
+
+_ = block:
+  var rui-hk = {
+    "__pyret_reactor_ui__";
+    lam(r :: Reactor<Any>) -> Any: r._host-view() end;
+    interact<Any>
+  }
+  lam() block:
+    rui-hk := rui-hk
+  end
+end
