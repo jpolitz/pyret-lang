@@ -2044,7 +2044,8 @@ function bootStaticPyretCPO(deps) {
     }
     addInteractionChunk(code);
     promptCM.focus();
-    runRepartee(false);
+    scrollReplBottom();
+    runRepartee(false, { followBottom: true, focusPrompt: true });
   }
 
   const promptCM = window.CodeMirror(replPromptTarget, {
@@ -2602,6 +2603,17 @@ function bootStaticPyretCPO(deps) {
       return { ok: false, errors: ['Busy'] };
     }
 
+    const followBottom = Boolean(runOpts && runOpts.followBottom);
+    const focusPromptAtEnd = Boolean(runOpts && runOpts.focusPrompt);
+    const savedScrollTop = replContainerEl ? replContainerEl.scrollTop : 0;
+    const maybeScroll = () => {
+      if (followBottom) {
+        scrollReplBottom();
+      } else if (replContainerEl) {
+        replContainerEl.scrollTop = savedScrollTop;
+      }
+    };
+
     const defsCM = getDefinitionsCM();
     defsChunk.cm = defsCM;
     const curDefsSrc = defsCM ? defsCM.getValue() : (runOpts && typeof runOpts.overrideDefsSrc === 'string' ? runOpts.overrideDefsSrc : '');
@@ -2732,7 +2744,7 @@ function bootStaticPyretCPO(deps) {
             wrap.appendChild(pre);
             chunkModel.resultEl.appendChild(wrap);
           }
-          scrollReplBottom();
+          maybeScroll();
         },
         onTopOutput: (desc, idx, rtInst, val) => {
           if (myRunId !== activeRunId || !rtInst) return;
@@ -2746,7 +2758,7 @@ function bootStaticPyretCPO(deps) {
           const p = renderValueOutputSpan(rtInst, val).then((valSpan) => {
             if (myRunId !== activeRunId) return;
             slot.appendChild(valSpan);
-            scrollReplBottom();
+            maybeScroll();
           });
           st.chain = st.chain.then(() => p).catch(() => {});
           return p;
@@ -2762,7 +2774,7 @@ function bootStaticPyretCPO(deps) {
           const p = renderValueOutputSpan(rtInst, val).then((valSpan) => {
             if (myRunId !== activeRunId) return;
             slot.appendChild(valSpan);
-            scrollReplBottom();
+            maybeScroll();
           });
           st.chain = st.chain.then(() => p).catch(() => {});
           return p;
@@ -2777,7 +2789,7 @@ function bootStaticPyretCPO(deps) {
           const p = renderSpyBlockDOM(rtInst, spyMsg, items).then((spyDom) => {
             if (myRunId !== activeRunId) return;
             if (slot.parentNode) slot.parentNode.replaceChild(spyDom, slot);
-            scrollReplBottom();
+            maybeScroll();
           });
           st.chain = st.chain.then(() => p).catch(() => {});
           return p;
@@ -2869,7 +2881,7 @@ function bootStaticPyretCPO(deps) {
           const errOut = { ok: false, errors: [msg] };
           chunkModel.lastOutcome = errOut;
           lastExecutedOutcome = errOut;
-          scrollReplBottom();
+          maybeScroll();
           continue;
         }
 
@@ -2950,7 +2962,7 @@ function bootStaticPyretCPO(deps) {
           const okOut = { ok: true, checkSummary: entry.checkSummary };
           chunkModel.lastOutcome = okOut;
           lastExecutedOutcome = okOut;
-          scrollReplBottom();
+          maybeScroll();
         }
       }
 
@@ -2972,7 +2984,12 @@ function bootStaticPyretCPO(deps) {
       if (myRunId === activeRunId) {
         setRunningUI(false);
         promptCM.refresh();
-        promptCM.focus();
+        if (focusPromptAtEnd) {
+          promptCM.focus();
+          scrollReplBottom();
+        } else if (replContainerEl) {
+          replContainerEl.scrollTop = savedScrollTop;
+        }
       }
     }
   }
