@@ -1,4 +1,12 @@
-import { CanonicalOutcome, CanonicalValue, CoreModuleDAG, CoreModuleUnit, CoreProgram } from './ir';
+import {
+  AdtDecl,
+  CanonicalOutcome,
+  CanonicalValue,
+  CoreModuleDAG,
+  CoreModuleUnit,
+  CoreProgram,
+  Ty,
+} from './ir';
 import {
   bitsToFloat,
   decodeCheckResponse,
@@ -11,6 +19,7 @@ import {
   encodeEvalLeafRequest,
   encodeEvalRequest,
   encodeRegisterModuleRequest,
+  encodeRegisterModuleSigRequest,
   encodeResetModulesRequest,
   encodeTruncateModulesRequest,
 } from './wire';
@@ -153,6 +162,20 @@ export function registerModuleWasm(
 ): { ok: true; index: number } | { ok: false; error: string } {
   wasmModuleMutationEpoch++;
   return decodeRegisterModuleResponse(callLeanWasmRaw(encodeRegisterModuleRequest(mod), inst));
+}
+
+export function registerModuleSigWasm(
+  name: string,
+  baseAdts: number,
+  baseDefs: number,
+  adts: readonly AdtDecl[],
+  slotTys: readonly Ty[],
+  inst?: WasmCheckerInstance
+): { ok: true; index: number } | { ok: false; error: string } {
+  wasmModuleMutationEpoch++;
+  return decodeRegisterModuleResponse(
+    callLeanWasmRaw(encodeRegisterModuleSigRequest(name, baseAdts, baseDefs, adts, slotTys), inst)
+  );
 }
 
 export function checkLeafWasm(leaf: CoreModuleUnit, inst?: WasmCheckerInstance): { ok: true } | { ok: false; error: string } {

@@ -514,6 +514,18 @@ def checkModuleInEnv (Δ : Adts) (D_sig : Defs) (m : ModuleUnit) : Except String
     else .error "ill-formed module adts"
   else .error "module base offset mismatch"
 
+def checkModuleSigInEnv (Δ : Adts) (D_sig : Defs) (baseAdts baseDefs : Nat)
+    (adts : List AdtDecl) (slotTys : List Ty) : Except String (Adts × Defs) :=
+  if baseAdts == Δ.length && baseDefs == D_sig.length then
+    let Δ' := Δ ++ adts
+    if checkWfAdts Δ' then
+      if slotTys.all (fun ty => freeFrom 0 0 0 ty && WfTy Δ' 0 [] [] ty) then
+        let stubDefs := slotTys.map (fun ty => ({ ty := ty, body := .lit .nothing } : DefEntry))
+        .ok (Δ', D_sig ++ stubDefs)
+      else .error "ill-formed module signature slot type"
+    else .error "ill-formed module signature adts"
+  else .error "module signature base offset mismatch"
+
 def checkModuleList (Δ : Adts) (D_sig : Defs) : List ModuleUnit → Except String (Adts × Defs)
   | [] => .ok (Δ, D_sig)
   | m :: ms => do

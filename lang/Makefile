@@ -819,6 +819,7 @@ STATIC_SP_CLI    = $(STATIC_FORMAL)/.lake/build/bin/sp-cli
 STATIC_WASM      = $(STATIC_FORMAL)/wasm/dist/checker.js
 STATIC_LEAN_SRC  = $(wildcard $(STATIC_FORMAL)/*.lean) $(wildcard $(STATIC_FORMAL)/StaticPyret/*.lean) $(STATIC_FORMAL)/lean-toolchain $(STATIC_FORMAL)/lake-manifest.json
 STATIC_WASM_SRC  = $(STATIC_FORMAL)/wasm/entry.c $(STATIC_FORMAL)/wasm/build-wasm.sh $(STATIC_FORMAL)/wasm/build-lean-runtime.sh
+STATIC_PRECOMP   = build/precompiled-trove/.stamp
 STATIC_BROWSER   = build/static-browser/static-pyret-browser.js
 STATIC_TESTS     = language diagnostics modules module-cache repartee ffi pause output-events host-libraries cli io-loader
 
@@ -828,6 +829,13 @@ $(STATIC_SP_CLI): $(STATIC_LEAN_SRC)
 
 $(STATIC_WASM): $(STATIC_LEAN_SRC) $(STATIC_WASM_SRC)
 	$(STATIC_FORMAL)/wasm/build-wasm.sh
+
+$(STATIC_PRECOMP): $(TS_COMP_OUT)/pyret.js $(STATIC_WASM) src/scripts/precompile-static-trove.js $(wildcard src/arr/static-trove/*.arr)
+	$(NODE) src/scripts/precompile-static-trove.js build/precompiled-trove
+	@touch $@
+
+.PHONY : static-precompile
+static-precompile: $(STATIC_PRECOMP)
 
 $(STATIC_BROWSER): $(TS_COMP_OUT)/pyret.js $(STATIC_WASM) src/static-web/build-browser.js src/static-web/index.html $(wildcard src/arr/static-trove/*.arr) src/js/static/static-runtime.js
 	$(NODE) src/static-web/build-browser.js
@@ -879,6 +887,7 @@ static-clean:
 	$(call RMDIR,$(STATIC_FORMAL)/.lake)
 	$(call RMDIR,$(STATIC_FORMAL)/wasm/dist)
 	$(call RMDIR,build/static-browser)
+	$(call RMDIR,build/precompiled-trove)
 	$(call RMDIR,src/js/static/lezer/node_modules)
 
 .PHONY : static-distclean

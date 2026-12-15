@@ -4599,7 +4599,13 @@
         ) {
           return builtinFfiPkg;
         }
-        if (localNodeReq) return localNodeReq(spec);
+        if (localNodeReq) {
+          try {
+            return localNodeReq(spec);
+          } catch (reqErr) {
+            if (!dynNodeRequire) throw reqErr;
+          }
+        }
         if (dynNodeRequire) return dynNodeRequire(spec);
         throw new Error("Cannot require '" + spec + "' in JS FFI module '" + uri + "'");
       };

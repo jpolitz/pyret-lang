@@ -96,6 +96,19 @@ def handleRequestIO (req : String) : IO String := do
         gModRegistry.set (reg ++ [{ unit := mod, adtsOut := adts', defsOut := defs' }])
         return "(ok " ++ toString idx ++ ")"
       | .error msg => return "(err " ++ escapeWireString msg ++ ")"
+  | some (.list [.atom "register-module-sig", sigSExp]) =>
+    match decodeModuleSig sigSExp with
+    | none => return "(err \"invalid module signature\")"
+    | some (nm, baseAdts, baseDefs, adts, slotTys) =>
+      let reg ← gModRegistry.get
+      let (curAdts, curDefs) := currentRegistryEnv reg
+      match checkModuleSigInEnv curAdts curDefs baseAdts baseDefs adts slotTys with
+      | .ok (adts', defs') =>
+        let idx := reg.length
+        let stubUnit : ModuleUnit := { name := nm, baseAdts, baseDefs, adts, decls := [], main := none }
+        gModRegistry.set (reg ++ [{ unit := stubUnit, adtsOut := adts', defsOut := defs' }])
+        return "(ok " ++ toString idx ++ ")"
+      | .error msg => return "(err " ++ escapeWireString msg ++ ")"
   | some (.list [.atom "check-leaf", modSExp]) =>
     match decodeModuleUnit modSExp with
     | none => return "(err \"invalid module\")"

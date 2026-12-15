@@ -831,6 +831,15 @@ def decodeModuleUnit : SExp → Option ModuleUnit
 def decodeModuleUnits : List SExp → Option (List ModuleUnit) :=
   mapOpt decodeModuleUnit
 
+def decodeModuleSig : SExp → Option (String × Nat × Nat × List AdtDecl × List Ty)
+  | .list [.atom "module-sig", .str nm, .atom bAdtsS, .atom bDefsS, .list as_, .list tysS] => do
+    let baseAdts ← parseNatDec? bAdtsS
+    let baseDefs ← parseNatDec? bDefsS
+    let adts ← mapOpt decodeAdtDecl as_
+    let tys ← mapOpt decodeTy tysS
+    pure (nm, baseAdts, baseDefs, adts, tys)
+  | _ => none
+
 def encodeNumVal : NumVal → String
   | .exact n d => "(exact " ++ toString n ++ " " ++ toString d ++ ")"
   | .rough bits => "(rough " ++ toString bits.toNat ++ ")"

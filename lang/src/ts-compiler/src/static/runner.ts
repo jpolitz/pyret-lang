@@ -1,3 +1,4 @@
+import * as RED from '../render-error-display';
 import { jsnums } from '../interop/js-numbers';
 import {
   compileModuleUnitToJS,
@@ -25,6 +26,7 @@ import {
   getLoadedLeanWasm,
   getWasmModuleMutationEpoch,
   initLeanWasm,
+  registerModuleSigWasm,
   registerModuleWasm,
   resetModulesWasm,
   truncateModulesWasm,
@@ -255,6 +257,7 @@ export function extractTopOutputsFromRuntime(rt: any, startCellIdx: number = 0):
 
 export interface CompileStaticOptions extends InferOptions {
   readonly skipLeanCheck?: boolean;
+  readonly verifyAllModules?: boolean;
   readonly compiledDir?: string;
   readonly compiledCache?: string;
   readonly filePath?: string;
@@ -281,7 +284,8 @@ let syncedWasmEpoch = -1;
 export function verifyDagWithSessionAndLean(
   session: StaticModuleSession,
   dag: CoreModuleDAG,
-  skipLeanCheck?: boolean
+  skipLeanCheck?: boolean,
+  verifyAllModules?: boolean
 ): void {
   if (skipLeanCheck) return;
   const wasmInst = getLoadedLeanWasm();
@@ -297,7 +301,11 @@ export function verifyDagWithSessionAndLean(
     }
     let common = 0;
     const minLen = Math.min(syncedWasmModRefs.length, session.modules.length);
-    while (common < minLen && syncedWasmModRefs[common] === session.modules[common]) {
+    while (
+      common < minLen &&
+      syncedWasmModRefs[common] === session.modules[common] &&
+      (!verifyAllModules || Boolean((session.modules[common] as any).wasmBodyVerified))
+    ) {
       common++;
     }
     if (common < syncedWasmModRefs.length) {
@@ -310,10 +318,29 @@ export function verifyDagWithSessionAndLean(
     }
     for (let i = common; i < session.modules.length; i++) {
       const cm = session.modules[i];
-      const reg = registerModuleWasm(cm.unit, wasmInst);
-      syncedWasmEpoch = getWasmModuleMutationEpoch();
-      if (!reg.ok) {
-        throw new Error(`Lean IR checker rejected module '${cm.unit.name}': ${reg.error}`);
+      const useSigOnly = Boolean((cm as any).isReadOnlySigOnly) && !verifyAllModules;
+      if (useSigOnly) {
+        const slotTys = cm.slotSigs.map((s) => s.closedTy);
+        const reg = registerModuleSigWasm(
+          cm.unit.name,
+          cm.unit.baseAdts,
+          cm.unit.baseDefs,
+          cm.unit.adts,
+          slotTys,
+          wasmInst
+        );
+        syncedWasmEpoch = getWasmModuleMutationEpoch();
+        if (!reg.ok) {
+          throw new Error(`Lean IR checker rejected module signature '${cm.unit.name}': ${reg.error}`);
+        }
+        (cm as any).wasmBodyVerified = false;
+      } else {
+        const reg = registerModuleWasm(cm.unit, wasmInst);
+        syncedWasmEpoch = getWasmModuleMutationEpoch();
+        if (!reg.ok) {
+          throw new Error(`Lean IR checker rejected module '${cm.unit.name}': ${reg.error}`);
+        }
+        (cm as any).wasmBodyVerified = true;
       }
       cm.wasmRegistered = true;
       syncedWasmModRefs.push(cm);
@@ -381,7 +408,7 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
   });
 
   const { dag, session, program: ir } = meta;
-  verifyDagWithSessionAndLean(session, dag, opts?.skipLeanCheck);
+  verifyDagWithSessionAndLean(session, dag, opts?.skipLeanCheck, opts?.verifyAllModules);
 
   const accAdts: AdtDecl[] = [];
   const accFlatGvars = new Map<number, number>();
@@ -790,6 +817,17 @@ export interface StaticCliOptions {
   readonly pauseSchedulePath?: string;
   readonly stdinText?: string;
   readonly noGas?: boolean;
+  readonly requireContextHeader?: boolean;
+  readonly verifyAllModules?: boolean;
+}
+
+function formatCliCompileError(err: any): string {
+  if (err && typeof err.renderReason === 'function') {
+    try {
+      return RED.displayToString(err.renderReason(), String, []).trim();
+    } catch (_e) {}
+  }
+  return err && err.message ? String(err.message) : String(err);
 }
 
 function loadPauseScheduleFromPath(schedulePath?: string): { src: string; obj: any } | undefined {
@@ -833,7 +871,8 @@ export async function runStaticFileCli(
       checkMode: cliOpts?.checkMode,
       allowShadow: cliOpts?.allowShadow,
       noGas: cliOpts?.noGas ?? !cliOpts?.pauseSchedulePath,
-      requireContextHeader: true,
+      requireContextHeader: cliOpts?.requireContextHeader ?? true,
+      verifyAllModules: cliOpts?.verifyAllModules,
       staticFlagEnabled: true,
     });
     const stdinLines = pipedStdin !== undefined ? pipedStdin.split(/\r?\n/) : undefined;
@@ -861,7 +900,7 @@ export async function runStaticFileCli(
     }
     return res.exitCode;
   } catch (err: any) {
-    stderr((err && err.message ? err.message : String(err)) + '\n');
+    stderr(formatCliCompileError(err) + '\n');
     return 1;
   }
 }
@@ -870,7 +909,7 @@ export async function compileStaticCheckOnly(
   filePath: string,
   stdout: (s: string) => void,
   stderr: (s: string) => void,
-  cliOpts?: StaticCliOptions
+  cliOpts?: StaticCliOptions & { readonly quiet?: boolean }
 ): Promise<number> {
   const pathMod = require('path');
   const absPath = pathMod.resolve(filePath);
@@ -886,13 +925,16 @@ export async function compileStaticCheckOnly(
       checkAll: cliOpts?.checkAll,
       checkMode: cliOpts?.checkMode ?? false,
       allowShadow: cliOpts?.allowShadow,
-      requireContextHeader: true,
+      requireContextHeader: cliOpts?.requireContextHeader ?? true,
+      verifyAllModules: cliOpts?.verifyAllModules,
       staticFlagEnabled: true,
     });
-    stdout('Cleaning up and generating standalone...\n');
+    if (!cliOpts?.quiet) {
+      stdout('Cleaning up and generating standalone...\n');
+    }
     return 0;
   } catch (err: any) {
-    stderr((err && err.message ? err.message : String(err)) + '\n');
+    stderr(formatCliCompileError(err) + '\n');
     return 1;
   }
 }
@@ -901,7 +943,7 @@ export function buildStaticStandaloneFile(
   filePath: string,
   outfile: string,
   cliOpts?: StaticCliOptions
-): void {
+): CompileStaticResult {
   const fsMod = require('fs');
   const pathMod = require('path');
   const absPath = pathMod.resolve(filePath);
@@ -918,7 +960,8 @@ export function buildStaticStandaloneFile(
     checkMode: cliOpts?.checkMode,
     allowShadow: cliOpts?.allowShadow,
     noGas: cliOpts?.noGas ?? !cliOpts?.pauseSchedulePath,
-    requireContextHeader: true,
+    requireContextHeader: cliOpts?.requireContextHeader ?? true,
+    verifyAllModules: cliOpts?.verifyAllModules,
     staticFlagEnabled: true,
   });
   const rootCandidates = [
@@ -986,7 +1029,7 @@ export function buildStaticStandaloneFile(
     '        }',
     '        break;',
     '      }',
-    '      if (ok) { rev.reverse(); $entries = rev; break; }',
+    '      if (ok) { rev.reverse(); if (!$entries) $entries = []; for (const x of rev) $entries.push(x); }',
     '    }',
     '    if (!$entries) return 0;',
     '    const bMap = new Map(); const bOrd = []; let p = 0; let f = 0;',
@@ -1039,6 +1082,7 @@ export function buildStaticStandaloneFile(
 
   fsMod.mkdirSync(pathMod.dirname(pathMod.resolve(outfile)), { recursive: true });
   fsMod.writeFileSync(outfile, bundle, 'utf8');
+  return compiled;
 }
 
 export interface StaticReplResult {

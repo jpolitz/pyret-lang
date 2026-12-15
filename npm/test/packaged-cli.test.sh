@@ -41,3 +41,18 @@ if [ -e node_modules/pyret-npm/pyret-lang/build/ts-compiler/pyret.js ]; then
 else
   echo "packaged cli: ts backend not in package, skipped"
 fi
+
+if [ -e node_modules/pyret-npm/static-pyret.js ]; then
+  static_out="$smokedir/out-static.log"
+  npx static-pyret smoke.arr > "$static_out" 2>&1
+  if ! grep -q "Looks shipshape" "$static_out"; then
+    echo "packaged cli failed for static-pyret:"
+    cat "$static_out"
+    exit 1
+  fi
+  if [ ! -d "$smokedir/.pyret/compiled" ]; then
+    echo "packaged cli: expected .pyret/compiled directory to be created"
+    exit 1
+  fi
+  echo "packaged cli: static-pyret is shipshape"
+fi

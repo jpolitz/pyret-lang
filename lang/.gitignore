@@ -87,3 +87,4 @@ formal/.lake/
 formal/wasm/dist/
 formal/wasm/lean-runtime/
 build/static-browser/
+build/precompiled-trove/

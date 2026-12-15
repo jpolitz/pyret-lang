@@ -48,7 +48,7 @@ import {
   VariantDecl,
 } from './ir';
 
-const MODULE_STORE_FORMAT = 'sp-modstore-v1';
+const MODULE_STORE_FORMAT = 'sp-modstore-v2';
 
 export interface ModuleStoreStats {
   hdrHits: number;
@@ -74,9 +74,15 @@ export function createModuleStoreStats(): ModuleStoreStats {
   };
 }
 
+export interface StaticModuleStoreReadResult {
+  readonly content: string;
+  readonly isReadOnly: boolean;
+}
+
 export interface StaticModuleStore {
   readonly compilerId: string;
   readText(fileName: string): string | undefined;
+  readTextWithSource?(fileName: string): StaticModuleStoreReadResult | undefined;
   writeText(fileName: string, content: string): void;
 }
 
@@ -119,30 +125,36 @@ export function getCompilerStoreId(): string {
   try {
     const fsMod = require('fs');
     const pathMod = require('path');
-    const parts: string[] = [MODULE_STORE_FORMAT];
+    const cryptoMod = require('crypto');
+    const hasher = cryptoMod.createHash('sha256');
+    hasher.update(MODULE_STORE_FORMAT, 'utf8');
     for (const f of ['infer.js', 'codegen.js', 'module-loader.js', 'module-store.js', 'table-lower.js', 'wire.js']) {
       const p = pathMod.join(__dirname, f);
       if (fsMod.existsSync(p)) {
-        const st = fsMod.statSync(p);
-        parts.push(`${f}:${st.size}:${Math.floor(st.mtimeMs)}`);
+        hasher.update(`|file:${f}|`, 'utf8');
+        hasher.update(fsMod.readFileSync(p));
       }
     }
     const wasmCandidates = [
+      pathMod.join(__dirname, '..', '..', '..', 'formal', 'wasm', 'dist', 'checker.wasm'),
+      pathMod.join(__dirname, '..', '..', '..', '..', 'formal', 'wasm', 'dist', 'checker.wasm'),
       pathMod.join(__dirname, '..', '..', '..', 'formal', 'StaticPyret', '.lake', 'build', 'wasm', 'checker.wasm'),
       pathMod.join(__dirname, '..', '..', '..', '..', 'formal', 'StaticPyret', '.lake', 'build', 'wasm', 'checker.wasm'),
     ];
     for (const wp of wasmCandidates) {
       if (fsMod.existsSync(wp)) {
-        const st = fsMod.statSync(wp);
-        parts.push(`checker.wasm:${st.size}:${Math.floor(st.mtimeMs)}`);
+        hasher.update('|checker.wasm|', 'utf8');
+        hasher.update(fsMod.readFileSync(wp));
         break;
       }
     }
-    cachedCompilerId = sha256Hex(parts.join('|')).slice(0, 32);
+    const id = String(hasher.digest('hex')).slice(0, 32);
+    cachedCompilerId = id;
+    return id;
   } catch (_e) {
     cachedCompilerId = MODULE_STORE_FORMAT;
+    return MODULE_STORE_FORMAT;
   }
-  return cachedCompilerId;
 }
 
 export function createMemoryModuleStore(compilerId?: string): StaticModuleStore {
@@ -166,10 +178,14 @@ export function createDiskModuleStore(
   compilerId?: string
 ): StaticModuleStore | undefined {
   if (!isNodeEnv()) return undefined;
+  const roSet = new Set<string>();
   const searchDirs: string[] = [];
   if (readOnlyDirs) {
     for (const d of readOnlyDirs) {
-      if (d && !searchDirs.includes(d)) searchDirs.push(d);
+      if (d && !searchDirs.includes(d)) {
+        searchDirs.push(d);
+        roSet.add(d);
+      }
     }
   }
   if (writeDir && !searchDirs.includes(writeDir)) {
@@ -179,19 +195,27 @@ export function createDiskModuleStore(
   const fsMod = require('fs');
   const pathMod = require('path');
   let ensuredWriteDir = false;
+  const readWithSource = (fileName: string): StaticModuleStoreReadResult | undefined => {
+    for (const dir of searchDirs) {
+      const p = pathMod.join(dir, fileName);
+      try {
+        if (fsMod.existsSync(p)) {
+          return {
+            content: fsMod.readFileSync(p, 'utf8'),
+            isReadOnly: roSet.has(dir),
+          };
+        }
+      } catch (_e) {}
+    }
+    return undefined;
+  };
   return {
     compilerId: compilerId ?? getCompilerStoreId(),
     readText(fileName: string): string | undefined {
-      for (const dir of searchDirs) {
-        const p = pathMod.join(dir, fileName);
-        try {
-          if (fsMod.existsSync(p)) {
-            return fsMod.readFileSync(p, 'utf8');
-          }
-        } catch (_e) {}
-      }
-      return undefined;
+      const r = readWithSource(fileName);
+      return r ? r.content : undefined;
     },
+    readTextWithSource: readWithSource,
     writeText(fileName: string, content: string): void {
       if (!writeDir) return;
       try {
@@ -442,11 +466,22 @@ interface RelSlotSig {
   readonly scheme: RelPolyScheme;
 }
 
+interface StoredJsFfiPayload {
+  readonly uri: string;
+  readonly source: string;
+  readonly deps: readonly {
+    readonly key: string;
+    readonly values: readonly { readonly name: string; readonly def: RelSymRef; readonly derefRef?: boolean }[];
+  }[];
+  readonly exports: readonly { readonly name: string; readonly def: RelSymRef }[];
+}
+
 interface StoredIfaceFile {
   readonly version: string;
   readonly modKey: string;
   readonly ifaceHash: string;
   readonly origins: readonly string[];
+  readonly metaOrigins: readonly string[];
   readonly depKeys: readonly string[];
   readonly numOwnDefs: number;
   readonly numOwnAdts: number;
@@ -454,6 +489,11 @@ interface StoredIfaceFile {
   readonly ownDefSyms: readonly (readonly [string, number])[];
   readonly ownAdtSyms: readonly (readonly [string, number])[];
   readonly exports: RelModuleExports;
+  readonly adtMetas: readonly RelAdtMeta[];
+  readonly slotSigs: readonly RelSlotSig[];
+  readonly adts: readonly any[];
+  readonly jsFfi?: StoredJsFfiPayload;
+  readonly usedExternalDefs: readonly (readonly [string, string])[];
   readonly hasCheckLog: boolean;
 }
 
@@ -461,20 +501,7 @@ interface StoredIrFile {
   readonly version: string;
   readonly modKey: string;
   readonly origins: readonly string[];
-  readonly adtMetas: readonly RelAdtMeta[];
-  readonly slotSigs: readonly RelSlotSig[];
-  readonly adts: readonly any[];
   readonly decls: readonly any[];
-  readonly jsFfi?: {
-    readonly uri: string;
-    readonly source: string;
-    readonly deps: readonly {
-      readonly key: string;
-      readonly values: readonly { readonly name: string; readonly def: RelSymRef; readonly derefRef?: boolean }[];
-    }[];
-    readonly exports: readonly { readonly name: string; readonly def: RelSymRef }[];
-  };
-  readonly usedExternalDefs: readonly (readonly [string, string])[];
 }
 
 interface StoredJsMetaFile {
@@ -2740,28 +2767,12 @@ export function saveModuleToStore(
   for (const [sym, off] of symbols.adtSymToOffset) ownAdtSyms.push([sym, off]);
   ownAdtSyms.sort((a, b) => a[0].localeCompare(b[0]));
 
-  const ifacePayload: StoredIfaceFile = {
-    version: MODULE_STORE_FORMAT,
-    modKey,
-    ifaceHash,
-    origins: ifaceEnc.origins,
-    depKeys: cm.depKeys.slice(),
-    numOwnDefs: countUnitOwnDefs(cm.unit),
-    numOwnAdts: cm.unit.adts.length,
-    freeSkolemOrderedSyms: symbols.freeSkolemOrderedSyms,
-    ownDefSyms,
-    ownAdtSyms,
-    exports: relExports,
-    hasCheckLog: Boolean((cm as any).hasCheckLog || cm.checkLogDefIdx !== undefined),
-  };
-
-  const irEnc = new RelEncoder(session, cm, symbols, false);
+  const metaEnc = new RelEncoder(session, cm, symbols, false);
   const usedExtDefs = new Map<string, [string, string]>();
-  const relAdtMetas = cm.adtMetas.map((am) => irEnc.encodeAdtMeta(am));
-  const relSlotSigs = cm.slotSigs.map((sig) => irEnc.encodeSlotSig(sig));
-  const relAdts = cm.unit.adts.map((a) => irEnc.encodeAdtDecl(a));
-  const relDecls = cm.unit.decls.map((d) => irEnc.encodeTopDecl(d, cm.unit.name, usedExtDefs));
-  let relJsFfi: StoredIrFile['jsFfi'] = undefined;
+  const relAdtMetas = cm.adtMetas.map((am) => metaEnc.encodeAdtMeta(am));
+  const relSlotSigs = cm.slotSigs.map((sig) => metaEnc.encodeSlotSig(sig));
+  const relAdts = cm.unit.adts.map((a) => metaEnc.encodeAdtDecl(a));
+  let relJsFfi: StoredJsFfiPayload | undefined = undefined;
   if (cm.unit.jsFfi !== undefined) {
     relJsFfi = {
       uri: cm.unit.jsFfi.uri,
@@ -2769,9 +2780,9 @@ export function saveModuleToStore(
       deps: cm.unit.jsFfi.deps.map((dep) => ({
         key: dep.key,
         values: dep.values.map((vs) => {
-          const ref = irEnc.encodeDefRef(vs.defIdx);
+          const ref = metaEnc.encodeDefRef(vs.defIdx);
           if (ref[0] > 0) {
-            const oKey = irEnc.origins[ref[0]];
+            const oKey = metaEnc.origins[ref[0]];
             usedExtDefs.set(`${oKey}\0${ref[1]}`, [oKey, String(ref[1])]);
           }
           return {
@@ -2783,25 +2794,44 @@ export function saveModuleToStore(
       })),
       exports: cm.unit.jsFfi.exports.map((ex) => ({
         name: ex.name,
-        def: irEnc.encodeDefRef(ex.defIdx),
+        def: metaEnc.encodeDefRef(ex.defIdx),
       })),
     };
   }
+
+  const irEnc = new RelEncoder(session, cm, symbols, false);
+  const relDecls = cm.unit.decls.map((d) => irEnc.encodeTopDecl(d, cm.unit.name, usedExtDefs));
   const sortedExtDefs = Array.from(usedExtDefs.values()).sort((a, b) =>
     a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0])
   );
   (cm as any).usedExternalDefs = sortedExtDefs;
 
+  const ifacePayload: StoredIfaceFile = {
+    version: MODULE_STORE_FORMAT,
+    modKey,
+    ifaceHash,
+    origins: ifaceEnc.origins,
+    metaOrigins: metaEnc.origins,
+    depKeys: cm.depKeys.slice(),
+    numOwnDefs: countUnitOwnDefs(cm.unit),
+    numOwnAdts: cm.unit.adts.length,
+    freeSkolemOrderedSyms: symbols.freeSkolemOrderedSyms,
+    ownDefSyms,
+    ownAdtSyms,
+    exports: relExports,
+    adtMetas: relAdtMetas,
+    slotSigs: relSlotSigs,
+    adts: relAdts,
+    ...(relJsFfi !== undefined ? { jsFfi: relJsFfi } : {}),
+    usedExternalDefs: sortedExtDefs,
+    hasCheckLog: Boolean((cm as any).hasCheckLog || cm.checkLogDefIdx !== undefined),
+  };
+
   const irPayload: StoredIrFile = {
     version: MODULE_STORE_FORMAT,
     modKey,
     origins: irEnc.origins,
-    adtMetas: relAdtMetas,
-    slotSigs: relSlotSigs,
-    adts: relAdts,
     decls: relDecls,
-    ...(relJsFfi !== undefined ? { jsFfi: relJsFfi } : {}),
-    usedExternalDefs: sortedExtDefs,
   };
 
   const prefix = sanitizeModuleFilePrefix(cm.key);
@@ -2823,21 +2853,25 @@ export function tryLoadModuleFromStore(
   stats?: ModuleStoreStats
 ): SessionCachedModule | undefined {
   const prefix = sanitizeModuleFilePrefix(sessionKey);
-  const rawIface = store.readText(`${prefix}-${modKey}.iface.json`);
-  const rawIr = rawIface !== undefined ? store.readText(`${prefix}-${modKey}.ir.json`) : undefined;
-  if (rawIface === undefined || rawIr === undefined) {
+  const ifaceRead = store.readTextWithSource
+    ? store.readTextWithSource(`${prefix}-${modKey}.iface.json`)
+    : (() => {
+        const c = store.readText(`${prefix}-${modKey}.iface.json`);
+        return c !== undefined ? { content: c, isReadOnly: false } : undefined;
+      })();
+  if (ifaceRead === undefined) {
+    if (stats) stats.ifaceMisses++;
+    return undefined;
+  }
+  const isReadOnlyHit = ifaceRead.isReadOnly;
+  const eagerRawIr = !isReadOnlyHit ? store.readText(`${prefix}-${modKey}.ir.json`) : undefined;
+  if (!isReadOnlyHit && eagerRawIr === undefined) {
     if (stats) stats.ifaceMisses++;
     return undefined;
   }
   try {
-    const iface = JSON.parse(rawIface) as StoredIfaceFile;
-    const ir = JSON.parse(rawIr) as StoredIrFile;
-    if (
-      iface.version !== MODULE_STORE_FORMAT ||
-      ir.version !== MODULE_STORE_FORMAT ||
-      iface.modKey !== modKey ||
-      ir.modKey !== modKey
-    ) {
+    const iface = JSON.parse(ifaceRead.content) as StoredIfaceFile;
+    if (iface.version !== MODULE_STORE_FORMAT || iface.modKey !== modKey) {
       if (stats) stats.ifaceMisses++;
       return undefined;
     }
@@ -2848,10 +2882,25 @@ export function tryLoadModuleFromStore(
         return undefined;
       }
     }
-    for (let i = 1; i < ir.origins.length; i++) {
-      if (!session.get(ir.origins[i])) {
+    for (let i = 1; i < iface.metaOrigins.length; i++) {
+      if (!session.get(iface.metaOrigins[i])) {
         if (stats) stats.ifaceMisses++;
         return undefined;
+      }
+    }
+
+    let eagerIr: StoredIrFile | undefined = undefined;
+    if (eagerRawIr !== undefined) {
+      eagerIr = JSON.parse(eagerRawIr) as StoredIrFile;
+      if (eagerIr.version !== MODULE_STORE_FORMAT || eagerIr.modKey !== modKey) {
+        if (stats) stats.ifaceMisses++;
+        return undefined;
+      }
+      for (let i = 1; i < eagerIr.origins.length; i++) {
+        if (!session.get(eagerIr.origins[i])) {
+          if (stats) stats.ifaceMisses++;
+          return undefined;
+        }
       }
     }
 
@@ -2865,41 +2914,82 @@ export function tryLoadModuleFromStore(
     );
     const exports = ifaceDec.decodeModuleExports(iface.exports);
 
-    const irDec = new RelDecoder(session, ir.origins, baseDefs, baseAdts, baseSkolemId, iface.freeSkolemOrderedSyms);
-    irDec.nextSkolemId = Math.max(irDec.nextSkolemId, ifaceDec.nextSkolemId);
+    const metaDec = new RelDecoder(
+      session,
+      iface.metaOrigins,
+      baseDefs,
+      baseAdts,
+      baseSkolemId,
+      iface.freeSkolemOrderedSyms
+    );
+    metaDec.nextSkolemId = Math.max(metaDec.nextSkolemId, ifaceDec.nextSkolemId);
 
-    const adtMetas = ir.adtMetas.map((ram, idx) => irDec.decodeAdtMeta(ram, idx));
-    const slotSigs = ir.slotSigs.map((rsig) => irDec.decodeSlotSig(rsig));
-    const adts = ir.adts.map((ra) => irDec.decodeAdtDecl(ra));
-    const decls = ir.decls.map((rd) => irDec.decodeTopDecl(rd, targetUri));
+    const adtMetas = iface.adtMetas.map((ram, idx) => metaDec.decodeAdtMeta(ram, idx));
+    const slotSigs = iface.slotSigs.map((rsig) => metaDec.decodeSlotSig(rsig));
+    const adts = iface.adts.map((ra) => metaDec.decodeAdtDecl(ra));
     const jsFfi =
-      ir.jsFfi !== undefined
+      iface.jsFfi !== undefined
         ? {
             uri: targetUri,
-            source: ir.jsFfi.source,
-            deps: ir.jsFfi.deps.map((dep) => ({
+            source: iface.jsFfi.source,
+            deps: iface.jsFfi.deps.map((dep) => ({
               key: dep.key,
               values: dep.values.map((vs) => ({
                 name: vs.name,
-                defIdx: irDec.decodeDefRef(vs.def),
+                defIdx: metaDec.decodeDefRef(vs.def),
                 ...(vs.derefRef !== undefined ? { derefRef: vs.derefRef } : {}),
               })),
             })),
-            exports: ir.jsFfi.exports.map((ex) => ({
+            exports: iface.jsFfi.exports.map((ex) => ({
               name: ex.name,
-              defIdx: irDec.decodeDefRef(ex.def),
+              defIdx: metaDec.decodeDefRef(ex.def),
             })),
           }
         : undefined;
+
+    const decodeDeclsFromIr = (parsedIr: StoredIrFile): TopDecl[] => {
+      const irDec = new RelDecoder(
+        session,
+        parsedIr.origins,
+        baseDefs,
+        baseAdts,
+        baseSkolemId,
+        iface.freeSkolemOrderedSyms
+      );
+      irDec.nextSkolemId = Math.max(irDec.nextSkolemId, metaDec.nextSkolemId);
+      return parsedIr.decls.map((rd) => irDec.decodeTopDecl(rd, targetUri));
+    };
 
     const unit: CoreModuleUnit = {
       name: targetUri,
       baseAdts,
       baseDefs,
       adts,
-      decls,
+      decls: eagerIr !== undefined ? decodeDeclsFromIr(eagerIr) : [],
       ...(jsFfi !== undefined ? { jsFfi } : {}),
     };
+
+    if (isReadOnlyHit && eagerIr === undefined) {
+      let lazyDecls: TopDecl[] | undefined = undefined;
+      Object.defineProperty(unit, 'decls', {
+        configurable: true,
+        enumerable: true,
+        get(): TopDecl[] {
+          if (lazyDecls === undefined) {
+            const rawLazyIr = store.readText(`${prefix}-${modKey}.ir.json`);
+            if (rawLazyIr === undefined) {
+              throw new Error(`Missing cached IR file '${prefix}-${modKey}.ir.json'`);
+            }
+            const parsedLazyIr = JSON.parse(rawLazyIr) as StoredIrFile;
+            if (parsedLazyIr.version !== MODULE_STORE_FORMAT || parsedLazyIr.modKey !== modKey) {
+              throw new Error(`Invalid cached IR file '${prefix}-${modKey}.ir.json'`);
+            }
+            lazyDecls = decodeDeclsFromIr(parsedLazyIr);
+          }
+          return lazyDecls;
+        },
+      });
+    }
 
     const defOffsetToSym = new Map<number, string>();
     const defSymToOffset = new Map<string, number>();
@@ -2924,9 +3014,13 @@ export function tryLoadModuleFromStore(
 
     const depKeySet = new Set<string>(iface.depKeys);
     for (let i = 1; i < iface.origins.length; i++) depKeySet.add(iface.origins[i]);
-    for (let i = 1; i < ir.origins.length; i++) depKeySet.add(ir.origins[i]);
+    for (let i = 1; i < iface.metaOrigins.length; i++) depKeySet.add(iface.metaOrigins[i]);
+    if (eagerIr !== undefined) {
+      for (let i = 1; i < eagerIr.origins.length; i++) depKeySet.add(eagerIr.origins[i]);
+    }
+    for (const [extOrigin] of iface.usedExternalDefs) depKeySet.add(extOrigin);
 
-    const maxSkolemId = Math.max(baseSkolemId, irDec.nextSkolemId - 1);
+    const maxSkolemId = Math.max(baseSkolemId, metaDec.nextSkolemId - 1);
     const cm: SessionCachedModule = {
       key: sessionKey,
       contentHash,
@@ -2939,10 +3033,11 @@ export function tryLoadModuleFromStore(
       wasmRegistered: false,
     };
     const anyCm = cm as any;
+    anyCm.isReadOnlySigOnly = isReadOnlyHit;
     anyCm.hasCheckLog = iface.hasCheckLog;
     anyCm.ifaceHash = iface.ifaceHash;
     anyCm.storeModKey = modKey;
-    anyCm.usedExternalDefs = ir.usedExternalDefs;
+    anyCm.usedExternalDefs = iface.usedExternalDefs;
     anyCm.ownSymbolTable = {
       defOffsetToSym,
       defSymToOffset,

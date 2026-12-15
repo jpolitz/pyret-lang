@@ -359,6 +359,18 @@ export function encodeRegisterModuleRequest(m: CoreModuleUnit): string {
   return `(register-module ${encodeModuleUnit(m)})`;
 }
 
+export function encodeRegisterModuleSigRequest(
+  name: string,
+  baseAdts: number,
+  baseDefs: number,
+  adts: readonly AdtDecl[],
+  slotTys: readonly Ty[]
+): string {
+  const adtsStr = adts.map(encodeAdtDecl).join(' ');
+  const tysStr = slotTys.map(encodeTy).join(' ');
+  return `(register-module-sig (module-sig ${escapeWireString(name)} ${baseAdts} ${baseDefs} (${adtsStr}) (${tysStr})))`;
+}
+
 export function encodeCheckLeafRequest(leaf: CoreModuleUnit): string {
   return `(check-leaf ${encodeModuleUnit(leaf)})`;
 }
