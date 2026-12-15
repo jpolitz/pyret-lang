@@ -1,6 +1,8 @@
 import {
   Awaitable,
   definePyretModule,
+  FfiTypeDesc,
+  FfiTypeDescCore,
   PBoolean,
   PList,
   PNumber,
@@ -17,6 +19,7 @@ interface RegisteredSourceInfo {
   readonly id: number;
   readonly name: string;
   readonly subscribe: (emit: (val: unknown) => void, context: any) => unknown;
+  readonly decode: (val: unknown) => unknown;
 }
 
 interface RegisteredSinkInfo {
@@ -107,18 +110,17 @@ function cleanupReactorSession(session: any, removeDom: boolean): void {
 }
 
 const ReactorStepEventTy = t.tuple([t.str, t.str, t.num, t.num, t.str, t.any]);
-const CustomInteractResultTy = t.tuple([
-  t.any,
-  t.list(t.any),
-  t.list(t.tuple([t.num, t.any, t.any])),
-]);
 
 const reactorLibModule = definePyretModule({
   provides: {
     values: {
-      'unsafe-host-cast': t.forall(['B'], ([B]) => t.fn([t.any], B)),
       'has-custom-interact': t.fn([], t.bool),
-      'run-custom-interact': t.fn([t.any, t.any, t.bool, t.num], CustomInteractResultTy),
+      'run-custom-interact': t.forall(['W', 'H'], ([W, H]) =>
+        t.fn(
+          [W, t.list(t.tuple([t.str, H, t.any, t.any, t.any])), t.bool, t.num],
+          t.tuple([W, t.list(W), t.list(t.tuple([t.num, H, t.any]))])
+        )
+      ),
       'reactor-open': t.fn([t.str, t.any, t.any], t.num),
       'reactor-step': t.fn([t.num, t.any, t.num, t.bool, t.bool], ReactorStepEventTy),
       'reactor-send-sink': t.fn([t.num, t.num, t.any], t.nothing),
@@ -190,10 +192,110 @@ const reactorLibModule = definePyretModule({
       return v;
     }
 
+    function checkCorePayloadType(sourceName: string, core: FfiTypeDescCore, v: unknown): void {
+      const fail = (expected: string): never =>
+        rt.raise('Event source ' + JSON.stringify(sourceName) + ' emitted invalid payload: expected ' + expected);
+      switch (core.tag) {
+        case 'any':
+        case 'tvar':
+        case 'forall':
+        case 'opaque':
+        case 'imported':
+        case 'local':
+        case 'pyret':
+          return;
+        case 'num':
+          if (!rt.isNumber(v)) fail('Number');
+          return;
+        case 'str':
+          if (!rt.isString(v)) fail('String');
+          return;
+        case 'bool':
+          if (!rt.isBoolean(v)) fail('Boolean');
+          return;
+        case 'nothing':
+          if (!rt.isNothing(v)) fail('Nothing');
+          return;
+        case 'list': {
+          if (!rt.isAdt(v)) fail('List');
+          const items = rt.toArray(v as any);
+          for (let i = 0; i < items.length; i++) {
+            checkCorePayloadType(sourceName, core.elem.desc, items[i]);
+          }
+          return;
+        }
+        case 'raw-array': {
+          if (!rt.isRawArray(v)) return fail('RawArray');
+          for (let i = 0; i < v.arr.length; i++) {
+            checkCorePayloadType(sourceName, core.elem.desc, v.arr[i]);
+          }
+          return;
+        }
+        case 'ref':
+          if (!rt.isRef(v)) return fail('Ref');
+          if (v.hasVal) checkCorePayloadType(sourceName, core.elem.desc, v.val);
+          return;
+        case 'tuple': {
+          if (!rt.isTuple(v) || v.elems.length !== core.elems.length) {
+            return fail('Tuple of length ' + String(core.elems.length));
+          }
+          for (let i = 0; i < core.elems.length; i++) {
+            checkCorePayloadType(sourceName, core.elems[i].desc, v.elems[i]);
+          }
+          return;
+        }
+        case 'record': {
+          if (!rt.isRecord(v)) return fail('Record');
+          for (const k of Object.keys(core.fields)) {
+            if (!Object.prototype.hasOwnProperty.call(v.dict, k)) {
+              return fail('Record field ' + JSON.stringify(k));
+            }
+            checkCorePayloadType(sourceName, core.fields[k].desc, v.dict[k]);
+          }
+          return;
+        }
+        case 'table':
+          if (!rt.isTable(v)) fail('Table');
+          return;
+        case 'row':
+          if (!rt.isRow(v)) fail('Row');
+          return;
+        case 'option':
+        case 'either':
+          if (!rt.isAdt(v)) fail(core.tag === 'option' ? 'Option' : 'Either');
+          return;
+        case 'fn':
+          if (typeof v !== 'function') fail('Function');
+          return;
+      }
+    }
+
+    function makeHostPayloadDecoder(
+      sourceName: string,
+      typeSpec?: FfiTypeDesc<any>,
+      validate?: (val: unknown) => unknown
+    ): (rawVal: unknown) => unknown {
+      return (rawVal: unknown): unknown => {
+        let cur = normalizeLegacyPayloads(rawVal);
+        if (typeSpec && typeSpec.__ffiDesc === true && typeSpec.desc) {
+          checkCorePayloadType(sourceName, typeSpec.desc, cur);
+        }
+        if (typeof validate === 'function') {
+          cur = validate(cur);
+        }
+        return cur;
+      };
+    }
+
     function makeEventSourceInternal(
       name: string,
       subscribe: (emit: (val: unknown) => void, context: any) => unknown,
-      shownAs?: { constr?: string; args?: unknown[] }
+      shownAs?: {
+        constr?: string;
+        args?: unknown[];
+        type?: FfiTypeDesc<any>;
+        validate?: (val: unknown) => unknown;
+      }
     ): unknown {
       if (typeof name !== 'string') {
         throw new Error('makeEventSource: name must be a string');
@@ -205,10 +307,25 @@ const reactorLibModule = definePyretModule({
         throw new Error('reactors module ADT hooks not initialized');
       }
       const id = allocIdPyretFn ? Math.trunc(rt.toFloat(wrapFnWithApp(allocIdPyretFn)())) : (100000 + nextSourceId++);
-      sourceRegistry.set(id, { id, name, subscribe });
+      const decode = makeHostPayloadDecoder(name, shownAs?.type, shownAs?.validate);
+      sourceRegistry.set(id, { id, name, subscribe, decode });
       const constr = shownAs && typeof shownAs.constr === 'string' ? shownAs.constr : 'event-source';
       const argsArr = shownAs && Array.isArray(shownAs.args) ? shownAs.args.map(normalizeLegacyPayloads) : [name];
-      return wrapFnWithApp(mkSourceAdt)(rt.int(id), name, constr, rt.list(argsArr));
+      return wrapFnWithApp(mkSourceAdt)(rt.int(id), name, constr, rt.list(argsArr), decode);
+    }
+
+    function makeTypedEventSourceInternal<E>(
+      typeSpec: FfiTypeDesc<E>,
+      name: string,
+      subscribe: (emit: (val: E) => void, context: any) => unknown,
+      shownAs?: { constr?: string; args?: unknown[]; validate?: (val: unknown) => unknown }
+    ): unknown {
+      return makeEventSourceInternal(name, subscribe as any, {
+        constr: shownAs?.constr,
+        args: shownAs?.args,
+        type: typeSpec,
+        validate: shownAs?.validate,
+      });
     }
 
     function isEventSourceInternal(v: unknown): boolean {
@@ -222,9 +339,11 @@ const reactorLibModule = definePyretModule({
       if (argsArr.length < 1 || !rt.isNumber(argsArr[0])) return undefined;
       const delayMs = rt.toFloat(argsArr[0]) * 1000;
       const name = String(v.fields[1]);
+      const decode = makeHostPayloadDecoder(name, t.num);
       const info: RegisteredSourceInfo = {
         id,
         name,
+        decode,
         subscribe: function(emit) {
           let count = 0;
           const win = typeof (globalThis as any).window !== 'undefined' ? (globalThis as any).window : null;
@@ -340,6 +459,7 @@ const reactorLibModule = definePyretModule({
         externalInteractionHandler = typeof fn === 'function' ? fn : null;
       },
       makeEventSource: makeEventSourceInternal,
+      makeTypedEventSource: makeTypedEventSourceInternal,
       isEventSource: isEventSourceInternal,
       getSourceInfo: getSourceInfoInternal,
       makeEventSink: makeEventSinkInternal,
@@ -455,16 +575,14 @@ const reactorLibModule = definePyretModule({
     }
 
     return {
-      'unsafe-host-cast': <B>(val: unknown): B => val as B,
-
       'has-custom-interact': (): PBoolean => externalInteractionHandler !== null,
 
-      'run-custom-interact': (
-        initVal: unknown,
-        bindingSpecsList: unknown,
+      'run-custom-interact': <W, H>(
+        initVal: W,
+        bindingSpecsList: PList<PTuple<[PString, H, unknown, unknown, unknown]>>,
         isTracing: PBoolean,
         curTraceLenVal: PNumber
-      ) => {
+      ): PTuple<[W, PList<W>, PList<PTuple<[PNumber, H, unknown]>>]> => {
         const ext = externalInteractionHandler;
         if (!ext) {
           rt.raise('No interaction set up');
@@ -485,7 +603,7 @@ const reactorLibModule = definePyretModule({
             bObj.source = sp.source;
             bObj.name = sInfo.name;
             bObj.subscribe = (emit: (val: unknown) => void) =>
-              sInfo.subscribe((v: unknown) => emit(normalizeLegacyPayloads(v)), sCtx);
+              sInfo.subscribe((v: unknown) => emit(sInfo.decode(v)), sCtx);
           }
           if (sp.kind === 'to' || sp.kind === 'on-to') {
             const kInfo = getSinkInfoInternal(sp.sink);
@@ -504,23 +622,23 @@ const reactorLibModule = definePyretModule({
         if (onBindings.length > 0) handlersDict['on-event'] = onBindings;
         if (toBindings.length > 0) handlersDict['to-sink'] = toBindings;
 
-        const thisInteractTrace: unknown[] = [];
-        const thisInteractMessages: PTuple<[PNumber, unknown, unknown]>[] = [];
+        const thisInteractTrace: W[] = [];
+        const thisInteractMessages: PTuple<[PNumber, H, unknown]>[] = [];
         const baseTraceLen = Math.trunc(rt.toFloat(curTraceLenVal));
         let tracer: any = null;
         let messageTracer: any = null;
         if (isTracing) {
-          tracer = (newVal: unknown, _oldVal: unknown, k?: () => void) => {
+          tracer = (newVal: W, _oldVal: unknown, k?: () => void) => {
             thisInteractTrace.push(newVal);
             if (typeof k === 'function') k();
           };
           messageTracer = (binding: any, message: unknown) => {
             const current = baseTraceLen + thisInteractTrace.length - 2;
             const tick = binding && binding.kind === 'on-to' ? current + 1 : current;
-            thisInteractMessages.push(rt.tuple([rt.int(tick), binding.value, message]));
+            thisInteractMessages.push(rt.tuple([rt.int(tick), binding.value as H, message]));
           };
         }
-        const finalVal = ext!(initVal, handlersDict, tracer, messageTracer);
+        const finalVal = ext!(initVal, handlersDict, tracer, messageTracer) as W;
         thisInteractTrace.shift();
         return rt.tuple([finalVal, rt.list(thisInteractTrace), rt.list(thisInteractMessages)]);
       },

@@ -488,6 +488,66 @@ async function runImageTextSheetsDcicAndReactorTests() {
   });
   assert.equal(ceRes.checkResults.failed, 0, ceRes.checkResults.message);
   assert.deepEqual(spiedMsgs, ['state 0', 'reply 1', 'state 1', 'reply 2', 'state 3']);
+
+  assert.throws(
+    () =>
+      SP.compileStatic(
+        'use context static-pyret\nimport js-file("reactor-lib") as RL\nRL.unsafe-host-cast(42)\n',
+        { uri: 'no-unsafe-cast.arr' }
+      ),
+    /unsafe-host-cast/
+  );
+
+  const os = require('os');
+  const tmpBadSrcDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pyret-typed-evsrc-'));
+  try {
+    const ffiPath = path.join(tmpBadSrcDir, 'bad-src.js');
+    fs.writeFileSync(
+      ffiPath,
+      [
+        'const { definePyretModule, t } = require(' + JSON.stringify(path.join(LANG_DIR, 'build/ts-compiler/static/ffi.js')) + ');',
+        'const EventSourceStr = t.imported({ builtin: "reactors" }, "EventSource", [t.str]);',
+        'module.exports = definePyretModule({',
+        '  requires: { reactors: { builtin: "reactors" } },',
+        '  provides: { values: { "bad-str-source": EventSourceStr } },',
+        '  setup(_rt, deps) {',
+        '    const src = deps.reactors._internal.makeTypedEventSource(t.str, "bad-str", function(emit) {',
+        '      const tid = setTimeout(function() { emit(42); }, 5);',
+        '      return function() { clearTimeout(tid); };',
+        '    });',
+        '    return { "bad-str-source": src };',
+        '  },',
+        '});',
+      ].join('\n')
+    );
+    const badSrcArr = [
+      'use context static-pyret',
+      'import reactors as R',
+      'import js-file("bad-src") as B',
+      'r = reactor:',
+      '  init: "start",',
+      '  on(B.bad-str-source): lam(w, msg): w + msg end,',
+      '  stop-when: lam(w): string-length(w) > 10 end,',
+      '  close-when-stop: true',
+      'end',
+      'r.interact().get-value()',
+    ].join('\n');
+    const badComp = SP.compileStatic(badSrcArr, {
+      uri: path.join(tmpBadSrcDir, 'main.arr'),
+      baseDir: tmpBadSrcDir,
+    });
+    assert.equal(SP.checkProgramWasm(badComp.ir).ok, true);
+    assert.equal(SP.checkProgramCli(badComp.ir).ok, true);
+    const badRes = await SP.evalStaticProgramAsync(
+      badComp.ir,
+      { outputContainer: {} },
+      badComp.js
+    );
+    assert.equal(badRes.outcome.status, 'dyn-err');
+    assert.match(String(badRes.errorMessage), /emitted invalid payload: expected String/);
+  } finally {
+    fs.rmSync(tmpBadSrcDir, { recursive: true, force: true });
+  }
 }
 
 runMain(async () => {

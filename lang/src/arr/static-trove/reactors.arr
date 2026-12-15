@@ -12,6 +12,7 @@ provide:
     unpack-modifiers,
     erase-source,
     erase-sink,
+    decode-every-count,
     source-id-of,
     sink-id-of,
     event-source-impl,
@@ -56,19 +57,20 @@ data EventSource<E>:
       name :: String,
       _constr :: String,
       _args :: List<Any>,
-      _slot :: RawArray<Option<E>>)
+      _slot :: RawArray<Option<E>>,
+      _decode-host :: (Any -> E))
 sharing:
   method _output(self) -> VS.ValueSkeleton:
     cases (EventSource<E>) self:
-      | event-source-impl(_, _, c, argVals, _) =>
+      | event-source-impl(_, _, c, argVals, _, _) =>
         VS.vs-constr(c, argVals.map(VS.vs-value))
     end
   end,
   method _equals(self, other :: EventSource<E>, _eq :: (Any, Any -> EQ.EqualityResult)) -> EQ.EqualityResult:
     cases (EventSource<E>) self:
-      | event-source-impl(id1, _, _, _, _) =>
+      | event-source-impl(id1, _, _, _, _, _) =>
         cases (EventSource<E>) other:
-          | event-source-impl(id2, _, _, _, _) =>
+          | event-source-impl(id2, _, _, _, _, _) =>
             if id1 == id2: EQ.Equal else: EQ.NotEqual("event-source", self, other) end
         end
     end
@@ -155,7 +157,7 @@ end
 
 fun source-id-of<E>(s :: EventSource<E>) -> Number:
   cases (EventSource<E>) s:
-    | event-source-impl(i, _, _, _, _) => i
+    | event-source-impl(i, _, _, _, _, _) => i
   end
 end
 
@@ -168,8 +170,8 @@ end
 
 fun erase-source<E>(s :: EventSource<E>) -> EventSource<Any>:
   cases (EventSource<E>) s:
-    | event-source-impl(i, nm, c, argVals, _) =>
-      event-source-impl(i, nm, c, argVals, [raw-array: none])
+    | event-source-impl(i, nm, c, argVals, _, _) =>
+      event-source-impl(i, nm, c, argVals, [raw-array: none], lam(x :: Any) -> Any: x end)
   end
 end
 
@@ -183,7 +185,7 @@ end
 
 fun event-source-name<E>(src :: EventSource<E>) -> String:
   cases (EventSource<E>) src:
-    | event-source-impl(_, nm, _, _, _) => nm
+    | event-source-impl(_, nm, _, _, _, _) => nm
   end
 end
 
@@ -194,19 +196,27 @@ fun event-sink-name<M>(sink :: EventSink<M>) -> String:
   end
 end
 
+fun decode-every-count(rawVal :: Any) -> Number:
+  if is-number(rawVal):
+    rawVal
+  else:
+    raise("every: expected Number event payload")
+  end
+end
+
 fun every(seconds :: Number) -> EventSource<Number>:
   if seconds <= 0:
     raise("NumPositive: every expects a positive number, got " + to-string(seconds))
   else:
     id = alloc-id()
     lbl = to-string(seconds)
-    event-source-impl(id, "every " + lbl + "s", "every", [list: seconds], [raw-array: none])
+    event-source-impl(id, "every " + lbl + "s", "every", [list: seconds], [raw-array: none], decode-every-count)
   end
 end
 
 fun custom-event<E>(src :: EventSource<E>, value :: E) -> Event:
   slotArr = cases (EventSource<E>) src:
-    | event-source-impl(_, _, _, _, sb) => sb
+    | event-source-impl(_, _, _, _, sb, _) => sb
   end
   _RE.custom-event(
     source-id-of(src),
@@ -226,27 +236,26 @@ fun custom-event<E>(src :: EventSource<E>, value :: E) -> Event:
 end
 
 fun on<W, E>(src :: EventSource<E>, handler :: (W, E -> W)) -> EventHandler<W>:
-  slotArr = cases (EventSource<E>) src:
-    | event-source-impl(_, _, _, _, sb) => sb
+  cases (EventSource<E>) src:
+    | event-source-impl(_, _, _, _, slotArr, decodeHost) =>
+      step-slot = lam(w :: W) -> W:
+        cases (Option<E>) raw-array-get(slotArr, 0):
+          | none => raise("internal: missing custom event payload")
+          | some(evVal) => handler(w, evVal)
+        end
+      end
+      deliver-host = lam(rawVal :: Any) -> Nothing block:
+        _ = raw-array-set(slotArr, 0, some(decodeHost(rawVal)))
+        nothing
+      end
+      on-handler(
+        alloc-id(),
+        erase-source(src),
+        step-slot,
+        deliver-host,
+        handler,
+        [raw-array:])
   end
-  step-slot = lam(w :: W) -> W:
-    cases (Option<E>) raw-array-get(slotArr, 0):
-      | none => raise("internal: missing custom event payload")
-      | some(evVal) => handler(w, evVal)
-    end
-  end
-  deliver-host = lam(rawVal :: Any) -> Nothing block:
-    typedVal :: E = RL.unsafe-host-cast(rawVal)
-    _ = raw-array-set(slotArr, 0, some(typedVal))
-    nothing
-  end
-  on-handler(
-    alloc-id(),
-    erase-source(src),
-    step-slot,
-    deliver-host,
-    handler,
-    [raw-array:])
 end
 
 fun to<W, M>(sink :: EventSink<M>, handler :: (W -> M)) -> EventHandler<W>:
@@ -262,30 +271,29 @@ fun on-to<W, E, M>(
     src :: EventSource<E>,
     sink :: EventSink<M>,
     handler :: (W, E -> {W; M})) -> EventHandler<W>:
-  slotArr = cases (EventSource<E>) src:
-    | event-source-impl(_, _, _, _, sb) => sb
+  cases (EventSource<E>) src:
+    | event-source-impl(_, _, _, _, slotArr, decodeHost) =>
+      step-reply-slot = lam(w :: W) -> {W; Any}:
+        cases (Option<E>) raw-array-get(slotArr, 0):
+          | none => raise("internal: missing custom event payload")
+          | some(evVal) =>
+            pair = handler(w, evVal)
+            { pair.{0}; pair.{1} }
+        end
+      end
+      deliver-host = lam(rawVal :: Any) -> Nothing block:
+        _ = raw-array-set(slotArr, 0, some(decodeHost(rawVal)))
+        nothing
+      end
+      on-to-handler(
+        alloc-id(),
+        erase-source(src),
+        erase-sink(sink),
+        step-reply-slot,
+        deliver-host,
+        handler,
+        [raw-array:])
   end
-  step-reply-slot = lam(w :: W) -> {W; Any}:
-    cases (Option<E>) raw-array-get(slotArr, 0):
-      | none => raise("internal: missing custom event payload")
-      | some(evVal) =>
-        pair = handler(w, evVal)
-        { pair.{0}; pair.{1} }
-    end
-  end
-  deliver-host = lam(rawVal :: Any) -> Nothing block:
-    typedVal :: E = RL.unsafe-host-cast(rawVal)
-    _ = raw-array-set(slotArr, 0, some(typedVal))
-    nothing
-  end
-  on-to-handler(
-    alloc-id(),
-    erase-source(src),
-    erase-sink(sink),
-    step-reply-slot,
-    deliver-host,
-    handler,
-    [raw-array:])
 end
 
 fun trace-list-to-table<W>(states :: List<W>) -> OrderedTable<{ tick :: Number, state :: W }>:
@@ -314,7 +322,7 @@ fun unpack-modifiers(bits :: Number) -> Modifiers:
   { shift: shift, alt: alt, meta: meta, control: control }
 end
 
-fun build-binding-specs<W>(evHandlers :: List<EventHandler<W>>) -> List<{ String; Any; Any; Any; Any }>:
+fun build-binding-specs<W>(evHandlers :: List<EventHandler<W>>) -> List<{ String; EventHandler<W>; Any; Any; Any }>:
   evHandlers.map(lam(h :: EventHandler<W>):
     cases (EventHandler<W>) h:
       | on-handler(_, src, _, _, rawFn, _) => {"on"; h; src; nothing; rawFn}
@@ -533,20 +541,15 @@ sharing:
             | some(rh) => rh.length()
           end
           customRes = RL.run-custom-interact(w0, bindingSpecs, isTr, baseLen)
-          finalW :: W = RL.unsafe-host-cast(customRes.{0})
+          finalW = customRes.{0}
           nextTraceOpt = cases (Option<List<W>>) traceOpt0:
             | none => none
             | some(rh) =>
-              addedW = customRes.{1}.map(lam(x) -> W: RL.unsafe-host-cast(x) end)
-              some(addedW.reverse().append(rh))
+              some(customRes.{1}.reverse().append(rh))
           end
           nextRevMsgs =
             if isTr and is-link(evHandlers):
-              addedM = customRes.{2}.map(lam(t) -> { Number; EventHandler<W>; Any }:
-                hTyped :: EventHandler<W> = RL.unsafe-host-cast(t.{1})
-                { t.{0}; hTyped; t.{2} }
-              end)
-              addedM.reverse().append(revMsgs0)
+              customRes.{2}.reverse().append(revMsgs0)
             else:
               revMsgs0
             end
@@ -868,8 +871,8 @@ end
 
 _internal-hooks :: Any = {
   alloc-id: alloc-id,
-  mk-source: lam(id :: Number, nm :: String, constr :: String, args :: List<Any>) -> EventSource<Any>:
-    event-source-impl(id, nm, constr, args, [raw-array: none])
+  mk-source: lam(id :: Number, nm :: String, constr :: String, args :: List<Any>, decode :: (Any -> Any)) -> EventSource<Any>:
+    event-source-impl(id, nm, constr, args, [raw-array: none], decode)
   end,
   source-id: lam(v :: EventSource<Any>) -> Number:
     source-id-of(v)

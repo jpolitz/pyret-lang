@@ -8,7 +8,8 @@ const REPARTEE_STYLES_CSS = [
   '.repl-prompt-sign { flex: 0 0 auto; }',
   '.repl-prompt-sign::before { float: none; padding-right: 0.4em; }',
   '.rpt-echo-cm, .repl-prompt > .CodeMirror { flex: 1 1 auto; min-width: 0; display: block; }',
-  '.rpt-echo-cm > .CodeMirror { height: auto; background: transparent; }',
+  '.rpt-echo-cm > .CodeMirror, .repl-prompt > .CodeMirror { height: auto; background: transparent; }',
+  '.rpt-echo-cm .CodeMirror-lines, .repl-prompt > .CodeMirror .CodeMirror-lines { padding-bottom: 4px !important; }',
   '.rpt-entry .CodeMirror-cursors, .repl-prompt > .CodeMirror .CodeMirror-cursors { display: block !important; }',
   '.echo-container { padding: 2px 0 6px 14px; position: relative; }',
   '.rpt-entry { border: 1px solid transparent; border-radius: 6px; padding: 1px 2px; }',
@@ -28,10 +29,24 @@ const REPARTEE_STYLES_CSS = [
   '.rpt-stale { border: 1px dashed #b3b3c6 !important; border-radius: 6px; background: repeating-linear-gradient(45deg, rgba(0,0,0,0.00), rgba(0,0,0,0.00) 8px, rgba(80,80,120,0.06) 8px, rgba(80,80,120,0.06) 16px); opacity: 0.78; }',
   '.replMain.is-edited { box-shadow: inset 3px 0 0 0 #e0a800; }',
   '.rpt-busy { cursor: progress; }',
-  '.rpt-delete { flex: 0 0 auto; margin-left: 6px; border: none; background: transparent; color: #9ca3af; cursor: pointer; font-size: 1.15em; line-height: 1; padding: 0 5px; opacity: 0; transition: opacity 0.1s ease; }',
-  '.echo-container:hover .rpt-delete, .rpt-delete:focus { opacity: 1; }',
-  '.rpt-delete:hover:not(:disabled) { color: #c0392b; }',
-  '.rpt-delete:disabled { cursor: not-allowed; opacity: 0.25; }',
+  '.rpt-actions { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; opacity: 0.45; transition: opacity 0.12s ease; }',
+  '.echo-container:hover .rpt-actions, .echo-container:focus-within .rpt-actions { opacity: 1; }',
+  '.rpt-action-btn { border: 1px solid transparent; border-radius: 4px; background: transparent; color: #64748b; cursor: pointer; font-family: system-ui, -apple-system, sans-serif; font-size: 11px; font-weight: 600; line-height: 1; padding: 3px 5px; }',
+  '.rpt-action-btn:hover:not(:disabled) { background: #eef2f6; border-color: #cbd5e1; color: #0f172a; }',
+  '.rpt-delete.rpt-action-btn { font-size: 13px; padding: 2px 6px; }',
+  '.rpt-delete.rpt-action-btn:hover:not(:disabled) { background: #fef2f2; border-color: #fecaca; color: #c0392b; }',
+  '.rpt-action-btn:disabled { cursor: not-allowed; opacity: 0.3; }',
+  '.rpt-prompt-add-btn { flex: 0 0 auto; margin-left: 6px; border: 1px dashed #cbd5e1; border-radius: 5px; background: #f8fafc; color: #475569; cursor: pointer; font-family: system-ui, -apple-system, sans-serif; font-size: 11px; font-weight: 600; line-height: 1; padding: 4px 8px; transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease; }',
+  '.rpt-prompt-add-btn:hover:not(:disabled) { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }',
+  '.rpt-prompt-add-btn:disabled { cursor: not-allowed; opacity: 0.4; }',
+  '.rpt-deleted-tombstone { display: flex; align-items: center; gap: 8px; margin: 3px 4px 5px 14px; padding: 4px 8px; border: 1px dashed #cbd5e1; border-radius: 6px; background: #f8fafc; color: #64748b; font-size: 12px; }',
+  '.rpt-deleted-label { font-weight: 600; color: #64748b; flex: 0 0 auto; }',
+  '.rpt-deleted-preview { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace; font-size: 11.5px; color: #475569; }',
+  '.rpt-undo-delete-btn { flex: 0 0 auto; border: 1px solid #93c5fd; border-radius: 4px; background: #eff6ff; color: #1d4ed8; cursor: pointer; font-size: 11.5px; font-weight: 600; line-height: 1; padding: 3px 8px; }',
+  '.rpt-undo-delete-btn:hover:not(:disabled) { background: #dbeafe; }',
+  '.rpt-undo-delete-btn:disabled { opacity: 0.45; cursor: not-allowed; }',
+  '.rpt-dismiss-tombstone-btn { flex: 0 0 auto; border: none; background: transparent; color: #94a3b8; cursor: pointer; font-size: 13px; line-height: 1; padding: 0 4px; }',
+  '.rpt-dismiss-tombstone-btn:hover { color: #475569; }',
   '.echo-container::before, .rpt-defs-output::before { content: ""; position: absolute; left: 5px; top: 4px; bottom: 4px; width: 3px; border-radius: 2px; background: #d7d7e0; }',
   '.echo-container[data-rpt-state="clean"]::before, .rpt-defs-output[data-rpt-state="clean"]::before { background: #2e9e4f; }',
   '.echo-container[data-rpt-state="running"]::before, .rpt-defs-output[data-rpt-state="running"]::before { background: #4a90d9; }',
@@ -2052,6 +2067,8 @@ function bootStaticPyretCPO(deps) {
     mode: 'pyret',
     lineNumbers: false,
     indentUnit: 2,
+    viewportMargin: Infinity,
+    scrollPastEnd: false,
     extraKeys: {
       Enter: () => {
         sendLivePrompt();
@@ -2087,6 +2104,27 @@ function bootStaticPyretCPO(deps) {
     },
   });
   installPasteAutoCorrect(promptCM);
+
+  const promptAddBtn = document.createElement('button');
+  promptAddBtn.type = 'button';
+  promptAddBtn.className = 'rpt-prompt-add-btn';
+  promptAddBtn.title = 'Add editable interaction chunk (or type at >>> and press Enter)';
+  promptAddBtn.setAttribute('aria-label', 'Add interaction chunk');
+  promptAddBtn.textContent = '+ Chunk';
+  promptAddBtn.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (isEngineBusy()) return;
+    const draft = promptCM.getValue();
+    if (draft.trim()) {
+      sendLivePrompt();
+    } else {
+      insertInteractionChunk('', interactionChunks.length, { focus: true });
+    }
+  });
+  if (replPromptTarget) {
+    replPromptTarget.appendChild(promptAddBtn);
+  }
 
   if (replContainerEl) {
     replContainerEl.addEventListener('click', (ev) => {
@@ -2137,6 +2175,8 @@ function bootStaticPyretCPO(deps) {
       el: null,
       resultEl: null,
       railEl: null,
+      insertAboveBtn: null,
+      insertBelowBtn: null,
       deleteBtn: null,
       lastRunSource: null,
       dirty: true,
@@ -2149,6 +2189,7 @@ function bootStaticPyretCPO(deps) {
   defsChunk.resultEl = defsOutEl;
   defsChunk.railEl = defsOutEl;
   const interactionChunks = [];
+  const deletedChunkRecords = [];
 
   function getRosterChunks() {
     return [defsChunk, ...interactionChunks];
@@ -2220,14 +2261,127 @@ function bootStaticPyretCPO(deps) {
       }
     }
     interactionChunks.length = 0;
+    for (const rec of deletedChunkRecords) {
+      if (rec.tombstoneEl && rec.tombstoneEl.parentNode) {
+        rec.tombstoneEl.parentNode.removeChild(rec.tombstoneEl);
+      }
+    }
+    deletedChunkRecords.length = 0;
     notifyQuiescenceSubscribers();
   }
 
-  function deleteInteractionChunk(chunk) {
+  function removeDeletedChunkRecord(rec) {
+    const pos = deletedChunkRecords.indexOf(rec);
+    if (pos >= 0) {
+      deletedChunkRecords.splice(pos, 1);
+    }
+    if (rec.tombstoneEl && rec.tombstoneEl.parentNode) {
+      rec.tombstoneEl.parentNode.removeChild(rec.tombstoneEl);
+    }
+  }
+
+  function computeTombstoneInsertIndex(tombstoneEl, fallbackIndex) {
+    if (tombstoneEl && tombstoneEl.parentNode === outputEl && typeof tombstoneEl.compareDocumentPosition === 'function') {
+      for (let i = 0; i < interactionChunks.length; i++) {
+        const liveEl = interactionChunks[i].railEl;
+        if (liveEl && liveEl.parentNode === outputEl) {
+          if (tombstoneEl.compareDocumentPosition(liveEl) & 4) {
+            return i;
+          }
+        }
+      }
+      return interactionChunks.length;
+    }
+    return Math.max(0, Math.min(interactionChunks.length, fallbackIndex));
+  }
+
+  function undoLastDeletedInteraction() {
+    if (isEngineBusy()) return null;
+    if (deletedChunkRecords.length === 0) return null;
+    const rec = deletedChunkRecords[deletedChunkRecords.length - 1];
+    return rec.restore();
+  }
+
+  function deleteInteractionChunk(chunk, opts) {
     if (isEngineBusy()) return false;
     const idx = interactionChunks.indexOf(chunk);
     if (idx < 0) return false;
+    const savedSource = chunk.cm ? chunk.cm.getValue() : String(chunk.lastRunSource || '');
+    const showTombstone = !(opts && opts.skipTombstone) && savedSource.trim().length > 0;
     reparteeChunkCMByUri.delete(chunk.uri);
+
+    if (showTombstone && outputEl && chunk.railEl && chunk.railEl.parentNode === outputEl) {
+      const tombstoneEl = document.createElement('div');
+      tombstoneEl.className = 'rpt-deleted-tombstone';
+      const lbl = document.createElement('span');
+      lbl.className = 'rpt-deleted-label';
+      lbl.textContent = 'Removed:';
+      const preview = document.createElement('code');
+      preview.className = 'rpt-deleted-preview';
+      const oneLine = savedSource.replace(/\s+/g, ' ').trim();
+      preview.textContent = oneLine.length > 52 ? oneLine.slice(0, 51) + '…' : oneLine;
+      const undoBtn = document.createElement('button');
+      undoBtn.type = 'button';
+      undoBtn.className = 'rpt-undo-delete-btn';
+      undoBtn.textContent = 'Undo';
+      undoBtn.title = 'Restore this removed interaction';
+      const dismissBtn = document.createElement('button');
+      dismissBtn.type = 'button';
+      dismissBtn.className = 'rpt-dismiss-tombstone-btn';
+      dismissBtn.textContent = '×';
+      dismissBtn.title = 'Dismiss';
+      dismissBtn.setAttribute('aria-label', 'Dismiss removed interaction notice');
+
+      tombstoneEl.appendChild(lbl);
+      tombstoneEl.appendChild(preview);
+      tombstoneEl.appendChild(undoBtn);
+      tombstoneEl.appendChild(dismissBtn);
+      outputEl.insertBefore(tombstoneEl, chunk.railEl);
+
+      const rec = {
+        source: savedSource,
+        fallbackIndex: idx,
+        tombstoneEl,
+        undoBtn,
+        restore: () => {
+          if (isEngineBusy()) return null;
+          const restoreIdx = computeTombstoneInsertIndex(tombstoneEl, idx);
+          const restored = insertInteractionChunk(savedSource, restoreIdx, {
+            beforeNode: tombstoneEl.parentNode === outputEl ? tombstoneEl : null,
+            focus: true,
+          });
+          removeDeletedChunkRecord(rec);
+          return restored;
+        },
+      };
+      undoBtn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        rec.restore();
+      });
+      dismissBtn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        removeDeletedChunkRecord(rec);
+      });
+      deletedChunkRecords.push(rec);
+    } else if (savedSource.trim().length > 0) {
+      const rec = {
+        source: savedSource,
+        fallbackIndex: idx,
+        tombstoneEl: null,
+        undoBtn: null,
+        restore: () => {
+          if (isEngineBusy()) return null;
+          const restoreIdx = Math.max(0, Math.min(interactionChunks.length, idx));
+          const restored = insertInteractionChunk(savedSource, restoreIdx, { focus: true });
+          removeDeletedChunkRecord(rec);
+          return restored;
+        },
+      };
+      deletedChunkRecords.push(rec);
+    }
+
     if (chunk.railEl && chunk.railEl.parentNode) {
       chunk.railEl.parentNode.removeChild(chunk.railEl);
     }
@@ -2241,14 +2395,14 @@ function bootStaticPyretCPO(deps) {
     return true;
   }
 
-  function makeEditableInteractionCM(mountEl, initialText) {
+  function makeEditableInteractionCM(mountEl, initialText, ownerChunk) {
     let cm = null;
     if (window.CPO && typeof window.CPO.makeEditor === 'function' && window.$) {
       const ed = window.CPO.makeEditor(window.$(mountEl), {
         simpleEditor: true,
         runButton: false,
         initial: initialText,
-        cmOptions: { viewportMargin: Infinity },
+        cmOptions: { viewportMargin: Infinity, scrollPastEnd: false },
         run: () => {
           if (!isEngineBusy()) runRepartee(false);
         },
@@ -2261,8 +2415,12 @@ function bootStaticPyretCPO(deps) {
         lineNumbers: false,
         indentUnit: 2,
         viewportMargin: Infinity,
+        scrollPastEnd: false,
         value: initialText,
       });
+    }
+    if (typeof cm.setOption === 'function') {
+      cm.setOption('scrollPastEnd', false);
     }
     const existingKeys = (typeof cm.getOption === 'function' && cm.getOption('extraKeys')) || {};
     const mergedKeys = Object.assign({}, existingKeys, {
@@ -2274,6 +2432,12 @@ function bootStaticPyretCPO(deps) {
       },
       'Shift-Enter': () => {
         if (!isEngineBusy()) runRepartee(false);
+      },
+      'Alt-Enter': () => {
+        if (isEngineBusy() || !ownerChunk) return;
+        const curIdx = interactionChunks.indexOf(ownerChunk);
+        const at = curIdx >= 0 ? curIdx + 1 : interactionChunks.length;
+        insertInteractionChunk('', at, { focus: true });
       },
     });
     if (typeof cm.setOption === 'function') {
@@ -2288,8 +2452,13 @@ function bootStaticPyretCPO(deps) {
     return cm;
   }
 
-  function addInteractionChunk(initialText) {
+  function insertInteractionChunk(initialText, insertAtIndex, opts) {
     document.body.classList.remove('hideInteractions');
+    const text = String(initialText || '');
+    const targetIdx =
+      typeof insertAtIndex === 'number'
+        ? Math.max(0, Math.min(interactionChunks.length, Math.trunc(insertAtIndex)))
+        : interactionChunks.length;
     const num = ++reparteeSeq;
     const id = 'chunk://' + num;
     const uri = 'interactions-' + num;
@@ -2305,10 +2474,42 @@ function bootStaticPyretCPO(deps) {
     sign.setAttribute('aria-label', 'REPL prompt');
     const cmMount = document.createElement('span');
     cmMount.className = 'rpt-echo-cm';
+
+    const actions = document.createElement('span');
+    actions.className = 'rpt-actions';
+
+    const insAboveBtn = document.createElement('button');
+    insAboveBtn.type = 'button';
+    insAboveBtn.className = 'rpt-action-btn rpt-insert-above';
+    insAboveBtn.title = 'Insert interaction chunk above';
+    insAboveBtn.setAttribute('aria-label', 'Insert interaction above');
+    insAboveBtn.textContent = '+↑';
+    insAboveBtn.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (isEngineBusy()) return;
+      const curIdx = interactionChunks.indexOf(chunk);
+      insertInteractionChunk('', curIdx >= 0 ? curIdx : 0, { focus: true });
+    });
+
+    const insBelowBtn = document.createElement('button');
+    insBelowBtn.type = 'button';
+    insBelowBtn.className = 'rpt-action-btn rpt-insert-below';
+    insBelowBtn.title = 'Insert interaction chunk below (Alt+Enter)';
+    insBelowBtn.setAttribute('aria-label', 'Insert interaction below');
+    insBelowBtn.textContent = '+↓';
+    insBelowBtn.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (isEngineBusy()) return;
+      const curIdx = interactionChunks.indexOf(chunk);
+      insertInteractionChunk('', curIdx >= 0 ? curIdx + 1 : interactionChunks.length, { focus: true });
+    });
+
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
-    delBtn.className = 'rpt-delete';
-    delBtn.title = 'Delete this interaction';
+    delBtn.className = 'rpt-action-btn rpt-delete';
+    delBtn.title = 'Remove this interaction';
     delBtn.setAttribute('aria-label', 'Delete this interaction');
     delBtn.textContent = '×';
     delBtn.addEventListener('click', (ev) => {
@@ -2317,36 +2518,73 @@ function bootStaticPyretCPO(deps) {
       deleteInteractionChunk(chunk);
     });
 
+    actions.appendChild(insAboveBtn);
+    actions.appendChild(insBelowBtn);
+    actions.appendChild(delBtn);
+
     echo.appendChild(sign);
     echo.appendChild(cmMount);
-    echo.appendChild(delBtn);
+    echo.appendChild(actions);
 
     const resultEl = document.createElement('div');
     resultEl.className = 'rpt-interaction-result';
     wrap.appendChild(echo);
     wrap.appendChild(resultEl);
+
     if (outputEl) {
-      outputEl.appendChild(wrap);
+      const explicitBefore = opts && opts.beforeNode && opts.beforeNode.parentNode === outputEl ? opts.beforeNode : null;
+      if (explicitBefore) {
+        outputEl.insertBefore(wrap, explicitBefore);
+      } else if (
+        targetIdx < interactionChunks.length &&
+        interactionChunks[targetIdx].railEl &&
+        interactionChunks[targetIdx].railEl.parentNode === outputEl
+      ) {
+        outputEl.insertBefore(wrap, interactionChunks[targetIdx].railEl);
+      } else {
+        outputEl.appendChild(wrap);
+      }
     }
 
     chunk.el = echo;
     chunk.resultEl = resultEl;
     chunk.railEl = wrap;
+    chunk.insertAboveBtn = insAboveBtn;
+    chunk.insertBelowBtn = insBelowBtn;
     chunk.deleteBtn = delBtn;
     setChunkVisualState(chunk, 'edited');
 
-    const cm = makeEditableInteractionCM(cmMount, initialText);
-    if (cm.getValue() !== initialText) {
-      cm.setValue(initialText);
+    const cm = makeEditableInteractionCM(cmMount, text, chunk);
+    if (cm.getValue() !== text) {
+      cm.setValue(text);
     }
     cm.on('change', () => onChunkEditorChange(chunk));
     chunk.cm = cm;
     reparteeChunkCMByUri.set(uri, cm);
-    interactionChunks.push(chunk);
+    interactionChunks.splice(targetIdx, 0, chunk);
+    for (let j = targetIdx + 1; j < interactionChunks.length; j++) {
+      interactionChunks[j].dirty = true;
+      setChunkResultStale(interactionChunks[j], true);
+      setChunkRail(interactionChunks[j], 'stale');
+    }
+    notifyQuiescenceSubscribers();
+    const shouldFocus = Boolean(opts && opts.focus);
     setTimeout(() => {
-      try { cm.refresh(); } catch (_e) {}
+      try {
+        cm.refresh();
+        if (shouldFocus) {
+          cm.focus();
+        }
+      } catch (_e) {}
     }, 0);
+    if (shouldFocus) {
+      try { cm.focus(); } catch (_e) {}
+    }
     return chunk;
+  }
+
+  function addInteractionChunk(initialText) {
+    return insertInteractionChunk(initialText, interactionChunks.length);
   }
 
   async function resolveEffectiveBaseDir(shareUrl, usedHostFs) {
@@ -2374,8 +2612,14 @@ function bootStaticPyretCPO(deps) {
     if (runDropdown && runDropdown[0]) runDropdown[0].disabled = Boolean(running);
     if (replContainerEl) replContainerEl.classList.toggle('rpt-busy', Boolean(running));
     for (const c of interactionChunks) {
+      if (c.insertAboveBtn) c.insertAboveBtn.disabled = Boolean(running);
+      if (c.insertBelowBtn) c.insertBelowBtn.disabled = Boolean(running);
       if (c.deleteBtn) c.deleteBtn.disabled = Boolean(running);
     }
+    for (const rec of deletedChunkRecords) {
+      if (rec.undoBtn) rec.undoBtn.disabled = Boolean(running);
+    }
+    if (promptAddBtn) promptAddBtn.disabled = Boolean(running);
     if (spinnerTimer !== null) {
       clearTimeout(spinnerTimer);
       spinnerTimer = null;
@@ -3059,11 +3303,15 @@ function bootStaticPyretCPO(deps) {
   };
   window.REPARTEE = CPO.repartee = {
     run: (forceTop) => runRepartee(Boolean(forceTop), { check: true }),
-    addInteraction: (text) => addInteractionChunk(String(text || '')),
+    addInteraction: (text, index) =>
+      insertInteractionChunk(String(text || ''), typeof index === 'number' ? index : interactionChunks.length),
+    insertInteraction: (index, text) => insertInteractionChunk(String(text || ''), index),
     deleteInteraction: (index) =>
       index >= 0 && index < interactionChunks.length
         ? deleteInteractionChunk(interactionChunks[index])
         : false,
+    undoDelete: () => undoLastDeletedInteraction(),
+    canUndoDelete: () => deletedChunkRecords.length > 0,
     clearInteractions: () => clearAllInteractionChunks(),
     getInteractions: () =>
       interactionChunks.map((c) => ({
