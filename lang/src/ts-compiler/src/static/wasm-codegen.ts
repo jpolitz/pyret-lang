@@ -39,6 +39,10 @@ export interface CompiledWasmArtifact {
   readonly defsBaseAddr: number;
   readonly totalDefs: number;
   readonly codegenMs: number;
+  /** Demo: index of the first function this codegen emitted (after the runtime's). */
+  readonly firstGeneratedFnIdx?: number;
+  /** Demo: one entry per generated function that has a label. */
+  readonly funcLabels?: readonly { readonly fnIdx: number; readonly name: string; readonly unit?: string }[];
 }
 
 const SP_NAN_LIMIT = 0xfff8000000000000n;
@@ -350,10 +354,13 @@ function locateDefaultWasmRtPath(): string {
 }
 
 function parseRuntimeWasm(rtPath?: string): ParsedRtWasm {
-  const resolved = rtPath ?? locateDefaultWasmRtPath();
+  // Browser hook: a page with no filesystem supplies the runtime bytes as
+  // globalThis.__STATIC_PYRET_WASM_RT_BYTES__ (a Uint8Array) before compiling.
+  const g: any = typeof globalThis !== 'undefined' ? globalThis : undefined;
+  const preloaded: Uint8Array | undefined = !rtPath && g ? g.__STATIC_PYRET_WASM_RT_BYTES__ : undefined;
+  const resolved = preloaded ? '<preloaded>' : (rtPath ?? locateDefaultWasmRtPath());
   if (cachedParsedRt && cachedRtPath === resolved) return cachedParsedRt;
-  const fsMod = require('fs');
-  const raw = new Uint8Array(fsMod.readFileSync(resolved));
+  const raw = preloaded ? new Uint8Array(preloaded) : new Uint8Array(require('fs').readFileSync(resolved));
   const r = new BinReader(raw);
   if (r.u8() !== 0x00 || r.u8() !== 0x61 || r.u8() !== 0x73 || r.u8() !== 0x6d) {
     throw new Error('Invalid WASM magic in pyret_wasm_rt.wasm');
@@ -1741,6 +1748,21 @@ export function compileDAGToWasm(dag: CoreModuleDAG, opts?: WasmCodegenOptions):
     unitRanges.push({ unit, startDef, endDef: curIdx });
   }
 
+  const defUnitName: (string | undefined)[] = [];
+  for (const ur of unitRanges) {
+    for (let d = ur.startDef; d < ur.endDef; d++) defUnitName[d] = ur.unit.name;
+  }
+  const shortUnit = (n: string | undefined): string => {
+    if (!n) return '?';
+    const tail = n.split(/[\/:]/).filter((x) => x.length > 0).pop() ?? n;
+    return tail.replace(/\.arr$/, '');
+  };
+  const defLabel = (i: number): string => {
+    const sl: any = slots[i];
+    const nm = sl ? (sl.kind === 'fun' ? sl.entry.name : sl.name) : undefined;
+    return `${shortUnit(defUnitName[i])}.${nm ?? 'def' + i}`;
+  };
+
   const totalDefs = Math.max(1, slots.length);
   const liveDefs = new Set<number>();
   const liveAdts = new Set<number>();
@@ -1874,10 +1896,20 @@ export function compileDAGToWasm(dag: CoreModuleDAG, opts?: WasmCodegenOptions):
   const baseNewFnIdx = rt.numFuncImports + rt.funcTypeIdxs.length;
   const newFuncTypeIdxs: number[] = [];
   const newFuncBodies: (Uint8Array | undefined)[] = [];
-  const reserveFunc = (typeIdx: number): { readonly fnIdx: number; readonly slotIdx: number } => {
+  const newFuncNames: (string | undefined)[] = [];
+  const newFuncUnits: (string | undefined)[] = [];
+  let currentFnLabel: string | undefined;
+  let currentFnUnit: string | undefined;
+  const reserveFunc = (
+    typeIdx: number,
+    label?: string,
+    unitName?: string
+  ): { readonly fnIdx: number; readonly slotIdx: number } => {
     const slotIdx = newFuncTypeIdxs.length;
     newFuncTypeIdxs.push(typeIdx);
     newFuncBodies.push(undefined);
+    newFuncNames.push(label ?? (currentFnLabel !== undefined ? currentFnLabel + '.lam' : undefined));
+    newFuncUnits.push(unitName ?? currentFnUnit);
     return { fnIdx: baseNewFnIdx + slotIdx, slotIdx };
   };
 
@@ -2020,12 +2052,12 @@ export function compileDAGToWasm(dag: CoreModuleDAG, opts?: WasmCodegenOptions):
       const u = unwrapErased(sl.entry.body);
       if (u.tag === 'lam') {
         const ar = u.params.length;
-        const res = reserveFunc(internClosureSig(ar));
+        const res = reserveFunc(internClosureSig(ar), defLabel(i), defUnitName[i]);
         preallocatedDefFns.set(i, { ...res, arity: ar });
         directGvars.set(i, { fnIdx: res.fnIdx, arity: ar, cloSrc: { kind: 'null' } });
       } else if (u.tag === 'rec-lam' && u.sigs.length === 1) {
         const ar = u.sigs[0].params.length;
-        const res = reserveFunc(internClosureSig(ar));
+        const res = reserveFunc(internClosureSig(ar), defLabel(i), defUnitName[i]);
         preallocatedDefFns.set(i, { ...res, arity: ar });
         directGvars.set(i, { fnIdx: res.fnIdx, arity: ar, cloSrc: { kind: 'def-val', defIdx: i } });
       }
@@ -2033,7 +2065,7 @@ export function compileDAGToWasm(dag: CoreModuleDAG, opts?: WasmCodegenOptions):
       const u = unwrapErased(sl.init);
       if (u.tag === 'lam' && !referencesGvarFrom(u.body, i)) {
         const ar = u.params.length;
-        const res = reserveFunc(internClosureSig(ar));
+        const res = reserveFunc(internClosureSig(ar), defLabel(i), defUnitName[i]);
         preallocatedDefFns.set(i, { ...res, arity: ar });
         directGvars.set(i, { fnIdx: res.fnIdx, arity: ar, cloSrc: { kind: 'null' } });
       }
@@ -2337,9 +2369,10 @@ export function compileDAGToWasm(dag: CoreModuleDAG, opts?: WasmCodegenOptions):
     body: Expr,
     baseEnv: readonly WasmEnvSlot[],
     selfTarget?: WasmSelfTarget,
-    existing?: { readonly fnIdx: number; readonly slotIdx: number }
+    existing?: { readonly fnIdx: number; readonly slotIdx: number },
+    label?: string
   ): number => {
-    const res = existing ?? reserveFunc(internClosureSig(paramCount));
+    const res = existing ?? reserveFunc(internClosureSig(paramCount), label);
     deferredFns.push({ slotIdx: res.slotIdx, paramCount, body, baseEnv, selfTarget });
     return res.fnIdx;
   };
@@ -3884,6 +3917,7 @@ export function compileDAGToWasm(dag: CoreModuleDAG, opts?: WasmCodegenOptions):
   let leafMainFnIdx: number | undefined;
 
   for (const ur of unitRanges) {
+    currentFnUnit = ur.unit.name;
     if (ur.jsFfiMeta !== undefined) {
       let anyLive = false;
       for (const ex of ur.jsFfiMeta.exports) {
@@ -3921,7 +3955,7 @@ export function compileDAGToWasm(dag: CoreModuleDAG, opts?: WasmCodegenOptions):
           const litIdx = internStaticClosure(pre.fnIdx, u.params.length, disp);
           initActions.push({ kind: 'lit-copy', defIdx: i, litIdx });
         } else if (u.tag === 'meth-val') {
-          const fnIdx = scheduleFunction(u.params.length + 1, u.body, []);
+          const fnIdx = scheduleFunction(u.params.length + 1, u.body, [], undefined, undefined, defLabel(i));
           const litIdx = internStaticMeth(fnIdx, u.params.length);
           initActions.push({ kind: 'lit-copy', defIdx: i, litIdx });
         } else if (u.tag === 'rec-lam') {
@@ -3935,7 +3969,7 @@ export function compileDAGToWasm(dag: CoreModuleDAG, opts?: WasmCodegenOptions):
             fixedFirst: pre,
           });
         } else {
-          const fnIdx = scheduleFunction(0, sl.entry.body, []);
+          const fnIdx = scheduleFunction(0, sl.entry.body, [], undefined, undefined, defLabel(i));
           initActions.push({ kind: 'call-thunk', defIdx: i, fnIdx });
         }
       }
@@ -3953,7 +3987,7 @@ export function compileDAGToWasm(dag: CoreModuleDAG, opts?: WasmCodegenOptions):
         const litIdx = internStaticClosure(pre.fnIdx, u.params.length, disp);
         initActions.push({ kind: 'lit-copy', defIdx: i, litIdx });
       } else {
-        const fnIdx = scheduleFunction(0, sl.init, []);
+        const fnIdx = scheduleFunction(0, sl.init, [], undefined, undefined, defLabel(i));
         initActions.push({ kind: 'call-thunk', defIdx: i, fnIdx });
       }
     }
@@ -3961,9 +3995,9 @@ export function compileDAGToWasm(dag: CoreModuleDAG, opts?: WasmCodegenOptions):
     if (ur.unit.main !== undefined && ur.unit.jsFfi === undefined) {
       const uMain = unwrapErased(ur.unit.main);
       if (ur.unit === dag.leaf) {
-        leafMainFnIdx = scheduleFunction(0, ur.unit.main, []);
+        leafMainFnIdx = scheduleFunction(0, ur.unit.main, [], undefined, undefined, shortUnit(ur.unit.name) + '.$main');
       } else if (!(uMain.tag === 'lit' && uMain.lit.tag === 'nothing')) {
-        const mFnIdx = scheduleFunction(0, ur.unit.main, []);
+        const mFnIdx = scheduleFunction(0, ur.unit.main, [], undefined, undefined, shortUnit(ur.unit.name) + '.$main');
         initActions.push({ kind: 'mod-main', fnIdx: mFnIdx });
       }
     }
@@ -3995,10 +4029,11 @@ export function compileDAGToWasm(dag: CoreModuleDAG, opts?: WasmCodegenOptions):
   }
   if (sysOpImportIdx < 0) throw new Error('Missing host.sys_op import in pyret_wasm_rt.wasm');
 
-  const entryRes = reserveFunc(internSig([VAL_I32], [VAL_I32]));
-  const litInitRes = reserveFunc(internSig([], []));
-  const defsBaseFnRes = reserveFunc(internSig([], [VAL_I32]));
-  const defsCountFnRes = reserveFunc(internSig([], [VAL_I32]));
+  currentFnUnit = undefined;
+  const entryRes = reserveFunc(internSig([VAL_I32], [VAL_I32]), '$entry');
+  const litInitRes = reserveFunc(internSig([], []), '$lit_init');
+  const defsBaseFnRes = reserveFunc(internSig([], [VAL_I32]), '$defs_base');
+  const defsCountFnRes = reserveFunc(internSig([], [VAL_I32]), '$defs_count');
 
   const entryFb = new FuncBuilder([VAL_I32]);
   {
@@ -4027,7 +4062,10 @@ export function compileDAGToWasm(dag: CoreModuleDAG, opts?: WasmCodegenOptions):
           });
           break;
         case 'rec-group': {
+          currentFnLabel = defLabel(act.defIdx);
+          currentFnUnit = defUnitName[act.defIdx];
           const grp = liftRecGroup(entryFb, act.sigs, act.bodies, [], act.fixedFirst);
+          currentFnLabel = undefined;
           emitStoreDef(eb, act.defIdx, () => eb.localGet(grp.valLocals[act.pickIdx]));
           break;
         }
@@ -4058,6 +4096,8 @@ export function compileDAGToWasm(dag: CoreModuleDAG, opts?: WasmCodegenOptions):
   let dfIdx = 0;
   while (dfIdx < deferredFns.length) {
     const item = deferredFns[dfIdx++];
+    currentFnLabel = newFuncNames[item.slotIdx];
+    currentFnUnit = newFuncUnits[item.slotIdx];
     newFuncBodies[item.slotIdx] = compileFunctionBody(item.paramCount, item.body, item.baseEnv, item.selfTarget);
   }
   newFuncBodies[entryRes.slotIdx] = entryFb.encodeBody();
@@ -4290,7 +4330,35 @@ export function compileDAGToWasm(dag: CoreModuleDAG, opts?: WasmCodegenOptions):
     });
   }
 
+  const funcLabels: { fnIdx: number; name: string; unit?: string }[] = [];
+  {
+    const seen = new Map<string, number>();
+    for (let k = 0; k < newFuncNames.length; k++) {
+      const base = newFuncNames[k];
+      if (base === undefined) continue;
+      const n = seen.get(base) ?? 0;
+      seen.set(base, n + 1);
+      funcLabels.push({ fnIdx: baseNewFnIdx + k, name: n === 0 ? base : `${base}#${n}`, unit: newFuncUnits[k] });
+    }
+  }
+  if (funcLabels.length > 0) {
+    emitSection(0, (sb) => {
+      sb.str('name');
+      const sub1 = new ByteBuf(4096);
+      sub1.u32(funcLabels.length);
+      for (const fl of funcLabels) {
+        sub1.u32(fl.fnIdx);
+        sub1.str(fl.name);
+      }
+      sb.u8(1);
+      sb.u32(sub1.len);
+      sb.bytes(sub1.toUint8Array());
+    });
+  }
+
   return {
+    firstGeneratedFnIdx: baseNewFnIdx,
+    funcLabels,
     wasmBytes: out.toUint8Array(),
     adts: allAdts,
     jsFfiUnits,
