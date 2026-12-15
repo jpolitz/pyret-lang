@@ -17,8 +17,11 @@ const REPARTEE_STYLES_CSS = [
   '.rpt-entry.is-error { border-color: #c0392b; }',
   '.rpt-entry.is-edited { border-color: #d97706; border-style: dashed; }',
   '.rpt-interaction-result { padding-left: 1.7em; }',
-  '.rpt-defs-output { position: relative; border-bottom: 1px solid var(--default-border, #ddd); padding: 2px 0 6px 14px; margin-bottom: 6px; }',
-  '.rpt-defs-output:empty { display: none; }',
+  '.rpt-interaction-error { padding-left: 1.7em; }',
+  '.rpt-error-slot:empty, .rpt-live-stream:empty { display: none; }',
+  '.rpt-defs-output { position: relative; border-bottom: 1px solid var(--default-border, #ddd); padding: 2px 0 6px 14px; margin-bottom: 6px; display: none; }',
+  '.rpt-defs-output.has-visible-content { display: block; }',
+  '.rpt-defs-output .rpt-interaction-result { padding-left: 0; }',
   '.rpt-output { display: block; padding: 2px 0; }',
   '.rpt-name { color: #4b54c9; font-weight: 600; }',
   '.rpt-eq { color: #888; }',
@@ -26,7 +29,10 @@ const REPARTEE_STYLES_CSS = [
   '.rpt-pending { color: #888; font-style: italic; }',
   '.rpt-notreached { color: #888; font-style: italic; }',
   '.rpt-error { color: #c0392b; }',
-  '.rpt-stale { border: 1px dashed #b3b3c6 !important; border-radius: 6px; background: repeating-linear-gradient(45deg, rgba(0,0,0,0.00), rgba(0,0,0,0.00) 8px, rgba(80,80,120,0.06) 8px, rgba(80,80,120,0.06) 16px); opacity: 0.78; }',
+  '.rpt-stale { border: 1px dashed #b3b3c6 !important; border-radius: 6px; padding: 4px 6px; margin-top: 2px; background: repeating-linear-gradient(45deg, rgba(0,0,0,0.00), rgba(0,0,0,0.00) 8px, rgba(80,80,120,0.06) 8px, rgba(80,80,120,0.06) 16px); opacity: 0.78; }',
+  '.rpt-stale-notice { display: flex; align-items: center; gap: 6px; font-family: system-ui, -apple-system, sans-serif; font-size: 11.5px; line-height: 1.35; color: #64748b; padding: 1px 0 4px 0; font-style: italic; }',
+  '.rpt-stale-notice.is-notreached, .rpt-stale-notice.is-failed { color: #64748b; border-bottom: 1px dashed rgba(148,163,184,0.45); margin-bottom: 4px; }',
+  '.rpt-stale-notice.is-failed { color: #9a3412; }',
   '.replMain.is-edited { box-shadow: inset 3px 0 0 0 #e0a800; }',
   '.rpt-busy { cursor: progress; }',
   '.rpt-actions { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; opacity: 0.45; transition: opacity 0.12s ease; }',
@@ -2022,9 +2028,30 @@ function bootStaticPyretCPO(deps) {
   }
 
   let defsOutEl = null;
+  let defsErrorSlotEl = null;
+  let defsLiveSlotEl = null;
+  let defsResultWrapEl = null;
+  let defsStatusNoteEl = null;
+  let defsOutputBodyEl = null;
   if (outputEl) {
     defsOutEl = document.createElement('div');
-    defsOutEl.className = 'rpt-defs-output rpt-interaction-result';
+    defsOutEl.className = 'rpt-defs-output';
+    defsErrorSlotEl = document.createElement('div');
+    defsErrorSlotEl.className = 'rpt-error-slot';
+    defsLiveSlotEl = document.createElement('div');
+    defsLiveSlotEl.className = 'rpt-live-stream';
+    defsResultWrapEl = document.createElement('div');
+    defsResultWrapEl.className = 'rpt-interaction-result';
+    defsStatusNoteEl = document.createElement('div');
+    defsStatusNoteEl.className = 'rpt-stale-notice';
+    defsStatusNoteEl.style.display = 'none';
+    defsOutputBodyEl = document.createElement('div');
+    defsOutputBodyEl.className = 'rpt-output-body';
+    defsResultWrapEl.appendChild(defsStatusNoteEl);
+    defsResultWrapEl.appendChild(defsOutputBodyEl);
+    defsOutEl.appendChild(defsErrorSlotEl);
+    defsOutEl.appendChild(defsLiveSlotEl);
+    defsOutEl.appendChild(defsResultWrapEl);
     outputEl.appendChild(defsOutEl);
   }
 
@@ -2173,12 +2200,17 @@ function bootStaticPyretCPO(deps) {
       uri,
       cm: null,
       el: null,
+      errorEl: null,
+      liveEl: null,
       resultEl: null,
+      statusNoteEl: null,
+      outputBodyEl: null,
       railEl: null,
       insertAboveBtn: null,
       insertBelowBtn: null,
       deleteBtn: null,
       lastRunSource: null,
+      hasRenderedOutput: false,
       dirty: true,
       ran: false,
       lastOutcome: null,
@@ -2186,10 +2218,21 @@ function bootStaticPyretCPO(deps) {
   }
 
   const defsChunk = makeChunkModel('definitions://', 'definitions', 'definitions');
-  defsChunk.resultEl = defsOutEl;
+  defsChunk.errorEl = defsErrorSlotEl;
+  defsChunk.liveEl = defsLiveSlotEl;
+  defsChunk.resultEl = defsResultWrapEl;
+  defsChunk.statusNoteEl = defsStatusNoteEl;
+  defsChunk.outputBodyEl = defsOutputBodyEl;
   defsChunk.railEl = defsOutEl;
   const interactionChunks = [];
   const deletedChunkRecords = [];
+
+  function syncDefsVisibility() {
+    if (!defsOutEl) return;
+    const hasErr = Boolean(defsChunk.errorEl && defsChunk.errorEl.childNodes.length > 0);
+    const hasLive = Boolean(defsChunk.liveEl && defsChunk.liveEl.childNodes.length > 0);
+    defsOutEl.classList.toggle('has-visible-content', Boolean(hasErr || hasLive || defsChunk.hasRenderedOutput));
+  }
 
   function getRosterChunks() {
     return [defsChunk, ...interactionChunks];
@@ -2205,15 +2248,17 @@ function bootStaticPyretCPO(deps) {
     return combined;
   }
 
-  function setChunkRail(chunk, state) {
+  function setChunkRail(chunk, state, tooltip) {
     if (chunk.railEl) {
       if (state) chunk.railEl.setAttribute('data-rpt-state', state);
       else chunk.railEl.removeAttribute('data-rpt-state');
+      if (tooltip) chunk.railEl.setAttribute('title', tooltip);
+      else chunk.railEl.removeAttribute('title');
     }
   }
 
-  function setChunkVisualState(chunk, state) {
-    setChunkRail(chunk, state);
+  function setChunkVisualState(chunk, state, tooltip) {
+    setChunkRail(chunk, state, tooltip);
     if (chunk.kind === 'definitions') {
       const mainPane = document.querySelector('.replMain');
       if (mainPane) {
@@ -2226,9 +2271,36 @@ function bootStaticPyretCPO(deps) {
     if (state) chunk.el.classList.add('is-' + state);
   }
 
-  function setChunkResultStale(chunk, stale) {
+  function setChunkStatusNotice(chunk, variantClass, text, tooltip) {
+    if (!chunk.statusNoteEl) return;
+    if (!text) {
+      chunk.statusNoteEl.style.display = 'none';
+      chunk.statusNoteEl.textContent = '';
+      chunk.statusNoteEl.className = 'rpt-stale-notice';
+      chunk.statusNoteEl.removeAttribute('title');
+    } else {
+      chunk.statusNoteEl.className = 'rpt-stale-notice' + (variantClass ? ' ' + variantClass : '');
+      chunk.statusNoteEl.textContent = text;
+      chunk.statusNoteEl.style.display = '';
+      if (tooltip) chunk.statusNoteEl.setAttribute('title', tooltip);
+      else chunk.statusNoteEl.removeAttribute('title');
+    }
     if (chunk.resultEl) {
-      chunk.resultEl.classList.toggle('rpt-stale', Boolean(stale));
+      if (tooltip) chunk.resultEl.setAttribute('title', tooltip);
+      else chunk.resultEl.removeAttribute('title');
+    }
+  }
+
+  function setChunkResultStale(chunk, stale, tooltip) {
+    if (chunk.resultEl) {
+      const showStaleBox = Boolean(stale && chunk.hasRenderedOutput);
+      chunk.resultEl.classList.toggle('rpt-stale', showStaleBox);
+      chunk.resultEl.setAttribute('data-rpt-stale', stale ? 'true' : 'false');
+      if (showStaleBox && tooltip) {
+        chunk.resultEl.setAttribute('title', tooltip);
+      } else if (!stale) {
+        chunk.resultEl.removeAttribute('title');
+      }
     }
     notifyQuiescenceSubscribers();
   }
@@ -2237,11 +2309,11 @@ function bootStaticPyretCPO(deps) {
     const all = getRosterChunks();
     const idx = all.indexOf(chunk);
     if (idx < 0) return;
-    setChunkVisualState(chunk, 'edited');
-    setChunkResultStale(chunk, true);
+    setChunkVisualState(chunk, 'edited', 'Edited — re-run to update output');
+    setChunkResultStale(chunk, true, 'Out of date — entry was edited since this output ran');
     for (let j = idx + 1; j < all.length; j++) {
-      setChunkResultStale(all[j], true);
-      setChunkRail(all[j], 'stale');
+      setChunkResultStale(all[j], true, 'Out of date — an earlier entry was edited');
+      setChunkRail(all[j], 'stale', 'Out of date — an earlier entry was edited');
     }
   }
 
@@ -2526,9 +2598,22 @@ function bootStaticPyretCPO(deps) {
     echo.appendChild(cmMount);
     echo.appendChild(actions);
 
+    const errorEl = document.createElement('div');
+    errorEl.className = 'rpt-error-slot rpt-interaction-error';
+    const liveEl = document.createElement('div');
+    liveEl.className = 'rpt-live-stream rpt-interaction-error';
     const resultEl = document.createElement('div');
     resultEl.className = 'rpt-interaction-result';
+    const statusNoteEl = document.createElement('div');
+    statusNoteEl.className = 'rpt-stale-notice';
+    statusNoteEl.style.display = 'none';
+    const outputBodyEl = document.createElement('div');
+    outputBodyEl.className = 'rpt-output-body';
+    resultEl.appendChild(statusNoteEl);
+    resultEl.appendChild(outputBodyEl);
     wrap.appendChild(echo);
+    wrap.appendChild(errorEl);
+    wrap.appendChild(liveEl);
     wrap.appendChild(resultEl);
 
     if (outputEl) {
@@ -2547,7 +2632,11 @@ function bootStaticPyretCPO(deps) {
     }
 
     chunk.el = echo;
+    chunk.errorEl = errorEl;
+    chunk.liveEl = liveEl;
     chunk.resultEl = resultEl;
+    chunk.statusNoteEl = statusNoteEl;
+    chunk.outputBodyEl = outputBodyEl;
     chunk.railEl = wrap;
     chunk.insertAboveBtn = insAboveBtn;
     chunk.insertBelowBtn = insBelowBtn;
@@ -2888,16 +2977,28 @@ function bootStaticPyretCPO(deps) {
     const prefetchBase = shareUrl && shareUrl.includes('/') ? shareUrl.slice(0, shareUrl.lastIndexOf('/')) : '';
 
     for (let k = startIndex; k < all.length; k++) {
-      setChunkVisualState(all[k], 'running');
-      setChunkResultStale(all[k], false);
-      clearNode(all[k].resultEl);
-      if (all[k].resultEl) {
-        const pendingSpan = document.createElement('span');
-        pendingSpan.className = 'rpt-pending replOutput';
-        pendingSpan.textContent = 'running…';
-        all[k].resultEl.appendChild(pendingSpan);
+      const ck = all[k];
+      clearNode(ck.errorEl);
+      clearNode(ck.liveEl);
+      setChunkVisualState(ck, 'running', 'Running…');
+      if (ck.hasRenderedOutput) {
+        setChunkResultStale(ck, true, 'Re-evaluating — showing previous output until new result is ready');
+        setChunkStatusNotice(
+          ck,
+          'is-updating',
+          'Updating…',
+          'Re-evaluating — showing previous output until new result is ready'
+        );
+      } else {
+        setChunkResultStale(ck, false);
+        if (ck.kind === 'interaction') {
+          setChunkStatusNotice(ck, 'rpt-pending replOutput', 'running…', 'Running…');
+        } else {
+          setChunkStatusNotice(ck, null, '', '');
+        }
       }
     }
+    syncDefsVisibility();
 
     const loadAbort = typeof AbortController === 'function' ? new AbortController() : null;
     activeLoadAbort = loadAbort;
@@ -2907,8 +3008,8 @@ function bootStaticPyretCPO(deps) {
     function ensureChunkStreamContainer(chunkModel) {
       let st = chunkStreamState.get(chunkModel.id);
       if (!st) {
-        clearNode(chunkModel.resultEl);
-        st = { chain: Promise.resolve(), streamedTop: false };
+        clearNode(chunkModel.liveEl);
+        st = { chain: Promise.resolve(), streamedTop: false, hadStreamOutput: false };
         chunkStreamState.set(chunkModel.id, st);
       }
       return st;
@@ -2975,30 +3076,34 @@ function bootStaticPyretCPO(deps) {
         onStdout: (desc, idx, text) => {
           if (myRunId !== activeRunId) return;
           const chunkModel = all[idx];
-          if (!chunkModel || !chunkModel.resultEl) return;
-          ensureChunkStreamContainer(chunkModel);
+          if (!chunkModel || !chunkModel.liveEl) return;
+          const st = ensureChunkStreamContainer(chunkModel);
+          st.hadStreamOutput = true;
           const pre = document.createElement('pre');
           pre.className = 'replPrint replTextOutput';
           pre.textContent = text;
           if (chunkModel.kind === 'definitions') {
-            chunkModel.resultEl.appendChild(pre);
+            chunkModel.liveEl.appendChild(pre);
+            syncDefsVisibility();
           } else {
             const wrap = document.createElement('div');
             wrap.className = 'trace';
             wrap.appendChild(pre);
-            chunkModel.resultEl.appendChild(wrap);
+            chunkModel.liveEl.appendChild(wrap);
           }
           maybeScroll();
         },
         onTopOutput: (desc, idx, rtInst, val) => {
           if (myRunId !== activeRunId || !rtInst) return;
           const chunkModel = all[idx];
-          if (!chunkModel || !chunkModel.resultEl) return;
+          if (!chunkModel || !chunkModel.liveEl) return;
           const st = ensureChunkStreamContainer(chunkModel);
           st.streamedTop = true;
+          st.hadStreamOutput = true;
           const slot = document.createElement('div');
           slot.className = 'trace';
-          chunkModel.resultEl.appendChild(slot);
+          chunkModel.liveEl.appendChild(slot);
+          if (chunkModel.kind === 'definitions') syncDefsVisibility();
           const p = renderValueOutputSpan(rtInst, val).then((valSpan) => {
             if (myRunId !== activeRunId) return;
             slot.appendChild(valSpan);
@@ -3010,11 +3115,13 @@ function bootStaticPyretCPO(deps) {
         onDisplay: (desc, idx, rtInst, val) => {
           if (myRunId !== activeRunId || !rtInst) return;
           const chunkModel = all[idx];
-          if (!chunkModel || !chunkModel.resultEl) return;
+          if (!chunkModel || !chunkModel.liveEl) return;
           const st = ensureChunkStreamContainer(chunkModel);
+          st.hadStreamOutput = true;
           const slot = document.createElement('div');
           slot.className = 'trace';
-          chunkModel.resultEl.appendChild(slot);
+          chunkModel.liveEl.appendChild(slot);
+          if (chunkModel.kind === 'definitions') syncDefsVisibility();
           const p = renderValueOutputSpan(rtInst, val).then((valSpan) => {
             if (myRunId !== activeRunId) return;
             slot.appendChild(valSpan);
@@ -3026,10 +3133,12 @@ function bootStaticPyretCPO(deps) {
         onSpy: (desc, idx, rtInst, spyMsg, items) => {
           if (myRunId !== activeRunId || !rtInst) return;
           const chunkModel = all[idx];
-          if (!chunkModel || !chunkModel.resultEl) return;
+          if (!chunkModel || !chunkModel.liveEl) return;
           const st = ensureChunkStreamContainer(chunkModel);
+          st.hadStreamOutput = true;
           const slot = document.createElement('div');
-          chunkModel.resultEl.appendChild(slot);
+          chunkModel.liveEl.appendChild(slot);
+          if (chunkModel.kind === 'definitions') syncDefsVisibility();
           const p = renderSpyBlockDOM(rtInst, spyMsg, items).then((spyDom) => {
             if (myRunId !== activeRunId) return;
             if (slot.parentNode) slot.parentNode.replaceChild(spyDom, slot);
@@ -3051,48 +3160,70 @@ function bootStaticPyretCPO(deps) {
         }
 
         if (entry.tag === 'not-reached') {
-          clearNode(chunkModel.resultEl);
-          setChunkVisualState(chunkModel, 'stale');
-          setChunkResultStale(chunkModel, true);
-          if (chunkModel.resultEl) {
-            const nr = document.createElement('span');
-            nr.className = 'rpt-notreached replOutput';
-            nr.textContent = 'not reached — an earlier entry stopped the run';
-            chunkModel.resultEl.appendChild(nr);
+          clearNode(chunkModel.errorEl);
+          clearNode(chunkModel.liveEl);
+          const nrTooltip = 'not reached — an earlier entry stopped the run';
+          setChunkVisualState(chunkModel, 'stale', nrTooltip);
+          if (chunkModel.hasRenderedOutput) {
+            setChunkResultStale(
+              chunkModel,
+              true,
+              'Stale output from an earlier run — not reached because an earlier entry stopped the run'
+            );
+            setChunkStatusNotice(
+              chunkModel,
+              'is-notreached',
+              'Stale — not reached (an earlier entry stopped the run)',
+              'This output was rendered by an earlier run. Re-evaluation stopped at an earlier entry.'
+            );
+          } else {
+            setChunkResultStale(chunkModel, false);
+            if (chunkModel.kind === 'interaction') {
+              setChunkStatusNotice(chunkModel, 'rpt-notreached replOutput', nrTooltip, nrTooltip);
+            } else {
+              setChunkStatusNotice(chunkModel, null, '', '');
+            }
           }
+          if (chunkModel.kind === 'definitions') syncDefsVisibility();
           continue;
         }
 
         if (entry.tag === 'type-query') {
-          clearNode(chunkModel.resultEl);
+          clearNode(chunkModel.errorEl);
+          clearNode(chunkModel.liveEl);
+          const nextFrag = document.createDocumentFragment();
+          if (entry.queryKind === 'usage') {
+            const hintWrap = document.createElement('div');
+            hintWrap.className = 'trace repl-type-query-output';
+            const hintPre = document.createElement('pre');
+            hintPre.className = 'replPrint replTextOutput';
+            hintPre.textContent = entry.formatted;
+            hintWrap.appendChild(hintPre);
+            nextFrag.appendChild(hintWrap);
+          } else {
+            const displayCode =
+              entry.queryKind === 'type'
+                ? entry.multilineFormatted
+                : ':: ' + entry.multilineFormatted;
+            const typeWrap = document.createElement('div');
+            typeWrap.className = 'trace repl-type-query-output';
+            typeWrap.style.borderLeft = '3px solid #3b82f6';
+            typeWrap.style.paddingLeft = '6px';
+            typeWrap.style.margin = '2px 0';
+            typeWrap.appendChild(makeSyntaxHighlightedCMBlock(displayCode));
+            nextFrag.appendChild(typeWrap);
+          }
+          if (chunkModel.outputBodyEl) {
+            clearNode(chunkModel.outputBodyEl);
+            chunkModel.outputBodyEl.appendChild(nextFrag);
+          }
+          chunkModel.hasRenderedOutput = true;
+          setChunkStatusNotice(chunkModel, null, '', '');
           setChunkResultStale(chunkModel, false);
-          setChunkVisualState(chunkModel, 'clean');
+          setChunkVisualState(chunkModel, 'clean', 'Up to date');
           chunkModel.dirty = false;
           chunkModel.ran = true;
           chunkModel.lastRunSource = rosterDescriptors[step.index].source;
-          if (chunkModel.resultEl) {
-            if (entry.queryKind === 'usage') {
-              const hintWrap = document.createElement('div');
-              hintWrap.className = 'trace repl-type-query-output';
-              const hintPre = document.createElement('pre');
-              hintPre.className = 'replPrint replTextOutput';
-              hintPre.textContent = entry.formatted;
-              hintWrap.appendChild(hintPre);
-              chunkModel.resultEl.appendChild(hintWrap);
-            } else {
-              const displayCode =
-                entry.queryKind === 'type'
-                  ? entry.multilineFormatted
-                  : ':: ' + entry.multilineFormatted;
-              const typeWrap = document.createElement('div');
-              typeWrap.className = 'trace repl-type-query-output';
-              typeWrap.style.borderLeft = '3px solid #3b82f6';
-              typeWrap.style.paddingLeft = '6px';
-              typeWrap.style.margin = '2px 0';
-              typeWrap.appendChild(makeSyntaxHighlightedCMBlock(displayCode));
-              chunkModel.resultEl.appendChild(typeWrap);
-            }
-          }
           const tqOut = {
             ok: true,
             isTypeQuery: true,
@@ -3106,13 +3237,12 @@ function bootStaticPyretCPO(deps) {
         }
 
         if (entry.tag === 'compile-error' || entry.tag === 'run-error') {
-          if (!st) clearNode(chunkModel.resultEl);
-          setChunkResultStale(chunkModel, false);
-          setChunkVisualState(chunkModel, 'error');
+          clearNode(chunkModel.errorEl);
+          setChunkVisualState(chunkModel, 'error', 'Run failed');
           chunkModel.ran = false;
           const isBreak = entry.tag === 'run-error' && Boolean(entry.isUserBreak);
           const msg = isBreak ? 'Program stopped by user' : extractErrorMessage(entry.error || entry.message);
-          if (chunkModel.resultEl) {
+          if (chunkModel.errorEl) {
             const errDom = renderErrorsDOM(
               [msg],
               isBreak ? null : entry.error,
@@ -3120,8 +3250,25 @@ function bootStaticPyretCPO(deps) {
               buildCombinedSourcesMap(),
               chunkModel.kind === 'interaction' ? rosterDescriptors[step.index].source : undefined
             );
-            chunkModel.resultEl.appendChild(errDom);
+            chunkModel.errorEl.appendChild(errDom);
           }
+          if (chunkModel.hasRenderedOutput) {
+            setChunkResultStale(
+              chunkModel,
+              true,
+              'Stale output from an earlier run — the latest rerun of this entry failed'
+            );
+            setChunkStatusNotice(
+              chunkModel,
+              'is-failed',
+              'Previous output (stale — latest run failed)',
+              'This output was rendered by an earlier run before the error above.'
+            );
+          } else {
+            setChunkResultStale(chunkModel, false);
+            setChunkStatusNotice(chunkModel, null, '', '');
+          }
+          if (chunkModel.kind === 'definitions') syncDefsVisibility();
           const errOut = { ok: false, errors: [msg] };
           chunkModel.lastOutcome = errOut;
           lastExecutedOutcome = errOut;
@@ -3130,9 +3277,88 @@ function bootStaticPyretCPO(deps) {
         }
 
         if (entry.tag === 'run-success') {
-          if (!st) clearNode(chunkModel.resultEl);
+          clearNode(chunkModel.errorEl);
+          const nextFrag = document.createDocumentFragment();
+          if (chunkModel.liveEl) {
+            while (chunkModel.liveEl.firstChild) {
+              nextFrag.appendChild(chunkModel.liveEl.firstChild);
+            }
+          }
+          let visibleCount = nextFrag.childNodes.length;
+
+          if (chunkModel.kind === 'definitions') {
+            if (!(st && st.streamedTop)) {
+              for (let ti = 0; ti < entry.topOutputs.length; ti++) {
+                const valSpan = await renderValueOutputSpan(entry.runtime, entry.topOutputs[ti]);
+                const wrap = document.createElement('div');
+                wrap.className = 'trace';
+                wrap.appendChild(valSpan);
+                nextFrag.appendChild(wrap);
+                visibleCount++;
+              }
+            }
+            if (checkDefs && (entry.checkSummary || entry.hasCheckLog)) {
+              const summary = entry.checkSummary || { total: 0, passed: 0, failed: 0, blocks: [] };
+              const chkDom = await renderCheckSummaryDOM(
+                entry.runtime,
+                summary,
+                curDefsSrc,
+                buildCombinedSourcesMap()
+              );
+              nextFrag.appendChild(chkDom);
+              visibleCount++;
+            } else {
+              const doneMarker = document.createElement('span');
+              doneMarker.className = 'check-results-done-rendering';
+              nextFrag.appendChild(doneMarker);
+            }
+          } else {
+            for (const dv of entry.definedValues) {
+              const row = document.createElement('div');
+              row.className = 'rpt-output cm-s-default';
+              const nameSpan = document.createElement('span');
+              nameSpan.className = 'rpt-name';
+              nameSpan.textContent = dv.name;
+              const eqSpan = document.createElement('span');
+              eqSpan.className = 'rpt-eq';
+              eqSpan.textContent = ' = ';
+              const valWrap = document.createElement('span');
+              valWrap.className = 'rpt-value';
+              valWrap.appendChild(await renderValueOutputSpan(entry.runtime, dv.value));
+              row.appendChild(nameSpan);
+              row.appendChild(eqSpan);
+              row.appendChild(valWrap);
+              nextFrag.appendChild(row);
+              visibleCount++;
+            }
+            if (entry.hasAnswer) {
+              const wrap = document.createElement('div');
+              wrap.className = 'trace rpt-output cm-s-default';
+              wrap.appendChild(await renderValueOutputSpan(entry.runtime, entry.rawValue));
+              nextFrag.appendChild(wrap);
+              visibleCount++;
+            }
+            if (entry.checkSummary && entry.checkSummary.total > 0) {
+              const chkDom = await renderCheckSummaryDOM(
+                entry.runtime,
+                entry.checkSummary,
+                curDefsSrc,
+                buildCombinedSourcesMap(),
+                rosterDescriptors[step.index].source
+              );
+              nextFrag.appendChild(chkDom);
+              visibleCount++;
+            }
+          }
+
+          if (chunkModel.outputBodyEl) {
+            clearNode(chunkModel.outputBodyEl);
+            chunkModel.outputBodyEl.appendChild(nextFrag);
+          }
+          chunkModel.hasRenderedOutput = visibleCount > 0;
+          setChunkStatusNotice(chunkModel, null, '', '');
           setChunkResultStale(chunkModel, false);
-          setChunkVisualState(chunkModel, 'clean');
+          setChunkVisualState(chunkModel, 'clean', 'Up to date');
           chunkModel.dirty = false;
           chunkModel.ran = true;
           chunkModel.lastRunSource = rosterDescriptors[step.index].source;
@@ -3141,68 +3367,8 @@ function bootStaticPyretCPO(deps) {
           }
           activeRuntime = entry.runtime;
           window.THE_RUNTIME = entry.runtime;
+          if (chunkModel.kind === 'definitions') syncDefsVisibility();
 
-          if (chunkModel.resultEl) {
-            if (chunkModel.kind === 'definitions') {
-              if (!(st && st.streamedTop)) {
-                for (let ti = 0; ti < entry.topOutputs.length; ti++) {
-                  const valSpan = await renderValueOutputSpan(entry.runtime, entry.topOutputs[ti]);
-                  const wrap = document.createElement('div');
-                  wrap.className = 'trace';
-                  wrap.appendChild(valSpan);
-                  chunkModel.resultEl.appendChild(wrap);
-                }
-              }
-              if (checkDefs && (entry.checkSummary || entry.hasCheckLog)) {
-                const summary = entry.checkSummary || { total: 0, passed: 0, failed: 0, blocks: [] };
-                const chkDom = await renderCheckSummaryDOM(
-                  entry.runtime,
-                  summary,
-                  curDefsSrc,
-                  buildCombinedSourcesMap()
-                );
-                chunkModel.resultEl.appendChild(chkDom);
-              } else {
-                const doneMarker = document.createElement('span');
-                doneMarker.className = 'check-results-done-rendering';
-                chunkModel.resultEl.appendChild(doneMarker);
-              }
-            } else {
-              for (const dv of entry.definedValues) {
-                const row = document.createElement('div');
-                row.className = 'rpt-output cm-s-default';
-                const nameSpan = document.createElement('span');
-                nameSpan.className = 'rpt-name';
-                nameSpan.textContent = dv.name;
-                const eqSpan = document.createElement('span');
-                eqSpan.className = 'rpt-eq';
-                eqSpan.textContent = ' = ';
-                const valWrap = document.createElement('span');
-                valWrap.className = 'rpt-value';
-                valWrap.appendChild(await renderValueOutputSpan(entry.runtime, dv.value));
-                row.appendChild(nameSpan);
-                row.appendChild(eqSpan);
-                row.appendChild(valWrap);
-                chunkModel.resultEl.appendChild(row);
-              }
-              if (entry.hasAnswer) {
-                const wrap = document.createElement('div');
-                wrap.className = 'trace rpt-output cm-s-default';
-                wrap.appendChild(await renderValueOutputSpan(entry.runtime, entry.rawValue));
-                chunkModel.resultEl.appendChild(wrap);
-              }
-              if (entry.checkSummary && entry.checkSummary.total > 0) {
-                const chkDom = await renderCheckSummaryDOM(
-                  entry.runtime,
-                  entry.checkSummary,
-                  curDefsSrc,
-                  buildCombinedSourcesMap(),
-                  rosterDescriptors[step.index].source
-                );
-                chunkModel.resultEl.appendChild(chkDom);
-              }
-            }
-          }
           const okOut = { ok: true, checkSummary: entry.checkSummary };
           chunkModel.lastOutcome = okOut;
           lastExecutedOutcome = okOut;
@@ -3216,12 +3382,35 @@ function bootStaticPyretCPO(deps) {
         err && (err.name === 'AbortError' || err.isUserBreak === true || err.tag === 'user-break')
       );
       const msg = isAbort ? 'Program stopped by user' : extractErrorMessage(err);
-      const targetEl = defsChunk.resultEl || outputEl;
+      const targetEl = defsChunk.errorEl || outputEl;
       if (targetEl) {
         clearNode(targetEl);
         targetEl.appendChild(renderErrorsDOM([msg], isAbort ? null : err, curDefsSrc, buildCombinedSourcesMap()));
       }
-      setChunkVisualState(defsChunk, 'error');
+      setChunkVisualState(defsChunk, 'error', 'Run failed');
+      if (defsChunk.hasRenderedOutput) {
+        setChunkResultStale(defsChunk, true, 'Stale output from an earlier run — latest run failed');
+        setChunkStatusNotice(
+          defsChunk,
+          'is-failed',
+          'Previous output (stale — latest run failed)',
+          'This output was rendered by an earlier run before the error above.'
+        );
+      }
+      for (let k = Math.max(1, startIndex); k < all.length; k++) {
+        const ck = all[k];
+        setChunkVisualState(ck, 'stale', 'not reached — an earlier entry stopped the run');
+        if (ck.hasRenderedOutput) {
+          setChunkResultStale(ck, true, 'Stale output — not reached because an earlier entry stopped the run');
+          setChunkStatusNotice(
+            ck,
+            'is-notreached',
+            'Stale — not reached (an earlier entry stopped the run)',
+            'This output was rendered by an earlier run. Re-evaluation stopped at an earlier entry.'
+          );
+        }
+      }
+      syncDefsVisibility();
       return { ok: false, errors: [msg] };
     } finally {
       if (activeLoadAbort === loadAbort) activeLoadAbort = null;
@@ -3244,7 +3433,13 @@ function bootStaticPyretCPO(deps) {
       defsCM.setValue(src);
     }
     clearAllInteractionChunks();
-    clearNode(defsChunk.resultEl);
+    clearNode(defsChunk.errorEl);
+    clearNode(defsChunk.liveEl);
+    clearNode(defsChunk.outputBodyEl);
+    defsChunk.hasRenderedOutput = false;
+    setChunkStatusNotice(defsChunk, null, '', '');
+    setChunkResultStale(defsChunk, false);
+    syncDefsVisibility();
     defsChunk.dirty = true;
     defsChunk.ran = false;
     return await runRepartee(true, Object.assign({ overrideDefsSrc: src }, opts));
@@ -3321,7 +3516,13 @@ function bootStaticPyretCPO(deps) {
         dirty: c.dirty,
         ran: c.ran,
         state: c.railEl ? c.railEl.getAttribute('data-rpt-state') : null,
-        stale: Boolean(c.resultEl && c.resultEl.classList.contains('rpt-stale')),
+        stale: Boolean(
+          c.resultEl &&
+            (c.resultEl.classList.contains('rpt-stale') || c.resultEl.getAttribute('data-rpt-stale') === 'true')
+        ),
+        hasRenderedOutput: Boolean(c.hasRenderedOutput),
+        staleNotice:
+          c.statusNoteEl && c.statusNoteEl.style.display !== 'none' ? c.statusNoteEl.textContent : null,
       })),
     isQuiescent: () => !isEngineBusy(),
     runner: reparteeRunner,
