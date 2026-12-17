@@ -821,7 +821,7 @@ STATIC_LEAN_SRC  = $(wildcard $(STATIC_FORMAL)/*.lean) $(wildcard $(STATIC_FORMA
 STATIC_WASM_SRC  = $(STATIC_FORMAL)/wasm/entry.c $(STATIC_FORMAL)/wasm/build-wasm.sh $(STATIC_FORMAL)/wasm/build-lean-runtime.sh
 STATIC_PRECOMP   = build/precompiled-trove/.stamp
 STATIC_BROWSER   = build/static-browser/static-pyret-browser.js
-STATIC_TESTS     = language diagnostics modules module-cache repartee ffi pause output-events host-libraries cli io-loader
+STATIC_TESTS     = language diagnostics modules module-cache repartee ffi pause output-events host-libraries cli io-loader elaborator-pbt
 
 $(STATIC_SP_CLI): $(STATIC_LEAN_SRC)
 	cd $(STATIC_FORMAL) && lake build

@@ -170,6 +170,27 @@ const accepts = [
       'classify-num(99)',
     ].join('\n'),
   ],
+  [
+    'alt-pairs-ctor-gt5-single-eval-and-tuple-singleton-join',
+    [
+      'var calls = 0',
+      'my-kv = {',
+      '  make0: lam() -> Number: 0 end,',
+      '  make: lam(lst :: List<{String; Number}>) -> Number: lst.length() end',
+      '}',
+      'fun get-kv() block:',
+      '  calls := calls + 1',
+      '  my-kv',
+      'end',
+      'k0 :: "a" = "a"',
+      'k1 :: "b" = "b"',
+      'k2 :: "c" = "c"',
+      'n1 = [get-kv(): k0, 10, k1, 20, k2, 30]',
+      'tup-join = if true: {k0; 1} else: {k1; 2} end',
+      '{ calls; n1; tup-join.{0} }',
+    ].join('\n'),
+    { value: true },
+  ],
 ];
 
 const rejects = [

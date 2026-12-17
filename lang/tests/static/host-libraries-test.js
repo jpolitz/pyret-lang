@@ -137,7 +137,13 @@ async function runHostIoTests(wasm, baseDir) {
       '  c2 :: SD.MutableStringDict<Cyc> = [SD.mutable-string-dict:]',
       '  _ = c1.set-now("self", cyc-d(c1))',
       '  _ = c2.set-now("self", cyc-d(c2))',
-      '  {d1 == d2; d3.count(); d3.get-value("c"); is-none(d3.get("a")); sealed.get-value-now("b"); frz.get-value("b"); equal-now(msd, [SD.mutable-string-dict: "b", 20, "a", 1]); not(msd <=> [SD.mutable-string-dict: "b", 20, "a", 1]); equal-now(c1, c2)}',
+      '  k0 :: "a" = "a"',
+      '  k1 :: "b" = "b"',
+      '  k2 :: "c" = "c"',
+      '  d-sing = [SD.string-dict: k0, 1, k1, 2, k2, 3]',
+      '  my-sd = SD.string-dict',
+      '  d-alias6 = [my-sd: "a", 10, "b", 20, "c", 30]',
+      '  {d1 == d2; d3.count(); d3.get-value("c"); is-none(d3.get("a")); sealed.get-value-now("b"); frz.get-value("b"); equal-now(msd, [SD.mutable-string-dict: "b", 20, "a", 1]); not(msd <=> [SD.mutable-string-dict: "b", 20, "a", 1]); equal-now(c1, c2); d-sing.count(); d-alias6.get-value("c")}',
       'end',
     ].join('\n');
     const compiledSd = SP.compileStatic(sdHostSrc, {
@@ -160,7 +166,7 @@ async function runHostIoTests(wasm, baseDir) {
     assert.equal(SP.outcomesMatch(jsSdSync.outcome, jsSdP5.outcome), true);
     assert.deepEqual(
       jsSdSync.outcome.value.elems.map((e) => (e.kind === 'num' ? e.val.num : e.val)),
-      [true, 2n, 99n, true, 20n, 2n, true, true, true]
+      [true, 2n, 99n, true, 20n, 2n, true, true, true, 3n, 30n]
     );
 
     const sealedErrSrc = 'import string-dict as SD\nblock:\n  s = [SD.mutable-string-dict: "a", 1].seal()\n  s.set-now("a", 2)\nend';

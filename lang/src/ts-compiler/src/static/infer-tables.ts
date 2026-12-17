@@ -9,7 +9,7 @@ import {
   getLoadedTroveWithDep,
   makeAdtITy,
 } from './infer-context';
-import { inferCallArgsWithDeferredLams, inferExpr } from './infer-expr';
+import { inferCallArgsWithDeferredLams, inferExpr, isTroveExportedCtor } from './infer-expr';
 import { compileTroveModule } from './infer-modules';
 import { nextFreshCurryId, unwrapParens } from './infer-prepass';
 import {
@@ -715,58 +715,34 @@ export function inferRowMethodAccess(st: InferContext,
 export function wrapAddColLengthCheck(st: InferContext, 
   t1Ir: IExpr,
   t1Ty: ITy,
-  t2Ir: IExpr,
+  colIr: IExpr,
+  colArgTy: ITy,
+  lstIr: IExpr,
+  valTy: ITy,
+  listAdtId: number,
   t2Ty: ITy,
-  colStrIr: IExpr,
   resTy: ITy,
   slushJoinTy: ITy | undefined,
   loc: Loc,
   slushKeepEntries?: boolean
 ): IExpr {
-  const errMod = getLoadedTroveWithDep(st, 'error');
-  const colMismatchRef = errMod?.values.get('col-length-mismatch');
-  const raiseRtErrRef = errMod?.values.get('raise-runtime-error');
-  const rtErrAdtId = errMod?.adts.get('RuntimeError');
-  if (colMismatchRef === undefined || raiseRtErrRef === undefined || rtErrAdtId === undefined) {
-    return { tag: 'itable_hconcat', t1: t1Ir, t1Ty, t2: t2Ir, t2Ty, resTy, slushJoinTy, slushKeepEntries, loc };
-  }
-  const rtErrTy = makeAdtITy(st, rtErrAdtId, []);
+  const valsAtDepth2: IExpr = {
+    tag: 'itable_helper',
+    op: {
+      kind: 'one-col-from-list',
+      col: { tag: 'ibvar', idx: 0, ty: colArgTy, loc },
+      colArgTy,
+      valTy,
+      listAdtId,
+      oneColTblTy: t2Ty,
+      lst: shiftIExprBvars(st, lstIr, 2, 0),
+    },
+    resTy: t2Ty,
+    loc,
+  };
   const bT1: IExpr = { tag: 'ibvar', idx: 2, ty: t1Ty, loc };
-  const bT2: IExpr = { tag: 'ibvar', idx: 1, ty: t2Ty, loc };
-  const bCol: IExpr = { tag: 'ibvar', idx: 0, ty: ityStr, loc };
-  const len1: IExpr = { tag: 'itable_len', tbl: bT1, tblTy: t1Ty, loc };
-  const len2: IExpr = { tag: 'itable_len', tbl: bT2, tblTy: t2Ty, loc };
-  const eqCond: IExpr = {
-    tag: 'iprim',
-    prim: 'num-equal',
-    paramTys: [tyNum, tyNum],
-    retTy: tyBool,
-    args: [len1, len2],
-    loc,
-  };
-  const ctorFn = inferGlobalRefExpr(st, colMismatchRef, 0, loc).iexpr;
-  const raiseRtFn = inferGlobalRefExpr(st, raiseRtErrRef, 0, loc).iexpr;
-  const errVal: IExpr = {
-    tag: 'iapp',
-    fn: shiftIExprBvars(st, ctorFn, 3, 0),
-    fnParamTys: [ityStr, ityNum, ityNum, ityTop],
-    fnRetTy: rtErrTy,
-    args: [
-      bCol,
-      len1,
-      len2,
-      { tag: 'iascribe', expr: { tag: 'ilit', lit: { tag: 'bool', val: false }, ty: tyBool, loc }, targetTy: ityTop, loc },
-    ],
-    loc,
-  };
-  const raiseCall: IExpr = {
-    tag: 'iapp',
-    fn: shiftIExprBvars(st, raiseRtFn, 3, 0),
-    fnParamTys: [rtErrTy],
-    fnRetTy: ityBot,
-    args: [errVal],
-    loc,
-  };
+  const bCol: IExpr = { tag: 'ibvar', idx: 1, ty: colArgTy, loc };
+  const bT2: IExpr = { tag: 'ibvar', idx: 0, ty: t2Ty, loc };
   const hcatIr: IExpr = {
     tag: 'itable_hconcat',
     t1: bT1,
@@ -778,27 +754,72 @@ export function wrapAddColLengthCheck(st: InferContext,
     slushKeepEntries,
     loc,
   };
-  const bodyIr: IExpr = {
-    tag: 'iif',
-    cond: eqCond,
-    thenBranch: hcatIr,
-    elseBranch: raiseCall,
-    joinTy: resTy,
-    loc,
-  };
+  const errMod = getLoadedTroveWithDep(st, 'error');
+  const colMismatchRef = errMod?.values.get('col-length-mismatch');
+  const raiseRtErrRef = errMod?.values.get('raise-runtime-error');
+  const rtErrAdtId = errMod?.adts.get('RuntimeError');
+  let innerBody: IExpr;
+  if (colMismatchRef === undefined || raiseRtErrRef === undefined || rtErrAdtId === undefined) {
+    innerBody = hcatIr;
+  } else {
+    const rtErrTy = makeAdtITy(st, rtErrAdtId, []);
+    const bColStr: IExpr =
+      colArgTy.tag === 'str' ? bCol : { tag: 'iascribe', expr: bCol, targetTy: ityStr, loc };
+    const len1: IExpr = { tag: 'itable_len', tbl: bT1, tblTy: t1Ty, loc };
+    const len2: IExpr = { tag: 'itable_len', tbl: bT2, tblTy: t2Ty, loc };
+    const eqCond: IExpr = {
+      tag: 'iprim',
+      prim: 'num-equal',
+      paramTys: [tyNum, tyNum],
+      retTy: tyBool,
+      args: [len1, len2],
+      loc,
+    };
+    const ctorFn = inferGlobalRefExpr(st, colMismatchRef, 0, loc).iexpr;
+    const raiseRtFn = inferGlobalRefExpr(st, raiseRtErrRef, 0, loc).iexpr;
+    const errVal: IExpr = {
+      tag: 'iapp',
+      fn: shiftIExprBvars(st, ctorFn, 3, 0),
+      fnParamTys: [ityStr, ityNum, ityNum, ityTop],
+      fnRetTy: rtErrTy,
+      args: [
+        bColStr,
+        len1,
+        len2,
+        { tag: 'iascribe', expr: { tag: 'ilit', lit: { tag: 'bool', val: false }, ty: tyBool, loc }, targetTy: ityTop, loc },
+      ],
+      loc,
+    };
+    const raiseCall: IExpr = {
+      tag: 'iapp',
+      fn: shiftIExprBvars(st, raiseRtFn, 3, 0),
+      fnParamTys: [rtErrTy],
+      fnRetTy: ityBot,
+      args: [errVal],
+      loc,
+    };
+    innerBody = {
+      tag: 'iif',
+      cond: eqCond,
+      thenBranch: hcatIr,
+      elseBranch: raiseCall,
+      joinTy: resTy,
+      loc,
+    };
+  }
   return {
     tag: 'ilet',
     ty: t1Ty,
     val: t1Ir,
     body: {
       tag: 'ilet',
-      ty: t2Ty,
-      val: shiftIExprBvars(st, t2Ir, 1, 0),
+      ty: colArgTy,
+      val: shiftIExprBvars(st, colIr, 1, 0),
       body: {
         tag: 'ilet',
-        ty: ityStr,
-        val: shiftIExprBvars(st, colStrIr, 2, 0),
-        body: bodyIr,
+        ty: t2Ty,
+        val: valsAtDepth2,
+        body: innerBody,
         loc,
       },
       loc,
@@ -819,17 +840,15 @@ export function slushApartCellTy(s0: ISchema, colTy: ITy): ITy | undefined {
   return s.tail.ty;
 }
 
-export function inferTableColLookupSpec(st: InferContext, 
+export function resolveTableColLookupFromKey(
+  st: InferContext,
   loc: Loc,
   tblSchema: ISchema,
-  colAst: A.Expr,
-  ctx: readonly LocalEntry[],
-  scope: ScopeEnv,
-  level: number,
+  colIr: IExpr,
+  colTy: ITy,
   methodName: string,
   allowSlushApart: boolean = false
 ): { colIr: IExpr; colTy: ITy; cellTy: ITy; isSlushFallback: boolean } {
-  const { ir: colIr, ty: colTy } = inferColKeyArg(st, colAst, ctx, scope, level);
   const ns = normalizeISchema(tblSchema);
   if (colTy.tag === 'sing_str') {
     const hit = lookupISchemaEntry(ns, colTy.key);
@@ -877,6 +896,20 @@ export function inferTableColLookupSpec(st: InferContext,
     `${methodName}: Dynamic String column name requires Table<{ | ...T }>`,
     loc
   );
+}
+
+export function inferTableColLookupSpec(st: InferContext, 
+  loc: Loc,
+  tblSchema: ISchema,
+  colAst: A.Expr,
+  ctx: readonly LocalEntry[],
+  scope: ScopeEnv,
+  level: number,
+  methodName: string,
+  allowSlushApart: boolean = false
+): { colIr: IExpr; colTy: ITy; cellTy: ITy; isSlushFallback: boolean } {
+  const { ir: colIr, ty: colTy } = inferColKeyArg(st, colAst, ctx, scope, level);
+  return resolveTableColLookupFromKey(st, loc, tblSchema, colIr, colTy, methodName, allowSlushApart);
 }
 
 export function buildOrderSortComparatorLam(st: InferContext, 
@@ -1451,15 +1484,20 @@ export function inferTableMethodAccess(st: InferContext,
       throw new StaticTypeError(`Table.select-columns expects 1 argument, got ${callArgs.length}`, loc);
     }
     const listAdtId = ensureListAdtId(st, loc);
+    const strListTy = makeAdtITy(st, listAdtId, [ityStr]);
     const argUnw = unwrapParens(callArgs[0]);
-    if (A.isSConstruct(argUnw)) {
+    if (
+      A.isSConstruct(argUnw) &&
+      !A.isSConstructLazy(argUnw.modifier) &&
+      isTroveExportedCtor(st, unwrapParens(argUnw.constructorVal), 'lists', 'list', ctx, scope)
+    ) {
       if (argUnw.values.length === 0) {
         throw new StaticCompileError('empty-select', 'Table.select-columns requires at least 1 column', loc);
       }
       const colResults = argUnw.values.map((vAst) => inferColKeyArg(st, vAst, ctx, scope, level));
       if (colResults.every((cr) => cr.ty.tag === 'sing_str')) {
-        const specs = argUnw.values.map((vAst) =>
-          inferTableColLookupSpec(st, vAst.l, tblTy.schema, vAst, ctx, scope, level, 'Table.select-columns')
+        const specs = colResults.map((cr, idx) =>
+          resolveTableColLookupFromKey(st, argUnw.values[idx].l, tblTy.schema, cr.ir, cr.ty, 'Table.select-columns')
         );
         if (specs.every((sp) => !sp.isSlushFallback)) {
           const selEntries: ISchemaEntry[] = [];
@@ -1481,8 +1519,38 @@ export function inferTableMethodAccess(st: InferContext,
           };
         }
       }
+      const listsMod = st.compiledTroveModules.get('lists')!;
+      const emptyRef = listsMod.values.get('empty')!;
+      const linkRef = listsMod.values.get('link')!;
+      const { iexpr: emptyIr } = inferGlobalRefExpr(st, emptyRef, level, argUnw.l, [ityStr]);
+      const { iexpr: linkFnIr } = inferGlobalRefExpr(st, linkRef, level, argUnw.l, [ityStr]);
+      let colsIr = emptyIr;
+      for (let i = colResults.length - 1; i >= 0; i--) {
+        const elemStrIr: IExpr =
+          colResults[i].ty.tag === 'str'
+            ? colResults[i].ir
+            : { tag: 'iascribe', expr: colResults[i].ir, targetTy: ityStr, loc: argUnw.values[i].l };
+        colsIr = {
+          tag: 'iapp',
+          fn: linkFnIr,
+          fnParamTys: [ityStr, strListTy],
+          fnRetTy: strListTy,
+          args: [elemStrIr, colsIr],
+          loc: argUnw.l,
+        };
+      }
+      const joinTy = schemaJoinAllCols(st, ns, loc);
+      const slushResTy = ityTable({ entries: [], tail: { tag: 'slush', ty: joinTy }, ordered: false });
+      return {
+        iexpr: {
+          tag: 'itable_helper',
+          op: { kind: 'dyn-select-cols', tbl: tblIr, elemTy: joinTy, cols: colsIr, listAdtId },
+          resTy: slushResTy,
+          loc,
+        },
+        ty: slushResTy,
+      };
     }
-    const strListTy = makeAdtITy(st, listAdtId, [ityStr]);
     const { iexpr: colsIr, ty: colsTy } = inferExpr(st, callArgs[0], ctx, scope, level, strListTy);
     constrainSub(st, colsTy, strListTy, callArgs[0].l);
     const joinTy = schemaJoinAllCols(st, ns, loc);
@@ -1837,27 +1905,17 @@ export function inferTableMethodAccess(st: InferContext,
         tail: nsAfter.tail,
         ordered: nsAfter.ordered,
       });
-      const valsIr: IExpr = {
-        tag: 'itable_helper',
-        op: {
-          kind: 'one-col-from-list',
-          col: colIr,
-          colArgTy: colTy,
-          valTy,
-          listAdtId,
-          oneColTblTy: oneColTy,
-          lst: lstIr,
-        },
-        resTy: oneColTy,
-        loc,
-      };
       return {
-        iexpr: wrapAddColLengthCheck(st, 
+        iexpr: wrapAddColLengthCheck(
+          st,
           tblIr,
           tblTy,
-          valsIr,
+          colIr,
+          colTy,
+          lstIr,
+          valTy,
+          listAdtId,
           oneColTy,
-          { tag: 'iascribe', expr: colIr, targetTy: ityStr, loc },
           resTy,
           undefined,
           loc
@@ -1874,27 +1932,25 @@ export function inferTableMethodAccess(st: InferContext,
     const addColResTy = keepEntries
       ? ityTable({ entries: nsAfter.entries, tail: { tag: 'slush', ty: joinTy }, ordered: false })
       : slushTblTy;
-    const valsIr: IExpr = {
-      tag: 'itable_helper',
-      op: {
-        kind: 'one-col-from-list',
-        col: { tag: 'iascribe', expr: colIr, targetTy: ityStr, loc },
-        colArgTy: ityStr,
-        valTy: joinTy,
-        listAdtId,
-        oneColTblTy: slushTblTy,
-        lst: { tag: 'iascribe', expr: lstIr, targetTy: makeAdtITy(st, listAdtId, [joinTy]), loc },
-      },
-      resTy: slushTblTy,
+    const colStrIr: IExpr =
+      colTy.tag === 'str' ? colIr : { tag: 'iascribe', expr: colIr, targetTy: ityStr, loc };
+    const widenedLstIr: IExpr = {
+      tag: 'iascribe',
+      expr: lstIr,
+      targetTy: makeAdtITy(st, listAdtId, [joinTy]),
       loc,
     };
     return {
-      iexpr: wrapAddColLengthCheck(st, 
+      iexpr: wrapAddColLengthCheck(
+        st,
         tblIr,
         tblTy,
-        valsIr,
+        colStrIr,
+        ityStr,
+        widenedLstIr,
+        joinTy,
+        listAdtId,
         slushTblTy,
-        { tag: 'iascribe', expr: colIr, targetTy: ityStr, loc },
         addColResTy,
         joinTy,
         loc,
@@ -2148,7 +2204,11 @@ export function inferTableMethodAccess(st: InferContext,
     }
     const listAdtId = ensureListAdtId(st, loc);
     const argUnw = unwrapParens(callArgs[0]);
-    if (A.isSConstruct(argUnw)) {
+    if (
+      A.isSConstruct(argUnw) &&
+      !A.isSConstructLazy(argUnw.modifier) &&
+      isTroveExportedCtor(st, unwrapParens(argUnw.constructorVal), 'lists', 'list', ctx, scope)
+    ) {
       if (argUnw.values.length === 0) {
         return { iexpr: tblIr, ty: tblTy };
       }
@@ -2239,6 +2299,9 @@ export function inferTableMethodAccess(st: InferContext,
         };
       }
     }
+    const specListTy = makeAdtITy(st, listAdtId, [ityTuple([ityStr, ityBool])]);
+    const { ty: fallbackSpecTy } = inferExpr(st, callArgs[0], ctx, scope, level, specListTy);
+    constrainSub(st, fallbackSpecTy, specListTy, callArgs[0].l);
     throw new StaticCompileError(
       'order-by-columns-static',
       'Table.order-by-columns requires a [list: {col; isAsc}, ...] specification in Static Pyret',
