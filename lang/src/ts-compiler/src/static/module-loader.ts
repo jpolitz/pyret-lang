@@ -722,10 +722,13 @@ function getEffectiveCacheVersion(): string {
     const fsMod = require('fs');
     const pathMod = require('path');
     const parts: string[] = [STATIC_CACHE_VERSION];
-    for (const f of ['infer.js', 'codegen.js', 'module-loader.js', 'table-lower.js']) {
+    const dirJsFiles = (fsMod.readdirSync(__dirname) as string[])
+      .filter((f) => f.endsWith('.js'))
+      .sort();
+    for (const f of dirJsFiles) {
       const p = pathMod.join(__dirname, f);
-      if (fsMod.existsSync(p)) {
-        const st = fsMod.statSync(p);
+      const st = fsMod.statSync(p);
+      if (st.isFile()) {
         parts.push(`${f}:${Math.floor(st.mtimeMs)}:${st.size}`);
       }
     }

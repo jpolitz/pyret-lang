@@ -129,9 +129,12 @@ export function getCompilerStoreId(): string {
     const cryptoMod = require('crypto');
     const hasher = cryptoMod.createHash('sha256');
     hasher.update(MODULE_STORE_FORMAT, 'utf8');
-    for (const f of ['infer.js', 'codegen.js', 'module-loader.js', 'module-store.js', 'table-lower.js', 'wire.js']) {
+    const dirJsFiles = (fsMod.readdirSync(__dirname) as string[])
+      .filter((f) => f.endsWith('.js'))
+      .sort();
+    for (const f of dirJsFiles) {
       const p = pathMod.join(__dirname, f);
-      if (fsMod.existsSync(p)) {
+      if (fsMod.statSync(p).isFile()) {
         hasher.update(`|file:${f}|`, 'utf8');
         hasher.update(fsMod.readFileSync(p));
       }
