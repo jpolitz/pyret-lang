@@ -10,6 +10,7 @@ import {
   elaborateBuiltinValue,
   getBuiltinValueNames,
   lookupBuiltin,
+  lookupBuiltinType,
 } from './builtins';
 import { StaticCompileError, StaticTypeError } from './errors';
 import { FfiImportOrigin, FfiTypeDesc, isFfiTypeDesc } from './ffi';
@@ -1761,6 +1762,7 @@ export type GlobalValRef =
       readonly ty: ITy;
       readonly scheme?: PolyScheme;
       readonly ctorOrigin?: { readonly modName: string; readonly exportName: string };
+      readonly builtinName?: string;
     }
   | { readonly kind: 'topref'; readonly defIdx: number; readonly elemTy: ITy; readonly mutable: boolean };
 
@@ -7012,7 +7014,7 @@ function inferProgramWithSessionAttempt(
         }
         return nm === 'Ref' ? ityRef(ityTop) : ityRawArray(ityTop);
       }
-      const builtinTy = BUILTIN_TYPE_NAMES.get(nm);
+      const builtinTy = lookupBuiltinType(nm, contextName);
       if (builtinTy !== undefined) return tyToITy(builtinTy);
       throw new StaticTypeError(`Unknown type '${nm}'`, ann.l);
     }
@@ -7534,7 +7536,13 @@ function inferProgramWithSessionAttempt(
 
   function isUnshadowedBuiltin(name: string, ctx: readonly LocalEntry[], scope: ScopeEnv): BuiltinEntry | undefined {
     if (lookupLocal(name, ctx) !== undefined) return undefined;
-    if (scope.values.has(name)) return undefined;
+    const gRef = scope.values.get(name);
+    if (gRef !== undefined) {
+      if (gRef.kind === 'val' && gRef.builtinName !== undefined) {
+        return lookupBuiltin(gRef.builtinName, 'global');
+      }
+      return undefined;
+    }
     if (scope.modules.has(name)) return undefined;
     return lookupBuiltin(name, contextName);
   }
@@ -12248,6 +12256,12 @@ function inferProgramWithSessionAttempt(
       }
       const gRef = scope.values.get(name);
       if (gRef !== undefined) {
+        if (gRef.kind === 'val' && gRef.builtinName === 'nothing') {
+          return {
+            iexpr: { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: expr.l },
+            ty: ityNothing,
+          };
+        }
         return inferGlobalRefExpr(gRef, level, expr.l);
       }
       const modHit = scope.modules.get(name);
@@ -16714,7 +16728,6 @@ function inferProgramWithSessionAttempt(
   ): { iexpr: IExpr; ty: ITy } {
     switch (entry.kind) {
       case 'nothing':
-      case 'const-rough':
         throw new StaticTypeError(`Cannot call non-function builtin '${name}'`, loc);
       case 'prim': {
         const expectedArity = entry.sig.params.length;
@@ -16818,30 +16831,6 @@ function inferProgramWithSessionAttempt(
             loc,
           },
           ty: aTy,
-        };
-      }
-      case 'negate': {
-        if (args.length !== 1) {
-          throw new StaticTypeError(`Builtin 'negate' expects 1 argument, got ${args.length}`, loc);
-        }
-        const { iexpr: aIr, ty: aTy } = inferExpr(args[0], ctx, scope, level, ityNum);
-        constrainSub(aTy, ityNum, args[0].l);
-        const zeroLit: IExpr = {
-          tag: 'ilit',
-          lit: { tag: 'num', val: { tag: 'exact', num: 0n, den: 1n } },
-          ty: tyNum,
-          loc,
-        };
-        return {
-          iexpr: {
-            tag: 'iprim',
-            prim: 'num-sub',
-            paramTys: [tyNum, tyNum],
-            retTy: tyNum,
-            args: [zeroLit, aIr],
-            loc,
-          },
-          ty: ityNum,
         };
       }
       case 'within': {
@@ -17076,8 +17065,8 @@ function inferProgramWithSessionAttempt(
     if (A.isSId(fnUnw) && !A.isSUnderscore(fnUnw.id)) {
       const fnName = fnUnw.id.toname();
       if (lookupLocal(fnName, ctx) !== undefined) return undefined;
-      const scopedVal = scope.values.get(fnName);
-      if (scopedVal === undefined) {
+      const bHit = isUnshadowedBuiltin(fnName, ctx, scope);
+      if (bHit !== undefined) {
         if (fnName === 'is-number') {
           return { varName, locIdx: locHit.idx, origTy: locHit.scheme.bodyTy, kind: { kind: 'num' }, targetTy: ityNum, excludesAll: true };
         }
@@ -17090,6 +17079,10 @@ function inferProgramWithSessionAttempt(
         if (fnName === 'is-nothing') {
           return { varName, locIdx: locHit.idx, origTy: locHit.scheme.bodyTy, kind: { kind: 'nothing' }, targetTy: ityNothing, excludesAll: true };
         }
+        return undefined;
+      }
+      const scopedVal = scope.values.get(fnName);
+      if (scopedVal === undefined) {
         return undefined;
       }
       if (scopedVal.kind === 'def') {
@@ -18380,6 +18373,7 @@ function inferProgramWithSessionAttempt(
     }
     for (const [nm, vRef] of scope.values) {
       if (nm.startsWith('_') || nm.startsWith('$') || nm.startsWith('prim-')) continue;
+      if (vRef.kind === 'val' && vRef.builtinName !== undefined && !CS.standardGlobals.values.has(nm)) continue;
       valOrigins.set(nm, originForValRef(vRef));
     }
     for (const [nm] of CS.standardGlobals.values) {
@@ -19040,6 +19034,64 @@ function inferProgramWithSessionAttempt(
     }
   }
 
+  const GLOBAL_PRELUDE_EXTRA_VALUES: ReadonlySet<string> = new Set<string>([
+    'string-to-number',
+    'string-tonumber',
+    'string-find-opt',
+    'string-find-index',
+    'string-explode',
+    'string-split',
+    'string-split-all',
+    'string-to-code-points',
+    'string-from-code-points',
+    'trace-value',
+    'gensym',
+    'exn-unwrap',
+    'run-task',
+    'fun-arity',
+    'check-num',
+    'check-str',
+    'check-bool',
+    'check-table',
+    'check-row',
+    'equal-always3',
+    'equal-now3',
+    'identical3',
+    'roughly-equal3',
+    'roughly-equal-always3',
+    'roughly-equal-now3',
+    'within3',
+    'within-abs3',
+    'within-rel3',
+    'within-now3',
+    'within-abs-now3',
+    'within-rel-now3',
+    'builtins',
+  ]);
+
+  function getGlobalModuleExports(loc: Loc): ModuleExports {
+    const prel = compiledTroveModules.get('prelude') ?? compileTroveModule('prelude', loc);
+    const globVals = new Map<string, GlobalValRef>();
+    const globTypes = new Map<string, TypeBinding>();
+    const builtinNames = new Set(getBuiltinValueNames('global'));
+    for (const [k, v] of prel.values) {
+      if (builtinNames.has(k) || GLOBAL_PRELUDE_EXTRA_VALUES.has(k)) {
+        globVals.set(k, v);
+      }
+    }
+    for (const [k, ty] of BUILTIN_TYPE_NAMES) {
+      if (k === 'Bot') continue;
+      const prelTy = prel.types.get(k);
+      globTypes.set(k, prelTy ?? { kind: 'alias', binders: [], body: tyToITy(ty) });
+    }
+    return {
+      values: globVals,
+      types: globTypes,
+      adts: new Map(),
+      modules: new Map(),
+    };
+  }
+
   function processImportStmt(
     imp: A.Import,
     scope: ScopeEnv,
@@ -19050,8 +19102,8 @@ function inferProgramWithSessionAttempt(
   ): void {
     if (A.isSInclude(imp)) {
       const { mod } = resolveAndCompileModule(imp.mod, imp.l);
-      if (mod === 'global') return;
-      mergeModuleIntoScope(mod, scope, localExports, imp.l, valOrigins, modOrigins, enforceShadow);
+      const effMod = mod === 'global' ? getGlobalModuleExports(imp.l) : mod;
+      mergeModuleIntoScope(effMod, scope, localExports, imp.l, valOrigins, modOrigins, enforceShadow);
       return;
     }
     if (A.isSImport(imp)) {
@@ -19076,52 +19128,32 @@ function inferProgramWithSessionAttempt(
         return;
       }
       const { mod, modKey } = resolveAndCompileModule(imp.file, imp.l);
-      if (mod === 'global') {
-        const globVals = new Map<string, GlobalValRef>();
-        const globTypes = new Map<string, TypeBinding>();
-        const globAdts = new Map<string, number>();
-        const globMods = new Map<string, ModuleExports>();
-        const prel = compiledTroveModules.get('prelude') ?? compileTroveModule('prelude', imp.l);
-        for (const [k, v] of prel.values) globVals.set(k, v);
-        for (const [k, t] of prel.types) globTypes.set(k, t);
-        for (const [k, a] of prel.adts) globAdts.set(k, a);
-        for (const [k, m] of prel.modules) globMods.set(k, m);
-        const globMod: ModuleExports = {
-          values: globVals,
-          types: globTypes,
-          adts: globAdts,
-          modules: globMods,
-        };
-        if (!A.isSUnderscore(imp.name)) {
-          bindImportedModule(imp.name.toname(), globMod, modKey, imp.l, scope.modules, modOrigins, enforceShadow, true);
-        }
-        return;
-      }
+      const effMod = mod === 'global' ? getGlobalModuleExports(imp.l) : mod;
       if (!A.isSUnderscore(imp.name)) {
-        bindImportedModule(imp.name.toname(), mod, modKey, imp.l, scope.modules, modOrigins, enforceShadow, true);
+        bindImportedModule(imp.name.toname(), effMod, modKey, imp.l, scope.modules, modOrigins, enforceShadow, true);
       }
       return;
     }
     if (A.isSImportTypes(imp)) {
       const { mod, modKey } = resolveAndCompileModule(imp.file, imp.l);
-      if (mod === 'global') return;
+      const effMod = mod === 'global' ? getGlobalModuleExports(imp.l) : mod;
       if (!A.isSUnderscore(imp.name)) {
-        bindImportedModule(imp.name.toname(), mod, modKey, imp.l, scope.modules, modOrigins, enforceShadow, true);
+        bindImportedModule(imp.name.toname(), effMod, modKey, imp.l, scope.modules, modOrigins, enforceShadow, true);
       }
       if (!A.isSUnderscore(imp.types) && imp.types.toname() !== imp.name.toname()) {
-        bindImportedModule(imp.types.toname(), mod, modKey, imp.l, scope.modules, modOrigins, enforceShadow, true);
+        bindImportedModule(imp.types.toname(), effMod, modKey, imp.l, scope.modules, modOrigins, enforceShadow, true);
       } else if (!A.isSUnderscore(imp.types)) {
-        scope.modules.set(imp.types.toname(), mod);
+        scope.modules.set(imp.types.toname(), effMod);
       }
       return;
     }
     if (A.isSImportFields(imp)) {
       const { mod } = resolveAndCompileModule(imp.file, imp.l);
-      if (mod === 'global') return;
+      const effMod = mod === 'global' ? getGlobalModuleExports(imp.l) : mod;
       for (const f of imp.fields) {
         const fnm = f.toname();
         const fLoc = (f as any).l ?? imp.l;
-        const v = mod.values.get(fnm);
+        const v = effMod.values.get(fnm);
         if (!v) {
           throw new StaticTypeError(`Module does not provide '${fnm}'`, fLoc);
         }
@@ -19292,7 +19324,7 @@ function inferProgramWithSessionAttempt(
           const elab = elaborateBuiltinValue(bEntry, loc);
           const expTy = tyToITy(elab.ty);
           const tlId = addValSlot(outName, expTy, { tag: 'iconst', expr: elab.expr, ty: elab.ty }, loc);
-          out.values.set(outName, { kind: 'val', defIdx: tlId, ty: expTy });
+          out.values.set(outName, { kind: 'val', defIdx: tlId, ty: expTy, builtinName: inName });
           return;
         }
         throw new StaticTypeError(`Cannot provide unbound value '${inName}'`, loc);
@@ -19781,6 +19813,9 @@ function inferProgramWithSessionAttempt(
         return 'empty-context';
       }
       if (m === 'global') {
+        if (opts?.noPrelude !== true) {
+          mergeModuleIntoScope(getGlobalModuleExports(loc), targetScope);
+        }
         return 'global';
       }
       if (m === 'static-pyret') {
@@ -19951,7 +19986,10 @@ function inferProgramWithSessionAttempt(
   function precompileImportDeps(imports: readonly A.Import[], loc: Loc): void {
     for (const imp of imports) {
       if (A.isSInclude(imp)) {
-        resolveAndCompileModule(imp.mod, imp.l);
+        const { mod: m } = resolveAndCompileModule(imp.mod, imp.l);
+        if (m === 'global') {
+          tryWarmTrove('prelude', imp.l);
+        }
       } else if (A.isSImport(imp)) {
         if (
           A.isSSpecialImport(imp.file) &&
@@ -19972,9 +20010,15 @@ function inferProgramWithSessionAttempt(
           }
         }
       } else if (A.isSImportTypes(imp)) {
-        resolveAndCompileModule(imp.file, imp.l);
+        const { mod: m } = resolveAndCompileModule(imp.file, imp.l);
+        if (m === 'global') {
+          tryWarmTrove('prelude', imp.l);
+        }
       } else if (A.isSImportFields(imp)) {
-        resolveAndCompileModule(imp.file, imp.l);
+        const { mod: m } = resolveAndCompileModule(imp.file, imp.l);
+        if (m === 'global') {
+          tryWarmTrove('prelude', imp.l);
+        }
       }
     }
     void loc;
@@ -21209,7 +21253,7 @@ function inferProgramWithSessionAttempt(
     const savedHasCheckLog = currentUnitHasCheckLog;
     currentModuleBaseDir = 'builtin-trove://';
     currentModuleRunChecks = false;
-    contextName = 'static-pyret';
+    contextName = 'trove';
     currentUnitHasCheckLog = false;
 
     const rawSrc = getStaticTroveSource(modName) ?? '';
@@ -21606,7 +21650,11 @@ function inferProgramWithSessionAttempt(
             !single.name.shadows
           ) {
             const nm = single.name.id.toname();
-            if (lookupLocal(nm, ctx) === undefined && !scope.values.has(nm)) {
+            const sv = scope.values.get(nm);
+            if (
+              lookupLocal(nm, ctx) === undefined &&
+              (sv === undefined || (sv.kind === 'val' && sv.builtinName !== undefined))
+            ) {
               const selfFree = new Set<string>();
               const selfTargets = new Set<string>([nm]);
               const emptySh = new Set<string>();

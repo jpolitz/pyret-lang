@@ -49,7 +49,7 @@ import {
   VariantDecl,
 } from './ir';
 
-const MODULE_STORE_FORMAT = 'sp-modstore-v3';
+const MODULE_STORE_FORMAT = 'sp-modstore-v4';
 
 export interface ModuleStoreStats {
   hdrHits: number;
@@ -418,6 +418,7 @@ type RelGlobalValRef =
       readonly ty: RelITy;
       readonly scheme?: RelPolyScheme;
       readonly ctorOrigin?: { readonly modName: string; readonly exportName: string };
+      readonly builtinName?: string;
     }
   | {
       readonly kind: 'topref';
@@ -1056,6 +1057,7 @@ class RelEncoder {
         ty: this.encodeITy(v.ty),
         ...(v.scheme ? { scheme: this.encodeScheme(v.scheme) } : {}),
         ...(v.ctorOrigin ? { ctorOrigin: v.ctorOrigin } : {}),
+        ...(v.builtinName ? { builtinName: v.builtinName } : {}),
       };
     }
     return {
@@ -1917,6 +1919,7 @@ class RelDecoder {
         ty: this.decodeITy(rv.ty),
         ...(rv.scheme ? { scheme: this.decodeScheme(rv.scheme) } : {}),
         ...(rv.ctorOrigin ? { ctorOrigin: rv.ctorOrigin } : {}),
+        ...(rv.builtinName ? { builtinName: rv.builtinName } : {}),
       };
     }
     return {

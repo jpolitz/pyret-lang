@@ -19,7 +19,6 @@ import {
   tyTuple,
   tyVar,
 } from './ir';
-import { floatToBits } from './wire';
 
 export interface PrimSig {
   readonly params: readonly Ty[];
@@ -161,7 +160,6 @@ export type PolyStoreOp =
 
 export type BuiltinEntry =
   | { readonly kind: 'nothing' }
-  | { readonly kind: 'const-rough'; readonly bits: bigint }
   | { readonly kind: 'prim'; readonly prim: PrimName; readonly sig: PrimSig }
   | { readonly kind: 'within'; readonly prim3: PrimName; readonly elemTy: Ty }
   | { readonly kind: 'poly-store'; readonly op: PolyStoreOp }
@@ -169,14 +167,17 @@ export type BuiltinEntry =
   | { readonly kind: 'table-empty-from-row' }
   | { readonly kind: 'raise' }
   | { readonly kind: 'print' }
-  | { readonly kind: 'display' }
-  | { readonly kind: 'negate' };
+  | { readonly kind: 'display' };
 
 function p(prim: PrimName): BuiltinEntry {
   return { kind: 'prim', prim, sig: PRIM_TYPES[prim] };
 }
 
-const BASE_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, BuiltinEntry>([
+const EMPTY_CONTEXT_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, BuiltinEntry>([
+  ['nothing', { kind: 'nothing' }],
+]);
+
+const GLOBAL_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, BuiltinEntry>([
   ['nothing', { kind: 'nothing' }],
   ['raise', { kind: 'raise' }],
   ['print', { kind: 'print' }],
@@ -212,10 +213,6 @@ const BASE_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, Builtin
   ['raw-array-get', { kind: 'poly-store', op: 'raw-array-get' }],
   ['raw-array-set', { kind: 'poly-store', op: 'raw-array-set' }],
   ['raw-array-length', { kind: 'poly-store', op: 'raw-array-length' }],
-  ['prim-try-catch', { kind: 'try-catch' }],
-  ['prim-table-empty-from-row', { kind: 'table-empty-from-row' }],
-  ['prim-time-now', p('time-now')],
-  ['has-field', p('has-field')],
   ['within', { kind: 'within', prim3: 'within3', elemTy: tyTop }],
   ['within-now', { kind: 'within', prim3: 'within-now3', elemTy: tyTop }],
   ['within-abs', { kind: 'within', prim3: 'within-abs3', elemTy: tyTop }],
@@ -292,57 +289,41 @@ const BASE_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, Builtin
   ['string-tolower', p('str-to-lower')],
   ['string-is-number', p('str-is-number')],
   ['string-isnumber', p('str-is-number')],
-  ['str-parse-num', p('str-parse-num')],
   ['string-to-code-point', p('str-to-code-point')],
   ['string-from-code-point', p('str-from-code-point')],
 ]);
 
-const STARTER2024_EXTRAS: ReadonlyMap<string, BuiltinEntry> = new Map<string, BuiltinEntry>([
-  ['abs', p('num-abs')],
-  ['sin', p('num-sin')],
-  ['cos', p('num-cos')],
-  ['tan', p('num-tan')],
-  ['expt', p('num-expt')],
-  ['sqr', p('num-sqr')],
-  ['sqrt', p('num-sqrt')],
-  ['negate', { kind: 'negate' }],
-  ['PI', { kind: 'const-rough', bits: floatToBits(Math.PI) }],
-  ['pi', { kind: 'const-rough', bits: floatToBits(Math.PI) }],
-  ['E', { kind: 'const-rough', bits: floatToBits(Math.E) }],
-  ['e', { kind: 'const-rough', bits: floatToBits(Math.E) }],
+const INTERNAL_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, BuiltinEntry>([
+  ['prim-try-catch', { kind: 'try-catch' }],
+  ['prim-table-empty-from-row', { kind: 'table-empty-from-row' }],
+  ['prim-time-now', p('time-now')],
+  ['has-field', p('has-field')],
+  ['str-parse-num', p('str-parse-num')],
 ]);
 
 export function lookupBuiltin(name: string, contextName?: string): BuiltinEntry | undefined {
-  const base = BASE_BUILTINS.get(name);
+  if (contextName === 'empty-context') {
+    return EMPTY_CONTEXT_BUILTINS.get(name);
+  }
+  const base = GLOBAL_BUILTINS.get(name);
   if (base !== undefined) return base;
-  if (contextName === 'starter2024') {
-    return STARTER2024_EXTRAS.get(name);
+  if (contextName === undefined || contextName === 'static-pyret' || contextName === 'trove') {
+    return INTERNAL_BUILTINS.get(name);
   }
   return undefined;
 }
 
 export function getBuiltinValueNames(contextName?: string): string[] {
-  const out: string[] = [];
-  for (const k of BASE_BUILTINS.keys()) {
-    if (!k.startsWith('prim-')) out.push(k);
+  if (contextName === 'empty-context') {
+    return Array.from(EMPTY_CONTEXT_BUILTINS.keys());
   }
-  if (contextName === 'starter2024') {
-    for (const k of STARTER2024_EXTRAS.keys()) {
-      if (!k.startsWith('prim-')) out.push(k);
-    }
-  }
-  return out;
+  return Array.from(GLOBAL_BUILTINS.keys());
 }
 
 export function elaborateBuiltinValue(entry: BuiltinEntry, loc: Loc): { expr: Expr; ty: Ty } {
   switch (entry.kind) {
     case 'nothing':
       return { expr: { tag: 'lit', lit: { tag: 'nothing' }, loc }, ty: tyNothing };
-    case 'const-rough':
-      return {
-        expr: { tag: 'lit', lit: { tag: 'num', val: { tag: 'rough', bits: entry.bits } }, loc },
-        ty: tyNum,
-      };
     case 'prim': {
       const paramCount = entry.sig.params.length;
       const args: Expr[] = [];
@@ -435,24 +416,6 @@ export function elaborateBuiltinValue(entry: BuiltinEntry, loc: Loc): { expr: Ex
           loc,
         },
         ty: tyArrow([tyTop], tyTop),
-      };
-    case 'negate':
-      return {
-        expr: {
-          tag: 'lam',
-          params: [tyNum],
-          body: {
-            tag: 'prim',
-            prim: 'num-sub',
-            args: [
-              { tag: 'lit', lit: { tag: 'num', val: { tag: 'exact', num: 0n, den: 1n } }, loc },
-              { tag: 'bvar', idx: 0, loc },
-            ],
-            loc,
-          },
-          loc,
-        },
-        ty: tyArrow([tyNum], tyNum),
       };
     case 'poly-store': {
       const a = tyVar(0);
@@ -608,8 +571,18 @@ export function elaborateBuiltinValue(entry: BuiltinEntry, loc: Loc): { expr: Ex
   throw new Error('Unhandled builtin entry');
 }
 
-export const BUILTIN_TYPE_NAMES: ReadonlyMap<string, Ty> = new Map<string, Ty>([
+const EMPTY_CONTEXT_TYPE_NAMES: ReadonlyMap<string, Ty> = new Map<string, Ty>([
   ['Number', tyNum],
+  ['String', tyStr],
+  ['Boolean', tyBool],
+  ['Nothing', tyNothing],
+  ['Any', tyTop],
+  ['Table', tyTable({ entries: [], tail: { tag: 'slush', ty: tyTop }, ordered: false })],
+  ['Row', tyRow({ entries: [], tail: { tag: 'slush', ty: tyTop }, ordered: false })],
+]);
+
+export const BUILTIN_TYPE_NAMES: ReadonlyMap<string, Ty> = new Map<string, Ty>([
+  ...EMPTY_CONTEXT_TYPE_NAMES,
   ['Exactnum', tyNum],
   ['Roughnum', tyNum],
   ['NumInteger', tyNum],
@@ -619,11 +592,12 @@ export const BUILTIN_TYPE_NAMES: ReadonlyMap<string, Ty> = new Map<string, Ty>([
   ['NumNonPositive', tyNum],
   ['NumNonNegative', tyNum],
   ['NumNatural', tyNum],
-  ['String', tyStr],
-  ['Boolean', tyBool],
-  ['Nothing', tyNothing],
-  ['Any', tyTop],
   ['Bot', tyBot],
-  ['Table', tyTable({ entries: [], tail: { tag: 'slush', ty: tyTop }, ordered: false })],
-  ['Row', tyRow({ entries: [], tail: { tag: 'slush', ty: tyTop }, ordered: false })],
 ]);
+
+export function lookupBuiltinType(name: string, contextName?: string): Ty | undefined {
+  if (contextName === 'empty-context') {
+    return EMPTY_CONTEXT_TYPE_NAMES.get(name);
+  }
+  return BUILTIN_TYPE_NAMES.get(name);
+}

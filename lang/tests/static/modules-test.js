@@ -1457,6 +1457,90 @@ function testMultiModuleDagAndCli() {
   }
 }
 
+function testTrimmedEmptyContextAndContextExports(wasm) {
+  for (const badSrc of [
+    'use context empty-context\nnum-sqrt(16)\n',
+    'use context empty-context\nstring-length("abc")\n',
+    'use context empty-context\nprint(1)\n',
+    'use context empty-context\nraw-array-of(0, 3)\n',
+    'use context empty-context\nis-number(1)\n',
+    'use context empty-context\nabs(-1)\n',
+    'use context empty-context\nPI\n',
+    'use context empty-context\nprim-try-catch(lam(): 1 end, lam(t, p): 0 end)\n',
+    'use context empty-context\nx :: NumInteger = 5\nx\n',
+    'use context empty-context\nimport global as G\nG.some(1)\n',
+    'use context empty-context\nimport global as G\nG.PI\n',
+    'use context essentials2020\nPI\n',
+    'use context essentials2020\nE\n',
+    'use context essentials2020\npi\n',
+    'use context essentials2020\ne\n',
+    'use context starter2024\nhas-field({ x: 1 }, "x")\n',
+    'use context starter2024\nprim-time-now()\n',
+  ]) {
+    assert.throws(() => SP.compileStatic(badSrc), `Expected rejection for:\n${badSrc}`);
+  }
+
+  const pureEmpty = SP.compileStatic(
+    [
+      'use context empty-context',
+      'fun id-nothing(x :: Nothing) -> Nothing:',
+      '  x',
+      'end',
+      'id-nothing(nothing)',
+    ].join('\n'),
+    { uri: 'pure-empty.arr' }
+  );
+  assert.equal(pureEmpty.dag.modules.length, 0);
+  const pureEmptyWasm = SP.evalDagWasm(pureEmpty.dag, 50000, wasm);
+  assert.deepEqual(pureEmptyWasm.outcome, { status: 'val', value: { kind: 'nothing' } });
+
+  const viaGlobal = SP.compileStatic(
+    [
+      'use context empty-context',
+      'import global as G',
+      'import num-floor, string-length from global',
+      'n :: G.NumInteger = num-floor(3.9) + G.num-sqrt(25) + string-length("abcd")',
+      'n',
+    ].join('\n'),
+    { uri: 'empty-via-global.arr' }
+  );
+  const viaGlobalRes = SP.evalStaticProgramSync(viaGlobal.ir, undefined, viaGlobal.js);
+  assert.deepEqual(viaGlobalRes.outcome, {
+    status: 'val',
+    value: { kind: 'num', val: { tag: 'exact', num: 12n, den: 1n } },
+  });
+
+  const viaIncludeGlobal = SP.compileStatic(
+    [
+      'use context empty-context',
+      'include global',
+      'a = raw-array-of(7, 3)',
+      'raw-array-get(a, 1) + string-length(to-string(num-abs(-42)))',
+    ].join('\n'),
+    { uri: 'empty-inc-global.arr' }
+  );
+  const viaIncGlobalRes = SP.evalStaticProgramSync(viaIncludeGlobal.ir, undefined, viaIncludeGlobal.js);
+  assert.deepEqual(viaIncGlobalRes.outcome, {
+    status: 'val',
+    value: { kind: 'num', val: { tag: 'exact', num: 9n, den: 1n } },
+  });
+
+  const viaStarter = SP.compileStatic(
+    [
+      'use context empty-context',
+      'import starter2024 as S',
+      'import prelude as P',
+      'S.abs(-10) + S.num-sqrt(9) + P.string-length("hello")',
+    ].join('\n'),
+    { uri: 'empty-via-starter.arr' }
+  );
+  const viaStarterRes = SP.evalStaticProgramSync(viaStarter.ir, undefined, viaStarter.js);
+  assert.deepEqual(viaStarterRes.outcome, {
+    status: 'val',
+    value: { kind: 'num', val: { tag: 'exact', num: 18n, den: 1n } },
+  });
+}
+
 runMain(async () => {
   const wasm = await SP.initLeanWasm();
   const workloads = buildMultiModuleWorkloads();
@@ -1466,6 +1550,7 @@ runMain(async () => {
   await testSessionCachingInvalidationAndIsolation(wasm);
   const forged = testModuleDagTamperRejection(wasm);
   await testSessionTransitiveReachabilityAndStandaloneRequire(wasm);
+  testTrimmedEmptyContextAndContextExports(wasm);
   testMultiModuleDagAndCli();
   console.log(`MODULES_OK: workloads=${workloads.length} forged=${forged}`);
 });

@@ -296,7 +296,8 @@ async function runUnmodeledHostChartBoundaryTests() {
   );
 
   const tryCatchEscapeSrc = [
-    'use context starter2024',
+    'use context static-pyret',
+    'include image',
     'include charts',
     'prim-try-catch(',
     '  lam() -> Number:',
