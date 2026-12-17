@@ -12,5 +12,7 @@ export * from './infer';
 export * from './codegen';
 export * from './lean-bridge';
 export * from './runner';
+export * from './sections';
+export * from './template-recovery';
 export * from './repartee';
 export * from './ffi';

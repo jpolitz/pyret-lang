@@ -36,7 +36,8 @@ Hiding_spec { HIDING (PARENSPACE | PARENNOSPACE) ((NAME COMMA)* NAME)? RPAREN }
 Module_ref { (NAME DOT)* NAME }
 Comma_names { NAME (COMMA NAME)* }
 Block { Stmt* }
-Stmt { Type_expr | Newtype_expr | Spy_stmt | Let_expr | Fun_expr | Data_expr | When_expr | Var_expr | Rec_expr | Assign_expr | Check_test | Check_expr | Contract_stmt }
+Stmt { Type_expr | Newtype_expr | Spy_stmt | Let_expr | Fun_expr | Data_expr | When_expr | Var_expr | Rec_expr | Assign_expr | Check_test | Check_expr | Contract_stmt | Section_expr }
+Section_expr { SECTIONCOLON STRING }
 Spy_stmt { SPY (Binop_expr)? COLON (Spy_contents)? END }
 Spy_contents { Spy_field (COMMA Spy_field)* }
 Spy_field { Id_expr | NAME COLON Binop_expr }
@@ -282,6 +283,7 @@ Dot_ann { NAME DOT NAME }
   SANITIZE,
   SATISFIES,
   SATISFIESNOT,
+  SECTIONCOLON,
   SEMI,
   SHADOW,
   SHARING,

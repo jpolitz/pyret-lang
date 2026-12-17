@@ -115,6 +115,26 @@ runMain(async () => {
     assert.match(builtExec, /x1/);
     assert.match(builtExec, /Looks shipshape/);
 
+    fs.writeFileSync(
+      path.join(projDir, 'sectioned.arr'),
+      [
+        'use context starter2024',
+        'k = 19',
+        '@section: ""',
+        'm = k + 23',
+        '@section: ```note```',
+        'print(num-to-string(m) + "\\n")',
+      ].join('\n'),
+      'utf8'
+    );
+    const resSec = cp.spawnSync(
+      process.execPath,
+      [STATIC_PYRET_BIN, '--compiled-read-only-dir', roTroveDir, '-q', 'sectioned.arr'],
+      { cwd: projDir, encoding: 'utf8' }
+    );
+    assert.equal(resSec.status, 0, resSec.stderr);
+    assert.equal(resSec.stdout.trim(), '42');
+
     const resClean = cp.spawnSync(process.execPath, [STATIC_PYRET_BIN, '--clean', '-q'], {
       cwd: projDir,
       encoding: 'utf8',

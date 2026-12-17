@@ -41,6 +41,6 @@ fun format-loop(fmt :: String, len :: Number, idx :: Number, args :: List<Any>, 
   end
 end
 
-fun format<A>(fmt :: String, args :: List<A>) -> String:
+fun format(fmt :: String, args :: List<Any>) -> String:
   format-loop(fmt, string-length(fmt), 0, args, "")
 end

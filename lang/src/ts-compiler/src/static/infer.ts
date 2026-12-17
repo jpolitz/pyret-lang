@@ -68,9 +68,11 @@ import {
 } from './ir';
 import {
   ASingStr,
+  SSection,
   isAKeyField,
   isARecordRow,
   isASingStr,
+  isSSection,
   staticSurfaceParse,
 } from './parse';
 import { loadJsModuleDescriptor, originToImportType, parseLegacyOrigin } from './js-ffi-loader';
@@ -127,6 +129,7 @@ import {
 import {
   colKeyEq,
   computeAdtVariances,
+  computeUnionLeafKey,
   formatSurfaceTy,
   formatTy,
   isSubtype,
@@ -142,6 +145,7 @@ import {
   substRow0,
   substTy0,
   substTyList,
+  SurfaceUnionAlias,
   tyEq,
   unfoldMu,
   validSelfCheck,
@@ -2001,6 +2005,7 @@ export interface InferOptions {
   readonly checkMode?: boolean;
   readonly allowShadow?: boolean;
   readonly skipWellFormed?: boolean;
+  readonly disallowPrelude?: boolean;
   readonly emitTopLevelOutputs?: boolean;
   readonly requireContextHeader?: boolean;
   readonly staticFlagEnabled?: boolean;
@@ -2024,9 +2029,23 @@ export interface InferResultMeta {
   readonly queriedTy?: Ty;
   readonly queriedTypeDef?: string;
   readonly allAdts?: readonly AdtDecl[];
+  readonly unionAliases?: readonly SurfaceUnionAlias[];
   readonly replNextScope?: ReplScopeState;
   readonly replTurnExports?: any;
   readonly replCacheEntry?: SessionCachedModule;
+  readonly replDefinedFunctions?: readonly {
+    readonly name: string;
+    readonly typeText: string;
+    readonly multilineTypeText: string;
+  }[];
+  readonly replDefinedBindingTypes?: ReadonlyMap<
+    string,
+    { readonly typeText: string; readonly multilineTypeText: string }
+  >;
+  readonly replDefinedTypes?: readonly {
+    readonly name: string;
+    readonly defText: string;
+  }[];
 }
 
 function unwrapParens(e: A.Expr): A.Expr {
@@ -4106,6 +4125,37 @@ function inferProgramWithSessionAttempt(
   if (!opts?.skipWellFormed) {
     enforceProgramWellFormed(program, opts?.allowShadow === true);
   }
+  if (opts?.disallowPrelude) {
+    if (program._use !== undefined) {
+      throw new StaticCompileError(
+        'well-formed',
+        "'use' header is only allowed in the top definitions area",
+        program._use.l
+      );
+    }
+    if (program.imports.length > 0) {
+      throw new StaticCompileError(
+        'well-formed',
+        "'import' and 'include' are only allowed in the top definitions area",
+        program.imports[0].l
+      );
+    }
+    if (!A.isSProvideNone(program._provide) || (program.provides && program.provides.length > 0)) {
+      const pLoc = program.provides && program.provides.length > 0 ? program.provides[0].l : program._provide.l;
+      throw new StaticCompileError(
+        'well-formed',
+        "'provide' is only allowed in the top definitions area",
+        pLoc
+      );
+    }
+    if (!A.isSProvideTypesNone(program.providedTypes)) {
+      throw new StaticCompileError(
+        'well-formed',
+        "'provide-types' is only allowed in the top definitions area",
+        program.providedTypes.l
+      );
+    }
+  }
   let contextName: string | undefined = opts?.replTurn?.priorScope?.contextName;
   let customContextImport: A.ImportType | undefined = undefined;
   let isEssentials2020 = false;
@@ -4455,17 +4505,26 @@ function inferProgramWithSessionAttempt(
       .join('\n');
   }
 
-  function formatTypeMismatchMsg(expTy: Ty, gotTy0: Ty): string {
+  function formatTypeMismatchMsg(expTy: Ty, gotTy0: Ty, scopeForAliases?: ScopeEnv): string {
     const gotTy = expTy.tag !== 'sing-str' && gotTy0.tag === 'sing-str' ? tyStr : gotTy0;
     const ctxSuffix = currentDiagContextSuffix();
-    const expSingle = formatTy(expTy, adts);
-    const gotSingle = formatTy(gotTy, adts);
+    const uAliases = buildFormatUnionAliasesForTypes(
+      scopeForAliases ? scopeForAliases.types : activeFormatTypesMap
+    );
+    const expSingle = formatSurfaceTy(expTy, adts, { unionAliases: uAliases });
+    const gotSingle = formatSurfaceTy(gotTy, adts, { unionAliases: uAliases });
     const detail = describeStructuralMismatch(expTy, gotTy);
     if (expSingle.length + gotSingle.length <= 68 && !expSingle.includes('\n') && !gotSingle.includes('\n')) {
       return `Type mismatch${ctxSuffix}: expected ${expSingle}, got ${gotSingle}${detail ? ' ' + detail : ''}`;
     }
-    const expMulti = indentLinesAfterFirst(formatSurfaceTy(expTy, adts, { multiline: true, maxWidth: 64 }), 12);
-    const gotMulti = indentLinesAfterFirst(formatSurfaceTy(gotTy, adts, { multiline: true, maxWidth: 64 }), 12);
+    const expMulti = indentLinesAfterFirst(
+      formatSurfaceTy(expTy, adts, { multiline: true, maxWidth: 64, unionAliases: uAliases }),
+      12
+    );
+    const gotMulti = indentLinesAfterFirst(
+      formatSurfaceTy(gotTy, adts, { multiline: true, maxWidth: 64, unionAliases: uAliases }),
+      12
+    );
     const detailLine = detail ? `\n      note: ${detail.replace(/^\(|\)$/g, '')}` : '';
     return `Type mismatch${ctxSuffix}:\n  expected: ${expMulti}\n       got: ${gotMulti}${detailLine}`;
   }
@@ -6410,6 +6469,376 @@ function inferProgramWithSessionAttempt(
     if (isSubtype(ca, cb)) return db;
     if (isSubtype(cb, ca)) return da;
     return ityUnion(da, db);
+  }
+
+  let activeFormatTypesMap: ReadonlyMap<string, TypeBinding> | undefined = undefined;
+
+  function collectInScopeUnionAliasesFromTypes(
+    typesMap: ReadonlyMap<string, TypeBinding> | undefined
+  ): { readonly name: string; readonly ity: ITy; readonly closedTy: Ty }[] {
+    if (!typesMap || typesMap.size === 0) return [];
+    const allStacks = makeAllSkolemsZonkStacks();
+    const out: { readonly name: string; readonly ity: ITy; readonly closedTy: Ty }[] = [];
+    for (const [aliasName, tb] of typesMap) {
+      if (aliasName.startsWith('$') || aliasName.startsWith('__')) continue;
+      if (tb.kind !== 'alias' || tb.binders.length > 0) continue;
+      const dBody = deref(tb.body);
+      if (dBody.tag !== 'union' || hasActiveUVar(dBody)) continue;
+      const closedTy = zonkTy(dBody, allStacks);
+      if (closedTy.tag === 'union') {
+        out.push({ name: aliasName, ity: dBody, closedTy });
+      }
+    }
+    return out;
+  }
+
+  function buildFormatUnionAliasesForTypes(
+    typesMap: ReadonlyMap<string, TypeBinding> | undefined
+  ): SurfaceUnionAlias[] {
+    const entries = collectInScopeUnionAliasesFromTypes(typesMap);
+    if (entries.length === 0) return [];
+    const out: SurfaceUnionAlias[] = [];
+    for (const ent of entries) {
+      const leafKey = computeUnionLeafKey(ent.closedTy, adts);
+      if (leafKey !== undefined) {
+        out.push({ name: ent.name, leafKey });
+      }
+    }
+    return out;
+  }
+
+  function closedTyContainsUnion(t: Ty): boolean {
+    switch (t.tag) {
+      case 'union':
+        return true;
+      case 'data':
+        return t.args.some((a) => (a.variance === 'cov' || a.variance === 'bivar') && closedTyContainsUnion(a.ty));
+      case 'tuple':
+        return t.elems.some(closedTyContainsUnion);
+      case 'record':
+        return t.fields.some((f) => closedTyContainsUnion(f.ty));
+      case 'open-rec':
+      case 'table':
+      case 'row':
+        return (
+          t.schema.entries.some((e) => closedTyContainsUnion(e.ty)) ||
+          (t.schema.tail.tag === 'slush' && closedTyContainsUnion(t.schema.tail.ty))
+        );
+      default:
+        return false;
+    }
+  }
+
+  function ityMentionsImuParam(t0: ITy, targetParamId: number, seen = new Set<number>()): boolean {
+    const t = deref(t0);
+    switch (t.tag) {
+      case 'imu_obj': {
+        if (t.paramId === targetParamId) return true;
+        if (seen.has(t.paramId)) return false;
+        seen.add(t.paramId);
+        return t.fields.some((f) => ityMentionsImuParam(f.ty, targetParamId, seen));
+      }
+      case 'arrow':
+        return t.params.some((p) => ityMentionsImuParam(p, targetParamId, seen)) || ityMentionsImuParam(t.ret, targetParamId, seen);
+      case 'meth':
+        return (
+          ityMentionsImuParam(t.selfTy, targetParamId, seen) ||
+          t.params.some((p) => ityMentionsImuParam(p, targetParamId, seen)) ||
+          ityMentionsImuParam(t.ret, targetParamId, seen)
+        );
+      case 'forall_skolem':
+      case 'forall_db':
+      case 'forall_key_skolem':
+      case 'forall_key_db':
+      case 'forall_row_skolem':
+      case 'forall_row_db':
+      case 'mu_db':
+      case 'ref':
+      case 'raw_array':
+        return ityMentionsImuParam(t.tag === 'ref' || t.tag === 'raw_array' ? t.ty : t.body, targetParamId, seen);
+      case 'tuple':
+        return t.elems.some((e) => ityMentionsImuParam(e, targetParamId, seen));
+      case 'record':
+        return t.fields.some((f) => ityMentionsImuParam(f.ty, targetParamId, seen));
+      case 'open_rec':
+      case 'table':
+      case 'row':
+        return (
+          t.schema.entries.some((e) => ityMentionsImuParam(e.ty, targetParamId, seen)) ||
+          (t.schema.tail.tag === 'slush' && ityMentionsImuParam(t.schema.tail.ty, targetParamId, seen))
+        );
+      case 'data':
+        return t.args.some((a) => ityMentionsImuParam(a.ty, targetParamId, seen));
+      case 'union':
+        return ityMentionsImuParam(t.left, targetParamId, seen) || ityMentionsImuParam(t.right, targetParamId, seen);
+      default:
+        return false;
+    }
+  }
+
+  function extractErasedRecordFieldsForJoin(t0: ITy): Map<string, ITy> | undefined {
+    const t = deref(t0);
+    if (t.tag === 'record') {
+      const m = new Map<string, ITy>();
+      for (const f of t.fields) {
+        const df = deref(f.ty);
+        m.set(f.name, df.tag === 'meth' ? ityArrow(df.params, df.ret, df.isPolyMeth) : df);
+      }
+      return m;
+    }
+    if (t.tag === 'imu_obj') {
+      const m = new Map<string, ITy>();
+      for (const f of t.fields) {
+        const df = deref(f.ty);
+        const erased = df.tag === 'meth' ? ityArrow(df.params, df.ret, df.isPolyMeth) : df;
+        if (!ityMentionsImuParam(erased, t.paramId)) {
+          m.set(f.name, erased);
+        }
+      }
+      return m;
+    }
+    if (t.tag === 'mu_db') {
+      const unf = deref(substITyDb0(t, t.body, 0));
+      if (unf.tag === 'record') {
+        const m = new Map<string, ITy>();
+        for (const f of unf.fields) {
+          const df = deref(f.ty);
+          const erased = df.tag === 'meth' ? ityArrow(df.params, df.ret, df.isPolyMeth) : df;
+          m.set(f.name, erased);
+        }
+        return m;
+      }
+    }
+    return undefined;
+  }
+
+  function joinSurfaceBranchList(
+    items: readonly { readonly ty: ITy; readonly loc: Loc }[],
+    scope: ScopeEnv,
+    expectedTy: ITy | undefined,
+    fallbackLoc: Loc
+  ): ITy {
+    if (items.length === 0) return expectedTy ?? ityBot;
+    const alts: { ity: ITy; loc: Loc }[] = [];
+    const allStacks = makeAllSkolemsZonkStacks();
+
+    for (const item of items) {
+      const dn = deref(item.ty);
+      if (dn.tag === 'bot') continue;
+      if (dn.tag === 'top') {
+        alts.length = 0;
+        alts.push({ ity: ityTop, loc: item.loc });
+        continue;
+      }
+      if (alts.length === 0) {
+        alts.push({ ity: dn, loc: item.loc });
+        continue;
+      }
+      let merged = false;
+      for (let ai = 0; ai < alts.length; ai++) {
+        const da = deref(alts[ai].ity);
+        if (da === dn) {
+          merged = true;
+          break;
+        }
+        if (da.tag === 'top') {
+          merged = true;
+          break;
+        }
+        if (da.tag === 'sing_str' && dn.tag === 'sing_str') {
+          alts[ai].ity = iColKeySame(da.key, dn.key) ? da : ityStr;
+          merged = true;
+          break;
+        }
+        if (da.tag === 'skolem' && dn.tag === 'skolem' && da.id === dn.id) {
+          merged = true;
+          break;
+        }
+        if (da.tag === 'imu_obj' && dn.tag === 'imu_obj' && da.paramId === dn.paramId) {
+          merged = true;
+          break;
+        }
+        if (da.tag === 'ref' && dn.tag === 'ref' && (hasActiveUVar(da.ty) || hasActiveUVar(dn.ty))) {
+          unify(da.ty, dn.ty, item.loc);
+          alts[ai].ity = ityRef(deref(da.ty));
+          merged = true;
+          break;
+        }
+        if (da.tag === 'raw_array' && dn.tag === 'raw_array' && (hasActiveUVar(da.ty) || hasActiveUVar(dn.ty))) {
+          unify(da.ty, dn.ty, item.loc);
+          alts[ai].ity = ityRawArray(deref(da.ty));
+          merged = true;
+          break;
+        }
+        if (da.tag === 'data' && dn.tag === 'data' && da.adtId === dn.adtId && da.args.length === dn.args.length) {
+          if (hasActiveUVar(da) || hasActiveUVar(dn) || da.args.every((ag) => ag.variance === 'cov' || ag.variance === 'bivar')) {
+            const canTryPure = !hasActiveUVar(da) && !hasActiveUVar(dn);
+            let adtJoinFailed = false;
+            const joinedArgs: IDataArg[] = [];
+            try {
+              for (let k = 0; k < da.args.length; k++) {
+                const v = da.args[k].variance;
+                if (v === 'cov' || v === 'bivar') {
+                  joinedArgs.push({
+                    variance: v,
+                    ty: joinSurfaceBranchList(
+                      [
+                        { ty: da.args[k].ty, loc: alts[ai].loc },
+                        { ty: dn.args[k].ty, loc: item.loc },
+                      ],
+                      scope,
+                      undefined,
+                      item.loc
+                    ),
+                  });
+                } else {
+                  unify(da.args[k].ty, dn.args[k].ty, item.loc);
+                  joinedArgs.push({ variance: v, ty: deref(da.args[k].ty) });
+                }
+              }
+            } catch (err) {
+              if (canTryPure && err instanceof StaticTypeError) {
+                adtJoinFailed = true;
+              } else {
+                throw err;
+              }
+            }
+            if (!adtJoinFailed) {
+              alts[ai].ity = ityData(da.adtId, joinedArgs);
+              merged = true;
+              break;
+            }
+          }
+        }
+        const recFieldsA = extractErasedRecordFieldsForJoin(da);
+        const recFieldsN = extractErasedRecordFieldsForJoin(dn);
+        if (recFieldsA !== undefined && recFieldsN !== undefined) {
+          const sharedNames: string[] = [];
+          for (const k of recFieldsA.keys()) {
+            if (recFieldsN.has(k)) sharedNames.push(k);
+          }
+          if (sharedNames.length > 0) {
+            const canTryPure = !hasActiveUVar(da) && !hasActiveUVar(dn);
+            let recJoinFailed = false;
+            const joinedFields: IRecordField[] = [];
+            try {
+              for (const k of sharedNames) {
+                const fa = recFieldsA.get(k)!;
+                const fn = recFieldsN.get(k)!;
+                const jTy = joinSurfaceBranchList(
+                  [
+                    { ty: fa, loc: alts[ai].loc },
+                    { ty: fn, loc: item.loc },
+                  ],
+                  scope,
+                  undefined,
+                  item.loc
+                );
+                joinedFields.push({ name: k, ty: jTy });
+              }
+            } catch (err) {
+              if (canTryPure && err instanceof StaticTypeError) {
+                recJoinFailed = true;
+              } else {
+                throw err;
+              }
+            }
+            if (!recJoinFailed) {
+              const candRec = ityRecord(joinedFields);
+              if (!hasActiveUVar(da) && !hasActiveUVar(dn) && !hasActiveUVar(candRec)) {
+                const ca0 = zonkTy(da, allStacks);
+                const cn0 = zonkTy(dn, allStacks);
+                const cRec = zonkTy(candRec, allStacks);
+                const caUnf = ca0.tag === 'mu' ? unfoldMu(ca0) : ca0;
+                const cnUnf = cn0.tag === 'mu' ? unfoldMu(cn0) : cn0;
+                if (isSubtype(caUnf, cRec) && isSubtype(cnUnf, cRec)) {
+                  alts[ai].ity = candRec;
+                  merged = true;
+                  break;
+                }
+              } else {
+                alts[ai].ity = candRec;
+                merged = true;
+                break;
+              }
+            }
+          }
+        }
+        if (alts.length === 1 && (hasActiveUVar(da) || hasActiveUVar(dn))) {
+          if (da.tag === 'open_rec' && (dn.tag === 'record' || dn.tag === 'imu_obj' || dn.tag === 'mu_db')) {
+            constrainSub(dn, da, item.loc);
+            alts[ai].ity = deref(da);
+          } else if (dn.tag === 'open_rec' && (da.tag === 'record' || da.tag === 'imu_obj' || da.tag === 'mu_db')) {
+            constrainSub(da, dn, item.loc);
+            alts[ai].ity = deref(dn);
+          } else {
+            unify(da, dn, item.loc);
+            alts[ai].ity = deref(da);
+          }
+          merged = true;
+          break;
+        }
+        if (!hasActiveUVar(da) && !hasActiveUVar(dn)) {
+          const ca = zonkTy(da, allStacks);
+          const cn = zonkTy(dn, allStacks);
+          if (isSubtype(cn, ca)) {
+            merged = true;
+            break;
+          }
+          if (isSubtype(ca, cn)) {
+            alts[ai] = { ity: dn, loc: item.loc };
+            for (let rj = alts.length - 1; rj >= 0; rj--) {
+              if (rj === ai) continue;
+              const dr = deref(alts[rj].ity);
+              if (!hasActiveUVar(dr) && isSubtype(zonkTy(dr, allStacks), cn)) {
+                alts.splice(rj, 1);
+                if (rj < ai) ai--;
+              }
+            }
+            merged = true;
+            break;
+          }
+        }
+      }
+      if (!merged) {
+        alts.push({ ity: dn, loc: item.loc });
+      }
+    }
+
+    if (alts.length === 0) return expectedTy ?? ityBot;
+    if (alts.length === 1) return deref(alts[0].ity);
+
+    if (alts.some((a) => hasActiveUVar(a.ity))) {
+      let acc = alts[0].ity;
+      for (let i = 1; i < alts.length; i++) {
+        unify(acc, alts[i].ity, alts[i].loc);
+        acc = deref(acc);
+      }
+      return acc;
+    }
+
+    const closedAlts = alts.map((a) => zonkTy(deref(a.ity), allStacks));
+    const uClosed = closedAlts.reduce((acc, cur) => tyUnion(acc, cur));
+
+    if (expectedTy !== undefined && !hasActiveUVar(expectedTy)) {
+      const ce = zonkTy(deref(expectedTy), allStacks);
+      if (isSubtype(uClosed, ce)) {
+        return deref(expectedTy);
+      }
+    }
+
+    const inScopeAliases = collectInScopeUnionAliasesFromTypes(scope.types);
+    for (const cand of inScopeAliases) {
+      if (isSubtype(uClosed, cand.closedTy) && isSubtype(cand.closedTy, uClosed)) {
+        return cand.ity;
+      }
+    }
+
+    const firstClosed = closedAlts[0].tag === 'sing-str' ? tyStr : closedAlts[0];
+    throw new StaticTypeError(
+      formatTypeMismatchMsg(firstClosed, closedAlts[1], scope),
+      alts[1].loc ?? fallbackLoc
+    );
   }
 
   function makeAdtITy(adtId: number, argTys: readonly ITy[]): ITy {
@@ -12835,6 +13264,7 @@ function inferProgramWithSessionAttempt(
       throw new StaticCompileError('type-error', 'Bracket indexing r[col] requires a Row value in Phase 3', expr.l);
     }
     if (A.isSTuple(expr)) {
+      const isTopExpected = expectedTy !== undefined && deref(expectedTy).tag === 'top';
       const expElems =
         expectedTy !== undefined && deref(expectedTy).tag === 'tuple' && (deref(expectedTy) as Extract<ITy, { tag: 'tuple' }>).elems.length === expr.fields.length
           ? (deref(expectedTy) as Extract<ITy, { tag: 'tuple' }>).elems
@@ -12847,7 +13277,7 @@ function inferProgramWithSessionAttempt(
           ctx,
           scope,
           level,
-          expElems ? expElems[i] : undefined
+          expElems ? expElems[i] : isTopExpected ? ityTop : undefined
         );
         elemIrs.push(eIr);
         elemTys.push(eTy);
@@ -13438,6 +13868,7 @@ function inferProgramWithSessionAttempt(
         }
       }
 
+      const isTopExpected = expectedTy !== undefined && deref(expectedTy).tag === 'top';
       const expRecFields =
         expectedTy !== undefined && deref(expectedTy).tag === 'record'
           ? (deref(expectedTy) as Extract<ITy, { tag: 'record' }>).fields
@@ -13447,7 +13878,7 @@ function inferProgramWithSessionAttempt(
       const dataFieldTys: IRecordField[] = [];
       for (const f of expr.fields) {
         if (A.isSDataField(f)) {
-          const expF = expRecFields?.find((x) => x.name === f.name)?.ty;
+          const expF = expRecFields?.find((x) => x.name === f.name)?.ty ?? (isTopExpected ? ityTop : undefined);
           const { iexpr: fIr, ty: fTy } = inferExpr(f.value, ctx, scope, level, expF);
           dataFieldMap.set(f.name, { ir: fIr, ty: fTy });
           dataFieldTys.push({ name: f.name, ty: fTy });
@@ -14889,7 +15320,7 @@ function inferProgramWithSessionAttempt(
             inferExpr(br.body, innerCtx, scope, level, expectedTy)
           );
           outBranches.push({ varIdx, body: bIr });
-          branchTys.push({ ty: bTy, loc: br.l });
+          branchTys.push({ ty: bTy, loc: bodyReturnLoc(br.body) });
         }
       }
 
@@ -14897,7 +15328,7 @@ function inferProgramWithSessionAttempt(
       if (A.isSCasesElse(expr)) {
         const { iexpr: eIr, ty: eTy } = inferExpr(expr._else, ctx, scope, level, expectedTy);
         elseIr = eIr;
-        branchTys.push({ ty: eTy, loc: expr._else.l });
+        branchTys.push({ ty: eTy, loc: bodyReturnLoc(expr._else) });
       } else {
         for (let vIdx = 0; vIdx < meta.variants.length; vIdx++) {
           if (!seenVars.has(vIdx)) {
@@ -14909,10 +15340,7 @@ function inferProgramWithSessionAttempt(
         }
       }
 
-      let retTy: ITy = branchTys.length > 0 ? branchTys[0].ty : ityBot;
-      for (let i = 1; i < branchTys.length; i++) {
-        retTy = joinInferTypes(retTy, branchTys[i].ty, branchTys[i].loc);
-      }
+      let retTy: ITy = joinSurfaceBranchList(branchTys, scope, expectedTy, expr.l);
       if (expectedTy !== undefined && branchTys.length === 0) {
         retTy = expectedTy;
       }
@@ -14971,16 +15399,28 @@ function inferProgramWithSessionAttempt(
           return inferGlobalRefExpr(emptyRef, level, expr.l, [elemTy]);
         }
 
-        const elemHint = elemExpected !== undefined && deref(elemExpected).tag !== 'uvar' ? elemExpected : undefined;
+        const isTopExpected = expectedTy !== undefined && deref(expectedTy).tag === 'top';
+        const elemHint =
+          elemExpected !== undefined && deref(elemExpected).tag !== 'uvar'
+            ? elemExpected
+            : isTopExpected
+              ? ityTop
+              : undefined;
         const valIrs: IExpr[] = [];
-        let elemTy: ITy | undefined = undefined;
+        const elemItems: { ty: ITy; loc: Loc }[] = [];
         for (const vAst of expr.values) {
           const { iexpr: vIr, ty: vTy } = inferExpr(vAst, ctx, scope, level, elemHint);
           valIrs.push(vIr);
-          elemTy = elemTy === undefined ? vTy : joinInferTypes(elemTy, vTy, vAst.l);
+          elemItems.push({ ty: vTy, loc: vAst.l });
         }
+        let elemTy: ITy = joinSurfaceBranchList(
+          elemItems,
+          scope,
+          elemExpected ?? (isTopExpected ? ityTop : undefined),
+          expr.l
+        );
         if (elemExpected !== undefined) {
-          constrainSub(elemTy!, elemExpected, expr.l);
+          constrainSub(elemTy, elemExpected, expr.l);
           elemTy = elemExpected;
         }
         const finalElemTy = elemTy!;
@@ -16800,45 +17240,63 @@ function inferProgramWithSessionAttempt(
         }
       }
     }
-    let elseIr: IExpr;
-    let elseTy: ITy;
-    if (elseNarrow !== undefined) {
-      const remTy = narrowTargetITy(elseNarrow.remKind);
-      const elseCtx: LocalEntry[] = [
-        { name: elseNarrow.varName, scheme: { binders: [], bodyTy: remTy }, shadowedInFrame: false },
-        ...ctx,
-      ];
-      const innerElse = inferExpr(elseAst, elseCtx, scope, level, expectedTy);
-      elseIr = {
-        tag: 'ilet',
-        ty: remTy,
-        val: buildPureNarrowedIr(elseNarrow.remKind, elseNarrow.locIdx, elseNarrow.origTy, elseAst.l),
-        body: innerElse.iexpr,
-        loc: elseAst.l,
-      };
-      elseTy = innerElse.ty;
-    } else {
-      const rawElse = inferExpr(elseAst, ctx, scope, level, expectedTy);
-      elseIr = rawElse.iexpr;
-      elseTy = rawElse.ty;
-    }
-    return inferBranchesWithIElse(loc, branches, elseIr, elseTy, ctx, scope, level, expectedTy);
+    return inferBranchesWithIElse(
+      loc,
+      branches,
+      () => {
+        if (elseNarrow !== undefined) {
+          const remTy = narrowTargetITy(elseNarrow.remKind);
+          const elseCtx: LocalEntry[] = [
+            { name: elseNarrow.varName, scheme: { binders: [], bodyTy: remTy }, shadowedInFrame: false },
+            ...ctx,
+          ];
+          const innerElse = inferExpr(elseAst, elseCtx, scope, level, expectedTy);
+          return {
+            elseIr: {
+              tag: 'ilet',
+              ty: remTy,
+              val: buildPureNarrowedIr(elseNarrow.remKind, elseNarrow.locIdx, elseNarrow.origTy, elseAst.l),
+              body: innerElse.iexpr,
+              loc: elseAst.l,
+            },
+            elseTy: innerElse.ty,
+            elseLoc: bodyReturnLoc(elseAst),
+          };
+        }
+        const rawElse = inferExpr(elseAst, ctx, scope, level, expectedTy);
+        return {
+          elseIr: rawElse.iexpr,
+          elseTy: rawElse.ty,
+          elseLoc: bodyReturnLoc(elseAst),
+        };
+      },
+      ctx,
+      scope,
+      level,
+      expectedTy
+    );
   }
 
   function inferBranchesWithIElse(
     loc: Loc,
     branches: readonly (A.IfBranch | A.IfPipeBranch)[],
-    elseIr: IExpr,
-    elseTy: ITy,
-    ctx: readonly LocalEntry[],
-    scope: ScopeEnv,
-    level: number,
-    expectedTy?: ITy
+    elseSpec: IExpr | (() => { elseIr: IExpr; elseTy: ITy; elseLoc: Loc }),
+    elseTyOrCtx: ITy | readonly LocalEntry[],
+    ctxOrScope: readonly LocalEntry[] | ScopeEnv,
+    scopeOrLevel: ScopeEnv | number,
+    levelOrExpected?: number | ITy,
+    maybeExpectedTy?: ITy
   ): { iexpr: IExpr; ty: ITy } {
+    const isThunk = typeof elseSpec === 'function';
+    const ctx = (isThunk ? elseTyOrCtx : ctxOrScope) as readonly LocalEntry[];
+    const scope = (isThunk ? ctxOrScope : scopeOrLevel) as ScopeEnv;
+    const level = (isThunk ? scopeOrLevel : levelOrExpected) as number;
+    const expectedTy = isThunk ? (levelOrExpected as ITy | undefined) : maybeExpectedTy;
+
     if (branches.length === 0) {
       throw new StaticTypeError('Conditional requires at least one branch', loc);
     }
-    const elabBranches: { condIr: IExpr; bodyIr: IExpr; bodyTy: ITy; loc: Loc }[] = [];
+    const elabBranches: { condIr: IExpr; bodyIr: IExpr; bodyTy: ITy; bodyLoc: Loc; loc: Loc }[] = [];
     for (const br of branches) {
       const { iexpr: condIr, ty: condTy } = inferExpr(br.test, ctx, scope, level, ityBool);
       withDiagContext('in condition', () => constrainSub(condTy, ityBool, br.test.l));
@@ -16856,21 +17314,24 @@ function inferProgramWithSessionAttempt(
           body: innerBodyIr,
           loc: br.l,
         };
-        elabBranches.push({ condIr, bodyIr: wrappedBodyIr, bodyTy, loc: br.l });
+        elabBranches.push({ condIr, bodyIr: wrappedBodyIr, bodyTy, bodyLoc: bodyReturnLoc(br.body), loc: br.l });
       } else {
         const { iexpr: bodyIr, ty: bodyTy } = inferExpr(br.body, ctx, scope, level, expectedTy);
-        elabBranches.push({ condIr, bodyIr, bodyTy, loc: br.l });
+        elabBranches.push({ condIr, bodyIr, bodyTy, bodyLoc: bodyReturnLoc(br.body), loc: br.l });
       }
     }
-    let accIr = elseIr;
-    let accTy = elseTy;
+    const resolvedElse = isThunk
+      ? elseSpec()
+      : { elseIr: elseSpec, elseTy: elseTyOrCtx as ITy, elseLoc: loc };
+    const branchItems: { ty: ITy; loc: Loc }[] = elabBranches.map((b) => ({ ty: b.bodyTy, loc: b.bodyLoc }));
+    branchItems.push({ ty: resolvedElse.elseTy, loc: resolvedElse.elseLoc });
+    const joined = joinSurfaceBranchList(branchItems, scope, expectedTy, loc);
+    let accIr = resolvedElse.elseIr;
     for (let i = elabBranches.length - 1; i >= 0; i--) {
       const b = elabBranches[i];
-      const joined = joinInferTypes(b.bodyTy, accTy, b.loc);
       accIr = { tag: 'iif', cond: b.condIr, thenBranch: b.bodyIr, elseBranch: accIr, joinTy: joined, loc: b.loc };
-      accTy = joined;
     }
-    return { iexpr: accIr, ty: accTy };
+    return { iexpr: accIr, ty: joined };
   }
 
   function addExactDef(name: string, ty: Ty, body: Expr, paramIds: readonly number[], bodyITy: ITy, loc: Loc): number {
@@ -21012,6 +21473,45 @@ function inferProgramWithSessionAttempt(
     return modExports;
   }
 
+  function describeTypeBinding(label: string, tb: TypeBinding | undefined): string {
+    if (!tb) return `type ${label}`;
+    if (tb.kind === 'alias') {
+      const { cBinders, innerStacks } = pushBindersToZonkStacks(tb.binders, EMPTY_ZONK_STACKS);
+      const zTy = wrapPolyBinders(cBinders, zonkTy(tb.body, innerStacks));
+      const fmtStr = formatSurfaceTy(zTy, adts, { multiline: true, maxWidth: 72 });
+      return `type ${label} = ${fmtStr}`;
+    }
+    const meta = adts[tb.adtId];
+    if (!meta) return `type ${label}`;
+    const arity = Math.max(meta.paramIds.length, meta.variances.length);
+    const adtStacks: ZonkStacks = {
+      ty: [...meta.paramIds].reverse(),
+      key: [],
+      row: [],
+      keyAvoids: [],
+      rowAvoids: [],
+    };
+    const formatWithParamHeader = (innerTy: Ty): string => {
+      const wrapped = wrapForall(arity, innerTy);
+      const full = formatSurfaceTy(wrapped, adts);
+      const closeIdx = arity > 0 ? full.indexOf('>') : -1;
+      return closeIdx >= 0 ? full.slice(closeIdx + 1) : full;
+    };
+    const sampleHdr = arity > 0 ? formatSurfaceTy(wrapForall(arity, tyNum), adts).slice(0, -'Number'.length) : '';
+    const vStrs = meta.variants.map((v, vi) => {
+      const vfs = meta.variantFieldITys[vi] ?? [];
+      if (v.isSingleton || vfs.length === 0) return v.name;
+      const fParts = vfs.map((vf, fi) => {
+        const fTy: Ty = v.fields && v.fields[fi] !== undefined
+          ? v.fields[fi].ty
+          : zonkTy(vf.ty, adtStacks);
+        return `${vf.name} :: ${formatWithParamHeader(fTy)}`;
+      });
+      return `${v.name}(${fParts.join(', ')})`;
+    });
+    return `data ${meta.name}${sampleHdr}: ${vStrs.join(' | ')}`;
+  }
+
   function inferBlock(
     blockLoc: Loc,
     stmts0: readonly A.Expr[],
@@ -21024,14 +21524,24 @@ function inferProgramWithSessionAttempt(
     logTopOutputs: boolean = false,
     isQueryRootBlock: boolean = false
   ): { iexpr: IExpr; ty: ITy } {
-    let stmts = stmts0;
+    if (!isTopLevel) {
+      const badSec = stmts0.find(isSSection);
+      if (badSec !== undefined) {
+        throw new StaticCompileError(
+          'well-formed',
+          'Non-top-level section declaration is not allowed',
+          badSec.l
+        );
+      }
+    }
+    let stmts = stmts0.some(isSSection) ? stmts0.filter((s) => !isSSection(s)) : stmts0;
     const deferredTopChecks: A.SCheck[] = [];
-    if (isTopLevel && stmts0.length > 1) {
+    if (isTopLevel && stmts.length > 1) {
       const boundCounts = new Map<string, number>();
       const bump = (nm: string): void => {
         boundCounts.set(nm, (boundCounts.get(nm) ?? 0) + 1);
       };
-      for (const st of stmts0) {
+      for (const st of stmts) {
         if (A.isSType(st)) {
           bump(st.name.toname());
         } else if (A.isSData(st)) {
@@ -22778,44 +23288,6 @@ function inferProgramWithSessionAttempt(
           if (A.isSCheck(stmt) || A.isSCheckTest(stmt)) {
             throw new StaticTypeError('Type query expects an expression, not a check block', stmt.l);
           }
-          const describeTypeBinding = (label: string, tb: TypeBinding | undefined): string => {
-            if (!tb) return `type ${label}`;
-            if (tb.kind === 'alias') {
-              const { cBinders, innerStacks } = pushBindersToZonkStacks(tb.binders, EMPTY_ZONK_STACKS);
-              const zTy = wrapPolyBinders(cBinders, zonkTy(tb.body, innerStacks));
-              const fmtStr = formatSurfaceTy(zTy, adts, { multiline: true, maxWidth: 72 });
-              return `type ${label} = ${fmtStr}`;
-            }
-            const meta = adts[tb.adtId];
-            if (!meta) return `type ${label}`;
-            const arity = Math.max(meta.paramIds.length, meta.variances.length);
-            const adtStacks: ZonkStacks = {
-              ty: [...meta.paramIds].reverse(),
-              key: [],
-              row: [],
-              keyAvoids: [],
-              rowAvoids: [],
-            };
-            const formatWithParamHeader = (innerTy: Ty): string => {
-              const wrapped = wrapForall(arity, innerTy);
-              const full = formatSurfaceTy(wrapped, adts);
-              const closeIdx = arity > 0 ? full.indexOf('>') : -1;
-              return closeIdx >= 0 ? full.slice(closeIdx + 1) : full;
-            };
-            const sampleHdr = arity > 0 ? formatSurfaceTy(wrapForall(arity, tyNum), adts).slice(0, -'Number'.length) : '';
-            const vStrs = meta.variants.map((v, vi) => {
-              const vfs = meta.variantFieldITys[vi] ?? [];
-              if (v.isSingleton || vfs.length === 0) return v.name;
-              const fParts = vfs.map((vf, fi) => {
-                const fTy: Ty = v.fields && v.fields[fi] !== undefined
-                  ? v.fields[fi].ty
-                  : zonkTy(vf.ty, adtStacks);
-                return `${vf.name} :: ${formatWithParamHeader(fTy)}`;
-              });
-              return `${v.name}(${fParts.join(', ')})`;
-            });
-            return `data ${meta.name}${sampleHdr}: ${vStrs.join(' | ')}`;
-          };
 
           const unw = unwrapParens(stmt);
           const primTypes = new Set(['Number', 'String', 'Boolean', 'Nothing', 'Any']);
@@ -23094,6 +23566,7 @@ function inferProgramWithSessionAttempt(
   const mainBlankStart = pendingBlankAdtFinalizers.length;
 
   const topBlock = A.isSBlock(program.block) ? program.block.stmts : [program.block];
+  activeFormatTypesMap = rootScope.types;
   const { iexpr: rawMainIExpr, ty: mainITy } = inferBlock(
     program.l,
     topBlock,
@@ -24986,10 +25459,21 @@ function inferProgramWithSessionAttempt(
   const allAdts: AdtDecl[] | undefined = opts?.queryTailType
     ? adts.map((am) => ({ name: am.name, variances: am.variances, variants: am.variants }))
     : undefined;
+  const combinedEndTypes = new Map<string, TypeBinding>([...rootScope.types, ...mainLocalDefs.types]);
+  activeFormatTypesMap = combinedEndTypes;
+  const unionAliases: SurfaceUnionAlias[] | undefined =
+    opts?.queryTailType || opts?.replTurn ? buildFormatUnionAliasesForTypes(combinedEndTypes) : undefined;
 
   let replNextScope: ReplScopeState | undefined = undefined;
   let replTurnExports: ModuleExports | undefined = undefined;
   let replCacheEntry: SessionCachedModule | undefined = undefined;
+  let replDefinedFunctions:
+    | { readonly name: string; readonly typeText: string; readonly multilineTypeText: string }[]
+    | undefined = undefined;
+  let replDefinedBindingTypes:
+    | Map<string, { readonly typeText: string; readonly multilineTypeText: string }>
+    | undefined = undefined;
+  let replDefinedTypes: { readonly name: string; readonly defText: string }[] | undefined = undefined;
   if (opts?.replTurn) {
     const turnUri = opts.uri ?? opts.replTurn.turnKey;
     const nextValues = new Map(rootScope.values);
@@ -25055,6 +25539,76 @@ function inferProgramWithSessionAttempt(
       wasmRegistered: false,
     };
     (replCacheEntry as any).hasCheckLog = checkLogTopLetId !== prevLeafCheckLogId;
+
+    const topFunNames = new Set<string>();
+    for (const st of topBlock) {
+      if (A.isSFun(st)) topFunNames.add(st.name);
+    }
+    const adtHelperDefs = new Set<number>();
+    for (const am of replCacheEntry.adtMetas) {
+      if (am.isAdtDefIdx >= 0) adtHelperDefs.add(am.isAdtDefIdx);
+      for (const c of am.variantCtorDefIdxs) adtHelperDefs.add(c);
+      for (const p of am.variantPredDefIdxs) adtHelperDefs.add(p);
+      for (const m of am.methods.values()) adtHelperDefs.add(m.defIdx);
+    }
+    const allAdtsForFmt: AdtDecl[] = adts.map((am) => ({
+      name: am.name,
+      variances: am.variances,
+      variants: am.variants,
+    }));
+    replDefinedFunctions = [];
+    replDefinedBindingTypes = new Map();
+    for (const [bName, vRef] of turnExports.values) {
+      if (bName.startsWith('$') || bName.startsWith('__')) continue;
+      if (adtHelperDefs.has(vRef.defIdx)) continue;
+      const localSlotIdx = vRef.defIdx - leafBaseDefs;
+      let rawTy: Ty;
+      if (localSlotIdx >= 0 && localSlotIdx < replCacheEntry.slotSigs.length) {
+        const sig = replCacheEntry.slotSigs[localSlotIdx];
+        rawTy = vRef.kind === 'topref' && sig.closedTy.tag === 'ref' ? sig.closedTy.ty : sig.closedTy;
+      } else {
+        const vScheme: PolyScheme =
+          vRef.kind === 'def'
+            ? vRef.scheme
+            : vRef.kind === 'val'
+            ? vRef.scheme ?? { binders: [], bodyTy: vRef.ty }
+            : { binders: [], bodyTy: vRef.elemTy };
+        const { cBinders, innerStacks } = pushBindersToZonkStacks(vScheme.binders, EMPTY_ZONK_STACKS);
+        rawTy = wrapPolyBinders(cBinders, zonkTy(vScheme.bodyTy, innerStacks));
+      }
+      const fmt = {
+        typeText: formatSurfaceTy(rawTy, allAdtsForFmt, {
+          multiline: false,
+          botAsWildcard: true,
+          unionAliases,
+        }),
+        multilineTypeText: formatSurfaceTy(rawTy, allAdtsForFmt, {
+          multiline: true,
+          maxWidth: 72,
+          botAsWildcard: true,
+          unionAliases,
+        }),
+      };
+      replDefinedBindingTypes.set(bName, fmt);
+      let innerTy = rawTy;
+      while (innerTy.tag === 'forall' || innerTy.tag === 'forall-key' || innerTy.tag === 'forall-row') {
+        innerTy = innerTy.body;
+      }
+      if (innerTy.tag !== 'arrow' && !topFunNames.has(bName)) continue;
+      replDefinedFunctions.push({
+        name: bName,
+        typeText: fmt.typeText,
+        multilineTypeText: fmt.multilineTypeText,
+      });
+    }
+    replDefinedTypes = [];
+    for (const [tName, tb] of turnExports.types) {
+      if (tName.startsWith('$') || tName.startsWith('__')) continue;
+      replDefinedTypes.push({
+        name: tName,
+        defText: describeTypeBinding(tName, tb),
+      });
+    }
   }
 
   const anyHasCheckLog =
@@ -25069,9 +25623,13 @@ function inferProgramWithSessionAttempt(
     queriedTy,
     queriedTypeDef: queryState.typeDef,
     allAdts,
+    unionAliases,
     replNextScope,
     replTurnExports,
     replCacheEntry,
+    replDefinedFunctions,
+    replDefinedBindingTypes,
+    replDefinedTypes,
   };
 }
 

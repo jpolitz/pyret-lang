@@ -186,7 +186,347 @@ async function run() {
     passed++;
   }
 
-  console.log(`repartee-test: ${passed}/8 passed`);
+  {
+    const secProg = [
+      'use context starter2024',
+      'a = 10',
+      '@section: ""',
+      'b = a + 5',
+      '@section: ```editor note\nline 2```',
+      'b * 2',
+    ].join('\n');
+    const secEval = SP.evalStaticStringSync(secProg, { uri: 'section-erase.arr' });
+    assert.equal(secEval.outcome.status, 'val');
+    assert.equal(secEval.outcome.value.val.num, 30n);
+
+    assert.throws(
+      () =>
+        SP.compileStatic(
+          'use context starter2024\nfun bad() block:\n  @section: "nested"\n  1\nend',
+          { uri: 'bad-nested-section.arr' }
+        ),
+      /only define the `section declaration`.*top-level/
+    );
+
+    const brokenWithSections = [
+      'use context starter2024',
+      'msg = "@section: \\"not-a-section\\""',
+      '# @section: "commented-out"',
+      '@section: ""',
+      'fun broken(x:',
+      '  x + "unterminated',
+      '@section: ```meta\nblock```',
+      'z = 77',
+    ].join('\n');
+    const split = SP.splitSourceOnSections(brokenWithSections);
+    assert.equal(split.sections.length, 2);
+    assert.equal(split.sections[0].meta, '');
+    assert.equal(split.sections[1].meta, 'meta\nblock');
+    const serialized = SP.serializeSectionsToSource(split.headerSource, split.sections);
+    const resplit = SP.splitSourceOnSections(serialized);
+    assert.equal(resplit.headerSource, split.headerSource);
+    assert.equal(resplit.sections.length, 2);
+    assert.equal(resplit.sections[0].source, split.sections[0].source);
+    assert.equal(resplit.sections[1].source, split.sections[1].source);
+    passed++;
+  }
+
+  {
+    const runner = SP.createStaticReparteeRunner({ recoverWithTemplates: true });
+
+    const preludeInSec = await runner.rerunInteractions(
+      [
+        { id: 'hdr', kind: 'definitions', source: 'use context starter2024' },
+        { id: 's1', kind: 'section', source: 'include image' },
+        { id: 's2', kind: 'section', source: '1 + 1' },
+      ],
+      0
+    );
+    assert.equal(preludeInSec[1].tag, 'compile-error');
+    assert.match(preludeInSec[1].message, /only allowed in the top definitions area/);
+    assert.equal(preludeInSec[2].tag, 'not-reached');
+
+    const shadowInSec = await runner.rerunInteractions(
+      [
+        { id: 'hdr', kind: 'definitions', source: 'use context starter2024\nx = 1' },
+        { id: 's1', kind: 'section', source: 'x = 2' },
+        { id: 's2', kind: 'section', source: 'x' },
+      ],
+      0
+    );
+    assert.equal(shadowInSec[1].tag, 'compile-error');
+    assert.equal(shadowInSec[2].tag, 'not-reached');
+
+    const parseInSec = await runner.rerunInteractions(
+      [
+        { id: 'hdr', kind: 'definitions', source: 'use context starter2024' },
+        { id: 's1', kind: 'section', source: 'fun oops(x:' },
+        { id: 's2', kind: 'section', source: '1 + 1' },
+      ],
+      0
+    );
+    assert.equal(parseInSec[1].tag, 'compile-error');
+    assert.equal(parseInSec[2].tag, 'not-reached');
+    passed++;
+  }
+
+  {
+    const runner = SP.createStaticReparteeRunner({ recoverWithTemplates: true });
+    const vfs = {
+      'good-lib.arr': [
+        'use context starter2024',
+        'provide *',
+        '@section: ""',
+        'fun triple(n :: Number) -> Number: n * 3 end',
+      ].join('\n'),
+      'bad-lib.arr': [
+        'use context starter2024',
+        'provide *',
+        '@section: ""',
+        'fun bad(n :: Number) -> Number: "wrong" end',
+      ].join('\n'),
+    };
+
+    const recoveredRun = await runner.rerunInteractions(
+      [
+        {
+          id: 'hdr',
+          kind: 'definitions',
+          source: 'use context starter2024\nimport file("good-lib.arr") as G',
+        },
+        {
+          id: 's1',
+          kind: 'section',
+          source: [
+            'fun step-pos(x :: Number) -> Number:',
+            '  if x > 0:',
+            '    G.triple(x)',
+            '  else:',
+            '    "bad-branch"',
+            '  end',
+            'end',
+          ].join('\n'),
+        },
+        { id: 's2', kind: 'section', source: 'ans = step-pos(7)\nans' },
+        {
+          id: 's3',
+          kind: 'section',
+          source: 'check:\n  step-pos(4) is 12\n  step-pos(-1) is 0\nend',
+        },
+        { id: 's4', kind: 'section', source: 'step-pos(-2)' },
+        { id: 's5', kind: 'section', source: 'ans + 1' },
+      ],
+      0,
+      { modules: vfs }
+    );
+
+    assert.equal(recoveredRun[0].tag, 'run-success');
+    assert.equal(recoveredRun[1].tag, 'run-success');
+    assert.ok(recoveredRun[1].templateRecovery);
+    assert.equal(recoveredRun[1].templateRecovery.substitutions.length, 1);
+    assert.equal(recoveredRun[2].tag, 'run-success');
+    assert.equal(Number(recoveredRun[2].rawValue), 21);
+    assert.equal(recoveredRun[3].tag, 'run-success');
+    assert.equal(recoveredRun[3].checkSummary.total, 2);
+    assert.equal(recoveredRun[3].checkSummary.passed, 1);
+    assert.equal(recoveredRun[4].tag, 'run-error');
+    assert.equal(recoveredRun[5].tag, 'not-reached');
+
+    const eagerErrRun = await runner.rerunInteractions(
+      [
+        { id: 'hdr', kind: 'definitions', source: 'use context starter2024' },
+        { id: 's1', kind: 'section', source: 'bad-val = 1 + "oops"' },
+        { id: 's2', kind: 'section', source: '100' },
+      ],
+      0
+    );
+    assert.equal(eagerErrRun[1].tag, 'compile-error');
+    assert.equal(eagerErrRun[1].eagerTemplateHit, true);
+    assert.equal(eagerErrRun[2].tag, 'not-reached');
+
+    const badImpRun = await runner.rerunInteractions(
+      [
+        { id: 'hdr', kind: 'definitions', source: 'use context starter2024\nimport file("bad-lib.arr") as B' },
+        { id: 's1', kind: 'section', source: '1 + 1' },
+      ],
+      0,
+      { modules: vfs }
+    );
+    assert.equal(badImpRun[0].tag, 'compile-error');
+    assert.equal(badImpRun[1].tag, 'not-reached');
+    passed++;
+  }
+
+  {
+    const runner = SP.createStaticReparteeRunner({ recoverWithTemplates: true });
+    const clsRun = await runner.rerunInteractions(
+      [
+        {
+          id: 'hdr',
+          kind: 'definitions',
+          source: [
+            'use context starter2024',
+            'type NumAlias = Number',
+            'data Box:',
+            '  | empty-box',
+            '  | full-box(v :: Number)',
+            'end',
+          ].join('\n'),
+        },
+        { id: 's1', kind: 'section', source: 'lit-num = 10\nlit-str = "hi"' },
+        { id: 's2', kind: 'section', source: 'aliased-num = lit-num\nfn-val = lam(n :: Number): n + 1 end' },
+        { id: 's3', kind: 'section', source: 'any-fn :: Any = lam(n :: Number): n end' },
+      ],
+      0
+    );
+    assert.equal(clsRun[0].tag, 'run-success');
+    assert.deepEqual(
+      clsRun[0].definedTypes.map((t) => t.name).sort(),
+      ['Box', 'NumAlias']
+    );
+    assert.deepEqual(clsRun[0].definedValues, []);
+    assert.deepEqual(clsRun[0].definedFunctions, []);
+
+    assert.equal(clsRun[1].tag, 'run-success');
+    assert.deepEqual(clsRun[1].definedFunctions, []);
+    assert.deepEqual(clsRun[1].definedValues, [
+      { name: 'lit-num', value: 10 },
+      { name: 'lit-str', value: 'hi' },
+    ]);
+
+    assert.equal(clsRun[2].tag, 'run-success');
+    assert.deepEqual(clsRun[2].definedValues, [{ name: 'aliased-num', value: 10 }]);
+    assert.deepEqual(
+      clsRun[2].definedFunctions.map((f) => f.name),
+      ['fn-val']
+    );
+
+    assert.equal(clsRun[3].tag, 'run-success');
+    assert.deepEqual(clsRun[3].definedValues, []);
+    assert.deepEqual(
+      clsRun[3].definedFunctions.map((f) => f.name),
+      ['any-fn']
+    );
+    passed++;
+  }
+
+  {
+    const strictRunner = SP.createStaticReparteeRunner({ recoverWithTemplates: false });
+    const strictRes = await strictRunner.rerunInteractions(
+      [
+        { id: 'hdr', kind: 'definitions', source: 'use context starter2024\ninclude image' },
+        {
+          id: 's1',
+          kind: 'section',
+          source: [
+            'fun score-badge(n :: Number):',
+            '  if n >= 0:',
+            '    circle(10, "solid", "red")',
+            '  else:',
+            '    "negative-not-an-image"',
+            '  end',
+            'end',
+          ].join('\n'),
+        },
+        { id: 's2', kind: 'section', source: '[list: 1, "two"]' },
+      ],
+      0
+    );
+    assert.equal(strictRes[0].tag, 'run-success');
+    assert.equal(strictRes[1].tag, 'compile-error');
+    assert.ok(String(strictRes[1].message).includes('Image'));
+    assert.ok(!String(strictRes[1].message).includes('Union<'));
+
+    const recRunner = SP.createStaticReparteeRunner({ recoverWithTemplates: true });
+    const recRes = await recRunner.rerunInteractions(
+      [
+        { id: 'hdr', kind: 'definitions', source: 'use context starter2024\ninclude image' },
+        {
+          id: 's1',
+          kind: 'section',
+          source: [
+            'fun score-badge(n :: Number):',
+            '  if n >= 0:',
+            '    circle(10, "solid", "red")',
+            '  else:',
+            '    "negative-not-an-image"',
+            '  end',
+            'end',
+          ].join('\n'),
+        },
+        { id: 's2', kind: 'section', source: 'image-width(score-badge(10))' },
+        {
+          id: 's3',
+          kind: 'section',
+          source: 'fun pick-col(b :: Boolean): if b: color-named("red") else: "blue" end end',
+        },
+        { id: 's4', kind: 'interaction', source: ':: if true: color-named("red") else: "blue" end' },
+        { id: 's5', kind: 'section', source: 'type NumOrStr = Union<Number, String>' },
+        { id: 's6', kind: 'interaction', source: ':: [list: 1, "two"]' },
+      ],
+      0
+    );
+    assert.equal(recRes[1].tag, 'run-success');
+    assert.ok(recRes[1].templateRecovery);
+    assert.equal(recRes[1].definedFunctions[0].typeText, '(Number -> Image)');
+    assert.equal(recRes[2].tag, 'run-success');
+    assert.equal(Number(recRes[2].rawValue), 20);
+    assert.equal(recRes[3].tag, 'run-success');
+    assert.equal(recRes[3].templateRecovery, undefined);
+    assert.equal(recRes[3].definedFunctions[0].typeText, '(Boolean -> ImageColor)');
+    assert.equal(recRes[4].tag, 'type-query');
+    assert.equal(recRes[4].formatted, 'ImageColor');
+    assert.equal(recRes[5].tag, 'run-success');
+    assert.equal(recRes[5].definedTypes[0].defText, 'type NumOrStr = Union<Number, String>');
+    assert.equal(recRes[6].tag, 'type-query');
+    assert.equal(recRes[6].formatted, 'List<NumOrStr>');
+
+    const noAliasList = await strictRunner.rerunInteractions(
+      [
+        { id: 'hdr', kind: 'definitions', source: 'use context starter2024\ninclude image' },
+        { id: 's1', kind: 'section', source: '[list: 1, "two"]' },
+      ],
+      0
+    );
+    assert.equal(noAliasList[1].tag, 'compile-error');
+
+    const hitRun = await recRunner.rerunInteractions(
+      [
+        { id: 'hdr', kind: 'definitions', source: 'use context starter2024\ninclude image' },
+        {
+          id: 's1',
+          kind: 'section',
+          uri: 'section-1',
+          source: [
+            'fun score-badge(n :: Number) -> Image:',
+            '  if n >= 0:',
+            '    circle(10, "solid", "red")',
+            '  else:',
+            '    "negative-score-not-an-image"',
+            '  end',
+            'end',
+          ].join('\n'),
+        },
+        {
+          id: 's2',
+          kind: 'section',
+          uri: 'section-2',
+          source: 'fun draw-it(s :: Number) -> Image:\n  score-badge(s)\nend\ndraw-it(-10)',
+        },
+      ],
+      0
+    );
+    assert.equal(hitRun[1].tag, 'run-success');
+    assert.equal(hitRun[2].tag, 'run-error');
+    assert.equal(hitRun[2].error.loc, 'section-1:5:4-5:33');
+    assert.ok(Array.isArray(hitRun[2].error.pyretStack));
+    assert.equal(hitRun[2].error.pyretStack[0], 'section-1:5:4-5:33');
+    assert.ok(hitRun[2].error.pyretStack.some((f) => f.startsWith('section-2:')));
+    assert.ok(!hitRun[2].error.pyretStack.some((f) => f.includes('error.arr')));
+    passed++;
+  }
+
+  console.log(`repartee-test: ${passed}/13 passed`);
 }
 
 run().catch((err) => {

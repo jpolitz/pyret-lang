@@ -16,8 +16,8 @@ const fs = require('fs');
 const { version } = require('./package.json');
 
 const cliCandidates = [
-  path.join(__dirname, 'pyret-lang', 'build', 'ts-compiler', 'static-cli.js'),
   path.join(__dirname, '..', 'lang', 'build', 'ts-compiler', 'static-cli.js'),
+  path.join(__dirname, 'pyret-lang', 'build', 'ts-compiler', 'static-cli.js'),
 ];
 const cliPath = cliCandidates.find((p) => fs.existsSync(p));
 if (!cliPath) {
@@ -28,8 +28,8 @@ if (!cliPath) {
 }
 
 const precompiledCandidates = [
-  path.join(__dirname, 'pyret-lang', 'precompiled-trove'),
   path.join(__dirname, '..', 'lang', 'build', 'precompiled-trove'),
+  path.join(__dirname, 'pyret-lang', 'precompiled-trove'),
 ];
 
 const { runStaticPyretCli } = require(cliPath);

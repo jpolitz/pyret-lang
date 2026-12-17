@@ -31,8 +31,19 @@ import {
   verifyDagWithSessionAndLean,
 } from './runner';
 import { formatSurfaceTy } from './types';
+import {
+  TemplateRecoveryDiagnostic,
+  TemplateRecoveryResult,
+  TemplateSubstitutionSite,
+  elaborateSourceWithTemplateRecovery,
+} from './template-recovery';
 
-export type StaticReparteeChunkKind = 'definitions' | 'interaction';
+export type StaticReparteeChunkKind = 'definitions' | 'interaction' | 'section';
+
+export interface StaticReparteeTemplateRecoveryInfo {
+  readonly diagnostics: readonly TemplateRecoveryDiagnostic[];
+  readonly substitutions: readonly TemplateSubstitutionSite[];
+}
 
 export interface StaticReparteeChunk {
   readonly id: string;
@@ -44,6 +55,17 @@ export interface StaticReparteeChunk {
 export interface StaticReparteeDefinedBinding {
   readonly name: string;
   readonly value: any;
+}
+
+export interface StaticReparteeDefinedFunction {
+  readonly name: string;
+  readonly typeText: string;
+  readonly multilineTypeText: string;
+}
+
+export interface StaticReparteeDefinedType {
+  readonly name: string;
+  readonly defText: string;
 }
 
 export type StaticReparteeEntry =
@@ -63,6 +85,8 @@ export type StaticReparteeEntry =
       readonly uri: string;
       readonly error: any;
       readonly message: string;
+      readonly eagerTemplateHit?: boolean;
+      readonly templateRecovery?: StaticReparteeTemplateRecoveryInfo;
     }
   | {
       readonly tag: 'run-error';
@@ -83,9 +107,12 @@ export type StaticReparteeEntry =
       readonly hasAnswer: boolean;
       readonly topOutputs: readonly any[];
       readonly definedValues: readonly StaticReparteeDefinedBinding[];
+      readonly definedFunctions?: readonly StaticReparteeDefinedFunction[];
+      readonly definedTypes?: readonly StaticReparteeDefinedType[];
       readonly checkSummary?: CheckSummary;
       readonly hasCheckLog: boolean;
       readonly stdout: string;
+      readonly templateRecovery?: StaticReparteeTemplateRecoveryInfo;
     };
 
 export interface StaticReparteeStep {
@@ -109,6 +136,7 @@ export interface StaticReparteeChunkCallbacks {
 export interface StaticReparteeRunOptions extends CompileStaticOptions, RuntimeOptions, StaticReparteeChunkCallbacks {
   readonly checkDefinitions?: boolean;
   readonly checkInteractions?: boolean;
+  readonly recoverWithTemplates?: boolean;
   readonly createCustomRuntime?: (delegatedHooks: {
     readonly stdout: (s: string) => void;
     readonly onTopOutput: (v: any) => any;
@@ -377,11 +405,16 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
                 multilineFormatted = qMeta.queriedTypeDef;
               } else {
                 const ty = qMeta.queriedTy ?? qMeta.dag.leaf.mainTy!;
-                formatted = formatSurfaceTy(ty, qAdts, { multiline: false, botAsWildcard: true });
+                formatted = formatSurfaceTy(ty, qAdts, {
+                  multiline: false,
+                  botAsWildcard: true,
+                  unionAliases: qMeta.unionAliases,
+                });
                 multilineFormatted = formatSurfaceTy(ty, qAdts, {
                   multiline: true,
                   maxWidth: 76,
                   botAsWildcard: true,
+                  unionAliases: qMeta.unionAliases,
                 });
               }
               endStates.set(chunk.id, {
@@ -421,17 +454,28 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
           }
         }
 
-        if (isDefs && chunk.source.trim() === '') {
+        if (chunk.source.trim() === '') {
           const curRt = ensureRuntime(effOpts);
-          const emptySnap: ChunkEndSnapshot = {
-            replScope: undefined,
-            replModules: new Map(),
-            sessionModules: session.modules.slice(),
-            accAdts: [],
-            accFlatGvars: new Map(),
-            placedInstances: [],
-          };
-          executedModCount = 0;
+          const emptySnap: ChunkEndSnapshot = isDefs
+            ? {
+                replScope: undefined,
+                replModules: new Map(),
+                sessionModules: session.modules.slice(),
+                accAdts: [],
+                accFlatGvars: new Map(),
+                placedInstances: [],
+              }
+            : {
+                replScope,
+                replModules: new Map(replModules),
+                sessionModules: session.modules.slice(),
+                accAdts: accAdts.slice(),
+                accFlatGvars: new Map(accFlatGvars),
+                placedInstances: placedInstances.slice(),
+              };
+          if (isDefs) {
+            executedModCount = 0;
+          }
           endStates.set(chunk.id, emptySnap);
           yield {
             index: i,
@@ -453,28 +497,40 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
           continue;
         }
 
+        const isSection = chunk.kind === 'section';
         const chunkCheckMode = isDefs
           ? effOpts.checkDefinitions !== false && effOpts.checkMode !== false
           : effOpts.checkInteractions !== false;
 
+        const inferTurnOpts = {
+          ...effOpts,
+          uri: chunkUri,
+          rawSource: chunk.source,
+          compiledDir: cacheDir ?? effOpts.compiledDir,
+          moduleStore: activeStore,
+          checkMode: chunkCheckMode,
+          allowShadow: isDefs || isSection ? Boolean(effOpts.allowShadow) : true,
+          disallowPrelude: isSection ? true : Boolean(effOpts.disallowPrelude),
+          emitTopLevelOutputs: isDefs ? effOpts.emitTopLevelOutputs !== false : false,
+          requireContextHeader: false,
+          session,
+          replTurn: {
+            turnKey: chunk.id,
+            priorScope: replScope,
+            replModules,
+          },
+        };
+
         let meta;
+        let activeRecovery: TemplateRecoveryResult | undefined;
         try {
-          meta = elaborateSourceWithMeta(chunk.source, {
-            ...effOpts,
-            uri: chunkUri,
-            compiledDir: cacheDir ?? effOpts.compiledDir,
-            moduleStore: activeStore,
-            checkMode: chunkCheckMode,
-            allowShadow: isDefs ? Boolean(effOpts.allowShadow) : true,
-            emitTopLevelOutputs: isDefs ? effOpts.emitTopLevelOutputs !== false : false,
-            requireContextHeader: false,
-            session,
-            replTurn: {
-              turnKey: chunk.id,
-              priorScope: replScope,
-              replModules,
-            },
-          });
+          if (effOpts.recoverWithTemplates) {
+            const recRes = elaborateSourceWithTemplateRecovery(chunk.source, inferTurnOpts);
+            meta = recRes.meta;
+            activeRecovery = recRes.recovery;
+          } else {
+            meta = elaborateSourceWithMeta(chunk.source, inferTurnOpts);
+          }
           verifyDagWithSessionAndLean(session, meta.dag, effOpts.skipLeanCheck);
         } catch (err: any) {
           session.truncate(prevSessionLen);
@@ -616,6 +672,29 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
             : err && err.message
             ? String(err.message)
             : String(err);
+          if (
+            activeRecovery !== undefined &&
+            !isBreak &&
+            /template-not-finished|unfinished template/i.test(msg)
+          ) {
+            const primDiag = activeRecovery.diagnostics[0];
+            yield {
+              index: i,
+              entry: {
+                tag: 'compile-error',
+                id: chunk.id,
+                uri: chunkUri,
+                error: primDiag.error,
+                message: primDiag.message,
+                eagerTemplateHit: true,
+                templateRecovery: {
+                  diagnostics: activeRecovery.diagnostics,
+                  substitutions: activeRecovery.substitutions,
+                },
+              },
+            };
+            continue;
+          }
           yield {
             index: i,
             entry: {
@@ -655,8 +734,15 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
           replModules.set(chunkUri, meta.replTurnExports);
         }
 
+        const definedFunctions: StaticReparteeDefinedFunction[] = meta.replDefinedFunctions
+          ? [...meta.replDefinedFunctions]
+          : [];
+        const definedTypes: StaticReparteeDefinedType[] = meta.replDefinedTypes
+          ? [...meta.replDefinedTypes]
+          : [];
+        const definedFunNameSet = new Set(definedFunctions.map((f) => f.name));
         const definedValues: StaticReparteeDefinedBinding[] = [];
-        if (!isDefs && meta.replTurnExports && leafInst && Array.isArray(leafInst.$defs)) {
+        if (meta.replTurnExports && leafInst && Array.isArray(leafInst.$defs)) {
           const adtHelperDefs = new Set<number>();
           if (meta.replCacheEntry) {
             for (const am of meta.replCacheEntry.adtMetas) {
@@ -666,17 +752,43 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
               for (const m of am.methods.values()) adtHelperDefs.add(m.defIdx);
             }
           }
+          const lookupPlacedSlot = (defIdx: number): { found: boolean; val: any } => {
+            const localSlot = defIdx - leafRes.meta.baseDefs;
+            if (localSlot >= 0 && localSlot < leafInst.$defs.length) {
+              return { found: true, val: leafInst.$defs[localSlot] };
+            }
+            for (let pi = workingPlaced.length - 1; pi >= 0; pi--) {
+              const p = workingPlaced[pi];
+              if (!p.inst || !Array.isArray(p.inst.$defs)) continue;
+              const pSlot = defIdx - p.meta.baseDefs;
+              if (pSlot >= 0 && pSlot < p.inst.$defs.length) {
+                return { found: true, val: p.inst.$defs[pSlot] };
+              }
+            }
+            return { found: false, val: undefined };
+          };
           const turnExports = meta.replTurnExports as ModuleExports;
           for (const [bName, vRef] of turnExports.values as ReadonlyMap<string, GlobalValRef>) {
             if (bName.startsWith('$') || bName.startsWith('__')) continue;
             if (adtHelperDefs.has(vRef.defIdx)) continue;
-            if (vRef.kind === 'def') continue;
-            if (vRef.kind === 'val' && vRef.ctorOrigin) continue;
-            const localSlot = vRef.defIdx - leafRes.meta.baseDefs;
-            if (localSlot >= 0 && localSlot < leafInst.$defs.length) {
-              const rawSlot = leafInst.$defs[localSlot];
-              const unwrapped =
-                vRef.kind === 'topref' && rawSlot && rawSlot.$ref === true ? rawSlot.val : rawSlot;
+            if (definedFunNameSet.has(bName)) continue;
+            const slotRes = lookupPlacedSlot(vRef.defIdx);
+            if (!slotRes.found) continue;
+            const rawSlot = slotRes.val;
+            const unwrapped =
+              vRef.kind === 'topref' && rawSlot && rawSlot.$ref === true ? rawSlot.val : rawSlot;
+            if (typeof unwrapped === 'function') {
+              const fmt = meta.replDefinedBindingTypes?.get(bName) ?? {
+                typeText: 'Any',
+                multilineTypeText: 'Any',
+              };
+              definedFunctions.push({
+                name: bName,
+                typeText: fmt.typeText,
+                multilineTypeText: fmt.multilineTypeText,
+              });
+              definedFunNameSet.add(bName);
+            } else {
               definedValues.push({ name: bName, value: unwrapped });
             }
           }
@@ -715,9 +827,19 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
             hasAnswer: rawValue !== curRt.NOTHING,
             topOutputs,
             definedValues,
+            definedFunctions,
+            definedTypes,
             checkSummary,
             hasCheckLog: chunkHasCheckLog,
             stdout: capturedStdout,
+            ...(activeRecovery !== undefined
+              ? {
+                  templateRecovery: {
+                    diagnostics: activeRecovery.diagnostics,
+                    substitutions: activeRecovery.substitutions,
+                  },
+                }
+              : {}),
           },
         };
       }

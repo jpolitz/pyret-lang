@@ -829,10 +829,16 @@ export function isSubtype(s: Ty, t: Ty, fuel: number = SUBTYPE_CHECK_FUEL): bool
   return false;
 }
 
+export interface SurfaceUnionAlias {
+  readonly name: string;
+  readonly leafKey: string;
+}
+
 export interface FormatSurfaceTyOptions {
   readonly multiline?: boolean;
   readonly maxWidth?: number;
   readonly botAsWildcard?: boolean;
+  readonly unionAliases?: readonly SurfaceUnionAlias[];
 }
 
 interface TyFormatStacks {
@@ -907,6 +913,22 @@ function collectUnionBranches(t: Ty, out: Ty[]): void {
   } else {
     out.push(t);
   }
+}
+
+export function computeUnionLeafKey(
+  t: Ty,
+  adts?: readonly Pick<AdtDecl, 'name'>[]
+): string | undefined {
+  if (t.tag !== 'union') return undefined;
+  const leaves: Ty[] = [];
+  collectUnionBranches(t, leaves);
+  const formatted: string[] = [];
+  for (const lf of leaves) {
+    const s = formatSurfaceTy(lf, adts);
+    if (!formatted.includes(s)) formatted.push(s);
+  }
+  if (formatted.length < 2) return undefined;
+  return [...formatted].sort().join('|');
 }
 
 function formatColKeyWithStacks(k: ColKey, stacks: TyFormatStacks): string {
@@ -1053,6 +1075,11 @@ export function formatSurfaceTy(
           if (!formattedLeaves.includes(s)) formattedLeaves.push(s);
         }
         if (formattedLeaves.length === 1) return formattedLeaves[0];
+        if (opts?.unionAliases && opts.unionAliases.length > 0) {
+          const canonKey = [...formattedLeaves].sort().join('|');
+          const hit = opts.unionAliases.find((a) => a.leafKey === canonKey);
+          if (hit) return hit.name;
+        }
         return `Union<${formattedLeaves.join(', ')}>`;
       }
     }

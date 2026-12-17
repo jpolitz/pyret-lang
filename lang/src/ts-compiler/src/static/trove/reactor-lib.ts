@@ -987,9 +987,12 @@ const reactorLibModule = definePyretModule({
         const session = reactorSessions.get(id);
         return rt.rawRuntime.runTryCatch(
           () => bodyFn(),
-          (tag: string, payload: unknown) => {
+          (tag: string, payload: unknown, origErr?: unknown) => {
             if (session) {
               cleanupReactorSession(session, true);
+            }
+            if (origErr && typeof origErr === 'object') {
+              throw origErr;
             }
             throw new rt.rawRuntime.StaticPyretError(tag, String(payload), payload);
           }

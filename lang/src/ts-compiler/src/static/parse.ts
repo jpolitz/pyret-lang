@@ -44,9 +44,20 @@ export class ARecordRow extends A.ARecord {
   }
 }
 
+export class SSection extends A.ExprBase {
+  get $name(): 's-section' { return 's-section'; }
+  constructor(public l: Loc, public text: string) { super(); }
+  visit(visitor: any): any {
+    return typeof visitor.sSection === 'function' ? visitor.sSection(this) : this;
+  }
+  label(): string { return 's-section'; }
+  tosource(): any { return PP.str('@section: ' + JSON.stringify(this.text)); }
+}
+
 export function isASingStr(x: any): x is ASingStr { return x instanceof ASingStr; }
 export function isAKeyField(x: any): x is AKeyField { return x instanceof AKeyField; }
 export function isARecordRow(x: any): x is ARecordRow { return x instanceof ARecordRow; }
+export function isSSection(x: any): x is SSection { return x instanceof SSection; }
 
 let staticParserConfigured = false;
 let staticParserMod: any = undefined;
@@ -318,6 +329,7 @@ export function maybeStaticSurfaceParse(code: string, uri: string): Either<Parse
       }
       throw new StaticCompileError('malformed-resource', `Unknown resource kind '${kind}' (supported: csv-url, csv-file)`, loc);
     },
+    'section-expr': (node: ParseNode) => new SSection(pos(node.pos), string(node.kids[1])) as unknown as A.Expr,
   }),
   lezerParse);
 }

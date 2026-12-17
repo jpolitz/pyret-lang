@@ -508,6 +508,10 @@ class WellFormedVisitor extends DefaultIterVisitor {
     addError(new C.NonToplevel('contract declaration', node.l, parentBlockLoc!));
     return true;
   }
+  sSection(node: { l: Loc }): boolean {
+    addError(new C.NonToplevel('section declaration', node.l, parentBlockLoc ?? node.l));
+    return true;
+  }
   sLetrecBind(node: A.SLetrecBind): boolean {
     const oldPbl = parentBlockLoc;
     parentBlockLoc = node.l;
@@ -1101,6 +1105,9 @@ class TopLevelVisitor extends DefaultIterVisitor {
     return node.ann.visit(wellFormedVisitor);
   }
   sNewtype(node: A.SNewtype): boolean {
+    return true;
+  }
+  sSection(_node: { l: Loc }): boolean {
     return true;
   }
   sTypeLetExpr(node: A.STypeLetExpr): boolean {

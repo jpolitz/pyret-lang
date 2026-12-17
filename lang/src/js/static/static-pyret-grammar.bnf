@@ -56,7 +56,9 @@ block: stmt*
 stmt: type-expr | newtype-expr | spy-stmt
     | let-expr | fun-expr | data-expr | when-expr
     | var-expr | rec-expr | assign-expr | check-test | check-expr
-    | contract-stmt
+    | contract-stmt | section-expr
+
+section-expr: SECTIONCOLON STRING
 
 spy-stmt: SPY [binop-expr] COLON [spy-contents] END
 spy-contents: spy-field (COMMA spy-field)*

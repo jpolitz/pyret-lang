@@ -225,6 +225,7 @@ define("pyret-base/js/pyret-tokenizer", ["jglr/jglr"], function(E) {
     {name: "EXAMPLESCOLON", val: "examples:", parenIsForExp: true},
     {name: "OTHERWISECOLON", val: "otherwise:", parenIsForExp: true},
     {name: "PROVIDECOLON", val: "provide:", parenIsForExp: true},
+    {name: "SECTIONCOLON", val: "@section:", parenIsForExp: true},
     {name: "ROW", val: "row:"},
     {name: "SHARING", val: "sharing:", parenIsForExp: true},
     {name: "SOURCECOLON", val: "source:"},

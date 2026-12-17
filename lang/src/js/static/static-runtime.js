@@ -3365,27 +3365,49 @@
 
     const MAX_PYRET_STACK = 2048;
 
+    function isInternalErrorHelperLoc(ls) {
+      return (
+        typeof ls === 'string' &&
+        (ls.startsWith('error.arr:') || ls.startsWith('static-trove/error.arr:'))
+      );
+    }
+
+    function extractEmbeddedRuntimeLoc(err) {
+      if (!err || err.tag !== 'user-raise' || typeof err.message !== 'string') return '';
+      const m =
+        /^([^\n:]+:\d+:\d+-\d+:\d+):\s+(?:Evaluating unfinished template expression|cases: nobranch matched|no-cases-matched|no-branches-matched|Uninitialized identifier:|Field not found:)/.exec(
+          err.message
+        );
+      return m ? m[1] : '';
+    }
+
     function appendPyretStackLoc(err, rawLoc) {
       const loc = resolveLoc(rawLoc);
-      if (!err || typeof err !== 'object' || !loc) return;
-      if (!err.loc) err.loc = loc;
+      if (!err || typeof err !== 'object' || !loc || isInternalErrorHelperLoc(loc)) return;
+      if (!err.loc || isInternalErrorHelperLoc(err.loc)) err.loc = loc;
       if (!Array.isArray(err.pyretStack)) {
         err.pyretStack = [loc];
         return;
       }
-      if (err.pyretStack.length < MAX_PYRET_STACK) {
+      if (
+        err.pyretStack.length < MAX_PYRET_STACK &&
+        err.pyretStack[err.pyretStack.length - 1] !== loc
+      ) {
         err.pyretStack.push(loc);
       }
     }
 
     function attachRuntimeTrace(err) {
       if (!err || typeof err !== 'object') return err;
-      const curLocStr = resolveLoc(rt.curLoc);
+      const rawCurLocStr = resolveLoc(rt.curLoc);
+      const curLocStr = isInternalErrorHelperLoc(rawCurLocStr) ? '' : rawCurLocStr;
+      const embeddedLoc = extractEmbeddedRuntimeLoc(err);
       if (!Array.isArray(err.pyretStack)) {
         const trace = [];
         const pushLoc = function(rawLs) {
           const ls = resolveLoc(rawLs);
-          if (!ls || trace.length >= MAX_PYRET_STACK) return;
+          if (!ls || isInternalErrorHelperLoc(ls) || trace.length >= MAX_PYRET_STACK) return;
+          if (trace.length > 0 && trace[trace.length - 1] === ls) return;
           trace.push(ls);
         };
         const frames = typeof err.stack === 'string' ? parseStackFrames(err.stack) : [];
@@ -3408,11 +3430,15 @@
           const relLine = f.line - matchedMod.baseLine;
           const entry = matchedMod.lineMap.get(relLine);
           if (!sawPyretFrame) {
-            sawPyretFrame = true;
+            let candLoc = '';
             if (curTIdx === matchedMod.tIdx && (entry === undefined || spanEntryHas(entry, curSIdx))) {
-              pushLoc(rt.curLoc);
+              candLoc = resolveLoc(rt.curLoc);
             } else if (entry !== undefined) {
-              pushLoc(matchedMod.baseId + spanEntryPrimary(entry));
+              candLoc = resolveLoc(matchedMod.baseId + spanEntryPrimary(entry));
+            }
+            if (candLoc && !isInternalErrorHelperLoc(candLoc)) {
+              sawPyretFrame = true;
+              pushLoc(candLoc);
             }
           } else if (entry !== undefined) {
             pushLoc(matchedMod.baseId + spanEntryPrimary(entry));
@@ -3424,10 +3450,17 @@
         for (let i = rt.syncTrace.length - 1; i >= 0; i--) {
           pushLoc(rt.syncTrace[i]);
         }
+        if (embeddedLoc && (trace.length === 0 || trace[0] !== embeddedLoc)) {
+          trace.unshift(embeddedLoc);
+        }
         err.pyretStack = trace;
+      } else if (embeddedLoc && (err.pyretStack.length === 0 || err.pyretStack[0] !== embeddedLoc)) {
+        err.pyretStack.unshift(embeddedLoc);
       }
-      if (!err.loc) {
-        if (Array.isArray(err.pyretStack) && err.pyretStack.length > 0) {
+      if (!err.loc || isInternalErrorHelperLoc(err.loc)) {
+        if (embeddedLoc) {
+          err.loc = embeddedLoc;
+        } else if (Array.isArray(err.pyretStack) && err.pyretStack.length > 0) {
           err.loc = err.pyretStack[0];
         } else if (curLocStr) {
           err.loc = curLocStr;
@@ -3517,7 +3550,7 @@
         throw err;
       }
       const payload = err.value !== undefined ? err.value : (err.message || err.tag);
-      return handlerFn(err.tag, payload);
+      return handlerFn(err.tag, payload, err);
     }
 
     function runTryCatch(bodyThunk, handlerFn) {
@@ -3534,7 +3567,7 @@
           throw err;
         }
         const payload = err.value !== undefined ? err.value : (err.message || err.tag);
-        return handlerFn(err.tag, payload);
+        return handlerFn(err.tag, payload, err);
       }
       if (isPromise(res)) {
         if (res.$syncBounce === true) {
@@ -3797,7 +3830,7 @@
             rt.syncTrace.length = caught.baseSyncLen;
             const payload = stepErr.value !== undefined ? stepErr.value : (stepErr.message || stepErr.tag);
             cur = new SyncBounce(function() {
-              return caught.handler(stepErr.tag, payload);
+              return caught.handler(stepErr.tag, payload, stepErr);
             });
           }
         }
@@ -3854,7 +3887,7 @@
           rt.syncTrace.length = caught.baseSyncLen;
           const payload = contErr.value !== undefined ? contErr.value : (contErr.message || contErr.tag);
           cur = new SyncBounce(function() {
-            return caught.handler(contErr.tag, payload);
+            return caught.handler(contErr.tag, payload, contErr);
           });
         }
       }
