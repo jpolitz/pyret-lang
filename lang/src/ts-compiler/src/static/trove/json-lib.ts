@@ -62,8 +62,7 @@ const jsonLibModule = definePyretModule({
           i++;
         }
         const immBox = SDL['imm-from-raw-pairs'](rt.rawArray(tuples));
-        const dict = SD['string-dict-impl'](immBox, false);
-        return JS['j-obj'](dict);
+        return rt.then(SD['string-dict-impl'](immBox, false), (dict) => JS['j-obj'](dict));
       }
       return step(0);
     }
@@ -84,69 +83,71 @@ const jsonLibModule = definePyretModule({
     }
 
     function convertVal(v: unknown, active: Set<string>): Awaitable<PAdt<'JSON'>> {
-      if (JS['is-JSON'](v)) {
-        return v as PAdt<'JSON'>;
-      }
-      if (rt.isNothing(v)) {
-        return JS['j-null'];
-      }
-      if (rt.isBoolean(v)) {
-        return JS['j-bool'](v);
-      }
-      if (rt.isNumber(v)) {
-        return JS['j-num'](v);
-      }
-      if (rt.isString(v)) {
-        return JS['j-str'](v);
-      }
-      if (rt.isRawArray(v)) {
-        return withCycleGuard('arr:' + String(v.$id), active, (next) =>
-          rt.then(convertArray(v.arr, next), (items) => JS['j-arr'](rt.list(items)))
-        );
-      }
-      if (rt.isRecord(v)) {
-        const pairs: [string, unknown][] = [];
-        for (let i = 0; i < v.keys.length; i++) {
-          const k = v.keys[i];
-          const fv = v.dict[k];
-          if (typeof fv === 'function' || Boolean(fv && (fv as any).$meth === true)) {
-            return failUnconvertible(v);
-          }
-          pairs.push([k, fv]);
+      return rt.then(JS['is-JSON'](v), (isJsonVal) => {
+        if (isJsonVal) {
+          return v as PAdt<'JSON'>;
         }
-        return withCycleGuard('rec:' + String(v.$id), active, (next) => convertPairs(pairs, next));
-      }
-      if (rt.isAdt(v)) {
-        const adtName = getAdtName(v);
-        if (adtName === 'List' && (v.$name === 'empty' || v.$name === 'link')) {
-          const elems = rt.toArray(v as PList<unknown>);
-          return rt.then(convertArray(elems, active), (items) => JS['j-arr'](rt.list(items)));
+        if (rt.isNothing(v)) {
+          return JS['j-null'];
         }
-        if (adtName === 'Array' && v.$name === 'array-arr' && v.fields.length === 1 && rt.isRawArray(v.fields[0])) {
-          const raw = v.fields[0];
-          return withCycleGuard('arr:' + String(raw.$id), active, (next) =>
-            rt.then(convertArray(raw.arr, next), (items) => JS['j-arr'](rt.list(items)))
+        if (rt.isBoolean(v)) {
+          return JS['j-bool'](v);
+        }
+        if (rt.isNumber(v)) {
+          return JS['j-num'](v);
+        }
+        if (rt.isString(v)) {
+          return JS['j-str'](v);
+        }
+        if (rt.isRawArray(v)) {
+          return withCycleGuard('arr:' + String(v.$id), active, (next) =>
+            rt.then(convertArray(v.arr, next), (items) => JS['j-arr'](rt.list(items)))
           );
         }
-        if (adtName === 'AnyStringDict') {
-          if (v.$name === 'string-dict-impl' && v.fields.length >= 1) {
-            const rawItems = rt.toArray(SDL['imm-items'](v.fields[0])) as PTuple<[string, unknown]>[];
-            const pairs: [string, unknown][] = rawItems.map((p) => [String(p.elems[0]), p.elems[1]]);
-            return convertPairs(pairs, active);
+        if (rt.isRecord(v)) {
+          const pairs: [string, unknown][] = [];
+          for (let i = 0; i < v.keys.length; i++) {
+            const k = v.keys[i];
+            const fv = v.dict[k];
+            if (typeof fv === 'function' || Boolean(fv && (fv as any).$meth === true)) {
+              return failUnconvertible(v);
+            }
+            pairs.push([k, fv]);
           }
-          if (v.$name === 'mutable-string-dict-impl' && v.fields.length >= 1 && rt.isAdt(v.fields[0])) {
-            const mutCell = v.fields[0];
-            const mutBox = mutCell.fields[0] as any;
-            const cid = mutBox && typeof mutBox.$id === 'number' ? String(mutBox.$id) : String((mutCell as any).$id ?? 0);
-            return withCycleGuard('msd:' + cid, active, (next) => {
-              const rawItems = rt.toArray(SDL['mut-items'](mutBox)) as PTuple<[string, unknown]>[];
+          return withCycleGuard('rec:' + String(v.$id), active, (next) => convertPairs(pairs, next));
+        }
+        if (rt.isAdt(v)) {
+          const adtName = getAdtName(v);
+          if (adtName === 'List' && (v.$name === 'empty' || v.$name === 'link')) {
+            const elems = rt.toArray(v as PList<unknown>);
+            return rt.then(convertArray(elems, active), (items) => JS['j-arr'](rt.list(items)));
+          }
+          if (adtName === 'Array' && v.$name === 'array-arr' && v.fields.length === 1 && rt.isRawArray(v.fields[0])) {
+            const raw = v.fields[0];
+            return withCycleGuard('arr:' + String(raw.$id), active, (next) =>
+              rt.then(convertArray(raw.arr, next), (items) => JS['j-arr'](rt.list(items)))
+            );
+          }
+          if (adtName === 'AnyStringDict') {
+            if (v.$name === 'string-dict-impl' && v.fields.length >= 1) {
+              const rawItems = rt.toArray(SDL['imm-items'](v.fields[0])) as PTuple<[string, unknown]>[];
               const pairs: [string, unknown][] = rawItems.map((p) => [String(p.elems[0]), p.elems[1]]);
-              return convertPairs(pairs, next);
-            });
+              return convertPairs(pairs, active);
+            }
+            if (v.$name === 'mutable-string-dict-impl' && v.fields.length >= 1 && rt.isAdt(v.fields[0])) {
+              const mutCell = v.fields[0];
+              const mutBox = mutCell.fields[0] as any;
+              const cid = mutBox && typeof mutBox.$id === 'number' ? String(mutBox.$id) : String((mutCell as any).$id ?? 0);
+              return withCycleGuard('msd:' + cid, active, (next) => {
+                const rawItems = rt.toArray(SDL['mut-items'](mutBox)) as PTuple<[string, unknown]>[];
+                const pairs: [string, unknown][] = rawItems.map((p) => [String(p.elems[0]), p.elems[1]]);
+                return convertPairs(pairs, next);
+              });
+            }
           }
         }
-      }
-      return failUnconvertible(v);
+        return failUnconvertible(v);
+      });
     }
 
     return {

@@ -5,7 +5,7 @@ provide from _RE:
 end
 provide:
   * hiding (
-    _next-id,
+    _next-id-box,
     alloc-id,
     trace-list-to-table,
     msg-trace-list-to-table,
@@ -49,10 +49,10 @@ import image as I
 import valueskeleton as VS
 import js-file("reactor-lib") as RL
 
-var _next-id :: Number = 1
+_next-id-box :: RawArray<Number> = [raw-array: 1]
 fun alloc-id() -> Number block:
-  n = _next-id
-  _next-id := n + 1
+  n = raw-array-get(_next-id-box, 0)
+  _ = raw-array-set(_next-id-box, 0, n + 1)
   n
 end
 
@@ -880,22 +880,10 @@ fun interact-trace<W>(r :: Reactor<W>) -> OrderedTable<{ tick :: Number, state :
 end
 
 _internal-hooks :: Any = {
-  alloc-id: alloc-id,
-  mk-source: lam(id :: Number, nm :: String, constr :: String, args :: List<Any>, decode :: (Any -> Any)) -> EventSource<Any>:
-    event-source-impl(id, nm, constr, args, [raw-array: none], decode)
-  end,
-  source-id: lam(v :: EventSource<Any>) -> Number:
-    source-id-of(v)
-  end,
-  is-source: is-EventSource,
-  mk-sink: lam(id :: Number, nm :: String, constr :: String, args :: List<Any>) -> EventSink<Any>:
-    event-sink-impl(id, nm, constr, args, [raw-array:])
-  end,
-  sink-id: lam(v :: EventSink<Any>) -> Number:
-    sink-id-of(v)
-  end,
-  is-sink: is-EventSink,
-  is-reactor: is-Reactor,
+  id-box: _next-id-box,
+  sample-source: event-source-impl(0, "", "", empty, [raw-array: none], lam(x :: Any) -> Any: x end),
+  sample-sink: event-sink-impl(0, "", "", empty, [raw-array:]),
+  sample-reactor: reactor-impl(0, none, 1, none, none, none, none, none, none, false, "", empty, none, empty),
   methods: {
     interact: interact<Any>,
     react: react<Any>,

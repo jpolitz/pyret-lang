@@ -61,7 +61,7 @@
     return runtime.makeModuleReturn({
       "lamp": recordingSink("lamp"),
       "beeper": recordingSink("beeper"),
-      "attach-log": runtime.makeFunction(function(reactor) {
+      "attach-log": runtime.makeFunction(async function(reactor) {
         attachLog = [];
         internal.setInteract(function(init, handlers, tracer) {
           (handlers["on-event"] || []).forEach(function(b) {
@@ -79,35 +79,40 @@
           return init;
         });
         try {
-          runtime.getField(reactor, "interact").app();
+          await runtime.getField(reactor, "interact").app();
         } finally {
           internal.setInteract(null);
         }
         return runtime.ffi.makeList(attachLog.map(runtime.makeString));
       }, "attach-log"),
-      "fake-run": runtime.makeFunction(function(reactor, n) {
-        internal.setInteract(function(init, handlers, tracer, messageTracer) {
+      "fake-run": runtime.makeFunction(async function(reactor, n) {
+        internal.setInteract(async function(init, handlers, tracer, messageTracer) {
           var world = init;
           var toSinks = handlers["to-sink"] || [];
-          function changed() {
+          async function changed() {
             tracer(world, world, function() {});
-            toSinks.forEach(function(b) { messageTracer(b, b.handler.app(world)); });
+            for (var ti = 0; ti < toSinks.length; ti++) {
+              var tb = toSinks[ti];
+              messageTracer(tb, await tb.handler.app(world));
+            }
           }
-          changed();
-          (handlers["on-event"] || []).forEach(function(b) {
-            var result = b.handler.app(world, n);
+          await changed();
+          var onEvents = handlers["on-event"] || [];
+          for (var oi = 0; oi < onEvents.length; oi++) {
+            var b = onEvents[oi];
+            var result = await b.handler.app(world, n);
             if(b.kind === "on-to") {
               var parts = b.splitReply(result);
               messageTracer(b, parts.message);
               result = parts.state;
             }
             world = result;
-            changed();
-          });
+            await changed();
+          }
           return world;
         });
         try {
-          return runtime.getField(reactor, "interact").app();
+          return await runtime.getField(reactor, "interact").app();
         } finally {
           internal.setInteract(null);
         }

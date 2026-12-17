@@ -809,13 +809,13 @@ async function verifyWorkloadAllWays(workload, wasm) {
     assert.equal(dagEvalCli.kind, 'done', `[${workload.name}] evalDagCli did not finish: ${fmt(dagEvalCli)}`);
     assert.equal(SP.outcomesMatch(leafEval.outcome, dagEvalCli.outcome), true);
 
-    const jsCachedSync = SP.evalStaticProgramSync(compiled.ir);
+    const jsCachedSync = await SP.evalStaticProgramAsync(compiled.ir);
     assert.equal(SP.outcomesMatch(leafEval.outcome, jsCachedSync.outcome), true);
     if (jsCachedSync.checkResults) {
       assert.equal(jsCachedSync.checkResults.failed, 0, `[${workload.name}] check failures: ${fmt(jsCachedSync.checkResults)}`);
     }
 
-    const jsBundleSync = SP.evalStaticProgramSync(compiled.dag, undefined, compiled.js);
+    const jsBundleSync = await SP.evalStaticProgramAsync(compiled.dag, undefined, compiled.js);
     assert.equal(SP.outcomesMatch(leafEval.outcome, jsBundleSync.outcome), true);
 
     const jsPaused1 = await SP.evalStaticProgramAsync(compiled.ir, { gasPerSlice: 1 });
@@ -856,7 +856,7 @@ async function testSessionCachingInvalidationAndIsolation(wasm) {
     const session = new SP.StaticModuleSession();
     const srcA1 = ['use context static-pyret', 'import file("mid.arr") as M', 'import file("side.arr") as S', 'M.compute(5) + S.tag'].join('\n');
     const c1 = SP.compileStatic(srcA1, { uri: mainA, baseDir: tmpDir, session });
-    const r1 = SP.evalStaticProgramSync(c1.ir);
+    const r1 = await SP.evalStaticProgramAsync(c1.ir);
     assert.deepEqual(r1.outcome, { status: 'val', value: { kind: 'num', val: { tag: 'exact', num: 112n, den: 1n } } });
     assert.equal(r1.stdout, 'SIDE_RAN\n');
 
@@ -873,7 +873,7 @@ async function testSessionCachingInvalidationAndIsolation(wasm) {
       assert.equal(session.modules[i], snapRefs1[i], `Expected cached module ${i} to be reused identically`);
       assert.equal(c2.jsModuleFactories[i], c1.jsModuleFactories[i], `Expected cached JS factory ${i} to be reused`);
     }
-    const r2 = SP.evalStaticProgramSync(c2.ir);
+    const r2 = await SP.evalStaticProgramAsync(c2.ir);
     assert.deepEqual(r2.outcome, { status: 'val', value: { kind: 'num', val: { tag: 'exact', num: 127n, den: 1n } } });
     assert.equal(r2.stdout, 'SIDE_RAN\n');
 
@@ -887,7 +887,7 @@ async function testSessionCachingInvalidationAndIsolation(wasm) {
       assert.equal(session.modules[i], snapRefs1[i], `Prefix module ${i} up to base.arr must remain cached`);
     }
     assert.notEqual(session.modules[midIdx], snapRefs1[midIdx], 'Edited mid.arr must be recompiled');
-    const r3 = SP.evalStaticProgramSync(c3.ir);
+    const r3 = await SP.evalStaticProgramAsync(c3.ir);
     const r3Wasm = SP.evalLeafWasm(c3.dag.leaf, 400000, wasm);
     assert.equal(r3Wasm.kind, 'done');
     assert.equal(SP.outcomesMatch(r3Wasm.outcome, r3.outcome), true);
@@ -896,7 +896,7 @@ async function testSessionCachingInvalidationAndIsolation(wasm) {
     const srcNoSide = ['use context static-pyret', 'import file("mid.arr") as M', 'M.compute(1)'].join('\n');
     const c4 = SP.compileStatic(srcNoSide, { uri: mainB, baseDir: tmpDir, session });
     assert.equal(session.modules.some((m) => m.key.includes('side.arr')), false, 'Unimported user module side.arr must be truncated');
-    const r4 = SP.evalStaticProgramSync(c4.ir);
+    const r4 = await SP.evalStaticProgramAsync(c4.ir);
     assert.equal(r4.stdout, '', 'Unimported side.arr must not execute or print');
     assert.deepEqual(r4.outcome, { status: 'val', value: { kind: 'num', val: { tag: 'exact', num: 201n, den: 1n } } });
 
@@ -909,31 +909,31 @@ async function testSessionCachingInvalidationAndIsolation(wasm) {
         'virt.arr': 'use context static-pyret\nprovide *\nimport file("disk_dep.arr") as D\nans = D.h + 1\n',
       },
     });
-    assert.equal(SP.evalStaticProgramSync(cVirt.ir, undefined, cVirt.js).outcome.value.val.num, 124n);
+    assert.equal((await SP.evalStaticProgramAsync(cVirt.ir, undefined, cVirt.js)).outcome.value.val.num, 124n);
 
     const diskCacheDir = path.join(tmpDir, 'disk-cache');
     const cachedEntry = path.join(tmpDir, 'cached_entry.arr');
     fs.writeFileSync(cachedEntry, 'use context static-pyret\n10\n', 'utf8');
     const dc1 = SP.compileStatic(fs.readFileSync(cachedEntry, 'utf8'), { filePath: cachedEntry, compiledDir: diskCacheDir });
-    assert.equal(SP.evalStaticProgramSync(dc1.ir, undefined, dc1.js).outcome.value.val.num, 10n);
+    assert.equal((await SP.evalStaticProgramAsync(dc1.ir, undefined, dc1.js)).outcome.value.val.num, 10n);
     const dcMem = SP.compileStatic('use context static-pyret\n99\n', { filePath: cachedEntry, compiledDir: diskCacheDir });
-    assert.equal(SP.evalStaticProgramSync(dcMem.ir, undefined, dcMem.js).outcome.value.val.num, 99n);
+    assert.equal((await SP.evalStaticProgramAsync(dcMem.ir, undefined, dcMem.js)).outcome.value.val.num, 99n);
     const origSt = fs.statSync(cachedEntry);
     fs.writeFileSync(cachedEntry, 'use context static-pyret\n20\n', 'utf8');
     fs.utimesSync(cachedEntry, origSt.atime, origSt.mtime);
     const dc2 = SP.compileStatic(fs.readFileSync(cachedEntry, 'utf8'), { filePath: cachedEntry, compiledDir: diskCacheDir });
-    assert.equal(SP.evalStaticProgramSync(dc2.ir, undefined, dc2.js).outcome.value.val.num, 20n);
+    assert.equal((await SP.evalStaticProgramAsync(dc2.ir, undefined, dc2.js)).outcome.value.val.num, 20n);
 
     const virtMain = path.join(tmpDir, 'virt_cache_main.arr');
     fs.writeFileSync(virtMain, 'use context static-pyret\nimport virtdep as V\nV.x + 1\n', 'utf8');
-    const vc1 = SP.evalStaticStringSync(fs.readFileSync(virtMain, 'utf8'), {
+    const vc1 = await SP.evalStaticString(fs.readFileSync(virtMain, 'utf8'), {
       uri: virtMain,
       baseDir: tmpDir,
       compiledDir: diskCacheDir,
       modules: { virtdep: 'use context static-pyret\nprovide: x end\nx = 10\n' },
     });
     assert.equal(vc1.outcome.value.val.num, 11n);
-    const vc2 = SP.evalStaticStringSync(fs.readFileSync(virtMain, 'utf8'), {
+    const vc2 = await SP.evalStaticString(fs.readFileSync(virtMain, 'utf8'), {
       uri: virtMain,
       baseDir: tmpDir,
       compiledDir: diskCacheDir,
@@ -979,7 +979,7 @@ async function testSessionCachingInvalidationAndIsolation(wasm) {
     );
     let relErr = null;
     try {
-      relRt.runSync(relocatedEntries);
+      await relRt.runAsync(relocatedEntries);
     } catch (e) {
       relErr = e;
     }
@@ -997,14 +997,14 @@ async function testSessionCachingInvalidationAndIsolation(wasm) {
       'use context static-pyret\nresource csv-file(".", "scores.csv") as scores\nscores.row-n(0)["pts"]\n',
       'utf8'
     );
-    const cc1 = SP.evalStaticStringSync(fs.readFileSync(csvEntry, 'utf8'), {
+    const cc1 = await SP.evalStaticString(fs.readFileSync(csvEntry, 'utf8'), {
       uri: csvEntry,
       baseDir: tmpDir,
       compiledDir: diskCacheDir,
     });
     assert.equal(cc1.outcome.value.val.num, 11n);
     fs.writeFileSync(csvFile, 'pts\n88\n', 'utf8');
-    const cc2 = SP.evalStaticStringSync(fs.readFileSync(csvEntry, 'utf8'), {
+    const cc2 = await SP.evalStaticString(fs.readFileSync(csvEntry, 'utf8'), {
       uri: csvEntry,
       baseDir: tmpDir,
       compiledDir: diskCacheDir,
@@ -1336,7 +1336,7 @@ async function testSessionTransitiveReachabilityAndStandaloneRequire(wasm) {
     ].join('\n'),
     { uri: 'lezer-static-syntax.arr' }
   );
-  const lezerSyntaxRes = SP.evalStaticProgramSync(lezerSyntaxComp.ir);
+  const lezerSyntaxRes = await SP.evalStaticProgramAsync(lezerSyntaxComp.ir);
   assert.equal(lezerSyntaxRes.outcome.value.val.num, 42n);
 
   assert.throws(
@@ -1457,7 +1457,7 @@ function testMultiModuleDagAndCli() {
   }
 }
 
-function testTrimmedEmptyContextAndContextExports(wasm) {
+async function testTrimmedEmptyContextAndContextExports(wasm) {
   for (const badSrc of [
     'use context empty-context\nnum-sqrt(16)\n',
     'use context empty-context\nstring-length("abc")\n',
@@ -1504,7 +1504,7 @@ function testTrimmedEmptyContextAndContextExports(wasm) {
     ].join('\n'),
     { uri: 'empty-via-global.arr' }
   );
-  const viaGlobalRes = SP.evalStaticProgramSync(viaGlobal.ir, undefined, viaGlobal.js);
+  const viaGlobalRes = await SP.evalStaticProgramAsync(viaGlobal.ir, undefined, viaGlobal.js);
   assert.deepEqual(viaGlobalRes.outcome, {
     status: 'val',
     value: { kind: 'num', val: { tag: 'exact', num: 12n, den: 1n } },
@@ -1519,7 +1519,7 @@ function testTrimmedEmptyContextAndContextExports(wasm) {
     ].join('\n'),
     { uri: 'empty-inc-global.arr' }
   );
-  const viaIncGlobalRes = SP.evalStaticProgramSync(viaIncludeGlobal.ir, undefined, viaIncludeGlobal.js);
+  const viaIncGlobalRes = await SP.evalStaticProgramAsync(viaIncludeGlobal.ir, undefined, viaIncludeGlobal.js);
   assert.deepEqual(viaIncGlobalRes.outcome, {
     status: 'val',
     value: { kind: 'num', val: { tag: 'exact', num: 9n, den: 1n } },
@@ -1534,7 +1534,7 @@ function testTrimmedEmptyContextAndContextExports(wasm) {
     ].join('\n'),
     { uri: 'empty-via-starter.arr' }
   );
-  const viaStarterRes = SP.evalStaticProgramSync(viaStarter.ir, undefined, viaStarter.js);
+  const viaStarterRes = await SP.evalStaticProgramAsync(viaStarter.ir, undefined, viaStarter.js);
   assert.deepEqual(viaStarterRes.outcome, {
     status: 'val',
     value: { kind: 'num', val: { tag: 'exact', num: 18n, den: 1n } },
@@ -1550,7 +1550,7 @@ runMain(async () => {
   await testSessionCachingInvalidationAndIsolation(wasm);
   const forged = testModuleDagTamperRejection(wasm);
   await testSessionTransitiveReachabilityAndStandaloneRequire(wasm);
-  testTrimmedEmptyContextAndContextExports(wasm);
+  await testTrimmedEmptyContextAndContextExports(wasm);
   testMultiModuleDagAndCli();
   console.log(`MODULES_OK: workloads=${workloads.length} forged=${forged}`);
 });

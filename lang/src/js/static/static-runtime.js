@@ -13,6 +13,8 @@
     Error.stackTraceLimit = 256;
   }
 
+  let globalTurnId = 1;
+
   class StaticPyretError extends Error {
     constructor(tag, message, value) {
       super(message);
@@ -20,6 +22,7 @@
       this.tag = tag;
       this.value = value;
       this.payload = value !== undefined ? value : (message || tag);
+      this.$turnId = globalTurnId;
     }
   }
 
@@ -59,15 +62,6 @@
   const NOTHING = Object.freeze({ $staticNothing: true });
   const FIX_MIN = -9000000000000000;
   const FIX_MAX = 9000000000000000;
-
-  function SyncBounce(thunk) {
-    this.$syncBounce = true;
-    this.thunk = thunk;
-    this.conts = [];
-  }
-  SyncBounce.prototype.then = function(onFulfilled, onRejected) {
-    return Promise.resolve().then(this.thunk).then(onFulfilled, onRejected);
-  };
 
   function isPromise(v) {
     return (
@@ -1598,10 +1592,6 @@
 
     function rtStep(val, cont) {
       if (isPromise(val)) {
-        if (val.$syncBounce === true) {
-          val.conts.push({ kind: 'map', fn: cont });
-          return val;
-        }
         return val.then(cont);
       }
       return cont(val);
@@ -1629,17 +1619,6 @@
         for (let i = startIdx; i < arr.length; i++) {
           const r = fn(arr[i], i);
           if (isPromise(r)) {
-            if (r.$syncBounce === true) {
-              const idxNow = i;
-              r.conts.push({
-                kind: 'map',
-                fn: function(ans) {
-                  out[idxNow] = ans;
-                  return mapFrom(idxNow + 1);
-                },
-              });
-              return r;
-            }
             return (async function(idxAsync, firstP) {
               out[idxAsync] = await firstP;
               for (let j = idxAsync + 1; j < arr.length; j++) {
@@ -2005,16 +1984,10 @@
     }
 
     function toStringVal(v) {
-      if (rt.activeRunDepth === 0 && rt.depth === 0) {
-        return rt.runSync(function() { return formatValuePausableInner(v, false, [], { next: 1 }, false); });
-      }
       return formatValueSync(v, false, [], false);
     }
 
     function toReprVal(v) {
-      if (rt.activeRunDepth === 0 && rt.depth === 0) {
-        return rt.runSync(function() { return formatValuePausableInner(v, true, [], { next: 1 }, false); });
-      }
       return formatValueSync(v, true, [], false);
     }
 
@@ -2108,19 +2081,6 @@
         }
         const r = comparePausable(lefts[i], rights[i], mode, numLeaf, seenPairs);
         if (isPromise(r)) {
-          if (r.$syncBounce === true) {
-            const idxNow = i;
-            const accNow = acc;
-            r.conts.push({
-              kind: 'map',
-              fn: function(ans) {
-                const nextAcc = combineKleeneObj(accNow, ans);
-                if (nextAcc.code === 0) return K_FALSE;
-                return compareSeqPairsFrom(lefts, rights, idxNow + 1, nextAcc, mode, numLeaf, seenPairs);
-              },
-            });
-            return r;
-          }
           return compareSeqPairsAsync(lefts, rights, i, r, acc, mode, numLeaf, seenPairs);
         }
         acc = combineKleeneObj(acc, r);
@@ -3171,6 +3131,7 @@
         let locPart = '';
         if (raw.startsWith('at ')) {
           const rest = raw.slice(3).trim();
+          if (rest.startsWith('async ')) continue;
           if (rest.endsWith(')')) {
             const openIdx = rest.indexOf('(');
             if (openIdx >= 0) {
@@ -3531,10 +3492,6 @@
         return handlerFn(err.tag, payload, err);
       }
       if (isPromise(res)) {
-        if (res.$syncBounce === true) {
-          res.conts.push({ kind: 'catch', handler: handlerFn, baseSyncLen: baseSyncLen });
-          return res;
-        }
         return res.then(
           undefined,
           function(err) {
@@ -3585,6 +3542,7 @@
       } else {
         await Promise.resolve();
       }
+      globalTurnId++;
       if (rt.breakRequested || (rt.activeShouldStop && rt.activeShouldStop())) {
         throw new StaticPyretError('user-break', 'Execution stopped by user');
       }
@@ -3593,16 +3551,93 @@
       }
     }
 
-    function yieldThen(resumeFn, pc, savedLocals, loc) {
-      if (!rt.inAsyncRun) {
-        if (rt.breakRequested || (rt.activeShouldStop && rt.activeShouldStop())) {
-          throw new StaticPyretError('user-break', 'Execution stopped by user');
-        }
-        return new SyncBounce(function() {
-          if (loc) rt.curLoc = loc;
-          return resumeFn(pc, undefined, savedLocals);
-        });
+    async function yieldAsync() {
+      await yieldTick();
+      rt.depth = 0;
+    }
+
+    async function yieldMicro() {
+      if (rt.breakRequested || (rt.activeShouldStop && rt.activeShouldStop())) {
+        throw new StaticPyretError('user-break', 'Execution stopped by user');
       }
+      await Promise.resolve();
+      globalTurnId++;
+      if (rt.breakRequested || (rt.activeShouldStop && rt.activeShouldStop())) {
+        throw new StaticPyretError('user-break', 'Execution stopped by user');
+      }
+      rt.depth = 0;
+    }
+
+    function awaitLoc(p, loc) {
+      if (p && p.$awaitLocBox) {
+        const prevBox = p.$awaitLocBox;
+        if (loc && prevBox.locs.length < MAX_PYRET_STACK) {
+          prevBox.locs.push(loc);
+        }
+        return p;
+      }
+      const callTurn = globalTurnId;
+      const box = { locs: loc ? [loc] : [] };
+      const out = p.then(
+        function(ans) {
+          globalTurnId++;
+          if (rt.breakRequested || (rt.activeShouldStop && rt.activeShouldStop())) {
+            throw new StaticPyretError('user-break', 'Execution stopped by user');
+          }
+          rt.depth = 0;
+          if (box.locs.length > 0) rt.curLoc = box.locs[box.locs.length - 1];
+          return ans;
+        },
+        function(err) {
+          const sameTurn = Boolean(err && typeof err === 'object' && err.$turnId === callTurn);
+          globalTurnId++;
+          attachRuntimeTrace(err);
+          if (!sameTurn && err && typeof err === 'object') {
+            for (let i = 0; i < box.locs.length; i++) {
+              appendPyretStackLoc(err, box.locs[i]);
+            }
+          }
+          throw err;
+        }
+      );
+      out.$awaitLocBox = box;
+      return out;
+    }
+
+    async function thenLoc(p, loc, contFn) {
+      const callTurn = globalTurnId;
+      let ans;
+      try {
+        ans = await p;
+        globalTurnId++;
+      } catch (err) {
+        const sameTurn = Boolean(err && typeof err === 'object' && err.$turnId === callTurn);
+        globalTurnId++;
+        attachRuntimeTrace(err);
+        if (!sameTurn && loc && err && typeof err === 'object') {
+          appendPyretStackLoc(err, loc);
+        }
+        throw err;
+      }
+      if (rt.breakRequested || (rt.activeShouldStop && rt.activeShouldStop())) {
+        throw new StaticPyretError('user-break', 'Execution stopped by user');
+      }
+      rt.depth = 1;
+      rt.trace[1] = 0;
+      rt.syncTrace.length = 0;
+      if (loc) rt.curLoc = loc;
+      try {
+        const r = contFn(ans);
+        return isPromise(r) ? await r : r;
+      } catch (err) {
+        attachRuntimeTrace(err);
+        throw err;
+      } finally {
+        rt.depth = 0;
+      }
+    }
+
+    function yieldThen(resumeFn, pc, savedLocals, loc) {
       return (async function() {
         await yieldTick();
         rt.depth = 1;
@@ -3622,12 +3657,6 @@
     }
 
     function yieldCall(thunk) {
-      if (!rt.inAsyncRun) {
-        if (rt.breakRequested || (rt.activeShouldStop && rt.activeShouldStop())) {
-          throw new StaticPyretError('user-break', 'Execution stopped by user');
-        }
-        return new SyncBounce(thunk);
-      }
       return (async function() {
         await yieldTick();
         rt.depth = 1;
@@ -3645,17 +3674,37 @@
       })();
     }
 
+    function yieldReenter(thunk) {
+      return (async function() {
+        await yieldTick();
+        rt.depth = 0;
+        rt.gas++;
+        rt.trace[1] = 0;
+        rt.syncTrace.length = 0;
+        try {
+          const r = thunk();
+          return isPromise(r) ? await r : r;
+        } catch (err) {
+          attachRuntimeTrace(err);
+          throw err;
+        } finally {
+          rt.depth = 0;
+        }
+      })();
+    }
+
     function awaitThen(p, resumeFn, pc, savedLocals, loc) {
-      if (p && p.$syncBounce === true) {
-        p.conts.push({ kind: 'resume', fn: resumeFn, pc: pc, l: savedLocals, loc: loc });
-        return p;
-      }
+      const callTurn = globalTurnId;
       return (async function() {
         let ans;
         try {
           ans = await p;
+          globalTurnId++;
         } catch (err) {
-          if (loc && err && typeof err === 'object') {
+          const sameTurn = Boolean(err && typeof err === 'object' && err.$turnId === callTurn);
+          globalTurnId++;
+          attachRuntimeTrace(err);
+          if (!sameTurn && loc && err && typeof err === 'object') {
             appendPyretStackLoc(err, loc);
           }
           throw err;
@@ -3680,178 +3729,45 @@
     }
 
     function runModInit(valSlots, valFns, defs, mainFn) {
-      function initFrom(startIdx) {
-        for (let i = startIdx; i < valFns.length; i++) {
-          const v = valFns[i]();
-          if (isPromise(v)) {
-            if (v.$syncBounce === true) {
-              const idxNow = i;
-              v.conts.push({
-                kind: 'map',
-                fn: function(ans) {
-                  defs[valSlots[idxNow]] = ans;
-                  return initFrom(idxNow + 1);
-                },
-              });
-              return v;
+      for (let i = 0; i < valFns.length; i++) {
+        const v = valFns[i]();
+        if (isPromise(v)) {
+          return (async function(idxAsync, firstP) {
+            defs[valSlots[idxAsync]] = await firstP;
+            for (let j = idxAsync + 1; j < valFns.length; j++) {
+              const vj = valFns[j]();
+              defs[valSlots[j]] = isPromise(vj) ? await vj : vj;
             }
-            return (async function(idxAsync, firstP) {
-              defs[valSlots[idxAsync]] = await firstP;
-              for (let j = idxAsync + 1; j < valFns.length; j++) {
-                const vj = valFns[j]();
-                defs[valSlots[j]] = isPromise(vj) ? await vj : vj;
-              }
-              if (mainFn !== null) {
-                const m = mainFn();
-                return isPromise(m) ? await m : m;
-              }
-              return NOTHING;
-            })(i, v);
-          }
-          defs[valSlots[i]] = v;
+            if (mainFn !== null) {
+              const m = mainFn();
+              return isPromise(m) ? await m : m;
+            }
+            return NOTHING;
+          })(i, v);
         }
-        return mainFn !== null ? mainFn() : NOTHING;
+        defs[valSlots[i]] = v;
       }
-      return initFrom(0);
+      return mainFn !== null ? mainFn() : NOTHING;
     }
 
     function runSteps(steps) {
       if (steps.length === 0) return NOTHING;
-      function stepFrom(startIdx) {
-        let last = NOTHING;
-        for (let i = startIdx; i < steps.length; i++) {
-          const r = steps[i]();
-          if (isPromise(r)) {
-            if (r.$syncBounce === true) {
-              const idxNow = i;
-              r.conts.push({
-                kind: 'map',
-                fn: function(ans) {
-                  return idxNow + 1 < steps.length ? stepFrom(idxNow + 1) : ans;
-                },
-              });
-              return r;
+      let last = NOTHING;
+      for (let i = 0; i < steps.length; i++) {
+        const r = steps[i]();
+        if (isPromise(r)) {
+          return (async function(idxAsync, firstP) {
+            let cur = await firstP;
+            for (let j = idxAsync + 1; j < steps.length; j++) {
+              const rj = steps[j]();
+              cur = isPromise(rj) ? await rj : rj;
             }
-            return (async function(idxAsync, firstP) {
-              let cur = await firstP;
-              for (let j = idxAsync + 1; j < steps.length; j++) {
-                const rj = steps[j]();
-                cur = isPromise(rj) ? await rj : rj;
-              }
-              return cur;
-            })(i, r);
-          }
-          last = r;
+            return cur;
+          })(i, r);
         }
-        return last;
+        last = r;
       }
-      return stepFrom(0);
-    }
-
-    function driveSyncValue(initialRes, shouldStop, nextSliceGas) {
-      const kstack = [];
-      let cur = initialRes;
-      for (;;) {
-        while (cur && cur.$syncBounce === true) {
-          for (let i = cur.conts.length - 1; i >= 0; i--) {
-            kstack.push(cur.conts[i]);
-          }
-          cur.conts.length = 0;
-          if (rt.breakRequested || (shouldStop && shouldStop())) {
-            throw new StaticPyretError('user-break', 'Execution stopped by user');
-          }
-          if (rt.gas <= 0) {
-            rt.gas = nextSliceGas();
-          }
-          rt.depth = 1;
-          rt.trace[1] = 0;
-          rt.syncTrace.length = 0;
-          try {
-            cur = cur.thunk();
-          } catch (stepErr) {
-            attachRuntimeTrace(stepErr);
-            for (let ki = kstack.length - 1; ki >= 0; ki--) {
-              if (kstack[ki].loc) appendPyretStackLoc(stepErr, kstack[ki].loc);
-            }
-            rt.depth = 0;
-            if (!isCatchableError(stepErr)) {
-              throw stepErr;
-            }
-            let caught = null;
-            while (kstack.length > 0) {
-              const top = kstack.pop();
-              if (top.kind === 'catch') {
-                caught = top;
-                break;
-              }
-            }
-            if (caught === null) {
-              throw stepErr;
-            }
-            rt.syncTrace.length = caught.baseSyncLen;
-            const payload = stepErr.value !== undefined ? stepErr.value : (stepErr.message || stepErr.tag);
-            cur = new SyncBounce(function() {
-              return caught.handler(stepErr.tag, payload, stepErr);
-            });
-          }
-        }
-        if (isPromise(cur)) {
-          throw new StaticPyretError('host-io', 'Async host operation requires async execution mode');
-        }
-        let nextCont = null;
-        while (kstack.length > 0) {
-          const top = kstack.pop();
-          if (top.kind !== 'catch') {
-            nextCont = top;
-            break;
-          }
-        }
-        if (nextCont === null) {
-          return cur;
-        }
-        if (rt.breakRequested || (shouldStop && shouldStop())) {
-          throw new StaticPyretError('user-break', 'Execution stopped by user');
-        }
-        if (rt.gas <= 0) {
-          rt.gas = nextSliceGas();
-        }
-        rt.depth = 1;
-        rt.trace[1] = 0;
-        rt.syncTrace.length = 0;
-        if (nextCont.loc) rt.curLoc = nextCont.loc;
-        try {
-          if (nextCont.kind === 'resume') {
-            cur = nextCont.fn(nextCont.pc, cur, nextCont.l);
-          } else {
-            cur = nextCont.fn(cur);
-          }
-        } catch (contErr) {
-          attachRuntimeTrace(contErr);
-          for (let ki = kstack.length - 1; ki >= 0; ki--) {
-            if (kstack[ki].loc) appendPyretStackLoc(contErr, kstack[ki].loc);
-          }
-          rt.depth = 0;
-          if (!isCatchableError(contErr)) {
-            throw contErr;
-          }
-          let caught = null;
-          while (kstack.length > 0) {
-            const top = kstack.pop();
-            if (top.kind === 'catch') {
-              caught = top;
-              break;
-            }
-          }
-          if (caught === null) {
-            throw contErr;
-          }
-          rt.syncTrace.length = caught.baseSyncLen;
-          const payload = contErr.value !== undefined ? contErr.value : (contErr.message || contErr.tag);
-          cur = new SyncBounce(function() {
-            return caught.handler(contErr.tag, payload, contErr);
-          });
-        }
-      }
+      return last;
     }
 
     const rt = {
@@ -3874,6 +3790,7 @@
       depth: 0,
       maxDepth: typeof opts.maxDepth === 'number' ? opts.maxDepth : 64,
       curLoc: 0,
+      asyncCalls: 0,
       trace: new Array(256),
       syncTrace: [],
       pushCall: function(locStr) {
@@ -3886,8 +3803,11 @@
           rt.syncTrace.pop();
         }
       },
+      appendLoc: function(err, rawLoc) {
+        attachRuntimeTrace(err);
+        appendPyretStackLoc(err, rawLoc);
+      },
       breakRequested: false,
-      inAsyncRun: true,
       activeRunDepth: 0,
       timeBudgetYield: true,
       lastMacroYieldMs: Date.now(),
@@ -3896,14 +3816,16 @@
       nextSliceGas: function() { return 1000000; },
       activePauseCancels: new Set(),
       yieldTick: yieldTick,
+      yieldAsync: yieldAsync,
+      yieldMicro: yieldMicro,
+      awaitLoc: awaitLoc,
+      thenLoc: thenLoc,
       yieldThen: yieldThen,
       yieldCall: yieldCall,
+      yieldReenter: yieldReenter,
       awaitThen: awaitThen,
       runModInit: runModInit,
       runSteps: runSteps,
-      driveSync: function(v) {
-        return driveSyncValue(v, rt.activeShouldStop, rt.nextSliceGas);
-      },
       exactLit: exactLit,
       roughLit: roughLit,
       allocRef: allocRef,
@@ -4023,9 +3945,6 @@
         }
       },
       pauseStack: function(setupFn) {
-        if (!rt.inAsyncRun) {
-          throw new StaticPyretError('host-io', 'Async host operation requires async execution mode');
-        }
         return new Promise(function(resolve, reject) {
           let settled = false;
           let cleanupCancel = null;
@@ -4042,6 +3961,7 @@
             resume: function(val) {
               if (settled) return;
               settled = true;
+              globalTurnId++;
               rt.activePauseCancels.delete(cancelEntry);
               if (rt.gas <= 0) {
                 rt.gas = rt.nextSliceGas();
@@ -4051,6 +3971,7 @@
             error: function(err) {
               if (settled) return;
               settled = true;
+              globalTurnId++;
               rt.activePauseCancels.delete(cancelEntry);
               reject(err);
             },
@@ -4074,56 +3995,11 @@
         rt.breakRequested = false;
         rt.activePauseCancels.clear();
         rt.depth = 0;
+        rt.asyncCalls = 0;
         rt.trace[0] = 0;
         rt.trace[1] = 0;
         rt.curLoc = 0;
         rt.syncTrace.length = 0;
-      },
-      runSync: function(entryFn, runOpts) {
-        const rOpts = runOpts || {};
-        const shouldStop = rOpts.shouldStop || null;
-        const schedule = rOpts.pauseSchedule || opts.pauseSchedule || null;
-        const defaultGas = typeof rOpts.initialGas === 'number' ? rOpts.initialGas : 1000000000;
-        const nextSliceGas = function() {
-          if (schedule && typeof schedule.initialGas === 'function') {
-            return Math.max(1, Math.floor(schedule.initialGas()));
-          }
-          return defaultGas;
-        };
-        const initRunGas = (schedule && typeof schedule.initialRunGas === 'function')
-          ? Math.max(1, Math.floor(schedule.initialRunGas()))
-          : nextSliceGas();
-        const prevInAsync = rt.inAsyncRun;
-        const prevMaxDepth = rt.maxDepth;
-        const prevShouldStop = rt.activeShouldStop;
-        const prevNextSliceGas = rt.nextSliceGas;
-        rt.reset();
-        rt.inAsyncRun = false;
-        rt.maxDepth = typeof rOpts.maxDepth === 'number'
-          ? rOpts.maxDepth
-          : (typeof opts.maxDepth === 'number' ? opts.maxDepth : 64);
-        rt.activeShouldStop = shouldStop;
-        rt.nextSliceGas = nextSliceGas;
-        rt.gas = initRunGas;
-        rt.activeRunDepth++;
-        try {
-          if (rt.breakRequested || (shouldStop && shouldStop())) {
-            throw new StaticPyretError('user-break', 'Execution stopped by user');
-          }
-          const steps = Array.isArray(entryFn) ? entryFn : [entryFn];
-          const res = runSteps(steps);
-          return driveSyncValue(res, shouldStop, nextSliceGas);
-        } catch (err) {
-          attachRuntimeTrace(err);
-          throw err;
-        } finally {
-          rt.activeRunDepth--;
-          rt.depth = 0;
-          rt.inAsyncRun = prevInAsync;
-          rt.maxDepth = prevMaxDepth;
-          rt.activeShouldStop = prevShouldStop;
-          rt.nextSliceGas = prevNextSliceGas;
-        }
       },
       runAsync: async function(entryFn, runOpts) {
         const rOpts = runOpts || {};
@@ -4141,14 +4017,12 @@
         const initRunGas = (schedule && typeof schedule.initialRunGas === 'function')
           ? Math.max(1, Math.floor(schedule.initialRunGas()))
           : nextSliceGas();
-        const prevInAsync = rt.inAsyncRun;
         const prevMaxDepth = rt.maxDepth;
         const prevOnYield = rt.activeOnYield;
         const prevShouldStop = rt.activeShouldStop;
         const prevTimeBudget = rt.timeBudgetYield;
         const prevNextSliceGas = rt.nextSliceGas;
         rt.reset();
-        rt.inAsyncRun = true;
         rt.maxDepth = typeof rOpts.maxDepth === 'number'
           ? rOpts.maxDepth
           : (typeof opts.maxDepth === 'number' ? opts.maxDepth : 64);
@@ -4173,7 +4047,6 @@
           rt.activeRunDepth--;
           rt.depth = 0;
           rt.activePauseCancels.clear();
-          rt.inAsyncRun = prevInAsync;
           rt.maxDepth = prevMaxDepth;
           rt.activeOnYield = prevOnYield;
           rt.activeShouldStop = prevShouldStop;
@@ -4210,12 +4083,9 @@
         if (!isPromise(val)) {
           return onFulfilled(val);
         }
-        if (val && val.$syncBounce === true) {
-          val.conts.push({ kind: 'map', fn: onFulfilled });
-          return val;
-        }
         return (async function() {
           const ans = await val;
+          globalTurnId++;
           if (rt.breakRequested || (rt.activeShouldStop && rt.activeShouldStop())) {
             throw new StaticPyretError('user-break', 'Execution stopped by user');
           }
@@ -4475,19 +4345,7 @@
               const bound = function() {
                 const callArgs = [obj];
                 for (let j = 0; j < arguments.length; j++) callArgs.push(arguments[j]);
-                const prevAsync = rt.inAsyncRun;
-                const prevDepth = rt.depth;
-                rt.inAsyncRun = false;
-                try {
-                  let out = fn.apply(null, callArgs);
-                  if (out && out.$syncBounce === true) {
-                    out = driveSyncValue(out, rt.activeShouldStop, rt.nextSliceGas);
-                  }
-                  return out;
-                } finally {
-                  rt.inAsyncRun = prevAsync;
-                  rt.depth = prevDepth;
-                }
+                return fn.apply(null, callArgs);
               };
               bound.app = bound;
               return bound;
@@ -4497,19 +4355,7 @@
         const res = getField(obj, name);
         if (typeof res === 'function' && !res.app) {
           const wrapped = function() {
-            const prevAsync = rt.inAsyncRun;
-            const prevDepth = rt.depth;
-            rt.inAsyncRun = false;
-            try {
-              let out = res.apply(null, arguments);
-              if (out && out.$syncBounce === true) {
-                out = driveSyncValue(out, rt.activeShouldStop, rt.nextSliceGas);
-              }
-              return out;
-            } finally {
-              rt.inAsyncRun = prevAsync;
-              rt.depth = prevDepth;
-            }
+            return res.apply(null, arguments);
           };
           wrapped.app = wrapped;
           return wrapped;

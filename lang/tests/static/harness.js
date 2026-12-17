@@ -35,18 +35,18 @@ async function checkAccepts(name, src, opts, wasm) {
     assert.equal(SP.outcomesMatch(lean, other), true, `[${name}] Lean wasm vs ${label}: ${fmt(lean)} vs ${fmt(other)}`);
   same('Lean cli', cliEval.outcome);
 
-  const jsSync = SP.evalStaticProgramSync(compiled.ir, undefined, compiled.js);
-  same('JS sync', jsSync.outcome);
+  const jsDefault = await SP.evalStaticProgramAsync(compiled.ir, undefined, compiled.js);
+  same('JS default', jsDefault.outcome);
   const jsGas1 = await SP.evalStaticProgramAsync(compiled.ir, { gasPerSlice: 1 }, compiled.js);
   same('JS gas=1', jsGas1.outcome);
   const jsGas5 = await SP.evalStaticProgramAsync(compiled.ir, { gasPerSlice: 5 }, compiled.js);
   same('JS gas=5', jsGas5.outcome);
-  assert.equal(jsSync.stdout, jsGas1.stdout, `[${name}] stdout differs under gas=1`);
+  assert.equal(jsDefault.stdout, jsGas1.stdout, `[${name}] stdout differs under gas=1`);
 
   if (o.value) {
     assert.equal(lean.status, 'val', `[${name}] expected a value outcome: ${fmt(lean)}`);
-    if (jsSync.checkResults) {
-      assert.equal(jsSync.checkResults.failed, 0, `[${name}] check block failures: ${jsSync.checkResults.message}`);
+    if (jsDefault.checkResults) {
+      assert.equal(jsDefault.checkResults.failed, 0, `[${name}] check block failures: ${jsDefault.checkResults.message}`);
     }
   }
 }

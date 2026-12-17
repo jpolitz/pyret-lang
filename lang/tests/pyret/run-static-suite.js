@@ -349,7 +349,9 @@ async function compileTestFile(SP, staticPath, staticSrc, opts) {
     compiledDir: opts.cacheDir,
     compiledCache: opts.cacheDir,
     moduleCache: opts.moduleCache,
+    session: opts.session,
     skipLeanCheck: opts.skipLeanCheck,
+    disabledTiers: opts.disabledTiers,
   };
   if (typeof SP.compileStaticFile === 'function') {
     return await SP.compileStaticFile(staticPath, compileOpts);
@@ -364,10 +366,15 @@ const IMAGE_URLS = {
 async function executeCompiledInMode(SP, compiled, staticPath, mode, opts) {
   const baseDir = LANG_DIR;
   if (mode.kind === 'sync') {
-    if (typeof SP.runCompiledStaticSync === 'function') {
-      return SP.runCompiledStaticSync(compiled, { baseDir, imageUrls: IMAGE_URLS });
-    }
-    return SP.evalStaticProgramSync(compiled.ir, { baseDir, imageUrls: IMAGE_URLS }, compiled.js);
+    return await SP.evalStaticProgramAsync(compiled.ir, { baseDir, imageUrls: IMAGE_URLS });
+  }
+  if (mode.kind === 'slice') {
+    return await SP.evalStaticProgramAsync(compiled.ir, {
+      baseDir,
+      imageUrls: IMAGE_URLS,
+      gasPerSlice: mode.gasPerSlice,
+      maxDepth: mode.maxDepth,
+    });
   }
 
   const schedInst = mode.schedule.instantiate();
@@ -403,7 +410,21 @@ async function executeCompiledInMode(SP, compiled, staticPath, mode, opts) {
     },
   };
 
-  return await SP.evalStaticProgramAsync(compiled.ir, runOpts, compiled.js);
+  return await SP.evalStaticProgramAsync(compiled.ir, runOpts);
+}
+
+function parseDisabledTiersArg(raw) {
+  const VALID = new Set(['flat', 'tail-flat', 'few-suspend', 'hybrid']);
+  const parts = String(raw)
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  for (const p of parts) {
+    if (!VALID.has(p)) {
+      throw new Error(`Unknown tier '${p}' in --disabled-tiers (expected flat, tail-flat, few-suspend, hybrid)`);
+    }
+  }
+  return parts;
 }
 
 async function main() {
@@ -412,6 +433,8 @@ async function main() {
   let syncOnly = false;
   let verifyOnly = false;
   let skipLeanCheck = false;
+  let noTierMatrix = false;
+  let explicitDisabledTiers = undefined;
   let explicitCacheDir = undefined;
   let filterSubstr = undefined;
   const requestedSchedules = [];
@@ -422,10 +445,14 @@ async function main() {
       quickMode = true;
     } else if (arg === '--sync-only') {
       syncOnly = true;
+    } else if (arg === '--no-tier-matrix') {
+      noTierMatrix = true;
     } else if (arg === '--verify-manifest-only') {
       verifyOnly = true;
     } else if (arg === '--skip-lean-check') {
       skipLeanCheck = true;
+    } else if ((arg === '--disabled-tiers' || arg === '-disabled-tiers') && i + 1 < argv.length) {
+      explicitDisabledTiers = parseDisabledTiersArg(argv[++i]);
     } else if ((arg === '--pause-schedule' || arg === '-pause-schedule') && i + 1 < argv.length) {
       requestedSchedules.push(argv[++i]);
     } else if ((arg === '--compiled-dir' || arg === '-compiled-dir') && i + 1 < argv.length) {
@@ -456,25 +483,98 @@ async function main() {
     return;
   }
 
-  const modes = [];
+  const baseDisabledTiers = explicitDisabledTiers || [];
+  const baseModes = [];
   if (requestedSchedules.length > 0) {
     for (const s of requestedSchedules) {
-      modes.push({ kind: 'pause', label: `pause:${path.basename(s, '.js')}`, schedule: loadPauseSchedule(s) });
+      baseModes.push({ kind: 'pause', label: `pause:${path.basename(s, '.js')}`, schedule: loadPauseSchedule(s) });
     }
   } else if (syncOnly) {
-    modes.push({ kind: 'sync', label: 'sync' });
+    baseModes.push({ kind: 'sync', label: 'sync' });
   } else if (quickMode) {
-    modes.push({ kind: 'sync', label: 'sync' });
-    modes.push({ kind: 'pause', label: 'pause:const-medium', schedule: loadPauseSchedule('const-medium') });
+    baseModes.push({ kind: 'sync', label: 'sync' });
+    baseModes.push({ kind: 'pause', label: 'pause:const-medium', schedule: loadPauseSchedule('const-medium') });
   } else {
-    modes.push({ kind: 'sync', label: 'sync' });
+    baseModes.push({ kind: 'sync', label: 'sync' });
     for (const s of ALL_PAUSE_SCHEDULES) {
-      modes.push({ kind: 'pause', label: `pause:${s}`, schedule: loadPauseSchedule(s) });
+      baseModes.push({ kind: 'pause', label: `pause:${s}`, schedule: loadPauseSchedule(s) });
+    }
+  }
+
+  const baseLabelPrefix =
+    baseDisabledTiers.length > 0 ? `tiers(${baseDisabledTiers.join('+')}):` : '';
+  const tierGroups = [
+    {
+      compileLabel: baseDisabledTiers.length > 0 ? `compile:${baseDisabledTiers.join('+')}` : 'compile',
+      disabledTiers: baseDisabledTiers,
+      session: new SP.StaticModuleSession(),
+      moduleCache: new Map(),
+      skipLeanCheck,
+      modes: baseModes.map((m) => ({ ...m, label: `${baseLabelPrefix}${m.label}` })),
+    },
+  ];
+
+  const includeMatrix =
+    !noTierMatrix &&
+    explicitDisabledTiers === undefined &&
+    !syncOnly &&
+    requestedSchedules.length === 0;
+  if (includeMatrix) {
+    if (quickMode) {
+      tierGroups.push({
+        compileLabel: 'compile:tier:async-leaves',
+        disabledTiers: ['flat', 'tail-flat'],
+        session: new SP.StaticModuleSession(),
+        moduleCache: new Map(),
+        skipLeanCheck: true,
+        modes: [{ kind: 'sync', label: 'tier:async-leaves' }],
+      });
+    } else {
+      tierGroups.push(
+        {
+          compileLabel: 'compile:tier:no-flat',
+          disabledTiers: ['flat'],
+          session: new SP.StaticModuleSession(),
+          moduleCache: new Map(),
+          skipLeanCheck: true,
+          modes: [{ kind: 'slice', label: 'tier:no-flat(gas=25,depth=8)', gasPerSlice: 25, maxDepth: 8 }],
+        },
+        {
+          compileLabel: 'compile:tier:no-flat-no-few',
+          disabledTiers: ['flat', 'few-suspend'],
+          session: new SP.StaticModuleSession(),
+          moduleCache: new Map(),
+          skipLeanCheck: true,
+          modes: [{ kind: 'slice', label: 'tier:no-flat-no-few(gas=25,depth=8)', gasPerSlice: 25, maxDepth: 8 }],
+        },
+        {
+          compileLabel: 'compile:tier:async-leaves',
+          disabledTiers: ['flat', 'tail-flat'],
+          session: new SP.StaticModuleSession(),
+          moduleCache: new Map(),
+          skipLeanCheck: true,
+          modes: [{ kind: 'sync', label: 'tier:async-leaves' }],
+        },
+        {
+          compileLabel: 'compile:tier:all-async',
+          disabledTiers: ['flat', 'tail-flat', 'few-suspend', 'hybrid'],
+          session: new SP.StaticModuleSession(),
+          moduleCache: new Map(),
+          skipLeanCheck: true,
+          modes: [{ kind: 'sync', label: 'tier:all-async' }],
+        }
+      );
+    }
+  }
+
+  const allModeLabels = [];
+  for (const tg of tierGroups) {
+    for (const m of tg.modes) {
+      allModeLabels.push(m.label);
     }
   }
 
   const cacheDir = explicitCacheDir || fs.mkdtempSync(path.join(os.tmpdir(), 'pyret-static-suite-'));
-  const moduleCache = new Map();
   const failures = [];
   let executedFiles = 0;
   let skippedFiles = 0;
@@ -509,49 +609,59 @@ async function main() {
 
       const staticPath = path.join(STATIC_DIR, rel);
       const staticSrc = fs.readFileSync(staticPath, 'utf8');
-      let compiled;
-      try {
-        compiled = await compileTestFile(SP, staticPath, staticSrc, {
-          cacheDir,
-          moduleCache,
-          skipLeanCheck,
-        });
-      } catch (err) {
-        const msg = err && err.message ? err.message : String(err);
-        failures.push({ rel, mode: 'compile', reason: msg });
-        console.log(`FAIL (${entry.status}) [compile]  ${rel}`);
-        continue;
-      }
-
       let fileOk = true;
       let filePassedCount = 0;
-      for (let mi = 0; mi < modes.length; mi++) {
-        const mode = modes[mi];
+      let recordedFirstMode = false;
+
+      for (let gi = 0; gi < tierGroups.length && fileOk; gi++) {
+        const tg = tierGroups[gi];
+        let compiled;
         try {
-          const res = await executeCompiledInMode(SP, compiled, staticPath, mode, { cacheDir });
-          const summary = parseCheckSummary(res);
-          if (!summary.ok) {
-            fileOk = false;
-            failures.push({ rel, mode: mode.label, reason: summary.reason });
-            console.log(`FAIL (${entry.status}) [${mode.label}]  ${rel}`);
-            break;
-          }
-          if (mi === 0) {
-            filePassedCount = summary.passed;
-          }
+          compiled = await compileTestFile(SP, staticPath, staticSrc, {
+            cacheDir,
+            moduleCache: tg.moduleCache,
+            session: tg.session,
+            skipLeanCheck: tg.skipLeanCheck,
+            disabledTiers: tg.disabledTiers,
+          });
         } catch (err) {
           fileOk = false;
           const msg = err && err.message ? err.message : String(err);
-          failures.push({ rel, mode: mode.label, reason: msg });
-          console.log(`FAIL (${entry.status}) [${mode.label}]  ${rel}`);
+          failures.push({ rel, mode: tg.compileLabel, reason: msg });
+          console.log(`FAIL (${entry.status}) [${tg.compileLabel}]  ${rel}`);
           break;
+        }
+
+        for (let mi = 0; mi < tg.modes.length; mi++) {
+          const mode = tg.modes[mi];
+          try {
+            const res = await executeCompiledInMode(SP, compiled, staticPath, mode, { cacheDir });
+            const summary = parseCheckSummary(res);
+            if (!summary.ok) {
+              fileOk = false;
+              failures.push({ rel, mode: mode.label, reason: summary.reason });
+              console.log(`FAIL (${entry.status}) [${mode.label}]  ${rel}`);
+              break;
+            }
+            if (!recordedFirstMode) {
+              filePassedCount = summary.passed;
+              recordedFirstMode = true;
+            }
+          } catch (err) {
+            fileOk = false;
+            const msg = err && err.message ? err.message : String(err);
+            failures.push({ rel, mode: mode.label, reason: msg });
+            console.log(`FAIL (${entry.status}) [${mode.label}]  ${rel}`);
+            break;
+          }
         }
       }
 
       if (fileOk) {
         executedFiles++;
         syncAssertions += filePassedCount;
-        const modeNote = modes.length > 1 ? ` (${modes.length} modes)` : ` (${modes[0].label})`;
+        const modeNote =
+          allModeLabels.length > 1 ? ` (${allModeLabels.length} modes)` : ` (${allModeLabels[0]})`;
         const chkNote = filePassedCount > 0 ? ` [${filePassedCount} checks]` : '';
         console.log(`PASS (${entry.status.padEnd(13)})  ${rel}${chkNote}${modeNote}`);
       }
@@ -565,7 +675,7 @@ async function main() {
   }
 
   console.log('');
-  console.log(`Modes tested (${modes.length}): ${modes.map((m) => m.label).join(', ')}`);
+  console.log(`Modes tested (${allModeLabels.length}): ${allModeLabels.join(', ')}`);
   console.log(`Runnable files passed: ${executedFiles}`);
   console.log(`Whole-file skipped:    ${skippedFiles}`);
   console.log(`Check assertions (per mode): ${syncAssertions}`);

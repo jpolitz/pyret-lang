@@ -1140,7 +1140,7 @@ const imageLibModule = definePyretModule({
             curDir = parentDir;
           }
         }
-        const inAsync = Boolean(rt.rawRuntime && rt.rawRuntime.inAsyncRun);
+        const inAsync = Boolean(rt.rawRuntime);
         if (inAsync && typeof fetch === 'function' && /^https?:\/\//i.test(u) && nodeZlib) {
           return rt.pause<PackedImageTuple>((restarter) => {
             fetch(u)

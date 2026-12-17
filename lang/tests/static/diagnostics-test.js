@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 
 const { SP, runMain } = require('./harness');
 
-function runDiagnosticAndNegativeTests() {
+async function runDiagnosticAndNegativeTests() {
   const negCases = [
     [
       'incompatible-late-self-after-type-changing-override',
@@ -142,7 +142,7 @@ function runDiagnosticAndNegativeTests() {
     uri: 'allow-shadow.arr',
     allowShadow: true,
   });
-  const shOut = SP.evalStaticProgramSync(allowedShadow.ir, undefined, allowedShadow.js);
+  const shOut = await SP.evalStaticProgramAsync(allowedShadow.ir, undefined, allowedShadow.js);
   assert.equal(shOut.outcome.status, 'val');
 
   const qMap = SP.queryStaticType('use context starter2024\nmap');
@@ -179,6 +179,6 @@ function runDiagnosticAndNegativeTests() {
 
 runMain(async () => {
   await SP.initLeanWasm();
-  runDiagnosticAndNegativeTests();
+  await runDiagnosticAndNegativeTests();
   console.log('DIAGNOSTICS_OK');
 });

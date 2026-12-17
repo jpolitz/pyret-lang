@@ -10,6 +10,7 @@ export * from './module-store';
 export * from './parse';
 export * from './infer';
 export * from './codegen';
+export * from './vm';
 export * from './lean-bridge';
 export * from './runner';
 export * from './sections';

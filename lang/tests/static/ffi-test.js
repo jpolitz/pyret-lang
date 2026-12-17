@@ -356,7 +356,7 @@ async function testExtractedTroveFfiLibraries(wasm) {
   assert.equal(badCsvRes.outcome.status, 'dyn-err');
 }
 
-function testTroveExportSemanticsParity(wasm) {
+async function testTroveExportSemanticsParity(wasm) {
   assert.throws(() => SP.compileStatic('use context empty-context\nimport lists as L\nL.some(1)\n'));
   assert.throws(() => SP.compileStatic('use context empty-context\nimport lists as L\nL.left(1)\n'));
   assert.throws(() => SP.compileStatic('use context empty-context\nimport sets as S\nS.pick-none\n'));
@@ -373,13 +373,13 @@ function testTroveExportSemanticsParity(wasm) {
     'use context empty-context\ninclude image-typed\nimage-width(circle(10, "solid", "red"))\n'
   );
   assert.equal(SP.checkDagWasm(imgTypedComp.dag, wasm).ok, true);
-  assert.equal(SP.evalStaticProgramSync(imgTypedComp.ir).outcome.value.val.num, 20n);
+  assert.equal((await SP.evalStaticProgramAsync(imgTypedComp.ir)).outcome.value.val.num, 20n);
 }
 
 runMain(async () => {
   const wasm = await SP.initLeanWasm();
   await testTypedJsFfiAndTypescriptBoundary(wasm);
   await testExtractedTroveFfiLibraries(wasm);
-  testTroveExportSemanticsParity(wasm);
+  await testTroveExportSemanticsParity(wasm);
   console.log('FFI_OK');
 });

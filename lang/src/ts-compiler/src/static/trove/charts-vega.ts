@@ -3218,7 +3218,7 @@ const chartsVegaModule = definePyretModule({
           const doc = target.ownerDocument;
           const win = doc.defaultView || (typeof (globalThis as any).window !== 'undefined' ? (globalThis as any).window : null);
           const hasJqDialog = Boolean(win && win.$ && win.$.fn && typeof win.$.fn.dialog === 'function');
-          if (hasJqDialog && rt.rawRuntime && rt.rawRuntime.inAsyncRun) {
+          if (hasJqDialog && rt.rawRuntime) {
             return rt.pause<ChartBitmapTuple>((restarter) => {
               openInteractiveVegaModal(built, target, doc, win, restarter);
             });

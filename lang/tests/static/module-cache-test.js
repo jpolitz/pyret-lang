@@ -120,7 +120,7 @@ async function run() {
     assert(filesInCache.some((f) => f.endsWith('.ir.json')));
     assert(filesInCache.some((f) => f.endsWith('.module.js')));
     assert(filesInCache.some((f) => f.endsWith('.jsmeta.json')));
-    const r1 = SP.evalStaticProgramSync(c1.ir, undefined, c1.js);
+    const r1 = await SP.evalStaticProgramAsync(c1.ir, undefined, c1.js);
     assert.equal(r1.outcome.value.val, 'tag-box-custom("ok", 38)');
     passed++;
 
@@ -139,7 +139,7 @@ async function run() {
     assert.equal(statsWarmSame.jsSaves, 0);
     assert.equal(statsWarmSame.ifaceHits, stats1.ifaceSaves);
     assert.equal(statsWarmSame.jsHits, stats1.jsSaves);
-    const r1Warm = SP.evalStaticProgramSync(c1Warm.ir, undefined, c1Warm.js);
+    const r1Warm = await SP.evalStaticProgramAsync(c1Warm.ir, undefined, c1Warm.js);
     assert.equal(r1Warm.outcome.value.val, 'tag-box-custom("ok", 38)');
     passed++;
 
@@ -156,7 +156,7 @@ async function run() {
     assert.equal(statsShifted.jsSaves, 1);
     assert.equal(statsShifted.ifaceHits, stats1.ifaceSaves);
     assert.equal(statsShifted.jsHits, stats1.jsSaves);
-    const r2 = SP.evalStaticProgramSync(c2.ir, undefined, c2.js);
+    const r2 = await SP.evalStaticProgramAsync(c2.ir, undefined, c2.js);
     assert.equal(r2.outcome.value.val, 'tag-box-custom("ok", 38)');
     passed++;
 
@@ -203,7 +203,7 @@ async function run() {
     });
     assert.equal(statsEarlyCutoff.ifaceSaves, 1);
     assert.equal(statsEarlyCutoff.jsSaves, 1);
-    const r3 = SP.evalStaticProgramSync(c3.ir, undefined, c3.js);
+    const r3 = await SP.evalStaticProgramAsync(c3.ir, undefined, c3.js);
     assert.equal(r3.outcome.value.val, 'tag-box-custom("ok", 140)');
     passed++;
 
@@ -248,7 +248,7 @@ async function run() {
     });
     assert.equal(statsConvChange.ifaceSaves, 1);
     assert.equal(statsConvChange.jsSaves, 2);
-    const r4 = SP.evalStaticProgramSync(c4.ir, undefined, c4.js);
+    const r4 = await SP.evalStaticProgramAsync(c4.ir, undefined, c4.js);
     assert.equal(r4.outcome.value.val, 'tag-box-custom("ok", 31)');
     passed++;
 
@@ -275,7 +275,7 @@ async function run() {
     assert.equal(fs.readdirSync(roDir).length, roCountBefore);
     assert.equal(statsLayered.ifaceSaves, 2);
     assert(statsLayered.ifaceHits >= 15);
-    assert.equal(SP.evalStaticProgramSync(cLayered.ir, undefined, cLayered.js).outcome.value.val, 'tag-box-custom("ok", 31)');
+    assert.equal((await SP.evalStaticProgramAsync(cLayered.ir, undefined, cLayered.js)).outcome.value.val, 'tag-box-custom("ok", 31)');
     passed++;
 
     const userIrFiles = fs.readdirSync(userWriteDir).filter((f) => f.startsWith('user_lib-b.arr-') && f.endsWith('.ir.json'));

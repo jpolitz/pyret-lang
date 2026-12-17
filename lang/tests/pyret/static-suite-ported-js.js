@@ -250,7 +250,7 @@ async function runTestRec() {
     ],
   ]) {
     const compiled = SP.compileStatic(src, { uri: 'test-rec-pos.arr' });
-    const out = SP.evalStaticProgramSync(compiled.ir, undefined, compiled.js);
+    const out = await SP.evalStaticProgramAsync(compiled.ir, undefined, compiled.js);
     assert.equal(out.outcome.status, 'val');
     if (expectNum !== null) {
       assert.deepEqual(out.outcome.value, { kind: 'num', val: { tag: 'exact', num: expectNum, den: 1n } });
@@ -586,7 +586,7 @@ async function runTestInclude() {
     ['gather-includes-include', { kind: 'bool', val: true }],
   ]) {
     const compiled = SP.compileStatic(mods[entry], { modules: mods, uri: entry });
-    const out = SP.evalStaticProgramSync(compiled.ir, undefined, compiled.js);
+    const out = await SP.evalStaticProgramAsync(compiled.ir, undefined, compiled.js);
     assert.equal(out.outcome.status, 'val');
     assert.deepEqual(out.outcome.value, expectedVal);
     passed++;
@@ -791,174 +791,174 @@ async function runTestRepl() {
 
   const exactNum = (n) => ({ kind: 'num', val: { tag: 'exact', num: BigInt(n), den: 1n } });
 
-  let r = repl.restart('5');
+  let r = await repl.restart('5');
   assert.equal(r.ok, true, r.message);
   assert.equal(r.hasAnswer, true);
   assert.deepEqual(r.answer, exactNum(5));
   passed++;
 
-  r = repl.restart('x = 5');
+  r = await repl.restart('x = 5');
   assert.equal(r.ok, true, r.message);
   assert.equal(r.hasAnswer, false);
   passed++;
 
-  r = repl.runInteraction('y = 10\nx');
+  r = await repl.runInteraction('y = 10\nx');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, exactNum(5));
   passed++;
 
-  r = repl.runInteraction('y');
+  r = await repl.runInteraction('y');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, exactNum(10));
   passed++;
 
-  r = repl.runInteraction('include string-dict');
+  r = await repl.runInteraction('include string-dict');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('is-function(make-string-dict)');
+  r = await repl.runInteraction('is-function(make-string-dict)');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, { kind: 'bool', val: true });
   passed++;
 
-  r = repl.restart('import string-dict as SD\ninclude from SD:\n  string-dict as sd\nend');
+  r = await repl.restart('import string-dict as SD\ninclude from SD:\n  string-dict as sd\nend');
   assert.equal(r.ok, true, r.message);
   assert.equal(r.hasAnswer, false);
-  r = repl.runInteraction('sd');
+  r = await repl.runInteraction('sd');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('sd = 5');
+  r = await repl.runInteraction('sd = 5');
   assert.equal(r.ok, false);
   assert.equal(r.isCompileError, true);
   assert.ok(r.message.includes('declaration of `sd` at '));
   assert.ok(r.message.includes('imported from'));
   passed++;
 
-  r = repl.restart('import some from option');
+  r = await repl.restart('import some from option');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('some = 5');
+  r = await repl.runInteraction('some = 5');
   assert.equal(r.ok, false);
   assert.ok(r.message.includes('declaration of `some` at '));
   assert.ok(r.message.includes('shadows a previous declaration of `some` defined at builtin://option'));
   assert.ok(r.message.includes('and imported from'));
   passed++;
 
-  r = repl.restart('some = 5');
+  r = await repl.restart('some = 5');
   assert.equal(r.ok, false);
   assert.ok(r.message.includes('declaration of `some` at'));
   assert.ok(r.message.includes('shadows a previous declaration of `some` defined at builtin://option'));
   assert.ok(!r.message.includes('and imported from'));
   passed++;
 
-  r = repl.restart('include s-exp');
+  r = await repl.restart('include s-exp');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('s-list = 5');
+  r = await repl.runInteraction('s-list = 5');
   assert.equal(r.ok, false);
   assert.ok(r.message.includes('declaration of `s-list` at '));
   assert.ok(r.message.includes('shadows a previous declaration of `s-list` defined at builtin://s-exp'));
   assert.ok(r.message.includes('and imported from'));
   passed++;
 
-  r = repl.restart('import string-dict as SD\nstring-dict = SD.string-dict\n55');
+  r = await repl.restart('import string-dict as SD\nstring-dict = SD.string-dict\n55');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, exactNum(55));
-  r = repl.runInteraction('y');
+  r = await repl.runInteraction('y');
   assert.equal(r.ok, false);
   assert.equal(r.isCompileError, true);
-  r = repl.runInteraction('is-function(string-dict.make)');
+  r = await repl.runInteraction('is-function(string-dict.make)');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, { kind: 'bool', val: true });
-  r = repl.runInteraction('import string-dict as SD2');
+  r = await repl.runInteraction('import string-dict as SD2');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('sd1 :: SD.StringDict<Number> = [SD2.string-dict:]\nsd2 :: SD.StringDict<Number> = [SD.string-dict:]\nsd1 == sd2');
+  r = await repl.runInteraction('sd1 :: SD.StringDict<Number> = [SD2.string-dict:]\nsd2 :: SD.StringDict<Number> = [SD.string-dict:]\nsd1 == sd2');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, { kind: 'bool', val: true });
-  r = repl.runInteraction('import string-dict as SD');
+  r = await repl.runInteraction('import string-dict as SD');
   assert.equal(r.ok, false);
   assert.equal(r.isCompileError, true);
-  r = repl.runInteraction(
+  r = await repl.runInteraction(
     'include from SD:\n  mutable-string-dict,\n  type MutableStringDict\nend\nmsd1 :: SD.MutableStringDict<Number> = [mutable-string-dict:]\nmsd2 :: MutableStringDict<Number> = [SD2.mutable-string-dict:]\nequal-now(msd1, msd2)'
   );
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, { kind: 'bool', val: true });
   passed++;
 
-  r = repl.restart('import string-dict as SD\ninclude from SD:\n  string-dict as sd,\n  type StringDict as StrD\nend');
+  r = await repl.restart('import string-dict as SD\ninclude from SD:\n  string-dict as sd,\n  type StringDict as StrD\nend');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('sd');
+  r = await repl.runInteraction('sd');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('s :: StrD<Number> = [sd:]');
+  r = await repl.runInteraction('s :: StrD<Number> = [sd:]');
   assert.equal(r.ok, true, r.message);
   passed++;
 
-  r = repl.restart('import string-dict as SD\nstring-dict = SD.string-dict');
+  r = await repl.restart('import string-dict as SD\nstring-dict = SD.string-dict');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction("[string-dict: 'x', 10].get-value('x')");
+  r = await repl.runInteraction("[string-dict: 'x', 10].get-value('x')");
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, exactNum(10));
-  r = repl.runInteraction('shadow string-dict = 57');
+  r = await repl.runInteraction('shadow string-dict = 57');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('string-dict');
-  assert.equal(r.ok, true, r.message);
-  assert.deepEqual(r.answer, exactNum(57));
-  r = repl.runInteraction('import repl("interactions://2") as I2');
-  assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('I2.string-dict');
+  r = await repl.runInteraction('string-dict');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, exactNum(57));
-  r = repl.runInteraction('import repl("definitions://") as Defs');
+  r = await repl.runInteraction('import repl("interactions://2") as I2');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('is-object(Defs.string-dict)');
+  r = await repl.runInteraction('I2.string-dict');
+  assert.equal(r.ok, true, r.message);
+  assert.deepEqual(r.answer, exactNum(57));
+  r = await repl.runInteraction('import repl("definitions://") as Defs');
+  assert.equal(r.ok, true, r.message);
+  r = await repl.runInteraction('is-object(Defs.string-dict)');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, { kind: 'bool', val: true });
   passed++;
 
-  r = repl.restart('x :: Number = 5\nx');
+  r = await repl.restart('x :: Number = 5\nx');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, exactNum(5));
-  r = repl.runInteraction('fun f() -> String: x end');
+  r = await repl.runInteraction('fun f() -> String: x end');
   assert.equal(r.ok, false);
   assert.equal(r.isCompileError, true);
-  r = repl.runInteraction('fun g() -> Number: x end\ng()');
+  r = await repl.runInteraction('fun g() -> Number: x end\ng()');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, exactNum(5));
   passed++;
 
-  r = repl.restart('{x; y} = {1; 2}\nx');
+  r = await repl.restart('{x; y} = {1; 2}\nx');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, exactNum(1));
-  r = repl.runInteraction('x + y');
+  r = await repl.runInteraction('x + y');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, exactNum(3));
   passed++;
 
-  r = repl.restart('{{a; b}; {c; d; e} as f; {g; h}} = {{1; 2}; {3; 4; {5; 6}}; {{7; 8}; 9}}\na');
+  r = await repl.restart('{{a; b}; {c; d; e} as f; {g; h}} = {{1; 2}; {3; 4; {5; 6}}; {{7; 8}; 9}}\na');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, exactNum(1));
-  r = repl.runInteraction('a + e.{1} + f.{0} + g.{1} + h');
+  r = await repl.runInteraction('a + e.{1} + f.{0} + g.{1} + h');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, exactNum(27));
   passed++;
 
-  r = repl.restart('var var-to-change-at-repl = 7');
+  r = await repl.restart('var var-to-change-at-repl = 7');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('var-to-change-at-repl := 5\nvar-to-change-at-repl');
-  assert.equal(r.ok, true, r.message);
-  assert.deepEqual(r.answer, exactNum(5));
-  r = repl.runInteraction('var-to-change-at-repl');
+  r = await repl.runInteraction('var-to-change-at-repl := 5\nvar-to-change-at-repl');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, exactNum(5));
-  r = repl.runInteraction('fun f(): var-to-change-at-repl end');
+  r = await repl.runInteraction('var-to-change-at-repl');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('var-to-change-at-repl := 22');
+  assert.deepEqual(r.answer, exactNum(5));
+  r = await repl.runInteraction('fun f(): var-to-change-at-repl end');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('f()');
+  r = await repl.runInteraction('var-to-change-at-repl := 22');
+  assert.equal(r.ok, true, r.message);
+  r = await repl.runInteraction('f()');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, exactNum(22));
   passed++;
 
-  r = repl.restart('fun f() -> Number: raise("boom") end');
+  r = await repl.restart('fun f() -> Number: raise("boom") end');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('fun g() -> Number: f() end');
+  r = await repl.runInteraction('fun g() -> Number: f() end');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('g()');
+  r = await repl.runInteraction('g()');
   assert.equal(r.ok, false);
   assert.equal(r.isCompileError, false);
   assert.deepEqual(r.stacktrace, [
@@ -968,14 +968,14 @@ async function runTestRepl() {
   ]);
   passed++;
 
-  r = repl.restart(
+  r = await repl.restart(
     'fun f(s :: String) -> String: if s == "": raise("empty") else: s end end\n' +
       'fun g() -> String: f("") end\n' +
       'fun h() -> String: f("a") end\n' +
       'fun j() -> String: string-append(g(), h()) end'
   );
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('j()');
+  r = await repl.runInteraction('j()');
   assert.equal(r.ok, false);
   assert.equal(r.isCompileError, false);
   assert.equal(r.stacktrace.length, 4);
@@ -985,7 +985,7 @@ async function runTestRepl() {
   assert.equal(r.stacktrace[3], 'interactions://1: line 1, column 0');
   passed++;
 
-  r = repl.restart(
+  r = await repl.restart(
     'fun len(l :: List<Number>, acc :: Number) -> Number:\n' +
       '  cases (List) l:\n' +
       '    | empty => raise("done")\n' +
@@ -994,32 +994,32 @@ async function runTestRepl() {
       'end'
   );
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('len(range(0, 10), 0)');
+  r = await repl.runInteraction('len(range(0, 10), 0)');
   assert.equal(r.ok, false);
   assert.ok(r.stacktrace[0].startsWith('definitions://: line 3,'));
   assert.equal(r.stacktrace[r.stacktrace.length - 1], 'interactions://1: line 1, column 0');
   passed++;
 
-  r = repl.restart(
+  r = await repl.restart(
     'fun f(o :: { x :: ( -> Number) }) -> Number: o.x() end\n' +
       'fun g() -> Number: f({ method x(self) -> Number: raise("m-err") end }) end'
   );
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('g()');
+  r = await repl.runInteraction('g()');
   assert.equal(r.ok, false);
   assert.ok(r.stacktrace.some((s) => s.startsWith('definitions://: line 1,')));
   assert.ok(r.stacktrace.some((s) => s.startsWith('definitions://: line 2,')));
   assert.equal(r.stacktrace[r.stacktrace.length - 1], 'interactions://1: line 1, column 0');
   passed++;
 
-  r = repl.restart(
+  r = await repl.restart(
     'fun f() -> List<Number>:\n' +
       '  h = lam(x :: Number) -> Number: raise("map-boom") end\n' +
       '  [list: 1, 2, 3].map(h)\n' +
       'end'
   );
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('f()');
+  r = await repl.runInteraction('f()');
   assert.equal(r.ok, false);
   assert.equal(r.stacktrace.length, 5, JSON.stringify(r.stacktrace));
   assert.ok(r.stacktrace[0].startsWith('definitions://: line 2,'));
@@ -1029,7 +1029,7 @@ async function runTestRepl() {
   assert.equal(r.stacktrace[4], 'interactions://1: line 1, column 0');
   passed++;
 
-  r = repl.restart(
+  r = await repl.restart(
     'fun sum(x :: Number) -> Number:\n' +
       '  if x == 0:\n' +
       '    raise("deep")\n' +
@@ -1040,7 +1040,7 @@ async function runTestRepl() {
   );
   assert.equal(r.ok, true, r.message);
   const ncalls = 1000;
-  r = repl.runInteraction(`sum(${ncalls})`);
+  r = await repl.runInteraction(`sum(${ncalls})`);
   assert.equal(r.ok, false);
   assert.equal(r.stacktrace.length, ncalls + 2);
   assert.equal(r.stacktrace[0], 'definitions://: line 3, column 4');
@@ -1050,63 +1050,63 @@ async function runTestRepl() {
   assert.equal(r.stacktrace[ncalls + 1], 'interactions://1: line 1, column 0');
   passed++;
 
-  r = repl.runInteraction('lists.sort([list: 3, 2, 1]) == [list: 1, 2, 3]');
+  r = await repl.runInteraction('lists.sort([list: 3, 2, 1]) == [list: 1, 2, 3]');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, { kind: 'bool', val: true });
-  r = repl.runInteraction('sets.any(lam(x :: Number): x == 0 end, [set: 1, 2, 3])');
+  r = await repl.runInteraction('sets.any(lam(x :: Number): x == 0 end, [set: 1, 2, 3])');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, { kind: 'bool', val: false });
-  r = repl.runInteraction('sets.empty-set == [list-set: ]');
+  r = await repl.runInteraction('sets.empty-set == [list-set: ]');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, { kind: 'bool', val: true });
   passed++;
 
-  r = repl.restart('import string-dict as SD');
+  r = await repl.restart('import string-dict as SD');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction("SD.make-mutable-string-dict().set-now('a', 2)");
+  r = await repl.runInteraction("SD.make-mutable-string-dict().set-now('a', 2)");
   assert.equal(r.ok, true, r.message);
-  r = repl.restart('include string-dict');
+  r = await repl.restart('include string-dict');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('is-function(make-string-dict)');
+  r = await repl.runInteraction('is-function(make-string-dict)');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, { kind: 'bool', val: true });
-  r = repl.restart('import string-dict as SD');
+  r = await repl.restart('import string-dict as SD');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('x = SD.make-mutable-string-dict()');
+  r = await repl.runInteraction('x = SD.make-mutable-string-dict()');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction("x.set-now('a', 5)");
+  r = await repl.runInteraction("x.set-now('a', 5)");
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction("x.get-value-now('a')");
+  r = await repl.runInteraction("x.get-value-now('a')");
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, exactNum(5));
   passed++;
 
-  r = repl.restart('provide: * hiding (j), x as y end\nx = 10\nj = 50');
+  r = await repl.restart('provide: * hiding (j), x as y end\nx = 10\nj = 50');
   assert.equal(r.ok, true, r.message);
-  r = repl.runInteraction('x');
+  r = await repl.runInteraction('x');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, exactNum(10));
-  r = repl.runInteraction('j');
+  r = await repl.runInteraction('j');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, exactNum(50));
-  r = repl.runInteraction('y');
+  r = await repl.runInteraction('y');
   assert.equal(r.ok, false);
   assert.equal(r.isCompileError, true);
   assert.match(r.message, /unbound/i);
   passed++;
 
-  r = repl.restart('provide: * hiding (nonsense), x as y end\nx = 10\nj = 50');
+  r = await repl.restart('provide: * hiding (nonsense), x as y end\nx = 10\nj = 50');
   assert.equal(r.ok, false);
   assert.equal(r.isCompileError, true);
   assert.ok(r.message.includes('nonsense'));
   passed++;
 
-  r = repl.restart('o = { m: {(): raise("something") } }\n"success"');
+  r = await repl.restart('o = { m: {(): raise("something") } }\n"success"');
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, { kind: 'str', val: 'success' });
   passed++;
 
-  r = repl.restart("include image\na = circle(50, 'solid', 'red')\nimage-width(a)");
+  r = await repl.restart("include image\na = circle(50, 'solid', 'red')\nimage-width(a)");
   assert.equal(r.ok, true, r.message);
   assert.deepEqual(r.answer, exactNum(100));
   passed++;

@@ -195,7 +195,7 @@ async function run() {
       '@section: ```editor note\nline 2```',
       'b * 2',
     ].join('\n');
-    const secEval = SP.evalStaticStringSync(secProg, { uri: 'section-erase.arr' });
+    const secEval = await SP.evalStaticString(secProg, { uri: 'section-erase.arr' });
     assert.equal(secEval.outcome.status, 'val');
     assert.equal(secEval.outcome.value.val.num, 30n);
 

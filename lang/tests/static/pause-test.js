@@ -15,6 +15,33 @@ const ALL_SCHEDULES = [
   'rand-wide',
 ];
 
+const TIER_MATRIX_MODES = [
+  {
+    label: 'no-flat',
+    disabledTiers: ['flat'],
+    runOpts: { gasPerSlice: 3, maxDepth: 4 },
+    session: new SP.StaticModuleSession(),
+  },
+  {
+    label: 'no-flat-no-few',
+    disabledTiers: ['flat', 'few-suspend'],
+    runOpts: { gasPerSlice: 3, maxDepth: 4 },
+    session: new SP.StaticModuleSession(),
+  },
+  {
+    label: 'async-leaves',
+    disabledTiers: ['flat', 'tail-flat'],
+    runOpts: {},
+    session: new SP.StaticModuleSession(),
+  },
+  {
+    label: 'all-async',
+    disabledTiers: ['flat', 'tail-flat', 'few-suspend', 'hybrid'],
+    runOpts: {},
+    session: new SP.StaticModuleSession(),
+  },
+];
+
 const PAUSE_CASES = [
   [
     'flat-leaf-iife-and-self-tail-loop',
@@ -635,7 +662,7 @@ async function verifyCaseAcrossAllPauseSchedules(name, src, wasm) {
   assert.equal(cEval.kind, 'done', `[${name}] evalDagCli did not finish: ${fmt(cEval)}`);
   assert.equal(SP.outcomesMatch(wEval.outcome, cEval.outcome), true);
 
-  const syncRes = SP.evalStaticProgramSync(compiled.ir);
+  const syncRes = await SP.evalStaticProgramAsync(compiled.ir);
   assert.equal(SP.outcomesMatch(wEval.outcome, syncRes.outcome), true, `[${name}] sync mismatch`);
   if (syncRes.checkResults) {
     assert.equal(syncRes.checkResults.failed, 0);
@@ -661,6 +688,25 @@ async function verifyCaseAcrossAllPauseSchedules(name, src, wasm) {
       assert.equal(sRes.checkResults.failed, 0);
     }
   }
+
+  for (const tm of TIER_MATRIX_MODES) {
+    const tComp = SP.compileStatic(src, {
+      uri: `${name}-${tm.label}.arr`,
+      checkMode: true,
+      skipLeanCheck: true,
+      session: tm.session,
+      disabledTiers: tm.disabledTiers,
+    });
+    const tRes = await SP.evalStaticProgramAsync(tComp.ir, tm.runOpts, tComp.js);
+    assert.equal(
+      SP.outcomesMatch(wEval.outcome, tRes.outcome),
+      true,
+      `[${name}] tierMode=${tm.label} mismatch: expected ${fmt(wEval.outcome)}, got ${fmt(tRes.outcome)}`
+    );
+    if (tRes.checkResults) {
+      assert.equal(tRes.checkResults.failed, 0);
+    }
+  }
 }
 
 async function testDeepSelfTailAndCancellation() {
@@ -674,7 +720,7 @@ async function testDeepSelfTailAndCancellation() {
     'sum-tail(100000, 0)',
   ].join('\n');
   const compDeep = SP.compileStatic(deepTailSrc, { uri: 'deep-tail.arr' });
-  const rSync = SP.evalStaticProgramSync(compDeep.ir);
+  const rSync = await SP.evalStaticProgramAsync(compDeep.ir);
   assert.deepEqual(rSync.outcome, {
     status: 'val',
     value: { kind: 'num', val: { tag: 'exact', num: 5000050000n, den: 1n } },
@@ -743,7 +789,7 @@ async function testCrossModuleFlatCalls() {
     assert.equal(c2Loop.includes('$isP('), false, 'Expected warm session leafJs to preserve cross-module flat metadata');
 
     const constSmallSrc = fs.readFileSync(path.join(PAUSE_SCHED_DIR, 'const-small.js'), 'utf8');
-    const rSync = SP.evalStaticProgramSync(c2.ir);
+    const rSync = await SP.evalStaticProgramAsync(c2.ir);
     const rPaused = await SP.evalStaticProgramAsync(c2.ir, { pauseSchedule: constSmallSrc });
     assert.equal(SP.outcomesMatch(rSync.outcome, rPaused.outcome), true);
   } finally {
@@ -776,7 +822,7 @@ async function testScalarEqNoGasLivePruningAndModulo(wasm) {
   const cEq = SP.compileStatic(scalarEqSrc, { uri: 'scalar-eq.arr', checks: 'none', checkMode: false });
   assert.equal(cEq.leafJs.includes('equal-always'), false, 'Scalar == / <> must not emit equal-always');
   assert.equal(SP.checkDagWasm(cEq.dag, wasm).ok, true);
-  const rEq = SP.evalStaticProgramSync(cEq.ir);
+  const rEq = await SP.evalStaticProgramAsync(cEq.ir);
   assert.equal(rEq.outcome.status, 'val');
   assert.equal(rEq.outcome.value.elems[0].val, true);
   assert.equal(rEq.outcome.value.elems[1].val, false);
@@ -785,17 +831,17 @@ async function testScalarEqNoGasLivePruningAndModulo(wasm) {
   assert.equal(rEq.outcome.value.elems[3].elems[0].val, true);
   assert.equal(rEq.outcome.value.elems[3].elems[1].val, false);
 
-  const roughBoth = SP.evalStaticStringSync('use context static-pyret\n~1.5 == ~1.5\n', { checks: 'none', checkMode: false });
+  const roughBoth = await SP.evalStaticString('use context static-pyret\n~1.5 == ~1.5\n', { checks: 'none', checkMode: false });
   assert.equal(roughBoth.outcome.status, 'dyn-err');
   assert.equal(roughBoth.outcome.err, 'equality-failure');
   assert.equal(roughBoth.errorMessage.includes('Roughnums cannot be compared for equality'), true);
 
-  const roughMix = SP.evalStaticStringSync('use context static-pyret\n~1.5 == 1.5\n', { checks: 'none', checkMode: false });
+  const roughMix = await SP.evalStaticString('use context static-pyret\n~1.5 == 1.5\n', { checks: 'none', checkMode: false });
   assert.equal(roughMix.outcome.status, 'dyn-err');
   assert.equal(roughMix.outcome.err, 'equality-failure');
   assert.equal(roughMix.errorMessage.includes('Roughnums cannot be compared for equality'), true);
 
-  const modRes = SP.evalStaticStringSync(
+  const modRes = await SP.evalStaticString(
     [
       'use context static-pyret',
       '{ num-modulo(7, 3); num-modulo(-7, 3); num-modulo(7, -3); num-modulo(-7, -3); num-modulo(-6, -3); num-modulo(100000000000000000007, 10) }',
@@ -833,9 +879,10 @@ async function testScalarEqNoGasLivePruningAndModulo(wasm) {
   ].join('\n');
   const cNoGas = SP.compileStatic(noGasSrc, { uri: 'no-gas-opt.arr', noGas: true, checks: 'none', checkMode: false });
   assert.equal(cNoGas.leafJs.includes('--$rt.gas'), false, 'noGas build must omit gas decrements');
-  const defMatches = cNoGas.leafJs.match(/function \$def\d+_e\(/g) || [];
-  assert.equal(defMatches.length, 1, 'Only deep-nontail should remain a state machine; sum-inner and caller must be flat');
-  const rNoGasSync = SP.evalStaticProgramSync(cNoGas.ir, { maxDepth: 16 });
+  assert.equal(cNoGas.leafJs.includes('_e('), false, '4-tier lowering must not emit duplicate _e state-machine clones');
+  const suspendChecks = cNoGas.leafJs.match(/if \(\$isP\(/g) || [];
+  assert.equal(suspendChecks.length, 2, 'Only deep-nontail and $main calling deep-nontail should have suspend checks; sum-inner and caller must be flat');
+  const rNoGasSync = await SP.evalStaticProgramAsync(cNoGas.ir, { maxDepth: 16 });
   assert.equal(rNoGasSync.outcome.status, 'val');
   assert.deepEqual(
     rNoGasSync.outcome.value.elems.map((e) => e.val.num),
@@ -862,12 +909,8 @@ async function testScalarEqNoGasLivePruningAndModulo(wasm) {
     'many-dead-locals(5)',
   ].join('\n');
   const cLive = SP.compileStatic(livePruneSrc, { uri: 'live-prune.arr', checks: 'none', checkMode: false });
-  const awaitArgs = Array.from(cLive.leafJs.matchAll(/awaitThen\([^,]+,\s*[^,]+,\s*\d+,\s*(\[[^\]]*\]|null)/g)).map((m) => m[1]);
-  assert.equal(awaitArgs.length >= 1, true);
-  for (const arrLit of awaitArgs) {
-    const slotCount = arrLit === 'null' ? 0 : arrLit.split(',').length;
-    assert.equal(slotCount <= 2, true, `Expected pruned $saved to hold <= 2 live vars, got ${arrLit}`);
-  }
+  assert.equal(cLive.leafJs.includes('_e('), false, 'few-suspend lowering must not emit _e state-machine clones');
+  assert.equal(cLive.leafJs.includes('$rt.thenLoc('), true, 'single-suspend function must lower to few-suspend thenLoc tier');
   await verifyCaseAcrossAllPauseSchedules('live-prune-schedules', livePruneSrc, wasm);
 }
 
@@ -891,11 +934,11 @@ async function testInternedLocsAndTempInlining(wasm) {
   const cLoc = SP.compileStatic(locSrc, { uri: '/virtual/loc-intern-check.arr', checks: 'none', checkMode: false });
   assert.equal(cLoc.leafJs.includes('$rt.regLocs('), true);
   assert.equal(cLoc.leafJs.includes('"/virtual/loc-intern-check.arr:'), false);
-  const rtSync = SP.createRuntime();
-  const entrySync = SP.instantiateProgram(cLoc.js, rtSync);
+  const rtDefault = SP.createRuntime();
+  const entryDefault = SP.instantiateProgram(cLoc.js, rtDefault);
   let errSync = null;
   try {
-    rtSync.runSync(entrySync);
+    await rtDefault.runAsync(entryDefault);
   } catch (e) {
     errSync = e;
   }
@@ -922,7 +965,7 @@ async function testInternedLocsAndTempInlining(wasm) {
   assert.equal(cLoc.leafJs.includes('try {'), false);
 
   const replFlat = SP.createStaticRepl();
-  const defsFlat = replFlat.restart(
+  const defsFlat = await replFlat.restart(
     [
       'use context static-pyret',
       'include image',
@@ -934,7 +977,7 @@ async function testInternedLocsAndTempInlining(wasm) {
     { uri: 'definitions' }
   );
   assert.equal(defsFlat.ok, true);
-  const interFlat = replFlat.runInteraction('draw(50)', { uri: 'interactions://1' });
+  const interFlat = await replFlat.runInteraction('draw(50)', { uri: 'interactions://1' });
   assert.equal(interFlat.ok, false);
   assert.equal(Array.isArray(interFlat.pyretStack) && interFlat.pyretStack.some((s) => s.includes('color.arr:')), true);
   assert.equal(Array.isArray(interFlat.pyretStack) && interFlat.pyretStack.some((s) => s.includes('image.arr:')), true);
@@ -988,7 +1031,7 @@ async function testInternedLocsAndTempInlining(wasm) {
   assert.equal(pickMatch[0].includes('.f2'), false);
   assert.equal(pickMatch[0].includes('.f3'), false);
   await verifyCaseAcrossAllPauseSchedules('inline-hazards-schedules', inlineHazardSrc, wasm);
-  const rHaz = SP.evalStaticProgramSync(cHaz.ir);
+  const rHaz = await SP.evalStaticProgramAsync(cHaz.ir);
   assert.equal(rHaz.outcome.status, 'val');
   assert.deepEqual(
     rHaz.outcome.value.elems.map((e) => e.val.num),
@@ -1009,6 +1052,47 @@ sum-to(20000)`;
   });
   const deepAsync = await SP.evalStaticString(deepSrc, { gasPerSlice: 150 });
   assert.deepEqual(deepAsync.outcome, deepSync.outcome);
+
+  const carLoopSrc = `use context static-pyret
+data Pt:
+  | pt(x :: Number, y :: Number)
+end
+RENDER = false
+fun step-pt(p :: Pt) -> Pt:
+  if p.x < -100:
+    pt(step-pt(pt(p.x + 1, p.y)).x, p.y)
+  else:
+    pt(p.x + 1, p.y + 2)
+  end
+end
+fun heavy(p :: Pt) -> Number:
+  a = step-pt(p)
+  b = step-pt(a)
+  c = step-pt(b)
+  d = step-pt(c)
+  d.x + d.y
+end
+fun run-frames(n :: Number, p :: Pt, acc :: Number) -> Number:
+  if n == 0:
+    acc
+  else:
+    p2 = step-pt(p)
+    if RENDER:
+      h = heavy(p2)
+      run-frames(n - 1, p2, acc + h)
+    else:
+      run-frames(n - 1, p2, acc + p2.x + p2.y)
+    end
+  end
+end
+run-frames(22000, pt(0, 0), 0)`;
+  const carDefaultGas = await SP.evalStaticString(carLoopSrc);
+  assert.deepEqual(carDefaultGas.outcome, {
+    status: 'val',
+    value: { kind: 'num', val: { tag: 'exact', num: 726033000n, den: 1n } },
+  });
+  const carSliced = await SP.evalStaticString(carLoopSrc, { gasPerSlice: 400 });
+  assert.deepEqual(carSliced.outcome, carDefaultGas.outcome);
 
   let yields = 0;
   const rt = SP.createRuntime();
@@ -1033,6 +1117,133 @@ spin(0)`;
   assert.equal(yields >= 4, true);
 }
 
+async function testTierMatrixDispatchersAndStackTraces() {
+  const dispSrc = [
+    'use context static-pyret',
+    'data Op:',
+    '  | op_lit(n :: Number)',
+    '  | op_step(x :: Op)',
+    '  | op_pair(a :: Op, b :: Op)',
+    'end',
+    'fun leaf_inc(v :: Number) -> Number:',
+    '  v + 1',
+    'end',
+    'fun eval_op(o :: Op) -> Number:',
+    '  cases (Op) o:',
+    '    | op_lit(n) => n * 2',
+    '    | op_step(x) => leaf_inc(eval_op(x)) * 2',
+    '    | op_pair(a, b) => (eval_op(a) + eval_op(b)) * 2',
+    '  end',
+    'end',
+    'eval_op(op_pair(op_step(op_lit(3)), op_step(op_step(op_lit(4)))))',
+  ].join('\n');
+
+  const cDef = SP.compileStatic(dispSrc, { uri: 'tier-disp-def.arr', skipLeanCheck: true });
+  const rDef = await SP.evalStaticProgramAsync(cDef.ir, {}, cDef.js);
+
+  const cHyb = SP.compileStatic(dispSrc, {
+    uri: 'tier-disp-hyb.arr',
+    skipLeanCheck: true,
+    disabledTiers: ['flat', 'few-suspend'],
+  });
+  assert.equal(cHyb.leafJs.includes('return (async function()'), true);
+  assert.equal(cHyb.leafJs.includes('$rt.thenLoc('), false);
+  const rHyb = await SP.evalStaticProgramAsync(cHyb.ir, { gasPerSlice: 2, maxDepth: 3 }, cHyb.js);
+  assert.deepEqual(rHyb.outcome, rDef.outcome);
+
+  const cAsyncLeaves = SP.compileStatic(dispSrc, {
+    uri: 'tier-disp-aleaves.arr',
+    skipLeanCheck: true,
+    disabledTiers: ['flat', 'tail-flat'],
+  });
+  assert.equal(cAsyncLeaves.leafJs.includes('$rt.thenLoc('), true);
+  let leafThenCount = 0;
+  const rtLeaves = SP.createRuntime();
+  const origThen = rtLeaves.thenLoc.bind(rtLeaves);
+  rtLeaves.thenLoc = function (...args) {
+    leafThenCount++;
+    return origThen(...args);
+  };
+  const rLeaves = await SP.evalStaticProgramAsync(cAsyncLeaves.ir, { runtime: rtLeaves }, cAsyncLeaves.js);
+  assert.deepEqual(rLeaves.outcome, rDef.outcome);
+  assert.equal(leafThenCount > 0, true);
+
+  const cAllAsync = SP.compileStatic(dispSrc, {
+    uri: 'tier-disp-allasync.arr',
+    skipLeanCheck: true,
+    disabledTiers: ['flat', 'tail-flat', 'few-suspend', 'hybrid'],
+  });
+  assert.equal(cAllAsync.leafJs.includes('$rt.thenLoc('), false);
+  let allAwaitCount = 0;
+  const rtAll = SP.createRuntime();
+  const origAwait = rtAll.awaitLoc.bind(rtAll);
+  rtAll.awaitLoc = function (...args) {
+    allAwaitCount++;
+    return origAwait(...args);
+  };
+  const rAll = await SP.evalStaticProgramAsync(cAllAsync.ir, { runtime: rtAll }, cAllAsync.js);
+  assert.deepEqual(rAll.outcome, rDef.outcome);
+  assert.equal(allAwaitCount > 0, true);
+
+  const traceSrc = [
+    'use context static-pyret',
+    'fun leaf_fail(x :: Number) -> Number:',
+    '  100 / x',
+    'end',
+    'fun mid_dispatch(k :: Number, x :: Number) -> Number:',
+    '  if k <= 0:',
+    '    x + 1',
+    '  else:',
+    '    leaf_fail(x) + 1',
+    '  end',
+    'end',
+    'fun outer_run(n :: Number) -> Number:',
+    '  if n <= 0:',
+    '    mid_dispatch(1, 0)',
+    '  else:',
+    '    1 + outer_run(n - 1)',
+    '  end',
+    'end',
+    'outer_run(4)',
+  ].join('\n');
+
+  const traceModes = [
+    { disabledTiers: [], runOpts: {} },
+    { disabledTiers: ['flat'], runOpts: { gasPerSlice: 2, maxDepth: 3 } },
+    { disabledTiers: ['flat', 'few-suspend'], runOpts: { gasPerSlice: 2, maxDepth: 3 } },
+    { disabledTiers: ['flat', 'tail-flat'], runOpts: {} },
+    { disabledTiers: ['flat', 'tail-flat', 'few-suspend', 'hybrid'], runOpts: {} },
+  ];
+  const expectedStack = [
+    'tier-trace.arr:3:2-3:9',
+    'tier-trace.arr:9:4-9:16',
+    'tier-trace.arr:14:4-14:22',
+    'tier-trace.arr:16:8-16:24',
+    'tier-trace.arr:16:8-16:24',
+    'tier-trace.arr:16:8-16:24',
+    'tier-trace.arr:16:8-16:24',
+    'tier-trace.arr:19:0-19:12',
+  ];
+  for (const tm of traceModes) {
+    const cTrace = SP.compileStatic(traceSrc, {
+      uri: 'tier-trace.arr',
+      skipLeanCheck: true,
+      disabledTiers: tm.disabledTiers,
+    });
+    const rtTrace = SP.createRuntime();
+    const entry = SP.instantiateProgram(cTrace.js, rtTrace);
+    let caughtErr = null;
+    try {
+      await rtTrace.runAsync(entry, tm.runOpts);
+    } catch (err) {
+      caughtErr = err;
+    }
+    assert.equal(Boolean(caughtErr), true);
+    assert.equal(caughtErr.tag, 'div-by-zero');
+    assert.deepEqual(caughtErr.pyretStack, expectedStack);
+  }
+}
+
 runMain(async () => {
   const wasm = await SP.initLeanWasm();
   for (const [name, src] of PAUSE_CASES) {
@@ -1043,5 +1254,6 @@ runMain(async () => {
   await testCrossModuleFlatCalls();
   await testScalarEqNoGasLivePruningAndModulo(wasm);
   await testInternedLocsAndTempInlining(wasm);
-  console.log(`PAUSE_OK: cases=${PAUSE_CASES.length} schedules=${ALL_SCHEDULES.length + 3}`);
+  await testTierMatrixDispatchersAndStackTraces();
+  console.log(`PAUSE_OK: cases=${PAUSE_CASES.length} schedules=${ALL_SCHEDULES.length + 3} tierModes=${TIER_MATRIX_MODES.length}`);
 });

@@ -152,7 +152,7 @@ async function runHostIoTests(wasm, baseDir) {
     assert.equal(leanSd.kind, 'done');
     assert.equal(leanSd.outcome.status, 'dyn-err');
     assert.equal(leanSd.outcome.err, 'unmodeled-host');
-    const jsSdSync = SP.evalStaticProgramSync(compiledSd.ir, undefined, compiledSd.js);
+    const jsSdSync = await SP.evalStaticProgramAsync(compiledSd.ir, undefined, compiledSd.js);
     const jsSdP1 = await SP.evalStaticProgramAsync(compiledSd.ir, { gasPerSlice: 1 }, compiledSd.js);
     const jsSdP5 = await SP.evalStaticProgramAsync(compiledSd.ir, { gasPerSlice: 5 }, compiledSd.js);
     assert.equal(jsSdSync.outcome.status, 'val');
@@ -171,7 +171,7 @@ async function runHostIoTests(wasm, baseDir) {
       session: new SP.StaticModuleSession(),
     });
     assert.equal(SP.checkProgramWasm(compiledSealed.ir, wasm).ok, true);
-    const jsSealedSync = SP.evalStaticProgramSync(compiledSealed.ir, undefined, compiledSealed.js);
+    const jsSealedSync = await SP.evalStaticProgramAsync(compiledSealed.ir, undefined, compiledSealed.js);
     const jsSealedP1 = await SP.evalStaticProgramAsync(compiledSealed.ir, { gasPerSlice: 1 }, compiledSealed.js);
     assert.equal(jsSealedSync.outcome.status, 'dyn-err');
     assert.equal(jsSealedSync.outcome.err, 'user-raise');
@@ -204,7 +204,7 @@ async function runHostIoTests(wasm, baseDir) {
     assert.equal(leanJson.kind, 'done');
     assert.equal(leanJson.outcome.status, 'dyn-err');
     assert.equal(leanJson.outcome.err, 'unmodeled-host');
-    const jsJsonSync = SP.evalStaticProgramSync(compiledJson.ir, undefined, compiledJson.js);
+    const jsJsonSync = await SP.evalStaticProgramAsync(compiledJson.ir, undefined, compiledJson.js);
     const jsJsonP1 = await SP.evalStaticProgramAsync(compiledJson.ir, { gasPerSlice: 1 }, compiledJson.js);
     const jsJsonP5 = await SP.evalStaticProgramAsync(compiledJson.ir, { gasPerSlice: 5 }, compiledJson.js);
     assert.equal(jsJsonSync.outcome.status, 'val');
@@ -237,7 +237,7 @@ async function runHostIoTests(wasm, baseDir) {
       baseDir,
       session: new SP.StaticModuleSession(),
     });
-    const noSideOut = SP.evalStaticProgramSync(compiledNoSide.ir, undefined, compiledNoSide.js);
+    const noSideOut = await SP.evalStaticProgramAsync(compiledNoSide.ir, undefined, compiledNoSide.js);
     assert.equal(noSideOut.outcome.status, 'val');
     assert.equal(noSideOut.stdout, '{ __pyret_display__; 99 }');
     assert.equal(noSideOut.outcome.value.elems[0].val, '{ "__pyret_fun_arity_req__"; <function> }');
@@ -262,7 +262,7 @@ async function runUnmodeledHostChartBoundaryTests() {
   assert.equal(SP.checkProgramCli(preComp.ir).ok, true);
   const preWasm = SP.evalProgramWasm(preComp.ir, 300000);
   const preCli = SP.evalProgramCli(preComp.ir, 300000);
-  const preJs = SP.evalStaticProgramSync(preComp.ir, undefined, preComp.js);
+  const preJs = await SP.evalStaticProgramAsync(preComp.ir, undefined, preComp.js);
   assert.equal(preWasm.kind, 'done');
   assert.deepEqual(preWasm, preCli);
   assert.equal(preWasm.outcome.status, 'dyn-err');
@@ -285,7 +285,7 @@ async function runUnmodeledHostChartBoundaryTests() {
   assert.equal(SP.isUnmodeledHostOutcome(specWasm.outcome), true);
   assert.deepEqual(specWasm.outcome, { status: 'dyn-err', err: 'unmodeled-host' });
 
-  const specJsSync = SP.evalStaticProgramSync(specComp.ir, undefined, specComp.js);
+  const specJsSync = await SP.evalStaticProgramAsync(specComp.ir, undefined, specComp.js);
   const specJsAsync = await SP.evalStaticProgramAsync(specComp.ir, { gasPerSlice: 5 }, specComp.js);
   assert.deepEqual(specJsSync.outcome, { status: 'val', value: { kind: 'bool', val: true } });
   assert.equal(SP.outcomesMatch(specJsSync.outcome, specJsAsync.outcome), true);
@@ -315,7 +315,7 @@ async function runUnmodeledHostChartBoundaryTests() {
   assert.deepEqual(tryWasm, tryCli);
   assert.deepEqual(tryWasm.outcome, { status: 'dyn-err', err: 'unmodeled-host' });
 
-  const tryJsSync = SP.evalStaticProgramSync(tryComp.ir, undefined, tryComp.js);
+  const tryJsSync = await SP.evalStaticProgramAsync(tryComp.ir, undefined, tryComp.js);
   const tryJsAsync = await SP.evalStaticProgramAsync(tryComp.ir, { gasPerSlice: 5 }, tryComp.js);
   assert.equal(tryJsSync.outcome.status, 'val');
   assert.equal(tryJsSync.outcome.value.kind, 'num');
@@ -359,7 +359,7 @@ async function runImageTextSheetsDcicAndReactorTests() {
   assert.deepEqual(textWasm, textCli);
   assert.deepEqual(textWasm.outcome, { status: 'dyn-err', err: 'unmodeled-host' });
 
-  const textJsSync = SP.evalStaticProgramSync(textComp.ir, undefined, textComp.js);
+  const textJsSync = await SP.evalStaticProgramAsync(textComp.ir, undefined, textComp.js);
   const textJsAsync = await SP.evalStaticProgramAsync(textComp.ir, { gasPerSlice: 5 }, textComp.js);
   assert.deepEqual(textJsSync.outcome, { status: 'val', value: { kind: 'bool', val: true } });
   assert.equal(SP.outcomesMatch(textJsSync.outcome, textJsAsync.outcome), true);

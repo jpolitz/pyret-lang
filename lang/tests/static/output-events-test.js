@@ -118,12 +118,12 @@ async function runRuntimeTraceAndTopOutputsTests() {
     '{ to-repr(my-double); to-repr(img); to-repr(mat) }',
   ].join('\n');
   const reprComp = SP.compileStatic(reprSrc, { uri: 'repr-ux.arr' });
-  const reprSync = SP.evalStaticProgramSync(reprComp.ir, undefined, reprComp.js);
+  const reprDefault = await SP.evalStaticProgramAsync(reprComp.ir, undefined, reprComp.js);
   const reprGas1 = await SP.evalStaticProgramAsync(reprComp.ir, { gasPerSlice: 1 }, reprComp.js);
-  assert.equal(SP.outcomesMatch(reprSync.outcome, reprGas1.outcome), true);
-  assert.equal(reprSync.outcome.status, 'val');
+  assert.equal(SP.outcomesMatch(reprDefault.outcome, reprGas1.outcome), true);
+  assert.equal(reprDefault.outcome.status, 'val');
   assert.deepEqual(
-    reprSync.outcome.value.elems.map((e) => e.val),
+    reprDefault.outcome.value.elems.map((e) => e.val),
     ['<function:my-double>', '<image>', '[matrix(2, 2): 1, 2, 3, 4]']
   );
 

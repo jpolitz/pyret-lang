@@ -141,14 +141,20 @@ const reactorLibModule = definePyretModule({
     const sourceRegistry = new Map<number, RegisteredSourceInfo>();
     const sinkRegistry = new Map<number, RegisteredSinkInfo>();
 
-    let allocIdPyretFn: (() => PNumber) | null = null;
-    let mkSourceAdt: ((id: PNumber, name: PString, constr: PString, args: PList<unknown>) => unknown) | null = null;
-    let getSourceIdFn: ((src: unknown) => PNumber) | null = null;
-    let isSourcePredFn: ((val: unknown) => boolean) | null = null;
-    let mkSinkAdt: ((id: PNumber, name: PString, constr: PString, args: PList<unknown>) => unknown) | null = null;
-    let getSinkIdFn: ((snk: unknown) => PNumber) | null = null;
-    let isSinkPredFn: ((val: unknown) => boolean) | null = null;
+    let idBoxArr: any[] | null = null;
+    let sourceAdtId: number | null = null;
+    let sinkAdtId: number | null = null;
+    let reactorAdtId: number | null = null;
     let hooksInitialized = false;
+
+    function allocNextIdSync(): number {
+      if (idBoxArr && idBoxArr.length > 0) {
+        const cur = Math.trunc(rt.toFloat(idBoxArr[0]));
+        idBoxArr[0] = rt.int(cur + 1);
+        return cur;
+      }
+      return 100000 + nextSourceId++;
+    }
 
     let externalInteractionHandler: ((init: unknown, handlers: any, tracer: any, messageTracer: any) => unknown) | null = null;
 
@@ -163,9 +169,6 @@ const reactorLibModule = definePyretModule({
         send: (message: unknown) => {
           const items = rt.tuple([rt.tuple(['sent', 'reactors', message])]);
           const res = rt.rawRuntime.prims['spy-val']('spy-on', items);
-          if (res && res.$syncBounce === true && typeof rt.rawRuntime.driveSync === 'function') {
-            return Promise.resolve(rt.rawRuntime.driveSync(res));
-          }
           if (res && typeof res.then === 'function') {
             return res;
           }
@@ -299,15 +302,20 @@ const reactorLibModule = definePyretModule({
       if (typeof subscribe !== 'function') {
         throw new Error('makeEventSource: subscribe must be a function');
       }
-      if (!mkSourceAdt) {
+      if (sourceAdtId === null) {
         throw new Error('reactors module ADT hooks not initialized');
       }
-      const id = allocIdPyretFn ? Math.trunc(rt.toFloat(wrapFnWithApp(allocIdPyretFn)())) : (100000 + nextSourceId++);
+      const id = allocNextIdSync();
       const decode = makeHostPayloadDecoder(name, shownAs?.type, shownAs?.validate);
       sourceRegistry.set(id, { id, name, subscribe, decode });
       const constr = shownAs && typeof shownAs.constr === 'string' ? shownAs.constr : 'event-source';
       const argsArr = shownAs && Array.isArray(shownAs.args) ? shownAs.args.map(normalizeLegacyPayloads) : [name];
-      return wrapFnWithApp(mkSourceAdt)(rt.int(id), name, constr, rt.list(argsArr), decode);
+      return rt.rawRuntime.mkAdt(
+        sourceAdtId,
+        0,
+        [rt.int(id), name, constr, rt.list(argsArr), rt.rawArray([rt.none()]), decode],
+        rt.rawRuntime.adts
+      );
     }
 
     function makeTypedEventSourceInternal<E>(
@@ -325,7 +333,7 @@ const reactorLibModule = definePyretModule({
     }
 
     function isEventSourceInternal(v: unknown): boolean {
-      return Boolean(isSourcePredFn && wrapFnWithApp(isSourcePredFn)(v));
+      return sourceAdtId !== null && rt.isAdt(v) && (v as any).$adt === sourceAdtId;
     }
 
     function registerEveryIfNeeded(id: number, v: any): RegisteredSourceInfo | undefined {
@@ -359,11 +367,11 @@ const reactorLibModule = definePyretModule({
     }
 
     function getSourceInfoInternal(v: unknown): RegisteredSourceInfo {
-      if (isSourcePredFn && getSourceIdFn) {
+      if (sourceAdtId !== null) {
         if (!isEventSourceInternal(v)) {
           rt.raise('Expected EventSource');
         }
-        const id = Math.trunc(rt.toFloat(wrapFnWithApp(getSourceIdFn)(v)));
+        const id = Math.trunc(rt.toFloat((v as any).fields[0]));
         const info = sourceRegistry.get(id) ?? registerEveryIfNeeded(id, v);
         if (!info) {
           rt.raise('Unknown EventSource');
@@ -389,26 +397,32 @@ const reactorLibModule = definePyretModule({
       if (typeof open !== 'function') {
         throw new Error('makeEventSink: open must be a function');
       }
-      if (!mkSinkAdt) {
+      if (sinkAdtId === null) {
         throw new Error('reactors module ADT hooks not initialized');
       }
-      const id = allocIdPyretFn ? Math.trunc(rt.toFloat(wrapFnWithApp(allocIdPyretFn)())) : (100000 + nextSinkId++);
+      const id = allocNextIdSync();
       sinkRegistry.set(id, { id, name, open });
       const constr = shownAs && typeof shownAs.constr === 'string' ? shownAs.constr : 'event-sink';
       const argsArr = shownAs && Array.isArray(shownAs.args) ? shownAs.args.map(normalizeLegacyPayloads) : [name];
-      return wrapFnWithApp(mkSinkAdt)(rt.int(id), name, constr, rt.list(argsArr));
+      return rt.rawRuntime.mkAdt(
+        sinkAdtId,
+        0,
+        [rt.int(id), name, constr, rt.list(argsArr), rt.rawArray([])],
+        rt.rawRuntime.adts
+      );
     }
 
     function isEventSinkInternal(v: unknown): boolean {
-      return Boolean(isSinkPredFn && wrapFnWithApp(isSinkPredFn)(v));
+      return sinkAdtId !== null && rt.isAdt(v) && (v as any).$adt === sinkAdtId;
     }
 
     function getSinkInfoInternal(v: unknown): RegisteredSinkInfo {
-      if (isSinkPredFn && getSinkIdFn) {
+      if (sinkAdtId !== null) {
         if (!isEventSinkInternal(v)) {
           rt.raise('Expected EventSink');
         }
-        const id = Math.trunc(rt.toFloat(wrapFnWithApp(getSinkIdFn)(v)));
+        const va = v as any;
+        const id = va.$singleton ? 0 : Math.trunc(rt.toFloat(va.fields[0]));
         const info = sinkRegistry.get(id);
         if (!info) {
           rt.raise('Unknown EventSink');
@@ -501,22 +515,7 @@ const reactorLibModule = definePyretModule({
     function wrapFnWithApp(fn: any): any {
       if (typeof fn === 'function') {
         const wrapped: any = function(...callArgs: any[]) {
-          const rawRt = rt.rawRuntime;
-          const prevAsync = rawRt ? rawRt.inAsyncRun : false;
-          const prevDepth = rawRt ? rawRt.depth : 0;
-          if (rawRt) rawRt.inAsyncRun = false;
-          try {
-            let out = fn(...callArgs);
-            if (out && out.$syncBounce === true && rawRt && typeof rawRt.driveSync === 'function') {
-              out = rawRt.driveSync(out);
-            }
-            return out;
-          } finally {
-            if (rawRt) {
-              rawRt.inAsyncRun = prevAsync;
-              rawRt.depth = prevDepth;
-            }
-          }
+          return fn(...callArgs);
         };
         wrapped.app = wrapped;
         return wrapped;
@@ -551,19 +550,20 @@ const reactorLibModule = definePyretModule({
         if (!hooksInitialized && rt.isRecord(hooksRec)) {
           hooksInitialized = true;
           const d = hooksRec.dict as Record<string, any>;
-          allocIdPyretFn = d['alloc-id'] || null;
-          mkSourceAdt = d['mk-source'] || null;
-          getSourceIdFn = d['source-id'] || null;
-          isSourcePredFn = d['is-source'] || null;
-          mkSinkAdt = d['mk-sink'] || null;
-          getSinkIdFn = d['sink-id'] || null;
-          isSinkPredFn = d['is-sink'] || null;
+          idBoxArr = rt.isRawArray(d['id-box']) ? d['id-box'].arr : null;
+          sourceAdtId = rt.isAdt(d['sample-source']) ? (d['sample-source'] as any).$adt : null;
+          sinkAdtId = rt.isAdt(d['sample-sink']) ? (d['sample-sink'] as any).$adt : null;
+          reactorAdtId = rt.isAdt(d['sample-reactor']) ? (d['sample-reactor'] as any).$adt : null;
           if (
             typeof rt.rawRuntime.registerAdtLegacyMethods === 'function' &&
-            typeof d['is-reactor'] === 'function' &&
+            reactorAdtId !== null &&
             rt.isRecord(d.methods)
           ) {
-            rt.rawRuntime.registerAdtLegacyMethods(wrapFnWithApp(d['is-reactor']), d.methods.dict);
+            const rAdt = reactorAdtId;
+            rt.rawRuntime.registerAdtLegacyMethods(
+              (v: unknown) => rt.isAdt(v) && (v as any).$adt === rAdt,
+              d.methods.dict
+            );
           }
         }
         return internalApi;
@@ -578,7 +578,7 @@ const reactorLibModule = definePyretModule({
         bindingSpecsList: PList<PTuple<[PString, H, unknown, unknown, unknown]>>,
         isTracing: PBoolean,
         curTraceLenVal: PNumber
-      ): PTuple<[W, PList<W>, PList<PTuple<[PNumber, H, unknown]>>]> => {
+      ): Awaitable<PTuple<[W, PList<W>, PList<PTuple<[PNumber, H, unknown]>>]>> => {
         const ext = externalInteractionHandler;
         if (!ext) {
           rt.raise('No interaction set up');
@@ -634,9 +634,11 @@ const reactorLibModule = definePyretModule({
             thisInteractMessages.push(rt.tuple([rt.int(tick), binding.value as H, message]));
           };
         }
-        const finalVal = ext!(initVal, handlersDict, tracer, messageTracer) as W;
-        thisInteractTrace.shift();
-        return rt.tuple([finalVal, rt.list(thisInteractTrace), rt.list(thisInteractMessages)]);
+        const finalVal = ext!(initVal, handlersDict, tracer, messageTracer) as Awaitable<W>;
+        return rt.then(finalVal, (resolvedFinal) => {
+          thisInteractTrace.shift();
+          return rt.tuple([resolvedFinal, rt.list(thisInteractTrace), rt.list(thisInteractMessages)]);
+        });
       },
 
       'reactor-open': (title: PString, initView: unknown, bindingSpecsList: unknown): PNumber => {

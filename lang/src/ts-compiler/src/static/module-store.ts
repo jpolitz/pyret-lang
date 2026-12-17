@@ -49,7 +49,7 @@ import {
   VariantDecl,
 } from './ir';
 
-const MODULE_STORE_FORMAT = 'sp-modstore-v4';
+const MODULE_STORE_FORMAT = 'sp-modstore-v5';
 
 export interface ModuleStoreStats {
   hdrHits: number;
@@ -3082,7 +3082,8 @@ function computeModuleJsKey(
   session: StaticModuleSession,
   cm: SessionCachedModule,
   noGas: boolean,
-  accFlatGvars: ReadonlyMap<number, number>
+  accFlatGvars: ReadonlyMap<number, number>,
+  tierKey: string = ''
 ): string | undefined {
   const modKey = (cm as any).storeModKey as string | undefined;
   if (!modKey) return undefined;
@@ -3098,7 +3099,8 @@ function computeModuleJsKey(
     const flatArity = accFlatGvars.get(targetDefIdx);
     flatSig.push([originKey, sym, flatArity !== undefined ? flatArity : -1]);
   }
-  return sha256Hex(`${MODULE_STORE_FORMAT}|js|${modKey}|${noGas ? 1 : 0}|${JSON.stringify(flatSig)}`).slice(0, 32);
+  const tierSuffix = tierKey ? `|tiers:${tierKey}` : '';
+  return sha256Hex(`${MODULE_STORE_FORMAT}|js|${modKey}|${noGas ? 1 : 0}${tierSuffix}|${JSON.stringify(flatSig)}`).slice(0, 32);
 }
 
 export function tryLoadModuleJsFromStore(
@@ -3108,9 +3110,10 @@ export function tryLoadModuleJsFromStore(
   noGas: boolean,
   accFlatGvars: Map<number, number>,
   compileFactory: (code: string, name: string, meta: JsUnitLinkMeta) => (rt: any, link?: any) => any,
-  stats?: ModuleStoreStats
+  stats?: ModuleStoreStats,
+  tierKey: string = ''
 ): boolean {
-  const jsKey = computeModuleJsKey(session, cm, noGas, accFlatGvars);
+  const jsKey = computeModuleJsKey(session, cm, noGas, accFlatGvars, tierKey);
   if (!jsKey) return false;
   const prefix = sanitizeModuleFilePrefix(cm.key);
   const rawMeta = store.readText(`${prefix}-${jsKey}.jsmeta.json`);
@@ -3148,6 +3151,7 @@ export function tryLoadModuleJsFromStore(
     cm.jsFactory = compileFactory(rawJs, cm.unit.name, linkMeta);
     cm.flatEntries = rebasedFlats;
     cm.jsNoGas = noGas;
+    cm.jsTierKey = tierKey;
     if (stats) stats.jsHits++;
     return true;
   } catch (_e) {
@@ -3162,9 +3166,10 @@ export function saveModuleJsToStore(
   cm: SessionCachedModule,
   noGas: boolean,
   accFlatGvars: ReadonlyMap<number, number>,
-  stats?: ModuleStoreStats
+  stats?: ModuleStoreStats,
+  tierKey: string = ''
 ): void {
-  const jsKey = computeModuleJsKey(session, cm, noGas, accFlatGvars);
+  const jsKey = computeModuleJsKey(session, cm, noGas, accFlatGvars, tierKey);
   if (!jsKey || !cm.jsCode || !cm.jsLinkMeta || !cm.flatEntries) return;
   const { symbols } = ensureModuleSymbolsAndHash(session, cm);
   const enc = new RelEncoder(session, cm, symbols, false);
@@ -3312,7 +3317,8 @@ function computeLeafJsKey(
   session: StaticModuleSession,
   leafUnit: CoreModuleUnit,
   noGas: boolean,
-  accFlatGvars: ReadonlyMap<number, number>
+  accFlatGvars: ReadonlyMap<number, number>,
+  tierKey: string = ''
 ): string | undefined {
   const leafKey = (leafUnit as any).__leafStoreKey as string | undefined;
   const extDefs = (leafUnit as any).__leafUsedExternalDefs as readonly (readonly [string, string])[] | undefined;
@@ -3328,7 +3334,8 @@ function computeLeafJsKey(
     const flatArity = accFlatGvars.get(targetDefIdx);
     flatSig.push([originKey, sym, flatArity !== undefined ? flatArity : -1]);
   }
-  return sha256Hex(`${MODULE_STORE_FORMAT}|leafjs|${leafKey}|${noGas ? 1 : 0}|${JSON.stringify(flatSig)}`).slice(0, 32);
+  const tierSuffix = tierKey ? `|tiers:${tierKey}` : '';
+  return sha256Hex(`${MODULE_STORE_FORMAT}|leafjs|${leafKey}|${noGas ? 1 : 0}${tierSuffix}|${JSON.stringify(flatSig)}`).slice(0, 32);
 }
 
 export function tryLoadLeafJsFromStore(
@@ -3336,9 +3343,10 @@ export function tryLoadLeafJsFromStore(
   session: StaticModuleSession,
   leafUnit: CoreModuleUnit,
   noGas: boolean,
-  accFlatGvars: ReadonlyMap<number, number>
+  accFlatGvars: ReadonlyMap<number, number>,
+  tierKey: string = ''
 ): { readonly code: string; readonly meta: JsUnitLinkMeta } | undefined {
-  const jsKey = computeLeafJsKey(session, leafUnit, noGas, accFlatGvars);
+  const jsKey = computeLeafJsKey(session, leafUnit, noGas, accFlatGvars, tierKey);
   if (!jsKey) return undefined;
   const prefix = leafArtifactPrefix(leafUnit.name);
   const rawMeta = store.readText(`${prefix}-${jsKey}.jsmeta.json`);
@@ -3372,9 +3380,10 @@ export function saveLeafJsToStore(
   noGas: boolean,
   accFlatGvars: ReadonlyMap<number, number>,
   code: string,
-  meta: JsUnitLinkMeta
+  meta: JsUnitLinkMeta,
+  tierKey: string = ''
 ): void {
-  const jsKey = computeLeafJsKey(session, leafUnit, noGas, accFlatGvars);
+  const jsKey = computeLeafJsKey(session, leafUnit, noGas, accFlatGvars, tierKey);
   if (!jsKey) return;
   const dummySelf = makeDummySelfModuleForLeaf(leafUnit.name, leafUnit);
   const enc = new RelEncoder(session, dummySelf, EMPTY_OWN_SYMBOLS, false);

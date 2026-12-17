@@ -1759,6 +1759,7 @@ export interface SessionCachedModule {
   jsLinkMeta?: any;
   flatEntries?: readonly [number, number][];
   jsNoGas?: boolean;
+  jsTierKey?: string;
   wasmRegistered: boolean;
 }
 

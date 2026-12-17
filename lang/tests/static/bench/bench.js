@@ -61,9 +61,9 @@ const BENCHMARKS = {
     const src = boidsSource(opts);
     return sample(opts, () => SP.compileStatic(src, { uri: 'boids.arr' }));
   },
-  'boids-run-sync': async (opts) => {
-    const compiled = SP.compileStatic(boidsSource(opts), { uri: 'boids.arr' });
-    return sample(opts, () => expectOk('boids-run-sync', SP.evalStaticProgramSync(compiled.ir), 1));
+  'boids-run-nogas': async (opts) => {
+    const compiled = SP.compileStatic(boidsSource(opts), { uri: 'boids.arr', noGas: true });
+    return sample(opts, async () => expectOk('boids-run-nogas', await SP.evalStaticProgramAsync(compiled.ir), 1));
   },
   'boids-run-async': async (opts) => {
     const compiled = SP.compileStatic(boidsSource(opts), { uri: 'boids.arr' });

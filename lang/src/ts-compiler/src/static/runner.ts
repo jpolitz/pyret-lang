@@ -1,15 +1,18 @@
 import * as RED from '../render-error-display';
 import { jsnums } from '../interop/js-numbers';
 import {
+  CodegenOptions,
   compileModuleUnitToJS,
   compileModuleUnitWithMeta,
   compileProgramFactory,
   compileProgramToJS,
   compileStandaloneDAGBundleJs,
+  DisableableTier,
   instantiateLinkedFactories,
   instantiateProgram,
   JsModuleLinkInput,
   JsUnitLinkMeta,
+  normalizeDisabledTiersKey,
 } from './codegen';
 import {
   elaborateSourceWithMeta,
@@ -41,6 +44,7 @@ import {
   tryLoadModuleJsFromStore,
 } from './module-store';
 import { formatSurfaceTy } from './types';
+import { compileVmProgramFactory, instantiateVmDAG } from './vm';
 import { encodeCheckDagRequest } from './wire';
 
 let cachedRuntimeMod: any = undefined;
@@ -213,6 +217,7 @@ export interface CompileStaticOptions extends InferOptions {
   readonly compiledCache?: string;
   readonly filePath?: string;
   readonly noGas?: boolean;
+  readonly disabledTiers?: readonly DisableableTier[];
 }
 
 export interface CompileStaticResult {
@@ -366,14 +371,22 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
   const jsModules: string[] = [];
   const jsModuleMetas: JsUnitLinkMeta[] = [];
   const jsModuleFactories: ((rt: any, link?: JsModuleLinkInput) => any)[] = [];
-  const cgOpts = noGas ? { noGas: true } : undefined;
+  const tierKey = normalizeDisabledTiersKey(opts?.disabledTiers);
+  const cgOpts: CodegenOptions | undefined =
+    noGas || tierKey
+      ? {
+          ...(noGas ? { noGas: true } : {}),
+          ...(tierKey ? { disabledTiers: opts?.disabledTiers } : {}),
+        }
+      : undefined;
   for (const cm of session.modules) {
     if (
       cm.jsCode === undefined ||
       cm.jsFactory === undefined ||
       cm.jsLinkMeta === undefined ||
       cm.flatEntries === undefined ||
-      Boolean(cm.jsNoGas) !== noGas
+      Boolean(cm.jsNoGas) !== noGas ||
+      (cm.jsTierKey ?? '') !== tierKey
     ) {
       const loadedJs =
         activeStore !== undefined &&
@@ -384,7 +397,8 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
           noGas,
           accFlatGvars,
           compileProgramFactory,
-          opts?.storeStats
+          opts?.storeStats,
+          tierKey
         );
       if (!loadedJs) {
         const prevSize = accFlatGvars.size;
@@ -393,6 +407,7 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
         cm.jsLinkMeta = compiledUnit.meta;
         cm.jsFactory = compileProgramFactory(cm.jsCode, cm.unit.name, compiledUnit.meta);
         cm.jsNoGas = noGas;
+        cm.jsTierKey = tierKey;
         if (accFlatGvars.size > prevSize) {
           const added: [number, number][] = [];
           for (const [k, v] of accFlatGvars) {
@@ -403,7 +418,7 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
           cm.flatEntries = [];
         }
         if (activeStore !== undefined) {
-          saveModuleJsToStore(activeStore, session, cm, noGas, accFlatGvars, opts?.storeStats);
+          saveModuleJsToStore(activeStore, session, cm, noGas, accFlatGvars, opts?.storeStats, tierKey);
         }
       }
     } else {
@@ -418,12 +433,12 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
   }
   let leafCompiled =
     activeStore !== undefined
-      ? tryLoadLeafJsFromStore(activeStore, session, dag.leaf, noGas, accFlatGvars)
+      ? tryLoadLeafJsFromStore(activeStore, session, dag.leaf, noGas, accFlatGvars, tierKey)
       : undefined;
   if (leafCompiled === undefined) {
     leafCompiled = compileModuleUnitWithMeta(dag.leaf, accAdts, accFlatGvars, cgOpts);
     if (activeStore !== undefined) {
-      saveLeafJsToStore(activeStore, session, dag.leaf, noGas, accFlatGvars, leafCompiled.code, leafCompiled.meta);
+      saveLeafJsToStore(activeStore, session, dag.leaf, noGas, accFlatGvars, leafCompiled.code, leafCompiled.meta, tierKey);
     }
   }
   const leafJs = leafCompiled.code;
@@ -572,84 +587,16 @@ function instantiateIrOrJs(ir: CoreProgram | CoreModuleDAG | LegacyCompatIr, rt:
   return instantiateProgram(compileProgramToJS(ir), rt);
 }
 
-export function evalStaticProgramSync(
-  ir: CoreProgram | CoreModuleDAG | LegacyCompatIr,
-  opts?: EvalRuntimeOptions,
-  precompiledJs?: string
-): EvalProgramResult {
-  let capturedStdout = '';
-  const outFn = (s: string): void => {
-    capturedStdout += s;
-    if (opts?.stdout) opts.stdout(s);
-  };
-  const rt = opts?.runtime ?? createRuntime({
-    ...opts,
-    stdout: outFn,
-    maxDepth: opts?.maxDepth,
-    initialGas: opts?.initialGas,
-  });
-  if (opts?.runtime) {
-    rt.setStdout(outFn);
+function instantiateIrWithVm(ir: CoreProgram | CoreModuleDAG | LegacyCompatIr, rt: any): any {
+  if ('leaf' in ir && 'modules' in ir) {
+    return instantiateVmDAG(ir, rt);
   }
-  const schedObj = resolvePauseScheduleObj(opts);
-  const entry = instantiateIrOrJs(ir, rt, precompiledJs);
-  try {
-    const rawValue = rt.runSync(entry, {
-      initialGas: opts?.initialGas,
-      shouldStop: opts?.shouldStop,
-      pauseSchedule: schedObj,
-    });
-    const canonical = rt.toCanonicalValue(rawValue);
-    const checkResults = extractCheckResultsFromRuntime(rt, opts?.checksFormat);
-    const exitCode = checkResults && checkResults.failed > 0 ? 1 : 0;
-    return {
-      outcome: { status: 'val', value: canonical },
-      rawValue,
-      stdout: capturedStdout,
-      checkResults,
-      exitCode,
-    };
-  } catch (err: any) {
-    const checkResults = extractCheckResultsFromRuntime(rt, opts?.checksFormat);
-    if (err && err.isExit === true) {
-      const code = typeof err.exitCode === 'number' ? err.exitCode : 0;
-      const exitMsg = err.quietExit
-        ? undefined
-        : code === 0
-          ? 'Exited successfully with exit code 0'
-          : `Exited with exit code ${code}`;
-      return {
-        outcome: { status: 'val', value: { kind: 'nothing' } },
-        stdout: capturedStdout,
-        checkResults,
-        exitCode: code,
-        errorMessage: exitMsg,
-      };
-    }
-    if (err && typeof err.tag === 'string' && ALLOWED_DYN_ERRS.has(err.tag)) {
-      return {
-        outcome: { status: 'dyn-err', err: err.tag as DynErrTag },
-        stdout: capturedStdout,
-        checkResults,
-        exitCode: 1,
-        errorMessage: err.message ? String(err.message) : err.tag,
-      };
-    }
-    throw err;
-  }
+  return compileVmProgramFactory(ir)(rt);
 }
 
-export function runCompiledStaticSync(
-  compiled: CompileStaticResult,
+export async function evalStaticProgramVmAsync(
+  ir: CoreProgram | CoreModuleDAG | LegacyCompatIr,
   opts?: EvalRuntimeOptions
-): EvalProgramResult {
-  return evalStaticProgramSync(compiled.ir, opts);
-}
-
-export async function evalStaticProgramAsync(
-  ir: CoreProgram | CoreModuleDAG | LegacyCompatIr,
-  opts?: EvalRuntimeOptions,
-  precompiledJs?: string
 ): Promise<EvalProgramResult> {
   let capturedStdout = '';
   const outFn = (s: string): void => {
@@ -666,20 +613,11 @@ export async function evalStaticProgramAsync(
     rt.setStdout(outFn);
   }
   const schedObj = resolvePauseScheduleObj(opts);
-  const attachedFactories = ir && (ir as any).__factories;
-  if (Array.isArray(attachedFactories)) {
-    const pendingBlobs: Promise<void>[] = [];
-    for (const f of attachedFactories) {
-      if (f && f.$blobReady) pendingBlobs.push(f.$blobReady);
-    }
-    if (pendingBlobs.length > 0) {
-      await Promise.all(pendingBlobs);
-    }
-  }
-  const entry = instantiateIrOrJs(ir, rt, precompiledJs);
+  const entry = instantiateIrWithVm(ir, rt);
   try {
     const rawValue = await rt.runAsync(entry, {
       gasPerSlice: opts?.gasPerSlice,
+      maxDepth: opts?.maxDepth,
       onYield: opts?.onYield,
       shouldStop: opts?.shouldStop,
       pauseSchedule: schedObj,
@@ -724,13 +662,97 @@ export async function evalStaticProgramAsync(
   }
 }
 
-export function evalStaticStringSync(src: string, opts?: EvalStaticOptions): EvalStaticResult {
+export async function evalStaticStringVm(src: string, opts?: EvalStaticOptions): Promise<EvalStaticResult> {
+  if (!opts?.skipLeanCheck && !getLoadedLeanWasm()) {
+    try {
+      await initLeanWasm();
+    } catch (_e) {}
+  }
   const compiled = compileStatic(src, opts);
-  const res = evalStaticProgramSync(compiled.ir, opts);
+  const res = await evalStaticProgramVmAsync(compiled.dag, opts);
   return {
     ...compiled,
     ...res,
   };
+}
+
+export async function evalStaticProgramAsync(
+  ir: CoreProgram | CoreModuleDAG | LegacyCompatIr,
+  opts?: EvalRuntimeOptions,
+  precompiledJs?: string
+): Promise<EvalProgramResult> {
+  let capturedStdout = '';
+  const outFn = (s: string): void => {
+    capturedStdout += s;
+    if (opts?.stdout) opts.stdout(s);
+  };
+  const rt = opts?.runtime ?? createRuntime({
+    ...opts,
+    stdout: outFn,
+    maxDepth: opts?.maxDepth,
+    initialGas: opts?.initialGas,
+  });
+  if (opts?.runtime) {
+    rt.setStdout(outFn);
+  }
+  const schedObj = resolvePauseScheduleObj(opts);
+  const attachedFactories = ir && (ir as any).__factories;
+  if (Array.isArray(attachedFactories)) {
+    const pendingBlobs: Promise<void>[] = [];
+    for (const f of attachedFactories) {
+      if (f && f.$blobReady) pendingBlobs.push(f.$blobReady);
+    }
+    if (pendingBlobs.length > 0) {
+      await Promise.all(pendingBlobs);
+    }
+  }
+  const entry = instantiateIrOrJs(ir, rt, precompiledJs);
+  try {
+    const rawValue = await rt.runAsync(entry, {
+      gasPerSlice: opts?.gasPerSlice,
+      maxDepth: opts?.maxDepth,
+      onYield: opts?.onYield,
+      shouldStop: opts?.shouldStop,
+      pauseSchedule: schedObj,
+    });
+    const canonical = rt.toCanonicalValue(rawValue);
+    const checkResults = extractCheckResultsFromRuntime(rt, opts?.checksFormat);
+    const exitCode = checkResults && checkResults.failed > 0 ? 1 : 0;
+    return {
+      outcome: { status: 'val', value: canonical },
+      rawValue,
+      stdout: capturedStdout,
+      checkResults,
+      exitCode,
+    };
+  } catch (err: any) {
+    const checkResults = extractCheckResultsFromRuntime(rt, opts?.checksFormat);
+    if (err && err.isExit === true) {
+      const code = typeof err.exitCode === 'number' ? err.exitCode : 0;
+      const exitMsg = err.quietExit
+        ? undefined
+        : code === 0
+          ? 'Exited successfully with exit code 0'
+          : `Exited with exit code ${code}`;
+      return {
+        outcome: { status: 'val', value: { kind: 'nothing' } },
+        stdout: capturedStdout,
+        checkResults,
+        exitCode: code,
+        errorMessage: exitMsg,
+      };
+    }
+    if (err && typeof err.tag === 'string' && ALLOWED_DYN_ERRS.has(err.tag)) {
+      return {
+        outcome: { status: 'dyn-err', err: err.tag as DynErrTag },
+        stdout: capturedStdout,
+        checkResults,
+        exitCode: 1,
+        errorMessage: err.message ? String(err.message) : err.tag,
+      };
+    }
+    throw err;
+  }
 }
 
 export async function evalStaticString(src: string, opts?: EvalStaticOptions): Promise<EvalStaticResult> {
@@ -740,15 +762,7 @@ export async function evalStaticString(src: string, opts?: EvalStaticOptions): P
     } catch (_e) {}
   }
   const compiled = compileStatic(src, opts);
-  const useAsync =
-    opts?.async === true ||
-    opts?.gasPerSlice !== undefined ||
-    opts?.onYield !== undefined ||
-    opts?.pauseSchedule !== undefined ||
-    opts?.pauseScheduleObj !== undefined;
-  const res = useAsync
-    ? await evalStaticProgramAsync(compiled.ir, opts)
-    : evalStaticProgramSync(compiled.ir, opts);
+  const res = await evalStaticProgramAsync(compiled.ir, opts);
   return {
     ...compiled,
     ...res,
@@ -1042,8 +1056,8 @@ export interface StaticReplResult {
 }
 
 export interface StaticReplSession {
-  restart(defsSrc: string, turnOpts?: EvalStaticOptions): StaticReplResult;
-  runInteraction(interSrc: string, turnOpts?: EvalStaticOptions): StaticReplResult;
+  restart(defsSrc: string, turnOpts?: EvalStaticOptions): Promise<StaticReplResult>;
+  runInteraction(interSrc: string, turnOpts?: EvalStaticOptions): Promise<StaticReplResult>;
   getRuntime(): any;
 }
 
@@ -1064,7 +1078,7 @@ export function createStaticRepl(baseOpts?: EvalStaticOptions): StaticReplSessio
   let accFlatGvars = new Map<number, number>();
   let replPlacedInstances: { readonly inst: any; readonly meta: JsUnitLinkMeta }[] = [];
 
-  function executeTurn(src: string, isRestart: boolean, turnOpts?: EvalStaticOptions): StaticReplResult {
+  async function executeTurn(src: string, isRestart: boolean, turnOpts?: EvalStaticOptions): Promise<StaticReplResult> {
     const effOpts: EvalStaticOptions = { ...baseOpts, ...turnOpts };
     if (isRestart) {
       session = new StaticModuleSession();
@@ -1164,8 +1178,9 @@ export function createStaticRepl(baseOpts?: EvalStaticOptions): StaticReplSessio
     }
     const schedObj = resolvePauseScheduleObj(effOpts);
     try {
-      const rawValue = rt.runSync(entries, {
-        initialGas: effOpts.initialGas,
+      const rawValue = await rt.runAsync(entries, {
+        gasPerSlice: effOpts.gasPerSlice,
+        onYield: effOpts.onYield,
         shouldStop: effOpts.shouldStop,
         pauseSchedule: schedObj,
       });
@@ -1210,10 +1225,10 @@ export function createStaticRepl(baseOpts?: EvalStaticOptions): StaticReplSessio
   }
 
   return {
-    restart(defsSrc: string, turnOpts?: EvalStaticOptions): StaticReplResult {
+    restart(defsSrc: string, turnOpts?: EvalStaticOptions): Promise<StaticReplResult> {
       return executeTurn(defsSrc, true, turnOpts);
     },
-    runInteraction(interSrc: string, turnOpts?: EvalStaticOptions): StaticReplResult {
+    runInteraction(interSrc: string, turnOpts?: EvalStaticOptions): Promise<StaticReplResult> {
       return executeTurn(interSrc, false, turnOpts);
     },
     getRuntime(): any {
