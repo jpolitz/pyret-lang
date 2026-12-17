@@ -22,7 +22,7 @@ import {
   mkStrLitAsStr,
   shiftIExprBvars,
 } from './infer-types';
-import { constrainSub } from './infer-unify';
+import { constrainSub, joinInferTypes } from './infer-unify';
 import {
   PrimName,
   tyBool,
@@ -206,6 +206,12 @@ export function formatCheckOpDisplay(op: A.CheckOp, hasRefinement: boolean): str
   return 'is';
 }
 
+export interface PreboundCheckArgs {
+  readonly left?: { readonly ir: IExpr; readonly ty: ITy };
+  readonly right?: { readonly ir: IExpr; readonly ty: ITy };
+  readonly ref?: { readonly ir: IExpr; readonly ty: ITy };
+}
+
 export function buildCheckOutcomeIExpr(st: InferContext, 
   op: A.CheckOp,
   refinement: A.Expr | undefined,
@@ -214,7 +220,8 @@ export function buildCheckOutcomeIExpr(st: InferContext,
   loc: Loc,
   ctx: readonly LocalEntry[],
   scope: ScopeEnv,
-  level: number
+  level: number,
+  prebound?: PreboundCheckArgs
 ): IExpr {
   const outElemTys = [ityBool, ityStr, ityStr, ityTop, ityTop];
   const outTupleTy = ityTuple(outElemTys);
@@ -281,8 +288,14 @@ export function buildCheckOutcomeIExpr(st: InferContext,
 
   if (A.isSOpRaises(op) || A.isSOpRaisesOther(op)) {
     const isOther = A.isSOpRaisesOther(op);
-    const { iexpr: rIr, ty: rTy } = inferExpr(st, rightAst!, ctx, scope, level, ityStr);
-    constrainSub(st, rTy, ityStr, rightAst!.l);
+    let rIr: IExpr;
+    if (prebound?.right !== undefined) {
+      rIr = prebound.right.ir;
+    } else {
+      const rInf = inferExpr(st, rightAst!, ctx, scope, level, ityStr);
+      constrainSub(st, rInf.ty, ityStr, rightAst!.l);
+      rIr = rInf.iexpr;
+    }
     const snapUV = st.allUVars.length;
     const snapKUV = st.allKUVars.length;
     const snapRUV = st.allRUVars.length;
@@ -422,8 +435,14 @@ export function buildCheckOutcomeIExpr(st: InferContext,
   if (A.isSOpRaisesSatisfies(op) || A.isSOpRaisesViolates(op)) {
     const isViolates = A.isSOpRaisesViolates(op);
     const expPredTy = ityArrow([ityTop], ityBool);
-    const { iexpr: predIr, ty: predTy } = inferExpr(st, rightAst!, ctx, scope, level, expPredTy);
-    constrainSub(st, predTy, expPredTy, rightAst!.l);
+    let predIr: IExpr;
+    if (prebound?.right !== undefined) {
+      predIr = prebound.right.ir;
+    } else {
+      const pInf = inferExpr(st, rightAst!, ctx, scope, level, expPredTy);
+      constrainSub(st, pInf.ty, expPredTy, rightAst!.l);
+      predIr = pInf.iexpr;
+    }
     const { iexpr: sIr } = inferExpr(st, subjAst, ctx, scope, level);
 
     const errMod = st.compiledTroveModules.get('error') ?? compileTroveModule(st, 'error', loc);
@@ -505,10 +524,19 @@ export function buildCheckOutcomeIExpr(st: InferContext,
 
   if (A.isSOpSatisfies(op) || A.isSOpSatisfiesNot(op)) {
     const isViolates = A.isSOpSatisfiesNot(op);
-    const { iexpr: sIr, ty: sTy } = inferExpr(st, subjAst, ctx, scope, level);
+    const { iexpr: sIr, ty: sTy } =
+      prebound?.left !== undefined
+        ? { iexpr: prebound.left.ir, ty: prebound.left.ty }
+        : inferExpr(st, subjAst, ctx, scope, level);
     const expPredTy = ityArrow([sTy], ityBool);
-    const { iexpr: predIr, ty: predTy } = inferExpr(st, rightAst!, ctx, scope, level, expPredTy);
-    constrainSub(st, predTy, expPredTy, rightAst!.l);
+    let predIr: IExpr;
+    if (prebound?.right !== undefined) {
+      predIr = prebound.right.ir;
+    } else {
+      const pInf = inferExpr(st, rightAst!, ctx, scope, level, expPredTy);
+      constrainSub(st, pInf.ty, expPredTy, rightAst!.l);
+      predIr = pInf.iexpr;
+    }
     const bSubj: IExpr = { tag: 'ibvar', idx: 1, ty: sTy, loc };
     const bPred: IExpr = { tag: 'ibvar', idx: 0, ty: expPredTy, loc };
     const predCall: IExpr = {
@@ -569,25 +597,38 @@ export function buildCheckOutcomeIExpr(st: InferContext,
     if (t.tag === 'data') return t.args.some((a) => hasTopJoinHint(a.ty));
     return false;
   };
-  const { iexpr: lIr, ty: lTy } = inferExpr(st, subjAst, ctx, scope, level);
-  const { iexpr: rIr, ty: rTy } = inferExpr(st, 
-    rightAst!,
-    ctx,
-    scope,
-    level,
-    hasTopJoinHint(lTy) ? lTy : undefined
-  );
+  const { iexpr: lIr, ty: lTy } =
+    prebound?.left !== undefined
+      ? { iexpr: prebound.left.ir, ty: prebound.left.ty }
+      : inferExpr(st, subjAst, ctx, scope, level);
+  const { iexpr: rIr, ty: rTy } =
+    prebound?.right !== undefined
+      ? { iexpr: prebound.right.ir, ty: prebound.right.ty }
+      : inferExpr(
+          st,
+          rightAst!,
+          ctx,
+          scope,
+          level,
+          hasTopJoinHint(lTy) ? lTy : undefined
+        );
   const isNegated = A.isSOpIsNot(op) || A.isSOpIsNotRoughly(op) || A.isSOpIsNotOp(op);
-  const binOpTag = `bin:${formatCheckOpDisplay(op, refinement !== undefined)}`;
+  const binOpTag = `bin:${formatCheckOpDisplay(op, refinement !== undefined || prebound?.ref !== undefined)}`;
 
   let cmpBody: IExpr;
-  if (refinement !== undefined) {
+  if (refinement !== undefined || prebound?.ref !== undefined) {
     const expRefTy = ityArrow([lTy, rTy], ityBool);
-    const { iexpr: refIr, ty: refTy } = inferExpr(st, refinement, ctx, scope, level, expRefTy);
-    constrainSub(st, refTy, expRefTy, refinement.l);
-    const bL: IExpr = { tag: 'ibvar', idx: 2, ty: lTy, loc };
-    const bR: IExpr = { tag: 'ibvar', idx: 1, ty: rTy, loc };
-    const bRef: IExpr = { tag: 'ibvar', idx: 0, ty: expRefTy, loc };
+    let refIr: IExpr;
+    if (prebound?.ref !== undefined) {
+      refIr = prebound.ref.ir;
+    } else {
+      const refInf = inferExpr(st, refinement!, ctx, scope, level, expRefTy);
+      constrainSub(st, refInf.ty, expRefTy, refinement!.l);
+      refIr = refInf.iexpr;
+    }
+    const bRef: IExpr = { tag: 'ibvar', idx: 2, ty: expRefTy, loc };
+    const bL: IExpr = { tag: 'ibvar', idx: 1, ty: lTy, loc };
+    const bR: IExpr = { tag: 'ibvar', idx: 0, ty: rTy, loc };
     const callIr: IExpr = {
       tag: 'iapp',
       fn: bRef,
@@ -610,18 +651,19 @@ export function buildCheckOutcomeIExpr(st: InferContext,
     );
     const bLTop: IExpr = { tag: 'iascribe', expr: bL, targetTy: ityTop, loc };
     const bRTop: IExpr = { tag: 'iascribe', expr: bR, targetTy: ityTop, loc };
+    const refLoc = refinement ? refinement.l : loc;
     cmpBody = {
       tag: 'ilet',
-      ty: lTy,
-      val: lIr,
+      ty: expRefTy,
+      val: { tag: 'iascribe', expr: refIr, targetTy: expRefTy, loc: refLoc },
       body: {
         tag: 'ilet',
-        ty: rTy,
-        val: shiftIExprBvars(st, rIr, 1, 0),
+        ty: lTy,
+        val: shiftIExprBvars(st, lIr, 1, 0),
         body: {
           tag: 'ilet',
-          ty: expRefTy,
-          val: shiftIExprBvars(st, { tag: 'iascribe', expr: refIr, targetTy: expRefTy, loc: refinement.l }, 2, 0),
+          ty: rTy,
+          val: shiftIExprBvars(st, rIr, 2, 0),
           body: {
             tag: 'iif',
             cond: passCond,
@@ -749,29 +791,7 @@ export function inferCheckTestExpr(st: InferContext,
   const locStr = formatCheckLocFull(expr.l);
   const outElemTys = [ityBool, ityStr, ityStr, ityTop, ityTop];
   const outTupleTy = ityTuple(outElemTys);
-  const mainOutcome = buildCheckOutcomeIExpr(st, 
-    expr.op,
-    expr.refinement,
-    expr.left,
-    expr.right,
-    expr.l,
-    ctx,
-    scope,
-    level
-  );
-
-  let combinedOutcome = mainOutcome;
-  if (expr.cause !== undefined) {
-    const causeOutcome = buildCheckOutcomeIExpr(st, 
-      expr.op,
-      expr.refinement,
-      expr.cause,
-      expr.right,
-      expr.cause.l,
-      ctx,
-      scope,
-      level
-    );
+  const wrapBecausePair = (causeOutcome: IExpr, mainOutcome: IExpr): IExpr => {
     const bCause: IExpr = { tag: 'ibvar', idx: 0, ty: outTupleTy, loc: expr.l };
     const cPassed: IExpr = { tag: 'ituple_get', tup: bCause, tupTy: outTupleTy, idx: 0, elemTy: ityBool, loc: expr.l };
     const cMsg: IExpr = { tag: 'ituple_get', tup: bCause, tupTy: outTupleTy, idx: 1, elemTy: ityStr, loc: expr.l };
@@ -779,7 +799,7 @@ export function inferCheckTestExpr(st: InferContext,
     const cLeft: IExpr = { tag: 'ituple_get', tup: bCause, tupTy: outTupleTy, idx: 3, elemTy: ityTop, loc: expr.l };
     const cRight: IExpr = { tag: 'ituple_get', tup: bCause, tupTy: outTupleTy, idx: 4, elemTy: ityTop, loc: expr.l };
     const falseIr: IExpr = { tag: 'ilit', lit: { tag: 'bool', val: false }, ty: tyBool, loc: expr.l };
-    combinedOutcome = {
+    return {
       tag: 'ilet',
       ty: outTupleTy,
       val: causeOutcome,
@@ -804,6 +824,344 @@ export function inferCheckTestExpr(st: InferContext,
       },
       loc: expr.l,
     };
+  };
+
+  const mkUnexpectedOuterCatch = (loc: Loc): IExpr => {
+    const bTag: IExpr = { tag: 'ibvar', idx: 0, ty: ityStr, loc };
+    const bPayload: IExpr = { tag: 'ibvar', idx: 1, ty: ityTop, loc };
+    const falseIr: IExpr = { tag: 'ilit', lit: { tag: 'bool', val: false }, ty: tyBool, loc };
+    const nothingAsTop: IExpr = {
+      tag: 'iascribe',
+      expr: { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc },
+      targetTy: ityTop,
+      loc,
+    };
+    const msg = mkStrConcat(
+      [
+        mkStrLitAsStr('Test raised unexpected exception: ', loc),
+        { tag: 'iprim', prim: 'to-repr', paramTys: [tyTop], retTy: tyStr, args: [bPayload], loc },
+        mkStrLitAsStr(' (', loc),
+        bTag,
+        mkStrLitAsStr(')', loc),
+      ],
+      loc
+    );
+    return {
+      tag: 'ilam',
+      params: [ityStr, ityTop],
+      body: {
+        tag: 'ituple',
+        elems: [falseIr, msg, mkStrLitAsStr('exn', loc), bPayload, nothingAsTop],
+        elemTys: outElemTys,
+        loc,
+      },
+      retTy: outTupleTy,
+      loc,
+    };
+  };
+
+  let combinedOutcome: IExpr;
+  if (expr.cause === undefined) {
+    combinedOutcome = buildCheckOutcomeIExpr(
+      st,
+      expr.op,
+      expr.refinement,
+      expr.left,
+      expr.right,
+      expr.l,
+      ctx,
+      scope,
+      level
+    );
+  } else if (A.isSOpRaisesNot(expr.op)) {
+    const causeOut = buildCheckOutcomeIExpr(st, expr.op, undefined, expr.cause, undefined, expr.cause.l, ctx, scope, level);
+    const mainOut = buildCheckOutcomeIExpr(st, expr.op, undefined, expr.left, undefined, expr.l, ctx, scope, level);
+    combinedOutcome = wrapBecausePair(causeOut, mainOut);
+  } else if (A.isSOpRaises(expr.op) || A.isSOpRaisesOther(expr.op)) {
+    const rInf = inferExpr(st, expr.right!, ctx, scope, level, ityStr);
+    constrainSub(st, rInf.ty, ityStr, expr.right!.l);
+    const rSlotEntry: LocalEntry = { name: null, scheme: { binders: [], bodyTy: ityStr }, shadowedInFrame: false };
+    const innerCtx = [rSlotEntry, ...ctx];
+    const preR = { right: { ir: { tag: 'ibvar', idx: 0, ty: ityStr, loc: expr.right!.l } as IExpr, ty: ityStr } };
+    const causeOut = buildCheckOutcomeIExpr(st, expr.op, undefined, expr.cause, expr.right, expr.cause.l, innerCtx, scope, level, preR);
+    const mainOut = buildCheckOutcomeIExpr(st, expr.op, undefined, expr.left, expr.right, expr.l, innerCtx, scope, level, preR);
+    combinedOutcome = {
+      tag: 'itry_catch',
+      body: {
+        tag: 'ilet',
+        ty: ityStr,
+        val: { tag: 'iascribe', expr: rInf.iexpr, targetTy: ityStr, loc: expr.right!.l },
+        body: wrapBecausePair(causeOut, mainOut),
+        loc: expr.l,
+      },
+      handler: mkUnexpectedOuterCatch(expr.l),
+      resTy: outTupleTy,
+      loc: expr.l,
+    };
+  } else if (A.isSOpRaisesSatisfies(expr.op) || A.isSOpRaisesViolates(expr.op)) {
+    const expPredTy = ityArrow([ityTop], ityBool);
+    const pInf = inferExpr(st, expr.right!, ctx, scope, level, expPredTy);
+    constrainSub(st, pInf.ty, expPredTy, expr.right!.l);
+    const pSlotEntry: LocalEntry = { name: null, scheme: { binders: [], bodyTy: expPredTy }, shadowedInFrame: false };
+    const innerCtx = [pSlotEntry, ...ctx];
+    const preR = { right: { ir: { tag: 'ibvar', idx: 0, ty: expPredTy, loc: expr.right!.l } as IExpr, ty: expPredTy } };
+    const causeOut = buildCheckOutcomeIExpr(st, expr.op, undefined, expr.cause, expr.right, expr.cause.l, innerCtx, scope, level, preR);
+    const mainOut = buildCheckOutcomeIExpr(st, expr.op, undefined, expr.left, expr.right, expr.l, innerCtx, scope, level, preR);
+    combinedOutcome = {
+      tag: 'itry_catch',
+      body: {
+        tag: 'ilet',
+        ty: expPredTy,
+        val: { tag: 'iascribe', expr: pInf.iexpr, targetTy: expPredTy, loc: expr.right!.l },
+        body: wrapBecausePair(causeOut, mainOut),
+        loc: expr.l,
+      },
+      handler: mkUnexpectedOuterCatch(expr.l),
+      resTy: outTupleTy,
+      loc: expr.l,
+    };
+  } else if (A.isSOpSatisfies(expr.op) || A.isSOpSatisfiesNot(expr.op)) {
+    const { iexpr: lIr, ty: lTy } = inferExpr(st, expr.left, ctx, scope, level);
+    const { iexpr: cIr, ty: cTy } = inferExpr(st, expr.cause, ctx, scope, level);
+    const subjJoinTy = joinInferTypes(st, lTy, cTy, expr.l);
+    const expPredTy = ityArrow([subjJoinTy], ityBool);
+    const pInf = inferExpr(st, expr.right!, ctx, scope, level, expPredTy);
+    constrainSub(st, pInf.ty, expPredTy, expr.right!.l);
+
+    const bLAt2: IExpr = { tag: 'iascribe', expr: { tag: 'ibvar', idx: 1, ty: lTy, loc: expr.left.l }, targetTy: subjJoinTy, loc: expr.left.l };
+    const bPredAt2: IExpr = { tag: 'ibvar', idx: 0, ty: expPredTy, loc: expr.right!.l };
+    const bPredAt3: IExpr = { tag: 'ibvar', idx: 1, ty: expPredTy, loc: expr.right!.l };
+    const bCAt3: IExpr = { tag: 'iascribe', expr: { tag: 'ibvar', idx: 0, ty: cTy, loc: expr.cause.l }, targetTy: subjJoinTy, loc: expr.cause.l };
+
+    const causeCmp = buildCheckOutcomeIExpr(
+      st,
+      expr.op,
+      undefined,
+      expr.cause,
+      expr.right,
+      expr.cause.l,
+      ctx,
+      scope,
+      level,
+      {
+        left: { ir: bCAt3, ty: subjJoinTy },
+        right: { ir: bPredAt3, ty: expPredTy },
+      }
+    );
+    const causeOutAt2: IExpr = {
+      tag: 'itry_catch',
+      body: {
+        tag: 'ilet',
+        ty: cTy,
+        val: shiftIExprBvars(st, cIr, 2, 0),
+        body: causeCmp,
+        loc: expr.cause.l,
+      },
+      handler: mkUnexpectedOuterCatch(expr.cause.l),
+      resTy: outTupleTy,
+      loc: expr.cause.l,
+    };
+    const mainOutAt2 = buildCheckOutcomeIExpr(
+      st,
+      expr.op,
+      undefined,
+      expr.left,
+      expr.right,
+      expr.l,
+      ctx,
+      scope,
+      level,
+      {
+        left: { ir: bLAt2, ty: subjJoinTy },
+        right: { ir: bPredAt2, ty: expPredTy },
+      }
+    );
+    combinedOutcome = {
+      tag: 'itry_catch',
+      body: {
+        tag: 'ilet',
+        ty: lTy,
+        val: lIr,
+        body: {
+          tag: 'ilet',
+          ty: expPredTy,
+          val: shiftIExprBvars(st, { tag: 'iascribe', expr: pInf.iexpr, targetTy: expPredTy, loc: expr.right!.l }, 1, 0),
+          body: wrapBecausePair(causeOutAt2, mainOutAt2),
+          loc: expr.l,
+        },
+        loc: expr.l,
+      },
+      handler: mkUnexpectedOuterCatch(expr.l),
+      resTy: outTupleTy,
+      loc: expr.l,
+    };
+  } else {
+    const hasTopHint = (t0: ITy): boolean => {
+      const t = deref(t0);
+      if (t.tag === 'top') return true;
+      if (t.tag === 'tuple') return t.elems.some((e) => hasTopHint(e));
+      if (t.tag === 'record') return t.fields.some((f) => hasTopHint(f.ty));
+      if (t.tag === 'raw_array') return hasTopHint(t.ty);
+      if (t.tag === 'data') return t.args.some((a) => hasTopHint(a.ty));
+      return false;
+    };
+    const { iexpr: lIr, ty: lTy } = inferExpr(st, expr.left, ctx, scope, level);
+    const { iexpr: rIr, ty: rTy } = inferExpr(st, expr.right!, ctx, scope, level, hasTopHint(lTy) ? lTy : undefined);
+    const { iexpr: cIr, ty: cTy } = inferExpr(st, expr.cause, ctx, scope, level);
+
+    if (expr.refinement !== undefined) {
+      const subjJoinTy = joinInferTypes(st, lTy, cTy, expr.l);
+      const expRefTy = ityArrow([subjJoinTy, rTy], ityBool);
+      const refInf = inferExpr(st, expr.refinement, ctx, scope, level, expRefTy);
+      constrainSub(st, refInf.ty, expRefTy, expr.refinement.l);
+
+      const bRefAt3: IExpr = { tag: 'ibvar', idx: 2, ty: expRefTy, loc: expr.refinement.l };
+      const bLAt3: IExpr = { tag: 'iascribe', expr: { tag: 'ibvar', idx: 1, ty: lTy, loc: expr.left.l }, targetTy: subjJoinTy, loc: expr.left.l };
+      const bRAt3: IExpr = { tag: 'ibvar', idx: 0, ty: rTy, loc: expr.right!.l };
+
+      const bRefAt4: IExpr = { tag: 'ibvar', idx: 3, ty: expRefTy, loc: expr.refinement.l };
+      const bRAt4: IExpr = { tag: 'ibvar', idx: 1, ty: rTy, loc: expr.right!.l };
+      const bCAt4: IExpr = { tag: 'iascribe', expr: { tag: 'ibvar', idx: 0, ty: cTy, loc: expr.cause.l }, targetTy: subjJoinTy, loc: expr.cause.l };
+
+      const causeCmp = buildCheckOutcomeIExpr(
+        st,
+        expr.op,
+        undefined,
+        expr.cause,
+        expr.right,
+        expr.cause.l,
+        ctx,
+        scope,
+        level,
+        {
+          left: { ir: bCAt4, ty: subjJoinTy },
+          right: { ir: bRAt4, ty: rTy },
+          ref: { ir: bRefAt4, ty: expRefTy },
+        }
+      );
+      const causeOutAt3: IExpr = {
+        tag: 'itry_catch',
+        body: {
+          tag: 'ilet',
+          ty: cTy,
+          val: shiftIExprBvars(st, cIr, 3, 0),
+          body: causeCmp,
+          loc: expr.cause.l,
+        },
+        handler: mkUnexpectedOuterCatch(expr.cause.l),
+        resTy: outTupleTy,
+        loc: expr.cause.l,
+      };
+      const mainOutAt3 = buildCheckOutcomeIExpr(
+        st,
+        expr.op,
+        undefined,
+        expr.left,
+        expr.right,
+        expr.l,
+        ctx,
+        scope,
+        level,
+        {
+          left: { ir: bLAt3, ty: subjJoinTy },
+          right: { ir: bRAt3, ty: rTy },
+          ref: { ir: bRefAt3, ty: expRefTy },
+        }
+      );
+      combinedOutcome = {
+        tag: 'itry_catch',
+        body: {
+          tag: 'ilet',
+          ty: expRefTy,
+          val: { tag: 'iascribe', expr: refInf.iexpr, targetTy: expRefTy, loc: expr.refinement.l },
+          body: {
+            tag: 'ilet',
+            ty: lTy,
+            val: shiftIExprBvars(st, lIr, 1, 0),
+            body: {
+              tag: 'ilet',
+              ty: rTy,
+              val: shiftIExprBvars(st, rIr, 2, 0),
+              body: wrapBecausePair(causeOutAt3, mainOutAt3),
+              loc: expr.l,
+            },
+            loc: expr.l,
+          },
+          loc: expr.l,
+        },
+        handler: mkUnexpectedOuterCatch(expr.l),
+        resTy: outTupleTy,
+        loc: expr.l,
+      };
+    } else {
+      const bLAt2: IExpr = { tag: 'ibvar', idx: 1, ty: lTy, loc: expr.left.l };
+      const bRAt2: IExpr = { tag: 'ibvar', idx: 0, ty: rTy, loc: expr.right!.l };
+      const bRAt3: IExpr = { tag: 'ibvar', idx: 1, ty: rTy, loc: expr.right!.l };
+      const bCAt3: IExpr = { tag: 'ibvar', idx: 0, ty: cTy, loc: expr.cause.l };
+
+      const causeCmp = buildCheckOutcomeIExpr(
+        st,
+        expr.op,
+        undefined,
+        expr.cause,
+        expr.right,
+        expr.cause.l,
+        ctx,
+        scope,
+        level,
+        {
+          left: { ir: bCAt3, ty: cTy },
+          right: { ir: bRAt3, ty: rTy },
+        }
+      );
+      const causeOutAt2: IExpr = {
+        tag: 'itry_catch',
+        body: {
+          tag: 'ilet',
+          ty: cTy,
+          val: shiftIExprBvars(st, cIr, 2, 0),
+          body: causeCmp,
+          loc: expr.cause.l,
+        },
+        handler: mkUnexpectedOuterCatch(expr.cause.l),
+        resTy: outTupleTy,
+        loc: expr.cause.l,
+      };
+      const mainOutAt2 = buildCheckOutcomeIExpr(
+        st,
+        expr.op,
+        undefined,
+        expr.left,
+        expr.right,
+        expr.l,
+        ctx,
+        scope,
+        level,
+        {
+          left: { ir: bLAt2, ty: lTy },
+          right: { ir: bRAt2, ty: rTy },
+        }
+      );
+      combinedOutcome = {
+        tag: 'itry_catch',
+        body: {
+          tag: 'ilet',
+          ty: lTy,
+          val: lIr,
+          body: {
+            tag: 'ilet',
+            ty: rTy,
+            val: shiftIExprBvars(st, rIr, 1, 0),
+            body: wrapBecausePair(causeOutAt2, mainOutAt2),
+            loc: expr.l,
+          },
+          loc: expr.l,
+        },
+        handler: mkUnexpectedOuterCatch(expr.l),
+        resTy: outTupleTy,
+        loc: expr.l,
+      };
+    }
   }
 
   const bOut: IExpr = { tag: 'ibvar', idx: 0, ty: outTupleTy, loc: expr.l };

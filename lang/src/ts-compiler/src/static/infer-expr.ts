@@ -43,6 +43,7 @@ import {
   exprAccessesSelfFieldOutside,
   inferTypeParamKinds,
   isRowIndexingLam,
+  nextFreshCurryId,
   suggestClosestIdentifier,
   unwrapParens,
 } from './infer-prepass';
@@ -976,33 +977,58 @@ export function tryInferStaticTableFromColumn(st: InferContext,
 ): { iexpr: IExpr; ty: ITy } | undefined {
   if (args.length !== 2) return undefined;
   const { ir: colIr, ty: colTy } = inferColKeyArg(st, args[0], ctx, scope, level);
-  if (colTy.tag !== 'sing_str') return undefined;
   const listAdtId = ensureListAdtId(st, loc);
   const valTy = freshUVar(st, level);
   const expLstTy = makeAdtITy(st, listAdtId, [valTy]);
   const { iexpr: lstIr, ty: lstTy } = inferExpr(st, args[1], ctx, scope, level, expLstTy);
   constrainSub(st, lstTy, expLstTy, args[1].l);
-  const resTy = ityTable({
-    entries: [{ key: colTy.key, ty: valTy }],
-    tail: { tag: 'closed' },
-    ordered: true,
+  if (colTy.tag === 'sing_str') {
+    const resTy = ityTable({
+      entries: [{ key: colTy.key, ty: valTy }],
+      tail: { tag: 'closed' },
+      ordered: true,
+    });
+    return {
+      iexpr: {
+        tag: 'itable_helper',
+        op: {
+          kind: 'one-col-from-list',
+          col: colIr,
+          colArgTy: colTy,
+          valTy,
+          listAdtId,
+          oneColTblTy: resTy,
+          lst: lstIr,
+        },
+        resTy,
+        loc,
+      },
+      ty: resTy,
+    };
+  }
+  const slushTy = ityTable({
+    entries: [],
+    tail: { tag: 'slush', ty: valTy },
+    ordered: false,
   });
+  const colStrIr: IExpr =
+    colTy.tag === 'str' ? colIr : { tag: 'iascribe', expr: colIr, targetTy: ityStr, loc: args[0].l };
   return {
     iexpr: {
       tag: 'itable_helper',
       op: {
         kind: 'one-col-from-list',
-        col: colIr,
-        colArgTy: colTy,
+        col: colStrIr,
+        colArgTy: ityStr,
         valTy,
         listAdtId,
-        oneColTblTy: resTy,
+        oneColTblTy: slushTy,
         lst: lstIr,
       },
-      resTy,
+      resTy: slushTy,
       loc,
     },
-    ty: resTy,
+    ty: slushTy,
   };
 }
 
@@ -4661,6 +4687,48 @@ export function inferExpr(st: InferContext,
           const resTy = ityTable({ entries: accEntries, tail: { tag: 'closed' }, ordered: true });
           return { iexpr: accIr!, ty: resTy };
         }
+        const listAdtId = ensureListAdtId(st, expr.l);
+        const anyListTy = makeAdtITy(st, listAdtId, [ityTop]);
+        const pairElemTy = ityTuple([ityStr, anyListTy]);
+        const pairIrs: IExpr[] = [];
+        for (let i = 0; i < pairs.length; i++) {
+          const colStrIr: IExpr =
+            colSpecs[i].ty.tag === 'str'
+              ? colSpecs[i].ir
+              : { tag: 'iascribe', expr: colSpecs[i].ir, targetTy: ityStr, loc: pairs[i].colAst.l };
+          const { iexpr: lstIr, ty: lstTy } = inferExpr(st, pairs[i].lstAst, ctx, scope, level, anyListTy);
+          constrainSub(st, lstTy, anyListTy, pairs[i].lstAst.l);
+          const lstAnyIr: IExpr = { tag: 'iascribe', expr: lstIr, targetTy: anyListTy, loc: pairs[i].lstAst.l };
+          pairIrs.push({
+            tag: 'ituple',
+            elems: [colStrIr, lstAnyIr],
+            elemTys: [ityStr, anyListTy],
+            loc: pairs[i].loc,
+          });
+        }
+        const rawArrTy = ityRawArray(pairElemTy);
+        const rawArrIr: IExpr = {
+          tag: 'iraw_array_lit',
+          elemTy: pairElemTy,
+          elems: pairIrs,
+          loc: expr.l,
+        };
+        const arrNm = `$tfc_arr_${nextFreshCurryId()}`;
+        const arrEntry: LocalEntry = {
+          name: arrNm,
+          scheme: { binders: [], bodyTy: rawArrTy },
+          shadowedInFrame: false,
+        };
+        const desugaredCall = new A.SApp(
+          expr.l,
+          new A.SDot(expr.l, expr.constructorVal, 'make'),
+          [new A.SId(expr.l, new A.SName(expr.l, arrNm))]
+        );
+        const { iexpr: callIr, ty: callTy } = inferExpr(st, desugaredCall, [arrEntry, ...ctx], scope, level, expectedTy);
+        return {
+          iexpr: { tag: 'ilet', ty: rawArrTy, val: rawArrIr, body: callIr, loc: expr.l },
+          ty: callTy,
+        };
       }
     }
 
@@ -4809,64 +4877,85 @@ export function inferExpr(st: InferContext,
       return inferExpr(st, desugaredDict, ctx, scope, level, expectedTy);
     }
 
-    if (expr.values.length <= 5) {
-      const makeField = `make${expr.values.length}`;
-      if (expr.values.length > 0 && expr.values.length % 2 === 0) {
-        let ctorNeedsAltPairs = false;
-        try {
-          const { ty: peekTy } = inferExpr(st, expr.constructorVal, ctx, scope, level);
-          const dp = deref(peekTy);
-          if (
-            dp.tag === 'record' &&
-            !dp.fields.some((f) => f.name === makeField) &&
-            dp.fields.some((f) => f.name === 'make') &&
-            dp.fields.some((f) => f.name === 'make0') &&
-            !A.isSTuple(unwrapParens(expr.values[0]))
-          ) {
-            ctorNeedsAltPairs = true;
-          }
-        } catch (_e) {}
-        if (ctorNeedsAltPairs) {
-          ensureListAdtId(st, expr.l);
-          const pairTuples: A.Expr[] = [];
-          for (let i = 0; i < expr.values.length; i += 2) {
-            pairTuples.push(new A.STuple(expr.values[i].l, [expr.values[i], expr.values[i + 1]]));
-          }
-          const pairsListAst = new A.SConstruct(
-            expr.l,
-            new A.SConstructNormal(),
-            new A.SId(expr.l, new A.SName(expr.l, 'list')),
-            pairTuples
-          );
-          const desugaredDict = new A.SApp(
-            expr.l,
-            new A.SDot(expr.l, expr.constructorVal, 'make'),
-            [pairsListAst]
-          );
-          return inferExpr(st, desugaredDict, ctx, scope, level, expectedTy);
-        }
+    const { iexpr: ctorIr, ty: ctorTy } = inferExpr(st, expr.constructorVal, ctx, scope, level);
+    const ctorNm = `$ctor_self_${nextFreshCurryId()}`;
+    const ctorEntry: LocalEntry = {
+      name: ctorNm,
+      scheme: { binders: [], bodyTy: ctorTy },
+      shadowedInFrame: false,
+    };
+    const ctorIdAst = new A.SId(expr.constructorVal.l, new A.SName(expr.constructorVal.l, ctorNm));
+    const innerCtx: readonly LocalEntry[] = [ctorEntry, ...ctx];
+    ensureListAdtId(st, expr.l);
+    const listsModNm = `$lists_mod_${nextFreshCurryId()}`;
+    const innerScope: ScopeEnv = {
+      ...scope,
+      modules: new Map([...scope.modules, [listsModNm, st.compiledTroveModules.get('lists')!]]),
+    };
+    const listCtorAst = new A.SDot(expr.l, new A.SId(expr.l, new A.SName(expr.l, listsModNm)), 'list');
+    const dp = deref(ctorTy);
+    const makeField = expr.values.length <= 5 ? `make${expr.values.length}` : 'make';
+    const ctorNeedsAltPairs =
+      expr.values.length > 0 &&
+      expr.values.length % 2 === 0 &&
+      dp.tag === 'record' &&
+      !dp.fields.some((f) => f.name === (expr.values.length <= 5 ? makeField : 'make1')) &&
+      dp.fields.some((f) => f.name === 'make') &&
+      dp.fields.some((f) => f.name === 'make0') &&
+      !A.isSTuple(unwrapParens(expr.values[0]));
+
+    if (ctorNeedsAltPairs) {
+      const pairTuples: A.Expr[] = [];
+      for (let i = 0; i < expr.values.length; i += 2) {
+        pairTuples.push(new A.STuple(expr.values[i].l, [expr.values[i], expr.values[i + 1]]));
       }
-      const desugared = new A.SApp(
+      const pairsListAst = new A.SConstruct(
         expr.l,
-        new A.SDot(expr.l, expr.constructorVal, makeField),
-        expr.values
+        new A.SConstructNormal(),
+        listCtorAst,
+        pairTuples
       );
-      return inferExpr(st, desugared, ctx, scope, level, expectedTy);
+      const desugaredDict = new A.SApp(
+        expr.l,
+        new A.SDot(expr.l, ctorIdAst, 'make'),
+        [pairsListAst]
+      );
+      const { iexpr: callIr, ty: callTy } = inferExpr(st, desugaredDict, innerCtx, innerScope, level, expectedTy);
+      return {
+        iexpr: { tag: 'ilet', ty: ctorTy, val: ctorIr, body: callIr, loc: expr.l },
+        ty: callTy,
+      };
     }
 
-    ensureListAdtId(st, expr.l);
+    if (expr.values.length <= 5) {
+      const desugared = new A.SApp(
+        expr.l,
+        new A.SDot(expr.l, ctorIdAst, makeField),
+        expr.values
+      );
+      const { iexpr: callIr, ty: callTy } = inferExpr(st, desugared, innerCtx, scope, level, expectedTy);
+      return {
+        iexpr: { tag: 'ilet', ty: ctorTy, val: ctorIr, body: callIr, loc: expr.l },
+        ty: callTy,
+      };
+    }
+
     const listAst = new A.SConstruct(
       expr.l,
       new A.SConstructNormal(),
-      new A.SId(expr.l, new A.SName(expr.l, 'list')),
+      listCtorAst,
       expr.values
     );
     const desugaredMake = new A.SApp(
       expr.l,
-      new A.SDot(expr.l, expr.constructorVal, 'make'),
+      new A.SDot(expr.l, ctorIdAst, 'make'),
       [listAst]
     );
-    return inferExpr(st, desugaredMake, ctx, scope, level, expectedTy);
+    const { iexpr: callIr, ty: callTy } = inferExpr(st, desugaredMake, innerCtx, innerScope, level, expectedTy);
+    return {
+      iexpr: { tag: 'ilet', ty: ctorTy, val: ctorIr, body: callIr, loc: expr.l },
+      ty: callTy,
+    };
   }
   if (A.isSFor(expr)) {
     const lamArg = new A.SLam(

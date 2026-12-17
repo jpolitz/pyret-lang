@@ -54,8 +54,11 @@ import {
   ityRawArray,
   ityRecord,
   ityRef,
+  ityRow,
   ityStr,
+  ityTable,
   ityTop,
+  ityTuple,
   ityUnion,
   normalizeISchema,
   occursInAndAdjustLevel,
@@ -2234,6 +2237,135 @@ function joinTypeListWithPolicy(
         alts[ai].ity = ityRawArray(deref(da.ty));
         merged = true;
         break;
+      }
+      if (da.tag === 'tuple' && dn.tag === 'tuple' && da.elems.length === dn.elems.length) {
+        const canTryPure = !policy.allowRawUnion && !hasActiveUVar(da) && !hasActiveUVar(dn);
+        let tupJoinFailed = false;
+        const joinedElems: ITy[] = [];
+        try {
+          for (let k = 0; k < da.elems.length; k++) {
+            joinedElems.push(
+              joinTypeListWithPolicy(
+                st,
+                [
+                  { ty: da.elems[k], loc: alts[ai].loc },
+                  { ty: dn.elems[k], loc: item.loc },
+                ],
+                childPolicy,
+                item.loc
+              )
+            );
+          }
+        } catch (err) {
+          if (canTryPure && err instanceof StaticTypeError) {
+            tupJoinFailed = true;
+          } else {
+            throw err;
+          }
+        }
+        if (!tupJoinFailed) {
+          alts[ai].ity = ityTuple(joinedElems);
+          merged = true;
+          break;
+        }
+      }
+      if ((da.tag === 'row' && dn.tag === 'row') || (da.tag === 'table' && dn.tag === 'table')) {
+        const sa = normalizeISchema(da.schema);
+        const sn = normalizeISchema(dn.schema);
+        const sameFixedTail =
+          (sa.tail.tag === 'closed' && sn.tail.tag === 'closed') ||
+          (sa.tail.tag === 'rskolem' && sn.tail.tag === 'rskolem' && sa.tail.id === sn.tail.id) ||
+          (sa.tail.tag === 'rdb' && sn.tail.tag === 'rdb' && sa.tail.idx === sn.tail.idx);
+        if (sameFixedTail && sa.entries.length === sn.entries.length) {
+          const matchedN = new Uint8Array(sn.entries.length);
+          const pairIdxs: number[] = [];
+          let allMatched = true;
+          for (const ea of sa.entries) {
+            let hit = -1;
+            for (let j = 0; j < sn.entries.length; j++) {
+              if (!matchedN[j] && iColKeySame(ea.key, sn.entries[j].key)) {
+                hit = j;
+                break;
+              }
+            }
+            if (hit < 0) {
+              allMatched = false;
+              break;
+            }
+            matchedN[hit] = 1;
+            pairIdxs.push(hit);
+          }
+          if (allMatched) {
+            const canTryPure = !policy.allowRawUnion && !hasActiveUVar(da) && !hasActiveUVar(dn);
+            let schJoinFailed = false;
+            const joinedEntries: ISchemaEntry[] = [];
+            try {
+              for (let k = 0; k < sa.entries.length; k++) {
+                const ea = sa.entries[k];
+                const en = sn.entries[pairIdxs[k]];
+                const jCell = joinTypeListWithPolicy(
+                  st,
+                  [
+                    { ty: ea.ty, loc: alts[ai].loc },
+                    { ty: en.ty, loc: item.loc },
+                  ],
+                  childPolicy,
+                  item.loc
+                );
+                joinedEntries.push({ key: ea.key, ty: jCell });
+              }
+            } catch (err) {
+              if (canTryPure && err instanceof StaticTypeError) {
+                schJoinFailed = true;
+              } else {
+                throw err;
+              }
+            }
+            if (!schJoinFailed) {
+              const ordered =
+                da.tag === 'table' &&
+                sa.ordered &&
+                sn.ordered &&
+                pairIdxs.every((pIdx, idx) => pIdx === idx);
+              const joinedSchema: ISchema = { entries: joinedEntries, tail: sa.tail, ordered };
+              alts[ai].ity = da.tag === 'table' ? ityTable(joinedSchema) : ityRow(joinedSchema);
+              merged = true;
+              break;
+            }
+          }
+        } else if (
+          sa.entries.length === 0 &&
+          sn.entries.length === 0 &&
+          sa.tail.tag === 'slush' &&
+          sn.tail.tag === 'slush'
+        ) {
+          const canTryPure = !policy.allowRawUnion && !hasActiveUVar(da) && !hasActiveUVar(dn);
+          let slushJoinFailed = false;
+          let jSlush: ITy = ityBot;
+          try {
+            jSlush = joinTypeListWithPolicy(
+              st,
+              [
+                { ty: sa.tail.ty, loc: alts[ai].loc },
+                { ty: sn.tail.ty, loc: item.loc },
+              ],
+              childPolicy,
+              item.loc
+            );
+          } catch (err) {
+            if (canTryPure && err instanceof StaticTypeError) {
+              slushJoinFailed = true;
+            } else {
+              throw err;
+            }
+          }
+          if (!slushJoinFailed) {
+            const joinedSchema: ISchema = { entries: [], tail: { tag: 'slush', ty: jSlush }, ordered: false };
+            alts[ai].ity = da.tag === 'table' ? ityTable(joinedSchema) : ityRow(joinedSchema);
+            merged = true;
+            break;
+          }
+        }
       }
       if (da.tag === 'data' && dn.tag === 'data' && da.adtId === dn.adtId && da.args.length === dn.args.length) {
         if (hasActiveUVar(da) || hasActiveUVar(dn) || da.args.every((ag) => ag.variance === 'cov' || ag.variance === 'bivar')) {

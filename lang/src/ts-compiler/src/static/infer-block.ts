@@ -194,7 +194,7 @@ export function inferBlock(st: InferContext,
       stmts = [...hoisted, ...rest];
     }
     if (
-      !stmts.some((s) => A.isSVar(s) || A.isSRec(s)) &&
+      !stmts.some((s) => A.isSRec(s)) &&
       [...boundCounts.values()].every((c) => c <= 1)
     ) {
       let seenCheck = false;

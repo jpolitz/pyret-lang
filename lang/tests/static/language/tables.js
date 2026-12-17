@@ -685,6 +685,52 @@ const accepts = [
       't.build-column("scaled", scaled-age).row-n(1)["scaled"]',
     ].join('\n'),
   ],
+  [
+    'add-column-single-eval-and-order',
+    [
+      'var x = 0',
+      'fun name() block:',
+      '  x := x + 1',
+      '  "b"',
+      'end',
+      't = table: a',
+      '  row: 7',
+      'end',
+      'u = t.add-column(name(), [list: 2])',
+      'var order-log = 0',
+      'fun step(n :: Number) -> Number block:',
+      '  order-log := (order-log * 10) + n',
+      '  n',
+      'end',
+      'u2 = (block:',
+      '  _ = step(1)',
+      '  t',
+      'end).add-column((block:',
+      '  _ = step(2)',
+      '  k :: "c" = "c"',
+      '  k',
+      'end), (block:',
+      '  _ = step(3)',
+      '  [list: 9]',
+      'end))',
+      '{ x; order-log; u.length(); u2.row-n(0)["c"] }',
+    ].join('\n'),
+    { value: true },
+  ],
+  [
+    'table-from-rows-and-branch-join-singleton-cells',
+    [
+      'import tables as TS',
+      'k0 :: "x" = "x"',
+      'k1 :: "y" = "y"',
+      'r0 = [TS.raw-row: {"a"; 10}, {"b"; k0}]',
+      'r1 = [TS.raw-row: {"a"; 20}, {"b"; k1}]',
+      'tf = [TS.table-from-rows: r0, r1]',
+      'rb = if true: r0 else: r1 end',
+      '{ tf.row-n(0)["b"]; tf.row-n(1)["b"]; rb["b"] }',
+    ].join('\n'),
+    { value: true },
+  ],
 ];
 
 const rejects = [
@@ -908,6 +954,35 @@ const rejects = [
       't.filter(is-cat)',
     ].join('\n'),
     /speceis/i,
+  ],
+  [
+    'select-columns-unvisited-ctor-typo',
+    't = table: a\n  row: 7\nend\nt.select-columns([lsit: "a"]).length()',
+    /lsit/,
+  ],
+  [
+    'select-columns-lazy-modifier-rejected',
+    't = table: a\n  row: 7\nend\nt.select-columns([lazy list: "a"]).length()',
+    /Lazy/i,
+  ],
+  [
+    'select-columns-wrong-ctor-set-rejected',
+    'import sets as S\nt = table: a\n  row: 7\nend\nt.select-columns([S.set: "a"]).length()',
+  ],
+  [
+    'order-by-columns-unvisited-ctor-typo-empty',
+    't = table: a\n  row: 7\nend\nt.order-by-columns([lsit: ])',
+    /lsit/,
+  ],
+  [
+    'order-by-columns-unvisited-ctor-typo-nonempty',
+    't = table: a\n  row: 7\nend\nt.order-by-columns([lsit: {"a"; true}])',
+    /lsit/,
+  ],
+  [
+    'order-by-columns-lazy-modifier-rejected',
+    't = table: a\n  row: 7\nend\nt.order-by-columns([lazy list: {"a"; true}])',
+    /Lazy/i,
   ],
 ];
 
