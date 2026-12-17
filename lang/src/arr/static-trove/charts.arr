@@ -1,5 +1,8 @@
-provide *
-provide-types *
+provide:
+  * hiding (_sp-chart-preview-DataSeries),
+  type *,
+  data *
+end
 
 include prelude
 import color as C
@@ -1855,6 +1858,9 @@ sharing:
         bitmap-from-host-tuple(CV.chart-image(req))
     end
   end,
+  method _chart-preview(self) -> I.Image:
+    self.get-image()
+  end,
   method display(self) -> I.Image:
     cases(ChartWindow) self:
       | chart-window(s, cfg) =>
@@ -2303,11 +2309,6 @@ fun histogram-table<K, R>(
   render-chart(histogram-from-list(vals)).x-axis(to-string(col)).get-image()
 end
 
-_ = block:
-  var cw-hk = { "__pyret_chart_preview__"; lam(w :: ChartWindow) -> I.Image: w.get-image() end }
-  var ds-hk = { "__pyret_series_preview__"; lam(s :: DataSeries) -> I.Image: render-chart(s).get-image() end }
-  lam() block:
-    cw-hk := cw-hk
-    ds-hk := ds-hk
-  end
+fun _sp-chart-preview-DataSeries(s :: DataSeries) -> I.Image:
+  render-chart(s).get-image()
 end

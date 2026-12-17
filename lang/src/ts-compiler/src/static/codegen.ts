@@ -1,12 +1,11 @@
 import { AdtDecl, CoreModuleDAG, CoreModuleUnit, CoreProgram, Expr, FixSig, GroundTag, NumVal, PrimName } from './ir';
 
 const PAUSABLE_PRIMS: ReadonlySet<PrimName> = new Set<PrimName>([
-  'io-input',
-  'io-prompt',
-  'fs-read-file',
   'to-string',
   'to-repr',
   'print-val',
+  'display-val',
+  'spy-val',
   'equal-always',
   'not-equal-always',
   'equal-now',
@@ -167,7 +166,7 @@ function finalizeCodeWithLineMap(rawCode: string): string {
   return lines.join('\n');
 }
 function cleanFnName(raw?: string): string | undefined {
-  if (!raw || raw.startsWith('$') || raw.startsWith('__pyret_')) return undefined;
+  if (!raw || raw.startsWith('$')) return undefined;
   return raw;
 }
 
@@ -2322,27 +2321,7 @@ function createCodegenContext(
           return lowerInto(e.body, [...fnSlots, ...env], inlineBuf, inTailPos);
         }
         case 'tuple': {
-          let isRelocAdtHook = false;
-          let relocHookAdtId = -1;
-          if (relocCtx && e.elems.length === 4) {
-            const u0 = unwrapErased(e.elems[0]);
-            const u1 = unwrapErased(e.elems[1]);
-            if (
-              u0.tag === 'lit' &&
-              u0.lit.tag === 'str' &&
-              u0.lit.val === '__pyret_adt_hook__' &&
-              u1.tag === 'lit' &&
-              u1.lit.tag === 'num' &&
-              u1.lit.val.tag === 'exact' &&
-              u1.lit.val.den === 1n
-            ) {
-              isRelocAdtHook = true;
-              relocHookAdtId = Number(u1.lit.val.num);
-            }
-          }
-          const elemAtoms = e.elems.map((el, idx) =>
-            isRelocAdtHook && idx === 1 ? resolveAdtIdExpr(relocHookAdtId) : lowerInto(el, env, inlineBuf)
-          );
+          const elemAtoms = e.elems.map((el) => lowerInto(el, env, inlineBuf));
           const slot = allocLocal();
           push({ tag: 'assign', lhs: slot, rhs: `$rt.mkTuple([${elemAtoms.join(', ')}])`, pure: true });
           return slot;
@@ -3769,6 +3748,7 @@ export function compileModuleUnitWithMeta(
 
   const unitAdtMetaJson = unit.adts.map((a) => ({
     name: a.name,
+    arity: a.variances.length,
     variants: a.variants.map((v) => ({
       name: v.name,
       isSingleton: v.isSingleton,
@@ -3957,6 +3937,16 @@ export function compileModuleUnitWithMeta(
   }
   for (const fa of funAssigns) {
     out.push(`    ${fa}`);
+  }
+  if (unit.jsEqCtors !== undefined) {
+    const [c0, c1, c2] = unit.jsEqCtors;
+    out.push(`    $rt.regEqCtors($defs[${c0}], $defs[${c1}], $defs[${c2}]);`);
+  }
+  if (unit.jsAdtHooks !== undefined) {
+    for (const h of unit.jsAdtHooks) {
+      const adtIdJs = h.adtOffset === 0 ? '$adtBase' : `$adtBase + ${h.adtOffset}`;
+      out.push(`    $rt.regAdtHook(${adtIdJs}, ${escapeJsString(h.hook)}, $defs[${h.defOffset}]);`);
+    }
   }
   out.push('  }');
   if (valFnNames.length > 0) {

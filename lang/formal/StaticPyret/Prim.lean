@@ -64,30 +64,12 @@ def δ_ty : Prim → (List Ty × Ty)
     ([.top], .bool)
   | .hasField =>
     ([.record [], .str], .bool)
-  | .printVal =>
+  | .printVal | .displayVal | .topOutput | .logCheck =>
     ([.top], .nothing)
+  | .spyVal =>
+    ([.str, .top], .nothing)
   | .timeNow =>
     ([], .num)
-  | .ioInput | .pathSep =>
-    ([], .str)
-  | .ioPrompt | .fsReadFile | .fsRealPath | .pathResolve | .pathNormalize | .pathDirname | .pathExtname =>
-    ([.str], .str)
-  | .fsWriteFile | .fsAppendFile =>
-    ([.str, .str], .nothing)
-  | .fsExists | .fsIsFile | .fsIsDir | .pathIsAbsolute =>
-    ([.str], .bool)
-  | .fsCreateDir =>
-    ([.str], .nothing)
-  | .fsListFiles =>
-    ([.str], .rawArray .str)
-  | .fsStatTimes =>
-    ([.str], .tuple [.num, .num, .num, .num])
-  | .pathJoin | .pathRelative | .pathBasename =>
-    ([.str, .str], .str)
-  | .sysExit =>
-    ([.num, .bool], .bot)
-  | .sysGetCliArgs =>
-    ([], .rawArray .str)
   | .unmodeledHost =>
     ([], .bot)
 
@@ -1931,6 +1913,10 @@ private def unaryTopNothing : List Expr → Option (Except DynErr Expr)
   | [v] => if isVal v then some (.ok (.lit .nothing)) else none
   | _ => none
 
+private def strTopNothing : List Expr → Option (Except DynErr Expr)
+  | [.lit (.str _), v] => if isVal v then some (.ok (.lit .nothing)) else none
+  | _ => none
+
 private def binTopBool (f : Expr → Expr → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
   | [v1, v2] => if isVal v1 && isVal v2 then some (wrapBool (f v1 v2)) else none
   | _ => none
@@ -2067,13 +2053,9 @@ def δ_step (Δ : Adts) (σ : Store) : Prim → List Expr → Option (Except Dyn
   | .isRawArray => unaryTopBool (fun v => .ok (match peelWrappers v with | .arrVal _ => true | _ => false))
   | .isRef => unaryTopBool (fun v => .ok (match peelWrappers v with | .refVal _ => true | _ => false))
   | .hasField => recStrBool (fun fs k => .ok (fs.any (fun (fk, _) => fk == k)))
-  | .printVal => unaryTopNothing
-  | .timeNow | .ioInput | .pathSep | .sysGetCliArgs => hostPrimStep 0
-  | .ioPrompt | .fsReadFile | .fsExists | .fsIsFile | .fsIsDir | .fsCreateDir | .fsListFiles
-  | .fsStatTimes | .fsRealPath | .pathResolve | .pathNormalize | .pathDirname | .pathExtname
-  | .pathIsAbsolute => hostPrimStep 1
-  | .fsWriteFile | .fsAppendFile | .pathJoin | .pathRelative | .pathBasename
-  | .sysExit => hostPrimStep 2
+  | .printVal | .displayVal | .topOutput | .logCheck => unaryTopNothing
+  | .spyVal => strTopNothing
+  | .timeNow => hostPrimStep 0
   | .unmodeledHost => unmodeledHostPrimStep 0
 
 inductive PrimArgMatch : Expr → Ty → Prop where
@@ -2311,6 +2293,19 @@ private theorem spec_unaryTopNothing :
   cases hok
   exact ⟨rfl, .nothing⟩
 
+private theorem spec_strTopNothing :
+    PrimStepSpec strTopNothing [.str, .top] .nothing := by
+  intro vs h
+  cases h with | cons h1 hrest =>
+  cases hrest with | @cons v _ _ _ h2 hrest2 =>
+  cases hrest2
+  cases h1 with | str _ =>
+  cases h2 with | top hv =>
+  refine ⟨.ok (.lit .nothing), by simp [strTopNothing, hv], ?_⟩
+  intro v' hok
+  cases hok
+  exact ⟨rfl, .nothing⟩
+
 private theorem spec_binTopBool (f : Expr → Expr → Except DynErr Bool) :
     PrimStepSpec (binTopBool f) [.top, .top] .bool := by
   intro vs h
@@ -2485,6 +2480,10 @@ theorem δ_step_typed (Δ : Adts) (σ : Store) (p : Prim) {vs : List Expr}
   · exact spec_unaryTopBool _ hargs
   · exact spec_unaryTopBool _ hargs
   · exact spec_recStrBool _ hargs
+  · exact spec_unaryTopNothing hargs
+  · exact spec_unaryTopNothing hargs
+  · exact spec_strTopNothing hargs
+  · exact spec_unaryTopNothing hargs
   · exact spec_unaryTopNothing hargs
   all_goals (first | exact spec_hostPrimStep _ _ hargs | exact spec_unmodeledHostPrimStep _ _ hargs)
 

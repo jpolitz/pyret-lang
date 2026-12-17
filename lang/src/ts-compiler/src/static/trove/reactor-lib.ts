@@ -161,12 +161,8 @@ const reactorLibModule = definePyretModule({
       name: 'spy-on',
       open: () => ({
         send: (message: unknown) => {
-          const spyPayload = rt.tuple([
-            '__pyret_spy__',
-            'spy-on',
-            rt.tuple([rt.tuple(['sent', 'reactors', message])]),
-          ]);
-          const res = rt.rawRuntime.prims['print-val'](spyPayload);
+          const items = rt.tuple([rt.tuple(['sent', 'reactors', message])]);
+          const res = rt.rawRuntime.prims['spy-val']('spy-on', items);
           if (res && res.$syncBounce === true && typeof rt.rawRuntime.driveSync === 'function') {
             return Promise.resolve(rt.rawRuntime.driveSync(res));
           }
@@ -690,21 +686,21 @@ const reactorLibModule = definePyretModule({
           }
         };
         const renderSessionView = (viewVal: unknown): void => {
-          const isRawState =
-            rt.isTuple(viewVal) &&
-            viewVal.elems.length === 2 &&
-            viewVal.elems[0] === '__pyret_raw_state__';
-          if (isRawState) {
+          if (rt.isAdt(viewVal) && viewVal.$name === 'reactor-view-state') {
             if (session.canvas) session.canvas.style.display = 'none';
             if (session.statePre) {
               session.statePre.style.display = 'block';
-              session.statePre.textContent = formatRawStateSync(viewVal.elems[1]);
+              session.statePre.textContent = formatRawStateSync(viewVal.fields[0]);
             }
           } else {
+            const imgVal =
+              rt.isAdt(viewVal) && viewVal.$name === 'reactor-view-image'
+                ? viewVal.fields[0]
+                : viewVal;
             if (session.statePre) session.statePre.style.display = 'none';
             if (session.canvas) {
               session.canvas.style.display = 'block';
-              rt.image.renderOnCanvas(viewVal, session.canvas);
+              rt.image.renderOnCanvas(imgVal, session.canvas);
             }
           }
         };

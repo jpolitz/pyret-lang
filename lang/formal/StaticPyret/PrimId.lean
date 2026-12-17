@@ -41,12 +41,8 @@ inductive Prim where
   | toString | toRepr
   | isBoolean | isNumber | isString | isNothing | isFunction | isTuple | isObject | isTable | isRow | isRawArray | isRef
   | hasField
-  | printVal
+  | printVal | displayVal | spyVal | topOutput | logCheck
   | timeNow
-  | ioInput | ioPrompt
-  | fsReadFile | fsWriteFile | fsAppendFile | fsExists | fsIsFile | fsIsDir | fsCreateDir | fsListFiles | fsStatTimes | fsRealPath
-  | pathJoin | pathResolve | pathRelative | pathNormalize | pathDirname | pathBasename | pathExtname | pathIsAbsolute | pathSep
-  | sysExit | sysGetCliArgs
   | unmodeledHost
   deriving Repr, DecidableEq, BEq, Inhabited
 
@@ -159,30 +155,11 @@ def Prim.toWireName : Prim → String
   | .isRef => "is-ref"
   | .hasField => "has-field"
   | .printVal => "print-val"
+  | .displayVal => "display-val"
+  | .spyVal => "spy-val"
+  | .topOutput => "top-output"
+  | .logCheck => "log-check"
   | .timeNow => "time-now"
-  | .ioInput => "io-input"
-  | .ioPrompt => "io-prompt"
-  | .fsReadFile => "fs-read-file"
-  | .fsWriteFile => "fs-write-file"
-  | .fsAppendFile => "fs-append-file"
-  | .fsExists => "fs-exists"
-  | .fsIsFile => "fs-is-file"
-  | .fsIsDir => "fs-is-dir"
-  | .fsCreateDir => "fs-create-dir"
-  | .fsListFiles => "fs-list-files"
-  | .fsStatTimes => "fs-stat-times"
-  | .fsRealPath => "fs-real-path"
-  | .pathJoin => "path-join"
-  | .pathResolve => "path-resolve"
-  | .pathRelative => "path-relative"
-  | .pathNormalize => "path-normalize"
-  | .pathDirname => "path-dirname"
-  | .pathBasename => "path-basename"
-  | .pathExtname => "path-extname"
-  | .pathIsAbsolute => "path-is-absolute"
-  | .pathSep => "path-sep"
-  | .sysExit => "sys-exit"
-  | .sysGetCliArgs => "sys-get-cli-args"
   | .unmodeledHost => "unmodeled-host"
 
 def Prim.fromWireName? : String → Option Prim
@@ -294,30 +271,11 @@ def Prim.fromWireName? : String → Option Prim
   | "is-ref" => some .isRef
   | "has-field" => some .hasField
   | "print-val" => some .printVal
+  | "display-val" => some .displayVal
+  | "spy-val" => some .spyVal
+  | "top-output" => some .topOutput
+  | "log-check" => some .logCheck
   | "time-now" => some .timeNow
-  | "io-input" => some .ioInput
-  | "io-prompt" => some .ioPrompt
-  | "fs-read-file" => some .fsReadFile
-  | "fs-write-file" => some .fsWriteFile
-  | "fs-append-file" => some .fsAppendFile
-  | "fs-exists" => some .fsExists
-  | "fs-is-file" => some .fsIsFile
-  | "fs-is-dir" => some .fsIsDir
-  | "fs-create-dir" => some .fsCreateDir
-  | "fs-list-files" => some .fsListFiles
-  | "fs-stat-times" => some .fsStatTimes
-  | "fs-real-path" => some .fsRealPath
-  | "path-join" => some .pathJoin
-  | "path-resolve" => some .pathResolve
-  | "path-relative" => some .pathRelative
-  | "path-normalize" => some .pathNormalize
-  | "path-dirname" => some .pathDirname
-  | "path-basename" => some .pathBasename
-  | "path-extname" => some .pathExtname
-  | "path-is-absolute" => some .pathIsAbsolute
-  | "path-sep" => some .pathSep
-  | "sys-exit" => some .sysExit
-  | "sys-get-cli-args" => some .sysGetCliArgs
   | "unmodeled-host" => some .unmodeledHost
   | _ => none
 

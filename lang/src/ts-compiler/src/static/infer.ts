@@ -24,6 +24,8 @@ import {
   Expr,
   FixSig,
   GroundTag,
+  JsAdtHookEntry,
+  JsAdtHookName,
   JsFfiDepBinding,
   JsFfiExportSlot,
   Lit,
@@ -1834,26 +1836,6 @@ type GlobalSlot =
       readonly loc: Loc;
     }
   | {
-      readonly slotKind: 'adt-hook';
-      readonly name: string;
-      readonly adtId: number;
-      readonly hookName: '_output' | '_equals';
-      readonly methodDefIdx: number;
-      readonly binders: readonly IPolyBinder[];
-      readonly scheme: PolyScheme;
-      closedTy?: Ty;
-      readonly loc: Loc;
-    }
-  | {
-      readonly slotKind: 'eq-ctors-hook';
-      readonly name: string;
-      readonly ctorIdxs: readonly [number, number, number];
-      readonly binders: readonly IPolyBinder[];
-      readonly scheme: PolyScheme;
-      closedTy?: Ty;
-      readonly loc: Loc;
-    }
-  | {
       readonly slotKind: 'exact-val';
       readonly name: string;
       readonly binders: readonly IPolyBinder[];
@@ -1886,7 +1868,7 @@ export interface SessionCachedModule {
   readonly slotSigs: readonly SessionSlotSig[];
   readonly maxSkolemId: number;
   readonly depKeys: readonly string[];
-  readonly checkLogDefIdx?: number;
+  readonly hasCheckLog?: boolean;
   readonly depSpecs?: {
     readonly useSpec?: A.ImportType;
     readonly imports: readonly A.Import[];
@@ -3592,7 +3574,7 @@ function suggestClosestIdentifier(target: string, candidates: Iterable<string>):
   const seen = new Set<string>();
   for (const cand of candidates) {
     if (!cand || cand === target || seen.has(cand)) continue;
-    if (cand.startsWith('$') || cand.startsWith('__pyret_')) continue;
+    if (cand.startsWith('$')) continue;
     seen.add(cand);
     const d = levenshteinDistance(target, cand);
     if (d <= maxDist) {
@@ -3852,7 +3834,7 @@ function checkUserLexicalShadowing(
   initialValOrigins?: ReadonlyMap<string, ValueOriginInfo>
 ): Map<string, ValueOriginInfo> {
   function bindName(env: Map<string, ValueOriginInfo>, nm: string, shadows: boolean, loc: Loc): void {
-    if (!nm || nm === '_' || nm.startsWith('$') || nm.startsWith('__pyret_')) return;
+    if (!nm || nm === '_' || nm.startsWith('$')) return;
     if (!shadows && env.has(nm)) {
       throwShadowDiagnostic(nm, env.get(nm)!, loc);
     }
@@ -4275,12 +4257,11 @@ function inferProgramWithSessionAttempt(
   }
 
   let funOrMethodNesting = 0;
-  const deferredAdtHookSlots: GlobalSlot[] = [];
 
   const checksOpt = opts?.checks ?? (opts?.checkMode === false ? 'none' : opts?.checkAll ? 'all' : 'main');
   let currentModuleRunChecks = checksOpt !== 'none' && opts?.checkMode !== false;
   let currentCheckBlockName: string | undefined = undefined;
-  let checkLogTopLetId: number | undefined = undefined;
+  let currentUnitHasCheckLog = false;
 
   function hydrateLoadedModuleIntoElaborator(loadedCm: SessionCachedModule): void {
     if (loadedCm.maxSkolemId >= nextSkolemId) {
@@ -4352,14 +4333,6 @@ function inferProgramWithSessionAttempt(
     return idx;
   }
 
-  function flushDeferredAdtHooks(): void {
-    if (funOrMethodNesting === 0 && deferredAdtHookSlots.length > 0) {
-      for (const hs of deferredAdtHookSlots) {
-        pendingDefs.push(hs);
-      }
-      deferredAdtHookSlots.length = 0;
-    }
-  }
   let currentModuleBaseDir: string | undefined = opts?.baseDir ?? (
     opts?.uri && opts.uri !== 'interactions' && !opts.uri.startsWith('builtin://') && typeof process !== 'undefined' && process.versions?.node
       ? require('path').dirname(opts.uri)
@@ -10272,32 +10245,8 @@ function inferProgramWithSessionAttempt(
     return 'unknown:0:0';
   }
 
-  function ensureCheckLogRef(): number {
-    if (checkLogTopLetId !== undefined) return checkLogTopLetId;
-    const sentinel: IExpr = {
-      tag: 'iascribe',
-      expr: {
-        tag: 'ituple',
-        elems: [mkStrLitAsStr('__pyret_check_log_sentinel__', dummyLoc)],
-        elemTys: [ityStr],
-        loc: dummyLoc,
-      },
-      targetTy: ityTop,
-      loc: dummyLoc,
-    };
-    const tlId = addValSlot(
-      '__check_log',
-      ityRef(ityTop),
-      { tag: 'ialloc_ref', elemTy: ityTop, init: sentinel, loc: dummyLoc },
-      dummyLoc
-    );
-    checkLogTopLetId = tlId;
-    return tlId;
-  }
-
   let anonCheckCounter = 0;
   let anonExamplesCounter = 0;
-  let topOutputsLogTopLetId: number | undefined = undefined;
 
   function formatCheckLocFull(loc: Loc): string {
     const anyLoc = loc as any;
@@ -10307,48 +10256,35 @@ function inferProgramWithSessionAttempt(
     return formatCheckLocShort(loc);
   }
 
-  function ensureTopOutputsLogRef(): number {
-    if (topOutputsLogTopLetId !== undefined) return topOutputsLogTopLetId;
-    const sentinel: IExpr = {
-      tag: 'iascribe',
-      expr: {
-        tag: 'ituple',
-        elems: [mkStrLitAsStr('__pyret_top_outputs_sentinel__', dummyLoc)],
-        elemTys: [ityStr],
-        loc: dummyLoc,
-      },
-      targetTy: ityTop,
-      loc: dummyLoc,
+  function mkAppendTopOutput(valAsTopIr: IExpr, loc: Loc): IExpr {
+    return {
+      tag: 'iprim',
+      prim: 'top-output',
+      paramTys: [tyTop],
+      retTy: tyNothing,
+      args: [valAsTopIr],
+      loc,
     };
-    const tlId = addValSlot(
-      '__top_outputs_log',
-      ityRef(ityTop),
-      { tag: 'ialloc_ref', elemTy: ityTop, init: sentinel, loc: dummyLoc },
-      dummyLoc
-    );
-    topOutputsLogTopLetId = tlId;
-    return tlId;
   }
 
-  function mkAppendTopOutput(valAsTopIr: IExpr, loc: Loc): IExpr {
-    const logId = ensureTopOutputsLogRef();
-    const refTl: IExpr = { tag: 'igvar', idx: logId, ty: ityRef(ityTop), capturedArity: 0, loc };
-    const pairTup: IExpr = {
+  function mkCheckBlockMarker(blockTitle: string, loc: Loc): IExpr {
+    const markerTup: IExpr = {
       tag: 'iascribe',
       expr: {
         tag: 'ituple',
-        elems: [valAsTopIr, { tag: 'ideref', ref: refTl, elemTy: ityTop, loc }],
-        elemTys: [ityTop, ityTop],
+        elems: [mkStrLitAsStr(blockTitle, loc)],
+        elemTys: [ityStr],
         loc,
       },
       targetTy: ityTop,
       loc,
     };
     return {
-      tag: 'iset_ref',
-      ref: refTl,
-      elemTy: ityTop,
-      val: pairTup,
+      tag: 'iprim',
+      prim: 'log-check',
+      paramTys: [tyTop],
+      retTy: tyNothing,
+      args: [markerTup],
       loc,
     };
   }
@@ -10363,31 +10299,24 @@ function inferProgramWithSessionAttempt(
     rightValIr: IExpr,
     loc: Loc
   ): IExpr {
-    const logId = ensureCheckLogRef();
-    const refTl: IExpr = { tag: 'igvar', idx: logId, ty: ityRef(ityTop), capturedArity: 0, loc };
-    const entryTy = ityTuple([ityStr, ityStr, ityBool, ityStr, ityStr, ityTop, ityTop]);
+    currentUnitHasCheckLog = true;
     const entryTup: IExpr = {
-      tag: 'ituple',
-      elems: [mkStrLitAsStr(blockTitle, loc), mkStrLitAsStr(locStr, loc), passedIr, msgIr, opTagIr, leftValIr, rightValIr],
-      elemTys: [ityStr, ityStr, ityBool, ityStr, ityStr, ityTop, ityTop],
-      loc,
-    };
-    const pairTup: IExpr = {
       tag: 'iascribe',
       expr: {
         tag: 'ituple',
-        elems: [entryTup, { tag: 'ideref', ref: refTl, elemTy: ityTop, loc }],
-        elemTys: [entryTy, ityTop],
+        elems: [mkStrLitAsStr(blockTitle, loc), mkStrLitAsStr(locStr, loc), passedIr, msgIr, opTagIr, leftValIr, rightValIr],
+        elemTys: [ityStr, ityStr, ityBool, ityStr, ityStr, ityTop, ityTop],
         loc,
       },
       targetTy: ityTop,
       loc,
     };
     return {
-      tag: 'iset_ref',
-      ref: refTl,
-      elemTy: ityTop,
-      val: pairTup,
+      tag: 'iprim',
+      prim: 'log-check',
+      paramTys: [tyTop],
+      retTy: tyNothing,
+      args: [entryTup],
       loc,
     };
   }
@@ -10413,7 +10342,7 @@ function inferProgramWithSessionAttempt(
     if (!shouldExecuteCheckTitle(title)) {
       return nothingIr;
     }
-    ensureCheckLogRef();
+    currentUnitHasCheckLog = true;
     const prevBlockName = currentCheckBlockName;
     currentCheckBlockName = title;
     let bodyIr: IExpr;
@@ -10423,7 +10352,12 @@ function inferProgramWithSessionAttempt(
     } finally {
       currentCheckBlockName = prevBlockName;
     }
-    const okBody: IExpr = { tag: 'iseq', first: bodyIr, second: nothingIr, loc };
+    const okBody: IExpr = {
+      tag: 'iseq',
+      first: mkCheckBlockMarker(title, loc),
+      second: { tag: 'iseq', first: bodyIr, second: nothingIr, loc },
+      loc,
+    };
     const bTag: IExpr = { tag: 'ibvar', idx: 0, ty: ityStr, loc };
     const bPayload: IExpr = { tag: 'ibvar', idx: 1, ty: ityTop, loc };
     const nothingAsTop: IExpr = { tag: 'iascribe', expr: nothingIr, targetTy: ityTop, loc };
@@ -10835,8 +10769,23 @@ function inferProgramWithSessionAttempt(
       };
     }
 
+    const hasTopJoinHint = (t0: ITy): boolean => {
+      const t = deref(t0);
+      if (t.tag === 'top') return true;
+      if (t.tag === 'tuple') return t.elems.some((e) => hasTopJoinHint(e));
+      if (t.tag === 'record') return t.fields.some((f) => hasTopJoinHint(f.ty));
+      if (t.tag === 'raw_array') return hasTopJoinHint(t.ty);
+      if (t.tag === 'data') return t.args.some((a) => hasTopJoinHint(a.ty));
+      return false;
+    };
     const { iexpr: lIr, ty: lTy } = inferExpr(subjAst, ctx, scope, level);
-    const { iexpr: rIr, ty: rTy } = inferExpr(rightAst!, ctx, scope, level);
+    const { iexpr: rIr, ty: rTy } = inferExpr(
+      rightAst!,
+      ctx,
+      scope,
+      level,
+      hasTopJoinHint(lTy) ? lTy : undefined
+    );
     const isNegated = A.isSOpIsNot(op) || A.isSOpIsNotRoughly(op) || A.isSOpIsNotOp(op);
     const binOpTag = `bin:${formatCheckOpDisplay(op, refinement !== undefined)}`;
 
@@ -16269,18 +16218,11 @@ function inferProgramWithSessionAttempt(
         itemTys.push(itemTy);
       }
       const itemsTupIr: IExpr = {
-        tag: 'ituple',
-        elems: itemIrs,
-        elemTys: itemTys,
-        loc: expr.l,
-      };
-      const itemsTupTy = ityTuple(itemTys);
-      const spyPayloadIr: IExpr = {
         tag: 'iascribe',
         expr: {
           tag: 'ituple',
-          elems: [mkStrLitAsStr('__pyret_spy__', expr.l), msgStrIr, itemsTupIr],
-          elemTys: [ityStr, ityStr, itemsTupTy],
+          elems: itemIrs,
+          elemTys: itemTys,
           loc: expr.l,
         },
         targetTy: ityTop,
@@ -16289,10 +16231,10 @@ function inferProgramWithSessionAttempt(
       return {
         iexpr: {
           tag: 'iprim',
-          prim: 'print-val',
-          paramTys: [tyTop],
+          prim: 'spy-val',
+          paramTys: [tyStr, tyTop],
           retTy: tyNothing,
-          args: [spyPayloadIr],
+          args: [msgStrIr, itemsTupIr],
           loc: expr.l,
         },
         ty: ityNothing,
@@ -16858,26 +16800,10 @@ function inferProgramWithSessionAttempt(
         }
         const { iexpr: aIr, ty: aTy } = inferExpr(args[0], ctx, scope, level);
         const bvar0: IExpr = { tag: 'ibvar', idx: 0, ty: aTy, loc };
-        const printArg: IExpr =
-          entry.kind === 'display'
-            ? {
-                tag: 'iascribe',
-                expr: {
-                  tag: 'ituple',
-                  elems: [
-                    mkStrLitAsStr('__pyret_display__', loc),
-                    { tag: 'iascribe', expr: bvar0, targetTy: ityTop, loc },
-                  ],
-                  elemTys: [ityStr, ityTop],
-                  loc,
-                },
-                targetTy: ityTop,
-                loc,
-              }
-            : bvar0;
+        const printArg: IExpr = { tag: 'iascribe', expr: bvar0, targetTy: ityTop, loc };
         const printPrim: IExpr = {
           tag: 'iprim',
-          prim: 'print-val',
+          prim: entry.kind === 'display' ? 'display-val' : 'print-val',
           paramTys: [tyTop],
           retTy: tyNothing,
           args: [printArg],
@@ -18391,53 +18317,6 @@ function inferProgramWithSessionAttempt(
         });
       }
 
-      for (const ent of entries) {
-        const { meta, stmt } = ent;
-        if (
-          meta.name === 'EqualityResult' &&
-          meta.variants.length === 3 &&
-          meta.variants[0].name === 'Equal' &&
-          meta.variants[1].name === 'NotEqual' &&
-          meta.variants[2].name === 'Unknown'
-        ) {
-          const eqHookSlot: GlobalSlot = {
-            slotKind: 'eq-ctors-hook',
-            name: '__eq_ctors_hook',
-            ctorIdxs: [
-              meta.variantCtorDefIdxs[0],
-              meta.variantCtorDefIdxs[1],
-              meta.variantCtorDefIdxs[2],
-            ],
-            binders: [],
-            scheme: { binders: [], bodyTy: ityRef(ityTop) },
-            closedTy: tyRef(tyTop),
-            loc: stmt.l,
-          };
-          if (funOrMethodNesting > 0) deferredAdtHookSlots.push(eqHookSlot);
-          else pendingDefs.push(eqHookSlot);
-        }
-        if (opts?.noPrelude !== true) {
-          for (const hkName of ['_output', '_equals'] as const) {
-            const mInfo = meta.methods.get(hkName);
-            if (mInfo !== undefined) {
-              const adtHookSlot: GlobalSlot = {
-                slotKind: 'adt-hook',
-                name: `__adt_hook_${meta.adtId}_${hkName}`,
-                adtId: meta.adtId,
-                hookName: hkName,
-                methodDefIdx: mInfo.defIdx,
-                binders: [],
-                scheme: { binders: [], bodyTy: ityRef(ityTop) },
-                closedTy: tyRef(tyTop),
-                loc: stmt.l,
-              };
-              if (funOrMethodNesting > 0) deferredAdtHookSlots.push(adtHookSlot);
-              else pendingDefs.push(adtHookSlot);
-            }
-          }
-        }
-      }
-      flushDeferredAdtHooks();
       return allGroupMethodBodyTys;
     };
 
@@ -20101,28 +19980,6 @@ function inferProgramWithSessionAttempt(
     void loc;
   }
 
-  function instantiateClosedSlotWithTop(slotIdx: number): Expr {
-    let curExpr: Expr = { tag: 'gvar', idx: slotIdx };
-    let curTy: Ty = pendingDefs[slotIdx].closedTy!;
-    while (curTy.tag === 'forall' || curTy.tag === 'forall-key' || curTy.tag === 'forall-row') {
-      if (curTy.tag === 'forall') {
-        curExpr = { tag: 'ty-app', expr: curExpr, ty: tyTop };
-        curTy = curTy.body;
-      } else if (curTy.tag === 'forall-key') {
-        curExpr = { tag: 'key-app', expr: curExpr, key: colKeyLit('_') };
-        curTy = curTy.body;
-      } else {
-        curExpr = {
-          tag: 'row-app',
-          expr: curExpr,
-          schema: { entries: [], tail: { tag: 'closed' }, ordered: false },
-        };
-        curTy = curTy.body;
-      }
-    }
-    return { tag: 'sub', expr: curExpr, ty: tyTop };
-  }
-
   function finalizeModuleUnit(
     unitName: string,
     modBaseAdts: number,
@@ -20132,7 +19989,6 @@ function inferProgramWithSessionAttempt(
     isLeaf: boolean,
     fallbackLoc: Loc
   ): CoreModuleUnit {
-    flushDeferredAdtHooks();
     if (!isLeaf && !(endBodyIr.tag === 'ilit' && endBodyIr.lit.tag === 'nothing')) {
       addValSlot(`$mod_body_${unitName}`, endBodyTy, endBodyIr, fallbackLoc);
     }
@@ -20213,54 +20069,62 @@ function inferProgramWithSessionAttempt(
       } else if (slot.slotKind === 'exact-val') {
         flushGroup();
         unitDecls.push({ tag: 'val-decl', name: slot.name, ty: slot.closedTy, init: slot.init });
-      } else if (slot.slotKind === 'eq-ctors-hook') {
-        flushGroup();
-        const [c0, c1, c2] = slot.ctorIdxs;
-        const initExpr: Expr = {
-          tag: 'alloc-ref',
-          ty: tyTop,
-          init: {
-            tag: 'sub',
-            expr: {
-              tag: 'tuple',
-              elems: [
-                { tag: 'lit', lit: { tag: 'str', val: '__pyret_eq_ctors__' } },
-                instantiateClosedSlotWithTop(c0),
-                instantiateClosedSlotWithTop(c1),
-                instantiateClosedSlotWithTop(c2),
-              ],
-            },
-            ty: tyTop,
-          },
-          loc: slot.loc,
-        };
-        unitDecls.push({ tag: 'val-decl', name: slot.name, ty: tyRef(tyTop), init: initExpr });
-      } else if (slot.slotKind === 'adt-hook') {
-        flushGroup();
-        const initExpr: Expr = {
-          tag: 'alloc-ref',
-          ty: tyTop,
-          init: {
-            tag: 'sub',
-            expr: {
-              tag: 'tuple',
-              elems: [
-                { tag: 'lit', lit: { tag: 'str', val: '__pyret_adt_hook__' } },
-                { tag: 'lit', lit: { tag: 'num', val: { tag: 'exact', num: BigInt(slot.adtId), den: 1n } } },
-                { tag: 'lit', lit: { tag: 'str', val: slot.hookName } },
-                instantiateClosedSlotWithTop(slot.methodDefIdx),
-              ],
-            },
-            ty: tyTop,
-          },
-          loc: slot.loc,
-        };
-        unitDecls.push({ tag: 'val-decl', name: slot.name, ty: tyRef(tyTop), init: initExpr });
       } else {
         throw new Error(`Unexpected imported slot inside finalizeModuleUnit for ${unitName}`);
       }
     }
     flushGroup();
+
+    const jsAdtHooks: JsAdtHookEntry[] = [];
+    let jsEqCtors: [number, number, number] | undefined = undefined;
+    const hookNames: readonly JsAdtHookName[] = ['_output', '_equals', '_chart-preview', '_host-view', 'interact'];
+    for (let i = modBaseAdts; i < adts.length; i++) {
+      const am = adts[i];
+      const adtOffset = i - modBaseAdts;
+      if (
+        am.name === 'EqualityResult' &&
+        am.variants.length === 3 &&
+        am.variants[0].name === 'Equal' &&
+        am.variants[1].name === 'NotEqual' &&
+        am.variants[2].name === 'Unknown'
+      ) {
+        jsEqCtors = [
+          am.variantCtorDefIdxs[0] - modBaseDefs,
+          am.variantCtorDefIdxs[1] - modBaseDefs,
+          am.variantCtorDefIdxs[2] - modBaseDefs,
+        ];
+      }
+      if (opts?.noPrelude !== true) {
+        for (const hk of hookNames) {
+          const mInfo = am.methods.get(hk);
+          if (mInfo !== undefined) {
+            jsAdtHooks.push({
+              adtOffset,
+              hook: hk,
+              defOffset: mInfo.defIdx - modBaseDefs,
+            });
+          }
+        }
+        if (!am.methods.has('_chart-preview')) {
+          const helperName = `_sp-chart-preview-${am.name}`;
+          for (let di = modBaseDefs; di < pendingDefs.length; di++) {
+            const ds = pendingDefs[di];
+            if (ds.slotKind === 'def' && ds.name === helperName) {
+              jsAdtHooks.push({
+                adtOffset,
+                hook: '_chart-preview',
+                defOffset: di - modBaseDefs,
+              });
+              break;
+            }
+          }
+        }
+      }
+    }
+    const hookFields = {
+      ...(jsAdtHooks.length > 0 ? { jsAdtHooks } : {}),
+      ...(jsEqCtors !== undefined ? { jsEqCtors } : {}),
+    };
 
     if (isLeaf) {
       const mainTy = zonkTy(endBodyTy, EMPTY_ZONK_STACKS);
@@ -20273,6 +20137,7 @@ function inferProgramWithSessionAttempt(
         decls: unitDecls,
         main,
         mainTy,
+        ...hookFields,
       };
     }
     return {
@@ -20281,6 +20146,7 @@ function inferProgramWithSessionAttempt(
       baseDefs: modBaseDefs,
       adts: unitAdts,
       decls: unitDecls,
+      ...hookFields,
     };
   }
 
@@ -20368,10 +20234,10 @@ function inferProgramWithSessionAttempt(
     const prevBaseDir = currentModuleBaseDir;
     const prevRunChecks = currentModuleRunChecks;
     const prevContextName = contextName;
-    const savedCheckLogId = checkLogTopLetId;
+    const savedHasCheckLog = currentUnitHasCheckLog;
     currentModuleBaseDir = modBaseDir;
     currentModuleRunChecks = modRunChecks;
-    checkLogTopLetId = undefined;
+    currentUnitHasCheckLog = false;
 
     const userNormOptsJson = JSON.stringify({
       kind: 'user-arr',
@@ -20446,7 +20312,7 @@ function inferProgramWithSessionAttempt(
       const modBaseDefs = pendingDefs.length;
 
       if (currentModuleRunChecks && hasChecks) {
-        ensureCheckLogRef();
+        currentUnitHasCheckLog = true;
       }
 
       const enforceModShadow = opts?.allowShadow !== true;
@@ -20505,7 +20371,7 @@ function inferProgramWithSessionAttempt(
         slotSigs: extractSessionSlotSigs(modBaseDefs),
         maxSkolemId: nextSkolemId,
         depKeys: Array.from(myDeps),
-        checkLogDefIdx: checkLogTopLetId,
+        hasCheckLog: currentUnitHasCheckLog,
         depSpecs: {
           useSpec: modUseSpec,
           imports: modProg.imports,
@@ -20513,7 +20379,6 @@ function inferProgramWithSessionAttempt(
         },
         wasmRegistered: false,
       };
-      (newCm as any).hasCheckLog = checkLogTopLetId !== undefined;
       session.push(newCm);
       visitedSessionKeys.add(sessionKey);
       ensureModuleSymbolsAndHash(session, newCm);
@@ -20529,7 +20394,7 @@ function inferProgramWithSessionAttempt(
       currentModuleBaseDir = prevBaseDir;
       currentModuleRunChecks = prevRunChecks;
       contextName = prevContextName;
-      checkLogTopLetId = savedCheckLogId;
+      currentUnitHasCheckLog = savedHasCheckLog;
       compilingUserSet.delete(canonicalKey);
     }
 
@@ -20694,10 +20559,12 @@ function inferProgramWithSessionAttempt(
         typeParams: new Map(),
         modules: new Map(),
       };
-      populateDefaultContextScope(pyretAnnScope, undefined, errLoc);
-      compileTroveModule('lists', errLoc);
-      compileTroveModule('option', errLoc);
-      compileTroveModule('either', errLoc);
+      if (!isBuiltinJs && !compilingTroveSet.has('prelude')) {
+        populateDefaultContextScope(pyretAnnScope, undefined, errLoc);
+      }
+      if (!compilingTroveSet.has('lists')) compileTroveModule('lists', errLoc);
+      if (!compilingTroveSet.has('option')) compileTroveModule('option', errLoc);
+      if (!compilingTroveSet.has('either')) compileTroveModule('either', errLoc);
       myStepCollector.enabled = false;
       for (const [rk, rm] of reqModules) {
         pyretAnnScope.modules.set(rk, rm);
@@ -21339,11 +21206,11 @@ function inferProgramWithSessionAttempt(
     const prevBaseDir = currentModuleBaseDir;
     const prevRunChecks = currentModuleRunChecks;
     const prevContextName = contextName;
-    const savedCheckLogId = checkLogTopLetId;
+    const savedHasCheckLog = currentUnitHasCheckLog;
     currentModuleBaseDir = 'builtin-trove://';
     currentModuleRunChecks = false;
     contextName = 'static-pyret';
-    checkLogTopLetId = undefined;
+    currentUnitHasCheckLog = false;
 
     const rawSrc = getStaticTroveSource(modName) ?? '';
     const curTroveHash = fastContentHash(rawSrc);
@@ -21466,7 +21333,7 @@ function inferProgramWithSessionAttempt(
       currentModuleBaseDir = prevBaseDir;
       currentModuleRunChecks = prevRunChecks;
       contextName = prevContextName;
-      checkLogTopLetId = savedCheckLogId;
+      currentUnitHasCheckLog = savedHasCheckLog;
       compilingTroveSet.delete(modName);
     }
     compiledTroveModules.set(modName, modExports);
@@ -22058,7 +21925,6 @@ function inferProgramWithSessionAttempt(
             return { iexpr: seqOut, ty: contRes.ty };
           } finally {
             funOrMethodNesting--;
-            flushDeferredAdtHooks();
           }
         }
         elaborateSDataGroup(groupDatas, nextScope, level, curCtx, isTopLevel ? moduleExports : undefined);
@@ -22537,7 +22403,6 @@ function inferProgramWithSessionAttempt(
           } finally {
             funOrMethodNesting--;
           }
-          flushDeferredAdtHooks();
           const curSegStart = stmtToSegStart.get(idx);
           const segFuns = curSegStart !== undefined ? forwardFunsBySeg.get(curSegStart) : undefined;
           if (segFuns) {
@@ -23460,7 +23325,7 @@ function inferProgramWithSessionAttempt(
   const leafStartSessionCount = session.modules.length;
   const leafBaseAdts = adts.length;
   const leafBaseDefs = pendingDefs.length;
-  const prevLeafCheckLogId = checkLogTopLetId;
+  currentUnitHasCheckLog = false;
 
   const leafUri = opts?.uri ?? 'interactions';
   let leafBuildKey: string | undefined = undefined;
@@ -23513,7 +23378,7 @@ function inferProgramWithSessionAttempt(
       };
       const hasChk =
         cachedLeaf.hasCheckLog ||
-        session.modules.some((m) => Boolean((m as any).hasCheckLog || m.checkLogDefIdx !== undefined));
+        session.modules.some((m) => Boolean(m.hasCheckLog));
       return {
         dag: cachedDag,
         session,
@@ -23524,10 +23389,7 @@ function inferProgramWithSessionAttempt(
   }
 
   if (currentModuleRunChecks && mainHasChecks) {
-    ensureCheckLogRef();
-  }
-  if (opts?.emitTopLevelOutputs) {
-    ensureTopOutputsLogRef();
+    currentUnitHasCheckLog = true;
   }
 
   const mainLocalDefs: ModuleExports = {
@@ -25431,7 +25293,7 @@ function inferProgramWithSessionAttempt(
       leafUri,
       leafBuildKey,
       leafUnit,
-      checkLogTopLetId !== prevLeafCheckLogId
+      currentUnitHasCheckLog
     );
   }
 
@@ -25525,6 +25387,8 @@ function inferProgramWithSessionAttempt(
       baseDefs: leafUnit.baseDefs,
       adts: leafUnit.adts,
       decls: leafUnit.decls,
+      ...(leafUnit.jsAdtHooks ? { jsAdtHooks: leafUnit.jsAdtHooks } : {}),
+      ...(leafUnit.jsEqCtors ? { jsEqCtors: leafUnit.jsEqCtors } : {}),
     };
     replCacheEntry = {
       key: `repl:${opts.replTurn.turnKey}`,
@@ -25535,10 +25399,9 @@ function inferProgramWithSessionAttempt(
       slotSigs: extractSessionSlotSigs(leafBaseDefs),
       maxSkolemId: nextSkolemId,
       depKeys: [],
-      checkLogDefIdx: checkLogTopLetId !== prevLeafCheckLogId ? checkLogTopLetId : undefined,
+      hasCheckLog: currentUnitHasCheckLog,
       wasmRegistered: false,
     };
-    (replCacheEntry as any).hasCheckLog = checkLogTopLetId !== prevLeafCheckLogId;
 
     const topFunNames = new Set<string>();
     for (const st of topBlock) {
@@ -25612,8 +25475,8 @@ function inferProgramWithSessionAttempt(
   }
 
   const anyHasCheckLog =
-    checkLogTopLetId !== undefined ||
-    session.modules.some((m) => Boolean((m as any).hasCheckLog || m.checkLogDefIdx !== undefined));
+    currentUnitHasCheckLog ||
+    session.modules.some((m) => Boolean(m.hasCheckLog));
 
   return {
     dag,

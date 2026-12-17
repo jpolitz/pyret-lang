@@ -869,11 +869,11 @@ fun distinct<A>(l :: List<A>) -> List<A>:
   loop(l, empty)
 end
 
-fun join-str<A>(l :: List<A>, sep :: String) -> String:
+fun join-str(l :: List<Any>, sep :: String) -> String:
   l.join-str(sep)
 end
 
-fun join-str-last<A>(l :: List<A>, sep :: String, last-sep :: String) -> String:
+fun join-str-last(l :: List<Any>, sep :: String, last-sep :: String) -> String:
   l.join-str-last(sep, last-sep)
 end
 

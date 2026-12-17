@@ -27,11 +27,16 @@ provide:
     is-on-to-handler,
     reactor-impl,
     is-reactor-impl,
+    reactor-view-image,
+    is-reactor-view-image,
+    reactor-view-state,
+    is-reactor-view-state,
+    is-ReactorHostView,
     apply-transition-and-project,
     project-only-live,
     build-binding-specs
   ),
-  type *
+  type * hiding (ReactorHostView)
 end
 
 include option
@@ -332,6 +337,11 @@ fun build-binding-specs<W>(evHandlers :: List<EventHandler<W>>) -> List<{ String
   end)
 end
 
+data ReactorHostView:
+  | reactor-view-image(img :: I.Image)
+  | reactor-view-state(val :: Any)
+end
+
 data Reactor<W>:
   | reactor-impl(
       value :: W,
@@ -375,12 +385,12 @@ sharing:
         end
     end
   end,
-  method _host-view(self) -> Any:
+  method _host-view(self) -> ReactorHostView:
     cases (Reactor<W>) self:
       | reactor-impl(w, _, _, toDrawOpt, _, _, _, _, _, _, _, _, _, _) =>
         cases (Option<(W -> I.Image)>) toDrawOpt:
-          | none => {"__pyret_raw_state__"; w}
-          | some(drawFn) => drawFn(w)
+          | none => reactor-view-state(w)
+          | some(drawFn) => reactor-view-image(drawFn(w))
         end
     end
   end,
@@ -902,14 +912,3 @@ _internal-hooks :: Any = {
     interact-trace: interact-trace<Any>
   }
 }
-
-_ = block:
-  var rui-hk = {
-    "__pyret_reactor_ui__";
-    lam(r :: Reactor<Any>) -> Any: r._host-view() end;
-    interact<Any>
-  }
-  lam() block:
-    rui-hk := rui-hk
-  end
-end

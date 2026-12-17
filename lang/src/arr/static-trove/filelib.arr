@@ -3,6 +3,7 @@ provide-types *
 
 include lists
 include arrays
+import js-file("filesystem-lib") as _FS
 
 data FileHandle:
   | fd-in(path :: String, ref closed :: Boolean)
@@ -10,7 +11,7 @@ data FileHandle:
 end
 
 fun open-input-file(filename :: String) -> FileHandle:
-  if not(prim-fs-exists(filename)):
+  if not(_FS.exists(filename)):
     raise("ENOENT: no such file or directory, open '" + filename + "'")
   else:
     fd-in(filename, false)
@@ -19,9 +20,9 @@ end
 
 fun open-output-file(filename :: String, append :: Boolean) -> FileHandle:
   _ = if not(append):
-    prim-fs-write-file(filename, "")
-  else if not(prim-fs-exists(filename)):
-    prim-fs-write-file(filename, "")
+    _FS.write-file(filename, "")
+  else if not(_FS.exists(filename)):
+    _FS.write-file(filename, "")
   else:
     nothing
   end
@@ -34,7 +35,7 @@ fun read-file(f :: FileHandle) -> String:
       if is-closed:
         raise("Attempting to read an already-closed file")
       else:
-        prim-fs-read-file(p)
+        _FS.read-file(p)
       end
     | fd-out(_, ref _) =>
       raise("Expected input file in read-file, but got output file")
@@ -42,7 +43,7 @@ fun read-file(f :: FileHandle) -> String:
 end
 
 fun file-to-string(path :: String) -> String:
-  prim-fs-read-file(path)
+  _FS.read-file(path)
 end
 
 fun display(f :: FileHandle, val :: Any) -> Nothing:
@@ -51,7 +52,7 @@ fun display(f :: FileHandle, val :: Any) -> Nothing:
       if is-closed:
         raise("Attempting to write to an already-closed file")
       else:
-        prim-fs-append-file(p, to-string(val))
+        _FS.append-file(p, to-string(val))
       end
     | fd-in(_, ref _) =>
       raise("Expected output file in display, but got input file")
@@ -108,31 +109,31 @@ end
 
 fun file-times(f :: FileHandle) -> { mtime :: Number, atime :: Number, ctime :: Number }:
   p = file-handle-path(f)
-  {ct; mt; at; _} = prim-fs-stat-times(p)
+  {ct; mt; at; _} = _FS.stat-times(p)
   { mtime: mt, atime: at, ctime: ct }
 end
 
 fun real-path(path :: String) -> String:
-  prim-fs-real-path(path)
+  _FS.real-path(path)
 end
 
 fun exists(path :: String) -> Boolean:
-  prim-fs-exists(path)
+  _FS.exists(path)
 end
 
 fun is-file(path :: String) -> Boolean:
-  prim-fs-is-file(path)
+  _FS.is-file(path)
 end
 
 fun is-dir(path :: String) -> Boolean:
-  prim-fs-is-dir(path)
+  _FS.is-dir(path)
 end
 
 fun create-dir(directory :: String) -> Boolean:
-  _ = prim-fs-create-dir(directory)
+  _ = _FS.create-dir(directory)
   true
 end
 
 fun list-files(directory :: String) -> List<String>:
-  raw-array-to-list(prim-fs-list-files(directory))
+  raw-array-to-list(_FS.list-files(directory))
 end

@@ -313,7 +313,7 @@ check "https://github.com/brownplt/pyret-lang/issues/895":
     [list: "top","mid-a"],
     [list: "top","mid-b","low-b-a"],
     [list: "top","mid-b"]]) is-not
-  list-to-set([list:
+  list-to-set<Any>([list:
     [list: [list: "top","mid-a"]],
     [list: "top","mid-b"],
     [list: "top","mid-b","low-b-a"]])

@@ -519,6 +519,9 @@
     let nextAllocId = 1;
     let nextStoreId = 0;
     const storeCells = [];
+    const checkLogEntries = [];
+    const topOutputValues = [];
+    let pendingExitInfo = null;
     const globalDefs = [];
     const adtsTable = [];
     const singletonsTable = [];
@@ -543,32 +546,301 @@
       return jsnums.makeRoughnum(f, errbacks);
     }
 
+    const hostFs = {
+      readFile: function(p) {
+        if (hasVirtualFs || !nodeFs) {
+          const k = vfsKey(p);
+          if (!Object.prototype.hasOwnProperty.call(vfsFiles, k)) {
+            throw new StaticPyretError('host-io', 'File not found: ' + String(p));
+          }
+          return vfsFiles[k];
+        }
+        try {
+          return nodeFs.readFileSync(resolveNodeFsPath(p), 'utf8');
+        } catch (e) {
+          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to read file');
+        }
+      },
+      writeFile: function(p, content) {
+        if (hasVirtualFs || !nodeFs) {
+          const k = vfsKey(p);
+          vfsFiles[k] = String(content);
+          let d = posixDirname(k);
+          while (d && !vfsDirs.has(d)) {
+            vfsDirs.add(d);
+            if (d === '/') break;
+            d = posixDirname(d);
+          }
+          return;
+        }
+        try {
+          nodeFs.writeFileSync(resolveNodeFsPath(p), String(content), 'utf8');
+        } catch (e) {
+          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to write file');
+        }
+      },
+      appendFile: function(p, content) {
+        if (hasVirtualFs || !nodeFs) {
+          const k = vfsKey(p);
+          const prev = Object.prototype.hasOwnProperty.call(vfsFiles, k) ? vfsFiles[k] : '';
+          vfsFiles[k] = prev + String(content);
+          let d = posixDirname(k);
+          while (d && !vfsDirs.has(d)) {
+            vfsDirs.add(d);
+            if (d === '/') break;
+            d = posixDirname(d);
+          }
+          return;
+        }
+        try {
+          nodeFs.appendFileSync(resolveNodeFsPath(p), String(content), 'utf8');
+        } catch (e) {
+          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to append file');
+        }
+      },
+      exists: function(p) {
+        if (hasVirtualFs || !nodeFs) {
+          const k = vfsKey(p);
+          return Object.prototype.hasOwnProperty.call(vfsFiles, k) || vfsDirs.has(k);
+        }
+        try {
+          return Boolean(nodeFs.existsSync(resolveNodeFsPath(p)));
+        } catch (_e) {
+          return false;
+        }
+      },
+      isFile: function(p) {
+        if (hasVirtualFs || !nodeFs) {
+          const k = vfsKey(p);
+          return Object.prototype.hasOwnProperty.call(vfsFiles, k);
+        }
+        try {
+          const rp = resolveNodeFsPath(p);
+          return Boolean(nodeFs.existsSync(rp) && nodeFs.statSync(rp).isFile());
+        } catch (_e) {
+          return false;
+        }
+      },
+      isDir: function(p) {
+        if (hasVirtualFs || !nodeFs) {
+          const k = vfsKey(p);
+          return vfsDirs.has(k);
+        }
+        try {
+          const rp = resolveNodeFsPath(p);
+          return Boolean(nodeFs.existsSync(rp) && nodeFs.statSync(rp).isDirectory());
+        } catch (_e) {
+          return false;
+        }
+      },
+      createDir: function(p) {
+        if (hasVirtualFs || !nodeFs) {
+          let d = vfsKey(p);
+          while (d) {
+            vfsDirs.add(d);
+            if (d === '/') break;
+            d = posixDirname(d);
+          }
+          return;
+        }
+        try {
+          nodeFs.mkdirSync(resolveNodeFsPath(p), { recursive: true });
+        } catch (e) {
+          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to create directory');
+        }
+      },
+      listFiles: function(p) {
+        if (hasVirtualFs || !nodeFs) {
+          const dir = vfsKey(p);
+          if (!vfsDirs.has(dir)) {
+            throw new StaticPyretError('host-io', 'Directory not found: ' + String(p));
+          }
+          const children = new Set();
+          const prefix = dir === '/' ? '/' : (dir + '/');
+          for (const fk of Object.keys(vfsFiles)) {
+            if (fk.startsWith(prefix)) {
+              const rest = fk.slice(prefix.length);
+              const slash = rest.indexOf('/');
+              children.add(slash < 0 ? rest : rest.slice(0, slash));
+            }
+          }
+          vfsDirs.forEach(function(dk) {
+            if (dk !== dir && dk.startsWith(prefix)) {
+              const rest = dk.slice(prefix.length);
+              const slash = rest.indexOf('/');
+              if (rest) children.add(slash < 0 ? rest : rest.slice(0, slash));
+            }
+          });
+          return Array.from(children).sort();
+        }
+        try {
+          const entries = nodeFs.readdirSync(resolveNodeFsPath(p));
+          return entries.slice();
+        } catch (e) {
+          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to list directory');
+        }
+      },
+      statTimes: function(p) {
+        if (hasVirtualFs || !nodeFs) {
+          const k = vfsKey(p);
+          if (Object.prototype.hasOwnProperty.call(vfsFiles, k)) {
+            const now = Date.now();
+            return [now, now, now, vfsFiles[k].length];
+          }
+          if (vfsDirs.has(k)) {
+            const now = Date.now();
+            return [now, now, now, 0];
+          }
+          throw new StaticPyretError('host-io', 'Path not found: ' + String(p));
+        }
+        try {
+          const st = nodeFs.statSync(resolveNodeFsPath(p));
+          return [
+            Math.floor(st.ctimeMs),
+            Math.floor(st.mtimeMs),
+            Math.floor(st.atimeMs),
+            Math.floor(st.size),
+          ];
+        } catch (e) {
+          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to stat path');
+        }
+      },
+      realPath: function(p) {
+        if (hasVirtualFs || !nodeFs) {
+          const k = vfsKey(p);
+          if (!Object.prototype.hasOwnProperty.call(vfsFiles, k) && !vfsDirs.has(k)) {
+            throw new StaticPyretError('host-io', 'Path not found: ' + String(p));
+          }
+          return k;
+        }
+        try {
+          return nodeFs.realpathSync(resolveNodeFsPath(p));
+        } catch (e) {
+          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to resolve realpath');
+        }
+      },
+      pathJoin: function(a, b) {
+        return (!hasVirtualFs && nodePath) ? nodePath.join(String(a), String(b)) : posixJoin(a, b);
+      },
+      pathResolve: function(p) {
+        if (!hasVirtualFs && nodePath) {
+          return typeof opts.baseDir === 'string' && opts.baseDir
+            ? nodePath.resolve(opts.baseDir, String(p))
+            : nodePath.resolve(String(p));
+        }
+        return posixResolve(p);
+      },
+      pathNormalize: function(p) {
+        return (!hasVirtualFs && nodePath) ? nodePath.normalize(String(p)) : posixNormalize(p);
+      },
+      pathDirname: function(p) {
+        return (!hasVirtualFs && nodePath) ? nodePath.dirname(String(p)) : posixDirname(p);
+      },
+      pathBasename: function(p, ext) {
+        if (!hasVirtualFs && nodePath) {
+          return ext ? nodePath.basename(String(p), String(ext)) : nodePath.basename(String(p));
+        }
+        return posixBasename(p, String(ext));
+      },
+      pathExtname: function(p) {
+        return (!hasVirtualFs && nodePath) ? nodePath.extname(String(p)) : posixExtname(p);
+      },
+      pathRelative: function(from, to) {
+        return (!hasVirtualFs && nodePath) ? nodePath.relative(String(from), String(to)) : posixRelative(from, to);
+      },
+      pathIsAbsolute: function(p) {
+        return (!hasVirtualFs && nodePath) ? nodePath.isAbsolute(String(p)) : String(p).startsWith('/');
+      },
+      pathSep: function() {
+        return (!hasVirtualFs && nodePath) ? nodePath.sep : '/';
+      },
+    };
+
+    const hostSys = {
+      ioInput: function() {
+        if (stdinQueue !== null) {
+          return stdinQueue.length > 0 ? String(stdinQueue.shift()) : '';
+        }
+        if (typeof opts.stdin === 'function') {
+          const r = opts.stdin();
+          if (r && typeof r.then === 'function') {
+            return rt.pauseStack(function(restarter) {
+              r.then(
+                function(v) { restarter.resume(String(v == null ? '' : v)); },
+                function(err) { restarter.error(new StaticPyretError('host-io', String(err))); }
+              );
+            });
+          }
+          return String(r == null ? '' : r);
+        }
+        if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
+          const ans = window.prompt('');
+          return ans === null ? '' : String(ans);
+        }
+        return '';
+      },
+      ioPrompt: function(msg) {
+        const m = String(msg);
+        if (typeof opts.promptHandler === 'function') {
+          const r = opts.promptHandler(m);
+          if (r && typeof r.then === 'function') {
+            return rt.pauseStack(function(restarter) {
+              r.then(
+                function(v) { restarter.resume(String(v == null ? '' : v)); },
+                function(err) { restarter.error(new StaticPyretError('host-io', String(err))); }
+              );
+            });
+          }
+          return String(r == null ? '' : r);
+        }
+        if (stdinQueue !== null) {
+          stdoutFn(m);
+          return stdinQueue.length > 0 ? String(stdinQueue.shift()) : '';
+        }
+        if (typeof opts.stdin === 'function') {
+          stdoutFn(m);
+          const r = opts.stdin(m);
+          if (r && typeof r.then === 'function') {
+            return rt.pauseStack(function(restarter) {
+              r.then(
+                function(v) { restarter.resume(String(v == null ? '' : v)); },
+                function(err) { restarter.error(new StaticPyretError('host-io', String(err))); }
+              );
+            });
+          }
+          return String(r == null ? '' : r);
+        }
+        if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
+          const ans = window.prompt(m);
+          return ans === null ? '' : String(ans);
+        }
+        stdoutFn(m);
+        return '';
+      },
+      getCliArgs: function() {
+        if (Array.isArray(opts.cliArgs)) {
+          return opts.cliArgs.map(String);
+        }
+        if (isNodeEnv && Array.isArray(process.argv)) {
+          return process.argv.slice(2).map(String);
+        }
+        return [];
+      },
+      markNextExit: function(code, quiet) {
+        pendingExitInfo = { code: Number(code) || 0, quiet: Boolean(quiet) };
+      },
+    };
+
     const ROUGH_TOL = exactLit('1', '1000000');
 
     function isNum(v) {
       return typeof v === 'number' || Boolean(jsnums.isPyretNumber(v));
     }
 
-    function isSpecialStoreInit(init) {
-      if (isTupleVal(init) && init.elems.length >= 1 && typeof init.elems[0] === 'string') {
-        return init.elems[0].indexOf('__pyret_') === 0;
-      }
-      if (isAdtVal(init) && !init.$singleton) {
-        const f0 = init.f0 !== undefined ? init.f0 : (init.fields && init.fields[0]);
-        if (isTupleVal(f0) && f0.elems.length === 1 && typeof f0.elems[0] === 'string') {
-          return f0.elems[0].indexOf('__pyret_') === 0;
-        }
-      }
-      return false;
-    }
-
     function allocRef(init) {
       const id = nextStoreId++;
       const cell = new SRef(id, true, init);
-      if (isTupleVal(init) && init.elems.length === 1 && init.elems[0] === '__pyret_top_outputs_sentinel__') {
-        cell.$isTopOutputs = true;
-      }
-      if (id < 128 || isSpecialStoreInit(init)) {
+      if (id < 128) {
         storeCells.push(cell);
       }
       return cell;
@@ -599,12 +871,6 @@
       }
       r.hasVal = true;
       r.val = val;
-      if (r.$isTopOutputs === true && typeof opts.onTopOutput === 'function' && isTupleVal(val) && val.elems.length === 2) {
-        const topV = val.elems[0];
-        if (topV !== undefined && topV !== NOTHING) {
-          opts.onTopOutput(topV);
-        }
-      }
       return NOTHING;
     }
 
@@ -1299,50 +1565,35 @@
       return normalizeNum(jsnums.multiply(roundOp(jsnums.divide(n, ten, errbacks)), ten, errbacks));
     }
 
-    let scannedHookCellCount = 0;
     const adtOutputHooks = new Map();
     const adtEqualsHooks = new Map();
+    const adtChartPreviewHooks = new Map();
+    const adtHostViewHooks = new Map();
+    const adtInteractHooks = new Map();
     const adtLegacyMethodHooks = [];
     let eqCtors = null;
-    let chartWindowPreviewFn = null;
-    let dataSeriesPreviewFn = null;
-    let reactorViewFn = null;
-    let reactorInteractFn = null;
     let hasHooksActive = false;
 
-    function syncHooksFromStore() {
-      while (scannedHookCellCount < storeCells.length) {
-        const c = storeCells[scannedHookCellCount++];
-        if (!c || c.$ref !== true || !c.hasVal || !isTupleVal(c.val)) continue;
-        const elems = c.val.elems;
-        if (elems.length === 4 && elems[0] === '__pyret_adt_hook__') {
-          const aId = isNum(elems[1]) ? jsnums.toFixnum(elems[1], errbacks) : Number(elems[1]);
-          const hk = elems[2];
-          const fn = elems[3];
-          if (hk === '_output') {
-            adtOutputHooks.set(aId, fn);
-            hasHooksActive = true;
-          } else if (hk === '_equals') {
-            adtEqualsHooks.set(aId, fn);
-            hasHooksActive = true;
-          }
-        } else if (elems.length === 4 && elems[0] === '__pyret_eq_ctors__') {
-          eqCtors = { Equal: elems[1], NotEqual: elems[2], Unknown: elems[3] };
-          hasHooksActive = true;
-        } else if (elems.length === 2 && elems[0] === '__pyret_chart_preview__' && typeof elems[1] === 'function') {
-          chartWindowPreviewFn = elems[1];
-        } else if (elems.length === 2 && elems[0] === '__pyret_series_preview__' && typeof elems[1] === 'function') {
-          dataSeriesPreviewFn = elems[1];
-        } else if (
-          elems.length === 3 &&
-          elems[0] === '__pyret_reactor_ui__' &&
-          typeof elems[1] === 'function' &&
-          typeof elems[2] === 'function'
-        ) {
-          reactorViewFn = elems[1];
-          reactorInteractFn = elems[2];
-        }
+    function regAdtHook(adtId, hookName, fn) {
+      if (typeof fn !== 'function') return;
+      if (hookName === '_output') {
+        adtOutputHooks.set(adtId, fn);
+        hasHooksActive = true;
+      } else if (hookName === '_equals') {
+        adtEqualsHooks.set(adtId, fn);
+        hasHooksActive = true;
+      } else if (hookName === '_chart-preview') {
+        adtChartPreviewHooks.set(adtId, fn);
+      } else if (hookName === '_host-view') {
+        adtHostViewHooks.set(adtId, fn);
+      } else if (hookName === 'interact') {
+        adtInteractHooks.set(adtId, fn);
       }
+    }
+
+    function regEqCtors(cEqual, cNotEqual, cUnknown) {
+      eqCtors = { Equal: cEqual, NotEqual: cNotEqual, Unknown: cUnknown };
+      hasHooksActive = true;
     }
 
     function rtStep(val, cont) {
@@ -1651,17 +1902,6 @@
         );
       }
       if (isTupleVal(v)) {
-        if (hasHooksActive && isRepr && v.elems.length === 2 && v.elems[0] === '__pyret_fun_arity_req__' && typeof v.elems[1] === 'function') {
-          return String(v.elems[1].length);
-        }
-        if (hasHooksActive && isRepr && v.elems.length === 4 && v.elems[0] === '__pyret_narrow_box__' && isAdtVal(v.elems[2]) && v.elems[2].fields.length === 1 && isRefVal(v.elems[2].fields[0])) {
-          const kind = v.elems[1];
-          const target = v.elems[3];
-          if ((kind === 'table' && isTableVal(target)) || (kind === 'row' && isRowVal(target)) || (kind === 'adt' && isAdtVal(target))) {
-            setRef(v.elems[2].fields[0], target);
-          }
-          return '';
-        }
         return rtMapArray(
           v.elems,
           function(el) { return formatValuePausableInner(el, isRepr, active, cycleState, false); },
@@ -1757,17 +1997,14 @@
     }
 
     function toStringPausable(v) {
-      syncHooksFromStore();
       return formatValuePausableInner(v, false, [], { next: 1 }, false);
     }
 
     function toReprPausable(v) {
-      syncHooksFromStore();
       return formatValuePausableInner(v, true, [], { next: 1 }, false);
     }
 
     function toStringVal(v) {
-      syncHooksFromStore();
       if (rt.activeRunDepth === 0 && rt.depth === 0) {
         return rt.runSync(function() { return formatValuePausableInner(v, false, [], { next: 1 }, false); });
       }
@@ -1775,7 +2012,6 @@
     }
 
     function toReprVal(v) {
-      syncHooksFromStore();
       if (rt.activeRunDepth === 0 && rt.depth === 0) {
         return rt.runSync(function() { return formatValuePausableInner(v, true, [], { next: 1 }, false); });
       }
@@ -2122,7 +2358,6 @@
     }
 
     function withinGeneric(tol, a, b, numCmpBool, mode) {
-      syncHooksFromStore();
       checkNonNegTol(tol);
       const leaf = function(x, y) {
         try {
@@ -2145,7 +2380,6 @@
       if (typeof a === 'string' && typeof b === 'string') return a === b;
       if (typeof a === 'boolean' && typeof b === 'boolean') return a === b;
       if (a === NOTHING && b === NOTHING) return true;
-      syncHooksFromStore();
       return rtStep(
         comparePausable(a, b, 'always', exactNumLeaf, new Set()),
         function(kr) { return kleeneObjToBool(kr, 'Values cannot be compared for exact equality'); }
@@ -2153,7 +2387,6 @@
     }
 
     function equalNow(a, b) {
-      syncHooksFromStore();
       return rtStep(
         comparePausable(a, b, 'now', exactNumLeaf, new Set()),
         function(kr) { return kleeneObjToBool(kr, 'Values cannot be compared for equality'); }
@@ -2732,357 +2965,96 @@
         return Object.prototype.hasOwnProperty.call(v.dict, field);
       },
       'print-val': function(v) {
-        if (isTupleVal(v) && v.elems.length === 2 && v.elems[0] === '__pyret_display__') {
-          const dispVal = v.elems[1];
-          if (typeof opts.onDisplay === 'function') {
-            const dr = opts.onDisplay(dispVal);
-            if (dr && typeof dr.then === 'function') {
-              return rt.pauseStack(function(restarter) {
-                dr.then(
-                  function() { restarter.resume(NOTHING); },
-                  function(err) { restarter.error(err); }
-                );
-              });
-            }
-            return NOTHING;
-          }
-          return rtStep(toStringPausable(dispVal), function(s) {
-            stdoutFn(s);
-            return NOTHING;
-          });
-        }
-        if (isTupleVal(v) && v.elems.length === 3 && v.elems[0] === '__pyret_spy__' && isTupleVal(v.elems[2])) {
-          const spyMsg = String(v.elems[1] || '');
-          const rawItems = v.elems[2].elems;
-          const items = new Array(rawItems.length);
-          for (let i = 0; i < rawItems.length; i++) {
-            const it = rawItems[i];
-            items[i] = isTupleVal(it) && it.elems.length === 3
-              ? { name: String(it.elems[0]), loc: String(it.elems[1]), val: it.elems[2] }
-              : { name: '', loc: '', val: NOTHING };
-          }
-          if (typeof opts.onSpy === 'function') {
-            const sr = opts.onSpy(spyMsg, items);
-            if (sr && typeof sr.then === 'function') {
-              return rt.pauseStack(function(restarter) {
-                sr.then(
-                  function() { restarter.resume(NOTHING); },
-                  function(err) { restarter.error(err); }
-                );
-              });
-            }
-            return NOTHING;
-          }
-          if (spyMsg) {
-            stdoutFn(spyMsg + ':\n');
-          }
-          let idx = 0;
-          function stepSpyCli() {
-            if (idx >= items.length) return NOTHING;
-            const cur = items[idx++];
-            return rtStep(toReprPausable(cur.val), function(reprStr) {
-              stdoutFn('Spying ' + cur.name + ': ' + reprStr + '\n');
-              return stepSpyCli();
-            });
-          }
-          return stepSpyCli();
-        }
         return rtStep(toStringPausable(v), function(s) {
           stdoutFn(s);
           return NOTHING;
         });
       },
+      'display-val': function(dispVal) {
+        if (typeof opts.onDisplay === 'function') {
+          const dr = opts.onDisplay(dispVal);
+          if (dr && typeof dr.then === 'function') {
+            return rt.pauseStack(function(restarter) {
+              dr.then(
+                function() { restarter.resume(NOTHING); },
+                function(err) { restarter.error(err); }
+              );
+            });
+          }
+          return NOTHING;
+        }
+        return rtStep(toStringPausable(dispVal), function(s) {
+          stdoutFn(s);
+          return NOTHING;
+        });
+      },
+      'spy-val': function(msg, rawTuple) {
+        const spyMsg = String(msg || '');
+        const rawItems = isTupleVal(rawTuple) ? rawTuple.elems : [];
+        const items = new Array(rawItems.length);
+        for (let i = 0; i < rawItems.length; i++) {
+          const it = rawItems[i];
+          items[i] = isTupleVal(it) && it.elems.length === 3
+            ? { name: String(it.elems[0]), loc: String(it.elems[1]), val: it.elems[2] }
+            : { name: '', loc: '', val: NOTHING };
+        }
+        if (typeof opts.onSpy === 'function') {
+          const sr = opts.onSpy(spyMsg, items);
+          if (sr && typeof sr.then === 'function') {
+            return rt.pauseStack(function(restarter) {
+              sr.then(
+                function() { restarter.resume(NOTHING); },
+                function(err) { restarter.error(err); }
+              );
+            });
+          }
+          return NOTHING;
+        }
+        if (spyMsg) {
+          stdoutFn(spyMsg + ':\n');
+        }
+        let idx = 0;
+        function stepSpyCli() {
+          if (idx >= items.length) return NOTHING;
+          const cur = items[idx++];
+          return rtStep(toReprPausable(cur.val), function(reprStr) {
+            stdoutFn('Spying ' + cur.name + ': ' + reprStr + '\n');
+            return stepSpyCli();
+          });
+        }
+        return stepSpyCli();
+      },
+      'top-output': function(v) {
+        if (v !== undefined && v !== NOTHING) {
+          topOutputValues.push(v);
+          if (typeof opts.onTopOutput === 'function') {
+            opts.onTopOutput(v);
+          }
+        }
+        return NOTHING;
+      },
+      'log-check': function(rec) {
+        if (isTupleVal(rec)) {
+          if (rec.elems.length === 1) {
+            checkLogEntries.push({ kind: 'block', blockName: String(rec.elems[0]) });
+          } else if (rec.elems.length === 4 || rec.elems.length === 7) {
+            const r = rec.elems;
+            checkLogEntries.push({
+              kind: 'test',
+              blockName: String(r[0]),
+              loc: String(r[1]),
+              passed: Boolean(r[2]),
+              message: String(r[3]),
+              opTag: r.length === 7 ? String(r[4]) : undefined,
+              leftVal: r.length === 7 ? r[5] : undefined,
+              rightVal: r.length === 7 ? r[6] : undefined,
+            });
+          }
+        }
+        return NOTHING;
+      },
       'time-now': function() {
         return Date.now();
-      },
-      'io-input': function() {
-        if (stdinQueue !== null) {
-          return stdinQueue.length > 0 ? String(stdinQueue.shift()) : '';
-        }
-        if (typeof opts.stdin === 'function') {
-          const r = opts.stdin();
-          if (r && typeof r.then === 'function') {
-            return rt.pauseStack(function(restarter) {
-              r.then(
-                function(v) { restarter.resume(String(v == null ? '' : v)); },
-                function(err) { restarter.error(new StaticPyretError('host-io', String(err))); }
-              );
-            });
-          }
-          return String(r == null ? '' : r);
-        }
-        if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
-          const ans = window.prompt('');
-          return ans === null ? '' : String(ans);
-        }
-        return '';
-      },
-      'io-prompt': function(msg) {
-        const m = String(msg);
-        if (typeof opts.promptHandler === 'function') {
-          const r = opts.promptHandler(m);
-          if (r && typeof r.then === 'function') {
-            return rt.pauseStack(function(restarter) {
-              r.then(
-                function(v) { restarter.resume(String(v == null ? '' : v)); },
-                function(err) { restarter.error(new StaticPyretError('host-io', String(err))); }
-              );
-            });
-          }
-          return String(r == null ? '' : r);
-        }
-        if (stdinQueue !== null) {
-          stdoutFn(m);
-          return stdinQueue.length > 0 ? String(stdinQueue.shift()) : '';
-        }
-        if (typeof opts.stdin === 'function') {
-          stdoutFn(m);
-          const r = opts.stdin(m);
-          if (r && typeof r.then === 'function') {
-            return rt.pauseStack(function(restarter) {
-              r.then(
-                function(v) { restarter.resume(String(v == null ? '' : v)); },
-                function(err) { restarter.error(new StaticPyretError('host-io', String(err))); }
-              );
-            });
-          }
-          return String(r == null ? '' : r);
-        }
-        if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
-          const ans = window.prompt(m);
-          return ans === null ? '' : String(ans);
-        }
-        stdoutFn(m);
-        return '';
-      },
-      'fs-read-file': function(p) {
-        if (hasVirtualFs || !nodeFs) {
-          const k = vfsKey(p);
-          if (!Object.prototype.hasOwnProperty.call(vfsFiles, k)) {
-            throw new StaticPyretError('host-io', 'File not found: ' + String(p));
-          }
-          return vfsFiles[k];
-        }
-        try {
-          return nodeFs.readFileSync(resolveNodeFsPath(p), 'utf8');
-        } catch (e) {
-          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to read file');
-        }
-      },
-      'fs-write-file': function(p, content) {
-        if (hasVirtualFs || !nodeFs) {
-          const k = vfsKey(p);
-          vfsFiles[k] = String(content);
-          let d = posixDirname(k);
-          while (d && !vfsDirs.has(d)) {
-            vfsDirs.add(d);
-            if (d === '/') break;
-            d = posixDirname(d);
-          }
-          return NOTHING;
-        }
-        try {
-          nodeFs.writeFileSync(resolveNodeFsPath(p), String(content), 'utf8');
-          return NOTHING;
-        } catch (e) {
-          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to write file');
-        }
-      },
-      'fs-append-file': function(p, content) {
-        if (hasVirtualFs || !nodeFs) {
-          const k = vfsKey(p);
-          const prev = Object.prototype.hasOwnProperty.call(vfsFiles, k) ? vfsFiles[k] : '';
-          vfsFiles[k] = prev + String(content);
-          let d = posixDirname(k);
-          while (d && !vfsDirs.has(d)) {
-            vfsDirs.add(d);
-            if (d === '/') break;
-            d = posixDirname(d);
-          }
-          return NOTHING;
-        }
-        try {
-          nodeFs.appendFileSync(resolveNodeFsPath(p), String(content), 'utf8');
-          return NOTHING;
-        } catch (e) {
-          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to append file');
-        }
-      },
-      'fs-exists': function(p) {
-        if (hasVirtualFs || !nodeFs) {
-          const k = vfsKey(p);
-          return Object.prototype.hasOwnProperty.call(vfsFiles, k) || vfsDirs.has(k);
-        }
-        try {
-          return Boolean(nodeFs.existsSync(resolveNodeFsPath(p)));
-        } catch (_e) {
-          return false;
-        }
-      },
-      'fs-is-file': function(p) {
-        if (hasVirtualFs || !nodeFs) {
-          const k = vfsKey(p);
-          return Object.prototype.hasOwnProperty.call(vfsFiles, k);
-        }
-        try {
-          const rp = resolveNodeFsPath(p);
-          return Boolean(nodeFs.existsSync(rp) && nodeFs.statSync(rp).isFile());
-        } catch (_e) {
-          return false;
-        }
-      },
-      'fs-is-dir': function(p) {
-        if (hasVirtualFs || !nodeFs) {
-          const k = vfsKey(p);
-          return vfsDirs.has(k);
-        }
-        try {
-          const rp = resolveNodeFsPath(p);
-          return Boolean(nodeFs.existsSync(rp) && nodeFs.statSync(rp).isDirectory());
-        } catch (_e) {
-          return false;
-        }
-      },
-      'fs-create-dir': function(p) {
-        if (hasVirtualFs || !nodeFs) {
-          let d = vfsKey(p);
-          while (d) {
-            vfsDirs.add(d);
-            if (d === '/') break;
-            d = posixDirname(d);
-          }
-          return NOTHING;
-        }
-        try {
-          nodeFs.mkdirSync(resolveNodeFsPath(p), { recursive: true });
-          return NOTHING;
-        } catch (e) {
-          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to create directory');
-        }
-      },
-      'fs-list-files': function(p) {
-        if (hasVirtualFs || !nodeFs) {
-          const dir = vfsKey(p);
-          if (!vfsDirs.has(dir)) {
-            throw new StaticPyretError('host-io', 'Directory not found: ' + String(p));
-          }
-          const children = new Set();
-          const prefix = dir === '/' ? '/' : (dir + '/');
-          for (const fk of Object.keys(vfsFiles)) {
-            if (fk.startsWith(prefix)) {
-              const rest = fk.slice(prefix.length);
-              const slash = rest.indexOf('/');
-              children.add(slash < 0 ? rest : rest.slice(0, slash));
-            }
-          }
-          vfsDirs.forEach(function(dk) {
-            if (dk !== dir && dk.startsWith(prefix)) {
-              const rest = dk.slice(prefix.length);
-              const slash = rest.indexOf('/');
-              if (rest) children.add(slash < 0 ? rest : rest.slice(0, slash));
-            }
-          });
-          return mkRawArray(Array.from(children).sort());
-        }
-        try {
-          const entries = nodeFs.readdirSync(resolveNodeFsPath(p));
-          return mkRawArray(entries.slice());
-        } catch (e) {
-          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to list directory');
-        }
-      },
-      'fs-stat-times': function(p) {
-        if (hasVirtualFs || !nodeFs) {
-          const k = vfsKey(p);
-          if (Object.prototype.hasOwnProperty.call(vfsFiles, k)) {
-            const now = Date.now();
-            return mkTuple([now, now, now, vfsFiles[k].length]);
-          }
-          if (vfsDirs.has(k)) {
-            const now = Date.now();
-            return mkTuple([now, now, now, 0]);
-          }
-          throw new StaticPyretError('host-io', 'Path not found: ' + String(p));
-        }
-        try {
-          const st = nodeFs.statSync(resolveNodeFsPath(p));
-          return mkTuple([
-            Math.floor(st.ctimeMs),
-            Math.floor(st.mtimeMs),
-            Math.floor(st.atimeMs),
-            Math.floor(st.size),
-          ]);
-        } catch (e) {
-          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to stat path');
-        }
-      },
-      'fs-real-path': function(p) {
-        if (hasVirtualFs || !nodeFs) {
-          const k = vfsKey(p);
-          if (!Object.prototype.hasOwnProperty.call(vfsFiles, k) && !vfsDirs.has(k)) {
-            throw new StaticPyretError('host-io', 'Path not found: ' + String(p));
-          }
-          return k;
-        }
-        try {
-          return nodeFs.realpathSync(resolveNodeFsPath(p));
-        } catch (e) {
-          throw new StaticPyretError('host-io', e && e.message ? e.message : 'Failed to resolve realpath');
-        }
-      },
-      'path-join': function(a, b) {
-        return (!hasVirtualFs && nodePath) ? nodePath.join(String(a), String(b)) : posixJoin(a, b);
-      },
-      'path-resolve': function(p) {
-        if (!hasVirtualFs && nodePath) {
-          return typeof opts.baseDir === 'string' && opts.baseDir
-            ? nodePath.resolve(opts.baseDir, String(p))
-            : nodePath.resolve(String(p));
-        }
-        return posixResolve(p);
-      },
-      'path-normalize': function(p) {
-        return (!hasVirtualFs && nodePath) ? nodePath.normalize(String(p)) : posixNormalize(p);
-      },
-      'path-dirname': function(p) {
-        return (!hasVirtualFs && nodePath) ? nodePath.dirname(String(p)) : posixDirname(p);
-      },
-      'path-basename': function(p, ext) {
-        if (!hasVirtualFs && nodePath) {
-          return ext ? nodePath.basename(String(p), String(ext)) : nodePath.basename(String(p));
-        }
-        return posixBasename(p, String(ext));
-      },
-      'path-extname': function(p) {
-        return (!hasVirtualFs && nodePath) ? nodePath.extname(String(p)) : posixExtname(p);
-      },
-      'path-relative': function(from, to) {
-        return (!hasVirtualFs && nodePath) ? nodePath.relative(String(from), String(to)) : posixRelative(from, to);
-      },
-      'path-is-absolute': function(p) {
-        return (!hasVirtualFs && nodePath) ? nodePath.isAbsolute(String(p)) : String(p).startsWith('/');
-      },
-      'path-sep': function() {
-        return (!hasVirtualFs && nodePath) ? nodePath.sep : '/';
-      },
-      'sys-exit': function(code, quiet) {
-        const exitNum = isNum(code) ? jsnums.toFixnum(code, errbacks) : (Number(code) || 0);
-        const msg = quiet ? '' : ('Exited with code ' + String(exitNum));
-        const tagPayload = (quiet ? '__pyret_exit_quiet__:' : '__pyret_exit__:') + String(exitNum);
-        const err = new StaticPyretError('user-raise', msg, tagPayload);
-        err.isExit = true;
-        err.exitCode = exitNum;
-        err.quietExit = Boolean(quiet);
-        throw err;
-      },
-      'sys-get-cli-args': function() {
-        if (Array.isArray(opts.cliArgs)) {
-          return mkRawArray(opts.cliArgs.map(String));
-        }
-        if (isNodeEnv && Array.isArray(process.argv)) {
-          return mkRawArray(process.argv.slice(2).map(String));
-        }
-        return mkRawArray([]);
       },
       'unmodeled-host': function() {
         throw new StaticPyretError('unmodeled-host', 'Unmodeled host operation');
@@ -3176,7 +3148,6 @@
     }
 
     function isCatchableError(err) {
-      syncHooksFromStore();
       return Boolean(
         err &&
         err instanceof StaticPyretError &&
@@ -3389,10 +3360,7 @@
         err.pyretStack = [loc];
         return;
       }
-      if (
-        err.pyretStack.length < MAX_PYRET_STACK &&
-        err.pyretStack[err.pyretStack.length - 1] !== loc
-      ) {
+      if (err.pyretStack.length < MAX_PYRET_STACK) {
         err.pyretStack.push(loc);
       }
     }
@@ -3407,7 +3375,6 @@
         const pushLoc = function(rawLs) {
           const ls = resolveLoc(rawLs);
           if (!ls || isInternalErrorHelperLoc(ls) || trace.length >= MAX_PYRET_STACK) return;
-          if (trace.length > 0 && trace[trace.length - 1] === ls) return;
           trace.push(ls);
         };
         const frames = typeof err.stack === 'string' ? parseStackFrames(err.stack) : [];
@@ -3470,7 +3437,6 @@
     }
 
     function hasOutputHook(v) {
-      syncHooksFromStore();
       if (isRecordVal(v) && Object.prototype.hasOwnProperty.call(v.dict, '_output')) {
         return true;
       }
@@ -3489,7 +3455,6 @@
     }
 
     async function evalOutputSkeletonAsync(v) {
-      syncHooksFromStore();
       if (isRecordVal(v) && Object.prototype.hasOwnProperty.call(v.dict, '_output')) {
         return await evalSubThunkAsync(
           function() {
@@ -3512,31 +3477,27 @@
     }
 
     async function evalReactorPreviewAsync(v) {
-      syncHooksFromStore();
-      if (!isReactorVal(v) || typeof reactorViewFn !== 'function') return undefined;
-      return await evalSubThunkAsync(function() { return reactorViewFn(v); });
+      if (!isReactorVal(v)) return undefined;
+      const fn = adtHostViewHooks.get(v.$adt);
+      if (typeof fn !== 'function') return undefined;
+      return await evalSubThunkAsync(function() { return fn(v); });
     }
 
     async function evalReactorInteractAsync(v) {
-      syncHooksFromStore();
-      if (!isReactorVal(v) || typeof reactorInteractFn !== 'function') return undefined;
-      return await evalSubThunkAsync(function() { return reactorInteractFn(v); });
+      if (!isReactorVal(v)) return undefined;
+      const fn = adtInteractHooks.get(v.$adt);
+      if (typeof fn !== 'function') return undefined;
+      return await evalSubThunkAsync(function() { return fn(v); });
     }
 
     async function evalChartPreviewAsync(v) {
-      syncHooksFromStore();
       if (!isAdtVal(v)) return undefined;
-      if (v.$name === 'chart-window' && typeof chartWindowPreviewFn === 'function') {
-        return await evalSubThunkAsync(function() { return chartWindowPreviewFn(v); });
-      }
-      if (v.$name === 'data-series' && typeof dataSeriesPreviewFn === 'function') {
-        return await evalSubThunkAsync(function() { return dataSeriesPreviewFn(v); });
-      }
-      return undefined;
+      const fn = adtChartPreviewHooks.get(v.$adt);
+      if (typeof fn !== 'function') return undefined;
+      return await evalSubThunkAsync(function() { return fn(v); });
     }
 
     async function formatReprAsync(v) {
-      syncHooksFromStore();
       return await evalSubThunkAsync(
         function() {
           return formatValuePausableInner(v, true, [], { next: 1 }, false);
@@ -3905,6 +3866,8 @@
       singletons: singletonsTable,
       registerAdts: registerAdts,
       allocAdts: allocAdts,
+      regAdtHook: regAdtHook,
+      regEqCtors: regEqCtors,
       regLocs: regLocs,
       resolveLoc: resolveLoc,
       gas: typeof opts.initialGas === 'number' ? opts.initialGas : 1000000,
@@ -4031,7 +3994,16 @@
         stdoutFn = fn;
       },
       raiseUser: function(val) {
-        syncHooksFromStore();
+        if (pendingExitInfo !== null) {
+          const info = pendingExitInfo;
+          pendingExitInfo = null;
+          const msg = info.quiet ? '' : ('Exited with code ' + String(info.code));
+          const err = new StaticPyretError('user-raise', msg, val);
+          err.isExit = true;
+          err.exitCode = info.code;
+          err.quietExit = info.quiet;
+          throw err;
+        }
         throw new StaticPyretError('user-raise', formatValueSync(val, false, [], false), val);
       },
       breakAll: function() {
@@ -4211,6 +4183,8 @@
       },
       toCanonicalValue: toCanonicalValue,
       getStoreCells: function() { return storeCells; },
+      getCheckLog: function() { return checkLogEntries; },
+      getTopOutputs: function() { return topOutputValues; },
     };
 
     function findStdAdtId(adtName, firstVarName) {
@@ -4429,6 +4403,8 @@
           breakHooks.add(fn);
           return function() { breakHooks.delete(fn); };
         },
+        fs: hostFs,
+        sys: hostSys,
       },
       image: {
         isImage: isImageVal,

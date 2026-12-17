@@ -183,13 +183,13 @@ export const t = {
     return wrapDesc<PRecord<InferFfiRecord<Fs>>>({ tag: 'record', fields });
   },
 
-  table<const Cs extends Readonly<Record<string, FfiTypeDesc<any>>> = Record<string, never>>(
+  table<const Cs extends Readonly<Record<string, FfiTypeDesc<any>>> = Record<string, FfiTypeDesc<unknown>>>(
     columns?: Cs
   ): FfiTypeDesc<PTable<InferFfiRecord<Cs>>> {
     return wrapDesc<PTable<InferFfiRecord<Cs>>>({ tag: 'table', columns });
   },
 
-  row<const Cs extends Readonly<Record<string, FfiTypeDesc<any>>> = Record<string, never>>(
+  row<const Cs extends Readonly<Record<string, FfiTypeDesc<any>>> = Record<string, FfiTypeDesc<unknown>>>(
     columns?: Cs
   ): FfiTypeDesc<PRow<InferFfiRecord<Cs>>> {
     return wrapDesc<PRow<InferFfiRecord<Cs>>>({ tag: 'row', columns });
@@ -268,6 +268,35 @@ export interface HostImageBridge extends ImageRendererHooks {
   registerRenderer(hooks: ImageRendererHooks): void;
 }
 
+export interface HostFilesystemBridge {
+  readFile(path: string): string;
+  writeFile(path: string, content: string): void;
+  appendFile(path: string, content: string): void;
+  exists(path: string): boolean;
+  isFile(path: string): boolean;
+  isDir(path: string): boolean;
+  createDir(path: string): void;
+  listFiles(path: string): string[];
+  statTimes(path: string): readonly [number, number, number, number];
+  realPath(path: string): string;
+  pathJoin(a: string, b: string): string;
+  pathResolve(path: string): string;
+  pathNormalize(path: string): string;
+  pathDirname(path: string): string;
+  pathBasename(path: string, ext: string): string;
+  pathExtname(path: string): string;
+  pathRelative(from: string, to: string): string;
+  pathIsAbsolute(path: string): boolean;
+  pathSep(): string;
+}
+
+export interface HostSystemBridge {
+  ioInput(): Awaitable<string>;
+  ioPrompt(msg: string): Awaitable<string>;
+  getCliArgs(): string[];
+  markNextExit(code: number, quiet: boolean): void;
+}
+
 export interface HostEnvironmentOptions {
   getOutputContainer(): any;
   isModalSuppressed(): boolean;
@@ -277,6 +306,8 @@ export interface HostEnvironmentOptions {
   writeVirtualFile(path: string, content: string): void;
   fetchUrlText(url: string): Awaitable<string>;
   onBreak(cleanupFn: () => void): () => void;
+  readonly fs: HostFilesystemBridge;
+  readonly sys: HostSystemBridge;
 }
 
 export interface RuntimeFFI {

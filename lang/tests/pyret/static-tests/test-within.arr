@@ -110,8 +110,8 @@ end
 check "within-abs-now":
   b1 = box(5)
   b2 = box(5)
-  l1 = [list: 2, b1]
-  l2 = [list: 2.1, b2]
+  l1 :: List<Any> = [list: 2, b1]
+  l2 :: List<Any> = [list: 2.1, b2]
 
   2 is%(within-abs(0.3)) 2.1
   l1 is%(within-abs-now(0.3)) l2

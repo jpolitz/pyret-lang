@@ -643,7 +643,8 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
             }
           : undefined;
 
-        const startCellIdx = typeof curRt.getStoreCells === 'function' ? curRt.getStoreCells().length : 0;
+        const startCheckIdx = typeof curRt.getCheckLog === 'function' ? curRt.getCheckLog().length : 0;
+        const startTopOutIdx = typeof curRt.getTopOutputs === 'function' ? curRt.getTopOutputs().length : 0;
         const turnFactories = [...newDepFactories, leafFactory];
         const workingPlaced = placedInstances.slice();
 
@@ -794,14 +795,12 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
           }
         }
 
-        const chunkHasCheckLog = Boolean(
-          meta.replCacheEntry && ((meta.replCacheEntry as any).hasCheckLog || meta.replCacheEntry.checkLogDefIdx !== undefined)
-        );
+        const chunkHasCheckLog = Boolean(meta.replCacheEntry && meta.replCacheEntry.hasCheckLog);
         const checkSummary = chunkCheckMode
-          ? extractCheckResultsFromRuntime(curRt, 'text', startCellIdx)
+          ? extractCheckResultsFromRuntime(curRt, 'text', startCheckIdx)
           : undefined;
         const topOutputs = isDefs
-          ? extractTopOutputsFromRuntime(curRt, startCellIdx)
+          ? extractTopOutputsFromRuntime(curRt, startTopOutIdx)
           : rawValue !== curRt.NOTHING
           ? [rawValue]
           : [];

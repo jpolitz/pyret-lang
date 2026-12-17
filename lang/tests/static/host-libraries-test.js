@@ -42,7 +42,7 @@ async function runHostIoTests(wasm, baseDir) {
     const leanSandboxFs = SP.evalProgramWasm(compiledFs.ir, 200000, wasm);
     assert.equal(leanSandboxFs.kind, 'done');
     assert.equal(leanSandboxFs.outcome.status, 'dyn-err');
-    assert.equal(leanSandboxFs.outcome.err, 'host-io');
+    assert.equal(leanSandboxFs.outcome.err, 'unmodeled-host');
 
     const jsFsAsync = await SP.evalStaticProgramAsync(compiledFs.ir, { gasPerSlice: 3 }, compiledFs.js);
     assert.equal(jsFsAsync.outcome.status, 'val');
@@ -177,8 +177,21 @@ async function runHostIoTests(wasm, baseDir) {
     assert.equal(jsSealedSync.outcome.err, 'user-raise');
     assert.equal(SP.outcomesMatch(jsSealedSync.outcome, jsSealedP1.outcome), true);
 
-    const jsonHostSrc =
-      'import json as J\nblock:\n  parsed = J.read-json("{\\"name\\": \\"Ada\\", \\"nums\\": [10, 20], \\"ok\\": true, \\"nil\\": null}")\n  ser1 = parsed.serialize()\n  re = J.read-json(ser1)\n  j2 = J.tojson({ a: 1, b: [list: true, "hi"] })\n  {parsed == re; j2.serialize()}\nend';
+    const jsonHostSrc = [
+      'import json as J',
+      'import string-dict as SD',
+      'block:',
+      '  parsed = J.read-json("{\\"name\\": \\"Ada\\", \\"nums\\": [10, 20], \\"ok\\": true, \\"nil\\": null}")',
+      '  ser1 = parsed.serialize()',
+      '  re = J.read-json(ser1)',
+      '  j2 = J.tojson({ a: 1, b: [list: true, "hi"] })',
+      '  tricky = J.tojson({ s: "link(1, empty)", d: [SD.string-dict: "k", "j-null"] })',
+      '  cyc :: SD.MutableStringDict<Any> = [SD.mutable-string-dict:]',
+      '  cyc.set-now("self", cyc)',
+      '  cycFailed = cases (Either) run-task(lam(): J.tojson(cyc) end): | left(_) => false | right(_) => true end',
+      '  {parsed == re; j2.serialize(); tricky.serialize(); cycFailed}',
+      'end',
+    ].join('\n');
     const compiledJson = SP.compileStatic(jsonHostSrc, {
       uri: 'host-json.arr',
       baseDir,
@@ -199,8 +212,40 @@ async function runHostIoTests(wasm, baseDir) {
     assert.equal(SP.outcomesMatch(jsJsonSync.outcome, jsJsonP5.outcome), true);
     assert.deepEqual(
       jsJsonSync.outcome.value.elems.map((e) => e.val),
-      [true, '{"a": 1, "b": [true, "hi"]}']
+      [
+        true,
+        '{"a": 1, "b": [true, "hi"]}',
+        '{"s": "link(1, empty)", "d": {"k": "j-null"}}',
+        true,
+      ]
     );
+
+    const noSideChannelSrc = [
+      'use context starter2024',
+      'import either as E',
+      'data FakeBox: | fake-box(ref val :: Number) end',
+      'fb = fake-box(10)',
+      'r1 = to-repr({"__pyret_fun_arity_req__"; lam(x :: Number, y :: Number): x + y end})',
+      'r2 = to-repr({"__pyret_narrow_box__"; "adt"; fb; empty-image})',
+      'badImg = cases (E.Either) run-task(lam(): check-image(color-named("red")) end): | left(_) => false | right(_) => true end',
+      'goodImg = image-width(check-image(circle(7, "solid", "red")))',
+      '_ = print({"__pyret_display__"; 99})',
+      '{r1; r2; fb!val; fun-arity(lam(a :: Number, b :: Number): a + b end); badImg; goodImg}',
+    ].join('\n');
+    const compiledNoSide = SP.compileStatic(noSideChannelSrc, {
+      uri: 'no-sidechannel.arr',
+      baseDir,
+      session: new SP.StaticModuleSession(),
+    });
+    const noSideOut = SP.evalStaticProgramSync(compiledNoSide.ir, undefined, compiledNoSide.js);
+    assert.equal(noSideOut.outcome.status, 'val');
+    assert.equal(noSideOut.stdout, '{ __pyret_display__; 99 }');
+    assert.equal(noSideOut.outcome.value.elems[0].val, '{ "__pyret_fun_arity_req__"; <function> }');
+    assert.match(noSideOut.outcome.value.elems[1].val, /^\{ "__pyret_narrow_box__"; "adt"; fake-box\(10\); /);
+    assert.equal(Number(noSideOut.outcome.value.elems[2].val.num), 10);
+    assert.equal(Number(noSideOut.outcome.value.elems[3].val.num), 2);
+    assert.equal(noSideOut.outcome.value.elems[4].val, true);
+    assert.equal(Number(noSideOut.outcome.value.elems[5].val.num), 14);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

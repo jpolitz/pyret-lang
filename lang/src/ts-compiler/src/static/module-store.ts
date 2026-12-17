@@ -35,6 +35,7 @@ import {
   Expr,
   FixSig,
   GroundTag,
+  JsAdtHookEntry,
   Lit,
   PolyArg,
   PolyBinder,
@@ -48,7 +49,7 @@ import {
   VariantDecl,
 } from './ir';
 
-const MODULE_STORE_FORMAT = 'sp-modstore-v2';
+const MODULE_STORE_FORMAT = 'sp-modstore-v3';
 
 export interface ModuleStoreStats {
   hdrHits: number;
@@ -493,6 +494,8 @@ interface StoredIfaceFile {
   readonly slotSigs: readonly RelSlotSig[];
   readonly adts: readonly any[];
   readonly jsFfi?: StoredJsFfiPayload;
+  readonly jsAdtHooks?: readonly JsAdtHookEntry[];
+  readonly jsEqCtors?: readonly [number, number, number];
   readonly usedExternalDefs: readonly (readonly [string, string])[];
   readonly hasCheckLog: boolean;
 }
@@ -1327,27 +1330,12 @@ class RelEncoder {
           expr: this.encodeExpr(e.expr, ownUri, usedExtDefs),
           schema: this.encodeCoreSchema(e.schema),
         });
-      case 'tuple': {
-        let hookAdtRef: RelSymRef | undefined = undefined;
-        if (
-          e.elems.length === 4 &&
-          e.elems[0].tag === 'lit' &&
-          e.elems[0].lit.tag === 'str' &&
-          e.elems[0].lit.val === '__pyret_adt_hook__' &&
-          e.elems[1].tag === 'lit' &&
-          e.elems[1].lit.tag === 'num' &&
-          e.elems[1].lit.val.tag === 'exact' &&
-          e.elems[1].lit.val.den === 1n
-        ) {
-          hookAdtRef = this.encodeAdtRef(Number(e.elems[1].lit.val.num));
-        }
+      case 'tuple':
         return withLoc({
           tag: 'tuple',
           ...(e.allocId !== undefined ? { allocId: e.allocId } : {}),
-          ...(hookAdtRef !== undefined ? { hookAdtRef } : {}),
           elems: e.elems.map((el) => this.encodeExpr(el, ownUri, usedExtDefs)),
         });
-      }
       case 'tuple-get':
         return withLoc({ tag: 'tuple-get', tup: this.encodeExpr(e.tup, ownUri, usedExtDefs), idx: e.idx });
       case 'record':
@@ -2203,20 +2191,12 @@ class RelDecoder {
           expr: this.decodeExpr(re.expr, targetUri),
           schema: this.decodeCoreSchema(re.schema),
         });
-      case 'tuple': {
-        const elems = re.elems.map((el: any) => this.decodeExpr(el, targetUri));
-        if (re.hookAdtRef !== undefined && elems.length === 4) {
-          elems[1] = {
-            tag: 'lit',
-            lit: { tag: 'num', val: { tag: 'exact', num: BigInt(this.decodeAdtRef(re.hookAdtRef)), den: 1n } },
-          };
-        }
+      case 'tuple':
         return withLoc({
           tag: 'tuple' as const,
           ...(re.allocId !== undefined ? { allocId: re.allocId } : {}),
-          elems,
+          elems: re.elems.map((el: any) => this.decodeExpr(el, targetUri)),
         });
-      }
       case 'tuple-get':
         return withLoc({ tag: 'tuple-get' as const, tup: this.decodeExpr(re.tup, targetUri), idx: re.idx });
       case 'record':
@@ -2823,8 +2803,10 @@ export function saveModuleToStore(
     slotSigs: relSlotSigs,
     adts: relAdts,
     ...(relJsFfi !== undefined ? { jsFfi: relJsFfi } : {}),
+    ...(cm.unit.jsAdtHooks !== undefined ? { jsAdtHooks: cm.unit.jsAdtHooks } : {}),
+    ...(cm.unit.jsEqCtors !== undefined ? { jsEqCtors: cm.unit.jsEqCtors } : {}),
     usedExternalDefs: sortedExtDefs,
-    hasCheckLog: Boolean((cm as any).hasCheckLog || cm.checkLogDefIdx !== undefined),
+    hasCheckLog: Boolean(cm.hasCheckLog),
   };
 
   const irPayload: StoredIrFile = {
@@ -2967,6 +2949,8 @@ export function tryLoadModuleFromStore(
       adts,
       decls: eagerIr !== undefined ? decodeDeclsFromIr(eagerIr) : [],
       ...(jsFfi !== undefined ? { jsFfi } : {}),
+      ...(iface.jsAdtHooks !== undefined ? { jsAdtHooks: iface.jsAdtHooks } : {}),
+      ...(iface.jsEqCtors !== undefined ? { jsEqCtors: iface.jsEqCtors } : {}),
     };
 
     if (isReadOnlyHit && eagerIr === undefined) {
@@ -3030,11 +3014,11 @@ export function tryLoadModuleFromStore(
       slotSigs,
       maxSkolemId,
       depKeys: Array.from(depKeySet),
+      hasCheckLog: iface.hasCheckLog,
       wasmRegistered: false,
     };
     const anyCm = cm as any;
     anyCm.isReadOnlySigOnly = isReadOnlyHit;
-    anyCm.hasCheckLog = iface.hasCheckLog;
     anyCm.ifaceHash = iface.ifaceHash;
     anyCm.storeModKey = modKey;
     anyCm.usedExternalDefs = iface.usedExternalDefs;
@@ -3210,6 +3194,8 @@ interface StoredLeafIrFile {
   readonly decls: readonly any[];
   readonly main: any;
   readonly mainTy: any;
+  readonly jsAdtHooks?: readonly JsAdtHookEntry[];
+  readonly jsEqCtors?: readonly [number, number, number];
   readonly hasCheckLog: boolean;
   readonly usedExternalDefs: readonly (readonly [string, string])[];
 }
@@ -3268,6 +3254,8 @@ export function saveLeafToStore(
     decls,
     main,
     mainTy,
+    ...(leafUnit.jsAdtHooks !== undefined ? { jsAdtHooks: leafUnit.jsAdtHooks } : {}),
+    ...(leafUnit.jsEqCtors !== undefined ? { jsEqCtors: leafUnit.jsEqCtors } : {}),
     hasCheckLog: leafHasCheckLog,
     usedExternalDefs: sortedExtDefs,
   };
@@ -3303,6 +3291,8 @@ export function tryLoadLeafFromStore(
       decls: parsed.decls.map((rd) => dec.decodeTopDecl(rd, leafUri)),
       main: dec.decodeExpr(parsed.main, leafUri),
       mainTy: dec.decodeCoreTy(parsed.mainTy),
+      ...(parsed.jsAdtHooks !== undefined ? { jsAdtHooks: parsed.jsAdtHooks } : {}),
+      ...(parsed.jsEqCtors !== undefined ? { jsEqCtors: parsed.jsEqCtors } : {}),
     };
     (unit as any).__leafStoreKey = leafKey;
     (unit as any).__leafUsedExternalDefs = parsed.usedExternalDefs;

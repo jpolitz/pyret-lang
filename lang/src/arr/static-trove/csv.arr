@@ -5,6 +5,7 @@ include prelude
 import data-source as DS
 import string-dict as SD
 import js-file("csv-lib") as CL
+import js-file("filesystem-lib") as _FS
 
 type CSVOptions = {
   header-row :: Boolean,
@@ -139,8 +140,8 @@ end
 fun csv-table-file(path :: String, opts :: {}) -> TableLoader:
   if string-contains(path, "://"):
     raise("csv-table-file should be given the path to a file, not a url. Did you mean to use csv-table-url instead?")
-  else if prim-fs-exists(path):
-    contents = prim-fs-read-file(path)
+  else if _FS.exists(path):
+    contents = _FS.read-file(path)
     csv-table-str(contents, opts)
   else:
     raise("csv-table-file given path to a file that doesn't exist: " + path)

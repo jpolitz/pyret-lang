@@ -1,10 +1,12 @@
 provide *
 provide-types *
 
+import js-file("system-lib") as _SYS
+
 fun input() -> String:
-  prim-io-input()
+  _SYS.io-input()
 end
 
 fun prompt(msg :: String) -> String:
-  prim-io-prompt(msg)
+  _SYS.io-prompt(msg)
 end

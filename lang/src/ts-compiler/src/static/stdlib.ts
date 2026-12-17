@@ -4,10 +4,14 @@ const registeredJsTroveSources = new Map<string, string>();
 export const STATIC_JS_TROVE_MODULE_NAMES: readonly string[] = [
   'charts-vega',
   'csv-lib',
-  'sheets-lib',
+  'filesystem-lib',
   'image-lib',
+  'json-lib',
+  'prelude-lib',
   'reactor-lib',
+  'sheets-lib',
   'string-dict-lib',
+  'system-lib',
 ];
 
 const KNOWN_JS_TROVE_SET = new Set<string>(STATIC_JS_TROVE_MODULE_NAMES);

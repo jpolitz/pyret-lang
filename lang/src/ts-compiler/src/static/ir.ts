@@ -135,12 +135,8 @@ export type PrimName =
   | 'to-string' | 'to-repr'
   | 'is-boolean' | 'is-number' | 'is-string' | 'is-nothing' | 'is-function' | 'is-tuple' | 'is-object' | 'is-table' | 'is-row' | 'is-raw-array' | 'is-ref'
   | 'has-field'
-  | 'print-val'
+  | 'print-val' | 'display-val' | 'spy-val' | 'top-output' | 'log-check'
   | 'time-now'
-  | 'io-input' | 'io-prompt'
-  | 'fs-read-file' | 'fs-write-file' | 'fs-append-file' | 'fs-exists' | 'fs-is-file' | 'fs-is-dir' | 'fs-create-dir' | 'fs-list-files' | 'fs-stat-times' | 'fs-real-path'
-  | 'path-join' | 'path-resolve' | 'path-relative' | 'path-normalize' | 'path-dirname' | 'path-basename' | 'path-extname' | 'path-is-absolute' | 'path-sep'
-  | 'sys-exit' | 'sys-get-cli-args'
   | 'unmodeled-host';
 
 export interface FixSig {
@@ -309,6 +305,14 @@ export interface JsFfiModuleBinding {
   readonly exports: readonly JsFfiExportSlot[];
 }
 
+export type JsAdtHookName = '_output' | '_equals' | '_chart-preview' | '_host-view' | 'interact';
+
+export interface JsAdtHookEntry {
+  readonly adtOffset: number;
+  readonly hook: JsAdtHookName;
+  readonly defOffset: number;
+}
+
 export interface CoreModuleUnit {
   readonly name: string;
   readonly baseAdts: number;
@@ -318,6 +322,8 @@ export interface CoreModuleUnit {
   readonly main?: Expr;
   readonly mainTy?: Ty;
   readonly jsFfi?: JsFfiModuleBinding;
+  readonly jsAdtHooks?: readonly JsAdtHookEntry[];
+  readonly jsEqCtors?: readonly [number, number, number];
 }
 
 export interface CoreModuleDAG {

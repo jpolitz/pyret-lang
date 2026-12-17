@@ -3845,13 +3845,17 @@ function bootStaticPyretCPO(deps) {
         typeof rt.evalReactorPreviewAsync === 'function'
           ? await rt.evalReactorPreviewAsync(val)
           : undefined;
-      if (previewVal !== undefined && rt.isImageVal && rt.isImageVal(previewVal)) {
-        const dims = rt.getImageDims ? rt.getImageDims(previewVal) : { w: 1, h: 1 };
+      const previewImg =
+        previewVal && rt.isAdtVal && rt.isAdtVal(previewVal) && previewVal.$name === 'reactor-view-image'
+          ? previewVal.fields[0]
+          : previewVal;
+      if (previewImg !== undefined && rt.isImageVal && rt.isImageVal(previewImg)) {
+        const dims = rt.getImageDims ? rt.getImageDims(previewImg) : { w: 1, h: 1 };
         const realW = Math.max(1, Math.ceil(dims.w || 1));
         const realH = Math.max(1, Math.ceil(dims.h || 1));
         const previewCanvas = document.createElement('canvas');
         previewCanvas.className = 'pyret-image-canvas rpt-reactor-preview-clickable';
-        rt.renderImageOnCanvas(previewVal, previewCanvas);
+        rt.renderImageOnCanvas(previewImg, previewCanvas);
         if (realW > 360 || realH > 260) {
           const scale = Math.min(360 / realW, 260 / realH, 1);
           previewCanvas.style.width = Math.max(1, Math.round(realW * scale)) + 'px';
@@ -3866,14 +3870,13 @@ function bootStaticPyretCPO(deps) {
         previewBox.appendChild(previewCanvas);
       } else if (
         previewVal &&
-        rt.isTupleVal &&
-        rt.isTupleVal(previewVal) &&
-        previewVal.elems.length === 2 &&
-        previewVal.elems[0] === '__pyret_raw_state__'
+        rt.isAdtVal &&
+        rt.isAdtVal(previewVal) &&
+        previewVal.$name === 'reactor-view-state'
       ) {
         const stateWrap = document.createElement('div');
         stateWrap.className = 'rpt-reactor-preview-clickable';
-        stateWrap.appendChild(await renderValueOutputSpan(rt, previewVal.elems[1], active, cycleState));
+        stateWrap.appendChild(await renderValueOutputSpan(rt, previewVal.fields[0], active, cycleState));
         stateWrap.addEventListener('click', (ev) => {
           if (interactBtn.disabled) return;
           ev.preventDefault();

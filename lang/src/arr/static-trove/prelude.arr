@@ -23,6 +23,7 @@ import sets as _Sets
 import error as _Err
 import constants as _Consts
 import equality as _EQ
+import js-file("prelude-lib") as _PL
 
 PI = _Consts.PI
 
@@ -155,19 +156,8 @@ fun run-task<A>(thunk :: (-> A)) -> Either<A, _Err.ExnBox>:
 end
 
 fun fun-arity(f :: Any) -> Number:
-  if not(is-function(f)):
-    raise("fun-arity: expected a function")
-  else:
-    str-parse-num(to-repr({"__pyret_fun_arity_req__"; f}))
-  end
+  _PL.fun-arity(f)
 end
-
-data _PreludeNarrowBox<A>:
-  | _prelude-narrow-box(ref val :: A)
-end
-
-_narrow-tbl-box :: _PreludeNarrowBox<Table> = _prelude-narrow-box((table: __init__ :: Bot end).drop("__init__"))
-_narrow-row-box :: _PreludeNarrowBox<Row> = _prelude-narrow-box(make-empty-row())
 
 fun check-num(x :: Any) -> Number:
   if is-number(x):
@@ -194,25 +184,11 @@ fun check-bool(x :: Any) -> Boolean:
 end
 
 fun check-table(x :: Any) -> Table:
-  if is-table(x):
-    block:
-      _ = to-repr({"__pyret_narrow_box__"; "table"; _narrow-tbl-box; x})
-      _narrow-tbl-box!val
-    end
-  else:
-    raise("check-table: expected a Table, got " + to-repr(x))
-  end
+  _PL.check-table(x)
 end
 
 fun check-row(x :: Any) -> Row:
-  if is-row(x):
-    block:
-      _ = to-repr({"__pyret_narrow_box__"; "row"; _narrow-row-box; x})
-      _narrow-row-box!val
-    end
-  else:
-    raise("check-row: expected a Row, got " + to-repr(x))
-  end
+  _PL.check-row(x)
 end
 
 fun _check-rel-tol(tol :: Number) -> Number:

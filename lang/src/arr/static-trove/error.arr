@@ -98,23 +98,7 @@ fun runtime-error-from-catch(tag :: String, payload :: Any) -> RuntimeError:
     end
   else if tag == "user-raise":
     if is-string(payload):
-      s = to-string(payload)
-      if string-starts-with(s, "__pyret_rt_err__:"):
-        cases(O.Option<RuntimeError>) _last-rt-err:
-          | some(saved) =>
-            block:
-              _last-rt-err := O.none
-              saved
-            end
-          | none => message-exception(s)
-        end
-      else if string-starts-with(s, "__pyret_exit__:"):
-        exit(str-parse-num(string-substring(s, 15, string-length(s))))
-      else if string-starts-with(s, "__pyret_exit_quiet__:"):
-        exit-quiet(str-parse-num(string-substring(s, 21, string-length(s))))
-      else:
-        message-exception(s)
-      end
+      message-exception(to-string(payload))
     else:
       user-exception(payload)
     end
@@ -147,16 +131,7 @@ fun raises-satisfies-from-catch(tag :: String, payload :: Any) -> Any:
   if (tag == "user-raise") and _has-rt-err:
     runtime-error-from-catch(tag, payload)
   else if tag == "user-raise":
-    if is-string(payload):
-      s = to-string(payload)
-      if string-starts-with(s, "__pyret_rt_err__:") or string-starts-with(s, "__pyret_exit__:") or string-starts-with(s, "__pyret_exit_quiet__:"):
-        runtime-error-from-catch(tag, payload)
-      else:
-        payload
-      end
-    else:
-      payload
-    end
+    payload
   else:
     runtime-error-from-catch(tag, payload)
   end

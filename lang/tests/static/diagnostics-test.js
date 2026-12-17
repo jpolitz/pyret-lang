@@ -110,6 +110,16 @@ function runDiagnosticAndNegativeTests() {
       ].join('\n'),
       /Reactor 'to-draw' handler is incompatible with state type[\s\S]*Record is missing required field 'color' \(available fields: vy, y\)/,
     ],
+    [
+      'ambient-prim-fs-read-file-rejected',
+      'use context starter2024\nprim-fs-read-file("secret.txt")',
+      /Unbound identifier 'prim-fs-read-file'/,
+    ],
+    [
+      'ambient-prim-sys-exit-rejected',
+      'use context static-pyret\nprim-sys-exit(0, false)',
+      /Unbound identifier 'prim-sys-exit'/,
+    ],
   ];
 
   for (const [name, src, expectedPattern] of negCases) {

@@ -15,12 +15,9 @@ provide from _Prel:
     _raw-arr-kvs-to-list,
     _raw-arr-rows-to-list,
     _raw-arr-cols-to-list,
-    _prelude-narrow-box,
-    is-_prelude-narrow-box,
-    is-_PreludeNarrowBox,
     _global-str-find
   ),
-  type * hiding (Either, _PreludeNarrowBox),
+  type * hiding (Either),
   data List,
   data Option
 end
@@ -233,6 +230,7 @@ import lists as _Lists
 import image as _Img
 import color as _Col
 import constants as _Consts
+import js-file("prelude-lib") as _PL
 include from _Prel: *, type *, data * end
 include from _Img: *, type *, data * end
 include from _Consts: *, type *, data * end
@@ -269,27 +267,10 @@ fun negate(n :: Number) -> Number:
   0 - n
 end
 
-_narrow-img-box :: _PreludeNarrowBox<Image> = _prelude-narrow-box(empty-image)
-_narrow-col-box :: _PreludeNarrowBox<Color> = _prelude-narrow-box(_Col.black)
-
 fun check-image(x :: Any) -> Image:
-  if is-image(x):
-    block:
-      _ = to-repr({"__pyret_narrow_box__"; "adt"; _narrow-img-box; x})
-      _narrow-img-box!val
-    end
-  else:
-    raise("check-image: expected an Image, got " + to-repr(x))
-  end
+  _PL.check-adt0(empty-image, x, "check-image", "an Image")
 end
 
 fun check-color(x :: Any) -> Color:
-  if _Col.is-Color(x):
-    block:
-      _ = to-repr({"__pyret_narrow_box__"; "adt"; _narrow-col-box; x})
-      _narrow-col-box!val
-    end
-  else:
-    raise("check-color: expected a Color, got " + to-repr(x))
-  end
+  _PL.check-adt0(_Col.black, x, "check-color", "a Color")
 end

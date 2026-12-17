@@ -117,47 +117,26 @@ export interface CheckSummary {
 export function extractCheckResultsFromRuntime(
   rt: any,
   checksFormat: string = 'text',
-  startCellIdx: number = 0
+  startEventIdx: number = 0
 ): CheckSummary | undefined {
-  if (!rt || typeof rt.getStoreCells !== 'function') return undefined;
-  const cells: any[] = rt.getStoreCells();
-  let foundEntries: CheckTestEntry[] | undefined = undefined;
-  for (let i = Math.max(0, startCellIdx); i < cells.length; i++) {
-    const cell = cells[i];
-    if (!cell || cell.$ref !== true || !cell.hasVal) continue;
-    let cur = cell.val;
-    const rev: CheckTestEntry[] = [];
-    let isSentinel = false;
-    while (cur && cur.$tuple === true) {
-      if (cur.elems.length === 1 && cur.elems[0] === '__pyret_check_log_sentinel__') {
-        isSentinel = true;
-        break;
-      }
-      if (cur.elems.length === 2) {
-        const rec = cur.elems[0];
-        if (rec && rec.$tuple === true && (rec.elems.length === 4 || rec.elems.length === 7)) {
-          rev.push({
-            blockName: String(rec.elems[0]),
-            loc: String(rec.elems[1]),
-            passed: Boolean(rec.elems[2]),
-            message: String(rec.elems[3]),
-            opTag: rec.elems.length === 7 ? String(rec.elems[4]) : undefined,
-            leftVal: rec.elems.length === 7 ? rec.elems[5] : undefined,
-            rightVal: rec.elems.length === 7 ? rec.elems[6] : undefined,
-          });
-          cur = cur.elems[1];
-          continue;
-        }
-      }
-      break;
-    }
-    if (isSentinel) {
-      rev.reverse();
-      if (!foundEntries) foundEntries = [];
-      for (const item of rev) foundEntries.push(item);
+  if (!rt || typeof rt.getCheckLog !== 'function') return undefined;
+  const events: any[] = rt.getCheckLog();
+  if (events.length <= Math.max(0, startEventIdx)) return undefined;
+  const foundEntries: CheckTestEntry[] = [];
+  for (let i = Math.max(0, startEventIdx); i < events.length; i++) {
+    const ev = events[i];
+    if (ev && ev.kind === 'test') {
+      foundEntries.push({
+        blockName: String(ev.blockName),
+        loc: String(ev.loc),
+        passed: Boolean(ev.passed),
+        message: String(ev.message),
+        opTag: ev.opTag !== undefined ? String(ev.opTag) : undefined,
+        leftVal: ev.leftVal,
+        rightVal: ev.rightVal,
+      });
     }
   }
-  if (!foundEntries) return undefined;
 
   const blockMap = new Map<string, { name: string; passed: number; failed: number; tests: CheckTestEntry[] }>();
   const blockOrder: { name: string; passed: number; failed: number; tests: CheckTestEntry[] }[] = [];
@@ -221,38 +200,10 @@ export function extractCheckResultsFromRuntime(
   };
 }
 
-export function extractTopOutputsFromRuntime(rt: any, startCellIdx: number = 0): any[] {
-  if (!rt || typeof rt.getStoreCells !== 'function') return [];
-  const cells: any[] = rt.getStoreCells();
-  let found: any[] | undefined = undefined;
-  for (let i = Math.max(0, startCellIdx); i < cells.length; i++) {
-    const cell = cells[i];
-    if (!cell || cell.$ref !== true || !cell.hasVal) continue;
-    let cur = cell.val;
-    const rev: any[] = [];
-    let isSentinel = false;
-    while (cur && cur.$tuple === true) {
-      if (cur.elems.length === 1 && cur.elems[0] === '__pyret_top_outputs_sentinel__') {
-        isSentinel = true;
-        break;
-      }
-      if (cur.elems.length === 2) {
-        const val = cur.elems[0];
-        if (val !== undefined && val !== rt.NOTHING) {
-          rev.push(val);
-        }
-        cur = cur.elems[1];
-        continue;
-      }
-      break;
-    }
-    if (isSentinel) {
-      rev.reverse();
-      if (!found) found = [];
-      for (const v of rev) found.push(v);
-    }
-  }
-  return found ?? [];
+export function extractTopOutputsFromRuntime(rt: any, startIdx: number = 0): any[] {
+  if (!rt || typeof rt.getTopOutputs !== 'function') return [];
+  const vals: any[] = rt.getTopOutputs();
+  return startIdx > 0 ? vals.slice(startIdx) : vals.slice();
 }
 
 export interface CompileStaticOptions extends InferOptions {
@@ -1012,26 +963,15 @@ export function buildStaticStandaloneFile(
     '  });',
     `  const $entry = (${compiled.js})($rt);`,
     '  function $printChecks() {',
-    '    const $cells = $rt.getStoreCells();',
-    '    let $entries = null;',
-    '    for (let i = 0; i < $cells.length; i++) {',
-    '      const c = $cells[i];',
-    '      if (!c || c.$ref !== true || !c.hasVal) continue;',
-    '      let cur = c.val;',
-    '      const rev = [];',
-    '      let ok = false;',
-    '      while (cur && cur.$tuple === true) {',
-    '        if (cur.elems.length === 1 && cur.elems[0] === "__pyret_check_log_sentinel__") { ok = true; break; }',
-    '        if (cur.elems.length === 2 && cur.elems[0] && cur.elems[0].$tuple === true && (cur.elems[0].elems.length === 4 || cur.elems[0].elems.length === 7)) {',
-    '          const r = cur.elems[0].elems;',
-    '          rev.push({ blockName: String(r[0]), loc: String(r[1]), passed: Boolean(r[2]), message: String(r[3]) });',
-    '          cur = cur.elems[1]; continue;',
-    '        }',
-    '        break;',
+    '    const $events = $rt.getCheckLog();',
+    '    if (!$events || $events.length === 0) return 0;',
+    '    const $entries = [];',
+    '    for (let i = 0; i < $events.length; i++) {',
+    '      const ev = $events[i];',
+    '      if (ev && ev.kind === "test") {',
+    '        $entries.push({ blockName: String(ev.blockName), loc: String(ev.loc), passed: Boolean(ev.passed), message: String(ev.message) });',
     '      }',
-    '      if (ok) { rev.reverse(); if (!$entries) $entries = []; for (const x of rev) $entries.push(x); }',
     '    }',
-    '    if (!$entries) return 0;',
     '    const bMap = new Map(); const bOrd = []; let p = 0; let f = 0;',
     '    for (const e of $entries) {',
     '      if (e.passed) p++; else f++;',
