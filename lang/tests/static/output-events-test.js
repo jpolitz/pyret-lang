@@ -144,8 +144,51 @@ async function runRuntimeTraceAndTopOutputsTests() {
   assert.equal(rtTop.isImageVal(outs[1]), true);
 }
 
+async function testOutputSkeletonSideEffectCapture() {
+  const treeSrc = [
+    'use context starter2024',
+    'include image',
+    'import valueskeleton as VS',
+    'data MiniTree:',
+    '  | mt-leaf(lbl :: String)',
+    '  | mt-node(q :: String, yes :: MiniTree, no :: MiniTree)',
+    'sharing:',
+    '  method _output(self) -> VS.ValueSkeleton block:',
+    '    fun render(t :: MiniTree) -> String:',
+    '      cases (MiniTree) t:',
+    '        | mt-leaf(l) => [string: "-> ", l]',
+    '        | mt-node(q, y, n) => [string: q, "?\\n  T: ", render(y), "\\n  F: ", render(n)]',
+    '      end',
+    '    end',
+    '    _ = print(render(self))',
+    '    VS.vs-value(circle(1, "solid", "transparent"))',
+    '  end',
+    'end',
+    '{ mt-node("tail", mt-leaf("cat"), mt-leaf("snail")); mt-node("swims", mt-leaf("dog"), mt-leaf("cat")) }',
+  ].join('\n');
+  const comp = SP.compileStatic(treeSrc, { uri: 'tree-output-hook.arr' });
+  const rt = SP.createRuntime();
+  const tup = await rt.runAsync(SP.instantiateProgram(comp.js, rt), { gasPerSlice: 3 });
+  const t1 = tup.elems[0];
+  const t2 = tup.elems[1];
+  assert.equal(rt.hasOutputHook(t1), true);
+  assert.equal(rt.hasOutputHook(t2), true);
+
+  const p1 = [];
+  const p2 = [];
+  const [sk1, sk2] = await Promise.all([
+    rt.evalOutputSkeletonAsync(t1, (s) => p1.push(s)),
+    rt.evalOutputSkeletonAsync(t2, (s) => p2.push(s)),
+  ]);
+  assert.equal(sk1.$name, 'vs-value');
+  assert.equal(sk2.$name, 'vs-value');
+  assert.equal(p1.join(''), 'tail?\n  T: -> cat\n  F: -> snail');
+  assert.equal(p2.join(''), 'swims?\n  T: -> dog\n  F: -> cat');
+}
+
 runMain(async () => {
   await testOutputEventOrderAndCheckSummary();
   await runRuntimeTraceAndTopOutputsTests();
+  await testOutputSkeletonSideEffectCapture();
   console.log('OUTPUT_EVENTS_OK');
 });

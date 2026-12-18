@@ -6,7 +6,7 @@ import valueskeleton as VS
 data Srcloc:
   | builtin(module-name :: String) with:
     method format(self :: Srcloc, show-file :: Boolean) -> String:
-      "<builtin " + self.module-name + ">"
+      string-append(string-append("<builtin ", self.module-name), ">")
     end,
     method key(self :: Srcloc) -> String:
       self.module-name
@@ -16,7 +16,7 @@ data Srcloc:
     end,
     method before(self :: Srcloc, other :: Srcloc) -> Boolean:
       cases(Srcloc) other:
-        | builtin(m) => self.module-name < m
+        | builtin(m) => less(self.module-name, m)
         | srcloc(_, _, _, _, _, _, _) => false
       end
     end,
@@ -37,14 +37,37 @@ data Srcloc:
     ) with:
     method format(self :: Srcloc, show-file :: Boolean) -> String:
       if show-file:
-        self.source + ":" + tostring(self.start-line) + ":" + tostring(self.start-column)
-          + "-" + tostring(self.end-line) + ":" + tostring(self.end-column)
+        string-append(
+          string-append(
+            string-append(
+              string-append(
+                string-append(
+                  string-append(
+                    string-append(
+                      string-append(self.source, ":"),
+                      tostring(self.start-line)),
+                    ":"),
+                  tostring(self.start-column)),
+                "-"),
+              tostring(self.end-line)),
+            ":"),
+          tostring(self.end-column))
       else:
-        "line " + tostring(self.start-line) + ", column " + tostring(self.start-column)
+        string-append(
+          string-append(
+            string-append("line ", tostring(self.start-line)),
+            ", column "),
+          tostring(self.start-column))
       end
     end,
     method key(self :: Srcloc) -> String:
-      self.source + ":" + tostring(self.start-char) + "-" + tostring(self.end-char)
+      string-append(
+        string-append(
+          string-append(
+            string-append(self.source, ":"),
+            tostring(self.start-char)),
+          "-"),
+        tostring(self.end-char))
     end,
     method same-file(self :: Srcloc, other :: Srcloc) -> Boolean:
       is-srcloc(other) and (self.source == other.source)
@@ -67,7 +90,7 @@ data Srcloc:
         self.end-line, self.end-column, self.end-char,
         self.end-line, self.end-column, self.end-char)
     end,
-    method _plus(self :: Srcloc, other :: Srcloc%(is-srcloc)) -> Srcloc:
+    method plus(self :: Srcloc, other :: Srcloc%(is-srcloc)) -> Srcloc:
       if self.start-char <= other.start-char:
         if self.end-char >= other.end-char:
           self

@@ -186,10 +186,10 @@ fun make-csv-url-sheet-loader(fetchUrlThunk :: (-> String), skipHeaders :: Boole
           sheetWidth = (endCol - startCol) + 1
           expectedLen = headers.length()
           if sheetWidth <> expectedLen:
-            raise(
-              "Loaded worksheet has " + num-to-string(sheetWidth) +
-              " columns, but " + num-to-string(expectedLen) +
-              " column names were given.")
+            raise([string:
+              "Loaded worksheet has ", sheetWidth,
+              " columns, but ", expectedLen,
+              " column names were given."])
           else:
             origHdrs =
               if skipHeaders:
@@ -233,7 +233,7 @@ fun make-public-spreadsheet(rawIdOrUrl :: String) -> Spreadsheet:
     cases (Option<List<{String; String}>>) cachedTabs:
       | some(tabs) => tabs
       | none =>
-        html = SL.fetch-url(baseUrl + "/htmlview")
+        html = SL.fetch-url([string: baseUrl, "/htmlview"])
         parsed = SL.parse-htmlview-tabs(html)
         tabs = if is-empty(parsed): [list: {"Sheet1"; "0"}] else: parsed end
         block:
@@ -249,27 +249,27 @@ fun make-public-spreadsheet(rawIdOrUrl :: String) -> Spreadsheet:
     sheet-by-name: lam(name :: String, skipHeaders :: Boolean) -> SheetLoader:
       make-csv-url-sheet-loader(
         lam() -> String:
-          baseUrl + "/gviz/tq?tqx=out:csv&sheet=" + SL.encode-uri-component(name)
+          [string: baseUrl, "/gviz/tq?tqx=out:csv&sheet=", SL.encode-uri-component(name)]
         end,
         skipHeaders)
     end,
     sheet-by-index: lam(idx :: Number, skipHeaders :: Boolean) -> SheetLoader:
       if not(num-is-integer(idx)) or num-is-roughnum(idx) or (idx < 0):
-        raise("sheet-by-index: index must be a non-negative integer, got " + to-repr(idx))
+        raise([string: "sheet-by-index: index must be a non-negative integer, got ", to-repr(idx)])
       else:
         make-csv-url-sheet-loader(
           lam() -> String:
             if idx == 0:
-              baseUrl + "/export?format=csv"
+              [string: baseUrl, "/export?format=csv"]
             else:
               tabs = get-tabs()
               if idx >= tabs.length():
-                raise(
-                  "sheet-by-index: index " + num-to-string(idx) +
-                  " out of bounds for spreadsheet with " + num-to-string(tabs.length()) + " sheets")
+                raise([string:
+                  "sheet-by-index: index ", idx,
+                  " out of bounds for spreadsheet with ", tabs.length(), " sheets"])
               else:
                 gid = tabs.get(idx).{1}
-                baseUrl + "/export?format=csv&gid=" + SL.encode-uri-component(gid)
+                [string: baseUrl, "/export?format=csv&gid=", SL.encode-uri-component(gid)]
               end
             end
           end,

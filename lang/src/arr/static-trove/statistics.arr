@@ -207,7 +207,7 @@ fun make-predictor-from-coeffs(coeffs :: List<Number>) -> (List<Number> -> Numbe
       lam(in-list :: List<Number>) -> Number:
         got = in-list.length()
         if got <> expected:
-          raise("multiple-regression: the regression expected " + tostring(expected) + " inputs, but received " + tostring(got) + " instead")
+          raise([string: "multiple-regression: the regression expected ", expected, " inputs, but received ", got, " instead"])
         else:
           for fold2(acc :: Number from c0, c :: Number from rest-coeffs, v :: Number from in-list):
             acc + (c * v)

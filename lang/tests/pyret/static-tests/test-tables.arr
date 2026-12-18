@@ -109,19 +109,7 @@ check "Table ordering":
       else: wasteTime(i - 1)
       end
     end
-    {
-      val: n,
-      method _lessthan(self, right :: { val :: Number }):
-        wasteTime(3000) < right.val
-      end,
-      method _greaterthan(self, right :: { val :: Number }):
-        wasteTime(3000) > right.val
-      end,
-      method _equals(self, right :: { val :: Number }, eq :: (Any, Any -> Any)):
-        eq(wasteTime(3000), right.val)
-      end,
-      method _output(self): VS.vs-value(n) end
-    }
+    { wasteTime(3000); n }
   end
 
   t = table: x, y, z
@@ -605,7 +593,7 @@ check "table-from-rows":
 
   new-row-list = [list:
     [raw-row: {"n"; -1}, {"n^2"; 1}]
-  ] + t2.all-rows()
+  ].append(t2.all-rows())
   t4 = table-from-rows.make(raw-array-from-list(new-row-list))
 
   nothing does-not-raise

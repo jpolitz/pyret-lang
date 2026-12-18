@@ -201,7 +201,7 @@ fun normalize-mode(m :: ImageMode) -> {String; Number}:
     ms = string-to-lower(m)
     if ms == "solid": {"solid"; 1}
     else if ms == "outline": {"outline"; 1}
-    else: raise("Unknown fill mode: " + m)
+    else: raise(string-append("Unknown fill mode: ", m))
     end
   else:
     if (m < 0) or (m > 255):
@@ -219,7 +219,7 @@ fun normalize-xplace(xp :: ImageXPlace) -> String:
     s = string-to-lower(xp)
     if (s == "center") or (s == "middle"): "middle"
     else if (s == "left") or (s == "right") or (s == "pinhole"): s
-    else: raise("Unknown XPlace: " + xp)
+    else: raise(string-append("Unknown XPlace: ", xp))
     end
   else if is-x-left(xp): "left"
   else if is-x-middle(xp): "middle"
@@ -234,7 +234,7 @@ fun normalize-yplace(yp :: ImageYPlace) -> String:
     s = string-to-lower(yp)
     if (s == "center") or (s == "middle"): "center"
     else if (s == "top") or (s == "bottom") or (s == "pinhole") or (s == "baseline"): s
-    else: raise("Unknown YPlace: " + yp)
+    else: raise(string-append("Unknown YPlace: ", yp))
     end
   else if is-y-top(yp): "top"
   else if is-y-center(yp): "center"
@@ -431,7 +431,7 @@ end
 
 fun check-non-neg(n :: Number, who :: String) -> Number:
   if n < 0:
-    raise(who + ": expected non-negative number")
+    raise(string-append(who, ": expected non-negative number"))
   else:
     n
   end

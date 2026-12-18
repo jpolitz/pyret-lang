@@ -139,12 +139,13 @@ end
 check "fold_n where: block":
   lists.fold_n(lam(n, acc, _): n * acc end, 1, 1, [list: "a", "b", "c", "d"]) is 1 * 2 * 3 * 4
   lists.fold_n(lam(n, acc, cur):
-                  tostring(n) + " " + cur + ", " + acc
+                  [string: n, " ", cur, ", ", acc]
                end,
                95, "and so forth...", repeat(5, "jugs o' grog in the hold"))
-    is "99 jugs o' grog in the hold, 98 jugs o' grog in the hold, "
-    + "97 jugs o' grog in the hold, 96 jugs o' grog in the hold, "
-    + "95 jugs o' grog in the hold, and so forth..."
+    is [string:
+      "99 jugs o' grog in the hold, 98 jugs o' grog in the hold, ",
+      "97 jugs o' grog in the hold, 96 jugs o' grog in the hold, ",
+      "95 jugs o' grog in the hold, and so forth..."]
   lists.fold_n(lam(n, acc, cur): ((num-modulo(n, 2) == 0) or cur) and acc end,
                0, true, [list: false, true, false])
     is true

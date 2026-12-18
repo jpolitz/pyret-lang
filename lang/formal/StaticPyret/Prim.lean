@@ -54,7 +54,8 @@ def δ_ty : Prim → (List Ty × Ty)
     ([.num], .str)
   | .boolNot =>
     ([.bool], .bool)
-  | .equalAlways | .notEqualAlways | .equalNow | .identical | .roughlyEqual | .roughlyEqualNow =>
+  | .equalAlways | .notEqualAlways | .equalNow | .identical | .roughlyEqual | .roughlyEqualNow
+  | .valLt | .valGt =>
     ([.top, .top], .bool)
   | .within3 | .withinAbs3 | .withinRel3 | .withinNow3 | .withinAbsNow3 | .withinRelNow3 =>
     ([.num, .top, .top], .bool)
@@ -1710,6 +1711,32 @@ private def equalAlwaysFn (v1 v2 : Expr) : Except DynErr Bool := do
   let ans ← eqValLoop equalAlwaysLeaf (valDepth v1 + valDepth v2 + 2) v1 v2
   eqAnsToBool ans
 
+private def valOrderCmpLoop : Nat → Expr → Expr → Except DynErr Ordering
+  | 0, _, _ => .error .domainError
+  | fuel + 1, v1, v2 =>
+    match peelWrappers v1, peelWrappers v2 with
+    | .lit (.num n1), .lit (.num n2) =>
+      .ok (if numLtBool n1 n2 then .lt else if numGtBool n1 n2 then .gt else .eq)
+    | .lit (.str s1), .lit (.str s2) =>
+      .ok (utf16Cmp (toUtf16Units s1) (toUtf16Units s2))
+    | .lit (.bool b1), .lit (.bool b2) =>
+      .ok (if b1 == b2 then .eq else if !b1 && b2 then .lt else .gt)
+    | .tuple _ es1, .tuple _ es2 =>
+      if es1.length != es2.length then .error .domainError
+      else
+        (es1.zip es2).foldlM (fun acc (a, b) => do
+          let r ← valOrderCmpLoop fuel a b
+          pure (if acc == .eq then r else acc)) .eq
+    | _, _ => .error .domainError
+
+private def valLtFn (v1 v2 : Expr) : Except DynErr Bool := do
+  let ord ← valOrderCmpLoop (valDepth v1 + valDepth v2 + 2) v1 v2
+  pure (ord == .lt)
+
+private def valGtFn (v1 v2 : Expr) : Except DynErr Bool := do
+  let ord ← valOrderCmpLoop (valDepth v1 + valDepth v2 + 2) v1 v2
+  pure (ord == .gt)
+
 private def equalNowFn (σ : Store) (v1 v2 : Expr) : Except DynErr Bool := do
   let ans ← eqValNowLoop σ equalAlwaysLeaf (nowEqFuel σ v1 v2) [] v1 v2
   eqAnsToBool ans
@@ -2033,6 +2060,8 @@ def δ_step (Δ : Adts) (σ : Store) : Prim → List Expr → Option (Except Dyn
   | .identical => binTopBool (identicalFn Δ)
   | .roughlyEqual => binTopBool (withinAlwaysValWith (numWithinRelCore true) (mkExact 1 1000000))
   | .roughlyEqualNow => binTopBool (withinValWith σ (numWithinRelCore true) (mkExact 1 1000000))
+  | .valLt => binTopBool valLtFn
+  | .valGt => binTopBool valGtFn
   | .within3 => numTopTopBool (withinAlwaysValWith (numWithinRelCore true))
   | .withinAbs3 => numTopTopBool (withinAlwaysValWith numWithinAbs3Fn)
   | .withinRel3 => numTopTopBool (withinAlwaysValWith (numWithinRelCore false))
@@ -2454,6 +2483,8 @@ theorem δ_step_typed (Δ : Adts) (σ : Store) (p : Prim) {vs : List Expr}
   · exact spec_unaryStrNum _ hargs
   · exact spec_unaryNumStr _ hargs
   · exact spec_unaryBoolBool _ hargs
+  · exact spec_binTopBool _ hargs
+  · exact spec_binTopBool _ hargs
   · exact spec_binTopBool _ hargs
   · exact spec_binTopBool _ hargs
   · exact spec_binTopBool _ hargs

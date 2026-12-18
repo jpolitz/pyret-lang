@@ -47,7 +47,6 @@ export class InferContext {
   nextSkolemId: number;
   readonly apartPairs: { a: IColKey; b: IColKey; loc: Loc }[];
   readonly rowAvoidConstraints: { rowId: number; key: IColKey; loc: Loc }[];
-  readonly overloadNodes: Extract<IExpr, { tag: 'ioverload' }>[];
   readonly deferredDotNodes: Extract<IExpr, { tag: 'ideferred_dot' }>[];
   readonly deferredExtendNodes: Extract<IExpr, { tag: 'ideferred_extend' }>[];
   readonly deferredPolyDotNodes: Extract<IExpr, { tag: 'ideferred_poly_dot' }>[];
@@ -180,7 +179,6 @@ export class InferContext {
     this.nextSkolemId = 1;
     this.apartPairs = [];
     this.rowAvoidConstraints = [];
-    this.overloadNodes = [];
     this.deferredDotNodes = [];
     this.deferredExtendNodes = [];
     this.deferredPolyDotNodes = [];

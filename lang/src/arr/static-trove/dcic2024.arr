@@ -151,7 +151,7 @@ fun lr-plot<CX, CY, R>(t :: Table<{ [CX] :: Number, [CY] :: Number | R }>, xs ::
   r-sqr-str = num-to-string-digits(S.r-squared(x-vals, y-vals, fn), 3)
   alpha-str = num-to-string-digits(fn(2) - fn(1), 3)
   beta-str = num-to-string-digits(fn(0) * -1, 3)
-  title-str = "y=" + alpha-str + "x + " + beta-str + ";     r-sq: " + r-sqr-str
+  title-str = [string: "y=", alpha-str, "x + ", beta-str, ";     r-sq: ", r-sqr-str]
   render-charts([list: scatter, fn-seg]).title(title-str)
     .x-axis(xs)
     .y-axis(ys)
@@ -172,7 +172,7 @@ fun labeled-lr-plot<CL, VL, CX, CY, R>(
   r-sqr-str = num-to-string-digits(S.r-squared(x-vals, y-vals, fn), 3)
   alpha-str = num-to-string-digits(fn(2) - fn(1), 3)
   beta-str = num-to-string-digits(fn(0) * -1, 3)
-  title-str = "y=" + alpha-str + "x + " + beta-str + ";     r-sq: " + r-sqr-str
+  title-str = [string: "y=", alpha-str, "x + ", beta-str, ";     r-sq: ", r-sqr-str]
   render-charts([list: scatter, fn-seg]).title(title-str)
     .x-axis(xs)
     .y-axis(ys)

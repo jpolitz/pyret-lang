@@ -44,16 +44,23 @@ sharing:
     cases(RuntimeError) self:
       | message-exception(m) => m
       | user-break => "Program stopped by user"
-      | exit(c) => "Exited with code " + to-string(c)
-      | exit-quiet(c) => "Exited quietly with code " + to-string(c)
-      | field-not-found(_, _, f) => "Field not found: " + f
-      | uninitialized-id(_, nm) => "Uninitialized identifier: " + nm
-      | invalid-array-index(m, _, idx, r) => m + ": invalid index " + to-string(idx) + " (" + r + ")"
+      | exit(c) => string-append("Exited with code ", to-string(c))
+      | exit-quiet(c) => string-append("Exited quietly with code ", to-string(c))
+      | field-not-found(_, _, f) => string-append("Field not found: ", f)
+      | uninitialized-id(_, nm) => string-append("Uninitialized identifier: ", nm)
+      | invalid-array-index(m, _, idx, r) =>
+        string-append(string-append(string-append(string-append(m, ": invalid index "), to-string(idx)), " ("), string-append(r, ")"))
       | user-exception(v) => to-string(v)
-      | row-length-mismatch(cols, vals) => "row-length-mismatch: expected " + to-string(raw-array-length(cols)) + ", got " + to-string(raw-array-length(vals))
-      | col-length-mismatch(col, exp, act, _) => "col-length-mismatch on " + col + ": expected " + to-string(exp) + ", got " + to-string(act)
+      | row-length-mismatch(cols, vals) =>
+        string-append(
+          string-append("row-length-mismatch: expected ", to-string(raw-array-length(cols))),
+          string-append(", got ", to-string(raw-array-length(vals))))
+      | col-length-mismatch(col, exp, act, _) =>
+        string-append(
+          string-append(string-append("col-length-mismatch on ", col), string-append(": expected ", to-string(exp))),
+          string-append(", got ", to-string(act)))
       | template-not-finished(loc) =>
-        to-string(loc) + ": Evaluating unfinished template expression (...): Template expressions cannot be evaluated."
+        string-append(to-string(loc), ": Evaluating unfinished template expression (...): Template expressions cannot be evaluated.")
       | else => to-repr(self)
     end
   end,

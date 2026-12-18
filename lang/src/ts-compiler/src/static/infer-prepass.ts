@@ -28,17 +28,6 @@ export function checkNoMixedBinops(parentLoc: Loc, opL: Loc, op: string, child: 
   }
 }
 
-export const OP_METHOD_NAMES: Readonly<Record<string, string>> = {
-  'op+': '_plus',
-  'op-': '_minus',
-  'op*': '_times',
-  'op/': '_divide',
-  'op<': '_lessthan',
-  'op<=': '_lessequal',
-  'op>': '_greaterthan',
-  'op>=': '_greaterequal',
-};
-
 export function bindNamesInPat(b: A.Bind, out: Set<string>): void {
   if (A.isSBind(b)) {
     if (!A.isSUnderscore(b.id)) out.add(b.id.toname());
@@ -1337,11 +1326,6 @@ export function exprMayInvokeMethodFromSet(root: A.Expr, methodNames: ReadonlySe
         return true;
       }
     }
-    if (A.isSOp(node)) {
-      const mapped = OP_METHOD_NAMES[node.op];
-      if (mapped !== undefined && methodNames.has(mapped)) return true;
-    }
-    if (A.isSTableOrder(node) && methodNames.has('_lessthan')) return true;
     for (const k of Object.keys(node)) {
       if (k === 'l' || k === '$name' || k === '_check' || k === '_checkLoc') continue;
       const child = node[k];

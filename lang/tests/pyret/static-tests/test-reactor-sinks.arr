@@ -77,8 +77,8 @@ end
 check "the trace holds the binding that produced each message":
   r = reactor:
     init: 0,
-    to(ES.lamp): lam(w): "state " + tostring(w) end,
-    on-to(ES.counter, ES.lamp): lam(w, n): {w + n; "reply " + tostring(n)} end
+    to(ES.lamp): lam(w): [string: "state ", w] end,
+    on-to(ES.counter, ES.lamp): lam(w, n): {w + n; [string: "reply ", n]} end
   end
   t = r.start-trace().react(R.custom-event(ES.counter, 4))
   messages(t) is [list: "reply 4", "state 4"]

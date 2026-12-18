@@ -12,7 +12,7 @@ end
 
 fun open-input-file(filename :: String) -> FileHandle:
   if not(_FS.exists(filename)):
-    raise("ENOENT: no such file or directory, open '" + filename + "'")
+    raise(string-append(string-append("ENOENT: no such file or directory, open '", filename), "'"))
   else:
     fd-in(filename, false)
   end

@@ -61,10 +61,10 @@ fun sexp-parse-string(s :: String, idx :: Number, len :: Number, acc :: String) 
           else if esc == "\\": "\\"
           else: esc
           end
-        sexp-parse-string(s, idx + 2, len, acc + decoded)
+        sexp-parse-string(s, idx + 2, len, string-append(acc, decoded))
       end
     else:
-      sexp-parse-string(s, idx + 1, len, acc + ch)
+      sexp-parse-string(s, idx + 1, len, string-append(acc, ch))
     end
   end
 end
@@ -101,7 +101,7 @@ fun sexp-parse-one(s :: String, startIdx :: Number, len :: Number) -> {S-Exp; Nu
       endIdx = sexp-scan-atom(s, idx, len)
       tok = string-substring(s, idx, endIdx)
       if string-contains(tok, "'") or string-contains(tok, "\""):
-        raise("Invalid s-expression token: " + tok)
+        raise(string-append("Invalid s-expression token: ", tok))
       else if string-is-number(tok):
         {s-num(str-parse-num(tok)); endIdx}
       else:

@@ -216,7 +216,7 @@ table-from-columns = {
 fun sort-by-col<R>(t :: Table<{ | R }>, col :: String, asc :: Boolean) -> Table<{ | R }>:
   if t.length() <= 1:
     if not(t.column-names().member(col)):
-      raise("sort-by-col: missing column " + col)
+      raise(string-append("sort-by-col: missing column ", col))
     else:
       t
     end
@@ -228,7 +228,7 @@ fun sort-by-col<R>(t :: Table<{ | R }>, col :: String, asc :: Boolean) -> Table<
     fun cmp(r1 :: Row<{ | R }>, r2 :: Row<{ | R }>) -> Boolean:
       v1 = cell-val(r1)
       v2 = cell-val(r2)
-      if asc: _sort-elem-lt(v1, v2) else: _sort-elem-lt(v2, v1) end
+      if asc: less(v1, v2) else: less(v2, v1) end
     end
     fun eq(r1 :: Row<{ | R }>, r2 :: Row<{ | R }>) -> Boolean:
       cell-val(r1) == cell-val(r2)

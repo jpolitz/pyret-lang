@@ -848,9 +848,32 @@ function bootStaticPyretCPO(deps) {
       }
       const entry = { ns, id: cid, assigned: 0 };
       const nextActive = [entry].concat(active);
-      const skel = await rt.evalOutputSkeletonAsync(val);
+      const sideNodes = [];
+      const skel = await rt.evalOutputSkeletonAsync(
+        val,
+        (s) => {
+          const pre = document.createElement('pre');
+          pre.className = 'replPrint replTextOutput';
+          pre.textContent = String(s);
+          sideNodes.push(pre);
+        },
+        (dispVal) =>
+          renderValueOutputSpan(rt, dispVal, nextActive, cycleState).then((sp) => {
+            sideNodes.push(sp);
+          })
+      );
       if (skel !== undefined) {
-        return await renderSkeletonDOM(rt, skel, isRepr, nextActive, cycleState);
+        const skelDom = await renderSkeletonDOM(rt, skel, isRepr, nextActive, cycleState);
+        if (sideNodes.length === 0) {
+          return skelDom;
+        }
+        const box = document.createElement('span');
+        box.className = 'replOutput';
+        for (let si = 0; si < sideNodes.length; si++) {
+          box.appendChild(sideNodes[si]);
+        }
+        box.appendChild(skelDom);
+        return box;
       }
     }
     if (rt.isRefVal && rt.isRefVal(val)) {

@@ -47,7 +47,7 @@ sharing:
       | pp-group(_, _, hh) => hh
     end
   end,
-  method _plus(self, other :: PPrintDoc) -> PPrintDoc:
+  method append(self, other :: PPrintDoc) -> PPrintDoc:
     if is-pp-mt-doc(self):
       other
     else if is-pp-mt-doc(other):
@@ -60,9 +60,6 @@ sharing:
         pp-concat(self, other, self._fw() + other._fw(), false)
       end
     end
-  end,
-  method append(self, other :: PPrintDoc) -> PPrintDoc:
-    self._plus(other)
   end,
   method pretty(self, width :: Number) -> List<String>:
     fun collect-concats(i :: Number, m :: Boolean, it :: PPrintDoc, rest :: List<PPItem>) -> List<PPItem>:
@@ -87,7 +84,7 @@ sharing:
       output := link(cur-line, output)
       fold(
         lam(lines :: List<String>, line :: List<String>) -> List<String>:
-          l = fold(lam(acc :: String, piece :: String) -> String: piece + acc end, "", line)
+          l = fold(lam(acc :: String, piece :: String) -> String: string-append(piece, acc) end, "", line)
           link(l, lines)
         end,
         empty,
@@ -156,7 +153,7 @@ fun pp-has-hardline(d :: PPrintDoc) -> Boolean:
 end
 
 fun pp-plus(a :: PPrintDoc, b :: PPrintDoc) -> PPrintDoc:
-  a._plus(b)
+  a.append(b)
 end
 
 is-mt-doc = is-pp-mt-doc

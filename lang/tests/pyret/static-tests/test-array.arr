@@ -196,9 +196,9 @@ check "array fold method":
   a = [array: "a", "b", "c"]
   str = a.fold(lam(str, elt, i):
     if i < (a.length() - 1):
-      str + elt + ": " + tostring(i) + ", "
+      [string: str, elt, ": ", i, ", "]
     else:
-      str + elt + ": " + tostring(i)
+      [string: str, elt, ": ", i]
     end
   end, "", 0)
   str is "a: 0, b: 1, c: 2"

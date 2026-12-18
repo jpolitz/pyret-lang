@@ -301,7 +301,6 @@ export function buildCheckOutcomeIExpr(st: InferContext,
     const snapRUV = st.allRUVars.length;
     const snapApart = st.apartPairs.length;
     const snapAvoid = st.rowAvoidConstraints.length;
-    const snapOv = st.overloadNodes.length;
     let sIr: IExpr;
     try {
       sIr = inferExpr(st, subjAst, ctx, scope, level).iexpr;
@@ -322,7 +321,6 @@ export function buildCheckOutcomeIExpr(st: InferContext,
         st.allRUVars.length = snapRUV;
         st.apartPairs.length = snapApart;
         st.rowAvoidConstraints.length = snapAvoid;
-        st.overloadNodes.length = snapOv;
         const mappedMsg =
           subErr.code === 'missing-column'
             ? `No such column in row: ${subErr.message}`

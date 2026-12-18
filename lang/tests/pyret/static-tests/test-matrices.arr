@@ -265,25 +265,25 @@ end
 
 check "Matrix Operations":
 
-  (mtx1 + mtx1) is [matrix(2,3): 2,  4,  6,
-                                 8, 10, 12]
+  mtx1.add(mtx1) is [matrix(2,3): 2,  4,  6,
+                                  8, 10, 12]
 
-  mtx1 + [matrix(2,3): 1, 1, 1,
-                       1, 1, 1] is
+  mtx1.add([matrix(2,3): 1, 1, 1,
+                         1, 1, 1]) is
   [matrix(2,3): 2, 3, 4,
                 5, 6, 7]
 
-  mtx1 - [matrix(2,3): 1, 1, 1,
-                       1, 1, 1] is
+  mtx1.sub([matrix(2,3): 1, 1, 1,
+                         1, 1, 1]) is
   [matrix(2,3): 0, 1, 2,
                 3, 4, 5]
 
-  mtx1 * [matrix(3,2): 1, 1, 1,
-                       1, 1, 1] is
+  mtx1.mult([matrix(3,2): 1, 1, 1,
+                          1, 1, 1]) is
   [matrix(2,2): 6,  6,
                15, 15]
 
-  mtx2.expt(2) is mtx2 * mtx2
+  mtx2.expt(2) is mtx2.mult(mtx2)
 
   [matrix(3,3): 1, 1, 1,
                 1, 1, 1,
@@ -346,22 +346,22 @@ end
 check "Matrix Norms":
 
   mtx4.lp-norm(3) is%(within(0.00001)) num-expt(6, 2/3)
-  mtx5.lp-norm(3) is%(within(0.00001)) (mtx5 * mtx4).lp-norm(3)
+  mtx5.lp-norm(3) is%(within(0.00001)) mtx5.mult(mtx4).lp-norm(3)
 
   mtx4.l1-norm() is%(within(0.00001)) 6
   mtx4.l2-norm() is%(within(0.00001)) num-sqrt(14)
   mtx4.l-inf-norm() is%(within(0.00001)) 3
 
-  mtx5.l-inf-norm() is%(within(0.00001)) (mtx5 * mtx4).l-inf-norm()
+  mtx5.l-inf-norm() is%(within(0.00001)) mtx5.mult(mtx4).l-inf-norm()
 
   M.mtx-lp-norm(mtx4, 3) is%(within(0.00001)) num-expt(6, 2/3)
-  M.mtx-lp-norm(mtx5, 3) is%(within(0.00001)) M.mtx-lp-norm(mtx5 * mtx4, 3)
+  M.mtx-lp-norm(mtx5, 3) is%(within(0.00001)) M.mtx-lp-norm(mtx5.mult(mtx4), 3)
 
   M.mtx-l1-norm(mtx4) is%(within(0.00001)) 6
   M.mtx-l2-norm(mtx4) is%(within(0.00001)) num-sqrt(14)
   M.mtx-l-inf-norm(mtx4) is%(within(0.00001)) 3
 
-  M.mtx-l-inf-norm(mtx5) is%(within(0.00001)) M.mtx-l-inf-norm((mtx5 * mtx4))
+  M.mtx-l-inf-norm(mtx5) is%(within(0.00001)) M.mtx-l-inf-norm(mtx5.mult(mtx4))
 
 end
 

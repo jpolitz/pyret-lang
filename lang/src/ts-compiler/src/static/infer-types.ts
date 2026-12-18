@@ -1462,8 +1462,6 @@ export function collectUVarVariance(
   }
 }
 
-export type OverloadOp = '+' | '<' | '<=' | '>' | '>=';
-
 export interface IFixSig {
   readonly name?: string;
   readonly binders: readonly IPolyBinder[];
@@ -1558,7 +1556,6 @@ export type IExpr =
   | { readonly tag: 'itry_catch'; readonly body: IExpr; readonly handler: IExpr; readonly resTy: ITy; readonly loc?: Loc }
   | { readonly tag: 'iraise'; readonly expr: IExpr; readonly loc?: Loc }
   | { readonly tag: 'iascribe'; readonly expr: IExpr; readonly targetTy: ITy; readonly loc?: Loc }
-  | { readonly tag: 'ioverload'; readonly op: OverloadOp; readonly operandTy: ITy; readonly left: IExpr; readonly right: IExpr; readonly loc: Loc }
   | { readonly tag: 'ideferred_dot'; readonly expr: IExpr; readonly objTy: ITy; readonly field: string; readonly resTy: ITy; readonly loc: Loc }
   | {
       readonly tag: 'ideferred_extend';
@@ -2181,8 +2178,6 @@ export function shiftIExprBvars(st: InferContext, ie: IExpr, delta: number, cuto
         return { ...e, first: sh(e.first, cut), second: sh(e.second, cut) };
       case 'itry_catch':
         return { ...e, body: sh(e.body, cut), handler: sh(e.handler, cut) };
-      case 'ioverload':
-        return { ...e, left: sh(e.left, cut), right: sh(e.right, cut) };
       case 'ideferred_dot':
         return { ...e, expr: sh(e.expr, cut) };
       case 'ideferred_extend':

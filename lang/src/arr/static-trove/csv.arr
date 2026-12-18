@@ -72,7 +72,7 @@ fun build-loader(
         | none => nothing
         | some(actual-hdrs) =>
           if actual-hdrs.length() <> headers.length():
-            raise("Header row length mismatch: expected " + headers.join-str(",") + " but got " + actual-hdrs.join-str(","))
+            raise([string: "Header row length mismatch: expected ", headers.join-str(","), " but got ", actual-hdrs.join-str(",")])
           else:
             nothing
           end
@@ -144,7 +144,7 @@ fun csv-table-file(path :: String, opts :: {}) -> TableLoader:
     contents = _FS.read-file(path)
     csv-table-str(contents, opts)
   else:
-    raise("csv-table-file given path to a file that doesn't exist: " + path)
+    raise([string: "csv-table-file given path to a file that doesn't exist: ", path])
   end
 end
 

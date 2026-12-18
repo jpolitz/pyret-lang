@@ -185,7 +185,7 @@ async function runIoTests() {
           'use context starter2024',
           `import url-file("http://127.0.0.1:${remoteSrv.port}/nested", "library-code.arr") as L1`,
           `import url-file("http://127.0.0.1:${remoteSrv.port}", "library-code.arr") as L2`,
-          'print(L1.x + " | " + L2.x)',
+          'print([string: L1.x, " | ", L2.x])',
         ].join('\n'),
         'utf8'
       );

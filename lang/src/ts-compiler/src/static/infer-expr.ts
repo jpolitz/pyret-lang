@@ -33,7 +33,6 @@ import {
 } from './infer-context';
 import { compileTroveModule } from './infer-modules';
 import {
-  OP_METHOD_NAMES,
   TABLE_RECEIVER_METHODS,
   analyzeSelfUsageInExpr,
   bindNamesInPat,
@@ -1039,6 +1038,7 @@ export function detectCtorOrigin(st: InferContext,
 ): { readonly modName: string; readonly exportName: string } | undefined {
   const u = unwrapParens(rhsAst);
   const known: readonly [string, string][] = [
+    ['prelude', 'string'],
     ['lists', 'list'],
     ['arrays', 'array'],
     ['sets', 'set'],
@@ -1093,15 +1093,42 @@ export function isTroveExportedCtor(st: InferContext,
     }
     if (idNm === exportName) {
       const mod = st.compiledTroveModules.get(modName);
-      return mod !== undefined && scopeHit === mod.values.get(exportName);
+      const targetRef = mod?.values.get(exportName);
+      return (
+        targetRef !== undefined &&
+        scopeHit !== undefined &&
+        scopeHit.kind === targetRef.kind &&
+        scopeHit.defIdx === targetRef.defIdx
+      );
     }
   }
   if (A.isSDot(ctorAst) && ctorAst.field === exportName && A.isSId(unwrapParens(ctorAst.obj))) {
     const mAlias = (unwrapParens(ctorAst.obj) as A.SId).id.toname();
     if (lookupLocal(mAlias, ctx) !== undefined) return false;
     const mod = scope.modules.get(mAlias);
+    if (mod === undefined) return false;
     const targetMod = st.compiledTroveModules.get(modName);
-    return mod !== undefined && targetMod !== undefined && mod === targetMod;
+    if (targetMod !== undefined) {
+      if (mod === targetMod) return true;
+      const modRef = mod.values.get(exportName);
+      const targetRef = targetMod.values.get(exportName);
+      if (
+        modRef !== undefined &&
+        targetRef !== undefined &&
+        modRef.kind === targetRef.kind &&
+        modRef.defIdx === targetRef.defIdx
+      ) {
+        return true;
+      }
+    }
+    const modRef = mod.values.get(exportName);
+    return (
+      modRef !== undefined &&
+      (modRef.kind === 'def' || modRef.kind === 'val') &&
+      modRef.ctorOrigin !== undefined &&
+      modRef.ctorOrigin.modName === modName &&
+      modRef.ctorOrigin.exportName === exportName
+    );
   }
   return false;
 }
@@ -4470,6 +4497,45 @@ export function inferExpr(st: InferContext,
       );
     }
 
+    if (isTroveExportedCtor(st, ctorAst, 'prelude', 'string', ctx, scope)) {
+      if (expr.values.length === 0) {
+        return {
+          iexpr: { tag: 'ilit', lit: { tag: 'str', val: '' }, ty: tyStr, loc: expr.l },
+          ty: ityStr,
+        };
+      }
+      let accIr: IExpr | undefined = undefined;
+      for (const vAst of expr.values) {
+        const { iexpr: vIr, ty: vTy } = inferExpr(st, vAst, ctx, scope, level);
+        const dv = deref(vTy);
+        const strPart: IExpr =
+          dv.tag === 'str'
+            ? vIr
+            : dv.tag === 'sing_str'
+              ? { tag: 'iascribe', expr: vIr, targetTy: ityStr, loc: vAst.l }
+              : {
+                  tag: 'iprim',
+                  prim: 'to-string',
+                  paramTys: [tyTop],
+                  retTy: tyStr,
+                  args: [{ tag: 'iascribe', expr: vIr, targetTy: ityTop, loc: vAst.l }],
+                  loc: vAst.l,
+                };
+        accIr =
+          accIr === undefined
+            ? strPart
+            : {
+                tag: 'iprim',
+                prim: 'str-append',
+                paramTys: [tyStr, tyStr],
+                retTy: tyStr,
+                args: [accIr, strPart],
+                loc: expr.l,
+              };
+      }
+      return { iexpr: accIr!, ty: ityStr };
+    }
+
     if (isTroveExportedCtor(st, ctorAst, 'lists', 'list', ctx, scope)) {
       const listsMod = st.compiledTroveModules.get('lists')!;
       const listAdtId = listsMod.adts.get('List')!;
@@ -5616,190 +5682,53 @@ export function inferExpr(st: InferContext,
       };
     }
 
-    const methodDispatchName = OP_METHOD_NAMES[op];
-    if (methodDispatchName !== undefined) {
-      const { iexpr: lRawIr, ty: lRawTy } = inferExpr(st, 
-        expr.left,
-        ctx,
-        scope,
-        level,
-        op === 'op+' && expectedTy !== undefined && deref(expectedTy).tag !== 'sing_str' ? expectedTy : undefined
-      );
-      const { ir: lUnwrappedIr, ty: lUnwrappedTy } = unwrapMuExpr(lRawIr, lRawTy, expr.l);
-      const dl = deref(lUnwrappedTy);
-      if (dl.tag === 'data' && st.adts[dl.adtId].methods.has(methodDispatchName)) {
-        return inferAdtMethodProjection(st, 
-          lRawIr,
-          dl.adtId,
-          dl.args,
-          st.adts[dl.adtId].methods.get(methodDispatchName)!,
-          undefined,
-          [expr.right],
-          ctx,
-          scope,
-          level,
-          expr.l,
-          expectedTy
-        );
-      }
-      if (dl.tag === 'record' || dl.tag === 'open_rec') {
-        const mfTy =
-          dl.tag === 'record'
-            ? dl.fields.find((x) => x.name === methodDispatchName)?.ty
-            : lookupISchemaEntry(dl.schema, iklit(methodDispatchName))?.ty;
-        if (mfTy !== undefined) {
-          const dmf = deref(mfTy);
-          const isMeth = dmf.tag === 'meth';
-          if (isMeth) {
-            constrainSub(st, dl, dmf.selfTy, expr.l);
-          }
-          const projTy = deref(isMeth ? ityArrow(dmf.params, dmf.ret, dmf.isPolyMeth) : dmf);
-          const baseProjIr: IExpr = {
-            tag: 'iget_field',
-            expr: lUnwrappedIr,
-            recTy: dl,
-            field: methodDispatchName,
-            resTy: projTy,
-            eraseMeth: isMeth,
-            loc: expr.l,
-          };
-          const unwIr: IExpr =
-            projTy.tag === 'arrow' && projTy.isPolyMeth && projTy.params.length === 0
-              ? { tag: 'iapp', fn: baseProjIr, fnParamTys: [], fnRetTy: projTy.ret, args: [], loc: expr.l }
-              : baseProjIr;
-          const unwTy: ITy =
-            projTy.tag === 'arrow' && projTy.isPolyMeth && projTy.params.length === 0 ? projTy.ret : projTy;
-          const { ir: instIr, ty: instTy } = instantiateFieldForallIfNeeded(st, 
-            unwIr,
-            unwTy,
-            methodDispatchName,
-            undefined,
-            level,
-            expr.l
-          );
-          return finishAppOnInferredFn(st, expr.l, instIr, instTy, [expr.right], ctx, scope, level, expectedTy);
-        }
-      }
-
-      if (op === 'op-' || op === 'op*' || op === 'op/') {
-        const shortArith = op.substring(2);
-        withDiagContext(st, `in '${shortArith}' left operand`, () => constrainSub(st, lRawTy, ityNum, expr.left.l));
-        const { iexpr: rIr, ty: rTy } = inferExpr(st, expr.right, ctx, scope, level, ityNum);
-        withDiagContext(st, `in '${shortArith}' right operand`, () => constrainSub(st, rTy, ityNum, expr.right.l));
-        const primMap: Record<string, PrimName> = {
-          'op-': 'num-sub',
-          'op*': 'num-mul',
-          'op/': 'num-div',
-        };
-        return {
-          iexpr: {
-            tag: 'iprim',
-            prim: primMap[op],
-            paramTys: [tyNum, tyNum],
-            retTy: tyNum,
-            args: [lRawIr, rIr],
-            loc: expr.l,
-          },
-          ty: ityNum,
-        };
-      }
-      const dL0 = deref(lRawTy);
-      const effectiveLTy = dL0.tag === 'sing_str' ? ityStr : dL0.tag === 'bot' ? freshUVar(st, level) : lRawTy;
-      if (op === 'op+') {
-        const { iexpr: rIr, ty: rRawTy } = inferExpr(st, expr.right, ctx, scope, level, effectiveLTy);
-        const dR0 = deref(rRawTy);
-        const effectiveRTy = dR0.tag === 'sing_str' ? ityStr : dR0.tag === 'bot' ? effectiveLTy : rRawTy;
-        withDiagContext(st, "in '+' operands", () => unify(st, effectiveLTy, effectiveRTy, expr.l));
-        const dlResolved = deref(effectiveLTy);
-        if (dlResolved.tag === 'num') {
-          return {
-            iexpr: { tag: 'iprim', prim: 'num-add', paramTys: [tyNum, tyNum], retTy: tyNum, args: [lRawIr, rIr], loc: expr.l },
-            ty: ityNum,
-          };
-        }
-        if (dlResolved.tag === 'str') {
-          return {
-            iexpr: { tag: 'iprim', prim: 'str-append', paramTys: [tyStr, tyStr], retTy: tyStr, args: [lRawIr, rIr], loc: expr.l },
-            ty: ityStr,
-          };
-        }
-        if (dlResolved.tag === 'uvar' && dlResolved.generalizedParamId === undefined) {
-          const ovNode: Extract<IExpr, { tag: 'ioverload' }> = {
-            tag: 'ioverload',
-            op: '+',
-            operandTy: dlResolved,
-            left: lRawIr,
-            right: rIr,
-            loc: expr.l,
-          };
-          st.overloadNodes.push(ovNode);
-          return { iexpr: ovNode, ty: dlResolved };
-        }
-        throw new StaticTypeError("Operator '+' requires Number, String, or a type with _plus", expr.l);
-      }
-      if (op === 'op<' || op === 'op<=' || op === 'op>' || op === 'op>=') {
-        const shortCmp = op.substring(2);
-        const { iexpr: rIr, ty: rRawTy } = inferExpr(st, expr.right, ctx, scope, level, effectiveLTy);
-        const dR0 = deref(rRawTy);
-        const effectiveRTy = dR0.tag === 'sing_str' ? ityStr : dR0.tag === 'bot' ? effectiveLTy : rRawTy;
-        withDiagContext(st, `in '${shortCmp}' operands`, () => unify(st, effectiveLTy, effectiveRTy, expr.l));
-        const dlResolved = deref(effectiveLTy);
-        const shortOp = op.substring(2) as '<' | '<=' | '>' | '>=';
-        if (dlResolved.tag === 'num') {
-          const numPrimMap: Record<'<' | '<=' | '>' | '>=', PrimName> = {
-            '<': 'num-lt',
-            '<=': 'num-le',
-            '>': 'num-gt',
-            '>=': 'num-ge',
-          };
-          return {
-            iexpr: {
-              tag: 'iprim',
-              prim: numPrimMap[shortOp],
-              paramTys: [tyNum, tyNum],
-              retTy: tyBool,
-              args: [lRawIr, rIr],
-              loc: expr.l,
-            },
-            ty: ityBool,
-          };
-        }
-        if (dlResolved.tag === 'str') {
-          const strPrimMap: Record<'<' | '<=' | '>' | '>=', PrimName> = {
-            '<': 'str-lt',
-            '<=': 'str-le',
-            '>': 'str-gt',
-            '>=': 'str-ge',
-          };
-          return {
-            iexpr: {
-              tag: 'iprim',
-              prim: strPrimMap[shortOp],
-              paramTys: [tyStr, tyStr],
-              retTy: tyBool,
-              args: [lRawIr, rIr],
-              loc: expr.l,
-            },
-            ty: ityBool,
-          };
-        }
-        if (dlResolved.tag === 'uvar' && dlResolved.generalizedParamId === undefined) {
-          const ovNode: Extract<IExpr, { tag: 'ioverload' }> = {
-            tag: 'ioverload',
-            op: shortOp,
-            operandTy: dlResolved,
-            left: lRawIr,
-            right: rIr,
-            loc: expr.l,
-          };
-          st.overloadNodes.push(ovNode);
-          return { iexpr: ovNode, ty: ityBool };
-        }
-        throw new StaticTypeError(
-          `Operator '${shortOp}' requires both operands to be Number or both to be String`,
-          expr.l
-        );
-      }
+    if (op === 'op+' || op === 'op-' || op === 'op*' || op === 'op/') {
+      const shortArith = op.substring(2);
+      const { iexpr: lIr, ty: lTy } = inferExpr(st, expr.left, ctx, scope, level, ityNum);
+      withDiagContext(st, `in '${shortArith}' left operand`, () => constrainSub(st, lTy, ityNum, expr.left.l));
+      const { iexpr: rIr, ty: rTy } = inferExpr(st, expr.right, ctx, scope, level, ityNum);
+      withDiagContext(st, `in '${shortArith}' right operand`, () => constrainSub(st, rTy, ityNum, expr.right.l));
+      const primMap: Record<string, PrimName> = {
+        'op+': 'num-add',
+        'op-': 'num-sub',
+        'op*': 'num-mul',
+        'op/': 'num-div',
+      };
+      return {
+        iexpr: {
+          tag: 'iprim',
+          prim: primMap[op],
+          paramTys: [tyNum, tyNum],
+          retTy: tyNum,
+          args: [lIr, rIr],
+          loc: expr.l,
+        },
+        ty: ityNum,
+      };
+    }
+    if (op === 'op<' || op === 'op<=' || op === 'op>' || op === 'op>=') {
+      const shortCmp = op.substring(2) as '<' | '<=' | '>' | '>=';
+      const { iexpr: lIr, ty: lTy } = inferExpr(st, expr.left, ctx, scope, level, ityNum);
+      withDiagContext(st, `in '${shortCmp}' left operand`, () => constrainSub(st, lTy, ityNum, expr.left.l));
+      const { iexpr: rIr, ty: rTy } = inferExpr(st, expr.right, ctx, scope, level, ityNum);
+      withDiagContext(st, `in '${shortCmp}' right operand`, () => constrainSub(st, rTy, ityNum, expr.right.l));
+      const numPrimMap: Record<'<' | '<=' | '>' | '>=', PrimName> = {
+        '<': 'num-lt',
+        '<=': 'num-le',
+        '>': 'num-gt',
+        '>=': 'num-ge',
+      };
+      return {
+        iexpr: {
+          tag: 'iprim',
+          prim: numPrimMap[shortCmp],
+          paramTys: [tyNum, tyNum],
+          retTy: tyBool,
+          args: [lIr, rIr],
+          loc: expr.l,
+        },
+        ty: ityBool,
+      };
     }
     throw new StaticTypeError(`Unsupported operator '${op}' in Phase 3`, expr.l);
   }
@@ -6062,6 +5991,38 @@ export function inferBuiltinCall(st: InferContext,
           loc,
         },
         ty: tyToITy(retFnTy),
+      };
+    }
+    case 'poly-cmp': {
+      if (args.length !== 2) {
+        throw new StaticTypeError(`Builtin '${name}' expects 2 arguments, got ${args.length}`, loc);
+      }
+      const { iexpr: lIr, ty: lTy } = inferExpr(st, args[0], ctx, scope, level);
+      const rHint = deref(lTy).tag === 'sing_str' ? ityStr : deref(lTy).tag === 'uvar' ? undefined : lTy;
+      const { iexpr: rIr, ty: rTy } = inferExpr(st, args[1], ctx, scope, level, rHint);
+      joinSurfaceBranchList(
+        st,
+        [
+          { ty: lTy, loc: args[0].l },
+          { ty: rTy, loc: args[1].l },
+        ],
+        scope,
+        undefined,
+        loc
+      );
+      return {
+        iexpr: {
+          tag: 'iprim',
+          prim: entry.prim,
+          paramTys: [tyTop, tyTop],
+          retTy: tyBool,
+          args: [
+            { tag: 'iascribe', expr: lIr, targetTy: ityTop, loc: args[0].l },
+            { tag: 'iascribe', expr: rIr, targetTy: ityTop, loc: args[1].l },
+          ],
+          loc,
+        },
+        ty: ityBool,
       };
     }
     case 'poly-store': {

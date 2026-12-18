@@ -7,7 +7,7 @@ import valueskeleton as VS
 
 fun check-exact-int(n :: Number, label :: String) -> Number:
   if num-is-roughnum(n) or not(num-is-integer(n)):
-    raise(label + " must be an exact integer, got " + tostring(n))
+    raise([string: label, " must be an exact integer, got ", n])
   else:
     n
   end
@@ -16,7 +16,7 @@ end
 fun check-nonneg-int(n :: Number, label :: String) -> Number:
   i = check-exact-int(n, label)
   if i < 0:
-    raise(label + " must be non-negative, got " + tostring(i))
+    raise([string: label, " must be non-negative, got ", i])
   else:
     i
   end
@@ -25,7 +25,7 @@ end
 fun check-pos-int(n :: Number, label :: String) -> Number:
   i = check-exact-int(n, label)
   if i <= 0:
-    raise(label + " must be positive, got " + tostring(i))
+    raise([string: label, " must be positive, got ", i])
   else:
     i
   end
@@ -43,7 +43,7 @@ fun coerce-numeric-cell(v :: Any) -> Number:
   if is-number(v):
     str-parse-num(to-string(v))
   else:
-    raise("Invalid Matrix input: expected numeric value, got " + torepr(v))
+    raise([string: "Invalid Matrix input: expected numeric value, got ", torepr(v)])
   end
 end
 
@@ -188,7 +188,7 @@ sharing:
   method get(self, i :: Number) -> Number:
     idx = check-exact-int(i, "Vector index")
     if (idx < 0) or (idx >= self.vals.length()):
-      raise("Vector index " + tostring(idx) + " out of bounds")
+      raise([string: "Vector index ", idx, " out of bounds"])
     else:
       self.vals.get(idx)
     end
@@ -239,22 +239,19 @@ sharing:
       ])
     end
   end,
-  method _plus(self, other :: Vector) -> Vector:
+  method add(self, other :: Vector) -> Vector:
     if self.vals.length() <> other.vals.length():
       raise("Vector addition dimension mismatch")
     else:
       vec-internal(map2(lam(a :: Number, b :: Number) -> Number: a + b end, self.vals, other.vals))
     end
   end,
-  method _minus(self, other :: Vector) -> Vector:
+  method sub(self, other :: Vector) -> Vector:
     if self.vals.length() <> other.vals.length():
       raise("Vector subtraction dimension mismatch")
     else:
       vec-internal(map2(lam(a :: Number, b :: Number) -> Number: a - b end, self.vals, other.vals))
     end
-  end,
-  method _times(self, k :: Number) -> Vector:
-    self.scale(k)
   end,
   method _output(self) -> VS.ValueSkeleton:
     VS.vs-collection("vector", self.vals.map(VS.vs-value))
@@ -448,13 +445,16 @@ sharing:
       end
     end
   end,
-  method _plus(self, other :: Matrix) -> Matrix:
+  method add(self, other :: Matrix) -> Matrix:
     self.map2(lam(a :: Number, b :: Number) -> Number: a + b end, other)
   end,
-  method _minus(self, other :: Matrix) -> Matrix:
+  method sub(self, other :: Matrix) -> Matrix:
     self.map2(lam(a :: Number, b :: Number) -> Number: a - b end, other)
   end,
-  method _times(self, other :: Matrix) -> Matrix:
+  method subtract(self, other :: Matrix) -> Matrix:
+    self.sub(other)
+  end,
+  method mult(self, other :: Matrix) -> Matrix:
     if self.cols <> other.rows:
       raise("Matrix multiplication dimension mismatch")
     else:
@@ -488,9 +488,9 @@ sharing:
         if k == 0:
           acc
         else if num-modulo(k, 2) == 1:
-          pow-loop(base._times(base), (k - 1) / 2, acc._times(base))
+          pow-loop(base.mult(base), (k - 1) / 2, acc.mult(base))
         else:
-          pow-loop(base._times(base), k / 2, acc)
+          pow-loop(base.mult(base), k / 2, acc)
         end
       end
       pow-loop(self, exp-int, ident)
@@ -570,13 +570,13 @@ sharing:
     if self.rows < self.cols:
       false
     else:
-      prod = self.transpose()._times(self)
+      prod = self.transpose().mult(self)
       id-grid = range(0, self.cols).map(
         lam(r :: Number) -> List<Number>:
           build-num-list(self.cols, lam(c :: Number) -> Number: if r == c: 1 else: 0 end end)
         end
       )
-      diff = prod._minus(mtx-internal(self.cols, self.cols, id-grid))
+      diff = prod.sub(mtx-internal(self.cols, self.cols, id-grid))
       all(lam(x :: Number) -> Boolean: num-abs(x) < ~0.000001 end, flatten-grid(diff.grid))
     end
   end,
@@ -604,13 +604,13 @@ sharing:
     if (self.rows <> self.cols) or (self.rows <> b.rows):
       raise("solve dimension mismatch: expected square matrix matching RHS rows")
     else:
-      self.inverse()._times(b)
+      self.inverse().mult(b)
     end
   end,
   method least-squares-solve(self, b :: Matrix) -> Matrix:
     at = self.transpose()
-    ata = at._times(self)
-    atb = at._times(b)
+    ata = at.mult(self)
+    atb = at.mult(b)
     ata.solve(atb)
   end,
   method gram-schmidt(self) -> Matrix:
@@ -621,7 +621,7 @@ sharing:
         if is-num-zero(denom):
           cur
         else:
-          cur._minus(u.scale(v.dot(u) / denom))
+          cur.sub(u.scale(v.dot(u) / denom))
         end
       end
       if all(is-num-zero, proj-sub.vals):
@@ -641,7 +641,7 @@ sharing:
   end,
   method reduced-qr-decomposition(self) -> { Q :: Matrix, R :: Matrix }:
     q = self.gram-schmidt()
-    r = q.transpose()._times(self)
+    r = q.transpose().mult(self)
     { Q: q, R: r }
   end,
   method qr-decomposition(self) -> { Q :: Matrix, R :: Matrix }:
@@ -741,7 +741,7 @@ fun list-to-matrix(r :: Number, c :: Number, lst :: List<Number>) -> Matrix:
   if (ri <= 0) or (ci <= 0):
     raise("Invalid Matrix Input: dimensions must be positive")
   else if lst.length() <> (ri * ci):
-    raise("Invalid " + tostring(ri) + "x" + tostring(ci) + " Matrix Input: Expected " + tostring(ri * ci) + " elements; Received " + tostring(lst.length()) + " elements")
+    raise([string: "Invalid ", ri, "x", ci, " Matrix Input: Expected ", ri * ci, " elements; Received ", lst.length(), " elements"])
   else:
     mtx-internal(ri, ci, chunk-list(ci, lst))
   end
@@ -943,10 +943,10 @@ fun mtx-scale(m :: Matrix, k :: Number) -> Matrix:
   m.scale(k)
 end
 fun mtx-trace(m :: Matrix) -> Number: m.trace() end
-fun mtx-add(a :: Matrix, b :: Matrix) -> Matrix: a._plus(b) end
-fun mtx-sub(a :: Matrix, b :: Matrix) -> Matrix: a._minus(b) end
-fun mtx-subtract(a :: Matrix, b :: Matrix) -> Matrix: a._minus(b) end
-fun mtx-mult(a :: Matrix, b :: Matrix) -> Matrix: a._times(b) end
+fun mtx-add(a :: Matrix, b :: Matrix) -> Matrix: a.add(b) end
+fun mtx-sub(a :: Matrix, b :: Matrix) -> Matrix: a.sub(b) end
+fun mtx-subtract(a :: Matrix, b :: Matrix) -> Matrix: a.sub(b) end
+fun mtx-mult(a :: Matrix, b :: Matrix) -> Matrix: a.mult(b) end
 fun mtx-dot(a :: Matrix, b :: Matrix) -> Number: a.dot(b) end
 fun mtx-expt(m :: Matrix, n :: Number) -> Matrix: m.expt(n) end
 fun mtx-determinant(m :: Matrix) -> Number: m.determinant() end
@@ -1001,5 +1001,5 @@ fun vec-magnitude(v :: Vector) -> Number: v.magnitude() end
 fun vec-cross(a :: Vector, b :: Vector) -> Vector: a.cross(b) end
 fun vec-normalize(v :: Vector) -> Vector: v.normalize() end
 fun vec-scale(v :: Vector, k :: Number) -> Vector: v.scale(k) end
-fun vec-add(a :: Vector, b :: Vector) -> Vector: a._plus(b) end
-fun vec-sub(a :: Vector, b :: Vector) -> Vector: a._minus(b) end
+fun vec-add(a :: Vector, b :: Vector) -> Vector: a.add(b) end
+fun vec-sub(a :: Vector, b :: Vector) -> Vector: a.sub(b) end

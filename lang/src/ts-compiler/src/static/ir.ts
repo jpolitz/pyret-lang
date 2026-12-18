@@ -131,6 +131,7 @@ export type PrimName =
   | 'str-is-number' | 'str-parse-num' | 'str-to-code-point' | 'str-from-code-point'
   | 'bool-not'
   | 'equal-always' | 'not-equal-always' | 'equal-now' | 'identical' | 'roughly-equal' | 'roughly-equal-now'
+  | 'val-lt' | 'val-gt'
   | 'within3' | 'within-abs3' | 'within-rel3' | 'within-now3' | 'within-abs-now3' | 'within-rel-now3'
   | 'to-string' | 'to-repr'
   | 'is-boolean' | 'is-number' | 'is-string' | 'is-nothing' | 'is-function' | 'is-tuple' | 'is-object' | 'is-table' | 'is-row' | 'is-raw-array' | 'is-ref'

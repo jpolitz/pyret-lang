@@ -114,7 +114,7 @@ async function dataAndObjects(page, port) {
       'fun inorder<A>(t :: Tree<A>) -> List<A>:',
       '  cases (Tree) t:',
       '    | leaf => empty',
-      '    | node(v, l, r) => inorder(l) + link(v, inorder(r))',
+      '    | node(v, l, r) => inorder(l).append(link(v, inorder(r)))',
       '  end',
       'end',
       'counter = {',

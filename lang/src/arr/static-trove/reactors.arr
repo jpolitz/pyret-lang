@@ -211,11 +211,11 @@ end
 
 fun every(seconds :: Number) -> EventSource<Number>:
   if seconds <= 0:
-    raise("NumPositive: every expects a positive number, got " + to-string(seconds))
+    raise(string-append("NumPositive: every expects a positive number, got ", to-string(seconds)))
   else:
     id = alloc-id()
     lbl = to-string(seconds)
-    event-source-impl(id, "every " + lbl + "s", "every", [list: seconds], [raw-array: none], decode-every-count)
+    event-source-impl(id, string-append(string-append("every ", lbl), "s"), "every", [list: seconds], [raw-array: none], decode-every-count)
   end
 end
 
@@ -460,7 +460,7 @@ sharing:
               matched = collect-matching(evHandlers, 0)
               cases (List<{ Number; EventHandler<W> }>) matched:
                 | empty =>
-                  raise("No on-event handler defined for the event source \"" + srcName + "\"")
+                  raise(string-append(string-append("No on-event handler defined for the event source \"", srcName), "\""))
                 | link(_, _) =>
                   block:
                     deliverFn()

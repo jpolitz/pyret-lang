@@ -505,6 +505,7 @@
             process.stdout.write(s);
           }
         };
+    let activeOnDisplay = typeof opts.onDisplay === 'function' ? opts.onDisplay : null;
 
     const RoughnumCtor = jsnums && jsnums.Roughnum ? jsnums.Roughnum : null;
     const sharedNumOps = getSharedNumOps(jsnums);
@@ -2014,6 +2015,35 @@
       return Boolean(jsnums.roughlyEqualsRel(a, b, tol, false, errbacks));
     }
 
+    function compareOrderVals(a, b, who) {
+      if (isNum(a) && isNum(b)) {
+        if (typeof a === 'number' && typeof b === 'number') {
+          return a < b ? -1 : (a > b ? 1 : 0);
+        }
+        if (sharedNumOps.numLt(a, b)) return -1;
+        if (sharedNumOps.numGt(a, b)) return 1;
+        return 0;
+      }
+      if (typeof a === 'string' && typeof b === 'string') {
+        return a < b ? -1 : (a > b ? 1 : 0);
+      }
+      if (typeof a === 'boolean' && typeof b === 'boolean') {
+        return a === b ? 0 : (!a && b ? -1 : 1);
+      }
+      if (isTupleVal(a) && isTupleVal(b) && a.elems.length === b.elems.length) {
+        let acc = 0;
+        for (let i = 0; i < a.elems.length; i++) {
+          const r = compareOrderVals(a.elems[i], b.elems[i], who);
+          if (acc === 0 && r !== 0) acc = r;
+        }
+        return acc;
+      }
+      throw new StaticPyretError(
+        'domain-error',
+        who + ': expected matching Number, String, Boolean, or same-length Tuple values'
+      );
+    }
+
     const K_TRUE = Object.freeze({ code: 1, reason: '' });
     const K_FALSE = Object.freeze({ code: 0, reason: '' });
     const K_UNK_FUN = Object.freeze({ code: -1, reason: 'Functions cannot be compared for equality' });
@@ -2887,6 +2917,12 @@
       'roughly-equal-now': function(a, b) {
         return withinGeneric(ROUGH_TOL, a, b, numWithinSmooth, 'now');
       },
+      'val-lt': function(a, b) {
+        return compareOrderVals(a, b, 'less') < 0;
+      },
+      'val-gt': function(a, b) {
+        return compareOrderVals(a, b, 'greater') > 0;
+      },
       'within3': function(tol, a, b) {
         return withinGeneric(tol, a, b, numWithinSmooth, 'always');
       },
@@ -2931,8 +2967,8 @@
         });
       },
       'display-val': function(dispVal) {
-        if (typeof opts.onDisplay === 'function') {
-          const dr = opts.onDisplay(dispVal);
+        if (typeof activeOnDisplay === 'function') {
+          const dr = activeOnDisplay(dispVal);
           if (dr && typeof dr.then === 'function') {
             return rt.pauseStack(function(restarter) {
               dr.then(
@@ -3415,22 +3451,48 @@
       return await rt.runAsync(thunk);
     }
 
-    async function evalOutputSkeletonAsync(v) {
-      if (isRecordVal(v) && Object.prototype.hasOwnProperty.call(v.dict, '_output')) {
-        return await evalSubThunkAsync(
-          function() {
-            const m = getField(v, '_output');
-            return m();
-          }
-        );
-      }
-      if (isAdtVal(v) && !isImageVal(v)) {
-        const hk = adtOutputHooks.get(v.$adt);
-        if (hk !== undefined) {
-          return await evalSubThunkAsync(function() { return hk(v); });
+    let subEvalChain = Promise.resolve();
+    let subEvalDepth = 0;
+
+    function evalOutputSkeletonAsync(v, onStdout, onDisplay) {
+      const runOne = async function() {
+        subEvalDepth++;
+        const prevStdout = stdoutFn;
+        const prevOnDisplay = activeOnDisplay;
+        if (typeof onStdout === 'function') {
+          stdoutFn = onStdout;
         }
+        if (typeof onDisplay === 'function') {
+          activeOnDisplay = onDisplay;
+        }
+        try {
+          if (isRecordVal(v) && Object.prototype.hasOwnProperty.call(v.dict, '_output')) {
+            return await evalSubThunkAsync(
+              function() {
+                const m = getField(v, '_output');
+                return m();
+              }
+            );
+          }
+          if (isAdtVal(v) && !isImageVal(v)) {
+            const hk = adtOutputHooks.get(v.$adt);
+            if (hk !== undefined) {
+              return await evalSubThunkAsync(function() { return hk(v); });
+            }
+          }
+          return undefined;
+        } finally {
+          stdoutFn = prevStdout;
+          activeOnDisplay = prevOnDisplay;
+          subEvalDepth--;
+        }
+      };
+      if (subEvalDepth > 0) {
+        return runOne();
       }
-      return undefined;
+      const next = subEvalChain.then(runOne, runOne);
+      subEvalChain = next.then(function() {}, function() {});
+      return next;
     }
 
     function isReactorVal(v) {

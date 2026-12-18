@@ -398,7 +398,7 @@ fun prep-multi-bar-axis(st :: StackType, groups :: List<List<Number>>) -> AxisDa
       ad = compute-axis-data(ph, nh)
       ad.{
         ticks: ad.ticks.map(lam(t :: PointerTick) -> PointerTick:
-          { label: num-to-string(t.value * 100) + "%", value: t.value }
+          { label: [string: t.value * 100, "%"], value: t.value }
         end)
       }
     | relative =>
@@ -810,7 +810,7 @@ sharing:
   end,
   method bandwidth(self, bw :: Number) -> DataSeries:
     if (bw <= 0) or (bw > 1):
-      raise("bandwidth: must be greater than zero and at most 1, given " + num-to-string(bw))
+      raise([string: "bandwidth: must be greater than zero and at most 1, given ", bw])
     else:
       cases(DataSeries) self:
         | data-series(p, cfg) => data-series(p, cfg.{ bandwidth: bw })
@@ -962,24 +962,14 @@ sharing:
         cases(SeriesPayload) p:
           | sp-bar(rows) =>
             if anns.length() <> rows.length():
-              raise(
-                "annotations: input dimensions mismatch. Expected length "
-                  + num-to-string(rows.length())
-                  + ", received "
-                  + num-to-string(anns.length())
-              )
+              raise([string: "annotations: input dimensions mismatch. Expected length ", rows.length(), ", received ", anns.length()])
             else:
               next-rows = map2(lam(r :: BarRow, a :: Any) -> BarRow: r.{ annotation: a } end, rows, anns)
               data-series(sp-bar(next-rows), cfg)
             end
           | sp-multi-bar(rows, legs) =>
             if anns.length() <> rows.length():
-              raise(
-                "annotations: input dimensions mismatch. Expected length "
-                  + num-to-string(rows.length())
-                  + ", received "
-                  + num-to-string(anns.length())
-              )
+              raise([string: "annotations: input dimensions mismatch. Expected length ", rows.length(), ", received ", anns.length()])
             else:
               next-rows = map2(
                 lam(r :: MultiBarRow, a-row :: Any) -> MultiBarRow:
@@ -1000,12 +990,7 @@ sharing:
         cases(SeriesPayload) p:
           | sp-bar(rows) =>
             if ints.length() <> rows.length():
-              raise(
-                "intervals: input dimensions mismatch. Expected length "
-                  + num-to-string(rows.length())
-                  + ", received "
-                  + num-to-string(ints.length())
-              )
+              raise([string: "intervals: input dimensions mismatch. Expected length ", rows.length(), ", received ", ints.length()])
             else:
               next-rows = map2(
                 lam(r :: BarRow, iv :: Any) -> BarRow:
@@ -1018,12 +1003,7 @@ sharing:
             end
           | sp-multi-bar(rows, legs) =>
             if ints.length() <> rows.length():
-              raise(
-                "intervals: input dimensions mismatch. Expected length "
-                  + num-to-string(rows.length())
-                  + ", received "
-                  + num-to-string(ints.length())
-              )
+              raise([string: "intervals: input dimensions mismatch. Expected length ", rows.length(), ", received ", ints.length()])
             else:
               next-rows = map2(
                 lam(r :: MultiBarRow, iv-row :: Any) -> MultiBarRow:
@@ -1044,12 +1024,7 @@ sharing:
         cases(SeriesPayload) p:
           | sp-bar(rows) =>
             if errs.length() <> rows.length():
-              raise(
-                "error-bars: input dimensions mismatch. Expected length "
-                  + num-to-string(rows.length())
-                  + ", received "
-                  + num-to-string(errs.length())
-              )
+              raise([string: "error-bars: input dimensions mismatch. Expected length ", rows.length(), ", received ", errs.length()])
             else:
               next-rows = map2(
                 lam(r :: BarRow, ep :: Any) -> BarRow:
@@ -1062,12 +1037,7 @@ sharing:
             end
           | sp-multi-bar(rows, legs) =>
             if errs.length() <> rows.length():
-              raise(
-                "error-bars: input dimensions mismatch. Expected length "
-                  + num-to-string(rows.length())
-                  + ", received "
-                  + num-to-string(errs.length())
-              )
+              raise([string: "error-bars: input dimensions mismatch. Expected length ", rows.length(), ", received ", errs.length()])
             else:
               next-rows = map2(
                 lam(r :: MultiBarRow, er-row :: Any) -> MultiBarRow:
@@ -2201,7 +2171,7 @@ end
 
 fun box-plot-from-list(samples :: List<List<Number>>) -> DataSeries:
   cats = for map(i :: Number from range(0, samples.length())):
-    "Box " + num-to-string(i + 1)
+    [string: "Box ", i + 1]
   end
   labeled-box-plot-from-list(cats, samples)
 end

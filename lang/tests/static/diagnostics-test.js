@@ -66,7 +66,7 @@ async function runDiagnosticAndNegativeTests() {
     [
       'operator-plus-incompatible-types',
       'use context static-pyret\n1 + "hello"',
-      /Type mismatch in '\+' operands: incompatible types Number and String/,
+      /Type mismatch in '\+' right operand: expected Number, got String/,
     ],
     [
       'deferred-adt-dot-typo-suggestion',

@@ -316,8 +316,50 @@ async function run() {
     assert.equal(leanRejected, true, 'expected Lean registerModuleWasm to reject tampered cached .ir.json');
     passed++;
 
+    const reexportDir = path.join(tmpRoot, 'reexport-ctor-cache');
+    const hubPath = path.join(projDir, 'ctor-hub.arr');
+    const consumerPath = path.join(projDir, 'ctor-consumer.arr');
+    fs.writeFileSync(
+      hubPath,
+      [
+        'use context starter2024',
+        'provide: *, module T, module L end',
+        'import tables as T',
+        'import lists as L',
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(
+      consumerPath,
+      [
+        'use context file("ctor-hub.arr")',
+        'words = [list: "a", "b", "c", "d", "e", "f"]',
+        'tbl = [T.table-from-columns: {"word"; words}]',
+        'msg = [string: "n=", tbl.length(), ":", tbl.row-n(0)["word"], ",", [L.list: 1, 2, 3, 4, 5, 6].length()]',
+        'msg',
+      ].join('\n'),
+      'utf8'
+    );
+    SP.resetDefaultModuleSession();
+    SP.compileStatic(fs.readFileSync(consumerPath, 'utf8'), {
+      uri: consumerPath,
+      baseDir: projDir,
+      compiledDir: reexportDir,
+      checkMode: false,
+    });
+    SP.resetDefaultModuleSession();
+    const cReexport = SP.compileStatic(fs.readFileSync(consumerPath, 'utf8'), {
+      uri: consumerPath,
+      baseDir: projDir,
+      compiledDir: reexportDir,
+      checkMode: false,
+    });
+    const rReexport = await SP.evalStaticProgramAsync(cReexport.ir, undefined, cReexport.js);
+    assert.equal(rReexport.outcome.value.val, 'n=6:a,6');
+    passed++;
+
     console.log(
-      `module-cache-test: ${passed}/7 passed (cold ${coldMs.toFixed(1)} ms -> warm fresh-session ${warmMs.toFixed(1)} ms)`
+      `module-cache-test: ${passed}/8 passed (cold ${coldMs.toFixed(1)} ms -> warm fresh-session ${warmMs.toFixed(1)} ms)`
     );
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });

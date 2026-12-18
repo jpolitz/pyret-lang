@@ -193,7 +193,7 @@ function generateRandomProgram(seed) {
     'end',
     `r1 = ${expr1}`,
     `r2 = ${expr2}`,
-    'print(num-to-string(r1) + ":" + num-to-string(r2))',
+    'print([string: r1, ":", r2])',
     '{ r1; r2 }',
   ].join('\n');
 }

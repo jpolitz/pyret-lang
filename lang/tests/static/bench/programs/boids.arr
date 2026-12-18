@@ -188,7 +188,7 @@ end
 t0 = time-now()
 final-acc = run-frames(250, world0, 0)
 loop-ms = time-now() - t0
-print("LOOP-MS " + num-to-string(loop-ms) + "\n")
+print([string: "LOOP-MS ", loop-ms, "\n"])
 
 check 'boids-frames':
   final-acc is 250

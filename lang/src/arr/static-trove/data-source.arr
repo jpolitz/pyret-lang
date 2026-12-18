@@ -28,32 +28,32 @@ fun string-sanitizer(cell :: CellContent<Any>, _col :: String, _row :: Number) -
 end
 
 fun num-sanitizer(cell :: CellContent<Any>, col :: String, row :: Number) -> Number:
-  loc = "column " + col + ", row " + num-to-string(row)
+  loc = [string: "column ", col, ", row ", row]
   cases(CellContent<Any>) cell:
     | c-num(n) => n
     | c-str(s) =>
       cases(Option<Number>) string-to-number(string-replace(s, ",", "")):
         | some(n) => n
-        | none => raise("Cannot sanitize the string \"" + s + "\" at " + loc + " as a number")
+        | none => raise([string: "Cannot sanitize the string \"", s, "\" at ", loc, " as a number"])
       end
     | c-bool(b) => if b: 1 else: 0 end
-    | c-custom(d) => raise("Cannot sanitize the datum " + torepr(d) + " at " + loc + " as a number")
-    | c-empty => raise("Cannot sanitize the empty cell at " + loc + " as a number")
+    | c-custom(d) => raise([string: "Cannot sanitize the datum ", torepr(d), " at ", loc, " as a number"])
+    | c-empty => raise([string: "Cannot sanitize the empty cell at ", loc, " as a number"])
   end
 end
 
 fun strict-num-sanitizer(cell :: CellContent<Any>, col :: String, row :: Number) -> Number:
-  loc = "column " + col + ", row " + num-to-string(row)
+  loc = [string: "column ", col, ", row ", row]
   cases(CellContent<Any>) cell:
     | c-num(n) => n
     | c-str(s) =>
       cases(Option<Number>) string-to-number(s):
         | some(n) => n
-        | none => raise("Cannot sanitize the string \"" + s + "\" at " + loc + " as a number")
+        | none => raise([string: "Cannot sanitize the string \"", s, "\" at ", loc, " as a number"])
       end
-    | c-bool(b) => raise("Cannot sanitize the boolean " + torepr(b) + " at " + loc + " as a number in strict mode.")
-    | c-custom(d) => raise("Cannot sanitize the datum " + torepr(d) + " at " + loc + " as a number")
-    | c-empty => raise("Cannot sanitize the empty cell at " + loc + " as a number")
+    | c-bool(b) => raise([string: "Cannot sanitize the boolean ", torepr(b), " at ", loc, " as a number in strict mode."])
+    | c-custom(d) => raise([string: "Cannot sanitize the datum ", torepr(d), " at ", loc, " as a number"])
+    | c-empty => raise([string: "Cannot sanitize the empty cell at ", loc, " as a number"])
   end
 end
 
@@ -74,7 +74,7 @@ fun trim-ws(s :: String) -> String:
 end
 
 fun bool-sanitizer(cell :: CellContent<Any>, col :: String, row :: Number) -> Boolean:
-  loc = "column " + col + ", row " + num-to-string(row)
+  loc = [string: "column ", col, ", row ", row]
   cases(CellContent<Any>) cell:
     | c-bool(b) => b
     | c-str(s) =>
@@ -84,7 +84,7 @@ fun bool-sanitizer(cell :: CellContent<Any>, col :: String, row :: Number) -> Bo
       else if (low == "false") or (low == "no") or (low == "0"):
         false
       else:
-        raise("Cannot sanitize the string \"" + s + "\" at " + loc + " as a boolean")
+        raise([string: "Cannot sanitize the string \"", s, "\" at ", loc, " as a boolean"])
       end
     | c-num(n) =>
       if num-is-roughnum(n):
@@ -93,7 +93,7 @@ fun bool-sanitizer(cell :: CellContent<Any>, col :: String, row :: Number) -> Bo
         else if num-within-abs(0)(n, ~0):
           false
         else:
-          raise("Cannot sanitize the number " + num-to-string(n) + " at " + loc + " as a boolean")
+          raise([string: "Cannot sanitize the number ", n, " at ", loc, " as a boolean"])
         end
       else:
         if n == 1:
@@ -101,16 +101,16 @@ fun bool-sanitizer(cell :: CellContent<Any>, col :: String, row :: Number) -> Bo
         else if n == 0:
           false
         else:
-          raise("Cannot sanitize the number " + num-to-string(n) + " at " + loc + " as a boolean")
+          raise([string: "Cannot sanitize the number ", n, " at ", loc, " as a boolean"])
         end
       end
-    | c-custom(d) => raise("Cannot sanitize the datum " + torepr(d) + " at " + loc + " as a boolean")
-    | c-empty => raise("Cannot sanitize the empty cell at " + loc + " as a boolean")
+    | c-custom(d) => raise([string: "Cannot sanitize the datum ", torepr(d), " at ", loc, " as a boolean"])
+    | c-empty => raise([string: "Cannot sanitize the empty cell at ", loc, " as a boolean"])
   end
 end
 
 fun strict-bool-sanitizer(cell :: CellContent<Any>, col :: String, row :: Number) -> Boolean:
-  loc = "column " + col + ", row " + num-to-string(row)
+  loc = [string: "column ", col, ", row ", row]
   cases(CellContent<Any>) cell:
     | c-bool(b) => b
     | c-str(s) =>
@@ -120,41 +120,41 @@ fun strict-bool-sanitizer(cell :: CellContent<Any>, col :: String, row :: Number
       else if low == "false":
         false
       else:
-        raise("Cannot sanitize the string \"" + s + "\" at " + loc + " as a boolean in strict mode.")
+        raise([string: "Cannot sanitize the string \"", s, "\" at ", loc, " as a boolean in strict mode."])
       end
-    | else => raise("Cannot sanitize cell at " + loc + " as a boolean in strict mode.")
+    | else => raise([string: "Cannot sanitize cell at ", loc, " as a boolean in strict mode."])
   end
 end
 
 fun strings-only(cell :: CellContent<Any>, col :: String, row :: Number) -> String:
-  loc = "column " + col + ", row " + num-to-string(row)
+  loc = [string: "column ", col, ", row ", row]
   cases(CellContent<Any>) cell:
     | c-str(s) => s
-    | else => raise("Cannot sanitize cell at " + loc + " as a string")
+    | else => raise([string: "Cannot sanitize cell at ", loc, " as a string"])
   end
 end
 
 fun numbers-only(cell :: CellContent<Any>, col :: String, row :: Number) -> Number:
-  loc = "column " + col + ", row " + num-to-string(row)
+  loc = [string: "column ", col, ", row ", row]
   cases(CellContent<Any>) cell:
     | c-num(n) => n
-    | else => raise("Cannot sanitize cell at " + loc + " as a number")
+    | else => raise([string: "Cannot sanitize cell at ", loc, " as a number"])
   end
 end
 
 fun booleans-only(cell :: CellContent<Any>, col :: String, row :: Number) -> Boolean:
-  loc = "column " + col + ", row " + num-to-string(row)
+  loc = [string: "column ", col, ", row ", row]
   cases(CellContent<Any>) cell:
     | c-bool(b) => b
-    | else => raise("Cannot sanitize cell at " + loc + " as a boolean")
+    | else => raise([string: "Cannot sanitize cell at ", loc, " as a boolean"])
   end
 end
 
 fun empty-only(cell :: CellContent<Any>, col :: String, row :: Number) -> Option<Nothing>:
-  loc = "column " + col + ", row " + num-to-string(row)
+  loc = [string: "column ", col, ", row ", row]
   cases(CellContent<Any>) cell:
     | c-empty => none
-    | else => raise("Cannot sanitize non-empty cell at " + loc + " as empty")
+    | else => raise([string: "Cannot sanitize non-empty cell at ", loc, " as empty"])
   end
 end
 

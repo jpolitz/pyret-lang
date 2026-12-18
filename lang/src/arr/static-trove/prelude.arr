@@ -24,6 +24,9 @@ provide:
   roughly-equal,
   roughly-equal-always,
   roughly-equal-now,
+  less,
+  greater,
+  string,
   is-boolean,
   is-number,
   is-string,
@@ -234,7 +237,37 @@ fun string-to-code-points(s :: String) -> List<Number>:
 end
 
 fun string-from-code-points(cps :: List<Number>) -> String:
-  fold(lam(acc :: String, cp :: Number) -> String: acc + string-from-code-point(cp) end, "", cps)
+  fold(lam(acc :: String, cp :: Number) -> String: string-append(acc, string-from-code-point(cp)) end, "", cps)
+end
+
+string = block:
+  fun join-list(lst :: List<Any>, acc :: String) -> String:
+    cases(List<Any>) lst:
+      | empty => acc
+      | link(hd, tl) => join-list(tl, string-append(acc, to-string(hd)))
+    end
+  end
+  {
+    make0: lam() -> String: "" end,
+    make1: lam(a :: Any) -> String: to-string(a) end,
+    make2: lam(a :: Any, b :: Any) -> String:
+      string-append(to-string(a), to-string(b))
+    end,
+    make3: lam(a :: Any, b :: Any, c :: Any) -> String:
+      string-append(string-append(to-string(a), to-string(b)), to-string(c))
+    end,
+    make4: lam(a :: Any, b :: Any, c :: Any, d :: Any) -> String:
+      string-append(string-append(string-append(to-string(a), to-string(b)), to-string(c)), to-string(d))
+    end,
+    make5: lam(a :: Any, b :: Any, c :: Any, d :: Any, e :: Any) -> String:
+      string-append(
+        string-append(string-append(string-append(to-string(a), to-string(b)), to-string(c)), to-string(d)),
+        to-string(e))
+    end,
+    make: lam(lst :: List<Any>) -> String:
+      join-list(lst, "")
+    end
+  }
 end
 
 fun trace-value<A>(lbl :: Any, v :: A) -> A:
@@ -251,7 +284,7 @@ fun gensym(base :: String) -> String:
   block:
     id = _gensym-cnt
     _gensym-cnt := id + 1
-    base + to-string(id)
+    string-append(base, to-string(id))
   end
 end
 
@@ -277,7 +310,7 @@ fun check-num(x :: Any) -> Number:
   if is-number(x):
     str-parse-num(to-string(x))
   else:
-    raise("check-num: expected a Number, got " + to-repr(x))
+    raise(string-append("check-num: expected a Number, got ", to-repr(x)))
   end
 end
 
@@ -285,7 +318,7 @@ fun check-str(x :: Any) -> String:
   if is-string(x):
     to-string(x)
   else:
-    raise("check-str: expected a String, got " + to-repr(x))
+    raise(string-append("check-str: expected a String, got ", to-repr(x)))
   end
 end
 
@@ -293,7 +326,7 @@ fun check-bool(x :: Any) -> Boolean:
   if is-boolean(x):
     x == true
   else:
-    raise("check-bool: expected a Boolean, got " + to-repr(x))
+    raise(string-append("check-bool: expected a Boolean, got ", to-repr(x)))
   end
 end
 
@@ -307,7 +340,7 @@ end
 
 fun _check-rel-tol(tol :: Number) -> Number:
   if tol < 0:
-    raise("negative relative tolerance " + to-string(tol))
+    raise(string-append("negative relative tolerance ", to-string(tol)))
   else:
     tol
   end

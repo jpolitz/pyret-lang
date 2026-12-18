@@ -1954,41 +1954,6 @@ export function zonkExpr(st: InferContext,
       const cExpr = zonkCheck(st, ie.expr, cTarget, stacks, valDepth, activeTopLetCount, ie.loc);
       return { expr: cExpr, ty: cTarget };
     }
-    case 'ioverload': {
-      const cOpTy = zonkTy(ie.operandTy, stacks);
-      if (cOpTy.tag !== 'num' && cOpTy.tag !== 'str') {
-        throw new StaticTypeError(
-          `Operator '${ie.op}' requires both operands to be Number or both to be String`,
-          ie.loc
-        );
-      }
-      const cLeft = zonkCheck(st, ie.left, cOpTy, stacks, valDepth, activeTopLetCount, ie.loc);
-      const cRight = zonkCheck(st, ie.right, cOpTy, stacks, valDepth, activeTopLetCount, ie.loc);
-      if (ie.op === '+') {
-        const prim: PrimName = cOpTy.tag === 'num' ? 'num-add' : 'str-append';
-        return {
-          expr: { tag: 'prim', prim, args: [cLeft, cRight], loc: ie.loc },
-          ty: cOpTy,
-        };
-      }
-      const numPrims: Record<'<' | '<=' | '>' | '>=', PrimName> = {
-        '<': 'num-lt',
-        '<=': 'num-le',
-        '>': 'num-gt',
-        '>=': 'num-ge',
-      };
-      const strPrims: Record<'<' | '<=' | '>' | '>=', PrimName> = {
-        '<': 'str-lt',
-        '<=': 'str-le',
-        '>': 'str-gt',
-        '>=': 'str-ge',
-      };
-      const prim = cOpTy.tag === 'num' ? numPrims[ie.op] : strPrims[ie.op];
-      return {
-        expr: { tag: 'prim', prim, args: [cLeft, cRight], loc: ie.loc },
-        ty: tyBool,
-      };
-    }
     case 'ideferred_dot': {
       const dObj = deref(ie.objTy);
       if (dObj.tag === 'data') {

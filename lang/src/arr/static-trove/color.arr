@@ -185,14 +185,14 @@ fun color-named(name :: String) -> Color:
   else if name == "brown": brown
   else:
     k = string-replace(string-replace(string-to-lower(name), " ", ""), "-", "")
-    if k == "": raise("Unknown color name: " + name)
+    if k == "": raise(string-append("Unknown color name: ", name))
     else if string-char-at(k, 0) == "a":
       if k == "antiquewhite": antique-white
       else if k == "aquamarine": aquamarine
       else if k == "aqua": aqua
       else if k == "aliceblue": alice-blue
       else if k == "azure": azure
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
     else if string-char-at(k, 0) == "b":
       if k == "brown": brown
@@ -203,7 +203,7 @@ fun color-named(name :: String) -> Color:
       else if k == "blue": blue
       else if k == "blueviolet": blue-violet
       else if k == "black": black
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
     else if string-char-at(k, 0) == "c":
       if k == "crimson": crimson
@@ -214,7 +214,7 @@ fun color-named(name :: String) -> Color:
       else if k == "cornflowerblue": cornflower-blue
       else if k == "cyan": cyan
       else if k == "cadetblue": cadet-blue
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
     else if string-char-at(k, 0) == "d":
       if k == "darkred": dark-red
@@ -241,14 +241,14 @@ fun color-named(name :: String) -> Color:
       else if k == "darkgrey": dark-gray
       else if k == "dimgray": dim-gray
       else if k == "dimgrey": dim-gray
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
     else if string-char-at(k, 0) == "f":
       if k == "firebrick": fire-brick
       else if k == "floralwhite": floral-white
       else if k == "forestgreen": forest-green
       else if k == "fuchsia": fuchsia
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
     else if string-char-at(k, 0) == "g":
       if k == "goldenrod": goldenrod
@@ -259,22 +259,22 @@ fun color-named(name :: String) -> Color:
       else if k == "gainsboro": gainsboro
       else if k == "gray": gray
       else if k == "grey": gray
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
     else if string-char-at(k, 0) == "h":
       if k == "hotpink": hot-pink
       else if k == "honeydew": honeydew
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
     else if string-char-at(k, 0) == "i":
       if k == "indianred": indian-red
       else if k == "ivory": ivory
       else if k == "indigo": indigo
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
     else if string-char-at(k, 0) == "k":
       if k == "khaki": khaki
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
     else if string-char-at(k, 0) == "l":
       if k == "lightcoral": light-coral
@@ -299,7 +299,7 @@ fun color-named(name :: String) -> Color:
       else if k == "lavender": lavender
       else if k == "lightgray": light-gray
       else if k == "lightgrey": light-gray
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
     else if string-char-at(k, 0) == "m":
       if k == "maroon": maroon
@@ -319,12 +319,12 @@ fun color-named(name :: String) -> Color:
       else if k == "mediumpurple": medium-purple
       else if k == "mediumorchid": medium-orchid
       else if k == "magenta": magenta
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
     else if string-char-at(k, 0) == "n":
       if k == "navajowhite": navajo-white
       else if k == "navy": navy
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
     else if string-char-at(k, 0) == "o":
       if k == "orange": orange
@@ -333,7 +333,7 @@ fun color-named(name :: String) -> Color:
       else if k == "olive": olive
       else if k == "oldlace": old-lace
       else if k == "olivedrab": olive-drab
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
     else if string-char-at(k, 0) == "p":
       if k == "palevioletred": pale-violet-red
@@ -347,14 +347,14 @@ fun color-named(name :: String) -> Color:
       else if k == "paleturquoise": pale-turquoise
       else if k == "purple": purple
       else if k == "plum": plum
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
     else if string-char-at(k, 0) == "r":
       if k == "red": red
       else if k == "rosybrown": rosy-brown
       else if k == "royalblue": royal-blue
       else if k == "rebeccapurple": rebecca-purple
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
     else if string-char-at(k, 0) == "s":
       if k == "snow": snow
@@ -371,7 +371,7 @@ fun color-named(name :: String) -> Color:
       else if k == "slategrey": slate-gray
       else if k == "slateblue": slate-blue
       else if k == "silver": silver
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
     else if string-char-at(k, 0) == "t":
       if k == "tomato": tomato
@@ -380,25 +380,25 @@ fun color-named(name :: String) -> Color:
       else if k == "teal": teal
       else if k == "thistle": thistle
       else if k == "transparent": transparent
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
     else if string-char-at(k, 0) == "v":
       if k == "violetred": violet-red
       else if k == "violet": violet
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
     else if string-char-at(k, 0) == "w":
       if k == "wheat": wheat
       else if k == "white": white
       else if k == "whitesmoke": white-smoke
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
     else if string-char-at(k, 0) == "y":
       if k == "yellow": yellow
       else if k == "yellowgreen": yellow-green
-      else: raise("Unknown color name: " + name)
+      else: raise(string-append("Unknown color name: ", name))
       end
-    else: raise("Unknown color name: " + name)
+    else: raise(string-append("Unknown color name: ", name))
     end
   end
 end

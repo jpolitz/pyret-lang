@@ -66,9 +66,9 @@ check "basics":
   sd-many-as :: SD.MutableStringDict<Number> = [SD.mutable-string-dict:]
   sd-almost-many-as = [SD.mutable-string-dict: {"a"; 10}]
   for each(i from range(0, 100)) block:
-    sd-many-as.set-now("a" + tostring(i), i)
+    sd-many-as.set-now([string: "a", i], i)
     when not(i == 54):
-      sd-almost-many-as.set-now("a" + tostring(i), i)
+      sd-almost-many-as.set-now([string: "a", i], i)
     end
   end
   sd-many-as is-not sd-almost-many-as
@@ -96,13 +96,13 @@ check "Immutable string dicts":
 
   ad0 :: SD.StringDict<Number> = [SD.string-dict:]
   sd-many-as = for fold(ad from ad0, i from range(0, 100)):
-    ad.set("a" + tostring(i), i)
+    ad.set([string: "a", i], i)
   end
   sd-almost-many-as = for fold(ad from [SD.string-dict: {"a"; 5}], i from range(0, 100)):
     if i == 54:
       ad
     else:
-      ad.set("a" + tostring(i), i)
+      ad.set([string: "a", i], i)
     end
   end
   sd-many-as is-not sd-almost-many-as

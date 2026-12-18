@@ -84,7 +84,7 @@ function genStrExpr(rng, depth, env) {
   }
   switch (rng.int(0, 3)) {
     case 0:
-      return `(${genStrExpr(rng, depth - 1, env)} + ${genStrExpr(rng, depth - 1, env)})`;
+      return `string-append(${genStrExpr(rng, depth - 1, env)}, ${genStrExpr(rng, depth - 1, env)})`;
     case 1:
       return `(if ${genBoolExpr(rng, depth - 1, env)}: ${genStrExpr(rng, depth - 1, env)} else: ${genStrExpr(rng, depth - 1, env)} end)`;
     case 2:

@@ -136,7 +136,7 @@ check "tuple deconstruction":
   h({10; 12}, {1; 4; 5}) is 32
   fun cases-test(tup :: Tuples<String, {String; String}, String>):
     answer = cases(Tuples) tup:
-      | tuple1(w, {k;v;}) => k + v
+      | tuple1(w, {k;v;}) => string-append(k, v)
       | tuple2(two) => two
     end
     answer

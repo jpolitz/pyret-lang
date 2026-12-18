@@ -39,7 +39,7 @@ fun json-hex-digit(ch :: String) -> Number:
   else if (cp >= 97) and (cp <= 102):
     (cp - 97) + 10
   else:
-    raise("Invalid hex digit in JSON \\u escape: " + ch)
+    raise(string-append("Invalid hex digit in JSON \\u escape: ", ch))
   end
 end
 
@@ -64,7 +64,7 @@ fun json-parse-str-raw(s :: String, idx :: Number, len :: Number, acc :: String)
             d2 = json-hex-digit(string-char-at(s, idx + 4))
             d3 = json-hex-digit(string-char-at(s, idx + 5))
             code = (((((d0 * 16) + d1) * 16) + d2) * 16) + d3
-            json-parse-str-raw(s, idx + 6, len, acc + string-from-code-point(code))
+            json-parse-str-raw(s, idx + 6, len, string-append(acc, string-from-code-point(code)))
           end
         else:
           decoded =
@@ -76,13 +76,13 @@ fun json-parse-str-raw(s :: String, idx :: Number, len :: Number, acc :: String)
             else if esc == "n": "\n"
             else if esc == "r": "\r"
             else if esc == "t": "\t"
-            else: raise("Invalid JSON escape: \\" + esc)
+            else: raise(string-append("Invalid JSON escape: \\", esc))
             end
-          json-parse-str-raw(s, idx + 2, len, acc + decoded)
+          json-parse-str-raw(s, idx + 2, len, string-append(acc, decoded))
         end
       end
     else:
-      json-parse-str-raw(s, idx + 1, len, acc + ch)
+      json-parse-str-raw(s, idx + 1, len, string-append(acc, ch))
     end
   end
 end
@@ -134,15 +134,15 @@ fun json-parse-val(s :: String, startIdx :: Number, len :: Number) -> {JSON; Num
     else:
       endIdx = json-scan-num(s, idx, len)
       if endIdx == idx:
-        raise("Invalid JSON syntax near: " + string-substring(s, idx, num-min(len, idx + 10)))
+        raise(string-append("Invalid JSON syntax near: ", string-substring(s, idx, num-min(len, idx + 10))))
       else:
         tok = string-substring(s, idx, endIdx)
         if string-contains(tok, "/"):
-          raise("Invalid JSON number: " + tok)
+          raise(string-append("Invalid JSON number: ", tok))
         else if string-is-number(tok):
           {j-num(str-parse-num(tok)); endIdx}
         else:
-          raise("Invalid JSON number: " + tok)
+          raise(string-append("Invalid JSON number: ", tok))
         end
       end
     end

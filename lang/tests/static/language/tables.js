@@ -4,7 +4,7 @@ const { B2T2_PRELUDE } = require('./fixtures');
 const accepts = [
   [
     'sing-str-subtyping-and-widening',
-    'block:\n  k :: "alpha" = "alpha"\n  s :: String = k\n  xs :: List<String> = [list: "alpha", "beta", "gamma"]\n  s + ":" + xs.join-str(",")\nend',
+    'block:\n  k :: "alpha" = "alpha"\n  s :: String = k\n  xs :: List<String> = [list: "alpha", "beta", "gamma"]\n  [string: s, ":", xs.join-str(",")]\nend',
   ],
   [
     'open-rec-row-poly-move',
@@ -32,15 +32,15 @@ const accepts = [
   ],
   [
     'table-transform-and-type-change',
-    'block:\n  tbl = table: name, age\n    row: "Bob", 12\n    row: "Alice", 15\n  end\n  t1 = transform tbl using age:\n    age: age + 1\n  end\n  t2 = t1.transform-column("age", lam(n): num-to-string(n) + "y" end)\n  {t2; extract age from t2 end}\nend',
+    'block:\n  tbl = table: name, age\n    row: "Bob", 12\n    row: "Alice", 15\n  end\n  t1 = transform tbl using age:\n    age: age + 1\n  end\n  t2 = t1.transform-column("age", lam(n): [string: n, "y"] end)\n  {t2; extract age from t2 end}\nend',
   ],
   [
     'table-methods-comprehensive',
     'block:\n  t = table: a, b, c\n    row: 3, "x", true\n    row: 1, "y", false\n    row: 2, "z", true\n  end\n  t-ren = t.rename-column("b", "label")\n  t-drp = t-ren.drop("c")\n  t-ord = t-drp.order-by("a", true)\n  t-sel = t.select-columns([list: "c", "a"])\n  t-flt = t.filter-by("c", lam(flag): flag end)\n  {t.empty().length(); t.column("a"); t.get-column("b"); t.column-n(0); t.column-names(); t.all-rows().length(); t.all-columns().length(); t-ord; t-sel; t-flt}\nend',
   ],
   [
-    'table-order-pause-safe-custom-lessthan',
-    'block:\n  fun mk-box(n :: Number):\n    fun burn(k :: Number) -> Number:\n      if k <= 0: n else: burn(k - 1) end\n    end\n    {\n      v: n,\n      method _lessthan(self, other :: { v :: Number }) -> Boolean:\n        burn(25) < other.v\n      end,\n      method _greaterthan(self, other :: { v :: Number }) -> Boolean:\n        burn(25) > other.v\n      end\n    }\n  end\n  t = table: k, box\n    row: "c", mk-box(30)\n    row: "a", mk-box(10)\n    row: "b", mk-box(20)\n  end\n  sorted = order t: box ascending end\n  extract k from sorted end\nend',
+    'table-order-bool-and-tuple-columns',
+    'block:\n  t = table: k, flag, pair\n    row: "c", true, {2; "a"}\n    row: "a", false, {1; "z"}\n    row: "b", true, {2; "b"}\n    row: "d", false, {1; "a"}\n  end\n  s1 = order t: flag ascending, pair descending end\n  s2 = t.order-by("pair", true)\n  {extract k from s1 end; extract k from s2 end}\nend',
   ],
   [
     'table-from-column-columns-rows-and-empty',
@@ -48,11 +48,11 @@ const accepts = [
   ],
   [
     'table-dynamic-add-column-slush',
-    'block:\n  sales = table: item, qty\n    row: "pen", 10\n    row: "book", 3\n  end\n  dyn = sales.add-column("dyn" + "-col", [list: 100, 200])\n  {dyn.row-n(0)["item"]; dyn.row-n(1)["dyn-col"]; dyn.column-names()}\nend',
+    'block:\n  sales = table: item, qty\n    row: "pen", 10\n    row: "book", 3\n  end\n  dyn = sales.add-column(string-append("dyn", "-col"), [list: 100, 200])\n  {dyn.row-n(0)["item"]; dyn.row-n(1)["dyn-col"]; dyn.column-names()}\nend',
   ],
   [
     'table-dynamic-add-column-keeps-named-entries',
-    'block:\n  sales = table: item, qty\n    row: "pen", 10\n    row: "book", 3\n  end\n  dyn = sales.add-column("dyn" + "-col", [list: 100, 200])\n  {string-length(dyn.row-n(0)["item"]); dyn.row-n(1)["qty"] + 1; dyn.column-names()}\nend',
+    'block:\n  sales = table: item, qty\n    row: "pen", 10\n    row: "book", 3\n  end\n  dyn = sales.add-column(string-append("dyn", "-col"), [list: 100, 200])\n  {string-length(dyn.row-n(0)["item"]); dyn.row-n(1)["qty"] + 1; dyn.column-names()}\nend',
   ],
   [
     'table-dynamic-add-column-glue-prefix-and-slush',
@@ -104,7 +104,7 @@ const accepts = [
   ],
   [
     'table-dyn-err-dup-dynamic-col',
-    'block:\n  t = table: item row: "pen" end\n  t.add-column("it" + "em", [list: 99])\nend',
+    'block:\n  t = table: item row: "pen" end\n  t.add-column(string-append("it", "em"), [list: 99])\nend',
   ],
   [
     'table-dyn-err-slush-missing-col',
@@ -315,22 +315,6 @@ const accepts = [
     ].join('\n'),
   ],
   [
-    'order-unann-obj-method-lessthan',
-    [
-      "use context static-pyret",
-      "include tables",
-      "fun mk-pt(n :: Number):",
-      "  { x: n, method _lessthan(self, other): self.x < other.x end }",
-      "end",
-      "t = table: pt",
-      "  row: mk-pt(3)",
-      "  row: mk-pt(1)",
-      "end",
-      "ordered = order t: pt ascending end",
-      "ordered.row-n(0)[\"pt\"].x",
-    ].join('\n'),
-  ],
-  [
     'slush-table-select-and-load',
     [
       "use context static-pyret",
@@ -372,26 +356,6 @@ const accepts = [
       "  row: 55, \"x\"",
       "end",
       "get-cell<{ b :: String }, \"a\">(t, \"a\")",
-    ].join('\n'),
-  ],
-  [
-    'adt-variant-with-lessthan-order',
-    [
-      "use context static-pyret",
-      "data Item:",
-      "  | item(n :: Number) with:",
-      "    method _lessthan(self, other :: Item) -> Boolean:",
-      "      self.n < other.n",
-      "    end",
-      "end",
-      "t = table: x",
-      "  row: item(3)",
-      "  row: item(1)",
-      "end",
-      "s = order t:",
-      "  x ascending",
-      "end",
-      "s.row-n(0)[\"x\"].n",
     ].join('\n'),
   ],
   [
@@ -538,28 +502,6 @@ const accepts = [
       'end',
       't = table: a, b row: 73, "ok" end',
       'picker.pick<{ b :: String }, "a">(t, "a") + f<{ b :: String }, "a">(t, "a")',
-    ].join('\n'),
-  ],
-  [
-    'adt-poly-lessthan-and-open-rec-order',
-    [
-      'use context static-pyret',
-      'data Tag:',
-      '  | tag(n :: Number)',
-      'sharing:',
-      '  method _lessthan<A>(self, other :: Tag) -> Boolean:',
-      '    self.n < other.n',
-      '  end',
-      'end',
-      'fun sort-open<R>(t :: Table<{ a :: { n :: Number, _lessthan :: ({ n :: Number } -> Boolean) | R } }>):',
-      '  order t: a ascending end',
-      'end',
-      't1 = table: x row: tag(2) row: tag(1) end',
-      's1 = order t1: x ascending end',
-      'r1 = { n: 2, _lessthan: lam(o :: { n :: Number }): 2 < o.n end, extra: "x" }',
-      'r2 = { n: 1, _lessthan: lam(o :: { n :: Number }): 1 < o.n end, extra: "y" }',
-      't2 = table: a :: { n :: Number, _lessthan :: ({ n :: Number } -> Boolean), extra :: String } row: r1 row: r2 end',
-      's1.row-n(0)["x"].n + sort-open(t2).row-n(0)["a"].n',
     ].join('\n'),
   ],
   [
@@ -857,6 +799,22 @@ const rejects = [
       "",
       "bad-rename(table: a, b row: \"x\", 1 end, \"a\", \"b\")",
     ].join('\n'),
+  ],
+  [
+    'order-record-with-lessthan-rejected',
+    'use context static-pyret\ninclude tables\nfun mk-pt(n :: Number): { x: n, method _lessthan(self, other): self.x < other.x end } end\nt = table: pt row: mk-pt(3) row: mk-pt(1) end\norder t: pt ascending end',
+  ],
+  [
+    'order-adt-with-lessthan-rejected',
+    'use context static-pyret\ndata Item:\n  | item(n :: Number) with:\n    method _lessthan(self, other :: Item) -> Boolean: self.n < other.n end\nend\nt = table: x row: item(3) row: item(1) end\norder t: x ascending end',
+  ],
+  [
+    'order-list-column-rejected',
+    'use context static-pyret\nt = table: xs row: [list: 2] row: [list: 1] end\norder t: xs ascending end',
+  ],
+  [
+    'order-tuple-of-record-rejected',
+    'use context static-pyret\nt = table: p row: {1; { x: 2 }} row: {1; { x: 1 }} end\norder t: p ascending end',
   ],
   [
     'order-record-nonfn-lessthan',

@@ -261,7 +261,6 @@ function inferProgramWithSessionAttempt(
   const mainUvStart = st.allUVars.length;
   const mainKuvStart = st.allKUVars.length;
   const mainRuvStart = st.allRUVars.length;
-  const mainOvStart = st.overloadNodes.length;
   const mainDotStart = st.deferredDotNodes.length;
   const mainExtStart = st.deferredExtendNodes.length;
   const mainBlankStart = st.pendingBlankAdtFinalizers.length;
@@ -285,7 +284,7 @@ function inferProgramWithSessionAttempt(
   const postMainExportBlankStart = st.pendingBlankAdtFinalizers.length;
   computeUserModuleExports(st, st.program, rootScope, mainLocalDefs);
   resolveModuleDeferredDotsAndBlankAdts(st, postMainExportDotStart, postMainExportBlankStart, postMainExportExtStart);
-  closeModuleInternalUVars(st, mainUvStart, mainKuvStart, mainRuvStart, mainOvStart, mainITy);
+  closeModuleInternalUVars(st, mainUvStart, mainKuvStart, mainRuvStart, mainITy);
   if (st.session.modules.length !== leafStartSessionCount) {
     throw new Error('Interleaved module compilation during leaf elaboration');
   }

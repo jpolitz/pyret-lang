@@ -121,6 +121,8 @@ export const PRIM_TYPES: Readonly<Record<PrimName, PrimSig>> = {
   'identical': { params: [tyTop, tyTop], ret: tyBool },
   'roughly-equal': { params: [tyTop, tyTop], ret: tyBool },
   'roughly-equal-now': { params: [tyTop, tyTop], ret: tyBool },
+  'val-lt': { params: [tyTop, tyTop], ret: tyBool },
+  'val-gt': { params: [tyTop, tyTop], ret: tyBool },
   'within3': { params: [tyNum, tyTop, tyTop], ret: tyBool },
   'within-abs3': { params: [tyNum, tyTop, tyTop], ret: tyBool },
   'within-rel3': { params: [tyNum, tyTop, tyTop], ret: tyBool },
@@ -162,6 +164,7 @@ export type BuiltinEntry =
   | { readonly kind: 'nothing' }
   | { readonly kind: 'prim'; readonly prim: PrimName; readonly sig: PrimSig }
   | { readonly kind: 'within'; readonly prim3: PrimName; readonly elemTy: Ty }
+  | { readonly kind: 'poly-cmp'; readonly prim: 'val-lt' | 'val-gt' }
   | { readonly kind: 'poly-store'; readonly op: PolyStoreOp }
   | { readonly kind: 'try-catch' }
   | { readonly kind: 'table-empty-from-row' }
@@ -196,6 +199,8 @@ const GLOBAL_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, Built
   ['roughly-equal', p('roughly-equal')],
   ['roughly-equal-always', p('roughly-equal')],
   ['roughly-equal-now', p('roughly-equal-now')],
+  ['less', { kind: 'poly-cmp', prim: 'val-lt' }],
+  ['greater', { kind: 'poly-cmp', prim: 'val-gt' }],
   ['is-boolean', p('is-boolean')],
   ['is-number', p('is-number')],
   ['is-string', p('is-string')],
@@ -417,6 +422,30 @@ export function elaborateBuiltinValue(entry: BuiltinEntry, loc: Loc): { expr: Ex
         },
         ty: tyArrow([tyTop], tyTop),
       };
+    case 'poly-cmp': {
+      const a = tyVar(0);
+      return {
+        expr: {
+          tag: 'ty-lam',
+          body: {
+            tag: 'lam',
+            params: [a, a],
+            body: {
+              tag: 'prim',
+              prim: entry.prim,
+              args: [
+                { tag: 'sub', expr: { tag: 'bvar', idx: 0, loc }, ty: tyTop, loc },
+                { tag: 'sub', expr: { tag: 'bvar', idx: 1, loc }, ty: tyTop, loc },
+              ],
+              loc,
+            },
+            loc,
+          },
+          loc,
+        },
+        ty: tyForall(tyArrow([a, a], tyBool)),
+      };
+    }
     case 'poly-store': {
       const a = tyVar(0);
       switch (entry.op) {

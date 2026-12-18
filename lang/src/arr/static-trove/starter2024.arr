@@ -8,7 +8,6 @@ provide from _Prel:
     is-right,
     is-Either,
     _list-eq3,
-    _sort-elem-lt,
     _raw-array-to-list-lit,
     _rng-seeded,
     _rng-state,

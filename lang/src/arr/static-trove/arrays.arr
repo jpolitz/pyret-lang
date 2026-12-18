@@ -41,11 +41,11 @@ end
 
 fun raise-invalid-array-len<A>(fn-name :: String, len :: Number) -> RawArray<A>:
   if not(num-is-integer(len)) or num-is-roughnum(len):
-    raise(fn-name + ": expected an exact integer length (NumInteger)")
+    raise(string-append(fn-name, ": expected an exact integer length (NumInteger)"))
   else if len < 0:
-    raise(fn-name + ": length cannot be negative (NumNonNegative)")
+    raise(string-append(fn-name, ": length cannot be negative (NumNonNegative)"))
   else:
-    raise(fn-name + ": length is larger than maximum array length")
+    raise(string-append(fn-name, ": length is larger than maximum array length"))
   end
 end
 

@@ -1,15 +1,15 @@
 const { INLINE_COUNTRIES_CSV } = require('./fixtures');
 
 const accepts = [
-  ['list-literal-and-combinators', 'block:\n  xs = [list: 5, 1, 4, 2, 3]\n  sorted = xs.sort()\n  doubled = sorted.map(lam(n): n * 2 end)\n  evens = xs.filter(lam(n): num-modulo(n, 2) == 0 end)\n  doubled.join-str(",") + "|" + to-string(evens.foldl(lam(el, acc): acc + el end, 0))\nend'],
+  ['list-literal-and-combinators', 'block:\n  xs = [list: 5, 1, 4, 2, 3]\n  sorted = xs.sort()\n  doubled = sorted.map(lam(n): n * 2 end)\n  evens = xs.filter(lam(n): num-modulo(n, 2) == 0 end)\n  [string: doubled.join-str(","), "|", evens.foldl(lam(el, acc): acc + el end, 0)]\nend'],
   ['for-sugar-map-fold-filter', 'block:\n  nums = range(1, 6)\n  sq = for map(x from nums): x * x end\n  total = for fold(acc from 0, x from sq): acc + x end\n  big = for filter(x from sq): x >= 9 end\n  {total; big.length()}\nend'],
   ['option-stdlib', 'block:\n  a = some(10).and-then(lam(x): x + 5 end).or-else(0)\n  n :: Option<Number> = none\n  b = n.and-then(lam(x): x + 5 end).or-else(99)\n  a + b\nend'],
   ['either-and-pick-stdlib', 'import either as E\nimport pick as P\nblock:\n  e1 :: E.Either<Number, String> = E.left(12)\n  p1 :: P.Pick<Number, String> = P.pick-some(3, "rest")\n  n1 = cases (E.Either) e1:\n    | left(v) => v\n    | right(_) => 0\n  end\n  n2 = cases (P.Pick) p1:\n    | pick-none => 0\n    | pick-some(elt, _) => elt\n  end\n  n1 + n2\nend'],
   ['constants-and-math-stdlib', 'import constants as C\nimport math as M\nblock:\n  xs = [list: 8, 3, 12, 1, 9]\n  {M.sum(xs); M.min(xs); M.max(xs); M.arg-min(xs); M.arg-max(xs); C.PI > 3}\nend'],
-  ['srcloc-plus-and-methods', 'import srcloc as S\nblock:\n  l1 = S.srcloc("a.arr", 1, 0, 0, 1, 5, 5)\n  l2 = S.srcloc("a.arr", 2, 0, 6, 2, 4, 10)\n  merged = l1 + l2\n  merged.format(true) + "|" + to-string(l1.before(l2)) + "|" + to-string(l2.after(l1))\nend'],
+  ['srcloc-plus-and-methods', 'import srcloc as S\nblock:\n  l1 = S.srcloc("a.arr", 1, 0, 0, 1, 5, 5)\n  l2 = S.srcloc("a.arr", 2, 0, 6, 2, 4, 10)\n  merged = l1.plus(l2)\n  [string: merged.format(true), "|", l1.before(l2), "|", l2.after(l1)]\nend'],
   ['color-and-valueskeleton-and-equality-stdlib', 'import color as C\nimport valueskeleton as VS\nimport equality as EQ\nblock:\n  sk = VS.vs-str("ok")\n  comb = EQ.equal-and(EQ.Unknown("r", 1, 2), EQ.NotEqual("n", 3, 4))\n  {C.rebecca-purple.red; C.is-Color(C.crimson); VS.is-vs-str(sk); EQ.is-NotEqual(comb)}\nend'],
   ['format-stdlib', 'import format as F\nF.format("num=~a str=~s tilde=~~ nl=~n!", [list: 42, "hi"])'],
-  ['prelude-string-list-option-fns', 'block:\n  n1 = string-to-number("3/4").or-else(0)\n  n2 = string-to-number("bad").or-else(-1)\n  chars = string-explode("xyz").join-str("-")\n  sp1 = string-split("a:b:c", ":").join-str("|")\n  sp2 = string-split-all("a:b:c", ":").join-str("|")\n  f1 = string-find-opt("bananas", "na").or-else(-1)\n  cps = string-to-code-points("AB")\n  rebuilt = string-from-code-points(cps)\n  to-string(n1 + n2 + f1) + "/" + chars + "/" + sp1 + "/" + sp2 + "/" + rebuilt\nend'],
+  ['prelude-string-list-option-fns', 'block:\n  n1 = string-to-number("3/4").or-else(0)\n  n2 = string-to-number("bad").or-else(-1)\n  chars = string-explode("xyz").join-str("-")\n  sp1 = string-split("a:b:c", ":").join-str("|")\n  sp2 = string-split-all("a:b:c", ":").join-str("|")\n  f1 = string-find-opt("bananas", "na").or-else(-1)\n  cps = string-to-code-points("AB")\n  rebuilt = string-from-code-points(cps)\n  [string: n1 + n2 + f1, "/", chars, "/", sp1, "/", sp2, "/", rebuilt]\nend'],
   [
     'data-source-sanitizers-and-load-table',
     'import data-source as DS\nblock:\n  mk-src = {\n    load: lam(titles :: List<String>, _opts :: List<DS.DataSourceLoaderOption<Any, Any>>):\n      headers = [list: {titles.get(0); DS.string-sanitizer}, {titles.get(1); DS.string-sanitizer}, {titles.get(2); DS.string-sanitizer}]\n      rows = [list:\n        [list: DS.c-str("Bob"), DS.c-str("1,200"), DS.c-str("yes")],\n        [list: DS.c-str("Alice"), DS.c-num(45), DS.c-bool(false)]\n      ]\n      {headers; rows; none}\n    end\n  }\n  loaded = load-table: name :: String, score :: Number, active :: Boolean\n    source: mk-src\n    sanitize name using DS.string-sanitizer\n    sanitize score using DS.num-sanitizer\n    sanitize active using DS.bool-sanitizer\n  end\n  {loaded; DS.option-sanitizer(DS.num-sanitizer)(DS.c-empty, "x", 0)}\nend',
@@ -83,7 +83,7 @@ const accepts = [
   ],
   [
     'sets-stdlib-suite',
-    'import sets as S\nblock:\n  s1 = [S.set: 3, 1, 2, 1]\n  s2 = [S.tree-set: 2, 3, 4]\n  u = s1.union(s2)\n  inter = s1.intersect(s2)\n  diff = s1.difference(s2)\n  sym = s1.symmetric-difference(s2)\n  {s1.size(); s1.member(2); not(s1.member(9)); u.size(); inter.size(); diff.to-list(); sym.size()}\nend',
+    'import sets as S\nblock:\n  s1 = [S.set: 3, 1, 2, 1]\n  s2 = [S.tree-set: 2, 3, 4]\n  u = s1.union(s2)\n  inter = s1.intersect(s2)\n  diff = s1.difference(s2)\n  sym = s1.symmetric-difference(s2)\n  sl = [S.set: [list: 1, 2], [list: 1, 2], [list: 3]]\n  st = [S.tree-set: {"b"; 2}, {"a"; 9}, {"b"; 1}]\n  {s1.size(); s1.member(2); not(s1.member(9)); u.size(); inter.size(); diff.to-list(); sym.size(); sl.size(); st.to-list()}\nend',
   ],
   [
     's-exp-stdlib-suite',
@@ -107,7 +107,7 @@ const accepts = [
   ],
   [
     'reactor-custom-events-and-sinks-pure-trace',
-    'import reactors as R\nblock:\n  src = R.every(1/2)\n  r = reactor:\n    init: 10,\n    on(src): lam(w, n): w + n end,\n    on-to(src, R.spy-on): lam(w, n): {w * 2; "doubled " + to-string(n)} end,\n    to(R.spy-on): lam(w): "state " + to-string(w) end\n  end\n  t = r.start-trace().react(R.custom-event(src, 5))\n  mt = t.get-message-trace-as-table()\n  {t.get-value(); t.get-trace(); mt.get-column("tick"); mt.get-column("message"); R.event-source-name(src)}\nend',
+    'import reactors as R\nblock:\n  src = R.every(1/2)\n  r = reactor:\n    init: 10,\n    on(src): lam(w, n): w + n end,\n    on-to(src, R.spy-on): lam(w, n): {w * 2; [string: "doubled ", n]} end,\n    to(R.spy-on): lam(w): [string: "state ", w] end\n  end\n  t = r.start-trace().react(R.custom-event(src, 5))\n  mt = t.get-message-trace-as-table()\n  {t.get-value(); t.get-trace(); mt.get-column("tick"); mt.get-column("message"); R.event-source-name(src)}\nend',
   ],
   [
     'list-get-set-oob-and-template-dots-messages',

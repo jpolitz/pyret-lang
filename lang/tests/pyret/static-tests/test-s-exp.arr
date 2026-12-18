@@ -107,16 +107,16 @@ fun parse(prog) -> Expr:
         names = for map(param from params):
           cases(S.S-Exp) param:
             | s-sym(s) => s
-            | else => raise("Invalid parameter: " + torepr(param))
+            | else => raise([string: "Invalid parameter: ", torepr(param)])
           end
         end
         for each(param from names):
           when names.filter(lam(x): x == param end).length() > 1:
-            raise("parse: function has duplicate parameter " + param)
+            raise([string: "parse: function has duplicate parameter ", param])
           end
         end
         names
-      | else => raise("Invalid argument list after fun: " + torepr(maybe-params))
+      | else => raise([string: "Invalid argument list after fun: ", torepr(maybe-params)])
     end
   end
 
@@ -138,11 +138,11 @@ fun parse(prog) -> Expr:
                     cases(S.S-Exp) binding.first:
                       | s-sym(x) =>
                         elet(x, convert(binding.get(1)), convert(elts.get(2)))
-                      | else => raise("Invalid identifier in let binding: " + torepr(binding.first))
+                      | else => raise([string: "Invalid identifier in let binding: ", torepr(binding.first)])
                     end
                   | s-sym(x) =>
                     elet(x, convert(elts.get(2)), convert(elts.get(3)))
-                  | else => raise("Invalid let binding: " + torepr(elts.get(1)))
+                  | else => raise([string: "Invalid let binding: ", torepr(elts.get(1))])
                 end
               else if maybe-keyword == "fun":
                 elam(check-params(elts.get(1)), convert(elts.get(2)))

@@ -142,10 +142,10 @@ check "Pointwise operations":
   check-fun(num-sqr, num-expt)
   check-fun(num-sqrt, lam(a, b): a - b end)
 
-  [matrix(2, 3): 1, 2, 3, 4, 5, 6] + [matrix(2, 3): 0, 1, 2, 3, 4, 5] is [matrix(2, 3): 1, 3, 5, 7, 9, 11]
+  [matrix(2, 3): 1, 2, 3, 4, 5, 6].add([matrix(2, 3): 0, 1, 2, 3, 4, 5]) is [matrix(2, 3): 1, 3, 5, 7, 9, 11]
   mtx-add([matrix(2, 3): 1, 2, 3, 4, 5, 6], [matrix(2, 3): 0, 1, 2, 3, 4, 5]) is [matrix(2, 3): 1, 3, 5, 7, 9, 11]
 
-  [matrix(2, 3): 1, 2, 3, 4, 5, 6] - [matrix(2, 3): 0, 1, 2, 3, 4, 5] is [matrix(2, 3): 1, 1, 1, 1, 1, 1]
+  [matrix(2, 3): 1, 2, 3, 4, 5, 6].sub([matrix(2, 3): 0, 1, 2, 3, 4, 5]) is [matrix(2, 3): 1, 1, 1, 1, 1, 1]
   mtx-sub([matrix(2, 3): 1, 2, 3, 4, 5, 6], [matrix(2, 3): 0, 1, 2, 3, 4, 5]) is [matrix(2, 3): 1, 1, 1, 1, 1, 1]
 
   mtx-scale([matrix(2, 3): 1, 2, 3, 4, 5, 6], 10) is [matrix(2, 3): 10, 20, 30, 40, 50, 60]
@@ -156,31 +156,31 @@ check "Matrix multiplication":
   r14 = [row-matrix: 1, 2, 3, 4]
   c14 = [col-matrix: 1, 2, 3, 4]
 
-  m19 * m19 is [matrix(3, 3):
+  m19.mult(m19) is [matrix(3, 3):
     30, 36, 42,
     66, 81, 96,
     102, 126, 150]
 
-  r14 * c14 is [matrix(1,1): 30]
-  c14 * r14 is [matrix(4, 4):
+  r14.mult(c14) is [matrix(1,1): 30]
+  c14.mult(r14) is [matrix(4, 4):
     1, 2, 3, 4,
     2, 4, 6, 8,
     3, 6, 9, 12,
     4, 8, 12, 16]
 
-  [matrix(1,1): 3] * [matrix(1,1): 7] is [matrix(1,1): 21]
+  [matrix(1,1): 3].mult([matrix(1,1): 7]) is [matrix(1,1): 21]
 
   m = [random-matrix: 2, 2]
-  identity-matrix(2) * m is m
-  m * identity-matrix(2) is m
+  identity-matrix(2).mult(m) is m
+  m.mult(identity-matrix(2)) is m
 
   m0 = [random-matrix: 4, 5]
   m1 = [random-matrix: 5, 2]
   m2 = [random-matrix: 2, 10]
 
-  m0m1 = m0 * m1
-  m1m2 = m1 * m2
-  m0m1m2 = m0 * m1m2
+  m0m1 = m0.mult(m1)
+  m1m2 = m1.mult(m2)
+  m0m1m2 = m0.mult(m1m2)
 
   m0m1.rows is 4
   m0m1.cols is 2
@@ -189,19 +189,19 @@ check "Matrix multiplication":
   m0m1m2.rows is 4
   m0m1m2.cols is 10
 
-  (m0 * m2) raises ""
+  m0.mult(m2) raises ""
 
-  m0 * (m1 * m2) is (m0 * m1) * m2
+  m0.mult(m1.mult(m2)) is m0.mult(m1).mult(m2)
 end
 
 check "Exponentiation":
   A = [matrix(2, 2): 1, 2, 3, 4]
   mtx-expt(A, 0) is identity-matrix(2)
   mtx-expt(A, 1) is A
-  mtx-expt(A, 2) is [matrix(2, 2): 7, 10, 15, 22] because A * A
-  mtx-expt(A, 3) is [matrix(2, 2): 37, 54, 81, 118] because A * A * A
+  mtx-expt(A, 2) is [matrix(2, 2): 7, 10, 15, 22] because A.mult(A)
+  mtx-expt(A, 3) is [matrix(2, 2): 37, 54, 81, 118] because A.mult(A).mult(A)
   mtx-expt(A, 8) is [matrix(2, 2): 165751, 241570, 362355, 528106]
-    because A * A * A * A * A * A * A * A
+    because A.mult(A).mult(A).mult(A).mult(A).mult(A).mult(A).mult(A)
   mtx-expt([row-matrix: 1, 2, 3, 4], 1) raises ""
   mtx-expt([col-matrix: 1, 2, 3, 4], 1) raises ""
   mtx-expt([row-matrix: 1, 2, 3, 4], 1.5) raises ""
@@ -380,7 +380,7 @@ check "Solving linear systems":
     B = [random-matrix: 3, 1 + num-random(10), -3, 4]
     if mtx-is-invertible(M):
       X = mtx-solve(M, B)
-      M * X is-roughly B
+      M.mult(X) is-roughly B
     else:
       mtx-solve(M, B) raises ""
     end
@@ -396,8 +396,8 @@ check "Inversion":
     A = [random-matrix: 3, 3, -3, 4]
     if mtx-is-invertible(A) block:
       A-inv = mtx-inverse(A)
-      A * A-inv is-roughly ident
-      A-inv * A is-roughly ident
+      A.mult(A-inv) is-roughly ident
+      A-inv.mult(A) is-roughly ident
     else:
       mtx-inverse(A) raises ""
     end

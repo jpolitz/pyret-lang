@@ -1,7 +1,7 @@
 const accepts = [
   ['hm-let-poly-unannotated', 'block:\n  fun id(x): x end\n  fun const-first(a, _): a end\n  const-first(id(77), id("ignored")) + (if id(true): 1 else: 0 end)\nend'],
-  ['explicit-type-params-and-inst', 'block:\n  fun pair-up<A, B>(a :: A, b :: B) -> {A; B}: {a; b} end\n  p = pair-up<Number, String>(8, "eight")\n  to-string(p.{0}) + p.{1}\nend'],
-  ['local-poly-letrec', 'block:\n  fun count-down<A>(n :: Number, v :: A) -> A:\n    if n <= 0: v else: count-down<A>(n - 1, v) end\n  end\n  to-string(count-down<Number>(5, 42)) + count-down<String>(3, "ok")\nend'],
+  ['explicit-type-params-and-inst', 'block:\n  fun pair-up<A, B>(a :: A, b :: B) -> {A; B}: {a; b} end\n  p = pair-up<Number, String>(8, "eight")\n  [string: p.{0}, p.{1}]\nend'],
+  ['local-poly-letrec', 'block:\n  fun count-down<A>(n :: Number, v :: A) -> A:\n    if n <= 0: v else: count-down<A>(n - 1, v) end\n  end\n  [string: count-down<Number>(5, 42), count-down<String>(3, "ok")]\nend'],
   [
     'rec-poly-reordered-binders',
     [
@@ -42,9 +42,9 @@ const accepts = [
       'block:',
       '  var slot = mk(1)',
       '  slot := mk(9)',
-      '  box = { base: 10, method _plus<T>(self, other :: T) -> { Number; T }: { self.base; other } end }',
+      '  box = { base: 10, method pair<T>(self, other :: T) -> { Number; T }: { self.base; other } end }',
       '  u = if true: { a: 1, method id<T>(self, x :: T) -> T: x end } else: { b: "two", method id<T>(self, x :: T) -> T: x end } end',
-      '  { f(base).{0}; consume(base).{1}; slot.clone().get(); (box + "hi").{1}; u.id(33) }',
+      '  { f(base).{0}; consume(base).{1}; slot.clone().get(); box.pair("hi").{1}; u.id(33) }',
       'end',
     ].join('\n'),
   ],

@@ -1,14 +1,14 @@
 const { SP } = require('../harness');
 
 const accepts = [
-  ['tuple-basic-proj', 'block:\n  t = {10; "hi"; true}\n  to-string(t.{0}) + ":" + t.{1} + ":" + to-string(t.{2})\nend'],
+  ['tuple-basic-proj', 'block:\n  t = {10; "hi"; true}\n  [string: t.{0}, ":", t.{1}, ":", t.{2}]\nend'],
   ['tuple-destructure-nested', 'block:\n  {{a; b}; c} = {{3; 4}; 5}\n  fun sum-pair({x :: Number; y :: Number}) -> Number: x + y end\n  sum-pair({a; b}) * c\nend'],
   ['tuple-covariant-sub', 'block:\n  t :: {Any; Union<Number, String>} = {42; "ok"}\n  to-repr(t)\nend'],
   ['tuple-kleene-eq-false-beats-rough', 'not({~1.5; 1} == {~1.5; 2}) and ({1; "a"} == {1; "a"})'],
   ['tuple-identical-alloc', 'block:\n  a = {1; 2}\n  (a <=> a) and not({1; 2} <=> {1; 2}) and is-tuple(a)\nend'],
-  ['record-width-depth-sub', 'block:\n  fun read-x(r :: { x :: Union<Number, String> }) -> String: to-string(r.x) end\n  o = { x: 99, y: "extra", z: true }\n  read-x(o) + ":" + to-string(builtins.has-field(o, "y")) + ":" + to-string(builtins.has-field(o, "nope"))\nend'],
+  ['record-width-depth-sub', 'block:\n  fun read-x(r :: { x :: Union<Number, String> }) -> String: to-string(r.x) end\n  o = { x: 99, y: "extra", z: true }\n  [string: read-x(o), ":", builtins.has-field(o, "y"), ":", builtins.has-field(o, "nope")]\nend'],
   ['record-meth-erase-upcast-private-state', 'block:\n  o = { secret: 40, method add-secret(self, k :: Number) -> Number: self.secret + k end }\n  up :: { add-secret :: (Number -> Number) } = o\n  up.add-secret(2)\nend'],
-  ['standalone-first-class-method', 'block:\n  m = method(self :: { base :: Number }, dx :: Number) -> Number: self.base + dx end\n  o = { base: 100, step: m }\n  to-repr(m) + ":" + to-string(o.step(23))\nend'],
+  ['standalone-first-class-method', 'block:\n  m = method(self :: { base :: Number }, dx :: Number) -> Number: self.base + dx end\n  o = { base: 100, step: m }\n  [string: to-repr(m), ":", o.step(23)]\nend'],
   ['mu-self-returning-object-identity', 'block:\n  o = { count: 10, method me(self): self end, method next-val(self) -> Number: self.me().count + 1 end }\n  (o <=> o.me()) and (o.next-val() == 11)\nend'],
   ['mu-mutual-object-methods', 'block:\n  parity = {\n    method is-ev(self, n :: Number) -> Boolean:\n      if n == 0: true else: self.is-od(n - 1) end\n    end,\n    method is-od(self, n :: Number) -> Boolean:\n      if n == 0: false else: self.is-ev(n - 1) end\n    end\n  }\n  parity.is-ev(12) and parity.is-od(11)\nend'],
   [

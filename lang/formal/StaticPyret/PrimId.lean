@@ -37,6 +37,7 @@ inductive Prim where
   | strIsNumber | strParseNum | strToCodePoint | strFromCodePoint
   | boolNot
   | equalAlways | notEqualAlways | equalNow | identical | roughlyEqual | roughlyEqualNow
+  | valLt | valGt
   | within3 | withinAbs3 | withinRel3 | withinNow3 | withinAbsNow3 | withinRelNow3
   | toString | toRepr
   | isBoolean | isNumber | isString | isNothing | isFunction | isTuple | isObject | isTable | isRow | isRawArray | isRef
@@ -134,6 +135,8 @@ def Prim.toWireName : Prim → String
   | .identical => "identical"
   | .roughlyEqual => "roughly-equal"
   | .roughlyEqualNow => "roughly-equal-now"
+  | .valLt => "val-lt"
+  | .valGt => "val-gt"
   | .within3 => "within3"
   | .withinAbs3 => "within-abs3"
   | .withinRel3 => "within-rel3"
@@ -250,6 +253,8 @@ def Prim.fromWireName? : String → Option Prim
   | "identical" => some .identical
   | "roughly-equal" => some .roughlyEqual
   | "roughly-equal-now" => some .roughlyEqualNow
+  | "val-lt" => some .valLt
+  | "val-gt" => some .valGt
   | "within3" => some .within3
   | "within-abs3" => some .withinAbs3
   | "within-rel3" => some .withinRel3

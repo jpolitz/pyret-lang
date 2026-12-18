@@ -1,8 +1,8 @@
 {
   "totalFiles": 110,
   "counts": {
-    "unchanged": 36,
-    "adapted": 30,
+    "unchanged": 35,
+    "adapted": 31,
     "helper-module": 25,
     "ported-js": 10,
     "skipped": 9
@@ -305,8 +305,8 @@
       "tag": "upstream-body-unchanged"
     },
     "test-matrices.arr": {
-      "status": "unchanged",
-      "tag": "upstream-body-unchanged"
+      "status": "adapted",
+      "tag": "matrix-method-calls-no-operator-overloading"
     },
     "test-matrices2.arr": {
       "status": "adapted",

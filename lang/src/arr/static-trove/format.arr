@@ -18,25 +18,25 @@ fun format-loop(fmt :: String, len :: Number, idx :: Number, args :: List<Any>, 
         spec = string-char-at(fmt, idx + 1)
         ask:
           | spec == "~" then:
-            format-loop(fmt, len, idx + 2, args, acc + "~")
+            format-loop(fmt, len, idx + 2, args, string-append(acc, "~"))
           | (spec == "n") or (spec == "%") then:
-            format-loop(fmt, len, idx + 2, args, acc + "\n")
+            format-loop(fmt, len, idx + 2, args, string-append(acc, "\n"))
           | (spec == "s") or (spec == "S") or (spec == "a") or (spec == "A") or (spec == "e") or (spec == "E") then:
             cases(List<Any>) args:
               | empty => raise("format: not enough arguments")
-              | link(hd, tl) => format-loop(fmt, len, idx + 2, tl, acc + to-string(hd))
+              | link(hd, tl) => format-loop(fmt, len, idx + 2, tl, string-append(acc, to-string(hd)))
             end
           | spec == "v" then:
             cases(List<Any>) args:
               | empty => raise("format: not enough arguments")
-              | link(hd, tl) => format-loop(fmt, len, idx + 2, tl, acc + to-repr(hd))
+              | link(hd, tl) => format-loop(fmt, len, idx + 2, tl, string-append(acc, to-repr(hd)))
             end
           | otherwise:
-            raise("format: unrecognized directive ~" + spec)
+            raise(string-append("format: unrecognized directive ~", spec))
         end
       end
     else:
-      format-loop(fmt, len, idx + 1, args, acc + ch)
+      format-loop(fmt, len, idx + 1, args, string-append(acc, ch))
     end
   end
 end

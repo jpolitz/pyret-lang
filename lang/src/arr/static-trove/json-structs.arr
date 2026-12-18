@@ -38,11 +38,11 @@ sharing:
         | j-obj(dict) =>
           parts = dict.keys-list().map(
             lam(k :: String) -> String:
-              to-repr(k) + ": " + ser(dict.get-value(k))
+              string-append(string-append(to-repr(k), ": "), ser(dict.get-value(k)))
             end)
-          "{" + parts.join-str(", ") + "}"
+          string-append(string-append("{", parts.join-str(", ")), "}")
         | j-arr(l) =>
-          "[" + l.map(ser).join-str(", ") + "]"
+          string-append(string-append("[", l.map(ser).join-str(", ")), "]")
         | j-num(n) => json-format-num(n)
         | j-str(s) => to-repr(s)
         | j-bool(b) => if b: "true" else: "false" end

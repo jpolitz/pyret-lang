@@ -857,6 +857,7 @@ export const GLOBAL_PRELUDE_EXTRA_VALUES: ReadonlySet<string> = new Set<string>(
   'within-now3',
   'within-abs-now3',
   'within-rel-now3',
+  'string',
   'builtins',
 ]);
 
@@ -1699,7 +1700,6 @@ export function compileUserModule(st: InferContext,
     const uvStart = st.allUVars.length;
     const kuvStart = st.allKUVars.length;
     const ruvStart = st.allRUVars.length;
-    const ovStart = st.overloadNodes.length;
     const dotStart = st.deferredDotNodes.length;
     const extStart = st.deferredExtendNodes.length;
     const blankStart = st.pendingBlankAdtFinalizers.length;
@@ -1713,7 +1713,7 @@ export function compileUserModule(st: InferContext,
     const postExportBlankStart = st.pendingBlankAdtFinalizers.length;
     finalExports = computeUserModuleExports(st, modProg, modScope, localDefs);
     resolveModuleDeferredDotsAndBlankAdts(st, postExportDotStart, postExportBlankStart, postExportExtStart);
-    closeModuleInternalUVars(st, uvStart, kuvStart, ruvStart, ovStart, modBodyTy);
+    closeModuleInternalUVars(st, uvStart, kuvStart, ruvStart, modBodyTy);
 
     if (st.session.modules.length !== startSessionCount) {
       throw new Error(`Interleaved module compilation inside user module '${uri}'`);
@@ -2633,7 +2633,6 @@ export function compileTroveModule(st: InferContext, modName: string, errLoc: Lo
     const uvStart = st.allUVars.length;
     const kuvStart = st.allKUVars.length;
     const ruvStart = st.allRUVars.length;
-    const ovStart = st.overloadNodes.length;
     const dotStart = st.deferredDotNodes.length;
     const extStart = st.deferredExtendNodes.length;
     const blankStart = st.pendingBlankAdtFinalizers.length;
@@ -2650,7 +2649,7 @@ export function compileTroveModule(st: InferContext, modName: string, errLoc: Lo
     modExports = computeUserModuleExports(st, modProg, modScope, localDefs);
     resolveModuleDeferredDotsAndBlankAdts(st, postExportDotStart, postExportBlankStart, postExportExtStart);
 
-    closeModuleInternalUVars(st, uvStart, kuvStart, ruvStart, ovStart, modBodyTy);
+    closeModuleInternalUVars(st, uvStart, kuvStart, ruvStart, modBodyTy);
 
     if (st.session.modules.length !== startSessionCount) {
       throw new Error(`Interleaved module compilation inside static-trove module '${modName}'`);

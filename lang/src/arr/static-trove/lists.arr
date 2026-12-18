@@ -20,16 +20,6 @@ fun _list-eq3(cmp :: (Any, Any -> Boolean), a :: Any, b :: Any) -> equality.Equa
     end)
 end
 
-fun _sort-elem-lt<A>(a :: A, b :: A) -> Boolean:
-  if is-number(a) and is-number(b):
-    str-parse-num(to-string(a)) < str-parse-num(to-string(b))
-  else if is-string(a) and is-string(b):
-    to-string(a) < to-string(b)
-  else:
-    to-repr(a) < to-repr(b)
-  end
-end
-
 data List<A>:
   | empty with:
     method length(self :: List<A>) -> Number:
@@ -153,9 +143,6 @@ sharing:
   method _output(self :: List<A>) -> VS.ValueSkeleton:
     VS.vs-collection("list", self.map(VS.vs-value))
   end,
-  method _plus(self :: List<A>, other :: List<A>) -> List<A>:
-    self.append(other)
-  end,
   method map<B>(self :: List<A>, f :: (A -> B)) -> List<B>:
     fun loop(cur :: List<A>, revAcc :: List<B>) -> List<B>:
       cases(List<A>) cur:
@@ -218,11 +205,11 @@ sharing:
   end,
   method get(self :: List<A>, n :: Number) -> A:
     if (n < 0) or not(num-is-integer(n)) or num-is-roughnum(n):
-      raise("get: invalid argument: " + tostring(n))
+      raise(string-append("get: invalid argument: ", tostring(n)))
     else:
       fun loop(cur :: List<A>, rem :: Number) -> A:
         cases(List<A>) cur:
-          | empty => raise("get: n too large " + tostring(n))
+          | empty => raise(string-append("get: n too large ", tostring(n)))
           | link(hd, tl) =>
             if rem == 0:
               hd
@@ -236,11 +223,11 @@ sharing:
   end,
   method set(self :: List<A>, n :: Number, e :: A) -> List<A>:
     if (n < 0) or not(num-is-integer(n)) or num-is-roughnum(n):
-      raise("set: invalid argument: " + tostring(n))
+      raise(string-append("set: invalid argument: ", tostring(n)))
     else:
       fun loop(cur :: List<A>, rem :: Number) -> List<A>:
         cases(List<A>) cur:
-          | empty => raise("set: n too large " + tostring(n))
+          | empty => raise(string-append("set: n too large ", tostring(n)))
           | link(hd, tl) =>
             if rem == 0:
               link(e, tl)
@@ -271,9 +258,9 @@ sharing:
           | empty => to-string(a)
           | link(b, r2) =>
             if is-empty(r2):
-              to-string(a) + last-sep + to-string(b)
+              string-append(string-append(to-string(a), last-sep), to-string(b))
             else:
-              to-string(a) + sep + r1.join-str-last(sep, last-sep)
+              string-append(string-append(to-string(a), sep), r1.join-str-last(sep, last-sep))
             end
         end
     end
@@ -282,7 +269,7 @@ sharing:
     self.join-str-last(sep, sep)
   end,
   method sort(self :: List<A>) -> List<A>:
-    self.stable-sort-by(_sort-elem-lt, lam(a :: A, b :: A) -> Boolean: a == b end)
+    self.stable-sort-by(lam(a :: A, b :: A) -> Boolean: less(a, b) end, lam(a :: A, b :: A) -> Boolean: a == b end)
   end,
   method stable-sort(self :: List<A>) -> List<A>:
     self.sort()
@@ -765,7 +752,7 @@ fun sort-nums(lst :: List<Number>) -> List<Number>:
 end
 
 fun sort-strs(lst :: List<String>) -> List<String>:
-  lst.stable-sort-by(lam(a :: String, b :: String) -> Boolean: a < b end, lam(a :: String, b :: String) -> Boolean: a == b end)
+  lst.stable-sort-by(lam(a :: String, b :: String) -> Boolean: less(a, b) end, lam(a :: String, b :: String) -> Boolean: a == b end)
 end
 
 fun sort<A>(lst :: List<A>) -> List<A>:
@@ -890,7 +877,7 @@ end
 
 fun num-random(max :: Number) -> Number:
   if max <= 0:
-    raise("num-random: expected positive number, got " + to-string(max))
+    raise(string-append("num-random: expected positive number, got ", to-string(max)))
   else:
     block:
       when not(_rng-seeded) block:
@@ -937,6 +924,7 @@ fun shuffle<A>(lst :: List<A>) -> List<A>:
 end
 
 list = {
+  make: lam<A>(lst :: List<A>) -> List<A>: lst end,
   make0: lam<A>() -> List<A>: empty end,
   make1: lam<A>(a :: A) -> List<A>: link(a, empty) end,
   make2: lam<A>(a :: A, b :: A) -> List<A>: link(a, link(b, empty)) end,

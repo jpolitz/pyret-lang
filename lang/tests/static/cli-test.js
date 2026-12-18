@@ -58,7 +58,7 @@ runMain(async () => {
         'check "main-chk":',
         '  H.triple(7) is 21',
         'end',
-        'print(SYS.get-cli-args().join-str("|") + "\\n")',
+        'print([string: SYS.get-cli-args().join-str("|"), "\\n"])',
       ].join('\n') + '\n',
       'utf8'
     );
@@ -123,7 +123,7 @@ runMain(async () => {
         '@section: ""',
         'm = k + 23',
         '@section: ```note```',
-        'print(num-to-string(m) + "\\n")',
+        'print([string: m, "\\n"])',
       ].join('\n'),
       'utf8'
     );

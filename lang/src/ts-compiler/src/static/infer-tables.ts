@@ -74,6 +74,7 @@ import {
   tyNum,
   tySingStr,
   tyStr,
+  tyTop,
 } from './ir';
 
 export function inferGlobalRefExpr(st: InferContext, 
@@ -928,155 +929,62 @@ export function buildOrderSortComparatorLam(st: InferContext,
   const bvarJ: IExpr = { tag: 'ibvar', idx: 1, ty: ityNum, loc };
   const tblBvar: IExpr = { tag: 'ibvar', idx: tblSlotIdx + 2, ty: tblTy, loc };
 
+  const isStringLikeOrderTy = (t: ITy): boolean => {
+    const dt = deref(t);
+    return (
+      dt.tag === 'str' ||
+      dt.tag === 'sing_str' ||
+      (dt.tag === 'union' && isStringLikeOrderTy(dt.left) && isStringLikeOrderTy(dt.right))
+    );
+  };
+
+  const isOrderableCellTy = (t: ITy): boolean => {
+    const dt = deref(t);
+    if (
+      dt.tag === 'num' ||
+      dt.tag === 'bool' ||
+      dt.tag === 'bot' ||
+      dt.tag === 'top' ||
+      dt.tag === 'uvar'
+    ) {
+      return true;
+    }
+    if (isStringLikeOrderTy(dt)) return true;
+    if (dt.tag === 'tuple') return dt.elems.every(isOrderableCellTy);
+    return false;
+  };
+
   const buildLessExpr = (lhs: IExpr, rhs: IExpr, cellTy: ITy): IExpr => {
     const dc = deref(cellTy);
-    const { ir: lUnw, ty: lUnwTy } = unwrapMuExpr(lhs, dc, loc);
+    const { ty: lUnwTy } = unwrapMuExpr(lhs, dc, loc);
     const dl = deref(lUnwTy);
     if (dl.tag === 'num') {
       return { tag: 'iprim', prim: 'num-lt', paramTys: [tyNum, tyNum], retTy: tyBool, args: [lhs, rhs], loc };
     }
-    if (dl.tag === 'str' || dl.tag === 'sing_str') {
+    if (isStringLikeOrderTy(dl)) {
       const lStr: IExpr = dl.tag === 'str' ? lhs : { tag: 'iascribe', expr: lhs, targetTy: ityStr, loc };
       const rStr: IExpr = dl.tag === 'str' ? rhs : { tag: 'iascribe', expr: rhs, targetTy: ityStr, loc };
       return { tag: 'iprim', prim: 'str-lt', paramTys: [tyStr, tyStr], retTy: tyBool, args: [lStr, rStr], loc };
     }
-    if (dl.tag === 'data' && st.adts[dl.adtId].methods.has('_lessthan')) {
-      const mInfo = st.adts[dl.adtId].methods.get('_lessthan')!;
-      const defScheme = st.pendingDefs[mInfo.defIdx].scheme;
-      const gvarFullTy = wrapPolyBindersITy(defScheme.binders, defScheme.bodyTy);
-      const tyMap = new Map<number, ITy>();
-      const keyMap = new Map<number, IColKey>();
-      const rowMap = new Map<number, ISchema>();
-      const maps: SkolemSubstMaps = { ty: tyMap, key: keyMap, row: rowMap };
-      const allArgs: IPolyArg[] = [];
-      for (let i = 0; i < mInfo.adtParamIds.length; i++) {
-        tyMap.set(mInfo.adtParamIds[i], dl.args[i].ty);
-        allArgs.push({ kind: 'ty', ty: dl.args[i].ty });
-      }
-      for (const mb of mInfo.methodBinders) {
-        if (mb.kind === 'ty') {
-          const uv = freshUVar(st, level);
-          tyMap.set(mb.id, uv);
-          allArgs.push({ kind: 'ty', ty: uv });
-        } else if (mb.kind === 'key') {
-          const instAvoid = mb.avoid.map((av) => substSkolemsColKey(maps, av));
-          const kv = freshKUVar(st, level, instAvoid);
-          keyMap.set(mb.id, kv);
-          allArgs.push({ kind: 'key', key: kv, avoid: instAvoid });
-        } else {
-          const instAvoid = mb.avoid.map((av) => substSkolemsColKey(maps, av));
-          const rv = freshRUVar(st, level, instAvoid);
-          const rSch: ISchema = { entries: [], tail: rv, ordered: false };
-          rowMap.set(mb.id, rSch);
-          allArgs.push({ kind: 'row', schema: rSch, avoid: instAvoid });
-        }
-      }
-      const instParams = mInfo.paramTys.map((p) => substSkolemsAll(maps, p));
-      const instRet = substSkolemsAll(maps, mInfo.retTy);
-      if (instParams.length !== 2) {
-        throw new StaticCompileError('type-error', 'Order column _lessthan must accept 1 comparison argument', loc);
-      }
-      constrainSub(st, dl, instParams[0], loc);
-      constrainSub(st, dc, instParams[1], loc);
-      constrainSub(st, instRet, ityBool, loc);
-      const fnTy = ityArrow(instParams, instRet);
-      const fnIr = applyIPolyApps(
-        { tag: 'igvar', idx: mInfo.defIdx, ty: gvarFullTy, capturedArity: defScheme.binders.length, loc },
-        allArgs,
-        fnTy,
-        loc
-      );
-      const lArg: IExpr = { tag: 'iascribe', expr: lhs, targetTy: instParams[0], loc };
-      const rArg: IExpr = { tag: 'iascribe', expr: rhs, targetTy: instParams[1], loc };
-      const callIr: IExpr = { tag: 'iapp', fn: fnIr, fnParamTys: instParams, fnRetTy: instRet, args: [lArg, rArg], loc };
-      return { tag: 'iascribe', expr: callIr, targetTy: ityBool, loc };
-    }
-    if (dl.tag === 'record' || dl.tag === 'open_rec') {
-      const mfTy =
-        dl.tag === 'record'
-          ? dl.fields.find((x) => x.name === '_lessthan')?.ty
-          : lookupISchemaEntry(dl.schema, iklit('_lessthan'))?.ty;
-      if (mfTy !== undefined) {
-        const dmf = deref(mfTy);
-        const isMeth = dmf.tag === 'meth';
-        if (isMeth) {
-          constrainSub(st, dl, dmf.selfTy, loc);
-        }
-        const projTy = deref(isMeth ? ityArrow(dmf.params, dmf.ret, dmf.isPolyMeth) : dmf);
-        let callFnIr: IExpr = {
-          tag: 'iget_field',
-          expr: lUnw,
-          recTy: dl,
-          field: '_lessthan',
-          resTy: projTy,
-          eraseMeth: isMeth,
-          loc,
-        };
-        let callFnTy: ITy = projTy;
-        if (callFnTy.tag === 'arrow' && callFnTy.isPolyMeth && callFnTy.params.length === 0) {
-          callFnIr = { tag: 'iapp', fn: callFnIr, fnParamTys: [], fnRetTy: callFnTy.ret, args: [], loc };
-          callFnTy = deref(callFnTy.ret);
-        }
-        const { ir: instFnIr, ty: instFnTy } = instantiateFieldForallIfNeeded(st, 
-          callFnIr,
-          callFnTy,
-          '_lessthan',
-          undefined,
-          level,
-          loc
-        );
-        const dFn = deref(instFnTy);
-        if (dFn.tag !== 'arrow' || dFn.params.length !== 1) {
-          throw new StaticCompileError(
-            'type-error',
-            'Order column _lessthan must accept 1 comparison argument',
-            loc
-          );
-        }
-        const expRhsTy = deref(dFn.params[0]);
-        const rhsArg =
-          (dc.tag === 'imu_obj' || dc.tag === 'mu_db') && (expRhsTy.tag === 'record' || expRhsTy.tag === 'open_rec')
-            ? unwrapMuExpr(rhs, dc, loc)
-            : { ir: rhs, ty: dc };
-        constrainSub(st, rhsArg.ty, expRhsTy, loc);
-        constrainSub(st, dFn.ret, ityBool, loc);
-        const appIr: IExpr = {
-          tag: 'iapp',
-          fn: instFnIr,
-          fnParamTys: [expRhsTy],
-          fnRetTy: dFn.ret,
-          args: [rhsArg.ir],
-          loc,
-        };
-        return deref(dFn.ret).tag === 'bool' ? appIr : { tag: 'iascribe', expr: appIr, targetTy: ityBool, loc };
-      }
-    }
-    if (dl.tag === 'uvar' && dl.generalizedParamId === undefined) {
-      const ovNode: Extract<IExpr, { tag: 'ioverload' }> = {
-        tag: 'ioverload',
-        op: '<',
-        operandTy: dl,
-        left: lhs,
-        right: rhs,
-        loc,
-      };
-      st.overloadNodes.push(ovNode);
-      return ovNode;
-    }
     if (dl.tag === 'bot') {
       return { tag: 'ilit', lit: { tag: 'bool', val: true }, ty: tyBool, loc };
     }
-    if (dl.tag === 'top') {
-      const listsMod = st.compiledTroveModules.get('lists') ?? compileTroveModule(st, 'lists', loc);
-      const ltRef = listsMod.values.get('_sort-elem-lt');
-      if (ltRef !== undefined) {
-        const { iexpr: ltFnIr } = inferGlobalRefExpr(st, ltRef, 0, loc, [ityTop]);
-        return { tag: 'iapp', fn: ltFnIr, fnParamTys: [ityTop, ityTop], fnRetTy: ityBool, args: [lhs, rhs], loc };
-      }
+    if (isOrderableCellTy(dl)) {
+      return {
+        tag: 'iprim',
+        prim: 'val-lt',
+        paramTys: [tyTop, tyTop],
+        retTy: tyBool,
+        args: [
+          { tag: 'iascribe', expr: lhs, targetTy: ityTop, loc },
+          { tag: 'iascribe', expr: rhs, targetTy: ityTop, loc },
+        ],
+        loc,
+      };
     }
     throw new StaticCompileError(
       'type-error',
-      'Order column type must be Number, String, or define _lessthan',
+      'Order column type must be Number, String, Boolean, or Tuple of orderable types',
       loc
     );
   };

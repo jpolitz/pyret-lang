@@ -2578,14 +2578,6 @@ export function joinSurfaceBranchList(
 export function collectOverloadProtectedIds(st: InferContext): Set<number> {
   const out = new Set<number>();
   const tmp: UVarNode[] = [];
-  for (const ov of st.overloadNodes) {
-    const d = deref(ov.operandTy);
-    if (d.tag === 'uvar' && d.generalizedParamId === undefined) {
-      out.add(d.id);
-    } else {
-      collectActiveUVars(d, tmp, out);
-    }
-  }
   for (const dd of st.deferredDotNodes) {
     const d = deref(dd.objTy);
     if (d.tag === 'uvar' && d.generalizedParamId === undefined) {
@@ -3044,23 +3036,8 @@ export function closeModuleInternalUVars(st: InferContext,
   uvStart: number,
   kuvStart: number,
   ruvStart: number,
-  ovStart: number,
   modBodyTy: ITy
 ): void {
-  for (let i = ovStart; i < st.overloadNodes.length; i++) {
-    const ov = st.overloadNodes[i];
-    let resolved = deref(ov.operandTy);
-    if (resolved.tag === 'uvar' && resolved.generalizedParamId === undefined && resolved.upperBounds.length === 0) {
-      unify(st, resolved, ityNum, ov.loc);
-      resolved = deref(ov.operandTy);
-    }
-    if (resolved.tag !== 'num' && resolved.tag !== 'str') {
-      throw new StaticTypeError(
-        `Ambiguous or invalid operand type for '${ov.op}': expected Number or String`,
-        ov.loc
-      );
-    }
-  }
   const modCov = new Set<number>();
   const modContra = new Set<number>();
   for (let sIdx = 0; sIdx < st.pendingDefs.length; sIdx++) {
