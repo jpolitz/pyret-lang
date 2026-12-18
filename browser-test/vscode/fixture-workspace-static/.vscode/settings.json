@@ -1,0 +1,6 @@
+{
+  "pyret-parley.urlFileMode": "local-if-present",
+  "pyret-parley.compiler": "static",
+  "pyret-parley.defaultContext": "static-pyret",
+  "pyret-parley.diagnostics": true
+}

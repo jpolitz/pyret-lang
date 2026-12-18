@@ -16,6 +16,7 @@ type Loc = SL.Loc;
 let errors: C.CompileError[] = [];
 let inCheckBlock = false;
 let curShared: A.Bind[] = [];
+let allowShadowBindings = false;
 let paramCurrentWhereEverywhere = false; // TODO: What does this mean? (used by ensureEmptyBlock)
 
 const reservedNames: Map<string, boolean> = new Map([
@@ -165,6 +166,7 @@ function ensureUniqueIds(bindings: A.Bind[]): void {
 // This function checks that the bindings within a block are either distinct
 // or explicitly shadowed -- even before scope-resolution has a chance to kick in
 function ensureUniqueBindings(bindings: A.Bind[]): void {
+  if (allowShadowBindings) return;
   const ad = new Map<string, Loc>();
   function help(bind: A.Bind): void {
     switch (bind.$name) {
@@ -506,6 +508,10 @@ class WellFormedVisitor extends DefaultIterVisitor {
     addError(new C.NonToplevel('contract declaration', node.l, parentBlockLoc!));
     return true;
   }
+  sSection(node: { l: Loc }): boolean {
+    addError(new C.NonToplevel('section declaration', node.l, parentBlockLoc ?? node.l));
+    return true;
+  }
   sLetrecBind(node: A.SLetrecBind): boolean {
     const oldPbl = parentBlockLoc;
     parentBlockLoc = node.l;
@@ -688,6 +694,26 @@ class WellFormedVisitor extends DefaultIterVisitor {
       reservedName(node.l, node.name);
     }
     return node.value.visit(this);
+  }
+  sEventField(node: A.SEventField): boolean {
+    const forms: { [name: string]: [string, number] } = {
+      'on': ['on(event-source)', 1],
+      'to': ['to(event-sink)', 1],
+      'on-to': ['on-to(event-source, event-sink)', 2],
+    };
+    const expected = Object.prototype.hasOwnProperty.call(forms, node.name) ? forms[node.name] : undefined;
+    if (expected === undefined) {
+      wfError([ED.text('A reactor option with arguments must be written '),
+        ED.code(ED.text('on(event-source)')), ED.text(', '),
+        ED.code(ED.text('to(event-sink)')), ED.text(', or '),
+        ED.code(ED.text('on-to(event-source, event-sink)')), ED.text(', but found one named '),
+        ED.code(ED.text(node.name)), ED.text(' ')], node.l);
+    } else if (node.args.length !== expected[1]) {
+      wfError([ED.text('The reactor option '), ED.code(ED.text(node.name)),
+        ED.text(' must be written '), ED.code(ED.text(expected[0])),
+        ED.text(', but found ' + String(node.args.length) + ' arguments ')], node.l);
+    }
+    return node.args.every((a) => a.visit(this)) && node.value.visit(this);
   }
   sMutableField(node: A.SMutableField): boolean {
     if (reservedNames.has(node.name)) {
@@ -913,9 +939,12 @@ class WellFormedVisitor extends DefaultIterVisitor {
     return true;
   }
   sReactor(node: A.SReactor): boolean {
-    const methodFields = node.fields.filter((f) => A.isSMethodField(f));
+    const eventFields = node.fields.filter((f) => A.isSEventField(f));
+    for (const f of eventFields) { f.visit(this); }
+    const fields = node.fields.filter((f) => !A.isSEventField(f));
+    const methodFields = fields.filter((f) => A.isSMethodField(f));
     const hasField = (name: string): boolean =>
-      node.fields.find((f) => f.name === name) !== undefined;
+      fields.find((f) => f.name === name) !== undefined;
     if (methodFields.length !== 0) {
       wfError([ED.text('A reactor cannot contain method fields ')], methodFields[0].l);
       return true;
@@ -930,7 +959,7 @@ class WellFormedVisitor extends DefaultIterVisitor {
         wfError([ED.text('A reactor can only specify one of on-key and on-raw-key')], node.l);
       }
 
-      for (const f of node.fields) {
+      for (const f of fields) {
         if (!okFields.has(f.name)) {
           wfError([ED.text('Valid options for reactors are '),
             // Canonicalize with sort() so the message is deterministic and
@@ -1041,7 +1070,20 @@ class WellFormedVisitor extends DefaultIterVisitor {
   }
   aRecord(node: A.ARecord): boolean {
     ensureUniqueFields(node.fields.slice().reverse());
-    return true;
+    const kf: any[] = Array.isArray((node as any).keyFields) ? (node as any).keyFields : [];
+    const rt: any = (node as any).rowTail;
+    let ok = node.fields.every((f) => f.visit(this));
+    for (const k of kf) {
+      if (k && k.ann && typeof k.ann.visit === 'function') {
+        ok = k.ann.visit(this) && ok;
+      }
+    }
+    if (rt && rt.kind === 'slush' && rt.ty && typeof rt.ty.visit === 'function') {
+      ok = rt.ty.visit(this) && ok;
+    } else if (rt && rt.kind === 'row-var' && rt.ann && typeof rt.ann.visit === 'function') {
+      ok = rt.ann.visit(this) && ok;
+    }
+    return ok;
   }
 }
 
@@ -1063,6 +1105,9 @@ class TopLevelVisitor extends DefaultIterVisitor {
     return node.ann.visit(wellFormedVisitor);
   }
   sNewtype(node: A.SNewtype): boolean {
+    return true;
+  }
+  sSection(_node: { l: Loc }): boolean {
     return true;
   }
   sTypeLetExpr(node: A.STypeLetExpr): boolean {
@@ -1354,6 +1399,9 @@ class TopLevelVisitor extends DefaultIterVisitor {
   sMutableField(node: A.SMutableField): boolean {
     return wellFormedVisitor.sMutableField(node);
   }
+  sEventField(node: A.SEventField): boolean {
+    return wellFormedVisitor.sEventField(node);
+  }
   sMethodField(node: A.SMethodField): boolean {
     return wellFormedVisitor.sMethodField(node);
   }
@@ -1409,18 +1457,24 @@ class TopLevelVisitor extends DefaultIterVisitor {
 
 const topLevelVisitor = new TopLevelVisitor();
 
-export function checkWellFormed(ast: A.Program): C.CompileResult<A.Program> {
+export function checkWellFormed(
+  ast: A.Program,
+  allowStaticContext: boolean = false,
+  allowShadow: boolean = false
+): C.CompileResult<A.Program> {
   curShared = [];
   errors = [];
   inCheckBlock = false;
-  // errors are accumulated with push (chronological); the Pyret original
-  // prepends and reverses, which yields the same final order.
+  allowShadowBindings = allowShadow;
+  if (!allowStaticContext && ast._use && A.isSConstImport(ast._use.mod) && ast._use.mod.mod === 'static-pyret') {
+    wfError([new ED.Text("Context 'static-pyret' requires Static Pyret mode (--static / -static)")], ast._use.l);
+  }
   const ans = (ast.visit(topLevelVisitor) && (errors.length === 0))
     ? C.ok(ast)
     : C.err(errors.slice());
-  // cleanup
   curShared = [];
   errors = [];
   inCheckBlock = false;
+  allowShadowBindings = false;
   return ans;
 }

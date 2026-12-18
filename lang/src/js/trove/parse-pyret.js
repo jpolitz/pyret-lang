@@ -868,9 +868,28 @@
           }
         },
         'reactor-expr': function(node) {
-          // (REACTOR COLON fields END)
+          // (REACTOR COLON reactor-fields END)
           return RUNTIME.getField(ast, 's-reactor')
             .app(pos(node.pos), tr(node.kids[2]));
+        },
+        'reactor-fields': function(node) {
+          if (node.kids[node.kids.length - 1].name !== "reactor-field") {
+            // (reactor-fields reactor-field (COMMA f1)* COMMA)
+            return makeListComma(node.kids, 0, node.kids.length - 1);
+          } else {
+            // (reactor-fields reactor-field (COMMA f1)*)
+            return makeListComma(node.kids);
+          }
+        },
+        'reactor-field': function(node) {
+          // (reactor-field field) or (reactor-field event-field)
+          return tr(node.kids[0]);
+        },
+        'event-field': function(node) {
+          // (event-field NAME PARENNOSPACE arg (COMMA arg)* RPAREN COLON value)
+          return RUNTIME.getField(ast, "s-event-field")
+            .app(pos(node.pos), symbol(node.kids[0]), makeListComma(node.kids, 2, node.kids.length - 3),
+              tr(node.kids[node.kids.length - 1]));
         },
         'table-expr': function(node) {
           // (TABLE table-headers table-rows end)

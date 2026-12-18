@@ -329,7 +329,15 @@ const opLookup: { [op: string]: string | ((l: Srcloc) => any) } = {
 
 // ---------- the parse-tree -> AST translation ----------
 
-function translate(node: ParseNode, fileName: string): A.Program {
+export type ExtraTranslatorsFactory = (helpers: {
+  tr: (n: ParseNode) => any;
+  pos: (p: TokenPos) => Srcloc;
+  name: (tok: ParseNode) => A.Name;
+  symbol: (tok: ParseNode) => string;
+  string: (tok: ParseNode) => string;
+}) => { [rule: string]: (node: ParseNode) => any };
+
+function translate(node: ParseNode, fileName: string, extraFactory?: ExtraTranslatorsFactory): A.Program {
   // NOTE: This translation could blow the stack for very deep ASTs
   // We might have to rewrite the whole algorithm
   // One possibility is to reuse a stack of {todo: [...], done: [...], doing: fn} nodes
@@ -1067,8 +1075,26 @@ function translate(node: ParseNode, fileName: string): A.Program {
       }
     },
     'reactor-expr': function(node) {
-      // (REACTOR COLON fields END)
+      // (REACTOR COLON reactor-fields END)
       return new A.SReactor(pos(node.pos), tr(node.kids[2]));
+    },
+    'reactor-fields': function(node) {
+      if (node.kids[node.kids.length - 1].name !== 'reactor-field') {
+        // (reactor-fields reactor-field (COMMA f1)* COMMA)
+        return makeListComma(node.kids, 0, node.kids.length - 1);
+      } else {
+        // (reactor-fields reactor-field (COMMA f1)*)
+        return makeListComma(node.kids);
+      }
+    },
+    'reactor-field': function(node) {
+      // (reactor-field field) or (reactor-field event-field)
+      return tr(node.kids[0]);
+    },
+    'event-field': function(node) {
+      // (event-field NAME PARENNOSPACE arg (COMMA arg)* RPAREN COLON value)
+      return new A.SEventField(pos(node.pos), symbol(node.kids[0]), makeListComma(node.kids, 2, node.kids.length - 3),
+        tr(node.kids[node.kids.length - 1]));
     },
     'table-expr': function(node) {
       // (TABLE table-headers table-rows end)
@@ -1633,6 +1659,9 @@ function translate(node: ParseNode, fileName: string): A.Program {
       return tr(node.kids[0]);
     }
   };
+  if (extraFactory !== undefined) {
+    Object.assign(translators, extraFactory({ tr, pos, name, symbol, string }));
+  }
   return tr(node);
 }
 
@@ -1640,11 +1669,26 @@ function translate(node: ParseNode, fileName: string): A.Program {
 
 export type ParseFailure = { exn: PyretParseError; message: string };
 
-function parseDataRaw(data: string, fileName: string): Either<ParseFailure, A.Program> {
+export type AltParse = (toks: any, data: string) => ParseNode | undefined;
+
+export function parseDataWithGrammar(
+  data: string,
+  fileName: string,
+  grammarObj?: any,
+  extraFactory?: ExtraTranslatorsFactory,
+  altParse?: AltParse
+): Either<ParseFailure, A.Program> {
   let message = '';
   try {
     const toks = getTokenizer().Tokenizer;
-    const grammar = getParser().PyretGrammar;
+    if (altParse !== undefined) {
+      const altTree = altParse(toks, data);
+      if (altTree !== undefined) {
+        return right(translate(altTree, fileName, extraFactory));
+      }
+    }
+    const resolvedGrammar = typeof grammarObj === 'function' ? grammarObj() : grammarObj;
+    const grammar = resolvedGrammar ?? getParser().PyretGrammar;
     toks.tokenizeFrom(data);
     const parsed = grammar.parse(toks);
     const countParses = grammar.countAllParses(parsed);
@@ -1671,7 +1715,7 @@ function parseDataRaw(data: string, fileName: string): Either<ParseFailure, A.Pr
     }
     if (countParses === 1) {
       const ast = grammar.constructUniqueParse(parsed);
-      return right(translate(ast, fileName));
+      return right(translate(ast, fileName, extraFactory));
     } else {
       throw new Error('Non-unique parse');
     }
@@ -1682,6 +1726,10 @@ function parseDataRaw(data: string, fileName: string): Either<ParseFailure, A.Pr
       throw e;
     }
   }
+}
+
+function parseDataRaw(data: string, fileName: string): Either<ParseFailure, A.Program> {
+  return parseDataWithGrammar(data, fileName);
 }
 
 // surface-parse: returns the Program or throws the PyretParseError

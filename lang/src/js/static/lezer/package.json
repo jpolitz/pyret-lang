@@ -1,0 +1,10 @@
+{
+  "name": "static-pyret-lezer-parser",
+  "private": true,
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@lezer/common": "1.5.2",
+    "@lezer/generator": "1.8.0",
+    "@lezer/lr": "1.4.10"
+  }
+}

@@ -5883,9 +5883,21 @@ function (Namespace, jsnumslib, codePoint, util, exnStackParser, loader, seedran
       }
     }
 
-    function makeReactor(init, handlersDict) {
+    function makeReactor(init, handlersDict, eventHandlers) {
       if(!thisRuntime.hasParam("makeReactor")) { thisRuntime.ffi.throwMessageException("No reactor constructor provided"); }
-      return thisRuntime.getParam("makeReactor")(init, handlersDict);
+      return thisRuntime.getParam("makeReactor")(init, handlersDict, eventHandlers);
+    }
+    function makeEventHandler(source, handler) {
+      if(!thisRuntime.hasParam("makeEventHandler")) { thisRuntime.ffi.throwMessageException("No event handler constructor provided"); }
+      return thisRuntime.getParam("makeEventHandler")(source, handler);
+    }
+    function makeToHandler(sink, handler) {
+      if(!thisRuntime.hasParam("makeToHandler")) { thisRuntime.ffi.throwMessageException("No event handler constructor provided"); }
+      return thisRuntime.getParam("makeToHandler")(sink, handler);
+    }
+    function makeOnToHandler(source, sink, handler) {
+      if(!thisRuntime.hasParam("makeOnToHandler")) { thisRuntime.ffi.throwMessageException("No event handler constructor provided"); }
+      return thisRuntime.getParam("makeOnToHandler")(source, sink, handler);
     }
     // MUST BE CALLED WHILE ON PYRET STACK
     function toReprArray(vals, reprMethod) {
@@ -6408,6 +6420,9 @@ function (Namespace, jsnumslib, codePoint, util, exnStackParser, loader, seedran
       'within': equalWithin,
 
       'makeReactor': makeReactor,
+      'makeEventHandler': makeEventHandler,
+      'makeToHandler': makeToHandler,
+      'makeOnToHandler': makeOnToHandler,
 
       'raise': raiseJSJS,
 

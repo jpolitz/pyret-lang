@@ -325,10 +325,13 @@ function makeEvents(config) {
     }
   }
 
+  const defaultCtxLine = (typeof window !== "undefined" && window.CPO_COMPILER === "static")
+    ? "use context static-pyret\n\n"
+    : "use context starter2024\n\n";
   const initialState = {
-    editorContents: "use context starter2024\n\n",
+    editorContents: defaultCtxLine,
     interactionsSinceLastRun: [],
-    definitionsAtLastRun: "use context starter2024\n\n",
+    definitionsAtLastRun: defaultCtxLine,
     replContents: ""
   };
 

@@ -61,7 +61,10 @@ async function setDefinitionsRunAndWait(page, code, options) {
 // it here keeps every actual test fast and within the tight per-test waits,
 // deterministically (rather than padding timeouts or retrying).
 async function warmUp(page) {
-  await setDefinitionsConfirmed(page, "check:\n  1 is 1\nend");
+  const warmCode = process.env.PYRET_COMPILER === "static"
+    ? "use context static-pyret\ncheck:\n  1 is 1\nend"
+    : "check:\n  1 is 1\nend";
+  await setDefinitionsConfirmed(page, warmCode);
   await page.eval("window.PA.clearOutput()");
   await page.eval("window.PA.run()");
   await page.waitFor("window.PA.breakDone()", 120000);
@@ -71,7 +74,12 @@ async function warmUp(page) {
 // mirrors util.checkAllTestsPassed -- CONTENT: "Looks shipshape" must be present.
 async function checkAllTestsPassed(page, name, timeout) {
   await page.inject();
-  await page.waitFor("window.PA.testingSummaryPresent()", timeout || 20000);
+  await page.waitFor("window.PA.testingSummaryPresent() || window.PA.compileErrorPresent()", timeout || 20000);
+  if (await page.eval("window.PA.compileErrorPresent()")) {
+    await page.eval("window.PA.removeOutputCodeMirrors()");
+    const text = await page.eval("window.PA.outputText()");
+    assert.fail("expected all tests to pass, but run produced an error:\n" + text);
+  }
   await page.waitFor("window.PA.doneRendering()", 20000);
   const res = await page.eval("window.PA.shipshapeResult()");
   assert.ok(

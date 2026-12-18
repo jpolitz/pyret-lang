@@ -1,0 +1,1826 @@
+import * as A from '../ast';
+import { Loc, dummyLoc } from '../srcloc';
+import { lookupBuiltinType } from './builtins';
+import { StaticCompileError, StaticTypeError } from './errors';
+import {
+  InferContext,
+  addExactDef,
+  freshRUVar,
+  freshSkolemId,
+  freshUVar,
+  makeAdtITy,
+} from './infer-context';
+import { inferExpr } from './infer-expr';
+import {
+  exprCallsListOnlyMethodOnId,
+  exprHasLiteralRowLookupAndNoDynamic,
+  exprUsesAsTableOnId,
+  inferTypeParamKinds,
+} from './infer-prepass';
+import {
+  AdtMeta,
+  DestructOp,
+  EMPTY_ZONK_STACKS,
+  GlobalValRef,
+  ICasesBranch,
+  IExpr,
+  IPolyBinder,
+  IRecordField,
+  IRowTail,
+  ISchema,
+  ISchemaEntry,
+  ITy,
+  LocalEntry,
+  ModuleExports,
+  PendingDef,
+  ScopeEnv,
+  TypeBinding,
+  TypeParamBinding,
+  ZonkStacks,
+  deref,
+  derefKey,
+  iklit,
+  ityArrow,
+  ityBool,
+  ityData,
+  ityMeth,
+  ityOpenRec,
+  ityRawArray,
+  ityRecord,
+  ityRef,
+  ityRow,
+  itySingStr,
+  ityStr,
+  ityTable,
+  ityTop,
+  ityTuple,
+  ityUnion,
+  normalizeISchema,
+  pushBindersToZonkStacks,
+  tyToITy,
+  wrapPolyBindersITy,
+} from './infer-types';
+import {
+  constrainSub,
+  defaultDirectionalAndGeneralize,
+  finalizeBindersAvoids,
+  flushDeferredPolyDots,
+  instantiateScheme,
+  requireKeyApart,
+  unify,
+  wrapIPolyLams,
+  zonkTy,
+} from './infer-unify';
+import {
+  AdtDecl,
+  Expr,
+  RecordFieldTy,
+  Schema,
+  Ty,
+  colKeyLit,
+  tyArrow,
+  tyBool,
+  tyData,
+  tyForall,
+  tyForallKey,
+  tyForallRow,
+  tyMeth,
+  tyMu,
+  tyNum,
+  tyOpenRec,
+  tyRawArray,
+  tyRecord,
+  tyRef,
+  tyRow,
+  tySingStr,
+  tyTable,
+  tyTop,
+  tyTuple,
+  tyUnion,
+  tyVar,
+} from './ir';
+import { isARecordRow, isASingStr } from './parse';
+import {
+  computeAdtVariances,
+  formatSurfaceTy,
+  noSurfaceMeth,
+  substTyList,
+  wrapForall,
+  wrapPolyBinders,
+} from './types';
+
+export function resolveTypeTarget(
+  ann: A.Ann,
+  scope: ScopeEnv
+): TypeBinding | 'Union' | 'Table' | 'OrderedTable' | 'Row' | 'Ref' | 'RawArray' | undefined {
+  if (A.isAName(ann)) {
+    const nm = ann.id.toname();
+    if (scope.typeParams.has(nm)) return undefined;
+    const tb = scope.types.get(nm);
+    if (tb !== undefined) return tb;
+    if (nm === 'Union') return 'Union';
+    if (nm === 'Table') return 'Table';
+    if (nm === 'OrderedTable') return 'OrderedTable';
+    if (nm === 'Row') return 'Row';
+    if (nm === 'Ref') return 'Ref';
+    if (nm === 'RawArray') return 'RawArray';
+    return undefined;
+  }
+  if (A.isADot(ann)) {
+    const mod = scope.modules.get(ann.obj.toname());
+    if (!mod) {
+      throw new StaticTypeError(`Unknown module '${ann.obj.toname()}' in type '${ann.obj.toname()}.${ann.field}'`, ann.l);
+    }
+    const tb = mod.types.get(ann.field);
+    if (!tb) {
+      throw new StaticTypeError(`Module '${ann.obj.toname()}' does not provide type '${ann.field}'`, ann.l);
+    }
+    return tb;
+  }
+  return undefined;
+}
+
+export function resolveSchemaAnn(st: InferContext, 
+  recAnn: A.Ann,
+  ordered: boolean,
+  scope: ScopeEnv,
+  level: number,
+  ctxForPred: readonly LocalEntry[],
+  allowBareAdtWildcards: boolean,
+  loc: Loc
+): ISchema {
+  if (!A.isARecord(recAnn)) {
+    throw new StaticCompileError('type-error', 'Schema type argument must be a record/row specification { ... }', loc);
+  }
+  const entries: ISchemaEntry[] = [];
+  const seenLits = new Set<string>();
+  for (const f of recAnn.fields) {
+    if (seenLits.has(f.name)) {
+      throw new StaticCompileError('duplicate-column', `Duplicate column/field '${f.name}' in schema annotation`, f.l);
+    }
+    seenLits.add(f.name);
+    const fTy = resolveAnn(st, f.ann, scope, level, ctxForPred, false, allowBareAdtWildcards);
+    entries.push({ key: iklit(f.name), ty: fTy });
+  }
+  let tail: IRowTail = { tag: 'closed' };
+  if (isARecordRow(recAnn)) {
+    for (const kf of recAnn.keyFields) {
+      const knm = kf.keyVar.toname();
+      const tp = scope.typeParams.get(knm);
+      if (!tp || tp.kind !== 'key') {
+        throw new StaticCompileError('unbound-key-var', `Unbound or non-key type variable '${knm}' in [${knm}]`, kf.l);
+      }
+      const fTy = resolveAnn(st, kf.ann, scope, level, ctxForPred, false, allowBareAdtWildcards);
+      entries.push({ key: { tag: 'kskolem', id: tp.id, name: tp.name }, ty: fTy });
+    }
+    if (recAnn.rowTail !== undefined) {
+      if (ordered) {
+        throw new StaticCompileError('type-error', 'OrderedTable schema must be closed (cannot have a row tail)', recAnn.l);
+      }
+      if (recAnn.rowTail.kind === 'slush') {
+        const slushTy = recAnn.rowTail.ty
+          ? resolveAnn(st, recAnn.rowTail.ty, scope, level, ctxForPred, false, allowBareAdtWildcards)
+          : ityTop;
+        tail = { tag: 'slush', ty: slushTy };
+      } else {
+        const rAnn = recAnn.rowTail.ann;
+        if (!A.isAName(rAnn) && !A.isATypeVar(rAnn)) {
+          throw new StaticCompileError('type-error', 'Row tail variable after | must be a row type parameter', A.annLoc(rAnn));
+        }
+        const rnm = rAnn.id.toname();
+        const tp = scope.typeParams.get(rnm);
+        if (!tp || tp.kind !== 'row') {
+          throw new StaticCompileError('unbound-row-var', `Unbound or non-row type variable '${rnm}' after |`, rAnn.l);
+        }
+        tail = { tag: 'rskolem', id: tp.id, name: tp.name };
+      }
+    }
+  }
+
+  for (let i = 0; i < entries.length; i++) {
+    for (let j = i + 1; j < entries.length; j++) {
+      requireKeyApart(st, entries[i].key, entries[j].key, recAnn.l);
+    }
+    if (tail.tag === 'rskolem') {
+      st.rowAvoidConstraints.push({ rowId: tail.id, key: entries[i].key, loc: recAnn.l });
+    }
+  }
+
+  return { entries, tail, ordered };
+}
+
+export function resolveTypeParamRef(tp: TypeParamBinding, loc: Loc): ITy {
+  if (tp.kind === 'ty') return { tag: 'skolem', id: tp.id, name: tp.name };
+  if (tp.kind === 'key') return itySingStr({ tag: 'kskolem', id: tp.id, name: tp.name });
+  throw new StaticCompileError(
+    'type-error',
+    `Row variable '${tp.name}' can only appear in a schema tail '| ${tp.name}'`,
+    loc
+  );
+}
+
+export function instantiateTypeAlias(st: InferContext, 
+  tb: Extract<TypeBinding, { kind: 'alias' }>,
+  explicitArgs: readonly ITy[] | undefined,
+  allowWildcards: boolean,
+  level: number,
+  loc: Loc
+): ITy {
+  if (tb.binders.length === 0) {
+    if (explicitArgs && explicitArgs.length > 0) {
+      throw new StaticTypeError(`Type expects 0 type arguments, got ${explicitArgs.length}`, loc);
+    }
+    return tb.body;
+  }
+  if (!explicitArgs) {
+    if (!allowWildcards) {
+      throw new StaticTypeError(`Type expects ${tb.binders.length} type argument(s)`, loc);
+    }
+    return instantiateScheme(st, { binders: tb.binders, bodyTy: tb.body }, level, undefined, loc).ty;
+  }
+  return instantiateScheme(st, { binders: tb.binders, bodyTy: tb.body }, level, explicitArgs, loc).ty;
+}
+
+export function resolveAnn(st: InferContext, 
+  ann: A.Ann,
+  scope: ScopeEnv,
+  level: number,
+  ctxForPred: readonly LocalEntry[],
+  allowBlank: boolean,
+  allowBareAdtWildcards: boolean
+): ITy {
+  if (A.isABlank(ann)) {
+    if (!allowBlank) {
+      throw new StaticTypeError('Unexpected blank annotation in concrete type position', dummyLoc);
+    }
+    return freshUVar(st, level);
+  }
+  if (A.isAAny(ann)) {
+    return ityTop;
+  }
+  const uAnn: unknown = ann;
+  if (isASingStr(uAnn)) {
+    return itySingStr(iklit(uAnn.value));
+  }
+  if (A.isATypeVar(ann)) {
+    const nm = ann.id.toname();
+    const tp = scope.typeParams.get(nm);
+    if (tp !== undefined) return resolveTypeParamRef(tp, ann.l);
+    throw new StaticTypeError(`Unbound type variable '${nm}'`, ann.l);
+  }
+  if (A.isAName(ann)) {
+    const nm = ann.id.toname();
+    const tp = scope.typeParams.get(nm);
+    if (tp !== undefined) return resolveTypeParamRef(tp, ann.l);
+    const tb = scope.types.get(nm);
+    if (tb !== undefined) {
+      if (tb.kind === 'alias') {
+        return instantiateTypeAlias(st, tb, undefined, allowBareAdtWildcards, level, ann.l);
+      }
+      const meta = st.adts[tb.adtId];
+      if (meta.paramIds.length > 0) {
+        if (allowBareAdtWildcards) {
+          return makeAdtITy(st, 
+            tb.adtId,
+            meta.paramIds.map(() => freshUVar(st, level))
+          );
+        }
+        throw new StaticTypeError(`Type '${nm}' expects ${meta.paramIds.length} type argument(s)`, ann.l);
+      }
+      return makeAdtITy(st, tb.adtId, []);
+    }
+    if (nm === 'OrderedTable') {
+      throw new StaticCompileError('type-error', "OrderedTable requires a schema argument 'OrderedTable<{ ... }>'", ann.l);
+    }
+    if (nm === 'Ref' || nm === 'RawArray') {
+      if (allowBareAdtWildcards) {
+        const w = freshUVar(st, level);
+        return nm === 'Ref' ? ityRef(w) : ityRawArray(w);
+      }
+      return nm === 'Ref' ? ityRef(ityTop) : ityRawArray(ityTop);
+    }
+    const builtinTy = lookupBuiltinType(nm, st.contextName);
+    if (builtinTy !== undefined) return tyToITy(builtinTy);
+    throw new StaticTypeError(`Unknown type '${nm}'`, ann.l);
+  }
+  if (A.isADot(ann)) {
+    const tb = resolveTypeTarget(ann, scope);
+    if (
+      !tb ||
+      tb === 'Union' ||
+      tb === 'Table' ||
+      tb === 'OrderedTable' ||
+      tb === 'Row' ||
+      tb === 'Ref' ||
+      tb === 'RawArray'
+    ) {
+      throw new StaticTypeError(`Unknown qualified type '${ann.obj.toname()}.${ann.field}'`, ann.l);
+    }
+    if (tb.kind === 'alias') {
+      return instantiateTypeAlias(st, tb, undefined, allowBareAdtWildcards, level, ann.l);
+    }
+    const meta = st.adts[tb.adtId];
+    if (meta.paramIds.length > 0) {
+      if (allowBareAdtWildcards) {
+        return makeAdtITy(st, 
+          tb.adtId,
+          meta.paramIds.map(() => freshUVar(st, level))
+        );
+      }
+      throw new StaticTypeError(
+        `Type '${ann.obj.toname()}.${ann.field}' expects ${meta.paramIds.length} type argument(s)`,
+        ann.l
+      );
+    }
+    return makeAdtITy(st, tb.adtId, []);
+  }
+  if (A.isAApp(ann)) {
+    const target = resolveTypeTarget(ann.ann, scope);
+    if (target === 'Union') {
+      if (ann.args.length < 2) {
+        throw new StaticTypeError('Union<...> requires at least 2 type arguments', ann.l);
+      }
+      const resolved = ann.args.map((a) =>
+        resolveAnn(st, a, scope, level, ctxForPred, false, allowBareAdtWildcards)
+      );
+      let acc = resolved[0];
+      for (let i = 1; i < resolved.length; i++) {
+        acc = ityUnion(acc, resolved[i]);
+      }
+      return acc;
+    }
+    if (target === 'Table' || target === 'OrderedTable' || target === 'Row') {
+      if (ann.args.length !== 1) {
+        throw new StaticCompileError('type-error', `${target}<...> expects exactly 1 schema argument`, ann.l);
+      }
+      const isOrd = target === 'OrderedTable';
+      const sch = resolveSchemaAnn(st, ann.args[0], isOrd, scope, level, ctxForPred, allowBareAdtWildcards, ann.l);
+      return target === 'Row' ? ityRow(sch) : ityTable(sch);
+    }
+    if (target === 'Ref' || target === 'RawArray') {
+      if (ann.args.length !== 1) {
+        throw new StaticTypeError(`Type '${target}' expects 1 type argument, got ${ann.args.length}`, ann.l);
+      }
+      const elem = resolveAnn(st, ann.args[0], scope, level, ctxForPred, false, allowBareAdtWildcards);
+      return target === 'Ref' ? ityRef(elem) : ityRawArray(elem);
+    }
+    if (target !== undefined) {
+      const resolvedArgs = ann.args.map((a) =>
+        resolveAnn(st, a, scope, level, ctxForPred, false, allowBareAdtWildcards)
+      );
+      if (target.kind === 'alias') {
+        return instantiateTypeAlias(st, target, resolvedArgs, false, level, ann.l);
+      }
+      const meta = st.adts[target.adtId];
+      if (ann.args.length !== meta.paramIds.length) {
+        throw new StaticTypeError(
+          `Type '${meta.name}' expects ${meta.paramIds.length} type argument(s), got ${ann.args.length}`,
+          ann.l
+        );
+      }
+      return makeAdtITy(st, target.adtId, resolvedArgs);
+    }
+    throw new StaticTypeError('Unknown parametric type constructor', ann.l);
+  }
+  if (A.isAArrow(ann)) {
+    return ityArrow(
+      ann.args.map((a) => resolveAnn(st, a, scope, level, ctxForPred, false, allowBareAdtWildcards)),
+      resolveAnn(st, ann.ret, scope, level, ctxForPred, false, allowBareAdtWildcards)
+    );
+  }
+  if (A.isAArrowArgnames(ann)) {
+    return ityArrow(
+      ann.args.map((f) => resolveAnn(st, f.ann, scope, level, ctxForPred, false, allowBareAdtWildcards)),
+      resolveAnn(st, ann.ret, scope, level, ctxForPred, false, allowBareAdtWildcards)
+    );
+  }
+  if (A.isAMethod(ann)) {
+    if (ann.args.length < 1) {
+      throw new StaticTypeError('Method type annotation must include a self type', ann.l);
+    }
+    const resolved = ann.args.map((a) =>
+      resolveAnn(st, a, scope, level, ctxForPred, false, allowBareAdtWildcards)
+    );
+    const ret = resolveAnn(st, ann.ret, scope, level, ctxForPred, false, allowBareAdtWildcards);
+    return ityMeth(resolved[0], resolved.slice(1), ret);
+  }
+  if (A.isATuple(ann)) {
+    return ityTuple(
+      ann.fields.map((f) => resolveAnn(st, f, scope, level, ctxForPred, false, allowBareAdtWildcards))
+    );
+  }
+  if (isARecordRow(ann)) {
+    const sch = resolveSchemaAnn(st, ann, false, scope, level, ctxForPred, allowBareAdtWildcards, ann.l);
+    return ityOpenRec(sch);
+  }
+  if (A.isARecord(ann)) {
+    const seen = new Set<string>();
+    const fields: IRecordField[] = [];
+    for (const f of ann.fields) {
+      if (seen.has(f.name)) {
+        throw new StaticTypeError(`Duplicate field '${f.name}' in record type annotation`, f.l);
+      }
+      seen.add(f.name);
+      fields.push({
+        name: f.name,
+        ty: resolveAnn(st, f.ann, scope, level, ctxForPred, false, allowBareAdtWildcards),
+      });
+    }
+    return ityRecord(fields);
+  }
+  if (A.isAPred(ann)) {
+    const base = resolveAnn(st, ann.ann, scope, level, ctxForPred, allowBlank, allowBareAdtWildcards);
+    const { ty: predTy } = inferExpr(st, ann.exp, ctxForPred, scope, level, ityArrow([base], ityBool));
+    constrainSub(st, predTy, ityArrow([base], ityBool), ann.l);
+    return base;
+  }
+  if (A.isAChecked(ann)) {
+    return resolveAnn(st, ann.residual, scope, level, ctxForPred, allowBlank, allowBareAdtWildcards);
+  }
+  throw new StaticTypeError(`Unsupported type annotation '${(ann as any).$name}'`, A.annLoc(ann));
+}
+
+export function withPolyTypeParams(st: InferContext, 
+  params: readonly A.Name[],
+  scope: ScopeEnv,
+  kinds?: readonly ('ty' | 'key' | 'row')[]
+): { nextScope: ScopeEnv; binders: IPolyBinder[]; paramIds: number[] } {
+  if (params.length === 0) return { nextScope: scope, binders: [], paramIds: [] };
+  const nextMap = new Map(scope.typeParams);
+  const seen = new Set<string>();
+  const binders: IPolyBinder[] = [];
+  const paramIds: number[] = [];
+  for (let i = 0; i < params.length; i++) {
+    const p = params[i];
+    const nm = p.toname();
+    if (seen.has(nm)) {
+      throw new StaticTypeError(`Duplicate type parameter '${nm}'`, (p as any).l ?? dummyLoc);
+    }
+    seen.add(nm);
+    const id = freshSkolemId(st);
+    const knd = kinds ? kinds[i] : 'ty';
+    paramIds.push(id);
+    nextMap.set(nm, { kind: knd, id, name: nm });
+    if (knd === 'ty') binders.push({ kind: 'ty', id, name: nm });
+    else if (knd === 'key') binders.push({ kind: 'key', id, name: nm, avoid: [] });
+    else binders.push({ kind: 'row', id, name: nm, avoid: [] });
+  }
+  return {
+    nextScope: {
+      values: scope.values,
+      types: scope.types,
+      typeParams: nextMap,
+      modules: scope.modules,
+    },
+    binders,
+    paramIds,
+  };
+}
+
+export function withTypeParams(st: InferContext, params: readonly A.Name[], scope: ScopeEnv): { nextScope: ScopeEnv; paramIds: number[] } {
+  const res = withPolyTypeParams(st, params, scope);
+  return { nextScope: res.nextScope, paramIds: res.paramIds };
+}
+
+export function resolvePatternType(st: InferContext, 
+  b: A.Bind,
+  scope: ScopeEnv,
+  level: number,
+  ctx: readonly LocalEntry[],
+  expected?: ITy
+): ITy {
+  if (A.isSBind(b)) {
+    if (A.isABlank(b.ann) && expected !== undefined) {
+      return expected;
+    }
+    const annTy = resolveAnn(st, b.ann, scope, level, ctx, true, true);
+    if (expected !== undefined) {
+      constrainSub(st, expected, annTy, b.l);
+    }
+    return annTy;
+  }
+  const expElems =
+    expected !== undefined && deref(expected).tag === 'tuple' && (deref(expected) as Extract<ITy, { tag: 'tuple' }>).elems.length === b.fields.length
+      ? (deref(expected) as Extract<ITy, { tag: 'tuple' }>).elems
+      : undefined;
+  const elemTys = b.fields.map((fb, idx) =>
+    resolvePatternType(st, fb, scope, level, ctx, expElems ? expElems[idx] : undefined)
+  );
+  const tupTy = ityTuple(elemTys);
+  if (b.asName !== undefined) {
+    if (!A.isSBind(b.asName)) {
+      throw new StaticTypeError('Invalid as-binding in tuple pattern', b.asName.l);
+    }
+    if (!A.isABlank(b.asName.ann)) {
+      const asAnnTy = resolveAnn(st, b.asName.ann, scope, level, ctx, false, true);
+      constrainSub(st, tupTy, asAnnTy, b.asName.l);
+    }
+  }
+  if (expected !== undefined) {
+    constrainSub(st, expected, tupTy, b.l);
+  }
+  return tupTy;
+}
+
+export function planDestructuringFromSlot(
+  b: A.Bind,
+  sourceOffsetFromCtxStart: (addedCount: number) => number,
+  sourceTy: ITy,
+  ops: DestructOp[],
+  frameNames: Map<string, boolean>
+): void {
+  if (A.isSBind(b)) {
+    const nm = A.isSUnderscore(b.id) ? null : b.id.toname();
+    if (nm !== null) {
+      if (frameNames.has(nm) && !b.shadows) {
+        throw new StaticTypeError(`Duplicate binding '${nm}' without shadow`, b.l);
+      }
+      frameNames.set(nm, true);
+    }
+    return;
+  }
+  if (b.asName !== undefined && A.isSBind(b.asName)) {
+    const asNm = A.isSUnderscore(b.asName.id) ? null : b.asName.id.toname();
+    if (asNm !== null) {
+      if (frameNames.has(asNm) && !b.asName.shadows) {
+        throw new StaticTypeError(`Duplicate binding '${asNm}' without shadow`, b.asName.l);
+      }
+      frameNames.set(asNm, true);
+      const curAdded = ops.length;
+      ops.push({
+        slotName: asNm,
+        slotScheme: { binders: [], bodyTy: sourceTy },
+        slotTy: sourceTy,
+        buildVal: () => ({
+          tag: 'ibvar',
+          idx: sourceOffsetFromCtxStart(curAdded),
+          ty: sourceTy,
+          loc: b.asName!.l,
+        }),
+        loc: b.asName.l,
+      });
+    }
+  }
+  const dTup = deref(sourceTy);
+  const elemTys =
+    dTup.tag === 'tuple' && dTup.elems.length === b.fields.length
+      ? dTup.elems
+      : b.fields.map(() => ityTop);
+  for (let i = 0; i < b.fields.length; i++) {
+    const fb = b.fields[i];
+    const elemTy = elemTys[i];
+    if (A.isSBind(fb)) {
+      const nm = A.isSUnderscore(fb.id) ? null : fb.id.toname();
+      if (nm !== null) {
+        if (frameNames.has(nm) && !fb.shadows) {
+          throw new StaticTypeError(`Duplicate binding '${nm}' without shadow`, fb.l);
+        }
+        frameNames.set(nm, true);
+        const curAdded = ops.length;
+        ops.push({
+          slotName: nm,
+          slotScheme: { binders: [], bodyTy: elemTy },
+          slotTy: elemTy,
+          buildVal: () => ({
+            tag: 'ituple_get',
+            tup: { tag: 'ibvar', idx: sourceOffsetFromCtxStart(curAdded), ty: sourceTy, loc: fb.l },
+            tupTy: sourceTy,
+            idx: i,
+            elemTy,
+            loc: fb.l,
+          }),
+          loc: fb.l,
+        });
+      }
+    } else {
+      const curAdded = ops.length;
+      const nestedBaseAdded = curAdded + 1;
+      ops.push({
+        slotName: null,
+        slotScheme: { binders: [], bodyTy: elemTy },
+        slotTy: elemTy,
+        buildVal: () => ({
+          tag: 'ituple_get',
+          tup: { tag: 'ibvar', idx: sourceOffsetFromCtxStart(curAdded), ty: sourceTy, loc: fb.l },
+          tupTy: sourceTy,
+          idx: i,
+          elemTy,
+          loc: fb.l,
+        }),
+        loc: fb.l,
+      });
+      planDestructuringFromSlot(
+        fb,
+        (laterAdded) => laterAdded - nestedBaseAdded,
+        elemTy,
+        ops,
+        frameNames
+      );
+    }
+  }
+}
+
+export function applyDestructOps(
+  baseCtx: readonly LocalEntry[],
+  ops: readonly DestructOp[],
+  inferInner: (innerCtx: readonly LocalEntry[]) => { iexpr: IExpr; ty: ITy }
+): { iexpr: IExpr; ty: ITy } {
+  if (ops.length === 0) return inferInner(baseCtx);
+  let curCtx = baseCtx.map((e) => ({ ...e }));
+  const valIrs: IExpr[] = [];
+  for (const op of ops) {
+    const vIr = op.buildVal(curCtx);
+    valIrs.push(vIr);
+    curCtx = [{ name: op.slotName, scheme: op.slotScheme, shadowedInFrame: false }, ...curCtx];
+  }
+  const { iexpr: bodyIr, ty: bodyTy } = inferInner(curCtx);
+  let acc = bodyIr;
+  for (let i = ops.length - 1; i >= 0; i--) {
+    acc = { tag: 'ilet', ty: ops[i].slotTy, val: valIrs[i], body: acc, loc: ops[i].loc };
+  }
+  return { iexpr: acc, ty: bodyTy };
+}
+
+export function buildCallableParams(st: InferContext, 
+  args: readonly A.Bind[],
+  scope: ScopeEnv,
+  level: number,
+  outerCtx: readonly LocalEntry[],
+  expectedParamTys?: readonly ITy[],
+  bodyAst?: A.Expr
+): {
+  paramTys: ITy[];
+  baseParamEntries: LocalEntry[];
+  destructOps: DestructOp[];
+} {
+  const paramTys: ITy[] = [];
+  const baseParamEntries: LocalEntry[] = [];
+  const destructOps: DestructOp[] = [];
+  const frameNames = new Map<string, boolean>();
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    const exp = expectedParamTys && i < expectedParamTys.length ? expectedParamTys[i] : undefined;
+    let pTy = resolvePatternType(st, arg, scope, level, [...baseParamEntries, ...outerCtx], exp);
+    if (
+      exp === undefined &&
+      bodyAst !== undefined &&
+      A.isSBind(arg) &&
+      !A.isSUnderscore(arg.id) &&
+      A.isAName(arg.ann) &&
+      arg.ann.id.toname() === 'Row' &&
+      !scope.typeParams.has('Row') &&
+      !scope.types.has('Row') &&
+      st.opts?.noPrelude !== true &&
+      exprHasLiteralRowLookupAndNoDynamic(bodyAst, arg.id.toname())
+    ) {
+      pTy = ityRow({ entries: [], tail: freshRUVar(st, level), ordered: false });
+    }
+    if (
+      exp === undefined &&
+      bodyAst !== undefined &&
+      A.isSBind(arg) &&
+      A.isABlank(arg.ann) &&
+      !A.isSUnderscore(arg.id)
+    ) {
+      const paramName = arg.id.toname();
+      if (exprUsesAsTableOnId(bodyAst, paramName)) {
+        unify(st, pTy, ityTable({ entries: [], tail: freshRUVar(st, level), ordered: false }), arg.l);
+        pTy = deref(pTy);
+      } else if (exprCallsListOnlyMethodOnId(bodyAst, paramName)) {
+        for (let ai = 0; ai < st.adts.length; ai++) {
+          if (st.adts[ai].name === 'List' && st.adts[ai].paramIds.length === 1) {
+            unify(st, pTy, makeAdtITy(st, ai, [freshUVar(st, level)]), arg.l);
+            pTy = deref(pTy);
+            break;
+          }
+        }
+      }
+    }
+    paramTys.push(pTy);
+    if (A.isSBind(arg)) {
+      const nm = A.isSUnderscore(arg.id) ? null : arg.id.toname();
+      if (nm !== null) {
+        for (let j = 0; j < baseParamEntries.length; j++) {
+          if (baseParamEntries[j].name === nm && !baseParamEntries[j].shadowedInFrame) {
+            if (!arg.shadows) {
+              throw new StaticTypeError(`Duplicate parameter name '${nm}' without shadow`, arg.l);
+            }
+            baseParamEntries[j].shadowedInFrame = true;
+          }
+        }
+        frameNames.set(nm, true);
+      }
+      baseParamEntries.push({
+        name: nm,
+        scheme: { binders: [], bodyTy: pTy },
+        shadowedInFrame: false,
+      });
+    } else {
+      baseParamEntries.push({
+        name: null,
+        scheme: { binders: [], bodyTy: pTy },
+        shadowedInFrame: false,
+      });
+      const paramSlot = i;
+      planDestructuringFromSlot(
+        arg,
+        (added) => added + paramSlot,
+        pTy,
+        destructOps,
+        frameNames
+      );
+    }
+  }
+  return { paramTys, baseParamEntries, destructOps };
+}
+
+export function ityMentionsBinderIds(
+  t: ITy,
+  tyIds: ReadonlySet<number>,
+  keyIds: ReadonlySet<number>,
+  rowIds: ReadonlySet<number>,
+  seenMu?: Set<number>
+): string | undefined {
+  const d = deref(t);
+  switch (d.tag) {
+    case 'skolem':
+      return tyIds.has(d.id) ? d.name : undefined;
+    case 'uvar':
+      return d.generalizedParamId !== undefined && tyIds.has(d.generalizedParamId) ? `T${d.generalizedParamId}` : undefined;
+    case 'sing_str': {
+      const k = derefKey(d.key);
+      if (k.tag === 'kskolem' && keyIds.has(k.id)) return k.name;
+      if (k.tag === 'kuvar' && k.generalizedParamId !== undefined && keyIds.has(k.generalizedParamId)) return `K${k.generalizedParamId}`;
+      return undefined;
+    }
+    case 'arrow':
+      for (const p of d.params) {
+        const h = ityMentionsBinderIds(p, tyIds, keyIds, rowIds, seenMu);
+        if (h !== undefined) return h;
+      }
+      return ityMentionsBinderIds(d.ret, tyIds, keyIds, rowIds, seenMu);
+    case 'meth': {
+      const hs = ityMentionsBinderIds(d.selfTy, tyIds, keyIds, rowIds, seenMu);
+      if (hs !== undefined) return hs;
+      for (const p of d.params) {
+        const h = ityMentionsBinderIds(p, tyIds, keyIds, rowIds, seenMu);
+        if (h !== undefined) return h;
+      }
+      return ityMentionsBinderIds(d.ret, tyIds, keyIds, rowIds, seenMu);
+    }
+    case 'forall_skolem': {
+      if (!tyIds.has(d.paramId)) return ityMentionsBinderIds(d.body, tyIds, keyIds, rowIds, seenMu);
+      const nextTy = new Set(tyIds);
+      nextTy.delete(d.paramId);
+      return ityMentionsBinderIds(d.body, nextTy, keyIds, rowIds, seenMu);
+    }
+    case 'forall_key_skolem': {
+      if (!keyIds.has(d.paramId)) return ityMentionsBinderIds(d.body, tyIds, keyIds, rowIds, seenMu);
+      const nextKey = new Set(keyIds);
+      nextKey.delete(d.paramId);
+      return ityMentionsBinderIds(d.body, tyIds, nextKey, rowIds, seenMu);
+    }
+    case 'forall_row_skolem': {
+      if (!rowIds.has(d.paramId)) return ityMentionsBinderIds(d.body, tyIds, keyIds, rowIds, seenMu);
+      const nextRow = new Set(rowIds);
+      nextRow.delete(d.paramId);
+      return ityMentionsBinderIds(d.body, tyIds, keyIds, nextRow, seenMu);
+    }
+    case 'forall_db':
+    case 'forall_key_db':
+    case 'forall_row_db':
+    case 'mu_db':
+      return ityMentionsBinderIds(d.body, tyIds, keyIds, rowIds, seenMu);
+    case 'imu_obj': {
+      const s = seenMu ?? new Set<number>();
+      if (s.has(d.paramId)) return undefined;
+      s.add(d.paramId);
+      for (const f of d.fields) {
+        const h = ityMentionsBinderIds(f.ty, tyIds, keyIds, rowIds, s);
+        if (h !== undefined) return h;
+      }
+      return undefined;
+    }
+    case 'tuple':
+      for (const e of d.elems) {
+        const h = ityMentionsBinderIds(e, tyIds, keyIds, rowIds, seenMu);
+        if (h !== undefined) return h;
+      }
+      return undefined;
+    case 'record':
+      for (const f of d.fields) {
+        const h = ityMentionsBinderIds(f.ty, tyIds, keyIds, rowIds, seenMu);
+        if (h !== undefined) return h;
+      }
+      return undefined;
+    case 'open_rec':
+    case 'table':
+    case 'row': {
+      const s = normalizeISchema(d.schema);
+      for (const e of s.entries) {
+        const k = derefKey(e.key);
+        if (k.tag === 'kskolem' && keyIds.has(k.id)) return k.name;
+        if (k.tag === 'kuvar' && k.generalizedParamId !== undefined && keyIds.has(k.generalizedParamId)) return `K${k.generalizedParamId}`;
+        const h = ityMentionsBinderIds(e.ty, tyIds, keyIds, rowIds, seenMu);
+        if (h !== undefined) return h;
+      }
+      if (s.tail.tag === 'slush') return ityMentionsBinderIds(s.tail.ty, tyIds, keyIds, rowIds, seenMu);
+      if (s.tail.tag === 'rskolem' && rowIds.has(s.tail.id)) return s.tail.name;
+      if (s.tail.tag === 'ruvar' && s.tail.generalizedParamId !== undefined && rowIds.has(s.tail.generalizedParamId)) return `R${s.tail.generalizedParamId}`;
+      return undefined;
+    }
+    case 'ref':
+    case 'raw_array':
+      return ityMentionsBinderIds(d.ty, tyIds, keyIds, rowIds, seenMu);
+    case 'data':
+      for (const a of d.args) {
+        const h = ityMentionsBinderIds(a.ty, tyIds, keyIds, rowIds, seenMu);
+        if (h !== undefined) return h;
+      }
+      return undefined;
+    case 'union':
+      return (
+        ityMentionsBinderIds(d.left, tyIds, keyIds, rowIds, seenMu) ??
+        ityMentionsBinderIds(d.right, tyIds, keyIds, rowIds, seenMu)
+      );
+    default:
+      return undefined;
+  }
+}
+
+export function ityMentionsDisallowedSkolem(t: ITy, allowedTyIds: ReadonlySet<number>, seenMu?: Set<number>): string | undefined {
+  const d = deref(t);
+  switch (d.tag) {
+    case 'skolem':
+      return allowedTyIds.has(d.id) ? undefined : d.name;
+    case 'uvar':
+      return d.generalizedParamId !== undefined && !allowedTyIds.has(d.generalizedParamId)
+        ? `T${d.generalizedParamId}`
+        : undefined;
+    case 'sing_str': {
+      const k = derefKey(d.key);
+      if (k.tag === 'kskolem') return k.name;
+      if (k.tag === 'kuvar' && k.generalizedParamId !== undefined) return `K${k.generalizedParamId}`;
+      return undefined;
+    }
+    case 'arrow':
+      for (const p of d.params) {
+        const h = ityMentionsDisallowedSkolem(p, allowedTyIds, seenMu);
+        if (h !== undefined) return h;
+      }
+      return ityMentionsDisallowedSkolem(d.ret, allowedTyIds, seenMu);
+    case 'meth': {
+      const hs = ityMentionsDisallowedSkolem(d.selfTy, allowedTyIds, seenMu);
+      if (hs !== undefined) return hs;
+      for (const p of d.params) {
+        const h = ityMentionsDisallowedSkolem(p, allowedTyIds, seenMu);
+        if (h !== undefined) return h;
+      }
+      return ityMentionsDisallowedSkolem(d.ret, allowedTyIds, seenMu);
+    }
+    case 'forall_skolem': {
+      const nextAllowed = new Set(allowedTyIds);
+      nextAllowed.add(d.paramId);
+      return ityMentionsDisallowedSkolem(d.body, nextAllowed, seenMu);
+    }
+    case 'forall_db':
+    case 'forall_key_db':
+    case 'forall_row_db':
+    case 'mu_db':
+      return ityMentionsDisallowedSkolem(d.body, allowedTyIds, seenMu);
+    case 'forall_key_skolem':
+    case 'forall_row_skolem':
+      return ityMentionsDisallowedSkolem(d.body, allowedTyIds, seenMu);
+    case 'imu_obj': {
+      const s = seenMu ?? new Set<number>();
+      if (s.has(d.paramId)) return undefined;
+      s.add(d.paramId);
+      for (const f of d.fields) {
+        const h = ityMentionsDisallowedSkolem(f.ty, allowedTyIds, s);
+        if (h !== undefined) return h;
+      }
+      return undefined;
+    }
+    case 'tuple':
+      for (const e of d.elems) {
+        const h = ityMentionsDisallowedSkolem(e, allowedTyIds, seenMu);
+        if (h !== undefined) return h;
+      }
+      return undefined;
+    case 'record':
+      for (const f of d.fields) {
+        const h = ityMentionsDisallowedSkolem(f.ty, allowedTyIds, seenMu);
+        if (h !== undefined) return h;
+      }
+      return undefined;
+    case 'open_rec':
+    case 'table':
+    case 'row': {
+      const s = normalizeISchema(d.schema);
+      for (const e of s.entries) {
+        const k = derefKey(e.key);
+        if (k.tag === 'kskolem') return k.name;
+        if (k.tag === 'kuvar' && k.generalizedParamId !== undefined) return `K${k.generalizedParamId}`;
+        const h = ityMentionsDisallowedSkolem(e.ty, allowedTyIds, seenMu);
+        if (h !== undefined) return h;
+      }
+      if (s.tail.tag === 'slush') return ityMentionsDisallowedSkolem(s.tail.ty, allowedTyIds, seenMu);
+      if (s.tail.tag === 'rskolem') return s.tail.name;
+      if (s.tail.tag === 'ruvar' && s.tail.generalizedParamId !== undefined) return `R${s.tail.generalizedParamId}`;
+      return undefined;
+    }
+    case 'ref':
+    case 'raw_array':
+      return ityMentionsDisallowedSkolem(d.ty, allowedTyIds, seenMu);
+    case 'data':
+      for (const a of d.args) {
+        const h = ityMentionsDisallowedSkolem(a.ty, allowedTyIds, seenMu);
+        if (h !== undefined) return h;
+      }
+      return undefined;
+    case 'union':
+      return (
+        ityMentionsDisallowedSkolem(d.left, allowedTyIds, seenMu) ??
+        ityMentionsDisallowedSkolem(d.right, allowedTyIds, seenMu)
+      );
+    default:
+      return undefined;
+  }
+}
+
+export function buildMethodExprAndTy(
+  binders: readonly IPolyBinder[],
+  selfTy: ITy,
+  paramTys: readonly ITy[],
+  bodyIr: IExpr,
+  retTy: ITy,
+  loc: Loc,
+  selfLoc: Loc
+): { methIr: IExpr; methTy: ITy } {
+  if (binders.length === 0) {
+    return {
+      methIr: { tag: 'imeth', selfTy, params: paramTys, body: bodyIr, retTy, loc },
+      methTy: ityMeth(selfTy, paramTys, retTy),
+    };
+  }
+  const tyIds = new Set<number>();
+  const keyIds = new Set<number>();
+  const rowIds = new Set<number>();
+  for (const b of binders) {
+    if (b.kind === 'ty') tyIds.add(b.id);
+    else if (b.kind === 'key') keyIds.add(b.id);
+    else rowIds.add(b.id);
+  }
+  const selfHit = ityMentionsBinderIds(selfTy, tyIds, keyIds, rowIds);
+  if (selfHit !== undefined) {
+    throw new StaticTypeError(
+      `Method 'self' annotation cannot reference method type parameter '${selfHit}'`,
+      selfLoc
+    );
+  }
+  const polyFnTy = wrapPolyBindersITy(binders, ityArrow(paramTys, retTy));
+  const polyFnIr = wrapIPolyLams(binders, { tag: 'ilam', params: paramTys, body: bodyIr, retTy, loc }, loc);
+  return {
+    methIr: { tag: 'imeth', selfTy, params: [], body: polyFnIr, retTy: polyFnTy, loc },
+    methTy: ityMeth(selfTy, [], polyFnTy, true),
+  };
+}
+
+export function elaborateSDataGroup(st: InferContext, 
+  groupDatas: readonly A.SData[],
+  scope: ScopeEnv,
+  level: number,
+  ctx: readonly LocalEntry[],
+  localModuleExports?: ModuleExports,
+  deferredMethodSink?: ((
+    extraValues?: ReadonlyMap<string, GlobalValRef>,
+    skipDirectionalDefault?: boolean
+  ) => readonly ITy[])[]
+): void {
+  const entries = groupDatas.map((stmt) => {
+    if (stmt.mixins.length > 0) {
+      throw new StaticTypeError('data deriving/mixins are not supported in Phase 3', stmt.l);
+    }
+    const adtId = st.adts.length;
+    const { nextScope: adtScope, paramIds: adtParamIds } = withTypeParams(st, 
+      stmt.params,
+      scope.typeParams.size > 0 ? { ...scope, typeParams: new Map() } : scope
+    );
+    const k = adtParamIds.length;
+    const meta: AdtMeta = {
+      adtId,
+      name: stmt.name,
+      paramIds: adtParamIds,
+      variances: new Array(k).fill('bivar'),
+      variants: [],
+      variantFieldITys: [],
+      variantElemITys: [],
+      variantFieldMutable: [],
+      methods: new Map(),
+      isAdtDefIdx: -1,
+      variantCtorDefIdxs: [],
+      variantPredDefIdxs: [],
+    };
+    st.adts.push(meta);
+    scope.types.set(stmt.name, { kind: 'adt', adtId });
+    if (localModuleExports) {
+      localModuleExports.types.set(stmt.name, { kind: 'adt', adtId });
+      localModuleExports.adts.set(stmt.name, adtId);
+    }
+    const isAdtName = A.makeCheckerName(stmt.name);
+    const isAdtIdx = addExactDef(st, 
+      isAdtName,
+      tyArrow([tyTop], tyBool),
+      {
+        tag: 'lam',
+        params: [tyTop],
+        body: { tag: 'is-adt', adtId, expr: { tag: 'bvar', idx: 0, loc: stmt.l }, loc: stmt.l },
+        loc: stmt.l,
+      },
+      [],
+      ityArrow([ityTop], ityBool),
+      stmt.l
+    );
+    meta.isAdtDefIdx = isAdtIdx;
+    const isAdtRef: GlobalValRef = {
+      kind: 'def',
+      defIdx: isAdtIdx,
+      scheme: st.pendingDefs[isAdtIdx].scheme,
+    };
+    scope.values.set(isAdtName, isAdtRef);
+    if (localModuleExports) localModuleExports.values.set(isAdtName, isAdtRef);
+    return {
+      stmt,
+      adtId,
+      adtScope,
+      adtParamIds,
+      k,
+      meta,
+      rawVariantFieldTysForVariance: [] as Ty[],
+      rawVariantElemConcreteTys: [] as Ty[][],
+      blankFieldUVars: [] as Extract<ITy, { tag: 'uvar' }>[],
+    };
+  });
+
+  for (const ent of entries) {
+    const { stmt, adtId, adtScope, adtParamIds, meta, rawVariantFieldTysForVariance, rawVariantElemConcreteTys } = ent;
+    const seenVariants = new Set<string>();
+    for (let vIdx = 0; vIdx < stmt.variants.length; vIdx++) {
+      const v = stmt.variants[vIdx];
+      if (seenVariants.has(v.name)) {
+        throw new StaticTypeError(`Duplicate variant '${v.name}' in data '${stmt.name}'`, v.l);
+      }
+      seenVariants.add(v.name);
+      const isPredName = A.makeCheckerName(v.name);
+      const predIdx = addExactDef(st, 
+        isPredName,
+        tyArrow([tyTop], tyBool),
+        {
+          tag: 'lam',
+          params: [tyTop],
+          body: {
+            tag: 'is-variant',
+            adtId,
+            varIdx: vIdx,
+            expr: { tag: 'bvar', idx: 0, loc: v.l },
+            loc: v.l,
+          },
+          loc: v.l,
+        },
+        [],
+        ityArrow([ityTop], ityBool),
+        v.l
+      );
+      meta.variantPredDefIdxs.push(predIdx);
+      const predRef: GlobalValRef = {
+        kind: 'def',
+        defIdx: predIdx,
+        scheme: st.pendingDefs[predIdx].scheme,
+      };
+      scope.values.set(isPredName, predRef);
+      if (localModuleExports) localModuleExports.values.set(isPredName, predRef);
+    }
+
+    for (let vIdx = 0; vIdx < stmt.variants.length; vIdx++) {
+      const v = stmt.variants[vIdx];
+      if (A.isSSingletonVariant(v)) {
+        meta.variantFieldITys.push([]);
+        meta.variantElemITys.push([]);
+        meta.variantFieldMutable.push([]);
+        rawVariantElemConcreteTys.push([]);
+        meta.variants.push({ name: v.name, isSingleton: true, fields: [] });
+      } else {
+        const seenFields = new Set<string>();
+        const fieldITys: IRecordField[] = [];
+        const elemITys: IRecordField[] = [];
+        const fieldMuts: boolean[] = [];
+        const elemConcretes: Ty[] = [];
+        const fieldConcrete: RecordFieldTy[] = [];
+        for (const m of v.members) {
+          const isMut = A.isSMutable(m.memberType);
+          if (!A.isSBind(m.bind) || A.isSUnderscore(m.bind.id)) {
+            throw new StaticTypeError(`Variant '${v.name}' fields must be named identifiers`, m.l);
+          }
+          const fnm = m.bind.id.toname();
+          if (seenFields.has(fnm)) {
+            throw new StaticTypeError(`Duplicate field '${fnm}' in variant '${v.name}'`, m.l);
+          }
+          seenFields.add(fnm);
+          const hasAnyMethods =
+            stmt.sharedMembers.length > 0 || stmt.variants.some((vv) => vv.withMembers.length > 0);
+          let elemITy: ITy;
+          let isBlankUVar = false;
+          if (A.isABlank(m.bind.ann)) {
+            if (ent.k === 0) {
+              const uv = freshUVar(st, 0);
+              ent.blankFieldUVars.push(uv);
+              st.pendingBlankAdtUVars.push(uv);
+              elemITy = uv;
+              isBlankUVar = true;
+            } else {
+              elemITy = ityTop;
+            }
+          } else {
+            elemITy = resolveAnn(st, m.bind.ann, adtScope, level, ctx, false, false);
+            const badCapture = ityMentionsDisallowedSkolem(elemITy, new Set(adtParamIds));
+            if (badCapture !== undefined) {
+              throw new StaticTypeError(
+                `Data declaration '${stmt.name}' cannot capture outer type parameter '${badCapture}'`,
+                m.l
+              );
+            }
+          }
+          const storedITy = isMut ? ityRef(elemITy) : elemITy;
+          elemITys.push({ name: fnm, ty: elemITy });
+          fieldITys.push({ name: fnm, ty: storedITy });
+          fieldMuts.push(isMut);
+          const elemConcrete = isBlankUVar ? tyTop : zonkTy(elemITy, { ...EMPTY_ZONK_STACKS, ty: adtParamIds });
+          if (!noSurfaceMeth(elemConcrete)) {
+            throw new StaticTypeError('Bare method types cannot appear directly in ADT variant fields', m.l);
+          }
+          const storedConcrete = isMut ? tyRef(elemConcrete) : elemConcrete;
+          elemConcretes.push(elemConcrete);
+          fieldConcrete.push({ name: fnm, ty: storedConcrete });
+          rawVariantFieldTysForVariance.push(storedConcrete);
+        }
+        meta.variantFieldITys.push(fieldITys);
+        meta.variantElemITys.push(elemITys);
+        meta.variantFieldMutable.push(fieldMuts);
+        rawVariantElemConcreteTys.push(elemConcretes);
+        meta.variants.push({ name: v.name, isSingleton: false, fields: fieldConcrete });
+      }
+    }
+  }
+
+  const groupIds = new Set<number>(entries.map((e) => e.adtId));
+  const refreshGroupVariancesInTy = (t: Ty): Ty => {
+    switch (t.tag) {
+      case 'num':
+      case 'str':
+      case 'sing-str':
+      case 'bool':
+      case 'nothing':
+      case 'top':
+      case 'bot':
+      case 'tvar':
+        return t;
+      case 'arrow':
+        return tyArrow(t.params.map(refreshGroupVariancesInTy), refreshGroupVariancesInTy(t.ret));
+      case 'meth':
+        return tyMeth(
+          refreshGroupVariancesInTy(t.selfTy),
+          t.params.map(refreshGroupVariancesInTy),
+          refreshGroupVariancesInTy(t.ret)
+        );
+      case 'forall':
+        return tyForall(refreshGroupVariancesInTy(t.body));
+      case 'forall-key':
+        return tyForallKey(t.avoid, refreshGroupVariancesInTy(t.body));
+      case 'forall-row':
+        return tyForallRow(t.avoid, refreshGroupVariancesInTy(t.body));
+      case 'mu':
+        return tyMu(refreshGroupVariancesInTy(t.body));
+      case 'tuple':
+        return tyTuple(t.elems.map(refreshGroupVariancesInTy));
+      case 'record':
+        return tyRecord(t.fields.map((f) => ({ name: f.name, ty: refreshGroupVariancesInTy(f.ty) })));
+      case 'open-rec':
+        return tyOpenRec(refreshGroupVariancesInSchema(t.schema));
+      case 'table':
+        return tyTable(refreshGroupVariancesInSchema(t.schema));
+      case 'row':
+        return tyRow(refreshGroupVariancesInSchema(t.schema));
+      case 'ref':
+        return tyRef(refreshGroupVariancesInTy(t.ty));
+      case 'raw-array':
+        return tyRawArray(refreshGroupVariancesInTy(t.ty));
+      case 'union':
+        return tyUnion(refreshGroupVariancesInTy(t.left), refreshGroupVariancesInTy(t.right));
+      case 'data':
+        return tyData(
+          t.adtId,
+          t.args.map((a, idx) => ({
+            variance: groupIds.has(t.adtId) ? st.adts[t.adtId].variances[idx] : a.variance,
+            ty: refreshGroupVariancesInTy(a.ty),
+          }))
+        );
+    }
+  };
+  const refreshGroupVariancesInSchema = (s: Schema): Schema => ({
+    entries: s.entries.map((e) => ({ key: e.key, ty: refreshGroupVariancesInTy(e.ty) })),
+    tail: s.tail.tag === 'slush' ? { tag: 'slush', ty: refreshGroupVariancesInTy(s.tail.ty) } : s.tail,
+    ordered: s.ordered,
+  });
+  const refreshGroupVariancesInITy = (t: ITy): ITy => {
+    const d = deref(t);
+    switch (d.tag) {
+      case 'data':
+        return ityData(
+          d.adtId,
+          d.args.map((a, idx) => ({
+            variance: groupIds.has(d.adtId) ? st.adts[d.adtId].variances[idx] : a.variance,
+            ty: refreshGroupVariancesInITy(a.ty),
+          }))
+        );
+      case 'arrow':
+        return ityArrow(d.params.map(refreshGroupVariancesInITy), refreshGroupVariancesInITy(d.ret), d.isPolyMeth);
+      case 'meth':
+        return ityMeth(
+          refreshGroupVariancesInITy(d.selfTy),
+          d.params.map(refreshGroupVariancesInITy),
+          refreshGroupVariancesInITy(d.ret),
+          d.isPolyMeth
+        );
+      case 'forall_skolem':
+        return {
+          tag: 'forall_skolem',
+          paramId: d.paramId,
+          ...(d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {}),
+          body: refreshGroupVariancesInITy(d.body),
+        };
+      case 'forall_db':
+        return { tag: 'forall_db', body: refreshGroupVariancesInITy(d.body) };
+      case 'forall_key_skolem':
+        return {
+          tag: 'forall_key_skolem',
+          paramId: d.paramId,
+          ...(d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {}),
+          avoid: d.avoid,
+          body: refreshGroupVariancesInITy(d.body),
+        };
+      case 'forall_key_db':
+        return { tag: 'forall_key_db', avoid: d.avoid, body: refreshGroupVariancesInITy(d.body) };
+      case 'forall_row_skolem':
+        return {
+          tag: 'forall_row_skolem',
+          paramId: d.paramId,
+          ...(d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {}),
+          avoid: d.avoid,
+          body: refreshGroupVariancesInITy(d.body),
+        };
+      case 'forall_row_db':
+        return { tag: 'forall_row_db', avoid: d.avoid, body: refreshGroupVariancesInITy(d.body) };
+      case 'mu_db':
+        return { tag: 'mu_db', body: refreshGroupVariancesInITy(d.body) };
+      case 'tuple':
+        return ityTuple(d.elems.map(refreshGroupVariancesInITy));
+      case 'record':
+        return ityRecord(d.fields.map((f) => ({ name: f.name, ty: refreshGroupVariancesInITy(f.ty) })));
+      case 'open_rec':
+        return ityOpenRec(refreshGroupVariancesInISchema(d.schema));
+      case 'table':
+        return ityTable(refreshGroupVariancesInISchema(d.schema));
+      case 'row':
+        return ityRow(refreshGroupVariancesInISchema(d.schema));
+      case 'ref':
+        return ityRef(refreshGroupVariancesInITy(d.ty));
+      case 'raw_array':
+        return ityRawArray(refreshGroupVariancesInITy(d.ty));
+      case 'union':
+        return ityUnion(refreshGroupVariancesInITy(d.left), refreshGroupVariancesInITy(d.right));
+      default:
+        return d;
+    }
+  };
+  const refreshGroupVariancesInISchema = (s0: ISchema): ISchema => {
+    const s = normalizeISchema(s0);
+    return {
+      entries: s.entries.map((e) => ({ key: e.key, ty: refreshGroupVariancesInITy(e.ty) })),
+      tail: s.tail.tag === 'slush' ? { tag: 'slush', ty: refreshGroupVariancesInITy(s.tail.ty) } : s.tail,
+      ordered: s.ordered,
+    };
+  };
+
+  for (let pass = 0; pass < entries.length + 1; pass++) {
+    for (const ent of entries) {
+      const knownAdtDecls: AdtDecl[] = st.adts.map((am) => ({
+        name: am.name,
+        variances: am.variances,
+        variants: am.variants,
+      }));
+      const refreshedFields = ent.rawVariantFieldTysForVariance.map(refreshGroupVariancesInTy);
+      ent.meta.variances = computeAdtVariances(ent.adtId, ent.k, refreshedFields, knownAdtDecls);
+    }
+  }
+
+  const methodPhases: ((extraValues?: ReadonlyMap<string, GlobalValRef>) => void)[] = [];
+  const allGroupMethodBodyTys: ITy[] = [];
+
+  for (const ent of entries) {
+    const { stmt, adtId, adtScope, adtParamIds, k, meta, rawVariantElemConcreteTys } = ent;
+    const computedVars = meta.variances;
+    meta.variants = meta.variants.map((vd) => ({
+      name: vd.name,
+      isSingleton: vd.isSingleton,
+      fields: vd.fields.map((f) => ({ name: f.name, ty: refreshGroupVariancesInTy(f.ty) })),
+    }));
+    meta.variantFieldITys = meta.variantFieldITys.map((vfs) =>
+      vfs.map((f) => ({ name: f.name, ty: refreshGroupVariancesInITy(f.ty) }))
+    );
+    meta.variantElemITys = meta.variantElemITys.map((vfs) =>
+      vfs.map((f) => ({ name: f.name, ty: refreshGroupVariancesInITy(f.ty) }))
+    );
+    const updatedVariantElemConcreteTys: Ty[][] = rawVariantElemConcreteTys.map((ec) =>
+      ec.map((t) => refreshGroupVariancesInTy(t))
+    );
+
+    const adtSkolems: ITy[] = adtParamIds.map((pid, idx) => ({
+      tag: 'skolem',
+      id: pid,
+      name: stmt.params[idx].toname(),
+    }));
+    const selfAdtITy = makeAdtITy(st, adtId, adtSkolems);
+
+    const ctorTyArgsInForall = Array.from({ length: k }, (_, i) => tyVar(k - 1 - i));
+    const ctorDataTyInForall = tyData(
+      adtId,
+      computedVars.map((vr, i) => ({ variance: vr, ty: ctorTyArgsInForall[i] }))
+    );
+
+    for (let vIdx = 0; vIdx < stmt.variants.length; vIdx++) {
+      const vd = meta.variants[vIdx];
+      const vAst = stmt.variants[vIdx];
+      let ctorExpr: Expr;
+      let ctorTy: Ty;
+      let ctorBodyITy: ITy;
+
+      if (vd.isSingleton) {
+        let inner: Expr = {
+          tag: 'adt-ctor',
+          adtId,
+          varIdx: vIdx,
+          tyArgs: ctorTyArgsInForall,
+          allocId: 0,
+          args: [],
+          loc: vAst.l,
+        };
+        for (let i = 0; i < k; i++) {
+          inner = { tag: 'ty-lam', body: inner, loc: vAst.l };
+        }
+        ctorExpr = inner;
+        ctorTy = wrapForall(k, ctorDataTyInForall);
+        ctorBodyITy = selfAdtITy;
+      } else {
+        const vfElemITys = meta.variantElemITys[vIdx];
+        const vfMuts = meta.variantFieldMutable[vIdx];
+        const instParamTys = updatedVariantElemConcreteTys[vIdx].map((t) => substTyList(ctorTyArgsInForall, t));
+        const ctorArgs: Expr[] = instParamTys.map((pTy, i) =>
+          vfMuts[i]
+            ? {
+                tag: 'alloc-ref',
+                ty: pTy,
+                init: { tag: 'bvar', idx: i, loc: vAst.l },
+                loc: vAst.l,
+              }
+            : { tag: 'bvar', idx: i, loc: vAst.l }
+        );
+        let inner: Expr = {
+          tag: 'lam',
+          params: instParamTys,
+          body: {
+            tag: 'adt-ctor',
+            adtId,
+            varIdx: vIdx,
+            tyArgs: ctorTyArgsInForall,
+            allocId: undefined,
+            args: ctorArgs,
+            loc: vAst.l,
+          },
+          loc: vAst.l,
+        };
+        for (let i = 0; i < k; i++) {
+          inner = { tag: 'ty-lam', body: inner, loc: vAst.l };
+        }
+        ctorExpr = inner;
+        ctorTy = wrapForall(k, tyArrow(instParamTys, ctorDataTyInForall));
+        ctorBodyITy = ityArrow(vfElemITys.map((f) => f.ty), selfAdtITy);
+      }
+
+      const cIdx = addExactDef(st, vd.name, ctorTy, ctorExpr, adtParamIds, ctorBodyITy, vAst.l);
+      meta.variantCtorDefIdxs.push(cIdx);
+      const cRef: GlobalValRef = {
+        kind: 'def',
+        defIdx: cIdx,
+        scheme: st.pendingDefs[cIdx].scheme,
+      };
+      scope.values.set(vd.name, cRef);
+      if (localModuleExports) localModuleExports.values.set(vd.name, cRef);
+    }
+
+    const allMethodNames: string[] = [];
+    const sharedByName = new Map<string, A.SMethodField>();
+    const withByVariantAndName: Map<string, A.SMethodField>[] = stmt.variants.map(() => new Map());
+
+    for (let vIdx = 0; vIdx < stmt.variants.length; vIdx++) {
+      const v = stmt.variants[vIdx];
+      for (const m of v.withMembers) {
+        if (!A.isSMethodField(m)) {
+          throw new StaticTypeError('Only method members are supported in with: blocks in Phase 3', m.l);
+        }
+        if (m.args.length < 1) {
+          throw new StaticTypeError(`Method '${m.name}' must declare at least a 'self' parameter`, m.l);
+        }
+        if (withByVariantAndName[vIdx].has(m.name)) {
+          throw new StaticTypeError(`Duplicate method '${m.name}' on variant '${v.name}'`, m.l);
+        }
+        withByVariantAndName[vIdx].set(m.name, m);
+        if (!allMethodNames.includes(m.name)) allMethodNames.push(m.name);
+      }
+    }
+    for (const m of stmt.sharedMembers) {
+      if (!A.isSMethodField(m)) {
+        throw new StaticTypeError('Only method members are supported in sharing: blocks in Phase 3', m.l);
+      }
+      if (m.args.length < 1) {
+        throw new StaticTypeError(`Method '${m.name}' must declare at least a 'self' parameter`, m.l);
+      }
+      if (sharedByName.has(m.name)) {
+        throw new StaticTypeError(`Duplicate method '${m.name}' in sharing:`, m.l);
+      }
+      sharedByName.set(m.name, m);
+      if (!allMethodNames.includes(m.name)) allMethodNames.push(m.name);
+    }
+
+    const adtTyBinders: IPolyBinder[] = adtParamIds.map((id) => ({ kind: 'ty' as const, id }));
+
+    const methodBuildSpecs: {
+      mName: string;
+      defIdx: number;
+      methodBinders: IPolyBinder[];
+      canonicalScope: ScopeEnv;
+      paramTys: ITy[];
+      retTy: ITy;
+      repMethod: A.SMethodField;
+    }[] = [];
+
+    for (const mName of allMethodNames) {
+      const rep =
+        sharedByName.get(mName) ??
+        withByVariantAndName.find((mp) => mp.has(mName))!.get(mName)!;
+      const nonSelfBinds = rep.args.slice(1);
+      const mKinds = inferTypeParamKinds(rep.params, [rep.ann], nonSelfBinds, rep.body);
+      const { nextScope: mScope, binders: mBinders } = withPolyTypeParams(st, rep.params, adtScope, mKinds);
+      const paramOnlyTys = nonSelfBinds.map((b) => resolvePatternType(st, b, mScope, level + 1, []));
+      const retTy = A.isABlank(rep.ann)
+        ? freshUVar(st, level + 1)
+        : resolveAnn(st, rep.ann, mScope, level + 1, [], false, true);
+      const fullParamTys = [selfAdtITy, ...paramOnlyTys];
+      const allBinders: IPolyBinder[] = [...adtTyBinders, ...mBinders];
+      const arrowITy = ityArrow(fullParamTys, retTy);
+      const defIdx = st.pendingDefs.length;
+      st.pendingDefs.push({
+        slotKind: 'def',
+        name: `${stmt.name}.${mName}`,
+        binders: allBinders,
+        kind: { tag: 'fun', paramTys: fullParamTys, retTy },
+        scheme: { binders: allBinders, bodyTy: arrowITy },
+        loc: rep.l,
+      });
+      meta.methods.set(mName, {
+        name: mName,
+        defIdx,
+        adtParamIds,
+        methodBinders: mBinders,
+        paramTys: fullParamTys,
+        retTy,
+      });
+      methodBuildSpecs.push({
+        mName,
+        defIdx,
+        methodBinders: mBinders,
+        canonicalScope: mScope,
+        paramTys: fullParamTys,
+        retTy,
+        repMethod: rep,
+      });
+    }
+
+    methodPhases.push((extraValues) => {
+      for (const spec of methodBuildSpecs) {
+        const { mName, defIdx, methodBinders, paramTys, retTy, repMethod } = spec;
+        const hasAnyVariantOverride = withByVariantAndName.some((mp) => mp.has(mName));
+        const sharedImpl = sharedByName.get(mName);
+
+        const inferOneMethodBody = (
+          impl: A.SMethodField,
+          extraInnerFieldCount: number
+        ): IExpr => {
+          if (impl.params.length !== methodBinders.length) {
+            throw new StaticTypeError(
+              `Method '${mName}' type parameter count mismatch across variants`,
+              impl.l
+            );
+          }
+          if (impl.args.length !== paramTys.length) {
+            throw new StaticTypeError(
+              `Method '${mName}' parameter count mismatch across variants`,
+              impl.l
+            );
+          }
+          const implTypeMap = new Map(adtScope.typeParams);
+          for (let i = 0; i < impl.params.length; i++) {
+            implTypeMap.set(impl.params[i].toname(), {
+              kind: methodBinders[i].kind,
+              id: methodBinders[i].id,
+              name: impl.params[i].toname(),
+            });
+          }
+          const implScope: ScopeEnv = {
+            values: (extraValues as Map<string, GlobalValRef> | undefined) ?? scope.values,
+            types: scope.types,
+            typeParams: implTypeMap,
+            modules: scope.modules,
+          };
+
+          const dummyVariantEntries: LocalEntry[] = Array.from(
+            { length: extraInnerFieldCount },
+            () => ({ name: null, scheme: { binders: [], bodyTy: ityTop }, shadowedInFrame: false })
+          );
+          const lamEntries: LocalEntry[] = [];
+          const destructOps: DestructOp[] = [];
+          const frameNames = new Map<string, boolean>();
+
+          for (let i = 0; i < impl.args.length; i++) {
+            const b = impl.args[i];
+            const expectedPTy = paramTys[i];
+            const resolvedPTy = resolvePatternType(st, b, implScope, level + 1, [], expectedPTy);
+            constrainSub(st, expectedPTy, resolvedPTy, b.l);
+            if (A.isSBind(b)) {
+              const nm = A.isSUnderscore(b.id) ? null : b.id.toname();
+              if (nm !== null) {
+                for (let j = 0; j < lamEntries.length; j++) {
+                  if (lamEntries[j].name === nm && !lamEntries[j].shadowedInFrame) {
+                    if (!b.shadows) {
+                      throw new StaticTypeError(`Duplicate parameter '${nm}' without shadow`, b.l);
+                    }
+                    lamEntries[j].shadowedInFrame = true;
+                  }
+                }
+                frameNames.set(nm, true);
+              }
+              lamEntries.push({
+                name: nm,
+                scheme: { binders: [], bodyTy: expectedPTy },
+                shadowedInFrame: false,
+              });
+            } else {
+              lamEntries.push({
+                name: null,
+                scheme: { binders: [], bodyTy: expectedPTy },
+                shadowedInFrame: false,
+              });
+              const slotIdx = extraInnerFieldCount + i;
+              planDestructuringFromSlot(
+                b,
+                (added) => added + slotIdx,
+                expectedPTy,
+                destructOps,
+                frameNames
+              );
+            }
+          }
+
+          const baseCtx = [...dummyVariantEntries, ...lamEntries];
+          if (!A.isABlank(impl.ann)) {
+            const implRet = resolveAnn(st, impl.ann, implScope, level + 1, baseCtx, false, true);
+            constrainSub(st, implRet, retTy, impl.l);
+          }
+          const { iexpr: bIr, ty: bTy } = applyDestructOps(baseCtx, destructOps, (innerCtx) =>
+            inferExpr(st, impl.body, innerCtx, implScope, level + 1, retTy)
+          );
+          constrainSub(st, bTy, retTy, impl.l);
+          return bIr;
+        };
+
+        let finalBodyIr: IExpr;
+        if (!hasAnyVariantOverride && sharedImpl !== undefined) {
+          finalBodyIr = inferOneMethodBody(sharedImpl, 0);
+        } else {
+          const branches: ICasesBranch[] = [];
+          for (let vIdx = 0; vIdx < stmt.variants.length; vIdx++) {
+            const vImpl = withByVariantAndName[vIdx].get(mName);
+            if (vImpl !== undefined) {
+              const fCount = meta.variants[vIdx].fields.length;
+              branches.push({
+                varIdx: vIdx,
+                body: inferOneMethodBody(vImpl, fCount),
+              });
+            }
+          }
+          const allCovered = branches.length === stmt.variants.length;
+          let elseBr: IExpr | undefined = undefined;
+          if (!allCovered) {
+            if (sharedImpl !== undefined) {
+              elseBr = inferOneMethodBody(sharedImpl, 0);
+            } else {
+              const msg = `method '${mName}' not found`;
+              elseBr = {
+                tag: 'iraise',
+                expr: {
+                  tag: 'iascribe',
+                  expr: {
+                    tag: 'ilit',
+                    lit: { tag: 'str', val: msg },
+                    ty: tySingStr(colKeyLit(msg)),
+                    loc: repMethod.l,
+                  },
+                  targetTy: ityStr,
+                  loc: repMethod.l,
+                },
+                loc: repMethod.l,
+              };
+            }
+          }
+          finalBodyIr = {
+            tag: 'icases',
+            adtId,
+            tyArgs: adtSkolems,
+            scrutExpectedTy: selfAdtITy,
+            retTy,
+            scrut: { tag: 'ibvar', idx: 0, ty: selfAdtITy, loc: repMethod.l },
+            branches,
+            elseBranch: elseBr,
+            loc: repMethod.l,
+          };
+        }
+
+        const finalizedMethodBinders = finalizeBindersAvoids(st, methodBinders);
+        const finalizedAllBinders: IPolyBinder[] = [...adtTyBinders, ...finalizedMethodBinders];
+        const def = st.pendingDefs[defIdx] as PendingDef;
+        def.binders = finalizedAllBinders;
+        def.scheme = { binders: finalizedAllBinders, bodyTy: def.scheme.bodyTy };
+        meta.methods.set(mName, {
+          name: mName,
+          defIdx,
+          adtParamIds,
+          methodBinders: finalizedMethodBinders,
+          paramTys,
+          retTy,
+        });
+        if (def.kind.tag === 'fun') {
+          def.kind.body = finalBodyIr;
+        }
+        allGroupMethodBodyTys.push(def.scheme.bodyTy);
+      }
+    });
+  }
+
+  const runMethodsAndHooks = (
+    extraValues?: ReadonlyMap<string, GlobalValRef>,
+    skipDirectionalDefault: boolean = false
+  ): readonly ITy[] => {
+    st.funOrMethodNesting++;
+    try {
+      for (const runMethods of methodPhases) {
+        runMethods(extraValues);
+      }
+      flushDeferredPolyDots(st, false);
+      if (!skipDirectionalDefault && allGroupMethodBodyTys.length > 0) {
+        defaultDirectionalAndGeneralize(st, allGroupMethodBodyTys, level, [], false);
+      }
+    } finally {
+      st.funOrMethodNesting--;
+    }
+
+    for (const ent of entries) {
+      if (ent.blankFieldUVars.length === 0) continue;
+      st.pendingBlankAdtFinalizers.push(() => {
+        for (const uv of ent.blankFieldUVars) {
+          if (deref(uv).tag === 'uvar') {
+            unify(st, uv, ityTop, ent.stmt.l);
+          }
+        }
+        const { stmt, adtId, meta } = ent;
+        const ctorDataTy = tyData(adtId, []);
+        for (let vIdx = 0; vIdx < stmt.variants.length; vIdx++) {
+          const vd = meta.variants[vIdx];
+          if (vd.isSingleton) continue;
+          const vAst = stmt.variants[vIdx];
+          const vfElemITys = meta.variantElemITys[vIdx];
+          const vfMuts = meta.variantFieldMutable[vIdx];
+          for (const f of vfElemITys) {
+            const badCapture = ityMentionsDisallowedSkolem(f.ty, new Set());
+            if (badCapture !== undefined) {
+              throw new StaticTypeError(
+                `Local data declaration '${stmt.name}' cannot capture outer type parameter '${badCapture}'`,
+                vAst.l
+              );
+            }
+          }
+          const instParamTys = vfElemITys.map((f) => zonkTy(f.ty, EMPTY_ZONK_STACKS));
+          for (const pTy of instParamTys) {
+            if (!noSurfaceMeth(pTy)) {
+              throw new StaticTypeError('Bare method types cannot appear directly in ADT variant fields', vAst.l);
+            }
+          }
+          meta.variants[vIdx] = {
+            ...vd,
+            fields: instParamTys.map((pTy, i) => ({
+              name: vfElemITys[i].name,
+              ty: vfMuts[i] ? tyRef(pTy) : pTy,
+            })),
+          };
+          const ctorArgs: Expr[] = instParamTys.map((pTy, i) =>
+            vfMuts[i]
+              ? {
+                  tag: 'alloc-ref',
+                  ty: pTy,
+                  init: { tag: 'bvar', idx: i, loc: vAst.l },
+                  loc: vAst.l,
+                }
+              : { tag: 'bvar', idx: i, loc: vAst.l }
+          );
+          const cIdx = meta.variantCtorDefIdxs[vIdx];
+          const cSlot = st.pendingDefs[cIdx] as PendingDef;
+          const newCtorTy = tyArrow(instParamTys, ctorDataTy);
+          cSlot.closedTy = newCtorTy;
+          cSlot.kind = {
+            tag: 'exact-ir',
+            ty: newCtorTy,
+            body: {
+              tag: 'lam',
+              params: instParamTys,
+              body: {
+                tag: 'adt-ctor',
+                adtId,
+                varIdx: vIdx,
+                tyArgs: [],
+                allocId: undefined,
+                args: ctorArgs,
+                loc: vAst.l,
+              },
+              loc: vAst.l,
+            },
+          };
+        }
+      });
+    }
+
+    return allGroupMethodBodyTys;
+  };
+
+  if (deferredMethodSink !== undefined) {
+    deferredMethodSink.push(runMethodsAndHooks);
+  } else {
+    runMethodsAndHooks();
+  }
+}
+
+export function describeTypeBinding(st: InferContext, label: string, tb: TypeBinding | undefined): string {
+  if (!tb) return `type ${label}`;
+  if (tb.kind === 'alias') {
+    const { cBinders, innerStacks } = pushBindersToZonkStacks(tb.binders, EMPTY_ZONK_STACKS);
+    const zTy = wrapPolyBinders(cBinders, zonkTy(tb.body, innerStacks));
+    const fmtStr = formatSurfaceTy(zTy, st.adts, { multiline: true, maxWidth: 72 });
+    return `type ${label} = ${fmtStr}`;
+  }
+  const meta = st.adts[tb.adtId];
+  if (!meta) return `type ${label}`;
+  const arity = Math.max(meta.paramIds.length, meta.variances.length);
+  const adtStacks: ZonkStacks = {
+    ty: [...meta.paramIds].reverse(),
+    key: [],
+    row: [],
+    keyAvoids: [],
+    rowAvoids: [],
+  };
+  const formatWithParamHeader = (innerTy: Ty): string => {
+    const wrapped = wrapForall(arity, innerTy);
+    const full = formatSurfaceTy(wrapped, st.adts);
+    const closeIdx = arity > 0 ? full.indexOf('>') : -1;
+    return closeIdx >= 0 ? full.slice(closeIdx + 1) : full;
+  };
+  const sampleHdr = arity > 0 ? formatSurfaceTy(wrapForall(arity, tyNum), st.adts).slice(0, -'Number'.length) : '';
+  const vStrs = meta.variants.map((v, vi) => {
+    const vfs = meta.variantFieldITys[vi] ?? [];
+    if (v.isSingleton || vfs.length === 0) return v.name;
+    const fParts = vfs.map((vf, fi) => {
+      const fTy: Ty = v.fields && v.fields[fi] !== undefined
+        ? v.fields[fi].ty
+        : zonkTy(vf.ty, adtStacks);
+      return `${vf.name} :: ${formatWithParamHeader(fTy)}`;
+    });
+    return `${v.name}(${fParts.join(', ')})`;
+  });
+  return `data ${meta.name}${sampleHdr}: ${vStrs.join(' | ')}`;
+}
