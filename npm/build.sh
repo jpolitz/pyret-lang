@@ -23,4 +23,4 @@ cp -r ../lang/src/js/trove ../lang/src/js/base ../lang/src/js/static pyret-lang/
 cp ../lang/src/scripts/standalone-configA.json pyret-lang/src/scripts/
 cp ../lang/src/scripts/precompile-static-trove.js pyret-lang/src/scripts/
 cp -r ../lang/lib/jglr pyret-lang/lib/
-node pyret-lang/src/scripts/precompile-static-trove.js pyret-lang/precompiled-trove
+NODE_PATH="$(cd ../lang/node_modules && pwd)" node pyret-lang/src/scripts/precompile-static-trove.js pyret-lang/precompiled-trove
