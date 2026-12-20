@@ -1,27 +1,11 @@
 provide from _Prel:
-  * hiding (
-    set,
-    index,
-    left,
-    right,
-    is-left,
-    is-right,
-    is-Either,
-    _list-eq3,
-    _raw-array-to-list-lit,
-    _rng-seeded,
-    _rng-state,
-    _raw-arr-kvs-to-list,
-    _raw-arr-rows-to-list,
-    _raw-arr-cols-to-list,
-    _global-str-find
-  ),
-  type * hiding (Either),
+  * hiding (set),
+  type *,
   data List,
   data Option
 end
 provide from _Lists:
-  set
+  * hiding (index, _raw-array-to-list-lit)
 end
 provide from _Img:
   above,

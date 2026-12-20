@@ -45,6 +45,7 @@ const accepts = [
   [
     'run-task-catches-user-and-div-errors',
     [
+      'include either',
       'block:',
       '  r1 = run-task(lam(): 100 + 23 end)',
       '  r2 = run-task(lam(): raise("boom-payload") end)',

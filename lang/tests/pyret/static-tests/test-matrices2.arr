@@ -7,11 +7,11 @@ fun make-random-matrix(rows :: Number, cols :: Number, low :: Number, high :: Nu
 end
 
 random-matrix = {
-  make: lam(lst :: List<Number>) -> Matrix:
-    len = lst.length()
-    if len == 2: make-random-matrix(lst.get(0), lst.get(1), 0, 100)
-    else if len == 3: make-random-matrix(lst.get(0), lst.get(1), 0, lst.get(2))
-    else if len == 4: make-random-matrix(lst.get(0), lst.get(1), lst.get(2), lst.get(3))
+  make: lam(arr :: RawArray<Number>) -> Matrix:
+    len = raw-array-length(arr)
+    if len == 2: make-random-matrix(raw-array-get(arr, 0), raw-array-get(arr, 1), 0, 100)
+    else if len == 3: make-random-matrix(raw-array-get(arr, 0), raw-array-get(arr, 1), 0, raw-array-get(arr, 2))
+    else if len == 4: make-random-matrix(raw-array-get(arr, 0), raw-array-get(arr, 1), raw-array-get(arr, 2), raw-array-get(arr, 3))
     else: raise("Invalid matrix-config size")
     end
   end,

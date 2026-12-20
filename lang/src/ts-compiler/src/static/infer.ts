@@ -154,9 +154,9 @@ function inferProgramWithSessionAttempt(
     for (const [k, a] of priorRepl.adts) rootAdts.set(k, a);
     for (const [k, m] of priorRepl.modules) rootScope.modules.set(k, m as ModuleExports);
   } else if (st.customContextImport !== undefined) {
-    populateDefaultContextScope(st, rootScope, st.customContextImport, st.program.l);
+    st.contextName = populateDefaultContextScope(st, rootScope, st.customContextImport, st.program.l);
   } else {
-    populateDefaultContextScope(st, rootScope, st.program._use?.mod, st.program.l);
+    st.contextName = populateDefaultContextScope(st, rootScope, st.program._use?.mod, st.program.l);
   }
   precompileImportDeps(st, st.program.imports, st.program.l);
   const mainHasChecks = scanAndWarmAstPredeps(st, st.program, st.currentModuleRunChecks, st.program.l);
@@ -247,7 +247,7 @@ function inferProgramWithSessionAttempt(
     rootValOrigins = new Map(priorRepl.valOrigins);
     rootModOrigins = new Map(priorRepl.modOrigins);
   } else {
-    const seeded = seedContextOrigins(st, rootScope, st.contextName, st.isEssentials2020);
+    const seeded = seedContextOrigins(st, rootScope, st.contextName);
     rootValOrigins = seeded.valOrigins;
     rootModOrigins = seeded.modOrigins;
   }
@@ -429,6 +429,7 @@ function inferProgramWithSessionAttempt(
     replDefinedFunctions = [];
     replDefinedBindingTypes = new Map();
     for (const [bName, vRef] of turnExports.values) {
+      if (vRef.kind === 'internal-prim') continue;
       if (bName.startsWith('$') || bName.startsWith('__')) continue;
       if (adtHelperDefs.has(vRef.defIdx)) continue;
       const localSlotIdx = vRef.defIdx - leafBaseDefs;

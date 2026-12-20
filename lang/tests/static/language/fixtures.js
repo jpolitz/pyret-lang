@@ -1,6 +1,7 @@
 const B2T2_PRELUDE = [
   'import tables as TS',
   'import math as M',
+  'import distinct from lists',
   'students = table: name, age, fav-color',
   '  row: "Bob", 12, "blue"',
   '  row: "Alice", 17, "green"',

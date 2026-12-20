@@ -1,6 +1,6 @@
 import * as A from '../ast';
 import { Loc } from '../srcloc';
-import { BuiltinEntry, lookupBuiltin } from './builtins';
+import { BuiltinEntry, lookupBuiltin, lookupBuiltinPrim } from './builtins';
 import { StaticCompileError, StaticTypeError } from './errors';
 import { enforceProgramWellFormed } from './infer-prepass';
 import {
@@ -40,7 +40,6 @@ export class InferContext {
   readonly session: StaticModuleSession;
   contextName: string | undefined;
   customContextImport: A.ImportType | undefined;
-  isEssentials2020: boolean;
   readonly allUVars: UVarNode[];
   readonly allKUVars: KUVarNode[];
   readonly allRUVars: RUVarNode[];
@@ -128,7 +127,6 @@ export class InferContext {
     }
     this.contextName = this.opts?.replTurn?.priorScope?.contextName;
     this.customContextImport = undefined;
-    this.isEssentials2020 = false;
     if (this.program._use !== undefined) {
       const u = this.program._use;
       const kind = u.n.toname();
@@ -145,10 +143,7 @@ export class InferContext {
             modName === 'global' ||
             modName === 'empty-context')
         ) {
-          this.isEssentials2020 = modName === 'essentials2020';
           this.contextName = modName === 'essentials2020' || modName === 'essentials2021' ? 'starter2024' : modName;
-        } else if (kind === 'context' && modName === 'empty-context') {
-          this.contextName = 'empty-context';
         } else if (kind === 'context' && isStaticTroveModule(modName)) {
           this.contextName = modName;
           this.customContextImport = u.mod;
@@ -416,6 +411,9 @@ export function isUnshadowedBuiltin(st: InferContext, name: string, ctx: readonl
   if (lookupLocal(name, ctx) !== undefined) return undefined;
   const gRef = scope.values.get(name);
   if (gRef !== undefined) {
+    if (gRef.kind === 'internal-prim') {
+      return lookupBuiltinPrim(gRef.primName);
+    }
     if (gRef.kind === 'val' && gRef.builtinName !== undefined) {
       return lookupBuiltin(gRef.builtinName, 'global');
     }

@@ -364,14 +364,44 @@ fun each-key-now<V>(f :: (String -> Nothing), d :: MutableStringDict<V>) -> Noth
   d.each-key-now(f)
 end
 
+fun _raw-alt-to-pairs(arr :: RawArray<Any>) -> L.List<{String; Any}> block:
+  len = raw-array-length(arr)
+  when num-modulo(len, 2) <> 0:
+    raise(string-append("Expected an even number of arguments to constructor for dictionaries, got ", num-to-string(len)))
+  end
+  fun loop(i :: Number, acc :: L.List<{String; Any}>) -> L.List<{String; Any}>:
+    if i < 0:
+      acc
+    else:
+      k-raw = raw-array-get(arr, i)
+      if is-string(k-raw):
+        loop(i - 2, L.link({to-string(k-raw); raw-array-get(arr, i + 1)}, acc))
+      else:
+        raise(string-append("Dictionary key must be a String, got ", to-repr(k-raw)))
+      end
+    end
+  end
+  loop(len - 2, L.empty)
+end
+
 string-dict = {
-  make: lam<V>(pairs :: L.List<{String; V}>) -> StringDict<V>: _make-sd-from-pairs-fmt(pairs, false) end,
+  make: lam(arr :: RawArray<Any>) -> StringDict<Any>: _make-sd-from-pairs-fmt(_raw-alt-to-pairs(arr), false) end,
   make-raw: lam<V>(pairs :: RawArray<{String; V}>) -> StringDict<V>: _make-sd-from-raw-fmt(pairs, false) end,
-  make0: lam<V>() -> StringDict<V>: _make-empty-sd-fmt(false) end
+  make0: lam<V>() -> StringDict<V>: _make-empty-sd-fmt(false) end,
+  make1: lam(_a :: Any) -> Bot: raise("Expected an even number of arguments to constructor for immutable dictionaries, got 1") end,
+  make2: lam<V>(k1 :: String, v1 :: V) -> StringDict<V>: _make-sd-from-raw-fmt([raw-array: {k1; v1}], false) end,
+  make3: lam(_a :: Any, _b :: Any, _c :: Any) -> Bot: raise("Expected an even number of arguments to constructor for immutable dictionaries, got 3") end,
+  make4: lam<V>(k1 :: String, v1 :: V, k2 :: String, v2 :: V) -> StringDict<V>: _make-sd-from-raw-fmt([raw-array: {k1; v1}, {k2; v2}], false) end,
+  make5: lam(_a :: Any, _b :: Any, _c :: Any, _d :: Any, _e :: Any) -> Bot: raise("Expected an even number of arguments to constructor for immutable dictionaries, got 5") end
 }
 
 mutable-string-dict = {
-  make: lam<V>(pairs :: L.List<{String; V}>) -> MutableStringDict<V>: _make-msd-from-pairs-fmt(pairs, false) end,
+  make: lam(arr :: RawArray<Any>) -> MutableStringDict<Any>: _make-msd-from-pairs-fmt(_raw-alt-to-pairs(arr), false) end,
   make-raw: lam<V>(pairs :: RawArray<{String; V}>) -> MutableStringDict<V>: _make-msd-from-raw-fmt(pairs, false) end,
-  make0: lam<V>() -> MutableStringDict<V>: _make-empty-msd-fmt(false) end
+  make0: lam<V>() -> MutableStringDict<V>: _make-empty-msd-fmt(false) end,
+  make1: lam(_a :: Any) -> Bot: raise("Expected an even number of arguments to constructor for mutable dictionaries, got 1") end,
+  make2: lam<V>(k1 :: String, v1 :: V) -> MutableStringDict<V>: _make-msd-from-raw-fmt([raw-array: {k1; v1}], false) end,
+  make3: lam(_a :: Any, _b :: Any, _c :: Any) -> Bot: raise("Expected an even number of arguments to constructor for mutable dictionaries, got 3") end,
+  make4: lam<V>(k1 :: String, v1 :: V, k2 :: String, v2 :: V) -> MutableStringDict<V>: _make-msd-from-raw-fmt([raw-array: {k1; v1}, {k2; v2}], false) end,
+  make5: lam(_a :: Any, _b :: Any, _c :: Any, _d :: Any, _e :: Any) -> Bot: raise("Expected an even number of arguments to constructor for mutable dictionaries, got 5") end
 }

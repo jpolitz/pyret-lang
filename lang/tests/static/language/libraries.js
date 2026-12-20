@@ -29,7 +29,7 @@ const accepts = [
   ],
   [
     'matrices-stdlib-suite',
-    'import matrices as MTX\nblock:\n  a = MTX.lists-to-matrix([list: [list: 2, 1], [list: 5, 3]])\n  inv = MTX.mtx-inverse(a)\n  prod = MTX.mtx-mult(a, inv)\n  b = MTX.col-matrix([list: 4, 11])\n  sol = MTX.mtx-solve(a, b)\n  v1 = MTX.vector([list: 1, 0, 0])\n  v2 = MTX.vector([list: 0, 1, 0])\n  v3 = MTX.vec-cross(v1, v2)\n  tbl = table: c1, c2\n    row: 1, 2\n    row: 3, 4\n  end\n  tm = MTX.table-to-matrix(tbl)\n  {MTX.mtx-determinant(a); prod == MTX.identity-matrix(2); MTX.mtx-get(sol, 0, 0); MTX.mtx-get(sol, 1, 0); MTX.vec-get(v3, 2); MTX.mtx-trace(tm)}\nend',
+    'import matrices as MTX\nblock:\n  a = MTX.lists-to-matrix([list: [list: 2, 1], [list: 5, 3]])\n  inv = MTX.mtx-inverse(a)\n  prod = MTX.mtx-mult(a, inv)\n  b = [MTX.col-matrix: 4, 11]\n  sol = MTX.mtx-solve(a, b)\n  v1 = [MTX.vector: 1, 0, 0]\n  v2 = [MTX.vector3d: 0, 1, 0]\n  v3 = MTX.vec-cross(v1, v2)\n  tbl = table: c1, c2\n    row: 1, 2\n    row: 3, 4\n  end\n  tm = MTX.table-to-matrix(tbl)\n  {MTX.mtx-determinant(a); prod == MTX.identity-matrix(2); MTX.mtx-get(sol, 0, 0); MTX.mtx-get(sol, 1, 0); MTX.vec-get(v3, 2); MTX.mtx-trace(tm)}\nend',
   ],
   [
     'load-table-custom-sanitizers',

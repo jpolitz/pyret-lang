@@ -1476,6 +1476,8 @@ async function testTrimmedEmptyContextAndContextExports(wasm) {
     'use context essentials2020\ne\n',
     'use context starter2024\nhas-field({ x: 1 }, "x")\n',
     'use context starter2024\nprim-time-now()\n',
+    'use context empty-context\ninclude empty-context\nnum-sqrt(16)\n',
+    'use context builtin-prims\n1\n',
   ]) {
     assert.throws(() => SP.compileStatic(badSrc), `Expected rejection for:\n${badSrc}`);
   }

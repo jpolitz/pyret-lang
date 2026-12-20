@@ -299,7 +299,7 @@ export function resolveAnn(st: InferContext,
       }
       return nm === 'Ref' ? ityRef(ityTop) : ityRawArray(ityTop);
     }
-    const builtinTy = lookupBuiltinType(nm, st.contextName);
+    const builtinTy = lookupBuiltinType(nm);
     if (builtinTy !== undefined) return tyToITy(builtinTy);
     throw new StaticTypeError(`Unknown type '${nm}'`, ann.l);
   }
@@ -335,7 +335,34 @@ export function resolveAnn(st: InferContext,
     return makeAdtITy(st, tb.adtId, []);
   }
   if (A.isAApp(ann)) {
-    const target = resolveTypeTarget(ann.ann, scope);
+    let target = resolveTypeTarget(ann.ann, scope);
+    const targetBaseName = A.isAName(ann.ann)
+      ? ann.ann.id.toname()
+      : A.isADot(ann.ann)
+        ? ann.ann.field
+        : undefined;
+    if (
+      target !== undefined &&
+      typeof target === 'object' &&
+      target.kind === 'alias' &&
+      target.binders.length === 0
+    ) {
+      if (
+        targetBaseName === 'Table' &&
+        target.body.tag === 'table' &&
+        target.body.schema.entries.length === 0 &&
+        target.body.schema.tail.tag === 'slush'
+      ) {
+        target = 'Table';
+      } else if (
+        targetBaseName === 'Row' &&
+        target.body.tag === 'row' &&
+        target.body.schema.entries.length === 0 &&
+        target.body.schema.tail.tag === 'slush'
+      ) {
+        target = 'Row';
+      }
+    }
     if (target === 'Union') {
       if (ann.args.length < 2) {
         throw new StaticTypeError('Union<...> requires at least 2 type arguments', ann.l);
@@ -661,6 +688,14 @@ export function buildCallableParams(st: InferContext,
     const arg = args[i];
     const exp = expectedParamTys && i < expectedParamTys.length ? expectedParamTys[i] : undefined;
     let pTy = resolvePatternType(st, arg, scope, level, [...baseParamEntries, ...outerCtx], exp);
+    const existingRowTb = scope.types.get('Row');
+    const isUnshadowedBuiltinRow =
+      existingRowTb === undefined ||
+      (existingRowTb.kind === 'alias' &&
+        existingRowTb.binders.length === 0 &&
+        existingRowTb.body.tag === 'row' &&
+        existingRowTb.body.schema.entries.length === 0 &&
+        existingRowTb.body.schema.tail.tag === 'slush');
     if (
       exp === undefined &&
       bodyAst !== undefined &&
@@ -669,7 +704,7 @@ export function buildCallableParams(st: InferContext,
       A.isAName(arg.ann) &&
       arg.ann.id.toname() === 'Row' &&
       !scope.typeParams.has('Row') &&
-      !scope.types.has('Row') &&
+      isUnshadowedBuiltinRow &&
       st.opts?.noPrelude !== true &&
       exprHasLiteralRowLookupAndNoDynamic(bodyAst, arg.id.toname())
     ) {

@@ -164,6 +164,7 @@ function generateRandomProgram(seed) {
   const expr2 = genNumExpr(rng, 3, env);
   return [
     'use context static-pyret',
+    'include builtin-prims',
     'data PBox:',
     '  | p_empty',
     '  | p_one(a :: Number)',
@@ -314,6 +315,7 @@ async function main() {
 
   const stressTwoSrc = [
     'use context static-pyret',
+    'include builtin-prims',
     'var lazy_h = 0',
     'fun mk_h() block:',
     '  lazy_h := lazy_h + 1',

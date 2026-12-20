@@ -416,7 +416,7 @@ fun make-set5<A>(a :: A, b :: A, c :: A, d :: A, e :: A) -> Set<A>:
 end
 
 list-set = {
-  make: lam<A>(arr :: L.List<A>) -> Set<A>: list-to-list-set(arr) end,
+  make: lam<A>(arr :: RawArray<A>) -> Set<A>: list-to-list-set(L._raw-array-to-list-lit(arr)) end,
   make0: lam<A>() -> Set<A>: make-set0() end,
   make1: lam<A>(a :: A) -> Set<A>: make-set1(a) end,
   make2: lam<A>(a :: A, b :: A) -> Set<A>: make-set2(a, b) end,
@@ -426,7 +426,7 @@ list-set = {
 }
 
 tree-set = {
-  make: lam<A>(arr :: L.List<A>) -> Set<A>: list-to-tree-set(arr) end,
+  make: lam<A>(arr :: RawArray<A>) -> Set<A>: list-to-tree-set(L._raw-array-to-list-lit(arr)) end,
   make0: lam<A>() -> Set<A>: set-impl(L.empty, true, false) end,
   make1: lam<A>(a :: A) -> Set<A>: list-to-tree-set([L.list: a]) end,
   make2: lam<A>(a :: A, b :: A) -> Set<A>: list-to-tree-set([L.list: a, b]) end,

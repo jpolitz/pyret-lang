@@ -137,25 +137,22 @@ class FullStaticIterVisitor extends AV.DefaultIterVisitor {
   }
 }
 
-const SKIP_POISON_EXPR_NAMES = new Set([
-  's-block',
-  's-user-block',
-  's-template',
-  's-section',
-  's-let',
-  's-var',
-  's-rec',
-  's-fun',
-  's-data',
-  's-data-expr',
-  's-type',
-  's-newtype',
-  's-contract',
-  's-check',
-  's-check-test',
-  's-provide-block',
-  's-paren',
-]);
+function stmtCannotReplaceAndKeepWellFormed(node) {
+  return (
+    A.isSBlock(node) ||
+    A.isSParen(node) ||
+    A.isSLet(node) ||
+    A.isSVar(node) ||
+    A.isSRec(node) ||
+    A.isSFun(node) ||
+    A.isSData(node) ||
+    A.isSType(node) ||
+    A.isSNewtype(node) ||
+    A.isSContract(node) ||
+    A.isSCheck(node) ||
+    A.isSCheckTest(node)
+  );
+}
 
 function collectPoisonSites(prog, src, skipChecks) {
   const sites = [];
@@ -204,24 +201,7 @@ function collectPoisonSites(prog, src, skipChecks) {
       ) {
         addSite('construct-lazy', node.l.startChar + 1, node.l.startChar + 1, 's-construct.modifier', 's-construct');
       }
-      if (hasValidSpan(node.l, src.length)) {
-        addSite('expr', node.l.startChar, node.l.endChar, 's-construct', 's-construct');
-      }
       return super.sConstruct(node);
-    }
-
-    sTableSelect(node) {
-      if (hasValidSpan(node.l, src.length)) {
-        addSite('expr', node.l.startChar, node.l.endChar, 's-table-select', 's-table-select');
-      }
-      return super.sTableSelect(node);
-    }
-
-    sTableExtract(node) {
-      if (hasValidSpan(node.l, src.length)) {
-        addSite('expr', node.l.startChar, node.l.endChar, 's-table-extract', 's-table-extract');
-      }
-      return super.sTableExtract(node);
     }
   }
 
@@ -236,7 +216,7 @@ function collectPoisonSites(prog, src, skipChecks) {
       if (
         node &&
         A.isExpr(node) &&
-        !SKIP_POISON_EXPR_NAMES.has(node.$name) &&
+        !stmtCannotReplaceAndKeepWellFormed(node) &&
         hasValidSpan(node.l, src.length)
       ) {
         addSite('expr', node.l.startChar, node.l.endChar, node.$name, node.$name);
@@ -373,80 +353,6 @@ function runPoisonPillOnProgram(name, src, opts = {}) {
   return { skipped: false, testedMutants, findings };
 }
 
-const KNOWN_STATIC_CTORS = new Set([
-  'list',
-  'string',
-  'array',
-  'raw-array',
-  'set',
-  'list-set',
-  'tree-set',
-  'string-dict',
-  'mutable-string-dict',
-  'raw-row',
-  'table-from-columns',
-  'table-from-rows',
-  'vector',
-  'row-matrix',
-  'col-matrix',
-  'vector3d',
-]);
-
-function isStaticCtorSyntax(ctorExpr, moduleAliases) {
-  const u = unwrapParens(ctorExpr);
-  if (A.isSId(u) && !A.isSUnderscore(u.id)) {
-    return KNOWN_STATIC_CTORS.has(u.id.toname());
-  }
-  if (A.isSDot(u)) {
-    if (u.field === 'new-row') return true;
-    const objU = unwrapParens(u.obj);
-    if (A.isSId(objU) && !A.isSUnderscore(objU.id) && moduleAliases.has(objU.id.toname())) {
-      return KNOWN_STATIC_CTORS.has(u.field);
-    }
-  }
-  return false;
-}
-
-function isRawRowCtor(ctorExpr, moduleAliases) {
-  const u = unwrapParens(ctorExpr);
-  if (A.isSId(u) && !A.isSUnderscore(u.id)) return u.id.toname() === 'raw-row';
-  if (A.isSDot(u)) {
-    const objU = unwrapParens(u.obj);
-    return (
-      A.isSId(objU) &&
-      !A.isSUnderscore(objU.id) &&
-      moduleAliases.has(objU.id.toname()) &&
-      u.field === 'raw-row'
-    );
-  }
-  return false;
-}
-
-const NON_WRAPPABLE_EXPR_NAMES = new Set([
-  's-block',
-  's-let',
-  's-var',
-  's-rec',
-  's-fun',
-  's-data',
-  's-data-expr',
-  's-type',
-  's-newtype',
-  's-contract',
-  's-check',
-  's-check-test',
-  's-provide-block',
-  's-template',
-  's-section',
-  's-paren',
-  's-method',
-  's-assign',
-  's-when',
-  's-let-expr',
-  's-letrec',
-  's-type-let-expr',
-]);
-
 function collectTracePlan(prog, src, skipChecks, shallowRepeatable = false) {
   const moduleAliases = new Set();
   let hasProvideAll = false;
@@ -547,11 +453,86 @@ function collectTracePlan(prog, src, skipChecks, shallowRepeatable = false) {
       walk(node.expr, state);
       return;
     }
+    if (A.isSProgram(node)) {
+      walk(node.block, state);
+      return;
+    }
+    if (A.isSBlock(node)) {
+      const seqStmts = [];
+      for (const s of node.stmts) {
+        if (
+          !A.isSFun(s) &&
+          !A.isSData(s) &&
+          !A.isSType(s) &&
+          !A.isSNewtype(s) &&
+          !A.isSContract(s) &&
+          !A.isSCheck(s) &&
+          !A.isSRec(s)
+        ) {
+          seqStmts.push(s);
+        }
+      }
+      recordOrderGroup('block', state.repeatable, seqStmts);
+      for (const s of node.stmts) {
+        walk(s, state);
+      }
+      return;
+    }
+    if (A.isSLet(node)) {
+      const uVal = unwrapParens(node.value);
+      if (A.isSMethod(uVal) && node.name && !A.isSUnderscore(node.name.id)) {
+        methodValNames.add(node.name.id.toname());
+      }
+      if (A.isSId(uVal) || A.isSLam(uVal) || A.isSMethod(uVal)) {
+        markNoWrap(node.value);
+      }
+      walk(node.value, state);
+      return;
+    }
+    if (A.isSVar(node)) {
+      walk(node.value, state);
+      return;
+    }
+    if (A.isSRec(node)) {
+      markNoWrap(node.value);
+      walk(node.value, state);
+      return;
+    }
+    if (A.isSFun(node) || A.isSMethod(node)) {
+      walk(node.body, { repeatable: true, conditional: true, boundaryDepth: state.boundaryDepth + 1, repWrappedInBoundary: false });
+      if (node._check) walk(node._check, { ...state, conditional: true });
+      return;
+    }
+    if (A.isSData(node) || A.isSDataExpr(node)) {
+      for (const v of node.variants) {
+        for (const wm of v.withMembers) walk(wm, state);
+      }
+      for (const sm of node.sharedMembers) walk(sm, state);
+      if (node._check) walk(node._check, { ...state, conditional: true });
+      return;
+    }
+    if (A.isSType(node) || A.isSNewtype(node) || A.isSContract(node)) {
+      return;
+    }
+    if (A.isSTypeLetExpr(node)) {
+      walk(node.body, state);
+      return;
+    }
+    if (A.isSDataField(node) || A.isSMutableField(node)) {
+      const uVal = unwrapParens(node.value);
+      if (A.isSLam(uVal) || A.isSMethod(uVal)) markNoWrap(node.value);
+      walk(node.value, state);
+      return;
+    }
+    if (A.isSMethodField(node)) {
+      walk(node.body, { repeatable: true, conditional: true, boundaryDepth: state.boundaryDepth + 1, repWrappedInBoundary: false });
+      if (node._check) walk(node._check, { ...state, conditional: true });
+      return;
+    }
 
     let wrapThis = false;
     if (
       A.isExpr(node) &&
-      !NON_WRAPPABLE_EXPR_NAMES.has(node.$name) &&
       !excludedObjs.has(node) &&
       !(shallowRepeatable && state.repeatable && state.repWrappedInBoundary) &&
       hasValidSpan(node.l, src.length)
@@ -590,80 +571,15 @@ function collectTracePlan(prog, src, skipChecks, shallowRepeatable = false) {
       }
     }
 
-    if (A.isSProgram(node)) {
-      walk(node.block, state);
-      return;
-    }
-    if (A.isSBlock(node)) {
-      const seqStmts = [];
-      for (const s of node.stmts) {
-        if (
-          !A.isSFun(s) &&
-          !A.isSData(s) &&
-          !A.isSType(s) &&
-          !A.isSNewtype(s) &&
-          !A.isSContract(s) &&
-          !A.isSCheck(s) &&
-          !A.isSRec(s)
-        ) {
-          seqStmts.push(s);
-        }
-      }
-      recordOrderGroup('block', state.repeatable, seqStmts);
-      for (const s of node.stmts) {
-        walk(s, state);
-      }
-      return;
-    }
     if (A.isSUserBlock(node)) {
       walk(node.body, state);
       return;
     }
-    if (A.isSLet(node)) {
-      const uVal = unwrapParens(node.value);
-      if (A.isSMethod(uVal) && node.name && !A.isSUnderscore(node.name.id)) {
-        methodValNames.add(node.name.id.toname());
-      }
-      if (A.isSId(uVal) || A.isSLam(uVal) || A.isSMethod(uVal)) {
-        markNoWrap(node.value);
-      }
+    if (A.isSAssign(node)) {
       walk(node.value, state);
       return;
     }
-    if (A.isSVar(node) || A.isSAssign(node)) {
-      walk(node.value, state);
-      return;
-    }
-    if (A.isSRec(node)) {
-      markNoWrap(node.value);
-      walk(node.value, state);
-      return;
-    }
-    if (A.isSFun(node)) {
-      walk(node.body, { repeatable: true, conditional: true, boundaryDepth: state.boundaryDepth + 1, repWrappedInBoundary: false });
-      if (node._check) walk(node._check, { ...state, conditional: true });
-      return;
-    }
-    if (A.isSLam(node) || A.isSMethod(node)) {
-      walk(node.body, { repeatable: true, conditional: true, boundaryDepth: state.boundaryDepth + 1, repWrappedInBoundary: false });
-      if (node._check) walk(node._check, { ...state, conditional: true });
-      return;
-    }
-    if (A.isSData(node) || A.isSDataExpr(node)) {
-      for (const v of node.variants) {
-        for (const wm of v.withMembers) walk(wm, state);
-      }
-      for (const sm of node.sharedMembers) walk(sm, state);
-      if (node._check) walk(node._check, { ...state, conditional: true });
-      return;
-    }
-    if (A.isSDataField(node) || A.isSMutableField(node)) {
-      const uVal = unwrapParens(node.value);
-      if (A.isSLam(uVal) || A.isSMethod(uVal)) markNoWrap(node.value);
-      walk(node.value, state);
-      return;
-    }
-    if (A.isSMethodField(node)) {
+    if (A.isSLam(node)) {
       walk(node.body, { repeatable: true, conditional: true, boundaryDepth: state.boundaryDepth + 1, repWrappedInBoundary: false });
       if (node._check) walk(node._check, { ...state, conditional: true });
       return;
@@ -760,7 +676,12 @@ function collectTracePlan(prog, src, skipChecks, shallowRepeatable = false) {
             (fnU.field === 'select-columns' || fnU.field === 'order-by-columns') &&
             A.isSConstruct(unwrapParens(arg))
           ) {
+            const cu = unwrapParens(arg);
             markNoWrap(arg);
+            markNoWrap(cu.constructorVal);
+            for (const v of cu.values) {
+              if (A.isSTuple(unwrapParens(v))) markNoWrap(v);
+            }
           }
           walk(arg, state);
         }
@@ -796,7 +717,12 @@ function collectTracePlan(prog, src, skipChecks, shallowRepeatable = false) {
             (fnU.field === 'select-columns' || fnU.field === 'order-by-columns') &&
             A.isSConstruct(unwrapParens(arg))
           ) {
+            const cu = unwrapParens(arg);
             markNoWrap(arg);
+            markNoWrap(cu.constructorVal);
+            for (const v of cu.values) {
+              if (A.isSTuple(unwrapParens(v))) markNoWrap(v);
+            }
           }
           walk(arg, state);
         }
@@ -872,28 +798,16 @@ function collectTracePlan(prog, src, skipChecks, shallowRepeatable = false) {
       return;
     }
     if (A.isSConstruct(node)) {
-      const ctorU = unwrapParens(node.constructorVal);
-      const isRawRow = isRawRowCtor(ctorU, moduleAliases);
       const ordered = [];
-      if (isStaticCtorSyntax(ctorU, moduleAliases)) {
-        markNoWrap(node.constructorVal);
-        if (A.isSDot(ctorU) && ctorU.field === 'new-row') {
-          ordered.push(ctorU.obj);
-          walk(ctorU.obj, state);
-        }
-      } else {
+      if (!excludedObjs.has(node.constructorVal)) {
         ordered.push(node.constructorVal);
-        walk(node.constructorVal, state);
       }
+      walk(node.constructorVal, state);
       for (const v of node.values) {
         const vu = unwrapParens(v);
-        if (A.isSTuple(vu) && vu.fields.length === 2) {
-          markNoWrap(v);
+        if (excludedObjs.has(v) && A.isSTuple(vu) && vu.fields.length === 2) {
           const k0 = unwrapParens(vu.fields[0]);
-          if (isRawRow) {
-            if (A.isSStr(k0)) rawRowLitKeys.add(k0);
-            ordered.push(vu.fields[1]);
-          } else if (rawRowLitKeys.has(k0)) {
+          if (rawRowLitKeys.has(k0)) {
             ordered.push(vu.fields[1]);
           } else {
             ordered.push(vu.fields[0], vu.fields[1]);
@@ -965,14 +879,15 @@ function collectTracePlan(prog, src, skipChecks, shallowRepeatable = false) {
     }
     if (A.isSLetExpr(node) || A.isSLetrec(node)) {
       const isRec = A.isSLetrec(node);
+      if (!isRec) {
+        const bindVals = node.binds.map((b) => b.value);
+        recordOrderGroup('let-expr', state.repeatable, [...bindVals, node.body]);
+        recordAdjGroup('let-expr', state.repeatable, bindVals);
+      }
       for (const b of node.binds) {
         if (isRec) markNoWrap(b.value);
         walk(b.value, state);
       }
-      walk(node.body, state);
-      return;
-    }
-    if (A.isSTypeLetExpr(node)) {
       walk(node.body, state);
       return;
     }

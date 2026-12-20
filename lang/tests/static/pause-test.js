@@ -383,6 +383,7 @@ const PAUSE_CASES = [
     'eval-order-side-effects-and-exns',
     [
       "use context static-pyret",
+      "include builtin-prims",
       "var trace = \"\"",
       "fun step(lbl :: String, v :: Number) -> Number block:",
       "  _ = to-string(v)",
@@ -436,6 +437,7 @@ const PAUSE_CASES = [
     'nested-prim-try-catch-tch-pause-reraise',
     [
       "use context static-pyret",
+      "include builtin-prims",
       "fun run-nested(seed :: Number) -> { String; Number }:",
       "  var state = seed",
       "  outer-res = prim-try-catch(",

@@ -770,6 +770,7 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
           };
           const turnExports = meta.replTurnExports as ModuleExports;
           for (const [bName, vRef] of turnExports.values as ReadonlyMap<string, GlobalValRef>) {
+            if (vRef.kind === 'internal-prim') continue;
             if (bName.startsWith('$') || bName.startsWith('__')) continue;
             if (adtHelperDefs.has(vRef.defIdx)) continue;
             if (definedFunNameSet.has(bName)) continue;

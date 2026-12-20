@@ -17,6 +17,7 @@ export const STATIC_JS_TROVE_MODULE_NAMES: readonly string[] = [
 const KNOWN_JS_TROVE_SET = new Set<string>(STATIC_JS_TROVE_MODULE_NAMES);
 
 export const STATIC_TROVE_MODULE_NAMES: readonly string[] = [
+  'empty-context',
   'option',
   'either',
   'pick',
@@ -54,8 +55,9 @@ export const STATIC_TROVE_MODULE_NAMES: readonly string[] = [
   'pathlib',
   'system',
   'iolib',
-  'timing',
   'error',
+  'global',
+  'timing',
   'prelude',
   'gdrive-sheets',
   'world',

@@ -1,7 +1,9 @@
 provide *
 provide-types *
 
+include builtin-prims
 include prelude
+import foldr from lists
 import math as M
 import matrices as MTX
 

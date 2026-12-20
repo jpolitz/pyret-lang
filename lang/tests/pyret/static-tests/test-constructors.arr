@@ -3,12 +3,12 @@ import string-dict as SD
 
 check:
   every-other = {
-    make: lam(lst :: List<Number>) -> List<Number> block:
+    make: lam(arr :: RawArray<Number>) -> List<Number> block:
       var l :: List<Number> = empty
-      len = lst.length()
+      len = raw-array-length(arr)
       for each(i from range(0, len)):
         when num-modulo(i, 2) == 0:
-          l := link(lst.get(i), l)
+          l := link(raw-array-get(arr, i), l)
         end
       end
       l.reverse()
@@ -26,21 +26,22 @@ check:
   [every-other: ] is [list: ]
 
   fun make-dictkv<V>():
-    fun from-lst(lst :: List<{ k :: String, v :: V }>) -> SD.MutableStringDict<V> block:
+    fun from-arr(arr :: RawArray<{ k :: String, v :: V }>) -> SD.MutableStringDict<V> block:
       ret :: SD.MutableStringDict<V> = SD.make-mutable-string-dict()
-      for each(elt from lst):
+      for each(i from range(0, raw-array-length(arr))) block:
+        elt = raw-array-get(arr, i)
         ret.set-now(elt.k, elt.v)
       end
       ret
     end
     {
-      make: from-lst,
-      make0: lam(): from-lst([list:]) end,
-      make1: lam(a): from-lst([list: a]) end,
-      make2: lam(a, b): from-lst([list: a, b]) end,
-      make3: lam(a, b, c): from-lst([list: a, b, c]) end,
-      make4: lam(a, b, c, d): from-lst([list: a, b, c, d]) end,
-      make5: lam(a, b, c, d, e): from-lst([list: a, b, c, d, e]) end
+      make: from-arr,
+      make0: lam(): from-arr([raw-array:]) end,
+      make1: lam(a): from-arr([raw-array: a]) end,
+      make2: lam(a, b): from-arr([raw-array: a, b]) end,
+      make3: lam(a, b, c): from-arr([raw-array: a, b, c]) end,
+      make4: lam(a, b, c, d): from-arr([raw-array: a, b, c, d]) end,
+      make5: lam(a, b, c, d, e): from-arr([raw-array: a, b, c, d, e]) end
     }
   end
 

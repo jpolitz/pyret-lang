@@ -83,6 +83,18 @@ export function inferGlobalRefExpr(st: InferContext,
   loc: Loc,
   explicitTyArgs?: readonly ITy[]
 ): { iexpr: IExpr; ty: ITy } {
+  if (ref.kind === 'internal-prim') {
+    if (explicitTyArgs && explicitTyArgs.length > 0) {
+      throw new StaticTypeError(
+        `Internal primitive '${ref.primName}' cannot be type-instantiated or used as a first-class value`,
+        loc
+      );
+    }
+    throw new StaticTypeError(
+      `Internal primitive '${ref.primName}' cannot be used as a first-class value`,
+      loc
+    );
+  }
   if (ref.kind === 'val') {
     if (ref.scheme && ref.scheme.binders.length > 0) {
       const base: IExpr = {
@@ -1160,6 +1172,68 @@ export function inferTableMethodAccess(st: InferContext,
       'order-by-columns': 1,
       'reduce': 2,
     };
+    if (field === 'new-row') {
+      if (!ns.ordered || ns.tail.tag !== 'closed') {
+        throw new StaticCompileError('unordered-table-row', "Table.new-row requires an OrderedTable with closed schema", loc);
+      }
+      const arity = ns.entries.length;
+      const recvNm = `$tbl_self_${nextFreshCurryId()}`;
+      const recvEntry: LocalEntry = { name: recvNm, scheme: { binders: [], bodyTy: tblTy }, shadowedInFrame: false };
+      const recvId = new A.SId(loc, new A.SName(loc, recvNm));
+      let mkField: A.Member;
+      if (arity <= 5) {
+        const pNames = Array.from({ length: arity }, (_, idx) => new A.SName(loc, `$nr_${idx}`));
+        const pBinds = pNames.map((n) => new A.SBind(loc, false, n, new A.ABlank()));
+        const pRefs = pNames.map((n) => new A.SId(loc, n));
+        mkField = new A.SDataField(
+          loc,
+          `make${arity}`,
+          new A.SLam(
+            loc,
+            '',
+            [],
+            pBinds,
+            new A.ABlank(),
+            '',
+            new A.SApp(loc, new A.SDot(loc, recvId, 'row'), pRefs),
+            undefined,
+            undefined,
+            false
+          )
+        );
+      } else {
+        const arrName = new A.SName(loc, `$nr_arr_${nextFreshCurryId()}`);
+        const arrBind = new A.SBind(loc, false, arrName, new A.ABlank());
+        const pRefs = Array.from({ length: arity }, (_, idx) =>
+          new A.SApp(loc, new A.SId(loc, new A.SName(loc, 'raw-array-get')), [
+            new A.SId(loc, arrName),
+            new A.SNum(loc, idx),
+          ])
+        );
+        mkField = new A.SDataField(
+          loc,
+          'make',
+          new A.SLam(
+            loc,
+            '',
+            [],
+            [arrBind],
+            new A.ABlank(),
+            '',
+            new A.SApp(loc, new A.SDot(loc, recvId, 'row'), pRefs),
+            undefined,
+            undefined,
+            false
+          )
+        );
+      }
+      const objAst = new A.SObj(loc, [mkField]);
+      const { iexpr: objIr, ty: objTy } = inferExpr(st, objAst, [recvEntry, ...ctx], scope, level);
+      return {
+        iexpr: { tag: 'ilet', ty: tblTy, val: tblIr, body: objIr, loc },
+        ty: objTy,
+      };
+    }
     let ar: number | undefined = fixedArities[field];
     if (field === 'row') {
       if (!ns.ordered || ns.tail.tag !== 'closed') {

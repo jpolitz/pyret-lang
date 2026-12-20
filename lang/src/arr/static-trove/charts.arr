@@ -4,6 +4,7 @@ provide:
   data *
 end
 
+include builtin-prims
 include prelude
 import color as C
 import image-structs as IS

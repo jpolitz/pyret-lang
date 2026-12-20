@@ -1638,7 +1638,8 @@ export type GlobalValRef =
       readonly ctorOrigin?: { readonly modName: string; readonly exportName: string };
       readonly builtinName?: string;
     }
-  | { readonly kind: 'topref'; readonly defIdx: number; readonly elemTy: ITy; readonly mutable: boolean };
+  | { readonly kind: 'topref'; readonly defIdx: number; readonly elemTy: ITy; readonly mutable: boolean }
+  | { readonly kind: 'internal-prim'; readonly primName: string };
 
 export interface AdtMethodInfo {
   readonly name: string;

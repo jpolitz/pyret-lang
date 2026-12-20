@@ -49,7 +49,7 @@ import {
   VariantDecl,
 } from './ir';
 
-const MODULE_STORE_FORMAT = 'sp-modstore-v5';
+const MODULE_STORE_FORMAT = 'sp-modstore-v8';
 
 export interface ModuleStoreStats {
   hdrHits: number;
@@ -1045,6 +1045,9 @@ class RelEncoder {
   }
 
   encodeValRef(v: GlobalValRef): RelGlobalValRef {
+    if (v.kind === 'internal-prim') {
+      throw new Error(`Internal primitive '${v.primName}' cannot be serialized in module exports`);
+    }
     if (v.kind === 'def') {
       return {
         kind: 'def',
@@ -2578,6 +2581,9 @@ export function ensureModuleSymbolsAndHash(
     }
     for (const k of Array.from(exp.values.keys()).sort()) {
       const v = exp.values.get(k)!;
+      if (v.kind === 'internal-prim') {
+        throw new Error(`Internal primitive '${v.primName}' cannot be serialized in module exports`);
+      }
       if (v.kind === 'def') {
         collectSchemeOwnRefs(
           v.scheme,
@@ -2690,6 +2696,9 @@ export function ensureModuleSymbolsAndHash(
   const assignExportValDefs = (exp: ModuleExports, prefix: string): void => {
     for (const k of Array.from(exp.values.keys()).sort()) {
       const v = exp.values.get(k)!;
+      if (v.kind === 'internal-prim') {
+        throw new Error(`Internal primitive '${v.primName}' cannot be exported`);
+      }
       registerOwnDef(v.defIdx, `${prefix}val:${k}`);
     }
     for (const k of Array.from(exp.modules.keys()).sort()) {

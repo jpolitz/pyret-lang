@@ -184,6 +184,7 @@ async function runHostIoTests(wasm, baseDir) {
     assert.equal(SP.outcomesMatch(jsSealedSync.outcome, jsSealedP1.outcome), true);
 
     const jsonHostSrc = [
+      'include either',
       'import json as J',
       'import string-dict as SD',
       'block:',
@@ -303,6 +304,7 @@ async function runUnmodeledHostChartBoundaryTests() {
 
   const tryCatchEscapeSrc = [
     'use context static-pyret',
+    'include builtin-prims',
     'include image',
     'include charts',
     'prim-try-catch(',

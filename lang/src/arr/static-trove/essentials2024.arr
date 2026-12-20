@@ -1,4 +1,5 @@
 provide from _Prel: * hiding (PI), type *, data * end
+provide from _Lists: * hiding (set, index, _raw-array-to-list-lit) end
 provide from _Img: * hiding (translate), type *, data * end
 provide from _Consts: * hiding (PI), type *, data * end
 provide:
@@ -8,6 +9,7 @@ provide:
 end
 
 import prelude as _Prel
+import lists as _Lists
 import image-typed as _Img
 import constants as _Consts
 include from _Prel: *, type *, data * end

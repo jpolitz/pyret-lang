@@ -479,7 +479,7 @@ const PREAMBLE = [
   '  make3: lam(a :: Number, b :: Number, c :: Number) -> Number: a + b + c end,',
   '  make4: lam(a :: Number, b :: Number, c :: Number, d :: Number) -> Number: a + b + c + d end,',
   '  make5: lam(a :: Number, b :: Number, c :: Number, d :: Number, e :: Number) -> Number: a + b + c + d + e end,',
-  '  make: lam(lst :: List<Number>) -> Number: lst.length() end',
+  '  make: lam(arr :: RawArray<Number>) -> Number: raw-array-length(arr) end',
   '}',
   'fun get_num_ctor() block:',
   '  g_fx := g_fx + 1',
@@ -488,7 +488,12 @@ const PREAMBLE = [
   '',
   'my_kv_ctor = {',
   '  make0: lam() -> Number: 0 end,',
-  '  make: lam(lst :: List<{String; Number}>) -> Number: lst.length() end',
+  '  make1: lam(_a :: Any) -> Number: raise("odd") end,',
+  '  make2: lam(_k1 :: String, _v1 :: Number) -> Number: 1 end,',
+  '  make3: lam(_a :: Any, _b :: Any, _c :: Any) -> Number: raise("odd") end,',
+  '  make4: lam(_k1 :: String, _v1 :: Number, _k2 :: String, _v2 :: Number) -> Number: 2 end,',
+  '  make5: lam(_a :: Any, _b :: Any, _c :: Any, _d :: Any, _e :: Any) -> Number: raise("odd") end,',
+  '  make: lam(arr :: RawArray<Any>) -> Number: raw-array-length(arr) / 2 end',
   '}',
   'fun get_kv_ctor() block:',
   '  g_fx := g_fx + 1',
@@ -539,6 +544,7 @@ function generateProgram(seed, opts = {}) {
   const b1 = genBoolExpr(rng, Math.max(1, depth - 1), env);
   const chk = opts.includeChecks !== false ? '\n' + generateCheckBlock(rng, env) + '\n' : '\n';
   return [
+    ...(opts.dynamicCompat ? [] : ['include builtin-prims']),
     PREAMBLE,
     '',
     `r_n1 = ${e1}`,
@@ -555,6 +561,7 @@ function generateThrowingPrograms() {
     [
       'throw-prim-try-catch-thunk-expr-aborts',
       [
+        'include builtin-prims',
         PREAMBLE,
         'prim-try-catch(raise("thunk-expr-boom"), get_catch_handler(bump_num(7)))',
       ].join('\n'),

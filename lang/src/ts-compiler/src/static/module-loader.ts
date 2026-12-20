@@ -21,7 +21,7 @@ export interface ModuleResolverOptions {
 }
 
 export type ResolvedModuleSpec =
-  | { readonly kind: 'global' }
+  | { readonly kind: 'builtin-prims' }
   | { readonly kind: 'trove'; readonly modName: string }
   | { readonly kind: 'resource-csv'; readonly spec: A.SSpecialImport }
   | {
@@ -42,7 +42,7 @@ export type ResolvedModuleSpec =
       readonly builtinJsName?: string;
     };
 
-const STATIC_CACHE_VERSION = 'static-v2-p12-awaitable-ffi-23';
+const STATIC_CACHE_VERSION = 'static-v2-p14-builtin-types-26';
 
 const registeredLogicalRoots = new Map<string, string>();
 
@@ -283,8 +283,8 @@ export function resolveModuleImport(
 
   if (A.isSConstImport(impType)) {
     const m = impType.mod;
-    if (m === 'global' || m === 'empty-context') {
-      return { kind: 'global' };
+    if (m === 'builtin-prims') {
+      return { kind: 'builtin-prims' };
     }
     if (m === 'table') {
       return { kind: 'trove', modName: 'tables' };

@@ -1777,19 +1777,6 @@ export function enforceProgramWellFormed(prog: A.Program, allowShadow: boolean =
   }
 }
 
-export const DEFAULT_PRELUDE_SHADOW_NAMES: ReadonlySet<string> = (() => {
-  const s = new Set<string>();
-  for (const [k] of CS.standardGlobals.values) {
-    s.add(k);
-  }
-  for (const ei of CS.standardImports.imports) {
-    for (const v of ei.values) {
-      s.add(v);
-    }
-  }
-  return s;
-})();
-
 export function checkUserLexicalShadowing(
   prog: A.Program,
   initialValOrigins?: ReadonlyMap<string, ValueOriginInfo>

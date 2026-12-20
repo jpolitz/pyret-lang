@@ -51,16 +51,16 @@ fun make-arraynge(n):
   end
 end
 
-fun check-random-adds(n :: Number, set-constructor :: { make :: (List<Number> -> Set<Number>) }) -> Boolean:
+fun check-random-adds(n :: Number, set-constructor :: { make :: (RawArray<Number> -> Set<Number>) }) -> Boolean:
   nums = raw-build-array(n, lam(n2): random(n2 * n2) end)
   s0 :: List<Number> = [list: ]
   expect = for raw-array-fold(s from s0, elt from nums, _ from 0):
     if s.member(elt): s else: link(elt, s) end
   end.sort()
-  set-constructor.make(raw-array-to-list(nums)).to-list().sort() == expect
+  set-constructor.make(nums).to-list().sort() == expect
 end
 
-fun check-random-removes(n :: Number, set-constructor :: { make :: (List<Number> -> Set<Number>) }) -> Boolean:
+fun check-random-removes(n :: Number, set-constructor :: { make :: (RawArray<Number> -> Set<Number>) }) -> Boolean:
   nums = raw-build-array(n, lam(n2): random(2 * n2) end)
   orig = make-arraynge(n)
   nums-list = raw-array-to-list(nums)
@@ -71,14 +71,14 @@ fun check-random-removes(n :: Number, set-constructor :: { make :: (List<Number>
       lst
     end
   end.reverse()
-  result = for fold(s from set-constructor.make(raw-array-to-list(orig)), rem-elt from nums-list):
+  result = for fold(s from set-constructor.make(orig), rem-elt from nums-list):
     s.remove(rem-elt)
   end.to-list().sort()
   result == expect
 end
 
 type SetMaker = {
-  make :: (List<Number> -> Set<Number>),
+  make :: (RawArray<Number> -> Set<Number>),
   make0 :: ( -> Set<Number>),
   make1 :: (Number -> Set<Number>),
   make2 :: (Number, Number -> Set<Number>),

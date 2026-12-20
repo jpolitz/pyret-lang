@@ -2,11 +2,12 @@ import * as A from '../ast';
 import { jsnums, throwingErrbacks } from '../interop/js-numbers';
 import { Loc, dummyLoc } from '../srcloc';
 import {
+  BUILTIN_TYPE_CTOR_NAMES,
   BuiltinEntry,
   elaborateBuiltinValue,
   getBuiltinValueNames,
-  isInternalBuiltin,
   lookupBuiltin,
+  lookupBuiltinPrim,
 } from './builtins';
 import { StaticCompileError, StaticTypeError } from './errors';
 import {
@@ -214,6 +215,22 @@ export function inferDotAccess(st: InferContext,
     }
     const valRef = mod.values.get(field);
     if (valRef) {
+      if (valRef.kind === 'internal-prim') {
+        if (explicitTyArgs !== undefined && explicitTyArgs.length > 0) {
+          throw new StaticTypeError(
+            `Internal primitive '${valRef.primName}' cannot be type-instantiated or used as a first-class value`,
+            loc
+          );
+        }
+        if (callArgs === undefined) {
+          throw new StaticTypeError(
+            `Internal primitive '${valRef.primName}' cannot be used as a first-class value`,
+            loc
+          );
+        }
+        const bEntry = lookupBuiltinPrim(valRef.primName)!;
+        return inferBuiltinCall(st, loc, valRef.primName, bEntry, callArgs, ctx, scope, level);
+      }
       if (
         field === 'table-from-column' &&
         callArgs !== undefined &&
@@ -1032,37 +1049,51 @@ export function tryInferStaticTableFromColumn(st: InferContext,
   };
 }
 
-export function detectCtorOrigin(st: InferContext, 
+export type StaticCtorSpecKind =
+  | 'list'
+  | 'raw-row'
+  | 'table-from-columns'
+  | 'table-from-rows'
+  | 'alt-string-dict';
+
+export interface StaticCtorSpec {
+  readonly modName: string;
+  readonly exportName: string;
+  readonly kind: StaticCtorSpecKind;
+}
+
+export const STATIC_CTOR_SPECIALIZATIONS: readonly StaticCtorSpec[] = [
+  { modName: 'lists', exportName: 'list', kind: 'list' },
+  { modName: 'tables', exportName: 'raw-row', kind: 'raw-row' },
+  { modName: 'tables', exportName: 'table-from-columns', kind: 'table-from-columns' },
+  { modName: 'tables', exportName: 'table-from-rows', kind: 'table-from-rows' },
+  { modName: 'string-dict', exportName: 'string-dict', kind: 'alt-string-dict' },
+  { modName: 'string-dict', exportName: 'mutable-string-dict', kind: 'alt-string-dict' },
+];
+
+export function matchStaticCtorSpecialization(
+  st: InferContext,
+  ctorAst: A.Expr,
+  ctx: readonly LocalEntry[],
+  scope: ScopeEnv
+): StaticCtorSpec | undefined {
+  const u = unwrapParens(ctorAst);
+  for (const spec of STATIC_CTOR_SPECIALIZATIONS) {
+    if (isTroveExportedCtor(st, u, spec.modName, spec.exportName, ctx, scope)) {
+      return spec;
+    }
+  }
+  return undefined;
+}
+
+export function detectCtorOrigin(
+  st: InferContext,
   rhsAst: A.Expr,
   ctx: readonly LocalEntry[],
   scope: ScopeEnv
 ): { readonly modName: string; readonly exportName: string } | undefined {
-  const u = unwrapParens(rhsAst);
-  const known: readonly [string, string][] = [
-    ['prelude', 'string'],
-    ['lists', 'list'],
-    ['arrays', 'array'],
-    ['sets', 'set'],
-    ['sets', 'list-set'],
-    ['sets', 'tree-set'],
-    ['string-dict', 'string-dict'],
-    ['string-dict', 'mutable-string-dict'],
-    ['str-dict', 'string-dict'],
-    ['str-dict', 'mutable-string-dict'],
-    ['tables', 'raw-row'],
-    ['tables', 'table-from-columns'],
-    ['tables', 'table-from-rows'],
-    ['matrices', 'vector'],
-    ['matrices', 'row-matrix'],
-    ['matrices', 'col-matrix'],
-    ['matrices', 'vector3d'],
-  ];
-  for (const [mName, eName] of known) {
-    if (isTroveExportedCtor(st, u, mName, eName, ctx, scope)) {
-      return { modName: mName, exportName: eName };
-    }
-  }
-  return undefined;
+  const spec = matchStaticCtorSpecialization(st, rhsAst, ctx, scope);
+  return spec !== undefined ? { modName: spec.modName, exportName: spec.exportName } : undefined;
 }
 
 export function isTroveExportedCtor(st: InferContext, 
@@ -1098,6 +1129,8 @@ export function isTroveExportedCtor(st: InferContext,
       return (
         targetRef !== undefined &&
         scopeHit !== undefined &&
+        targetRef.kind !== 'internal-prim' &&
+        scopeHit.kind !== 'internal-prim' &&
         scopeHit.kind === targetRef.kind &&
         scopeHit.defIdx === targetRef.defIdx
       );
@@ -1116,6 +1149,8 @@ export function isTroveExportedCtor(st: InferContext,
       if (
         modRef !== undefined &&
         targetRef !== undefined &&
+        modRef.kind !== 'internal-prim' &&
+        targetRef.kind !== 'internal-prim' &&
         modRef.kind === targetRef.kind &&
         modRef.defIdx === targetRef.defIdx
       ) {
@@ -1249,27 +1284,35 @@ export function inferExpr(st: InferContext,
     return inferExpr(st, expr.exp, ctx, scope, level, expectedTy);
   }
   if (A.isSApp(expr)) {
-    const fnU = unwrapParens(expr._fun);
-    let candInternal: string | undefined = undefined;
+    let fnU = unwrapParens(expr._fun);
+    if (A.isSInstantiate(fnU)) {
+      fnU = unwrapParens(fnU.expr);
+    }
+    let candInternalPrim: string | undefined = undefined;
     if (A.isSId(fnU) && !A.isSUnderscore(fnU.id)) {
-      candInternal = fnU.id.toname();
-    } else if (A.isSInstantiate(fnU)) {
-      const instU = unwrapParens(fnU.expr);
-      if (A.isSId(instU) && !A.isSUnderscore(instU.id)) {
-        candInternal = instU.id.toname();
+      const nm = fnU.id.toname();
+      if (lookupLocal(nm, ctx) === undefined) {
+        const gRef = scope.values.get(nm);
+        if (gRef?.kind === 'internal-prim') {
+          candInternalPrim = gRef.primName;
+        }
+      }
+    } else if (A.isSDot(fnU)) {
+      const modChain = tryResolveModuleExprChain(unwrapParens(fnU.obj), ctx, scope);
+      const vRef = modChain?.mod.values.get(fnU.field);
+      if (vRef?.kind === 'internal-prim') {
+        candInternalPrim = vRef.primName;
       }
     }
     if (
-      candInternal !== undefined &&
-      isInternalBuiltin(candInternal, st.contextName) &&
-      isUnshadowedBuiltin(st, candInternal, ctx, scope) !== undefined &&
+      candInternalPrim !== undefined &&
       expr.args.some((a) => {
         const au = unwrapParens(a);
         return A.isSId(au) && A.isSUnderscore(au.id);
       })
     ) {
       throw new StaticTypeError(
-        `Internal primitive '${candInternal}' cannot be curried or used as a first-class value`,
+        `Internal primitive '${candInternalPrim}' cannot be curried or used as a first-class value`,
         expr.l
       );
     }
@@ -1449,12 +1492,6 @@ export function inferExpr(st: InferContext,
     if (modHit !== undefined) {
       return inferModuleRecordExpr(st, modHit, level, expr.l);
     }
-    if (isInternalBuiltin(name, st.contextName)) {
-      throw new StaticTypeError(
-        `Internal primitive '${name}' cannot be used as a first-class value`,
-        expr.l
-      );
-    }
     const bEntry = lookupBuiltin(name, st.contextName);
     if (bEntry !== undefined) {
       const elab = elaborateBuiltinValue(bEntry, expr.l);
@@ -1475,11 +1512,7 @@ export function inferExpr(st: InferContext,
         ty: rawITy,
       };
     }
-    const builtinTypeNames = new Set([
-      'Number', 'String', 'Boolean', 'Nothing', 'Any',
-      'Table', 'OrderedTable', 'Row', 'Ref', 'RawArray', 'Union',
-    ]);
-    if (scope.types.has(name) || builtinTypeNames.has(name)) {
+    if (scope.types.has(name) || BUILTIN_TYPE_CTOR_NAMES.has(name)) {
       throw new StaticTypeError(`Unbound identifier '${name}' ('${name}' is a type, not a value)`, expr.l);
     }
     const candidates: string[] = [];
@@ -1524,12 +1557,6 @@ export function inferExpr(st: InferContext,
       const gRef = scope.values.get(name);
       if (gRef !== undefined) {
         return inferGlobalRefExpr(st, gRef, level, expr.l, explicitTyArgs);
-      }
-      if (isInternalBuiltin(name, st.contextName)) {
-        throw new StaticTypeError(
-          `Internal primitive '${name}' cannot be type-instantiated or used as a first-class value`,
-          expr.l
-        );
       }
     }
     const { iexpr: baseIr, ty: baseTy } = inferExpr(st, expr.expr, ctx, scope, level);
@@ -1971,6 +1998,7 @@ export function inferExpr(st: InferContext,
   }
   if (A.isSArray(expr)) {
     let elemExpected: ITy | undefined = undefined;
+    const isTopExpected = expectedTy !== undefined && deref(expectedTy).tag === 'top';
     if (expectedTy !== undefined) {
       const de = deref(expectedTy);
       if (de.tag === 'raw_array') {
@@ -1984,24 +2012,37 @@ export function inferExpr(st: InferContext,
         ty: ityRawArray(elemTy),
       };
     }
-    const elemHint = elemExpected !== undefined && deref(elemExpected).tag !== 'uvar' ? elemExpected : undefined;
+    const elemHint =
+      elemExpected !== undefined && deref(elemExpected).tag !== 'uvar'
+        ? elemExpected
+        : isTopExpected
+          ? ityTop
+          : undefined;
     const valIrs: IExpr[] = [];
-    let elemTy: ITy | undefined = undefined;
+    const elemItems: { ty: ITy; loc: Loc }[] = [];
     for (const vAst of expr.values) {
       const { iexpr: vIr, ty: vTy } = inferExpr(st, vAst, ctx, scope, level, elemHint);
       valIrs.push(vIr);
-      elemTy = elemTy === undefined ? vTy : joinInferTypes(st, elemTy, vTy, vAst.l);
+      elemItems.push({ ty: vTy, loc: vAst.l });
     }
-    if (elemExpected === undefined && deref(elemTy!).tag === 'sing_str') {
-      elemTy = ityStr;
-    }
+    let elemTy: ITy = joinSurfaceBranchList(
+      st,
+      elemItems,
+      scope,
+      elemExpected !== undefined && deref(elemExpected).tag !== 'uvar'
+        ? elemExpected
+        : isTopExpected
+          ? ityTop
+          : undefined,
+      expr.l
+    );
     if (elemExpected !== undefined) {
-      constrainSub(st, elemTy!, elemExpected, expr.l);
+      constrainSub(st, elemTy, elemExpected, expr.l);
       elemTy = elemExpected;
     }
     return {
-      iexpr: { tag: 'iraw_array_lit', elemTy: elemTy!, elems: valIrs, loc: expr.l },
-      ty: ityRawArray(elemTy!),
+      iexpr: { tag: 'iraw_array_lit', elemTy, elems: valIrs, loc: expr.l },
+      ty: ityRawArray(elemTy),
     };
   }
   if (A.isSReactor(expr)) {
@@ -4535,7 +4576,8 @@ export function inferExpr(st: InferContext,
     const ctorAst = unwrapParens(expr.constructorVal);
 
     if (A.isSDot(ctorAst) && ctorAst.field === 'new-row') {
-      return inferDotAccess(st, 
+      return inferDotAccess(
+        st,
         expr.l,
         ctorAst.obj,
         'row',
@@ -4548,65 +4590,18 @@ export function inferExpr(st: InferContext,
       );
     }
 
-    if (isTroveExportedCtor(st, ctorAst, 'prelude', 'string', ctx, scope)) {
-      if (expr.values.length === 0) {
-        return {
-          iexpr: { tag: 'ilit', lit: { tag: 'str', val: '' }, ty: tyStr, loc: expr.l },
-          ty: ityStr,
-        };
-      }
-      const parts: { ir: IExpr; ty: ITy; loc: Loc }[] = [];
-      for (const vAst of expr.values) {
-        const { iexpr: vIr, ty: vTy } = inferExpr(st, vAst, ctx, scope, level);
-        parts.push({ ir: vIr, ty: deref(vTy), loc: vAst.l });
-      }
-      const n = parts.length;
-      let accIr: IExpr | undefined = undefined;
-      for (let i = 0; i < n; i++) {
-        const p = parts[i];
-        const bIr: IExpr = n === 1 ? p.ir : { tag: 'ibvar', idx: n - 1 - i, ty: p.ty, loc: p.loc };
-        const strPart: IExpr =
-          p.ty.tag === 'str'
-            ? bIr
-            : p.ty.tag === 'sing_str'
-              ? { tag: 'iascribe', expr: bIr, targetTy: ityStr, loc: p.loc }
-              : {
-                  tag: 'iprim',
-                  prim: 'to-string',
-                  paramTys: [tyTop],
-                  retTy: tyStr,
-                  args: [{ tag: 'iascribe', expr: bIr, targetTy: ityTop, loc: p.loc }],
-                  loc: p.loc,
-                };
-        accIr =
-          accIr === undefined
-            ? strPart
-            : {
-                tag: 'iprim',
-                prim: 'str-append',
-                paramTys: [tyStr, tyStr],
-                retTy: tyStr,
-                args: [accIr, strPart],
-                loc: expr.l,
-              };
-      }
-      if (n === 1) {
-        return { iexpr: accIr!, ty: ityStr };
-      }
-      let outIr: IExpr = accIr!;
-      for (let i = n - 1; i >= 0; i--) {
-        outIr = {
-          tag: 'ilet',
-          ty: parts[i].ty,
-          val: i === 0 ? parts[0].ir : shiftIExprBvars(st, parts[i].ir, i, 0),
-          body: outIr,
-          loc: expr.l,
-        };
-      }
-      return { iexpr: outIr, ty: ityStr };
+    if (
+      A.isSId(ctorAst) &&
+      !A.isSUnderscore(ctorAst.id) &&
+      ctorAst.id.toname() === 'raw-array' &&
+      isUnshadowedBuiltin(st, 'raw-array', ctx, scope) !== undefined
+    ) {
+      return inferExpr(st, new A.SArray(expr.l, expr.values), ctx, scope, level, expectedTy);
     }
 
-    if (isTroveExportedCtor(st, ctorAst, 'lists', 'list', ctx, scope)) {
+    const ctorSpec = matchStaticCtorSpecialization(st, ctorAst, ctx, scope);
+
+    if (ctorSpec?.kind === 'list') {
       const listsMod = st.compiledTroveModules.get('lists')!;
       const listAdtId = listsMod.adts.get('List')!;
       const emptyRef = listsMod.values.get('empty')!;
@@ -4689,7 +4684,7 @@ export function inferExpr(st: InferContext,
       return { iexpr: accIr, ty: listTy };
     }
 
-    if (isTroveExportedCtor(st, ctorAst, 'tables', 'raw-row', ctx, scope)) {
+    if (ctorSpec?.kind === 'raw-row') {
       if (expr.values.length === 0) {
         const emptyRowTy = ityRow({ entries: [], tail: { tag: 'closed' }, ordered: false });
         return {
@@ -4698,12 +4693,12 @@ export function inferExpr(st: InferContext,
         };
       }
       let allLitPairs = true;
-      const litPairs: { key: string; valAst: A.Expr; loc: Loc }[] = [];
+      const litPairs: { key: string; keyAst: A.Expr; valAst: A.Expr; loc: Loc }[] = [];
       for (const vAst of expr.values) {
         const vu = unwrapParens(vAst);
         if (A.isSTuple(vu) && vu.fields.length === 2 && A.isSStr(unwrapParens(vu.fields[0]))) {
           const ks = (unwrapParens(vu.fields[0]) as A.SStr).s;
-          litPairs.push({ key: ks, valAst: vu.fields[1], loc: vu.l });
+          litPairs.push({ key: ks, keyAst: vu.fields[0], valAst: vu.fields[1], loc: vu.l });
         } else {
           allLitPairs = false;
           break;
@@ -4737,24 +4732,24 @@ export function inferExpr(st: InferContext,
           ty: rowTy,
         };
       }
+      const rawArrAst = new A.SArray(expr.l, expr.values);
+      const desugaredRow = new A.SApp(
+        expr.l,
+        new A.SDot(expr.l, expr.constructorVal, 'make'),
+        [rawArrAst]
+      );
+      return inferExpr(st, desugaredRow, ctx, scope, level, expectedTy);
     }
 
-    if (isTroveExportedCtor(st, ctorAst, 'tables', 'table-from-columns', ctx, scope)) {
+    if (ctorSpec?.kind === 'table-from-columns') {
       if (expr.values.length === 0) {
-        if (st.contextName !== undefined && st.contextName !== 'empty-context') {
-          return {
-            iexpr: {
-              tag: 'iraise',
-              expr: mkStrLitAsStr('table-from-columns requires at least one column', expr.l),
-              loc: expr.l,
-            },
-            ty: ityBot,
-          };
-        }
-        const emptyTblTy = ityTable({ entries: [], tail: { tag: 'closed' }, ordered: true });
         return {
-          iexpr: { tag: 'itable_lit', cols: [], colTys: [], rows: [], loc: expr.l },
-          ty: emptyTblTy,
+          iexpr: {
+            tag: 'iraise',
+            expr: mkStrLitAsStr('table-from-columns requires at least one column', expr.l),
+            loc: expr.l,
+          },
+          ty: ityBot,
         };
       }
       let allTuples = true;
@@ -4911,9 +4906,16 @@ export function inferExpr(st: InferContext,
           ty: callTy,
         };
       }
+      const rawArrAst = new A.SArray(expr.l, expr.values);
+      const desugaredCols = new A.SApp(
+        expr.l,
+        new A.SDot(expr.l, expr.constructorVal, 'make'),
+        [rawArrAst]
+      );
+      return inferExpr(st, desugaredCols, ctx, scope, level, expectedTy);
     }
 
-    if (isTroveExportedCtor(st, ctorAst, 'tables', 'table-from-rows', ctx, scope)) {
+    if (ctorSpec?.kind === 'table-from-rows') {
       if (expr.values.length === 0) {
         const emptyTblTy = ityTable({ entries: [], tail: { tag: 'closed' }, ordered: true });
         return {
@@ -4973,53 +4975,7 @@ export function inferExpr(st: InferContext,
       }
     }
 
-    if (
-      isTroveExportedCtor(st, ctorAst, 'matrices', 'vector', ctx, scope) ||
-      isTroveExportedCtor(st, ctorAst, 'matrices', 'row-matrix', ctx, scope) ||
-      isTroveExportedCtor(st, ctorAst, 'matrices', 'col-matrix', ctx, scope)
-    ) {
-      ensureListAdtId(st, expr.l);
-      const listAst = new A.SConstruct(
-        expr.l,
-        new A.SConstructNormal(),
-        new A.SId(expr.l, new A.SName(expr.l, 'list')),
-        expr.values
-      );
-      return inferExpr(st, new A.SApp(expr.l, expr.constructorVal, [listAst]), ctx, scope, level, expectedTy);
-    }
-
-    if (isTroveExportedCtor(st, ctorAst, 'matrices', 'vector3d', ctx, scope)) {
-      return inferExpr(st, new A.SApp(expr.l, expr.constructorVal, expr.values), ctx, scope, level, expectedTy);
-    }
-
-    if (
-      A.isSId(ctorAst) &&
-      !A.isSUnderscore(ctorAst.id) &&
-      ctorAst.id.toname() === 'raw-array' &&
-      lookupLocal('raw-array', ctx) === undefined &&
-      !scope.values.has('raw-array')
-    ) {
-      return inferExpr(st, new A.SArray(expr.l, expr.values), ctx, scope, level, expectedTy);
-    }
-
-    if (
-      isTroveExportedCtor(st, ctorAst, 'arrays', 'array', ctx, scope) ||
-      isTroveExportedCtor(st, ctorAst, 'tables', 'raw-row', ctx, scope) ||
-      isTroveExportedCtor(st, ctorAst, 'tables', 'table-from-columns', ctx, scope)
-    ) {
-      const rawArrAst = new A.SArray(expr.l, expr.values);
-      const desugaredArr = new A.SApp(
-        expr.l,
-        new A.SDot(expr.l, expr.constructorVal, 'make'),
-        [rawArrAst]
-      );
-      return inferExpr(st, desugaredArr, ctx, scope, level, expectedTy);
-    }
-
-    if (
-      isTroveExportedCtor(st, ctorAst, 'string-dict', 'string-dict', ctx, scope) ||
-      isTroveExportedCtor(st, ctorAst, 'string-dict', 'mutable-string-dict', ctx, scope)
-    ) {
+    if (ctorSpec?.kind === 'alt-string-dict') {
       if (expr.values.length === 0) {
         const desugared0 = new A.SApp(
           expr.l,
@@ -5047,27 +5003,6 @@ export function inferExpr(st: InferContext,
       return inferExpr(st, desugaredDict, ctx, scope, level, expectedTy);
     }
 
-    if (
-      isTroveExportedCtor(st, ctorAst, 'str-dict', 'string-dict', ctx, scope) ||
-      isTroveExportedCtor(st, ctorAst, 'str-dict', 'mutable-string-dict', ctx, scope)
-    ) {
-      if (expr.values.length === 0) {
-        const desugared0 = new A.SApp(
-          expr.l,
-          new A.SDot(expr.l, expr.constructorVal, 'make0'),
-          []
-        );
-        return inferExpr(st, desugared0, ctx, scope, level, expectedTy);
-      }
-      const pairsRawAst = new A.SArray(expr.l, expr.values);
-      const desugaredDict = new A.SApp(
-        expr.l,
-        new A.SDot(expr.l, expr.constructorVal, 'make-raw'),
-        [pairsRawAst]
-      );
-      return inferExpr(st, desugaredDict, ctx, scope, level, expectedTy);
-    }
-
     const { iexpr: ctorIr, ty: ctorTy } = inferExpr(st, expr.constructorVal, ctx, scope, level);
     const ctorNm = `$ctor_self_${nextFreshCurryId()}`;
     const ctorEntry: LocalEntry = {
@@ -5077,72 +5012,52 @@ export function inferExpr(st: InferContext,
     };
     const ctorIdAst = new A.SId(expr.constructorVal.l, new A.SName(expr.constructorVal.l, ctorNm));
     const innerCtx: readonly LocalEntry[] = [ctorEntry, ...ctx];
-    ensureListAdtId(st, expr.l);
-    const listsModNm = `$lists_mod_${nextFreshCurryId()}`;
-    const innerScope: ScopeEnv = {
-      ...scope,
-      modules: new Map([...scope.modules, [listsModNm, st.compiledTroveModules.get('lists')!]]),
-    };
-    const listCtorAst = new A.SDot(expr.l, new A.SId(expr.l, new A.SName(expr.l, listsModNm)), 'list');
-    const dp = deref(ctorTy);
     const makeField = expr.values.length <= 5 ? `make${expr.values.length}` : 'make';
-    const ctorNeedsAltPairs =
-      expr.values.length > 0 &&
-      expr.values.length % 2 === 0 &&
-      dp.tag === 'record' &&
-      !dp.fields.some((f) => f.name === (expr.values.length <= 5 ? makeField : 'make1')) &&
-      dp.fields.some((f) => f.name === 'make') &&
-      dp.fields.some((f) => f.name === 'make0') &&
-      !A.isSTuple(unwrapParens(expr.values[0]));
-
-    if (ctorNeedsAltPairs) {
-      const pairTuples: A.Expr[] = [];
-      for (let i = 0; i < expr.values.length; i += 2) {
-        pairTuples.push(new A.STuple(expr.values[i].l, [expr.values[i], expr.values[i + 1]]));
-      }
-      const pairsListAst = new A.SConstruct(
-        expr.l,
-        new A.SConstructNormal(),
-        listCtorAst,
-        pairTuples
-      );
-      const desugaredDict = new A.SApp(
-        expr.l,
-        new A.SDot(expr.l, ctorIdAst, 'make'),
-        [pairsListAst]
-      );
-      const { iexpr: callIr, ty: callTy } = inferExpr(st, desugaredDict, innerCtx, innerScope, level, expectedTy);
-      return {
-        iexpr: { tag: 'ilet', ty: ctorTy, val: ctorIr, body: callIr, loc: expr.l },
-        ty: callTy,
-      };
-    }
 
     if (expr.values.length <= 5) {
-      const desugared = new A.SApp(
+      let explicitTopArg: readonly ITy[] | undefined = undefined;
+      if (expr.values.length >= 2 && expectedTy !== undefined && deref(expectedTy).tag === 'top') {
+        const dp = deref(ctorTy);
+        const mf = dp.tag === 'record' ? dp.fields.find((fld) => fld.name === makeField) : undefined;
+        if (mf !== undefined) {
+          const mfRaw = deref(mf.ty);
+          const mfInner =
+            mfRaw.tag === 'arrow' && mfRaw.isPolyMeth && mfRaw.params.length === 0
+              ? deref(mfRaw.ret)
+              : mfRaw;
+          if (
+            (mfInner.tag === 'forall_skolem' || mfInner.tag === 'forall_db') &&
+            deref(mfInner.body).tag === 'arrow'
+          ) {
+            explicitTopArg = [ityTop];
+          }
+        }
+      }
+      const { iexpr: callIr, ty: callTy } = inferDotAccess(
+        st,
         expr.l,
-        new A.SDot(expr.l, ctorIdAst, makeField),
-        expr.values
+        ctorIdAst,
+        makeField,
+        explicitTopArg,
+        expr.values,
+        innerCtx,
+        scope,
+        level,
+        expectedTy
       );
-      const { iexpr: callIr, ty: callTy } = inferExpr(st, desugared, innerCtx, scope, level, expectedTy);
       return {
         iexpr: { tag: 'ilet', ty: ctorTy, val: ctorIr, body: callIr, loc: expr.l },
         ty: callTy,
       };
     }
 
-    const listAst = new A.SConstruct(
-      expr.l,
-      new A.SConstructNormal(),
-      listCtorAst,
-      expr.values
-    );
+    const rawArrAst = new A.SArray(expr.l, expr.values);
     const desugaredMake = new A.SApp(
       expr.l,
       new A.SDot(expr.l, ctorIdAst, 'make'),
-      [listAst]
+      [rawArrAst]
     );
-    const { iexpr: callIr, ty: callTy } = inferExpr(st, desugaredMake, innerCtx, innerScope, level, expectedTy);
+    const { iexpr: callIr, ty: callTy } = inferExpr(st, desugaredMake, innerCtx, scope, level, expectedTy);
     return {
       iexpr: { tag: 'ilet', ty: ctorTy, val: ctorIr, body: callIr, loc: expr.l },
       ty: callTy,
@@ -5336,7 +5251,7 @@ export function inferExpr(st: InferContext,
     }
     const allLams = expr.binds.every((b) => A.isSLam(unwrapParens(b.value)));
     if (!allLams) {
-      if (st.contextName === undefined || st.contextName === 'empty-context') {
+      if (st.contextName === 'empty-context') {
         throw new StaticTypeError('letrec bindings in empty-context must be lambda expressions', expr.l);
       }
       const seenValNames = new Set<string>();
@@ -5972,6 +5887,7 @@ export function inferBuiltinCall(st: InferContext,
 ): { iexpr: IExpr; ty: ITy } {
   switch (entry.kind) {
     case 'nothing':
+    case 'raw-array-ctor':
       throw new StaticTypeError(`Cannot call non-function builtin '${name}'`, loc);
     case 'prim': {
       const expectedArity = entry.sig.params.length;

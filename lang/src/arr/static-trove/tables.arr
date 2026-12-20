@@ -1,6 +1,10 @@
-provide *
-provide-types *
+provide:
+  * hiding (_raw-arr-kvs-to-list, _raw-arr-rows-to-list, _raw-arr-cols-to-list, _one-col-typed),
+  type *,
+  data *
+end
 
+include builtin-prims
 include lists
 
 type Reducer<Acc, InVal, OutVal> = {
@@ -90,9 +94,8 @@ fun table-from-column<A>(col-name :: String, values :: List<A>) -> Table<{ | ...
   end
 end
 
-fun make-empty-row() -> Row:
-  t1 :: Table = table: __init__ :: Number row: 0 end
-  t1.drop("__init__").row-n(0)
+fun make-empty-row() -> Row<{}>:
+  (table: __init__ :: Number row: 0 end).drop("__init__").row-n(0)
 end
 
 fun build-row-from-kvs(kvs :: List<{String; Any}>) -> Row:
@@ -122,18 +125,20 @@ end
 raw-row = {
   make: lam(arr :: RawArray<{String; Any}>) -> Row: build-row-from-kvs(_raw-arr-kvs-to-list(arr)) end,
   make0: make-empty-row,
-  make1: lam<C1>(t1 :: {String; C1}) -> Row: build-row-from-kvs([list: {t1.{0}; t1.{1}}]) end,
-  make2: lam<C1, C2>(t1 :: {String; C1}, t2 :: {String; C2}) -> Row:
-    build-row-from-kvs([list: {t1.{0}; t1.{1}}, {t2.{0}; t2.{1}}])
+  make1: lam<K1, C1>(t1 :: {K1; C1}) -> Row<{ [K1] :: C1 }>:
+    (table: __init__ :: Number row: 0 end).drop("__init__").add-column(t1.{0}, [list: t1.{1}]).row-n(0)
   end,
-  make3: lam<C1, C2, C3>(t1 :: {String; C1}, t2 :: {String; C2}, t3 :: {String; C3}) -> Row:
-    build-row-from-kvs([list: {t1.{0}; t1.{1}}, {t2.{0}; t2.{1}}, {t3.{0}; t3.{1}}])
+  make2: lam<K1, C1, K2, C2>(t1 :: {K1; C1}, t2 :: {K2; C2}) -> Row<{ [K1] :: C1, [K2] :: C2 }>:
+    (table: __init__ :: Number row: 0 end).drop("__init__").add-column(t1.{0}, [list: t1.{1}]).add-column(t2.{0}, [list: t2.{1}]).row-n(0)
   end,
-  make4: lam<C1, C2, C3, C4>(t1 :: {String; C1}, t2 :: {String; C2}, t3 :: {String; C3}, t4 :: {String; C4}) -> Row:
-    build-row-from-kvs([list: {t1.{0}; t1.{1}}, {t2.{0}; t2.{1}}, {t3.{0}; t3.{1}}, {t4.{0}; t4.{1}}])
+  make3: lam<K1, C1, K2, C2, K3, C3>(t1 :: {K1; C1}, t2 :: {K2; C2}, t3 :: {K3; C3}) -> Row<{ [K1] :: C1, [K2] :: C2, [K3] :: C3 }>:
+    (table: __init__ :: Number row: 0 end).drop("__init__").add-column(t1.{0}, [list: t1.{1}]).add-column(t2.{0}, [list: t2.{1}]).add-column(t3.{0}, [list: t3.{1}]).row-n(0)
   end,
-  make5: lam<C1, C2, C3, C4, C5>(t1 :: {String; C1}, t2 :: {String; C2}, t3 :: {String; C3}, t4 :: {String; C4}, t5 :: {String; C5}) -> Row:
-    build-row-from-kvs([list: {t1.{0}; t1.{1}}, {t2.{0}; t2.{1}}, {t3.{0}; t3.{1}}, {t4.{0}; t4.{1}}, {t5.{0}; t5.{1}}])
+  make4: lam<K1, C1, K2, C2, K3, C3, K4, C4>(t1 :: {K1; C1}, t2 :: {K2; C2}, t3 :: {K3; C3}, t4 :: {K4; C4}) -> Row<{ [K1] :: C1, [K2] :: C2, [K3] :: C3, [K4] :: C4 }>:
+    (table: __init__ :: Number row: 0 end).drop("__init__").add-column(t1.{0}, [list: t1.{1}]).add-column(t2.{0}, [list: t2.{1}]).add-column(t3.{0}, [list: t3.{1}]).add-column(t4.{0}, [list: t4.{1}]).row-n(0)
+  end,
+  make5: lam<K1, C1, K2, C2, K3, C3, K4, C4, K5, C5>(t1 :: {K1; C1}, t2 :: {K2; C2}, t3 :: {K3; C3}, t4 :: {K4; C4}, t5 :: {K5; C5}) -> Row<{ [K1] :: C1, [K2] :: C2, [K3] :: C3, [K4] :: C4, [K5] :: C5 }>:
+    (table: __init__ :: Number row: 0 end).drop("__init__").add-column(t1.{0}, [list: t1.{1}]).add-column(t2.{0}, [list: t2.{1}]).add-column(t3.{0}, [list: t3.{1}]).add-column(t4.{0}, [list: t4.{1}]).add-column(t5.{0}, [list: t5.{1}]).row-n(0)
   end
 }
 
@@ -162,7 +167,7 @@ end
 
 table-from-rows = {
   make: lam<R>(arr :: RawArray<Row<{ | R }>>) -> Table<{ | R }>: build-table-from-row-list(_raw-arr-rows-to-list(arr)) end,
-  make0: lam() -> Table: empty-table(empty) end,
+  make0: lam() -> OrderedTable<{}>: (table: __init__ :: Number end).drop("__init__") end,
   make1: lam<R>(r1 :: Row<{ | R }>) -> Table<{ | R }>: build-table-from-row-list([list: r1]) end,
   make2: lam<R>(r1 :: Row<{ | R }>, r2 :: Row<{ | R }>) -> Table<{ | R }>: build-table-from-row-list([list: r1, r2]) end,
   make3: lam<R>(r1 :: Row<{ | R }>, r2 :: Row<{ | R }>, r3 :: Row<{ | R }>) -> Table<{ | R }>: build-table-from-row-list([list: r1, r2, r3]) end,
@@ -193,23 +198,32 @@ fun _raw-arr-cols-to-list(arr :: RawArray<{String; List<Any>}>) -> List<{String;
   loop(len - 1, empty)
 end
 
+fun _one-col-typed<K, A>(col-name :: K, values :: List<A>) -> OrderedTable<{ [K] :: A }>:
+  empty-vals :: List<A> = empty
+  t0 :: OrderedTable<{ [K] :: A }> = (table: __init__ :: A end).drop("__init__").add-column(col-name, empty-vals)
+  for fold(acc :: OrderedTable<{ [K] :: A }> from t0, v :: A from values):
+    r1 :: Row<{ [K] :: A }> = (table: __init__ :: A row: v end).drop("__init__").add-column(col-name, [list: v]).row-n(0)
+    acc.add-row(r1)
+  end
+end
+
 table-from-columns = {
   make: lam(arr :: RawArray<{String; List<Any>}>) -> Table: build-table-from-col-list(_raw-arr-cols-to-list(arr)) end,
   make0: lam() -> Table: build-table-from-col-list(empty) end,
-  make1: lam<C1>(c1 :: {String; List<C1>}) -> Table:
-    build-table-from-col-list([list: {c1.{0}; c1.{1}}])
+  make1: lam<K1, C1>(c1 :: {K1; List<C1>}) -> OrderedTable<{ [K1] :: C1 }>:
+    _one-col-typed(c1.{0}, c1.{1})
   end,
-  make2: lam<C1, C2>(c1 :: {String; List<C1>}, c2 :: {String; List<C2>}) -> Table:
-    build-table-from-col-list([list: {c1.{0}; c1.{1}}, {c2.{0}; c2.{1}}])
+  make2: lam<K1, C1, K2, C2>(c1 :: {K1; List<C1>}, c2 :: {K2; List<C2>}) -> OrderedTable<{ [K1] :: C1, [K2] :: C2 }>:
+    _one-col-typed(c1.{0}, c1.{1}).add-column(c2.{0}, c2.{1})
   end,
-  make3: lam<C1, C2, C3>(c1 :: {String; List<C1>}, c2 :: {String; List<C2>}, c3 :: {String; List<C3>}) -> Table:
-    build-table-from-col-list([list: {c1.{0}; c1.{1}}, {c2.{0}; c2.{1}}, {c3.{0}; c3.{1}}])
+  make3: lam<K1, C1, K2, C2, K3, C3>(c1 :: {K1; List<C1>}, c2 :: {K2; List<C2>}, c3 :: {K3; List<C3>}) -> OrderedTable<{ [K1] :: C1, [K2] :: C2, [K3] :: C3 }>:
+    _one-col-typed(c1.{0}, c1.{1}).add-column(c2.{0}, c2.{1}).add-column(c3.{0}, c3.{1})
   end,
-  make4: lam<C1, C2, C3, C4>(c1 :: {String; List<C1>}, c2 :: {String; List<C2>}, c3 :: {String; List<C3>}, c4 :: {String; List<C4>}) -> Table:
-    build-table-from-col-list([list: {c1.{0}; c1.{1}}, {c2.{0}; c2.{1}}, {c3.{0}; c3.{1}}, {c4.{0}; c4.{1}}])
+  make4: lam<K1, C1, K2, C2, K3, C3, K4, C4>(c1 :: {K1; List<C1>}, c2 :: {K2; List<C2>}, c3 :: {K3; List<C3>}, c4 :: {K4; List<C4>}) -> OrderedTable<{ [K1] :: C1, [K2] :: C2, [K3] :: C3, [K4] :: C4 }>:
+    _one-col-typed(c1.{0}, c1.{1}).add-column(c2.{0}, c2.{1}).add-column(c3.{0}, c3.{1}).add-column(c4.{0}, c4.{1})
   end,
-  make5: lam<C1, C2, C3, C4, C5>(c1 :: {String; List<C1>}, c2 :: {String; List<C2>}, c3 :: {String; List<C3>}, c4 :: {String; List<C4>}, c5 :: {String; List<C5>}) -> Table:
-    build-table-from-col-list([list: {c1.{0}; c1.{1}}, {c2.{0}; c2.{1}}, {c3.{0}; c3.{1}}, {c4.{0}; c4.{1}}, {c5.{0}; c5.{1}}])
+  make5: lam<K1, C1, K2, C2, K3, C3, K4, C4, K5, C5>(c1 :: {K1; List<C1>}, c2 :: {K2; List<C2>}, c3 :: {K3; List<C3>}, c4 :: {K4; List<C4>}, c5 :: {K5; List<C5>}) -> OrderedTable<{ [K1] :: C1, [K2] :: C2, [K3] :: C3, [K4] :: C4, [K5] :: C5 }>:
+    _one-col-typed(c1.{0}, c1.{1}).add-column(c2.{0}, c2.{1}).add-column(c3.{0}, c3.{1}).add-column(c4.{0}, c4.{1}).add-column(c5.{0}, c5.{1})
   end
 }
 

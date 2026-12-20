@@ -9,6 +9,7 @@ provide:
   data *
 end
 
+include builtin-prims
 include lists
 import s-exp-structs as _SS
 include from _SS: *, type *, data * end

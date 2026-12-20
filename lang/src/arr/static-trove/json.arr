@@ -9,6 +9,7 @@ provide:
   data *
 end
 
+include builtin-prims
 import lists as L
 import arrays as A
 import string-dict as SD

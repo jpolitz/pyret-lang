@@ -168,6 +168,7 @@ export type BuiltinEntry =
   | { readonly kind: 'poly-store'; readonly op: PolyStoreOp }
   | { readonly kind: 'try-catch' }
   | { readonly kind: 'table-empty-from-row' }
+  | { readonly kind: 'raw-array-ctor' }
   | { readonly kind: 'raise' }
   | { readonly kind: 'print' }
   | { readonly kind: 'display' };
@@ -214,6 +215,7 @@ const GLOBAL_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, Built
   ['is-ref', p('is-ref')],
   ['ref-get', { kind: 'poly-store', op: 'ref-get' }],
   ['ref-set', { kind: 'poly-store', op: 'ref-set' }],
+  ['raw-array', { kind: 'raw-array-ctor' }],
   ['raw-array-of', { kind: 'poly-store', op: 'raw-array-of' }],
   ['raw-array-get', { kind: 'poly-store', op: 'raw-array-get' }],
   ['raw-array-set', { kind: 'poly-store', op: 'raw-array-set' }],
@@ -298,34 +300,22 @@ const GLOBAL_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, Built
   ['string-from-code-point', p('str-from-code-point')],
 ]);
 
-const INTERNAL_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, BuiltinEntry>([
+export const BUILTIN_PRIMS: ReadonlyMap<string, BuiltinEntry> = new Map<string, BuiltinEntry>([
   ['prim-try-catch', { kind: 'try-catch' }],
   ['prim-table-empty-from-row', { kind: 'table-empty-from-row' }],
-  ['prim-time-now', p('time-now')],
   ['has-field', p('has-field')],
   ['str-parse-num', p('str-parse-num')],
 ]);
 
-export function isInternalBuiltin(name: string, contextName?: string): boolean {
-  if (contextName === 'empty-context') {
-    return false;
-  }
-  if (contextName === undefined || contextName === 'static-pyret' || contextName === 'trove') {
-    return INTERNAL_BUILTINS.has(name);
-  }
-  return false;
+export function lookupBuiltinPrim(name: string): BuiltinEntry | undefined {
+  return BUILTIN_PRIMS.get(name);
 }
 
 export function lookupBuiltin(name: string, contextName?: string): BuiltinEntry | undefined {
   if (contextName === 'empty-context') {
     return EMPTY_CONTEXT_BUILTINS.get(name);
   }
-  const base = GLOBAL_BUILTINS.get(name);
-  if (base !== undefined) return base;
-  if (contextName === undefined || contextName === 'static-pyret' || contextName === 'trove') {
-    return INTERNAL_BUILTINS.get(name);
-  }
-  return undefined;
+  return GLOBAL_BUILTINS.get(name);
 }
 
 export function getBuiltinValueNames(contextName?: string): string[] {
@@ -585,6 +575,49 @@ export function elaborateBuiltinValue(entry: BuiltinEntry, loc: Loc): { expr: Ex
       }
       break;
     }
+    case 'raw-array-ctor': {
+      const a = tyVar(0);
+      const fields: { name: string; expr: Expr }[] = [
+        {
+          name: 'make',
+          expr: {
+            tag: 'ty-lam',
+            body: {
+              tag: 'lam',
+              params: [tyRawArray(a)],
+              body: { tag: 'bvar', idx: 0, loc },
+              loc,
+            },
+            loc,
+          },
+        },
+      ];
+      const fieldTys: { name: string; ty: Ty }[] = [
+        { name: 'make', ty: tyForall(tyArrow([tyRawArray(a)], tyRawArray(a))) },
+      ];
+      for (let k = 0; k <= 5; k++) {
+        const params: Ty[] = Array.from({ length: k }, () => a);
+        const elems: Expr[] = Array.from({ length: k }, (_, i) => ({ tag: 'bvar', idx: i, loc }));
+        fields.push({
+          name: `make${k}`,
+          expr: {
+            tag: 'ty-lam',
+            body: {
+              tag: 'lam',
+              params,
+              body: { tag: 'raw-array-lit', elemTy: a, elems, loc },
+              loc,
+            },
+            loc,
+          },
+        });
+        fieldTys.push({ name: `make${k}`, ty: tyForall(tyArrow(params, tyRawArray(a))) });
+      }
+      return {
+        expr: { tag: 'record', fields, loc },
+        ty: tyRecord(fieldTys),
+      };
+    }
     case 'try-catch':
     case 'table-empty-from-row':
       throw new Error(`Internal builtin '${entry.kind}' cannot be elaborated as a first-class value`);
@@ -592,33 +625,25 @@ export function elaborateBuiltinValue(entry: BuiltinEntry, loc: Loc): { expr: Ex
   throw new Error('Unhandled builtin entry');
 }
 
-const EMPTY_CONTEXT_TYPE_NAMES: ReadonlyMap<string, Ty> = new Map<string, Ty>([
+export const BUILTIN_TYPE_NAMES: ReadonlyMap<string, Ty> = new Map<string, Ty>([
   ['Number', tyNum],
   ['String', tyStr],
   ['Boolean', tyBool],
   ['Nothing', tyNothing],
   ['Any', tyTop],
+  ['Bot', tyBot],
   ['Table', tyTable({ entries: [], tail: { tag: 'slush', ty: tyTop }, ordered: false })],
   ['Row', tyRow({ entries: [], tail: { tag: 'slush', ty: tyTop }, ordered: false })],
 ]);
 
-export const BUILTIN_TYPE_NAMES: ReadonlyMap<string, Ty> = new Map<string, Ty>([
-  ...EMPTY_CONTEXT_TYPE_NAMES,
-  ['Exactnum', tyNum],
-  ['Roughnum', tyNum],
-  ['NumInteger', tyNum],
-  ['NumRational', tyNum],
-  ['NumPositive', tyNum],
-  ['NumNegative', tyNum],
-  ['NumNonPositive', tyNum],
-  ['NumNonNegative', tyNum],
-  ['NumNatural', tyNum],
-  ['Bot', tyBot],
+export const BUILTIN_TYPE_CTOR_NAMES: ReadonlySet<string> = new Set<string>([
+  ...BUILTIN_TYPE_NAMES.keys(),
+  'OrderedTable',
+  'Ref',
+  'RawArray',
+  'Union',
 ]);
 
-export function lookupBuiltinType(name: string, contextName?: string): Ty | undefined {
-  if (contextName === 'empty-context') {
-    return EMPTY_CONTEXT_TYPE_NAMES.get(name);
-  }
+export function lookupBuiltinType(name: string): Ty | undefined {
   return BUILTIN_TYPE_NAMES.get(name);
 }

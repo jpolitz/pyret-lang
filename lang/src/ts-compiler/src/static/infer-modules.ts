@@ -1,12 +1,12 @@
 import * as A from '../ast';
-import * as CS from '../compile-structs';
 import { Loc } from '../srcloc';
 import {
+  BUILTIN_PRIMS,
   BUILTIN_TYPE_NAMES,
   elaborateBuiltinValue,
   getBuiltinValueNames,
-  isInternalBuiltin,
   lookupBuiltin,
+  lookupBuiltinType,
 } from './builtins';
 import { StaticCompileError, StaticTypeError } from './errors';
 import { FfiTypeDesc, isFfiTypeDesc } from './ffi';
@@ -25,7 +25,6 @@ import {
 } from './infer-context';
 import { inferExpr } from './infer-expr';
 import {
-  DEFAULT_PRELUDE_SHADOW_NAMES,
   checkUserLexicalShadowing,
   enforceProgramWellFormed,
   throwShadowDiagnostic,
@@ -125,6 +124,13 @@ export function originUriForDefIdx(st: InferContext, defIdx: number): string {
 }
 
 export function originForValRef(st: InferContext, vRef: GlobalValRef, importedAt?: Loc): ValueOriginInfo {
+  if (vRef.kind === 'internal-prim') {
+    return {
+      defKey: `internal-prim:${vRef.primName}`,
+      defUri: 'builtin://builtin-prims',
+      importedAt,
+    };
+  }
   const defUri = originUriForDefIdx(st, vRef.defIdx);
   return {
     defKey: `slot:${vRef.defIdx}`,
@@ -133,43 +139,22 @@ export function originForValRef(st: InferContext, vRef: GlobalValRef, importedAt
   };
 }
 
-export function seedContextOrigins(st: InferContext, 
+export function seedContextOrigins(
+  st: InferContext,
   scope: ScopeEnv,
-  effCtx: string | undefined,
-  essentials2020Mode: boolean
+  effCtx: string | undefined
 ): { valOrigins: Map<string, ValueOriginInfo>; modOrigins: Map<string, ValueOriginInfo> } {
   const valOrigins = new Map<string, ValueOriginInfo>();
   const modOrigins = new Map<string, ValueOriginInfo>();
   if (effCtx === 'empty-context') {
     return { valOrigins, modOrigins };
   }
-  if (effCtx === 'global') {
-    for (const [nm] of CS.standardGlobals.values) {
-      if (lookupBuiltin(nm, effCtx) !== undefined) {
-        valOrigins.set(nm, { defKey: `builtin:${nm}`, defUri: 'builtin://global' });
-      }
-    }
-    return { valOrigins, modOrigins };
-  }
-  if (effCtx === undefined || effCtx === 'static-pyret' || essentials2020Mode) {
-    for (const nm of DEFAULT_PRELUDE_SHADOW_NAMES) {
-      if (essentials2020Mode && (nm === 'PI' || nm === 'E')) continue;
-      const vRef = scope.values.get(nm);
-      if (vRef !== undefined) {
-        valOrigins.set(nm, originForValRef(st, vRef));
-      } else if (lookupBuiltin(nm, effCtx) !== undefined) {
-        valOrigins.set(nm, { defKey: `builtin:${nm}`, defUri: 'builtin://global' });
-      }
-    }
-    return { valOrigins, modOrigins };
-  }
   for (const [nm, vRef] of scope.values) {
-    if (nm.startsWith('_') || nm.startsWith('$') || nm.startsWith('prim-')) continue;
-    if (vRef.kind === 'val' && vRef.builtinName !== undefined && !CS.standardGlobals.values.has(nm)) continue;
+    if (nm.startsWith('_') || nm.startsWith('$')) continue;
     valOrigins.set(nm, originForValRef(st, vRef));
   }
-  for (const [nm] of CS.standardGlobals.values) {
-    if (!valOrigins.has(nm) && lookupBuiltin(nm, effCtx) !== undefined) {
+  for (const nm of getBuiltinValueNames(effCtx)) {
+    if (!valOrigins.has(nm)) {
       valOrigins.set(nm, { defKey: `builtin:${nm}`, defUri: 'builtin://global' });
     }
   }
@@ -271,10 +256,22 @@ export function resolverOptsForCurrentModule(st: InferContext): ModuleResolverOp
   };
 }
 
+const BUILTIN_PRIMS_EXPORTS: ModuleExports = {
+  values: new Map(
+    Array.from(BUILTIN_PRIMS.keys(), (primName) => [
+      primName,
+      { kind: 'internal-prim' as const, primName },
+    ])
+  ),
+  types: new Map(),
+  adts: new Map(),
+  modules: new Map(),
+};
+
 export function resolveAndCompileModule(st: InferContext, 
   impType: A.ImportType,
   loc: Loc
-): { readonly mod: ModuleExports | 'global'; readonly modKey: string } {
+): { readonly mod: ModuleExports; readonly modKey: string } {
   recordDepStep(st, { step: 'import', spec: serializeImportType(impType) });
   const topCollector =
     st.activeStepCollectors.length > 0 ? st.activeStepCollectors[st.activeStepCollectors.length - 1] : undefined;
@@ -292,8 +289,8 @@ export function resolveAndCompileModule(st: InferContext,
       return { mod: replMod, modKey: `repl:${replKey}` };
     }
     const resolved = resolveModuleImport(impType, st.currentModuleBaseDir, resolverOptsForCurrentModule(st), loc);
-    if (resolved.kind === 'global') {
-      return { mod: 'global', modKey: 'builtin://global' };
+    if (resolved.kind === 'builtin-prims') {
+      return { mod: BUILTIN_PRIMS_EXPORTS, modKey: 'builtin://builtin-prims' };
     }
     if (resolved.kind === 'trove') {
       return { mod: compileTroveModule(st, resolved.modName, loc), modKey: `builtin://${resolved.modName}` };
@@ -520,10 +517,7 @@ export function replaySerializedDepSteps(st: InferContext,
     if (depStep.step === 'trove') {
       compileTroveModule(st, depStep.modName, loc);
     } else if (depStep.step === 'import') {
-      const { mod: m } = resolveAndCompileModule(st, deserializeImportType(depStep.spec, loc), loc);
-      if (m === 'global') {
-        tryWarmTrove(st, 'prelude', loc);
-      }
+      resolveAndCompileModule(st, deserializeImportType(depStep.spec, loc), loc);
     } else if (depStep.step === 'csv-resource') {
       const { csvText } = resolveCsvResourceText(st, depStep.isUrl, depStep.args, modUri, loc);
       csvDigests.push(sha256Hex(csvText));
@@ -826,65 +820,6 @@ export function validateHiddenNamesExist(
   }
 }
 
-export const GLOBAL_PRELUDE_EXTRA_VALUES: ReadonlySet<string> = new Set<string>([
-  'string-to-number',
-  'string-tonumber',
-  'string-find-opt',
-  'string-find-index',
-  'string-explode',
-  'string-split',
-  'string-split-all',
-  'string-to-code-points',
-  'string-from-code-points',
-  'trace-value',
-  'gensym',
-  'exn-unwrap',
-  'run-task',
-  'fun-arity',
-  'check-num',
-  'check-str',
-  'check-bool',
-  'check-table',
-  'check-row',
-  'equal-always3',
-  'equal-now3',
-  'identical3',
-  'roughly-equal3',
-  'roughly-equal-always3',
-  'roughly-equal-now3',
-  'within3',
-  'within-abs3',
-  'within-rel3',
-  'within-now3',
-  'within-abs-now3',
-  'within-rel-now3',
-  'string',
-  'builtins',
-]);
-
-export function getGlobalModuleExports(st: InferContext, loc: Loc): ModuleExports {
-  const prel = st.compiledTroveModules.get('prelude') ?? compileTroveModule(st, 'prelude', loc);
-  const globVals = new Map<string, GlobalValRef>();
-  const globTypes = new Map<string, TypeBinding>();
-  const builtinNames = new Set(getBuiltinValueNames('global'));
-  for (const [k, v] of prel.values) {
-    if (builtinNames.has(k) || GLOBAL_PRELUDE_EXTRA_VALUES.has(k)) {
-      globVals.set(k, v);
-    }
-  }
-  for (const [k, ty] of BUILTIN_TYPE_NAMES) {
-    if (k === 'Bot') continue;
-    const prelTy = prel.types.get(k);
-    globTypes.set(k, prelTy ?? { kind: 'alias', binders: [], body: tyToITy(ty) });
-  }
-  return {
-    values: globVals,
-    types: globTypes,
-    adts: new Map(),
-    modules: new Map(),
-  };
-}
-
 export function processImportStmt(st: InferContext, 
   imp: A.Import,
   scope: ScopeEnv,
@@ -895,8 +830,7 @@ export function processImportStmt(st: InferContext,
 ): void {
   if (A.isSInclude(imp)) {
     const { mod } = resolveAndCompileModule(st, imp.mod, imp.l);
-    const effMod = mod === 'global' ? getGlobalModuleExports(st, imp.l) : mod;
-    mergeModuleIntoScope(st, effMod, scope, localExports, imp.l, valOrigins, modOrigins, enforceShadow);
+    mergeModuleIntoScope(st, mod, scope, localExports, imp.l, valOrigins, modOrigins, enforceShadow);
     return;
   }
   if (A.isSImport(imp)) {
@@ -921,32 +855,29 @@ export function processImportStmt(st: InferContext,
       return;
     }
     const { mod, modKey } = resolveAndCompileModule(st, imp.file, imp.l);
-    const effMod = mod === 'global' ? getGlobalModuleExports(st, imp.l) : mod;
     if (!A.isSUnderscore(imp.name)) {
-      bindImportedModule(imp.name.toname(), effMod, modKey, imp.l, scope.modules, modOrigins, enforceShadow, true);
+      bindImportedModule(imp.name.toname(), mod, modKey, imp.l, scope.modules, modOrigins, enforceShadow, true);
     }
     return;
   }
   if (A.isSImportTypes(imp)) {
     const { mod, modKey } = resolveAndCompileModule(st, imp.file, imp.l);
-    const effMod = mod === 'global' ? getGlobalModuleExports(st, imp.l) : mod;
     if (!A.isSUnderscore(imp.name)) {
-      bindImportedModule(imp.name.toname(), effMod, modKey, imp.l, scope.modules, modOrigins, enforceShadow, true);
+      bindImportedModule(imp.name.toname(), mod, modKey, imp.l, scope.modules, modOrigins, enforceShadow, true);
     }
     if (!A.isSUnderscore(imp.types) && imp.types.toname() !== imp.name.toname()) {
-      bindImportedModule(imp.types.toname(), effMod, modKey, imp.l, scope.modules, modOrigins, enforceShadow, true);
+      bindImportedModule(imp.types.toname(), mod, modKey, imp.l, scope.modules, modOrigins, enforceShadow, true);
     } else if (!A.isSUnderscore(imp.types)) {
-      scope.modules.set(imp.types.toname(), effMod);
+      scope.modules.set(imp.types.toname(), mod);
     }
     return;
   }
   if (A.isSImportFields(imp)) {
     const { mod } = resolveAndCompileModule(st, imp.file, imp.l);
-    const effMod = mod === 'global' ? getGlobalModuleExports(st, imp.l) : mod;
     for (const f of imp.fields) {
       const fnm = f.toname();
       const fLoc = (f as any).l ?? imp.l;
-      const v = effMod.values.get(fnm);
+      const v = mod.values.get(fnm);
       if (!v) {
         throw new StaticTypeError(`Module does not provide '${fnm}'`, fLoc);
       }
@@ -1060,7 +991,12 @@ export function processImportStmt(st: InferContext,
   }
 }
 
-export function sanitizeExportedValRef(vRef: GlobalValRef, exportName: string, loc: Loc): GlobalValRef {
+export type ExportedGlobalValRef = Exclude<GlobalValRef, { readonly kind: 'internal-prim' }>;
+
+export function sanitizeExportedValRef(vRef: GlobalValRef, exportName: string, loc: Loc): ExportedGlobalValRef {
+  if (vRef.kind === 'internal-prim') {
+    throw new StaticTypeError(`Internal primitive '${vRef.primName}' cannot be provided as a value`, loc);
+  }
   if (vRef.kind === 'topref') {
     if (hasActiveUVar(vRef.elemTy)) {
       throw new StaticTypeError(
@@ -1112,9 +1048,6 @@ export function computeUserModuleExports(st: InferContext,
   const exportValue = (inName: string, outName: string, loc: Loc): void => {
     const v = localDefs.values.get(inName) ?? fullScope.values.get(inName);
     if (!v) {
-      if (isInternalBuiltin(inName, st.contextName)) {
-        throw new StaticTypeError(`Internal primitive '${inName}' cannot be provided as a value`, loc);
-      }
       const bEntry = lookupBuiltin(inName, st.contextName);
       if (bEntry !== undefined) {
         const elab = elaborateBuiltinValue(bEntry, loc);
@@ -1222,7 +1155,10 @@ export function computeUserModuleExports(st: InferContext,
           const srcAdts = fromMod ? fromMod.adts : localDefs.adts;
           validateHiddenNamesExist(
             sp.nameSpec.hidden,
-            (nm) => srcTypes.has(nm) || srcAdts.has(nm) || (!fromMod && fullScope.types.has(nm)),
+            (nm) =>
+              srcTypes.has(nm) ||
+              srcAdts.has(nm) ||
+              (!fromMod && (fullScope.types.has(nm) || lookupBuiltinType(nm) !== undefined)),
             'provided',
             sp.l
           );
@@ -1239,9 +1175,15 @@ export function computeUserModuleExports(st: InferContext,
                 : undefined);
           const orig = sp.nameSpec.path[sp.nameSpec.path.length - 1].toname();
           const target = sp.nameSpec.asName ? sp.nameSpec.asName.toname() : orig;
-          const t = baseMod
+          let t = baseMod
             ? baseMod.types.get(orig)
             : (localDefs.types.get(orig) ?? fullScope.types.get(orig));
+          if (!t && !baseMod) {
+            const bTy = lookupBuiltinType(orig);
+            if (bTy !== undefined) {
+              t = { kind: 'alias', binders: [], body: tyToITy(bTy) };
+            }
+          }
           if (!t) throw new StaticTypeError(`Cannot provide unknown type '${orig}'`, sp.l);
           out.types.set(target, t);
         }
@@ -1280,10 +1222,18 @@ export function computeUserModuleExports(st: InferContext,
           validateHiddenNamesExist(sp.nameSpec.hidden, (nm) => baseMods.has(nm), 'provided', sp.l);
           const hiddenSet = new Set(sp.nameSpec.hidden.map((h) => h.toname()));
           for (const [k, m] of baseMods) {
-            if (!hiddenSet.has(k)) out.modules.set(k, m);
+            if (!hiddenSet.has(k)) {
+              if (m === BUILTIN_PRIMS_EXPORTS) {
+                throw new StaticTypeError("Internal module 'builtin-prims' cannot be re-provided", sp.l);
+              }
+              out.modules.set(k, m);
+            }
           }
         } else if (A.isSModuleRef(sp.nameSpec)) {
           const sub = lookupNestedModulePath({ ...fullScope, modules: baseMods }, sp.nameSpec.path, sp.l);
+          if (sub === BUILTIN_PRIMS_EXPORTS) {
+            throw new StaticTypeError("Internal module 'builtin-prims' cannot be re-provided", sp.l);
+          }
           const target = sp.nameSpec.asName
             ? sp.nameSpec.asName.toname()
             : sp.nameSpec.path[sp.nameSpec.path.length - 1].toname();
@@ -1315,12 +1265,6 @@ export function populateDefaultContextScope(st: InferContext, targetScope: Scope
     if (m === 'empty-context') {
       return 'empty-context';
     }
-    if (m === 'global') {
-      if (st.opts?.noPrelude !== true) {
-        mergeModuleIntoScope(st, getGlobalModuleExports(st, loc), targetScope);
-      }
-      return 'global';
-    }
     if (m === 'static-pyret') {
       if (st.opts?.noPrelude !== true) {
         const preludeMod = compileTroveModule(st, 'prelude', loc);
@@ -1348,8 +1292,10 @@ export function populateDefaultContextScope(st: InferContext, targetScope: Scope
       return 'starter2024';
     }
     if (isStaticTroveModule(m)) {
-      const trMod = compileTroveModule(st, m, loc);
-      mergeModuleIntoScope(st, trMod, targetScope);
+      if (st.opts?.noPrelude !== true || m !== 'global') {
+        const trMod = compileTroveModule(st, m, loc);
+        mergeModuleIntoScope(st, trMod, targetScope);
+      }
       if (m === 'essentials2024' || m === 'dcic2024') {
         for (const nm of defaultNamedMods) {
           if (!targetScope.modules.has(nm)) {
@@ -1370,9 +1316,7 @@ export function populateDefaultContextScope(st: InferContext, targetScope: Scope
     }
   }
   const { mod: ctxMod } = resolveAndCompileModule(st, useContextMod, loc);
-  if (ctxMod !== 'global') {
-    mergeModuleIntoScope(st, ctxMod, targetScope);
-  }
+  mergeModuleIntoScope(st, ctxMod, targetScope);
   return 'starter2024';
 }
 
@@ -1456,6 +1400,9 @@ export function scanAndWarmAstPredeps(st: InferContext, prog: A.Program, runChec
     } else if (tag === 's-dot' && typeof node.field === 'string' && tableRowLazyMethods.has(node.field)) {
       needsLists = true;
       needsOption = true;
+      if (node.field === 'add-column') {
+        needsError = true;
+      }
     } else if (tag === 's-id' && node.id && typeof node.id.toname === 'function') {
       const idNm = node.id.toname();
       if (idNm === 'string-to-number') {
@@ -1489,10 +1436,7 @@ export function scanAndWarmAstPredeps(st: InferContext, prog: A.Program, runChec
 export function precompileImportDeps(st: InferContext, imports: readonly A.Import[], loc: Loc): void {
   for (const imp of imports) {
     if (A.isSInclude(imp)) {
-      const { mod: m } = resolveAndCompileModule(st, imp.mod, imp.l);
-      if (m === 'global') {
-        tryWarmTrove(st, 'prelude', imp.l);
-      }
+      resolveAndCompileModule(st, imp.mod, imp.l);
     } else if (A.isSImport(imp)) {
       if (
         A.isSSpecialImport(imp.file) &&
@@ -1507,21 +1451,12 @@ export function precompileImportDeps(st: InferContext, imports: readonly A.Impor
         tryWarmTrove(st, 'lists', imp.l);
         tryWarmTrove(st, 'data-source', imp.l);
       } else {
-        const { mod: m } = resolveAndCompileModule(st, imp.file, imp.l);
-        if (m === 'global') {
-          tryWarmTrove(st, 'prelude', imp.l);
-        }
+        resolveAndCompileModule(st, imp.file, imp.l);
       }
     } else if (A.isSImportTypes(imp)) {
-      const { mod: m } = resolveAndCompileModule(st, imp.file, imp.l);
-      if (m === 'global') {
-        tryWarmTrove(st, 'prelude', imp.l);
-      }
+      resolveAndCompileModule(st, imp.file, imp.l);
     } else if (A.isSImportFields(imp)) {
-      const { mod: m } = resolveAndCompileModule(st, imp.file, imp.l);
-      if (m === 'global') {
-        tryWarmTrove(st, 'prelude', imp.l);
-      }
+      resolveAndCompileModule(st, imp.file, imp.l);
     }
   }
   void loc;
@@ -1664,7 +1599,6 @@ export function compileUserModule(st: InferContext,
       modules: new Map(),
     };
     const modUseSpec = modProg._use ? modProg._use.mod : undefined;
-    const modIsEss2020 = Boolean(modUseSpec && A.isSConstImport(modUseSpec) && modUseSpec.mod === 'essentials2020');
     st.contextName = populateDefaultContextScope(st, modScope, modUseSpec, modProg.l);
     precompileImportDeps(st, modProg.imports, modProg.l);
     const hasChecks = scanAndWarmAstPredeps(st, modProg, st.currentModuleRunChecks, modProg.l);
@@ -1679,10 +1613,10 @@ export function compileUserModule(st: InferContext,
     }
 
     const enforceModShadow = st.opts?.allowShadow !== true;
-    const { valOrigins: modValOrigins, modOrigins: modModOrigins } = seedContextOrigins(st, 
+    const { valOrigins: modValOrigins, modOrigins: modModOrigins } = seedContextOrigins(
+      st,
       modScope,
-      st.contextName,
-      modIsEss2020
+      st.contextName
     );
     const freshCsvDigests: string[] = [];
     for (const imp of modProg.imports) {
@@ -1898,10 +1832,8 @@ export function compileJsFileModule(st: InferContext,
       const impSpec = originToImportType(req.origin, errLoc);
       jsDepSpecs.push(impSpec);
       const { mod: depMod } = resolveAndCompileModule(st, impSpec, errLoc);
-      if (depMod !== 'global') {
-        reqModules.set(req.key, depMod);
-        originModules.set(JSON.stringify(req.origin), depMod);
-      }
+      reqModules.set(req.key, depMod);
+      originModules.set(JSON.stringify(req.origin), depMod);
     }
     for (const orig of desc.importedTypeOrigins) {
       const oKey = JSON.stringify(orig);
@@ -1909,9 +1841,7 @@ export function compileJsFileModule(st: InferContext,
         const impSpec = originToImportType(orig, errLoc);
         jsDepSpecs.push(impSpec);
         const { mod: depMod } = resolveAndCompileModule(st, impSpec, errLoc);
-        if (depMod !== 'global') {
-          originModules.set(oKey, depMod);
-        }
+        originModules.set(oKey, depMod);
       }
     }
 
@@ -2470,6 +2400,7 @@ export function compileJsFileModule(st: InferContext,
       const vals: { name: string; defIdx: number; derefRef?: boolean }[] = [];
       if (depMod) {
         for (const [vn, vref] of depMod.values) {
+          if (vref.kind === 'internal-prim') continue;
           vals.push({
             name: vn,
             defIdx: vref.defIdx,
@@ -2571,7 +2502,6 @@ export function compileTroveModule(st: InferContext, modName: string, errLoc: Lo
   const savedHasCheckLog = st.currentUnitHasCheckLog;
   st.currentModuleBaseDir = 'builtin-trove://';
   st.currentModuleRunChecks = false;
-  st.contextName = 'trove';
   st.currentUnitHasCheckLog = false;
 
   const rawSrc = getStaticTroveSource(modName) ?? '';
@@ -2614,6 +2544,9 @@ export function compileTroveModule(st: InferContext, modName: string, errLoc: Lo
     }
 
     const modProg = getParsedTroveProgram(modName);
+    const modUseName =
+      modProg._use && A.isSConstImport(modProg._use.mod) ? modProg._use.mod.mod : undefined;
+    st.contextName = modUseName === 'empty-context' ? 'empty-context' : 'global';
     const modScope: ScopeEnv = {
       values: new Map(),
       types: new Map(),

@@ -1,7 +1,9 @@
 provide *
 provide-types *
 
+include builtin-prims
 include prelude
+import foldr, all from lists
 import math as M
 import valueskeleton as VS
 
@@ -714,7 +716,7 @@ type RowMatrix = Matrix
 type ColMatrix = Matrix
 
 type Maker<Elem, Out> = {
-  make :: (List<Elem> -> Out),
+  make :: (RawArray<Elem> -> Out),
   make0 :: ( -> Out),
   make1 :: (Elem -> Out),
   make2 :: (Elem, Elem -> Out),
@@ -723,9 +725,21 @@ type Maker<Elem, Out> = {
   make5 :: (Elem, Elem, Elem, Elem, Elem -> Out)
 }
 
+fun _raw-num-array-to-list(arr :: RawArray<Number>) -> List<Number>:
+  len = raw-array-length(arr)
+  fun loop(i :: Number, acc :: List<Number>) -> List<Number>:
+    if i < 0:
+      acc
+    else:
+      loop(i - 1, link(raw-array-get(arr, i), acc))
+    end
+  end
+  loop(len - 1, empty)
+end
+
 fun build-num-maker<Out>(fn :: (List<Number> -> Out)) -> Maker<Number, Out>:
   {
-    make: fn,
+    make: lam(arr :: RawArray<Number>) -> Out: fn(_raw-num-array-to-list(arr)) end,
     make0: lam() -> Out: fn(empty) end,
     make1: lam(a :: Number) -> Out: fn([list: a]) end,
     make2: lam(a :: Number, b :: Number) -> Out: fn([list: a, b]) end,
@@ -753,29 +767,34 @@ fun matrix(r :: Number, c :: Number) -> Maker<Number, Matrix>:
   build-num-maker(lam(xs :: List<Number>) -> Matrix: list-to-matrix(ri, ci, xs) end)
 end
 
-fun row-matrix(xs :: List<Number>) -> Matrix:
-  if is-empty(xs):
-    raise("Invalid Matrix Input: Cannot construct a zero-length row matrix")
-  else:
-    mtx-internal(1, xs.length(), [list: xs])
-  end
-end
+row-matrix = build-num-maker(
+  lam(xs :: List<Number>) -> Matrix:
+    if is-empty(xs):
+      raise("Invalid Matrix Input: Cannot construct a zero-length row matrix")
+    else:
+      mtx-internal(1, xs.length(), [list: xs])
+    end
+  end)
 
-fun col-matrix(xs :: List<Number>) -> Matrix:
-  if is-empty(xs):
-    raise("Invalid Matrix Input: Cannot construct a zero-length column matrix")
-  else:
-    mtx-internal(xs.length(), 1, xs.map(lam(x :: Number) -> List<Number>: [list: x] end))
-  end
-end
+col-matrix = build-num-maker(
+  lam(xs :: List<Number>) -> Matrix:
+    if is-empty(xs):
+      raise("Invalid Matrix Input: Cannot construct a zero-length column matrix")
+    else:
+      mtx-internal(xs.length(), 1, xs.map(lam(x :: Number) -> List<Number>: [list: x] end))
+    end
+  end)
 
-fun vector(xs :: List<Number>) -> Vector:
-  vec-internal(xs)
-end
+vector = build-num-maker(lam(xs :: List<Number>) -> Vector: vec-internal(xs) end)
 
-fun vector3d(x :: Number, y :: Number, z :: Number) -> Vector:
-  vec-internal([list: x, y, z])
-end
+vector3d = build-num-maker(
+  lam(xs :: List<Number>) -> Vector:
+    if xs.length() == 3:
+      vec-internal(xs)
+    else:
+      raise([string: "Cannot construct a 3D Vector with ", xs.length(), " element(s)"])
+    end
+  end)
 
 fun is-matrix(v :: Any) -> Boolean:
   is-Matrix(v)

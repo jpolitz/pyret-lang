@@ -1,6 +1,6 @@
 import * as A from '../ast';
 import { Loc } from '../srcloc';
-import { lookupBuiltin } from './builtins';
+import { BUILTIN_TYPE_CTOR_NAMES, lookupBuiltin } from './builtins';
 import { StaticCompileError, StaticTypeError } from './errors';
 import {
   applyDestructOps,
@@ -135,15 +135,7 @@ export function inferBlock(st: InferContext,
     }
     const knownTypes = new Set<string>([
       ...scope.types.keys(),
-      'Number',
-      'String',
-      'Boolean',
-      'Nothing',
-      'Any',
-      'RawArray',
-      'Table',
-      'Row',
-      'Union',
+      ...BUILTIN_TYPE_CTOR_NAMES,
     ]);
     const annRefsOnlyKnownTypes = (ann: A.Ann): boolean => {
       if (A.isABlank(ann) || A.isAAny(ann)) return true;
@@ -1868,7 +1860,6 @@ export function inferBlock(st: InferContext,
         }
 
         const unw = unwrapParens(stmt);
-        const primTypes = new Set(['Number', 'String', 'Boolean', 'Nothing', 'Any']);
         if (A.isSId(unw) && !A.isSUnderscore(unw.id)) {
           const nm = unw.id.toname();
           const locHit = lookupLocal(nm, curCtx);
@@ -1879,7 +1870,7 @@ export function inferBlock(st: InferContext,
             if (gRef !== undefined) {
               if (gRef.kind === 'def') st.queryState.scheme = gRef.scheme;
               else if (gRef.kind === 'val') st.queryState.scheme = gRef.scheme ?? { binders: [], bodyTy: gRef.ty };
-              else st.queryState.scheme = { binders: [], bodyTy: gRef.elemTy };
+              else if (gRef.kind === 'topref') st.queryState.scheme = { binders: [], bodyTy: gRef.elemTy };
             } else if (!lookupBuiltin(nm, st.contextName)) {
               if (curScope.types.has(nm)) {
                 st.queryState.typeDef = describeTypeBinding(st, nm, curScope.types.get(nm));
@@ -1889,7 +1880,7 @@ export function inferBlock(st: InferContext,
                   curScope
                 );
               }
-              if (primTypes.has(nm)) {
+              if (BUILTIN_TYPE_CTOR_NAMES.has(nm)) {
                 st.queryState.typeDef = `type ${nm}`;
                 return runDeferredTopChecksAfter(
                   { iexpr: { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: stmt.l }, ty: ityNothing },
@@ -1906,7 +1897,7 @@ export function inferBlock(st: InferContext,
             if (vRef !== undefined) {
               if (vRef.kind === 'def') st.queryState.scheme = vRef.scheme;
               else if (vRef.kind === 'val') st.queryState.scheme = vRef.scheme ?? { binders: [], bodyTy: vRef.ty };
-              else st.queryState.scheme = { binders: [], bodyTy: vRef.elemTy };
+              else if (vRef.kind === 'topref') st.queryState.scheme = { binders: [], bodyTy: vRef.elemTy };
             } else if (!modChain.mod.modules.has(unw.field) && modChain.mod.types.has(unw.field)) {
               st.queryState.typeDef = describeTypeBinding(st, 
                 `${modChain.modName}.${unw.field}`,

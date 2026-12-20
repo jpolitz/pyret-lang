@@ -1,6 +1,10 @@
-provide *
-provide-types *
+provide:
+  * hiding (_list-eq3, _rng-seeded, _rng-state),
+  type *,
+  data *
+end
 
+include builtin-prims
 include option
 include either
 import equality as equality
@@ -882,7 +886,7 @@ fun num-random(max :: Number) -> Number:
     block:
       when not(_rng-seeded) block:
         _rng-seeded := true
-        _rng-state := num-modulo(num-abs(prim-time-now()) + 1, 2147483647)
+        _rng-state := num-modulo(num-abs(time-now()) + 1, 2147483647)
       end
       next-st = num-modulo((_rng-state * 48271) + 12345, 2147483647)
       _rng-state := next-st
@@ -924,7 +928,7 @@ fun shuffle<A>(lst :: List<A>) -> List<A>:
 end
 
 list = {
-  make: lam<A>(lst :: List<A>) -> List<A>: lst end,
+  make: lam<A>(arr :: RawArray<A>) -> List<A>: _raw-array-to-list-lit(arr) end,
   make0: lam<A>() -> List<A>: empty end,
   make1: lam<A>(a :: A) -> List<A>: link(a, empty) end,
   make2: lam<A>(a :: A, b :: A) -> List<A>: link(a, link(b, empty)) end,
