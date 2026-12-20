@@ -5,6 +5,7 @@ import {
   BuiltinEntry,
   elaborateBuiltinValue,
   getBuiltinValueNames,
+  isInternalBuiltin,
   lookupBuiltin,
 } from './builtins';
 import { StaticCompileError, StaticTypeError } from './errors';
@@ -1247,6 +1248,32 @@ export function inferExpr(st: InferContext,
   if (A.isSHintExp(expr)) {
     return inferExpr(st, expr.exp, ctx, scope, level, expectedTy);
   }
+  if (A.isSApp(expr)) {
+    const fnU = unwrapParens(expr._fun);
+    let candInternal: string | undefined = undefined;
+    if (A.isSId(fnU) && !A.isSUnderscore(fnU.id)) {
+      candInternal = fnU.id.toname();
+    } else if (A.isSInstantiate(fnU)) {
+      const instU = unwrapParens(fnU.expr);
+      if (A.isSId(instU) && !A.isSUnderscore(instU.id)) {
+        candInternal = instU.id.toname();
+      }
+    }
+    if (
+      candInternal !== undefined &&
+      isInternalBuiltin(candInternal, st.contextName) &&
+      isUnshadowedBuiltin(st, candInternal, ctx, scope) !== undefined &&
+      expr.args.some((a) => {
+        const au = unwrapParens(a);
+        return A.isSId(au) && A.isSUnderscore(au.id);
+      })
+    ) {
+      throw new StaticTypeError(
+        `Internal primitive '${candInternal}' cannot be curried or used as a first-class value`,
+        expr.l
+      );
+    }
+  }
   const curried = curryUnderscoreExpr(expr);
   if (curried !== undefined) {
     return inferExpr(st, curried, ctx, scope, level, expectedTy);
@@ -1422,12 +1449,30 @@ export function inferExpr(st: InferContext,
     if (modHit !== undefined) {
       return inferModuleRecordExpr(st, modHit, level, expr.l);
     }
+    if (isInternalBuiltin(name, st.contextName)) {
+      throw new StaticTypeError(
+        `Internal primitive '${name}' cannot be used as a first-class value`,
+        expr.l
+      );
+    }
     const bEntry = lookupBuiltin(name, st.contextName);
     if (bEntry !== undefined) {
       const elab = elaborateBuiltinValue(bEntry, expr.l);
+      const rawIr: IExpr = { tag: 'iconst', expr: elab.expr, ty: elab.ty };
+      const rawITy = tyToITy(elab.ty);
+      const expD = expectedTy !== undefined ? deref(expectedTy) : undefined;
+      if (
+        expD !== undefined &&
+        expD.tag !== 'uvar' &&
+        expD.tag !== 'forall_db' &&
+        expD.tag !== 'forall_skolem'
+      ) {
+        const inst = instantiateFieldForallIfNeeded(st, rawIr, rawITy, name, undefined, level, expr.l);
+        return { iexpr: inst.ir, ty: inst.ty };
+      }
       return {
-        iexpr: { tag: 'iconst', expr: elab.expr, ty: elab.ty },
-        ty: tyToITy(elab.ty),
+        iexpr: rawIr,
+        ty: rawITy,
       };
     }
     const builtinTypeNames = new Set([
@@ -1479,6 +1524,12 @@ export function inferExpr(st: InferContext,
       const gRef = scope.values.get(name);
       if (gRef !== undefined) {
         return inferGlobalRefExpr(st, gRef, level, expr.l, explicitTyArgs);
+      }
+      if (isInternalBuiltin(name, st.contextName)) {
+        throw new StaticTypeError(
+          `Internal primitive '${name}' cannot be type-instantiated or used as a first-class value`,
+          expr.l
+        );
       }
     }
     const { iexpr: baseIr, ty: baseTy } = inferExpr(st, expr.expr, ctx, scope, level);
@@ -4504,22 +4555,28 @@ export function inferExpr(st: InferContext,
           ty: ityStr,
         };
       }
-      let accIr: IExpr | undefined = undefined;
+      const parts: { ir: IExpr; ty: ITy; loc: Loc }[] = [];
       for (const vAst of expr.values) {
         const { iexpr: vIr, ty: vTy } = inferExpr(st, vAst, ctx, scope, level);
-        const dv = deref(vTy);
+        parts.push({ ir: vIr, ty: deref(vTy), loc: vAst.l });
+      }
+      const n = parts.length;
+      let accIr: IExpr | undefined = undefined;
+      for (let i = 0; i < n; i++) {
+        const p = parts[i];
+        const bIr: IExpr = n === 1 ? p.ir : { tag: 'ibvar', idx: n - 1 - i, ty: p.ty, loc: p.loc };
         const strPart: IExpr =
-          dv.tag === 'str'
-            ? vIr
-            : dv.tag === 'sing_str'
-              ? { tag: 'iascribe', expr: vIr, targetTy: ityStr, loc: vAst.l }
+          p.ty.tag === 'str'
+            ? bIr
+            : p.ty.tag === 'sing_str'
+              ? { tag: 'iascribe', expr: bIr, targetTy: ityStr, loc: p.loc }
               : {
                   tag: 'iprim',
                   prim: 'to-string',
                   paramTys: [tyTop],
                   retTy: tyStr,
-                  args: [{ tag: 'iascribe', expr: vIr, targetTy: ityTop, loc: vAst.l }],
-                  loc: vAst.l,
+                  args: [{ tag: 'iascribe', expr: bIr, targetTy: ityTop, loc: p.loc }],
+                  loc: p.loc,
                 };
         accIr =
           accIr === undefined
@@ -4533,7 +4590,20 @@ export function inferExpr(st: InferContext,
                 loc: expr.l,
               };
       }
-      return { iexpr: accIr!, ty: ityStr };
+      if (n === 1) {
+        return { iexpr: accIr!, ty: ityStr };
+      }
+      let outIr: IExpr = accIr!;
+      for (let i = n - 1; i >= 0; i--) {
+        outIr = {
+          tag: 'ilet',
+          ty: parts[i].ty,
+          val: i === 0 ? parts[0].ir : shiftIExprBvars(st, parts[i].ir, i, 0),
+          body: outIr,
+          loc: expr.l,
+        };
+      }
+      return { iexpr: outIr, ty: ityStr };
     }
 
     if (isTroveExportedCtor(st, ctorAst, 'lists', 'list', ctx, scope)) {
@@ -4702,9 +4772,19 @@ export function inferExpr(st: InferContext,
         const colSpecs = pairs.map((p) => inferColKeyArg(st, p.colAst, ctx, scope, level));
         if (colSpecs.every((cs) => cs.ty.tag === 'sing_str')) {
           const listAdtId = ensureListAdtId(st, expr.l);
-          let accIr: IExpr | undefined = undefined;
+          const m = pairs.length;
+          const totalLets = 2 * m;
+          const inferredCols: {
+            ck: IColKey;
+            colIr: IExpr;
+            colTy: ITy;
+            valTy: ITy;
+            lstIr: IExpr;
+            lstTy: ITy;
+            loc: Loc;
+          }[] = [];
           let accEntries: ISchemaEntry[] = [];
-          for (let i = 0; i < pairs.length; i++) {
+          for (let i = 0; i < m; i++) {
             const ck = (colSpecs[i].ty as Extract<ITy, { tag: 'sing_str' }>).key;
             for (const prev of accEntries) {
               requireKeyApart(st, ck, prev.key, pairs[i].loc);
@@ -4713,8 +4793,25 @@ export function inferExpr(st: InferContext,
             const expLstTy = makeAdtITy(st, listAdtId, [valTy]);
             const { iexpr: lstIr, ty: lstTy } = inferExpr(st, pairs[i].lstAst, ctx, scope, level, expLstTy);
             constrainSub(st, lstTy, expLstTy, pairs[i].lstAst.l);
+            accEntries = [...accEntries, { key: ck, ty: valTy }];
+            inferredCols.push({
+              ck,
+              colIr: colSpecs[i].ir,
+              colTy: colSpecs[i].ty,
+              valTy,
+              lstIr,
+              lstTy,
+              loc: pairs[i].loc,
+            });
+          }
+          let accIr: IExpr | undefined = undefined;
+          let builtEntries: ISchemaEntry[] = [];
+          for (let i = 0; i < m; i++) {
+            const ic = inferredCols[i];
+            const bCol: IExpr = { tag: 'ibvar', idx: totalLets - 1 - 2 * i, ty: ic.colTy, loc: pairs[i].colAst.l };
+            const bLst: IExpr = { tag: 'ibvar', idx: totalLets - 2 - 2 * i, ty: ic.lstTy, loc: pairs[i].lstAst.l };
             const oneColTy = ityTable({
-              entries: [{ key: ck, ty: valTy }],
+              entries: [{ key: ic.ck, ty: ic.valTy }],
               tail: { tag: 'closed' },
               ordered: true,
             });
@@ -4722,23 +4819,23 @@ export function inferExpr(st: InferContext,
               tag: 'itable_helper',
               op: {
                 kind: 'one-col-from-list',
-                col: colSpecs[i].ir,
-                colArgTy: colSpecs[i].ty,
-                valTy,
+                col: bCol,
+                colArgTy: ic.colTy,
+                valTy: ic.valTy,
                 listAdtId,
                 oneColTblTy: oneColTy,
-                lst: lstIr,
+                lst: bLst,
               },
               resTy: oneColTy,
-              loc: pairs[i].loc,
+              loc: ic.loc,
             };
             if (accIr === undefined) {
               accIr = oneColIr;
-              accEntries = [{ key: ck, ty: valTy }];
+              builtEntries = [{ key: ic.ck, ty: ic.valTy }];
             } else {
-              const prevTy = ityTable({ entries: accEntries, tail: { tag: 'closed' }, ordered: true });
-              accEntries = [...accEntries, { key: ck, ty: valTy }];
-              const nextTy = ityTable({ entries: accEntries, tail: { tag: 'closed' }, ordered: true });
+              const prevTy = ityTable({ entries: builtEntries, tail: { tag: 'closed' }, ordered: true });
+              builtEntries = [...builtEntries, { key: ic.ck, ty: ic.valTy }];
+              const nextTy = ityTable({ entries: builtEntries, tail: { tag: 'closed' }, ordered: true });
               accIr = {
                 tag: 'itable_hconcat',
                 t1: accIr,
@@ -4746,12 +4843,30 @@ export function inferExpr(st: InferContext,
                 t2: oneColIr,
                 t2Ty: oneColTy,
                 resTy: nextTy,
-                loc: pairs[i].loc,
+                loc: ic.loc,
               };
             }
           }
+          let outIr: IExpr = accIr!;
+          for (let i = m - 1; i >= 0; i--) {
+            const ic = inferredCols[i];
+            outIr = {
+              tag: 'ilet',
+              ty: ic.lstTy,
+              val: shiftIExprBvars(st, ic.lstIr, 2 * i + 1, 0),
+              body: outIr,
+              loc: ic.loc,
+            };
+            outIr = {
+              tag: 'ilet',
+              ty: ic.colTy,
+              val: i === 0 ? ic.colIr : shiftIExprBvars(st, ic.colIr, 2 * i, 0),
+              body: outIr,
+              loc: ic.loc,
+            };
+          }
           const resTy = ityTable({ entries: accEntries, tail: { tag: 'closed' }, ordered: true });
-          return { iexpr: accIr!, ty: resTy };
+          return { iexpr: outIr, ty: resTy };
         }
         const listAdtId = ensureListAdtId(st, expr.l);
         const anyListTy = makeAdtITy(st, listAdtId, [ityTop]);
@@ -4816,33 +4931,43 @@ export function inferExpr(st: InferContext,
         const nsRow = normalizeISchema(dRow.schema);
         const tblTy = ityTable({ entries: nsRow.entries, tail: nsRow.tail, ordered: false });
         const unorderedRowTy = ityRow({ entries: nsRow.entries, tail: nsRow.tail, ordered: false });
-        const r0Bvar: IExpr = { tag: 'ibvar', idx: 0, ty: dRow, loc: expr.l };
+        const m = rowResults.length;
+        const bRow = (idx: number): IExpr => ({
+          tag: 'ibvar',
+          idx: m - 1 - idx,
+          ty: dRow,
+          loc: expr.values[idx].l,
+        });
         let bodyAcc: IExpr = {
           tag: 'itable_add_row',
-          tbl: { tag: 'itable_empty_from_row', row: r0Bvar, rowTy: dRow, resTy: tblTy, loc: expr.l },
+          tbl: { tag: 'itable_empty_from_row', row: bRow(0), rowTy: dRow, resTy: tblTy, loc: expr.l },
           tblTy,
-          row: r0Bvar,
+          row: bRow(0),
           expectedRowTy: unorderedRowTy,
           loc: expr.l,
         };
-        for (let i = 1; i < rowResults.length; i++) {
+        for (let i = 1; i < m; i++) {
           bodyAcc = {
             tag: 'itable_add_row',
             tbl: bodyAcc,
             tblTy,
-            row: shiftIExprBvars(st, rowResults[i].iexpr, 1, 0),
+            row: bRow(i),
             expectedRowTy: unorderedRowTy,
             loc: expr.values[i].l,
           };
         }
-        return {
-          iexpr: {
+        for (let i = m - 1; i >= 0; i--) {
+          const valShifted = i === 0 ? rowResults[0].iexpr : shiftIExprBvars(st, rowResults[i].iexpr, i, 0);
+          bodyAcc = {
             tag: 'ilet',
             ty: dRow,
-            val: { tag: 'iascribe', expr: rowResults[0].iexpr, targetTy: dRow, loc: expr.values[0].l },
+            val: { tag: 'iascribe', expr: valShifted, targetTy: dRow, loc: expr.values[i].l },
             body: bodyAcc,
             loc: expr.l,
-          },
+          };
+        }
+        return {
+          iexpr: bodyAcc,
           ty: tblTy,
         };
       }
@@ -5886,16 +6011,37 @@ export function inferBuiltinCall(st: InferContext,
       constrainSub(st, thunkTy, expThunkTy, args[0].l);
       const { iexpr: handlerIr, ty: handlerTy } = inferExpr(st, args[1], ctx, scope, level, expHandlerTy);
       constrainSub(st, handlerTy, expHandlerTy, args[1].l);
+      const bThunk: IExpr = { tag: 'ibvar', idx: 1, ty: expThunkTy, loc };
+      const bHandler: IExpr = { tag: 'ibvar', idx: 0, ty: expHandlerTy, loc };
       const bodyCall: IExpr = {
         tag: 'iapp',
-        fn: thunkIr,
+        fn: bThunk,
         fnParamTys: [],
         fnRetTy: outTy,
         args: [],
         loc,
       };
+      const tryExpr: IExpr = {
+        tag: 'itry_catch',
+        body: bodyCall,
+        handler: bHandler,
+        resTy: outTy,
+        loc,
+      };
       return {
-        iexpr: { tag: 'itry_catch', body: bodyCall, handler: handlerIr, resTy: outTy, loc },
+        iexpr: {
+          tag: 'ilet',
+          ty: expThunkTy,
+          val: thunkIr,
+          body: {
+            tag: 'ilet',
+            ty: expHandlerTy,
+            val: shiftIExprBvars(st, handlerIr, 1, 0),
+            body: tryExpr,
+            loc,
+          },
+          loc,
+        },
         ty: outTy,
       };
     }

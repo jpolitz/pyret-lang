@@ -186,9 +186,44 @@ async function testOutputSkeletonSideEffectCapture() {
   assert.equal(p2.join(''), 'swims?\n  T: -> dog\n  F: -> cat');
 }
 
+async function testStringCtorOutputHookCbvOrder() {
+  const src = [
+    'import valueskeleton as VS',
+    'var log = ""',
+    'fun push-log(s :: String) -> String block:',
+    '  log := string-append(log, s)',
+    '  s',
+    'end',
+    'data OutItem:',
+    '  | out-item(lbl :: String)',
+    'sharing:',
+    '  method _output(self) -> VS.ValueSkeleton block:',
+    '    _ = push-log(string-append("O:", self.lbl))',
+    '    VS.vs-str(self.lbl)',
+    '  end',
+    'end',
+    's-out = [string:',
+    '  (block:',
+    '    _ = push-log("1:")',
+    '    out-item("x")',
+    '  end),',
+    '  (block:',
+    '    _ = push-log("2:")',
+    '    out-item("y")',
+    '  end)]',
+    '{ s-out; log }',
+  ].join('\n');
+  const comp = SP.compileStatic(src, { uri: 'string-ctor-output-order.arr' });
+  const res = await SP.evalStaticProgramAsync(comp.ir, { gasPerSlice: 2 }, comp.js);
+  assert.equal(res.outcome.status, 'val');
+  assert.equal(res.rawValue.elems[0], 'xy');
+  assert.equal(res.rawValue.elems[1], '1:2:O:xO:y');
+}
+
 runMain(async () => {
   await testOutputEventOrderAndCheckSummary();
   await runRuntimeTraceAndTopOutputsTests();
   await testOutputSkeletonSideEffectCapture();
+  await testStringCtorOutputHookCbvOrder();
   console.log('OUTPUT_EVENTS_OK');
 });

@@ -306,6 +306,16 @@ const INTERNAL_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, Bui
   ['str-parse-num', p('str-parse-num')],
 ]);
 
+export function isInternalBuiltin(name: string, contextName?: string): boolean {
+  if (contextName === 'empty-context') {
+    return false;
+  }
+  if (contextName === undefined || contextName === 'static-pyret' || contextName === 'trove') {
+    return INTERNAL_BUILTINS.has(name);
+  }
+  return false;
+}
+
 export function lookupBuiltin(name: string, contextName?: string): BuiltinEntry | undefined {
   if (contextName === 'empty-context') {
     return EMPTY_CONTEXT_BUILTINS.get(name);
@@ -387,41 +397,58 @@ export function elaborateBuiltinValue(entry: BuiltinEntry, loc: Loc): { expr: Ex
         },
         ty: tyArrow([tyTop], tyBot),
       };
-    case 'print':
+    case 'print': {
+      const a = tyVar(0);
       return {
         expr: {
-          tag: 'lam',
-          params: [tyTop],
+          tag: 'ty-lam',
           body: {
-            tag: 'seq',
-            first: { tag: 'prim', prim: 'print-val', args: [{ tag: 'bvar', idx: 0, loc }], loc },
-            second: { tag: 'bvar', idx: 0, loc },
-            loc,
-          },
-          loc,
-        },
-        ty: tyArrow([tyTop], tyTop),
-      };
-    case 'display':
-      return {
-        expr: {
-          tag: 'lam',
-          params: [tyTop],
-          body: {
-            tag: 'seq',
-            first: {
-              tag: 'prim',
-              prim: 'display-val',
-              args: [{ tag: 'bvar', idx: 0, loc }],
+            tag: 'lam',
+            params: [a],
+            body: {
+              tag: 'seq',
+              first: {
+                tag: 'prim',
+                prim: 'print-val',
+                args: [{ tag: 'sub', expr: { tag: 'bvar', idx: 0, loc }, ty: tyTop, loc }],
+                loc,
+              },
+              second: { tag: 'bvar', idx: 0, loc },
               loc,
             },
-            second: { tag: 'bvar', idx: 0, loc },
             loc,
           },
           loc,
         },
-        ty: tyArrow([tyTop], tyTop),
+        ty: tyForall(tyArrow([a], a)),
       };
+    }
+    case 'display': {
+      const a = tyVar(0);
+      return {
+        expr: {
+          tag: 'ty-lam',
+          body: {
+            tag: 'lam',
+            params: [a],
+            body: {
+              tag: 'seq',
+              first: {
+                tag: 'prim',
+                prim: 'display-val',
+                args: [{ tag: 'sub', expr: { tag: 'bvar', idx: 0, loc }, ty: tyTop, loc }],
+                loc,
+              },
+              second: { tag: 'bvar', idx: 0, loc },
+              loc,
+            },
+            loc,
+          },
+          loc,
+        },
+        ty: tyForall(tyArrow([a], a)),
+      };
+    }
     case 'poly-cmp': {
       const a = tyVar(0);
       return {
@@ -558,44 +585,9 @@ export function elaborateBuiltinValue(entry: BuiltinEntry, loc: Loc): { expr: Ex
       }
       break;
     }
-    case 'try-catch': {
-      const a = tyVar(0);
-      return {
-        expr: {
-          tag: 'ty-lam',
-          body: {
-            tag: 'lam',
-            params: [tyArrow([], a), tyArrow([tyStr, tyTop], a)],
-            body: {
-              tag: 'try-catch',
-              body: { tag: 'app', fn: { tag: 'bvar', idx: 0, loc }, args: [], loc },
-              handler: { tag: 'bvar', idx: 1, loc },
-              loc,
-            },
-            loc,
-          },
-          loc,
-        },
-        ty: tyForall(tyArrow([tyArrow([], a), tyArrow([tyStr, tyTop], a)], a)),
-      };
-    }
-    case 'table-empty-from-row': {
-      const rSchema = { entries: [], tail: { tag: 'rvar' as const, idx: 0 }, ordered: false };
-      return {
-        expr: {
-          tag: 'row-lam',
-          avoid: [],
-          body: {
-            tag: 'lam',
-            params: [tyRow(rSchema)],
-            body: { tag: 'table-empty-from-row', row: { tag: 'bvar', idx: 0, loc }, loc },
-            loc,
-          },
-          loc,
-        },
-        ty: { tag: 'forall-row', avoid: [], body: tyArrow([tyRow(rSchema)], tyTable(rSchema)) },
-      };
-    }
+    case 'try-catch':
+    case 'table-empty-from-row':
+      throw new Error(`Internal builtin '${entry.kind}' cannot be elaborated as a first-class value`);
   }
   throw new Error('Unhandled builtin entry');
 }

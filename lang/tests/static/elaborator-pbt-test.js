@@ -13,7 +13,7 @@ const AV = require(path.join(LANG_DIR, 'build/ts-compiler/ast-visitors.js'));
 const SP = require(path.join(LANG_DIR, 'build/ts-compiler/static/index.js'));
 const SParse = require(path.join(LANG_DIR, 'build/ts-compiler/static/parse.js'));
 const PYRET_CLI = path.join(LANG_DIR, 'build/ts-compiler/pyret.js');
-const { PREAMBLE, generateProgram } = require('./elaborator-pbt-gen.js');
+const { PREAMBLE, generateProgram, generateThrowingPrograms } = require('./elaborator-pbt-gen.js');
 
 process.chdir(LANG_DIR);
 
@@ -21,21 +21,58 @@ const POISON_VAL = '__sp_poison_unbound_val_9973__';
 const POISON_TYPE = '__SpPoisonUnboundType9973__';
 const POISON_COL = '__sp_poison_unbound_col_9973__';
 
-const TRACE_PREAMBLE = [
-  'data __SpTrace:',
-  '  | __sp_tnil',
-  '  | __sp_tcons(id :: Number, tl :: __SpTrace)',
-  'end',
-  'data __SpCell:',
-  '  | __sp_cell(ref v :: __SpTrace)',
-  'end',
-  '__sp_box = __sp_cell(__sp_tnil)',
-  'fun __sp_tick(id :: Number) -> Nothing block:',
-  '  _ = __sp_box!{ v: __sp_tcons(id, __sp_box!v) }',
-  '  nothing',
-  'end',
-  '',
-].join('\n');
+function makeTracePreamble(isEmptyContext, useBox) {
+  if (!useBox) {
+    return [
+      'var __sp_last_rep :: Boolean = false',
+      'fun __sp_tick(id :: Number) -> Nothing block:',
+      '  __sp_last_rep := false',
+      '  _ = display({"__sp_trace_ev__"; id})',
+      '  nothing',
+      'end',
+      'fun __sp_tick_rep(id :: Number) -> Nothing:',
+      '  if __sp_last_rep:',
+      '    nothing',
+      '  else:',
+      '    block:',
+      '      __sp_last_rep := true',
+      '      _ = display({"__sp_trace_ev__"; id})',
+      '      nothing',
+      '    end',
+      '  end',
+      'end',
+      'fun __sp_wrap(id :: Number, thunk) block:',
+      '  _ = __sp_tick(id)',
+      '  __sp_w_v = thunk()',
+      '  _ = __sp_tick(0 - id)',
+      '  __sp_w_v',
+      'end',
+      '',
+    ].join('\n');
+  }
+  return [
+    'data __SpTrace:',
+    '  | __sp_tnil',
+    '  | __sp_tcons(id :: Number, tl :: __SpTrace)',
+    'end',
+    'data __SpCell:',
+    '  | __sp_cell(ref v :: __SpTrace)',
+    'end',
+    '__sp_box = __sp_cell(__sp_tnil)',
+    'fun __sp_tick(id :: Number) -> Nothing block:',
+    '  _ = __sp_box!{ v: __sp_tcons(id, __sp_box!v) }',
+    ...(isEmptyContext ? [] : ['  _ = display({"__sp_trace_ev__"; id})']),
+    '  nothing',
+    'end',
+    'fun __sp_wrap(id :: Number, thunk) block:',
+    '  _ = __sp_tick(id)',
+    '  __sp_w_v = thunk()',
+    '  _ = __sp_tick(0 - id)',
+    '  __sp_w_v',
+    'end',
+    '',
+  ].join('\n');
+}
 
 function hasValidSpan(loc, srcLen) {
   return (
@@ -338,6 +375,7 @@ function runPoisonPillOnProgram(name, src, opts = {}) {
 
 const KNOWN_STATIC_CTORS = new Set([
   'list',
+  'string',
   'array',
   'raw-array',
   'set',
@@ -386,7 +424,6 @@ function isRawRowCtor(ctorExpr, moduleAliases) {
 
 const NON_WRAPPABLE_EXPR_NAMES = new Set([
   's-block',
-  's-user-block',
   's-let',
   's-var',
   's-rec',
@@ -402,7 +439,6 @@ const NON_WRAPPABLE_EXPR_NAMES = new Set([
   's-template',
   's-section',
   's-paren',
-  's-lam',
   's-method',
   's-assign',
   's-when',
@@ -411,7 +447,7 @@ const NON_WRAPPABLE_EXPR_NAMES = new Set([
   's-type-let-expr',
 ]);
 
-function collectTracePlan(prog, src, skipChecks) {
+function collectTracePlan(prog, src, skipChecks, shallowRepeatable = false) {
   const moduleAliases = new Set();
   let hasProvideAll = false;
   let hasSectionOrTemplate = false;
@@ -430,8 +466,15 @@ function collectTracePlan(prog, src, skipChecks) {
   const sites = [];
   const excludedObjs = new WeakSet();
   const rawRowLitKeys = new WeakSet();
+  const methodValNames = new Set();
   const orderGroups = [];
+  const adjGroups = [];
   let nextId = 1;
+
+  const isUnder = (e) => {
+    const u = unwrapParens(e);
+    return A.isSId(u) && A.isSUnderscore(u.id);
+  };
 
   const markNoWrap = (e) => {
     if (e && typeof e === 'object') {
@@ -451,6 +494,42 @@ function collectTracePlan(prog, src, skipChecks) {
     if (spans.length >= 2) {
       orderGroups.push({ label, repeatable, spans });
     }
+  };
+
+  const recordAdjGroup = (label, repeatable, exprList) => {
+    const spans = exprList.map((e) => {
+      const u = unwrapParens(e);
+      return u && hasValidSpan(u.l, src.length) ? { start: u.l.startChar, end: u.l.endChar } : null;
+    });
+    if (spans.length >= 2) {
+      adjGroups.push({ label, repeatable, spans });
+    }
+  };
+
+  const flattenArgForAdj = (arg, fieldName) => {
+    if (
+      (fieldName === 'select-columns' || fieldName === 'order-by-columns') &&
+      A.isSConstruct(unwrapParens(arg))
+    ) {
+      const cu = unwrapParens(arg);
+      const out = [];
+      for (const v of cu.values) {
+        const vu = unwrapParens(v);
+        if (fieldName === 'order-by-columns' && A.isSTuple(vu) && vu.fields.length === 2) {
+          const k0 = unwrapParens(vu.fields[0]);
+          if (A.isSStr(k0)) {
+            rawRowLitKeys.add(k0);
+            out.push(vu.fields[1]);
+          } else {
+            out.push(vu.fields[0], vu.fields[1]);
+          }
+        } else {
+          out.push(v);
+        }
+      }
+      return out;
+    }
+    return [arg];
   };
 
   const walk = (node, state) => {
@@ -474,9 +553,17 @@ function collectTracePlan(prog, src, skipChecks) {
       A.isExpr(node) &&
       !NON_WRAPPABLE_EXPR_NAMES.has(node.$name) &&
       !excludedObjs.has(node) &&
+      !(shallowRepeatable && state.repeatable && state.repWrappedInBoundary) &&
       hasValidSpan(node.l, src.length)
     ) {
-      if (A.isSId(node) && !A.isSUnderscore(node.id) && moduleAliases.has(node.id.toname())) {
+      if (
+        A.isSId(node) &&
+        (A.isSUnderscore(node.id) ||
+          moduleAliases.has(node.id.toname()) ||
+          methodValNames.has(node.id.toname()))
+      ) {
+        wrapThis = false;
+      } else if (A.isSLam(node) && Array.isArray(node.params) && node.params.length > 0) {
         wrapThis = false;
       } else if (A.isSStr(node) && rawRowLitKeys.has(node)) {
         wrapThis = false;
@@ -498,6 +585,9 @@ function collectTracePlan(prog, src, skipChecks) {
         boundaryDepth: state.boundaryDepth,
         nodeName: node.$name,
       });
+      if (shallowRepeatable && state.repeatable) {
+        state = { ...state, repWrappedInBoundary: true };
+      }
     }
 
     if (A.isSProgram(node)) {
@@ -531,6 +621,9 @@ function collectTracePlan(prog, src, skipChecks) {
     }
     if (A.isSLet(node)) {
       const uVal = unwrapParens(node.value);
+      if (A.isSMethod(uVal) && node.name && !A.isSUnderscore(node.name.id)) {
+        methodValNames.add(node.name.id.toname());
+      }
       if (A.isSId(uVal) || A.isSLam(uVal) || A.isSMethod(uVal)) {
         markNoWrap(node.value);
       }
@@ -547,12 +640,12 @@ function collectTracePlan(prog, src, skipChecks) {
       return;
     }
     if (A.isSFun(node)) {
-      walk(node.body, { repeatable: true, conditional: true, boundaryDepth: state.boundaryDepth + 1 });
+      walk(node.body, { repeatable: true, conditional: true, boundaryDepth: state.boundaryDepth + 1, repWrappedInBoundary: false });
       if (node._check) walk(node._check, { ...state, conditional: true });
       return;
     }
     if (A.isSLam(node) || A.isSMethod(node)) {
-      walk(node.body, { repeatable: true, conditional: true, boundaryDepth: state.boundaryDepth + 1 });
+      walk(node.body, { repeatable: true, conditional: true, boundaryDepth: state.boundaryDepth + 1, repWrappedInBoundary: false });
       if (node._check) walk(node._check, { ...state, conditional: true });
       return;
     }
@@ -571,7 +664,7 @@ function collectTracePlan(prog, src, skipChecks) {
       return;
     }
     if (A.isSMethodField(node)) {
-      walk(node.body, { repeatable: true, conditional: true, boundaryDepth: state.boundaryDepth + 1 });
+      walk(node.body, { repeatable: true, conditional: true, boundaryDepth: state.boundaryDepth + 1, repWrappedInBoundary: false });
       if (node._check) walk(node._check, { ...state, conditional: true });
       return;
     }
@@ -607,12 +700,19 @@ function collectTracePlan(prog, src, skipChecks) {
       return;
     }
     if (A.isSOp(node)) {
+      if (isUnder(node.left) || isUnder(node.right)) {
+        const curriedState = { repeatable: true, conditional: true, boundaryDepth: state.boundaryDepth + 1 };
+        walk(node.left, curriedState);
+        walk(node.right, curriedState);
+        return;
+      }
       if (node.op === 'opand' || node.op === 'opor') {
         walk(node.left, state);
         walk(node.right, { ...state, conditional: true });
       } else {
         if (node.op !== 'op^') {
           recordOrderGroup(`op:${node.op}`, state.repeatable, [node.left, node.right]);
+          recordAdjGroup(`op:${node.op}`, state.repeatable, [node.left, node.right]);
         }
         walk(node.left, state);
         walk(node.right, state);
@@ -621,15 +721,36 @@ function collectTracePlan(prog, src, skipChecks) {
     }
     if (A.isSApp(node)) {
       const fnU = unwrapParens(node._fun);
+      const hasUnder =
+        isUnder(node._fun) ||
+        node.args.some(isUnder) ||
+        (A.isSDot(fnU) && isUnder(fnU.obj));
+      if (hasUnder) {
+        const curriedState = { repeatable: true, conditional: true, boundaryDepth: state.boundaryDepth + 1 };
+        if (A.isSDot(fnU)) {
+          markNoWrap(node._fun);
+          walk(fnU.obj, curriedState);
+        } else {
+          walk(node._fun, curriedState);
+        }
+        for (const a of node.args) walk(a, curriedState);
+        return;
+      }
       if (A.isSDot(fnU)) {
         markNoWrap(node._fun);
+        if (fnU.field === 'filter' && node.args.length === 1 && A.isSLam(unwrapParens(node.args[0]))) {
+          markNoWrap(node.args[0]);
+        }
         const objU = unwrapParens(fnU.obj);
         const isModCall = A.isSId(objU) && !A.isSUnderscore(objU.id) && moduleAliases.has(objU.id.toname());
+        const flatArgs = node.args.flatMap((a, ai) => (ai === 0 ? flattenArgForAdj(a, fnU.field) : [a]));
         if (isModCall) {
           markNoWrap(fnU.obj);
           recordOrderGroup(`mod-call:${fnU.field}`, state.repeatable, node.args);
+          recordAdjGroup(`mod-call:${fnU.field}`, state.repeatable, flatArgs);
         } else {
           recordOrderGroup(`method-call:${fnU.field}`, state.repeatable, [fnU.obj, ...node.args]);
+          recordAdjGroup(`method-call:${fnU.field}`, state.repeatable, [fnU.obj, ...flatArgs]);
           walk(fnU.obj, state);
         }
         for (let ai = 0; ai < node.args.length; ai++) {
@@ -651,15 +772,19 @@ function collectTracePlan(prog, src, skipChecks) {
         if (A.isSId(inU)) {
           markNoWrap(fnU.expr);
           recordOrderGroup('inst-call', state.repeatable, node.args);
+          recordAdjGroup('inst-call', state.repeatable, node.args);
         } else if (A.isSDot(inU)) {
           markNoWrap(fnU.expr);
           const objU = unwrapParens(inU.obj);
           const isModCall = A.isSId(objU) && !A.isSUnderscore(objU.id) && moduleAliases.has(objU.id.toname());
+          const flatArgs = node.args.flatMap((a, ai) => (ai === 0 ? flattenArgForAdj(a, inU.field) : [a]));
           if (!isModCall) {
             recordOrderGroup(`inst-method:${inU.field}`, state.repeatable, [inU.obj, ...node.args]);
+            recordAdjGroup(`inst-method:${inU.field}`, state.repeatable, [inU.obj, ...flatArgs]);
             walk(inU.obj, state);
           } else {
             recordOrderGroup(`inst-mod:${inU.field}`, state.repeatable, node.args);
+            recordAdjGroup(`inst-mod:${inU.field}`, state.repeatable, flatArgs);
           }
         } else {
           walk(fnU.expr, state);
@@ -679,37 +804,39 @@ function collectTracePlan(prog, src, skipChecks) {
       }
       if (A.isSId(fnU)) {
         markNoWrap(node._fun);
-        recordOrderGroup(`id-call:${A.isSUnderscore(fnU.id) ? '_' : fnU.id.toname()}`, state.repeatable, node.args);
+        const callName = A.isSUnderscore(fnU.id) ? '_' : fnU.id.toname();
+        recordOrderGroup(`id-call:${callName}`, state.repeatable, node.args);
+        recordAdjGroup(`id-call:${callName}`, state.repeatable, node.args);
         for (let ai = 0; ai < node.args.length; ai++) {
           const arg = node.args[ai];
-          if (
-            ai === 0 &&
-            (fnU.field === 'select-columns' || fnU.field === 'order-by-columns') &&
-            A.isSConstruct(unwrapParens(arg))
-          ) {
-            markNoWrap(arg);
-          }
           walk(arg, state);
         }
         return;
       }
       recordOrderGroup('computed-call', state.repeatable, [node._fun, ...node.args]);
+      recordAdjGroup('computed-call', state.repeatable, [node._fun, ...node.args]);
       walk(node._fun, state);
       for (const a of node.args) walk(a, state);
       return;
     }
     if (A.isSDot(node) || A.isSGetBang(node)) {
+      if (A.isSDot(node) && isUnder(node.obj)) {
+        markNoWrap(node.obj);
+        return;
+      }
       walk(node.obj, state);
       return;
     }
     if (A.isSBracket(node)) {
       recordOrderGroup('bracket', state.repeatable, [node.obj, node.key]);
+      recordAdjGroup('bracket', state.repeatable, [node.obj, node.key]);
       walk(node.obj, state);
       walk(node.key, state);
       return;
     }
     if (A.isSTuple(node)) {
       recordOrderGroup('tuple', state.repeatable, node.fields);
+      recordAdjGroup('tuple', state.repeatable, node.fields);
       for (const f of node.fields) walk(f, state);
       return;
     }
@@ -723,6 +850,7 @@ function collectTracePlan(prog, src, skipChecks) {
         if (A.isSDataField(f) || A.isSMutableField(f)) valFields.push(f.value);
       }
       recordOrderGroup('obj', state.repeatable, valFields);
+      recordAdjGroup('obj', state.repeatable, valFields);
       for (const f of node.fields) walk(f, state);
       return;
     }
@@ -732,12 +860,14 @@ function collectTracePlan(prog, src, skipChecks) {
         if (A.isSDataField(f) || A.isSMutableField(f)) seq.push(f.value);
       }
       recordOrderGroup(node.$name, state.repeatable, seq);
+      recordAdjGroup(node.$name, state.repeatable, seq);
       walk(node.supe, state);
       for (const f of node.fields) walk(f, state);
       return;
     }
     if (A.isSArray(node)) {
       recordOrderGroup('raw-array', state.repeatable, node.values);
+      recordAdjGroup('raw-array', state.repeatable, node.values);
       for (const v of node.values) walk(v, state);
       return;
     }
@@ -759,9 +889,11 @@ function collectTracePlan(prog, src, skipChecks) {
         const vu = unwrapParens(v);
         if (A.isSTuple(vu) && vu.fields.length === 2) {
           markNoWrap(v);
+          const k0 = unwrapParens(vu.fields[0]);
           if (isRawRow) {
-            const k0 = unwrapParens(vu.fields[0]);
             if (A.isSStr(k0)) rawRowLitKeys.add(k0);
+            ordered.push(vu.fields[1]);
+          } else if (rawRowLitKeys.has(k0)) {
             ordered.push(vu.fields[1]);
           } else {
             ordered.push(vu.fields[0], vu.fields[1]);
@@ -772,6 +904,7 @@ function collectTracePlan(prog, src, skipChecks) {
         walk(v, state);
       }
       recordOrderGroup('construct', state.repeatable, ordered);
+      recordAdjGroup('construct', state.repeatable, ordered);
       return;
     }
     if (A.isSTable(node)) {
@@ -783,14 +916,16 @@ function collectTracePlan(prog, src, skipChecks) {
         }
       }
       recordOrderGroup('table-lit', state.repeatable, cells);
+      recordAdjGroup('table-lit', state.repeatable, cells);
       return;
     }
     if (A.isSFor(node)) {
       const hdr = [node.iterator, ...node.bindings.map((b) => b.value)];
       recordOrderGroup('for-header', state.repeatable, hdr);
+      recordAdjGroup('for-header', state.repeatable, hdr);
       walk(node.iterator, state);
       for (const b of node.bindings) walk(b.value, state);
-      walk(node.body, { repeatable: true, conditional: true, boundaryDepth: state.boundaryDepth + 1 });
+      walk(node.body, { repeatable: true, conditional: true, boundaryDepth: state.boundaryDepth + 1, repWrappedInBoundary: false });
       return;
     }
     if (A.isSCheckTest(node)) {
@@ -851,13 +986,16 @@ function collectTracePlan(prog, src, skipChecks) {
   return {
     sites,
     orderGroups,
+    adjGroups,
     hasProvideAll,
     hasSectionOrTemplate,
     bodyInsertPos: hasValidSpan(prog.block.l, src.length) ? prog.block.l.startChar : 0,
   };
 }
 
-function renderWrappedSource(src, sites, bodyInsertPos) {
+function renderWrappedSource(src, sites, bodyInsertPos, useBox = false) {
+  const isEmptyContext = /^\s*use\s+context\s+empty-context\b/m.test(src);
+  const needBox = isEmptyContext || useBox;
   const dedupBySpan = new Map();
   for (const s of sites) {
     const key = `${s.start}:${s.end}`;
@@ -893,15 +1031,23 @@ function renderWrappedSource(src, sites, bodyInsertPos) {
     }
     out += src.slice(cursor, n.end);
     if (!n.site) return out;
+    if (!needBox && n.site.repeatable) {
+      if (n.site.isStrLit) {
+        const rawLit = src.slice(n.start, n.end);
+        return `(block:\n  _ = __sp_tick_rep(${n.site.id})\n  __sp_s_${n.site.id} :: ${rawLit} = ${rawLit}\n  __sp_s_${n.site.id}\nend)`;
+      }
+      return `(block:\n  _ = __sp_tick_rep(${n.site.id})\n${out}\nend)`;
+    }
     if (n.site.isStrLit) {
       const rawLit = src.slice(n.start, n.end);
-      return `(block:\n  _ = __sp_tick(${n.site.id})\n  __sp_s_${n.site.id} :: ${rawLit} = ${rawLit}\n  __sp_s_${n.site.id}\nend)`;
+      return `(block:\n  _ = __sp_tick(${n.site.id})\n  __sp_s_${n.site.id} :: ${rawLit} = ${rawLit}\n  _ = __sp_tick(${0 - n.site.id})\n  __sp_s_${n.site.id}\nend)`;
     }
-    return `(block:\n  _ = __sp_tick(${n.site.id})\n  ${out}\nend)`;
+    return `(__sp_wrap(${n.site.id}, lam() block:\n${out}\nend))`;
   };
 
   const renderedBody = renderNode(root);
-  return src.slice(0, bodyInsertPos) + TRACE_PREAMBLE + renderedBody + '\n__sp_box\n';
+  const tailExpr = needBox ? '\n__sp_box\n' : '\nnothing\n';
+  return src.slice(0, bodyInsertPos) + makeTracePreamble(isEmptyContext, needBox) + renderedBody + tailExpr;
 }
 
 function decodeTraceFromRawBox(rawValue) {
@@ -979,7 +1125,7 @@ function runDynamicTrace(instrumentedSrc, tmpDir) {
   if (runRes.status !== 0) {
     return { ok: false, stage: 'run', stderr: runRes.stderr || runRes.stdout };
   }
-  const m = /__SP_TRACE:([0-9,]*):END/.exec(runRes.stdout);
+  const m = /__SP_TRACE:([0-9,-]*):END/.exec(runRes.stdout);
   if (!m) {
     return { ok: false, stage: 'parse-output', stdout: runRes.stdout };
   }
@@ -1005,20 +1151,23 @@ async function runEffectTraceOnProgram(name, src, opts = {}, diffTmpDir = null) 
   } catch (_e) {
     return { skipped: true, reason: 'baseline-compile-failed', findings: [] };
   }
+  const isEmptyContext = /^\s*use\s+context\s+empty-context\b/m.test(src);
   const baseEval = await SP.evalStaticProgramAsync(baseCompiled.ir, { noGas: true }, baseCompiled.js);
-  if (!baseEval.outcome || baseEval.outcome.status !== 'val') {
+  if (!baseEval.outcome || (isEmptyContext && baseEval.outcome.status !== 'val')) {
     return { skipped: true, reason: 'baseline-non-val', findings: [] };
   }
+  const baseCompletedVal = baseEval.outcome.status === 'val';
 
   const prog = SP.staticSurfaceParse(src, uri);
   const skipChecks = compileOpts.checks === 'none' || compileOpts.checkMode === false;
-  const plan = collectTracePlan(prog, src, skipChecks);
+  const plan = collectTracePlan(prog, src, skipChecks, Boolean(opts.shallowRepeatable));
   if (plan.hasProvideAll || plan.hasSectionOrTemplate || plan.sites.length === 0) {
     return { skipped: true, reason: 'unsupported-module-shape', findings: [] };
   }
 
+  const needBox = isEmptyContext || diffTmpDir !== null;
   let activeSites = plan.sites;
-  let instrumentedSrc = renderWrappedSource(src, activeSites, plan.bodyInsertPos);
+  let instrumentedSrc = renderWrappedSource(src, activeSites, plan.bodyInsertPos, needBox);
   const findings = [];
 
   let instCompiled;
@@ -1026,60 +1175,39 @@ async function runEffectTraceOnProgram(name, src, opts = {}, diffTmpDir = null) 
     instCompiled = SP.compileStatic(instrumentedSrc, compileOpts);
   } catch (e) {
     if (opts.allowPruneSyntacticSites) {
-      let remaining = activeSites.slice();
-      const canCompile = (cand) => {
+      const probeOpts = { ...compileOpts, skipLeanCheck: true };
+      const canProbe = (cand) => {
         try {
-          instCompiled = SP.compileStatic(
-            renderWrappedSource(src, cand, plan.bodyInsertPos),
-            compileOpts
+          SP.compileStatic(
+            renderWrappedSource(src, cand, plan.bodyInsertPos, needBox),
+            probeOpts
           );
           return true;
         } catch (_err) {
           return false;
         }
       };
-      const prune = (list) => {
-        if (list.length === 0) return [];
-        if (list.length === 1) return [];
-        const mid = Math.floor(list.length / 2);
-        const left = list.slice(0, mid);
-        const right = list.slice(mid);
-        return [left, right];
-      };
-      void prune;
-      let chunkSize = Math.max(1, Math.floor(remaining.length / 4));
-      while (chunkSize >= 1 && !canCompile(remaining)) {
-        let progressed = false;
-        for (let start = 0; start < remaining.length; start += chunkSize) {
-          const withoutChunk = [
-            ...remaining.slice(0, start),
-            ...remaining.slice(start + chunkSize),
-          ];
-          if (canCompile(withoutChunk)) {
-            if (chunkSize === 1) {
-              remaining = withoutChunk;
-              progressed = true;
-              break;
-            }
-            const badChunk = remaining.slice(start, start + chunkSize);
-            let narrowed = withoutChunk;
-            for (const s of badChunk) {
-              const tryAdd = [...narrowed, s];
-              if (canCompile(tryAdd)) narrowed = tryAdd;
-            }
-            remaining = narrowed;
-            progressed = true;
-            break;
-          }
-        }
-        if (!progressed) {
-          if (chunkSize === 1) break;
-          chunkSize = Math.max(1, Math.floor(chunkSize / 2));
-        }
+      if (!canProbe([])) {
+        return { skipped: true, reason: 'corpus-syntactic-specialization', findings: [] };
       }
-      if (instCompiled && remaining.length > 0) {
-        activeSites = remaining;
-        instrumentedSrc = renderWrappedSource(src, activeSites, plan.bodyInsertPos);
+      const filterValid = (prefix, cand) => {
+        if (cand.length === 0) return prefix;
+        const combined = prefix.concat(cand);
+        if (canProbe(combined)) return combined;
+        if (cand.length === 1) return prefix;
+        const mid = Math.floor(cand.length / 2);
+        const withLeft = filterValid(prefix, cand.slice(0, mid));
+        return filterValid(withLeft, cand.slice(mid));
+      };
+      const remaining = filterValid([], activeSites);
+      if (remaining.length > 0) {
+        try {
+          instrumentedSrc = renderWrappedSource(src, remaining, plan.bodyInsertPos, needBox);
+          instCompiled = SP.compileStatic(instrumentedSrc, compileOpts);
+          activeSites = remaining;
+        } catch (_err2) {
+          return { skipped: true, reason: 'corpus-syntactic-specialization', findings: [] };
+        }
       } else {
         return { skipped: true, reason: 'corpus-syntactic-specialization', findings: [] };
       }
@@ -1096,13 +1224,42 @@ async function runEffectTraceOnProgram(name, src, opts = {}, diffTmpDir = null) 
     }
   }
 
-  const instEval = await SP.evalStaticProgramAsync(instCompiled.ir, { noGas: true }, instCompiled.js);
-  const trace = decodeTraceFromRawBox(instEval.rawValue);
-  if (!trace) {
+  const repeatableIds = new Set();
+  for (const s of activeSites) {
+    if (s.repeatable) repeatableIds.add(s.id);
+  }
+  const liveEvents = [];
+  const collapseRepeatable = diffTmpDir === null;
+  const traceRuntime = isEmptyContext
+    ? undefined
+    : SP.createRuntime({
+        onDisplay: (v) => {
+          if (v && Array.isArray(v.elems) && v.elems.length === 2 && v.elems[0] === '__sp_trace_ev__') {
+            const ev = Number(v.elems[1]);
+            if (
+              collapseRepeatable &&
+              repeatableIds.has(Math.abs(ev)) &&
+              liveEvents.length > 0 &&
+              repeatableIds.has(Math.abs(liveEvents[liveEvents.length - 1]))
+            ) {
+              return;
+            }
+            liveEvents.push(ev);
+          }
+        },
+      });
+  const instEval = await SP.evalStaticProgramAsync(
+    instCompiled.ir,
+    traceRuntime ? { noGas: true, runtime: traceRuntime } : { noGas: true },
+    instCompiled.js
+  );
+  const trace = !isEmptyContext ? liveEvents : decodeTraceFromRawBox(instEval.rawValue);
+  if (!trace || !instEval.outcome || instEval.outcome.status !== baseEval.outcome.status) {
     findings.push({
       pbt: 'effect-trace',
       bugKind: 'instrumentation-eval-failed',
       programName: name,
+      baseStatus: baseEval.outcome && baseEval.outcome.status,
       outcome: util.inspect(instEval.outcome, { depth: 5 }),
       instrumentedSrc,
       origSrc: src,
@@ -1129,11 +1286,28 @@ async function runEffectTraceOnProgram(name, src, opts = {}, diffTmpDir = null) 
 
   const counts = new Map();
   const positionsById = new Map();
+  const invocationsById = new Map();
+  const openStack = [];
   for (let idx = 0; idx < trace.length; idx++) {
-    const id = trace[idx];
-    counts.set(id, (counts.get(id) || 0) + 1);
-    if (!positionsById.has(id)) positionsById.set(id, []);
-    positionsById.get(id).push(idx);
+    const ev = trace[idx];
+    if (ev > 0) {
+      counts.set(ev, (counts.get(ev) || 0) + 1);
+      if (!positionsById.has(ev)) positionsById.set(ev, []);
+      positionsById.get(ev).push(idx);
+      const inv = { id: ev, enterIdx: idx, exitIdx: -1 };
+      openStack.push(inv);
+      if (!invocationsById.has(ev)) invocationsById.set(ev, []);
+      invocationsById.get(ev).push(inv);
+    } else if (ev < 0) {
+      const targetId = -ev;
+      for (let s = openStack.length - 1; s >= 0; s--) {
+        if (openStack[s].id === targetId) {
+          openStack[s].exitIdx = idx;
+          openStack.length = s;
+          break;
+        }
+      }
+    }
   }
 
   for (const site of activeSites) {
@@ -1150,7 +1324,7 @@ async function runEffectTraceOnProgram(name, src, opts = {}, diffTmpDir = null) 
         origSrc: src,
         instrumentedSrc,
       });
-    } else if (!site.repeatable && !site.conditional && c === 0) {
+    } else if (baseCompletedVal && !site.repeatable && !site.conditional && c === 0) {
       findings.push({
         pbt: 'effect-trace',
         bugKind: 'unexecuted-unconditional-expr',
@@ -1161,6 +1335,72 @@ async function runEffectTraceOnProgram(name, src, opts = {}, diffTmpDir = null) 
         trace,
         origSrc: src,
       });
+    }
+  }
+
+  const activeSiteBySpan = new Map();
+  for (const s of activeSites) {
+    activeSiteBySpan.set(`${s.start}:${s.end}`, s);
+  }
+
+  for (const grp of plan.adjGroups) {
+    if (grp.repeatable) continue;
+    for (let k = 0; k + 1 < grp.spans.length; k++) {
+      const spA = grp.spans[k];
+      const spB = grp.spans[k + 1];
+      if (!spA || !spB) continue;
+      const siteA = activeSiteBySpan.get(`${spA.start}:${spA.end}`);
+      const siteB = activeSiteBySpan.get(`${spB.start}:${spB.end}`);
+      if (!siteA || !siteB) continue;
+      const invsA = invocationsById.get(siteA.id) || [];
+      const invsB = invocationsById.get(siteB.id) || [];
+      if (invsA.length !== 1) continue;
+      const invA = invsA[0];
+      const invB = invsB[0];
+      if (invA.exitIdx >= 0) {
+        if (!invB) {
+          findings.push({
+            pbt: 'effect-trace',
+            bugKind: 'premature-callee-abort-before-arg',
+            programName: name,
+            groupLabel: grp.label,
+            earlierSnippet: src.slice(spA.start, spA.end),
+            laterSnippet: src.slice(spB.start, spB.end),
+            trace,
+            origSrc: src,
+          });
+          break;
+        }
+        if (invB.enterIdx !== invA.exitIdx + 1) {
+          const midEv = trace[invA.exitIdx + 1];
+          findings.push({
+            pbt: 'effect-trace',
+            bugKind: 'interleaved-effect-between-args',
+            programName: name,
+            groupLabel: grp.label,
+            earlierSnippet: src.slice(spA.start, spA.end),
+            laterSnippet: src.slice(spB.start, spB.end),
+            exitIdxA: invA.exitIdx,
+            enterIdxB: invB.enterIdx,
+            interleavedEvent: midEv,
+            trace,
+            origSrc: src,
+          });
+          break;
+        }
+      } else if (invB) {
+        findings.push({
+          pbt: 'effect-trace',
+          bugKind: 'sibling-evaluated-after-aborted-arg',
+          programName: name,
+          groupLabel: grp.label,
+          earlierSnippet: src.slice(spA.start, spA.end),
+          laterSnippet: src.slice(spB.start, spB.end),
+          trace,
+          origSrc: src,
+        });
+        break;
+      }
     }
   }
 
@@ -1252,6 +1492,7 @@ function loadStaticSuiteArrCorpus() {
       opts: {
         maxExprMutants: 120,
         allowPruneSyntacticSites: true,
+        shallowRepeatable: true,
         compile: {
           uri: abs,
           filePath: abs,
@@ -1418,6 +1659,17 @@ async function main() {
             traceProgramsTested += 1;
             traceSitesTested += tr.sitesCount;
             if (useDiff) diffProgramsTested += 1;
+          }
+          recordFindings(tr.findings);
+        }
+      }
+      if (cfg.trace) {
+        for (const [tName, tSrc] of generateThrowingPrograms()) {
+          if (cfg.filter && !tName.includes(cfg.filter)) continue;
+          const tr = await runEffectTraceOnProgram(tName, tSrc, {}, null);
+          if (!tr.skipped) {
+            traceProgramsTested += 1;
+            traceSitesTested += tr.sitesCount;
           }
           recordFindings(tr.findings);
         }

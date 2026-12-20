@@ -224,7 +224,7 @@ function genSlushTableToNumExpr(rng, depth, env) {
 function genConstructToNumExpr(rng, depth, env) {
   const arity = rng.pick([0, 1, 2, 4, 6]);
   const nums = Array.from({ length: Math.max(arity, 2) }, () => genNumExpr(rng, depth - 1, env));
-  switch (rng.int(0, env.dynamicCompat ? 5 : 6)) {
+  switch (rng.int(0, env.dynamicCompat ? 5 : 7)) {
     case 0:
       return `[list: ${nums.slice(0, arity).join(', ')}].length()`;
     case 1:
@@ -247,6 +247,14 @@ function genConstructToNumExpr(rng, depth, env) {
       const ctorExpr = rng.bool(0.6) ? 'get_num_ctor()' : 'my_num_ctor';
       return `[${ctorExpr}: ${nums.slice(0, arity).join(', ')}]`;
     }
+    case 6: {
+      const strArgs = [
+        `out_box(${nums[0]})`,
+        genNumExpr(rng, depth - 1, env),
+        genStrExpr(rng, depth - 1, env),
+      ].slice(0, Math.max(2, Math.min(3, arity || 2)));
+      return `string-length([string: ${strArgs.join(', ')}])`;
+    }
     default: {
       const kvCount = rng.pick([0, 1, 2, 3]);
       const pairs = [];
@@ -263,7 +271,7 @@ function genNumExpr(rng, depth, env) {
   if (depth <= 0 || rng.bool(0.28)) {
     return genNumAtom(rng, env);
   }
-  switch (rng.int(0, 14)) {
+  switch (rng.int(0, env.dynamicCompat ? 14 : 16)) {
     case 0:
       return `(${genNumExpr(rng, depth - 1, env)} ${rng.pick(['+', '-', '*'])} ${genNumExpr(rng, depth - 1, env)})`;
     case 1:
@@ -338,6 +346,35 @@ function genNumExpr(rng, depth, env) {
       return genSlushTableToNumExpr(rng, depth, env);
     case 13:
       return genConstructToNumExpr(rng, depth, env);
+    case 15: {
+      const nA = genNumExpr(rng, depth - 1, env);
+      const nB = genNumExpr(rng, depth - 1, env);
+      const hExpr = rng.bool(0.65)
+        ? `get_catch_handler(${nB})`
+        : `lam(_t :: String, _m :: Any) -> Number: ${nB} end`;
+      if (rng.bool(0.5)) {
+        const tExpr = rng.bool(0.5)
+          ? `get_ok_thunk(${nA})`
+          : `lam() -> Number: ${nA} end`;
+        return `prim-try-catch(${tExpr}, ${hExpr})`;
+      }
+      return `prim-try-catch(lam() -> Number block:\n  _ = ${nA}\n  raise("pbt-caught")\nend, ${hExpr})`;
+    }
+    case 16: {
+      const nA = genNumExpr(rng, depth - 1, env);
+      const nB = genNumExpr(rng, depth - 1, env);
+      const choice = rng.int(0, 3);
+      if (choice === 0) {
+        return `(if less(${nA}, ${nB}): 1 else: 0 end)`;
+      }
+      if (choice === 1) {
+        return `(if within(0.5)(${nA}, ${nB}): 1 else: 0 end)`;
+      }
+      if (choice === 2) {
+        return `raw-array-get(raw-array-of(${nA}, 2), 1) + (${nB} - ${nB})`;
+      }
+      return `string-length([string: out_box(${nA}), ${nB}])`;
+    }
     default: {
       const id = env.gensym();
       const mv = `mv_${id}`;
@@ -372,6 +409,7 @@ const PREAMBLE = [
   'import tables as TS',
   'import sets as S',
   'import string-dict as SD',
+  'import valueskeleton as VS',
   '',
   'var g_fx :: Number = 0',
   'fun bump_num(n :: Number) -> Number block:',
@@ -397,6 +435,23 @@ const PREAMBLE = [
   'fun get_always_num_pred() -> (Number -> Boolean) block:',
   '  g_fx := g_fx + 1',
   '  lam(_ :: Number) -> Boolean: true end',
+  'end',
+  'fun get_ok_thunk(v :: Number) -> ( -> Number) block:',
+  '  g_fx := g_fx + 1',
+  '  lam() -> Number: v end',
+  'end',
+  'fun get_catch_handler(v :: Number) -> (String, Any -> Number) block:',
+  '  g_fx := g_fx + 1',
+  '  lam(_t :: String, _m :: Any) -> Number: v end',
+  'end',
+  '',
+  'data OutBox:',
+  '  | out_box(n :: Number)',
+  'sharing:',
+  '  method _output(self) -> VS.ValueSkeleton block:',
+  '    _ = bump_num(self.n)',
+  '    VS.vs-str(num-to-string(self.n))',
+  '  end',
   'end',
   '',
   'data PBox<A>:',
@@ -495,8 +550,59 @@ function generateProgram(seed, opts = {}) {
   ].join('\n');
 }
 
+function generateThrowingPrograms() {
+  return [
+    [
+      'throw-prim-try-catch-thunk-expr-aborts',
+      [
+        PREAMBLE,
+        'prim-try-catch(raise("thunk-expr-boom"), get_catch_handler(bump_num(7)))',
+      ].join('\n'),
+    ],
+    [
+      'throw-table-from-columns-early-length-mismatch',
+      [
+        PREAMBLE,
+        '[TS.table-from-columns: {"a"; [list: bump_num(1), bump_num(2)]}, {"b"; [list: bump_num(3)]}, {"c"; [list: bump_num(4), bump_num(5)]}]',
+      ].join('\n'),
+    ],
+    [
+      'throw-table-from-rows-slush-early-mismatch',
+      [
+        PREAMBLE,
+        'r1 :: Row = [TS.raw-row: {"a"; bump_num(1)}]',
+        'r2 :: Row = [TS.raw-row: {"b"; bump_num(2)}]',
+        'r3 :: Row = [TS.raw-row: {"a"; bump_num(3)}]',
+        '[TS.table-from-rows: r1, r2, (block:\n  _ = bump_num(99)\n  r3\nend)]',
+      ].join('\n'),
+    ],
+    [
+      'throw-order-by-columns-missing-col-drops-arg',
+      [
+        PREAMBLE,
+        'base_tbl.order-by-columns([list: {"a"; bump_bool(true)}, {"no_such_col"; bump_bool(false)}])',
+      ].join('\n'),
+    ],
+    [
+      'throw-raw-array-of-neg-count-after-init',
+      [
+        PREAMBLE,
+        'raw-array-of(bump_num(11), bump_num(-3))',
+      ].join('\n'),
+    ],
+    [
+      'throw-within-neg-tol',
+      [
+        PREAMBLE,
+        'within(bump_num(-1))(bump_num(1), bump_num(2))',
+      ].join('\n'),
+    ],
+  ];
+}
+
 module.exports = {
   PREAMBLE,
   makeRng,
   generateProgram,
+  generateThrowingPrograms,
 };

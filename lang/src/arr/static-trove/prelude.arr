@@ -446,6 +446,6 @@ fun within-rel-now3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
 end
 
 builtins = {
-  has-field: has-field,
+  has-field: lam(o :: {}, f :: String) -> Boolean: has-field(o, f) end,
   trace-value: lam<A>(lbl :: Any, v :: A) -> A: trace-value(lbl, v) end
 }

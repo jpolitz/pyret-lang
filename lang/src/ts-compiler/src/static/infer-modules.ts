@@ -5,6 +5,7 @@ import {
   BUILTIN_TYPE_NAMES,
   elaborateBuiltinValue,
   getBuiltinValueNames,
+  isInternalBuiltin,
   lookupBuiltin,
 } from './builtins';
 import { StaticCompileError, StaticTypeError } from './errors';
@@ -1111,6 +1112,9 @@ export function computeUserModuleExports(st: InferContext,
   const exportValue = (inName: string, outName: string, loc: Loc): void => {
     const v = localDefs.values.get(inName) ?? fullScope.values.get(inName);
     if (!v) {
+      if (isInternalBuiltin(inName, st.contextName)) {
+        throw new StaticTypeError(`Internal primitive '${inName}' cannot be provided as a value`, loc);
+      }
       const bEntry = lookupBuiltin(inName, st.contextName);
       if (bEntry !== undefined) {
         const elab = elaborateBuiltinValue(bEntry, loc);

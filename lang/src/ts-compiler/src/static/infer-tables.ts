@@ -2133,70 +2133,83 @@ export function inferTableMethodAccess(st: InferContext,
       }
       if (allTuples) {
         let missingColMsg: string | undefined = undefined;
-        const rawSpecs: { spec: ReturnType<typeof inferTableColLookupSpec>; ascIr: IExpr }[] = [];
+        const evalSteps: {
+          colIr: IExpr;
+          colTy: ITy;
+          ascIr: IExpr;
+          spec?: ReturnType<typeof inferTableColLookupSpec>;
+        }[] = [];
         for (const tp of tuplePairs) {
-          const { iexpr: ascIr, ty: ascTy } = inferExpr(st, tp.ascAst, ctx, scope, level, ityBool);
-          constrainSub(st, ascTy, ityBool, tp.ascAst.l);
+          let colIr: IExpr;
+          let colTy: ITy;
+          let spec: ReturnType<typeof inferTableColLookupSpec> | undefined = undefined;
           try {
-            const spec = inferTableColLookupSpec(st, tp.colAst.l, tblTy.schema, tp.colAst, ctx, scope, level, 'Table.order-by-columns', true);
-            rawSpecs.push({ spec, ascIr });
+            spec = inferTableColLookupSpec(st, tp.colAst.l, tblTy.schema, tp.colAst, ctx, scope, level, 'Table.order-by-columns', true);
+            colIr = spec.colIr;
+            colTy = spec.colTy;
           } catch (colErr: any) {
             const cu = unwrapParens(tp.colAst);
             if (colErr instanceof StaticCompileError && colErr.code === 'missing-column' && A.isSStr(cu)) {
-              const nsOrd = normalizeISchema(tblTy.schema);
-              missingColMsg = `The table does not have a column named \`${cu.s}\`${formatAvailableColsSuffix(nsOrd)}`;
+              if (missingColMsg === undefined) {
+                const nsOrd = normalizeISchema(tblTy.schema);
+                missingColMsg = `The table does not have a column named \`${cu.s}\`${formatAvailableColsSuffix(nsOrd)}`;
+              }
+              const inferredCol = inferExpr(st, tp.colAst, ctx, scope, level, ityStr);
+              colIr = inferredCol.iexpr;
+              colTy = inferredCol.ty;
             } else {
               throw colErr;
             }
           }
+          const { iexpr: ascIr, ty: ascTy } = inferExpr(st, tp.ascAst, ctx, scope, level, ityBool);
+          constrainSub(st, ascTy, ityBool, tp.ascAst.l);
+          evalSteps.push({ colIr, colTy, ascIr, spec });
         }
+        const m = evalSteps.length;
+        const totalLets = 1 + 2 * m;
+        let innerBody: IExpr;
         if (missingColMsg !== undefined) {
-          const raiseMissing: IExpr = {
+          innerBody = {
             tag: 'iascribe',
             expr: { tag: 'iraise', expr: mkStrLitAsStr(missingColMsg, loc), loc },
             targetTy: tblTy,
             loc,
           };
-          return {
-            iexpr: { tag: 'iseq', first: tblIr, second: raiseMissing, loc },
-            ty: tblTy,
+        } else {
+          const bvarTbl: IExpr = { tag: 'ibvar', idx: totalLets - 1, ty: tblTy, loc };
+          const boundSpecs = evalSteps.map((rs, idx) => {
+            const colSlot = totalLets - 2 - 2 * idx;
+            const ascSlot = totalLets - 3 - 2 * idx;
+            return {
+              colIr: { tag: 'ibvar', idx: colSlot, ty: rs.spec!.colTy, loc } as IExpr,
+              colTy: rs.spec!.colTy,
+              cellTy: rs.spec!.cellTy,
+              isSlush: rs.spec!.isSlushFallback,
+              ascIr: { tag: 'ibvar', idx: ascSlot, ty: ityBool, loc } as IExpr,
+            };
+          });
+          const cmpLam = buildOrderSortComparatorLam(st, loc, totalLets - 1, tblTy, boundSpecs, ctx, scope, level);
+          innerBody = {
+            tag: 'itable_helper',
+            op: { kind: 'tbl-merge-sort', tbl: bvarTbl, tblTy, cmp: cmpLam, listAdtId },
+            resTy: tblTy,
+            loc,
           };
         }
-        const m = rawSpecs.length;
-        const totalLets = 1 + 2 * m;
-        const bvarTbl: IExpr = { tag: 'ibvar', idx: totalLets - 1, ty: tblTy, loc };
-        const boundSpecs = rawSpecs.map((rs, idx) => {
-          const colSlot = totalLets - 2 - 2 * idx;
-          const ascSlot = totalLets - 3 - 2 * idx;
-          return {
-            colIr: { tag: 'ibvar', idx: colSlot, ty: rs.spec.colTy, loc } as IExpr,
-            colTy: rs.spec.colTy,
-            cellTy: rs.spec.cellTy,
-            isSlush: rs.spec.isSlushFallback,
-            ascIr: { tag: 'ibvar', idx: ascSlot, ty: ityBool, loc } as IExpr,
-          };
-        });
-        const cmpLam = buildOrderSortComparatorLam(st, loc, totalLets - 1, tblTy, boundSpecs, ctx, scope, level);
-        let innerBody: IExpr = {
-          tag: 'itable_helper',
-          op: { kind: 'tbl-merge-sort', tbl: bvarTbl, tblTy, cmp: cmpLam, listAdtId },
-          resTy: tblTy,
-          loc,
-        };
         for (let idx = m - 1; idx >= 0; idx--) {
           const depthBeforeAsc = 1 + 2 * idx + 1;
           const depthBeforeCol = 1 + 2 * idx;
           innerBody = {
             tag: 'ilet',
             ty: ityBool,
-            val: shiftIExprBvars(st, rawSpecs[idx].ascIr, depthBeforeAsc, 0),
+            val: shiftIExprBvars(st, evalSteps[idx].ascIr, depthBeforeAsc, 0),
             body: innerBody,
             loc,
           };
           innerBody = {
             tag: 'ilet',
-            ty: rawSpecs[idx].spec.colTy,
-            val: shiftIExprBvars(st, rawSpecs[idx].spec.colIr, depthBeforeCol, 0),
+            ty: evalSteps[idx].colTy,
+            val: shiftIExprBvars(st, evalSteps[idx].colIr, depthBeforeCol, 0),
             body: innerBody,
             loc,
           };
