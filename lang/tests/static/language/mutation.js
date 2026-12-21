@@ -19,7 +19,7 @@ const accepts = [
   ],
   [
     'adt-ref-fields-bang-update-and-equality',
-    'data Box<A>:\n  | box(ref v :: A)\nend\nb1 = box(5)\nb2 = box(5)\nv0 = b1!v\n_ = b1!{ v: 10 }\nv1 = ref-get(b1.v)\n_ = ref-set(b1.v, 20)\nrc = { x: 7 }\n{v0; v1; b1!v; b1 == b1; not(b1 == b2); equal-now(b1, box(20)); is-ref(b1.v); rc!x; to-repr(b1.v); to-repr(b1); to-string(b1.v)}',
+    'data Box<A>:\n  | box(ref v :: A)\nend\nb1 = box(5)\nb2 = box(5)\nv0 = b1!v\n_ = b1!{ v: 10 }\nv1 = ref-get(b1.v)\n_ = ref-set(b1.v, 20)\nrc = { x: 7 }\n{v0; v1; b1!v; b1 == b1; not(b1 == b2); equal-now(b1, box(20)); b1 =~ box(20); not(b1 =~ box(99)); is-ref(b1.v); rc!x; to-repr(b1.v); to-repr(b1); to-string(b1.v)}',
   ],
   [
     'adt-multi-ref-cases-pattern',
@@ -27,7 +27,7 @@ const accepts = [
   ],
   [
     'cyclic-ref-equal-now-and-torepr',
-    'data Node:\n  | rnode(ref link-ref :: Any)\nend\nb = rnode("seed")\n_ = ref-set(b.link-ref, b.link-ref)\nc = rnode("seed")\n_ = ref-set(c.link-ref, c.link-ref)\n{to-repr(rnode(5)); to-repr(b); equal-now(b, c); not(b == c)}',
+    'data Node:\n  | rnode(ref link-ref :: Any)\nend\nb = rnode("seed")\n_ = ref-set(b.link-ref, b.link-ref)\nc = rnode("seed")\n_ = ref-set(c.link-ref, c.link-ref)\n{to-repr(rnode(5)); to-repr(b); equal-now(b, c); b =~ c; not(b == c)}',
   ],
   [
     'raw-array-primitives-and-canonical-val',
@@ -35,7 +35,7 @@ const accepts = [
   ],
   [
     'raw-array-equal-always-vs-equal-now-and-within',
-    'block:\n  a1 = [raw-array: 1, 2, 3]\n  a2 = [raw-array: 1, 2, 3]\n  r1 = [raw-array: ~1.0, ~2.0]\n  r2 = [raw-array: ~1.02, ~1.99]\n  {not(a1 == a2); equal-now(a1, a2); not(within-abs(0.05)(r1, r2)); within-abs-now(0.05)(r1, r2); to-repr(a1); raw-array-to-list(a1)}\nend',
+    'block:\n  a1 = [raw-array: 1, 2, 3]\n  a2 = [raw-array: 1, 2, 3]\n  r1 = [raw-array: ~1.0, ~2.0]\n  r2 = [raw-array: ~1.02, ~1.99]\n  {not(a1 == a2); equal-now(a1, a2); a1 =~ a2; not(within-abs(0.05)(r1, r2)); within-abs-now(0.05)(r1, r2); to-repr(a1); raw-array-to-list(a1)}\nend',
   ],
   [
     'raw-array-oob-dyn-err',

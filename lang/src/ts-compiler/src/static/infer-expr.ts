@@ -5641,6 +5641,8 @@ export function inferExpr(st: InferContext,
           ty: ityBool,
         };
       }
+      constrainSub(st, lTy, ityTop, expr.left.l);
+      constrainSub(st, rTy, ityTop, expr.right.l);
       return {
         iexpr: {
           tag: 'iprim',
@@ -5654,8 +5656,10 @@ export function inferExpr(st: InferContext,
       };
     }
     if (op === 'op<=>') {
-      const { iexpr: lIr } = inferExpr(st, expr.left, ctx, scope, level);
-      const { iexpr: rIr } = inferExpr(st, expr.right, ctx, scope, level);
+      const { iexpr: lIr, ty: lTy } = inferExpr(st, expr.left, ctx, scope, level);
+      const { iexpr: rIr, ty: rTy } = inferExpr(st, expr.right, ctx, scope, level);
+      constrainSub(st, lTy, ityTop, expr.left.l);
+      constrainSub(st, rTy, ityTop, expr.right.l);
       return {
         iexpr: {
           tag: 'iprim',
@@ -5669,12 +5673,14 @@ export function inferExpr(st: InferContext,
       };
     }
     if (op === 'op=~') {
-      const { iexpr: lIr } = inferExpr(st, expr.left, ctx, scope, level);
-      const { iexpr: rIr } = inferExpr(st, expr.right, ctx, scope, level);
+      const { iexpr: lIr, ty: lTy } = inferExpr(st, expr.left, ctx, scope, level);
+      const { iexpr: rIr, ty: rTy } = inferExpr(st, expr.right, ctx, scope, level);
+      constrainSub(st, lTy, ityTop, expr.left.l);
+      constrainSub(st, rTy, ityTop, expr.right.l);
       return {
         iexpr: {
           tag: 'iprim',
-          prim: 'roughly-equal',
+          prim: 'equal-now',
           paramTys: [tyTop, tyTop],
           retTy: tyBool,
           args: [lIr, rIr],

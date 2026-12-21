@@ -62,9 +62,9 @@ function genBoolExpr(rng, depth, env) {
   if (depth <= 0 || rng.bool(0.35)) {
     return genBoolAtom(rng, env);
   }
-  switch (rng.int(0, 5)) {
+  switch (rng.int(0, 7)) {
     case 0:
-      return `(${genNumExpr(rng, depth - 1, env)} ${rng.pick(['<', '<=', '>', '>=', '==', '<>'])} ${genNumExpr(rng, depth - 1, env)})`;
+      return `(${genNumExpr(rng, depth - 1, env)} ${rng.pick(['<', '<=', '>', '>=', '==', '<>', '=~', '<=>'])} ${genNumExpr(rng, depth - 1, env)})`;
     case 1:
       return `(${genBoolExpr(rng, depth - 1, env)} and ${genBoolExpr(rng, depth - 1, env)})`;
     case 2:
@@ -72,7 +72,11 @@ function genBoolExpr(rng, depth, env) {
     case 3:
       return `not(${genBoolExpr(rng, depth - 1, env)})`;
     case 4:
-      return `(${genStrExpr(rng, depth - 1, env)} == ${genStrExpr(rng, depth - 1, env)})`;
+      return `(${genStrExpr(rng, depth - 1, env)} ${rng.pick(['==', '<>', '=~', '<=>'])} ${genStrExpr(rng, depth - 1, env)})`;
+    case 5:
+      return `(m_cell(${genNumExpr(rng, depth - 1, env)}) ${rng.pick(['==', '<>', '=~', '<=>'])} m_cell(${genNumExpr(rng, depth - 1, env)}))`;
+    case 6:
+      return `([array: ${genNumExpr(rng, depth - 1, env)}] ${rng.pick(['==', '<>', '=~', '<=>'])} [array: ${genNumExpr(rng, depth - 1, env)}])`;
     default:
       return `(if ${genBoolExpr(rng, depth - 1, env)}: ${genBoolExpr(rng, depth - 1, env)} else: ${genBoolExpr(rng, depth - 1, env)} end)`;
   }
