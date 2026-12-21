@@ -156,7 +156,7 @@ theorem hasType_envExt {Δ Δ' : Adts} {D D' : Defs} {ST : StoreTy} :
   case t_lam => intro _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_lam h1 h2 ih
   case t_recLam => intro _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 _ ih; exact .t_recLam h1 h2 h3 h4 h5 h6 h7 ih
   case t_letrec => intro _ _ _ _ _ _ _ _ h1 h2 h3 _ _ ih1 ih2; exact .t_letrec h1 h2 h3 ih1 ih2
-  case t_methVal => intro _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ ih; exact .t_methVal h1 h2 h3 h4 ih
+  case t_methVal => intro _ _ _ _ _ _ _ _ h1 hv h2 h3 h4 _ ih; exact .t_methVal h1 hv h2 h3 h4 ih
   case t_tyLam => intro _ _ _ _ _ _ hp _ ih; exact .t_tyLam hp ih
   case t_tyApp => intro _ _ _ _ _ _ _ _ h1 h2 h3 ih; exact .t_tyApp ih h1 h2 h3
   case t_keyLam => intro _ _ _ _ _ _ _ hp hw _ ih; exact .t_keyLam hp hw ih
@@ -168,6 +168,7 @@ theorem hasType_envExt {Δ Δ' : Adts} {D D' : Defs} {ST : StoreTy} :
   case t_tuple => intro _ _ _ _ _ _ _ _ ih; exact .t_tuple ih
   case t_tupleGet => intro _ _ _ _ _ _ _ _ _ hg ih; exact .t_tupleGet ih hg
   case t_record => intro _ _ _ _ _ _ _ hd _ ih; exact .t_record hd ih
+  case t_record_val => intro _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ ih; exact .t_record_val h1 h2 h3 h4 ih
   case t_getField => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField ih h1 h2
   case t_getFieldDirect => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getFieldDirect ih h1 h2
   case t_recExtend_rec => intro _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ ih1 ih2; exact .t_recExtend_rec h1 h2 h3 h4 ih1 ih2
@@ -334,7 +335,7 @@ theorem hasType_sameDefTys {Δ : Adts} {D1 D2 : Defs} {ST : StoreTy}
   case t_lam => intro _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_lam h1 h2 ih
   case t_recLam => intro _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 _ ih; exact .t_recLam h1 h2 h3 h4 h5 h6 h7 ih
   case t_letrec => intro _ _ _ _ _ _ _ _ h1 h2 h3 _ _ ih1 ih2; exact .t_letrec h1 h2 h3 ih1 ih2
-  case t_methVal => intro _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ ih; exact .t_methVal h1 h2 h3 h4 ih
+  case t_methVal => intro _ _ _ _ _ _ _ _ h1 hv h2 h3 h4 _ ih; exact .t_methVal h1 hv h2 h3 h4 ih
   case t_tyLam => intro _ _ _ _ _ _ hp _ ih; exact .t_tyLam hp ih
   case t_tyApp => intro _ _ _ _ _ _ _ _ h1 h2 h3 ih; exact .t_tyApp ih h1 h2 h3
   case t_keyLam => intro _ _ _ _ _ _ _ hp hw _ ih; exact .t_keyLam hp hw ih
@@ -346,6 +347,7 @@ theorem hasType_sameDefTys {Δ : Adts} {D1 D2 : Defs} {ST : StoreTy}
   case t_tuple => intro _ _ _ _ _ _ _ _ ih; exact .t_tuple ih
   case t_tupleGet => intro _ _ _ _ _ _ _ _ _ hg ih; exact .t_tupleGet ih hg
   case t_record => intro _ _ _ _ _ _ _ hd _ ih; exact .t_record hd ih
+  case t_record_val => intro _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ ih; exact .t_record_val h1 h2 h3 h4 ih
   case t_getField => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField ih h1 h2
   case t_getFieldDirect => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getFieldDirect ih h1 h2
   case t_recExtend_rec => intro _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ ih1 ih2; exact .t_recExtend_rec h1 h2 h3 h4 ih1 ih2

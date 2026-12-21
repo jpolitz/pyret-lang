@@ -1,7 +1,7 @@
 import * as A from '../ast';
 import { Loc, dummyLoc } from '../srcloc';
 import { lookupBuiltinType } from './builtins';
-import { StaticCompileError } from './errors';
+import { StaticCompileError, StaticTypeError } from './errors';
 import {
   InferContext,
   addExactDef,
@@ -37,6 +37,7 @@ import {
   TypeBinding,
   TypeParamBinding,
   ZonkStacks,
+  checkValidIMethSelfTy,
   deref,
   derefKey,
   iklit,
@@ -995,6 +996,9 @@ export function buildMethodExprAndTy(
   loc: Loc,
   selfLoc: Loc
 ): { methIr: IExpr; methTy: ITy } {
+  if (!checkValidIMethSelfTy(selfTy)) {
+    throw new StaticTypeError("Invalid method 'self' type", selfLoc);
+  }
   if (binders.length === 0) {
     return {
       methIr: { tag: 'imeth', selfTy, params: paramTys, body: bodyIr, retTy, loc },

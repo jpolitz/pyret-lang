@@ -1,8 +1,8 @@
 {
   "totalFiles": 110,
   "counts": {
-    "unchanged": 35,
-    "adapted": 31,
+    "unchanged": 34,
+    "adapted": 32,
     "helper-module": 25,
     "ported-js": 10,
     "skipped": 9
@@ -385,8 +385,8 @@
       "tag": "ported-ts-compiler-suite"
     },
     "test-roughnum.arr": {
-      "status": "unchanged",
-      "tag": "upstream-body-unchanged"
+      "status": "adapted",
+      "tag": "bare-method-not-any"
     },
     "test-rounding.arr": {
       "status": "unchanged",

@@ -8,7 +8,7 @@ const accepts = [
   ['tuple-identical-alloc', 'block:\n  a = {1; 2}\n  (a <=> a) and not({1; 2} <=> {1; 2}) and is-tuple(a)\nend'],
   ['record-width-depth-sub', 'block:\n  fun read-x(r :: { x :: Union<Number, String> }) -> String: to-string(r.x) end\n  o = { x: 99, y: "extra", z: true }\n  [string: read-x(o), ":", builtins.has-field(o, "y"), ":", builtins.has-field(o, "nope")]\nend'],
   ['record-meth-erase-upcast-private-state', 'block:\n  o = { secret: 40, method add-secret(self, k :: Number) -> Number: self.secret + k end }\n  up :: { add-secret :: (Number -> Number) } = o\n  up.add-secret(2)\nend'],
-  ['standalone-first-class-method', 'block:\n  m = method(self :: { base :: Number }, dx :: Number) -> Number: self.base + dx end\n  o = { base: 100, step: m }\n  [string: to-repr(m), ":", o.step(23)]\nend'],
+  ['standalone-first-class-method', 'block:\n  m = method(self :: { base :: Number }, dx :: Number) -> Number: self.base + dx end\n  o = { base: 100, step: m }\n  o.step(23)\nend'],
   ['mu-self-returning-object-identity', 'block:\n  o = { count: 10, method me(self): self end, method next-val(self) -> Number: self.me().count + 1 end }\n  (o <=> o.me()) and (o.next-val() == 11)\nend'],
   ['mu-mutual-object-methods', 'block:\n  parity = {\n    method is-ev(self, n :: Number) -> Boolean:\n      if n == 0: true else: self.is-od(n - 1) end\n    end,\n    method is-od(self, n :: Number) -> Boolean:\n      if n == 0: false else: self.is-ev(n - 1) end\n    end\n  }\n  parity.is-ev(12) and parity.is-od(11)\nend'],
   [
@@ -114,6 +114,18 @@ const accepts = [
     { value: true },
   ],
   [
+    'width-dropped-incomplete-method-rec-extend-sound',
+    [
+      'use static prelude',
+      'm1 = method(self :: { y :: Number }): self.y * 3 end',
+      'o = { x: 1, m: m1 }',
+      'p :: { x :: Number } = o',
+      'fun bump-x<R>(r :: { x :: Number | R }): r.{ x: r.x + 10 } end',
+      '{ p.{ x: 2 }.x; bump-x(p).x }',
+    ].join('\n'),
+    { value: true },
+  ],
+  [
     'get-field-direct-and-erased-meth-coercions',
     [
       'use static prelude',
@@ -166,6 +178,30 @@ const rejects = [
       '  method f<T>(self, x :: T) -> { Number; T }: { self.n; x } end',
       '}',
       'ext.f("abc")',
+    ].join('\n'),
+  ],
+  [
+    'bare-method-to-any-rejected',
+    'to-repr(method(self): 1 end)',
+  ],
+  [
+    'bare-method-any-output-smuggle-rejected',
+    [
+      'use static prelude',
+      'm = method(self :: { missing :: String }): string-append(self.missing, "!") end',
+      'm-any :: Any = m',
+      'o = { _output: m-any }',
+      'to-repr(o)',
+    ].join('\n'),
+  ],
+  [
+    'poly-tvar-method-self-rejected',
+    [
+      'use static prelude',
+      'fun mk-bad<S>():',
+      '  method(self :: S): 1 end',
+      'end',
+      '1',
     ].join('\n'),
   ],
 ];
@@ -503,27 +539,103 @@ function forged() {
         mainTy: SP.tyArrow([], SP.tyNum),
       },
     ],
-    [
-      'get-field-direct-on-tvar-field-rejected',
-      {
-        adts: [],
-        defs: [],
-        main: {
-          tag: 'ty-lam',
-          body: {
-            tag: 'lam',
-            params: [SP.tyRecord([{ name: 'x', ty: SP.tyVar(0) }])],
+      [
+        'get-field-direct-on-tvar-field-rejected',
+        {
+          adts: [],
+          defs: [],
+          main: {
+            tag: 'ty-lam',
             body: {
-              tag: 'get-field-direct',
-              expr: { tag: 'bvar', idx: 0 },
-              field: 'x',
+              tag: 'lam',
+              params: [SP.tyRecord([{ name: 'x', ty: SP.tyVar(0) }])],
+              body: {
+                tag: 'get-field-direct',
+                expr: { tag: 'bvar', idx: 0 },
+                field: 'x',
+              },
             },
           },
+          mainTy: SP.tyForall(SP.tyArrow([SP.tyRecord([{ name: 'x', ty: SP.tyVar(0) }])], SP.tyVar(0))),
         },
-        mainTy: SP.tyForall(SP.tyArrow([SP.tyRecord([{ name: 'x', ty: SP.tyVar(0) }])], SP.tyVar(0))),
-      },
-    ],
-  ];
+      ],
+      [
+        'forged-meth-sub-top-rejected',
+        {
+          adts: [],
+          defs: [],
+          main: {
+            tag: 'sub',
+            expr: {
+              tag: 'meth-val',
+              selfTy: SP.tyRecord([]),
+              params: [],
+              body: num1,
+            },
+            ty: SP.tyTop,
+          },
+          mainTy: SP.tyTop,
+        },
+      ],
+      [
+        'forged-meth-tvar-self-rejected',
+        {
+          adts: [],
+          defs: [],
+          main: {
+            tag: 'ty-lam',
+            body: {
+              tag: 'meth-val',
+              selfTy: SP.tyVar(0),
+              params: [],
+              body: num1,
+            },
+          },
+          mainTy: SP.tyForall(SP.tyMeth(SP.tyVar(0), [], SP.tyNum)),
+        },
+      ],
+      [
+        'forged-raise-bare-meth-rejected',
+        {
+          adts: [],
+          defs: [],
+          main: {
+            tag: 'raise',
+            expr: {
+              tag: 'meth-val',
+              selfTy: SP.tyRecord([]),
+              params: [],
+              body: num1,
+            },
+          },
+          mainTy: SP.tyBot,
+        },
+      ],
+      [
+        'forged-is-adt-bare-meth-rejected',
+        {
+          adts: [
+            {
+              name: 'Box',
+              variances: [],
+              variants: [{ name: 'box', isSingleton: true, fields: [] }],
+            },
+          ],
+          defs: [],
+          main: {
+            tag: 'is-adt',
+            adtId: 0,
+            expr: {
+              tag: 'meth-val',
+              selfTy: SP.tyRecord([]),
+              params: [],
+              body: num1,
+            },
+          },
+          mainTy: SP.tyBool,
+        },
+      ],
+    ];
   return [...forgedPhase2(), ...forgedPhase6(), ...forgedDirect];
 }
 

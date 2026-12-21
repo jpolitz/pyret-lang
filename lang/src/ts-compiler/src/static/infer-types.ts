@@ -97,6 +97,7 @@ export interface UVarNode {
   level: number;
   link?: ITy;
   upperBounds: ITy[];
+  noSurfaceMethLoc?: Loc;
   generalizedParamId?: number;
   deferredDotFields?: Map<string, { ty: ITy; loc: Loc }>;
   deferredExtends?: DeferredExtendInfo[];
@@ -299,6 +300,27 @@ export function deref(t: ITy): ITy {
     cur = cur.link;
   }
   return cur;
+}
+
+export function noISurfaceMeth(t0: ITy): boolean {
+  const t = deref(t0);
+  if (t.tag === 'meth') return false;
+  if (t.tag === 'union') return noISurfaceMeth(t.left) && noISurfaceMeth(t.right);
+  return true;
+}
+
+function noIMuOrSkolemOnUnionSpine(t0: ITy): boolean {
+  const t = deref(t0);
+  if (t.tag === 'imu_obj' || t.tag === 'mu_db' || t.tag === 'skolem' || t.tag === 'dbvar') return false;
+  if (t.tag === 'uvar' && t.generalizedParamId !== undefined) return false;
+  if (t.tag === 'union') return noIMuOrSkolemOnUnionSpine(t.left) && noIMuOrSkolemOnUnionSpine(t.right);
+  return true;
+}
+
+export function checkValidIMethSelfTy(t0: ITy): boolean {
+  const t = deref(t0);
+  if (t.tag === 'imu_obj' || t.tag === 'mu_db') return true;
+  return noIMuOrSkolemOnUnionSpine(t);
 }
 
 export function derefKey(k: IColKey): IColKey {

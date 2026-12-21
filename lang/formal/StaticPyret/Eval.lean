@@ -152,7 +152,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
         match base with
         | .record (some id) vfs =>
           if isValFields vfs then
-            some (σ, alloc + 1, .step (.record (some alloc) (mergeRecExtend Δ D σ lateMeths (.record (some id) vfs) vfs updates)))
+            some (σ, alloc + 1, .step (.record (some alloc) (mergeRecExtend Δ lateMeths (.record (some id) vfs) vfs updates)))
           else none
         | _ => none
       | .stepped σ' alloc' uvs k e' rest =>
@@ -171,7 +171,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
         if isValFields vfs then
           match lookupFieldExpr vfs k with
           | some (.methVal selfTy ps body) =>
-            some (σ, alloc, .step (bindMethodSelf Δ D σ (.record (some id) vfs) selfTy ps body))
+            some (σ, alloc, .step (bindMethodSelf Δ (.record (some id) vfs) selfTy ps body))
           | some fv => some (σ, alloc, .step fv)
           | none => none
         else none
@@ -321,7 +321,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
       match row with
       | .rowLit (some _) vfs =>
         if isValFields vfs then
-          some (σ, alloc + 1, .step (.tableLit (some alloc) (vfs.map Prod.fst) (vfs.map (fun (_, fv) => synthRuntimeFieldTy Δ D σ 32 fv)) []))
+          some (σ, alloc + 1, .step (.tableLit (some alloc) (vfs.map Prod.fst) (List.replicate vfs.length .bot) []))
         else none
       | _ => none
     else

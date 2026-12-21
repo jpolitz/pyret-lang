@@ -1,10 +1,7 @@
 import StaticPyret.Types
 import StaticPyret.PrimId
 import StaticPyret.Syntax
-import StaticPyret.Subtyping
 import StaticPyret.Prim
-import StaticPyret.Typing
-import StaticPyret.Checker
 
 namespace StaticPyret
 
@@ -630,79 +627,20 @@ def substList (Δ : Adts) (vs : List Expr) (e : Expr) : Expr :=
 def mkRecLams (sig : List RecSig) (bodies : List Expr) : List Expr :=
   (List.range sig.length).map (fun idx => .recLam sig bodies idx [])
 
-def lookupFieldExpr : List (String × Expr) → String → Option Expr
-  | [], _ => none
-  | (k', v) :: rest, k => if k' == k then some v else lookupFieldExpr rest k
-
 def findCasesBranch : List (Nat × Expr) → Nat → Option Expr
   | [], _ => none
   | (vIdx, body) :: rest, target =>
     if vIdx == target then some body else findCasesBranch rest target
 
-def findMuBody (Δ : Adts) (recTy selfTy : Ty) : List Ty → Option Ty
-  | [] => none
-  | b :: rest =>
-    if WfTy Δ 0 [] [] (.mu b) &&
-       subCheck subCheckFuel (.mu b) selfTy &&
-       subCheck subCheckFuel recTy (substTy0 (.mu b) b) then
-      some (.mu b)
-    else
-      findMuBody Δ recTy selfTy rest
-
 def substSelf (Δ : Adts) (selfVal : Expr) (arity : Nat) (body : Expr) : Expr :=
   subst Δ (liftN Δ arity (substEnv [selfVal])) body
 
-def synthRuntimeFieldTy (Δ : Adts) (D : Defs) (σ : Store) : Nat → Expr → Ty
-  | 0, _ => .top
-  | fuel + 1, fv =>
-    match synthExpr Δ D 0 [] [] [] fv with
-    | .ok ft => ft
-    | .error _ =>
-      match fv with
-      | .refVal loc =>
-        match σ[loc]? with
-        | some (.refCell ty _) => .ref ty
-        | _ => .top
-      | .arrVal loc =>
-        match σ[loc]? with
-        | some (.arrCell ty _) => .rawArray ty
-        | _ => .top
-      | .tuple (some _) es =>
-        .tuple (es.map (synthRuntimeFieldTy Δ D σ fuel))
-      | .record (some _) fs =>
-        .record (fs.map (fun (k, v) => (k, synthRuntimeFieldTy Δ D σ fuel v)))
-      | .rowLit (some _) fs =>
-        let fts := fs.map (fun (k, v) => (k, synthRuntimeFieldTy Δ D σ fuel v))
-        if distinctStrings (fs.map Prod.fst) && noSurfaceMethFields fts then
-          .row (.mk (fts.map (fun (k, t) => (.lit k, t))) .closed false)
-        else .top
-      | .fold (.mu b) inner =>
-        let innerTy := synthRuntimeFieldTy Δ D σ fuel inner
-        if WfTy Δ 0 [] [] (.mu b) && subCheck subCheckFuel innerTy (substTy0 (.mu b) b) then .mu b
-        else .top
-      | _ => .top
+def bindMethodSelf (Δ : Adts) (recVal : Expr) (selfTy : Ty) (ps : List Ty) (body : Expr) : Expr :=
+  match selfTy with
+  | .mu b => .lam ps (substSelf Δ (.fold (.mu b) recVal) ps.length body)
+  | _ => .lam ps (substSelf Δ recVal ps.length body)
 
-def synthRecValTy (Δ : Adts) (D : Defs) (σ : Store) : Expr → Option Ty
-  | .record (some _) vfs =>
-    some (.record (vfs.map (fun (k, fv) => (k, synthRuntimeFieldTy Δ D σ 32 fv))))
-  | e =>
-    match synthExpr Δ D 0 [] [] [] e with
-    | .ok t => some t
-    | .error _ => none
-
-def bindMethodSelf (Δ : Adts) (D : Defs) (σ : Store) (recVal : Expr) (selfTy : Ty) (ps : List Ty) (body : Expr) : Expr :=
-  match synthRecValTy Δ D σ recVal with
-  | some recTy =>
-    if subCheck subCheckFuel recTy selfTy then
-      .lam ps (substSelf Δ recVal ps.length body)
-    else
-      match findMuBody Δ recTy selfTy (extractMuBodies selfTy) with
-      | some muTy => .lam ps (substSelf Δ (.fold muTy recVal) ps.length body)
-      | none => .lam ps (.raise (.lit (.str "incompatible-self")))
-  | none =>
-    .lam ps (.raise (.lit (.str "incompatible-self")))
-
-def replaceRecExtendFields (Δ : Adts) (D : Defs) (σ : Store) (lateMeths : List String) (baseRec : Expr) (uvs : List (String × Expr)) :
+def replaceRecExtendFields (Δ : Adts) (lateMeths : List String) (baseRec : Expr) (uvs : List (String × Expr)) :
     List (String × Expr) → List (String × Expr)
   | [] => []
   | (k, fv) :: rest =>
@@ -713,9 +651,9 @@ def replaceRecExtendFields (Δ : Adts) (D : Defs) (σ : Store) (lateMeths : List
         if lateMeths.contains k then fv
         else
           match fv with
-          | .methVal selfTy ps body => bindMethodSelf Δ D σ baseRec selfTy ps body
+          | .methVal selfTy ps body => bindMethodSelf Δ baseRec selfTy ps body
           | _ => fv
-    (k, fv') :: replaceRecExtendFields Δ D σ lateMeths baseRec uvs rest
+    (k, fv') :: replaceRecExtendFields Δ lateMeths baseRec uvs rest
 
 def appendRecExtendFields (vfs : List (String × Expr)) :
     List (String × Expr) → List (String × Expr)
@@ -725,9 +663,9 @@ def appendRecExtendFields (vfs : List (String × Expr)) :
     | some _ => appendRecExtendFields vfs rest
     | none => (k, uv) :: appendRecExtendFields vfs rest
 
-def mergeRecExtend (Δ : Adts) (D : Defs) (σ : Store) (lateMeths : List String) (baseRec : Expr) (vfs uvs : List (String × Expr)) :
+def mergeRecExtend (Δ : Adts) (lateMeths : List String) (baseRec : Expr) (vfs uvs : List (String × Expr)) :
     List (String × Expr) :=
-  replaceRecExtendFields Δ D σ lateMeths baseRec uvs vfs ++ appendRecExtendFields vfs uvs
+  replaceRecExtendFields Δ lateMeths baseRec uvs vfs ++ appendRecExtendFields vfs uvs
 
 def checkExactIndex (nv : NumVal) (len : Nat) : Except DynErr Nat :=
   match nv with
@@ -1090,7 +1028,7 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
       (∀ p ∈ vfs, isVal p.2 = true) →
       (∀ p ∈ uvs, isVal p.2 = true) →
       Step Δ D σ alloc (.recExtend lateMeths (.record (some id) vfs) uvs)
-        σ (alloc + 1) (.step (.record (some alloc) (mergeRecExtend Δ D σ lateMeths (.record (some id) vfs) vfs uvs)))
+        σ (alloc + 1) (.step (.record (some alloc) (mergeRecExtend Δ lateMeths (.record (some id) vfs) vfs uvs)))
   | s_getField_step {σ σ' alloc alloc' e e' k} :
       Step Δ D σ alloc e σ' alloc' (.step e') →
       Step Δ D σ alloc (.getField e k) σ' alloc' (.step (.getField e' k))
@@ -1101,7 +1039,7 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
       (∀ p ∈ vfs, isVal p.2 = true) →
       lookupFieldExpr vfs k = some (.methVal selfTy ps body) →
       Step Δ D σ alloc (.getField (.record (some id) vfs) k)
-        σ alloc (.step (bindMethodSelf Δ D σ (.record (some id) vfs) selfTy ps body))
+        σ alloc (.step (bindMethodSelf Δ (.record (some id) vfs) selfTy ps body))
   | s_getField_val {σ alloc id vfs k fv} :
       (∀ p ∈ vfs, isVal p.2 = true) →
       lookupFieldExpr vfs k = some fv →
@@ -1255,7 +1193,7 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
   | s_tableEmptyFromRow_val {σ alloc id vfs} :
       (∀ p ∈ vfs, isVal p.2 = true) →
       Step Δ D σ alloc (.tableEmptyFromRow (.rowLit (some id) vfs))
-        σ (alloc + 1) (.step (.tableLit (some alloc) (vfs.map Prod.fst) (vfs.map (fun (_, fv) => synthRuntimeFieldTy Δ D σ 32 fv)) []))
+        σ (alloc + 1) (.step (.tableLit (some alloc) (vfs.map Prod.fst) (List.replicate vfs.length .bot) []))
   | s_tableLen_step {σ σ' alloc alloc' tbl tbl'} :
       Step Δ D σ alloc tbl σ' alloc' (.step tbl') →
       Step Δ D σ alloc (.tableLen tbl) σ' alloc' (.step (.tableLen tbl'))

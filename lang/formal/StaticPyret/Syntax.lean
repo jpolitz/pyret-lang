@@ -165,6 +165,21 @@ def isValRows : List (List Expr) → Bool
   | r :: rs => isValList r && isValRows rs
 end
 
+def distinctStrings : List String → Bool
+  | [] => true
+  | s :: ss => !(ss.contains s) && distinctStrings ss
+
+def lookupFieldExpr : List (String × Expr) → String → Option Expr
+  | [], _ => none
+  | (k', v) :: rest, k => if k' == k then some v else lookupFieldExpr rest k
+
+def pickRecordFields (vfs : List (String × Expr)) : List String → Option (List (String × Expr))
+  | [] => some []
+  | k :: ks =>
+    match lookupFieldExpr vfs k, pickRecordFields vfs ks with
+    | some v, some rest => some ((k, v) :: rest)
+    | _, _ => none
+
 mutual
 def isPolySafe : Expr → Bool
   | .lit _               => true

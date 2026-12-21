@@ -6,10 +6,6 @@ import StaticPyret.Prim
 
 namespace StaticPyret
 
-def distinctStrings : List String → Bool
-  | [] => true
-  | s :: ss => !(ss.contains s) && distinctStrings ss
-
 def WfColKeyList (kvars : Nat) : List ColKey → Bool
   | [] => true
   | k :: ks => WfColKey kvars k && WfColKeyList kvars ks
@@ -536,6 +532,7 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
       HasType Δ D ST tvars ΓK ΓR Γ (.letrec sig bodies body) T
   | t_methVal {tvars ΓK ΓR Γ selfTy ps body retTy} :
       SepTy ΓK ΓR selfTy = true →
+      validMethSelfTy selfTy = true →
       SepTyList ΓK ΓR ps = true →
       freeFrom tvars ΓK.length ΓR.length selfTy = true →
       freeFromList tvars ΓK.length ΓR.length ps = true →
@@ -595,6 +592,13 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
       distinctStrings (fs.map Prod.fst) = true →
       HasTypeFields Δ D ST tvars ΓK ΓR Γ fs fts →
       HasType Δ D ST tvars ΓK ΓR Γ (.record alloc fs) (.record fts)
+  | t_record_val {tvars ΓK ΓR Γ id vfs vfsActive fts} :
+      isValFields vfs = true →
+      distinctStrings (vfs.map Prod.fst) = true →
+      distinctStrings (fts.map Prod.fst) = true →
+      pickRecordFields vfs (fts.map Prod.fst) = some vfsActive →
+      HasTypeFields Δ D ST tvars ΓK ΓR Γ vfsActive fts →
+      HasType Δ D ST tvars ΓK ΓR Γ (.record (some id) vfs) (.record fts)
   | t_getField {tvars ΓK ΓR Γ e k fts t} :
       HasType Δ D ST tvars ΓK ΓR Γ e (.record fts) →
       lookupField fts k = some t →
@@ -1893,7 +1897,7 @@ theorem hasType_freeFrom {Δ : Adts} {D : Defs} {ST : StoreTy} :
       simp [freeFrom, hfp, ih (freeFromList_append hfp hfΓ)])
     (fun _ _ _ _ _ hfr _ _ _ _ => hfr)
     (fun _ _ hfs _ _ _ ihb hfΓ => ihb (freeFromList_append hfs hfΓ))
-    (fun {tvars0 ΓK0 ΓR0 Γ0 selfTy ps _ _} _ _ hfs hfp _ ih hfΓ => by
+    (fun {tvars0 ΓK0 ΓR0 Γ0 selfTy ps _ _} _ _ _ hfs hfp _ ih hfΓ => by
       have hfΓ' : freeFromList tvars0 ΓK0.length ΓR0.length (ps ++ [selfTy] ++ Γ0) = true :=
         freeFromList_append (freeFromList_append hfp (by simp [freeFromList, hfs])) hfΓ
       simp [freeFrom, hfs, hfp, ih hfΓ'])
@@ -1934,6 +1938,7 @@ theorem hasType_freeFrom {Δ : Adts} {D : Defs} {ST : StoreTy} :
     (fun _ ih hfΓ => ih hfΓ)
     (fun _ hget ih hfΓ => freeFrom_of_getElem (ih hfΓ) hget)
     (fun _ _ ih hfΓ => ih hfΓ)
+    (fun _ _ _ _ _ ih hfΓ => ih hfΓ)
     (fun _ hlk _ ih hfΓ => freeFrom_of_lookupField (ih hfΓ) hlk)
     (fun _ hlk _ ih hfΓ => freeFrom_of_lookupField (ih hfΓ) hlk)
     (fun _ _ _ _ _ _ ihb ihu hfΓ => freeFromFields_recExtend (ihb hfΓ) (ihu hfΓ))
@@ -2118,7 +2123,7 @@ theorem hasType_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
   case t_lam => intro _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_lam h1 h2 ih
   case t_recLam => intro _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 _ ih; exact .t_recLam h1 h2 h3 h4 h5 h6 h7 ih
   case t_letrec => intro _ _ _ _ _ _ _ _ h1 h2 h3 _ _ ih1 ih2; exact .t_letrec h1 h2 h3 ih1 ih2
-  case t_methVal => intro _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ ih; exact .t_methVal h1 h2 h3 h4 ih
+  case t_methVal => intro _ _ _ _ _ _ _ _ h1 hv h2 h3 h4 _ ih; exact .t_methVal h1 hv h2 h3 h4 ih
   case t_tyLam => intro _ _ _ _ _ _ hp _ ih; exact .t_tyLam hp ih
   case t_tyApp => intro _ _ _ _ _ _ _ _ h1 h2 h3 ih; exact .t_tyApp ih h1 h2 h3
   case t_keyLam => intro _ _ _ _ _ _ _ hp hw _ ih; exact .t_keyLam hp hw ih
@@ -2130,6 +2135,7 @@ theorem hasType_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
   case t_tuple => intro _ _ _ _ _ _ _ _ ih; exact .t_tuple ih
   case t_tupleGet => intro _ _ _ _ _ _ _ _ _ hg ih; exact .t_tupleGet ih hg
   case t_record => intro _ _ _ _ _ _ _ hd _ ih; exact .t_record hd ih
+  case t_record_val => intro _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ ih; exact .t_record_val h1 h2 h3 h4 ih
   case t_getField => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField ih h1 h2
   case t_getFieldDirect => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getFieldDirect ih h1 h2
   case t_recExtend_rec => intro _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ ih1 ih2; exact .t_recExtend_rec h1 h2 h3 h4 ih1 ih2

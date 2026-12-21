@@ -5943,7 +5943,8 @@ export function inferBuiltinCall(st: InferContext,
       if (args.length !== 1) {
         throw new StaticTypeError(`Builtin 'raise' expects 1 argument, got ${args.length}`, loc);
       }
-      const { iexpr: aIr } = inferExpr(st, args[0], ctx, scope, level);
+      const { iexpr: aIr, ty: aTy } = inferExpr(st, args[0], ctx, scope, level);
+      constrainSub(st, aTy, ityTop, args[0].l);
       return {
         iexpr: { tag: 'iraise', expr: aIr, loc },
         ty: ityBot,
@@ -5955,6 +5956,7 @@ export function inferBuiltinCall(st: InferContext,
         throw new StaticTypeError(`Builtin '${name}' expects 1 argument, got ${args.length}`, loc);
       }
       const { iexpr: aIr, ty: aTy } = inferExpr(st, args[0], ctx, scope, level);
+      constrainSub(st, aTy, ityTop, args[0].l);
       const bvar0: IExpr = { tag: 'ibvar', idx: 0, ty: aTy, loc };
       const printArg: IExpr = { tag: 'iascribe', expr: bvar0, targetTy: ityTop, loc };
       const printPrim: IExpr = {

@@ -590,6 +590,16 @@ export function noSurfaceMeth(t: Ty): boolean {
   return true;
 }
 
+export function noMuOrTvarOnUnionSpine(t: Ty): boolean {
+  if (t.tag === 'mu' || t.tag === 'tvar') return false;
+  if (t.tag === 'union') return noMuOrTvarOnUnionSpine(t.left) && noMuOrTvarOnUnionSpine(t.right);
+  return true;
+}
+
+export function validMethSelfTy(t: Ty): boolean {
+  return t.tag === 'mu' || noMuOrTvarOnUnionSpine(t);
+}
+
 function collectMuCandidatesFromSelf(selfTy: Ty): Extract<Ty, { tag: 'mu' }>[] {
   const out: Extract<Ty, { tag: 'mu' }>[] = [];
   function walk(t: Ty): void {
@@ -722,7 +732,7 @@ export function isSubtype(s: Ty, t: Ty, fuel: number = SUBTYPE_CHECK_FUEL): bool
   if (s.tag === 'union') {
     return isSubtype(s.left, t, nextFuel) && isSubtype(s.right, t, nextFuel);
   }
-  if (t.tag === 'top') return true;
+  if (t.tag === 'top') return noSurfaceMeth(s);
   if (t.tag === 'union') {
     return isSubtype(s, t.left, nextFuel) || isSubtype(s, t.right, nextFuel);
   }

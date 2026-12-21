@@ -61,6 +61,7 @@ import {
   mkRaiseFieldNotFoundIExpr,
   ityTuple,
   ityUnion,
+  noISurfaceMeth,
   normalizeISchema,
   occursInAndAdjustLevel,
   pickDefaultKeyName,
@@ -1141,6 +1142,9 @@ export function unify(st: InferContext, a: ITy, b: ITy, loc: Loc): void {
     if (db.tag === 'uvar' && db.generalizedParamId === undefined) {
       if (da.level < db.level) db.level = da.level;
       else da.level = db.level;
+      if (da.noSurfaceMethLoc !== undefined && db.noSurfaceMethLoc === undefined) {
+        db.noSurfaceMethLoc = da.noSurfaceMethLoc;
+      }
       const ubs = da.upperBounds.slice();
       da.link = db;
       mergeUVarDeferredDotFields(st, da, db);
@@ -1153,6 +1157,9 @@ export function unify(st: InferContext, a: ITy, b: ITy, loc: Loc): void {
       occursInAndAdjustLevel(-1, da.level, db);
     } else if (occursInAndAdjustLevel(da.id, da.level, db)) {
       throw new StaticTypeError('Cannot construct infinite recursive type during inference', loc);
+    }
+    if (da.noSurfaceMethLoc !== undefined && !noISurfaceMeth(db)) {
+      throw new StaticTypeError('Bare method values cannot be widened to Any', loc);
     }
     const ubs = da.upperBounds.slice();
     const dFields = da.deferredDotFields;
@@ -1176,6 +1183,9 @@ export function unify(st: InferContext, a: ITy, b: ITy, loc: Loc): void {
       occursInAndAdjustLevel(-1, db.level, da);
     } else if (occursInAndAdjustLevel(db.id, db.level, da)) {
       throw new StaticTypeError('Cannot construct infinite recursive type during inference', loc);
+    }
+    if (db.noSurfaceMethLoc !== undefined && !noISurfaceMeth(da)) {
+      throw new StaticTypeError('Bare method values cannot be widened to Any', loc);
     }
     const ubs = db.upperBounds.slice();
     const dFields = db.deferredDotFields;
@@ -1797,7 +1807,15 @@ export function constrainSub(st: InferContext, s: ITy, t: ITy, loc: Loc): void {
   const ds = deref(s);
   const dt = deref(t);
   if (ds === dt) return;
-  if (dt.tag === 'top') return;
+  if (dt.tag === 'top') {
+    if (!noISurfaceMeth(ds)) {
+      throw new StaticTypeError('Bare method values cannot be widened to Any', loc);
+    }
+    if (ds.tag === 'uvar' && ds.generalizedParamId === undefined && ds.noSurfaceMethLoc === undefined) {
+      ds.noSurfaceMethLoc = loc;
+    }
+    return;
+  }
   if (ds.tag === 'bot') return;
   if (ds.tag === 'sing_str') {
     if (dt.tag === 'str') return;
@@ -2226,6 +2244,15 @@ function joinTypeListWithPolicy(
     const dn = deref(item.ty);
     if (dn.tag === 'bot') continue;
     if (dn.tag === 'top') {
+      for (const a of alts) {
+        const da0 = deref(a.ity);
+        if (!noISurfaceMeth(da0)) {
+          throw new StaticTypeError('Bare method values cannot be widened to Any', a.loc);
+        }
+        if (da0.tag === 'uvar' && da0.generalizedParamId === undefined && da0.noSurfaceMethLoc === undefined) {
+          da0.noSurfaceMethLoc = a.loc;
+        }
+      }
       alts.length = 0;
       alts.push({ ity: ityTop, loc: item.loc });
       continue;
@@ -2237,7 +2264,17 @@ function joinTypeListWithPolicy(
     let merged = false;
     for (let ai = 0; ai < alts.length; ai++) {
       const da = deref(alts[ai].ity);
-      if (da === dn || da.tag === 'top') {
+      if (da === dn) {
+        merged = true;
+        break;
+      }
+      if (da.tag === 'top') {
+        if (!noISurfaceMeth(dn)) {
+          throw new StaticTypeError('Bare method values cannot be widened to Any', item.loc);
+        }
+        if (dn.tag === 'uvar' && dn.generalizedParamId === undefined && dn.noSurfaceMethLoc === undefined) {
+          dn.noSurfaceMethLoc = item.loc;
+        }
         merged = true;
         break;
       }

@@ -105,6 +105,15 @@ def nonMethFieldTy : Ty → Bool
   | .union a b => nonMethFieldTy a && nonMethFieldTy b
   | _ => true
 
+def noMuOrTvarOnUnionSpine : Ty → Bool
+  | .mu _ | .tvar _ => false
+  | .union a b => noMuOrTvarOnUnionSpine a && noMuOrTvarOnUnionSpine b
+  | _ => true
+
+def validMethSelfTy : Ty → Bool
+  | .mu _ => true
+  | t => noMuOrTvarOnUnionSpine t
+
 theorem nonMethFieldTy_noSurfaceMeth : ∀ {t : Ty}, nonMethFieldTy t = true → noSurfaceMeth t = true
   | .top, h | .tvar _, h | .arrow _ _, h | .meth _ _ _, h => by simp [nonMethFieldTy] at h
   | .union a b, h => by
@@ -2192,6 +2201,26 @@ theorem nonMethFieldTy_renameAll (ρT ρK ρR : Nat → Nat) :
   | .forall_ _ | .forallKey _ _ | .forallRow _ _ | .mu _
   | .tuple _ | .record _ | .openRec _ | .table _ | .row _ | .ref _ | .rawArray _ | .data _ _ => rfl
 
+theorem noMuOrTvarOnUnionSpine_renameAll (ρT ρK ρR : Nat → Nat) :
+    ∀ (t : Ty), noMuOrTvarOnUnionSpine (renameAll ρT ρK ρR t) = noMuOrTvarOnUnionSpine t
+  | .mu _ | .tvar _ => rfl
+  | .union a b => by
+    simp [renameAll, noMuOrTvarOnUnionSpine, noMuOrTvarOnUnionSpine_renameAll ρT ρK ρR a, noMuOrTvarOnUnionSpine_renameAll ρT ρK ρR b]
+  | .num | .str | .singStr _ | .bool | .nothing | .top | .bot
+  | .arrow _ _ | .meth _ _ _ | .forall_ _ | .forallKey _ _ | .forallRow _ _
+  | .tuple _ | .record _ | .openRec _ | .table _ | .row _ | .ref _ | .rawArray _ | .data _ _ => rfl
+
+theorem validMethSelfTy_renameAll (ρT ρK ρR : Nat → Nat) :
+    ∀ (t : Ty), validMethSelfTy (renameAll ρT ρK ρR t) = validMethSelfTy t
+  | .mu _ => rfl
+  | .tvar _ => rfl
+  | .union a b => by
+    simp [renameAll, validMethSelfTy, noMuOrTvarOnUnionSpine,
+      noMuOrTvarOnUnionSpine_renameAll ρT ρK ρR a, noMuOrTvarOnUnionSpine_renameAll ρT ρK ρR b]
+  | .num | .str | .singStr _ | .bool | .nothing | .top | .bot
+  | .arrow _ _ | .meth _ _ _ | .forall_ _ | .forallKey _ _ | .forallRow _ _
+  | .tuple _ | .record _ | .openRec _ | .table _ | .row _ | .ref _ | .rawArray _ | .data _ _ => rfl
+
 theorem noSurfaceMethFields_renameAll (ρT ρK ρR : Nat → Nat) :
     ∀ (fs : List (String × Ty)), noSurfaceMethFields (renameAllFields ρT ρK ρR fs) = noSurfaceMethFields fs
   | [] => rfl
@@ -2224,6 +2253,29 @@ theorem nonMethFieldTy_substAll (σT : Nat → Ty) (σK : Nat → ColKey) (σR :
     simp [substAll, nonMethFieldTy, nonMethFieldTy_substAll σT σK σR h.1, nonMethFieldTy_substAll σT σK σR h.2]
   | .num, _ | .str, _ | .singStr _, _ | .bool, _ | .nothing, _ | .bot, _
   | .forall_ _, _ | .forallKey _ _, _ | .forallRow _ _, _ | .mu _, _
+  | .tuple _, _ | .record _, _ | .openRec _, _ | .table _, _ | .row _, _ | .ref _, _ | .rawArray _, _ | .data _ _, _ => rfl
+
+theorem noMuOrTvarOnUnionSpine_substAll (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
+    ∀ {t : Ty}, noMuOrTvarOnUnionSpine t = true → noMuOrTvarOnUnionSpine (substAll σT σK σR t) = true
+  | .mu _, h | .tvar _, h => by simp [noMuOrTvarOnUnionSpine] at h
+  | .union a b, h => by
+    simp [noMuOrTvarOnUnionSpine] at h
+    simp [substAll, noMuOrTvarOnUnionSpine,
+      noMuOrTvarOnUnionSpine_substAll σT σK σR h.1, noMuOrTvarOnUnionSpine_substAll σT σK σR h.2]
+  | .num, _ | .str, _ | .singStr _, _ | .bool, _ | .nothing, _ | .top, _ | .bot, _
+  | .arrow _ _, _ | .meth _ _ _, _ | .forall_ _, _ | .forallKey _ _, _ | .forallRow _ _, _
+  | .tuple _, _ | .record _, _ | .openRec _, _ | .table _, _ | .row _, _ | .ref _, _ | .rawArray _, _ | .data _ _, _ => rfl
+
+theorem validMethSelfTy_substAll (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
+    ∀ {t : Ty}, validMethSelfTy t = true → validMethSelfTy (substAll σT σK σR t) = true
+  | .mu _, _ => rfl
+  | .tvar _, h => by simp [validMethSelfTy, noMuOrTvarOnUnionSpine] at h
+  | .union a b, h => by
+    simp [validMethSelfTy, noMuOrTvarOnUnionSpine] at h
+    simp [substAll, validMethSelfTy, noMuOrTvarOnUnionSpine,
+      noMuOrTvarOnUnionSpine_substAll σT σK σR h.1, noMuOrTvarOnUnionSpine_substAll σT σK σR h.2]
+  | .num, _ | .str, _ | .singStr _, _ | .bool, _ | .nothing, _ | .top, _ | .bot, _
+  | .arrow _ _, _ | .meth _ _ _, _ | .forall_ _, _ | .forallKey _ _, _ | .forallRow _ _, _
   | .tuple _, _ | .record _, _ | .openRec _, _ | .table _, _ | .row _, _ | .ref _, _ | .rawArray _, _ | .data _ _, _ => rfl
 
 theorem noSurfaceMethFields_substAll {σT : Nat → Ty} (σK : Nat → ColKey) (σR : Nat → Schema)
@@ -2268,7 +2320,7 @@ mutual
 inductive Sub : Ty → Ty → Prop where
   | sub_refl {t} : Sub t t
   | sub_bot {t} : Sub .bot t
-  | sub_top {t} : Sub t .top
+  | sub_top {t} : noSurfaceMeth t = true → Sub t .top
   | sub_sing_str {k} : Sub (.singStr k) .str
   | sub_arrow {ps1 ps2 r1 r2} :
       SubContraList ps1 ps2 →
@@ -2475,7 +2527,7 @@ private theorem sub_preserves_arrowLike {t u : Ty} (h : Sub t u) :
     (motive_11 := fun _ _ _ => True)
     (fun h => h)
     (fun h => by simp [canBeArrowLike] at h)
-    (fun _ => rfl)
+    (fun _ _ => rfl)
     (fun h => by simp [canBeArrowLike] at h)
     (fun _ _ _ _ _ => rfl)
     (fun _ _ _ _ _ _ h => by simp [canBeArrowLike] at h)
@@ -2541,7 +2593,7 @@ private theorem sub_reflects_canReachMeth {t u : Ty} (h : Sub t u) :
     (motive_11 := fun _ _ _ => True)
     (fun h => h)
     (fun _ => rfl)
-    (fun h => by simp [canReachMeth] at h)
+    (fun _ h => by simp [canReachMeth] at h)
     (fun h => by simp [canReachMeth] at h)
     (fun _ _ _ _ h => by simp [canReachMeth] at h)
     (fun _ _ _ _ _ _ _ => rfl)
@@ -3036,7 +3088,7 @@ theorem subSchema_to_openSchemaSub {s1 s2 : Schema}
 
 inductive SubHead : Ty → Ty → Prop where
   | sh_bot {u} : SubHead .bot u
-  | sh_top {t} : SubHead t .top
+  | sh_top {t} : noSurfaceMeth t = true → SubHead t .top
   | sh_num : SubHead .num .num
   | sh_str : SubHead .str .str
   | sh_singStr {k} : SubHead (.singStr k) (.singStr k)
@@ -3138,7 +3190,7 @@ theorem subHead_refl : ∀ (t : Ty), SubHead t t
   | .singStr _ => .sh_singStr
   | .bool => .sh_bool
   | .nothing => .sh_nothing
-  | .top => .sh_top
+  | .top => .sh_top rfl
   | .bot => .sh_bot
   | .tvar _ => .sh_tvar
   | .arrow ps _ => .sh_arrow (forall2_refl_contra ps) .sub_refl
@@ -3198,11 +3250,29 @@ private def unionSize : Ty → Nat
   | .union a b => 1 + unionSize a + unionSize b
   | _ => 0
 
+theorem subHead_noSurfaceMeth_left :
+    ∀ {t u : Ty}, SubHead t u → noSurfaceMeth u = true → noSurfaceMeth t = true
+  | _, .top, .sh_top hnm, _ => hnm
+  | .meth _ _ _, .meth _ _ _, .sh_meth _ _ _, hnm => by simp [noSurfaceMeth] at hnm
+  | _, .union _ _, .sh_union_l hl, hnm => by
+    simp [noSurfaceMeth] at hnm
+    exact subHead_noSurfaceMeth_left hl hnm.1
+  | _, .union _ _, .sh_union_r hr, hnm => by
+    simp [noSurfaceMeth] at hnm
+    exact subHead_noSurfaceMeth_left hr hnm.2
+  | .union _ _, _, .sh_union_elim ha hb, hnm => by
+    simp [noSurfaceMeth, subHead_noSurfaceMeth_left ha hnm, subHead_noSurfaceMeth_left hb hnm]
+  | .bot, _, _, _ | .num, _, _, _ | .str, _, _, _ | .singStr _, _, _, _ | .bool, _, _, _
+  | .nothing, _, _, _ | .top, _, _, _ | .tvar _, _, _, _ | .arrow _ _, _, _, _
+  | .forall_ _, _, _, _ | .forallKey _ _, _, _, _ | .forallRow _ _, _, _, _ | .mu _, _, _, _
+  | .tuple _, _, _, _ | .ref _, _, _, _ | .rawArray _, _, _, _ | .data _ _, _, _, _
+  | .record _, _, _, _ | .table _, _, _, _ | .row _, _, _, _ | .openRec _, _, _, _ => rfl
+
 private theorem subHead_union_r1 {u1 u2 : Ty} : ∀ {t : Ty}, SubHead t u1 → SubHead t (.union u1 u2)
   | .union _ _, .sh_union_elim ha hb => .sh_union_elim (subHead_union_r1 ha) (subHead_union_r1 hb)
   | .union _ _, .sh_union_l hl => .sh_union_l (.sh_union_l hl)
   | .union _ _, .sh_union_r hr => .sh_union_l (.sh_union_r hr)
-  | .union _ _, .sh_top => .sh_union_l .sh_top
+  | .union _ _, .sh_top hnm => .sh_union_l (.sh_top hnm)
   | .num, h | .str, h | .singStr _, h | .bool, h | .nothing, h | .top, h | .bot, h
   | .tvar _, h | .arrow _ _, h | .meth _ _ _, h | .forall_ _, h | .forallKey _ _, h | .forallRow _ _, h
   | .mu _, h | .tuple _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .ref _, h | .rawArray _, h | .data _ _, h =>
@@ -3212,7 +3282,7 @@ private theorem subHead_union_r2 {u1 u2 : Ty} : ∀ {t : Ty}, SubHead t u2 → S
   | .union _ _, .sh_union_elim ha hb => .sh_union_elim (subHead_union_r2 ha) (subHead_union_r2 hb)
   | .union _ _, .sh_union_l hl => .sh_union_r (.sh_union_l hl)
   | .union _ _, .sh_union_r hr => .sh_union_r (.sh_union_r hr)
-  | .union _ _, .sh_top => .sh_union_r .sh_top
+  | .union _ _, .sh_top hnm => .sh_union_r (.sh_top hnm)
   | .num, h | .str, h | .singStr _, h | .bool, h | .nothing, h | .top, h | .bot, h
   | .tvar _, h | .arrow _ _, h | .meth _ _ _, h | .forall_ _, h | .forallKey _ _, h | .forallRow _ _, h
   | .mu _, h | .tuple _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .ref _, h | .rawArray _, h | .data _ _, h =>
@@ -3249,13 +3319,14 @@ private theorem subHead_trans_aux :
           exact .sh_union_elim
             (ih a t2 t3 (by simp only [unionSize] at hsz; omega) ha h23)
             (ih b t2 t3 (by simp only [unionSize] at hsz; omega) hb h23)
-        | sh_top =>
+        | sh_top hnm =>
+          simp [noSurfaceMeth] at hnm
           exact .sh_union_elim
-            (ih a .top t3 (by simp only [unionSize] at hsz ⊢; omega) .sh_top h23)
-            (ih b .top t3 (by simp only [unionSize] at hsz ⊢; omega) .sh_top h23)
+            (ih a .top t3 (by simp only [unionSize] at hsz ⊢; omega) (.sh_top hnm.1) h23)
+            (ih b .top t3 (by simp only [unionSize] at hsz ⊢; omega) (.sh_top hnm.2) h23)
         | sh_union_l h1 =>
           cases h23 with
-          | sh_top => exact .sh_top
+          | sh_top hnm2 => exact .sh_top (subHead_noSurfaceMeth_left (.sh_union_l h1) hnm2)
           | sh_union_l hu1 =>
             exact subHead_union_r1 (ih (.union a b) _ _ (by simp only [unionSize] at hsz ⊢; omega) (.sh_union_l h1) hu1)
           | sh_union_r hu2 =>
@@ -3264,7 +3335,7 @@ private theorem subHead_trans_aux :
             exact ih (.union a b) _ t3 (by simp only [unionSize] at hsz ⊢; omega) h1 hm1
         | sh_union_r h2 =>
           cases h23 with
-          | sh_top => exact .sh_top
+          | sh_top hnm2 => exact .sh_top (subHead_noSurfaceMeth_left (.sh_union_r h2) hnm2)
           | sh_union_l hu1 =>
             exact subHead_union_r1 (ih (.union a b) _ _ (by simp only [unionSize] at hsz ⊢; omega) (.sh_union_r h2) hu1)
           | sh_union_r hu2 =>
@@ -3274,7 +3345,7 @@ private theorem subHead_trans_aux :
       | _ => simp [isNonBotNonUnion] at hnb1
     | true =>
       cases h23 with
-      | sh_top => exact .sh_top
+      | sh_top hnm2 => exact .sh_top (subHead_noSurfaceMeth_left h12 hnm2)
       | sh_union_l hu1 =>
         exact subHead_union_r1 (ih t1 t2 _ (by simp only [unionSize] at hsz; omega) h12 hu1)
       | sh_union_r hu2 =>
@@ -3457,7 +3528,7 @@ theorem sub_to_subHead {t u : Ty} (h : Sub t u) : SubHead t u := by
     (motive_11 := fun _ _ _ => True)
     (fun {t} => subHead_refl t)
     .sh_bot
-    .sh_top
+    (fun hnm => .sh_top hnm)
     .sh_sing_str
     (fun hps hr _ _ => .sh_arrow (subContraList_to_forall2 hps) hr)
     (fun hs hps hr _ _ _ => .sh_meth hs (subContraList_to_forall2 hps) hr)
@@ -3573,7 +3644,7 @@ theorem sub_row_inv {s1 s2 : Schema} (h : Sub (.row s1) (.row s2)) :
 
 private theorem subHead_meth_to_sub {s : Ty} {ps : List Ty} {r : Ty} :
     ∀ {u : Ty}, SubHead (.meth s ps r) u → Sub (.meth s ps r) u
-  | .top, _ => .sub_top
+  | .top, .sh_top hnm => by simp [noSurfaceMeth] at hnm
   | .meth _ _ _, .sh_meth hs hps hr => .sub_meth hs (forall2_to_subContraList hps) hr
   | .union _ _, .sh_union_l hl => .sub_union_l (subHead_meth_to_sub hl)
   | .union _ _, .sh_union_r hr => .sub_union_r (subHead_meth_to_sub hr)
@@ -3679,7 +3750,7 @@ theorem sub_renameAll {t u : Ty} (h : Sub t u)
       SubSchema (renameAllSchema ρT ρK ρR s1) (renameAllSchema ρT ρK ρR s2))
     (fun _ _ _ _ => .sub_refl)
     (fun _ _ _ _ => .sub_bot)
-    (fun _ _ _ _ => .sub_top)
+    (fun hnm ρT ρK ρR _ => .sub_top ((noSurfaceMeth_renameAll ρT ρK ρR _).trans hnm))
     (fun _ _ _ _ => .sub_sing_str)
     (fun _ _ ihps ihr ρT ρK ρR hi => .sub_arrow (ihps ρT ρK ρR hi) (ihr ρT ρK ρR hi))
     (fun _ _ _ ihs ihps ihr ρT ρK ρR hi => .sub_meth (ihs ρT ρK ρR hi) (ihps ρT ρK ρR hi) (ihr ρT ρK ρR hi))
@@ -5013,6 +5084,7 @@ inductive SepSub : List (List ColKey) → List (List ColKey) → Ty → Ty → P
       SepSub ΓK ΓR .bot t
   | sep_top {ΓK ΓR t} :
       SepTy ΓK ΓR t = true →
+      noSurfaceMeth t = true →
       SepSub ΓK ΓR t .top
   | sep_sing_str {ΓK ΓR k} :
       SepSub ΓK ΓR (.singStr k) .str
@@ -5229,7 +5301,7 @@ theorem sepSub_to_sub {ΓK ΓR : List (List ColKey)} {t u : Ty} (h : SepSub ΓK 
     (motive_11 := fun _ _ s1 s2 _ => SubSchema s1 s2)
     (fun _ => .sub_refl)
     (fun _ => .sub_bot)
-    (fun _ => .sub_top)
+    (fun _ hnm => .sub_top hnm)
     .sub_sing_str
     (fun _ _ ihps ihr => .sub_arrow ihps ihr)
     (fun _ _ _ ihs ihps ihr => .sub_meth ihs ihps ihr)
@@ -5326,7 +5398,7 @@ theorem sepSub_sepTy {ΓK ΓR : List (List ColKey)} {t u : Ty} (h : SepSub ΓK �
     (motive_11 := fun ΓK ΓR s1 s2 _ => SepSchema ΓK ΓR s1 = true ∧ SepSchema ΓK ΓR s2 = true)
     (fun ht => ⟨ht, ht⟩)
     (fun ht => ⟨rfl, ht⟩)
-    (fun ht => ⟨ht, rfl⟩)
+    (fun ht _ => ⟨ht, rfl⟩)
     ⟨rfl, rfl⟩
     (fun _ _ ihps ihr => by simp [SepTy, ihps.1, ihps.2, ihr.1, ihr.2])
     (fun _ _ _ ihs ihps ihr => by simp [SepTy, ihs.1, ihs.2, ihps.1, ihps.2, ihr.1, ihr.2])
@@ -5411,7 +5483,7 @@ theorem sepSub_renameAll {ΓK ΓR ΓK' ΓR' : List (List ColKey)} {t u : Ty}
       AllRenValid ΓK ΓR ΓK' ΓR' ρK ρR → SepSchemaSub ΓK' ΓR' (renameAllSchema ρT ρK ρR s1) (renameAllSchema ρT ρK ρR s2))
     (fun ht _ _ _ _ _ hv => .sep_refl (sepTy_renameAll hv ht))
     (fun ht _ _ _ _ _ hv => .sep_bot (sepTy_renameAll hv ht))
-    (fun ht _ _ _ _ _ hv => .sep_top (sepTy_renameAll hv ht))
+    (fun ht hnm _ _ ρT ρK ρR hv => .sep_top (sepTy_renameAll hv ht) ((noSurfaceMeth_renameAll ρT ρK ρR _).trans hnm))
     (fun _ _ _ _ _ _ => .sep_sing_str)
     (fun _ _ ihps ihr _ _ ρT ρK ρR hv => .sep_arrow (ihps _ _ ρT ρK ρR hv) (ihr _ _ ρT ρK ρR hv))
     (fun _ _ _ ihs ihps ihr _ _ ρT ρK ρR hv =>
@@ -5655,6 +5727,7 @@ private theorem sepSlushDropped_subst_rvar {ΓK ΓR ΓK' ΓR' : List (List ColKe
     {es1 es2 res : List (ColKey × Ty)} {u2 : Ty}
     (hpw1 : pairwiseKeyApart ΓK (es1.map Prod.fst) = true)
     (hpw_res : pairwiseKeyApart ΓK' (res.map Prod.fst) = true)
+    (hnm_res : noSurfaceMethKeyFields res = true)
     (hkf_res : SepKeyFields ΓK' ΓR' res = true)
     (hcross : ∀ x ∈ (substAllKeyFields σT σK σR es1).map Prod.fst, ∀ y ∈ res.map Prod.fst, KeyApart ΓK' x y = true)
     (htop_u2 : SepSub ΓK' ΓR' .top (substAll σT σK σR u2))
@@ -5689,7 +5762,8 @@ private theorem sepSlushDropped_subst_rvar {ΓK ΓR ΓK' ΓR' : List (List ColKe
           have hlk_all : lookupColKey (es1' ++ res) kr = some tr := by
             rw [lookupColKey_append, hnone1]; exact hsome_res
           have hsep_tr : SepTy ΓK' ΓR' tr = true := sepTy_of_lookupColKey hkf_res hsome_res
-          exact .cons_dropped hlk2 hlk_all (.sep_trans (.sep_top hsep_tr) htop_u2) htail
+          have hnm_tr : noSurfaceMeth tr = true := noSurfaceMeth_of_lookupColKey hnm_res hsome_res
+          exact .cons_dropped hlk2 hlk_all (.sep_trans (.sep_top hsep_tr hnm_tr) htop_u2) htail
   have h_part1 : ∀ {rem : List (ColKey × Ty)},
       (∀ {k1 t0 t1}, (k1, t0) ∈ rem → lookupColKey es2 k1 = none → lookupColKey es1 k1 = some t1 →
         SepSub ΓK' ΓR' (substAll σT σK σR t1) u2') →
@@ -5782,7 +5856,7 @@ theorem sepSub_substAll {ΓK ΓR ΓK' ΓR' : List (List ColKey)} {t u : Ty}
       SepSchemaSub ΓK' ΓR' (substAllSchema σT σK σR s1) (substAllSchema σT σK σR s2))
     (fun ht _ _ _ _ _ hv => .sep_refl (sepTy_substAll hv ht))
     (fun ht _ _ _ _ _ hv => .sep_bot (sepTy_substAll hv ht))
-    (fun ht _ _ _ _ _ hv => .sep_top (sepTy_substAll hv ht))
+    (fun ht hnm _ _ σT σK σR hv => .sep_top (sepTy_substAll hv ht) (noSurfaceMeth_substAll σK σR (fun i => (hv.2.1 i).2) hnm))
     (fun _ _ _ _ _ _ => .sep_sing_str)
     (fun _ _ ihps ihr _ _ σT σK σR hv => .sep_arrow (ihps _ _ σT σK σR hv) (ihr _ _ σT σK σR hv))
     (fun _ _ _ ihs ihps ihr _ _ σT σK σR hv =>
@@ -6048,7 +6122,7 @@ theorem sepSub_substAll {ΓK ΓR ΓK' ΓR' : List (List ColKey)} {t u : Ty}
         | mk res rtl rord =>
           rw [hsr] at hsr_sep
           simp only [SepSchema, Bool.and_eq_true] at hsr_sep
-          obtain ⟨⟨⟨⟨hpw_res, _⟩, hkf_res⟩, hrt_rtl⟩, _⟩ := hsr_sep
+          obtain ⟨⟨⟨⟨hpw_res, hnm_res⟩, hkf_res⟩, hrt_rtl⟩, _⟩ := hsr_sep
           have hmem_subst : ∀ {l : List (ColKey × Ty)} {p : ColKey × Ty},
               p ∈ substAllKeyFields σT σK σR l → ∃ p0 ∈ l, p.1 = substColKey σK p0.1 := by
             intro l p hm
@@ -6077,11 +6151,11 @@ theorem sepSub_substAll {ΓK ΓR ΓK' ΓR' : List (List ColKey)} {t u : Ty}
             | rvar _ => exact .rvar htl_es
             | slush ur =>
               simp only [SepRowTail, Bool.and_eq_true] at hrt_rtl
-              exact .slush (.sep_trans (.sep_top hrt_rtl.1) htl_es)
+              exact .slush (.sep_trans (.sep_top hrt_rtl.1 hrt_rtl.2) htl_es)
           simp only [substAllSchema, hsr] at hs1' hs2' ⊢
           exact .unordered_slush hs1' hs2'
             (sepKeyLookup_append_left hkl_es)
-            (sepSlushDropped_subst_rvar hv hpw1 hpw_res hkf_res hcross htl_es hd_es)
+            (sepSlushDropped_subst_rvar hv hpw1 hpw_res hnm_res hkf_res hcross htl_es hd_es)
             htl')
     h ΓK' ΓR' σT σK σR hv
 
@@ -7147,7 +7221,7 @@ def subCheck : Nat → Ty → Ty → Bool
       if tyEq t u then true
       else
         match u with
-        | .top => true
+        | .top => noSurfaceMeth t
         | .union u1 u2 => sc t u1 || sc t u2
         | _ => scStruct sc t u
 
@@ -7552,7 +7626,7 @@ theorem subCheck_sepSub :
         rw [tyEq_sound heq] at ht ⊢
         exact .sep_refl ht
       · cases u with
-        | top => exact .sep_top ht
+        | top => exact .sep_top ht h
         | union u1 u2 =>
           simp [SepTy] at hu
           simp at h
@@ -7783,7 +7857,7 @@ theorem subCheck_sound : ∀ {fuel : Nat} {t u : Ty}, subCheck fuel t u = true �
         rw [tyEq_sound heq]
         exact .sub_refl
       · cases u with
-        | top => exact .sub_top
+        | top => exact .sub_top h
         | union u1 u2 =>
           simp at h
           rcases h with h1 | h2

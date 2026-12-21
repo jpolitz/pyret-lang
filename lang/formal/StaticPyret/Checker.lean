@@ -172,7 +172,7 @@ def synthExpr (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)
       synthExpr Δ D tvars ΓK ΓR (sigRecTys sig ++ Γ) body
     else .error "letrec signature/body mismatch"
   | .methVal selfTy ps body =>
-    if WfTy Δ tvars ΓK ΓR selfTy && WfTyList Δ tvars ΓK ΓR ps then do
+    if WfTy Δ tvars ΓK ΓR selfTy && validMethSelfTy selfTy && WfTyList Δ tvars ΓK ΓR ps then do
       let retTy ← synthExpr Δ D tvars ΓK ΓR (ps ++ [selfTy] ++ Γ) body
       .ok (.meth selfTy ps retTy)
     else .error "ill-formed method types"
@@ -671,22 +671,24 @@ def synthExpr (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)
     | none => .error "cases unknown adt id"
   | .isAdt adtId e =>
     if adtId < Δ.length then do
-      let _ ← synthExpr Δ D tvars ΓK ΓR Γ e
-      .ok .bool
+      let eTy ← synthExpr Δ D tvars ΓK ΓR Γ e
+      if noSurfaceMeth eTy then .ok .bool
+      else .error "is-adt on bare method"
     else .error "is-adt unknown adt id"
   | .isVariant adtId varIdx e =>
     match Δ[adtId]? with
     | some adt =>
       if varIdx < adt.variants.length then do
-        let _ ← synthExpr Δ D tvars ΓK ΓR Γ e
-        .ok .bool
+        let eTy ← synthExpr Δ D tvars ΓK ΓR Γ e
+        if noSurfaceMeth eTy then .ok .bool
+        else .error "is-variant on bare method"
       else .error "is-variant unknown variant index"
     | none => .error "is-variant unknown adt id"
   | .asTag tag s e =>
     if validGroundTag Δ tag then do
-      let _ ← synthExpr Δ D tvars ΓK ΓR Γ s
+      let sTy ← synthExpr Δ D tvars ΓK ΓR Γ s
       let eTy ← synthExpr Δ D tvars ΓK ΓR Γ e
-      if subCheck subCheckFuel eTy tag.toTy then
+      if noSurfaceMeth sTy && subCheck subCheckFuel eTy tag.toTy then
         .ok tag.toTy
       else .error "as-tag fallback type mismatch"
     else .error "as-tag invalid ground tag"
@@ -738,8 +740,9 @@ def synthExpr (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)
       else .error "try-catch handler parameter type mismatch"
     | _ => .error "try-catch handler must be 2-arg arrow"
   | .raise e => do
-    let _ ← synthExpr Δ D tvars ΓK ΓR Γ e
-    .ok .bot
+    let eTy ← synthExpr Δ D tvars ΓK ΓR Γ e
+    if noSurfaceMeth eTy then .ok .bot
+    else .error "raise on bare method"
 
 def synthTupleList (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) :
     List Expr → Except String (List Ty)
@@ -1112,9 +1115,10 @@ private theorem hasType_subCheck {Δ : Adts} {D : Defs}
 private theorem hasType_to_top {Δ : Adts} {D : Defs}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {e : Expr} {S : Ty}
     (hsepS : SepTy ΓK ΓR S = true)
+    (hnmS : noSurfaceMeth S = true)
     (he : HasType Δ D [] tvars ΓK ΓR Γ e S) :
     HasType Δ D [] tvars ΓK ΓR Γ e .top :=
-  .t_subsumption he rfl (.sep_top hsepS)
+  .t_subsumption he rfl (.sep_top hsepS hnmS)
 
 theorem sepTyFields_recExtend {ΓK ΓR : List (List ColKey)}
     {baseFs updTys : List (String × Ty)}
@@ -1435,7 +1439,18 @@ private theorem sepSchemaSub_of_schemaAllColsTy {ΓK ΓR : List (List ColKey)}
             cases List.mem_cons.mp hx with
             | inl h => subst h; exact hl.1
             | inr h => exact ih hl.2 h
-        exact .sep_top (ht_sep hkf_es t ht)
+        have ht_nm : ∀ {l : List (ColKey × Ty)}, noSurfaceMethKeyFields l = true → ∀ x ∈ l.map Prod.snd, noSurfaceMeth x = true := by
+          intro l hl x hx
+          induction l with
+          | nil => cases hx
+          | cons hd rest ih =>
+            simp [noSurfaceMethKeyFields] at hl
+            cases List.mem_cons.mp hx with
+            | inl h => subst h; exact hl.1
+            | inr h => exact ih hl.2 h
+        have hnm_es0 : noSurfaceMethKeyFields es = true := by
+          simp only [SepSchema, Bool.and_eq_true] at hs; exact hs.1.1.1.2
+        exact .sep_top (ht_sep hkf_es t ht) (ht_nm hnm_es0 t ht)
   have hcols : ∀ t ∈ s.entries.map Prod.snd, SepSub ΓK ΓR t v :=
     fun t ht => .sep_trans (hcols_all t ht) hsub
   have htl : SepTailSlush ΓK ΓR s.tail v := by
@@ -1979,16 +1994,16 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
       simp only [Bool.and_eq_true] at hwf
       obtain ⟨retTy, hbody, hret⟩ := bind_ok_inv h
       cases hret
-      have hsepS := wfTy_to_sepTy hwf.1
+      have hsepS := wfTy_to_sepTy hwf.1.1
       have hsepP := wfTyList_to_sepTyList hwf.2
-      have hfS := wfTy_to_freeFrom hwf.1
+      have hfS := wfTy_to_freeFrom hwf.1.1
       have hfP := wfTyList_to_freeFrom hwf.2
       have hsepΓ' : SepTyList _ _ (ps ++ [selfTy] ++ _) = true :=
         sepTyList_append (sepTyList_append hsepP (by simp [SepTyList, hsepS])) hsepΓ
       have hfΓ' : freeFromList _ _ _ (ps ++ [selfTy] ++ _) = true :=
         freeFromList_append (freeFromList_append hfP (by simp [freeFromList, hfS])) hfΓ
       obtain ⟨htB, hsepR⟩ := synthExpr_sound hwfΔ hwfK hsepΓ' hfΓ' hbody
-      exact ⟨.t_methVal hsepS hsepP hfS hfP htB, by simp [SepTy, hsepS, hsepP, hsepR]⟩
+      exact ⟨.t_methVal hsepS hwf.1.2 hsepP hfS hfP htB, by simp [SepTy, hsepS, hsepP, hsepR]⟩
     · cases h
   | _, _, _, _, .tyLam body, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr at h
@@ -3298,10 +3313,13 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
     unfold synthExpr at h
     split at h
     · rename_i hlt
-      obtain ⟨_, he, hret⟩ := bind_ok_inv h
-      cases hret
-      obtain ⟨htE, hsepE⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
-      exact ⟨.t_isAdt hlt (hasType_to_top hsepE htE), rfl⟩
+      obtain ⟨eTy, he, hret⟩ := bind_ok_inv h
+      split at hret
+      · rename_i hnmE
+        cases hret
+        obtain ⟨htE, hsepE⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
+        exact ⟨.t_isAdt hlt (hasType_to_top hsepE hnmE htE), rfl⟩
+      · cases hret
     · cases h
   | _, _, _, _, .isVariant adtId varIdx e, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr at h
@@ -3311,26 +3329,30 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
       simp only [hadt] at h
       split at h
       · rename_i hlt
-        obtain ⟨_, he, hret⟩ := bind_ok_inv h
-        cases hret
-        obtain ⟨htE, hsepE⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
-        exact ⟨.t_isVariant hadt hlt (hasType_to_top hsepE htE), rfl⟩
+        obtain ⟨eTy, he, hret⟩ := bind_ok_inv h
+        split at hret
+        · rename_i hnmE
+          cases hret
+          obtain ⟨htE, hsepE⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
+          exact ⟨.t_isVariant hadt hlt (hasType_to_top hsepE hnmE htE), rfl⟩
+        · cases hret
       · cases h
   | tvars, ΓK, ΓR, _, .asTag tag s e, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr at h
     split at h
     · rename_i hvalid
-      obtain ⟨_, hs, hrest⟩ := bind_ok_inv h
+      obtain ⟨sTy, hs, hrest⟩ := bind_ok_inv h
       obtain ⟨eTy, he, hrest2⟩ := bind_ok_inv hrest
       obtain ⟨htS, hsepS⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hs
       obtain ⟨htE, hsepE⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
       split at hrest2
       · rename_i hsub
+        simp only [Bool.and_eq_true] at hsub
         cases hrest2
         have hsepT : SepTy ΓK ΓR tag.toTy = true := by cases tag <;> rfl
         have hfT : freeFrom tvars ΓK.length ΓR.length tag.toTy = true := by cases tag <;> rfl
-        exact ⟨.t_asTag hvalid (hasType_to_top hsepS htS)
-          (hasType_subCheck hwfK hsepE hsepT hfT htE hsub), hsepT⟩
+        exact ⟨.t_asTag hvalid (hasType_to_top hsepS hsub.1 htS)
+          (hasType_subCheck hwfK hsepE hsepT hfT htE hsub.2), hsepT⟩
       · cases hrest2
     · cases h
   | _, _, _, _, .app fn args, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
@@ -3487,10 +3509,13 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
     | openRec _ | table _ | row _ | ref _ | rawArray _ | data _ _ | union _ _ => cases hrest2
   | _, _, _, _, .raise e, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr at h
-    obtain ⟨_, he, hret⟩ := bind_ok_inv h
-    cases hret
-    obtain ⟨htE, hsepE⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
-    exact ⟨.t_raise (hasType_to_top hsepE htE), rfl⟩
+    obtain ⟨eTy, he, hret⟩ := bind_ok_inv h
+    split at hret
+    · rename_i hnmE
+      cases hret
+      obtain ⟨htE, hsepE⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
+      exact ⟨.t_raise (hasType_to_top hsepE hnmE htE), rfl⟩
+    · cases hret
 
 theorem synthTupleList_sound {Δ : Adts} {D : Defs} :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {es : List Expr} {ts : List Ty},

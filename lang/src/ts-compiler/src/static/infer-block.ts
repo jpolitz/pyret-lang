@@ -63,6 +63,7 @@ import {
   ityStr,
   ityTop,
   ityTuple,
+  noISurfaceMeth,
   normalizeISchema,
   substSkolemsAll,
   substSkolemsColKey,
@@ -1944,7 +1945,7 @@ export function inferBlock(st: InferContext,
         );
       }
       const lastRes = inferExpr(st, stmt, curCtx, curScope, level, expectedTy);
-      if (logTopOutputs && !A.isSCheck(stmt) && !A.isSCheckTest(stmt) && deref(lastRes.ty).tag !== 'nothing') {
+      if (logTopOutputs && !A.isSCheck(stmt) && !A.isSCheckTest(stmt) && deref(lastRes.ty).tag !== 'nothing' && noISurfaceMeth(lastRes.ty)) {
         const bLast: IExpr = { tag: 'ibvar', idx: 0, ty: lastRes.ty, loc: stmt.l };
         const appendIr = mkAppendTopOutput({ tag: 'iascribe', expr: bLast, targetTy: ityTop, loc: stmt.l }, stmt.l);
         const loggedRes = {
@@ -1964,7 +1965,7 @@ export function inferBlock(st: InferContext,
 
     const { iexpr: firstIr, ty: firstTy } = inferExpr(st, stmt, curCtx, curScope, level);
     let effectiveFirstIr = firstIr;
-    if (logTopOutputs && !A.isSCheck(stmt) && !A.isSCheckTest(stmt) && deref(firstTy).tag !== 'nothing') {
+    if (logTopOutputs && !A.isSCheck(stmt) && !A.isSCheckTest(stmt) && deref(firstTy).tag !== 'nothing' && noISurfaceMeth(firstTy)) {
       const bFirst: IExpr = { tag: 'ibvar', idx: 0, ty: firstTy, loc: stmt.l };
       const appendIr = mkAppendTopOutput({ tag: 'iascribe', expr: bFirst, targetTy: ityTop, loc: stmt.l }, stmt.l);
       effectiveFirstIr = {

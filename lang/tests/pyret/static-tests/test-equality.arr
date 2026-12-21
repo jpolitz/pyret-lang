@@ -197,11 +197,9 @@ end
 f-func-err = "Functions"
 f-meth-err = "Methods"
 f = lam(): "no-op" end
-m = method(self): "no-op" end
 
 check "eq-all is not equal to values with different tags":
   eq-all is-not== f
-  eq-all is-not== m
   eq-all is-not== 0
   eq-all is-not== "a"
   eq-all is-not== nothing
@@ -212,7 +210,6 @@ end
 
 check "eq-none is equal nothing never always":
   eq-none is-not== f
-  eq-none is-not== m
   eq-none is-not== 0
   eq-none is-not== "a"
   eq-none is-not== nothing
@@ -225,10 +222,6 @@ check "error on bare fun and meth and roughnum":
   identical(f, f) raises f-func-err
   equal-always(f, f) raises f-func-err
   equal-now(f, f) raises f-func-err
-
-  identical(m, m) raises f-meth-err
-  equal-always(m, m) raises f-meth-err
-  equal-now(m, m) raises f-meth-err
 
   identical(1, ~1) is false
   equal-always(1, ~1) raises "Roughnum"

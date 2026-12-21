@@ -117,6 +117,7 @@ import {
   substTyList,
   tyEq,
   unfoldMu,
+  validMethSelfTy,
   validSelfCheck,
   wrapPolyBinders,
 } from './types';
@@ -668,6 +669,9 @@ export function zonkExpr(st: InferContext,
     }
     case 'imeth': {
       const cSelf = zonkTy(ie.selfTy, stacks);
+      if (!validMethSelfTy(cSelf)) {
+        throw new StaticTypeError("Invalid method 'self' type", ie.loc ?? dummyLoc);
+      }
       const cParams = ie.params.map((p) => zonkTy(p, stacks));
       const cRet = zonkTy(ie.retTy, stacks);
       const cBody = zonkCheck(st, ie.body, cRet, stacks, valDepth + cParams.length + 1, activeTopLetCount, ie.loc);

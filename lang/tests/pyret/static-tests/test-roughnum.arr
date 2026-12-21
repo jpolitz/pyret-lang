@@ -154,9 +154,7 @@ check "identical":
   identical(~2, ~3) raises-satisfies error.is-equality-failure
 
   ~2 is-not<=> lam(): 5 end
-  ~2 is-not<=> method(self): 5 end
   lam(): 5 end is-not<=> ~2
-  method(self): 5 end is-not<=> ~2
 end
 
 check "fractional rational powers":
