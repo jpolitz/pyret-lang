@@ -310,7 +310,7 @@ sharing:
   method _output(self) -> VS.ValueSkeleton:
     VS.vs-str("<image>")
   end,
-  method _equals(self, other :: Image, _eq :: (Any, Any -> EQ.EqualityResult)) -> EQ.EqualityResult:
+  method _equals(self, other :: Image, _eq :: (Any, Any -> EQ.EqualityResult), _mode :: EQ.EqualityMode) -> EQ.EqualityResult:
     if IL.images-equal(self, other):
       EQ.Equal
     else:

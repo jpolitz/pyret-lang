@@ -63,7 +63,7 @@ end
 data ModEq:
   | mod-eq(n :: Number, tag :: Any)
 sharing:
-  method _equals(self, other :: ModEq, eq):
+  method _equals(self, other :: ModEq, eq, _mode):
     if num-modulo(self.n, 7) == num-modulo(other.n, 7):
       eq(self.tag, other.tag)
     else:

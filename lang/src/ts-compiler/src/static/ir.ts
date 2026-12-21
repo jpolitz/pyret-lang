@@ -2,7 +2,7 @@ import { Loc } from '../srcloc';
 
 export type { Loc };
 
-export const MODULE_STORE_FORMAT = 'sp-modstore-v11';
+export const MODULE_STORE_FORMAT = 'sp-modstore-v12';
 
 export type Variance = 'cov' | 'contra' | 'inv' | 'bivar';
 
@@ -328,7 +328,7 @@ export interface CoreModuleUnit {
   readonly mainTy?: Ty;
   readonly jsFfi?: JsFfiModuleBinding;
   readonly jsAdtHooks?: readonly JsAdtHookEntry[];
-  readonly jsEqCtors?: readonly [number, number, number];
+  readonly jsEqCtors?: readonly [number, number, number, number, number];
 }
 
 export interface CoreModuleDAG {

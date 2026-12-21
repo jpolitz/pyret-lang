@@ -275,6 +275,18 @@ sharing:
   end
 end
 
+fun _set-member-with<A, B>(lst :: L.List<B>, elt :: A, eq :: (Any, Any -> EQ.EqualityResult)) -> EQ.EqualityResult:
+  cases (L.List<B>) lst:
+    | empty => EQ.NotEqual("list", elt, lst)
+    | link(f, r) =>
+      first-elt-equal = eq(f, elt)
+      cases (EQ.EqualityResult) first-elt-equal:
+        | Equal => EQ.Equal
+        | else => EQ.equal-or(first-elt-equal, _set-member-with(r, elt, eq))
+      end
+  end
+end
+
 data Set<A>:
   | set-impl(elems :: L.List<A>, is-tree :: Boolean, ref alt :: Boolean)
 sharing:
@@ -282,13 +294,13 @@ sharing:
     tag = if self.is-tree: "tree-set" else: "list-set" end
     VS.vs-collection(tag, self.elems.map(VS.vs-value))
   end,
-  method _equals(self, other :: Set<A>, eq :: (Any, Any -> EQ.EqualityResult)) -> EQ.EqualityResult:
+  method _equals<B>(self, other :: Set<B>, eq :: (Any, Any -> EQ.EqualityResult), _mode :: EQ.EqualityMode) -> EQ.EqualityResult:
     if self.elems.length() <> other.elems.length():
       EQ.NotEqual("set length", self, other)
     else:
       L.fold(
         lam(res :: EQ.EqualityResult, elt :: A) -> EQ.EqualityResult:
-          EQ.equal-and(res, L.member-with(other.elems, elt, eq))
+          EQ.equal-and(res, _set-member-with(other.elems, elt, eq))
         end,
         EQ.Equal,
         self.elems)

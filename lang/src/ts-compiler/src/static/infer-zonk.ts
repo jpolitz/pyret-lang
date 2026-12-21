@@ -226,22 +226,35 @@ export function finalizeModuleUnit(st: InferContext,
   flushGroup();
 
   const jsAdtHooks: JsAdtHookEntry[] = [];
-  let jsEqCtors: [number, number, number] | undefined = undefined;
+  let jsEqResCtors: [number, number, number] | undefined = undefined;
+  let jsEqModeCtors: [number, number] | undefined = undefined;
   const hookNames: readonly JsAdtHookName[] = ['_output', '_equals', '_chart-preview', '_host-view', 'interact'];
   for (let i = modBaseAdts; i < st.adts.length; i++) {
     const am = st.adts[i];
     const adtOffset = i - modBaseAdts;
     if (
       am.name === 'EqualityResult' &&
+      am.paramIds.length === 0 &&
       am.variants.length === 3 &&
       am.variants[0].name === 'Equal' &&
       am.variants[1].name === 'NotEqual' &&
       am.variants[2].name === 'Unknown'
     ) {
-      jsEqCtors = [
+      jsEqResCtors = [
         am.variantCtorDefIdxs[0] - modBaseDefs,
         am.variantCtorDefIdxs[1] - modBaseDefs,
         am.variantCtorDefIdxs[2] - modBaseDefs,
+      ];
+    } else if (
+      am.name === 'EqualityMode' &&
+      am.paramIds.length === 0 &&
+      am.variants.length === 2 &&
+      am.variants[0].name === 'EqualAlways' &&
+      am.variants[1].name === 'EqualNow'
+    ) {
+      jsEqModeCtors = [
+        am.variantCtorDefIdxs[0] - modBaseDefs,
+        am.variantCtorDefIdxs[1] - modBaseDefs,
       ];
     }
     if (st.opts?.noPrelude !== true) {
@@ -271,6 +284,10 @@ export function finalizeModuleUnit(st: InferContext,
       }
     }
   }
+  const jsEqCtors: [number, number, number, number, number] | undefined =
+    jsEqResCtors !== undefined && jsEqModeCtors !== undefined
+      ? [jsEqResCtors[0], jsEqResCtors[1], jsEqResCtors[2], jsEqModeCtors[0], jsEqModeCtors[1]]
+      : undefined;
   const hookFields = {
     ...(jsAdtHooks.length > 0 ? { jsAdtHooks } : {}),
     ...(jsEqCtors !== undefined ? { jsEqCtors } : {}),

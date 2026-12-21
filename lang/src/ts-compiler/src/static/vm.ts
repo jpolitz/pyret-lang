@@ -1310,8 +1310,8 @@ export function compileVmModuleUnit(
           defs[fs.localIdx] = val;
         }
         if (unit.jsEqCtors !== undefined) {
-          const [c0, c1, c2] = unit.jsEqCtors;
-          rt.regEqCtors(defs[c0], defs[c1], defs[c2]);
+          const [c0, c1, c2, c3, c4] = unit.jsEqCtors;
+          rt.regEqCtors(defs[c0], defs[c1], defs[c2], defs[c3], defs[c4]);
         }
         if (unit.jsAdtHooks !== undefined) {
           for (const h of unit.jsAdtHooks) {

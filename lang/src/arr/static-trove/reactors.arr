@@ -73,10 +73,10 @@ sharing:
         VS.vs-constr(c, argVals.map(VS.vs-value))
     end
   end,
-  method _equals(self, other :: EventSource<E>, _eq :: (Any, Any -> EQ.EqualityResult)) -> EQ.EqualityResult:
+  method _equals<E2>(self, other :: EventSource<E2>, _eq :: (Any, Any -> EQ.EqualityResult), _mode :: EQ.EqualityMode) -> EQ.EqualityResult:
     cases (EventSource<E>) self:
       | event-source-impl(id1, _, _, _, _, _) =>
-        cases (EventSource<E>) other:
+        cases (EventSource<E2>) other:
           | event-source-impl(id2, _, _, _, _, _) =>
             if id1 == id2: EQ.Equal else: EQ.NotEqual("event-source", self, other) end
         end
@@ -101,12 +101,12 @@ sharing:
         VS.vs-constr("event-sink", [list: VS.vs-value("spy-on")])
     end
   end,
-  method _equals(self, other :: EventSink<M>, _eq :: (Any, Any -> EQ.EqualityResult)) -> EQ.EqualityResult:
+  method _equals<M2>(self, other :: EventSink<M2>, _eq :: (Any, Any -> EQ.EqualityResult), _mode :: EQ.EqualityMode) -> EQ.EqualityResult:
     id1 = cases (EventSink<M>) self:
       | event-sink-impl(i, _, _, _, _) => i
       | spy-on => 0
     end
-    id2 = cases (EventSink<M>) other:
+    id2 = cases (EventSink<M2>) other:
       | event-sink-impl(i, _, _, _, _) => i
       | spy-on => 0
     end
@@ -147,13 +147,13 @@ sharing:
         VS.vs-constr("on-to", [list: VS.vs-value(src), VS.vs-value(snk), VS.vs-value(h)])
     end
   end,
-  method _equals(self, other :: EventHandler<W>, _eq :: (Any, Any -> EQ.EqualityResult)) -> EQ.EqualityResult:
+  method _equals<W2>(self, other :: EventHandler<W2>, _eq :: (Any, Any -> EQ.EqualityResult), _mode :: EQ.EqualityMode) -> EQ.EqualityResult:
     id1 = cases (EventHandler<W>) self:
       | on-handler(i, _, _, _, _, _) => i
       | to-handler(i, _, _, _, _) => i
       | on-to-handler(i, _, _, _, _, _, _) => i
     end
-    id2 = cases (EventHandler<W>) other:
+    id2 = cases (EventHandler<W2>) other:
       | on-handler(i, _, _, _, _, _) => i
       | to-handler(i, _, _, _, _) => i
       | on-to-handler(i, _, _, _, _, _, _) => i

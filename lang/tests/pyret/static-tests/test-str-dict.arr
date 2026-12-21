@@ -55,9 +55,13 @@ check "basics":
   sd2.has-key-now("a") is true
   sd2.has-key-now("z") is false
 
-  sd2 is sd3
+  sd2 is sd2
+  sd2 is-not sd3
+  sd2 is=~ sd3
   sd2 is-not sd4
+  sd2 is-not=~ sd4
   sd2 is-not sd5
+  sd2 is-not=~ sd5
   sd2 is-not 2
 
   [SD.mutable-string-dict: {"a"; 5}] is-not [SD.mutable-string-dict: {"b"; 5}]

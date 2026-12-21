@@ -9,6 +9,11 @@ data EqualityResult:
   | Unknown(reason :: String, value1 :: Any, value2 :: Any)
 end
 
+data EqualityMode:
+  | EqualAlways
+  | EqualNow
+end
+
 fun equal-and(er1 :: EqualityResult, er2 :: EqualityResult) -> EqualityResult:
   ask:
     | is-NotEqual(er1) then: er1

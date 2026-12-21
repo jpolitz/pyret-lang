@@ -500,7 +500,7 @@ interface StoredIfaceFile {
   readonly adts: readonly any[];
   readonly jsFfi?: StoredJsFfiPayload;
   readonly jsAdtHooks?: readonly JsAdtHookEntry[];
-  readonly jsEqCtors?: readonly [number, number, number];
+  readonly jsEqCtors?: readonly [number, number, number, number, number];
   readonly usedExternalDefs: readonly (readonly [string, string])[];
   readonly hasCheckLog: boolean;
 }
@@ -3218,7 +3218,7 @@ interface StoredLeafIrFile {
   readonly main: any;
   readonly mainTy: any;
   readonly jsAdtHooks?: readonly JsAdtHookEntry[];
-  readonly jsEqCtors?: readonly [number, number, number];
+  readonly jsEqCtors?: readonly [number, number, number, number, number];
   readonly hasCheckLog: boolean;
   readonly usedExternalDefs: readonly (readonly [string, string])[];
 }

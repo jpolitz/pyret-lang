@@ -204,6 +204,22 @@ const rejects = [
       '1',
     ].join('\n'),
   ],
+  [
+    'record-custom-equals-method-rejected',
+    [
+      'use static prelude',
+      'import equality as EQ',
+      '{ method _equals(self, other, eq, mode): EQ.Equal end }',
+    ].join('\n'),
+  ],
+  [
+    'record-equals-data-field-rejected',
+    '{ _equals: 42 }',
+  ],
+  [
+    'record-extend-equals-field-rejected',
+    '{ x: 1 }.{ _equals: 42 }',
+  ],
 ];
 
 function forgedPhase2() {

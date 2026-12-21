@@ -11,6 +11,7 @@ import {
   makeAdtITy,
 } from './infer-context';
 import { inferExpr } from './infer-expr';
+import { compileTroveModule } from './infer-modules';
 import {
   exprCallsListOnlyMethodOnId,
   exprHasLiteralRowLookupAndNoDynamic,
@@ -1522,13 +1523,70 @@ export function elaborateSDataGroup(st: InferContext,
         sharedByName.get(mName) ??
         withByVariantAndName.find((mp) => mp.has(mName))!.get(mName)!;
       const nonSelfBinds = rep.args.slice(1);
-      const mKinds = inferTypeParamKinds(rep.params, [rep.ann], nonSelfBinds, rep.body);
-      const { nextScope: mScope, binders: mBinders } = withPolyTypeParams(st, rep.params, adtScope, mKinds);
-      const paramOnlyTys = nonSelfBinds.map((b) => resolvePatternType(st, b, mScope, level + 1, []));
-      const retTy = A.isABlank(rep.ann)
-        ? freshUVar(st, level + 1)
-        : resolveAnn(st, rep.ann, mScope, level + 1, [], false, true);
-      const fullParamTys = [selfAdtITy, ...paramOnlyTys];
+      let mScope: ScopeEnv;
+      let mBinders: IPolyBinder[];
+      let fullParamTys: ITy[];
+      let retTy: ITy;
+
+      if (mName === '_equals') {
+        const allVariantsCovered =
+          sharedByName.has('_equals') ||
+          (stmt.variants.length > 0 && withByVariantAndName.every((mp) => mp.has('_equals')));
+        if (!allVariantsCovered) {
+          throw new StaticTypeError(
+            `Method '_equals' on '${stmt.name}' must be defined in 'sharing:' (or on every variant)`,
+            rep.l
+          );
+        }
+        if (rep.args.length !== 4) {
+          throw new StaticTypeError(
+            `Method '_equals' on '${stmt.name}' must take 4 parameters (self, other, eq, mode), got ${rep.args.length}`,
+            rep.l
+          );
+        }
+        const { eqResultTy, eqModeTy, eqCbTy } = resolveEqualityProtocolTys(st, rep.l);
+        if (rep.params.length === k) {
+          const polyRes = withPolyTypeParams(st, rep.params, adtScope, rep.params.map(() => 'ty' as const));
+          mScope = polyRes.nextScope;
+          mBinders = polyRes.binders;
+        } else if (rep.params.length === 0) {
+          mScope = adtScope;
+          mBinders = Array.from({ length: k }, (_, idx) => ({
+            kind: 'ty' as const,
+            id: freshSkolemId(st),
+            name: `_other_${stmt.params[idx].toname()}`,
+          }));
+        } else if (k === 0) {
+          throw new StaticTypeError(
+            `Method '_equals' on non-parametric '${stmt.name}' cannot declare type parameters`,
+            rep.l
+          );
+        } else {
+          throw new StaticTypeError(
+            `Method '_equals' on '${stmt.name}' must declare ${k} fresh type parameter(s) for 'other' (or 0 if unannotated), got ${rep.params.length}`,
+            rep.l
+          );
+        }
+        const otherSkolems: ITy[] = mBinders.map((b, idx) => ({
+          tag: 'skolem',
+          id: b.id,
+          name: b.name ?? `_other_${idx}`,
+        }));
+        const expectedOtherTy = makeAdtITy(st, adtId, otherSkolems);
+        fullParamTys = [selfAdtITy, expectedOtherTy, eqCbTy, eqModeTy];
+        retTy = eqResultTy;
+      } else {
+        const mKinds = inferTypeParamKinds(rep.params, [rep.ann], nonSelfBinds, rep.body);
+        const polyRes = withPolyTypeParams(st, rep.params, adtScope, mKinds);
+        mScope = polyRes.nextScope;
+        mBinders = polyRes.binders;
+        const paramOnlyTys = nonSelfBinds.map((b) => resolvePatternType(st, b, mScope, level + 1, []));
+        retTy = A.isABlank(rep.ann)
+          ? freshUVar(st, level + 1)
+          : resolveAnn(st, rep.ann, mScope, level + 1, [], false, true);
+        fullParamTys = [selfAdtITy, ...paramOnlyTys];
+      }
+
       const allBinders: IPolyBinder[] = [...adtTyBinders, ...mBinders];
       const arrowITy = ityArrow(fullParamTys, retTy);
       const defIdx = st.pendingDefs.length;
@@ -1569,19 +1627,36 @@ export function elaborateSDataGroup(st: InferContext,
           impl: A.SMethodField,
           extraInnerFieldCount: number
         ): IExpr => {
-          if (impl.params.length !== methodBinders.length) {
-            throw new StaticCompileError(
-              'well-formed',
-              `Method '${mName}' type parameter count mismatch across variants`,
-              impl.l
-            );
-          }
-          if (impl.args.length !== paramTys.length) {
-            throw new StaticCompileError(
-              'well-formed',
-              `Method '${mName}' parameter count mismatch across variants`,
-              impl.l
-            );
+          if (mName === '_equals') {
+            if (impl.args.length !== 4) {
+              throw new StaticTypeError(
+                `Method '_equals' on '${stmt.name}' must take 4 parameters (self, other, eq, mode), got ${impl.args.length}`,
+                impl.l
+              );
+            }
+            if (impl.params.length !== 0 && impl.params.length !== methodBinders.length) {
+              throw new StaticTypeError(
+                k === 0
+                  ? `Method '_equals' on non-parametric '${stmt.name}' cannot declare type parameters`
+                  : `Method '_equals' on '${stmt.name}' must declare ${k} fresh type parameter(s) for 'other' (or 0 if unannotated), got ${impl.params.length}`,
+                impl.l
+              );
+            }
+          } else {
+            if (impl.params.length !== methodBinders.length) {
+              throw new StaticCompileError(
+                'well-formed',
+                `Method '${mName}' type parameter count mismatch across variants`,
+                impl.l
+              );
+            }
+            if (impl.args.length !== paramTys.length) {
+              throw new StaticCompileError(
+                'well-formed',
+                `Method '${mName}' parameter count mismatch across variants`,
+                impl.l
+              );
+            }
           }
           const implTypeMap = new Map(adtScope.typeParams);
           for (let i = 0; i < impl.params.length; i++) {
@@ -1605,12 +1680,26 @@ export function elaborateSDataGroup(st: InferContext,
           const lamEntries: LocalEntry[] = [];
           const destructOps: DestructOp[] = [];
           const frameNames = new Map<string, boolean>();
+          const adtParamIdSet = mName === '_equals' && adtParamIds.length > 0 ? new Set(adtParamIds) : undefined;
 
           for (let i = 0; i < impl.args.length; i++) {
             const b = impl.args[i];
             const expectedPTy = paramTys[i];
             const resolvedPTy = resolvePatternType(st, b, implScope, level + 1, [], expectedPTy);
             constrainSub(st, expectedPTy, resolvedPTy, b.l);
+            if (mName === '_equals') {
+              constrainSub(st, resolvedPTy, expectedPTy, b.l);
+              if (
+                i === 1 &&
+                adtParamIdSet !== undefined &&
+                ityMentionsBinderIds(resolvedPTy, adtParamIdSet, new Set(), new Set()) !== undefined
+              ) {
+                throw new StaticTypeError(
+                  `Method '_equals' parameter 'other' on '${stmt.name}' must use fresh type parameters rather than '${stmt.name}''s own type parameters`,
+                  b.l
+                );
+              }
+            }
             if (A.isSBind(b)) {
               const nm = A.isSUnderscore(b.id) ? null : b.id.toname();
               if (nm !== null) {
@@ -1650,6 +1739,9 @@ export function elaborateSDataGroup(st: InferContext,
           if (!A.isABlank(impl.ann)) {
             const implRet = resolveAnn(st, impl.ann, implScope, level + 1, baseCtx, false, true);
             constrainSub(st, implRet, retTy, impl.l);
+            if (mName === '_equals') {
+              constrainSub(st, retTy, implRet, impl.l);
+            }
           }
           const { iexpr: bIr, ty: bTy } = applyDestructOps(baseCtx, destructOps, (innerCtx) =>
             inferExpr(st, impl.body, innerCtx, implScope, level + 1, retTy)
@@ -1816,6 +1908,56 @@ export function elaborateSDataGroup(st: InferContext,
   } else {
     runMethodsAndHooks();
   }
+}
+
+function resolveEqualityProtocolTys(
+  st: InferContext,
+  loc: Loc
+): { readonly eqResultTy: ITy; readonly eqModeTy: ITy; readonly eqCbTy: ITy } {
+  let eqResAdtId: number | undefined = undefined;
+  let eqModeAdtId: number | undefined = undefined;
+  const eqMod =
+    st.compiledTroveModules.get('equality') ??
+    (st.opts?.noPrelude !== true ? compileTroveModule(st, 'equality', loc) : undefined);
+  if (eqMod !== undefined) {
+    eqResAdtId = eqMod.adts.get('EqualityResult');
+    eqModeAdtId = eqMod.adts.get('EqualityMode');
+  }
+  if (eqResAdtId === undefined || eqModeAdtId === undefined) {
+    for (let i = 0; i < st.adts.length; i++) {
+      const am = st.adts[i];
+      if (
+        eqResAdtId === undefined &&
+        am.name === 'EqualityResult' &&
+        am.paramIds.length === 0 &&
+        am.variants.length === 3 &&
+        am.variants[0].name === 'Equal' &&
+        am.variants[1].name === 'NotEqual' &&
+        am.variants[2].name === 'Unknown'
+      ) {
+        eqResAdtId = am.adtId;
+      } else if (
+        eqModeAdtId === undefined &&
+        am.name === 'EqualityMode' &&
+        am.paramIds.length === 0 &&
+        am.variants.length === 2 &&
+        am.variants[0].name === 'EqualAlways' &&
+        am.variants[1].name === 'EqualNow'
+      ) {
+        eqModeAdtId = am.adtId;
+      }
+    }
+  }
+  if (eqResAdtId === undefined || eqModeAdtId === undefined) {
+    throw new StaticTypeError(
+      "Method '_equals' requires 'EqualityResult' and 'EqualityMode' from 'equality'",
+      loc
+    );
+  }
+  const eqResultTy = makeAdtITy(st, eqResAdtId, []);
+  const eqModeTy = makeAdtITy(st, eqModeAdtId, []);
+  const eqCbTy = ityArrow([ityTop, ityTop], eqResultTy);
+  return { eqResultTy, eqModeTy, eqCbTy };
 }
 
 export function describeTypeBinding(st: InferContext, label: string, tb: TypeBinding | undefined): string {

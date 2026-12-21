@@ -54,9 +54,13 @@ check "basics":
   sd2.has-key-now("a") is true
   sd2.has-key-now("z") is false
 
-  sd2 is sd3
+  sd2 is sd2
+  sd2 is-not sd3
+  sd2 is=~ sd3
   sd2 is-not sd4
+  sd2 is-not=~ sd4
   sd2 is-not sd5
+  sd2 is-not=~ sd5
   sd2 is-not 2
 
   [SD.mutable-string-dict: "a", 5] is-not [SD.mutable-string-dict: "b", 5]
@@ -141,6 +145,9 @@ check "Immutable string dicts":
   isd5.get-value("a") is 15
 
   sd9 = sd3.seal()
+  sd9 is sd9
+  sd9 is-not sd3
+  sd9 is=~ sd3
   sd9.get-value-now("a") is 15
   sd9.set-now("b", 20) raises "Cannot modify sealed string dict"
   sd3.set-now("b", 20) is nothing

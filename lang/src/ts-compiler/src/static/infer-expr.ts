@@ -2734,6 +2734,14 @@ export function inferExpr(st: InferContext,
         'extend-non-object'
       );
     }
+    for (const f of expr.fields) {
+      if (f.name === '_equals') {
+        throw new StaticTypeError(
+          "Custom '_equals' is only supported on 'data' declarations, not on records/objects",
+          f.l
+        );
+      }
+    }
 
     const dataUpdates = new Map<string, { ir: IExpr; ty: ITy }>();
     if (preInferredPlainUpdates !== undefined) {
@@ -3024,6 +3032,12 @@ export function inferExpr(st: InferContext,
     const seenNames = new Set<string>();
     const methodNames = new Set<string>();
     for (const f of expr.fields) {
+      if (f.name === '_equals') {
+        throw new StaticTypeError(
+          "Custom '_equals' is only supported on 'data' declarations, not on records/objects",
+          f.l
+        );
+      }
       if (seenNames.has(f.name)) {
         throw new StaticCompileError('duplicate-field', `Duplicate field '${f.name}' in object literal`, f.l);
       }

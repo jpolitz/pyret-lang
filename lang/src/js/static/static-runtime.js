@@ -1583,8 +1583,14 @@
       }
     }
 
-    function regEqCtors(cEqual, cNotEqual, cUnknown) {
-      eqCtors = { Equal: cEqual, NotEqual: cNotEqual, Unknown: cUnknown };
+    function regEqCtors(cEqual, cNotEqual, cUnknown, cEqualAlways, cEqualNow) {
+      eqCtors = {
+        Equal: cEqual,
+        NotEqual: cNotEqual,
+        Unknown: cUnknown,
+        EqualAlways: cEqualAlways,
+        EqualNow: cEqualNow,
+      };
     }
 
     function rtStep(val, cont) {
@@ -2178,24 +2184,6 @@
 
         if (isRecordVal(curA) && isRecordVal(curB)) {
           if (curA.$id === curB.$id) return accPrefix;
-          if (Object.prototype.hasOwnProperty.call(curA.dict, '_equals')) {
-            if (!Object.prototype.hasOwnProperty.call(curB.dict, '_equals')) return K_FALSE;
-            const pKey = 'o:' + String(curA.$id) + ':' + String(curB.$id);
-            if (curA.$id === curB.$id || seenPairs.has(pKey)) return accPrefix;
-            const recA = curA;
-            const recB = curB;
-            const nextSeen = new Set(seenPairs);
-            nextSeen.add(pKey);
-            const eqCb = makeEqCallback(mode, numLeaf, nextSeen);
-            return rtStep(
-              rtCall(function() {
-                const m = getField(recA, '_equals');
-                return m(recB, eqCb);
-              }),
-              function(er) { return combineKleeneObj(accPrefix, eqResultToKleene(er)); }
-            );
-          }
-          if (Object.prototype.hasOwnProperty.call(curB.dict, '_equals')) return K_FALSE;
           if (curA.keys.length !== curB.keys.length) return K_FALSE;
           for (let i = 0; i < curA.keys.length; i++) {
             if (!Object.prototype.hasOwnProperty.call(curB.dict, curA.keys[i])) return K_FALSE;
@@ -2233,8 +2221,9 @@
             const nextSeen = new Set(seenPairs);
             if (!curA.$singleton && !curB.$singleton) nextSeen.add(pKey);
             const eqCb = makeEqCallback(mode, numLeaf, nextSeen);
+            const modeVal = eqCtors ? (mode === 'now' ? eqCtors.EqualNow : eqCtors.EqualAlways) : mode;
             return rtStep(
-              rtCall(function() { return adtHook(adtA, adtB, eqCb); }),
+              rtCall(function() { return adtHook(adtA, adtB, eqCb, modeVal); }),
               function(er) { return combineKleeneObj(accPrefix, eqResultToKleene(er)); }
             );
           }

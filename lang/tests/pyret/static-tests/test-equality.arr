@@ -171,8 +171,16 @@ check "lists":
   equal-now(l1, l3) is false
 end
 
-eq-all = { method _equals(_, _, _): E.Equal end }
-eq-none = { method _equals(_, _, _): E.NotEqual("just because", 0, 1) end }
+data CustomEq:
+  | custom-eq(fn :: (Any, (Any, Any -> E.EqualityResult), E.EqualityMode -> E.EqualityResult))
+sharing:
+  method _equals(self, other :: CustomEq, eq :: (Any, Any -> E.EqualityResult), mode :: E.EqualityMode) -> E.EqualityResult:
+    self.fn(other, eq, mode)
+  end
+end
+
+eq-all = custom-eq(lam(_, _, _): E.Equal end)
+eq-none = custom-eq(lam(_, _, _): E.NotEqual("just because", 0, 1) end)
 
 check "identical pre-check overrides method in true case, but not in false case":
   identical(eq-none, eq-none) is true
@@ -269,15 +277,14 @@ check "https://github.com/brownplt/pyret-lang/issues/896":
   var firsteq :: E.EqualityResult = E.Equal
   var secondeq :: E.EqualityResult = E.Equal
 
-  o = {
-    method _equals(self, other, eq :: (Any, Any -> E.EqualityResult)) block:
+  o = custom-eq(
+    lam(other, eq :: (Any, Any -> E.EqualityResult), _mode :: E.EqualityMode) block:
       v1 = {x:"b"}
       v2 = {x:"a"}
       firsteq := eq([list: v1], [list: v2])
       secondeq := eq(v1, v2)
       eq(1, 1)
-    end
-  }
+    end)
   o == eq-all is true
   firsteq satisfies E.is-NotEqual
   secondeq satisfies E.is-NotEqual
@@ -287,18 +294,44 @@ check "https://github.com/brownplt/pyret-lang/issues/896":
   var firsteq :: E.EqualityResult = E.Equal
   var secondeq :: E.EqualityResult = E.Equal
 
-  o = {
-    method _equals(self, other, eq :: (Any, Any -> E.EqualityResult)) block:
+  o = custom-eq(
+    lam(other, eq :: (Any, Any -> E.EqualityResult), _mode :: E.EqualityMode) block:
       v1 = {x:"b"}
       v2 = {x:"a"}
       firsteq := eq(v1, v2)
       secondeq := eq(v1, v2)
       eq(1, 1)
-    end
-  }
+    end)
   o == eq-all is true
   firsteq satisfies E.is-NotEqual
   secondeq satisfies E.is-NotEqual
+end
+
+data MutBox<A>:
+  | mut-box(ref val :: A)
+sharing:
+  method _equals<B>(self, other :: MutBox<B>, eq :: (Any, Any -> E.EqualityResult), mode :: E.EqualityMode) -> E.EqualityResult:
+    cases (E.EqualityMode) mode:
+      | EqualAlways => E.NotEqual("mutable-box", self, other)
+      | EqualNow => eq(self!val, other!val)
+    end
+  end
+end
+
+check "custom _equals receives EqualityMode and supports polymorphic cross-type comparison":
+  mb1 = mut-box(10)
+  mb2 = mut-box(10)
+  mb3 = mut-box(lam(x :: Number) -> Number: x + 1 end)
+  mb4 = mut-box("not-a-fn")
+  mb1 is== mb1
+  mb1 is-not== mb2
+  mb1 is=~ mb2
+  _ = mb2!{ val: 99 }
+  mb1 is-not=~ mb2
+  mb3 is-not== mb4
+  mb3 is-not=~ mb4
+  within-abs(0.5)(mut-box(~1.0), mut-box(~1.2)) is false
+  within-abs-now(0.5)(mut-box(~1.0), mut-box(~1.2)) is true
 end
 
 check "https://github.com/brownplt/pyret-lang/issues/895":

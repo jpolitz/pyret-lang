@@ -55,10 +55,10 @@ sharing:
         VS.vs-collection("mutable-string-dict", _sd-vs-items(SDL.mut-items(c.raw), tf))
     end
   end,
-  method _equals(self, other :: AnyStringDict<V>, eq :: (Any, Any -> EQ.EqualityResult)) -> EQ.EqualityResult:
+  method _equals<W>(self, other :: AnyStringDict<W>, eq :: (Any, Any -> EQ.EqualityResult), mode :: EQ.EqualityMode) -> EQ.EqualityResult:
     cases (AnyStringDict<V>) self:
       | string-dict-impl(b1, _) =>
-        cases (AnyStringDict<V>) other:
+        cases (AnyStringDict<W>) other:
           | mutable-string-dict-impl(_, _, _) =>
             EQ.NotEqual("dict-mutability", self, other)
           | string-dict-impl(b2, _) =>
@@ -82,31 +82,40 @@ sharing:
               loop-imm(0, EQ.Equal)
             end
         end
-      | mutable-string-dict-impl(c1, _, _) =>
-        cases (AnyStringDict<V>) other:
+      | mutable-string-dict-impl(c1, s1, _) =>
+        cases (AnyStringDict<W>) other:
           | string-dict-impl(_, _) =>
             EQ.NotEqual("dict-mutability", self, other)
-          | mutable-string-dict-impl(c2, _, _) =>
-            b1 = c1.raw
-            b2 = c2.raw
-            if not(SDL.mut-same-keys(b1, b2)):
-              EQ.NotEqual("dict-key", self, other)
-            else:
-              ks = SDL.mut-keys-raw(b1)
-              len = raw-array-length(ks)
-              fun loop-mut(i :: Number, acc :: EQ.EqualityResult) -> EQ.EqualityResult:
-                if i >= len:
-                  acc
+          | mutable-string-dict-impl(c2, s2, _) =>
+            cases (EQ.EqualityMode) mode:
+              | EqualAlways =>
+                if identical(c1, c2) and (s1 == s2):
+                  EQ.Equal
                 else:
-                  k = raw-array-get(ks, i)
-                  vr = eq(SDL.mut-get-value(b1, k), SDL.mut-get-value(b2, k))
-                  cases (EQ.EqualityResult) vr:
-                    | NotEqual(_, _, _) => vr
-                    | else => loop-mut(i + 1, EQ.equal-and(acc, vr))
-                  end
+                  EQ.NotEqual("mutable-string-dict", self, other)
                 end
-              end
-              loop-mut(0, EQ.Equal)
+              | EqualNow =>
+                b1 = c1.raw
+                b2 = c2.raw
+                if not(SDL.mut-same-keys(b1, b2)):
+                  EQ.NotEqual("dict-key", self, other)
+                else:
+                  ks = SDL.mut-keys-raw(b1)
+                  len = raw-array-length(ks)
+                  fun loop-mut(i :: Number, acc :: EQ.EqualityResult) -> EQ.EqualityResult:
+                    if i >= len:
+                      acc
+                    else:
+                      k = raw-array-get(ks, i)
+                      vr = eq(SDL.mut-get-value(b1, k), SDL.mut-get-value(b2, k))
+                      cases (EQ.EqualityResult) vr:
+                        | NotEqual(_, _, _) => vr
+                        | else => loop-mut(i + 1, EQ.equal-and(acc, vr))
+                      end
+                    end
+                  end
+                  loop-mut(0, EQ.Equal)
+                end
             end
         end
     end
