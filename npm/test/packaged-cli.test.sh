@@ -43,10 +43,21 @@ else
 fi
 
 if [ -e node_modules/pyret-npm/static-pyret.js ]; then
+  cat > smoke-static.arr <<'ARR'
+use static starter2024
+
+check "smoke":
+  1 + 1 is 2
+end
+ARR
+  rm -rf "$smokedir/.pyret"
   static_out="$smokedir/out-static.log"
-  npx static-pyret smoke.arr > "$static_out" 2>&1
-  if ! grep -q "Looks shipshape" "$static_out"; then
-    echo "packaged cli failed for static-pyret:"
+  set +e
+  npx static-pyret smoke-static.arr > "$static_out" 2>&1
+  static_status=$?
+  set -e
+  if [ "$static_status" -ne 0 ] || ! grep -q "Looks shipshape" "$static_out"; then
+    echo "packaged cli failed for static-pyret (exit $static_status):"
     cat "$static_out"
     exit 1
   fi
