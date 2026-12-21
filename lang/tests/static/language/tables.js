@@ -145,7 +145,7 @@ const accepts = [
   [
     'rec-poly-late-apart-valid',
     [
-      "use context static-pyret",
+      "use static prelude",
       "include tables",
       "",
       "fun grow-once<C1, C2, R>(n :: Number, t :: Table<{ [C1] :: Number | R }>, c1 :: C1, c2 :: C2):",
@@ -163,7 +163,7 @@ const accepts = [
   [
     'open-rec-vs-table-shared-rowvar',
     [
-      "use context static-pyret",
+      "use static prelude",
       "include tables",
       "",
       "fun pair-check<R>(obj :: { | R }, tbl :: Table<{ a :: String | R }>) -> String:",
@@ -176,7 +176,7 @@ const accepts = [
   [
     'higher-order-row-poly-pipeline',
     [
-      "use context static-pyret",
+      "use static prelude",
       "include tables",
       "",
       "fun swap-and-compute<C1, C2, C3, R>(",
@@ -206,7 +206,7 @@ const accepts = [
   [
     'ordered-vs-unordered-stack-subtyping',
     [
-      "use context static-pyret",
+      "use static prelude",
       "include tables",
       "",
       "fun as-unordered(t :: Table<{ b :: String, a :: Number }>) -> Table<{ a :: Number, b :: String }>:",
@@ -227,7 +227,7 @@ const accepts = [
   [
     'empty-table-bot-col-subtyping-and-ops',
     [
-      "use context static-pyret",
+      "use static prelude",
       "include tables",
       "",
       "t0 = table: a, b end",
@@ -249,7 +249,7 @@ const accepts = [
   [
     'slush-pipeline-dyn-select-valid',
     [
-      "use context static-pyret",
+      "use static prelude",
       "include tables",
       "",
       "t = table: a, b",
@@ -271,7 +271,7 @@ const accepts = [
   [
     'query-shadow-outer-bindings-clean',
     [
-      "use context static-pyret",
+      "use static prelude",
       "include tables",
       "",
       "fun run-shadow-test() -> {Number; List<Number>; Number}:",
@@ -317,7 +317,7 @@ const accepts = [
   [
     'slush-table-select-and-load',
     [
-      "use context static-pyret",
+      "use static prelude",
       "include tables",
       "k :: String = \"a\"",
       "t-slush = table-from-column(k, [list: 10, 20])",
@@ -332,7 +332,7 @@ const accepts = [
   [
     'explicit-tyapp-declared-order-row-then-key',
     [
-      "use context static-pyret",
+      "use static prelude",
       "include tables",
       "fun pick<R, C>(t :: Table<{ [C] :: Number | R }>, k :: C) -> Number:",
       "  t.row-n(0)[k]",
@@ -346,7 +346,7 @@ const accepts = [
   [
     'contract-row-key-reorder-no-swap',
     [
-      "use context static-pyret",
+      "use static prelude",
       "include tables",
       "get-cell :: <R, K>(Table<{ [K] :: Number | R }>, K -> Number)",
       "fun get-cell<R, K>(t, k):",
@@ -361,7 +361,7 @@ const accepts = [
   [
     'mixed-schema-transform-slush-collapse',
     [
-      "use context static-pyret",
+      "use static prelude",
       "fun f(t :: Table<{ a :: Number | ...Boolean }>):",
       "  transform t using a:",
       "    unk: \"str\",",
@@ -377,7 +377,7 @@ const accepts = [
   [
     'mixed-slush-transform-col-type-change',
     [
-      "use context static-pyret",
+      "use static prelude",
       "fun f(t :: Table<{ a :: Number | ...Boolean }>):",
       "  t.transform-column(\"a\", lam(x): num-to-string(x) end)",
       "end",
@@ -391,7 +391,7 @@ const accepts = [
   [
     'reducers-empty-1row-3row',
     [
-      "use context static-pyret",
+      "use static prelude",
       "include tables",
       "t0 = table: n :: Number end",
       "t1 = table: n :: Number",
@@ -435,7 +435,7 @@ const accepts = [
   [
     'mixed-schema-and-row-methods',
     [
-      "use context static-pyret",
+      "use static prelude",
       "include tables",
       "fun inspect-mixed(t :: Table<{ a :: Number | ...String }>):",
       "  r0 = t.row-n(0)",
@@ -462,7 +462,7 @@ const accepts = [
   [
     'letrec-reordered-row-key-binders',
     [
-      'use context static-pyret',
+      'use static prelude',
       'include tables',
       'letrec step = lam<R, C>(n :: Number, t :: Table<{ [C] :: Number | R }>, k :: C) -> Number:',
       '  if n <= 0: t.row-n(0)[k] else: step(n - 1, t, k) end',
@@ -474,7 +474,7 @@ const accepts = [
   [
     'table-stack-missing-col-err-tag',
     [
-      'use context static-pyret',
+      'use static prelude',
       'include builtin-prims',
       'block:',
       '  t1 :: Table = table: a row: 1 end',
@@ -489,7 +489,7 @@ const accepts = [
   [
     'adt-method-and-first-class-lam-reordered-row-key',
     [
-      'use context static-pyret',
+      'use static prelude',
       'include tables',
       'data Picker:',
       '  | picker',
@@ -508,7 +508,7 @@ const accepts = [
   [
     'mutual-rec-valid-apartness-top-and-unannotated',
     [
-      'use context static-pyret',
+      'use static prelude',
       'include tables',
       'fun g1<K, R>(n :: Number, t :: Table<{ | R }>, k :: K):',
       '  f1(n, t, k)',
@@ -532,7 +532,7 @@ const accepts = [
   [
     'row-poly-extend-closed-meth-obj-fixed',
     [
-      "use context static-pyret",
+      "use static prelude",
       "",
       "fun bump-x<R>(o :: { x :: Number | R }) -> { x :: Number | R }:",
       "  o.{ x: o.x + 1 }",
@@ -550,7 +550,7 @@ const accepts = [
   [
     'poly-meth-row-key-reordered-infer',
     [
-      "use context static-pyret",
+      "use static prelude",
       "tbl = table: a, b",
       "  row: 42, \"hi\"",
       "end",
@@ -566,7 +566,7 @@ const accepts = [
   [
     'poly-rec-scc-row-poly-open-extend',
     [
-      "use context static-pyret",
+      "use static prelude",
       "fun attach-sum<R>(o :: { a :: Number, b :: Number | R }) -> { a :: Number, b :: Number | R }:",
       "  o.{ a: o.a + o.b }",
       "end",
@@ -591,7 +591,7 @@ const accepts = [
   [
     'unannotated-table-receiver-filter-and-build',
     [
-      'use context static-pyret',
+      'use static prelude',
       'fun count-true-brown(t):',
       '  t.filter(lam(r): r["brown"] end).length()',
       'end',
@@ -610,7 +610,7 @@ const accepts = [
   [
     'row-bracket-template-and-bare-row-param',
     [
-      'use context static-pyret',
+      'use static prelude',
       't = table: name :: String, age :: Number',
       '  row: "Ada", 12',
       '  row: "Bob", 15',
@@ -828,7 +828,7 @@ const rejects = [
   [
     'rec-poly-late-apart-alias',
     [
-      "use context static-pyret",
+      "use static prelude",
       "include tables",
       "",
       "fun bad-alias<C1, C2, R>(n :: Number, t :: Table<{ [C1] :: String | R }>, c1 :: C1, c2 :: C2):",
@@ -846,7 +846,7 @@ const rejects = [
   [
     'rename-alias-on-open-row-reject',
     [
-      "use context static-pyret",
+      "use static prelude",
       "include tables",
       "",
       "fun bad-rename<C1, C2, R>(t :: Table<{ [C1] :: String, [C2] :: Number | R }>, c1 :: C1, c2 :: C2):",
@@ -858,24 +858,24 @@ const rejects = [
   ],
   [
     'order-record-with-lessthan-rejected',
-    'use context static-pyret\ninclude tables\nfun mk-pt(n :: Number): { x: n, method _lessthan(self, other): self.x < other.x end } end\nt = table: pt row: mk-pt(3) row: mk-pt(1) end\norder t: pt ascending end',
+    'use static prelude\ninclude tables\nfun mk-pt(n :: Number): { x: n, method _lessthan(self, other): self.x < other.x end } end\nt = table: pt row: mk-pt(3) row: mk-pt(1) end\norder t: pt ascending end',
   ],
   [
     'order-adt-with-lessthan-rejected',
-    'use context static-pyret\ndata Item:\n  | item(n :: Number) with:\n    method _lessthan(self, other :: Item) -> Boolean: self.n < other.n end\nend\nt = table: x row: item(3) row: item(1) end\norder t: x ascending end',
+    'use static prelude\ndata Item:\n  | item(n :: Number) with:\n    method _lessthan(self, other :: Item) -> Boolean: self.n < other.n end\nend\nt = table: x row: item(3) row: item(1) end\norder t: x ascending end',
   ],
   [
     'order-list-column-rejected',
-    'use context static-pyret\nt = table: xs row: [list: 2] row: [list: 1] end\norder t: xs ascending end',
+    'use static prelude\nt = table: xs row: [list: 2] row: [list: 1] end\norder t: xs ascending end',
   ],
   [
     'order-tuple-of-record-rejected',
-    'use context static-pyret\nt = table: p row: {1; { x: 2 }} row: {1; { x: 1 }} end\norder t: p ascending end',
+    'use static prelude\nt = table: p row: {1; { x: 2 }} row: {1; { x: 1 }} end\norder t: p ascending end',
   ],
   [
     'order-record-nonfn-lessthan',
     [
-      "use context static-pyret",
+      "use static prelude",
       "include tables",
       "",
       "t = table: bad",
@@ -889,7 +889,7 @@ const rejects = [
   [
     'adt-bad-lessthan-sig-order',
     [
-      "use context static-pyret",
+      "use static prelude",
       "data BadCmp:",
       "  | bad(n :: Number)",
       "sharing:",
@@ -909,7 +909,7 @@ const rejects = [
   [
     'table-from-columns-key-alias',
     [
-      "use context static-pyret",
+      "use static prelude",
       "include tables",
       "fun mk-two<K1, K2>(k1 :: K1, k2 :: K2):",
       "  [table-from-columns:",
@@ -923,7 +923,7 @@ const rejects = [
   [
     'local-mutual-rec-apartness',
     [
-      'use context static-pyret',
+      'use static prelude',
       'include tables',
       'block:',
       '  fun g<K, R>(n :: Number, r0 :: Row<{ [K] :: Number }>, t :: Table<{ | R }>, k :: K) -> Number:',
@@ -939,7 +939,7 @@ const rejects = [
   [
     'adt-method-swapped-row-key-tyapp',
     [
-      'use context static-pyret',
+      'use static prelude',
       'include tables',
       'data Picker:',
       '  | picker',
@@ -958,7 +958,7 @@ const rejects = [
   [
     'bare-row-param-catches-column-typo-at-call',
     [
-      'use context static-pyret',
+      'use static prelude',
       't = table: species :: String, age :: Number',
       '  row: "cat", 4',
       'end',

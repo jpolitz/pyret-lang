@@ -506,6 +506,7 @@ export async function compileStaticFile(
     uri: opts?.uri ?? absPath,
     filePath: absPath,
     baseDir: opts?.baseDir ?? pathMod.dirname(absPath),
+    requireContextHeader: opts?.requireContextHeader ?? true,
   });
 }
 

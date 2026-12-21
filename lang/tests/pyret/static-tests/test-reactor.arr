@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import reactors as R
 import image-typed as I
 

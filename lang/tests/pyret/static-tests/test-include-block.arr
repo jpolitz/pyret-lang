@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 
 import lists as L
 

@@ -321,17 +321,17 @@ export function lookupBuiltinPrim(name: string): BuiltinEntry | undefined {
 }
 
 export function lookupBuiltin(name: string, contextName?: string): BuiltinEntry | undefined {
-  if (contextName === 'empty-context') {
-    return EMPTY_CONTEXT_BUILTINS.get(name);
+  if (contextName === 'global') {
+    return GLOBAL_BUILTINS.get(name);
   }
-  return GLOBAL_BUILTINS.get(name);
+  return EMPTY_CONTEXT_BUILTINS.get(name);
 }
 
 export function getBuiltinValueNames(contextName?: string): string[] {
-  if (contextName === 'empty-context') {
-    return Array.from(EMPTY_CONTEXT_BUILTINS.keys());
+  if (contextName === 'global') {
+    return Array.from(GLOBAL_BUILTINS.keys());
   }
-  return Array.from(GLOBAL_BUILTINS.keys());
+  return Array.from(EMPTY_CONTEXT_BUILTINS.keys());
 }
 
 export function elaborateBuiltinValue(entry: BuiltinEntry, loc: Loc): { expr: Expr; ty: Ty } {

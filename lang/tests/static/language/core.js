@@ -47,8 +47,8 @@ const accepts = [
   ['higher-order-unannotated', 'block:\n  apply2 = lam(f, x): f(f(x)) end\n  apply2(lam(n): n + 5 end, 7)\nend'],
   ['arrow-contravariant-sub', 'block:\n  fun takes-num-fn(g :: (Number -> String)) -> String: g(99) end\n  fun any-to-str(x :: Any) -> String: to-string(x) end\n  takes-num-fn(any-to-str)\nend'],
   ['Dead-branch-raise-bot-sub', 'if true: 123 else: raise("unreachable") end'],
-  ['top-level-recursion-fact', 'use context static-pyret\nfun fact(n :: Number) -> Number:\n  if n <= 1: 1 else: n * fact(n - 1) end\nend\nfact(10)'],
-  ['top-level-mutual-even-odd', 'use context static-pyret\nfun is-ev(n :: Number) -> Boolean:\n  if n == 0: true else: is-od(n - 1) end\nend\nfun is-od(n :: Number) -> Boolean:\n  if n == 0: false else: is-ev(n - 1) end\nend\nis-ev(18) and is-od(17)'],
+  ['top-level-recursion-fact', 'use static prelude\nfun fact(n :: Number) -> Number:\n  if n <= 1: 1 else: n * fact(n - 1) end\nend\nfact(10)'],
+  ['top-level-mutual-even-odd', 'use static prelude\nfun is-ev(n :: Number) -> Boolean:\n  if n == 0: true else: is-od(n - 1) end\nend\nfun is-od(n :: Number) -> Boolean:\n  if n == 0: false else: is-ev(n - 1) end\nend\nis-ev(18) and is-od(17)'],
   ['local-mutual-closure', 'block:\n  offset = 100\n  fun ping(n :: Number) -> Number:\n    if n <= 0: offset else: pong(n - 1) + 1 end\n  end\n  fun pong(n :: Number) -> Number:\n    if n <= 0: offset else: ping(n - 1) + 2 end\n  end\n  ping(5)\nend'],
   ['explicit-letrec', 'letrec f = lam(n :: Number) -> Number: if n == 0: 1 else: g(n - 1) * 2 end end, g = lam(n :: Number) -> Number: if n == 0: 3 else: f(n - 1) + 1 end end: f(4) end'],
   ['letrec-non-function-rhs-default-context', 'letrec x = 1 + 2: x end'],
@@ -75,7 +75,7 @@ const accepts = [
   ['type-predicates', 'is-boolean(true) and is-number(3/4) and is-string("s") and is-nothing(nothing) and is-function(lam(): 1 end) and not(is-number("3"))'],
   ['first-class-builtins', 'block:\n  f = num-abs\n  g = string-toupper\n  w = within-abs(0.25)\n  [string: f(-12), g("ok"), w(1.0, ~1.2)]\nend'],
   ['print-polymorphic-return', 'print(40) + print(2)'],
-  ['starter2024-context', 'use context starter2024\nnum-sqr(6) + 6'],
+  ['starter2024-context', 'use static starter2024\nnum-sqr(6) + 6'],
   ['dyn-err-div-zero-exact', '10 / 0'],
   ['dyn-err-div-zero-rough', '~5.0 / ~0.0'],
   ['dyn-err-remainder-zero', 'num-remainder(5, 0)'],
@@ -110,7 +110,7 @@ const accepts = [
   [
     'numeric-and-unicode-runtime-confluence',
     [
-      'use context static-pyret',
+      'use static prelude',
       'include builtin-prims',
       'hi = string-from-code-point(55357)',
       'lo = string-from-code-point(56832)',
@@ -137,7 +137,7 @@ const accepts = [
   [
     'within-always-vs-within-now-and-roughly-equal',
     [
-      'use context starter2024',
+      'use static starter2024',
       'data Box<A>:',
       '  | box(ref v :: A)',
       'end',
@@ -152,7 +152,7 @@ const accepts = [
   [
     'if-is-predicate-narrowing-and-explicit-shadow',
     [
-      'use context static-pyret',
+      'use static prelude',
       'fun as-len(v :: Union<Number, String>) -> Number:',
       '  if is-string(v):',
       '    string-length(v)',
@@ -169,7 +169,7 @@ const accepts = [
   [
     'multi-branch-if-else-if-match-and-fallthrough',
     [
-      'use context static-pyret',
+      'use static prelude',
       'fun classify-num(n :: Number) -> String:',
       '  if n == 1: "one"',
       '  else if n == 2: "two"',
@@ -182,7 +182,7 @@ const accepts = [
   [
     'multi-branch-if-fallthrough-raises',
     [
-      'use context static-pyret',
+      'use static prelude',
       'fun classify-num(n :: Number) -> String:',
       '  if n == 1: "one"',
       '  else if n == 2: "two"',
@@ -318,14 +318,14 @@ const rejects = [
   ['contravariant-arrow-violation', 'block:\n  fun takes-any-fn(g :: (Any -> Number)) -> Number: g("hi") end\n  fun num-only(x :: Number) -> Number: x + 1 end\n  takes-any-fn(num-only)\nend'],
   ['union-not-subtype-of-member', 'block:\n  u :: Union<Number, String> = if true: 1 else: "a" end\n  num-abs(u)\nend'],
   ['unbound-identifier', 'missing-var + 1'],
-  ['letrec-non-function-rhs-empty-context', 'use context empty-context\nletrec x = 1: x end'],
+  ['letrec-non-function-rhs-empty-context', 'use static empty-context\nletrec x = 1: x end'],
   ['unknown-type-annotation', 'block:\n  x :: NonExistentType = 1\n  x\nend'],
   ['var-init-type-mismatch', 'block:\n  var x :: Number = "bad"\n  x\nend'],
   ['let-expr-type-mismatch', 'let x :: Number = true: x end'],
   ['fun-body-arg-mismatch', 'block:\n  fun f(x :: String) -> Number: x end\n  f("a")\nend'],
   [
     'single-arm-if-still-rejected',
-    'use context static-pyret\nif true: 1 end',
+    'use static prelude\nif true: 1 end',
     /(?:if expression requires an else: branch|only have one branch|one branch)/i,
   ],
   ['unbound-prim-try-catch-without-import', 'prim-try-catch(lam(): 1 end, lam(_t, _m): 2 end)', /Unbound identifier 'prim-try-catch'/],

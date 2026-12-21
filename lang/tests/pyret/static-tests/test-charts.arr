@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 include image-typed
 include charts
 include image-structs

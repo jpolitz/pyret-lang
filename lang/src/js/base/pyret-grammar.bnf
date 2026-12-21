@@ -5,7 +5,7 @@ program: prelude block
 
 prelude: [use-stmt] (provide-stmt|import-stmt)*
 
-use-stmt: USE NAME import-source
+use-stmt: USE NAME import-source | USE NAME USE-CONTEXT import-source
 
 import-stmt: INCLUDE import-source
 import-stmt: INCLUDE FROM module-ref COLON [include-spec (COMMA include-spec)* [COMMA]] END

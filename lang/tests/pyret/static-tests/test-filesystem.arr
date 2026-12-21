@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import filesystem as FS
 
 s = "fairly unique string to test this filesystem test"

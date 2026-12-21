@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import file("aliased-names-same-type.arr") as A
 import file("aliased-name-re-provided.arr") as A2
 

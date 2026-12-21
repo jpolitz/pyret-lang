@@ -199,7 +199,7 @@
           };
         },
         'use-stmt': function(node) {
-          return RUNTIME.getField(ast, "s-use").app(pos(node.pos), name(node.kids[1]), tr(node.kids[2]));
+          return RUNTIME.getField(ast, "s-use").app(pos(node.pos), name(node.kids[1]), tr(node.kids[node.kids.length - 1]));
         },
         'include-spec': function(node) {
           return tr(node.kids[0]);

@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 provide: x, type N end
 
 x = 100

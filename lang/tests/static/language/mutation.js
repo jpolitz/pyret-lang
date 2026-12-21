@@ -48,7 +48,7 @@ const accepts = [
   [
     'runtime-method-self-store-ref-arr-table-ops',
     [
-      'use context static-pyret',
+      'use static prelude',
       'block:',
       '  var count :: Number = 5',
       '  arr = [raw-array: 10, 20]',

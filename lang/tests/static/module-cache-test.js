@@ -24,7 +24,7 @@ async function run() {
     fs.writeFileSync(
       libBPath,
       [
-        'use context static-pyret',
+        'use static prelude',
         'provide: data TagBox, compute, make-counter end',
         'import valueskeleton as VS',
         'data TagBox<A>:',
@@ -51,7 +51,7 @@ async function run() {
     fs.writeFileSync(
       libAPath,
       [
-        'use context static-pyret',
+        'use static prelude',
         'provide *',
         'provide-types *',
         'import file("lib-b.arr") as B',
@@ -69,7 +69,7 @@ async function run() {
     fs.writeFileSync(
       padPath,
       [
-        'use context static-pyret',
+        'use static prelude',
         'provide *',
         'provide-types *',
         'data Pad1: | p1a | p1b(x :: Number) end',
@@ -84,7 +84,7 @@ async function run() {
     fs.writeFileSync(
       prog1Path,
       [
-        'use context static-pyret',
+        'use static prelude',
         'import file("lib-a.arr") as A',
         'A.run-a(7)',
       ].join('\n'),
@@ -94,7 +94,7 @@ async function run() {
     fs.writeFileSync(
       prog2Path,
       [
-        'use context static-pyret',
+        'use static prelude',
         'import file("pad.arr") as P',
         'import file("lib-a.arr") as A',
         'A.run-a(P.pad-f2(4))',
@@ -163,7 +163,7 @@ async function run() {
     fs.writeFileSync(
       libBPath,
       [
-        'use context static-pyret',
+        'use static prelude',
         '',
         '',
         'provide: data TagBox, compute, make-counter end',
@@ -210,7 +210,7 @@ async function run() {
     fs.writeFileSync(
       libBPath,
       [
-        'use context static-pyret',
+        'use static prelude',
         'provide: data TagBox, compute, make-counter end',
         'import valueskeleton as VS',
         'data TagBox<A>:',
@@ -255,7 +255,7 @@ async function run() {
     const roDir = path.join(tmpRoot, 'ro-cache');
     const userWriteDir = path.join(tmpRoot, 'user-write-cache');
     SP.resetDefaultModuleSession();
-    SP.compileStatic('use context static-pyret\nimport image as I\nI.circle(5, "solid", "blue")\n', {
+    SP.compileStatic('use static prelude\nimport image as I\nI.circle(5, "solid", "blue")\n', {
       uri: path.join(projDir, 'warm.arr'),
       baseDir: projDir,
       compiledDir: roDir,
@@ -322,17 +322,19 @@ async function run() {
     fs.writeFileSync(
       hubPath,
       [
-        'use context starter2024',
-        'provide: *, module T, module L end',
+        'use static empty-context',
+        'import starter2024 as S',
         'import tables as T',
         'import lists as L',
+        'provide from S: list, string end',
+        'provide: module T, module L end',
       ].join('\n'),
       'utf8'
     );
     fs.writeFileSync(
       consumerPath,
       [
-        'use context file("ctor-hub.arr")',
+        'use static context file("ctor-hub.arr")',
         'words = [list: "a", "b", "c", "d", "e", "f"]',
         'tbl = [T.table-from-columns: {"word"; words}]',
         'msg = [string: "n=", tbl.length(), ":", tbl.row-n(0)["word"], ",", [L.list: 1, 2, 3, 4, 5, 6].length()]',

@@ -1,8 +1,11 @@
+use static empty-context
+
 provide from _Prel:
   * hiding (set),
   type *,
   data List,
-  data Option
+  data Option,
+  module *
 end
 provide from _Lists:
   * hiding (index, _raw-array-to-list-lit)

@@ -1,4 +1,6 @@
-provide from _Ess: * hiding (E), type *, data * end
+use static empty-context
+
+provide from _Ess: * hiding (E), type *, data *, module * end
 provide from _Tbls: *, type *, data * end
 provide from _Ch: *, type *, data * end
 provide from _Consts: * hiding (PI, E), type *, data * end

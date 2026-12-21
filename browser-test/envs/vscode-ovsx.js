@@ -46,7 +46,7 @@ const CAP_MB = parseInt(process.env.OVSX_CAP_MB || "15", 10);
 // is false so reset() runs the empty program once at load (a warm start).
 const COMPILER = process.env.PYRET_COMPILER || "pyret";
 const INITIAL_STATE = JSON.stringify({
-  editorContents: COMPILER === "static" ? "use context static-pyret\n\n" : "use context starter2024\n\n",
+  editorContents: COMPILER === "static" ? "use static starter2024\n\n" : "use context starter2024\n\n",
   definitionsAtLastRun: false,
   interactionsSinceLastRun: [],
   replContents: "",

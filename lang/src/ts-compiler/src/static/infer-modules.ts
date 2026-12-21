@@ -1253,77 +1253,22 @@ export function computeUserModuleExports(st: InferContext,
 }
 
 export function populateDefaultContextScope(st: InferContext, targetScope: ScopeEnv, useContextMod: A.ImportType | undefined, loc: Loc): string | undefined {
-  const defaultNamedMods = ['lists', 'option', 'either', 'arrays', 'sets', 'equality', 'error'];
   if (useContextMod === undefined) {
     if (st.opts?.noPrelude !== true) {
       const preludeMod = compileTroveModule(st, 'prelude', loc);
       mergeModuleIntoScope(st, preludeMod, targetScope);
-      for (const nm of defaultNamedMods) {
-        if (!targetScope.modules.has(nm)) {
-          targetScope.modules.set(nm, compileTroveModule(st, nm, loc));
-        }
-      }
+      return 'prelude';
     }
-    return 'static-pyret';
+    return 'global';
   }
-  if (A.isSConstImport(useContextMod)) {
-    const m = useContextMod.mod;
-    if (m === 'empty-context') {
-      return 'empty-context';
-    }
-    if (m === 'static-pyret') {
-      if (st.opts?.noPrelude !== true) {
-        const preludeMod = compileTroveModule(st, 'prelude', loc);
-        mergeModuleIntoScope(st, preludeMod, targetScope);
-        for (const nm of defaultNamedMods) {
-          if (!targetScope.modules.has(nm)) {
-            targetScope.modules.set(nm, compileTroveModule(st, nm, loc));
-          }
-        }
-      }
-      return 'static-pyret';
-    }
-    if (m === 'starter2024' || m === 'essentials2020' || m === 'essentials2021') {
-      const stMod = compileTroveModule(st, 'starter2024', loc);
-      mergeModuleIntoScope(st, stMod, targetScope);
-      if (m === 'essentials2020') {
-        targetScope.values.delete('PI');
-        targetScope.values.delete('E');
-      }
-      for (const nm of defaultNamedMods) {
-        if (!targetScope.modules.has(nm)) {
-          targetScope.modules.set(nm, compileTroveModule(st, nm, loc));
-        }
-      }
-      return 'starter2024';
-    }
-    if (isStaticTroveModule(m)) {
-      if (st.opts?.noPrelude !== true || m !== 'global') {
-        const trMod = compileTroveModule(st, m, loc);
-        mergeModuleIntoScope(st, trMod, targetScope);
-      }
-      if (m === 'essentials2024' || m === 'dcic2024') {
-        for (const nm of defaultNamedMods) {
-          if (!targetScope.modules.has(nm)) {
-            targetScope.modules.set(nm, compileTroveModule(st, nm, loc));
-          }
-        }
-      }
-      return m;
-    }
-  }
-  if (st.opts?.noPrelude !== true) {
-    const stMod = compileTroveModule(st, 'starter2024', loc);
-    mergeModuleIntoScope(st, stMod, targetScope);
-    for (const nm of defaultNamedMods) {
-      if (!targetScope.modules.has(nm)) {
-        targetScope.modules.set(nm, compileTroveModule(st, nm, loc));
-      }
-    }
+  if (A.isSConstImport(useContextMod) && useContextMod.mod === 'empty-context') {
+    return 'empty-context';
   }
   const { mod: ctxMod } = resolveAndCompileModule(st, useContextMod, loc);
   mergeModuleIntoScope(st, ctxMod, targetScope);
-  return 'starter2024';
+  return A.isSConstImport(useContextMod) && useContextMod.mod !== 'global'
+    ? useContextMod.mod
+    : 'custom-context';
 }
 
 export function tryWarmTrove(st: InferContext, nm: string, loc: Loc): void {
@@ -1574,7 +1519,7 @@ export function compileUserModule(st: InferContext,
     }
 
     const modProg = staticSurfaceParse(source, uri);
-    checkStaticModeGate(modProg, true, false);
+    checkStaticModeGate(modProg, true, true);
     if (!st.opts?.skipWellFormed) {
       enforceProgramWellFormed(modProg, st.opts?.allowShadow === true);
     }
@@ -2538,6 +2483,7 @@ export function compileTroveModule(st: InferContext, modName: string, errLoc: Lo
     }
 
     const modProg = getParsedTroveProgram(modName);
+    checkStaticModeGate(modProg, true, true);
     const modUseName =
       modProg._use && A.isSConstImport(modProg._use.mod) ? modProg._use.mod.mod : undefined;
     st.contextName = modUseName === 'empty-context' ? 'empty-context' : 'global';

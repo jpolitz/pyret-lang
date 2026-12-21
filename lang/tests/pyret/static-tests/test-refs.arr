@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 data Box<A>:
   | box(ref v :: A)
 end

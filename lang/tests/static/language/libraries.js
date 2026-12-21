@@ -34,7 +34,7 @@ const accepts = [
   [
     'load-table-custom-sanitizers',
     [
-      "use context static-pyret",
+      "use static prelude",
       "import data-source as DS",
       "src = {",
       "  load: lam(headers, _opts):",
@@ -59,7 +59,7 @@ const accepts = [
   [
     'arrays-sort-nums-rough-rat-and-bound',
     [
-      'use context starter2024',
+      'use static starter2024',
       'ra = [raw-array: ~3.5, 1/3, 2, ~-1.25]',
       '_ = raw-array-sort-nums(ra, true)',
       'a = [array: 9, 1/2, ~2.5, 1]',
@@ -73,7 +73,7 @@ const accepts = [
   [
     'arrays-build-invalid-len-raises',
     [
-      'use context starter2024',
+      'use static starter2024',
       'raw-array-build(lam(x :: Number) -> Number: x end, 4294967296)',
     ].join('\n'),
   ],
@@ -112,7 +112,7 @@ const accepts = [
   [
     'list-get-set-oob-and-template-dots-messages',
     [
-      'use context starter2024',
+      'use static starter2024',
       'fun todo-fn(n :: Number) -> Number:',
       '  ...',
       'end',
@@ -130,19 +130,19 @@ const accepts = [
 const rejects = [
   [
     'arrays-raw-sort-nums-non-num',
-    'use context starter2024\nraw-array-sort-nums([raw-array: "b", "a"], true)',
+    'use static starter2024\nraw-array-sort-nums([raw-array: "b", "a"], true)',
   ],
   [
     'arrays-array-sort-nums-non-num',
-    'use context starter2024\narray-sort-nums([array: "b", "a"], true)',
+    'use static starter2024\narray-sort-nums([array: "b", "a"], true)',
   ],
   [
     'arrays-method-sort-nums-non-num',
-    'use context starter2024\n[array: "b", "a"].sort-nums(true)',
+    'use static starter2024\n[array: "b", "a"].sort-nums(true)',
   ],
   [
     'arrays-user-shadowed-data-array-no-sort-nums',
-    'use context starter2024\ndata Array<A>:\n  | my-arr(x :: A)\nend\nmy-arr(1).sort-nums(true)',
+    'use static starter2024\ndata Array<A>:\n  | my-arr(x :: A)\nend\nmy-arr(1).sort-nums(true)',
   ],
   [
     'image-color-rejects-non-color-non-string',
@@ -150,7 +150,7 @@ const rejects = [
   ],
   [
     'starter2024-image-color-rejects-boolean',
-    'use context starter2024\nrectangle(20, 30, "outline", true)',
+    'use static starter2024\nrectangle(20, 30, "outline", true)',
   ],
   [
     'reactor-on-tick-state-mismatch',

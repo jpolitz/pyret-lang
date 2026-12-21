@@ -62,7 +62,7 @@ async function setDefinitionsRunAndWait(page, code, options) {
 // deterministically (rather than padding timeouts or retrying).
 async function warmUp(page) {
   const warmCode = process.env.PYRET_COMPILER === "static"
-    ? "use context static-pyret\ncheck:\n  1 is 1\nend"
+    ? "use static starter2024\ncheck:\n  1 is 1\nend"
     : "check:\n  1 is 1\nend";
   await setDefinitionsConfirmed(page, warmCode);
   await page.eval("window.PA.clearOutput()");

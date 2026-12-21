@@ -1,4 +1,4 @@
-use context essentials2020
+use static essentials2020
 import charts as VC
 import color as C
 import image-typed as I

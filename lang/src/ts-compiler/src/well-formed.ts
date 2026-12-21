@@ -431,6 +431,7 @@ function isUnderscore(e: A.Expr): boolean {
 }
 
 let parentBlockLoc: Loc | undefined = undefined;
+let allowStaticUseHeader = false;
 
 class WellFormedVisitor extends DefaultIterVisitor {
   public override option<T extends { visit(v: any): any }>(x: T | undefined): boolean {
@@ -440,6 +441,13 @@ class WellFormedVisitor extends DefaultIterVisitor {
     return raise('Impossible');
   }
   sUse(node: A.SUse): boolean {
+    if (node.n.toname() === 'static') {
+      if (!allowStaticUseHeader) {
+        wfError([new ED.Text("Static Pyret header ('use static ...') requires Static Pyret mode (--static / -static / static-pyret)")], node.l);
+        return false;
+      }
+      return true;
+    }
     if (!(node.n.toname() === 'context')) {
       wfError([ED.text('The only supported type of '), ED.code(ED.text('use')), ED.text(' is '), ED.code(ED.text('context')), ED.text(', but this program used '), ED.code(ED.text(node.n.toname()))], field(node.n, 'l'));
       return false;
@@ -1466,9 +1474,7 @@ export function checkWellFormed(
   errors = [];
   inCheckBlock = false;
   allowShadowBindings = allowShadow;
-  if (!allowStaticContext && ast._use && A.isSConstImport(ast._use.mod) && ast._use.mod.mod === 'static-pyret') {
-    wfError([new ED.Text("Context 'static-pyret' requires Static Pyret mode (--static / -static)")], ast._use.l);
-  }
+  allowStaticUseHeader = allowStaticContext;
   const ans = (ast.visit(topLevelVisitor) && (errors.length === 0))
     ? C.ok(ast)
     : C.err(errors.slice());
@@ -1476,5 +1482,6 @@ export function checkWellFormed(
   errors = [];
   inCheckBlock = false;
   allowShadowBindings = false;
+  allowStaticUseHeader = false;
   return ans;
 }

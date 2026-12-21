@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import s-exp as S
 
 p = S.read-s-exp

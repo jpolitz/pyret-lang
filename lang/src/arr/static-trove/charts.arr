@@ -1,3 +1,5 @@
+use static global
+
 provide:
   * hiding (_sp-chart-preview-DataSeries),
   type *,

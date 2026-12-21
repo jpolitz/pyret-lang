@@ -194,7 +194,7 @@ export async function main(args: string[]): Promise<number> {
         });
       }
       if (fs.existsSync(targetFile) && hasStaticUseHeaderInSource(fs.readFileSync(targetFile, 'utf8'), targetFile)) {
-        throw new StaticCompileError('mode-mismatch', "Module specifies 'static-pyret', which requires the -static (--static) compiler flag");
+        throw new StaticCompileError('mode-mismatch', "Module specifies 'use static ...', which requires Static Pyret mode (-static / --static / static-pyret)");
       }
       const result = await CLI.run(targetFile, {
         ...CS.defaultCompileOptions,
@@ -217,7 +217,7 @@ export async function main(args: string[]): Promise<number> {
         return successCode;
       }
       if (fs.existsSync(targetFile) && hasStaticUseHeaderInSource(fs.readFileSync(targetFile, 'utf8'), targetFile)) {
-        throw new StaticCompileError('mode-mismatch', "Module specifies 'static-pyret', which requires the -static (--static) compiler flag");
+        throw new StaticCompileError('mode-mismatch', "Module specifies 'use static ...', which requires Static Pyret mode (-static / --static / static-pyret)");
       }
       const compileOpts = CS.makeDefaultCompileOptions(thisPyretDir);
       await CLI.buildRunnableStandalone(
@@ -269,7 +269,7 @@ export async function main(args: string[]): Promise<number> {
         return await compileStaticCheckOnly(targetFile, print, printError, staticCliBase);
       }
       if (fs.existsSync(targetFile) && hasStaticUseHeaderInSource(fs.readFileSync(targetFile, 'utf8'), targetFile)) {
-        throw new StaticCompileError('mode-mismatch', "Module specifies 'static-pyret', which requires the -static (--static) compiler flag");
+        throw new StaticCompileError('mode-mismatch', "Module specifies 'use static ...', which requires Static Pyret mode (-static / --static / static-pyret)");
       }
       const result = await CLI.compile(targetFile, {
         ...CS.defaultCompileOptions,

@@ -1,3 +1,5 @@
+use static empty-context
+
 provide from _Glob: *, type * end
 provide from _Opt: *, type *, data * end
 provide from _Lists:
@@ -44,14 +46,24 @@ provide from _Arrs: *, type *, data * end
 provide:
   *,
   type *,
-  data *
+  data *,
+  module _Lists as lists,
+  module _Opt as option,
+  module _Eith as either,
+  module _Arrs as arrays,
+  module _Sets as sets,
+  module _EQ as equality,
+  module _Err as error
 end
 
 import global as _Glob
 import option as _Opt
+import either as _Eith
 import lists as _Lists
 import arrays as _Arrs
 import sets as _Sets
+import equality as _EQ
+import error as _Err
 import constants as _Consts
 
 PI = _Consts.PI

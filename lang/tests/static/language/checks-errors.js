@@ -58,7 +58,7 @@ const accepts = [
   [
     'starter2024-context-and-template-dots',
     [
-      'use context starter2024',
+      'use static starter2024',
       'fun unfinished-model(x :: Number) -> Number:',
       '  (... * x) + ...',
       'end',

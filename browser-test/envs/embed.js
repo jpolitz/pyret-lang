@@ -40,7 +40,7 @@ async function setup() {
     );
 
     // Initialize the controlled editor with a runnable starter context.
-    const initCtx = COMPILER === "static" ? "use context static-pyret\n\n" : "use context starter2024\n\n";
+    const initCtx = COMPILER === "static" ? "use static starter2024\n\n" : "use context starter2024\n\n";
     await page.evaluate((ctx) =>
       window.embedAPI.sendReset({
         definitionsAtLastRun: false,

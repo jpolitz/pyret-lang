@@ -138,7 +138,7 @@ export function makeEmbedConfig(config : EmbedConfig) : Promise<API> {
       state = {
         definitionsAtLastRun: false,
         interactionsSinceLastRun: [],
-        editorContents: mergedConfig.compiler === "static" ? "use context static-pyret" : "use context starter2024",
+        editorContents: mergedConfig.compiler === "static" ? "use static starter2024" : "use context starter2024",
         replContents: ""
       };
     }

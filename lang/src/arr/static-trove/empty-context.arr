@@ -1,3 +1,3 @@
-use context empty-context
+use static empty-context
 
 nothing

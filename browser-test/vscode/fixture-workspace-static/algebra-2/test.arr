@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 
 check:
   1 is 1

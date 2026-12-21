@@ -163,7 +163,7 @@ function generateRandomProgram(seed) {
   const expr1 = genNumExpr(rng, 3, env);
   const expr2 = genNumExpr(rng, 3, env);
   return [
-    'use context static-pyret',
+    'use static prelude',
     'include builtin-prims',
     'data PBox:',
     '  | p_empty',
@@ -309,7 +309,7 @@ async function main() {
   ];
 
   const stressOneSrc = [
-    'use context starter2024',
+    'use static starter2024',
     'include tables',
     'import arrays as A',
     'import string-dict as SD',
@@ -359,7 +359,7 @@ async function main() {
   }
 
   const stressTwoSrc = [
-    'use context static-pyret',
+    'use static prelude',
     'include builtin-prims',
     'var lazy_h = 0',
     'fun mk_h() block:',
@@ -405,7 +405,7 @@ async function main() {
   }
 
   const stressThreeSrc = [
-    'use context static-pyret',
+    'use static prelude',
     'data Expr4:',
     '  | e4_lit(n :: Number)',
     '  | e4_add(l :: Expr4, r :: Expr4)',

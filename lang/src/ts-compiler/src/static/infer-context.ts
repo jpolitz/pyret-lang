@@ -32,14 +32,13 @@ import {
   createDiskModuleStore,
   ensureModuleSymbolsAndHash,
 } from './module-store';
-import { getStaticTroveSource, isStaticTroveModule } from './stdlib';
+import { getStaticTroveSource } from './stdlib';
 
 export class InferContext {
   readonly program: A.Program;
   readonly opts: InferOptions | undefined;
   readonly session: StaticModuleSession;
   contextName: string | undefined;
-  customContextImport: A.ImportType | undefined;
   readonly allUVars: UVarNode[];
   readonly allKUVars: KUVarNode[];
   readonly allRUVars: RUVarNode[];
@@ -126,37 +125,6 @@ export class InferContext {
       }
     }
     this.contextName = this.opts?.replTurn?.priorScope?.contextName;
-    this.customContextImport = undefined;
-    if (this.program._use !== undefined) {
-      const u = this.program._use;
-      const kind = u.n.toname();
-      if ((kind === 'context' || kind === 'language') && A.isSConstImport(u.mod)) {
-        const modName = u.mod.mod;
-        if (kind === 'language' && modName === 'static-pyret') {
-          this.contextName = 'static-pyret';
-        } else if (
-          kind === 'context' &&
-          (modName === 'static-pyret' ||
-            modName === 'essentials2020' ||
-            modName === 'essentials2021' ||
-            modName === 'starter2024' ||
-            modName === 'global' ||
-            modName === 'empty-context')
-        ) {
-          this.contextName = modName === 'essentials2020' || modName === 'essentials2021' ? 'starter2024' : modName;
-        } else if (kind === 'context' && isStaticTroveModule(modName)) {
-          this.contextName = modName;
-          this.customContextImport = u.mod;
-        } else {
-          throw new StaticCompileError('mode-mismatch', `Unsupported use ${kind} '${modName}' in Static Pyret`, u.l);
-        }
-      } else if (kind === 'context' && A.isSSpecialImport(u.mod)) {
-        this.contextName = 'starter2024';
-        this.customContextImport = u.mod;
-      } else {
-        throw new StaticCompileError('mode-mismatch', 'Unsupported use header in Static Pyret', u.l);
-      }
-    }
     for (let i = 0; i < this.session.modules.length; i++) {
       const cm = this.session.modules[i];
       if (cm.key.startsWith('trove:')) {

@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import file("provide-modules.arr") as PM
 include from PM:
   sd, msd,

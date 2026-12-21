@@ -1,4 +1,4 @@
-use context essentials2020
+use static essentials2020
 
 check:
   map satisfies is-function

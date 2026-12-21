@@ -1,3 +1,5 @@
+use static global
+
 provide from _RE:
   * hiding (custom-event),
   type *,

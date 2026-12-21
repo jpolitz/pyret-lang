@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import file("provide-as-simple.arr") as P
 
 include from P: y end

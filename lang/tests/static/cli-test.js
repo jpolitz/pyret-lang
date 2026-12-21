@@ -15,7 +15,7 @@ runMain(async () => {
     const outFile = path.join(tmpDir, 'prog.jarr');
     fs.writeFileSync(
       arrFile,
-      'use context static-pyret\nfun fib(n :: Number) -> Number:\n  if n <= 1: n else: fib(n - 1) + fib(n - 2) end\nend\nprint(fib(10))\n',
+      'use static prelude\nfun fib(n :: Number) -> Number:\n  if n <= 1: n else: fib(n - 1) + fib(n - 2) end\nend\nprint(fib(10))\n',
       'utf8'
     );
     const runOut = cp.execFileSync(process.execPath, [PYRET_CLI, '-static', '--run', arrFile], { encoding: 'utf8' });
@@ -40,6 +40,7 @@ runMain(async () => {
     fs.writeFileSync(
       libFile,
       [
+        'use static prelude',
         'provide: triple end',
         'fun triple(n :: Number) -> Number: n * 3 end',
         'check "helper-chk":',
@@ -53,6 +54,7 @@ runMain(async () => {
     fs.writeFileSync(
       mainFile,
       [
+        'use static context prelude',
         'import file("helper.arr") as H',
         'import system as SYS',
         'check "main-chk":',
@@ -94,14 +96,34 @@ runMain(async () => {
     assert.equal(resVerifyAll.stdout, '');
 
     const badFile = path.join(projDir, 'bad.arr');
-    fs.writeFileSync(badFile, 'x :: Number = "not-a-number"\n', 'utf8');
+    fs.writeFileSync(badFile, 'use static prelude\nx :: Number = "not-a-number"\n', 'utf8');
     const resBad = cp.spawnSync(
       process.execPath,
       [STATIC_PYRET_BIN, '--compiled-read-only-dir', roTroveDir, '-c', 'bad.arr'],
       { cwd: projDir, encoding: 'utf8' }
     );
     assert.equal(resBad.status, 1);
-    assert.match(resBad.stderr, /bad\.arr:1:/);
+    assert.match(resBad.stderr, /bad\.arr:2:/);
+
+    const unmarkedFile = path.join(projDir, 'unmarked.arr');
+    fs.writeFileSync(unmarkedFile, 'x = 1 + 2\n', 'utf8');
+    const resUnmarked = cp.spawnSync(
+      process.execPath,
+      [STATIC_PYRET_BIN, '--compiled-read-only-dir', roTroveDir, '-c', 'unmarked.arr'],
+      { cwd: projDir, encoding: 'utf8' }
+    );
+    assert.equal(resUnmarked.status, 1);
+    assert.match(resUnmarked.stderr, /use static/);
+
+    const oldCtxFile = path.join(projDir, 'old-ctx.arr');
+    fs.writeFileSync(oldCtxFile, 'use context starter2024\nx = 1 + 2\n', 'utf8');
+    const resOldCtx = cp.spawnSync(
+      process.execPath,
+      [STATIC_PYRET_BIN, '--compiled-read-only-dir', roTroveDir, '-c', 'old-ctx.arr'],
+      { cwd: projDir, encoding: 'utf8' }
+    );
+    assert.equal(resOldCtx.status, 1);
+    assert.match(resOldCtx.stderr, /use static/);
 
     const builtOut = path.join(projDir, 'built.jarr');
     const resBuildOut = cp.spawnSync(
@@ -118,7 +140,7 @@ runMain(async () => {
     fs.writeFileSync(
       path.join(projDir, 'sectioned.arr'),
       [
-        'use context starter2024',
+        'use static context starter2024',
         'k = 19',
         '@section: ""',
         'm = k + 23',

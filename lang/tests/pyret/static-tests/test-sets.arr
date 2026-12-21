@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import pick as P
 
 check "regression for small constructors":

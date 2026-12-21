@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import either as E
 import equality as EQ
 import valueskeleton as VS

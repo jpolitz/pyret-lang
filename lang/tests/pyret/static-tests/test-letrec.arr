@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import either as Eth
 import error as E
 

@@ -5236,7 +5236,7 @@ function bootStaticPyretCPO(deps) {
 
   initBundledLeanWasm().then(() => {
     try {
-      staticPyret.compileStatic('use context starter2024\n0', {
+      staticPyret.compileStatic('use static starter2024\n0', {
         uri: '__warmup__',
         baseDir: '.',
         urlFileMode: window.URL_FILE_MODE || 'all-remote',

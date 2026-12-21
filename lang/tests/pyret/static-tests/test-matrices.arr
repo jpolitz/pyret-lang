@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import matrices as M
 include from M:
   matrix,

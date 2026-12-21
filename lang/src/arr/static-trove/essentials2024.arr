@@ -1,4 +1,6 @@
-provide from _Prel: * hiding (PI), type *, data * end
+use static empty-context
+
+provide from _Prel: * hiding (PI), type *, data *, module * end
 provide from _Lists: * hiding (set, index, _raw-array-to-list-lit) end
 provide from _Img: * hiding (translate), type *, data * end
 provide from _Consts: * hiding (PI), type *, data * end

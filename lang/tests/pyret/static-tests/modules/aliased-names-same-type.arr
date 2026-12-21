@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 provide:
   d, is-d,
   type D as Q, type N

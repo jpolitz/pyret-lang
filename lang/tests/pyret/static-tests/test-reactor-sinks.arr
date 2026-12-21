@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import js-file("./test-event-source") as ES
 import reactors as R
 

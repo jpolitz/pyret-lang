@@ -7,7 +7,7 @@ async function testOutputEventOrderAndCheckSummary() {
   await SP.initLeanWasm();
 
   const src = [
-    'use context static-pyret',
+    'use static prelude',
     'include image',
     'include chart',
     'data Pt2D:',
@@ -87,7 +87,7 @@ async function testOutputEventOrderAndCheckSummary() {
 
 async function runRuntimeTraceAndTopOutputsTests() {
   const divSrc = [
-    'use context starter2024',
+    'use static starter2024',
     'fun inner-div(a :: Number, b :: Number) -> Number:',
     '  a / b',
     'end',
@@ -110,7 +110,7 @@ async function runRuntimeTraceAndTopOutputsTests() {
   assert.ok(Array.isArray(rtErr.pyretStack) && rtErr.pyretStack.length >= 1, `Expected non-empty pyretStack, got ${fmt(rtErr.pyretStack)}`);
 
   const reprSrc = [
-    'use context starter2024',
+    'use static starter2024',
     'import matrices as M',
     'fun my-double(x :: Number) -> Number: x * 2 end',
     'mat = [M.matrix(2, 2): 1, 2, 3, 4]',
@@ -128,7 +128,7 @@ async function runRuntimeTraceAndTopOutputsTests() {
   );
 
   const topSrc = [
-    'use context starter2024',
+    'use static starter2024',
     '10 + 5',
     'circle(12, "solid", "blue")',
     'examples:',
@@ -146,7 +146,7 @@ async function runRuntimeTraceAndTopOutputsTests() {
 
 async function testOutputSkeletonSideEffectCapture() {
   const treeSrc = [
-    'use context starter2024',
+    'use static starter2024',
     'include image',
     'import valueskeleton as VS',
     'data MiniTree:',

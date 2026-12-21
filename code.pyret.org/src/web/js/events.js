@@ -326,7 +326,7 @@ function makeEvents(config) {
   }
 
   const defaultCtxLine = (typeof window !== "undefined" && window.CPO_COMPILER === "static")
-    ? "use context static-pyret\n\n"
+    ? "use static starter2024\n\n"
     : "use context starter2024\n\n";
   const initialState = {
     editorContents: defaultCtxLine,

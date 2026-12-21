@@ -1,4 +1,4 @@
-use context starter2024
+use static starter2024
 include tables
 include statistics
 

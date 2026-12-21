@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import file("alias-x.arr") as A
 import file("provide-provide-x.arr") as PPX
 

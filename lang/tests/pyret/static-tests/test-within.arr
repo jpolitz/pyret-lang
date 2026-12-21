@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 check "num-within-abs":
    1  is%(num-within-abs(0.1))       1
    1  is%(num-within-abs(0.1))      ~1

@@ -1,4 +1,4 @@
-use context url-file("https://raw.githubusercontent.com/bootstrapworld/starter-files/main/libraries", "core.arr")
+use static url-file("https://raw.githubusercontent.com/bootstrapworld/starter-files/main/libraries", "core.arr")
 
 provide *
 

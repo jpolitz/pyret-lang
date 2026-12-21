@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import file("exporter.arr") as E
 import x, f from file("exporter.arr")
 import error as Err

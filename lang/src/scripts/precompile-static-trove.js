@@ -36,10 +36,12 @@ async function main() {
     .map((nm, idx) => `import ${nm} as _M${idx}`);
 
   const workloads = [
-    ['use context static-pyret', ...importLines, '0'].join('\n'),
-    'use context starter2024\n0\n',
-    'use context dcic2024\n0\n',
-    'use context essentials2024\n0\n',
+    ['use static prelude', ...importLines, '0'].join('\n'),
+    'use static starter2024\n0\n',
+    'use static essentials2020\n0\n',
+    'use static essentials2021\n0\n',
+    'use static dcic2024\n0\n',
+    'use static essentials2024\n0\n',
   ];
 
   for (const noGas of [true, false]) {

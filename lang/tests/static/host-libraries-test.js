@@ -228,7 +228,7 @@ async function runHostIoTests(wasm, baseDir) {
     );
 
     const noSideChannelSrc = [
-      'use context starter2024',
+      'use static starter2024',
       'import either as E',
       'data FakeBox: | fake-box(ref val :: Number) end',
       'fb = fake-box(10)',
@@ -260,7 +260,7 @@ async function runHostIoTests(wasm, baseDir) {
 
 async function runUnmodeledHostChartBoundaryTests() {
   const preBoundaryValidationSrc = [
-    'use context starter2024',
+    'use static starter2024',
     'include charts',
     'from-list.bar-chart([list: "a", "b"], [list: 1])',
   ].join('\n');
@@ -277,7 +277,7 @@ async function runUnmodeledHostChartBoundaryTests() {
   SP.assertCorrespondenceOutcomes(preWasm.outcome, preJs.outcome, 'chart-pre-boundary');
 
   const specBoundarySrc = [
-    'use context starter2024',
+    'use static starter2024',
     'include charts',
     'spec = render-chart(from-list.bar-chart([list: "Ada", "Grace"], [list: 3, 5])).width(240).height(180).get-spec()',
     'string-contains(spec, "https://vega.github.io/schema/vega/v6.json")',
@@ -303,7 +303,7 @@ async function runUnmodeledHostChartBoundaryTests() {
   );
 
   const tryCatchEscapeSrc = [
-    'use context static-pyret',
+    'use static prelude',
     'include builtin-prims',
     'include image',
     'include charts',
@@ -344,7 +344,7 @@ async function runUnmodeledHostChartBoundaryTests() {
 
 async function runImageTextSheetsDcicAndReactorTests() {
   const textRasterSrc = [
-    'use context essentials2024',
+    'use static essentials2024',
     'include either',
     't1 = text("WWW", 36, tan)',
     't2 = text("iii", 36, tan)',
@@ -373,7 +373,7 @@ async function runImageTextSheetsDcicAndReactorTests() {
   assert.equal(SP.outcomesMatch(textJsSync.outcome, textJsAsync.outcome), true);
 
   const sheetsDcicSrc = [
-    'use context dcic2024',
+    'use static dcic2024',
     'include gdrive-sheets',
     'import data-source as DS',
     'ss = load-spreadsheet("https://docs.google.com/spreadsheets/d/HERMETIC_SHEET_99/edit#gid=0")',
@@ -430,7 +430,7 @@ async function runImageTextSheetsDcicAndReactorTests() {
     () =>
       SP.compileStatic(
         [
-          'use context dcic2024',
+          'use static dcic2024',
           't = table: name :: String, age :: Number row: "Rex", 4 end',
           'scatter-plot(t, "name", "age")',
         ].join('\n'),
@@ -440,7 +440,7 @@ async function runImageTextSheetsDcicAndReactorTests() {
   );
 
   const worldSrc = [
-    'use context starter2024',
+    'use static starter2024',
     'include world',
     'big-bang(',
     '  10,',
@@ -483,7 +483,7 @@ async function runImageTextSheetsDcicAndReactorTests() {
   ];
   for (const rel of goodReactorTypeTests) {
     const full = path.join(LANG_DIR, rel);
-    const src = 'use context static-pyret\n' + fs.readFileSync(full, 'utf8');
+    const src = 'use static prelude\n' + fs.readFileSync(full, 'utf8');
     const c = SP.compileStatic(src, { uri: full });
     assert.equal(SP.checkProgramWasm(c.ir).ok, true, rel);
     assert.equal(SP.checkProgramCli(c.ir).ok, true, rel);
@@ -491,12 +491,12 @@ async function runImageTextSheetsDcicAndReactorTests() {
   const badReactorDir = path.join(LANG_DIR, 'tests/type-check/bad');
   for (const fn of fs.readdirSync(badReactorDir).filter((n) => n.startsWith('bad-reactor-')).sort()) {
     const full = path.join(badReactorDir, fn);
-    const src = 'use context static-pyret\n' + fs.readFileSync(full, 'utf8');
+    const src = 'use static prelude\n' + fs.readFileSync(full, 'utf8');
     assert.throws(() => SP.compileStatic(src, { uri: full }), /.+/, `Expected static rejection on ${fn}`);
   }
 
   const liveCustomEventsSrc = [
-    'use context static-pyret',
+    'use static prelude',
     'import reactors as R',
     'r = reactor:',
     '  init: 0,',
@@ -546,7 +546,7 @@ async function runImageTextSheetsDcicAndReactorTests() {
   assert.throws(
     () =>
       SP.compileStatic(
-        'use context static-pyret\nimport js-file("reactor-lib") as RL\nRL.unsafe-host-cast(42)\n',
+        'use static prelude\nimport js-file("reactor-lib") as RL\nRL.unsafe-host-cast(42)\n',
         { uri: 'no-unsafe-cast.arr' }
       ),
     /unsafe-host-cast/
@@ -575,7 +575,7 @@ async function runImageTextSheetsDcicAndReactorTests() {
       ].join('\n')
     );
     const badSrcArr = [
-      'use context static-pyret',
+      'use static prelude',
       'import reactors as R',
       'import js-file("bad-src") as B',
       'r = reactor:',

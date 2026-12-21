@@ -21,7 +21,7 @@ module.exports = function registerStaticPyret(getSession) {
   test("typechecks and runs inference, tables, row polymorphism, and slush buckets", { timeout: 60000 }, async () => {
     const page = getSession().page;
     const prog = [
-      "use context static-pyret",
+      "use static prelude",
       "include tables",
       "fun add-senior<R>(t :: Table<{ age :: Number | R }>) -> Table<{ age :: Number, senior :: Boolean | R }>:",
       "  extend t using age:",
@@ -53,7 +53,7 @@ module.exports = function registerStaticPyret(getSession) {
   test("rejects ill-typed programs with static compile error", { timeout: 60000 }, async () => {
     const page = getSession().page;
     const badProg = [
-      "use context static-pyret",
+      "use static prelude",
       "t = table: name, age",
       "  row: 'Ada', 36",
       "end",
@@ -61,7 +61,7 @@ module.exports = function registerStaticPyret(getSession) {
     ].join("\n");
     await testErrorRendersString(page, badProg, "missing_col");
     const badKeyAliasProg = [
-      "use context static-pyret",
+      "use static prelude",
       "include tables",
       "fun coerce<C1, C2, R>(t :: Table<{ [C1] :: String, [C2] :: Number | R }>, c1 :: C1, c2 :: C2) -> Number:",
       "  t.column(c2).first",
@@ -74,7 +74,7 @@ module.exports = function registerStaticPyret(getSession) {
   test("runs deep heap-allocated recursion beyond JS call stack", { timeout: 60000 }, async () => {
     const page = getSession().page;
     const deepProg = [
-      "use context static-pyret",
+      "use static prelude",
       "fun deep(n :: Number) -> Number:",
       "  if n <= 0: 0",
       "  else: 1 + deep(n - 1)",
@@ -90,7 +90,7 @@ module.exports = function registerStaticPyret(getSession) {
   test("stop button interrupts non-terminating loop cleanly", { timeout: 60000 }, async () => {
     const page = getSession().page;
     const infProg = [
-      "use context static-pyret",
+      "use static prelude",
       "fun spin(n :: Number) -> Number:",
       "  spin(n + 1)",
       "end",
@@ -110,7 +110,7 @@ module.exports = function registerStaticPyret(getSession) {
     const page = getSession().page;
     const svgDataUrl = "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><circle cx="20" cy="15" r="10" fill="red"/></svg>');
     const mediaProg = [
-      "use context static-pyret",
+      "use static prelude",
       "include image",
       "include charts",
       "include reactors",
@@ -137,7 +137,7 @@ module.exports = function registerStaticPyret(getSession) {
   test("compiles SCC recursion, ADTs, mutable refs, SQL tables, and B2T2 schemas in-browser and verifies Lean 4 type soundness", { timeout: 180000 }, async () => {
     const page = getSession().page;
     const soundnessProg = [
-      "use context static-pyret",
+      "use static prelude",
       "include either",
       "include tables",
       "data Shape:",
@@ -188,7 +188,7 @@ module.exports = function registerStaticPyret(getSession) {
 
     const wasmRejectedTamper = await page.eval(`(function() {
       const sp = window.StaticPyretBundle.staticPyret;
-      const meta = sp.elaborateSourceWithMeta("use context static-pyret\\nvar x = 'hi'\\nx := 'bye'\\nx\\n");
+      const meta = sp.elaborateSourceWithMeta("use static prelude\\nvar x = 'hi'\\nx := 'bye'\\nx\\n");
       const validChk = sp.checkProgramWasm(meta.program);
       if (!validChk.ok) {
         return { rejected: false, error: "valid program failed: " + validChk.error };
@@ -204,7 +204,7 @@ module.exports = function registerStaticPyret(getSession) {
   test("measures Canvas 2D text metrics and compares rasterized images", { timeout: 60000 }, async () => {
     const page = getSession().page;
     const textProg = [
-      "use context essentials2024",
+      "use static essentials2024",
       "include either",
       "w-wide = image-width(text('WWW', 36, tan))",
       "w-narrow = image-width(text('iii', 36, tan))",
@@ -267,7 +267,7 @@ module.exports = function registerStaticPyret(getSession) {
     try {
       const sheetBase = `http://127.0.0.1:${port}/mock-sheet`;
       const dcicProg = [
-        "use context dcic2024",
+        "use static dcic2024",
         "include gdrive-sheets",
         "import data-source as DS",
         `ss = load-spreadsheet(${JSON.stringify(sheetBase)})`,
@@ -307,7 +307,7 @@ module.exports = function registerStaticPyret(getSession) {
   test("runs reactor without to-draw and suppresses modal replay on subsequent REPL evaluation", { timeout: 60000 }, async () => {
     const page = getSession().page;
     const rawReactorProg = [
-      "use context starter2024",
+      "use static starter2024",
       "include reactors",
       "r = reactor:",
       "  init: { ticks: 0, label: 'go' },",
@@ -384,7 +384,7 @@ module.exports = function registerStaticPyret(getSession) {
     const port = mockServer.address().port;
     try {
       const prog = [
-        "use context static-pyret",
+        "use static prelude",
         `import url("http://127.0.0.1:${port}/ffi-test/wrapper.arr") as W`,
         "check 'browser-js-ffi':",
         "  W.make-and-sum([list: 1, 2, 3, 4]) is 100",
@@ -399,7 +399,7 @@ module.exports = function registerStaticPyret(getSession) {
   test("remaps REPL runtime evaluation trace frames back to definitions and 1-based interactions lines", { timeout: 60000 }, async () => {
     const page = getSession().page;
     const defsProg = [
-      "use context static-pyret",
+      "use static prelude",
       "include image",
       "",
       "fun draw(pos):",
@@ -448,7 +448,7 @@ module.exports = function registerStaticPyret(getSession) {
   test("renders Roughnum scatter/function plots to Image and steers on-raw-key reactor with ArrowLeft/ArrowRight", { timeout: 60000 }, async () => {
     const page = getSession().page;
     const prog = [
-      "use context starter2024",
+      "use static starter2024",
       "include chart",
       "include image",
       "include reactors",

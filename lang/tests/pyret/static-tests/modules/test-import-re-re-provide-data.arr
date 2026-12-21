@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 include file("./re-re-provide-data.arr")
 
 cases(BT) mt:

@@ -909,7 +909,7 @@ function collectTracePlan(prog, src, skipChecks, shallowRepeatable = false) {
 }
 
 function renderWrappedSource(src, sites, bodyInsertPos, useBox = false) {
-  const isEmptyContext = /^\s*use\s+context\s+empty-context\b/m.test(src);
+  const isEmptyContext = /^\s*use\s+(?:static(?:\s+context)?|context)\s+empty-context\b/m.test(src);
   const needBox = isEmptyContext || useBox;
   const dedupBySpan = new Map();
   for (const s of sites) {
@@ -980,7 +980,10 @@ function decodeTraceFromRawBox(rawValue) {
 }
 
 function eraseSingletonStrWrappersForDynamic(instrumentedSrc) {
-  return instrumentedSrc.replace(/ :: "(?:[^"\\]|\\.)*"(?=\s*=)/g, '');
+  return instrumentedSrc
+    .replace(/^\s*use\s+static(?:\s+context)?\s+prelude\b[^\r\n]*\r?\n/, '')
+    .replace(/^(\s*)use\s+static(?:\s+context)?\s+/m, '$1use context ')
+    .replace(/ :: "(?:[^"\\]|\\.)*"(?=\s*=)/g, '');
 }
 
 function runDynamicTrace(instrumentedSrc, tmpDir) {
@@ -1066,7 +1069,7 @@ async function runEffectTraceOnProgram(name, src, opts = {}, diffTmpDir = null) 
   } catch (_e) {
     return { skipped: true, reason: 'baseline-compile-failed', findings: [] };
   }
-  const isEmptyContext = /^\s*use\s+context\s+empty-context\b/m.test(src);
+  const isEmptyContext = /^\s*use\s+(?:static(?:\s+context)?|context)\s+empty-context\b/m.test(src);
   const baseEval = await SP.evalStaticProgramAsync(baseCompiled.ir, { noGas: true }, baseCompiled.js);
   if (!baseEval.outcome || (isEmptyContext && baseEval.outcome.status !== 'val')) {
     return { skipped: true, reason: 'baseline-non-val', findings: [] };

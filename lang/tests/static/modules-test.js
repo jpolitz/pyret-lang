@@ -12,7 +12,7 @@ function buildMultiModuleWorkloads() {
       name: 'diamond-shared-val-and-ref',
       files: {
         'base.arr': [
-          'use context static-pyret',
+          'use static prelude',
           'provide: bump, read-count, init-stamp end',
           'var counter :: Number = 10',
           'fun bump(delta :: Number) -> Number:',
@@ -27,7 +27,7 @@ function buildMultiModuleWorkloads() {
           'init-stamp = bump(5)',
         ].join('\n'),
         'left.arr': [
-          'use context static-pyret',
+          'use static prelude',
           'provide: left-step end',
           'import file("base.arr") as B',
           'left-init = B.bump(2)',
@@ -36,7 +36,7 @@ function buildMultiModuleWorkloads() {
           'end',
         ].join('\n'),
         'right.arr': [
-          'use context static-pyret',
+          'use static prelude',
           'provide: right-step end',
           'import file("base.arr") as B',
           'right-init = B.bump(3)',
@@ -46,7 +46,7 @@ function buildMultiModuleWorkloads() {
         ].join('\n'),
       },
       main: [
-        'use context static-pyret',
+        'use static prelude',
         'import file("base.arr") as B',
         'import file("left.arr") as L',
         'import file("right.arr") as R',
@@ -61,7 +61,7 @@ function buildMultiModuleWorkloads() {
       name: 'cross-module-poly-adt-hooks-and-checks',
       files: {
         'poly-box.arr': [
-          'use context static-pyret',
+          'use static prelude',
           'provide *',
           'provide-types *',
           'data TagBox<A>:',
@@ -78,7 +78,7 @@ function buildMultiModuleWorkloads() {
         ].join('\n'),
       },
       main: [
-        'use context static-pyret',
+        'use static prelude',
         'import file("poly-box.arr") as PB',
         'b1 = PB.tag-box("num", 42)',
         'b2 = PB.tag-box("str", "ok")',
@@ -96,7 +96,7 @@ function buildMultiModuleWorkloads() {
       name: 'mutual-fun-groups-interleaved-with-val-decls',
       files: {
         'parity.arr': [
-          'use context static-pyret',
+          'use static prelude',
           'provide: tag-even, base-offset end',
           'var calls :: Number = 0',
           'fun is-ev(n :: Number) -> Boolean:',
@@ -116,7 +116,7 @@ function buildMultiModuleWorkloads() {
         ].join('\n'),
       },
       main: [
-        'use context static-pyret',
+        'use static prelude',
         'import file("parity.arr") as P',
         'x = P.base-offset',
         'y = P.tag-even(6)',
@@ -423,7 +423,7 @@ function buildMultiModuleWorkloads() {
       files: {
         'shadow_defs.arr': [
           "",
-          "use context empty-context",
+          "use static empty-context",
           "provide:",
           "  data AltOpt,",
           "  list",
@@ -518,14 +518,14 @@ function buildMultiModuleWorkloads() {
       name: 'provide-deferred-dot-and-empty-ctx-template',
       files: {
         'empty_todo.arr': [
-          "use context empty-context",
+          "use static empty-context",
           "provide {",
           "  todo: lam(x :: Number) -> Number: ... end,",
           "  k: 8",
           "} end",
         ].join('\n'),
         'deferred_prov.arr': [
-          "use context static-pyret",
+          "use static prelude",
           "provide {",
           "  res: block:",
           "    p = { { value: 42 }; 0 }",
@@ -558,7 +558,7 @@ function buildMultiModuleWorkloads() {
           "end",
         ].join('\n'),
         'worker.arr': [
-          "use context file(\"ctx.arr\")",
+          "use static context file(\"ctx.arr\")",
           "provide: compute end",
           "fun compute(n :: Number) -> Outcome<Number>:",
           "  if n > 0:",
@@ -570,7 +570,7 @@ function buildMultiModuleWorkloads() {
         ].join('\n'),
       },
       main: [
-        "use context file(\"ctx.arr\")",
+        "use static file(\"ctx.arr\")",
         "import file(\"worker.arr\") as W",
         "cases (Outcome<Number>) W.compute(21):",
         "  | ok-val(n) => wrap-ok(n + 1)",
@@ -719,7 +719,7 @@ function buildMultiModuleWorkloads() {
       name: 'empty-ctx-tbl-col-and-builtin-reexport-and-data-alias-checker',
       files: {
         'empty-tbl.arr': [
-          'use context empty-context',
+          'use static empty-context',
           'provide: get-xs end',
           'fun get-xs(t :: Table<{ x :: Number }>):',
           '  t.column("x")',
@@ -767,16 +767,18 @@ function buildMultiModuleWorkloads() {
 }
 
 async function verifyWorkloadAllWays(workload, wasm) {
+  const ensureStaticHdr = (s) => (/^\s*use\s+/.test(s) ? s : `use static prelude\n${s}`);
+  const mainSrc = ensureStaticHdr(workload.main);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `sp-p7-${workload.name}-`));
   try {
     for (const [rel, content] of Object.entries(workload.files)) {
-      fs.writeFileSync(path.join(tmpDir, rel), content, 'utf8');
+      fs.writeFileSync(path.join(tmpDir, rel), ensureStaticHdr(content), 'utf8');
     }
     const mainPath = path.join(tmpDir, 'main.arr');
-    fs.writeFileSync(mainPath, workload.main, 'utf8');
+    fs.writeFileSync(mainPath, mainSrc, 'utf8');
 
     const session = new SP.StaticModuleSession();
-    const compiled = SP.compileStatic(workload.main, {
+    const compiled = SP.compileStatic(mainSrc, {
       uri: mainPath,
       filePath: mainPath,
       baseDir: tmpDir,
@@ -839,22 +841,22 @@ async function testSessionCachingInvalidationAndIsolation(wasm) {
 
     fs.writeFileSync(
       baseFile,
-      ['use context static-pyret', 'provide: k end', 'k = 100'].join('\n'),
+      ['use static prelude', 'provide: k end', 'k = 100'].join('\n'),
       'utf8'
     );
     fs.writeFileSync(
       midFile,
-      ['use context static-pyret', 'provide: compute end', 'import file("base.arr") as B', 'fun compute(x :: Number) -> Number: B.k + x end'].join('\n'),
+      ['use static prelude', 'provide: compute end', 'import file("base.arr") as B', 'fun compute(x :: Number) -> Number: B.k + x end'].join('\n'),
       'utf8'
     );
     fs.writeFileSync(
       sideFile,
-      ['use context static-pyret', 'provide: tag end', 's = print("SIDE_RAN\\n")', 'tag = 7'].join('\n'),
+      ['use static prelude', 'provide: tag end', 's = print("SIDE_RAN\\n")', 'tag = 7'].join('\n'),
       'utf8'
     );
 
     const session = new SP.StaticModuleSession();
-    const srcA1 = ['use context static-pyret', 'import file("mid.arr") as M', 'import file("side.arr") as S', 'M.compute(5) + S.tag'].join('\n');
+    const srcA1 = ['use static prelude', 'import file("mid.arr") as M', 'import file("side.arr") as S', 'M.compute(5) + S.tag'].join('\n');
     const c1 = SP.compileStatic(srcA1, { uri: mainA, baseDir: tmpDir, session });
     const r1 = await SP.evalStaticProgramAsync(c1.ir);
     assert.deepEqual(r1.outcome, { status: 'val', value: { kind: 'num', val: { tag: 'exact', num: 112n, den: 1n } } });
@@ -866,7 +868,7 @@ async function testSessionCachingInvalidationAndIsolation(wasm) {
     const sideIdx = session.modules.findIndex((m) => m.key.includes('side.arr'));
     assert.equal(baseIdx >= 0 && midIdx > baseIdx && sideIdx > midIdx, true);
 
-    const srcA2 = ['use context static-pyret', 'import file("mid.arr") as M', 'import file("side.arr") as S', 'M.compute(20) + S.tag'].join('\n');
+    const srcA2 = ['use static prelude', 'import file("mid.arr") as M', 'import file("side.arr") as S', 'M.compute(20) + S.tag'].join('\n');
     const c2 = SP.compileStatic(srcA2, { uri: mainA, baseDir: tmpDir, session });
     assert.equal(session.modules.length, snapRefs1.length);
     for (let i = 0; i < snapRefs1.length; i++) {
@@ -879,7 +881,7 @@ async function testSessionCachingInvalidationAndIsolation(wasm) {
 
     fs.writeFileSync(
       midFile,
-      ['use context static-pyret', 'provide: compute end', 'import file("base.arr") as B', 'fun compute(x :: Number) -> Number: (B.k * 2) + x end'].join('\n'),
+      ['use static prelude', 'provide: compute end', 'import file("base.arr") as B', 'fun compute(x :: Number) -> Number: (B.k * 2) + x end'].join('\n'),
       'utf8'
     );
     const c3 = SP.compileStatic(srcA2, { uri: mainA, baseDir: tmpDir, session });
@@ -893,7 +895,7 @@ async function testSessionCachingInvalidationAndIsolation(wasm) {
     assert.equal(SP.outcomesMatch(r3Wasm.outcome, r3.outcome), true);
     assert.deepEqual(r3.outcome, { status: 'val', value: { kind: 'num', val: { tag: 'exact', num: 227n, den: 1n } } });
 
-    const srcNoSide = ['use context static-pyret', 'import file("mid.arr") as M', 'M.compute(1)'].join('\n');
+    const srcNoSide = ['use static prelude', 'import file("mid.arr") as M', 'M.compute(1)'].join('\n');
     const c4 = SP.compileStatic(srcNoSide, { uri: mainB, baseDir: tmpDir, session });
     assert.equal(session.modules.some((m) => m.key.includes('side.arr')), false, 'Unimported user module side.arr must be truncated');
     const r4 = await SP.evalStaticProgramAsync(c4.ir);
@@ -902,42 +904,42 @@ async function testSessionCachingInvalidationAndIsolation(wasm) {
 
     const subDir = path.join(tmpDir, 'virt-sub');
     fs.mkdirSync(subDir, { recursive: true });
-    fs.writeFileSync(path.join(subDir, 'disk_dep.arr'), 'use context static-pyret\nprovide *\nh = 123\n', 'utf8');
-    const cVirt = SP.compileStatic('use context static-pyret\nimport file("virt.arr") as V\nV.ans\n', {
+    fs.writeFileSync(path.join(subDir, 'disk_dep.arr'), 'use static prelude\nprovide *\nh = 123\n', 'utf8');
+    const cVirt = SP.compileStatic('use static prelude\nimport file("virt.arr") as V\nV.ans\n', {
       baseDir: subDir,
       modules: {
-        'virt.arr': 'use context static-pyret\nprovide *\nimport file("disk_dep.arr") as D\nans = D.h + 1\n',
+        'virt.arr': 'use static prelude\nprovide *\nimport file("disk_dep.arr") as D\nans = D.h + 1\n',
       },
     });
     assert.equal((await SP.evalStaticProgramAsync(cVirt.ir, undefined, cVirt.js)).outcome.value.val.num, 124n);
 
     const diskCacheDir = path.join(tmpDir, 'disk-cache');
     const cachedEntry = path.join(tmpDir, 'cached_entry.arr');
-    fs.writeFileSync(cachedEntry, 'use context static-pyret\n10\n', 'utf8');
+    fs.writeFileSync(cachedEntry, 'use static prelude\n10\n', 'utf8');
     const dc1 = SP.compileStatic(fs.readFileSync(cachedEntry, 'utf8'), { filePath: cachedEntry, compiledDir: diskCacheDir });
     assert.equal((await SP.evalStaticProgramAsync(dc1.ir, undefined, dc1.js)).outcome.value.val.num, 10n);
-    const dcMem = SP.compileStatic('use context static-pyret\n99\n', { filePath: cachedEntry, compiledDir: diskCacheDir });
+    const dcMem = SP.compileStatic('use static prelude\n99\n', { filePath: cachedEntry, compiledDir: diskCacheDir });
     assert.equal((await SP.evalStaticProgramAsync(dcMem.ir, undefined, dcMem.js)).outcome.value.val.num, 99n);
     const origSt = fs.statSync(cachedEntry);
-    fs.writeFileSync(cachedEntry, 'use context static-pyret\n20\n', 'utf8');
+    fs.writeFileSync(cachedEntry, 'use static prelude\n20\n', 'utf8');
     fs.utimesSync(cachedEntry, origSt.atime, origSt.mtime);
     const dc2 = SP.compileStatic(fs.readFileSync(cachedEntry, 'utf8'), { filePath: cachedEntry, compiledDir: diskCacheDir });
     assert.equal((await SP.evalStaticProgramAsync(dc2.ir, undefined, dc2.js)).outcome.value.val.num, 20n);
 
     const virtMain = path.join(tmpDir, 'virt_cache_main.arr');
-    fs.writeFileSync(virtMain, 'use context static-pyret\nimport virtdep as V\nV.x + 1\n', 'utf8');
+    fs.writeFileSync(virtMain, 'use static prelude\nimport virtdep as V\nV.x + 1\n', 'utf8');
     const vc1 = await SP.evalStaticString(fs.readFileSync(virtMain, 'utf8'), {
       uri: virtMain,
       baseDir: tmpDir,
       compiledDir: diskCacheDir,
-      modules: { virtdep: 'use context static-pyret\nprovide: x end\nx = 10\n' },
+      modules: { virtdep: 'use static prelude\nprovide: x end\nx = 10\n' },
     });
     assert.equal(vc1.outcome.value.val.num, 11n);
     const vc2 = await SP.evalStaticString(fs.readFileSync(virtMain, 'utf8'), {
       uri: virtMain,
       baseDir: tmpDir,
       compiledDir: diskCacheDir,
-      modules: { virtdep: 'use context static-pyret\nprovide: x end\nx = 50\n' },
+      modules: { virtdep: 'use static prelude\nprovide: x end\nx = 50\n' },
     });
     assert.equal(vc2.outcome.value.val.num, 51n);
 
@@ -946,18 +948,18 @@ async function testSessionCachingInvalidationAndIsolation(wasm) {
       'fun bad-dot(r :: Number): I.circle(r, "solid", "blac") end',
       'bad-dot(10)',
     ].join('\n');
-    const relA = SP.compileStatic(`use context static-pyret\n\n${relocBody}`, {
+    const relA = SP.compileStatic(`use static prelude\n\n${relocBody}`, {
       uri: '/alpha/one/reloc-unit.arr',
       checks: 'none',
       checkMode: false,
     });
-    const relB = SP.compileStatic(`use context static-pyret\nimport file("extra.arr") as EX\n${relocBody}`, {
+    const relB = SP.compileStatic(`use static prelude\nimport file("extra.arr") as EX\n${relocBody}`, {
       uri: '/beta/two/completely-different.arr',
       checks: 'none',
       checkMode: false,
       modules: {
         '/beta/two/extra.arr': [
-          'use context static-pyret',
+          'use static prelude',
           'provide *',
           'provide-types *',
           'data PadA: | pa1 | pa2(v :: Number) end',
@@ -994,7 +996,7 @@ async function testSessionCachingInvalidationAndIsolation(wasm) {
     fs.writeFileSync(csvFile, 'pts\n11\n', 'utf8');
     fs.writeFileSync(
       csvEntry,
-      'use context static-pyret\nresource csv-file(".", "scores.csv") as scores\nscores.row-n(0)["pts"]\n',
+      'use static prelude\nresource csv-file(".", "scores.csv") as scores\nscores.row-n(0)["pts"]\n',
       'utf8'
     );
     const cc1 = await SP.evalStaticString(fs.readFileSync(csvEntry, 'utf8'), {
@@ -1014,12 +1016,12 @@ async function testSessionCachingInvalidationAndIsolation(wasm) {
     const mutVarMod = path.join(tmpDir, 'mut_var_mod.arr');
     fs.writeFileSync(
       mutVarMod,
-      'use context static-pyret\nprovide { secret: secret, read-secret: read-secret } end\nvar secret :: Number = 10\nfun read-secret() -> Number: secret end\n',
+      'use static prelude\nprovide { secret: secret, read-secret: read-secret } end\nvar secret :: Number = 10\nfun read-secret() -> Number: secret end\n',
       'utf8'
     );
     assert.throws(() => {
       SP.compileStatic(
-        'use context static-pyret\ninclude file("mut_var_mod.arr")\nblock:\n  secret := 999\n  read-secret()\nend\n',
+        'use static prelude\ninclude file("mut_var_mod.arr")\nblock:\n  secret := 999\n  read-secret()\nend\n',
         { baseDir: tmpDir }
       );
     });
@@ -1027,12 +1029,12 @@ async function testSessionCachingInvalidationAndIsolation(wasm) {
     const vaultMod = path.join(tmpDir, 'vault_mod.arr');
     fs.writeFileSync(
       vaultMod,
-      'use context static-pyret\nprovide: mint end\nprovide-types { Secret :: PrivateVault }\ndata PrivateVault: | private-vault(k :: String) end\nfun mint() -> PrivateVault: private-vault("tok") end\n',
+      'use static prelude\nprovide: mint end\nprovide-types { Secret :: PrivateVault }\ndata PrivateVault: | private-vault(k :: String) end\nfun mint() -> PrivateVault: private-vault("tok") end\n',
       'utf8'
     );
     assert.throws(() => {
       SP.compileStatic(
-        'use context static-pyret\nimport file("vault_mod.arr") as V\ns :: V.Secret = V.mint()\ncases (V.Secret) s:\n  | private-vault(k) => k\nend\n',
+        'use static prelude\nimport file("vault_mod.arr") as V\ns :: V.Secret = V.mint()\ncases (V.Secret) s:\n  | private-vault(k) => k\nend\n',
         { baseDir: tmpDir }
       );
     });
@@ -1250,11 +1252,11 @@ function testModuleDagTamperRejection(wasm) {
 
 async function testSessionTransitiveReachabilityAndStandaloneRequire(wasm) {
   SP.compileStatic(
-    ['use context static-pyret', 'import filesystem as FS', 'import csv-lib as CL', 'CL.parse-string("a,b\\n1,2", {})'].join('\n'),
+    ['use static prelude', 'import filesystem as FS', 'import csv-lib as CL', 'CL.parse-string("a,b\\n1,2", {})'].join('\n'),
     { uri: 'default-sess-host.arr' }
   );
   const emptyAfterHost = SP.compileStatic(
-    ['use context empty-context', '1 + 2'].join('\n'),
+    ['use static empty-context', '1 + 2'].join('\n'),
     { uri: 'default-sess-empty.arr' }
   );
   assert.equal(emptyAfterHost.dag.modules.length, 0);
@@ -1267,7 +1269,7 @@ async function testSessionTransitiveReachabilityAndStandaloneRequire(wasm) {
 
   const sharedSess = new SP.StaticModuleSession();
   SP.compileStatic(
-    ['use context starter2024', 'import filesystem as FS', 'import csv-lib as CL', '[list: 1, 2].length()'].join('\n'),
+    ['use static starter2024', 'import filesystem as FS', 'import csv-lib as CL', '[list: 1, 2].length()'].join('\n'),
     { uri: 'shared-with-fs.arr', session: sharedSess }
   );
   assert.equal(sharedSess.modules.some((m) => m.key === 'trove:filesystem'), true);
@@ -1276,7 +1278,7 @@ async function testSessionTransitiveReachabilityAndStandaloneRequire(wasm) {
   assert.equal(Boolean(starterModRef), true);
 
   const afterEvict = SP.compileStatic(
-    ['use context starter2024', '[list: 10, 20, 30].length()'].join('\n'),
+    ['use static starter2024', '[list: 10, 20, 30].length()'].join('\n'),
     { uri: 'shared-without-fs.arr', session: sharedSess }
   );
   assert.equal(sharedSess.modules.some((m) => m.key === 'trove:filesystem'), false);
@@ -1305,7 +1307,7 @@ async function testSessionTransitiveReachabilityAndStandaloneRequire(wasm) {
     fs.writeFileSync(
       appPath,
       [
-        'use context static-pyret',
+        'use static prelude',
         'import js-file("node-path-ffi.js") as NP',
         'print(NP.base("/alpha/beta/standalone-ok.arr"))',
       ].join('\n'),
@@ -1322,7 +1324,7 @@ async function testSessionTransitiveReachabilityAndStandaloneRequire(wasm) {
 
   const lezerSyntaxComp = SP.compileStatic(
     [
-      'use context static-pyret',
+      'use static prelude',
       'include tables',
       'type Fill = "solid"',
       'fun get-k<R, C>(t0 :: Table<{ [C] :: Number, "a b" :: Fill | R }>, key :: C) -> Number:',
@@ -1340,11 +1342,11 @@ async function testSessionTransitiveReachabilityAndStandaloneRequire(wasm) {
   assert.equal(lezerSyntaxRes.outcome.value.val.num, 42n);
 
   assert.throws(
-    () => SP.compileStatic('use context static-pyret\nif x = 1:\n  2\nelse:\n  3\nend\n', { uri: 'bad-if.arr' }),
+    () => SP.compileStatic('use static prelude\nif x = 1:\n  2\nelse:\n  3\nend\n', { uri: 'bad-if.arr' }),
     (err) => err && typeof err.message === 'string' && err.message.includes("use '=='")
   );
   assert.throws(
-    () => SP.compileStatic('use context static-pyret\n"unterminated', { uri: 'bad-str.arr' }),
+    () => SP.compileStatic('use static prelude\n"unterminated', { uri: 'bad-str.arr' }),
     (err) => err && err.name === 'PyretParseError'
   );
 }
@@ -1355,7 +1357,7 @@ function testMultiModuleDagAndCli() {
     fs.writeFileSync(
       path.join(tmpDir, 'base-state.arr'),
       [
-        'use context static-pyret',
+        'use static prelude',
         'provide: counter, bump, data Token, type TokAlias end',
         'data Token:',
         '  | tok(n :: Number)',
@@ -1373,7 +1375,7 @@ function testMultiModuleDagAndCli() {
     fs.writeFileSync(
       path.join(tmpDir, 'reexport.arr'),
       [
-        'use context static-pyret',
+        'use static prelude',
         'import file("base-state.arr") as B',
         'provide from B: counter, bump, data Token, type TokAlias as SharedTok end',
       ].join('\n'),
@@ -1383,7 +1385,7 @@ function testMultiModuleDagAndCli() {
     fs.writeFileSync(
       path.join(tmpDir, 'custom-ctx.arr'),
       [
-        'use context static-pyret',
+        'use static prelude',
         'import file("reexport.arr") as R',
         'provide: magic-offset, module R end',
         'provide from R: type SharedTok, data Token end',
@@ -1396,7 +1398,7 @@ function testMultiModuleDagAndCli() {
     fs.writeFileSync(
       mainFile,
       [
-        'use context file("custom-ctx.arr")',
+        'use static file("custom-ctx.arr")',
         'import file("base-state.arr") as B',
         'fun unwrap-tok(t :: SharedTok) -> Number:',
         '  cases (Token) t:',
@@ -1430,26 +1432,51 @@ function testMultiModuleDagAndCli() {
     assert.equal(execOut.status, 0, `Standalone bundle failed under sawtooth pause schedule: ${execOut.stdout}\n${execOut.stderr}`);
 
     const dynGate = runPyretCli(['--run', path.join(tmpDir, 'base-state.arr')], tmpDir);
-    assert.notEqual(dynGate.status, 0, 'Dynamic compiler without -static must reject use context static-pyret');
+    assert.notEqual(dynGate.status, 0, 'Dynamic compiler without -static must reject use static prelude');
 
-    fs.writeFileSync(path.join(tmpDir, 'm1.arr'), 'use context static-pyret\nprovide: *, data Foo end\ndata Foo: | foo(x :: Number) end\n', 'utf8');
-    fs.writeFileSync(path.join(tmpDir, 'm2.arr'), 'use context static-pyret\nprovide: *, data Foo end\ndata Foo: | foo(x :: Number) end\n', 'utf8');
+    const staticCtxFile = path.join(tmpDir, 'explicit-static-ctx.arr');
+    fs.writeFileSync(
+      staticCtxFile,
+      'use static context starter2024\nimport image as I\ncheck:\n  I.image-width(circle(5, "solid", "red")) is 10\nend\n',
+      'utf8'
+    );
+    const dynGate4 = runPyretCli(['--run', staticCtxFile], tmpDir);
+    assert.notEqual(dynGate4.status, 0, 'Dynamic compiler without -static must reject use static context starter2024');
+    const staticOk4 = runPyretCli(['-static', '--run', staticCtxFile], tmpDir);
+    assert.equal(staticOk4.status, 0, `Static CLI should run use static context starter2024: ${staticOk4.stderr}`);
+
+    const legacyDep = path.join(tmpDir, 'legacy-dep.arr');
+    fs.writeFileSync(legacyDep, 'use context starter2024\nprovide: k end\nk = 7\n', 'utf8');
+    const badImpLegacy = path.join(tmpDir, 'imports-legacy.arr');
+    fs.writeFileSync(badImpLegacy, 'use static starter2024\nimport file("legacy-dep.arr") as L\nL.k\n', 'utf8');
+    const rImpLegacy = runPyretCli(['-static', '--run', badImpLegacy], tmpDir);
+    assert.notEqual(rImpLegacy.status, 0, 'Static module importing non-static use context module must be rejected');
+
+    const unmarkedDep = path.join(tmpDir, 'unmarked-dep.arr');
+    fs.writeFileSync(unmarkedDep, 'provide: k end\nk = 7\n', 'utf8');
+    const badImpUnmarked = path.join(tmpDir, 'imports-unmarked.arr');
+    fs.writeFileSync(badImpUnmarked, 'use static starter2024\nimport file("unmarked-dep.arr") as L\nL.k\n', 'utf8');
+    const rImpUnmarked = runPyretCli(['-static', '--run', badImpUnmarked], tmpDir);
+    assert.notEqual(rImpUnmarked.status, 0, 'Static module importing unmarked headerless module must be rejected');
+
+    fs.writeFileSync(path.join(tmpDir, 'm1.arr'), 'use static prelude\nprovide: *, data Foo end\ndata Foo: | foo(x :: Number) end\n', 'utf8');
+    fs.writeFileSync(path.join(tmpDir, 'm2.arr'), 'use static prelude\nprovide: *, data Foo end\ndata Foo: | foo(x :: Number) end\n', 'utf8');
     const nomBad = path.join(tmpDir, 'nominal-bad.arr');
     fs.writeFileSync(
       nomBad,
-      'use context static-pyret\nimport file("m1.arr") as M1\nimport file("m2.arr") as M2\nbad :: M1.Foo = M2.foo(1)\n',
+      'use static prelude\nimport file("m1.arr") as M1\nimport file("m2.arr") as M2\nbad :: M1.Foo = M2.foo(1)\n',
       'utf8'
     );
     const rNom = runPyretCli(['-static', '--run', nomBad], tmpDir);
     assert.notEqual(rNom.status, 0, 'Distinct modules defining data Foo must have distinct nominal types');
 
     const unresExport = path.join(tmpDir, 'unresolved-export.arr');
-    fs.writeFileSync(unresExport, 'use context static-pyret\nprovide: xs end\nvar xs = empty\n', 'utf8');
+    fs.writeFileSync(unresExport, 'use static prelude\nprovide: xs end\nvar xs = empty\n', 'utf8');
     const rUnres = runPyretCli(['-static', '--run', unresExport], tmpDir);
     assert.notEqual(rUnres.status, 0, 'Unannotated polymorphic mutable export must be rejected (no cross-module inference)');
 
     const failingCheck = path.join(tmpDir, 'failing-check.arr');
-    fs.writeFileSync(failingCheck, 'use context static-pyret\ncheck:\n  (2 + 2) is 5\nend\n', 'utf8');
+    fs.writeFileSync(failingCheck, 'use static prelude\ncheck:\n  (2 + 2) is 5\nend\n', 'utf8');
     const rFail = runPyretCli(['-static', '--run', failingCheck], tmpDir);
     assert.notEqual(rFail.status, 0, 'Failing check block must exit non-zero');
   } finally {
@@ -1459,32 +1486,74 @@ function testMultiModuleDagAndCli() {
 
 async function testTrimmedEmptyContextAndContextExports(wasm) {
   for (const badSrc of [
-    'use context empty-context\nnum-sqrt(16)\n',
-    'use context empty-context\nstring-length("abc")\n',
-    'use context empty-context\nprint(1)\n',
-    'use context empty-context\nraw-array-of(0, 3)\n',
-    'use context empty-context\nis-number(1)\n',
-    'use context empty-context\nabs(-1)\n',
-    'use context empty-context\nPI\n',
-    'use context empty-context\nprim-try-catch(lam(): 1 end, lam(t, p): 0 end)\n',
-    'use context empty-context\nx :: NumInteger = 5\nx\n',
-    'use context empty-context\nimport global as G\nG.some(1)\n',
-    'use context empty-context\nimport global as G\nG.PI\n',
-    'use context essentials2020\nPI\n',
-    'use context essentials2020\nE\n',
-    'use context essentials2020\npi\n',
-    'use context essentials2020\ne\n',
-    'use context starter2024\nhas-field({ x: 1 }, "x")\n',
-    'use context starter2024\nprim-time-now()\n',
-    'use context empty-context\ninclude empty-context\nnum-sqrt(16)\n',
-    'use context builtin-prims\n1\n',
+    'use static empty-context\nnum-sqrt(16)\n',
+    'use static empty-context\nstring-length("abc")\n',
+    'use static empty-context\nprint(1)\n',
+    'use static empty-context\nraw-array-of(0, 3)\n',
+    'use static empty-context\nis-number(1)\n',
+    'use static empty-context\nabs(-1)\n',
+    'use static empty-context\nPI\n',
+    'use static empty-context\nprim-try-catch(lam(): 1 end, lam(t, p): 0 end)\n',
+    'use static empty-context\nx :: NumInteger = 5\nx\n',
+    'use static empty-context\nimport global as G\nG.some(1)\n',
+    'use static empty-context\nimport global as G\nG.PI\n',
+    'use static essentials2020\nPI\n',
+    'use static essentials2020\nE\n',
+    'use static essentials2020\npi\n',
+    'use static essentials2020\ne\n',
+    'use static starter2024\nhas-field({ x: 1 }, "x")\n',
+    'use static starter2024\nprim-time-now()\n',
+    'use static empty-context\ninclude empty-context\nnum-sqrt(16)\n',
+    'use static builtin-prims\n1\n',
+    'use context starter2024\n1\n',
+    'use context static-pyret\n1\n',
+    'use language static-pyret\n1\n',
+    'use static static-pyret\n1\n',
+    'use static context static-pyret\n1\n',
   ]) {
     assert.throws(() => SP.compileStatic(badSrc), `Expected rejection for:\n${badSrc}`);
   }
 
+  const restrictedVfs = {
+    'restricted-ctx.arr': [
+      'use static empty-context',
+      'provide: double-it end',
+      'fun double-it(n :: Number) -> Number: n * 2 end',
+    ].join('\n'),
+  };
+  const restrictedOk = SP.compileStatic(
+    [
+      'use static context file("restricted-ctx.arr")',
+      'circle = 8',
+      'double-it(circle)',
+    ].join('\n'),
+    { uri: 'restricted-consumer.arr', modules: restrictedVfs }
+  );
+  const restrictedRes = await SP.evalStaticProgramAsync(restrictedOk.ir, undefined, restrictedOk.js);
+  assert.deepEqual(restrictedRes.outcome, {
+    status: 'val',
+    value: { kind: 'num', val: { tag: 'exact', num: 16n, den: 1n } },
+  });
+  assert.throws(
+    () =>
+      SP.compileStatic('use static context file("restricted-ctx.arr")\nprint(1)\n', {
+        uri: 'restricted-leak-print.arr',
+        modules: restrictedVfs,
+      }),
+    /Unbound identifier 'print'/
+  );
+  assert.throws(
+    () =>
+      SP.compileStatic('use static context file("restricted-ctx.arr")\nnum-sqrt(9)\n', {
+        uri: 'restricted-leak-sqrt.arr',
+        modules: restrictedVfs,
+      }),
+    /Unbound identifier 'num-sqrt'/
+  );
+
   const pureEmpty = SP.compileStatic(
     [
-      'use context empty-context',
+      'use static empty-context',
       'fun id-nothing(x :: Nothing) -> Nothing:',
       '  x',
       'end',
@@ -1498,7 +1567,7 @@ async function testTrimmedEmptyContextAndContextExports(wasm) {
 
   const viaGlobal = SP.compileStatic(
     [
-      'use context empty-context',
+      'use static empty-context',
       'import global as G',
       'import num-floor, string-length from global',
       'n :: G.NumInteger = num-floor(3.9) + G.num-sqrt(25) + string-length("abcd")',
@@ -1514,7 +1583,7 @@ async function testTrimmedEmptyContextAndContextExports(wasm) {
 
   const viaIncludeGlobal = SP.compileStatic(
     [
-      'use context empty-context',
+      'use static empty-context',
       'include global',
       'a = raw-array-of(7, 3)',
       'raw-array-get(a, 1) + string-length(to-string(num-abs(-42)))',
@@ -1529,7 +1598,7 @@ async function testTrimmedEmptyContextAndContextExports(wasm) {
 
   const viaStarter = SP.compileStatic(
     [
-      'use context empty-context',
+      'use static empty-context',
       'import starter2024 as S',
       'import prelude as P',
       'S.abs(-10) + S.num-sqrt(9) + P.string-length("hello")',

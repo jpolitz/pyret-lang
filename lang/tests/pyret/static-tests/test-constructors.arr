@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import string-dict as SD
 
 check:

@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import file("data1.arr") as C
 import file("data2.arr") as D
 

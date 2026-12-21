@@ -176,7 +176,7 @@ async function testTypedJsFfiAndTypescriptBoundary(wasm) {
 
     const appPath = path.join(tmpDir, 'app.arr');
     const appSrc = [
-      'use context static-pyret',
+      'use static prelude',
       'import js-file("./user-lib") as U',
       'import color as C',
       '',
@@ -219,7 +219,7 @@ async function testTypedJsFfiAndTypescriptBoundary(wasm) {
     assert.equal(leanRes.outcome.err, 'unmodeled-host');
 
     const badOpaqueTypeSrc = [
-      'use context static-pyret',
+      'use static prelude',
       'import js-file("./user-lib") as U',
       'U.add-acc(42, 1)',
     ].join('\n');
@@ -262,7 +262,7 @@ async function testTypedJsFfiAndTypescriptBoundary(wasm) {
 
 async function testExtractedTroveFfiLibraries(wasm) {
   const csvAndImageSrc = [
-    'use context static-pyret',
+    'use static prelude',
     'import csv as CSV',
     'import csv-lib as CL',
     'import gdrive-sheets as GS',
@@ -346,7 +346,7 @@ async function testExtractedTroveFfiLibraries(wasm) {
   assert.equal(elems[11].val.num, 4n);
 
   const badCsvSrc = [
-    'use context static-pyret',
+    'use static prelude',
     'import csv-lib as CL',
     'CL.parse-string("a,\\"unterminated\\nb,c", {})',
   ].join('\n');
@@ -357,20 +357,20 @@ async function testExtractedTroveFfiLibraries(wasm) {
 }
 
 async function testTroveExportSemanticsParity(wasm) {
-  assert.throws(() => SP.compileStatic('use context empty-context\nimport lists as L\nL.some(1)\n'));
-  assert.throws(() => SP.compileStatic('use context empty-context\nimport lists as L\nL.left(1)\n'));
-  assert.throws(() => SP.compileStatic('use context empty-context\nimport sets as S\nS.pick-none\n'));
-  assert.throws(() => SP.compileStatic('use context empty-context\nimport sets as S\nS.set-elem-lt\n'));
-  assert.throws(() => SP.compileStatic('use context empty-context\nimport world as W\nW.circle\n'));
+  assert.throws(() => SP.compileStatic('use static empty-context\nimport lists as L\nL.some(1)\n'));
+  assert.throws(() => SP.compileStatic('use static empty-context\nimport lists as L\nL.left(1)\n'));
+  assert.throws(() => SP.compileStatic('use static empty-context\nimport sets as S\nS.pick-none\n'));
+  assert.throws(() => SP.compileStatic('use static empty-context\nimport sets as S\nS.set-elem-lt\n'));
+  assert.throws(() => SP.compileStatic('use static empty-context\nimport world as W\nW.circle\n'));
   assert.throws(() =>
-    SP.compileStatic('use context empty-context\ninclude mymod\ncircle(10, "solid", "red")\n', {
+    SP.compileStatic('use static empty-context\ninclude mymod\ncircle(10, "solid", "red")\n', {
       modules: {
-        mymod: 'use context empty-context\nprovide *\nprovide-types *\ninclude image\n',
+        mymod: 'use static empty-context\nprovide *\nprovide-types *\ninclude image\n',
       },
     })
   );
   const imgTypedComp = SP.compileStatic(
-    'use context empty-context\ninclude image-typed\nimage-width(circle(10, "solid", "red"))\n'
+    'use static empty-context\ninclude image-typed\nimage-width(circle(10, "solid", "red"))\n'
   );
   assert.equal(SP.checkDagWasm(imgTypedComp.dag, wasm).ok, true);
   assert.equal((await SP.evalStaticProgramAsync(imgTypedComp.ir)).outcome.value.val.num, 20n);

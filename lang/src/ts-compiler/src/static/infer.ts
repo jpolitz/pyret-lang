@@ -153,8 +153,6 @@ function inferProgramWithSessionAttempt(
     for (const [k, t] of priorRepl.types) rootScope.types.set(k, t as TypeBinding);
     for (const [k, a] of priorRepl.adts) rootAdts.set(k, a);
     for (const [k, m] of priorRepl.modules) rootScope.modules.set(k, m as ModuleExports);
-  } else if (st.customContextImport !== undefined) {
-    st.contextName = populateDefaultContextScope(st, rootScope, st.customContextImport, st.program.l);
   } else {
     st.contextName = populateDefaultContextScope(st, rootScope, st.program._use?.mod, st.program.l);
   }

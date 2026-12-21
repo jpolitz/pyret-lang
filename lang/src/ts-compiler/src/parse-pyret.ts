@@ -466,7 +466,7 @@ function translate(node: ParseNode, fileName: string, extraFactory?: ExtraTransl
       };
     },
     'use-stmt': function(node) {
-      return new A.SUse(pos(node.pos), name(node.kids[1]), tr(node.kids[2]));
+      return new A.SUse(pos(node.pos), name(node.kids[1]), tr(node.kids[node.kids.length - 1]));
     },
     'include-spec': function(node) {
       return tr(node.kids[0]);

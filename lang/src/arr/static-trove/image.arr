@@ -1,3 +1,5 @@
+use static global
+
 provide from _IS:
   color-named,
   name-to-color,

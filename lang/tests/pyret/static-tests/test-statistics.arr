@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import equality as E
 include statistics
 import lists as L

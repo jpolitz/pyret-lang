@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import file("defines-vars.arr") as D
 include from D:
   x, y

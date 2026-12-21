@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import file("defines-vars.arr") as D
 import file("reexports-vars.arr") as R
 include from R: x, y2, g end

@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import filelib as F
 import pathlib as P
 

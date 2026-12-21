@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 include matrices
 import lists as L
 

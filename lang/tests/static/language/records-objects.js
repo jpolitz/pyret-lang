@@ -26,7 +26,7 @@ const accepts = [
   [
     'nested-closed-open-rec-subtyping-and-deep-fuel',
     [
-      'use context static-pyret',
+      'use static prelude',
       'fun take-nested<R>(x :: { inner :: { a :: Number | R } }) -> { inner :: { a :: Number } }:',
       '  x',
       'end',
@@ -38,7 +38,7 @@ const accepts = [
   [
     'rec-extend-chain-late-vs-eager-self',
     [
-      "use context static-pyret",
+      "use static prelude",
       "",
       "o1 = {",
       "  x: 1,",
@@ -55,7 +55,7 @@ const accepts = [
   [
     'mu-obj-extend-extra-field-and-override',
     [
-      "use context static-pyret",
+      "use static prelude",
       "",
       "base = {",
       "  x: 3,",
@@ -78,7 +78,7 @@ const accepts = [
   [
     'late-bound-self-chained-override',
     [
-      'use context static-pyret',
+      'use static prelude',
       'o = { y: 1, method add(self, dx :: Number): self.y + dx end }',
       'o.{ y: 10 }.{ y: 90 }.add(9)',
     ].join('\n'),
@@ -87,7 +87,7 @@ const accepts = [
   [
     'late-bound-self-mutual-method-override',
     [
-      'use context static-pyret',
+      'use static prelude',
       'o = { method f(self): self.g() + 1 end, method g(self): 10 end }',
       'o.{ g: method(self): 100 end }.f()',
     ].join('\n'),
@@ -96,7 +96,7 @@ const accepts = [
   [
     'late-bound-self-incomplete-object-completion',
     [
-      'use context static-pyret',
+      'use static prelude',
       'm1 = method(self :: { y :: Number }): self.y * 3 end',
       'o = { x: 1, m: m1 }',
       'o.{ y: 7 }.m()',
@@ -106,7 +106,7 @@ const accepts = [
   [
     'width-subtyped-erased-method-stays-sound',
     [
-      'use context static-pyret',
+      'use static prelude',
       'o = { secret: "hi", method m(self): string-length(self.secret) end }',
       'p :: { m :: ( -> Number) } = o',
       'p.{ secret: 999 }.m()',
@@ -132,7 +132,7 @@ const rejects = [
   [
     'sextend-imu-obj-incompat-self-no-stackoverflow',
     [
-      'use context static-pyret',
+      'use static prelude',
       'base = {',
       '  n: 5,',
       '  method self-ref(self): self end,',

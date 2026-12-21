@@ -1,4 +1,4 @@
-use context global
+use static global
 include lists
 
 check:

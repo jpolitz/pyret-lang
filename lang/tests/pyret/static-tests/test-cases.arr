@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 data MutCar:
   | mpair(ref car :: String, cdr :: String)
 end

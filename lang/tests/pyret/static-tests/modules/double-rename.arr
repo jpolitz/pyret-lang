@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 provide:
   sd as string-dict,
   sd as str-dict,

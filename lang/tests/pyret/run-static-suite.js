@@ -168,11 +168,11 @@ function findPyretCommentOrDoc(src) {
 }
 
 function stripUseHeader(src) {
-  return src.replace(/^use\s+(?:context|language)\s+[^\r\n]+\r?\n?/, '');
+  return src.replace(/^use\s+(?:static(?:\s+context)?|context|language)\s+[^\r\n]+\r?\n?/, '');
 }
 
 function hasValidStaticHeader(src) {
-  return /^use\s+(?:context\s+(?:static-pyret|starter2024|essentials2020|global)|language\s+static-pyret)\b/.test(src);
+  return /^use\s+static(?:\s+context)?\s+(?:prelude|starter2024|essentials2020|essentials2021|essentials2024|dcic2024|global|empty-context)\b/.test(src);
 }
 
 function loadPauseSchedule(spec) {

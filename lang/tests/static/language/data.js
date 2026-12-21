@@ -172,7 +172,7 @@ const accepts = [
   [
     'adt-contra-variance-subtyping-and-sharing',
     [
-      "use context static-pyret",
+      "use static prelude",
       "",
       "data Sink<A>:",
       "  | fn-sink(eat :: (A -> Number))",
@@ -198,7 +198,7 @@ const accepts = [
   [
     'adt-with-sharing-poly-meth-override',
     [
-      "use context static-pyret",
+      "use static prelude",
       "data Box<A>:",
       "  | full(v :: A) with:",
       "    method tag<B>(self, b :: B) -> { Number; B }:",
@@ -217,7 +217,7 @@ const accepts = [
   [
     'adt-mutual-rec-flipped-contra-variance',
     [
-      "use context static-pyret",
+      "use static prelude",
       "data Ping<A, B>:",
       "  | ping-done(val :: A)",
       "  | ping-more(next :: Pong<B, A>)",
@@ -250,7 +250,7 @@ const accepts = [
   [
     'adt-poly-sharing-and-poly-record-coercion',
     [
-      "use context static-pyret",
+      "use static prelude",
       "data Tree<A>:",
       "  | leaf(v :: A)",
       "  | node(l :: Tree<A>, r :: Tree<A>)",
@@ -277,7 +277,7 @@ const accepts = [
   [
     'late-bound-self-data-override',
     [
-      'use context static-pyret',
+      'use static prelude',
       'o = { y: 1, method m(self): self.y end }',
       'o.{ y: 10 }.m()',
     ].join('\n'),
@@ -286,7 +286,7 @@ const accepts = [
   [
     'late-bound-self-mu-data-and-extra-field',
     [
-      'use context static-pyret',
+      'use static prelude',
       'o = { y: 5, method f(self): self.g() + self.y end, method g(self): 10 end }',
       'o.{ y: 20, extra: "ok" }.f()',
     ].join('\n'),
@@ -295,7 +295,7 @@ const accepts = [
   [
     'value-skeleton-output-methods',
     [
-      'use context starter2024',
+      'use static starter2024',
       'import matrices as M',
       'mat = [M.matrix(2, 2): 1, 2, 3, 4]',
       'img = circle(10, "solid", "red")',
@@ -306,7 +306,7 @@ const accepts = [
   [
     'unannotated-adt-fields-and-deferred-dot-projection',
     [
-      'use context static-pyret',
+      'use static prelude',
       'data Player:',
       '  player(x, y)',
       'end',
@@ -334,7 +334,7 @@ const accepts = [
   [
     'data-output-forward-fun-mutual-group',
     [
-      'use context starter2024',
+      'use static starter2024',
       'include valueskeleton',
       'data Node:',
       '  | leaf(v :: Number)',

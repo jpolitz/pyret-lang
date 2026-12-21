@@ -1,3 +1,5 @@
+use static global
+
 provide:
   * hiding (
     _gensym-cnt,

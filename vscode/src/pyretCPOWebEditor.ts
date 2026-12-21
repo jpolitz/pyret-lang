@@ -391,7 +391,9 @@ export function makePyretPane(
       if(docText === "") {
         const config = vscode.workspace.getConfiguration('pyret-parley');
         let context = config.get('defaultContext');
-        docText = `use context ${context}\n\n`;
+        docText = config.get('compiler') === 'static'
+          ? `use static ${context}\n\n`
+          : `use context ${context}\n\n`;
         const edit = new vscode.WorkspaceEdit();
         edit.insert(document.uri, new vscode.Position(0, 0), docText);
         await vscode.workspace.applyEdit(edit);

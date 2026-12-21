@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import format as F
 
 check:

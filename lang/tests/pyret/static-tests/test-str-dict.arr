@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import str-dict as SD
 import string-dict as SDOLD
 import valueskeleton as VS

@@ -10,7 +10,7 @@
 }
 
 Prelude { (Use_stmt)? (Provide_stmt | Import_stmt)* ~res }
-Use_stmt { USE NAME Import_source }
+Use_stmt { USE NAME (USE_CONTEXT)? Import_source }
 Import_stmt { INCLUDE Import_source | INCLUDE FROM Module_ref COLON (Include_spec (COMMA Include_spec)* (COMMA)?)? END | IMPORT Import_source AS NAME | IMPORT Comma_names FROM Import_source | ~res Resource_stmt }
 Resource_stmt { NAME NAME PARENNOSPACE Binop_expr (COMMA Binop_expr)* RPAREN AS NAME }
 Import_source { Import_special | Import_name }
@@ -308,6 +308,7 @@ Dot_ann { NAME DOT NAME }
   TYPE,
   TYPE_LET,
   USE,
+  USE_CONTEXT,
   USING,
   VAR,
   WHEN,

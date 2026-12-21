@@ -1,2 +1,2 @@
-use context static-pyret
+use static prelude
 0

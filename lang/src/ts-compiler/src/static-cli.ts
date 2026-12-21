@@ -123,7 +123,7 @@ export async function runStaticPyretCli(
   let noCache = false;
   let doClean = false;
   let verifyAllModules = false;
-  let requireContextHeader = false;
+  let requireContextHeader = true;
   let quiet = false;
   let targetFile: string | undefined = undefined;
   let outfile: string | undefined = undefined;

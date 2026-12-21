@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 provide:
   string-dict as sd,
   mutable-string-dict as msd,

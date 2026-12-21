@@ -46,7 +46,7 @@ const PAUSE_CASES = [
   [
     'flat-leaf-iife-and-self-tail-loop',
     [
-      'use context static-pyret',
+      'use static prelude',
       'sqr = num-expt(_, 2)',
       'fun hyp2(dx :: Number, dy :: Number) -> Number:',
       '  (sqr(dx) + sqr(dy)) ^ (lam(v :: Number): v + 1 end)',
@@ -62,7 +62,7 @@ const PAUSE_CASES = [
   [
     'unboxed-local-refs-across-suspend-points',
     [
-      'use context static-pyret',
+      'use static prelude',
       'fun rec-ping(k :: Number) -> Number:',
       '  if k <= 0: 1 else: rec-ping(k - 1) + 1 end',
       'end',
@@ -84,7 +84,7 @@ const PAUSE_CASES = [
   [
     'captured-init-refs-in-nested-closures-under-each',
     [
-      'use context static-pyret',
+      'use static prelude',
       'import lists as L',
       'fun pair-sweep(xs :: List<Number>) -> { Number; Number }:',
       '  block:',
@@ -118,7 +118,7 @@ const PAUSE_CASES = [
   [
     'adt-arities-0-to-6-hooks-and-escaping-ref-fields',
     [
-      'use context static-pyret',
+      'use static prelude',
       'data Shapes:',
       '  | sh0',
       '  | sh1(a :: Number)',
@@ -157,7 +157,7 @@ const PAUSE_CASES = [
   [
     'unboxed-vs-captured-var-pair-v2',
     [
-      "use context static-pyret",
+      "use static prelude",
       "fun pause-step(n :: Number) -> Number:",
       "  if n <= 0:",
       "    0",
@@ -191,7 +191,7 @@ const PAUSE_CASES = [
   [
     'unboxed-var-across-paused-recursion',
     [
-      "use context static-pyret",
+      "use static prelude",
       "fun rec-frames(n :: Number) -> Number:",
       "  if n <= 0:",
       "    1",
@@ -212,7 +212,7 @@ const PAUSE_CASES = [
   [
     'tail-self-loop-arg-alias-v2',
     [
-      "use context static-pyret",
+      "use static prelude",
       "arr = [raw-array: 0]",
       "fun loop-swap(n :: Number, a :: Number, b :: Number) -> Number:",
       "  if n <= 0:",
@@ -234,7 +234,7 @@ const PAUSE_CASES = [
   [
     'tail-self-loop-with-prior-call',
     [
-      "use context static-pyret",
+      "use static prelude",
       "fun slow-id(x :: Number) -> Number:",
       "  block:",
       "    ig = to-string(x)",
@@ -259,7 +259,7 @@ const PAUSE_CASES = [
   [
     'local-rec-tail-self-bvar-v2',
     [
-      "use context static-pyret",
+      "use static prelude",
       "fun outer(limit :: Number) -> Number:",
       "  block:",
       "    var count = 0",
@@ -283,7 +283,7 @@ const PAUSE_CASES = [
   [
     'pause-rec-extend-order',
     [
-      "use context static-pyret",
+      "use static prelude",
       "fun pause-n(n :: Number) -> Number:",
       "  if n <= 0: 0 else: 1 + pause-n(n - 1) end",
       "end",
@@ -317,7 +317,7 @@ const PAUSE_CASES = [
   [
     'deep-paused-try-catch-multi-frame',
     [
-      "use context static-pyret",
+      "use static prelude",
       "fun deep-throw(n :: Number, msg :: String) -> Number:",
       "  if n <= 0:",
       "    raise(msg)",
@@ -343,7 +343,7 @@ const PAUSE_CASES = [
   [
     'unboxed-var-across-check-is',
     [
-      "use context static-pyret",
+      "use static prelude",
       "var g = 0",
       "check:",
       "  var x = 10",
@@ -360,7 +360,7 @@ const PAUSE_CASES = [
   [
     'cbv-unboxed-var-binop-and-tuple-clobber',
     [
-      "use context static-pyret",
+      "use static prelude",
       "fun test-binop() -> Number:",
       "  block:",
       "    var x = 10",
@@ -382,7 +382,7 @@ const PAUSE_CASES = [
   [
     'eval-order-side-effects-and-exns',
     [
-      "use context static-pyret",
+      "use static prelude",
       "include builtin-prims",
       "var trace = \"\"",
       "fun step(lbl :: String, v :: Number) -> Number block:",
@@ -436,7 +436,7 @@ const PAUSE_CASES = [
   [
     'nested-prim-try-catch-tch-pause-reraise',
     [
-      "use context static-pyret",
+      "use static prelude",
       "include builtin-prims",
       "fun run-nested(seed :: Number) -> { String; Number }:",
       "  var state = seed",
@@ -470,7 +470,7 @@ const PAUSE_CASES = [
   [
     'rec-extend-multi-hop-override-and-pause',
     [
-      "use context static-pyret",
+      "use static prelude",
       "var seq-log = \"\"",
       "fun mark(tag :: String, n :: Number) -> Number block:",
       "  _ = to-repr(n)",
@@ -505,7 +505,7 @@ const PAUSE_CASES = [
   [
     'local-letrec-self-bvar-and-adtn-cyclic-eq',
     [
-      "use context static-pyret",
+      "use static prelude",
       "data Wide:",
       "  | wide6(a :: Number, b :: Number, c :: Number, d :: Number, e :: Number, f :: Number)",
       "  | narrow2(x :: Number, y :: Number)",
@@ -556,7 +556,7 @@ const PAUSE_CASES = [
   [
     'self-tail-call-pc-machine-and-flat-dag',
     [
-      "use context static-pyret",
+      "use static prelude",
       "fun flat1(x :: Number) -> Number:",
       "  x + 1",
       "end",
@@ -582,7 +582,7 @@ const PAUSE_CASES = [
   [
     'imu-obj-poly-meth-higher-order-pause-stress',
     [
-      'use context static-pyret',
+      'use static prelude',
       'fun mk-stepper(n0 :: Number):',
       '  {',
       '    n: n0,',
@@ -607,7 +607,7 @@ const PAUSE_CASES = [
   [
     'perf-persistent-table-branching-and-pipeline',
     [
-      'use context static-pyret',
+      'use static prelude',
       't0 = table: k :: String, v :: Number',
       '  row: "a", 10',
       'end',
@@ -626,7 +626,7 @@ const PAUSE_CASES = [
   [
     'perf-structured-fast-path-nontail-fib-and-mutual-rec',
     [
-      'use context static-pyret',
+      'use static prelude',
       'fun fib(n :: Number) -> Number:',
       '  if n <= 1: n',
       '  else: fib(n - 1) + fib(n - 2)',
@@ -713,7 +713,7 @@ async function verifyCaseAcrossAllPauseSchedules(name, src, wasm) {
 
 async function testDeepSelfTailAndCancellation() {
   const deepTailSrc = [
-    'use context static-pyret',
+    'use static prelude',
     'fun sum-tail(n :: Number, acc :: Number) -> Number:',
     '  if n <= 0: acc',
     '  else: sum-tail(n - 1, acc + n)',
@@ -732,7 +732,7 @@ async function testDeepSelfTailAndCancellation() {
   assert.deepEqual(rRand.outcome, rSync.outcome);
 
   const infTailSrc = [
-    'use context static-pyret',
+    'use static prelude',
     'fun spin(n :: Number) -> Number:',
     '  spin(n + 1)',
     'end',
@@ -761,7 +761,7 @@ async function testCrossModuleFlatCalls() {
     fs.writeFileSync(
       path.join(tmpDir, 'math-util.arr'),
       [
-        'use context static-pyret',
+        'use static prelude',
         'provide: sqr-fn, dot2 end',
         'sqr-fn = num-expt(_, 2)',
         'fun dot2(x1 :: Number, y1 :: Number, x2 :: Number, y2 :: Number) -> Number:',
@@ -772,7 +772,7 @@ async function testCrossModuleFlatCalls() {
     );
     const mainPath = path.join(tmpDir, 'main.arr');
     const mainSrc = [
-      'use context static-pyret',
+      'use static prelude',
       'import file("math-util.arr") as MU',
       'fun loop(n :: Number, acc :: Number) -> Number:',
       '  if n <= 0: acc',
@@ -801,7 +801,7 @@ async function testCrossModuleFlatCalls() {
 
 async function testScalarEqNoGasLivePruningAndModulo(wasm) {
   const scalarEqSrc = [
-    'use context static-pyret',
+    'use static prelude',
     'fun post-uvar-num(x, y):',
     '  eq = (x == y)',
     '  neq = (x <> y)',
@@ -833,19 +833,19 @@ async function testScalarEqNoGasLivePruningAndModulo(wasm) {
   assert.equal(rEq.outcome.value.elems[3].elems[0].val, true);
   assert.equal(rEq.outcome.value.elems[3].elems[1].val, false);
 
-  const roughBoth = await SP.evalStaticString('use context static-pyret\n~1.5 == ~1.5\n', { checks: 'none', checkMode: false });
+  const roughBoth = await SP.evalStaticString('use static prelude\n~1.5 == ~1.5\n', { checks: 'none', checkMode: false });
   assert.equal(roughBoth.outcome.status, 'dyn-err');
   assert.equal(roughBoth.outcome.err, 'equality-failure');
   assert.equal(roughBoth.errorMessage.includes('Roughnums cannot be compared for equality'), true);
 
-  const roughMix = await SP.evalStaticString('use context static-pyret\n~1.5 == 1.5\n', { checks: 'none', checkMode: false });
+  const roughMix = await SP.evalStaticString('use static prelude\n~1.5 == 1.5\n', { checks: 'none', checkMode: false });
   assert.equal(roughMix.outcome.status, 'dyn-err');
   assert.equal(roughMix.outcome.err, 'equality-failure');
   assert.equal(roughMix.errorMessage.includes('Roughnums cannot be compared for equality'), true);
 
   const modRes = await SP.evalStaticString(
     [
-      'use context static-pyret',
+      'use static prelude',
       '{ num-modulo(7, 3); num-modulo(-7, 3); num-modulo(7, -3); num-modulo(-7, -3); num-modulo(-6, -3); num-modulo(100000000000000000007, 10) }',
     ].join('\n'),
     { checks: 'none', checkMode: false }
@@ -855,7 +855,7 @@ async function testScalarEqNoGasLivePruningAndModulo(wasm) {
   assert.deepEqual(mElems, [1n, 2n, -2n, -1n, 0n, 7n]);
 
   const noGasSrc = [
-    'use context static-pyret',
+    'use static prelude',
     'fun sum-inner(n :: Number) -> Number:',
     '  fun loop(i :: Number, acc :: Number) -> Number:',
     '    if i > n: acc',
@@ -894,7 +894,7 @@ async function testScalarEqNoGasLivePruningAndModulo(wasm) {
   assert.equal(SP.outcomesMatch(rNoGasSync.outcome, rNoGasAsync.outcome), true);
 
   const livePruneSrc = [
-    'use context static-pyret',
+    'use static prelude',
     'fun many-dead-locals(x :: Number) -> Number:',
     '  t1 = x + 1',
     '  t2 = t1 + 2',
@@ -918,7 +918,7 @@ async function testScalarEqNoGasLivePruningAndModulo(wasm) {
 
 async function testInternedLocsAndTempInlining(wasm) {
   const locSrc = [
-    'use context static-pyret',
+    'use static prelude',
     'fun inner-boom(x :: Number) -> Number:',
     '  s = to-string(x)',
     '  if x > 0: raise([string: "kaboom-", s])',
@@ -969,7 +969,7 @@ async function testInternedLocsAndTempInlining(wasm) {
   const replFlat = SP.createStaticRepl();
   const defsFlat = await replFlat.restart(
     [
-      'use context static-pyret',
+      'use static prelude',
       'include image',
       'fun draw(pos :: Number):',
       '  put-image(circle(10, "solid", "red"), 15, pos,',
@@ -987,7 +987,7 @@ async function testInternedLocsAndTempInlining(wasm) {
   assert.equal(Array.isArray(interFlat.pyretStack) && interFlat.pyretStack.some((s) => s.includes('interactions://1:1:')), true);
 
   const inlineHazardSrc = [
-    'use context static-pyret',
+    'use static prelude',
     'data Quad:',
     '  | quad(a :: Number, b :: Number, c :: Number, d :: Number)',
     'end',
@@ -1042,7 +1042,7 @@ async function testInternedLocsAndTempInlining(wasm) {
 }
 
 async function testDeepRecursionAndUserBreak() {
-  const deepSrc = `use context static-pyret
+  const deepSrc = `use static prelude
 fun sum-to(n :: Number) -> Number:
   if n <= 0: 0 else: n + sum-to(n - 1) end
 end
@@ -1055,7 +1055,7 @@ sum-to(20000)`;
   const deepAsync = await SP.evalStaticString(deepSrc, { gasPerSlice: 150 });
   assert.deepEqual(deepAsync.outcome, deepSync.outcome);
 
-  const carLoopSrc = `use context static-pyret
+  const carLoopSrc = `use static prelude
 data Pt:
   | pt(x :: Number, y :: Number)
 end
@@ -1098,7 +1098,7 @@ run-frames(22000, pt(0, 0), 0)`;
 
   let yields = 0;
   const rt = SP.createRuntime();
-  const infSrc = `use context static-pyret
+  const infSrc = `use static prelude
 fun spin(n :: Number) -> Number:
   spin(n + 1)
 end
@@ -1121,7 +1121,7 @@ spin(0)`;
 
 async function testTierMatrixDispatchersAndStackTraces() {
   const dispSrc = [
-    'use context static-pyret',
+    'use static prelude',
     'data Op:',
     '  | op_lit(n :: Number)',
     '  | op_step(x :: Op)',
@@ -1188,7 +1188,7 @@ async function testTierMatrixDispatchersAndStackTraces() {
   assert.equal(allAwaitCount > 0, true);
 
   const traceSrc = [
-    'use context static-pyret',
+    'use static prelude',
     'fun leaf_fail(x :: Number) -> Number:',
     '  100 / x',
     'end',

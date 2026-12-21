@@ -49,12 +49,7 @@ export function getParsedTroveProgram(modName: string): A.Program {
 export function hasStaticUseHeaderInSource(src: string, uri: string = 'check-header'): boolean {
   try {
     const prog = parseStaticSurface(src, uri);
-    if (!prog._use) return false;
-    const kind = prog._use.n.toname();
-    if ((kind === 'context' || kind === 'language') && A.isSConstImport(prog._use.mod)) {
-      return prog._use.mod.mod === 'static-pyret';
-    }
-    return false;
+    return prog._use !== undefined && prog._use.n.toname() === 'static';
   } catch (_e) {
     return false;
   }

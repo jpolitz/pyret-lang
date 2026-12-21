@@ -82,7 +82,7 @@ async function runReplStopAndNumbers(page, port) {
 
   await page.fill(
     '#defs-editor',
-    'use context static-pyret\nfun loop(n :: Number) -> Number:\n  loop(n + 1)\nend\nloop(0)'
+    'use static prelude\nfun loop(n :: Number) -> Number:\n  loop(n + 1)\nend\nloop(0)'
   );
   await page.click('#run-btn');
   await page.waitForFunction(() => !document.getElementById('stop-btn').disabled, null, { timeout: 5000 });
@@ -105,7 +105,7 @@ async function dataAndObjects(page, port) {
   await page.fill(
     '#defs-editor',
     [
-      'use context static-pyret',
+      'use static prelude',
       'import math as M',
       'data Tree<A>:',
       '  | leaf',
@@ -157,7 +157,7 @@ async function tablesAndRows(page, port) {
   await page.fill(
     '#defs-editor',
     [
-      'use context static-pyret',
+      'use static prelude',
       'import tables as TS',
       'import statistics as S',
       'fun dot-product<C1, C2, R>(t :: Table<{ [C1] :: Number, [C2] :: Number | R }>, c1 :: C1, c2 :: C2) -> Number:',
@@ -211,7 +211,7 @@ async function imagesChartsAndReactors(page, port) {
   await page.fill(
     '#defs-editor',
     [
-      'use context static-pyret',
+      'use static prelude',
       'import image as I',
       'import color as C',
       'import charts as CH',
@@ -234,7 +234,7 @@ async function imagesChartsAndReactors(page, port) {
   await page.fill(
     '#defs-editor',
     [
-      'use context static-pyret',
+      'use static prelude',
       'import reactors as R',
       'import image as I',
       'import color as C',
@@ -259,7 +259,7 @@ async function imagesChartsAndReactors(page, port) {
   await page.fill(
     '#defs-editor',
     [
-      'use context static-pyret',
+      'use static prelude',
       'import reactors as R',
       'import image as I',
       'import color as C',

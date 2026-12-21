@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import error as E
 
 data Tuples<A, B, C>:

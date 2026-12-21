@@ -1,3 +1,5 @@
+use static global
+
 provide:
   * hiding (_raw-arr-kvs-to-list, _raw-arr-rows-to-list, _raw-arr-cols-to-list, _one-col-typed),
   type *,

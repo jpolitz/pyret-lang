@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 provide:
   data *
 end

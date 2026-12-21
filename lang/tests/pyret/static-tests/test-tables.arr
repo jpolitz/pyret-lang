@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import data-source as DS
 import tables as TS
 import valueskeleton as VS

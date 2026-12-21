@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 zero-tolerance = ~1e-7
 
 quadrature-error = ~1e-5

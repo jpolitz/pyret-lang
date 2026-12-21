@@ -290,9 +290,6 @@ export function resolveModuleImport(
     if (m === 'chart') {
       return { kind: 'trove', modName: 'charts' };
     }
-    if (m === 'essentials2020' || m === 'essentials2021' || m === 'starter2024') {
-      return { kind: 'trove', modName: 'starter2024' };
-    }
     if (isStaticTroveModule(m)) {
       return { kind: 'trove', modName: m };
     }
@@ -624,53 +621,55 @@ export function checkStaticModeGate(
     if (staticFlagEnabled && requireContextHeader) {
       throw new StaticCompileError(
         'mode-mismatch',
-        "Static Pyret requires a 'use context static-pyret' or 'use context starter2024' header",
+        "Static Pyret module requires a 'use static <context>' header (e.g. 'use static starter2024' or 'use static prelude')",
         prog.l
       );
     }
     return;
   }
   const kind = prog._use.n.toname();
-  const isExplicitStatic =
-    (kind === 'context' || kind === 'language') &&
-    A.isSConstImport(prog._use.mod) &&
-    prog._use.mod.mod === 'static-pyret';
-  if (isExplicitStatic && !staticFlagEnabled) {
+  if (kind === 'static') {
+    if (!staticFlagEnabled) {
+      throw new StaticCompileError(
+        'mode-mismatch',
+        "Header 'use static ...' requires Static Pyret mode (-static / --static / static-pyret)",
+        prog._use.l
+      );
+    }
+    if (A.isSConstImport(prog._use.mod)) {
+      const m = prog._use.mod.mod;
+      if (isStaticTroveModule(m)) {
+        return;
+      }
+      throw new StaticCompileError(
+        'mode-mismatch',
+        `Unknown Static Pyret context '${m}'`,
+        prog._use.l
+      );
+    }
+    if (A.isSSpecialImport(prog._use.mod)) {
+      const sk = prog._use.mod.kind;
+      if (sk === 'file' || sk === 'url' || sk === 'url-file' || sk === 'npm') {
+        return;
+      }
+      throw new StaticCompileError(
+        'mode-mismatch',
+        `Unsupported context import '${sk}' in Static Pyret`,
+        prog._use.l
+      );
+    }
     throw new StaticCompileError(
       'mode-mismatch',
-      "Context 'static-pyret' requires Static Pyret mode (-static / --static)",
+      'Unsupported use header in Static Pyret',
       prog._use.l
     );
   }
   if (!staticFlagEnabled) {
     return;
   }
-  if (isExplicitStatic) {
-    return;
-  }
-  if (kind === 'context') {
-    if (A.isSConstImport(prog._use.mod)) {
-      const m = prog._use.mod.mod;
-      if (
-        m === 'starter2024' ||
-        m === 'essentials2020' ||
-        m === 'essentials2021' ||
-        m === 'empty-context' ||
-        m === 'global' ||
-        isStaticTroveModule(m)
-      ) {
-        return;
-      }
-    } else if (A.isSSpecialImport(prog._use.mod)) {
-      const sk = prog._use.mod.kind;
-      if (sk === 'file' || sk === 'url' || sk === 'url-file') {
-        return;
-      }
-    }
-  }
   throw new StaticCompileError(
     'mode-mismatch',
-    `Unsupported use header in Static Pyret`,
+    `Static Pyret requires 'use static ...' (got 'use ${kind} ...')`,
     prog._use.l
   );
 }

@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import file("./provide-data-with-provide-star.arr") as P
 
 x = cases(P.D) P.d1:

@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import constants as C
 include from C: PI end
 

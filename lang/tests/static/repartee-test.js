@@ -18,7 +18,7 @@ async function run() {
         id: 'defs',
         kind: 'definitions',
         source: [
-          'use context static-pyret',
+          'use static prelude',
           'print("DEFS_INIT\\n")',
           'fun base(n :: Number) -> Number: n + 1 end',
           'check:',
@@ -116,7 +116,7 @@ async function run() {
     const defs = {
       id: 'defs',
       kind: 'definitions',
-      source: 'use context static-pyret\nvar counter :: Number = 0\n',
+      source: 'use static prelude\nvar counter :: Number = 0\n',
     };
     const r1 = await runner.rerunInteractions(
       [
@@ -157,7 +157,7 @@ async function run() {
     const runner = SP.createStaticReparteeRunner();
     const resA = await runner.rerunInteractions(
       [
-        { id: 'defs', kind: 'definitions', source: 'use context static-pyret\nfun f(n :: Number): n + 1 end' },
+        { id: 'defs', kind: 'definitions', source: 'use static prelude\nfun f(n :: Number): n + 1 end' },
         { id: 'tq', kind: 'interaction', source: ':: f' },
         { id: 'imp', kind: 'interaction', source: 'import image as I\nI.image-width(I.circle(6, "solid", "red"))' },
         { id: 'usef', kind: 'interaction', source: 'f(7)' },
@@ -173,7 +173,7 @@ async function run() {
 
     const resB = await runner.rerunInteractions(
       [
-        { id: 'defs', kind: 'definitions', source: 'use context static-pyret\nfun f(n :: Number): num-to-string(n) end' },
+        { id: 'defs', kind: 'definitions', source: 'use static prelude\nfun f(n :: Number): num-to-string(n) end' },
         { id: 'tq', kind: 'interaction', source: ':: f' },
         { id: 'usef', kind: 'interaction', source: 'string-length(f(77))' },
       ],
@@ -188,7 +188,7 @@ async function run() {
 
   {
     const secProg = [
-      'use context starter2024',
+      'use static starter2024',
       'a = 10',
       '@section: ""',
       'b = a + 5',
@@ -202,14 +202,14 @@ async function run() {
     assert.throws(
       () =>
         SP.compileStatic(
-          'use context starter2024\nfun bad() block:\n  @section: "nested"\n  1\nend',
+          'use static starter2024\nfun bad() block:\n  @section: "nested"\n  1\nend',
           { uri: 'bad-nested-section.arr' }
         ),
       /only define the `section declaration`.*top-level/
     );
 
     const brokenWithSections = [
-      'use context starter2024',
+      'use static starter2024',
       'msg = "@section: \\"not-a-section\\""',
       '# @section: "commented-out"',
       '@section: ""',
@@ -236,7 +236,7 @@ async function run() {
 
     const preludeInSec = await runner.rerunInteractions(
       [
-        { id: 'hdr', kind: 'definitions', source: 'use context starter2024' },
+        { id: 'hdr', kind: 'definitions', source: 'use static starter2024' },
         { id: 's1', kind: 'section', source: 'include image' },
         { id: 's2', kind: 'section', source: '1 + 1' },
       ],
@@ -248,7 +248,7 @@ async function run() {
 
     const shadowInSec = await runner.rerunInteractions(
       [
-        { id: 'hdr', kind: 'definitions', source: 'use context starter2024\nx = 1' },
+        { id: 'hdr', kind: 'definitions', source: 'use static starter2024\nx = 1' },
         { id: 's1', kind: 'section', source: 'x = 2' },
         { id: 's2', kind: 'section', source: 'x' },
       ],
@@ -259,7 +259,7 @@ async function run() {
 
     const parseInSec = await runner.rerunInteractions(
       [
-        { id: 'hdr', kind: 'definitions', source: 'use context starter2024' },
+        { id: 'hdr', kind: 'definitions', source: 'use static starter2024' },
         { id: 's1', kind: 'section', source: 'fun oops(x:' },
         { id: 's2', kind: 'section', source: '1 + 1' },
       ],
@@ -274,13 +274,13 @@ async function run() {
     const runner = SP.createStaticReparteeRunner({ recoverWithTemplates: true });
     const vfs = {
       'good-lib.arr': [
-        'use context starter2024',
+        'use static starter2024',
         'provide *',
         '@section: ""',
         'fun triple(n :: Number) -> Number: n * 3 end',
       ].join('\n'),
       'bad-lib.arr': [
-        'use context starter2024',
+        'use static starter2024',
         'provide *',
         '@section: ""',
         'fun bad(n :: Number) -> Number: "wrong" end',
@@ -292,7 +292,7 @@ async function run() {
         {
           id: 'hdr',
           kind: 'definitions',
-          source: 'use context starter2024\nimport file("good-lib.arr") as G',
+          source: 'use static starter2024\nimport file("good-lib.arr") as G',
         },
         {
           id: 's1',
@@ -334,7 +334,7 @@ async function run() {
 
     const eagerErrRun = await runner.rerunInteractions(
       [
-        { id: 'hdr', kind: 'definitions', source: 'use context starter2024' },
+        { id: 'hdr', kind: 'definitions', source: 'use static starter2024' },
         { id: 's1', kind: 'section', source: 'bad-val = 1 + "oops"' },
         { id: 's2', kind: 'section', source: '100' },
       ],
@@ -346,7 +346,7 @@ async function run() {
 
     const badImpRun = await runner.rerunInteractions(
       [
-        { id: 'hdr', kind: 'definitions', source: 'use context starter2024\nimport file("bad-lib.arr") as B' },
+        { id: 'hdr', kind: 'definitions', source: 'use static starter2024\nimport file("bad-lib.arr") as B' },
         { id: 's1', kind: 'section', source: '1 + 1' },
       ],
       0,
@@ -365,7 +365,7 @@ async function run() {
           id: 'hdr',
           kind: 'definitions',
           source: [
-            'use context starter2024',
+            'use static starter2024',
             'type NumAlias = Number',
             'data Box:',
             '  | empty-box',
@@ -414,7 +414,7 @@ async function run() {
     const strictRunner = SP.createStaticReparteeRunner({ recoverWithTemplates: false });
     const strictRes = await strictRunner.rerunInteractions(
       [
-        { id: 'hdr', kind: 'definitions', source: 'use context starter2024\ninclude image' },
+        { id: 'hdr', kind: 'definitions', source: 'use static starter2024\ninclude image' },
         {
           id: 's1',
           kind: 'section',
@@ -440,7 +440,7 @@ async function run() {
     const recRunner = SP.createStaticReparteeRunner({ recoverWithTemplates: true });
     const recRes = await recRunner.rerunInteractions(
       [
-        { id: 'hdr', kind: 'definitions', source: 'use context starter2024\ninclude image' },
+        { id: 'hdr', kind: 'definitions', source: 'use static starter2024\ninclude image' },
         {
           id: 's1',
           kind: 'section',
@@ -483,7 +483,7 @@ async function run() {
 
     const noAliasList = await strictRunner.rerunInteractions(
       [
-        { id: 'hdr', kind: 'definitions', source: 'use context starter2024\ninclude image' },
+        { id: 'hdr', kind: 'definitions', source: 'use static starter2024\ninclude image' },
         { id: 's1', kind: 'section', source: '[list: 1, "two"]' },
       ],
       0
@@ -492,7 +492,7 @@ async function run() {
 
     const hitRun = await recRunner.rerunInteractions(
       [
-        { id: 'hdr', kind: 'definitions', source: 'use context starter2024\ninclude image' },
+        { id: 'hdr', kind: 'definitions', source: 'use static starter2024\ninclude image' },
         {
           id: 's1',
           kind: 'section',
@@ -539,24 +539,24 @@ async function run() {
       assert.equal(SP.isRecoverableStaticTypeError(caught, 'probe-check.arr'), false);
     };
 
-    expectNonRecoverableCompileErr('use context starter2024\nimport file("no-such-file.arr") as M\n1');
+    expectNonRecoverableCompileErr('use static starter2024\nimport file("no-such-file.arr") as M\n1');
     expectNonRecoverableCompileErr(
-      'use context starter2024\nimport file("cyc-a.arr") as A\n1',
+      'use static starter2024\nimport file("cyc-a.arr") as A\n1',
       {
         modules: {
-          'cyc-a.arr': 'use context starter2024\nimport file("cyc-b.arr") as B\nprovide *',
-          'cyc-b.arr': 'use context starter2024\nimport file("cyc-a.arr") as A\nprovide *',
+          'cyc-a.arr': 'use static starter2024\nimport file("cyc-b.arr") as B\nprovide *',
+          'cyc-b.arr': 'use static starter2024\nimport file("cyc-a.arr") as A\nprovide *',
         },
       }
     );
-    expectNonRecoverableCompileErr('use context starter2024\nfun dup-param(x, x): x end\n1');
-    expectNonRecoverableCompileErr('use context starter2024\nx :: BogusType = 5\nx');
-    expectNonRecoverableCompileErr('use context starter2024\nxs :: List<Number, String> = empty\nxs');
-    expectNonRecoverableCompileErr('use context starter2024\na = 1\na = 2\na');
+    expectNonRecoverableCompileErr('use static starter2024\nfun dup-param(x, x): x end\n1');
+    expectNonRecoverableCompileErr('use static starter2024\nx :: BogusType = 5\nx');
+    expectNonRecoverableCompileErr('use static starter2024\nxs :: List<Number, String> = empty\nxs');
+    expectNonRecoverableCompileErr('use static starter2024\na = 1\na = 2\na');
 
     let caughtTypeErr = null;
     try {
-      SP.compileStatic('use context starter2024\n1 + "bad"', { uri: 'probe-check.arr' });
+      SP.compileStatic('use static starter2024\n1 + "bad"', { uri: 'probe-check.arr' });
     } catch (e) {
       caughtTypeErr = e;
     }
@@ -567,7 +567,7 @@ async function run() {
     const recRunner = SP.createStaticReparteeRunner({ recoverWithTemplates: true });
     const badAnnRes = await recRunner.rerunInteractions(
       [
-        { id: 'hdr', kind: 'definitions', source: 'use context starter2024' },
+        { id: 'hdr', kind: 'definitions', source: 'use static starter2024' },
         { id: 's1', kind: 'section', source: 'fun bad-sig(x :: NoSuchType): x end' },
         { id: 's2', kind: 'section', source: '10' },
       ],

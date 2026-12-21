@@ -5,7 +5,7 @@ const accepts = [
   [
     'rec-poly-reordered-binders',
     [
-      "use context static-pyret",
+      "use static prelude",
       "include tables",
       "",
       "fun sum-down<R, C1>(n :: Number, t :: Table<{ [C1] :: Number | R }>, c1 :: C1) -> Number:",
@@ -22,7 +22,7 @@ const accepts = [
   [
     'deferred-dot-and-mu-poly-meth-coercions',
     [
-      'use context static-pyret',
+      'use static prelude',
       'base = {',
       '  n: 7,',
       '  method me(self): self end,',
@@ -51,7 +51,7 @@ const accepts = [
   [
     'poly-mutual-rec-under-outer-tylam',
     [
-      "use context static-pyret",
+      "use static prelude",
       "",
       "fun outer<A>(a :: A) -> {A; String}:",
       "  block:",
@@ -81,7 +81,7 @@ const accepts = [
   [
     'local-poly-rec-captured-in-inner-poly',
     [
-      "use context static-pyret",
+      "use static prelude",
       "",
       "ans = block:",
       "  fun id-rec(x):",
@@ -110,7 +110,7 @@ const accepts = [
   [
     'poly-rec-to-mono-valid-meth-missing-sub',
     [
-      "use context static-pyret",
+      "use static prelude",
       "",
       "good-obj = {",
       "  x: 42,",
@@ -128,7 +128,7 @@ const accepts = [
   [
     'poly-meth-project-extend-open-coerce',
     [
-      "use context static-pyret",
+      "use static prelude",
       "obj = {",
       "  x: 10,",
       "  method m<A>(self, y :: A) -> Number: self.x end,",
@@ -146,7 +146,7 @@ const accepts = [
   [
     'poly-fun-returning-nested-mu-obj',
     [
-      "use context static-pyret",
+      "use static prelude",
       "fun mk-cell<A>(x :: A):",
       "  {",
       "    val: x,",
@@ -163,7 +163,7 @@ const accepts = [
   [
     'poly-mu-obj-with-poly-method',
     [
-      "use context static-pyret",
+      "use static prelude",
       "fun mk-box<A>(a :: A):",
       "  {",
       "    val: a,",
@@ -181,7 +181,7 @@ const accepts = [
   [
     'forall-db-wrapping-imu-obj-subst',
     [
-      "use context static-pyret",
+      "use static prelude",
       "holder = {",
       "  method wrap<T>(self, x :: T):",
       "    {",
@@ -200,7 +200,7 @@ const accepts = [
   [
     'sextend-override-poly-meth-with-mono',
     [
-      "use context static-pyret",
+      "use static prelude",
       "base = {",
       "  n: 5,",
       "  method id<T>(self, x :: T) -> T: x end",

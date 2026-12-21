@@ -112,6 +112,10 @@ async function runTestParse() {
     ],
     ['use a b("c")\nimport e("f") as G', true],
     ['use b("c")', false],
+    ['use static starter2024', true],
+    ['use static context starter2024', true],
+    ['use static context file("cse019-assignment1.arr")', true],
+    ['use static context', false],
   ]) {
     checkParse(s, exp, 'multiline');
   }
@@ -556,11 +560,19 @@ async function runTestCompileErrors() {
   return { passed };
 }
 
+function withStaticModuleHeaders(rawMods) {
+  const out = {};
+  for (const [k, v] of Object.entries(rawMods)) {
+    out[k] = /^\s*use\s+/.test(v) ? v : `use static prelude\n${v}`;
+  }
+  return out;
+}
+
 async function runTestInclude() {
   await SP.initLeanWasm();
   let passed = 0;
 
-  const mods = {
+  const mods = withStaticModuleHeaders({
     bar: 'provide *\ny = 10\nfun g(x :: Number) -> Number: x end',
     foo: 'include file("bar")\nfun f(x :: Number) -> Number: g(x) + y end\nf(42)',
     'provides-a-type': 'provide-types *\ntype N = Number',
@@ -576,7 +588,7 @@ async function runTestInclude() {
     'include-world': 'include world\nis-function(big-bang)',
     'gather-includes': 'provide *\ninclude world\ninclude image\nshadow big-bang = big-bang\nshadow rectangle = rectangle',
     'gather-includes-include': 'include file("gather-includes")\nis-function(rectangle) and is-function(big-bang)',
-  };
+  });
 
   for (const [entry, expectedVal] of [
     ['foo', { kind: 'num', val: { tag: 'exact', num: 52n, den: 1n } }],
@@ -610,7 +622,8 @@ async function runTestModules() {
   await SP.initLeanWasm();
   let passed = 0;
 
-  const checkMod = (label, mods, entry, expectSub, session) => {
+  const checkMod = (label, rawMods, entry, expectSub, session) => {
+    const mods = withStaticModuleHeaders(rawMods);
     const r = tryCompile(mods[entry], { modules: mods, uri: entry, session });
     if (expectSub === null) {
       assert.equal(r.ok, true, `[${label}] expected success, got: ${r.msg}`);

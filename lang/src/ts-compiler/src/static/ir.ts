@@ -2,7 +2,7 @@ import { Loc } from '../srcloc';
 
 export type { Loc };
 
-export const MODULE_STORE_FORMAT = 'sp-modstore-v9';
+export const MODULE_STORE_FORMAT = 'sp-modstore-v10';
 
 export type Variance = 'cov' | 'contra' | 'inv' | 'bivar';
 

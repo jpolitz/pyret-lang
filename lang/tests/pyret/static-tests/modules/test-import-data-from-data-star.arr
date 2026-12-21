@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import file("provide-data-star.arr") as Data
 
 include from Data:

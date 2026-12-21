@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 import file("double-rename.arr") as DR
 import string-dict as SD
 

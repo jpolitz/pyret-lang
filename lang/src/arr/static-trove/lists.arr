@@ -1,3 +1,5 @@
+use static global
+
 provide:
   * hiding (_list-eq3, _rng-seeded, _rng-state),
   type *,

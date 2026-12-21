@@ -13,7 +13,7 @@ const PYRET_CLI = path.join(LANG_DIR, 'build/ts-compiler/pyret.js');
 const IO_TESTS_DIR = path.join(LANG_DIR, 'tests/io-tests/tests');
 const LOADER_FIXTURES_DIR = path.join(LANG_DIR, 'tests/loader-tests/fixtures');
 const PACKAGE = 'pyret-test-files';
-const PACKAGE_SRC = path.join(LANG_DIR, 'tests/pyret/tests/node_modules', PACKAGE);
+const PACKAGE_SRC = path.join(LANG_DIR, 'tests/pyret/static-tests/node_modules', PACKAGE);
 
 function spawnAsync(cmd, args, opts = {}) {
   return new Promise((resolve, reject) => {
@@ -112,7 +112,7 @@ async function runIoTests() {
     for (const rel of ['library-code.arr', 'nested/library-code.arr', 'nested/imports-library-with-dotdot.arr']) {
       const p = path.join(stagedNestedDir, rel);
       const orig = fs.readFileSync(p, 'utf8');
-      fs.writeFileSync(p, rewritePort(orig, srv.port), 'utf8');
+      fs.writeFileSync(p, `use static starter2024\n${stripLineComments(rewritePort(orig, srv.port))}\n`, 'utf8');
     }
 
     const remoteSrv = await startStaticFileServer(stagedNestedDir);
@@ -135,7 +135,7 @@ async function runIoTests() {
         const stagedProg = path.join(stagedNestedDir, `__static_${fname}`);
         const cacheDir = path.join(tmpDir, `cache_${fname}`);
         const outJarr = path.join(tmpDir, `${fname}.jarr`);
-        fs.writeFileSync(stagedProg, `use context starter2024\n${body}\n`, 'utf8');
+        fs.writeFileSync(stagedProg, `use static starter2024\n${body}\n`, 'utf8');
 
         const cProc = await spawnAsync(process.execPath, [
           PYRET_CLI,
@@ -182,7 +182,7 @@ async function runIoTests() {
       fs.writeFileSync(
         activeAllRemoteProg,
         [
-          'use context starter2024',
+          'use static starter2024',
           `import url-file("http://127.0.0.1:${remoteSrv.port}/nested", "library-code.arr") as L1`,
           `import url-file("http://127.0.0.1:${remoteSrv.port}", "library-code.arr") as L2`,
           'print([string: L1.x, " | ", L2.x])',
@@ -230,7 +230,7 @@ function artifactsFor(dir, name) {
 function makeNpmProject(root, { symlinkPackage } = {}) {
   fs.mkdirSync(path.join(root, 'node_modules'), { recursive: true });
   const rawMain = fs.readFileSync(path.join(LOADER_FIXTURES_DIR, 'npm-main.arr'), 'utf8');
-  fs.writeFileSync(path.join(root, 'main.arr'), `use context starter2024\n${stripLineComments(rawMain)}\n`, 'utf8');
+  fs.writeFileSync(path.join(root, 'main.arr'), `use static starter2024\n${stripLineComments(rawMain)}\n`, 'utf8');
   const target = symlinkPackage
     ? path.join(root, '..', 'real', PACKAGE)
     : path.join(root, 'node_modules', PACKAGE);
@@ -241,7 +241,7 @@ function makeNpmProject(root, { symlinkPackage } = {}) {
   return root;
 }
 
-async function compileStaticCli(program, outfile, compiledDir, extra = []) {
+async function compileStaticCli(program, outfile, compiledDir, extra = [], cwd = LANG_DIR) {
   return await spawnAsync(
     process.execPath,
     [
@@ -256,7 +256,7 @@ async function compileStaticCli(program, outfile, compiledDir, extra = []) {
       '-no-check-mode',
       ...extra,
     ],
-    { cwd: LANG_DIR }
+    { cwd }
   );
 }
 
@@ -266,22 +266,33 @@ async function runLoaderTests() {
   const LIB_NAME = 'root-of-package.arr';
   const LIB_KEY = artifactName(`npm://${PACKAGE}/${LIB_NAME}`, LIB_NAME);
 
-  const stagedProjectPathDir = path.join(LANG_DIR, 'tests/loader-tests/fixtures/project-path');
+  const tmpProjRoot = path.join(tmp, 'proj-root');
+  const stagedFixturesDir = path.join(tmpProjRoot, 'tests/loader-tests/fixtures');
+  const stagedProjectPathDir = path.join(stagedFixturesDir, 'project-path');
+  fs.mkdirSync(stagedFixturesDir, { recursive: true });
+  fs.writeFileSync(path.join(tmpProjRoot, 'package.json'), '{"name":"sp-loader-proj"}\n', 'utf8');
+  fs.cpSync(LOADER_FIXTURES_DIR, stagedFixturesDir, { recursive: true });
+  const stagedTarget = path.join(stagedFixturesDir, 'target.arr');
+  if (fs.existsSync(stagedTarget)) {
+    fs.writeFileSync(stagedTarget, `use static starter2024\n${stripLineComments(fs.readFileSync(stagedTarget, 'utf8'))}\n`, 'utf8');
+  }
   const stagedImporter = path.join(stagedProjectPathDir, '__static_importer.arr');
   const stagedImporterFile = path.join(stagedProjectPathDir, '__static_importer_file.arr');
 
   try {
     const rawImp = fs.readFileSync(path.join(stagedProjectPathDir, 'importer.arr'), 'utf8');
     const rawImpFile = fs.readFileSync(path.join(stagedProjectPathDir, 'importer-file.arr'), 'utf8');
-    fs.writeFileSync(stagedImporter, `use context starter2024\n${rawImp}\n`, 'utf8');
-    fs.writeFileSync(stagedImporterFile, `use context starter2024\n${rawImpFile}\n`, 'utf8');
+    fs.writeFileSync(stagedImporter, `use static starter2024\n${rawImp}\n`, 'utf8');
+    fs.writeFileSync(stagedImporterFile, `use static starter2024\n${rawImpFile}\n`, 'utf8');
 
     {
       const out = path.join(tmp, 'project-path.jarr');
       const c = await compileStaticCli(
         'tests/loader-tests/fixtures/project-path/__static_importer.arr',
         out,
-        path.join(tmp, 'pp-cache')
+        path.join(tmp, 'pp-cache'),
+        [],
+        tmpProjRoot
       );
       assert.equal(c.stderr, '');
       assert.equal(c.status, 0);
@@ -296,7 +307,9 @@ async function runLoaderTests() {
       const c = await compileStaticCli(
         'tests/loader-tests/fixtures/project-path/__static_importer_file.arr',
         out,
-        path.join(tmp, 'pp-file-cache')
+        path.join(tmp, 'pp-file-cache'),
+        [],
+        tmpProjRoot
       );
       assert.notEqual(c.status, 0);
       passed++;

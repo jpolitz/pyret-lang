@@ -1,4 +1,4 @@
-use context static-pyret
+use static prelude
 examples:
   1 is 1
   2 satisfies (_ < 3)

@@ -1,3 +1,5 @@
+use static global
+
 provide *
 provide-types *
 
