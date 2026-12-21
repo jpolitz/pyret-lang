@@ -1,6 +1,6 @@
 import * as A from '../ast';
 import { Loc, dummyLoc } from '../srcloc';
-import { StaticTypeError } from './errors';
+import { StaticCompileError } from './errors';
 import { InferContext } from './infer-context';
 import { zonkColKey } from './infer-unify';
 import {
@@ -39,7 +39,7 @@ export function getParsedTroveProgram(modName: string): A.Program {
   if (cached !== undefined) return cached;
   const src = getStaticTroveSource(modName);
   if (src === undefined) {
-    throw new StaticTypeError(`Unknown static-trove module '${modName}'`, dummyLoc);
+    throw new StaticCompileError('module-load-error', `Unknown static-trove module '${modName}'`, dummyLoc);
   }
   const prog = parseStaticSurface(src, `static-trove/${modName}.arr`);
   parsedTroveAstCache.set(modName, prog);

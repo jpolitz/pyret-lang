@@ -336,7 +336,7 @@ function runPoisonPillOnProgram(name, src, opts = {}) {
         mutantSrc,
         origSrc: src,
       });
-    } else if (!(err instanceof SP.StaticTypeError)) {
+    } else if (!(err instanceof SP.StaticCompileError)) {
       findings.push({
         pbt: 'poison-pill',
         bugKind: 'non-static-type-error',

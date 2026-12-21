@@ -3,7 +3,7 @@ import * as CS from '../compile-structs';
 import * as RED from '../render-error-display';
 import { Loc } from '../srcloc';
 import { checkWellFormed } from '../well-formed';
-import { StaticCompileError, StaticTypeError } from './errors';
+import { StaticCompileError } from './errors';
 import { ValueOriginInfo } from './infer-types';
 import { isARecordRow, isASingStr } from './parse';
 
@@ -18,7 +18,8 @@ export function unwrapParens(e: A.Expr): A.Expr {
 export function checkNoMixedBinops(parentLoc: Loc, opL: Loc, op: string, child: A.Expr): void {
   if (A.isSOp(child)) {
     if (child.op !== op) {
-      throw new StaticTypeError(
+      throw new StaticCompileError(
+        'well-formed',
         `Cannot mix binary operators '${op.substring(2)}' and '${child.op.substring(2)}' without parentheses`,
         parentLoc
       );
@@ -955,19 +956,57 @@ export function curryUnderscoreExpr(expr: A.Expr): A.SLam | undefined {
   return undefined;
 }
 
-export const COL_KEY_METHOD_FIRST_ARG = new Set<string>([
-  'column',
-  'get-column',
-  'get-value',
-  'drop',
-  'rename-column',
-  'build-column',
-  'add-column',
-  'transform-column',
-  'filter-by',
-  'order-by',
-  'reduce',
+export interface TableMethodSpec {
+  readonly arity: number;
+  readonly keyArgIdxs: readonly number[];
+  readonly tableExclusive: boolean;
+  readonly warmsListsOption: boolean;
+  readonly warmsError: boolean;
+}
+
+export interface RowMethodSpec {
+  readonly arity: number;
+  readonly keyArgIdxs: readonly number[];
+  readonly warmsListsOption: boolean;
+}
+
+export const TABLE_BUILTIN_METHODS: ReadonlyMap<string, TableMethodSpec> = new Map<string, TableMethodSpec>([
+  ['length', { arity: 0, keyArgIdxs: [], tableExclusive: false, warmsListsOption: false, warmsError: false }],
+  ['empty', { arity: 0, keyArgIdxs: [], tableExclusive: false, warmsListsOption: false, warmsError: false }],
+  ['row-n', { arity: 1, keyArgIdxs: [], tableExclusive: true, warmsListsOption: false, warmsError: false }],
+  ['add-row', { arity: 1, keyArgIdxs: [], tableExclusive: true, warmsListsOption: false, warmsError: false }],
+  ['stack', { arity: 1, keyArgIdxs: [], tableExclusive: false, warmsListsOption: false, warmsError: false }],
+  ['adjoin', { arity: 1, keyArgIdxs: [], tableExclusive: true, warmsListsOption: false, warmsError: false }],
+  ['drop', { arity: 1, keyArgIdxs: [0], tableExclusive: false, warmsListsOption: false, warmsError: false }],
+  ['rename-column', { arity: 2, keyArgIdxs: [0, 1], tableExclusive: true, warmsListsOption: false, warmsError: false }],
+  ['select-columns', { arity: 1, keyArgIdxs: [], tableExclusive: true, warmsListsOption: true, warmsError: false }],
+  ['column', { arity: 1, keyArgIdxs: [0], tableExclusive: true, warmsListsOption: true, warmsError: false }],
+  ['get-column', { arity: 1, keyArgIdxs: [0], tableExclusive: true, warmsListsOption: true, warmsError: false }],
+  ['column-n', { arity: 1, keyArgIdxs: [], tableExclusive: true, warmsListsOption: true, warmsError: false }],
+  ['column-names', { arity: 0, keyArgIdxs: [], tableExclusive: true, warmsListsOption: true, warmsError: false }],
+  ['all-rows', { arity: 0, keyArgIdxs: [], tableExclusive: true, warmsListsOption: true, warmsError: false }],
+  ['all-columns', { arity: 0, keyArgIdxs: [], tableExclusive: true, warmsListsOption: true, warmsError: false }],
+  ['filter', { arity: 1, keyArgIdxs: [], tableExclusive: false, warmsListsOption: false, warmsError: false }],
+  ['filter-by', { arity: 2, keyArgIdxs: [0], tableExclusive: true, warmsListsOption: false, warmsError: false }],
+  ['build-column', { arity: 2, keyArgIdxs: [0], tableExclusive: true, warmsListsOption: false, warmsError: false }],
+  ['add-column', { arity: 2, keyArgIdxs: [0], tableExclusive: true, warmsListsOption: true, warmsError: true }],
+  ['transform-column', { arity: 2, keyArgIdxs: [0], tableExclusive: true, warmsListsOption: false, warmsError: false }],
+  ['order-by', { arity: 2, keyArgIdxs: [0], tableExclusive: true, warmsListsOption: true, warmsError: false }],
+  ['increasing-by', { arity: 1, keyArgIdxs: [0], tableExclusive: true, warmsListsOption: true, warmsError: false }],
+  ['decreasing-by', { arity: 1, keyArgIdxs: [0], tableExclusive: true, warmsListsOption: true, warmsError: false }],
+  ['order-by-columns', { arity: 1, keyArgIdxs: [], tableExclusive: true, warmsListsOption: true, warmsError: false }],
+  ['reduce', { arity: 2, keyArgIdxs: [0], tableExclusive: false, warmsListsOption: false, warmsError: false }],
 ]);
+
+export const ROW_BUILTIN_METHODS: ReadonlyMap<string, RowMethodSpec> = new Map<string, RowMethodSpec>([
+  ['get-value', { arity: 1, keyArgIdxs: [0], warmsListsOption: false }],
+  ['get', { arity: 1, keyArgIdxs: [], warmsListsOption: true }],
+  ['get-column-names', { arity: 0, keyArgIdxs: [], warmsListsOption: true }],
+]);
+
+export function isTableExclusiveMethod(field: string): boolean {
+  return TABLE_BUILTIN_METHODS.get(field)?.tableExclusive === true;
+}
 
 export function scanAnnForParamKinds(
   ann: A.Ann,
@@ -1053,111 +1092,299 @@ export function scanBindForParamKinds(
   }
 }
 
+function pruneBindNamesFromKeyEnv(b: A.Bind, env: Map<string, string>): void {
+  if (A.isSBind(b)) {
+    if (!A.isSUnderscore(b.id)) {
+      env.delete(b.id.toname());
+    }
+  } else if (A.isSTupleBind(b)) {
+    if (b.asName) pruneBindNamesFromKeyEnv(b.asName, env);
+    for (const f of b.fields) pruneBindNamesFromKeyEnv(f, env);
+  }
+}
+
+function withoutShadowedTypeParams(
+  paramSet: ReadonlySet<string>,
+  shadowedParams: readonly A.Name[]
+): ReadonlySet<string> {
+  if (shadowedParams.length === 0) return paramSet;
+  const next = new Set(paramSet);
+  for (const p of shadowedParams) next.delete(p.toname());
+  return next;
+}
+
 export function scanExprForKeyParamUsages(
   expr: A.Expr,
   paramSet: ReadonlySet<string>,
   kinds: Map<string, 'ty' | 'key' | 'row'>,
   valVarToTypeParam: ReadonlyMap<string, string>
 ): void {
-  const markIfVarIsParam = (e0: A.Expr): void => {
+  const markIfVarIsParam = (e0: A.Expr, env: ReadonlyMap<string, string>): void => {
     const e = unwrapParens(e0);
     if (A.isSId(e) && !A.isSUnderscore(e.id)) {
-      const tp = valVarToTypeParam.get(e.id.toname());
-      if (tp !== undefined && !kinds.has(tp)) {
+      const tp = env.get(e.id.toname());
+      if (tp !== undefined && paramSet.has(tp) && !kinds.has(tp)) {
         kinds.set(tp, 'key');
       }
     }
   };
 
-  if (A.isSParen(expr)) {
-    scanExprForKeyParamUsages(expr.expr, paramSet, kinds, valVarToTypeParam);
-    return;
-  }
-  if (A.isSHintExp(expr)) {
-    scanExprForKeyParamUsages(expr.exp, paramSet, kinds, valVarToTypeParam);
-    return;
-  }
-  if (A.isSBracket(expr)) {
-    markIfVarIsParam(expr.key);
-    scanExprForKeyParamUsages(expr.obj, paramSet, kinds, valVarToTypeParam);
-    scanExprForKeyParamUsages(expr.key, paramSet, kinds, valVarToTypeParam);
-    return;
-  }
-  if (A.isSApp(expr)) {
-    const fnU = unwrapParens(expr._fun);
-    if (A.isSDot(fnU)) {
-      if (COL_KEY_METHOD_FIRST_ARG.has(fnU.field) && expr.args.length >= 1) {
-        markIfVarIsParam(expr.args[0]);
-      }
-      if (fnU.field === 'rename-column' && expr.args.length >= 2) {
-        markIfVarIsParam(expr.args[1]);
-      }
-    } else if (A.isSId(fnU) && !A.isSUnderscore(fnU.id) && fnU.id.toname() === 'table-from-column' && expr.args.length >= 1) {
-      markIfVarIsParam(expr.args[0]);
+  const scanNode = (
+    node: any,
+    curParams: ReadonlySet<string>,
+    curEnv: ReadonlyMap<string, string>
+  ): void => {
+    if (!node || typeof node !== 'object' || curParams.size === 0) return;
+    if (Array.isArray(node)) {
+      for (const item of node) scanNode(item, curParams, curEnv);
+      return;
     }
-    scanExprForKeyParamUsages(expr._fun, paramSet, kinds, valVarToTypeParam);
-    for (const a of expr.args) scanExprForKeyParamUsages(a, paramSet, kinds, valVarToTypeParam);
-    return;
-  }
-  if (A.isSDot(expr)) {
-    scanExprForKeyParamUsages(expr.obj, paramSet, kinds, valVarToTypeParam);
-    return;
-  }
-  if (A.isSOp(expr)) {
-    scanExprForKeyParamUsages(expr.left, paramSet, kinds, valVarToTypeParam);
-    scanExprForKeyParamUsages(expr.right, paramSet, kinds, valVarToTypeParam);
-    return;
-  }
-  if (A.isSBlock(expr)) {
-    for (const st of expr.stmts) {
-      if (A.isSLet(st)) {
-        scanBindForParamKinds(st.name, paramSet, kinds, new Map());
-        scanExprForKeyParamUsages(st.value, paramSet, kinds, valVarToTypeParam);
-      } else if (A.isSFun(st)) {
-        for (const a of st.args) scanBindForParamKinds(a, paramSet, kinds, new Map());
-        scanAnnForParamKinds(st.ann, paramSet, kinds);
-        scanExprForKeyParamUsages(st.body, paramSet, kinds, valVarToTypeParam);
-      } else if (A.isSContract(st)) {
-        scanAnnForParamKinds(st.ann, paramSet, kinds);
+    const tag = node.$name;
+    if (typeof tag !== 'string' || tag === 'srcloc') return;
+    if (tag.startsWith('a-')) {
+      scanAnnForParamKinds(node as A.Ann, curParams, kinds);
+      return;
+    }
+    if (A.isSParen(node)) {
+      scanNode(node.expr, curParams, curEnv);
+      return;
+    }
+    if (A.isSHintExp(node)) {
+      scanNode(node.exp, curParams, curEnv);
+      return;
+    }
+    if (A.isSBracket(node)) {
+      markIfVarIsParam(node.key, curEnv);
+      scanNode(node.obj, curParams, curEnv);
+      scanNode(node.key, curParams, curEnv);
+      return;
+    }
+    if (A.isSApp(node)) {
+      let fnU = unwrapParens(node._fun);
+      if (A.isSInstantiate(fnU)) {
+        fnU = unwrapParens(fnU.expr);
+      }
+      if (A.isSDot(fnU)) {
+        const keyIdxs =
+          TABLE_BUILTIN_METHODS.get(fnU.field)?.keyArgIdxs ??
+          ROW_BUILTIN_METHODS.get(fnU.field)?.keyArgIdxs;
+        if (keyIdxs !== undefined) {
+          for (const idx of keyIdxs) {
+            if (idx < node.args.length) {
+              markIfVarIsParam(node.args[idx], curEnv);
+            }
+          }
+        }
+        if (fnU.field === 'table-from-column' && node.args.length >= 1) {
+          markIfVarIsParam(node.args[0], curEnv);
+        }
+        if (fnU.field === 'order-by-columns' && node.args.length >= 1) {
+          const specU = unwrapParens(node.args[0]);
+          if (A.isSConstruct(specU)) {
+            for (const v of specU.values) {
+              const vu = unwrapParens(v);
+              if (A.isSTuple(vu) && vu.fields.length === 2) {
+                markIfVarIsParam(vu.fields[0], curEnv);
+              }
+            }
+          }
+        }
+      } else if (
+        A.isSId(fnU) &&
+        !A.isSUnderscore(fnU.id) &&
+        fnU.id.toname() === 'table-from-column' &&
+        node.args.length >= 1
+      ) {
+        markIfVarIsParam(node.args[0], curEnv);
+      }
+      scanNode(node._fun, curParams, curEnv);
+      for (const a of node.args) scanNode(a, curParams, curEnv);
+      return;
+    }
+    if (A.isSConstruct(node)) {
+      const cu = unwrapParens(node.constructorVal);
+      const ctorField = A.isSDot(cu)
+        ? cu.field
+        : A.isSId(cu) && !A.isSUnderscore(cu.id)
+          ? cu.id.toname()
+          : undefined;
+      if (ctorField === 'raw-row' || ctorField === 'table-from-columns') {
+        for (const v of node.values) {
+          const vu = unwrapParens(v);
+          if (A.isSTuple(vu) && vu.fields.length === 2) {
+            markIfVarIsParam(vu.fields[0], curEnv);
+          }
+        }
+      }
+      scanNode(node.constructorVal, curParams, curEnv);
+      for (const v of node.values) scanNode(v, curParams, curEnv);
+      return;
+    }
+    if (A.isSBlock(node)) {
+      const blkEnv = new Map(curEnv);
+      for (const st of node.stmts) {
+        if (A.isSLet(st) || A.isSVar(st)) {
+          scanNode(st.value, curParams, blkEnv);
+          const rhsU = unwrapParens(st.value);
+          const aliasedTp =
+            A.isSBind(st.name) &&
+            !A.isSUnderscore(st.name.id) &&
+            A.isABlank(st.name.ann) &&
+            A.isSId(rhsU) &&
+            !A.isSUnderscore(rhsU.id)
+              ? blkEnv.get(rhsU.id.toname())
+              : undefined;
+          pruneBindNamesFromKeyEnv(st.name, blkEnv);
+          scanBindForParamKinds(st.name, curParams, kinds, blkEnv);
+          if (aliasedTp !== undefined && A.isSBind(st.name)) {
+            blkEnv.set(st.name.id.toname(), aliasedTp);
+          }
+        } else if (A.isSRec(st)) {
+          pruneBindNamesFromKeyEnv(st.name, blkEnv);
+          scanBindForParamKinds(st.name, curParams, kinds, blkEnv);
+          scanNode(st.value, curParams, blkEnv);
+        } else if (A.isSFun(st)) {
+          blkEnv.delete(st.name);
+          const innerParams = withoutShadowedTypeParams(curParams, st.params);
+          const fnEnv = new Map(blkEnv);
+          for (const a of st.args) {
+            pruneBindNamesFromKeyEnv(a, fnEnv);
+            scanBindForParamKinds(a, innerParams, kinds, fnEnv);
+          }
+          scanAnnForParamKinds(st.ann, innerParams, kinds);
+          scanNode(st.body, innerParams, fnEnv);
+          if (st._check) scanNode(st._check, innerParams, blkEnv);
+        } else if (A.isSContract(st)) {
+          const innerParams = withoutShadowedTypeParams(curParams, st.params);
+          scanAnnForParamKinds(st.ann, innerParams, kinds);
+        } else if (A.isSType(st)) {
+          const innerParams = withoutShadowedTypeParams(curParams, st.params);
+          scanAnnForParamKinds(st.ann, innerParams, kinds);
+        } else if (A.isSData(st)) {
+          blkEnv.delete(A.makeCheckerName(st.name));
+          const innerParams = withoutShadowedTypeParams(curParams, st.params);
+          for (const v of st.variants) {
+            blkEnv.delete(v.name);
+            blkEnv.delete(A.makeCheckerName(v.name));
+            if (A.isSVariant(v)) {
+              for (const m of v.members) {
+                scanBindForParamKinds(m.bind, innerParams, kinds, new Map());
+              }
+            }
+            for (const wm of v.withMembers) scanNode(wm, innerParams, blkEnv);
+          }
+          for (const sm of st.sharedMembers) scanNode(sm, innerParams, blkEnv);
+          if (st._check) scanNode(st._check, innerParams, blkEnv);
+        } else {
+          scanNode(st, curParams, blkEnv);
+        }
+      }
+      return;
+    }
+    if (A.isSLam(node) || A.isSMethod(node) || A.isSMethodField(node)) {
+      const innerParams = withoutShadowedTypeParams(curParams, node.params);
+      const fnEnv = new Map(curEnv);
+      for (const a of node.args) {
+        pruneBindNamesFromKeyEnv(a, fnEnv);
+        scanBindForParamKinds(a, innerParams, kinds, fnEnv);
+      }
+      scanAnnForParamKinds(node.ann, innerParams, kinds);
+      scanNode(node.body, innerParams, fnEnv);
+      if (node._check) scanNode(node._check, innerParams, curEnv);
+      return;
+    }
+    if (A.isSLetExpr(node)) {
+      const letEnv = new Map(curEnv);
+      for (const b of node.binds) {
+        scanNode(b.value, curParams, letEnv);
+        pruneBindNamesFromKeyEnv(b.b, letEnv);
+        scanBindForParamKinds(b.b, curParams, kinds, letEnv);
+      }
+      scanNode(node.body, curParams, letEnv);
+      return;
+    }
+    if (A.isSLetrec(node)) {
+      const recEnv = new Map(curEnv);
+      for (const b of node.binds) {
+        pruneBindNamesFromKeyEnv(b.b, recEnv);
+        scanBindForParamKinds(b.b, curParams, kinds, recEnv);
+      }
+      for (const b of node.binds) {
+        scanNode(b.value, curParams, recEnv);
+      }
+      scanNode(node.body, curParams, recEnv);
+      return;
+    }
+    if (A.isSTypeLetExpr(node)) {
+      const nextParams = new Set(curParams);
+      for (const tb of node.binds) {
+        if (A.isSTypeBind(tb)) {
+          const aliasParams = withoutShadowedTypeParams(nextParams, tb.params);
+          scanAnnForParamKinds(tb.ann, aliasParams, kinds);
+          nextParams.delete(tb.name.toname());
+        } else if (A.isSNewtypeBind(tb)) {
+          nextParams.delete(tb.name.toname());
+        }
+      }
+      scanNode(node.body, nextParams, curEnv);
+      return;
+    }
+    if (A.isSFor(node)) {
+      scanNode(node.iterator, curParams, curEnv);
+      const forEnv = new Map(curEnv);
+      for (const fb of node.bindings) {
+        scanNode(fb.value, curParams, curEnv);
+        pruneBindNamesFromKeyEnv(fb.bind, forEnv);
+        scanBindForParamKinds(fb.bind, curParams, kinds, forEnv);
+      }
+      scanAnnForParamKinds(node.ann, curParams, kinds);
+      scanNode(node.body, curParams, forEnv);
+      return;
+    }
+    if (A.isSCases(node) || A.isSCasesElse(node)) {
+      scanAnnForParamKinds(node.typ, curParams, kinds);
+      scanNode(node.val, curParams, curEnv);
+      for (const br of node.branches) {
+        const brEnv = new Map(curEnv);
+        if (A.isSCasesBranch(br)) {
+          for (const cb of br.args) {
+            pruneBindNamesFromKeyEnv(cb.bind, brEnv);
+            scanBindForParamKinds(cb.bind, curParams, kinds, brEnv);
+          }
+        }
+        scanNode(br.body, curParams, brEnv);
+      }
+      if (A.isSCasesElse(node)) {
+        scanNode(node._else, curParams, curEnv);
+      }
+      return;
+    }
+    if (A.isSTableFilter(node) || A.isSTableExtend(node) || A.isSTableUpdate(node)) {
+      scanNode(node.columnBinds.table, curParams, curEnv);
+      const qEnv = new Map(curEnv);
+      for (const b of node.columnBinds.binds) {
+        pruneBindNamesFromKeyEnv(b, qEnv);
+        scanBindForParamKinds(b, curParams, kinds, qEnv);
+      }
+      if (A.isSTableFilter(node)) {
+        scanNode(node.predicate, curParams, qEnv);
+      } else if (A.isSTableExtend(node)) {
+        scanNode(node.extensions, curParams, qEnv);
       } else {
-        scanExprForKeyParamUsages(st, paramSet, kinds, valVarToTypeParam);
+        scanNode(node.updates, curParams, qEnv);
+      }
+      return;
+    }
+    for (const k of Object.keys(node)) {
+      if (k === 'l' || k === '$name') continue;
+      const child = node[k];
+      if (child && typeof child === 'object') {
+        scanNode(child, curParams, curEnv);
       }
     }
-    return;
-  }
-  if (A.isSUserBlock(expr)) {
-    scanExprForKeyParamUsages(expr.body, paramSet, kinds, valVarToTypeParam);
-    return;
-  }
-  if (A.isSLam(expr) || A.isSMethod(expr)) {
-    for (const a of expr.args) scanBindForParamKinds(a, paramSet, kinds, new Map());
-    scanAnnForParamKinds(expr.ann, paramSet, kinds);
-    scanExprForKeyParamUsages(expr.body, paramSet, kinds, valVarToTypeParam);
-    return;
-  }
-  if (A.isSIfElse(expr) || A.isSIfPipeElse(expr)) {
-    for (const br of expr.branches) {
-      scanExprForKeyParamUsages(br.test, paramSet, kinds, valVarToTypeParam);
-      scanExprForKeyParamUsages(br.body, paramSet, kinds, valVarToTypeParam);
-    }
-    scanExprForKeyParamUsages(expr._else, paramSet, kinds, valVarToTypeParam);
-    return;
-  }
-  if (A.isSCheckExpr(expr)) {
-    scanAnnForParamKinds(expr.ann, paramSet, kinds);
-    scanExprForKeyParamUsages(expr.expr, paramSet, kinds, valVarToTypeParam);
-    return;
-  }
-  if (A.isSCheck(expr)) {
-    scanExprForKeyParamUsages(expr.body, paramSet, kinds, valVarToTypeParam);
-    return;
-  }
-  if (A.isSCheckTest(expr)) {
-    scanExprForKeyParamUsages(expr.left, paramSet, kinds, valVarToTypeParam);
-    if (expr.right) scanExprForKeyParamUsages(expr.right, paramSet, kinds, valVarToTypeParam);
-    if (expr.refinement) scanExprForKeyParamUsages(expr.refinement, paramSet, kinds, valVarToTypeParam);
-    if (expr.cause) scanExprForKeyParamUsages(expr.cause, paramSet, kinds, valVarToTypeParam);
-  }
+  };
+
+  scanNode(expr, paramSet, valVarToTypeParam);
 }
 
 export function inferTypeParamKinds(
@@ -1554,26 +1781,6 @@ export function suggestClosestIdentifier(target: string, candidates: Iterable<st
   return best;
 }
 
-export const TABLE_RECEIVER_METHODS = new Set<string>([
-  'row-n',
-  'build-column',
-  'add-column',
-  'transform-column',
-  'rename-column',
-  'select-columns',
-  'column',
-  'get-column',
-  'column-n',
-  'column-names',
-  'all-rows',
-  'all-columns',
-  'filter-by',
-  'order-by',
-  'increasing-by',
-  'decreasing-by',
-  'order-by-columns',
-]);
-
 export function exprIndexesIdAsRow(e: A.Expr, rName: string): boolean {
   if (!e || typeof e !== 'object') return false;
   if (A.isSBracket(e)) {
@@ -1665,7 +1872,7 @@ export function exprUsesAsTableOnId(e: A.Expr, targetName: string): boolean {
     if (A.isSDot(fnUnw)) {
       const obj = unwrapParens(fnUnw.obj);
       if (A.isSId(obj) && obj.id.toname() === targetName) {
-        if (TABLE_RECEIVER_METHODS.has(fnUnw.field)) return true;
+        if (isTableExclusiveMethod(fnUnw.field)) return true;
         if (fnUnw.field === 'filter' && e.args.length === 1 && isRowIndexingLam(e.args[0])) return true;
       }
     }

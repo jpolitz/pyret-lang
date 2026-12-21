@@ -245,10 +245,10 @@ export function requireKeyApart(st: InferContext, k1: IColKey, k2: IColKey, loc:
   const dk1 = derefKey(k1);
   const dk2 = derefKey(k2);
   if (iColKeySame(dk1, dk2)) {
-    throw new StaticCompileError(
-      'apartness-violation',
+    throw new StaticTypeError(
       `Duplicate or aliasing column/field key ${formatIColKey(dk1)}`,
-      loc
+      loc,
+      'apartness-violation'
     );
   }
   if (dk1.tag === 'klit' && dk2.tag === 'klit') {
@@ -273,10 +273,10 @@ export function requireKeyApartFromSchema(st: InferContext, k0: IColKey, s0: ISc
     case 'closed':
       return;
     case 'slush':
-      throw new StaticCompileError(
-        'apartness-violation',
+      throw new StaticTypeError(
         `Cannot guarantee column ${formatIColKey(k)} is absent from open slush schema`,
-        loc
+        loc,
+        'apartness-violation'
       );
     case 'rskolem':
       st.rowAvoidConstraints.push({ rowId: s.tail.id, key: k, loc });
@@ -317,8 +317,7 @@ export function unifyKey(st: InferContext, a0: IColKey, b0: IColKey, loc: Loc): 
     }
     return;
   }
-  throw new StaticCompileError(
-    'type-error',
+  throw new StaticTypeError(
     `Column/field key mismatch: expected ${formatIColKey(b)}, got ${formatIColKey(a)}`,
     loc
   );
@@ -330,6 +329,89 @@ export function canonicalizeBinderKeyRef(k0: IColKey): IColKey {
     return { tag: 'kskolem', id: k.generalizedParamId, name: `K${k.generalizedParamId}` };
   }
   return k;
+}
+
+export function collectKeyBinderAvoid(
+  st: InferContext,
+  paramId: number,
+  existingAvoid: readonly IColKey[],
+  isAllowed: (ck: IColKey) => boolean
+): IColKey[] {
+  const collected: IColKey[] = [];
+  for (const existing of existingAvoid) {
+    const ce = canonicalizeBinderKeyRef(existing);
+    if (isAllowed(ce)) addUniqueIColKey(collected, ce);
+  }
+  for (const kv of st.allKUVars) {
+    if (kv.generalizedParamId === paramId) {
+      for (const av of kv.avoid) {
+        const ce = canonicalizeBinderKeyRef(av);
+        if (isAllowed(ce)) addUniqueIColKey(collected, ce);
+      }
+    }
+  }
+  for (const pair of st.apartPairs) {
+    const ca = canonicalizeBinderKeyRef(pair.a);
+    const cb = canonicalizeBinderKeyRef(pair.b);
+    if (ca.tag === 'kskolem' && ca.id === paramId && isAllowed(cb)) {
+      addUniqueIColKey(collected, cb);
+    } else if (cb.tag === 'kskolem' && cb.id === paramId && isAllowed(ca)) {
+      addUniqueIColKey(collected, ca);
+    }
+  }
+  return collected;
+}
+
+export function collectRowBinderAvoid(
+  st: InferContext,
+  paramId: number,
+  existingAvoid: readonly IColKey[],
+  isAllowed: (ck: IColKey) => boolean
+): IColKey[] {
+  const collected: IColKey[] = [];
+  for (const existing of existingAvoid) {
+    const ce = canonicalizeBinderKeyRef(existing);
+    if (isAllowed(ce)) addUniqueIColKey(collected, ce);
+  }
+  for (const rv of st.allRUVars) {
+    if (rv.generalizedParamId === paramId) {
+      for (const av of rv.avoid) {
+        const ce = canonicalizeBinderKeyRef(av);
+        if (isAllowed(ce)) addUniqueIColKey(collected, ce);
+      }
+    }
+  }
+  for (const rc of st.rowAvoidConstraints) {
+    if (rc.rowId === paramId) {
+      const ce = canonicalizeBinderKeyRef(rc.key);
+      if (isAllowed(ce)) addUniqueIColKey(collected, ce);
+    }
+  }
+  return collected;
+}
+
+export function makeInScopeKeyAllowPred(inScopeKeyIds: ReadonlySet<number>): (ck: IColKey) => boolean {
+  return (ck: IColKey): boolean => {
+    if (ck.tag === 'klit' || ck.tag === 'kdb') return true;
+    if (ck.tag === 'kskolem') return inScopeKeyIds.has(ck.id);
+    return false;
+  };
+}
+
+export function refreshBindersAvoidsInPlace(
+  st: InferContext,
+  binders: readonly IPolyBinder[],
+  outerKeyIds: readonly number[] = []
+): void {
+  const inScope = new Set<number>(outerKeyIds);
+  for (const b of binders) {
+    if (b.kind === 'key') {
+      b.avoid = collectKeyBinderAvoid(st, b.id, b.avoid, makeInScopeKeyAllowPred(inScope));
+      inScope.add(b.id);
+    } else if (b.kind === 'row') {
+      b.avoid = collectRowBinderAvoid(st, b.id, b.avoid, makeInScopeKeyAllowPred(inScope));
+    }
+  }
 }
 
 export function finalizeBindersAvoids(st: InferContext, rawBinders: readonly IPolyBinder[]): IPolyBinder[] {
@@ -365,50 +447,9 @@ export function finalizeBindersAvoids(st: InferContext, rawBinders: readonly IPo
     };
 
     if (b.kind === 'key') {
-      const collected: IColKey[] = [];
-      for (const existing of b.avoid) {
-        const ce = canonicalizeBinderKeyRef(existing);
-        if (isKeyAllowedInAvoid(ce)) addUniqueIColKey(collected, ce);
-      }
-      for (const kv of st.allKUVars) {
-        if (kv.generalizedParamId === b.id) {
-          for (const av of kv.avoid) {
-            const ce = canonicalizeBinderKeyRef(av);
-            if (isKeyAllowedInAvoid(ce)) addUniqueIColKey(collected, ce);
-          }
-        }
-      }
-      for (const pair of st.apartPairs) {
-        const ca = canonicalizeBinderKeyRef(pair.a);
-        const cb = canonicalizeBinderKeyRef(pair.b);
-        if (ca.tag === 'kskolem' && ca.id === b.id && isKeyAllowedInAvoid(cb)) {
-          addUniqueIColKey(collected, cb);
-        } else if (cb.tag === 'kskolem' && cb.id === b.id && isKeyAllowedInAvoid(ca)) {
-          addUniqueIColKey(collected, ca);
-        }
-      }
-      b.avoid = collected;
+      b.avoid = collectKeyBinderAvoid(st, b.id, b.avoid, isKeyAllowedInAvoid);
     } else if (b.kind === 'row') {
-      const collected: IColKey[] = [];
-      for (const existing of b.avoid) {
-        const ce = canonicalizeBinderKeyRef(existing);
-        if (isKeyAllowedInAvoid(ce)) addUniqueIColKey(collected, ce);
-      }
-      for (const rv of st.allRUVars) {
-        if (rv.generalizedParamId === b.id) {
-          for (const av of rv.avoid) {
-            const ce = canonicalizeBinderKeyRef(av);
-            if (isKeyAllowedInAvoid(ce)) addUniqueIColKey(collected, ce);
-          }
-        }
-      }
-      for (const rc of st.rowAvoidConstraints) {
-        if (rc.rowId === b.id) {
-          const ce = canonicalizeBinderKeyRef(rc.key);
-          if (isKeyAllowedInAvoid(ce)) addUniqueIColKey(collected, ce);
-        }
-      }
-      b.avoid = collected;
+      b.avoid = collectRowBinderAvoid(st, b.id, b.avoid, isKeyAllowedInAvoid);
     }
   }
   return ordered;
@@ -430,7 +471,7 @@ export function explicitITyToPolyArg(st: InferContext,
       for (const av of instAvoid) requireKeyApart(st, dt.key, av, loc);
       return { kind: 'key', key: dt.key, avoid: instAvoid };
     }
-    throw new StaticCompileError('type-error', 'Expected singleton string key argument for key type parameter', loc);
+    throw new StaticCompileError('bad-type-annotation', 'Expected singleton string key argument for key type parameter', loc);
   }
   const dt = deref(explicitTy);
   const instAvoid = binder.avoid.map((av) => substSkolemsColKey(substMaps, av));
@@ -444,7 +485,7 @@ export function explicitITyToPolyArg(st: InferContext,
   } else if (dt.tag === 'open_rec' || dt.tag === 'table' || dt.tag === 'row') {
     sch = { ...normalizeISchema(dt.schema), ordered: false };
   } else {
-    throw new StaticCompileError('type-error', 'Expected record/row schema argument for row type parameter', loc);
+    throw new StaticCompileError('bad-type-annotation', 'Expected record/row schema argument for row type parameter', loc);
   }
   for (const av of instAvoid) requireKeyApartFromSchema(st, av, sch, loc);
   return { kind: 'row', schema: sch, avoid: instAvoid };
@@ -459,7 +500,8 @@ export function instantiateScheme(st: InferContext,
   const errLoc = loc ?? dummyLoc;
   if (scheme.binders.length === 0) {
     if (explicitArgs && explicitArgs.length > 0) {
-      throw new StaticTypeError(
+      throw new StaticCompileError(
+        'bad-type-annotation',
         `Expected 0 type arguments, got ${explicitArgs.length}`,
         errLoc
       );
@@ -467,7 +509,8 @@ export function instantiateScheme(st: InferContext,
     return { ty: scheme.bodyTy, polyArgs: [] };
   }
   if (explicitArgs && explicitArgs.length !== scheme.binders.length) {
-    throw new StaticTypeError(
+    throw new StaticCompileError(
+      'bad-type-annotation',
       `Expected ${scheme.binders.length} type argument(s), got ${explicitArgs.length}`,
       errLoc
     );
@@ -563,11 +606,11 @@ export function zonkColKey(k0: IColKey, keyStack: readonly number[]): ColKey {
   }
 }
 
-export function zonkSchema(s0: ISchema, stacks: ZonkStacks): Schema {
+export function zonkSchema(s0: ISchema, stacks: ZonkStacks, st?: InferContext): Schema {
   const s = normalizeISchema(s0);
   const entries: SchemaEntry[] = s.entries.map((e) => ({
     key: zonkColKey(e.key, stacks.key),
-    ty: zonkTy(e.ty, stacks),
+    ty: zonkTy(e.ty, stacks, st),
   }));
   let tail: RowTail;
   switch (s.tail.tag) {
@@ -575,7 +618,7 @@ export function zonkSchema(s0: ISchema, stacks: ZonkStacks): Schema {
       tail = { tag: 'closed' };
       break;
     case 'slush':
-      tail = { tag: 'slush', ty: zonkTy(s.tail.ty, stacks) };
+      tail = { tag: 'slush', ty: zonkTy(s.tail.ty, stacks, st) };
       break;
     case 'rdb':
       tail = { tag: 'rvar', idx: s.tail.idx };
@@ -600,7 +643,7 @@ export function zonkSchema(s0: ISchema, stacks: ZonkStacks): Schema {
   return { entries, tail, ordered: tail.tag === 'closed' ? s.ordered : false };
 }
 
-export function zonkTy(t: ITy, stacks: ZonkStacks): Ty {
+export function zonkTy(t: ITy, stacks: ZonkStacks, st?: InferContext): Ty {
   const d = deref(t);
   switch (d.tag) {
     case 'num': return tyNum;
@@ -625,37 +668,43 @@ export function zonkTy(t: ITy, stacks: ZonkStacks): Ty {
     }
     case 'arrow':
       return tyArrow(
-        d.params.map((p) => zonkTy(p, stacks)),
-        zonkTy(d.ret, stacks)
+        d.params.map((p) => zonkTy(p, stacks, st)),
+        zonkTy(d.ret, stacks, st)
       );
     case 'meth':
       return tyMeth(
-        zonkTy(d.selfTy, stacks),
-        d.params.map((p) => zonkTy(p, stacks)),
-        zonkTy(d.ret, stacks)
+        zonkTy(d.selfTy, stacks, st),
+        d.params.map((p) => zonkTy(p, stacks, st)),
+        zonkTy(d.ret, stacks, st)
       );
     case 'forall_skolem':
-      return tyForall(zonkTy(d.body, pushTyToStacks(d.paramId, stacks)));
+      return tyForall(zonkTy(d.body, pushTyToStacks(d.paramId, stacks), st));
     case 'forall_db':
-      return tyForall(zonkTy(d.body, pushTyToStacks(-1, stacks)));
+      return tyForall(zonkTy(d.body, pushTyToStacks(-1, stacks), st));
     case 'forall_key_skolem': {
-      const cAvoid = d.avoid.map((av) => zonkColKey(av, stacks.key));
-      return tyForallKey(cAvoid, zonkTy(d.body, pushKeyToStacks(d.paramId, cAvoid, stacks)));
+      const rawAvoid = st
+        ? collectKeyBinderAvoid(st, d.paramId, d.avoid, makeInScopeKeyAllowPred(new Set(stacks.key)))
+        : d.avoid;
+      const cAvoid = rawAvoid.map((av) => zonkColKey(av, stacks.key));
+      return tyForallKey(cAvoid, zonkTy(d.body, pushKeyToStacks(d.paramId, cAvoid, stacks), st));
     }
     case 'forall_key_db': {
       const cAvoid = d.avoid.map((av) => zonkColKey(av, stacks.key));
-      return tyForallKey(cAvoid, zonkTy(d.body, pushKeyToStacks(-1, cAvoid, stacks)));
+      return tyForallKey(cAvoid, zonkTy(d.body, pushKeyToStacks(-1, cAvoid, stacks), st));
     }
     case 'forall_row_skolem': {
-      const cAvoid = d.avoid.map((av) => zonkColKey(av, stacks.key));
-      return tyForallRow(cAvoid, zonkTy(d.body, pushRowToStacks(d.paramId, cAvoid, stacks)));
+      const rawAvoid = st
+        ? collectRowBinderAvoid(st, d.paramId, d.avoid, makeInScopeKeyAllowPred(new Set(stacks.key)))
+        : d.avoid;
+      const cAvoid = rawAvoid.map((av) => zonkColKey(av, stacks.key));
+      return tyForallRow(cAvoid, zonkTy(d.body, pushRowToStacks(d.paramId, cAvoid, stacks), st));
     }
     case 'forall_row_db': {
       const cAvoid = d.avoid.map((av) => zonkColKey(av, stacks.key));
-      return tyForallRow(cAvoid, zonkTy(d.body, pushRowToStacks(-1, cAvoid, stacks)));
+      return tyForallRow(cAvoid, zonkTy(d.body, pushRowToStacks(-1, cAvoid, stacks), st));
     }
     case 'mu_db':
-      return tyMu(zonkTy(d.body, pushTyToStacks(-1, stacks)));
+      return tyMu(zonkTy(d.body, pushTyToStacks(-1, stacks), st));
     case 'imu_obj': {
       const idx = stacks.ty.indexOf(d.paramId);
       if (idx >= 0) {
@@ -664,31 +713,31 @@ export function zonkTy(t: ITy, stacks: ZonkStacks): Ty {
       const innerStacks = pushTyToStacks(d.paramId, stacks);
       const fields: RecordFieldTy[] = d.fields.map((f) => ({
         name: f.name,
-        ty: zonkTy(f.ty, innerStacks),
+        ty: zonkTy(f.ty, innerStacks, st),
       }));
       return tyMu(tyRecord(fields));
     }
     case 'tuple':
-      return tyTuple(d.elems.map((e) => zonkTy(e, stacks)));
+      return tyTuple(d.elems.map((e) => zonkTy(e, stacks, st)));
     case 'record':
-      return tyRecord(d.fields.map((f) => ({ name: f.name, ty: zonkTy(f.ty, stacks) })));
+      return tyRecord(d.fields.map((f) => ({ name: f.name, ty: zonkTy(f.ty, stacks, st) })));
     case 'open_rec':
-      return tyOpenRec({ ...zonkSchema(d.schema, stacks), ordered: false });
+      return tyOpenRec({ ...zonkSchema(d.schema, stacks, st), ordered: false });
     case 'table':
-      return tyTable(zonkSchema(d.schema, stacks));
+      return tyTable(zonkSchema(d.schema, stacks, st));
     case 'row':
-      return tyRow({ ...zonkSchema(d.schema, stacks), ordered: false });
+      return tyRow({ ...zonkSchema(d.schema, stacks, st), ordered: false });
     case 'ref':
-      return tyRef(zonkTy(d.ty, stacks));
+      return tyRef(zonkTy(d.ty, stacks, st));
     case 'raw_array':
-      return tyRawArray(zonkTy(d.ty, stacks));
+      return tyRawArray(zonkTy(d.ty, stacks, st));
     case 'data':
       return tyData(
         d.adtId,
-        d.args.map((a) => ({ variance: a.variance, ty: zonkTy(a.ty, stacks) }))
+        d.args.map((a) => ({ variance: a.variance, ty: zonkTy(a.ty, stacks, st) }))
       );
     case 'union':
-      return tyUnion(zonkTy(d.left, stacks), zonkTy(d.right, stacks));
+      return tyUnion(zonkTy(d.left, stacks, st), zonkTy(d.right, stacks, st));
   }
 }
 
@@ -1065,10 +1114,10 @@ export function applyDeferredExtendsToResolvedTy(st: InferContext,
     return;
   }
   if (exts.length > 0) {
-    throw new StaticCompileError(
-      'extend-non-object',
+    throw new StaticTypeError(
       `Record extension .{ ... } requires an object/record value, got ${formatITyForUser(st, dt)}`,
-      exts[0].loc
+      exts[0].loc,
+      'extend-non-object'
     );
   }
 }
@@ -1501,7 +1550,7 @@ export function constrainSchemaSub(st: InferContext,
   const s1 = normalizeISchema(s1Raw);
   const s2 = normalizeISchema(s2Raw);
   if (s2.ordered && !s1.ordered) {
-    throw new StaticCompileError('type-error', 'Expected an OrderedTable, got an unordered Table', loc);
+    throw new StaticTypeError('Expected an OrderedTable, got an unordered Table', loc);
   }
 
   const s1Entries = [...s1.entries];
@@ -1522,10 +1571,10 @@ export function constrainSchemaSub(st: InferContext,
       curTail1 = nextR;
     }
     if (s1Entries.length < s2.entries.length) {
-      throw new StaticCompileError(
-        'missing-column',
+      throw new StaticTypeError(
         `Schema has ${s1Entries.length} column(s), expected at least ${s2.entries.length}`,
-        loc
+        loc,
+        'missing-column'
       );
     }
     for (let i = 0; i < s2.entries.length; i++) {
@@ -1592,10 +1641,10 @@ export function constrainSchemaSub(st: InferContext,
         );
       }
       const availSuffix = availCols.length > 0 ? ` (available columns: ${availCols.join(', ')})` : '';
-      throw new StaticCompileError(
-        'missing-column',
+      throw new StaticTypeError(
         `Missing required column ${formatIColKey(k2)}${hintStr}${availSuffix}`,
-        loc
+        loc,
+        'missing-column'
       );
     }
   }
@@ -1681,7 +1730,7 @@ export function constrainSchemaTailSub(st: InferContext,
 
     if (t1.tag === 'ruvar' && t1.generalizedParamId === undefined && t1.id === t2.id) {
       if (extra1.length === 0) return;
-      throw new StaticCompileError('type-error', 'Cannot construct infinite recursive row schema', loc);
+      throw new StaticTypeError('Cannot construct infinite recursive row schema', loc);
     }
     let chosenEntries: ISchemaEntry[];
     if (allowWidthForget) {
@@ -1690,7 +1739,7 @@ export function constrainSchemaTailSub(st: InferContext,
       );
     } else {
       if (extra1.some((e) => ruvarOccursInITy(t2.id, e.ty))) {
-        throw new StaticCompileError('type-error', 'Cannot construct infinite recursive row schema', loc);
+        throw new StaticTypeError('Cannot construct infinite recursive row schema', loc);
       }
       chosenEntries = [...extra1];
     }
@@ -1698,7 +1747,7 @@ export function constrainSchemaTailSub(st: InferContext,
     if (allowWidthForget && t1.tag === 'slush') {
       chosenTail = { tag: 'closed' };
     } else if (chosenTail.tag === 'slush' && ruvarOccursInITy(t2.id, chosenTail.ty)) {
-      throw new StaticCompileError('type-error', 'Cannot construct infinite recursive row schema', loc);
+      throw new StaticTypeError('Cannot construct infinite recursive row schema', loc);
     }
     const candidate: ISchema = { entries: chosenEntries, tail: chosenTail, ordered: false };
     for (const av of t2.avoid) {
@@ -1717,10 +1766,10 @@ export function constrainSchemaTailSub(st: InferContext,
   if (t2.tag === 'closed') {
     if (allowWidthForget) return;
     if (extra1.length > 0) {
-      throw new StaticCompileError(
-        'extra-column',
+      throw new StaticTypeError(
         `Unexpected extra column ${formatIColKey(extra1[0].key)} for closed schema`,
-        loc
+        loc,
+        'extra-column'
       );
     }
     if (t1.tag === 'closed') return;
@@ -1728,7 +1777,7 @@ export function constrainSchemaTailSub(st: InferContext,
       t1.linkSchema = { entries: [], tail: { tag: 'closed' }, ordered: false };
       return;
     }
-    throw new StaticCompileError('type-error', 'Expected closed schema, got open schema', loc);
+    throw new StaticTypeError('Expected closed schema, got open schema', loc);
   }
 
   if (t2.tag === 'slush') {
@@ -1745,7 +1794,7 @@ export function constrainSchemaTailSub(st: InferContext,
       t1.linkSchema = { entries: [], tail: { tag: 'closed' }, ordered: false };
       return;
     }
-    throw new StaticCompileError('type-error', 'Open row variable does not subtype typed slush schema', loc);
+    throw new StaticTypeError('Open row variable does not subtype typed slush schema', loc);
   }
 
   if (extra1.length === 0) {
@@ -1757,7 +1806,7 @@ export function constrainSchemaTailSub(st: InferContext,
   } else if (allowWidthForget && sameFixedRowTail(t1, t2)) {
     return;
   }
-  throw new StaticCompileError('type-error', 'Incompatible row variable tails', loc);
+  throw new StaticTypeError('Incompatible row variable tails', loc);
 }
 
 export function constrainSub(st: InferContext, s: ITy, t: ITy, loc: Loc): void {

@@ -2,6 +2,8 @@ import { Loc } from '../srcloc';
 
 export type { Loc };
 
+export const MODULE_STORE_FORMAT = 'sp-modstore-v9';
+
 export type Variance = 'cov' | 'contra' | 'inv' | 'bivar';
 
 export type ColKey =
@@ -339,16 +341,25 @@ export interface CoreProgram {
   readonly mainTy: Ty;
 }
 
-export type DynErrTag =
-  | 'div-by-zero'
-  | 'domain-error'
-  | 'equality-failure'
-  | 'index-out-of-bounds'
-  | 'field-not-found'
-  | 'uninitialized'
-  | 'host-io'
-  | 'unmodeled-host'
-  | 'user-raise';
+export const DYN_ERR_TAGS = [
+  'div-by-zero',
+  'domain-error',
+  'equality-failure',
+  'index-out-of-bounds',
+  'field-not-found',
+  'uninitialized',
+  'host-io',
+  'unmodeled-host',
+  'user-raise',
+] as const;
+
+export type DynErrTag = (typeof DYN_ERR_TAGS)[number];
+
+const DYN_ERR_TAG_SET: ReadonlySet<string> = new Set<string>(DYN_ERR_TAGS);
+
+export function isDynErrTag(x: unknown): x is DynErrTag {
+  return typeof x === 'string' && DYN_ERR_TAG_SET.has(x);
+}
 
 export type CanonicalOutcome =
   | { readonly status: 'val'; readonly value: CanonicalValue }

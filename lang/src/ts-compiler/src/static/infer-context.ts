@@ -1,7 +1,7 @@
 import * as A from '../ast';
 import { Loc } from '../srcloc';
 import { BuiltinEntry, lookupBuiltin, lookupBuiltinPrim } from './builtins';
-import { StaticCompileError, StaticTypeError } from './errors';
+import { StaticCompileError } from './errors';
 import { enforceProgramWellFormed } from './infer-prepass';
 import {
   AdtMeta,
@@ -148,13 +148,13 @@ export class InferContext {
           this.contextName = modName;
           this.customContextImport = u.mod;
         } else {
-          throw new StaticTypeError(`Unsupported use ${kind} '${modName}' in Static Pyret`, u.l);
+          throw new StaticCompileError('mode-mismatch', `Unsupported use ${kind} '${modName}' in Static Pyret`, u.l);
         }
       } else if (kind === 'context' && A.isSSpecialImport(u.mod)) {
         this.contextName = 'starter2024';
         this.customContextImport = u.mod;
       } else {
-        throw new StaticTypeError('Unsupported use header in Static Pyret', u.l);
+        throw new StaticCompileError('mode-mismatch', 'Unsupported use header in Static Pyret', u.l);
       }
     }
     for (let i = 0; i < this.session.modules.length; i++) {

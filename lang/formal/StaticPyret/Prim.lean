@@ -1780,16 +1780,16 @@ private def fmtHitCycle (prefixStr : String) (fid : Nat) (st : FmtSt) : String �
     (prefixStr ++ toString cid ++ ">", { st with nextCid := cid + 1, assigned := (fid, cid) :: st.assigned })
 
 private def fmtValLoop (Δ : Adts) (σ : Store) :
-    Nat → Bool → List (Nat × Nat) → FmtSt → Expr → String × FmtSt
-  | 0, _, _, st, _ => ("<value>", st)
-  | fuel + 1, isRepr, activeLocs, st, v =>
-    let fmtList (rep : Bool) (act : List (Nat × Nat)) (s0 : FmtSt) (xs : List Expr) : List String × FmtSt :=
+    Nat → Bool → Bool → List (Nat × Nat) → FmtSt → Expr → String × FmtSt
+  | 0, _, _, _, st, _ => ("<value>", st)
+  | fuel + 1, isRepr, inAdtField, activeLocs, st, v =>
+    let fmtList (rep : Bool) (inAdt : Bool) (act : List (Nat × Nat)) (s0 : FmtSt) (xs : List Expr) : List String × FmtSt :=
       xs.foldl (fun (acc, curSt) e =>
-        let (s, nextSt) := fmtValLoop Δ σ fuel rep act curSt e
+        let (s, nextSt) := fmtValLoop Δ σ fuel rep inAdt act curSt e
         (acc ++ [s], nextSt)) ([], s0)
     let fmtFields (rep : Bool) (act : List (Nat × Nat)) (s0 : FmtSt) (fs : List (String × Expr)) : List String × FmtSt :=
       fs.foldl (fun (acc, curSt) (k, fv) =>
-        let (s, nextSt) := fmtValLoop Δ σ fuel rep act curSt fv
+        let (s, nextSt) := fmtValLoop Δ σ fuel rep false act curSt fv
         (acc ++ [k ++ ": " ++ s], nextSt)) ([], s0)
     match peelWrappers v with
     | .lit (.num nv) => (numToStringStr nv, st)
@@ -1807,7 +1807,8 @@ private def fmtValLoop (Δ : Adts) (σ : Store) :
         match σ[loc]? with
         | some (.refCell _ (some inner)) =>
           let fid := st.nextFrame
-          fmtValLoop Δ σ fuel isRepr ((loc, fid) :: activeLocs) { st with nextFrame := fid + 1 } inner
+          let (innerStr, st') := fmtValLoop Δ σ fuel isRepr false ((loc, fid) :: activeLocs) { st with nextFrame := fid + 1 } inner
+          (if isRepr && !inAdtField then "ref(" ++ innerStr ++ ")" else innerStr, st')
         | some (.refCell _ none) => ("<uninitialized-ref>", st)
         | _ => ("<ref>", st)
     | .arrVal loc =>
@@ -1817,11 +1818,11 @@ private def fmtValLoop (Δ : Adts) (σ : Store) :
         match σ[loc]? with
         | some (.arrCell _ es) =>
           let fid := st.nextFrame
-          let (parts, st') := fmtList true ((loc, fid) :: activeLocs) { st with nextFrame := fid + 1 } es
+          let (parts, st') := fmtList true false ((loc, fid) :: activeLocs) { st with nextFrame := fid + 1 } es
           ("[raw-array: " ++ String.intercalate ", " parts ++ "]", st')
         | _ => ("[raw-array: ]", st)
     | .tuple _ es =>
-      let (parts, st') := fmtList isRepr activeLocs st es
+      let (parts, st') := fmtList isRepr false activeLocs st es
       ("{ " ++ String.intercalate "; " parts ++ " }", st')
     | .record _ fs =>
       let (parts, st') := fmtFields isRepr activeLocs st fs
@@ -1834,7 +1835,7 @@ private def fmtValLoop (Δ : Adts) (σ : Store) :
         ("table: " ++ String.intercalate ", " cols ++ " end", st)
       else
         let (rowLines, st') := rows.foldl (fun (acc, curSt) r =>
-          let (cells, nextSt) := fmtList true activeLocs curSt r
+          let (cells, nextSt) := fmtList true false activeLocs curSt r
           (acc ++ ["  row: " ++ String.intercalate ", " cells], nextSt)) ([], st)
         ("table: " ++ String.intercalate ", " cols ++ "\n" ++ String.intercalate "\n" rowLines ++ "\nend", st')
     | .adtCtor aIdx vIdx _ _ es =>
@@ -1844,12 +1845,12 @@ private def fmtValLoop (Δ : Adts) (σ : Store) :
         | none => ("variant", false)
       if isSing then (vname, st)
       else
-        let (parts, st') := fmtList isRepr activeLocs st es
+        let (parts, st') := fmtList isRepr true activeLocs st es
         (vname ++ "(" ++ String.intercalate ", " parts ++ ")", st')
     | _ => ("<function>", st)
 
 def fmtVal (Δ : Adts) (σ : Store) (isRepr : Bool) (v : Expr) : String :=
-  (fmtValLoop Δ σ ((σ.length + 2) * (maxStoreDepth σ + valDepth v + 4)) isRepr [] {} v).1
+  (fmtValLoop Δ σ ((σ.length + 2) * (maxStoreDepth σ + valDepth v + 4)) isRepr false [] {} v).1
 
 private def wrapNum (r : Except DynErr NumVal) : Except DynErr Expr :=
   r.map (fun v => .lit (.num v))

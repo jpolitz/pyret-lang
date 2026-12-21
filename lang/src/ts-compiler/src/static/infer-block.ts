@@ -1,7 +1,7 @@
 import * as A from '../ast';
 import { Loc } from '../srcloc';
 import { BUILTIN_TYPE_CTOR_NAMES, lookupBuiltin } from './builtins';
-import { StaticCompileError, StaticTypeError } from './errors';
+import { StaticCompileError } from './errors';
 import {
   applyDestructOps,
   buildCallableParams,
@@ -441,14 +441,14 @@ export function inferBlock(st: InferContext,
   ): { iexpr: IExpr; ty: ITy } {
     if (idx >= stmts.length) {
       if (!isTopLevel) {
-        throw new StaticTypeError('Block must end with an expression', blockLoc);
+        throw new StaticCompileError('well-formed', 'Block must end with an expression', blockLoc);
       }
       if (isQueryRootBlock && st.queryState.scheme === undefined && st.queryState.typeDef === undefined) {
         const errLoc = stmts.length > 0 ? stmts[stmts.length - 1].l : blockLoc;
-        throw new StaticTypeError('Type query expects an expression, not a definition', errLoc);
+        throw new StaticCompileError('well-formed', 'Type query expects an expression, not a definition', errLoc);
       }
       for (const [cName, cInfo] of pendingContracts) {
-        throw new StaticTypeError(`Contract for '${cName}' has no matching definition`, cInfo.loc);
+        throw new StaticCompileError('well-formed', `Contract for '${cName}' has no matching definition`, cInfo.loc);
       }
       return runDeferredTopChecksAfter(
         {
@@ -516,7 +516,7 @@ export function inferBlock(st: InferContext,
 
     if (A.isSType(stmt)) {
       if (!isTopLevel && idx === stmts.length - 1) {
-        throw new StaticTypeError('Block cannot end with a type definition', stmt.l);
+        throw new StaticCompileError('well-formed', 'Block cannot end with a type definition', stmt.l);
       }
       const nextTypes = new Map(curScope.types);
       const nextScope: ScopeEnv = {
@@ -545,7 +545,7 @@ export function inferBlock(st: InferContext,
         scan++;
       }
       if (!isTopLevel && scan === stmts.length) {
-        throw new StaticTypeError('Block cannot end with a data definition', groupDatas[groupDatas.length - 1].l);
+        throw new StaticCompileError('well-formed', 'Block cannot end with a data definition', groupDatas[groupDatas.length - 1].l);
       }
       const nextScope: ScopeEnv = {
         values: new Map(curScope.values),
@@ -689,19 +689,19 @@ export function inferBlock(st: InferContext,
 
       if (groupFuns.length === 0) {
         if (!isTopLevel && scan >= stmts.length) {
-          throw new StaticTypeError('Block cannot end with a standalone contract', stmt.l);
+          throw new StaticCompileError('well-formed', 'Block cannot end with a standalone contract', stmt.l);
         }
         return step(scan, curCtx, nextScope);
       }
 
       if (!isTopLevel && scan >= stmts.length) {
-        throw new StaticTypeError('Block cannot end with a function definition', groupFuns[groupFuns.length - 1].l);
+        throw new StaticCompileError('well-formed', 'Block cannot end with a function definition', groupFuns[groupFuns.length - 1].l);
       }
 
       const seenInGroup = new Set<string>();
       for (const f of groupFuns) {
         if (seenInGroup.has(f.name)) {
-          throw new StaticTypeError(`Duplicate function definition '${f.name}' in mutual block`, f.l);
+          throw new StaticCompileError('duplicate-binding', `Duplicate function definition '${f.name}' in mutual block`, f.l);
         }
         seenInGroup.add(f.name);
       }
@@ -749,7 +749,8 @@ export function inferBlock(st: InferContext,
             const eb = explicitBinders[surfIdx];
             const nm = fParams[surfIdx].toname();
             if (eb.kind !== 'ty' && eb.kind !== cb.kind) {
-              throw new StaticTypeError(
+              throw new StaticCompileError(
+                'bad-type-annotation',
                 `Type parameter '${nm}' kind mismatch between contract and definition`,
                 contract.loc
               );
@@ -774,7 +775,7 @@ export function inferBlock(st: InferContext,
           return { finalBinders: explicitBinders, contractTy: remapped };
         }
         if (contract.binders.length !== explicitBinders.length) {
-          throw new StaticTypeError(`Contract type parameter arity mismatch for '${fName}'`, contract.loc);
+          throw new StaticCompileError('bad-type-annotation', `Contract type parameter arity mismatch for '${fName}'`, contract.loc);
         }
         return { finalBinders: explicitBinders, contractTy: contract.ty };
       };
@@ -941,7 +942,8 @@ export function inferBlock(st: InferContext,
                 finalBinders = remapped.finalBinders;
                 const dc = deref(remapped.contractTy);
                 if (dc.tag !== 'arrow' || dc.params.length !== f.args.length) {
-                  throw new StaticTypeError(
+                  throw new StaticCompileError(
+                    'bad-type-annotation',
                     `Contract for '${f.name}' must be a function type with ${f.args.length} parameter(s)`,
                     contract.loc
                   );
@@ -1217,7 +1219,8 @@ export function inferBlock(st: InferContext,
               finalBinders = remapped.finalBinders;
               const dc = deref(remapped.contractTy);
               if (dc.tag !== 'arrow' || dc.params.length !== f.args.length) {
-                throw new StaticTypeError(
+                throw new StaticCompileError(
+                  'bad-type-annotation',
                   `Contract for '${f.name}' must be a function type with ${f.args.length} parameter(s)`,
                   contract.loc
                 );
@@ -1350,10 +1353,10 @@ export function inferBlock(st: InferContext,
 
     if (A.isSVar(stmt)) {
       if (!isTopLevel && idx === stmts.length - 1) {
-        throw new StaticTypeError('Block cannot end with a var binding', stmt.l);
+        throw new StaticCompileError('well-formed', 'Block cannot end with a var binding', stmt.l);
       }
       if (!A.isSBind(stmt.name)) {
-        throw new StaticTypeError('Mutable var binding cannot be a tuple pattern', stmt.name.l);
+        throw new StaticCompileError('well-formed', 'Mutable var binding cannot be a tuple pattern', stmt.name.l);
       }
       const nm = A.isSUnderscore(stmt.name.id) ? null : stmt.name.id.toname();
       const fwdPlan = forwardByStmtIdx.get(idx);
@@ -1364,7 +1367,7 @@ export function inferBlock(st: InferContext,
         if (contract !== undefined) {
           pendingContracts.delete(nm);
           if (contract.binders.length > 0) {
-            throw new StaticTypeError('Mutable var binding cannot have a polymorphic contract', contract.loc);
+            throw new StaticCompileError('bad-type-annotation', 'Mutable var binding cannot have a polymorphic contract', contract.loc);
           }
           hasAnn = true;
           if (A.isABlank(stmt.name.ann)) {
@@ -1453,10 +1456,10 @@ export function inferBlock(st: InferContext,
 
     if (A.isSRec(stmt)) {
       if (!isTopLevel && idx === stmts.length - 1) {
-        throw new StaticTypeError('Block cannot end with a rec binding', stmt.l);
+        throw new StaticCompileError('well-formed', 'Block cannot end with a rec binding', stmt.l);
       }
       if (!A.isSBind(stmt.name)) {
-        throw new StaticTypeError('Recursive rec binding cannot be a tuple pattern', stmt.name.l);
+        throw new StaticCompileError('well-formed', 'Recursive rec binding cannot be a tuple pattern', stmt.name.l);
       }
       const nm = A.isSUnderscore(stmt.name.id) ? null : stmt.name.id.toname();
       const fwdPlan = forwardByStmtIdx.get(idx);
@@ -1493,7 +1496,7 @@ export function inferBlock(st: InferContext,
         constrainSub(st, valTy, boundTy, stmt.l);
       }
       if (explicitBinders.length > 0 && !isPolySafeIExpr(rawValIr)) {
-        throw new StaticTypeError('Polymorphic rec binding must be a syntactic value', stmt.l);
+        throw new StaticCompileError('well-formed', 'Polymorphic rec binding must be a syntactic value', stmt.l);
       }
       const valIr = wrapIPolyLams(explicitBinders, rawValIr, stmt.l);
       if (fwdPlan !== undefined) {
@@ -1568,7 +1571,7 @@ export function inferBlock(st: InferContext,
 
     if (A.isSLet(stmt)) {
       if (!isTopLevel && idx === stmts.length - 1) {
-        throw new StaticTypeError('Block cannot end with a let binding', stmt.l);
+        throw new StaticCompileError('well-formed', 'Block cannot end with a let binding', stmt.l);
       }
       if (A.isSBind(stmt.name)) {
         const fwdPlan = forwardByStmtIdx.get(idx);
@@ -1599,7 +1602,7 @@ export function inferBlock(st: InferContext,
           );
           withDiagContext(st, `for '${nm}'`, () => constrainSub(st, valTy, boundTy, stmt.l));
           if (explicitBinders.length > 0 && !isPolySafeIExpr(rawValIr)) {
-            throw new StaticTypeError('Polymorphic let binding must be a syntactic value', stmt.l);
+            throw new StaticCompileError('well-formed', 'Polymorphic let binding must be a syntactic value', stmt.l);
           }
           const valIr = wrapIPolyLams(explicitBinders, rawValIr, stmt.l);
           const slotHit = lookupLocal(fwdPlan.name, curCtx)!;
@@ -1645,7 +1648,7 @@ export function inferBlock(st: InferContext,
           constrainSub(st, valTy, boundTy, stmt.l);
         }
         if (explicitBinders.length > 0 && !isPolySafeIExpr(rawValIr)) {
-          throw new StaticTypeError('Polymorphic let binding must be a syntactic value', stmt.l);
+          throw new StaticCompileError('well-formed', 'Polymorphic let binding must be a syntactic value', stmt.l);
         }
         const canGen = explicitBinders.length === 0 && A.isABlank(stmt.name.ann) && isPolySafeIExpr(rawValIr);
         const extraBinders = defaultDirectionalAndGeneralize(st, [boundTy], level, curCtx, canGen);
@@ -1852,11 +1855,11 @@ export function inferBlock(st: InferContext,
 
     if (idx === stmts.length - 1) {
       for (const [cName, cInfo] of pendingContracts) {
-        throw new StaticTypeError(`Contract for '${cName}' has no matching definition`, cInfo.loc);
+        throw new StaticCompileError('well-formed', `Contract for '${cName}' has no matching definition`, cInfo.loc);
       }
       if (isQueryRootBlock) {
         if (A.isSCheck(stmt) || A.isSCheckTest(stmt)) {
-          throw new StaticTypeError('Type query expects an expression, not a check block', stmt.l);
+          throw new StaticCompileError('well-formed', 'Type query expects an expression, not a check block', stmt.l);
         }
 
         const unw = unwrapParens(stmt);

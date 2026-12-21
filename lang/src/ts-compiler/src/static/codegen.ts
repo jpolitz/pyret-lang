@@ -1,49 +1,5 @@
+import { PRIM_TYPES } from './builtins';
 import { AdtDecl, CoreModuleDAG, CoreModuleUnit, CoreProgram, Expr, FixSig, GroundTag, NumVal, PrimName } from './ir';
-
-const PAUSABLE_PRIMS: ReadonlySet<PrimName> = new Set<PrimName>([
-  'to-string',
-  'to-repr',
-  'print-val',
-  'display-val',
-  'spy-val',
-  'equal-always',
-  'not-equal-always',
-  'equal-now',
-  'roughly-equal',
-  'roughly-equal-now',
-  'within3',
-  'within-abs3',
-  'within-rel3',
-  'within-now3',
-  'within-abs-now3',
-  'within-rel-now3',
-]);
-
-const PURE_NO_LOC_PRIMS: ReadonlySet<PrimName> = new Set<PrimName>([
-  'num-lt',
-  'num-le',
-  'num-gt',
-  'num-ge',
-  'str-equal',
-  'str-append',
-  'str-length',
-  'str-lt',
-  'str-le',
-  'str-gt',
-  'str-ge',
-  'bool-not',
-  'is-boolean',
-  'is-number',
-  'is-string',
-  'is-nothing',
-  'is-function',
-  'is-tuple',
-  'is-object',
-  'is-table',
-  'is-row',
-  'is-raw-array',
-  'is-ref',
-]);
 
 export type DisableableTier = 'flat' | 'tail-flat' | 'few-suspend' | 'hybrid';
 
@@ -853,13 +809,6 @@ function wrapSlowLoc(locExpr: string | undefined, callCode: string): string {
   return locExpr !== undefined ? `($rt.curLoc = ${locExpr}, ${callCode})` : callCode;
 }
 
-const LAZY_LOC_NUM_PRIMS: ReadonlySet<PrimName> = new Set<PrimName>([
-  'num-add',
-  'num-sub',
-  'num-mul',
-  'num-equal',
-]);
-
 function renderGroundTagTest(
   g: GroundTag,
   atom: string,
@@ -879,80 +828,86 @@ function renderGroundTagTest(
   }
 }
 
-function renderPrimRhs(prim: PrimName, argAtoms: readonly string[], locStr?: string): string {
+function renderPrimRhs(
+  prim: PrimName,
+  argAtoms: readonly string[],
+  locStr?: string
+): { readonly rhs: string; readonly inlineLoc: boolean } {
   const a = argAtoms[0];
   const b = argAtoms[1];
+  const plain = (rhs: string) => ({ rhs, inlineLoc: false });
+  const lazy = (rhs: string) => ({ rhs, inlineLoc: true });
   switch (prim) {
     case 'num-add': {
       const slow = wrapSlowLoc(locStr, `$rt.numAdd(${a}, ${b})`);
       if (isSmallIntAtom(b)) {
-        return `(typeof ${a} === "number" && (${a} | 0) === ${a} ? (${a} + ${b}) || 0 : ${slow})`;
+        return lazy(`(typeof ${a} === "number" && (${a} | 0) === ${a} ? (${a} + ${b}) || 0 : ${slow})`);
       }
       if (isSmallIntAtom(a)) {
-        return `(typeof ${b} === "number" && (${b} | 0) === ${b} ? (${a} + ${b}) || 0 : ${slow})`;
+        return lazy(`(typeof ${b} === "number" && (${b} | 0) === ${b} ? (${a} + ${b}) || 0 : ${slow})`);
       }
-      return `(typeof ${a} === "number" && typeof ${b} === "number" && (${a} | 0) === ${a} && (${b} | 0) === ${b} ? (${a} + ${b}) || 0 : ${slow})`;
+      return lazy(`(typeof ${a} === "number" && typeof ${b} === "number" && (${a} | 0) === ${a} && (${b} | 0) === ${b} ? (${a} + ${b}) || 0 : ${slow})`);
     }
     case 'num-sub': {
       const slow = wrapSlowLoc(locStr, `$rt.numSub(${a}, ${b})`);
       if (isSmallIntAtom(b)) {
-        return `(typeof ${a} === "number" && (${a} | 0) === ${a} ? (${a} - ${b}) || 0 : ${slow})`;
+        return lazy(`(typeof ${a} === "number" && (${a} | 0) === ${a} ? (${a} - ${b}) || 0 : ${slow})`);
       }
       if (isSmallIntAtom(a)) {
-        return `(typeof ${b} === "number" && (${b} | 0) === ${b} ? (${a} - ${b}) || 0 : ${slow})`;
+        return lazy(`(typeof ${b} === "number" && (${b} | 0) === ${b} ? (${a} - ${b}) || 0 : ${slow})`);
       }
-      return `(typeof ${a} === "number" && typeof ${b} === "number" && (${a} | 0) === ${a} && (${b} | 0) === ${b} ? (${a} - ${b}) || 0 : ${slow})`;
+      return lazy(`(typeof ${a} === "number" && typeof ${b} === "number" && (${a} | 0) === ${a} && (${b} | 0) === ${b} ? (${a} - ${b}) || 0 : ${slow})`);
     }
     case 'num-mul': {
       const slow = wrapSlowLoc(locStr, `$rt.numMul(${a}, ${b})`);
       if (isSmallIntAtom(b, 1000000)) {
-        return `(typeof ${a} === "number" && (${a} | 0) === ${a} ? (${a} * ${b}) || 0 : ${slow})`;
+        return lazy(`(typeof ${a} === "number" && (${a} | 0) === ${a} ? (${a} * ${b}) || 0 : ${slow})`);
       }
       if (isSmallIntAtom(a, 1000000)) {
-        return `(typeof ${b} === "number" && (${b} | 0) === ${b} ? (${a} * ${b}) || 0 : ${slow})`;
+        return lazy(`(typeof ${b} === "number" && (${b} | 0) === ${b} ? (${a} * ${b}) || 0 : ${slow})`);
       }
-      return slow;
+      return plain(`$rt.numMul(${a}, ${b})`);
     }
     case 'num-div':
-      return `$rt.numDiv(${a}, ${b})`;
+      return plain(`$rt.numDiv(${a}, ${b})`);
     case 'num-lt':
-      if (isSmallIntAtom(b)) return `(typeof ${a} === "number" ? ${a} < ${b} : $rt.numLt(${a}, ${b}))`;
-      if (isSmallIntAtom(a)) return `(typeof ${b} === "number" ? ${a} < ${b} : $rt.numLt(${a}, ${b}))`;
-      return `(typeof ${a} === "number" && typeof ${b} === "number" ? ${a} < ${b} : $rt.numLt(${a}, ${b}))`;
+      if (isSmallIntAtom(b)) return plain(`(typeof ${a} === "number" ? ${a} < ${b} : $rt.numLt(${a}, ${b}))`);
+      if (isSmallIntAtom(a)) return plain(`(typeof ${b} === "number" ? ${a} < ${b} : $rt.numLt(${a}, ${b}))`);
+      return plain(`(typeof ${a} === "number" && typeof ${b} === "number" ? ${a} < ${b} : $rt.numLt(${a}, ${b}))`);
     case 'num-le':
-      if (isSmallIntAtom(b)) return `(typeof ${a} === "number" ? ${a} <= ${b} : $rt.numLe(${a}, ${b}))`;
-      if (isSmallIntAtom(a)) return `(typeof ${b} === "number" ? ${a} <= ${b} : $rt.numLe(${a}, ${b}))`;
-      return `(typeof ${a} === "number" && typeof ${b} === "number" ? ${a} <= ${b} : $rt.numLe(${a}, ${b}))`;
+      if (isSmallIntAtom(b)) return plain(`(typeof ${a} === "number" ? ${a} <= ${b} : $rt.numLe(${a}, ${b}))`);
+      if (isSmallIntAtom(a)) return plain(`(typeof ${b} === "number" ? ${a} <= ${b} : $rt.numLe(${a}, ${b}))`);
+      return plain(`(typeof ${a} === "number" && typeof ${b} === "number" ? ${a} <= ${b} : $rt.numLe(${a}, ${b}))`);
     case 'num-gt':
-      if (isSmallIntAtom(b)) return `(typeof ${a} === "number" ? ${a} > ${b} : $rt.numGt(${a}, ${b}))`;
-      if (isSmallIntAtom(a)) return `(typeof ${b} === "number" ? ${a} > ${b} : $rt.numGt(${a}, ${b}))`;
-      return `(typeof ${a} === "number" && typeof ${b} === "number" ? ${a} > ${b} : $rt.numGt(${a}, ${b}))`;
+      if (isSmallIntAtom(b)) return plain(`(typeof ${a} === "number" ? ${a} > ${b} : $rt.numGt(${a}, ${b}))`);
+      if (isSmallIntAtom(a)) return plain(`(typeof ${b} === "number" ? ${a} > ${b} : $rt.numGt(${a}, ${b}))`);
+      return plain(`(typeof ${a} === "number" && typeof ${b} === "number" ? ${a} > ${b} : $rt.numGt(${a}, ${b}))`);
     case 'num-ge':
-      if (isSmallIntAtom(b)) return `(typeof ${a} === "number" ? ${a} >= ${b} : $rt.numGe(${a}, ${b}))`;
-      if (isSmallIntAtom(a)) return `(typeof ${b} === "number" ? ${a} >= ${b} : $rt.numGe(${a}, ${b}))`;
-      return `(typeof ${a} === "number" && typeof ${b} === "number" ? ${a} >= ${b} : $rt.numGe(${a}, ${b}))`;
+      if (isSmallIntAtom(b)) return plain(`(typeof ${a} === "number" ? ${a} >= ${b} : $rt.numGe(${a}, ${b}))`);
+      if (isSmallIntAtom(a)) return plain(`(typeof ${b} === "number" ? ${a} >= ${b} : $rt.numGe(${a}, ${b}))`);
+      return plain(`(typeof ${a} === "number" && typeof ${b} === "number" ? ${a} >= ${b} : $rt.numGe(${a}, ${b}))`);
     case 'num-equal': {
       const slow = wrapSlowLoc(locStr, `$rt.numEqual(${a}, ${b})`);
-      if (isSmallIntAtom(b)) return `(typeof ${a} === "number" ? ${a} === ${b} : ${slow})`;
-      if (isSmallIntAtom(a)) return `(typeof ${b} === "number" ? ${a} === ${b} : ${slow})`;
-      return `(typeof ${a} === "number" && typeof ${b} === "number" ? ${a} === ${b} : ${slow})`;
+      if (isSmallIntAtom(b)) return lazy(`(typeof ${a} === "number" ? ${a} === ${b} : ${slow})`);
+      if (isSmallIntAtom(a)) return lazy(`(typeof ${b} === "number" ? ${a} === ${b} : ${slow})`);
+      return lazy(`(typeof ${a} === "number" && typeof ${b} === "number" ? ${a} === ${b} : ${slow})`);
     }
     case 'str-equal':
-      return `(${a} === ${b})`;
+      return plain(`(${a} === ${b})`);
     case 'str-append':
-      return `(${a} + ${b})`;
+      return plain(`(${a} + ${b})`);
     case 'str-length':
-      return `${a}.length`;
+      return plain(`${a}.length`);
     case 'bool-not':
-      return `(!${a})`;
+      return plain(`(!${a})`);
     case 'is-boolean':
-      return `(typeof ${a} === "boolean")`;
+      return plain(`(typeof ${a} === "boolean")`);
     case 'is-string':
-      return `(typeof ${a} === "string")`;
+      return plain(`(typeof ${a} === "string")`);
     case 'is-nothing':
-      return `(${a} === $NOTHING)`;
+      return plain(`(${a} === $NOTHING)`);
     default:
-      return `$prims[${escapeJsString(prim)}](${argAtoms.join(', ')})`;
+      return plain(`$prims[${escapeJsString(prim)}](${argAtoms.join(', ')})`);
   }
 }
 
@@ -2446,7 +2401,8 @@ function createCodegenContext(
         }
         case 'prim': {
           const pLoc = internLoc(e.loc);
-          if (PAUSABLE_PRIMS.has(e.prim)) {
+          const exec = PRIM_TYPES[e.prim].exec;
+          if (exec === 'pausable') {
             const argAtoms = e.args.map((a) => lowerInto(a, env, buf, false));
             const callExpr = `$prims[${escapeJsString(e.prim)}](${argAtoms.join(', ')})`;
             if (inTailPos) {
@@ -2459,16 +2415,17 @@ function createCodegenContext(
           }
           const argAtoms = e.args.map((a) => lowerInto(a, env, buf, false));
           const resSlot = allocLocal();
-          const lazyLoc = LAZY_LOC_NUM_PRIMS.has(e.prim);
-          const isPureNoLoc = PURE_NO_LOC_PRIMS.has(e.prim);
-          if (!lazyLoc && !isPureNoLoc) {
+          const isPureTotal = exec === 'pure-total';
+          const needsLoc = exec === 'sync-fallible';
+          const rendered = renderPrimRhs(e.prim, argAtoms, needsLoc ? pLoc : undefined);
+          if (needsLoc && !rendered.inlineLoc) {
             pushLoc(e.loc);
           }
           push({
             tag: 'assign',
             lhs: resSlot,
-            rhs: renderPrimRhs(e.prim, argAtoms, lazyLoc ? pLoc : undefined),
-            pure: isPureNoLoc,
+            rhs: rendered.rhs,
+            pure: isPureTotal,
           });
           return resSlot;
         }

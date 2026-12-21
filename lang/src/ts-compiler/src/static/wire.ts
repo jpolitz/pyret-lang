@@ -20,6 +20,7 @@ import {
   TopDecl,
   Ty,
   VariantDecl,
+  isDynErrTag,
 } from './ir';
 
 export function escapeWireString(s: string): string {
@@ -600,7 +601,10 @@ export function decodeEvalResponse(
     return { kind: 'done', outcome: { status: 'val', value: decodeCanonicalValue(s.items[1]) } };
   }
   if (head === 'dyn-err' && s.items.length === 2 && s.items[1].kind === 'str') {
-    return { kind: 'done', outcome: { status: 'dyn-err', err: s.items[1].val as DynErrTag } };
+    if (!isDynErrTag(s.items[1].val)) {
+      return { kind: 'error', message: `unknown dyn-err tag: ${s.items[1].val}` };
+    }
+    return { kind: 'done', outcome: { status: 'dyn-err', err: s.items[1].val } };
   }
   if (head === 'out-of-fuel') {
     return { kind: 'out-of-fuel' };

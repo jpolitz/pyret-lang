@@ -130,8 +130,8 @@ async function runDiagnosticAndNegativeTests() {
       caught = e;
     }
     assert.notEqual(caught, null, `[${name}] expected compile failure`);
-    if (caught instanceof SP.StaticTypeError) {
-      assert.equal(typeof caught.rawMessage, 'string', `[${name}] expected StaticTypeError.rawMessage`);
+    if (caught instanceof SP.StaticCompileError) {
+      assert.equal(typeof caught.rawMessage, 'string', `[${name}] expected StaticCompileError.rawMessage`);
       assert.ok(caught.rawMessage.length > 0, `[${name}] expected non-empty rawMessage`);
     }
     assert.doesNotMatch(caught.message, /\b(open_rec|uvar|ruvar|kuvar|sing_str|\$__sp_k)\b/, `[${name}] leaked internal tag: ${caught.message}`);

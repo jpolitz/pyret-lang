@@ -312,8 +312,7 @@ export function buildCheckOutcomeIExpr(st: InferContext,
         (subErr.code === 'duplicate-column' ||
           subErr.code === 'missing-column' ||
           subErr.code === 'extra-column' ||
-          subErr.code === 'row-width-mismatch' ||
-          subErr.code === 'column-order-mismatch' ||
+          subErr.code === 'table-row-width-mismatch' ||
           subErr.code === 'empty-select')
       ) {
         st.allUVars.length = snapUV;
@@ -324,7 +323,7 @@ export function buildCheckOutcomeIExpr(st: InferContext,
         const mappedMsg =
           subErr.code === 'missing-column'
             ? `No such column in row: ${subErr.message}`
-            : subErr.code === 'extra-column' || subErr.code === 'row-width-mismatch' || subErr.code === 'column-order-mismatch'
+            : subErr.code === 'extra-column' || subErr.code === 'table-row-width-mismatch'
               ? `row-name mismatch: ${subErr.message}`
               : subErr.message;
         sIr = { tag: 'iraise', expr: mkStrLitAsStr(mappedMsg, loc), loc };

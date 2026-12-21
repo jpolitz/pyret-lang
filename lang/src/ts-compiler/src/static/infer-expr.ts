@@ -35,7 +35,6 @@ import {
 } from './infer-context';
 import { compileTroveModule } from './infer-modules';
 import {
-  TABLE_RECEIVER_METHODS,
   analyzeSelfUsageInExpr,
   bindNamesInPat,
   bodyReturnLoc,
@@ -43,6 +42,7 @@ import {
   curryUnderscoreExpr,
   exprAccessesSelfFieldOutside,
   inferTypeParamKinds,
+  isTableExclusiveMethod,
   isRowIndexingLam,
   nextFreshCurryId,
   suggestClosestIdentifier,
@@ -261,7 +261,7 @@ export function inferDotAccess(st: InferContext,
   if (dObj.tag === 'uvar' && dObj.generalizedParamId === undefined) {
     if (
       callArgs !== undefined &&
-      (TABLE_RECEIVER_METHODS.has(field) ||
+      (isTableExclusiveMethod(field) ||
         (field === 'filter' && callArgs.length === 1 && isRowIndexingLam(callArgs[0])))
     ) {
       unify(st, dObj, ityTable({ entries: [], tail: freshRUVar(st, dObj.level), ordered: false }), loc);
@@ -1213,7 +1213,7 @@ export function buildUsingRowLambda(st: InferContext,
     } else if (ns.tail.tag === 'slush') {
       cellTy = schemaJoinAllCols(st, ns, b.l);
     } else {
-      throw new StaticCompileError('missing-column', `Table does not have column '${colName}'${formatAvailableColsSuffix(ns)}`, b.l);
+      throw new StaticTypeError(`Table does not have column '${colName}'${formatAvailableColsSuffix(ns)}`, b.l, 'missing-column');
     }
     if (!A.isABlank(b.ann)) {
       const annTy = resolveAnn(st, b.ann, scope, level, curCtx, false, true);
@@ -1327,7 +1327,7 @@ export function inferExpr(st: InferContext,
     if (jsnums.isRoughnum(n)) {
       const f = jsnums.toFixnum(n);
       if (!Number.isFinite(f)) {
-        throw new StaticTypeError('Roughnum literal overflow', expr.l);
+        throw new StaticCompileError('well-formed', 'Roughnum literal overflow', expr.l);
       }
       nv = { tag: 'rough', bits: floatToBits(f) };
     } else {
@@ -1344,7 +1344,7 @@ export function inferExpr(st: InferContext,
     const num = BigInt(String(expr.num));
     const den = BigInt(String(expr.den));
     if (den === 0n) {
-      throw new StaticTypeError('Fraction literal cannot have zero denominator', expr.l);
+      throw new StaticCompileError('well-formed', 'Fraction literal cannot have zero denominator', expr.l);
     }
     const nv = mkExactNumVal(num, den);
     return {
@@ -1355,17 +1355,17 @@ export function inferExpr(st: InferContext,
   if (A.isSRfrac(expr)) {
     const den = BigInt(String(expr.den));
     if (den === 0n) {
-      throw new StaticTypeError('Rough fraction literal cannot have zero denominator', expr.l);
+      throw new StaticCompileError('well-formed', 'Rough fraction literal cannot have zero denominator', expr.l);
     }
     let roughVal: any;
     try {
       roughVal = jsnums.toRoughnum(jsnums.divide(expr.num, expr.den, throwingErrbacks), throwingErrbacks);
     } catch (e: any) {
-      throw new StaticTypeError(e && e.message ? e.message : 'Invalid rough fraction literal', expr.l);
+      throw new StaticCompileError('well-formed', e && e.message ? e.message : 'Invalid rough fraction literal', expr.l);
     }
     const f = jsnums.toFixnum(roughVal);
     if (!Number.isFinite(f)) {
-      throw new StaticTypeError('Rough fraction literal overflow', expr.l);
+      throw new StaticCompileError('well-formed', 'Rough fraction literal overflow', expr.l);
     }
     return {
       iexpr: { tag: 'ilit', lit: { tag: 'num', val: { tag: 'rough', bits: floatToBits(f) } }, ty: tyNum, loc: expr.l },
@@ -1398,7 +1398,7 @@ export function inferExpr(st: InferContext,
   }
   if (A.isSId(expr) || A.isSIdLetrec(expr)) {
     if (A.isSUnderscore(expr.id)) {
-      throw new StaticTypeError("Underscore '_' cannot be used as an expression", expr.l);
+      throw new StaticCompileError('well-formed', "Underscore '_' cannot be used as an expression", expr.l);
     }
     const name = expr.id.toname();
     const locHit = lookupLocal(name, ctx);
@@ -1691,10 +1691,10 @@ export function inferExpr(st: InferContext,
     const updFields: A.SDataField[] = [];
     for (const f of expr.fields) {
       if (!A.isSDataField(f)) {
-        throw new StaticTypeError('Ref update !{ ... } only supports value fields', f.l);
+        throw new StaticCompileError('well-formed', 'Ref update !{ ... } only supports value fields', f.l);
       }
       if (seenUpd.has(f.name)) {
-        throw new StaticTypeError(`Duplicate field '${f.name}' in ref update`, f.l);
+        throw new StaticCompileError('duplicate-field', `Duplicate field '${f.name}' in ref update`, f.l);
       }
       seenUpd.add(f.name);
       updFields.push(f);
@@ -2101,7 +2101,7 @@ export function inferExpr(st: InferContext,
           : undefined;
         if (!spec) {
           throw new StaticCompileError(
-            'well-formed-error',
+            'well-formed',
             'A reactor option with arguments must be written `on(event-source)`, `to(event-sink)`, or `on-to(event-source, event-sink)`, but found one named `' +
               m.name +
               '`',
@@ -2110,7 +2110,7 @@ export function inferExpr(st: InferContext,
         }
         if (m.args.length !== spec[1]) {
           throw new StaticCompileError(
-            'well-formed-error',
+            'well-formed',
             'The reactor option `' +
               m.name +
               '` must be written `' +
@@ -2125,22 +2125,22 @@ export function inferExpr(st: InferContext,
         continue;
       }
       if (A.isSMethodField(m)) {
-        throw new StaticCompileError('well-formed-error', 'A reactor cannot contain method fields', m.l);
+        throw new StaticCompileError('well-formed', 'A reactor cannot contain method fields', m.l);
       }
       if (!A.isSDataField(m)) {
-        throw new StaticTypeError('Reactor specification only accepts field: value entries', m.l);
+        throw new StaticCompileError('well-formed', 'Reactor specification only accepts field: value entries', m.l);
       }
       if (!allowedFields.has(m.name)) {
         throw new StaticTypeError(`Unknown reactor configuration field '${m.name}'`, m.l);
       }
       if (byName.has(m.name)) {
-        throw new StaticTypeError(`Duplicate reactor configuration field '${m.name}'`, m.l);
+        throw new StaticCompileError('duplicate-field', `Duplicate reactor configuration field '${m.name}'`, m.l);
       }
       byName.set(m.name, m);
     }
     if (byName.has('on-key') && byName.has('on-raw-key')) {
       throw new StaticCompileError(
-        'well-formed-error',
+        'well-formed',
         'A reactor can only specify one of on-key and on-raw-key',
         expr.l
       );
@@ -2470,7 +2470,7 @@ export function inferExpr(st: InferContext,
     if (dObj.tag === 'row') {
       return inferRowLookup(st, expr.l, objIr, dObj, expr.key, ctx, scope, level);
     }
-    throw new StaticCompileError('type-error', 'Bracket indexing r[col] requires a Row value in Phase 3', expr.l);
+    throw new StaticTypeError('Bracket indexing r[col] requires a Row value in Phase 3', expr.l);
   }
   if (A.isSTuple(expr)) {
     const isTopExpected = expectedTy !== undefined && deref(expectedTy).tag === 'top';
@@ -2522,7 +2522,7 @@ export function inferExpr(st: InferContext,
   }
   if (A.isSMethod(expr)) {
     if (expr.args.length < 1) {
-      throw new StaticTypeError("Method must declare at least a 'self' parameter", expr.l);
+      throw new StaticCompileError('well-formed', "Method must declare at least a 'self' parameter", expr.l);
     }
     const pKinds = inferTypeParamKinds(expr.params, [expr.ann], expr.args, expr.body);
     const { nextScope, binders: rawBinders } = withPolyTypeParams(st, expr.params, scope, pKinds);
@@ -2601,7 +2601,7 @@ export function inferExpr(st: InferContext,
       seenNames.add(f.name);
       if (A.isSMethodField(f)) {
         if (f.args.length < 1) {
-          throw new StaticTypeError(`Method '${f.name}' must declare at least a 'self' parameter`, f.l);
+          throw new StaticCompileError('well-formed', `Method '${f.name}' must declare at least a 'self' parameter`, f.l);
         }
       }
     }
@@ -2767,10 +2767,10 @@ export function inferExpr(st: InferContext,
     }
 
     if (dBase.tag !== 'record' && dBase.tag !== 'open_rec') {
-      throw new StaticCompileError(
-        'extend-non-object',
+      throw new StaticTypeError(
         `Record extension .{ ... } requires an object/record value, got ${formatITyForUser(st, dBase)}`,
-        expr.supe.l
+        expr.supe.l,
+        'extend-non-object'
       );
     }
 
@@ -2929,8 +2929,7 @@ export function inferExpr(st: InferContext,
         updateTys.set(f.name, du.ty);
       } else if (A.isSDataField(f) && isDataFieldMeth(f)) {
         if (effectiveBaseTy.tag === 'open_rec') {
-          throw new StaticCompileError(
-            'type-error',
+          throw new StaticTypeError(
             'Cannot extend an open record with a method without a closed record base',
             f.l
           );
@@ -2952,8 +2951,7 @@ export function inferExpr(st: InferContext,
         updateTys.set(f.name, mTy);
       } else if (A.isSMethodField(f)) {
         if (effectiveBaseTy.tag === 'open_rec') {
-          throw new StaticCompileError(
-            'type-error',
+          throw new StaticTypeError(
             'Cannot extend an open record with a method without a closed record base',
             f.l
           );
@@ -3066,12 +3064,12 @@ export function inferExpr(st: InferContext,
     const methodNames = new Set<string>();
     for (const f of expr.fields) {
       if (seenNames.has(f.name)) {
-        throw new StaticTypeError(`Duplicate field '${f.name}' in object literal`, f.l);
+        throw new StaticCompileError('duplicate-field', `Duplicate field '${f.name}' in object literal`, f.l);
       }
       seenNames.add(f.name);
       if (A.isSMethodField(f)) {
         if (f.args.length < 1) {
-          throw new StaticTypeError(`Method '${f.name}' must declare at least a 'self' parameter`, f.l);
+          throw new StaticCompileError('well-formed', `Method '${f.name}' must declare at least a 'self' parameter`, f.l);
         }
         methodNames.add(f.name);
       }
@@ -3333,10 +3331,10 @@ export function inferExpr(st: InferContext,
 
     for (const rowAst of expr.rows) {
       if (rowAst.elems.length !== cols.length) {
-        throw new StaticCompileError(
-          'table-row-width-mismatch',
+        throw new StaticTypeError(
           `Table row has ${rowAst.elems.length} cell(s), expected ${cols.length}`,
-          rowAst.l
+          rowAst.l,
+          'table-row-width-mismatch'
         );
       }
       const rIrs: IExpr[] = [];
@@ -3372,7 +3370,7 @@ export function inferExpr(st: InferContext,
   }
   if (A.isSTableSelect(expr)) {
     if (expr.columns.length === 0) {
-      throw new StaticCompileError('empty-select', 'select requires at least one column', expr.l);
+      throw new StaticTypeError('select requires at least one column', expr.l, 'empty-select');
     }
     const { iexpr: tblIr, ty: rawTblTy } = inferExpr(st, expr.table, ctx, scope, level);
     let dTbl = deref(rawTblTy);
@@ -3382,7 +3380,7 @@ export function inferExpr(st: InferContext,
       dTbl = deref(dTbl);
     }
     if (dTbl.tag !== 'table') {
-      throw new StaticCompileError('type-error', 'select ... from requires a Table value', expr.table.l);
+      throw new StaticTypeError('select ... from requires a Table value', expr.table.l);
     }
     const seenSel = new Set<string>();
     const selEntries: ISchemaEntry[] = [];
@@ -3441,7 +3439,7 @@ export function inferExpr(st: InferContext,
       dTbl = deref(dTbl);
     }
     if (dTbl.tag !== 'table') {
-      throw new StaticCompileError('type-error', 'sieve requires a Table value', expr.columnBinds.table.l);
+      throw new StaticTypeError('sieve requires a Table value', expr.columnBinds.table.l);
     }
     const { lamIr, rowTy } = buildUsingRowLambda(st, 
       expr.l,
@@ -3472,7 +3470,7 @@ export function inferExpr(st: InferContext,
       dTbl = deref(dTbl);
     }
     if (dTbl.tag !== 'table') {
-      throw new StaticCompileError('type-error', 'order requires a Table value', expr.table.l);
+      throw new StaticTypeError('order requires a Table value', expr.table.l);
     }
     const listAdtId = ensureListAdtId(st, expr.l);
     const specs = expr.ordering.map((ord) => {
@@ -3528,7 +3526,7 @@ export function inferExpr(st: InferContext,
       dTbl = deref(dTbl);
     }
     if (dTbl.tag !== 'table') {
-      throw new StaticCompileError('type-error', 'extract requires a Table value', expr.table.l);
+      throw new StaticTypeError('extract requires a Table value', expr.table.l);
     }
     const listAdtId = ensureListAdtId(st, expr.l);
     const colName = expr.column.toname();
@@ -3568,14 +3566,14 @@ export function inferExpr(st: InferContext,
       dTbl = deref(dTbl);
     }
     if (dTbl.tag !== 'table') {
-      throw new StaticCompileError('type-error', 'transform requires a Table value', expr.columnBinds.table.l);
+      throw new StaticTypeError('transform requires a Table value', expr.columnBinds.table.l);
     }
     const origTblTy = dTbl;
     const seenUpd = new Set<string>();
     const updSpecs: { colName: string; newTy: ITy; lamIr: IExpr; rowTy: ITy; isSlush: boolean; loc: Loc }[] = [];
     for (const u of expr.updates) {
       if (!A.isSDataField(u)) {
-        throw new StaticCompileError('type-error', 'transform only supports column value updates', u.l);
+        throw new StaticCompileError('well-formed', 'transform only supports column value updates', u.l);
       }
       if (seenUpd.has(u.name)) {
         throw new StaticCompileError('duplicate-column', `Duplicate updated column '${u.name}' in transform`, u.l);
@@ -3708,7 +3706,7 @@ export function inferExpr(st: InferContext,
       dTbl = deref(dTbl);
     }
     if (dTbl.tag !== 'table') {
-      throw new StaticCompileError('type-error', 'extend requires a Table value', expr.columnBinds.table.l);
+      throw new StaticTypeError('extend requires a Table value', expr.columnBinds.table.l);
     }
     const origTblTy = dTbl;
     const ctxWithTbl: LocalEntry[] = [
@@ -3969,7 +3967,7 @@ export function inferExpr(st: InferContext,
       } else if (A.isSSanitize(sp)) {
         const cnm = sp.name.toname();
         if (!seenHeaders.has(cnm)) {
-          throw new StaticCompileError('missing-column', `sanitize column '${cnm}' is not in load-table headers`, sp.l);
+          throw new StaticTypeError(`sanitize column '${cnm}' is not in load-table headers`, sp.l, 'missing-column');
         }
         if (sanitizeMap.has(cnm)) {
           throw new StaticCompileError('duplicate-sanitize', `Duplicate sanitize clause for column '${cnm}'`, sp.l);
@@ -4314,7 +4312,7 @@ export function inferExpr(st: InferContext,
     constrainSub(st, scrutTy, targetAdtTy, expr.val.l);
     const dTarget = deref(targetAdtTy);
     if (dTarget.tag !== 'data') {
-      throw new StaticTypeError('cases type annotation must be a data type', A.annLoc(expr.typ));
+      throw new StaticCompileError('bad-type-annotation', 'cases type annotation must be a data type', A.annLoc(expr.typ));
     }
     const meta = st.adts[dTarget.adtId];
     let baseCasesAnn: A.Ann = expr.typ;
@@ -4324,7 +4322,8 @@ export function inferExpr(st: InferContext,
     if (A.isADot(baseCasesAnn)) {
       const cMod = scope.modules.get(baseCasesAnn.obj.toname());
       if (!cMod || cMod.adts.get(baseCasesAnn.field) !== dTarget.adtId) {
-        throw new StaticTypeError(
+        throw new StaticCompileError(
+          'bad-type-annotation',
           `Type '${baseCasesAnn.obj.toname()}.${baseCasesAnn.field}' is abstract and cannot be deconstructed with cases`,
           A.annLoc(expr.typ)
         );
@@ -4350,7 +4349,8 @@ export function inferExpr(st: InferContext,
           }
         }
         if (!visibleMod) {
-          throw new StaticTypeError(
+          throw new StaticCompileError(
+            'bad-type-annotation',
             `Type '${baseCasesAnn.id.toname()}' is abstract and cannot be deconstructed with cases`,
             A.annLoc(expr.typ)
           );
@@ -4383,7 +4383,7 @@ export function inferExpr(st: InferContext,
         throw new StaticTypeError(`'${br.name}' is not a variant of '${meta.name}'`, br.patLoc);
       }
       if (seenVars.has(varIdx)) {
-        throw new StaticTypeError(`Duplicate branch for variant '${br.name}' in cases`, br.patLoc);
+        throw new StaticCompileError('duplicate-binding', `Duplicate branch for variant '${br.name}' in cases`, br.patLoc);
       }
       seenVars.add(varIdx);
       const vDecl = meta.variants[varIdx];
@@ -4442,7 +4442,7 @@ export function inferExpr(st: InferContext,
               const nm = A.isSUnderscore(cb.bind.id) ? null : cb.bind.id.toname();
               if (nm !== null) {
                 if (frameNames.has(nm) && !cb.bind.shadows) {
-                  throw new StaticTypeError(`Duplicate pattern variable '${nm}' without shadow`, cb.bind.l);
+                  throw new StaticCompileError('duplicate-binding', `Duplicate pattern variable '${nm}' without shadow`, cb.bind.l);
                 }
                 for (let k = 0; k < baseEntries.length; k++) {
                   if (baseEntries[k].name === nm && !baseEntries[k].shadowedInFrame) {
@@ -4493,7 +4493,7 @@ export function inferExpr(st: InferContext,
               const nm = A.isSUnderscore(cb.bind.id) ? null : cb.bind.id.toname();
               if (nm !== null) {
                 if (frameNames.has(nm) && !cb.bind.shadows) {
-                  throw new StaticTypeError(`Duplicate pattern variable '${nm}' without shadow`, cb.bind.l);
+                  throw new StaticCompileError('duplicate-binding', `Duplicate pattern variable '${nm}' without shadow`, cb.bind.l);
                 }
                 for (let k = 0; k < baseEntries.length; k++) {
                   if (baseEntries[k].name === nm && !baseEntries[k].shadowedInFrame) {
@@ -4571,7 +4571,7 @@ export function inferExpr(st: InferContext,
   }
   if (A.isSConstruct(expr)) {
     if (A.isSConstructLazy(expr.modifier)) {
-      throw new StaticTypeError('Lazy constructors are not supported in Phase 3', expr.l);
+      throw new StaticCompileError('well-formed', 'Lazy constructors are not supported in Phase 3', expr.l);
     }
     const ctorAst = unwrapParens(expr.constructorVal);
 
@@ -5138,7 +5138,7 @@ export function inferExpr(st: InferContext,
     for (const b of expr.binds) {
       if (A.isSVarBind(b)) {
         if (!A.isSBind(b.b)) {
-          throw new StaticTypeError('Mutable var binding cannot be a tuple pattern', b.b.l);
+          throw new StaticCompileError('well-formed', 'Mutable var binding cannot be a tuple pattern', b.b.l);
         }
         const nm = A.isSUnderscore(b.b.id) ? null : b.b.id.toname();
         const hasAnn = !A.isABlank(b.b.ann);
@@ -5235,7 +5235,7 @@ export function inferExpr(st: InferContext,
     };
     for (const b of expr.binds) {
       if (A.isSNewtypeBind(b)) {
-        throw new StaticTypeError('newtype is not supported in Phase 3', b.l);
+        throw new StaticCompileError('well-formed', 'newtype is not supported in Phase 3', b.l);
       }
       const pKinds = inferTypeParamKinds(b.params, [b.ann]);
       const { nextScope: aliasScope, binders: rawBinders } = withPolyTypeParams(st, b.params, nextScope, pKinds);
@@ -5252,19 +5252,19 @@ export function inferExpr(st: InferContext,
     const allLams = expr.binds.every((b) => A.isSLam(unwrapParens(b.value)));
     if (!allLams) {
       if (st.contextName === 'empty-context') {
-        throw new StaticTypeError('letrec bindings in empty-context must be lambda expressions', expr.l);
+        throw new StaticCompileError('well-formed', 'letrec bindings in empty-context must be lambda expressions', expr.l);
       }
       const seenValNames = new Set<string>();
       const valSpecs: { nm: string | null; elemTy: ITy; valueAst: A.Expr; loc: Loc }[] = [];
       const recValEntries: LocalEntry[] = [];
       for (const b of expr.binds) {
         if (!A.isSBind(b.b)) {
-          throw new StaticTypeError('letrec binding cannot be a tuple pattern', b.b.l);
+          throw new StaticCompileError('well-formed', 'letrec binding cannot be a tuple pattern', b.b.l);
         }
         const nm = A.isSUnderscore(b.b.id) ? null : b.b.id.toname();
         if (nm !== null) {
           if (seenValNames.has(nm)) {
-            throw new StaticTypeError(`Duplicate binding '${nm}' in letrec`, b.l);
+            throw new StaticCompileError('duplicate-binding', `Duplicate binding '${nm}' in letrec`, b.l);
           }
           seenValNames.add(nm);
         }
@@ -5329,15 +5329,15 @@ export function inferExpr(st: InferContext,
     for (const b of expr.binds) {
       const rhs = unwrapParens(b.value);
       if (!A.isSLam(rhs)) {
-        throw new StaticTypeError('letrec bindings in Phase 3 must be lambda functions', b.l);
+        throw new StaticCompileError('well-formed', 'letrec bindings in Phase 3 must be lambda functions', b.l);
       }
       if (!A.isSBind(b.b)) {
-        throw new StaticTypeError('letrec binding cannot be a tuple pattern', b.b.l);
+        throw new StaticCompileError('well-formed', 'letrec binding cannot be a tuple pattern', b.b.l);
       }
       const nm = A.isSUnderscore(b.b.id) ? null : b.b.id.toname();
       if (nm !== null) {
         if (seenNames.has(nm)) {
-          throw new StaticTypeError(`Duplicate binding '${nm}' in letrec`, b.l);
+          throw new StaticCompileError('duplicate-binding', `Duplicate binding '${nm}' in letrec`, b.l);
         }
         seenNames.add(nm);
       }
@@ -5349,7 +5349,8 @@ export function inferExpr(st: InferContext,
         const bindTy = resolveAnn(st, b.b.ann, fnScope, recLevel, ctx, false, true);
         const dBind = deref(bindTy);
         if (dBind.tag !== 'arrow' || dBind.params.length !== rhs.args.length) {
-          throw new StaticTypeError(
+          throw new StaticCompileError(
+            'bad-type-annotation',
             `letrec binding annotation for '${nm ?? '_'}' must be a function type of matching arity`,
             b.l
           );
@@ -5770,11 +5771,11 @@ export function inferExpr(st: InferContext,
         ty: ityBool,
       };
     }
-    throw new StaticTypeError(`Unsupported operator '${op}' in Phase 3`, expr.l);
+    throw new StaticCompileError('well-formed', `Unsupported operator '${op}' in Phase 3`, expr.l);
   }
   if (A.isSIf(expr)) {
     if (expr.branches.length < 2) {
-      throw new StaticTypeError('if expression requires an else: branch (use when for one-armed conditionals)', expr.l);
+      throw new StaticCompileError('well-formed', 'if expression requires an else: branch (use when for one-armed conditionals)', expr.l);
     }
     const noMatchElse: IExpr = {
       tag: 'iraise',
@@ -5873,7 +5874,7 @@ export function inferExpr(st: InferContext,
     return finishAppOnInferredFn(st, expr.l, fnIr, fnTy, expr.args, ctx, scope, level, expectedTy, directCalleeName);
   }
 
-  throw new StaticTypeError(`Unsupported construct '${expr.$name}' in Static Pyret Phase 3`, (expr as any).l ?? dummyLoc);
+  throw new StaticCompileError('well-formed', `Unsupported construct '${expr.$name}' in Static Pyret Phase 3`, (expr as any).l ?? dummyLoc);
 }
 
 export function inferBuiltinCall(st: InferContext, 
@@ -6426,7 +6427,7 @@ export function inferBranchesWithIElse(st: InferContext,
   const expectedTy = isThunk ? (levelOrExpected as ITy | undefined) : maybeExpectedTy;
 
   if (branches.length === 0) {
-    throw new StaticTypeError('Conditional requires at least one branch', loc);
+    throw new StaticCompileError('well-formed', 'Conditional requires at least one branch', loc);
   }
   const elabBranches: { condIr: IExpr; bodyIr: IExpr; bodyTy: ITy; bodyLoc: Loc; loc: Loc }[] = [];
   for (const br of branches) {

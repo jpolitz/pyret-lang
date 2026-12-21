@@ -19,7 +19,7 @@ const accepts = [
   ],
   [
     'adt-ref-fields-bang-update-and-equality',
-    'data Box<A>:\n  | box(ref v :: A)\nend\nb1 = box(5)\nb2 = box(5)\nv0 = b1!v\n_ = b1!{ v: 10 }\nv1 = ref-get(b1.v)\n_ = ref-set(b1.v, 20)\nrc = { x: 7 }\n{v0; v1; b1!v; b1 == b1; not(b1 == b2); equal-now(b1, box(20)); is-ref(b1.v); rc!x}',
+    'data Box<A>:\n  | box(ref v :: A)\nend\nb1 = box(5)\nb2 = box(5)\nv0 = b1!v\n_ = b1!{ v: 10 }\nv1 = ref-get(b1.v)\n_ = ref-set(b1.v, 20)\nrc = { x: 7 }\n{v0; v1; b1!v; b1 == b1; not(b1 == b2); equal-now(b1, box(20)); is-ref(b1.v); rc!x; to-repr(b1.v); to-repr(b1); to-string(b1.v)}',
   ],
   [
     'adt-multi-ref-cases-pattern',

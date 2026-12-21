@@ -8,7 +8,7 @@ import {
   lookupBuiltin,
   lookupBuiltinType,
 } from './builtins';
-import { StaticCompileError, StaticTypeError } from './errors';
+import { StaticCompileError } from './errors';
 import { FfiTypeDesc, isFfiTypeDesc } from './ffi';
 import { instantiateTypeAlias, resolveAnn } from './infer-ann';
 import { inferBlock } from './infer-block';
@@ -25,6 +25,8 @@ import {
 } from './infer-context';
 import { inferExpr } from './infer-expr';
 import {
+  ROW_BUILTIN_METHODS,
+  TABLE_BUILTIN_METHODS,
   checkUserLexicalShadowing,
   enforceProgramWellFormed,
   throwShadowDiagnostic,
@@ -322,18 +324,18 @@ export function resolveAndCompileModule(st: InferContext,
 
 export function lookupNestedModulePath(scope: ScopeEnv, pathNames: readonly A.Name[], loc: Loc): ModuleExports {
   if (pathNames.length === 0) {
-    throw new StaticTypeError('Empty module path', loc);
+    throw new StaticCompileError('module-load-error', 'Empty module path', loc);
   }
   const first = scope.modules.get(pathNames[0].toname());
   if (!first) {
-    throw new StaticTypeError(`Unknown module '${pathNames[0].toname()}'`, loc);
+    throw new StaticCompileError('module-load-error', `Unknown module '${pathNames[0].toname()}'`, loc);
   }
   let cur: ModuleExports = first;
   for (let i = 1; i < pathNames.length; i++) {
     const stepName = pathNames[i].toname();
     const next = cur.modules.get(stepName);
     if (!next) {
-      throw new StaticTypeError(`Module '${pathNames[i - 1].toname()}' does not provide module '${stepName}'`, loc);
+      throw new StaticCompileError('module-load-error', `Module '${pathNames[i - 1].toname()}' does not provide module '${stepName}'`, loc);
     }
     cur = next;
   }
@@ -362,13 +364,13 @@ export function includeDataIntoTarget(st: InferContext,
     }
   }
   if (resolvedAdtId === undefined) {
-    throw new StaticTypeError(`Module does not provide data '${adtName}'`, loc);
+    throw new StaticCompileError('module-load-error', `Module does not provide data '${adtName}'`, loc);
   }
   if (hiddenSet.has(adtName)) {
     matchedHidden?.add(adtName);
   } else {
     if (requireComplete && !srcMod.types.has(adtName) && !srcMod.adts.has(adtName)) {
-      throw new StaticTypeError(`Module does not provide type '${adtName}'`, loc);
+      throw new StaticCompileError('module-load-error', `Module does not provide type '${adtName}'`, loc);
     }
     outTypes.set(targetTypeName, { kind: 'adt', adtId: resolvedAdtId });
     if (outAdts) outAdts.set(targetTypeName, resolvedAdtId);
@@ -402,7 +404,7 @@ export function includeDataIntoTarget(st: InferContext,
         outValues.set(vd.name, cRef);
       }
     } else if (requireComplete) {
-      throw new StaticTypeError(`Module does not provide '${vd.name}' required by data '${adtName}'`, loc);
+      throw new StaticCompileError('module-load-error', `Module does not provide '${vd.name}' required by data '${adtName}'`, loc);
     }
     const vp = A.makeCheckerName(vd.name);
     const hasPred = srcMod.values.has(vp);
@@ -416,7 +418,7 @@ export function includeDataIntoTarget(st: InferContext,
         outValues.set(vp, pRef);
       }
     } else if (requireComplete) {
-      throw new StaticTypeError(`Module does not provide '${vp}' required by data '${adtName}'`, loc);
+      throw new StaticCompileError('module-load-error', `Module does not provide '${vp}' required by data '${adtName}'`, loc);
     }
   }
 }
@@ -879,7 +881,7 @@ export function processImportStmt(st: InferContext,
       const fLoc = (f as any).l ?? imp.l;
       const v = mod.values.get(fnm);
       if (!v) {
-        throw new StaticTypeError(`Module does not provide '${fnm}'`, fLoc);
+        throw new StaticCompileError('module-load-error', `Module does not provide '${fnm}'`, fLoc);
       }
       bindImportedValue(st, fnm, v, fLoc, scope.values, valOrigins, enforceShadow);
     }
@@ -904,7 +906,7 @@ export function processImportStmt(st: InferContext,
           const orig = sp.nameSpec.path[sp.nameSpec.path.length - 1].toname();
           const target = sp.nameSpec.asName ? sp.nameSpec.asName.toname() : orig;
           const v = targetMod.values.get(orig);
-          if (!v) throw new StaticTypeError(`Module does not provide '${orig}'`, sp.l);
+          if (!v) throw new StaticCompileError('module-load-error', `Module does not provide '${orig}'`, sp.l);
           bindImportedValue(st, target, v, sp.l, scope.values, valOrigins, enforceShadow);
         }
       } else if (A.isSIncludeType(sp)) {
@@ -921,7 +923,7 @@ export function processImportStmt(st: InferContext,
           const orig = sp.nameSpec.path[sp.nameSpec.path.length - 1].toname();
           const target = sp.nameSpec.asName ? sp.nameSpec.asName.toname() : orig;
           const t = targetMod.types.get(orig);
-          if (!t) throw new StaticTypeError(`Module does not provide type '${orig}'`, sp.l);
+          if (!t) throw new StaticCompileError('module-load-error', `Module does not provide type '${orig}'`, sp.l);
           scope.types.set(target, t);
         }
       } else if (A.isSIncludeData(sp)) {
@@ -984,7 +986,7 @@ export function processImportStmt(st: InferContext,
           bindImportedModule(target, sub, `submod:${target}`, sp.l, scope.modules, modOrigins, enforceShadow, false);
         }
       } else {
-        throw new StaticTypeError('Unsupported include-from specification', (sp as any).l);
+        throw new StaticCompileError('module-load-error', 'Unsupported include-from specification', (sp as any).l);
       }
     }
     return;
@@ -995,11 +997,12 @@ export type ExportedGlobalValRef = Exclude<GlobalValRef, { readonly kind: 'inter
 
 export function sanitizeExportedValRef(vRef: GlobalValRef, exportName: string, loc: Loc): ExportedGlobalValRef {
   if (vRef.kind === 'internal-prim') {
-    throw new StaticTypeError(`Internal primitive '${vRef.primName}' cannot be provided as a value`, loc);
+    throw new StaticCompileError('provide-error', `Internal primitive '${vRef.primName}' cannot be provided as a value`, loc);
   }
   if (vRef.kind === 'topref') {
     if (hasActiveUVar(vRef.elemTy)) {
-      throw new StaticTypeError(
+      throw new StaticCompileError(
+        'provide-error',
         `Cannot export binding '${exportName}' with unresolved type across module boundary; add an explicit type annotation`,
         loc
       );
@@ -1009,7 +1012,8 @@ export function sanitizeExportedValRef(vRef: GlobalValRef, exportName: string, l
   if (vRef.kind === 'val') {
     const checkTy = vRef.scheme ? vRef.scheme.bodyTy : vRef.ty;
     if (hasActiveUVar(checkTy)) {
-      throw new StaticTypeError(
+      throw new StaticCompileError(
+        'provide-error',
         `Cannot export binding '${exportName}' with unresolved type across module boundary; add an explicit type annotation`,
         loc
       );
@@ -1017,7 +1021,8 @@ export function sanitizeExportedValRef(vRef: GlobalValRef, exportName: string, l
     return vRef;
   }
   if (hasActiveUVar(vRef.scheme.bodyTy)) {
-    throw new StaticTypeError(
+    throw new StaticCompileError(
+      'provide-error',
       `Cannot export binding '${exportName}' with unresolved type across module boundary; add an explicit type annotation`,
       loc
     );
@@ -1056,7 +1061,7 @@ export function computeUserModuleExports(st: InferContext,
         out.values.set(outName, { kind: 'val', defIdx: tlId, ty: expTy, builtinName: inName });
         return;
       }
-      throw new StaticTypeError(`Cannot provide unbound value '${inName}'`, loc);
+      throw new StaticCompileError('provide-error', `Cannot provide unbound value '${inName}'`, loc);
     }
     out.values.set(outName, sanitizeExportedValRef(v, outName, loc));
   };
@@ -1085,7 +1090,8 @@ export function computeUserModuleExports(st: InferContext,
           } else {
             const { iexpr: expIr, ty: expTy } = inferExpr(st, f.value, [], fullScope, 0);
             if (hasActiveUVar(expTy)) {
-              throw new StaticTypeError(
+              throw new StaticCompileError(
+                'provide-error',
                 `Cannot export field '${f.name}' with unresolved type across module boundary`,
                 f.l
               );
@@ -1142,7 +1148,7 @@ export function computeUserModuleExports(st: InferContext,
           const target = sp.nameSpec.asName ? sp.nameSpec.asName.toname() : orig;
           if (baseMod) {
             const v = baseMod.values.get(orig);
-            if (!v) throw new StaticTypeError(`Module does not provide '${orig}'`, sp.l);
+            if (!v) throw new StaticCompileError('module-load-error', `Module does not provide '${orig}'`, sp.l);
             out.values.set(target, sanitizeExportedValRef(v, target, sp.l));
           } else {
             exportValue(orig, target, sp.l);
@@ -1184,7 +1190,7 @@ export function computeUserModuleExports(st: InferContext,
               t = { kind: 'alias', binders: [], body: tyToITy(bTy) };
             }
           }
-          if (!t) throw new StaticTypeError(`Cannot provide unknown type '${orig}'`, sp.l);
+          if (!t) throw new StaticCompileError('provide-error', `Cannot provide unknown type '${orig}'`, sp.l);
           out.types.set(target, t);
         }
       } else if (A.isSProvideData(sp)) {
@@ -1224,7 +1230,7 @@ export function computeUserModuleExports(st: InferContext,
           for (const [k, m] of baseMods) {
             if (!hiddenSet.has(k)) {
               if (m === BUILTIN_PRIMS_EXPORTS) {
-                throw new StaticTypeError("Internal module 'builtin-prims' cannot be re-provided", sp.l);
+                throw new StaticCompileError('provide-error', "Internal module 'builtin-prims' cannot be re-provided", sp.l);
               }
               out.modules.set(k, m);
             }
@@ -1232,7 +1238,7 @@ export function computeUserModuleExports(st: InferContext,
         } else if (A.isSModuleRef(sp.nameSpec)) {
           const sub = lookupNestedModulePath({ ...fullScope, modules: baseMods }, sp.nameSpec.path, sp.l);
           if (sub === BUILTIN_PRIMS_EXPORTS) {
-            throw new StaticTypeError("Internal module 'builtin-prims' cannot be re-provided", sp.l);
+            throw new StaticCompileError('provide-error', "Internal module 'builtin-prims' cannot be re-provided", sp.l);
           }
           const target = sp.nameSpec.asName
             ? sp.nameSpec.asName.toname()
@@ -1335,29 +1341,6 @@ export function scanAndWarmAstPredeps(st: InferContext, prog: A.Program, runChec
   let needsDataSource = false;
   let needsReactors = false;
   const stack: any[] = [prog.block, prog._provide, prog.providedTypes, prog.provides];
-  const tableRowLazyMethods = new Set([
-    'column',
-    'all-rows',
-    'all-columns',
-    'get-column-names',
-    'get',
-    'row-n',
-    'build-column',
-    'add-column',
-    'select-columns',
-    'filter',
-    'filter-by',
-    'order-by',
-    'sort',
-    'stable-sort',
-    'decrease-by',
-    'increase-by',
-    'transform-column',
-    'drop',
-    'rename-column',
-    'empty',
-    'stack',
-  ]);
   while (stack.length > 0) {
     const node = stack.pop();
     if (!node || typeof node !== 'object') continue;
@@ -1397,10 +1380,19 @@ export function scanAndWarmAstPredeps(st: InferContext, prog: A.Program, runChec
     ) {
       needsLists = true;
       needsOption = true;
-    } else if (tag === 's-dot' && typeof node.field === 'string' && tableRowLazyMethods.has(node.field)) {
-      needsLists = true;
-      needsOption = true;
-      if (node.field === 'add-column') {
+    } else if (tag === 's-dot' && typeof node.field === 'string') {
+      const tblSpec = TABLE_BUILTIN_METHODS.get(node.field);
+      const rowSpec = ROW_BUILTIN_METHODS.get(node.field);
+      if (
+        tblSpec?.warmsListsOption ||
+        rowSpec?.warmsListsOption ||
+        node.field === 'sort' ||
+        node.field === 'stable-sort'
+      ) {
+        needsLists = true;
+        needsOption = true;
+      }
+      if (tblSpec?.warmsError) {
         needsError = true;
       }
     } else if (tag === 's-id' && node.id && typeof node.id.toname === 'function') {
@@ -1906,7 +1898,8 @@ export function compileJsFileModule(st: InferContext,
       }
       const meta = st.adts[tb.adtId];
       if (argTys.length !== meta.paramIds.length) {
-        throw new StaticTypeError(
+        throw new StaticCompileError(
+          'module-load-error',
           `FFI type '${tName}' expects ${meta.paramIds.length} type argument(s), got ${argTys.length}`,
           errLoc
         );
@@ -1965,7 +1958,8 @@ export function compileJsFileModule(st: InferContext,
         }
         parsedAnn = firstStmt.ann;
       } catch (e: any) {
-        throw new StaticTypeError(
+        throw new StaticCompileError(
+          'module-load-error',
           `Invalid Pyret type annotation '${rawStr}' in JS FFI module '${uri}'`,
           errLoc
         );
@@ -2053,7 +2047,7 @@ export function compileJsFileModule(st: InferContext,
           case 'tvar': {
             const hit = tvarEnv.get(d.name);
             if (!hit) {
-              throw new StaticTypeError(`Unbound FFI type variable '${d.name}' in '${uri}'`, errLoc);
+              throw new StaticCompileError('module-load-error', `Unbound FFI type variable '${d.name}' in '${uri}'`, errLoc);
             }
             return { tag: 'skolem', id: hit.id, name: hit.name };
           }
@@ -2143,7 +2137,7 @@ export function compileJsFileModule(st: InferContext,
           case 'local': {
             const tb = finalExports.types.get(d.name);
             if (!tb) {
-              throw new StaticTypeError(`Unknown local FFI type '${d.name}' in '${uri}'`, errLoc);
+              throw new StaticCompileError('module-load-error', `Unknown local FFI type '${d.name}' in '${uri}'`, errLoc);
             }
             const argTys = (d.args ?? []).map((a) => elaborateFfiSpec(a, tvarEnv));
             return instantiateBoundType(tb, argTys, d.name);
@@ -2152,11 +2146,11 @@ export function compileJsFileModule(st: InferContext,
             const oKey = JSON.stringify(d.from);
             const srcMod = originModules.get(oKey);
             if (!srcMod) {
-              throw new StaticTypeError(`Unresolved imported FFI module for type '${d.name}' in '${uri}'`, errLoc);
+              throw new StaticCompileError('module-load-error', `Unresolved imported FFI module for type '${d.name}' in '${uri}'`, errLoc);
             }
             const tb = srcMod.types.get(d.name);
             if (!tb) {
-              throw new StaticTypeError(`Imported module does not provide type '${d.name}'`, errLoc);
+              throw new StaticCompileError('module-load-error', `Imported module does not provide type '${d.name}'`, errLoc);
             }
             const argTys = (d.args ?? []).map((a) => elaborateFfiSpec(a, tvarEnv));
             return instantiateBoundType(tb, argTys, d.name);
@@ -2472,7 +2466,7 @@ export function compileJsFileModule(st: InferContext,
 
 export function compileTroveModule(st: InferContext, modName: string, errLoc: Loc): ModuleExports {
   if (!isStaticTroveModule(modName)) {
-    throw new StaticTypeError(`Unknown module '${modName}'`, errLoc);
+    throw new StaticCompileError('module-load-error', `Unknown module '${modName}'`, errLoc);
   }
   const sessionKey = `trove:${modName}`;
   recordDepStep(st, { step: 'trove', modName });
@@ -2489,7 +2483,7 @@ export function compileTroveModule(st: InferContext, modName: string, errLoc: Lo
     return cachedTrove.exports;
   }
   if (st.compilingTroveSet.has(modName)) {
-    throw new StaticTypeError(`Cyclic static-trove module dependency involving '${modName}'`, errLoc);
+    throw new StaticCompileError('cyclic-import', `Cyclic static-trove module dependency involving '${modName}'`, errLoc);
   }
   st.compilingTroveSet.add(modName);
   const myDeps = new Set<string>();

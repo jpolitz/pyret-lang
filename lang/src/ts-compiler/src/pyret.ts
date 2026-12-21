@@ -11,7 +11,7 @@ import * as S from './server';
 import * as PP from './parse-pyret';
 import * as RED from './render-error-display';
 import { raise } from './shared';
-import { StaticTypeError } from './static/errors';
+import { StaticCompileError } from './static/errors';
 import { hasStaticUseHeaderInSource } from './static/infer';
 import { buildStaticStandaloneFile, compileStaticCheckOnly, runStaticFileCli } from './static/runner';
 
@@ -194,7 +194,7 @@ export async function main(args: string[]): Promise<number> {
         });
       }
       if (fs.existsSync(targetFile) && hasStaticUseHeaderInSource(fs.readFileSync(targetFile, 'utf8'), targetFile)) {
-        throw new StaticTypeError("Module specifies 'static-pyret', which requires the -static (--static) compiler flag");
+        throw new StaticCompileError('mode-mismatch', "Module specifies 'static-pyret', which requires the -static (--static) compiler flag");
       }
       const result = await CLI.run(targetFile, {
         ...CS.defaultCompileOptions,
@@ -217,7 +217,7 @@ export async function main(args: string[]): Promise<number> {
         return successCode;
       }
       if (fs.existsSync(targetFile) && hasStaticUseHeaderInSource(fs.readFileSync(targetFile, 'utf8'), targetFile)) {
-        throw new StaticTypeError("Module specifies 'static-pyret', which requires the -static (--static) compiler flag");
+        throw new StaticCompileError('mode-mismatch', "Module specifies 'static-pyret', which requires the -static (--static) compiler flag");
       }
       const compileOpts = CS.makeDefaultCompileOptions(thisPyretDir);
       await CLI.buildRunnableStandalone(
@@ -269,7 +269,7 @@ export async function main(args: string[]): Promise<number> {
         return await compileStaticCheckOnly(targetFile, print, printError, staticCliBase);
       }
       if (fs.existsSync(targetFile) && hasStaticUseHeaderInSource(fs.readFileSync(targetFile, 'utf8'), targetFile)) {
-        throw new StaticTypeError("Module specifies 'static-pyret', which requires the -static (--static) compiler flag");
+        throw new StaticCompileError('mode-mismatch', "Module specifies 'static-pyret', which requires the -static (--static) compiler flag");
       }
       const result = await CLI.compile(targetFile, {
         ...CS.defaultCompileOptions,

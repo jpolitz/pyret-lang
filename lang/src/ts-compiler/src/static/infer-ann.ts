@@ -1,7 +1,7 @@
 import * as A from '../ast';
 import { Loc, dummyLoc } from '../srcloc';
 import { lookupBuiltinType } from './builtins';
-import { StaticCompileError, StaticTypeError } from './errors';
+import { StaticCompileError } from './errors';
 import {
   InferContext,
   addExactDef,
@@ -129,11 +129,11 @@ export function resolveTypeTarget(
   if (A.isADot(ann)) {
     const mod = scope.modules.get(ann.obj.toname());
     if (!mod) {
-      throw new StaticTypeError(`Unknown module '${ann.obj.toname()}' in type '${ann.obj.toname()}.${ann.field}'`, ann.l);
+      throw new StaticCompileError('bad-type-annotation', `Unknown module '${ann.obj.toname()}' in type '${ann.obj.toname()}.${ann.field}'`, ann.l);
     }
     const tb = mod.types.get(ann.field);
     if (!tb) {
-      throw new StaticTypeError(`Module '${ann.obj.toname()}' does not provide type '${ann.field}'`, ann.l);
+      throw new StaticCompileError('bad-type-annotation', `Module '${ann.obj.toname()}' does not provide type '${ann.field}'`, ann.l);
     }
     return tb;
   }
@@ -150,7 +150,7 @@ export function resolveSchemaAnn(st: InferContext,
   loc: Loc
 ): ISchema {
   if (!A.isARecord(recAnn)) {
-    throw new StaticCompileError('type-error', 'Schema type argument must be a record/row specification { ... }', loc);
+    throw new StaticCompileError('bad-type-annotation', 'Schema type argument must be a record/row specification { ... }', loc);
   }
   const entries: ISchemaEntry[] = [];
   const seenLits = new Set<string>();
@@ -168,14 +168,14 @@ export function resolveSchemaAnn(st: InferContext,
       const knm = kf.keyVar.toname();
       const tp = scope.typeParams.get(knm);
       if (!tp || tp.kind !== 'key') {
-        throw new StaticCompileError('unbound-key-var', `Unbound or non-key type variable '${knm}' in [${knm}]`, kf.l);
+        throw new StaticCompileError('bad-type-annotation', `Unbound or non-key type variable '${knm}' in [${knm}]`, kf.l);
       }
       const fTy = resolveAnn(st, kf.ann, scope, level, ctxForPred, false, allowBareAdtWildcards);
       entries.push({ key: { tag: 'kskolem', id: tp.id, name: tp.name }, ty: fTy });
     }
     if (recAnn.rowTail !== undefined) {
       if (ordered) {
-        throw new StaticCompileError('type-error', 'OrderedTable schema must be closed (cannot have a row tail)', recAnn.l);
+        throw new StaticCompileError('bad-type-annotation', 'OrderedTable schema must be closed (cannot have a row tail)', recAnn.l);
       }
       if (recAnn.rowTail.kind === 'slush') {
         const slushTy = recAnn.rowTail.ty
@@ -185,12 +185,12 @@ export function resolveSchemaAnn(st: InferContext,
       } else {
         const rAnn = recAnn.rowTail.ann;
         if (!A.isAName(rAnn) && !A.isATypeVar(rAnn)) {
-          throw new StaticCompileError('type-error', 'Row tail variable after | must be a row type parameter', A.annLoc(rAnn));
+          throw new StaticCompileError('bad-type-annotation', 'Row tail variable after | must be a row type parameter', A.annLoc(rAnn));
         }
         const rnm = rAnn.id.toname();
         const tp = scope.typeParams.get(rnm);
         if (!tp || tp.kind !== 'row') {
-          throw new StaticCompileError('unbound-row-var', `Unbound or non-row type variable '${rnm}' after |`, rAnn.l);
+          throw new StaticCompileError('bad-type-annotation', `Unbound or non-row type variable '${rnm}' after |`, rAnn.l);
         }
         tail = { tag: 'rskolem', id: tp.id, name: tp.name };
       }
@@ -213,7 +213,7 @@ export function resolveTypeParamRef(tp: TypeParamBinding, loc: Loc): ITy {
   if (tp.kind === 'ty') return { tag: 'skolem', id: tp.id, name: tp.name };
   if (tp.kind === 'key') return itySingStr({ tag: 'kskolem', id: tp.id, name: tp.name });
   throw new StaticCompileError(
-    'type-error',
+    'bad-type-annotation',
     `Row variable '${tp.name}' can only appear in a schema tail '| ${tp.name}'`,
     loc
   );
@@ -228,13 +228,13 @@ export function instantiateTypeAlias(st: InferContext,
 ): ITy {
   if (tb.binders.length === 0) {
     if (explicitArgs && explicitArgs.length > 0) {
-      throw new StaticTypeError(`Type expects 0 type arguments, got ${explicitArgs.length}`, loc);
+      throw new StaticCompileError('bad-type-annotation', `Type expects 0 type arguments, got ${explicitArgs.length}`, loc);
     }
     return tb.body;
   }
   if (!explicitArgs) {
     if (!allowWildcards) {
-      throw new StaticTypeError(`Type expects ${tb.binders.length} type argument(s)`, loc);
+      throw new StaticCompileError('bad-type-annotation', `Type expects ${tb.binders.length} type argument(s)`, loc);
     }
     return instantiateScheme(st, { binders: tb.binders, bodyTy: tb.body }, level, undefined, loc).ty;
   }
@@ -251,7 +251,7 @@ export function resolveAnn(st: InferContext,
 ): ITy {
   if (A.isABlank(ann)) {
     if (!allowBlank) {
-      throw new StaticTypeError('Unexpected blank annotation in concrete type position', dummyLoc);
+      throw new StaticCompileError('bad-type-annotation', 'Unexpected blank annotation in concrete type position', dummyLoc);
     }
     return freshUVar(st, level);
   }
@@ -266,7 +266,7 @@ export function resolveAnn(st: InferContext,
     const nm = ann.id.toname();
     const tp = scope.typeParams.get(nm);
     if (tp !== undefined) return resolveTypeParamRef(tp, ann.l);
-    throw new StaticTypeError(`Unbound type variable '${nm}'`, ann.l);
+    throw new StaticCompileError('bad-type-annotation', `Unbound type variable '${nm}'`, ann.l);
   }
   if (A.isAName(ann)) {
     const nm = ann.id.toname();
@@ -285,12 +285,12 @@ export function resolveAnn(st: InferContext,
             meta.paramIds.map(() => freshUVar(st, level))
           );
         }
-        throw new StaticTypeError(`Type '${nm}' expects ${meta.paramIds.length} type argument(s)`, ann.l);
+        throw new StaticCompileError('bad-type-annotation', `Type '${nm}' expects ${meta.paramIds.length} type argument(s)`, ann.l);
       }
       return makeAdtITy(st, tb.adtId, []);
     }
     if (nm === 'OrderedTable') {
-      throw new StaticCompileError('type-error', "OrderedTable requires a schema argument 'OrderedTable<{ ... }>'", ann.l);
+      throw new StaticCompileError('bad-type-annotation', "OrderedTable requires a schema argument 'OrderedTable<{ ... }>'", ann.l);
     }
     if (nm === 'Ref' || nm === 'RawArray') {
       if (allowBareAdtWildcards) {
@@ -301,7 +301,7 @@ export function resolveAnn(st: InferContext,
     }
     const builtinTy = lookupBuiltinType(nm);
     if (builtinTy !== undefined) return tyToITy(builtinTy);
-    throw new StaticTypeError(`Unknown type '${nm}'`, ann.l);
+    throw new StaticCompileError('bad-type-annotation', `Unknown type '${nm}'`, ann.l);
   }
   if (A.isADot(ann)) {
     const tb = resolveTypeTarget(ann, scope);
@@ -314,7 +314,7 @@ export function resolveAnn(st: InferContext,
       tb === 'Ref' ||
       tb === 'RawArray'
     ) {
-      throw new StaticTypeError(`Unknown qualified type '${ann.obj.toname()}.${ann.field}'`, ann.l);
+      throw new StaticCompileError('bad-type-annotation', `Unknown qualified type '${ann.obj.toname()}.${ann.field}'`, ann.l);
     }
     if (tb.kind === 'alias') {
       return instantiateTypeAlias(st, tb, undefined, allowBareAdtWildcards, level, ann.l);
@@ -327,7 +327,8 @@ export function resolveAnn(st: InferContext,
           meta.paramIds.map(() => freshUVar(st, level))
         );
       }
-      throw new StaticTypeError(
+      throw new StaticCompileError(
+        'bad-type-annotation',
         `Type '${ann.obj.toname()}.${ann.field}' expects ${meta.paramIds.length} type argument(s)`,
         ann.l
       );
@@ -365,7 +366,7 @@ export function resolveAnn(st: InferContext,
     }
     if (target === 'Union') {
       if (ann.args.length < 2) {
-        throw new StaticTypeError('Union<...> requires at least 2 type arguments', ann.l);
+        throw new StaticCompileError('bad-type-annotation', 'Union<...> requires at least 2 type arguments', ann.l);
       }
       const resolved = ann.args.map((a) =>
         resolveAnn(st, a, scope, level, ctxForPred, false, allowBareAdtWildcards)
@@ -378,7 +379,7 @@ export function resolveAnn(st: InferContext,
     }
     if (target === 'Table' || target === 'OrderedTable' || target === 'Row') {
       if (ann.args.length !== 1) {
-        throw new StaticCompileError('type-error', `${target}<...> expects exactly 1 schema argument`, ann.l);
+        throw new StaticCompileError('bad-type-annotation', `${target}<...> expects exactly 1 schema argument`, ann.l);
       }
       const isOrd = target === 'OrderedTable';
       const sch = resolveSchemaAnn(st, ann.args[0], isOrd, scope, level, ctxForPred, allowBareAdtWildcards, ann.l);
@@ -386,7 +387,7 @@ export function resolveAnn(st: InferContext,
     }
     if (target === 'Ref' || target === 'RawArray') {
       if (ann.args.length !== 1) {
-        throw new StaticTypeError(`Type '${target}' expects 1 type argument, got ${ann.args.length}`, ann.l);
+        throw new StaticCompileError('bad-type-annotation', `Type '${target}' expects 1 type argument, got ${ann.args.length}`, ann.l);
       }
       const elem = resolveAnn(st, ann.args[0], scope, level, ctxForPred, false, allowBareAdtWildcards);
       return target === 'Ref' ? ityRef(elem) : ityRawArray(elem);
@@ -400,14 +401,15 @@ export function resolveAnn(st: InferContext,
       }
       const meta = st.adts[target.adtId];
       if (ann.args.length !== meta.paramIds.length) {
-        throw new StaticTypeError(
+        throw new StaticCompileError(
+          'bad-type-annotation',
           `Type '${meta.name}' expects ${meta.paramIds.length} type argument(s), got ${ann.args.length}`,
           ann.l
         );
       }
       return makeAdtITy(st, target.adtId, resolvedArgs);
     }
-    throw new StaticTypeError('Unknown parametric type constructor', ann.l);
+    throw new StaticCompileError('bad-type-annotation', 'Unknown parametric type constructor', ann.l);
   }
   if (A.isAArrow(ann)) {
     return ityArrow(
@@ -423,7 +425,7 @@ export function resolveAnn(st: InferContext,
   }
   if (A.isAMethod(ann)) {
     if (ann.args.length < 1) {
-      throw new StaticTypeError('Method type annotation must include a self type', ann.l);
+      throw new StaticCompileError('bad-type-annotation', 'Method type annotation must include a self type', ann.l);
     }
     const resolved = ann.args.map((a) =>
       resolveAnn(st, a, scope, level, ctxForPred, false, allowBareAdtWildcards)
@@ -445,7 +447,7 @@ export function resolveAnn(st: InferContext,
     const fields: IRecordField[] = [];
     for (const f of ann.fields) {
       if (seen.has(f.name)) {
-        throw new StaticTypeError(`Duplicate field '${f.name}' in record type annotation`, f.l);
+        throw new StaticCompileError('duplicate-field', `Duplicate field '${f.name}' in record type annotation`, f.l);
       }
       seen.add(f.name);
       fields.push({
@@ -464,7 +466,7 @@ export function resolveAnn(st: InferContext,
   if (A.isAChecked(ann)) {
     return resolveAnn(st, ann.residual, scope, level, ctxForPred, allowBlank, allowBareAdtWildcards);
   }
-  throw new StaticTypeError(`Unsupported type annotation '${(ann as any).$name}'`, A.annLoc(ann));
+  throw new StaticCompileError('bad-type-annotation', `Unsupported type annotation '${(ann as any).$name}'`, A.annLoc(ann));
 }
 
 export function withPolyTypeParams(st: InferContext, 
@@ -481,7 +483,7 @@ export function withPolyTypeParams(st: InferContext,
     const p = params[i];
     const nm = p.toname();
     if (seen.has(nm)) {
-      throw new StaticTypeError(`Duplicate type parameter '${nm}'`, (p as any).l ?? dummyLoc);
+      throw new StaticCompileError('duplicate-binding', `Duplicate type parameter '${nm}'`, (p as any).l ?? dummyLoc);
     }
     seen.add(nm);
     const id = freshSkolemId(st);
@@ -536,7 +538,7 @@ export function resolvePatternType(st: InferContext,
   const tupTy = ityTuple(elemTys);
   if (b.asName !== undefined) {
     if (!A.isSBind(b.asName)) {
-      throw new StaticTypeError('Invalid as-binding in tuple pattern', b.asName.l);
+      throw new StaticCompileError('well-formed', 'Invalid as-binding in tuple pattern', b.asName.l);
     }
     if (!A.isABlank(b.asName.ann)) {
       const asAnnTy = resolveAnn(st, b.asName.ann, scope, level, ctx, false, true);
@@ -560,7 +562,7 @@ export function planDestructuringFromSlot(
     const nm = A.isSUnderscore(b.id) ? null : b.id.toname();
     if (nm !== null) {
       if (frameNames.has(nm) && !b.shadows) {
-        throw new StaticTypeError(`Duplicate binding '${nm}' without shadow`, b.l);
+        throw new StaticCompileError('duplicate-binding', `Duplicate binding '${nm}' without shadow`, b.l);
       }
       frameNames.set(nm, true);
     }
@@ -570,7 +572,7 @@ export function planDestructuringFromSlot(
     const asNm = A.isSUnderscore(b.asName.id) ? null : b.asName.id.toname();
     if (asNm !== null) {
       if (frameNames.has(asNm) && !b.asName.shadows) {
-        throw new StaticTypeError(`Duplicate binding '${asNm}' without shadow`, b.asName.l);
+        throw new StaticCompileError('duplicate-binding', `Duplicate binding '${asNm}' without shadow`, b.asName.l);
       }
       frameNames.set(asNm, true);
       const curAdded = ops.length;
@@ -600,7 +602,7 @@ export function planDestructuringFromSlot(
       const nm = A.isSUnderscore(fb.id) ? null : fb.id.toname();
       if (nm !== null) {
         if (frameNames.has(nm) && !fb.shadows) {
-          throw new StaticTypeError(`Duplicate binding '${nm}' without shadow`, fb.l);
+          throw new StaticCompileError('duplicate-binding', `Duplicate binding '${nm}' without shadow`, fb.l);
         }
         frameNames.set(nm, true);
         const curAdded = ops.length;
@@ -738,7 +740,7 @@ export function buildCallableParams(st: InferContext,
         for (let j = 0; j < baseParamEntries.length; j++) {
           if (baseParamEntries[j].name === nm && !baseParamEntries[j].shadowedInFrame) {
             if (!arg.shadows) {
-              throw new StaticTypeError(`Duplicate parameter name '${nm}' without shadow`, arg.l);
+              throw new StaticCompileError('duplicate-binding', `Duplicate parameter name '${nm}' without shadow`, arg.l);
             }
             baseParamEntries[j].shadowedInFrame = true;
           }
@@ -1008,7 +1010,8 @@ export function buildMethodExprAndTy(
   }
   const selfHit = ityMentionsBinderIds(selfTy, tyIds, keyIds, rowIds);
   if (selfHit !== undefined) {
-    throw new StaticTypeError(
+    throw new StaticCompileError(
+      'bad-type-annotation',
       `Method 'self' annotation cannot reference method type parameter '${selfHit}'`,
       selfLoc
     );
@@ -1034,7 +1037,7 @@ export function elaborateSDataGroup(st: InferContext,
 ): void {
   const entries = groupDatas.map((stmt) => {
     if (stmt.mixins.length > 0) {
-      throw new StaticTypeError('data deriving/mixins are not supported in Phase 3', stmt.l);
+      throw new StaticCompileError('well-formed', 'data deriving/mixins are not supported in Phase 3', stmt.l);
     }
     const adtId = st.adts.length;
     const { nextScope: adtScope, paramIds: adtParamIds } = withTypeParams(st, 
@@ -1103,7 +1106,7 @@ export function elaborateSDataGroup(st: InferContext,
     for (let vIdx = 0; vIdx < stmt.variants.length; vIdx++) {
       const v = stmt.variants[vIdx];
       if (seenVariants.has(v.name)) {
-        throw new StaticTypeError(`Duplicate variant '${v.name}' in data '${stmt.name}'`, v.l);
+        throw new StaticCompileError('duplicate-binding', `Duplicate variant '${v.name}' in data '${stmt.name}'`, v.l);
       }
       seenVariants.add(v.name);
       const isPredName = A.makeCheckerName(v.name);
@@ -1154,11 +1157,11 @@ export function elaborateSDataGroup(st: InferContext,
         for (const m of v.members) {
           const isMut = A.isSMutable(m.memberType);
           if (!A.isSBind(m.bind) || A.isSUnderscore(m.bind.id)) {
-            throw new StaticTypeError(`Variant '${v.name}' fields must be named identifiers`, m.l);
+            throw new StaticCompileError('well-formed', `Variant '${v.name}' fields must be named identifiers`, m.l);
           }
           const fnm = m.bind.id.toname();
           if (seenFields.has(fnm)) {
-            throw new StaticTypeError(`Duplicate field '${fnm}' in variant '${v.name}'`, m.l);
+            throw new StaticCompileError('duplicate-field', `Duplicate field '${fnm}' in variant '${v.name}'`, m.l);
           }
           seenFields.add(fnm);
           const hasAnyMethods =
@@ -1179,7 +1182,8 @@ export function elaborateSDataGroup(st: InferContext,
             elemITy = resolveAnn(st, m.bind.ann, adtScope, level, ctx, false, false);
             const badCapture = ityMentionsDisallowedSkolem(elemITy, new Set(adtParamIds));
             if (badCapture !== undefined) {
-              throw new StaticTypeError(
+              throw new StaticCompileError(
+                'bad-type-annotation',
                 `Data declaration '${stmt.name}' cannot capture outer type parameter '${badCapture}'`,
                 m.l
               );
@@ -1191,7 +1195,7 @@ export function elaborateSDataGroup(st: InferContext,
           fieldMuts.push(isMut);
           const elemConcrete = isBlankUVar ? tyTop : zonkTy(elemITy, { ...EMPTY_ZONK_STACKS, ty: adtParamIds });
           if (!noSurfaceMeth(elemConcrete)) {
-            throw new StaticTypeError('Bare method types cannot appear directly in ADT variant fields', m.l);
+            throw new StaticCompileError('bad-type-annotation', 'Bare method types cannot appear directly in ADT variant fields', m.l);
           }
           const storedConcrete = isMut ? tyRef(elemConcrete) : elemConcrete;
           elemConcretes.push(elemConcrete);
@@ -1470,13 +1474,13 @@ export function elaborateSDataGroup(st: InferContext,
       const v = stmt.variants[vIdx];
       for (const m of v.withMembers) {
         if (!A.isSMethodField(m)) {
-          throw new StaticTypeError('Only method members are supported in with: blocks in Phase 3', m.l);
+          throw new StaticCompileError('well-formed', 'Only method members are supported in with: blocks in Phase 3', m.l);
         }
         if (m.args.length < 1) {
-          throw new StaticTypeError(`Method '${m.name}' must declare at least a 'self' parameter`, m.l);
+          throw new StaticCompileError('well-formed', `Method '${m.name}' must declare at least a 'self' parameter`, m.l);
         }
         if (withByVariantAndName[vIdx].has(m.name)) {
-          throw new StaticTypeError(`Duplicate method '${m.name}' on variant '${v.name}'`, m.l);
+          throw new StaticCompileError('duplicate-field', `Duplicate method '${m.name}' on variant '${v.name}'`, m.l);
         }
         withByVariantAndName[vIdx].set(m.name, m);
         if (!allMethodNames.includes(m.name)) allMethodNames.push(m.name);
@@ -1484,13 +1488,13 @@ export function elaborateSDataGroup(st: InferContext,
     }
     for (const m of stmt.sharedMembers) {
       if (!A.isSMethodField(m)) {
-        throw new StaticTypeError('Only method members are supported in sharing: blocks in Phase 3', m.l);
+        throw new StaticCompileError('well-formed', 'Only method members are supported in sharing: blocks in Phase 3', m.l);
       }
       if (m.args.length < 1) {
-        throw new StaticTypeError(`Method '${m.name}' must declare at least a 'self' parameter`, m.l);
+        throw new StaticCompileError('well-formed', `Method '${m.name}' must declare at least a 'self' parameter`, m.l);
       }
       if (sharedByName.has(m.name)) {
-        throw new StaticTypeError(`Duplicate method '${m.name}' in sharing:`, m.l);
+        throw new StaticCompileError('duplicate-field', `Duplicate method '${m.name}' in sharing:`, m.l);
       }
       sharedByName.set(m.name, m);
       if (!allMethodNames.includes(m.name)) allMethodNames.push(m.name);
@@ -1561,13 +1565,15 @@ export function elaborateSDataGroup(st: InferContext,
           extraInnerFieldCount: number
         ): IExpr => {
           if (impl.params.length !== methodBinders.length) {
-            throw new StaticTypeError(
+            throw new StaticCompileError(
+              'well-formed',
               `Method '${mName}' type parameter count mismatch across variants`,
               impl.l
             );
           }
           if (impl.args.length !== paramTys.length) {
-            throw new StaticTypeError(
+            throw new StaticCompileError(
+              'well-formed',
               `Method '${mName}' parameter count mismatch across variants`,
               impl.l
             );
@@ -1606,7 +1612,7 @@ export function elaborateSDataGroup(st: InferContext,
                 for (let j = 0; j < lamEntries.length; j++) {
                   if (lamEntries[j].name === nm && !lamEntries[j].shadowedInFrame) {
                     if (!b.shadows) {
-                      throw new StaticTypeError(`Duplicate parameter '${nm}' without shadow`, b.l);
+                      throw new StaticCompileError('duplicate-binding', `Duplicate parameter '${nm}' without shadow`, b.l);
                     }
                     lamEntries[j].shadowedInFrame = true;
                   }
@@ -1756,7 +1762,8 @@ export function elaborateSDataGroup(st: InferContext,
           for (const f of vfElemITys) {
             const badCapture = ityMentionsDisallowedSkolem(f.ty, new Set());
             if (badCapture !== undefined) {
-              throw new StaticTypeError(
+              throw new StaticCompileError(
+                'bad-type-annotation',
                 `Local data declaration '${stmt.name}' cannot capture outer type parameter '${badCapture}'`,
                 vAst.l
               );
@@ -1765,7 +1772,7 @@ export function elaborateSDataGroup(st: InferContext,
           const instParamTys = vfElemITys.map((f) => zonkTy(f.ty, EMPTY_ZONK_STACKS));
           for (const pTy of instParamTys) {
             if (!noSurfaceMeth(pTy)) {
-              throw new StaticTypeError('Bare method types cannot appear directly in ADT variant fields', vAst.l);
+              throw new StaticCompileError('bad-type-annotation', 'Bare method types cannot appear directly in ADT variant fields', vAst.l);
             }
           }
           meta.variants[vIdx] = {

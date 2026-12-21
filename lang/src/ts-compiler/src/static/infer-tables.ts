@@ -11,7 +11,12 @@ import {
 } from './infer-context';
 import { inferCallArgsWithDeferredLams, inferExpr, isTroveExportedCtor } from './infer-expr';
 import { compileTroveModule } from './infer-modules';
-import { nextFreshCurryId, unwrapParens } from './infer-prepass';
+import {
+  ROW_BUILTIN_METHODS,
+  TABLE_BUILTIN_METHODS,
+  nextFreshCurryId,
+  unwrapParens,
+} from './infer-prepass';
 import {
   AdtMethodInfo,
   GlobalValRef,
@@ -166,7 +171,8 @@ export function inferAdtMethodProjection(st: InferContext,
   expectedRet?: ITy
 ): { iexpr: IExpr; ty: ITy } {
   if (explicitMethodTyArgs && explicitMethodTyArgs.length !== mInfo.methodBinders.length) {
-    throw new StaticTypeError(
+    throw new StaticCompileError(
+      'bad-type-annotation',
       `Method '${mInfo.name}' expects ${mInfo.methodBinders.length} type argument(s), got ${explicitMethodTyArgs.length}`,
       loc
     );
@@ -411,7 +417,7 @@ export function instantiateFieldForallIfNeeded(st: InferContext,
       } else if (dc.tag === 'forall_key_skolem') {
         const dt = deref(targ);
         if (dt.tag !== 'sing_str') {
-          throw new StaticCompileError('type-error', 'Expected singleton string key type argument', loc);
+          throw new StaticCompileError('bad-type-annotation', 'Expected singleton string key type argument', loc);
         }
         for (const av of dc.avoid) requireKeyApart(st, dt.key, av, loc);
         curTy = substSkolemsAll({ ty: new Map(), key: new Map([[dc.paramId, dt.key]]), row: new Map() }, dc.body);
@@ -419,7 +425,7 @@ export function instantiateFieldForallIfNeeded(st: InferContext,
       } else if (dc.tag === 'forall_key_db') {
         const dt = deref(targ);
         if (dt.tag !== 'sing_str') {
-          throw new StaticCompileError('type-error', 'Expected singleton string key type argument', loc);
+          throw new StaticCompileError('bad-type-annotation', 'Expected singleton string key type argument', loc);
         }
         for (const av of dc.avoid) requireKeyApart(st, dt.key, av, loc);
         curTy = substIKeyDb0(dt.key, dc.body, 0);
@@ -436,7 +442,7 @@ export function instantiateFieldForallIfNeeded(st: InferContext,
         } else if (dt.tag === 'open_rec' || dt.tag === 'table' || dt.tag === 'row') {
           sch = { ...normalizeISchema(dt.schema), ordered: false };
         } else {
-          throw new StaticCompileError('type-error', 'Expected record/row schema argument for row type parameter', loc);
+          throw new StaticCompileError('bad-type-annotation', 'Expected record/row schema argument for row type parameter', loc);
         }
         for (const av of dc.avoid) requireKeyApartFromSchema(st, av, sch, loc);
         curTy = substSkolemsAll({ ty: new Map(), key: new Map(), row: new Map([[dc.paramId, sch]]) }, dc.body);
@@ -453,13 +459,13 @@ export function instantiateFieldForallIfNeeded(st: InferContext,
         } else if (dt.tag === 'open_rec' || dt.tag === 'table' || dt.tag === 'row') {
           sch = { ...normalizeISchema(dt.schema), ordered: false };
         } else {
-          throw new StaticCompileError('type-error', 'Expected record/row schema argument for row type parameter', loc);
+          throw new StaticCompileError('bad-type-annotation', 'Expected record/row schema argument for row type parameter', loc);
         }
         for (const av of dc.avoid) requireKeyApartFromSchema(st, av, sch, loc);
         curTy = substIRowDb0(sch, dc.body, 0, 0, 0);
         projIr = { tag: 'irowapp', expr: projIr, argSchema: sch, avoid: dc.avoid, resTy: curTy, loc };
       } else {
-        throw new StaticTypeError(`Field '${field}' expects fewer type arguments`, loc);
+        throw new StaticCompileError('bad-type-annotation', `Field '${field}' expects fewer type arguments`, loc);
       }
     }
     const dcAfter = deref(curTy);
@@ -469,7 +475,7 @@ export function instantiateFieldForallIfNeeded(st: InferContext,
         dcAfter.tag === 'forall_row_skolem') &&
       dcAfter.surfaceIdx !== undefined
     ) {
-      throw new StaticTypeError(`Field '${field}' expects more type arguments`, loc);
+      throw new StaticCompileError('bad-type-annotation', `Field '${field}' expects more type arguments`, loc);
     }
   } else {
     while (true) {
@@ -587,10 +593,10 @@ export function inferRowLookup(st: InferContext,
         ty: joinTy,
       };
     }
-    throw new StaticCompileError(
-      'missing-column',
+    throw new StaticTypeError(
       `Row does not have column ${formatIColKey(colTy.key)}${formatAvailableColsSuffix(ns, colTy.key)}`,
-      loc
+      loc,
+      'missing-column'
     );
   }
 
@@ -611,10 +617,10 @@ export function inferRowLookup(st: InferContext,
     };
   }
 
-  throw new StaticCompileError(
-    'dynamic-column-on-closed-row',
+  throw new StaticTypeError(
     'Dynamic String column lookup on a closed Row requires Row<{ | ...T }> or r.get(col)',
-    loc
+    loc,
+    'dynamic-column-on-closed-row'
   );
 }
 
@@ -629,14 +635,9 @@ export function inferRowMethodAccess(st: InferContext,
   level: number
 ): { iexpr: IExpr; ty: ITy } {
   if (callArgs === undefined) {
-    const arityMap: Record<string, number> = {
-      'get-value': 1,
-      'get': 1,
-      'get-column-names': 0,
-    };
-    const ar = arityMap[field];
+    const ar = ROW_BUILTIN_METHODS.get(field)?.arity;
     if (ar === undefined) {
-      throw new StaticCompileError('unknown-method', `Row has no method '${field}'`, loc);
+      throw new StaticTypeError(`Row has no method '${field}'`, loc, 'unknown-method');
     }
     const pNames = Array.from({ length: ar }, (_, idx) => new A.SName(loc, `$rm_${idx}`));
     const pBinds = pNames.map((n) => new A.SBind(loc, false, n, new A.ABlank()));
@@ -722,7 +723,7 @@ export function inferRowMethodAccess(st: InferContext,
     };
   }
 
-  throw new StaticCompileError('unknown-method', `Row has no method '${field}'`, loc);
+  throw new StaticTypeError(`Row has no method '${field}'`, loc, 'unknown-method');
 }
 
 export function wrapAddColLengthCheck(st: InferContext, 
@@ -892,10 +893,10 @@ export function resolveTableColLookupFromKey(
         isSlushFallback: true,
       };
     }
-    throw new StaticCompileError(
-      'missing-column',
+    throw new StaticTypeError(
       `${methodName}: Table does not have column ${formatIColKey(colTy.key)}${formatAvailableColsSuffix(ns, colTy.key)}`,
-      loc
+      loc,
+      'missing-column'
     );
   }
 
@@ -904,10 +905,10 @@ export function resolveTableColLookupFromKey(
     return { colIr, colTy: ityStr, cellTy: joinTy, isSlushFallback: true };
   }
 
-  throw new StaticCompileError(
-    'dynamic-column-on-closed-table',
+  throw new StaticTypeError(
     `${methodName}: Dynamic String column name requires Table<{ | ...T }>`,
-    loc
+    loc,
+    'dynamic-column-on-closed-table'
   );
 }
 
@@ -994,8 +995,7 @@ export function buildOrderSortComparatorLam(st: InferContext,
         loc,
       };
     }
-    throw new StaticCompileError(
-      'type-error',
+    throw new StaticTypeError(
       'Order column type must be Number, String, Boolean, or Tuple of orderable types',
       loc
     );
@@ -1145,36 +1145,9 @@ export function inferTableMethodAccess(st: InferContext,
   const ns = normalizeISchema(tblTy.schema);
 
   if (callArgs === undefined) {
-    const fixedArities: Record<string, number> = {
-      'length': 0,
-      'empty': 0,
-      'row-n': 1,
-      'add-row': 1,
-      'stack': 1,
-      'adjoin': 1,
-      'drop': 1,
-      'rename-column': 2,
-      'select-columns': 1,
-      'column': 1,
-      'get-column': 1,
-      'column-n': 1,
-      'column-names': 0,
-      'all-rows': 0,
-      'all-columns': 0,
-      'filter': 1,
-      'filter-by': 2,
-      'build-column': 2,
-      'add-column': 2,
-      'transform-column': 2,
-      'order-by': 2,
-      'increasing-by': 1,
-      'decreasing-by': 1,
-      'order-by-columns': 1,
-      'reduce': 2,
-    };
     if (field === 'new-row') {
       if (!ns.ordered || ns.tail.tag !== 'closed') {
-        throw new StaticCompileError('unordered-table-row', "Table.new-row requires an OrderedTable with closed schema", loc);
+        throw new StaticTypeError("Table.new-row requires an OrderedTable with closed schema", loc, 'unordered-table-row');
       }
       const arity = ns.entries.length;
       const recvNm = `$tbl_self_${nextFreshCurryId()}`;
@@ -1234,15 +1207,15 @@ export function inferTableMethodAccess(st: InferContext,
         ty: objTy,
       };
     }
-    let ar: number | undefined = fixedArities[field];
+    let ar: number | undefined = TABLE_BUILTIN_METHODS.get(field)?.arity;
     if (field === 'row') {
       if (!ns.ordered || ns.tail.tag !== 'closed') {
-        throw new StaticCompileError('unordered-table-row', "Table.row requires an OrderedTable with closed schema", loc);
+        throw new StaticTypeError("Table.row requires an OrderedTable with closed schema", loc, 'unordered-table-row');
       }
       ar = ns.entries.length;
     }
     if (ar === undefined) {
-      throw new StaticCompileError('unknown-method', `Table has no method '${field}'`, loc);
+      throw new StaticTypeError(`Table has no method '${field}'`, loc, 'unknown-method');
     }
     const pNames = Array.from({ length: ar }, (_, idx) => new A.SName(loc, `$tm_${idx}`));
     const pBinds = pNames.map((n) => new A.SBind(loc, false, n, new A.ABlank()));
@@ -1290,17 +1263,17 @@ export function inferTableMethodAccess(st: InferContext,
 
   if (field === 'row') {
     if (!ns.ordered || ns.tail.tag !== 'closed') {
-      throw new StaticCompileError(
-        'unordered-table-row',
+      throw new StaticTypeError(
         'Table.row(...) is only allowed on an OrderedTable with closed schema',
-        loc
+        loc,
+        'unordered-table-row'
       );
     }
     if (callArgs.length !== ns.entries.length) {
-      throw new StaticCompileError(
-        'row-arity-mismatch',
+      throw new StaticTypeError(
         `Table.row expects ${ns.entries.length} argument(s), got ${callArgs.length}`,
-        loc
+        loc,
+        'row-arity-mismatch'
       );
     }
     const argIrs = inferCallArgsWithDeferredLams(st, 
@@ -1454,10 +1427,10 @@ export function inferTableMethodAccess(st: InferContext,
         ty: resSlush,
       };
     }
-    throw new StaticCompileError(
-      'dynamic-column-on-closed-table',
+    throw new StaticTypeError(
       'Table.rename-column with dynamic String column requires slush Table',
-      loc
+      loc,
+      'dynamic-column-on-closed-table'
     );
   }
 
@@ -1474,7 +1447,7 @@ export function inferTableMethodAccess(st: InferContext,
       isTroveExportedCtor(st, unwrapParens(argUnw.constructorVal), 'lists', 'list', ctx, scope)
     ) {
       if (argUnw.values.length === 0) {
-        throw new StaticCompileError('empty-select', 'Table.select-columns requires at least 1 column', loc);
+        throw new StaticTypeError('Table.select-columns requires at least 1 column', loc, 'empty-select');
       }
       const colResults = argUnw.values.map((vAst) => inferColKeyArg(st, vAst, ctx, scope, level));
       if (colResults.every((cr) => cr.ty.tag === 'sing_str')) {
@@ -2297,10 +2270,10 @@ export function inferTableMethodAccess(st: InferContext,
     const specListTy = makeAdtITy(st, listAdtId, [ityTuple([ityStr, ityBool])]);
     const { ty: fallbackSpecTy } = inferExpr(st, callArgs[0], ctx, scope, level, specListTy);
     constrainSub(st, fallbackSpecTy, specListTy, callArgs[0].l);
-    throw new StaticCompileError(
-      'order-by-columns-static',
+    throw new StaticTypeError(
       'Table.order-by-columns requires a [list: {col; isAsc}, ...] specification in Static Pyret',
-      loc
+      loc,
+      'order-by-columns-static'
     );
   }
 
@@ -2358,5 +2331,5 @@ export function inferTableMethodAccess(st: InferContext,
     };
   }
 
-  throw new StaticCompileError('unknown-method', `Table has no method '${field}'`, loc);
+  throw new StaticTypeError(`Table has no method '${field}'`, loc, 'unknown-method');
 }

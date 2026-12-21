@@ -526,7 +526,59 @@ async function run() {
     passed++;
   }
 
-  console.log(`repartee-test: ${passed}/13 passed`);
+  {
+    const expectNonRecoverableCompileErr = (src, opts) => {
+      let caught = null;
+      try {
+        SP.compileStatic(src, { uri: 'probe-check.arr', ...(opts || {}) });
+      } catch (e) {
+        caught = e;
+      }
+      assert.ok(caught instanceof SP.StaticCompileError);
+      assert.equal(caught instanceof SP.StaticTypeError, false);
+      assert.equal(SP.isRecoverableStaticTypeError(caught, 'probe-check.arr'), false);
+    };
+
+    expectNonRecoverableCompileErr('use context starter2024\nimport file("no-such-file.arr") as M\n1');
+    expectNonRecoverableCompileErr(
+      'use context starter2024\nimport file("cyc-a.arr") as A\n1',
+      {
+        modules: {
+          'cyc-a.arr': 'use context starter2024\nimport file("cyc-b.arr") as B\nprovide *',
+          'cyc-b.arr': 'use context starter2024\nimport file("cyc-a.arr") as A\nprovide *',
+        },
+      }
+    );
+    expectNonRecoverableCompileErr('use context starter2024\nfun dup-param(x, x): x end\n1');
+    expectNonRecoverableCompileErr('use context starter2024\nx :: BogusType = 5\nx');
+    expectNonRecoverableCompileErr('use context starter2024\nxs :: List<Number, String> = empty\nxs');
+    expectNonRecoverableCompileErr('use context starter2024\na = 1\na = 2\na');
+
+    let caughtTypeErr = null;
+    try {
+      SP.compileStatic('use context starter2024\n1 + "bad"', { uri: 'probe-check.arr' });
+    } catch (e) {
+      caughtTypeErr = e;
+    }
+    assert.ok(caughtTypeErr instanceof SP.StaticCompileError);
+    assert.ok(caughtTypeErr instanceof SP.StaticTypeError);
+    assert.equal(SP.isRecoverableStaticTypeError(caughtTypeErr, 'probe-check.arr'), true);
+
+    const recRunner = SP.createStaticReparteeRunner({ recoverWithTemplates: true });
+    const badAnnRes = await recRunner.rerunInteractions(
+      [
+        { id: 'hdr', kind: 'definitions', source: 'use context starter2024' },
+        { id: 's1', kind: 'section', source: 'fun bad-sig(x :: NoSuchType): x end' },
+        { id: 's2', kind: 'section', source: '10' },
+      ],
+      0
+    );
+    assert.equal(badAnnRes[1].tag, 'compile-error');
+    assert.equal(badAnnRes[2].tag, 'not-reached');
+    passed++;
+  }
+
+  console.log(`repartee-test: ${passed}/14 passed`);
 }
 
 run().catch((err) => {

@@ -2,7 +2,7 @@ import * as A from '../ast';
 import { sha256 } from '../sha256';
 import { Loc, dummyLoc } from '../srcloc';
 import { StaticCompileError } from './errors';
-import { CoreProgram } from './ir';
+import { MODULE_STORE_FORMAT } from './ir';
 import { UrlFileMode } from './resource-loader';
 import { getStaticJsTroveSource, isStaticJsTroveModule, isStaticTroveModule } from './stdlib';
 
@@ -41,8 +41,6 @@ export type ResolvedModuleSpec =
       readonly localPath?: string;
       readonly builtinJsName?: string;
     };
-
-const STATIC_CACHE_VERSION = 'static-v2-p14-builtin-types-26';
 
 const registeredLogicalRoots = new Map<string, string>();
 
@@ -84,7 +82,7 @@ function tryLoadLogicalReadOnlyArtifact(
     try {
       if (fsMod.existsSync(staticFile) && fsMod.existsSync(modFile)) {
         const raw = JSON.parse(fsMod.readFileSync(modFile, 'utf8'));
-        if (raw && raw.uri === logicalUri && typeof raw.source === 'string') {
+        if (raw && raw.version === MODULE_STORE_FORMAT && raw.uri === logicalUri && typeof raw.source === 'string') {
           return {
             kind: 'user',
             canonicalKey: logicalUri,
@@ -112,7 +110,7 @@ function saveLogicalModuleArtifact(
     fsMod.mkdirSync(compiledDir, { recursive: true });
     const baseKey = logicalArtifactBaseName(logicalUri, fileName);
     const payload = JSON.stringify({
-      version: STATIC_CACHE_VERSION,
+      version: MODULE_STORE_FORMAT,
       uri: logicalUri,
       sha256: sha256(source),
       source,
@@ -675,175 +673,6 @@ export function checkStaticModeGate(
     `Unsupported use header in Static Pyret`,
     prog._use.l
   );
-}
-
-export interface CachedStaticBuild {
-  readonly program: any;
-  readonly jsCode: string;
-  readonly hasCheckLog: boolean;
-}
-
-interface CacheDepFile {
-  readonly path: string;
-  readonly mtimeMs: number;
-  readonly size: number;
-  readonly sha256: string;
-}
-
-interface CacheManifest {
-  readonly version: string;
-  readonly files: readonly CacheDepFile[];
-  readonly irJson: string;
-  readonly jsCode: string;
-  readonly hasCheckLog: boolean;
-}
-
-function serializeIr(p: any): string {
-  return JSON.stringify(p, (_k, v) => (typeof v === 'bigint' ? { __bi: v.toString() } : v));
-}
-
-function deserializeIr(s: string): any {
-  return JSON.parse(s, (_k, v) =>
-    v && typeof v === 'object' && typeof v.__bi === 'string' && Object.keys(v).length === 1
-      ? BigInt(v.__bi)
-      : v
-  );
-}
-
-let cachedEffectiveVersion: string | undefined = undefined;
-
-function getEffectiveCacheVersion(): string {
-  if (cachedEffectiveVersion !== undefined) return cachedEffectiveVersion;
-  if (!isNodeRuntime()) {
-    cachedEffectiveVersion = STATIC_CACHE_VERSION;
-    return cachedEffectiveVersion;
-  }
-  try {
-    const fsMod = require('fs');
-    const pathMod = require('path');
-    const parts: string[] = [STATIC_CACHE_VERSION];
-    const dirJsFiles = (fsMod.readdirSync(__dirname) as string[])
-      .filter((f) => f.endsWith('.js'))
-      .sort();
-    for (const f of dirJsFiles) {
-      const p = pathMod.join(__dirname, f);
-      const st = fsMod.statSync(p);
-      if (st.isFile()) {
-        parts.push(`${f}:${Math.floor(st.mtimeMs)}:${st.size}`);
-      }
-    }
-    const troveCandidates = [
-      pathMod.join(__dirname, '..', '..', '..', 'src', 'arr', 'static-trove'),
-      pathMod.join(__dirname, '..', '..', '..', '..', 'src', 'arr', 'static-trove'),
-    ];
-    for (const td of troveCandidates) {
-      if (fsMod.existsSync(td)) {
-        const names = fsMod.readdirSync(td).sort();
-        for (const nm of names) {
-          if (nm.endsWith('.arr')) {
-            const st = fsMod.statSync(pathMod.join(td, nm));
-            parts.push(`${nm}:${Math.floor(st.mtimeMs)}:${st.size}`);
-          }
-        }
-        break;
-      }
-    }
-    cachedEffectiveVersion = sha256(parts.join('|'));
-  } catch (_e) {
-    cachedEffectiveVersion = STATIC_CACHE_VERSION;
-  }
-  return cachedEffectiveVersion;
-}
-
-function cacheFilePath(compiledDir: string, entryPath: string, flagsKey: string): string {
-  const pathMod = require('path');
-  const key = sha256(`${getEffectiveCacheVersion()}|${entryPath}|${flagsKey}`);
-  return pathMod.join(compiledDir, `static-v2-${key}.json`);
-}
-
-export function tryLoadCachedBuild(
-  compiledDir: string | undefined,
-  entryPath: string,
-  flagsKey: string,
-  entrySrc?: string
-): CachedStaticBuild | undefined {
-  if (!compiledDir || !isNodeRuntime()) return undefined;
-  const fsMod = require('fs');
-  try {
-    const ver = getEffectiveCacheVersion();
-    const manifestPath = cacheFilePath(compiledDir, entryPath, flagsKey);
-    if (!fsMod.existsSync(manifestPath)) return undefined;
-    const raw = JSON.parse(fsMod.readFileSync(manifestPath, 'utf8')) as CacheManifest;
-    if (raw.version !== ver) return undefined;
-    const entrySrcHash = entrySrc !== undefined ? sha256(entrySrc) : undefined;
-    let sawEntry = false;
-    for (const dep of raw.files) {
-      if (!dep.sha256 || !fsMod.existsSync(dep.path)) return undefined;
-      const st = fsMod.statSync(dep.path);
-      if (st.size !== dep.size) {
-        return undefined;
-      }
-      const diskHash = sha256(fsMod.readFileSync(dep.path, 'utf8'));
-      if (diskHash !== dep.sha256) {
-        return undefined;
-      }
-      if (dep.path === entryPath) {
-        sawEntry = true;
-        if (entrySrcHash !== undefined && entrySrcHash !== dep.sha256) {
-          return undefined;
-        }
-      }
-    }
-    if (entrySrcHash !== undefined && !sawEntry) return undefined;
-    const program = deserializeIr(raw.irJson);
-    return {
-      program,
-      jsCode: raw.jsCode,
-      hasCheckLog: Boolean(raw.hasCheckLog),
-    };
-  } catch (_e) {
-    return undefined;
-  }
-}
-
-export function saveCachedBuild(
-  compiledDir: string | undefined,
-  entryPath: string,
-  flagsKey: string,
-  localPaths: readonly string[],
-  hasRemoteDeps: boolean,
-  program: any,
-  jsCode: string,
-  hasCheckLog: boolean,
-  entrySrc?: string
-): void {
-  if (!compiledDir || hasRemoteDeps || !isNodeRuntime()) return;
-  const fsMod = require('fs');
-  try {
-    const entrySrcHash = entrySrc !== undefined ? sha256(entrySrc) : undefined;
-    if (entrySrcHash !== undefined) {
-      if (!fsMod.existsSync(entryPath)) return;
-      const diskEntryHash = sha256(fsMod.readFileSync(entryPath, 'utf8'));
-      if (diskEntryHash !== entrySrcHash) return;
-    }
-    fsMod.mkdirSync(compiledDir, { recursive: true });
-    const uniquePaths = Array.from(new Set([entryPath, ...localPaths]));
-    const files: CacheDepFile[] = [];
-    for (const p of uniquePaths) {
-      const st = fsMod.statSync(p);
-      const diskHash = sha256(fsMod.readFileSync(p, 'utf8'));
-      files.push({ path: p, mtimeMs: Math.floor(st.mtimeMs), size: st.size, sha256: diskHash });
-    }
-    const manifest: CacheManifest = {
-      version: getEffectiveCacheVersion(),
-      files,
-      irJson: serializeIr(program),
-      jsCode,
-      hasCheckLog,
-    };
-    const manifestPath = cacheFilePath(compiledDir, entryPath, flagsKey);
-    fsMod.writeFileSync(manifestPath, JSON.stringify(manifest), 'utf8');
-  } catch (_e) {}
 }
 
 export { dummyLoc };

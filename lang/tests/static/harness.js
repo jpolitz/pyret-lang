@@ -60,7 +60,7 @@ function checkRejects(name, src, pattern) {
   }
   assert.notEqual(err, null, `[reject:${name}] compiled cleanly`);
   assert.equal(
-    err instanceof SP.StaticTypeError || err.name === 'PyretParseError',
+    err instanceof SP.StaticCompileError || err.name === 'PyretParseError',
     true,
     `[reject:${name}] unexpected error type: ${err && err.stack ? err.stack : err}`
   );

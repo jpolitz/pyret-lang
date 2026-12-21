@@ -22,7 +22,7 @@ import {
   SessionCachedModule,
   StaticModuleSession,
 } from './infer';
-import { AdtDecl, CanonicalOutcome, CoreModuleDAG, CoreProgram, DynErrTag, Ty } from './ir';
+import { AdtDecl, CanonicalOutcome, CoreModuleDAG, CoreProgram, DynErrTag, Ty, isDynErrTag } from './ir';
 import {
   checkDagCli,
   checkLeafWasm,
@@ -533,17 +533,12 @@ export interface EvalProgramResult {
 
 export interface EvalStaticResult extends CompileStaticResult, EvalProgramResult {}
 
-const ALLOWED_DYN_ERRS = new Set<string>([
-  'div-by-zero',
-  'domain-error',
-  'equality-failure',
-  'index-out-of-bounds',
-  'field-not-found',
-  'uninitialized',
-  'host-io',
-  'unmodeled-host',
-  'user-raise',
-]);
+function asModeledRuntimeDynErrTag(err: any): DynErrTag | undefined {
+  if (err && err.name === 'StaticPyretError' && isDynErrTag(err.tag)) {
+    return err.tag;
+  }
+  return undefined;
+}
 
 function resolvePauseScheduleObj(opts?: EvalRuntimeOptions): any {
   if (!opts) return undefined;
@@ -649,13 +644,14 @@ export async function evalStaticProgramVmAsync(
         errorMessage: exitMsg,
       };
     }
-    if (err && typeof err.tag === 'string' && ALLOWED_DYN_ERRS.has(err.tag)) {
+    const dynTag = asModeledRuntimeDynErrTag(err);
+    if (dynTag !== undefined) {
       return {
-        outcome: { status: 'dyn-err', err: err.tag as DynErrTag },
+        outcome: { status: 'dyn-err', err: dynTag },
         stdout: capturedStdout,
         checkResults,
         exitCode: 1,
-        errorMessage: err.message ? String(err.message) : err.tag,
+        errorMessage: err.message ? String(err.message) : dynTag,
       };
     }
     throw err;
@@ -742,13 +738,14 @@ export async function evalStaticProgramAsync(
         errorMessage: exitMsg,
       };
     }
-    if (err && typeof err.tag === 'string' && ALLOWED_DYN_ERRS.has(err.tag)) {
+    const dynTag = asModeledRuntimeDynErrTag(err);
+    if (dynTag !== undefined) {
       return {
-        outcome: { status: 'dyn-err', err: err.tag as DynErrTag },
+        outcome: { status: 'dyn-err', err: dynTag },
         stdout: capturedStdout,
         checkResults,
         exitCode: 1,
-        errorMessage: err.message ? String(err.message) : err.tag,
+        errorMessage: err.message ? String(err.message) : dynTag,
       };
     }
     throw err;
@@ -1208,12 +1205,12 @@ export function createStaticRepl(baseOpts?: EvalStaticOptions): StaticReplSessio
       const rawStack: string[] = Array.isArray(err?.pyretStack) ? err.pyretStack.map(String) : [];
       const formattedStack = rawStack.map(formatReplStackFrame);
       const msg = err && err.message ? String(err.message) : String(err);
-      const isAllowedDyn = Boolean(err && typeof err.tag === 'string' && ALLOWED_DYN_ERRS.has(err.tag));
+      const replDynTag = asModeledRuntimeDynErrTag(err);
       return {
         ok: false,
         isCompileError: false,
         uri: turnUri,
-        outcome: isAllowedDyn ? { status: 'dyn-err', err: err.tag as DynErrTag } : undefined,
+        outcome: replDynTag !== undefined ? { status: 'dyn-err', err: replDynTag } : undefined,
         hasAnswer: false,
         stdout: capturedStdout,
         error: err,

@@ -252,6 +252,51 @@ async function assertVmMatchesCodegen(label, src, compileOpts, runConfigs) {
 async function main() {
   await SP.initLeanWasm();
 
+  {
+    const rt = SP.createRuntime({ stdout: () => {} });
+    const sampleNums = [
+      0,
+      -1,
+      42,
+      rt.exactLit('100000000000000000000', '3'),
+      rt.roughLit(SP.floatToBits(3.14).toString()),
+      rt.roughLit(SP.floatToBits(-0.0).toString()),
+    ];
+    const sampleStrs = ['', 'abc', '1/0', '~1e9999', 'ÄÖÜß'];
+    const sampleBools = [true, false];
+    const sampleTops = [
+      ...sampleNums,
+      ...sampleStrs,
+      ...sampleBools,
+      rt.NOTHING,
+      function () {},
+      rt.mkTuple([1, 'a']),
+      rt.mkRecord(['x'], { x: 1 }),
+      rt.allocRef(5),
+      rt.rawArrayOf(1, 2),
+      rt.mkRow(['a'], [1]),
+      rt.mkTable(['a'], [[1]]),
+    ];
+    const domainFor = (ty) => {
+      if (ty.tag === 'num') return sampleNums;
+      if (ty.tag === 'str') return sampleStrs;
+      if (ty.tag === 'bool') return sampleBools;
+      return sampleTops;
+    };
+    for (const [prim, sig] of Object.entries(SP.PRIM_TYPES)) {
+      assert.strictEqual(typeof rt.prims[prim], 'function', `Missing runtime prim '${prim}'`);
+      if (sig.exec === 'pure-total') {
+        const pools = sig.params.map(domainFor);
+        const maxChecks = pools.reduce((m, p) => Math.max(m, p.length), 1);
+        for (let i = 0; i < maxChecks; i++) {
+          const args = pools.map((p, k) => p[(i + k) % p.length]);
+          const out = rt.prims[prim](...args);
+          assert.strictEqual(rt.isPromise(out), false, `pure-total prim '${prim}' returned a Promise`);
+        }
+      }
+    }
+  }
+
   const constSmallSrc = fs.readFileSync(path.join(LANG_DIR, 'tests/pause-schedules/const-small.js'), 'utf8');
   const randSmallSrc = fs.readFileSync(path.join(LANG_DIR, 'tests/pause-schedules/rand-small.js'), 'utf8');
 

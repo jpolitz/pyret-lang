@@ -29,14 +29,18 @@ import {
 } from './infer-types';
 import {
   buildAdtFunctionalUpdateIExpr,
+  collectKeyBinderAvoid,
+  collectRowBinderAvoid,
   formatMissingAdtFieldMsg,
   formatTypeMismatchMsg,
   joinInferTypes,
+  makeInScopeKeyAllowPred,
+  refreshBindersAvoidsInPlace,
   resolveOneDeferredPolyDot,
   unwrapMuExpr,
   zonkColKey,
-  zonkSchema,
-  zonkTy,
+  zonkSchema as rawZonkSchema,
+  zonkTy as rawZonkTy,
 } from './infer-unify';
 import {
   AdtDecl,
@@ -126,6 +130,14 @@ export function finalizeModuleUnit(st: InferContext,
 ): CoreModuleUnit {
   if (!isLeaf && !(endBodyIr.tag === 'ilit' && endBodyIr.lit.tag === 'nothing')) {
     addValSlot(st, `$mod_body_${unitName}`, endBodyTy, endBodyIr, fallbackLoc);
+  }
+  const zonkTy = (t: ITy, s: ZonkStacks): Ty => rawZonkTy(t, s, st);
+
+  for (let sIdx = modBaseDefs; sIdx < st.pendingDefs.length; sIdx++) {
+    const slot = st.pendingDefs[sIdx];
+    if (slot.slotKind === 'def' && slot.binders.length > 0) {
+      refreshBindersAvoidsInPlace(st, slot.binders);
+    }
   }
 
   const unitAdts: AdtDecl[] = st.adts.slice(modBaseAdts).map((am) => ({
@@ -574,6 +586,8 @@ export function zonkExpr(st: InferContext,
   valDepth: number,
   activeTopLetCount: number
 ): { expr: Expr; ty: Ty } {
+  const zonkTy = (t: ITy, s: ZonkStacks): Ty => rawZonkTy(t, s, st);
+  const zonkSchema = (sc: Parameters<typeof rawZonkSchema>[0], s: ZonkStacks): Schema => rawZonkSchema(sc, s, st);
   switch (ie.tag) {
     case 'iconst':
       return {
@@ -604,6 +618,9 @@ export function zonkExpr(st: InferContext,
         if (def.kind.tag === 'exact-ir') {
           closedDefTy = def.kind.ty;
         } else {
+          if (def.binders.length > 0) {
+            refreshBindersAvoidsInPlace(st, def.binders);
+          }
           const { cBinders, innerStacks } = pushBindersToZonkStacks(def.binders, EMPTY_ZONK_STACKS);
           closedDefTy = wrapPolyBinders(
             cBinders,
@@ -675,7 +692,13 @@ export function zonkExpr(st: InferContext,
       };
     }
     case 'ikeylam': {
-      const cAvoid = ie.avoid.map((av) => zonkColKey(av, stacks.key));
+      const rawAvoid = collectKeyBinderAvoid(
+        st,
+        ie.paramId,
+        ie.avoid,
+        makeInScopeKeyAllowPred(new Set(stacks.key))
+      );
+      const cAvoid = rawAvoid.map((av) => zonkColKey(av, stacks.key));
       const nextStacks = pushKeyToStacks(ie.paramId, cAvoid, stacks);
       const { expr: cBody, ty: cBodyTy } = zonkExpr(st, ie.body, nextStacks, valDepth, activeTopLetCount);
       return {
@@ -691,10 +714,10 @@ export function zonkExpr(st: InferContext,
       }
       for (const av of cBaseTy.avoid) {
         if (!keyApart(cKey, av, stacks.keyAvoids)) {
-          throw new StaticCompileError(
-            'apartness-violation',
+          throw new StaticTypeError(
             `Key argument ${cKey.tag === 'lit' ? `'${cKey.name}'` : `K#${cKey.idx}`} violates apartness constraint against ${av.tag === 'lit' ? `'${av.name}'` : `K#${av.idx}`}`,
-            ie.loc ?? dummyLoc
+            ie.loc ?? dummyLoc,
+            'apartness-violation'
           );
         }
       }
@@ -704,7 +727,13 @@ export function zonkExpr(st: InferContext,
       };
     }
     case 'irowlam': {
-      const cAvoid = ie.avoid.map((av) => zonkColKey(av, stacks.key));
+      const rawAvoid = collectRowBinderAvoid(
+        st,
+        ie.paramId,
+        ie.avoid,
+        makeInScopeKeyAllowPred(new Set(stacks.key))
+      );
+      const cAvoid = rawAvoid.map((av) => zonkColKey(av, stacks.key));
       const nextStacks = pushRowToStacks(ie.paramId, cAvoid, stacks);
       const { expr: cBody, ty: cBodyTy } = zonkExpr(st, ie.body, nextStacks, valDepth, activeTopLetCount);
       return {
@@ -724,10 +753,10 @@ export function zonkExpr(st: InferContext,
         }
         for (let j = i + 1; j < cSchema.entries.length; j++) {
           if (!keyApart(cSchema.entries[i].key, cSchema.entries[j].key, stacks.keyAvoids)) {
-            throw new StaticCompileError(
-              'apartness-violation',
+            throw new StaticTypeError(
               'Duplicate or aliasing keys in row argument schema',
-              ie.loc ?? dummyLoc
+              ie.loc ?? dummyLoc,
+              'apartness-violation'
             );
           }
         }
@@ -737,10 +766,10 @@ export function zonkExpr(st: InferContext,
       }
       for (const av of cBaseTy.avoid) {
         if (!keyApartFromSchema(av, cSchema, stacks.keyAvoids, stacks.rowAvoids)) {
-          throw new StaticCompileError(
-            'apartness-violation',
+          throw new StaticTypeError(
             `Schema argument violates row apartness constraint for column/field ${av.tag === 'lit' ? `'${av.name}'` : `K#${av.idx}`}`,
-            ie.loc ?? dummyLoc
+            ie.loc ?? dummyLoc,
+            'apartness-violation'
           );
         }
       }
@@ -849,15 +878,15 @@ export function zonkExpr(st: InferContext,
         for (const u of cUpdates) {
           const uTy = cUpdateMap.get(u.name)!;
           if (!noSurfaceMeth(uTy)) {
-            throw new StaticCompileError('type-error', 'Cannot extend an open record with a bare method value', ie.loc ?? dummyLoc);
+            throw new StaticTypeError('Cannot extend an open record with a bare method value', ie.loc ?? dummyLoc);
           }
           if (!mergedEntries.some((me) => me.key.tag === 'lit' && me.key.name === u.name)) {
             const uk = colKeyLit(u.name);
             if (!keyApartFromSchema(uk, s, stacks.keyAvoids, stacks.rowAvoids)) {
-              throw new StaticCompileError(
-                'apartness-violation',
+              throw new StaticTypeError(
                 `Cannot guarantee extended field '${u.name}' is apart from open record tail`,
-                ie.loc ?? dummyLoc
+                ie.loc ?? dummyLoc,
+                'apartness-violation'
               );
             }
             mergedEntries.push({ key: uk, ty: uTy });
@@ -865,7 +894,7 @@ export function zonkExpr(st: InferContext,
         }
         synthResTy = tyOpenRec({ entries: mergedEntries, tail: s.tail, ordered: false });
       } else {
-        throw new StaticCompileError('type-error', 'Record extension requires a record or open-record base', ie.loc ?? dummyLoc);
+        throw new StaticTypeError('Record extension requires a record or open-record base', ie.loc ?? dummyLoc);
       }
       return {
         expr: { tag: 'rec-extend', lateMeths, base: cBaseFinal, updates: cUpdates, loc: ie.loc },
@@ -925,7 +954,7 @@ export function zonkExpr(st: InferContext,
       for (const f of ie.fields) {
         const { expr: cf, ty: cft } = zonkExpr(st, f.expr, stacks, valDepth, activeTopLetCount);
         if (!noSurfaceMeth(cft)) {
-          throw new StaticCompileError('type-error', 'Bare method values cannot be stored directly in table rows', ie.loc ?? dummyLoc);
+          throw new StaticTypeError('Bare method values cannot be stored directly in table rows', ie.loc ?? dummyLoc);
         }
         cFields.push({ name: f.name, expr: cf });
         cEntries.push({ key: colKeyLit(f.name), ty: cft });
@@ -1025,7 +1054,7 @@ export function zonkExpr(st: InferContext,
       const cColTys = ie.colTys.map((t) => zonkTy(t, stacks));
       for (const ct of cColTys) {
         if (!noSurfaceMeth(ct)) {
-          throw new StaticCompileError('type-error', 'Bare method values cannot be stored directly in table columns', ie.loc ?? dummyLoc);
+          throw new StaticTypeError('Bare method values cannot be stored directly in table columns', ie.loc ?? dummyLoc);
         }
       }
       const cRows: Expr[][] = ie.rows.map((r) =>
@@ -1044,19 +1073,19 @@ export function zonkExpr(st: InferContext,
         !cTblExpected.schema.ordered ||
         cTblExpected.schema.tail.tag !== 'closed'
       ) {
-        throw new StaticCompileError(
-          'unordered-table-row',
+        throw new StaticTypeError(
           '.row(...) requires an OrderedTable with a closed static column order',
-          ie.loc ?? dummyLoc
+          ie.loc ?? dummyLoc,
+          'unordered-table-row'
         );
       }
       const cTbl = zonkCheck(st, ie.tbl, cTblExpected, stacks, valDepth, activeTopLetCount, ie.loc);
       const entries = cTblExpected.schema.entries;
       if (ie.args.length !== entries.length) {
-        throw new StaticCompileError(
-          'row-arity-mismatch',
+        throw new StaticTypeError(
           `Expected ${entries.length} column value(s) in .row(...), got ${ie.args.length}`,
-          ie.loc ?? dummyLoc
+          ie.loc ?? dummyLoc,
+          'row-arity-mismatch'
         );
       }
       const cArgs = ie.args.map((a, i) =>
@@ -1152,10 +1181,10 @@ export function zonkExpr(st: InferContext,
       if (cT1Expected.tag === 'table' && cT2Expected.tag === 'table') {
         for (const e2 of cT2Expected.schema.entries) {
           if (!keyApartFromSchema(e2.key, cT1Expected.schema, stacks.keyAvoids, stacks.rowAvoids)) {
-            throw new StaticCompileError(
-              'apartness-violation',
+            throw new StaticTypeError(
               `Duplicate or aliasing column ${e2.key.tag === 'lit' ? `'${e2.key.name}'` : `K#${e2.key.idx}`} when extending table`,
-              ie.loc ?? dummyLoc
+              ie.loc ?? dummyLoc,
+              'apartness-violation'
             );
           }
         }
@@ -1230,10 +1259,10 @@ export function zonkExpr(st: InferContext,
       const cResTy = zonkTy(ie.resTy, stacks);
       if (cTblExpected.tag === 'table' && cNewExpected.tag === 'sing-str') {
         if (!keyApartFromSchema(cNewExpected.key, cTblExpected.schema, stacks.keyAvoids, stacks.rowAvoids)) {
-          throw new StaticCompileError(
-            'apartness-violation',
+          throw new StaticTypeError(
             `Target column ${cNewExpected.key.tag === 'lit' ? `'${cNewExpected.key.name}'` : `K#${cNewExpected.key.idx}`} already exists or aliases in Table.rename-column`,
-            ie.loc ?? dummyLoc
+            ie.loc ?? dummyLoc,
+            'apartness-violation'
           );
         }
       }
@@ -1380,7 +1409,7 @@ export function zonkExpr(st: InferContext,
           const cColArgTy = zonkTy(op.colArgTy, stacks);
           const cValTy = zonkTy(op.valTy, stacks);
           if (!noSurfaceMeth(cValTy)) {
-            throw new StaticCompileError('type-error', 'Bare method values cannot be stored in table columns', ie.loc ?? dummyLoc);
+            throw new StaticTypeError('Bare method values cannot be stored in table columns', ie.loc ?? dummyLoc);
           }
           const cOneColTblTy = zonkTy(op.oneColTblTy, stacks);
           const oneColUnorderedRowTy =
@@ -1402,7 +1431,7 @@ export function zonkExpr(st: InferContext,
           const cOldTy = zonkTy(op.oldTy, stacks);
           const cNewTy = zonkTy(op.newTy, stacks);
           if (!noSurfaceMeth(cNewTy)) {
-            throw new StaticCompileError('type-error', 'Bare method values cannot be stored in table columns', ie.loc ?? dummyLoc);
+            throw new StaticTypeError('Bare method values cannot be stored in table columns', ie.loc ?? dummyLoc);
           }
           const cOneColTblTy = zonkTy(op.oneColTblTy, stacks);
           const oneColUnorderedRowTy =
@@ -1422,7 +1451,7 @@ export function zonkExpr(st: InferContext,
           const cColArgTy = zonkTy(op.colArgTy, stacks);
           const cValTy = zonkTy(op.valTy, stacks);
           if (!noSurfaceMeth(cValTy)) {
-            throw new StaticCompileError('type-error', 'Bare method values cannot be stored in table columns', ie.loc ?? dummyLoc);
+            throw new StaticTypeError('Bare method values cannot be stored in table columns', ie.loc ?? dummyLoc);
           }
           const cOneColTblTy = zonkTy(op.oneColTblTy, stacks);
           const oneColUnorderedRowTy =
@@ -1446,7 +1475,7 @@ export function zonkExpr(st: InferContext,
           const cAccTy = zonkTy(op.accTy, stacks);
           const cOutTy = zonkTy(op.outTy, stacks);
           if (!noSurfaceMeth(cOutTy)) {
-            throw new StaticCompileError('type-error', 'Bare method values cannot be stored in table columns', ie.loc ?? dummyLoc);
+            throw new StaticTypeError('Bare method values cannot be stored in table columns', ie.loc ?? dummyLoc);
           }
           const cOneColTblTy = zonkTy(op.oneColTblTy, stacks);
           const oneColUnorderedRowTy =
@@ -1522,7 +1551,7 @@ export function zonkExpr(st: InferContext,
           const cCellTy = zonkTy(op.cellTy, stacks);
           const cColTy = zonkTy(op.colTy, stacks);
           if (!noSurfaceMeth(cColTy)) {
-            throw new StaticCompileError('type-error', 'Bare method values cannot be stored in table columns', ie.loc ?? dummyLoc);
+            throw new StaticTypeError('Bare method values cannot be stored in table columns', ie.loc ?? dummyLoc);
           }
           const cOneColTblTy = zonkTy(op.oneColTblTy, stacks);
           const oneColUnorderedRowTy =
@@ -1651,6 +1680,11 @@ export function zonkExpr(st: InferContext,
     }
     case 'iletrec': {
       const k = ie.sigs.length;
+      for (const s of ie.sigs) {
+        if (s.binders.length > 0) {
+          refreshBindersAvoidsInPlace(st, s.binders, stacks.key);
+        }
+      }
       const sigZonkInfos = ie.sigs.map((s) => pushBindersToZonkStacks(s.binders, stacks));
       const cSigs: FixSig[] = ie.sigs.map((s, j) => {
         const { cBinders, innerStacks } = sigZonkInfos[j];

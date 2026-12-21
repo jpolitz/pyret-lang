@@ -1,7 +1,6 @@
 import * as A from '../ast';
-import { PyretParseError } from '../parse-pyret';
 import { Builtin, Loc, Srcloc } from '../srcloc';
-import { StaticCompileError, StaticTypeError } from './errors';
+import { StaticTypeError } from './errors';
 import {
   InferOptions,
   InferResultMeta,
@@ -31,18 +30,6 @@ export interface TemplateRecoveryResult {
   readonly diagnostics: readonly TemplateRecoveryDiagnostic[];
 }
 
-const NON_RECOVERABLE_CODES = new Set<string>([
-  'parse-error',
-  'well-formed',
-  'shadowing',
-  'duplicate-identifier',
-  'module-not-found',
-  'import-cycle',
-  'malformed-resource',
-  'csv-load-error',
-  'unsupported-import',
-]);
-
 function asSrcloc(loc: Loc | undefined): Srcloc | undefined {
   if (!loc || loc instanceof Builtin) return undefined;
   const sl = loc as Srcloc;
@@ -62,14 +49,7 @@ export function extractDiagnosticLoc(err: any): Loc | undefined {
 
 export function isRecoverableStaticTypeError(err: any, targetUri?: string): boolean {
   if (!err || typeof err !== 'object') return false;
-  if (err instanceof PyretParseError || err.name === 'PyretParseError') return false;
-  if (err instanceof StaticCompileError) {
-    if (NON_RECOVERABLE_CODES.has(err.code)) return false;
-  } else if (!(err instanceof StaticTypeError) && err.name !== 'StaticTypeError' && err.name !== 'StaticCompileError') {
-    return false;
-  }
-  const msg = typeof err.rawMessage === 'string' ? err.rawMessage : typeof err.message === 'string' ? err.message : '';
-  if (/already defined|shadows|Cannot shadow/i.test(msg)) {
+  if (!(err instanceof StaticTypeError) && err.name !== 'StaticTypeError') {
     return false;
   }
   const sl = asSrcloc(extractDiagnosticLoc(err));
@@ -107,49 +87,6 @@ function locsDisjoint(a: Loc | undefined, b: Loc | undefined): boolean {
 
 function isAstObject(x: any): boolean {
   return Boolean(x && typeof x === 'object' && typeof x.$name === 'string');
-}
-
-function isAnnNode(x: any): boolean {
-  return isAstObject(x) && String(x.$name).startsWith('a-');
-}
-
-function isBindOrHeaderNode(x: any): boolean {
-  if (!isAstObject(x)) return false;
-  const nm = String(x.$name);
-  return (
-    nm === 's-bind' ||
-    nm === 's-tuple-bind' ||
-    nm === 's-name' ||
-    nm === 's-atom' ||
-    nm === 's-underscore' ||
-    nm === 's-global' ||
-    nm === 's-type-global' ||
-    nm === 's-variant' ||
-    nm === 's-singleton-variant' ||
-    nm === 's-variant-member' ||
-    nm === 's-data-field' ||
-    nm === 's-mutable-field' ||
-    nm === 's-method-field' ||
-    nm === 's-if-branch' ||
-    nm === 's-if-pipe-branch' ||
-    nm === 's-cases-branch' ||
-    nm === 's-singleton-cases-branch' ||
-    nm === 's-let-bind' ||
-    nm === 's-var-bind' ||
-    nm === 's-letrec-bind' ||
-    nm === 's-type-bind' ||
-    nm === 's-newtype-bind' ||
-    nm === 's-for-bind' ||
-    nm === 's-column-binds' ||
-    nm === 's-column-sort' ||
-    nm === 's-table-extend-field' ||
-    nm === 's-table-extend-reducer' ||
-    nm === 's-field-name' ||
-    nm === 's-table-row' ||
-    nm === 's-table-src' ||
-    nm === 's-sanitize' ||
-    nm === 's-spy-expr'
-  );
 }
 
 function isDeclarationStmt(x: any): boolean {
@@ -385,9 +322,9 @@ function buildCandidatesForStatement(stmt: A.Expr, errLoc: Srcloc | undefined): 
       for (let i = 0; i < cur.length; i++) walk(cur[i]);
       return;
     }
-    if (!isAstObject(cur) || isAnnNode(cur)) return;
+    if (!isAstObject(cur) || A.isAnn(cur)) return;
 
-    if (!isBindOrHeaderNode(cur)) {
+    if (A.isExpr(cur)) {
       const expr = cur as A.Expr;
       if (errLoc) {
         if (locContains(expr.l, errLoc)) {

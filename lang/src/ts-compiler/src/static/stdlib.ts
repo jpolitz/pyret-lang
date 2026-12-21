@@ -1,72 +1,70 @@
 const registeredTroveSources = new Map<string, string>();
 const registeredJsTroveSources = new Map<string, string>();
 
-export const STATIC_JS_TROVE_MODULE_NAMES: readonly string[] = [
-  'charts-vega',
-  'csv-lib',
-  'filesystem-lib',
-  'image-lib',
-  'json-lib',
-  'prelude-lib',
-  'reactor-lib',
-  'sheets-lib',
-  'string-dict-lib',
-  'system-lib',
-];
+let discoveredDiskTroveNames: Set<string> | undefined = undefined;
+let discoveredDiskJsTroveNames: Set<string> | undefined = undefined;
 
-const KNOWN_JS_TROVE_SET = new Set<string>(STATIC_JS_TROVE_MODULE_NAMES);
+function isValidTroveModName(modName: string): boolean {
+  return /^[A-Za-z0-9-]+$/.test(modName);
+}
 
-export const STATIC_TROVE_MODULE_NAMES: readonly string[] = [
-  'empty-context',
-  'option',
-  'either',
-  'pick',
-  'constants',
-  'equality',
-  'valueskeleton',
-  'srcloc',
-  'color',
-  'lists',
-  'math',
-  'format',
-  'tables',
-  'data-source',
-  'matrices',
-  'statistics',
-  'arrays',
-  'sets',
-  'string-dict',
-  'str-dict',
-  's-exp-structs',
-  's-exp',
-  'json-structs',
-  'json',
-  'pprint',
-  'image-structs',
-  'image',
-  'image-typed',
-  'charts',
-  'reactor-events',
-  'reactors',
-  'csv',
-  'filesystem',
-  'file',
-  'filelib',
-  'pathlib',
-  'system',
-  'iolib',
-  'error',
-  'global',
-  'timing',
-  'prelude',
-  'gdrive-sheets',
-  'world',
-  'starter2024',
-  'essentials2024',
-  'dcic2024',
-];
+function isNodeEnv(): boolean {
+  return typeof process !== 'undefined' && Boolean(process.versions && process.versions.node);
+}
 
-const KNOWN_TROVE_SET = new Set<string>(STATIC_TROVE_MODULE_NAMES);
+function findTroveArrDir(): string | undefined {
+  if (!isNodeEnv()) return undefined;
+  const fsMod = require('fs');
+  const pathMod = require('path');
+  const roots = [
+    pathMod.join(__dirname, '..', '..', '..'),
+    pathMod.join(__dirname, '..', '..', '..', '..'),
+  ];
+  for (const r of roots) {
+    const dir = pathMod.join(r, 'src', 'arr', 'static-trove');
+    if (fsMod.existsSync(dir)) return dir;
+  }
+  return undefined;
+}
+
+function findJsTroveDirs(): string[] {
+  if (!isNodeEnv()) return [];
+  const fsMod = require('fs');
+  const pathMod = require('path');
+  const candidates = [
+    pathMod.join(__dirname, 'trove'),
+    pathMod.join(__dirname, '..', '..', '..', 'build', 'ts-compiler', 'static', 'trove'),
+    pathMod.join(__dirname, '..', '..', '..', '..', 'build', 'ts-compiler', 'static', 'trove'),
+  ];
+  return candidates.filter((d) => fsMod.existsSync(d));
+}
+
+function getDiskTroveSet(): Set<string> {
+  if (discoveredDiskTroveNames !== undefined) return discoveredDiskTroveNames;
+  const out = new Set<string>();
+  const dir = findTroveArrDir();
+  if (dir !== undefined) {
+    const fsMod = require('fs');
+    for (const f of fsMod.readdirSync(dir) as string[]) {
+      if (f.endsWith('.arr')) out.add(f.slice(0, -4));
+    }
+  }
+  discoveredDiskTroveNames = out;
+  return out;
+}
+
+function getDiskJsTroveSet(): Set<string> {
+  if (discoveredDiskJsTroveNames !== undefined) return discoveredDiskJsTroveNames;
+  const out = new Set<string>();
+  const fsMod = isNodeEnv() ? require('fs') : undefined;
+  for (const dir of findJsTroveDirs()) {
+    for (const f of fsMod.readdirSync(dir) as string[]) {
+      if (f.endsWith('.js')) out.add(f.slice(0, -3));
+    }
+  }
+  discoveredDiskJsTroveNames = out;
+  return out;
+}
 
 export function registerStaticTroveSource(modName: string, src: string): void {
   registeredTroveSources.set(modName, src);
@@ -77,54 +75,47 @@ export function registerStaticJsTroveSource(modName: string, src: string): void 
 }
 
 export function isStaticTroveModule(modName: string): boolean {
-  return KNOWN_TROVE_SET.has(modName);
+  if (!isValidTroveModName(modName)) return false;
+  return registeredTroveSources.has(modName) || getDiskTroveSet().has(modName);
 }
 
 export function isStaticJsTroveModule(modName: string): boolean {
-  return KNOWN_JS_TROVE_SET.has(modName);
+  if (!isValidTroveModName(modName)) return false;
+  return registeredJsTroveSources.has(modName) || getDiskJsTroveSet().has(modName);
 }
 
 export function getStaticTroveSource(modName: string): string | undefined {
+  if (!isValidTroveModName(modName)) return undefined;
   const cached = registeredTroveSources.get(modName);
   if (cached !== undefined) return cached;
-  if (!KNOWN_TROVE_SET.has(modName)) return undefined;
-  if (typeof process !== 'undefined' && process.versions && process.versions.node) {
+  if (!getDiskTroveSet().has(modName)) return undefined;
+  const dir = findTroveArrDir();
+  if (dir !== undefined) {
     const fsMod = require('fs');
     const pathMod = require('path');
-    const roots = [
-      pathMod.join(__dirname, '..', '..', '..'),
-      pathMod.join(__dirname, '..', '..', '..', '..'),
-    ];
-    for (const r of roots) {
-      const candidate = pathMod.join(r, 'src', 'arr', 'static-trove', `${modName}.arr`);
-      if (fsMod.existsSync(candidate)) {
-        const src: string = fsMod.readFileSync(candidate, 'utf8');
-        registeredTroveSources.set(modName, src);
-        return src;
-      }
+    const candidate = pathMod.join(dir, `${modName}.arr`);
+    if (fsMod.existsSync(candidate)) {
+      const src: string = fsMod.readFileSync(candidate, 'utf8');
+      registeredTroveSources.set(modName, src);
+      return src;
     }
   }
   return undefined;
 }
 
 export function getStaticJsTroveSource(modName: string): string | undefined {
+  if (!isValidTroveModName(modName)) return undefined;
   const cached = registeredJsTroveSources.get(modName);
   if (cached !== undefined) return cached;
-  if (!KNOWN_JS_TROVE_SET.has(modName)) return undefined;
-  if (typeof process !== 'undefined' && process.versions && process.versions.node) {
-    const fsMod = require('fs');
-    const pathMod = require('path');
-    const candidates = [
-      pathMod.join(__dirname, 'trove', `${modName}.js`),
-      pathMod.join(__dirname, '..', '..', '..', 'build', 'ts-compiler', 'static', 'trove', `${modName}.js`),
-      pathMod.join(__dirname, '..', '..', '..', '..', 'build', 'ts-compiler', 'static', 'trove', `${modName}.js`),
-    ];
-    for (const candidate of candidates) {
-      if (fsMod.existsSync(candidate)) {
-        const src: string = fsMod.readFileSync(candidate, 'utf8');
-        registeredJsTroveSources.set(modName, src);
-        return src;
-      }
+  if (!getDiskJsTroveSet().has(modName)) return undefined;
+  const fsMod = require('fs');
+  const pathMod = require('path');
+  for (const dir of findJsTroveDirs()) {
+    const candidate = pathMod.join(dir, `${modName}.js`);
+    if (fsMod.existsSync(candidate)) {
+      const src: string = fsMod.readFileSync(candidate, 'utf8');
+      registeredJsTroveSources.set(modName, src);
+      return src;
     }
   }
   return undefined;

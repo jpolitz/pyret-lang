@@ -37,6 +37,7 @@ import {
   GroundTag,
   JsAdtHookEntry,
   Lit,
+  MODULE_STORE_FORMAT,
   PolyArg,
   PolyBinder,
   RecordFieldExpr,
@@ -49,7 +50,7 @@ import {
   VariantDecl,
 } from './ir';
 
-const MODULE_STORE_FORMAT = 'sp-modstore-v8';
+export { MODULE_STORE_FORMAT };
 
 export interface ModuleStoreStats {
   hdrHits: number;
@@ -2909,7 +2910,7 @@ export function tryLoadModuleFromStore(
       baseSkolemId,
       iface.freeSkolemOrderedSyms
     );
-    const exports = ifaceDec.decodeModuleExports(iface.exports);
+    const decodedExports = ifaceDec.decodeModuleExports(iface.exports);
 
     const metaDec = new RelDecoder(
       session,
@@ -3024,7 +3025,7 @@ export function tryLoadModuleFromStore(
       key: sessionKey,
       contentHash,
       unit,
-      exports,
+      exports: decodedExports,
       adtMetas,
       slotSigs,
       maxSkolemId,
