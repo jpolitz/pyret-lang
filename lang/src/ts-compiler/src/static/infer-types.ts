@@ -19,6 +19,7 @@ import {
   Variance,
   VariantDecl,
   colKeyLit,
+  tyBot,
   tySingStr,
   tyStr,
 } from './ir';
@@ -2217,4 +2218,30 @@ export function mkStrConcat(parts: readonly IExpr[], loc: Loc): IExpr {
     };
   }
   return acc;
+}
+
+export function isNonMethFieldTy(t: Ty): boolean {
+  switch (t.tag) {
+    case 'top':
+    case 'tvar':
+    case 'arrow':
+    case 'meth':
+      return false;
+    case 'union':
+      return isNonMethFieldTy(t.left) && isNonMethFieldTy(t.right);
+    default:
+      return true;
+  }
+}
+
+export function mkRaiseFieldNotFoundIExpr(field: string, loc?: Loc): IExpr {
+  const l = loc ?? dummyLoc;
+  return {
+    tag: 'iprim',
+    prim: 'raise-field-not-found',
+    paramTys: [tyStr],
+    retTy: tyBot,
+    args: [mkStrLitAsStr(field, l)],
+    loc: l,
+  };
 }

@@ -168,7 +168,7 @@ theorem isPolySafe_renameAllExpr :
   | _, _, _, .bvar _ | _, _, _, .gvar _ | _, _, _, .letrec _ _ _
   | _, _, _, .tyApp _ _ | _, _, _, .keyApp _ _ | _, _, _, .rowApp _ _ | _, _, _, .unfold _
   | _, _, _, .tuple _ _ | _, _, _, .tupleGet _ _
-  | _, _, _, .record _ _ | _, _, _, .recExtend _ _ _ | _, _, _, .getField _ _
+  | _, _, _, .record _ _ | _, _, _, .recExtend _ _ _ | _, _, _, .getField _ _ | _, _, _, .getFieldDirect _ _
   | _, _, _, .rowLit _ _ | _, _, _, .rowLit1 _ _ | _, _, _, .rowGet _ _
   | _, _, _, .rowHas _ _ | _, _, _, .rowColCount _ | _, _, _, .rowColNameN _ _
   | _, _, _, .tableLit _ _ _ _ | _, _, _, .tableEmpty1 _ _ | _, _, _, .tableEmptyFromRow _
@@ -201,7 +201,7 @@ theorem isPolySafe_substAllExpr :
   | _, _, _, .bvar _ | _, _, _, .gvar _ | _, _, _, .letrec _ _ _
   | _, _, _, .tyApp _ _ | _, _, _, .keyApp _ _ | _, _, _, .rowApp _ _ | _, _, _, .unfold _
   | _, _, _, .tuple _ _ | _, _, _, .tupleGet _ _
-  | _, _, _, .record _ _ | _, _, _, .recExtend _ _ _ | _, _, _, .getField _ _
+  | _, _, _, .record _ _ | _, _, _, .recExtend _ _ _ | _, _, _, .getField _ _ | _, _, _, .getFieldDirect _ _
   | _, _, _, .rowLit _ _ | _, _, _, .rowLit1 _ _ | _, _, _, .rowGet _ _
   | _, _, _, .rowHas _ _ | _, _, _, .rowColCount _ | _, _, _, .rowColNameN _ _
   | _, _, _, .tableLit _ _ _ _ | _, _, _, .tableEmpty1 _ _ | _, _, _, .tableEmptyFromRow _
@@ -593,6 +593,9 @@ theorem hasType_sepTy {Δ : Adts} {D : Defs} {ST : StoreTy} :
     exact sepTy_of_getElem (ihe hwfK hsΓ) hget
   case t_record => intro _ _ _ _ _ _ _ _ _ ihFs hwfK hsΓ; exact ihFs hwfK hsΓ
   case t_getField =>
+    intro _ _ _ _ _ _ _ _ _ hlk _ ihe hwfK hsΓ
+    exact sepTy_of_lookupField (ihe hwfK hsΓ) hlk
+  case t_getFieldDirect =>
     intro _ _ _ _ _ _ _ _ _ hlk _ ihe hwfK hsΓ
     exact sepTy_of_lookupField (ihe hwfK hsΓ) hlk
   case t_recExtend_rec =>
@@ -1486,6 +1489,11 @@ theorem typing_renameAll {Δ : Adts} {D : Defs} {ST : StoreTy}
     have hlk' : lookupField (renameAllFields ρT ρK ρR fts) k = some (renameAll ρT ρK ρR t) := by
       rw [lookupField_renameAllFields, hlk]; rfl
     exact .t_getField (ihe hv) hlk' (by rw [noSurfaceMeth_renameAll]; exact hnm)
+  case t_getFieldDirect =>
+    intro _ _ _ _ _ k fts t _ hlk hnm ihe _ _ _ ρT ρK ρR hv
+    have hlk' : lookupField (renameAllFields ρT ρK ρR fts) k = some (renameAll ρT ρK ρR t) := by
+      rw [lookupField_renameAllFields, hlk]; rfl
+    exact .t_getFieldDirect (ihe hv) hlk' (by rw [nonMethFieldTy_renameAll]; exact hnm)
   case t_recExtend_rec =>
     intro _ _ _ _ lateMeths _ updates baseFs updTys hdistL hdistU hlate hkept _ _ ihBase ihUpds _ _ _ ρT ρK ρR hv
     simp only [renameAll, renameAllExpr, recExtendFields_renameAll]
@@ -2777,6 +2785,12 @@ theorem typing_substAll {Δ : Adts} {D : Defs} {ST : StoreTy}
       rw [lookupField_substAllFields, hlk]; rfl
     exact .t_getField (ihe hfΓ hv) hlk'
       (noSurfaceMeth_substAll σK σR (fun i => (hv.allSubst.2.1 i).2) hnm)
+  case t_getFieldDirect =>
+    intro _ _ _ _ _ k fts t _ hlk hnm ihe hfΓ _ _ _ σT σK σR hv
+    have hlk' : lookupField (substAllFields σT σK σR fts) k = some (substAll σT σK σR t) := by
+      rw [lookupField_substAllFields, hlk]; rfl
+    exact .t_getFieldDirect (ihe hfΓ hv) hlk'
+      (nonMethFieldTy_substAll σT σK σR hnm)
   case t_recExtend_rec =>
     intro _ _ _ _ lateMeths _ updates baseFs updTys hdistL hdistU hlate hkept _ _ ihBase ihUpds hfΓ _ _ _ σT σK σR hv
     simp only [substAll, substAllExpr, recExtendFields_substAll]
@@ -3915,7 +3929,7 @@ theorem isPolySafe_rename (Δ : Adts) : ∀ (ρ : Nat → Nat) (e : Expr), isPol
   | _, .adtCtor _ _ _ _ (_ :: _) => rfl
   | _, .bvar _ | _, .gvar _ | _, .letrec _ _ _
   | _, .tyApp _ _ | _, .keyApp _ _ | _, .rowApp _ _ | _, .unfold _
-  | _, .tuple _ _ | _, .tupleGet _ _ | _, .record _ _ | _, .recExtend _ _ _ | _, .getField _ _
+  | _, .tuple _ _ | _, .tupleGet _ _ | _, .record _ _ | _, .recExtend _ _ _ | _, .getField _ _ | _, .getFieldDirect _ _
   | _, .rowLit _ _ | _, .rowLit1 _ _ | _, .rowGet _ _
   | _, .rowHas _ _ | _, .rowColCount _ | _, .rowColNameN _ _
   | _, .tableLit _ _ _ _ | _, .tableEmpty1 _ _ | _, .tableEmptyFromRow _
@@ -3942,7 +3956,7 @@ theorem isPolySafe_subst (Δ : Adts) :
   | _, .adtCtor _ _ _ _ (_ :: _), h => by simp [isPolySafe] at h
   | _, .bvar _, h | _, .gvar _, h | _, .letrec _ _ _, h
   | _, .tyApp _ _, h | _, .keyApp _ _, h | _, .rowApp _ _, h | _, .unfold _, h
-  | _, .tuple _ _, h | _, .tupleGet _ _, h | _, .record _ _, h | _, .recExtend _ _ _, h | _, .getField _ _, h
+  | _, .tuple _ _, h | _, .tupleGet _ _, h | _, .record _ _, h | _, .recExtend _ _ _, h | _, .getField _ _, h | _, .getFieldDirect _ _, h
   | _, .rowLit _ _, h | _, .rowLit1 _ _, h | _, .rowGet _ _, h
   | _, .rowHas _ _, h | _, .rowColCount _, h | _, .rowColNameN _ _, h
   | _, .tableLit _ _ _ _, h | _, .tableEmpty1 _ _, h | _, .tableEmptyFromRow _, h
@@ -4128,6 +4142,9 @@ theorem typing_rename {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_getField =>
     intro _ _ _ _ _ _ _ _ _ hlk hnm ihe _ _ hρ
     exact .t_getField (ihe hρ) hlk hnm
+  case t_getFieldDirect =>
+    intro _ _ _ _ _ _ _ _ _ hlk hnm ihe _ _ hρ
+    exact .t_getFieldDirect (ihe hρ) hlk hnm
   case t_recExtend_rec =>
     intro _ _ _ _ _ _ _ _ _ hdistL hdistU hlate hkept _ _ ihBase ihUpds _ _ hρ
     exact .t_recExtend_rec hdistL (by rw [renameFields_fst]; exact hdistU) hlate hkept (ihBase hρ) (ihUpds hρ)
@@ -4612,6 +4629,9 @@ theorem typing_subst {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_getField =>
     intro _ _ _ _ _ _ _ _ _ hlk hnm ihe hwfK _ _ hσ
     exact .t_getField (ihe hwfK hσ) hlk hnm
+  case t_getFieldDirect =>
+    intro _ _ _ _ _ _ _ _ _ hlk hnm ihe hwfK _ _ hσ
+    exact .t_getFieldDirect (ihe hwfK hσ) hlk hnm
   case t_recExtend_rec =>
     intro _ _ _ _ _ _ _ _ _ hdistL hdistU hlate hkept _ _ ihBase ihUpds hwfK _ _ hσ
     exact .t_recExtend_rec hdistL (by rw [substFields_fst]; exact hdistU) hlate hkept (ihBase hwfK hσ) (ihUpds hwfK hσ)
@@ -8394,6 +8414,69 @@ theorem getField_meth_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store}
       · obtain ⟨_, hps, hr, _⟩ := sepSub_meth_inv (.sep_trans hm_ft0 hmeth)
         exact .t_subsumption hbind hfT (.sep_trans (.sep_arrow hps hr) harr)
 
+private theorem subHead_meth_not_nonMethFieldTy {s : Ty} {ps : List Ty} {r : Ty} :
+    ∀ {u : Ty}, SubHead (.meth s ps r) u → nonMethFieldTy u = true → False
+  | .top, _, hnm | .meth _ _ _, _, hnm => by simp [nonMethFieldTy] at hnm
+  | .union _ _, .sh_union_l hl, hnm => by
+    simp [nonMethFieldTy] at hnm
+    exact subHead_meth_not_nonMethFieldTy hl hnm.1
+  | .union _ _, .sh_union_r hr, hnm => by
+    simp [nonMethFieldTy] at hnm
+    exact subHead_meth_not_nonMethFieldTy hr hnm.2
+  | .num, h, _ | .str, h, _ | .singStr _, h, _ | .bool, h, _ | .nothing, h, _ | .bot, h, _
+  | .tvar _, h, _ | .arrow _ _, h, _ | .forall_ _, h, _ | .forallKey _ _, h, _ | .forallRow _ _, h, _
+  | .mu _, h, _ | .tuple _, h, _ | .ref _, h, _ | .rawArray _, h, _ | .record _, h, _
+  | .openRec _, h, _ | .table _, h, _ | .row _, h, _ | .data _ _, h, _ => by cases h
+
+private theorem subHead_arrow_not_nonMethFieldTy {ps : List Ty} {r : Ty} :
+    ∀ {u : Ty}, SubHead (.arrow ps r) u → nonMethFieldTy u = true → False
+  | .top, _, hnm | .arrow _ _, _, hnm => by simp [nonMethFieldTy] at hnm
+  | .union _ _, .sh_union_l hl, hnm => by
+    simp [nonMethFieldTy] at hnm
+    exact subHead_arrow_not_nonMethFieldTy hl hnm.1
+  | .union _ _, .sh_union_r hr, hnm => by
+    simp [nonMethFieldTy] at hnm
+    exact subHead_arrow_not_nonMethFieldTy hr hnm.2
+  | .num, h, _ | .str, h, _ | .singStr _, h, _ | .bool, h, _ | .nothing, h, _ | .bot, h, _
+  | .tvar _, h, _ | .meth _ _ _, h, _ | .forall_ _, h, _ | .forallKey _ _, h, _ | .forallRow _ _, h, _
+  | .mu _, h, _ | .tuple _, h, _ | .ref _, h, _ | .rawArray _, h, _ | .record _, h, _
+  | .openRec _, h, _ | .table _, h, _ | .row _, h, _ | .data _ _, h, _ => by cases h
+
+theorem getField_lookup_exists {Δ : Adts} {D : Defs} {ST : StoreTy}
+    {id : Nat} {vfs : List (String × Expr)} {fts : List (String × Ty)} {k : String} {t : Ty}
+    (hvs : ∀ p ∈ vfs, isVal p.2 = true)
+    (hrec : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.record fts))
+    (hlk_fts : lookupField fts k = some t) :
+    ∃ fv, lookupFieldExpr vfs k = some fv := by
+  have hvRec : isVal (.record (some id) vfs) = true := by
+    simp [isVal, forall_to_isValFields hvs]
+  cases val_typing_inv hvRec hrec with
+  | cvi_record _ _ hfs0 hsub =>
+    obtain ⟨ft0, hlk0, _⟩ := sepSub_record_inv hsub k t hlk_fts
+    obtain ⟨fv0, hlkv0, _⟩ := hasTypeFields_lookup hfs0 hlk0
+    exact ⟨fv0, hlkv0⟩
+
+theorem getFieldDirect_not_meth {Δ : Adts} {D : Defs} {ST : StoreTy}
+    {id : Nat} {vfs : List (String × Expr)} {fts : List (String × Ty)} {k : String} {t : Ty}
+    {mSelf : Ty} {mPs : List Ty} {mBody : Expr}
+    (hvs : ∀ p ∈ vfs, isVal p.2 = true)
+    (hrec : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.record fts))
+    (hlk_fts : lookupField fts k = some t)
+    (hnm_t : nonMethFieldTy t = true)
+    (hlk_vfs : lookupFieldExpr vfs k = some (.methVal mSelf mPs mBody)) : False := by
+  have hvRec : isVal (.record (some id) vfs) = true := by
+    simp [isVal, forall_to_isValFields hvs]
+  cases val_typing_inv hvRec hrec with
+  | cvi_record _ _ hfs0 hsub =>
+    obtain ⟨ft0, hlk0, hcase⟩ := sepSub_record_inv hsub k t hlk_fts
+    obtain ⟨fv0, hlkv0, hft0⟩ := hasTypeFields_lookup hfs0 hlk0
+    rw [hlk_vfs] at hlkv0; cases hlkv0
+    cases val_typing_inv rfl hft0 with
+    | cvi_meth _ _ _ _ _ hm_ft0 =>
+      rcases hcase with hsub0 | ⟨_, _, _, _, _, harr⟩
+      · exact subHead_meth_not_nonMethFieldTy (sub_to_subHead (sepSub_to_sub (.sep_trans hm_ft0 hsub0))) hnm_t
+      · exact subHead_arrow_not_nonMethFieldTy (sub_to_subHead (sepSub_to_sub harr)) hnm_t
+
 private theorem lookupFieldExpr_mem_fst :
     ∀ {fs : List (String × Expr)} {k : String} {v : Expr},
       lookupFieldExpr fs k = some v → k ∈ fs.map Prod.fst
@@ -11738,6 +11821,10 @@ private theorem step_err_some_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ _ _ _ _ _ _ ihe htv hgk hgr hg _ _ _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with | s_getField_err hse => exact ihe rfl rfl rfl rfl hse
+  case t_getFieldDirect =>
+    intro _ _ _ _ _ _ _ _ _ _ _ ihe htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_getFieldDirect_err hse => exact ihe rfl rfl rfl rfl hse
   case t_recExtend_rec =>
     intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihBase ihUpds htv hgk hgr hg _ _ _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
@@ -12435,6 +12522,15 @@ theorem preservation_step_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Sto
     | s_getField_meth hvs hlkv =>
       exact ⟨ST, storeTyExt_refl ST, hwt, getField_meth_typed hwfAdts hwt hvs he hlk hnm hlkv⟩
     | s_getField_val hvs hlkv hnmv =>
+      exact ⟨ST, storeTyExt_refl ST, hwt, getField_val_typed hvs he hlk hlkv hnmv⟩
+  case t_getFieldDirect =>
+    intro _ _ _ _ e k fts t he hlk hnm ihe htv hgk hgr hg _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_getFieldDirect_step hse =>
+      obtain ⟨ST', hExt, hwt', he'⟩ := ihe rfl rfl rfl rfl hse
+      exact ⟨ST', hExt, hwt', .t_getFieldDirect he' hlk hnm⟩
+    | s_getFieldDirect_val hvs hlkv hnmv =>
       exact ⟨ST, storeTyExt_refl ST, hwt, getField_val_typed hvs he hlk hlkv hnmv⟩
   case t_recExtend_rec =>
     intro _ _ _ _ _ _ _ _ _ hdistL hdistU hlate hkept hbase hupds ihBase ihUpds htv hgk hgr hg _ _ _ _ hs0
@@ -13432,21 +13528,33 @@ theorem progress_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : 
       | step e' => exact Or.inr ⟨σ', alloc', .step (.record optId (vfs ++ (fk, e') :: rest)), .s_record_field_step hvfs hsE⟩
       | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_record_field_err hvfs hsE⟩
   case t_getField =>
-    intro _ _ _ _ e k _ _ he _ _ ihe htv hgk hgr hg
+    intro _ _ _ _ e k _ _ he hlk _ ihe htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
     rcases ihe rfl rfl rfl rfl with hve | ⟨σ', alloc', outE, hsE⟩
     · obtain ⟨id, vfs, rfl, hvf⟩ := canonical_record hve he
       have hvfs := isValFields_to_forall_val hvf
-      cases hlkv : lookupFieldExpr vfs k with
-      | none => exact Or.inr ⟨σ, alloc, .err .fieldNotFound none, .s_getField_missing hvfs hlkv⟩
-      | some fv =>
-        by_cases hmv : ∃ s ps b, fv = .methVal s ps b
-        · obtain ⟨s, ps, b, rfl⟩ := hmv
-          exact Or.inr ⟨σ, alloc, .step (bindMethodSelf Δ D σ (.record (some id) vfs) s ps b), .s_getField_meth hvfs hlkv⟩
-        · exact Or.inr ⟨σ, alloc, .step fv, .s_getField_val hvfs hlkv (fun s ps b hm => hmv ⟨s, ps, b, hm⟩)⟩
+      obtain ⟨fv, hlkv⟩ := getField_lookup_exists hvfs he hlk
+      by_cases hmv : ∃ s ps b, fv = .methVal s ps b
+      · obtain ⟨s, ps, b, rfl⟩ := hmv
+        exact Or.inr ⟨σ, alloc, .step (bindMethodSelf Δ D σ (.record (some id) vfs) s ps b), .s_getField_meth hvfs hlkv⟩
+      · exact Or.inr ⟨σ, alloc, .step fv, .s_getField_val hvfs hlkv (fun s ps b hm => hmv ⟨s, ps, b, hm⟩)⟩
     · cases outE with
       | step e' => exact Or.inr ⟨σ', alloc', .step (.getField e' k), .s_getField_step hsE⟩
       | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_getField_err hsE⟩
+  case t_getFieldDirect =>
+    intro _ _ _ _ e k _ _ he hlk hnm ihe htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases ihe rfl rfl rfl rfl with hve | ⟨σ', alloc', outE, hsE⟩
+    · obtain ⟨id, vfs, rfl, hvf⟩ := canonical_record hve he
+      have hvfs := isValFields_to_forall_val hvf
+      obtain ⟨fv, hlkv⟩ := getField_lookup_exists hvfs he hlk
+      have hnmv : ∀ s ps b, fv ≠ .methVal s ps b := by
+        intro s ps b hm; subst hm
+        exact getFieldDirect_not_meth hvfs he hlk hnm hlkv
+      exact Or.inr ⟨σ, alloc, .step fv, .s_getFieldDirect_val hvfs hlkv hnmv⟩
+    · cases outE with
+      | step e' => exact Or.inr ⟨σ', alloc', .step (.getFieldDirect e' k), .s_getFieldDirect_step hsE⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_getFieldDirect_err hsE⟩
   case t_recExtend_rec =>
     intro _ _ _ _ lateMeths base updates _ _ _ _ _ _ hbase _ ihBase ihUpds htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -13521,7 +13629,7 @@ theorem progress_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : 
         have hvfs := isValFields_to_forall_val hvf
         cases hlkv : lookupFieldExpr vfs k with
         | some fv => exact Or.inr ⟨σ, alloc, .step fv, .s_rowGet_val hvfs hlkv⟩
-        | none => exact Or.inr ⟨σ, alloc, .err .fieldNotFound none, .s_rowGet_missing hvfs hlkv⟩
+        | none => exact Or.inr ⟨σ, alloc, .err .columnNotFound none, .s_rowGet_missing hvfs hlkv⟩
       · cases outC with
         | step c' => exact Or.inr ⟨σ', alloc', .step (.rowGet row c'), .s_rowGet_col_step hvR hsC⟩
         | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowGet_col_err hvR hsC⟩
@@ -13538,7 +13646,7 @@ theorem progress_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : 
         have hvfs := isValFields_to_forall_val hvf
         cases hlkv : lookupFieldExpr vfs k with
         | some fv => exact Or.inr ⟨σ, alloc, .step fv, .s_rowGet_val hvfs hlkv⟩
-        | none => exact Or.inr ⟨σ, alloc, .err .fieldNotFound none, .s_rowGet_missing hvfs hlkv⟩
+        | none => exact Or.inr ⟨σ, alloc, .err .columnNotFound none, .s_rowGet_missing hvfs hlkv⟩
       · cases outC with
         | step c' => exact Or.inr ⟨σ', alloc', .step (.rowGet row c'), .s_rowGet_col_step hvR hsC⟩
         | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowGet_col_err hvR hsC⟩
@@ -13555,7 +13663,7 @@ theorem progress_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : 
         have hvfs := isValFields_to_forall_val hvf
         cases hlkv : lookupFieldExpr vfs k with
         | some fv => exact Or.inr ⟨σ, alloc, .step fv, .s_rowGet_val hvfs hlkv⟩
-        | none => exact Or.inr ⟨σ, alloc, .err .fieldNotFound none, .s_rowGet_missing hvfs hlkv⟩
+        | none => exact Or.inr ⟨σ, alloc, .err .columnNotFound none, .s_rowGet_missing hvfs hlkv⟩
       · cases outC with
         | step c' => exact Or.inr ⟨σ', alloc', .step (.rowGet row c'), .s_rowGet_col_step hvR hsC⟩
         | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_rowGet_col_err hvR hsC⟩

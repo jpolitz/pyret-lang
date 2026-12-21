@@ -2,7 +2,7 @@ import { Loc } from '../srcloc';
 
 export type { Loc };
 
-export const MODULE_STORE_FORMAT = 'sp-modstore-v10';
+export const MODULE_STORE_FORMAT = 'sp-modstore-v11';
 
 export type Variance = 'cov' | 'contra' | 'inv' | 'bivar';
 
@@ -140,6 +140,7 @@ export type PrimName =
   | 'has-field'
   | 'print-val' | 'display-val' | 'spy-val' | 'top-output' | 'log-check'
   | 'time-now'
+  | 'raise-field-not-found'
   | 'unmodeled-host';
 
 export interface FixSig {
@@ -208,6 +209,7 @@ export type Expr =
   | { readonly tag: 'record'; readonly allocId?: number; readonly fields: readonly RecordFieldExpr[]; readonly loc?: Loc }
   | { readonly tag: 'rec-extend'; readonly lateMeths: readonly string[]; readonly base: Expr; readonly updates: readonly RecordFieldExpr[]; readonly loc?: Loc }
   | { readonly tag: 'get-field'; readonly expr: Expr; readonly field: string; readonly loc?: Loc }
+  | { readonly tag: 'get-field-direct'; readonly expr: Expr; readonly field: string; readonly loc?: Loc }
   | { readonly tag: 'row-lit'; readonly allocId?: number; readonly fields: readonly RecordFieldExpr[]; readonly loc?: Loc }
   | { readonly tag: 'row-lit1'; readonly col: Expr; readonly val: Expr; readonly loc?: Loc }
   | { readonly tag: 'row-get'; readonly row: Expr; readonly col: Expr; readonly loc?: Loc }
@@ -347,6 +349,7 @@ export const DYN_ERR_TAGS = [
   'equality-failure',
   'index-out-of-bounds',
   'field-not-found',
+  'column-not-found',
   'uninitialized',
   'host-io',
   'unmodeled-host',

@@ -55,6 +55,7 @@ import {
   ityTop,
   ityTuple,
   ityUnion,
+  mkRaiseFieldNotFoundIExpr,
   normalizeISchema,
   pushBindersToZonkStacks,
   tyToITy,
@@ -1674,22 +1675,7 @@ export function elaborateSDataGroup(st: InferContext,
             if (sharedImpl !== undefined) {
               elseBr = inferOneMethodBody(sharedImpl, 0);
             } else {
-              const msg = `method '${mName}' not found`;
-              elseBr = {
-                tag: 'iraise',
-                expr: {
-                  tag: 'iascribe',
-                  expr: {
-                    tag: 'ilit',
-                    lit: { tag: 'str', val: msg },
-                    ty: tySingStr(colKeyLit(msg)),
-                    loc: repMethod.l,
-                  },
-                  targetTy: ityStr,
-                  loc: repMethod.l,
-                },
-                loc: repMethod.l,
-              };
+              elseBr = mkRaiseFieldNotFoundIExpr(mName, repMethod.l);
             }
           }
           finalBodyIr = {

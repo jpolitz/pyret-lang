@@ -24,6 +24,7 @@ data RuntimeError:
   | outside-numeric-range(val :: Any, low :: Any, high :: Any)
   | plus-error(val1 :: Any, val2 :: Any)
   | field-not-found(loc :: Any, obj :: Any, field :: String)
+  | column-not-found(loc :: Any, column :: String)
   | lookup-non-object(loc :: Any, non-obj :: Any, field :: String)
   | lookup-non-tuple(loc :: Any, non-tup :: Any, index :: Number)
   | lookup-large-index(loc :: Any, tup :: Any, index :: Number)
@@ -49,6 +50,7 @@ sharing:
       | exit(c) => string-append("Exited with code ", to-string(c))
       | exit-quiet(c) => string-append("Exited quietly with code ", to-string(c))
       | field-not-found(_, _, f) => string-append("Field not found: ", f)
+      | column-not-found(_, c) => string-append("Column not found: ", c)
       | uninitialized-id(_, nm) => string-append("Uninitialized identifier: ", nm)
       | invalid-array-index(m, _, idx, r) =>
         string-append(string-append(string-append(string-append(m, ": invalid index "), to-string(idx)), " ("), string-append(r, ")"))
@@ -121,7 +123,14 @@ fun runtime-error-from-catch(tag :: String, payload :: Any) -> RuntimeError:
       uninitialized-id(false, s)
     end
   else if tag == "field-not-found":
-    field-not-found(false, false, to-string(payload))
+    s = to-string(payload)
+    if string-starts-with(s, "Field not found: "):
+      field-not-found(false, false, string-substring(s, 17, string-length(s)))
+    else:
+      field-not-found(false, false, s)
+    end
+  else if tag == "column-not-found":
+    column-not-found(false, to-string(payload))
   else if tag == "div-by-zero":
     numeric-binop-error(0, 0, "/", tag)
   else if tag == "index-out-of-bounds":

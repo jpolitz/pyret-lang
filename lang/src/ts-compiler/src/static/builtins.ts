@@ -158,6 +158,7 @@ export const PRIM_TYPES: Readonly<Record<PrimName, PrimSig>> = {
   'top-output': { params: [tyTop], ret: tyNothing, exec: 'sync-effect' },
   'log-check': { params: [tyTop], ret: tyNothing, exec: 'sync-effect' },
   'time-now': { params: [], ret: tyNum, exec: 'sync-effect' },
+  'raise-field-not-found': { params: [tyStr], ret: tyBot, exec: 'sync-fallible' },
   'unmodeled-host': { params: [], ret: tyBot, exec: 'sync-fallible' },
 };
 

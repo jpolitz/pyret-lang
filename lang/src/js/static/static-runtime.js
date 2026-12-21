@@ -256,11 +256,11 @@
       if (row.cols.length === 1 && row.cols[0] === col) {
         return row.vals[0];
       }
-      throw new StaticPyretError('field-not-found', 'Row does not have column: ' + col);
+      throw new StaticPyretError('column-not-found', 'Row does not have column: ' + col);
     }
     const idx = idxMap[col];
     if (idx === undefined) {
-      throw new StaticPyretError('field-not-found', 'Row does not have column: ' + col);
+      throw new StaticPyretError('column-not-found', 'Row does not have column: ' + col);
     }
     return row.vals[idx];
   }
@@ -1190,7 +1190,7 @@
       const r = toExactIndex(rowIdx, 'table-cell');
       const c = tbl.index[col];
       if (c === undefined) {
-        throw new StaticPyretError('field-not-found', 'Table does not have column: ' + col);
+        throw new StaticPyretError('column-not-found', 'Table does not have column: ' + col);
       }
       if (r < 0 || r >= tbl._len) {
         throw new StaticPyretError('index-out-of-bounds', 'table-cell: row index out of bounds');
@@ -1270,7 +1270,7 @@
           const cn = t1.cols[c];
           const p = t2.index[cn];
           if (p === undefined) {
-            throw new StaticPyretError('field-not-found', 'table-stack: second table missing column ' + cn);
+            throw new StaticPyretError('column-not-found', 'table-stack: second table missing column ' + cn);
           }
           colPerm[c] = p;
           if (p !== c) sameOrder = false;
@@ -1350,7 +1350,7 @@
       }
       const targetIdx = tbl.index[col];
       if (targetIdx === undefined) {
-        throw new StaticPyretError('field-not-found', 'table-replace-col: missing column ' + col);
+        throw new StaticPyretError('column-not-found', 'table-replace-col: missing column ' + col);
       }
       const len = tbl._len;
       if (valsTbl.cols.length !== 1 || valsTbl._len !== len) {
@@ -1373,7 +1373,7 @@
       }
       const dropIdx = tbl.index[col];
       if (dropIdx === undefined) {
-        throw new StaticPyretError('field-not-found', 'table-drop: missing column ' + col);
+        throw new StaticPyretError('column-not-found', 'table-drop: missing column ' + col);
       }
       const nextCols = tbl.cols.slice(0, dropIdx).concat(tbl.cols.slice(dropIdx + 1));
       const nextIndex = Object.create(null);
@@ -1396,7 +1396,7 @@
       }
       const idx = tbl.index[oldCol];
       if (idx === undefined) {
-        throw new StaticPyretError('field-not-found', 'table-rename: missing column ' + oldCol);
+        throw new StaticPyretError('column-not-found', 'table-rename: missing column ' + oldCol);
       }
       if (tbl.index[newCol] !== undefined) {
         throw new StaticPyretError('domain-error', 'table-rename: target column already exists: ' + newCol);
@@ -1427,7 +1427,7 @@
         nextIndex[cn] = c;
         const srcIdx = tbl.index[cn];
         if (srcIdx === undefined) {
-          throw new StaticPyretError('field-not-found', 'table-select: missing column ' + cn);
+          throw new StaticPyretError('column-not-found', 'table-select: missing column ' + cn);
         }
         colIdxs[c] = srcIdx;
       }
@@ -3047,6 +3047,9 @@
       },
       'time-now': function() {
         return Date.now();
+      },
+      'raise-field-not-found': function(field) {
+        throw new StaticPyretError('field-not-found', 'Field not found: ' + String(field));
       },
       'unmodeled-host': function() {
         throw new StaticPyretError('unmodeled-host', 'Unmodeled host operation');

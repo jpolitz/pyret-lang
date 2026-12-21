@@ -82,6 +82,7 @@ inductive Expr where
   | record            : Option Nat → List (String × Expr) → Expr
   | recExtend         : List String → Expr → List (String × Expr) → Expr
   | getField          : Expr → String → Expr
+  | getFieldDirect    : Expr → String → Expr
   | rowLit            : Option Nat → List (String × Expr) → Expr
   | rowLit1           : Expr → Expr → Expr
   | rowGet            : Expr → Expr → Expr

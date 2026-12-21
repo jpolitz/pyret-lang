@@ -169,6 +169,7 @@ theorem hasType_envExt {Δ Δ' : Adts} {D D' : Defs} {ST : StoreTy} :
   case t_tupleGet => intro _ _ _ _ _ _ _ _ _ hg ih; exact .t_tupleGet ih hg
   case t_record => intro _ _ _ _ _ _ _ hd _ ih; exact .t_record hd ih
   case t_getField => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField ih h1 h2
+  case t_getFieldDirect => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getFieldDirect ih h1 h2
   case t_recExtend_rec => intro _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ ih1 ih2; exact .t_recExtend_rec h1 h2 h3 h4 ih1 ih2
   case t_recExtend_open => intro _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 _ _ ih1 ih2; exact .t_recExtend_open h1 h2 h3 h4 h5 ih1 ih2
   case t_rowLit => intro _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_rowLit h1 h2 ih
@@ -346,6 +347,7 @@ theorem hasType_sameDefTys {Δ : Adts} {D1 D2 : Defs} {ST : StoreTy}
   case t_tupleGet => intro _ _ _ _ _ _ _ _ _ hg ih; exact .t_tupleGet ih hg
   case t_record => intro _ _ _ _ _ _ _ hd _ ih; exact .t_record hd ih
   case t_getField => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField ih h1 h2
+  case t_getFieldDirect => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getFieldDirect ih h1 h2
   case t_recExtend_rec => intro _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ ih1 ih2; exact .t_recExtend_rec h1 h2 h3 h4 ih1 ih2
   case t_recExtend_open => intro _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 _ _ ih1 ih2; exact .t_recExtend_open h1 h2 h3 h4 h5 ih1 ih2
   case t_rowLit => intro _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_rowLit h1 h2 ih
@@ -937,6 +939,15 @@ private theorem stepFn_getField_nonMeth {Δ : Adts} {D : Defs} {σ : Store} {all
   cases fv <;> simp [stepFn, isVal, forall_to_isValFields hvfs, hlk]
   case methVal s p b => exact False.elim (hnm s p b rfl)
 
+private theorem stepFn_getFieldDirect_nonMeth {Δ : Adts} {D : Defs} {σ : Store} {alloc id : Nat}
+    {vfs : List (String × Expr)} {k : String} {fv : Expr}
+    (hvfs : ∀ p ∈ vfs, isVal p.2 = true)
+    (hlk : lookupFieldExpr vfs k = some fv)
+    (hnm : ∀ selfTy ps body, fv ≠ .methVal selfTy ps body) :
+    stepFn Δ D σ alloc (.getFieldDirect (.record (some id) vfs) k) = some (σ, alloc, .step fv) := by
+  cases fv <;> simp [stepFn, isVal, forall_to_isValFields hvfs, hlk]
+  case methVal s p b => exact False.elim (hnm s p b rfl)
+
 set_option maxHeartbeats 1600000 in
 theorem stepFn_complete {Δ : Adts} {D : Defs} {σ σ' : Store} {alloc alloc' : Nat}
     {e : Expr} {out : StepOutcome}
@@ -979,7 +990,8 @@ theorem stepFn_complete {Δ : Adts} {D : Defs} {σ σ' : Store} {alloc alloc' : 
   | s_getField_step hs ih | s_getField_err hs ih => simp [stepFn, step_not_val hs, ih]
   | s_getField_meth hvfs hlk => simp [stepFn, isVal, forall_to_isValFields hvfs, hlk]
   | s_getField_val hvfs hlk hnm => exact stepFn_getField_nonMeth hvfs hlk hnm
-  | s_getField_missing hvfs hlk => simp [stepFn, isVal, forall_to_isValFields hvfs, hlk]
+  | s_getFieldDirect_step hs ih | s_getFieldDirect_err hs ih => simp [stepFn, step_not_val hs, ih]
+  | s_getFieldDirect_val hvfs hlk hnm => exact stepFn_getFieldDirect_nonMeth hvfs hlk hnm
   | s_rowLit_field_step hvfs hs ih =>
     simp [stepFn, stepFieldList_step _ _ _ _ _ _ _ _ (step_not_val hs) ih hvfs]
   | s_rowLit_field_err hvfs hs ih =>

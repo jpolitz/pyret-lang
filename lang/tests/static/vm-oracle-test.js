@@ -518,6 +518,47 @@ async function main() {
   }
 
   console.log(`VM oracle + ${PBT_COUNT} randomized PBT programs + ${suiteFiles.length} conformance suites passed!`);
+
+  const directSrc = [
+    'use static prelude',
+    'fun sum-pt(p :: { x :: Number, cat-y :: Number }) -> Number:',
+    '  p.x + p.cat-y',
+    'end',
+    'sum-pt({ x: 3, cat-y: 4 })',
+  ].join('\n');
+  const directCompiled = SP.compileStatic(directSrc, { uri: 'vm-oracle://direct.arr', baseDir: LANG_DIR });
+  const leafWire = SP.encodeModuleUnit(directCompiled.dag.leaf);
+  assert.ok(leafWire.includes('(get-field-direct '), `expected get-field-direct in Core IR, got ${leafWire}`);
+  assert.ok(!leafWire.includes('(get-field '), `expected no indirect get-field in sum-pt Core IR, got ${leafWire}`);
+  assert.ok(directCompiled.js.includes('.dict.x'), 'expected direct .dict.x lookup in generated JS');
+  assert.ok(directCompiled.js.includes('.dict["cat-y"]'), 'expected direct .dict["cat-y"] lookup in generated JS');
+
+  const adtPayloadSrc = [
+    'use static prelude',
+    'include builtin-prims',
+    'import error as E',
+    'data Item:',
+    '  | full-item(x :: Number) with:',
+    '    method only-full(self) -> Number: self.x end',
+    '  | empty-item',
+    'end',
+    'fun catch-field(thk :: ( -> String)) -> String:',
+    '  prim-try-catch(',
+    '    thk,',
+    '    lam(tag :: String, payload :: Any):',
+    '      cases (E.RuntimeError) E.runtime-error-from-catch(tag, payload):',
+    '        | field-not-found(_, _, f) => string-append(tag, string-append(":", f))',
+    '        | else => "other"',
+    '      end',
+    '    end',
+    '  )',
+    'end',
+    'block:',
+    '  e :: Item = empty-item',
+    '  { catch-field(lam(): num-to-string(e.x) end); catch-field(lam(): num-to-string(e.only-full()) end) }',
+    'end',
+  ].join('\n');
+  await assertVmMatchesCodegen('adt-field-not-found-payload', adtPayloadSrc, {}, [{}]);
 }
 
 main().catch((err) => {

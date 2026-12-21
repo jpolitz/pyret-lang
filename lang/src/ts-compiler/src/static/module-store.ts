@@ -1362,7 +1362,8 @@ class RelEncoder {
           updates: e.updates.map((u) => ({ name: u.name, expr: this.encodeExpr(u.expr, ownUri, usedExtDefs) })),
         });
       case 'get-field':
-        return withLoc({ tag: 'get-field', expr: this.encodeExpr(e.expr, ownUri, usedExtDefs), field: e.field });
+      case 'get-field-direct':
+        return withLoc({ tag: e.tag, expr: this.encodeExpr(e.expr, ownUri, usedExtDefs), field: e.field });
       case 'row-lit1':
         return withLoc({
           tag: 'row-lit1',
@@ -2224,7 +2225,8 @@ class RelDecoder {
           updates: re.updates.map((u: any): RecordFieldExpr => ({ name: u.name, expr: this.decodeExpr(u.expr, targetUri) })),
         });
       case 'get-field':
-        return withLoc({ tag: 'get-field' as const, expr: this.decodeExpr(re.expr, targetUri), field: re.field });
+      case 'get-field-direct':
+        return withLoc({ tag: re.tag as 'get-field' | 'get-field-direct', expr: this.decodeExpr(re.expr, targetUri), field: re.field });
       case 'row-lit1':
         return withLoc({
           tag: 'row-lit1' as const,

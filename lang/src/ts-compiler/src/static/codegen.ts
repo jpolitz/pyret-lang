@@ -243,6 +243,7 @@ function referencesGvarFrom(root: Expr, minIdx: number): boolean {
       case 'fold':
       case 'unfold':
       case 'get-field':
+      case 'get-field-direct':
       case 'is-adt':
       case 'is-variant':
       case 'raise':
@@ -423,6 +424,7 @@ function collectFreeBvars(root: Expr, initDepth: number, adts: readonly AdtDecl[
       case 'fold':
       case 'unfold':
       case 'get-field':
+      case 'get-field-direct':
       case 'is-adt':
       case 'is-variant':
       case 'raise':
@@ -659,6 +661,7 @@ function classifyLocalRef(body: Expr, adts: readonly AdtDecl[]): 'unboxed' | 'in
       case 'fold':
       case 'unfold':
       case 'get-field':
+      case 'get-field-direct':
       case 'is-adt':
       case 'is-variant':
       case 'raise':
@@ -1939,6 +1942,16 @@ function createCodegenContext(
           const slot = allocLocal();
           pushLoc(e.loc);
           push({ tag: 'assign', lhs: slot, rhs: `$rt.getField(${objAtom}, ${escapeJsString(e.field)})` });
+          return slot;
+        }
+        case 'get-field-direct': {
+          const objAtom = lowerInto(e.expr, env, buf);
+          const slot = allocLocal();
+          const prop =
+            /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(e.field) && e.field !== '__proto__'
+              ? `.${e.field}`
+              : `[${escapeJsString(e.field)}]`;
+          push({ tag: 'assign', lhs: slot, rhs: `${objAtom}.dict${prop}`, pure: true });
           return slot;
         }
         case 'row-lit': {

@@ -93,6 +93,7 @@ import {
   ityNothing,
   ityNum,
   ityOpenRec,
+  mkRaiseFieldNotFoundIExpr,
   ityRawArray,
   ityRecord,
   ityRef,
@@ -499,9 +500,6 @@ export function inferDotAccess(st: InferContext,
       };
       fEntry = { key: iklit(field), ty: fTy };
     }
-    if (!fEntry && ns.tail.tag === 'slush') {
-      fEntry = { key: iklit(field), ty: schemaJoinAllCols(st, ns, loc) };
-    }
     if (!fEntry) {
       const openNames = ns.entries
         .map((e) => derefKey(e.key))
@@ -724,16 +722,7 @@ export function inferDotAccess(st: InferContext,
     const allCovered = matchingBranches.length === meta.variants.length;
     const elseBr: IExpr | undefined = allCovered
       ? undefined
-      : {
-          tag: 'iraise',
-          expr: {
-            tag: 'iascribe',
-            expr: { tag: 'ilit', lit: { tag: 'str', val: `field '${field}' not found` }, ty: tySingStr(colKeyLit(`field '${field}' not found`)), loc },
-            targetTy: ityStr,
-            loc,
-          },
-          loc,
-        };
+      : mkRaiseFieldNotFoundIExpr(field, loc);
     const projIr: IExpr = {
       tag: 'icases',
       adtId: dObj.adtId,
@@ -1629,21 +1618,7 @@ export function inferExpr(st: InferContext,
       const allCovered = matchingBranches.length === meta.variants.length;
       const elseBr: IExpr | undefined = allCovered
         ? undefined
-        : {
-            tag: 'iraise',
-            expr: {
-              tag: 'iascribe',
-              expr: {
-                tag: 'ilit',
-                lit: { tag: 'str', val: `field '${expr.field}' not found` },
-                ty: tySingStr(colKeyLit(`field '${expr.field}' not found`)),
-                loc: expr.l,
-              },
-              targetTy: ityStr,
-              loc: expr.l,
-            },
-            loc: expr.l,
-          };
+        : mkRaiseFieldNotFoundIExpr(expr.field, expr.l);
       return {
         iexpr: {
           tag: 'icases',
@@ -1906,21 +1881,7 @@ export function inferExpr(st: InferContext,
       const valBvar: IExpr = { tag: 'ibvar', idx: k - 1 - i, ty: up.elemTy, loc: up.loc };
       const elseBr: IExpr | undefined = up.allCovered
         ? undefined
-        : {
-            tag: 'iraise',
-            expr: {
-              tag: 'iascribe',
-              expr: {
-                tag: 'ilit',
-                lit: { tag: 'str', val: `field '${up.field}' not found` },
-                ty: tySingStr(colKeyLit(`field '${up.field}' not found`)),
-                loc: up.loc,
-              },
-              targetTy: ityStr,
-              loc: up.loc,
-            },
-            loc: up.loc,
-          };
+        : mkRaiseFieldNotFoundIExpr(up.field, up.loc);
       const refProjIr: IExpr = {
         tag: 'icases',
         adtId: dSupe.adtId,

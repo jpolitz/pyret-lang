@@ -58,6 +58,7 @@ import {
   ityStr,
   ityTable,
   ityTop,
+  mkRaiseFieldNotFoundIExpr,
   ityTuple,
   ityUnion,
   normalizeISchema,
@@ -916,24 +917,7 @@ export function buildAdtFunctionalUpdateIExpr(st: InferContext,
   for (let k = 0; k < m; k++) {
     updIdxByName.set(updates[k].name, k);
   }
-  const mkMissingFieldRaise = (fieldName: string): IExpr => {
-    const msg = `field '${fieldName}' not found`;
-    return {
-      tag: 'iraise',
-      expr: {
-        tag: 'iascribe',
-        expr: {
-          tag: 'ilit',
-          lit: { tag: 'str', val: msg },
-          ty: tySingStr(colKeyLit(msg)),
-          loc: extLoc,
-        },
-        targetTy: ityStr,
-        loc: extLoc,
-      },
-      loc: extLoc,
-    };
-  };
+  const mkMissingFieldRaise = (fieldName: string): IExpr => mkRaiseFieldNotFoundIExpr(fieldName, extLoc);
 
   const branches: ICasesBranch[] = [];
   const nonMatching: { vIdx: number; missingField: string }[] = [];

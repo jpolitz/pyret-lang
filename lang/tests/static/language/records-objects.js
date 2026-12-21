@@ -113,6 +113,30 @@ const accepts = [
     ].join('\n'),
     { value: true },
   ],
+  [
+    'get-field-direct-and-erased-meth-coercions',
+    [
+      'use static prelude',
+      'fun head-plus-count<A>(r :: { items :: List<A>, count :: Number, cat-x :: Number }) -> Number:',
+      '  r.count + r.cat-x',
+      'end',
+      'fun read-open<R>(r :: { x :: Number | R }) -> Number:',
+      '  r.x',
+      'end',
+      'fun proj-generic<A>(r :: { m :: A }) -> A:',
+      '  r.m',
+      'end',
+      'o = { x: 10, method m(self): self.x + 5 end }',
+      'as-fn :: { m :: ( -> Number) } = o',
+      'as-any :: { m :: Any } = o',
+      'g-fn = proj-generic<( -> Number)>(as-fn)',
+      'u :: { v :: Union<Number, String> } = { v: 7 }',
+      'n1 = head-plus-count<String>({ items: [list: "a"], count: 3, cat-x: 4 })',
+      'n2 = read-open({ x: 20, extra: true })',
+      '{n1; n2; as-fn.m(); g-fn(); is-function(as-any.m); u.v}',
+    ].join('\n'),
+    { value: true },
+  ],
 ];
 
 const rejects = [
@@ -418,7 +442,89 @@ function forgedPhase6() {
 }
 
 function forged() {
-  return [...forgedPhase2(), ...forgedPhase6()];
+  const num1 = { tag: 'lit', lit: { tag: 'num', val: { tag: 'exact', num: 1n, den: 1n } } };
+  const forgedDirect = [
+    [
+      'get-field-direct-on-arrow-field-rejected',
+      {
+        adts: [],
+        defs: [],
+        main: {
+          tag: 'get-field-direct',
+          expr: {
+            tag: 'record',
+            fields: [{ name: 'f', expr: { tag: 'lam', params: [], body: num1 } }],
+          },
+          field: 'f',
+        },
+        mainTy: SP.tyArrow([], SP.tyNum),
+      },
+    ],
+    [
+      'get-field-direct-on-top-field-rejected',
+      {
+        adts: [],
+        defs: [],
+        main: {
+          tag: 'get-field-direct',
+          expr: {
+            tag: 'sub',
+            expr: { tag: 'record', fields: [{ name: 'x', expr: num1 }] },
+            ty: SP.tyRecord([{ name: 'x', ty: SP.tyTop }]),
+          },
+          field: 'x',
+        },
+        mainTy: SP.tyTop,
+      },
+    ],
+    [
+      'get-field-direct-on-meth-field-rejected',
+      {
+        adts: [],
+        defs: [],
+        main: {
+          tag: 'get-field-direct',
+          expr: {
+            tag: 'record',
+            fields: [
+              {
+                name: 'm',
+                expr: {
+                  tag: 'meth-val',
+                  selfTy: SP.tyRecord([]),
+                  params: [],
+                  body: num1,
+                },
+              },
+            ],
+          },
+          field: 'm',
+        },
+        mainTy: SP.tyArrow([], SP.tyNum),
+      },
+    ],
+    [
+      'get-field-direct-on-tvar-field-rejected',
+      {
+        adts: [],
+        defs: [],
+        main: {
+          tag: 'ty-lam',
+          body: {
+            tag: 'lam',
+            params: [SP.tyRecord([{ name: 'x', ty: SP.tyVar(0) }])],
+            body: {
+              tag: 'get-field-direct',
+              expr: { tag: 'bvar', idx: 0 },
+              field: 'x',
+            },
+          },
+        },
+        mainTy: SP.tyForall(SP.tyArrow([SP.tyRecord([{ name: 'x', ty: SP.tyVar(0) }])], SP.tyVar(0))),
+      },
+    ],
+  ];
+  return [...forgedPhase2(), ...forgedPhase6(), ...forgedDirect];
 }
 
 module.exports = { accepts, rejects, forged };

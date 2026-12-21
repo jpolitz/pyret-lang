@@ -541,6 +541,9 @@ partial def decodeExpr : SExp → Option Expr
   | .list [.atom "get-field", e, .str k] => do
     let ev ← decodeExpr e
     pure (.getField ev k)
+  | .list [.atom "get-field-direct", e, .str k] => do
+    let ev ← decodeExpr e
+    pure (.getFieldDirect ev k)
   | .list [.atom "row-lit", al, .list fs] => do
     let alloc ← decodeOptAlloc al
     let fields ← mapOpt (fun

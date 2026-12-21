@@ -14,9 +14,11 @@ import {
   deref,
   derefKey,
   iklit,
+  isNonMethFieldTy,
   ityArrow,
   ityOpenRec,
   ityStr,
+  mkRaiseFieldNotFoundIExpr,
   normalizeISchema,
   pickDefaultKeyName,
   pushBindersToZonkStacks,
@@ -362,7 +364,12 @@ export function tryCoercePolyRecordToMono(
   for (const ef of expRec.fields) {
     const sf = srcRec.fields.find((x) => x.name === ef.name);
     if (!sf) return undefined;
-    let fExpr: Expr = { tag: 'get-field', expr: { tag: 'bvar', idx: 0, loc }, field: ef.name, loc };
+    let fExpr: Expr = {
+      tag: isNonMethFieldTy(sf.ty) ? 'get-field-direct' : 'get-field',
+      expr: { tag: 'bvar', idx: 0, loc },
+      field: ef.name,
+      loc,
+    };
     let fTy: Ty = sf.ty;
     if (fTy.tag === 'meth') {
       if (ef.ty.tag === 'meth') return undefined;
@@ -916,7 +923,12 @@ export function zonkExpr(st: InferContext,
           ? rawRec
           : { tag: 'sub', expr: rawRec, ty: targetRec, loc: ie.loc };
         return {
-          expr: { tag: 'get-field', expr: coerced, field: ie.field, loc: ie.loc },
+          expr: {
+            tag: !ie.eraseMeth && isNonMethFieldTy(cResTy) ? 'get-field-direct' : 'get-field',
+            expr: coerced,
+            field: ie.field,
+            loc: ie.loc,
+          },
           ty: cResTy,
         };
       }
@@ -944,7 +956,12 @@ export function zonkExpr(st: InferContext,
         };
       }
       return {
-        expr: { tag: 'get-field', expr: rawRec, field: ie.field, loc: ie.loc },
+        expr: {
+          tag: isNonMethFieldTy(fTy) ? 'get-field-direct' : 'get-field',
+          expr: rawRec,
+          field: ie.field,
+          loc: ie.loc,
+        },
         ty: fTy,
       };
     }
@@ -2016,21 +2033,7 @@ export function zonkExpr(st: InferContext,
         const allCovered = matchingBranches.length === meta.variants.length;
         const elseBr: IExpr | undefined = allCovered
           ? undefined
-          : {
-              tag: 'iraise',
-              expr: {
-                tag: 'iascribe',
-                expr: {
-                  tag: 'ilit',
-                  lit: { tag: 'str', val: `field '${ie.field}' not found` },
-                  ty: tySingStr(colKeyLit(`field '${ie.field}' not found`)),
-                  loc: ie.loc,
-                },
-                targetTy: ityStr,
-                loc: ie.loc,
-              },
-              loc: ie.loc,
-            };
+          : mkRaiseFieldNotFoundIExpr(ie.field, ie.loc);
         return zonkExpr(st, 
           {
             tag: 'icases',

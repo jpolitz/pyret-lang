@@ -600,6 +600,11 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
       lookupField fts k = some t →
       noSurfaceMeth t = true →
       HasType Δ D ST tvars ΓK ΓR Γ (.getField e k) t
+  | t_getFieldDirect {tvars ΓK ΓR Γ e k fts t} :
+      HasType Δ D ST tvars ΓK ΓR Γ e (.record fts) →
+      lookupField fts k = some t →
+      nonMethFieldTy t = true →
+      HasType Δ D ST tvars ΓK ΓR Γ (.getFieldDirect e k) t
   | t_recExtend_rec {tvars ΓK ΓR Γ lateMeths base updates baseFs updTys} :
       distinctStrings lateMeths = true →
       distinctStrings (updates.map Prod.fst) = true →
@@ -1083,6 +1088,25 @@ theorem t_getField_open {Δ : Adts} {D : Defs} {ST : StoreTy}
     .t_subsumption he hfreeRec (.sep_open_to_rec hsepS (.cons hlk (.sep_refl ht_sep) .nil))
   have hlk' : lookupField [(k, t)] k = some t := by simp [lookupField]
   exact .t_getField he' hlk' hnm
+
+theorem t_getFieldDirect_open {Δ : Adts} {D : Defs} {ST : StoreTy}
+    {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
+    {e : Expr} {k : String} {s : Schema} {t : Ty}
+    (hsepS : SepSchema ΓK ΓR s = true)
+    (hfreeT : freeFrom tvars ΓK.length ΓR.length t = true)
+    (he : HasType Δ D ST tvars ΓK ΓR Γ e (.openRec s))
+    (hlk : lookupColKey s.entries (.lit k) = some t)
+    (hnm : nonMethFieldTy t = true) :
+    HasType Δ D ST tvars ΓK ΓR Γ (.getFieldDirect e k) t := by
+  have hkf : SepKeyFields ΓK ΓR s.entries = true := by
+    cases s; simp only [SepSchema, Bool.and_eq_true] at hsepS; exact hsepS.1.1.2
+  have ht_sep : SepTy ΓK ΓR t = true := sepTy_of_lookupColKey hkf hlk
+  have hfreeRec : freeFrom tvars ΓK.length ΓR.length (.record [(k, t)]) = true := by
+    simp [freeFrom, freeFromFields, hfreeT]
+  have he' : HasType Δ D ST tvars ΓK ΓR Γ e (.record [(k, t)]) :=
+    .t_subsumption he hfreeRec (.sep_open_to_rec hsepS (.cons hlk (.sep_refl ht_sep) .nil))
+  have hlk' : lookupField [(k, t)] k = some t := by simp [lookupField]
+  exact .t_getFieldDirect he' hlk' hnm
 
 private theorem mem_snd_of_lookupColKey :
     ∀ {es : List (ColKey × Ty)} {k : ColKey} {t : Ty},
@@ -1911,6 +1935,7 @@ theorem hasType_freeFrom {Δ : Adts} {D : Defs} {ST : StoreTy} :
     (fun _ hget ih hfΓ => freeFrom_of_getElem (ih hfΓ) hget)
     (fun _ _ ih hfΓ => ih hfΓ)
     (fun _ hlk _ ih hfΓ => freeFrom_of_lookupField (ih hfΓ) hlk)
+    (fun _ hlk _ ih hfΓ => freeFrom_of_lookupField (ih hfΓ) hlk)
     (fun _ _ _ _ _ _ ihb ihu hfΓ => freeFromFields_recExtend (ihb hfΓ) (ihu hfΓ))
     (fun _ _ _ _ _ _ _ ihb ihu hfΓ => by
       have hb := ihb hfΓ
@@ -2106,6 +2131,7 @@ theorem hasType_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
   case t_tupleGet => intro _ _ _ _ _ _ _ _ _ hg ih; exact .t_tupleGet ih hg
   case t_record => intro _ _ _ _ _ _ _ hd _ ih; exact .t_record hd ih
   case t_getField => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField ih h1 h2
+  case t_getFieldDirect => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getFieldDirect ih h1 h2
   case t_recExtend_rec => intro _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ ih1 ih2; exact .t_recExtend_rec h1 h2 h3 h4 ih1 ih2
   case t_recExtend_open => intro _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 _ _ ih1 ih2; exact .t_recExtend_open h1 h2 h3 h4 h5 ih1 ih2
   case t_rowLit => intro _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_rowLit h1 h2 ih

@@ -71,6 +71,8 @@ def δ_ty : Prim → (List Ty × Ty)
     ([.str, .top], .nothing)
   | .timeNow =>
     ([], .num)
+  | .raiseFieldNotFound =>
+    ([.str], .bot)
   | .unmodeledHost =>
     ([], .bot)
 
@@ -1964,6 +1966,10 @@ private def recStrBool (f : List (String × Expr) → String → Except DynErr B
 private def hostPrimStep (arity : Nat) (args : List Expr) : Option (Except DynErr Expr) :=
   if args.length == arity && isValList args then some (.error .hostIO) else none
 
+private def raiseFieldNotFoundStep : List Expr → Option (Except DynErr Expr)
+  | [.lit (.str _)] => some (.error .fieldNotFound)
+  | _ => none
+
 private def unmodeledHostPrimStep (arity : Nat) (args : List Expr) : Option (Except DynErr Expr) :=
   if args.length == arity && isValList args then some (.error .unmodeledHost) else none
 
@@ -2086,6 +2092,7 @@ def δ_step (Δ : Adts) (σ : Store) : Prim → List Expr → Option (Except Dyn
   | .printVal | .displayVal | .topOutput | .logCheck => unaryTopNothing
   | .spyVal => strTopNothing
   | .timeNow => hostPrimStep 0
+  | .raiseFieldNotFound => raiseFieldNotFoundStep
   | .unmodeledHost => unmodeledHostPrimStep 0
 
 inductive PrimArgMatch : Expr → Ty → Prop where
@@ -2390,6 +2397,15 @@ private theorem spec_hostPrimStep (argTys : List Ty) (retTy : Ty) :
   refine ⟨.error .hostIO, by simp [hostPrimStep, hlen, hvl], ?_⟩
   intro _ hok; cases hok
 
+private theorem spec_raiseFieldNotFoundStep :
+    PrimStepSpec raiseFieldNotFoundStep [.str] .bot := by
+  intro vs h
+  cases h with | cons h1 hrest =>
+  cases hrest
+  cases h1 with | str _ =>
+  refine ⟨.error .fieldNotFound, rfl, ?_⟩
+  intro _ hok; cases hok
+
 private theorem spec_unmodeledHostPrimStep (argTys : List Ty) (retTy : Ty) :
     PrimStepSpec (unmodeledHostPrimStep argTys.length) argTys retTy := by
   intro vs h
@@ -2517,6 +2533,6 @@ theorem δ_step_typed (Δ : Adts) (σ : Store) (p : Prim) {vs : List Expr}
   · exact spec_strTopNothing hargs
   · exact spec_unaryTopNothing hargs
   · exact spec_unaryTopNothing hargs
-  all_goals (first | exact spec_hostPrimStep _ _ hargs | exact spec_unmodeledHostPrimStep _ _ hargs)
+  all_goals (first | exact spec_hostPrimStep _ _ hargs | exact spec_raiseFieldNotFoundStep hargs | exact spec_unmodeledHostPrimStep _ _ hargs)
 
 end StaticPyret

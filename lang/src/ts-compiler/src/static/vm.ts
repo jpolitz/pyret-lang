@@ -33,6 +33,7 @@ type VmInstr =
   | { readonly op: 'record'; readonly names: readonly string[] }
   | { readonly op: 'rec_extend'; readonly names: readonly string[]; readonly lateMeths: readonly string[]; readonly locSpan: number }
   | { readonly op: 'get_field'; readonly field: string; readonly locSpan: number }
+  | { readonly op: 'get_field_direct'; readonly field: string }
   | { readonly op: 'row_lit'; readonly names: readonly string[] }
   | { readonly op: 'row_op'; readonly kind: 'lit1' | 'get' | 'has' | 'col_count' | 'col_name_n'; readonly locSpan: number }
   | { readonly op: 'table_lit'; readonly cols: readonly string[]; readonly rowCount: number }
@@ -293,6 +294,11 @@ function enterVmFrame(frame: VmFrame): any {
             activeSpan = ins.locSpan;
             if (ins.locSpan >= 0) rt.curLoc = mod.baseLoc + ins.locSpan;
             stack.push(rt.getField(stack.pop(), ins.field));
+            break;
+          }
+          case 'get_field_direct': {
+            const obj = stack.pop();
+            stack.push(obj.dict[ins.field]);
             break;
           }
           case 'row_lit': {
@@ -902,6 +908,10 @@ export function compileVmModuleUnit(
       case 'get-field':
         emitExpr(e.expr, code, false);
         code.push({ op: 'get_field', field: e.field, locSpan: internLocSpan(e.loc) });
+        return;
+      case 'get-field-direct':
+        emitExpr(e.expr, code, false);
+        code.push({ op: 'get_field_direct', field: e.field });
         return;
       case 'row-lit':
         for (const f of e.fields) emitExpr(f.expr, code, false);

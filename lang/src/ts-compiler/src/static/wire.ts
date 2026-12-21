@@ -205,6 +205,8 @@ export function encodeExpr(e: Expr): string {
       return `(rec-extend (${e.lateMeths.map(escapeWireString).join(' ')}) ${encodeExpr(e.base)} (${e.updates.map((f) => `(${escapeWireString(f.name)} ${encodeExpr(f.expr)})`).join(' ')}))`;
     case 'get-field':
       return `(get-field ${encodeExpr(e.expr)} ${escapeWireString(e.field)})`;
+    case 'get-field-direct':
+      return `(get-field-direct ${encodeExpr(e.expr)} ${escapeWireString(e.field)})`;
     case 'row-lit':
       return `(row-lit ${encodeAlloc(e.allocId)} (${e.fields.map((f) => `(${escapeWireString(f.name)} ${encodeExpr(f.expr)})`).join(' ')}))`;
     case 'row-lit1':

@@ -6,6 +6,7 @@ inductive DynErr where
   | equalityFailure
   | indexOutOfBounds
   | fieldNotFound
+  | columnNotFound
   | uninitialized
   | hostIO
   | unmodeledHost
@@ -44,6 +45,7 @@ inductive Prim where
   | hasField
   | printVal | displayVal | spyVal | topOutput | logCheck
   | timeNow
+  | raiseFieldNotFound
   | unmodeledHost
   deriving Repr, DecidableEq, BEq, Inhabited
 
@@ -163,6 +165,7 @@ def Prim.toWireName : Prim → String
   | .topOutput => "top-output"
   | .logCheck => "log-check"
   | .timeNow => "time-now"
+  | .raiseFieldNotFound => "raise-field-not-found"
   | .unmodeledHost => "unmodeled-host"
 
 def Prim.fromWireName? : String → Option Prim
@@ -281,6 +284,7 @@ def Prim.fromWireName? : String → Option Prim
   | "top-output" => some .topOutput
   | "log-check" => some .logCheck
   | "time-now" => some .timeNow
+  | "raise-field-not-found" => some .raiseFieldNotFound
   | "unmodeled-host" => some .unmodeledHost
   | _ => none
 
@@ -290,6 +294,7 @@ def DynErr.toWireName : DynErr → String
   | .equalityFailure => "equality-failure"
   | .indexOutOfBounds => "index-out-of-bounds"
   | .fieldNotFound => "field-not-found"
+  | .columnNotFound => "column-not-found"
   | .uninitialized => "uninitialized"
   | .hostIO => "host-io"
   | .unmodeledHost => "unmodeled-host"

@@ -37,6 +37,7 @@ def checkInputAllocs (Δ : Adts) : Expr → Bool
   | .record none fs => checkInputAllocsFields Δ fs
   | .recExtend _ base updates => checkInputAllocs Δ base && checkInputAllocsFields Δ updates
   | .getField e _ => checkInputAllocs Δ e
+  | .getFieldDirect e _ => checkInputAllocs Δ e
   | .rowLit (some _) _ => false
   | .rowLit none fs => checkInputAllocsFields Δ fs
   | .rowLit1 col val => checkInputAllocs Δ col && checkInputAllocs Δ val
@@ -290,6 +291,22 @@ def synthExpr (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)
         else .error "surface method in open record"
       | none => .error "missing open-record field"
     | _ => .error "get-field on non-record type"
+  | .getFieldDirect e k => do
+    let eTy ← synthExpr Δ D tvars ΓK ΓR Γ e
+    match eTy with
+    | .record fts =>
+      match lookupField fts k with
+      | some t =>
+        if nonMethFieldTy t then .ok t
+        else .error "get-field-direct requires non-method field type"
+      | none => .error "missing record field"
+    | .openRec s =>
+      match lookupColKey s.entries (.lit k) with
+      | some t =>
+        if nonMethFieldTy t then .ok t
+        else .error "get-field-direct requires non-method field type"
+      | none => .error "missing open-record field"
+    | _ => .error "get-field-direct on non-record type"
   | .rowLit _ fs =>
     if distinctStrings (fs.map Prod.fst) then do
       let fts ← synthFieldList Δ D tvars ΓK ΓR Γ fs
@@ -2198,6 +2215,38 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
           have hffk : freeFromKeyFields tvars ΓK.length ΓR.length s.entries = true := by
             cases s; simp [freeFrom, freeFromSchema] at hfE; exact hfE.1
           exact ⟨t_getField_open hsepE (freeFrom_of_lookupColKey hffk hlk) htE hlk hnm,
+            sepTy_of_lookupColKey hkf hlk⟩
+        · cases hrest
+    | _ => cases hrest
+  | tvars, ΓK, ΓR, _, .getFieldDirect e k, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+    unfold synthExpr at h
+    obtain ⟨eTy, he, hrest⟩ := bind_ok_inv h
+    obtain ⟨htE, hsepE⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
+    have hfE := hasType_freeFrom htE hfΓ
+    cases eTy with
+    | record fts =>
+      cases hlk : lookupField fts k with
+      | none => simp [hlk] at hrest
+      | some t =>
+        simp only [hlk] at hrest
+        split at hrest
+        · rename_i hnm
+          cases hrest
+          exact ⟨.t_getFieldDirect htE hlk hnm, sepTy_of_lookupField hsepE hlk⟩
+        · cases hrest
+    | openRec s =>
+      cases hlk : lookupColKey s.entries (.lit k) with
+      | none => simp [hlk] at hrest
+      | some t =>
+        simp only [hlk] at hrest
+        split at hrest
+        · rename_i hnm
+          cases hrest
+          have hkf : SepKeyFields ΓK ΓR s.entries = true := by
+            cases s; simp only [SepTy, SepSchema, Bool.and_eq_true] at hsepE; exact hsepE.1.1.2
+          have hffk : freeFromKeyFields tvars ΓK.length ΓR.length s.entries = true := by
+            cases s; simp [freeFrom, freeFromSchema] at hfE; exact hfE.1
+          exact ⟨t_getFieldDirect_open hsepE (freeFrom_of_lookupColKey hffk hlk) htE hlk hnm,
             sepTy_of_lookupColKey hkf hlk⟩
         · cases hrest
     | _ => cases hrest

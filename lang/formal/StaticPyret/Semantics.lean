@@ -63,6 +63,7 @@ def renameAllExpr (ρT ρK ρR : Nat → Nat) : Expr → Expr
   | .recExtend lm base updates =>
     .recExtend lm (renameAllExpr ρT ρK ρR base) (renameAllExprFields ρT ρK ρR updates)
   | .getField e k => .getField (renameAllExpr ρT ρK ρR e) k
+  | .getFieldDirect e k => .getFieldDirect (renameAllExpr ρT ρK ρR e) k
   | .rowLit alloc fs => .rowLit alloc (renameAllExprFields ρT ρK ρR fs)
   | .rowLit1 col val =>
     .rowLit1 (renameAllExpr ρT ρK ρR col) (renameAllExpr ρT ρK ρR val)
@@ -236,6 +237,7 @@ def substAllExpr (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema
   | .recExtend lm base updates =>
     .recExtend lm (substAllExpr σT σK σR base) (substAllExprFields σT σK σR updates)
   | .getField e k => .getField (substAllExpr σT σK σR e) k
+  | .getFieldDirect e k => .getFieldDirect (substAllExpr σT σK σR e) k
   | .rowLit alloc fs => .rowLit alloc (substAllExprFields σT σK σR fs)
   | .rowLit1 col val =>
     .rowLit1 (substAllExpr σT σK σR col) (substAllExpr σT σK σR val)
@@ -409,6 +411,7 @@ def rename (Δ : Adts) (ρ : Nat → Nat) : Expr → Expr
   | .record alloc fs => .record alloc (renameFields Δ ρ fs)
   | .recExtend lm base updates => .recExtend lm (rename Δ ρ base) (renameFields Δ ρ updates)
   | .getField e k => .getField (rename Δ ρ e) k
+  | .getFieldDirect e k => .getFieldDirect (rename Δ ρ e) k
   | .rowLit alloc fs => .rowLit alloc (renameFields Δ ρ fs)
   | .rowLit1 col val => .rowLit1 (rename Δ ρ col) (rename Δ ρ val)
   | .rowGet row col => .rowGet (rename Δ ρ row) (rename Δ ρ col)
@@ -531,6 +534,7 @@ def subst (Δ : Adts) (σ : Nat → Expr) : Expr → Expr
   | .record alloc fs => .record alloc (substFields Δ σ fs)
   | .recExtend lm base updates => .recExtend lm (subst Δ σ base) (substFields Δ σ updates)
   | .getField e k => .getField (subst Δ σ e) k
+  | .getFieldDirect e k => .getFieldDirect (subst Δ σ e) k
   | .rowLit alloc fs => .rowLit alloc (substFields Δ σ fs)
   | .rowLit1 col val => .rowLit1 (subst Δ σ col) (subst Δ σ val)
   | .rowGet row col => .rowGet (subst Δ σ row) (subst Δ σ col)
@@ -857,7 +861,7 @@ def evalTableCell (cols : List String) (rows : List (List Expr)) (nv : NumVal) (
       match r[j]? with
       | some cell => .ok cell
       | none => .error .indexOutOfBounds
-    | _, none => .error .fieldNotFound
+    | _, none => .error .columnNotFound
     | none, _ => .error .indexOutOfBounds
 
 def evalTableCellIndex (cols : List String) (rows : List (List Expr)) (rnv cnv : NumVal) :
@@ -889,7 +893,7 @@ def evalTableStack (cols1 : List String) (rows1 : List (List Expr))
   if cols1.length != cols2.length then .error .domainError
   else
     match evalTableColIdxs cols2 cols1 with
-    | none => .error .fieldNotFound
+    | none => .error .columnNotFound
     | some perm =>
       match projectRows rows2 perm with
       | none => .error .domainError
@@ -906,7 +910,7 @@ def evalTableHConcat (cols1 : List String) (rows1 : List (List Expr))
 def evalTableReplaceCol (cols : List String) (hintTys : List Ty) (rows : List (List Expr)) (k : String)
     (vCols : List String) (vHints : List Ty) (vRows : List (List Expr)) : Except DynErr (List Ty × List (List Expr)) :=
   match findColIdx cols k with
-  | none => .error .fieldNotFound
+  | none => .error .columnNotFound
   | some j =>
     if vCols.length != 1 then .error .domainError
     else
@@ -919,11 +923,11 @@ def evalTableReplaceCol (cols : List String) (hintTys : List Ty) (rows : List (L
 def evalTableDrop (cols : List String) (hintTys : List Ty) (rows : List (List Expr)) (k : String) :
     Except DynErr (List String × List Ty × List (List Expr)) :=
   match findColIdx cols k with
-  | none => .error .fieldNotFound
+  | none => .error .columnNotFound
   | some j => .ok (dropIdxList j cols, dropIdxList j hintTys, rows.map (dropIdxList j))
 
 def evalTableRename (cols : List String) (kOld kNew : String) : Except DynErr (List String) :=
-  if !(cols.contains kOld) then .error .fieldNotFound
+  if !(cols.contains kOld) then .error .columnNotFound
   else if cols.contains kNew then .error .domainError
   else .ok (renameColNames kOld kNew cols)
 
@@ -935,7 +939,7 @@ def evalTableSelect (cols : List String) (hintTys : List Ty) (rows : List (List 
     if cs.isEmpty || !(distinctStrings cs) then .error .domainError
     else
       match evalTableColIdxs cols cs with
-      | none => .error .fieldNotFound
+      | none => .error .columnNotFound
       | some idxs =>
         match projectRows rows idxs with
         | none => .error .domainError
@@ -1103,10 +1107,17 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
       lookupFieldExpr vfs k = some fv →
       (∀ selfTy ps body, fv ≠ .methVal selfTy ps body) →
       Step Δ D σ alloc (.getField (.record (some id) vfs) k) σ alloc (.step fv)
-  | s_getField_missing {σ alloc id vfs k} :
+  | s_getFieldDirect_step {σ σ' alloc alloc' e e' k} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.getFieldDirect e k) σ' alloc' (.step (.getFieldDirect e' k))
+  | s_getFieldDirect_err {σ σ' alloc alloc' e k err optV} :
+      Step Δ D σ alloc e σ' alloc' (.err err optV) →
+      Step Δ D σ alloc (.getFieldDirect e k) σ' alloc' (.err err optV)
+  | s_getFieldDirect_val {σ alloc id vfs k fv} :
       (∀ p ∈ vfs, isVal p.2 = true) →
-      lookupFieldExpr vfs k = none →
-      Step Δ D σ alloc (.getField (.record (some id) vfs) k) σ alloc (.err .fieldNotFound none)
+      lookupFieldExpr vfs k = some fv →
+      (∀ selfTy ps body, fv ≠ .methVal selfTy ps body) →
+      Step Δ D σ alloc (.getFieldDirect (.record (some id) vfs) k) σ alloc (.step fv)
   | s_rowLit_field_step {σ σ' alloc alloc' optId vfs k e e' rest} :
       (∀ p ∈ vfs, isVal p.2 = true) →
       Step Δ D σ alloc e σ' alloc' (.step e') →
@@ -1157,7 +1168,7 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
   | s_rowGet_missing {σ alloc id vfs k} :
       (∀ p ∈ vfs, isVal p.2 = true) →
       lookupFieldExpr vfs k = none →
-      Step Δ D σ alloc (.rowGet (.rowLit (some id) vfs) (.lit (.str k))) σ alloc (.err .fieldNotFound none)
+      Step Δ D σ alloc (.rowGet (.rowLit (some id) vfs) (.lit (.str k))) σ alloc (.err .columnNotFound none)
   | s_rowHas_row_step {σ σ' alloc alloc' row row' col} :
       Step Δ D σ alloc row σ' alloc' (.step row') →
       Step Δ D σ alloc (.rowHas row col) σ' alloc' (.step (.rowHas row' col))
