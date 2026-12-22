@@ -2146,7 +2146,8 @@ function createCodegenContext(
         }
         case 'alloc-uninit': {
           const slot = allocLocal();
-          push({ tag: 'assign', lhs: slot, rhs: `$rt.allocUninit()` });
+          const arg = e.name !== undefined ? JSON.stringify(e.name) : '';
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.allocUninit(${arg})` });
           return slot;
         }
         case 'deref': {

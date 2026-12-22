@@ -284,7 +284,7 @@ export function inferBlock(st: InferContext,
     readonly name: string;
     readonly isFun: boolean;
     elemTy: ITy;
-    readonly refKind: 'var' | 'forward';
+    readonly refKind: 'forward';
     readonly loc: Loc;
     topDefIdx?: number;
   }
@@ -299,41 +299,6 @@ export function inferBlock(st: InferContext,
     let si = 0;
     while (si < stmts.length) {
       if (!isLetrecGroupMember(stmts[si])) {
-        const single = stmts[si];
-        if (
-          !moduleExports &&
-          (A.isSLet(single) || A.isSVar(single)) &&
-          A.isSBind(single.name) &&
-          !A.isSUnderscore(single.name.id) &&
-          !single.name.shadows
-        ) {
-          const nm = single.name.id.toname();
-          const sv = scope.values.get(nm);
-          if (
-            lookupLocal(nm, ctx) === undefined &&
-            (sv === undefined || (sv.kind === 'val' && sv.builtinName !== undefined))
-          ) {
-            const selfFree = new Set<string>();
-            const selfTargets = new Set<string>([nm]);
-            const emptySh = new Set<string>();
-            collectFreeTargetRefsInBind(single.name, selfTargets, emptySh, selfFree);
-            collectFreeTargetRefsInExpr(single.value, selfTargets, emptySh, selfFree);
-            if (selfFree.has(nm)) {
-              const plan: ForwardSlotPlan = {
-                stmtIdx: si,
-                segStart: si,
-                name: nm,
-                isFun: false,
-                elemTy: freshUVar(st, level),
-                refKind: A.isSVar(single) ? 'var' : 'forward',
-                loc: single.l,
-              };
-              forwardByStmtIdx.set(si, plan);
-              forwardPlansBySegStart.set(si, [plan]);
-              stmtToSegStart.set(si, si);
-            }
-          }
-        }
         si++;
         continue;
       }
@@ -470,7 +435,7 @@ export function inferBlock(st: InferContext,
           const tlId = addValSlot(st, 
             fwd.name,
             ityRef(fwd.elemTy),
-            { tag: 'ialloc_uninit', elemTy: fwd.elemTy, loc: fwd.loc },
+            { tag: 'ialloc_uninit', elemTy: fwd.elemTy, name: fwd.name, loc: fwd.loc },
             fwd.loc
           );
           fwd.topDefIdx = tlId;
@@ -505,7 +470,7 @@ export function inferBlock(st: InferContext,
         wrappedIr = {
           tag: 'ilet',
           ty: ityRef(fwd.elemTy),
-          val: { tag: 'ialloc_uninit', elemTy: fwd.elemTy, loc: fwd.loc },
+          val: { tag: 'ialloc_uninit', elemTy: fwd.elemTy, name: fwd.name, loc: fwd.loc },
           body: wrappedIr,
           loc: fwd.loc,
         };
@@ -1360,9 +1325,8 @@ export function inferBlock(st: InferContext,
         throw new StaticCompileError('well-formed', 'Mutable var binding cannot be a tuple pattern', stmt.name.l);
       }
       const nm = A.isSUnderscore(stmt.name.id) ? null : stmt.name.id.toname();
-      const fwdPlan = forwardByStmtIdx.get(idx);
       let hasAnn = !A.isABlank(stmt.name.ann);
-      let elemTy = hasAnn ? resolveAnn(st, stmt.name.ann, curScope, level, curCtx, false, true) : (fwdPlan ? fwdPlan.elemTy : freshUVar(st, level));
+      let elemTy = hasAnn ? resolveAnn(st, stmt.name.ann, curScope, level, curCtx, false, true) : freshUVar(st, level);
       if (nm !== null) {
         const contract = pendingContracts.get(nm);
         if (contract !== undefined) {
@@ -1378,10 +1342,6 @@ export function inferBlock(st: InferContext,
           }
         }
       }
-      if (fwdPlan !== undefined) {
-        unify(st, fwdPlan.elemTy, elemTy, stmt.l);
-        elemTy = fwdPlan.elemTy;
-      }
       const { iexpr: initIr, ty: initTy } = inferExpr(st, 
         stmt.value,
         curCtx,
@@ -1396,22 +1356,6 @@ export function inferBlock(st: InferContext,
         withDiagContext(st, `for '${nm}'`, () => constrainSub(st, initTy, elemTy, stmt.l));
       } else {
         constrainSub(st, initTy, elemTy, stmt.l);
-      }
-
-      if (fwdPlan !== undefined) {
-        const slotHit = lookupLocal(fwdPlan.name, curCtx)!;
-        const setIr: IExpr = {
-          tag: 'iset_ref',
-          ref: { tag: 'ibvar', idx: slotHit.idx, ty: ityRef(elemTy), loc: stmt.l },
-          elemTy,
-          val: initIr,
-          loc: stmt.l,
-        };
-        const { iexpr: restIr, ty: restTy } = step(idx + 1, curCtx, curScope);
-        return {
-          iexpr: { tag: 'iseq', first: setIr, second: restIr, loc: stmt.l },
-          ty: restTy,
-        };
       }
 
       if (isTopLevel && moduleExports && curCtx.length === 0 && nm !== null) {
@@ -1575,51 +1519,6 @@ export function inferBlock(st: InferContext,
         throw new StaticCompileError('well-formed', 'Block cannot end with a let binding', stmt.l);
       }
       if (A.isSBind(stmt.name)) {
-        const fwdPlan = forwardByStmtIdx.get(idx);
-        if (fwdPlan !== undefined) {
-          const nm = fwdPlan.name;
-          let boundTy = A.isABlank(stmt.name.ann)
-            ? fwdPlan.elemTy
-            : resolveAnn(st, stmt.name.ann, curScope, level, curCtx, false, true);
-          let explicitBinders: IPolyBinder[] = [];
-          const contract = pendingContracts.get(nm);
-          if (contract !== undefined) {
-            pendingContracts.delete(nm);
-            explicitBinders = contract.binders;
-            if (A.isABlank(stmt.name.ann)) {
-              boundTy = contract.ty;
-            } else {
-              unify(st, boundTy, contract.ty, stmt.l);
-            }
-          }
-          const slotElemTy = wrapPolyBindersITy(explicitBinders, boundTy);
-          unify(st, fwdPlan.elemTy, slotElemTy, stmt.l);
-          const { iexpr: rawValIr, ty: valTy } = inferExpr(st, 
-            stmt.value,
-            curCtx,
-            curScope,
-            level + 1,
-            hasActiveUVar(boundTy) ? undefined : boundTy
-          );
-          withDiagContext(st, `for '${nm}'`, () => constrainSub(st, valTy, boundTy, stmt.l));
-          if (explicitBinders.length > 0 && !isPolySafeIExpr(rawValIr)) {
-            throw new StaticCompileError('well-formed', 'Polymorphic let binding must be a syntactic value', stmt.l);
-          }
-          const valIr = wrapIPolyLams(explicitBinders, rawValIr, stmt.l);
-          const slotHit = lookupLocal(fwdPlan.name, curCtx)!;
-          const setIr: IExpr = {
-            tag: 'iset_ref',
-            ref: { tag: 'ibvar', idx: slotHit.idx, ty: ityRef(slotElemTy), loc: stmt.l },
-            elemTy: slotElemTy,
-            val: valIr,
-            loc: stmt.l,
-          };
-          const { iexpr: restIr, ty: restTy } = step(idx + 1, curCtx, curScope);
-          return {
-            iexpr: { tag: 'iseq', first: setIr, second: restIr, loc: stmt.l },
-            ty: restTy,
-          };
-        }
         const nm = A.isSUnderscore(stmt.name.id) ? null : stmt.name.id.toname();
         const rhsLevel = level + 1;
         let boundTy = resolveAnn(st, stmt.name.ann, curScope, rhsLevel, curCtx, true, true);

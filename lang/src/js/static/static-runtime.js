@@ -70,10 +70,11 @@
     );
   }
 
-  function SRef(id, hasVal, val) {
+  function SRef(id, hasVal, val, uninitName) {
     this.$id = id;
     this.hasVal = hasVal;
     this.val = val;
+    this.uninitName = uninitName || null;
   }
   SRef.prototype.$ref = true;
 
@@ -841,9 +842,9 @@
       return cell;
     }
 
-    function allocUninit() {
+    function allocUninit(uninitName) {
       const id = nextStoreId++;
-      const cell = new SRef(id, false, undefined);
+      const cell = new SRef(id, false, undefined, uninitName);
       if (id < 128) {
         storeCells.push(cell);
       }
@@ -855,7 +856,12 @@
         throw new StaticPyretError('domain-error', 'deref: expected a Ref');
       }
       if (!r.hasVal) {
-        throw new StaticPyretError('uninitialized', 'Attempted to read an uninitialized binding');
+        throw new StaticPyretError(
+          'uninitialized',
+          r.uninitName
+            ? 'Uninitialized identifier: ' + r.uninitName
+            : 'Attempted to read an uninitialized binding'
+        );
       }
       return r.val;
     }
@@ -866,6 +872,7 @@
       }
       r.hasVal = true;
       r.val = val;
+      r.uninitName = null;
       return NOTHING;
     }
 

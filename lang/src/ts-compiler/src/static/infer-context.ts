@@ -359,7 +359,7 @@ export function lookupLocal(
   scheme: PolyScheme;
   recSelfSig?: { binders: IPolyBinder[]; bodyTy: ITy };
   ctorOrigin?: { readonly modName: string; readonly exportName: string };
-  refKind?: 'var' | 'forward' | 'letrec-uninit';
+  refKind?: 'var' | 'forward';
 } | undefined {
   for (let i = 0; i < ctx.length; i++) {
     if (!ctx[i].shadowedInFrame && ctx[i].name === name) {

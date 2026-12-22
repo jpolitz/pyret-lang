@@ -2065,7 +2065,7 @@ export function zonkExpr(st: InferContext,
         throw new StaticTypeError('Bare method values cannot be stored in uninitialized refs', ie.loc ?? dummyLoc);
       }
       return {
-        expr: { tag: 'alloc-uninit', ty: cElem, loc: ie.loc },
+        expr: { tag: 'alloc-uninit', ty: cElem, ...(ie.name !== undefined ? { name: ie.name } : {}), loc: ie.loc },
         ty: tyRef(cElem),
       };
     }

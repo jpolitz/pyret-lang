@@ -1485,7 +1485,11 @@ class RelEncoder {
           init: this.encodeExpr(e.init, ownUri, usedExtDefs),
         });
       case 'alloc-uninit':
-        return withLoc({ tag: 'alloc-uninit', ty: this.encodeCoreTy(e.ty) });
+        return withLoc({
+          tag: 'alloc-uninit',
+          ty: this.encodeCoreTy(e.ty),
+          ...(e.name !== undefined ? { name: e.name } : {}),
+        });
       case 'deref':
         return withLoc({ tag: 'deref', refExpr: this.encodeExpr(e.refExpr, ownUri, usedExtDefs) });
       case 'set-ref':
@@ -2365,7 +2369,11 @@ class RelDecoder {
           init: this.decodeExpr(re.init, targetUri),
         });
       case 'alloc-uninit':
-        return withLoc({ tag: 'alloc-uninit' as const, ty: this.decodeCoreTy(re.ty) });
+        return withLoc({
+          tag: 'alloc-uninit' as const,
+          ty: this.decodeCoreTy(re.ty),
+          ...(typeof re.name === 'string' ? { name: re.name } : {}),
+        });
       case 'deref':
         return withLoc({ tag: 'deref' as const, refExpr: this.decodeExpr(re.refExpr, targetUri) });
       case 'set-ref':

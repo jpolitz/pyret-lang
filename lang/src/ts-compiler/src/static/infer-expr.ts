@@ -1396,64 +1396,6 @@ export function inferExpr(st: InferContext,
         const elemTy = locHit.scheme.bodyTy;
         const refBvar: IExpr = { tag: 'ibvar', idx: locHit.idx, ty: ityRef(elemTy), loc: expr.l };
         const rawDeref: IExpr = { tag: 'ideref', ref: refBvar, elemTy, loc: expr.l };
-        if (locHit.refKind === 'letrec-uninit') {
-          const errMod = st.compiledTroveModules.get('error') ?? compileTroveModule(st, 'error', expr.l);
-          const uninitCtor = errMod.values.get('uninitialized-id');
-          const raiseRtRef = errMod.values.get('raise-runtime-error');
-          if (uninitCtor && raiseRtRef) {
-            const { iexpr: ctorFn, ty: ctorFnTy } = inferGlobalRefExpr(st, uninitCtor, level, expr.l);
-            const { iexpr: raiseRtFn, ty: raiseRtFnTy } = inferGlobalRefExpr(st, raiseRtRef, level, expr.l);
-            const dCtor = deref(ctorFnTy) as Extract<ITy, { tag: 'arrow' }>;
-            const dRaiseRt = deref(raiseRtFnTy) as Extract<ITy, { tag: 'arrow' }>;
-            const bTag: IExpr = { tag: 'ibvar', idx: 0, ty: ityStr, loc: expr.l };
-            const bPayload: IExpr = { tag: 'ibvar', idx: 1, ty: ityTop, loc: expr.l };
-            const uninitVal: IExpr = {
-              tag: 'iapp',
-              fn: shiftIExprBvars(st, ctorFn, 2, 0),
-              fnParamTys: dCtor.params,
-              fnRetTy: dCtor.ret,
-              args: [
-                { tag: 'iascribe', expr: { tag: 'ilit', lit: { tag: 'bool', val: false }, ty: tyBool, loc: expr.l }, targetTy: ityTop, loc: expr.l },
-                mkStrLitAsStr(name, expr.l),
-              ],
-              loc: expr.l,
-            };
-            const callRaiseRt: IExpr = {
-              tag: 'iapp',
-              fn: shiftIExprBvars(st, raiseRtFn, 2, 0),
-              fnParamTys: dRaiseRt.params,
-              fnRetTy: dRaiseRt.ret,
-              args: [uninitVal],
-              loc: expr.l,
-            };
-            const isUninit: IExpr = {
-              tag: 'iprim',
-              prim: 'str-equal',
-              paramTys: [tyStr, tyStr],
-              retTy: tyBool,
-              args: [bTag, mkStrLitAsStr('uninitialized', expr.l)],
-              loc: expr.l,
-            };
-            const hBody: IExpr = {
-              tag: 'iif',
-              cond: isUninit,
-              thenBranch: callRaiseRt,
-              elseBranch: { tag: 'iraise', expr: bPayload, loc: expr.l },
-              joinTy: elemTy,
-              loc: expr.l,
-            };
-            return {
-              iexpr: {
-                tag: 'itry_catch',
-                body: rawDeref,
-                handler: { tag: 'ilam', params: [ityStr, ityTop], body: hBody, retTy: elemTy, loc: expr.l },
-                resTy: elemTy,
-                loc: expr.l,
-              },
-              ty: elemTy,
-            };
-          }
-        }
         return {
           iexpr: rawDeref,
           ty: elemTy,
@@ -5221,9 +5163,6 @@ export function inferExpr(st: InferContext,
     }
     const allLams = expr.binds.every((b) => A.isSLam(unwrapParens(b.value)));
     if (!allLams) {
-      if (st.contextName === 'empty-context') {
-        throw new StaticCompileError('well-formed', 'letrec bindings in empty-context must be lambda expressions', expr.l);
-      }
       const seenValNames = new Set<string>();
       const valSpecs: { nm: string | null; elemTy: ITy; valueAst: A.Expr; loc: Loc }[] = [];
       const recValEntries: LocalEntry[] = [];
@@ -5245,7 +5184,7 @@ export function inferExpr(st: InferContext,
         recValEntries.push({
           name: nm,
           scheme: { binders: [], bodyTy: elemTy },
-          refKind: 'letrec-uninit',
+          refKind: 'forward',
           shadowedInFrame: false,
         });
       }
@@ -5275,7 +5214,12 @@ export function inferExpr(st: InferContext,
         seqChain = {
           tag: 'ilet',
           ty: ityRef(vs.elemTy),
-          val: { tag: 'ialloc_uninit', elemTy: vs.elemTy, loc: vs.loc },
+          val: {
+            tag: 'ialloc_uninit',
+            elemTy: vs.elemTy,
+            ...(vs.nm !== null ? { name: vs.nm } : {}),
+            loc: vs.loc,
+          },
           body: seqChain,
           loc: vs.loc,
         };

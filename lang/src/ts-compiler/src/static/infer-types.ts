@@ -1552,7 +1552,7 @@ export type IExpr =
   | { readonly tag: 'itable_select'; readonly tbl: IExpr; readonly tblTy: ITy; readonly cols: readonly IExpr[]; readonly colTys: readonly ITy[]; readonly resTy: ITy; readonly loc?: Loc }
   | { readonly tag: 'itable_helper'; readonly op: ITableHelperOp; readonly resTy: ITy; readonly loc?: Loc }
   | { readonly tag: 'ialloc_ref'; readonly elemTy: ITy; readonly init: IExpr; readonly loc?: Loc }
-  | { readonly tag: 'ialloc_uninit'; readonly elemTy: ITy; readonly loc?: Loc }
+  | { readonly tag: 'ialloc_uninit'; readonly elemTy: ITy; readonly name?: string; readonly loc?: Loc }
   | { readonly tag: 'ideref'; readonly ref: IExpr; readonly elemTy: ITy; readonly loc?: Loc }
   | { readonly tag: 'iset_ref'; readonly ref: IExpr; readonly elemTy: ITy; readonly val: IExpr; readonly loc?: Loc }
   | { readonly tag: 'iraw_array_lit'; readonly elemTy: ITy; readonly elems: readonly IExpr[]; readonly loc?: Loc }
@@ -1638,7 +1638,7 @@ export interface LocalEntry {
   readonly scheme: PolyScheme;
   readonly recSelfSig?: { binders: IPolyBinder[]; bodyTy: ITy };
   readonly ctorOrigin?: { readonly modName: string; readonly exportName: string };
-  readonly refKind?: 'var' | 'forward' | 'letrec-uninit';
+  readonly refKind?: 'var' | 'forward';
   shadowedInFrame: boolean;
 }
 

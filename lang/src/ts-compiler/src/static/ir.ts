@@ -251,7 +251,7 @@ export type Expr =
   | { readonly tag: 'table-select'; readonly tbl: Expr; readonly cols: readonly Expr[]; readonly loc?: Loc }
   | { readonly tag: 'ref-val'; readonly locIdx: number; readonly loc?: Loc }
   | { readonly tag: 'alloc-ref'; readonly ty: Ty; readonly init: Expr; readonly loc?: Loc }
-  | { readonly tag: 'alloc-uninit'; readonly ty: Ty; readonly loc?: Loc }
+  | { readonly tag: 'alloc-uninit'; readonly ty: Ty; readonly name?: string; readonly loc?: Loc }
   | { readonly tag: 'deref'; readonly refExpr: Expr; readonly loc?: Loc }
   | { readonly tag: 'set-ref'; readonly refExpr: Expr; readonly val: Expr; readonly loc?: Loc }
   | { readonly tag: 'arr-val'; readonly locIdx: number; readonly loc?: Loc }

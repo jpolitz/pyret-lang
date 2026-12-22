@@ -59,7 +59,7 @@ type VmInstr =
         | 'rename';
       readonly locSpan: number;
     }
-  | { readonly op: 'ref_op'; readonly kind: 'ref_val' | 'alloc_ref' | 'alloc_uninit' | 'deref' | 'set_ref'; readonly locIdx: number; readonly locSpan: number }
+  | { readonly op: 'ref_op'; readonly kind: 'ref_val' | 'alloc_ref' | 'alloc_uninit' | 'deref' | 'set_ref'; readonly locIdx: number; readonly locSpan: number; readonly name?: string }
   | { readonly op: 'arr_op'; readonly kind: 'arr_val' | 'lit' | 'of' | 'get' | 'set' | 'len'; readonly arg: number; readonly locSpan: number }
   | { readonly op: 'adt_ctor'; readonly adtRef: AdtRef; readonly varIdx: number; readonly arity: number; readonly isSingleton: boolean }
   | { readonly op: 'is_adt'; readonly adtRef: AdtRef }
@@ -458,7 +458,7 @@ function enterVmFrame(frame: VmFrame): any {
                 stack.push(rt.allocRef(stack.pop()));
                 break;
               case 'alloc_uninit':
-                stack.push(rt.allocUninit());
+                stack.push(rt.allocUninit(ins.name));
                 break;
               case 'deref':
                 stack.push(rt.deref(stack.pop()));
@@ -1050,7 +1050,13 @@ export function compileVmModuleUnit(
         code.push({ op: 'ref_op', kind: 'alloc_ref', locIdx: 0, locSpan: -1 });
         return;
       case 'alloc-uninit':
-        code.push({ op: 'ref_op', kind: 'alloc_uninit', locIdx: 0, locSpan: -1 });
+        code.push({
+          op: 'ref_op',
+          kind: 'alloc_uninit',
+          locIdx: 0,
+          locSpan: -1,
+          ...(e.name !== undefined ? { name: e.name } : {}),
+        });
         return;
       case 'deref':
         emitExpr(e.refExpr, code, false);
