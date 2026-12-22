@@ -790,6 +790,14 @@ export function isDeferredLamArg(arg: A.Expr): boolean {
   return u.args.some((b) => A.isSBind(b) && A.isABlank(b.ann));
 }
 
+function isKeyStageParamTy(t: ITy): boolean {
+  const dt = deref(t);
+  if (dt.tag === 'sing_str') return true;
+  if (dt.tag === 'tuple') return dt.elems.some(isKeyStageParamTy);
+  if (dt.tag === 'record') return dt.fields.some((f) => isKeyStageParamTy(f.ty));
+  return false;
+}
+
 export function inferCallArgsWithDeferredLams(st: InferContext, 
   args: readonly A.Expr[],
   paramTys: readonly ITy[],
@@ -806,7 +814,7 @@ export function inferCallArgsWithDeferredLams(st: InferContext,
   for (let i = 0; i < args.length; i++) {
     if (isDeferredLamArg(args[i])) {
       deferred.push(i);
-    } else if (deref(paramTys[i]).tag === 'sing_str') {
+    } else if (isKeyStageParamTy(paramTys[i])) {
       keyStage.push(i);
     } else {
       midStage.push(i);
@@ -982,7 +990,7 @@ export function tryInferStaticTableFromColumn(st: InferContext,
   level: number
 ): { iexpr: IExpr; ty: ITy } | undefined {
   if (args.length !== 2) return undefined;
-  const { ir: colIr, ty: colTy } = inferColKeyArg(st, args[0], ctx, scope, level);
+  const { ir: colIr, ty: colTy } = inferColKeyArg(st, args[0], ctx, scope, level, true);
   const listAdtId = ensureListAdtId(st, loc);
   const valTy = freshUVar(st, level);
   const expLstTy = makeAdtITy(st, listAdtId, [valTy]);
@@ -4676,7 +4684,7 @@ export function inferExpr(st: InferContext,
         }
       }
       if (allTuples) {
-        const colSpecs = pairs.map((p) => inferColKeyArg(st, p.colAst, ctx, scope, level));
+        const colSpecs = pairs.map((p) => inferColKeyArg(st, p.colAst, ctx, scope, level, true));
         if (colSpecs.every((cs) => cs.ty.tag === 'sing_str')) {
           const listAdtId = ensureListAdtId(st, expr.l);
           const m = pairs.length;

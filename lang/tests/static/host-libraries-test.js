@@ -346,6 +346,7 @@ async function runImageTextSheetsDcicAndReactorTests() {
   const textRasterSrc = [
     'use static essentials2024',
     'include either',
+    'include image-structs',
     't1 = text("WWW", 36, tan)',
     't2 = text("iii", 36, tan)',
     'tf1 = text-font("Pyret", 28, black, "Helvetica", ff-modern, fs-normal, fw-normal, false)',
@@ -402,7 +403,6 @@ async function runImageTextSheetsDcicAndReactorTests() {
     '  pets.row-n(2)["weight-opt"] is none',
     '  zips.row-n(0)["zip"] is "02912"',
     '  zips.row-n(1)["qty"] is 8',
-    '  is-Color(tan) is true',
     '  num-round(E) is 3',
     'end',
   ].join('\n');
@@ -425,6 +425,27 @@ async function runImageTextSheetsDcicAndReactorTests() {
   );
   assert.equal(sdRes.outcome.status, 'val');
   assert.equal(sdRes.checkResults.failed, 0, sdRes.checkResults.message);
+
+  for (const ctxName of ['dcic2024', 'essentials2024']) {
+    const noColorShadowSrc = [
+      `use static context ${ctxName}`,
+      'fun my-circle(color):',
+      '  circle(20, "solid", color)',
+      'end',
+      'fun palette(snow, pink, red, e):',
+      '  [list: snow, pink, red, e]',
+      'end',
+      'check:',
+      '  image-width(my-circle("red")) is 40',
+      '  palette(1, 2, 3, 4).length() is 4',
+      'end',
+    ].join('\n');
+    const ncComp = SP.compileStatic(noColorShadowSrc, { uri: `no-color-shadow-${ctxName}.arr` });
+    assert.equal(SP.checkProgramWasm(ncComp.ir).ok, true);
+    const ncRes = await SP.evalStaticProgramAsync(ncComp.ir, undefined, ncComp.js);
+    assert.equal(ncRes.outcome.status, 'val');
+    assert.equal(ncRes.checkResults.failed, 0, ncRes.checkResults.message);
+  }
 
   assert.throws(
     () =>

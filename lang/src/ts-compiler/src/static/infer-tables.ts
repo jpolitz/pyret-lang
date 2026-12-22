@@ -7,6 +7,7 @@ import {
   freshRUVar,
   freshUVar,
   getLoadedTroveWithDep,
+  lookupLocal,
   makeAdtITy,
 } from './infer-context';
 import { inferCallArgsWithDeferredLams, inferExpr, isTroveExportedCtor } from './infer-expr';
@@ -71,6 +72,7 @@ import {
   joinInferTypes,
   requireKeyApart,
   requireKeyApartFromSchema,
+  unify,
   unwrapMuExpr,
 } from './infer-unify';
 import {
@@ -333,7 +335,8 @@ export function inferColKeyArg(st: InferContext,
   argAst: A.Expr,
   ctx: readonly LocalEntry[],
   scope: ScopeEnv,
-  level: number
+  level: number,
+  preferKeyVar: boolean = false
 ): { ir: IExpr; ty: ITy } {
   const unw = unwrapParens(argAst);
   if (A.isSStr(unw)) {
@@ -342,7 +345,28 @@ export function inferColKeyArg(st: InferContext,
       ty: itySingStr(iklit(unw.s)),
     };
   }
+  const isMutLocal =
+    A.isSId(unw) &&
+    !A.isSUnderscore(unw.id) &&
+    lookupLocal(unw.id.toname(), ctx)?.refKind === 'var';
   const { iexpr, ty } = inferExpr(st, argAst, ctx, scope, level);
+  const dt0 = deref(ty);
+  if (
+    preferKeyVar &&
+    !isMutLocal &&
+    dt0.tag === 'uvar' &&
+    dt0.generalizedParamId === undefined &&
+    dt0.deferredDotFields === undefined &&
+    dt0.deferredExtends === undefined &&
+    dt0.upperBounds.every((ub) => {
+      const dub = deref(ub);
+      return dub.tag === 'top' || dub.tag === 'str' || dub.tag === 'sing_str';
+    })
+  ) {
+    const kv = freshKUVar(st, dt0.level);
+    unify(st, dt0, itySingStr(kv), argAst.l);
+    return { ir: iexpr, ty: deref(dt0) };
+  }
   constrainSub(st, ty, ityStr, argAst.l);
   const dt = deref(ty);
   if (dt.tag === 'sing_str') {
@@ -530,7 +554,9 @@ export function inferRowLookup(st: InferContext,
       ty: ityBot,
     };
   }
-  const { ir: colIr, ty: colTy } = inferColKeyArg(st, keyAst, ctx, scope, level);
+  const ns0 = normalizeISchema(rowTy.schema);
+  const canPromoteKey = ns0.tail.tag === 'ruvar' && ns0.tail.generalizedParamId === undefined;
+  const { ir: colIr, ty: colTy } = inferColKeyArg(st, keyAst, ctx, scope, level, canPromoteKey);
   const ns = normalizeISchema(rowTy.schema);
   if (colTy.tag === 'sing_str') {
     const hit = lookupISchemaEntry(ns, colTy.key);
@@ -922,7 +948,9 @@ export function inferTableColLookupSpec(st: InferContext,
   methodName: string,
   allowSlushApart: boolean = false
 ): { colIr: IExpr; colTy: ITy; cellTy: ITy; isSlushFallback: boolean } {
-  const { ir: colIr, ty: colTy } = inferColKeyArg(st, colAst, ctx, scope, level);
+  const ns0 = normalizeISchema(tblSchema);
+  const canPromoteKey = ns0.tail.tag === 'ruvar' && ns0.tail.generalizedParamId === undefined;
+  const { ir: colIr, ty: colTy } = inferColKeyArg(st, colAst, ctx, scope, level, canPromoteKey);
   return resolveTableColLookupFromKey(st, loc, tblSchema, colIr, colTy, methodName, allowSlushApart);
 }
 
@@ -1383,7 +1411,14 @@ export function inferTableMethodAccess(st: InferContext,
       throw new StaticTypeError(`Table.rename-column expects 2 arguments, got ${callArgs.length}`, loc);
     }
     const oldSpec = inferTableColLookupSpec(st, loc, ns, callArgs[0], ctx, scope, level, 'Table.rename-column');
-    const { ir: newColIr, ty: newColTy } = inferColKeyArg(st, callArgs[1], ctx, scope, level);
+    const { ir: newColIr, ty: newColTy } = inferColKeyArg(
+      st,
+      callArgs[1],
+      ctx,
+      scope,
+      level,
+      normalizeISchema(tblTy.schema).tail.tag !== 'slush'
+    );
     const nsAfter = normalizeISchema(tblTy.schema);
     if (!oldSpec.isSlushFallback && oldSpec.colTy.tag === 'sing_str' && newColTy.tag === 'sing_str') {
       const oldK = derefKey(oldSpec.colTy.key);
@@ -1449,7 +1484,8 @@ export function inferTableMethodAccess(st: InferContext,
       if (argUnw.values.length === 0) {
         throw new StaticTypeError('Table.select-columns requires at least 1 column', loc, 'empty-select');
       }
-      const colResults = argUnw.values.map((vAst) => inferColKeyArg(st, vAst, ctx, scope, level));
+      const canPromoteSelKey = ns.tail.tag === 'ruvar' && ns.tail.generalizedParamId === undefined;
+      const colResults = argUnw.values.map((vAst) => inferColKeyArg(st, vAst, ctx, scope, level, canPromoteSelKey));
       if (colResults.every((cr) => cr.ty.tag === 'sing_str')) {
         const specs = colResults.map((cr, idx) =>
           resolveTableColLookupFromKey(st, argUnw.values[idx].l, tblTy.schema, cr.ir, cr.ty, 'Table.select-columns')
@@ -1676,7 +1712,7 @@ export function inferTableMethodAccess(st: InferContext,
     if (callArgs.length !== 2) {
       throw new StaticTypeError(`Table.build-column expects 2 arguments, got ${callArgs.length}`, loc);
     }
-    const { ir: colIr, ty: colTy } = inferColKeyArg(st, callArgs[0], ctx, scope, level);
+    const { ir: colIr, ty: colTy } = inferColKeyArg(st, callArgs[0], ctx, scope, level, ns.tail.tag !== 'slush');
     const rowTy = ityRow({ entries: ns.entries, tail: ns.tail, ordered: false });
     const valTy = freshUVar(st, level);
     const fnExpected = ityArrow([rowTy], valTy);
@@ -1841,7 +1877,7 @@ export function inferTableMethodAccess(st: InferContext,
       throw new StaticTypeError(`Table.add-column expects 2 arguments, got ${callArgs.length}`, loc);
     }
     const listAdtId = ensureListAdtId(st, loc);
-    const { ir: colIr, ty: colTy } = inferColKeyArg(st, callArgs[0], ctx, scope, level);
+    const { ir: colIr, ty: colTy } = inferColKeyArg(st, callArgs[0], ctx, scope, level, ns.tail.tag !== 'slush');
     const valTy = freshUVar(st, level);
     const expectedLstTy = makeAdtITy(st, listAdtId, [valTy]);
     const { iexpr: lstIr, ty: lstTy } = inferExpr(st, callArgs[1], ctx, scope, level, expectedLstTy);

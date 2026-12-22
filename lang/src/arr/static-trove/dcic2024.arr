@@ -1,9 +1,8 @@
 use static empty-context
 
-provide from _Ess: * hiding (E), type *, data *, module * end
+provide from _Ess: *, type *, data *, module * end
 provide from _Tbls: *, type *, data * end
 provide from _Ch: *, type *, data * end
-provide from _Consts: * hiding (PI, E), type *, data * end
 provide:
   *,
   type *,
@@ -17,11 +16,10 @@ import constants as _Consts
 include from _Ess: *, type *, data * end
 include from _Tbls: *, type *, data * end
 include from _Ch: *, type *, data * end
-include from _Consts: * hiding (PI, E), type *, data * end
 import statistics as S
 import sets as ST
 
-shadow E :: Number = ~2.718281828459045
+E :: Number = _Consts.E
 
 fun get-row<R>(t :: Table<{ | R }>, shadow index :: Number) -> Row<{ | R }>:
   t.row-n(index)
