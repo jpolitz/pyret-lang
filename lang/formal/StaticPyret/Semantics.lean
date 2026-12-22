@@ -1005,15 +1005,13 @@ def evalEqStepCore (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) (sId rId mI
       let mkDoneUnknown (reason : String) : Except DynErr (Store × Nat × Expr) :=
         let res := Expr.adtCtor rId 2 [] (some alloc) [.lit (.str reason), v1, v2]
         .ok (σ, alloc + 2, .adtCtor sId 0 [] (some (alloc + 1)) [res])
-      let mkChildren (ck id1 id2 : Int) (pairs : List (Expr × Expr)) : Except DynErr (Store × Nat × Expr) :=
+      let mkChildren (trackCycle : Bool) (pairs : List (Expr × Expr)) : Except DynErr (Store × Nat × Expr) :=
         let (postUnk, lefts, rights) := sanitizeChildPairs pairs
         let locL := σ.length
         let locR := σ.length + 1
         let σ' := σ ++ [.arrCell .top lefts, .arrCell .top rights]
         .ok (σ', alloc + 1, .adtCtor sId 1 [] (some alloc)
-          [ .lit (.num (mkExact ck 1))
-          , .lit (.num (mkExact id1 1))
-          , .lit (.num (mkExact id2 1))
+          [ .lit (.bool trackCycle)
           , .lit (.str postUnk)
           , .arrVal locL
           , .arrVal locR ])
@@ -1053,7 +1051,7 @@ def evalEqStepCore (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) (sId rId mI
                 | some (.refCell _ none), _ => some (.error .uninitialized)
                 | _, some (.refCell _ none) => some (.error .uninitialized)
                 | some (.refCell _ (some a1)), some (.refCell _ (some a2)) =>
-                  some (mkChildren 1 (Int.ofNat l1) (Int.ofNat l2) [(a1, a2)])
+                  some (mkChildren true [(a1, a2)])
                 | _, _ => some (mkDoneNotEqual "")
             | .arrVal l1, .arrVal l2 =>
               if !isNow then
@@ -1064,35 +1062,34 @@ def evalEqStepCore (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) (sId rId mI
                 match σ[l1]?, σ[l2]? with
                 | some (.arrCell _ es1), some (.arrCell _ es2) =>
                   if es1.length != es2.length then some (mkDoneNotEqual "")
-                  else some (mkChildren 2 (Int.ofNat l1) (Int.ofNat l2) (es1.zip es2))
+                  else some (mkChildren true (es1.zip es2))
                 | _, _ => some (mkDoneNotEqual "")
             | .tuple (some id1) es1, .tuple (some id2) es2 =>
               if id1 == id2 then some mkDoneEqual
               else if es1.length != es2.length then some (mkDoneNotEqual "")
-              else some (mkChildren 0 0 0 (es1.zip es2))
+              else some (mkChildren false (es1.zip es2))
             | .record (some id1) fs1, .record (some id2) fs2 =>
               if id1 == id2 then some mkDoneEqual
               else if !sameRecordKeySet fs1 fs2 then some (mkDoneNotEqual "")
               else
                 match alignRecordChildPairs fs2 fs1 with
-                | some pairs => some (mkChildren 0 0 0 pairs)
+                | some pairs => some (mkChildren false pairs)
                 | none => some (mkDoneNotEqual "")
             | .rowLit (some id1) fs1, .rowLit (some id2) fs2 =>
               if id1 == id2 then some mkDoneEqual
               else if fs1.map Prod.fst != fs2.map Prod.fst then some (mkDoneNotEqual "")
-              else some (mkChildren 0 0 0 ((fs1.map Prod.snd).zip (fs2.map Prod.snd)))
+              else some (mkChildren false ((fs1.map Prod.snd).zip (fs2.map Prod.snd)))
             | .tableLit (some id1) cols1 _ rows1, .tableLit (some id2) cols2 _ rows2 =>
               if id1 == id2 then some mkDoneEqual
               else if cols1 != cols2 || rows1.length != rows2.length then some (mkDoneNotEqual "")
               else
                 match flattenTableChildPairs rows1 rows2 with
-                | some pairs => some (mkChildren 0 0 0 pairs)
+                | some pairs => some (mkChildren false pairs)
                 | none => some (mkDoneNotEqual "")
             | .adtCtor a1 c1 tyArgs1 (some id1) args1, .adtCtor a2 c2 tyArgs2 (some id2) args2 =>
               if a1 != a2 then some (mkDoneNotEqual "")
               else
                 let isSing1 := ((Δ[a1]?.bind (fun d => d.variants[c1]?)).map (·.isSingleton)) == some true
-                let isSing2 := ((Δ[a1]?.bind (fun d => d.variants[c2]?)).map (·.isSingleton)) == some true
                 if c1 == c2 && (isSing1 || id1 == id2) then
                   some mkDoneEqual
                 else
@@ -1104,27 +1101,22 @@ def evalEqStepCore (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) (sId rId mI
                          tyArgs1.length == adt.variances.length &&
                          tyArgs2.length == adt.variances.length &&
                          (D[h.defIdx]?).isSome then
-                        let cid1 : Int := if isSing1 then -(Int.ofNat (c1 + 1)) else Int.ofNat id1
-                        let cid2 : Int := if isSing2 then -(Int.ofNat (c2 + 1)) else Int.ofNat id2
                         let eqCbTy : Ty := .arrow [.top, .top] (.data rId [])
                         let eqModeTy : Ty := .data mId []
                         let fnInst : Expr := applyTyArgs (.gvar h.defIdx) (tyArgs1 ++ tyArgs2)
                         let u1Sh : Expr := rename Δ (fun i => i + 2) u1
                         let u2Sh : Expr := rename Δ (fun i => i + 2) u2
                         let invokeLam : Expr := .lam [eqCbTy, eqModeTy] (.app fnInst [u1Sh, u2Sh, .bvar 0, .bvar 1])
-                        some (.ok (σ, alloc + 1, .adtCtor sId 2 [] (some alloc)
-                          [ .lit (.num (mkExact cid1 1))
-                          , .lit (.num (mkExact cid2 1))
-                          , invokeLam ]))
+                        some (.ok (σ, alloc + 1, .adtCtor sId 2 [] (some alloc) [invokeLam]))
                       else
                         if c1 != c2 || args1.length != args2.length then some (mkDoneNotEqual "")
-                        else some (mkChildren 0 0 0 (args1.zip args2))
+                        else some (mkChildren false (args1.zip args2))
                     | none =>
                       if c1 != c2 || args1.length != args2.length then some (mkDoneNotEqual "")
-                      else some (mkChildren 0 0 0 (args1.zip args2))
+                      else some (mkChildren false (args1.zip args2))
                   | none =>
                     if c1 != c2 || args1.length != args2.length then some (mkDoneNotEqual "")
-                    else some (mkChildren 0 0 0 (args1.zip args2))
+                    else some (mkChildren false (args1.zip args2))
             | _, _ => some (mkDoneNotEqual "")
   | _ => none
 

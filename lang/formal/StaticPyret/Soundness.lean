@@ -14325,10 +14325,10 @@ private theorem unpack_isEqStepAdt {Δ : Adts} {sId rId mId : Nat}
       sAdt.variances = [] ∧
       sAdt.variants[0]? = some sv0 ∧ instantiateVariantFields sv0 [] = [.data rId []] ∧
       sAdt.variants[1]? = some sv1 ∧
-        instantiateVariantFields sv1 [] = [.num, .num, .num, .str, .rawArray .top, .rawArray .top] ∧
+        instantiateVariantFields sv1 [] = [.bool, .str, .rawArray .top, .rawArray .top] ∧
       sAdt.variants[2]? = some sv2 ∧
         instantiateVariantFields sv2 [] =
-          [.num, .num, .arrow [.arrow [.top, .top] (.data rId []), .data mId []] (.data rId [])] := by
+          [.arrow [.arrow [.top, .top] (.data rId []), .data mId []] (.data rId [])] := by
   simp only [isEqStepAdt, isEqResAdt, Bool.and_eq_true] at h
   rcases h with ⟨⟨hr, _⟩, hs⟩
   cases hgetR : Δ[rId]? with
@@ -14377,10 +14377,10 @@ private theorem unpack_isEqStepAdt {Δ : Adts} {sId rId mId : Nat}
                         instantiateVariantFields_nil_eq rv2 (tyEqList_sound hrv2_ty)
                       have hsv0 : instantiateVariantFields sv0 [] = [.data rId []] :=
                         instantiateVariantFields_nil_eq sv0 (tyEqList_sound hsv0_ty)
-                      have hsv1 : instantiateVariantFields sv1 [] = [.num, .num, .num, .str, .rawArray .top, .rawArray .top] :=
+                      have hsv1 : instantiateVariantFields sv1 [] = [.bool, .str, .rawArray .top, .rawArray .top] :=
                         instantiateVariantFields_nil_eq sv1 (tyEqList_sound hsv1_ty)
                       have hsv2 : instantiateVariantFields sv2 [] =
-                          [.num, .num, .arrow [.arrow [.top, .top] (.data rId []), .data mId []] (.data rId [])] :=
+                          [.arrow [.arrow [.top, .top] (.data rId []), .data mId []] (.data rId [])] :=
                         instantiateVariantFields_nil_eq sv2 (tyEqList_sound hsv2_ty)
                       exact ⟨rAdt, rv0, rv1, rv2, sAdt, sv0, sv1, sv2,
                         rfl, hrVar, by simp [hvsR], hrv0, by simp [hvsR], hrv1, by simp [hvsR], hrv2,
@@ -14494,21 +14494,19 @@ private theorem evalEqStep_ok_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ
                                     hgetS hsv0_get (by simp [hsVar]) rfl rfl rfl (by rw [hsv0_f]; exact .cons hr2 .nil)
                                   simpa [hsVar] using h0
                                 exact ⟨ST, storeTyExt_refl ST, hwt, hs0⟩
-                              have hmkChildren : ∀ (ck id1 id2 : Int) (pairs : List (Expr × Expr)) {σx ax vx},
+                              have hmkChildren : ∀ (trackCycle : Bool) (pairs : List (Expr × Expr)) {σx ax vx},
                                   (∀ p ∈ pairs, ValidChildElem Δ D ST p.1 ∧ ValidChildElem Δ D ST p.2) →
                                   (let (postUnk, lefts, rights) := sanitizeChildPairs pairs
                                    (Except.ok (σ ++ [StoreCell.arrCell .top lefts, StoreCell.arrCell .top rights], alloc + 1,
                                      Expr.adtCtor sId 1 [] (some alloc)
-                                       [ .lit (.num (mkExact ck 1))
-                                       , .lit (.num (mkExact id1 1))
-                                       , .lit (.num (mkExact id2 1))
+                                       [ .lit (.bool trackCycle)
                                        , .lit (.str postUnk)
                                        , .arrVal σ.length
                                        , .arrVal (σ.length + 1) ]) : Except DynErr (Store × Nat × Expr))) =
                                     .ok (σx, ax, vx) →
                                   ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σx ∧
                                     HasType Δ D ST' 0 [] [] [] vx (.data sId []) := by
-                                intro ck id1 id2 pairs σx ax vx hvalid hq
+                                intro trackCycle pairs σx ax vx hvalid hq
                                 have hsan := sanitizeChildPairs_typed pairs hvalid
                                 rcases hsP : sanitizeChildPairs pairs with ⟨postUnk, lefts, rights⟩
                                 rw [hsP] at hsan hq
@@ -14535,14 +14533,10 @@ private theorem evalEqStep_ok_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ
                                   exact getElem?_append_singleton_self ST1 (.arrTy .top)
                                 have hstr : HasType Δ D ST2 0 [] [] [] (.lit (.str postUnk)) .str :=
                                   .t_subsumption .t_lit_str rfl .sep_sing_str
-                                have hck : HasType Δ D ST2 0 [] [] [] (.lit (.num (mkExact ck 1))) .num := .t_lit_num
-                                have hid1T : HasType Δ D ST2 0 [] [] [] (.lit (.num (mkExact id1 1))) .num := .t_lit_num
-                                have hid2T : HasType Δ D ST2 0 [] [] [] (.lit (.num (mkExact id2 1))) .num := .t_lit_num
+                                have htc : HasType Δ D ST2 0 [] [] [] (.lit (.bool trackCycle)) .bool := .t_lit_bool
                                 have hs1 : HasType Δ D ST2 0 [] [] []
                                     (.adtCtor sId 1 [] (some alloc)
-                                      [ .lit (.num (mkExact ck 1))
-                                      , .lit (.num (mkExact id1 1))
-                                      , .lit (.num (mkExact id2 1))
+                                      [ .lit (.bool trackCycle)
                                       , .lit (.str postUnk)
                                       , .arrVal σ.length
                                       , .arrVal (σ.length + 1) ]) (.data sId []) := by
@@ -14550,9 +14544,9 @@ private theorem evalEqStep_ok_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ
                                     (tvars := 0) (ΓK := []) (ΓR := []) (Γ := []) (tyArgs := []) (alloc := some alloc)
                                     hgetS hsv1_get (by simp [hsVar]) rfl rfl rfl
                                     (by rw [hsv1_f]
-                                        exact .cons hck (.cons hid1T (.cons hid2T
+                                        exact .cons htc
                                           (.cons hstr (.cons (.t_arrVal hlocL2 rfl rfl rfl)
-                                            (.cons (.t_arrVal hlocR2 rfl rfl rfl) .nil))))))
+                                            (.cons (.t_arrVal hlocR2 rfl rfl rfl) .nil))))
                                   simpa [hsVar] using h0
                                 exact ⟨ST2, hExt, hwt2_assoc, hs1⟩
                               obtain ⟨hvp1, U1, htu1⟩ := peelValToClosed_typed hwfAdts hv1 ht1
@@ -14695,7 +14689,7 @@ private theorem evalEqStep_ok_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ
                                                               | wt_ref_some _ _ _ hva1 hta1 =>
                                                                 cases hwtc2 with
                                                                 | wt_ref_some _ _ _ hva2 hta2 =>
-                                                                  refine hmkChildren _ _ _ [(a1, a2)] ?_ (Option.some.inj hcore)
+                                                                  refine hmkChildren _ [(a1, a2)] ?_ (Option.some.inj hcore)
                                                                   intro p hp
                                                                   simp at hp; subst hp
                                                                   exact ⟨validChildElem_of_typed hva1 hta1,
@@ -14749,7 +14743,7 @@ private theorem evalEqStep_ok_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ
                                                             | wt_arr _ _ _ hvs1 hts1 =>
                                                               cases hwtc2 with
                                                               | wt_arr _ _ _ hvs2 hts2 =>
-                                                                refine hmkChildren _ _ _ (es1.zip es2) ?_ (Option.some.inj hcore)
+                                                                refine hmkChildren _ (es1.zip es2) ?_ (Option.some.inj hcore)
                                                                 exact zip_validChildPairs
                                                                   (hasTypeArgs_validChildElems (forall_to_isValList hvs1) hts1)
                                                                   (hasTypeArgs_validChildElems (forall_to_isValList hvs2) hts2)
@@ -14770,7 +14764,7 @@ private theorem evalEqStep_ok_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ
                                                   | cvi_tuple hvl1 hts1 _ =>
                                                     cases val_typing_inv hvu2 htu2 with
                                                     | cvi_tuple hvl2 hts2 _ =>
-                                                      exact hmkChildren _ _ _ (es1.zip es2)
+                                                      exact hmkChildren _ (es1.zip es2)
                                                         (zip_validChildPairs
                                                           (hasTypeArgs_validChildElems hvl1 hts1)
                                                           (hasTypeArgs_validChildElems hvl2 hts2))
@@ -14796,7 +14790,7 @@ private theorem evalEqStep_ok_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ
                                                     | cvi_record hvf1 hc1 _ _ =>
                                                       cases val_typing_inv hvu2 htu2 with
                                                       | cvi_record hvf2 hc2 _ _ =>
-                                                        exact hmkChildren _ _ _ pairs
+                                                        exact hmkChildren _ pairs
                                                           (alignRecordChildPairs_valid
                                                             (recordFields_validChildElems hvf2 hc2.2.2.2.2)
                                                             (recordFields_validChildElems hvf1 hc1.2.2.2.2) hal)
@@ -14818,7 +14812,7 @@ private theorem evalEqStep_ok_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ
                                                   | cvi_rowLit hvf1 _ _ hfs1 _ =>
                                                     cases val_typing_inv hvu2 htu2 with
                                                     | cvi_rowLit hvf2 _ _ hfs2 _ =>
-                                                      exact hmkChildren _ _ _ ((fs1.map Prod.snd).zip (fs2.map Prod.snd))
+                                                      exact hmkChildren _ ((fs1.map Prod.snd).zip (fs2.map Prod.snd))
                                                         (zip_validChildPairs
                                                           (hasTypeFields_validChildElems hvf1 hfs1)
                                                           (hasTypeFields_validChildElems hvf2 hfs2))
@@ -14844,7 +14838,7 @@ private theorem evalEqStep_ok_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ
                                                     | cvi_tableLit hvr1 _ _ _ _ _ hrs1 _ =>
                                                       cases val_typing_inv hvu2 htu2 with
                                                       | cvi_tableLit hvr2 _ _ _ _ _ hrs2 _ =>
-                                                        exact hmkChildren _ _ _ pairs
+                                                        exact hmkChildren _ pairs
                                                           (flattenTableChildPairs_valid
                                                             (hasTypeRows_validChildElems hvr1 hrs1)
                                                             (hasTypeRows_validChildElems hvr2 hrs2) hfl)
@@ -14884,9 +14878,7 @@ private theorem evalEqStep_ok_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ
                                                              some (let (postUnk, lefts, rights) := sanitizeChildPairs (args1.zip args2)
                                                                (Except.ok (σ ++ [StoreCell.arrCell .top lefts, StoreCell.arrCell .top rights], alloc + 1,
                                                                  Expr.adtCtor sId 1 [] (some alloc)
-                                                                   [ .lit (.num (mkExact 0 1))
-                                                                   , .lit (.num (mkExact 0 1))
-                                                                   , .lit (.num (mkExact 0 1))
+                                                                   [ .lit (.bool false)
                                                                    , .lit (.str postUnk)
                                                                    , .arrVal σ.length
                                                                    , .arrVal (σ.length + 1) ]) :
@@ -14897,7 +14889,7 @@ private theorem evalEqStep_ok_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ
                                                         intro hfb
                                                         split at hfb
                                                         · exact hmkDoneNE "" (Option.some.inj hfb)
-                                                        · exact hmkChildren 0 0 0 (args1.zip args2)
+                                                        · exact hmkChildren false (args1.zip args2)
                                                             (zip_validChildPairs
                                                               (hasTypeArgs_validChildElems hvl1 hargs1)
                                                               (hasTypeArgs_validChildElems hvl2 hargs2))
@@ -14967,7 +14959,7 @@ private theorem evalEqStep_ok_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ
                                                           rw [hzipNil]
                                                           refine HasType.t_adtCtor hgetS hsv2_get (by simp [hsVar]) rfl rfl rfl ?_
                                                           rw [hsv2_f]
-                                                          exact .cons .t_lit_num (.cons .t_lit_num (.cons hlam .nil))
+                                                          exact .cons hlam .nil
                                                         · rw [Bool.eq_false_iff.mpr hcond] at hcore
                                                           simp only [Bool.false_eq_true, ↓reduceIte] at hcore
                                                           exact hchildFallback hcore

@@ -5880,8 +5880,11 @@ export function resolveEqualityCoreAdtIds(
         am.paramIds.length === 0 &&
         am.variants.length === 3 &&
         am.variants[0].name === '_eq-step-done' &&
+        am.variants[0].fields.length === 1 &&
         am.variants[1].name === '_eq-step-children' &&
-        am.variants[2].name === '_eq-step-hook'
+        am.variants[1].fields.length === 4 &&
+        am.variants[2].name === '_eq-step-hook' &&
+        am.variants[2].fields.length === 1
       ) {
         eqStepAdtId = am.adtId;
       } else if (

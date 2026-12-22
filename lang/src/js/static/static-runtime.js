@@ -2262,7 +2262,7 @@
       );
     }
 
-    function makeEqStepChildren(sId, ck, id1, id2, rawLefts, rawRights) {
+    function makeEqStepChildren(sId, trackCycle, rawLefts, rawRights) {
       let postUnk = '';
       const outLefts = [];
       const outRights = [];
@@ -2289,7 +2289,7 @@
           outRights.push(b);
         }
       }
-      return mkAdt(sId, 1, [ck, id1, id2, postUnk, mkRawArray(outLefts), mkRawArray(outRights)], adtsTable);
+      return mkAdt(sId, 1, [Boolean(trackCycle), postUnk, mkRawArray(outLefts), mkRawArray(outRights)], adtsTable);
     }
 
     function eqStep(sId, rId, v1, v2, isNow, numKind, tol) {
@@ -2362,7 +2362,7 @@
         if (!v1.hasVal || !v2.hasVal) {
           throw new StaticPyretError('uninitialized', 'Attempted to compare an uninitialized ref');
         }
-        return makeEqStepChildren(sId, 1, v1.$id, v2.$id, [v1.val], [v2.val]);
+        return makeEqStepChildren(sId, true, [v1.val], [v2.val]);
       }
       if (isRawArrayVal(v1) && isRawArrayVal(v2)) {
         if (!isNow) {
@@ -2370,12 +2370,12 @@
         }
         if (v1.$id === v2.$id) return doneEq();
         if (v1.arr.length !== v2.arr.length) return doneNE('');
-        return makeEqStepChildren(sId, 2, v1.$id, v2.$id, v1.arr, v2.arr);
+        return makeEqStepChildren(sId, true, v1.arr, v2.arr);
       }
       if (isTupleVal(v1) && isTupleVal(v2)) {
         if (v1.$id === v2.$id) return doneEq();
         if (v1.elems.length !== v2.elems.length) return doneNE('');
-        return makeEqStepChildren(sId, 0, 0, 0, v1.elems, v2.elems);
+        return makeEqStepChildren(sId, false, v1.elems, v2.elems);
       }
       if (isRecordVal(v1) && isRecordVal(v2)) {
         if (v1.$id === v2.$id) return doneEq();
@@ -2397,7 +2397,7 @@
           leftVals[i] = v1.dict[k];
           rightVals[i] = v2.dict[k];
         }
-        return makeEqStepChildren(sId, 0, 0, 0, leftVals, rightVals);
+        return makeEqStepChildren(sId, false, leftVals, rightVals);
       }
       if (isRowVal(v1) && isRowVal(v2)) {
         if (v1.$id === v2.$id) return doneEq();
@@ -2405,7 +2405,7 @@
         for (let i = 0; i < v1.cols.length; i++) {
           if (v1.cols[i] !== v2.cols[i]) return doneNE('');
         }
-        return makeEqStepChildren(sId, 0, 0, 0, v1.vals, v2.vals);
+        return makeEqStepChildren(sId, false, v1.vals, v2.vals);
       }
       if (isTableVal(v1) && isTableVal(v2)) {
         if (v1.$id === v2.$id) return doneEq();
@@ -2426,7 +2426,7 @@
             flatB.push(rb[c]);
           }
         }
-        return makeEqStepChildren(sId, 0, 0, 0, flatA, flatB);
+        return makeEqStepChildren(sId, false, flatA, flatB);
       }
       if (isAdtVal(v1) && isAdtVal(v2)) {
         if (v1.$adt !== v2.$adt) return doneNE('');
@@ -2435,16 +2435,14 @@
         }
         const hookFn = adtEqualsHooks.get(v1.$adt);
         if (hookFn !== undefined) {
-          const cid1 = v1.$singleton ? -(v1.$var + 1) : v1.$id;
-          const cid2 = v2.$singleton ? -(v2.$var + 1) : v2.$id;
-          return mkAdt(sId, 2, [cid1, cid2, function(cb, modeVal) {
+          return mkAdt(sId, 2, [function(cb, modeVal) {
             return hookFn(v1, v2, cb, modeVal);
           }], adtsTable);
         }
         if (v1.$var !== v2.$var || v1.fields.length !== v2.fields.length) {
           return doneNE('');
         }
-        return makeEqStepChildren(sId, 0, 0, 0, v1.fields, v2.fields);
+        return makeEqStepChildren(sId, false, v1.fields, v2.fields);
       }
       if (isOpaqueVal(v1) && isOpaqueVal(v2)) {
         return v1.$id === v2.$id ? doneEq() : doneNE('');

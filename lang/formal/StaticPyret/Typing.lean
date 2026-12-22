@@ -292,9 +292,9 @@ def isEqStepAdt (Δ : Adts) (sId rId mId : Nat) : Bool :=
     match adt.variants with
     | [v0, v1, v2] =>
       !v0.isSingleton && tyEqList (v0.fields.map Prod.snd) [.data rId []] &&
-      !v1.isSingleton && tyEqList (v1.fields.map Prod.snd) [.num, .num, .num, .str, .rawArray .top, .rawArray .top] &&
+      !v1.isSingleton && tyEqList (v1.fields.map Prod.snd) [.bool, .str, .rawArray .top, .rawArray .top] &&
       !v2.isSingleton && tyEqList (v2.fields.map Prod.snd)
-        [.num, .num, .arrow [.arrow [.top, .top] (.data rId []), .data mId []] (.data rId [])]
+        [.arrow [.arrow [.top, .top] (.data rId []), .data mId []] (.data rId [])]
     | _ => false
   | none => false
 

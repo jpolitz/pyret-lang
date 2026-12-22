@@ -32,21 +32,17 @@ end
 data _EqStep:
   | _eq-step-done(result :: EqualityResult)
   | _eq-step-children(
-      cycle-kind :: Number,
-      id1 :: Number,
-      id2 :: Number,
+      track-cycle :: Boolean,
       post-unk :: String,
       lefts :: RawArray<Any>,
       rights :: RawArray<Any>)
   | _eq-step-hook(
-      id1 :: Number,
-      id2 :: Number,
       invoke :: ((Any, Any -> EqualityResult), EqualityMode -> EqualityResult))
 end
 
 data _SeenChain:
   | _seen-empty
-  | _seen-link(ck :: Number, id1 :: Number, id2 :: Number, next :: _SeenChain)
+  | _seen-link(v1 :: Any, v2 :: Any, next :: _SeenChain)
 end
 
 fun equal-and(er1 :: EqualityResult, er2 :: EqualityResult) -> EqualityResult:
@@ -77,14 +73,14 @@ fun to-boolean(er :: EqualityResult) -> Boolean:
   end
 end
 
-fun _seen-has(s :: _SeenChain, ck :: Number, x :: Number, y :: Number) -> Boolean:
+fun _seen-has(s :: _SeenChain, x :: Any, y :: Any) -> Boolean:
   cases(_SeenChain) s:
     | _seen-empty => false
-    | _seen-link(sck, sx, sy, rest) =>
-      if (sck == ck) and (sx == x) and (sy == y):
+    | _seen-link(sx, sy, rest) =>
+      if identical(sx, x) and identical(sy, y):
         true
       else:
-        _seen-has(rest, ck, x, y)
+        _seen-has(rest, x, y)
       end
   end
 end
@@ -100,12 +96,12 @@ fun _eq-run3(
 ) -> EqualityResult:
   cases(_EqStep) prim-eq-step(a, b, is-now, num-kind, tol):
     | _eq-step-done(res) => res
-    | _eq-step-children(ck, id1, id2, post-unk, lefts, rights) =>
-      if (ck <> 0) and _seen-has(seen, ck, id1, id2):
+    | _eq-step-children(track, post-unk, lefts, rights) =>
+      if track and _seen-has(seen, a, b):
         Equal
       else:
         len = raw-array-length(lefts)
-        next-seen = if ck == 0: seen else: _seen-link(ck, id1, id2, seen) end
+        next-seen = if track: _seen-link(a, b, seen) else: seen end
         if len == 0:
           if post-unk == "": Equal else: Unknown(post-unk, a, b) end
         else if (len == 1) and (post-unk == ""):
@@ -146,11 +142,11 @@ fun _eq-run3(
           loop(0, false, Equal)
         end
       end
-    | _eq-step-hook(id1, id2, invoke) =>
-      if _seen-has(seen, 3, id1, id2):
+    | _eq-step-hook(invoke) =>
+      if _seen-has(seen, a, b):
         Equal
       else:
-        next-seen = _seen-link(3, id1, id2, seen)
+        next-seen = _seen-link(a, b, seen)
         cb = lam(x :: Any, y :: Any) -> EqualityResult:
           _eq-run3(x, y, mode, is-now, num-kind, tol, next-seen)
         end
