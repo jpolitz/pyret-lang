@@ -46,6 +46,7 @@ inductive Prim where
   | printVal | displayVal | spyVal | topOutput | logCheck
   | timeNow
   | raiseFieldNotFound
+  | raiseEqualityFailure
   | unmodeledHost
   deriving Repr, DecidableEq, BEq, Inhabited
 
@@ -166,6 +167,7 @@ def Prim.toWireName : Prim → String
   | .logCheck => "log-check"
   | .timeNow => "time-now"
   | .raiseFieldNotFound => "raise-field-not-found"
+  | .raiseEqualityFailure => "raise-equality-failure"
   | .unmodeledHost => "unmodeled-host"
 
 def Prim.fromWireName? : String → Option Prim
@@ -285,6 +287,7 @@ def Prim.fromWireName? : String → Option Prim
   | "log-check" => some .logCheck
   | "time-now" => some .timeNow
   | "raise-field-not-found" => some .raiseFieldNotFound
+  | "raise-equality-failure" => some .raiseEqualityFailure
   | "unmodeled-host" => some .unmodeledHost
   | _ => none
 
@@ -303,5 +306,18 @@ def DynErr.toWireName : DynErr → String
 def DynErr.isUncatchable : DynErr → Bool
   | .hostIO | .unmodeledHost => true
   | _ => false
+
+def isStructEq2Prim : Prim → Option Bool
+  | .equalAlways | .notEqualAlways | .roughlyEqual => some false
+  | .equalNow | .roughlyEqualNow => some true
+  | _ => none
+
+def isStructWithin3Prim : Prim → Option Bool
+  | .within3 | .withinAbs3 | .withinRel3 => some false
+  | .withinNow3 | .withinAbsNow3 | .withinRelNow3 => some true
+  | _ => none
+
+def isStructEqPrim (p : Prim) : Bool :=
+  (isStructEq2Prim p).isSome || (isStructWithin3Prim p).isSome
 
 end StaticPyret

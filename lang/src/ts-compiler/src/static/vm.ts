@@ -67,6 +67,7 @@ type VmInstr =
   | { op: 'as_tag_or_jmp'; readonly groundKind: GroundTag['kind']; readonly adtRef?: AdtRef; target: number }
   | { op: 'cases_dispatch'; readonly entries: CasesEntry[]; defaultPc: number; readonly locSpan: number }
   | { readonly op: 'prim'; readonly prim: PrimName; readonly arity: number; readonly locSpan: number }
+  | { readonly op: 'eq_step'; readonly sRef: AdtRef; readonly rRef: AdtRef; readonly locSpan: number }
   | { readonly op: 'call'; readonly arity: number; readonly locSpan: number }
   | { readonly op: 'tail_call'; readonly arity: number; readonly locSpan: number }
   | { readonly op: 'try_catch'; readonly bodyProto: VmProto; readonly handlerProto: VmProto }
@@ -585,6 +586,16 @@ function enterVmFrame(frame: VmFrame): any {
               return rt.awaitThen(res, resumeAfterAwait, frame.pc, frame, locId);
             }
             stack.push(res);
+            break;
+          }
+          case 'eq_step': {
+            const args = popN(stack, 5);
+            activeSpan = ins.locSpan;
+            const locId = ins.locSpan >= 0 ? mod.baseLoc + ins.locSpan : 0;
+            if (locId) rt.curLoc = locId;
+            const sId = resolveRuntimeAdt(mod, ins.sRef);
+            const rId = resolveRuntimeAdt(mod, ins.rRef);
+            stack.push(rt.eqStep(sId, rId, args[0], args[1], args[2], args[3], args[4]));
             break;
           }
           case 'call': {
@@ -1140,6 +1151,15 @@ export function compileVmModuleUnit(
         for (const a of e.args) emitExpr(a, code, false);
         code.push({ op: 'prim', prim: e.prim, arity: e.args.length, locSpan: internLocSpan(e.loc) });
         return;
+      case 'eq-step':
+        for (const a of e.args) emitExpr(a, code, false);
+        code.push({
+          op: 'eq_step',
+          sRef: resolveAdtRef(e.eqStepAdtId),
+          rRef: resolveAdtRef(e.eqResAdtId),
+          locSpan: internLocSpan(e.loc),
+        });
+        return;
       case 'app':
         emitExpr(e.fn, code, false);
         for (const a of e.args) emitExpr(a, code, false);
@@ -1259,6 +1279,17 @@ export function compileVmModuleUnit(
   const mainProto = unit.main !== undefined ? compileProto(0, unit.main, '$main') : undefined;
   const totalLits = nextLitIdx;
   const packedSpans = locSpans.join(';');
+  const eqHookSpecs: { readonly adtOffset: number; readonly isLocal: boolean; readonly slotIdx: number }[] = [];
+  for (let i = 0; i < unit.adts.length; i++) {
+    const h = unit.adts[i].equalsHook;
+    if (h !== undefined) {
+      if (h.defIdx >= unit.baseDefs) {
+        eqHookSpecs.push({ adtOffset: i, isLocal: true, slotIdx: h.defIdx - unit.baseDefs });
+      } else {
+        eqHookSpecs.push({ adtOffset: i, isLocal: false, slotIdx: internImpGvar(h.defIdx) });
+      }
+    }
+  }
 
   const meta: JsUnitLinkMeta = {
     defaultUri: unit.name,
@@ -1309,9 +1340,9 @@ export function compileVmModuleUnit(
           }
           defs[fs.localIdx] = val;
         }
-        if (unit.jsEqCtors !== undefined) {
-          const [c0, c1, c2, c3, c4] = unit.jsEqCtors;
-          rt.regEqCtors(defs[c0], defs[c1], defs[c2], defs[c3], defs[c4]);
+        for (const hs of eqHookSpecs) {
+          const fnVal = hs.isLocal ? defs[hs.slotIdx] : imps[hs.slotIdx][0][imps[hs.slotIdx][1]];
+          rt.regAdtEqualsHook(adtBase + hs.adtOffset, fnVal);
         }
         if (unit.jsAdtHooks !== undefined) {
           for (const h of unit.jsAdtHooks) {

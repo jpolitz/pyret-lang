@@ -1,6 +1,7 @@
 import { Loc, dummyLoc } from '../srcloc';
 import { StaticCompileError, StaticTypeError } from './errors';
 import { InferContext, addValSlot } from './infer-context';
+import { lookupEqualityDriverDefIdx, resolveEqualityCoreAdtIds } from './infer-expr';
 import { lookupISchemaEntry } from './infer-tables';
 import {
   EMPTY_ZONK_STACKS,
@@ -109,6 +110,7 @@ import {
   keyApart,
   keyApartFromSchema,
   lookupRecordField,
+  noEqualsHook,
   noSurfaceMeth,
   shiftAll,
   substKey0,
@@ -121,6 +123,64 @@ import {
   validSelfCheck,
   wrapPolyBinders,
 } from './types';
+
+function buildAllAdtDeclsForZonk(st: InferContext, modBaseAdts: number, fallbackLoc: Loc): AdtDecl[] {
+  let ownEqIds: { readonly eqStepAdtId: number; readonly eqResAdtId: number; readonly eqModeAdtId: number } | undefined =
+    undefined;
+  return st.adts.map((am, adtIdx): AdtDecl => {
+    const eqMeth = am.methods.get('_equals');
+    if (eqMeth !== undefined) {
+      if (adtIdx >= modBaseAdts) {
+        if (ownEqIds === undefined) {
+          ownEqIds = resolveEqualityCoreAdtIds(st, fallbackLoc);
+        }
+        return {
+          name: am.name,
+          variances: am.variances,
+          variants: am.variants,
+          equalsHook: {
+            defIdx: eqMeth.defIdx,
+            eqResAdtId: ownEqIds.eqResAdtId,
+            eqModeAdtId: ownEqIds.eqModeAdtId,
+          },
+        };
+      }
+      const loadedEq = st.compiledTroveModules.get('equality');
+      return {
+        name: am.name,
+        variances: am.variances,
+        variants: am.variants,
+        equalsHook: {
+          defIdx: eqMeth.defIdx,
+          eqResAdtId: loadedEq?.adts.get('EqualityResult') ?? 0,
+          eqModeAdtId: loadedEq?.adts.get('EqualityMode') ?? 0,
+        },
+      };
+    }
+    return {
+      name: am.name,
+      variances: am.variances,
+      variants: am.variants,
+    };
+  });
+}
+
+function getAllAdtDeclsForZonk(st: InferContext, fallbackLoc: Loc): readonly AdtDecl[] {
+  const cached = (st as any).__activeAllAdtDecls as readonly AdtDecl[] | undefined;
+  if (cached !== undefined && cached.length === st.adts.length) {
+    return cached;
+  }
+  return buildAllAdtDeclsForZonk(st, st.adts.length, fallbackLoc);
+}
+
+const WITHIN3_PRIM_TO_DRIVER: ReadonlyMap<PrimName, string> = new Map<PrimName, string>([
+  ['within3', '_sp-within3'],
+  ['within-abs3', '_sp-within-abs3'],
+  ['within-rel3', '_sp-within-rel3'],
+  ['within-now3', '_sp-within-now3'],
+  ['within-abs-now3', '_sp-within-abs-now3'],
+  ['within-rel-now3', '_sp-within-rel-now3'],
+]);
 
 export function finalizeModuleUnit(st: InferContext, 
   unitName: string,
@@ -143,11 +203,10 @@ export function finalizeModuleUnit(st: InferContext,
     }
   }
 
-  const unitAdts: AdtDecl[] = st.adts.slice(modBaseAdts).map((am) => ({
-    name: am.name,
-    variances: am.variances,
-    variants: am.variants,
-  }));
+  const allAdtsForZonk = buildAllAdtDeclsForZonk(st, modBaseAdts, fallbackLoc);
+  const unitAdts: AdtDecl[] = allAdtsForZonk.slice(modBaseAdts);
+  (st as any).__activeAllAdtDecls = allAdtsForZonk;
+  try {
 
   for (let sIdx = modBaseDefs; sIdx < st.pendingDefs.length; sIdx++) {
     const slot = st.pendingDefs[sIdx];
@@ -226,37 +285,10 @@ export function finalizeModuleUnit(st: InferContext,
   flushGroup();
 
   const jsAdtHooks: JsAdtHookEntry[] = [];
-  let jsEqResCtors: [number, number, number] | undefined = undefined;
-  let jsEqModeCtors: [number, number] | undefined = undefined;
-  const hookNames: readonly JsAdtHookName[] = ['_output', '_equals', '_chart-preview', '_host-view', 'interact'];
+  const hookNames: readonly JsAdtHookName[] = ['_output', '_chart-preview', '_host-view', 'interact'];
   for (let i = modBaseAdts; i < st.adts.length; i++) {
     const am = st.adts[i];
     const adtOffset = i - modBaseAdts;
-    if (
-      am.name === 'EqualityResult' &&
-      am.paramIds.length === 0 &&
-      am.variants.length === 3 &&
-      am.variants[0].name === 'Equal' &&
-      am.variants[1].name === 'NotEqual' &&
-      am.variants[2].name === 'Unknown'
-    ) {
-      jsEqResCtors = [
-        am.variantCtorDefIdxs[0] - modBaseDefs,
-        am.variantCtorDefIdxs[1] - modBaseDefs,
-        am.variantCtorDefIdxs[2] - modBaseDefs,
-      ];
-    } else if (
-      am.name === 'EqualityMode' &&
-      am.paramIds.length === 0 &&
-      am.variants.length === 2 &&
-      am.variants[0].name === 'EqualAlways' &&
-      am.variants[1].name === 'EqualNow'
-    ) {
-      jsEqModeCtors = [
-        am.variantCtorDefIdxs[0] - modBaseDefs,
-        am.variantCtorDefIdxs[1] - modBaseDefs,
-      ];
-    }
     if (st.opts?.noPrelude !== true) {
       for (const hk of hookNames) {
         const mInfo = am.methods.get(hk);
@@ -284,13 +316,8 @@ export function finalizeModuleUnit(st: InferContext,
       }
     }
   }
-  const jsEqCtors: [number, number, number, number, number] | undefined =
-    jsEqResCtors !== undefined && jsEqModeCtors !== undefined
-      ? [jsEqResCtors[0], jsEqResCtors[1], jsEqResCtors[2], jsEqModeCtors[0], jsEqModeCtors[1]]
-      : undefined;
   const hookFields = {
     ...(jsAdtHooks.length > 0 ? { jsAdtHooks } : {}),
-    ...(jsEqCtors !== undefined ? { jsEqCtors } : {}),
   };
 
   if (isLeaf) {
@@ -315,6 +342,9 @@ export function finalizeModuleUnit(st: InferContext,
     decls: unitDecls,
     ...hookFields,
   };
+  } finally {
+    delete (st as any).__activeAllAdtDecls;
+  }
 }
 
 export function extractSessionSlotSigs(st: InferContext, modBaseDefs: number): SessionSlotSig[] {
@@ -1766,71 +1796,158 @@ export function zonkExpr(st: InferContext,
         ty: cRet,
       };
     }
+    case 'ieq_step': {
+      const paramTys: readonly Ty[] = [tyTop, tyTop, tyBool, tyNum, tyNum];
+      const cArgs = ie.args.map((a, i) =>
+        zonkCheck(st, a, paramTys[i], stacks, valDepth, activeTopLetCount, ie.loc)
+      );
+      return {
+        expr: {
+          tag: 'eq-step',
+          eqStepAdtId: ie.eqStepAdtId,
+          eqResAdtId: ie.eqResAdtId,
+          eqModeAdtId: ie.eqModeAdtId,
+          args: cArgs,
+          loc: ie.loc,
+        },
+        ty: tyData(ie.eqStepAdtId, []),
+      };
+    }
     case 'iprim': {
-      if ((ie.prim === 'equal-always' || ie.prim === 'not-equal-always') && ie.args.length === 2) {
-        const negate = ie.prim === 'not-equal-always';
+      if (
+        (ie.prim === 'equal-always' ||
+          ie.prim === 'not-equal-always' ||
+          ie.prim === 'equal-now' ||
+          ie.prim === 'roughly-equal' ||
+          ie.prim === 'roughly-equal-now') &&
+        ie.args.length === 2
+      ) {
         const z0 = zonkExpr(st, ie.args[0], stacks, valDepth, activeTopLetCount);
         const z1 = zonkExpr(st, ie.args[1], stacks, valDepth, activeTopLetCount);
         const t0 = z0.ty;
         const t1 = z1.ty;
-        if (t0.tag === 'num' && t1.tag === 'num') {
-          const eqE: Expr = { tag: 'prim', prim: 'num-equal', args: [z0.expr, z1.expr], loc: ie.loc };
-          return {
-            expr: negate ? { tag: 'prim', prim: 'bool-not', args: [eqE], loc: ie.loc } : eqE,
-            ty: tyBool,
-          };
-        }
-        if ((t0.tag === 'str' || t0.tag === 'sing-str') && (t1.tag === 'str' || t1.tag === 'sing-str')) {
-          const s0: Expr = t0.tag === 'str' ? z0.expr : { tag: 'sub', expr: z0.expr, ty: tyStr, loc: ie.loc };
-          const s1: Expr = t1.tag === 'str' ? z1.expr : { tag: 'sub', expr: z1.expr, ty: tyStr, loc: ie.loc };
-          const eqE: Expr = { tag: 'prim', prim: 'str-equal', args: [s0, s1], loc: ie.loc };
-          return {
-            expr: negate ? { tag: 'prim', prim: 'bool-not', args: [eqE], loc: ie.loc } : eqE,
-            ty: tyBool,
-          };
-        }
-        if (t0.tag === 'bool' && t1.tag === 'bool') {
-          const cRSh = zonkCheck(st, 
-            shiftIExprBvars(st, ie.args[1], 1, 0),
-            tyBool,
-            stacks,
-            valDepth + 1,
-            activeTopLetCount,
-            ie.loc
-          );
-          const bvL: Expr = { tag: 'bvar', idx: 1, loc: ie.loc };
-          const bvR: Expr = { tag: 'bvar', idx: 0, loc: ie.loc };
-          const notR: Expr = { tag: 'prim', prim: 'bool-not', args: [bvR], loc: ie.loc };
-          const cmp: Expr = negate
-            ? { tag: 'if', cond: bvL, thenBranch: notR, elseBranch: bvR, loc: ie.loc }
-            : { tag: 'if', cond: bvL, thenBranch: bvR, elseBranch: notR, loc: ie.loc };
-          return {
-            expr: {
-              tag: 'let',
+        if (ie.prim === 'equal-always' || ie.prim === 'not-equal-always') {
+          const negate = ie.prim === 'not-equal-always';
+          if (t0.tag === 'num' && t1.tag === 'num') {
+            const eqE: Expr = { tag: 'prim', prim: 'num-equal', args: [z0.expr, z1.expr], loc: ie.loc };
+            return {
+              expr: negate ? { tag: 'prim', prim: 'bool-not', args: [eqE], loc: ie.loc } : eqE,
               ty: tyBool,
-              val: z0.expr,
-              body: { tag: 'let', ty: tyBool, val: cRSh, body: cmp, loc: ie.loc },
-              loc: ie.loc,
-            },
-            ty: tyBool,
-          };
+            };
+          }
+          if ((t0.tag === 'str' || t0.tag === 'sing-str') && (t1.tag === 'str' || t1.tag === 'sing-str')) {
+            const s0: Expr = t0.tag === 'str' ? z0.expr : { tag: 'sub', expr: z0.expr, ty: tyStr, loc: ie.loc };
+            const s1: Expr = t1.tag === 'str' ? z1.expr : { tag: 'sub', expr: z1.expr, ty: tyStr, loc: ie.loc };
+            const eqE: Expr = { tag: 'prim', prim: 'str-equal', args: [s0, s1], loc: ie.loc };
+            return {
+              expr: negate ? { tag: 'prim', prim: 'bool-not', args: [eqE], loc: ie.loc } : eqE,
+              ty: tyBool,
+            };
+          }
+          if (t0.tag === 'bool' && t1.tag === 'bool') {
+            const cRSh = zonkCheck(st, 
+              shiftIExprBvars(st, ie.args[1], 1, 0),
+              tyBool,
+              stacks,
+              valDepth + 1,
+              activeTopLetCount,
+              ie.loc
+            );
+            const bvL: Expr = { tag: 'bvar', idx: 1, loc: ie.loc };
+            const bvR: Expr = { tag: 'bvar', idx: 0, loc: ie.loc };
+            const notR: Expr = { tag: 'prim', prim: 'bool-not', args: [bvR], loc: ie.loc };
+            const cmp: Expr = negate
+              ? { tag: 'if', cond: bvL, thenBranch: notR, elseBranch: bvR, loc: ie.loc }
+              : { tag: 'if', cond: bvL, thenBranch: bvR, elseBranch: notR, loc: ie.loc };
+            return {
+              expr: {
+                tag: 'let',
+                ty: tyBool,
+                val: z0.expr,
+                body: { tag: 'let', ty: tyBool, val: cRSh, body: cmp, loc: ie.loc },
+                loc: ie.loc,
+              },
+              ty: tyBool,
+            };
+          }
+          if (t0.tag === 'nothing' && t1.tag === 'nothing') {
+            const ans: Expr = { tag: 'lit', lit: { tag: 'bool', val: !negate }, loc: ie.loc };
+            return {
+              expr: {
+                tag: 'seq',
+                first: z0.expr,
+                second: { tag: 'seq', first: z1.expr, second: ans, loc: ie.loc },
+                loc: ie.loc,
+              },
+              ty: tyBool,
+            };
+          }
         }
-        if (t0.tag === 'nothing' && t1.tag === 'nothing') {
-          const ans: Expr = { tag: 'lit', lit: { tag: 'bool', val: !negate }, loc: ie.loc };
+        const allAdts = getAllAdtDeclsForZonk(st, ie.loc ?? dummyLoc);
+        const isNow = ie.prim === 'equal-now' || ie.prim === 'roughly-equal-now';
+        if (
+          (noEqualsHook(allAdts, isNow, t0) || noEqualsHook(allAdts, isNow, t1)) &&
+          noSurfaceMeth(t0) &&
+          noSurfaceMeth(t1)
+        ) {
           return {
-            expr: {
-              tag: 'seq',
-              first: z0.expr,
-              second: { tag: 'seq', first: z1.expr, second: ans, loc: ie.loc },
-              loc: ie.loc,
-            },
+            expr: { tag: 'prim', prim: ie.prim, args: [z0.expr, z1.expr], loc: ie.loc },
             ty: tyBool,
           };
         }
         const c0 = zonkCoerce(st, z0.expr, t0, tyTop, ie.loc);
         const c1 = zonkCoerce(st, z1.expr, t1, tyTop, ie.loc);
+        const driverName =
+          ie.prim === 'equal-always'
+            ? '_sp-eq-always'
+            : ie.prim === 'not-equal-always'
+              ? '_sp-not-eq-always'
+              : ie.prim === 'equal-now'
+                ? '_sp-eq-now'
+                : ie.prim === 'roughly-equal'
+                  ? '_sp-roughly-eq'
+                  : '_sp-roughly-eq-now';
+        const driverDefIdx = lookupEqualityDriverDefIdx(st, driverName, ie.loc ?? dummyLoc);
         return {
-          expr: { tag: 'prim', prim: ie.prim, args: [c0, c1], loc: ie.loc },
+          expr: {
+            tag: 'app',
+            fn: { tag: 'gvar', idx: driverDefIdx, loc: ie.loc },
+            args: [c0, c1],
+            loc: ie.loc,
+          },
+          ty: tyBool,
+        };
+      }
+      const withinDriverName = WITHIN3_PRIM_TO_DRIVER.get(ie.prim);
+      if (withinDriverName !== undefined && ie.args.length === 3) {
+        const cTol = zonkCheck(st, ie.args[0], tyNum, stacks, valDepth, activeTopLetCount, ie.loc);
+        const z1 = zonkExpr(st, ie.args[1], stacks, valDepth, activeTopLetCount);
+        const z2 = zonkExpr(st, ie.args[2], stacks, valDepth, activeTopLetCount);
+        const t1 = z1.ty;
+        const t2 = z2.ty;
+        const allAdts = getAllAdtDeclsForZonk(st, ie.loc ?? dummyLoc);
+        const isNow =
+          ie.prim === 'within-now3' || ie.prim === 'within-abs-now3' || ie.prim === 'within-rel-now3';
+        if (
+          (noEqualsHook(allAdts, isNow, t1) || noEqualsHook(allAdts, isNow, t2)) &&
+          noSurfaceMeth(t1) &&
+          noSurfaceMeth(t2)
+        ) {
+          return {
+            expr: { tag: 'prim', prim: ie.prim, args: [cTol, z1.expr, z2.expr], loc: ie.loc },
+            ty: tyBool,
+          };
+        }
+        const c1 = zonkCoerce(st, z1.expr, t1, tyTop, ie.loc);
+        const c2 = zonkCoerce(st, z2.expr, t2, tyTop, ie.loc);
+        const driverDefIdx = lookupEqualityDriverDefIdx(st, withinDriverName, ie.loc ?? dummyLoc);
+        return {
+          expr: {
+            tag: 'app',
+            fn: { tag: 'gvar', idx: driverDefIdx, loc: ie.loc },
+            args: [cTol, c1, c2],
+            loc: ie.loc,
+          },
           ty: tyBool,
         };
       }

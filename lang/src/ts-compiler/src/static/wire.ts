@@ -295,6 +295,8 @@ export function encodeExpr(e: Expr): string {
       return `(app ${encodeExpr(e.fn)} (${e.args.map(encodeExpr).join(' ')}))`;
     case 'prim':
       return `(prim ${e.prim} (${e.args.map(encodeExpr).join(' ')}))`;
+    case 'eq-step':
+      return `(eq-step ${e.eqStepAdtId} ${e.eqResAdtId} ${e.eqModeAdtId} (${e.args.map(encodeExpr).join(' ')}))`;
     case 'let':
       return `(let ${encodeTy(e.ty)} ${encodeExpr(e.val)} ${encodeExpr(e.body)})`;
     case 'if':
@@ -315,6 +317,10 @@ function encodeVariantDecl(v: VariantDecl): string {
 }
 
 export function encodeAdtDecl(a: AdtDecl): string {
+  if (a.equalsHook !== undefined) {
+    const h = a.equalsHook;
+    return `(adt ${escapeWireString(a.name)} (${a.variances.join(' ')}) (${a.variants.map(encodeVariantDecl).join(' ')}) (eq-hook ${h.defIdx} ${h.eqResAdtId} ${h.eqModeAdtId}))`;
+  }
   return `(adt ${escapeWireString(a.name)} (${a.variances.join(' ')}) (${a.variants.map(encodeVariantDecl).join(' ')}))`;
 }
 

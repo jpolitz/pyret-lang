@@ -1483,9 +1483,7 @@ export function inferExpr(st: InferContext,
     }
     const bEntry = lookupBuiltin(name, st.contextName);
     if (bEntry !== undefined) {
-      const elab = elaborateBuiltinValue(bEntry, expr.l);
-      const rawIr: IExpr = { tag: 'iconst', expr: elab.expr, ty: elab.ty };
-      const rawITy = tyToITy(elab.ty);
+      const elab = elaborateBuiltinValueInContext(st, bEntry, expr.l);
       const expD = expectedTy !== undefined ? deref(expectedTy) : undefined;
       if (
         expD !== undefined &&
@@ -1493,13 +1491,10 @@ export function inferExpr(st: InferContext,
         expD.tag !== 'forall_db' &&
         expD.tag !== 'forall_skolem'
       ) {
-        const inst = instantiateFieldForallIfNeeded(st, rawIr, rawITy, name, undefined, level, expr.l);
+        const inst = instantiateFieldForallIfNeeded(st, elab.iexpr, elab.ty, name, undefined, level, expr.l);
         return { iexpr: inst.ir, ty: inst.ty };
       }
-      return {
-        iexpr: rawIr,
-        ty: rawITy,
-      };
+      return elab;
     }
     if (scope.types.has(name) || BUILTIN_TYPE_CTOR_NAMES.has(name)) {
       throw new StaticTypeError(`Unbound identifier '${name}' ('${name}' is a type, not a value)`, expr.l);
@@ -5806,6 +5801,40 @@ export function inferExpr(st: InferContext,
       const maybeStatic = tryInferStaticTableFromColumn(st, expr.l, expr.args, ctx, scope, level);
       if (maybeStatic !== undefined) return maybeStatic;
     }
+    if (A.isSApp(fnUnwrapped) && fnUnwrapped.args.length === 1 && expr.args.length === 2) {
+      const innerFn = unwrapParens(fnUnwrapped._fun);
+      if (A.isSId(innerFn) && !A.isSUnderscore(innerFn.id)) {
+        const wb = isUnshadowedBuiltin(st, innerFn.id.toname(), ctx, scope);
+        if (wb !== undefined && wb.kind === 'within' && wb.elemTy.tag === 'top') {
+          const tolAst = fnUnwrapped.args[0];
+          const { iexpr: tolIr, ty: tolTy } = inferExpr(st, tolAst, ctx, scope, level, ityNum);
+          constrainSub(st, tolTy, ityNum, tolAst.l);
+          const checkedTol: IExpr = {
+            tag: 'iprim',
+            prim: 'check-non-neg-tol',
+            paramTys: [tyNum],
+            retTy: tyNum,
+            args: [tolIr],
+            loc: fnUnwrapped.l,
+          };
+          const { iexpr: a0Ir, ty: a0Ty } = inferExpr(st, expr.args[0], ctx, scope, level);
+          const { iexpr: a1Ir, ty: a1Ty } = inferExpr(st, expr.args[1], ctx, scope, level);
+          constrainSub(st, a0Ty, ityTop, expr.args[0].l);
+          constrainSub(st, a1Ty, ityTop, expr.args[1].l);
+          return {
+            iexpr: {
+              tag: 'iprim',
+              prim: wb.prim3,
+              paramTys: [tyNum, tyTop, tyTop],
+              retTy: tyBool,
+              args: [checkedTol, a0Ir, a1Ir],
+              loc: expr.l,
+            },
+            ty: ityBool,
+          };
+        }
+      }
+    }
     if (A.isSId(fnUnwrapped) && !A.isSUnderscore(fnUnwrapped.id)) {
       const bEntry = isUnshadowedBuiltin(st, fnUnwrapped.id.toname(), ctx, scope);
       if (bEntry !== undefined) {
@@ -5858,6 +5887,137 @@ export function inferExpr(st: InferContext,
   throw new StaticCompileError('well-formed', `Unsupported construct '${expr.$name}' in Static Pyret Phase 3`, (expr as any).l ?? dummyLoc);
 }
 
+const EQUALITY_PRIM_TO_DRIVER: ReadonlyMap<string, string> = new Map([
+  ['equal-always', '_sp-eq-always'],
+  ['not-equal-always', '_sp-not-eq-always'],
+  ['equal-now', '_sp-eq-now'],
+  ['roughly-equal', '_sp-roughly-eq'],
+  ['roughly-equal-now', '_sp-roughly-eq-now'],
+]);
+
+const WITHIN_PRIM3_TO_CURRIED_DRIVER: ReadonlyMap<string, string> = new Map([
+  ['within3', '_sp-within'],
+  ['within-now3', '_sp-within-now'],
+  ['within-abs3', '_sp-within-abs'],
+  ['within-abs-now3', '_sp-within-abs-now'],
+  ['within-rel3', '_sp-within-rel'],
+  ['within-rel-now3', '_sp-within-rel-now'],
+]);
+
+export function resolveEqualityCoreAdtIds(
+  st: InferContext,
+  loc: Loc
+): { readonly eqStepAdtId: number; readonly eqResAdtId: number; readonly eqModeAdtId: number } {
+  let eqStepAdtId: number | undefined = undefined;
+  let eqResAdtId: number | undefined = undefined;
+  let eqModeAdtId: number | undefined = undefined;
+  const eqMod =
+    getLoadedTroveWithDep(st, 'equality') ??
+    (!st.compilingTroveSet.has('equality') ? compileTroveModule(st, 'equality', loc) : undefined);
+  if (eqMod !== undefined) {
+    eqStepAdtId = eqMod.adts.get('_EqStep');
+    eqResAdtId = eqMod.adts.get('EqualityResult');
+    eqModeAdtId = eqMod.adts.get('EqualityMode');
+  }
+  if (eqStepAdtId === undefined || eqResAdtId === undefined || eqModeAdtId === undefined) {
+    for (let i = 0; i < st.adts.length; i++) {
+      const am = st.adts[i];
+      if (
+        eqStepAdtId === undefined &&
+        am.name === '_EqStep' &&
+        am.paramIds.length === 0 &&
+        am.variants.length === 3 &&
+        am.variants[0].name === '_eq-step-done' &&
+        am.variants[1].name === '_eq-step-children' &&
+        am.variants[2].name === '_eq-step-hook'
+      ) {
+        eqStepAdtId = am.adtId;
+      } else if (
+        eqResAdtId === undefined &&
+        am.name === 'EqualityResult' &&
+        am.paramIds.length === 0 &&
+        am.variants.length === 3 &&
+        am.variants[0].name === 'Equal' &&
+        am.variants[1].name === 'NotEqual' &&
+        am.variants[2].name === 'Unknown'
+      ) {
+        eqResAdtId = am.adtId;
+      } else if (
+        eqModeAdtId === undefined &&
+        am.name === 'EqualityMode' &&
+        am.paramIds.length === 0 &&
+        am.variants.length === 2 &&
+        am.variants[0].name === 'EqualAlways' &&
+        am.variants[1].name === 'EqualNow'
+      ) {
+        eqModeAdtId = am.adtId;
+      }
+    }
+  }
+  if (eqStepAdtId === undefined || eqResAdtId === undefined || eqModeAdtId === undefined) {
+    throw new StaticTypeError(
+      "Missing '_EqStep' / 'EqualityResult' / 'EqualityMode' from 'equality'",
+      loc
+    );
+  }
+  return { eqStepAdtId, eqResAdtId, eqModeAdtId };
+}
+
+export function lookupEqualityDriverDefIdx(st: InferContext, driverName: string, loc: Loc): number {
+  const eqMod =
+    getLoadedTroveWithDep(st, 'equality') ??
+    (!st.compilingTroveSet.has('equality') ? compileTroveModule(st, 'equality', loc) : undefined);
+  if (eqMod !== undefined) {
+    const ref = eqMod.values.get(driverName);
+    if (ref !== undefined && ref.kind !== 'internal-prim') {
+      return ref.defIdx;
+    }
+  }
+  for (let i = st.pendingDefs.length - 1; i >= 0; i--) {
+    const slot = st.pendingDefs[i];
+    if (
+      (slot.slotKind === 'def' || slot.slotKind === 'val' || slot.slotKind === 'exact-val') &&
+      slot.name === driverName
+    ) {
+      return i;
+    }
+  }
+  throw new StaticTypeError(`Missing equality driver '${driverName}' from 'equality'`, loc);
+}
+
+export function elaborateBuiltinValueInContext(
+  st: InferContext,
+  entry: BuiltinEntry,
+  loc: Loc
+): { readonly iexpr: IExpr; readonly ty: ITy } {
+  if (entry.kind === 'prim') {
+    const driverName = EQUALITY_PRIM_TO_DRIVER.get(entry.prim);
+    if (driverName !== undefined) {
+      const defIdx = lookupEqualityDriverDefIdx(st, driverName, loc);
+      const fnTy = ityArrow([ityTop, ityTop], ityBool);
+      return {
+        iexpr: { tag: 'igvar', idx: defIdx, ty: fnTy, capturedArity: 0, loc },
+        ty: fnTy,
+      };
+    }
+  } else if (entry.kind === 'within' && entry.elemTy.tag === 'top') {
+    const driverName = WITHIN_PRIM3_TO_CURRIED_DRIVER.get(entry.prim3);
+    if (driverName !== undefined) {
+      const defIdx = lookupEqualityDriverDefIdx(st, driverName, loc);
+      const fnTy = ityArrow([ityNum], ityArrow([ityTop, ityTop], ityBool));
+      return {
+        iexpr: { tag: 'igvar', idx: defIdx, ty: fnTy, capturedArity: 0, loc },
+        ty: fnTy,
+      };
+    }
+  }
+  const elab = elaborateBuiltinValue(entry, loc);
+  return {
+    iexpr: { tag: 'iconst', expr: elab.expr, ty: elab.ty },
+    ty: tyToITy(elab.ty),
+  };
+}
+
 export function inferBuiltinCall(st: InferContext, 
   loc: Loc,
   name: string,
@@ -5871,6 +6031,31 @@ export function inferBuiltinCall(st: InferContext,
     case 'nothing':
     case 'raw-array-ctor':
       throw new StaticTypeError(`Cannot call non-function builtin '${name}'`, loc);
+    case 'eq-step': {
+      if (args.length !== 5) {
+        throw new StaticTypeError(`Builtin '${name}' expects 5 arguments, got ${args.length}`, loc);
+      }
+      const paramITys: readonly ITy[] = [ityTop, ityTop, ityBool, ityNum, ityNum];
+      const argIrs: IExpr[] = [];
+      for (let i = 0; i < 5; i++) {
+        const pITy = paramITys[i];
+        const { iexpr: aIr, ty: aTy } = inferExpr(st, args[i], ctx, scope, level, pITy);
+        constrainSub(st, aTy, pITy, args[i].l);
+        argIrs.push(aIr);
+      }
+      const { eqStepAdtId, eqResAdtId, eqModeAdtId } = resolveEqualityCoreAdtIds(st, loc);
+      return {
+        iexpr: {
+          tag: 'ieq_step',
+          eqStepAdtId,
+          eqResAdtId,
+          eqModeAdtId,
+          args: argIrs,
+          loc,
+        },
+        ty: makeAdtITy(st, eqStepAdtId, []),
+      };
+    }
     case 'prim': {
       const expectedArity = entry.sig.params.length;
       if (args.length !== expectedArity) {
@@ -6004,6 +6189,25 @@ export function inferBuiltinCall(st: InferContext,
       }
       const { iexpr: tolIr, ty: tolTy } = inferExpr(st, args[0], ctx, scope, level, ityNum);
       constrainSub(st, tolTy, ityNum, args[0].l);
+      if (entry.elemTy.tag === 'top') {
+        const driverName = WITHIN_PRIM3_TO_CURRIED_DRIVER.get(entry.prim3);
+        if (driverName !== undefined) {
+          const defIdx = lookupEqualityDriverDefIdx(st, driverName, loc);
+          const retITy = ityArrow([ityTop, ityTop], ityBool);
+          const fnITy = ityArrow([ityNum], retITy);
+          return {
+            iexpr: {
+              tag: 'iapp',
+              fn: { tag: 'igvar', idx: defIdx, ty: fnITy, capturedArity: 0, loc },
+              fnParamTys: [ityNum],
+              fnRetTy: retITy,
+              args: [tolIr],
+              loc,
+            },
+            ty: retITy,
+          };
+        }
+      }
       const checkedTol: IExpr = {
         tag: 'iprim',
         prim: 'check-non-neg-tol',

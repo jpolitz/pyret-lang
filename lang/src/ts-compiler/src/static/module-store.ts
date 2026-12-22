@@ -500,7 +500,6 @@ interface StoredIfaceFile {
   readonly adts: readonly any[];
   readonly jsFfi?: StoredJsFfiPayload;
   readonly jsAdtHooks?: readonly JsAdtHookEntry[];
-  readonly jsEqCtors?: readonly [number, number, number, number, number];
   readonly usedExternalDefs: readonly (readonly [string, string])[];
   readonly hasCheckLog: boolean;
 }
@@ -1167,6 +1166,15 @@ class RelEncoder {
         isSingleton: v.isSingleton,
         fields: v.fields.map((f) => ({ name: f.name, ty: this.encodeCoreTy(f.ty) })),
       })),
+      ...(a.equalsHook !== undefined
+        ? {
+            equalsHook: {
+              def: this.encodeDefRef(a.equalsHook.defIdx),
+              eqResAdt: this.encodeAdtRef(a.equalsHook.eqResAdtId),
+              eqModeAdt: this.encodeAdtRef(a.equalsHook.eqModeAdtId),
+            },
+          }
+        : {}),
     };
   }
 
@@ -1568,6 +1576,14 @@ class RelEncoder {
         return withLoc({
           tag: 'prim',
           prim: e.prim,
+          args: e.args.map((a) => this.encodeExpr(a, ownUri, usedExtDefs)),
+        });
+      case 'eq-step':
+        return withLoc({
+          tag: 'eq-step',
+          eqStepAdt: this.encodeAdtRef(e.eqStepAdtId),
+          eqResAdt: this.encodeAdtRef(e.eqResAdtId),
+          eqModeAdt: this.encodeAdtRef(e.eqModeAdtId),
           args: e.args.map((a) => this.encodeExpr(a, ownUri, usedExtDefs)),
         });
       case 'let':
@@ -2035,6 +2051,15 @@ class RelDecoder {
           fields: v.fields.map((f: any): RecordFieldTy => ({ name: f.name, ty: this.decodeCoreTy(f.ty) })),
         })
       ),
+      ...(ra.equalsHook !== undefined
+        ? {
+            equalsHook: {
+              defIdx: this.decodeDefRef(ra.equalsHook.def),
+              eqResAdtId: this.decodeAdtRef(ra.equalsHook.eqResAdt),
+              eqModeAdtId: this.decodeAdtRef(ra.equalsHook.eqModeAdt),
+            },
+          }
+        : {}),
     };
   }
 
@@ -2435,6 +2460,14 @@ class RelDecoder {
           prim: re.prim,
           args: re.args.map((a: any) => this.decodeExpr(a, targetUri)),
         });
+      case 'eq-step':
+        return withLoc({
+          tag: 'eq-step' as const,
+          eqStepAdtId: this.decodeAdtRef(re.eqStepAdt),
+          eqResAdtId: this.decodeAdtRef(re.eqResAdt),
+          eqModeAdtId: this.decodeAdtRef(re.eqModeAdt),
+          args: re.args.map((a: any) => this.decodeExpr(a, targetUri)),
+        });
       case 'let':
         return withLoc({
           tag: 'let' as const,
@@ -2822,7 +2855,6 @@ export function saveModuleToStore(
     adts: relAdts,
     ...(relJsFfi !== undefined ? { jsFfi: relJsFfi } : {}),
     ...(cm.unit.jsAdtHooks !== undefined ? { jsAdtHooks: cm.unit.jsAdtHooks } : {}),
-    ...(cm.unit.jsEqCtors !== undefined ? { jsEqCtors: cm.unit.jsEqCtors } : {}),
     usedExternalDefs: sortedExtDefs,
     hasCheckLog: Boolean(cm.hasCheckLog),
   };
@@ -2968,7 +3000,6 @@ export function tryLoadModuleFromStore(
       decls: eagerIr !== undefined ? decodeDeclsFromIr(eagerIr) : [],
       ...(jsFfi !== undefined ? { jsFfi } : {}),
       ...(iface.jsAdtHooks !== undefined ? { jsAdtHooks: iface.jsAdtHooks } : {}),
-      ...(iface.jsEqCtors !== undefined ? { jsEqCtors: iface.jsEqCtors } : {}),
     };
 
     if (isReadOnlyHit && eagerIr === undefined) {
@@ -3218,7 +3249,6 @@ interface StoredLeafIrFile {
   readonly main: any;
   readonly mainTy: any;
   readonly jsAdtHooks?: readonly JsAdtHookEntry[];
-  readonly jsEqCtors?: readonly [number, number, number, number, number];
   readonly hasCheckLog: boolean;
   readonly usedExternalDefs: readonly (readonly [string, string])[];
 }
@@ -3278,7 +3308,6 @@ export function saveLeafToStore(
     main,
     mainTy,
     ...(leafUnit.jsAdtHooks !== undefined ? { jsAdtHooks: leafUnit.jsAdtHooks } : {}),
-    ...(leafUnit.jsEqCtors !== undefined ? { jsEqCtors: leafUnit.jsEqCtors } : {}),
     hasCheckLog: leafHasCheckLog,
     usedExternalDefs: sortedExtDefs,
   };
@@ -3315,7 +3344,6 @@ export function tryLoadLeafFromStore(
       main: dec.decodeExpr(parsed.main, leafUri),
       mainTy: dec.decodeCoreTy(parsed.mainTy),
       ...(parsed.jsAdtHooks !== undefined ? { jsAdtHooks: parsed.jsAdtHooks } : {}),
-      ...(parsed.jsEqCtors !== undefined ? { jsEqCtors: parsed.jsEqCtors } : {}),
     };
     (unit as any).__leafStoreKey = leafKey;
     (unit as any).__leafUsedExternalDefs = parsed.usedExternalDefs;

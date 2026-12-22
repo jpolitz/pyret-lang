@@ -261,9 +261,350 @@ def checkVariantWf (Δ : Adts) (vars : List Variance) (vd : VariantDecl) : Bool 
     noSurfaceMeth ft &&
     checkFieldVariances vars ft)
 
+def isEqResAdt (Δ : Adts) (rId : Nat) : Bool :=
+  match Δ[rId]? with
+  | some adt =>
+    adt.variances.isEmpty && adt.equalsHook.isNone &&
+    match adt.variants with
+    | [v0, v1, v2] =>
+      v0.isSingleton && v0.fields.isEmpty &&
+      !v1.isSingleton && tyEqList (v1.fields.map Prod.snd) [.str, .top, .top] &&
+      !v2.isSingleton && tyEqList (v2.fields.map Prod.snd) [.str, .top, .top]
+    | _ => false
+  | none => false
+
+def isEqModeAdt (Δ : Adts) (mId : Nat) : Bool :=
+  match Δ[mId]? with
+  | some adt =>
+    adt.variances.isEmpty && adt.equalsHook.isNone &&
+    match adt.variants with
+    | [v0, v1] =>
+      v0.isSingleton && v0.fields.isEmpty &&
+      v1.isSingleton && v1.fields.isEmpty
+    | _ => false
+  | none => false
+
+def isEqStepAdt (Δ : Adts) (sId rId mId : Nat) : Bool :=
+  isEqResAdt Δ rId && isEqModeAdt Δ mId &&
+  match Δ[sId]? with
+  | some adt =>
+    adt.variances.isEmpty && adt.equalsHook.isNone &&
+    match adt.variants with
+    | [v0, v1, v2] =>
+      !v0.isSingleton && tyEqList (v0.fields.map Prod.snd) [.data rId []] &&
+      !v1.isSingleton && tyEqList (v1.fields.map Prod.snd) [.num, .num, .num, .str, .rawArray .top, .rawArray .top] &&
+      !v2.isSingleton && tyEqList (v2.fields.map Prod.snd)
+        [.num, .num, .arrow [.arrow [.top, .top] (.data rId []), .data mId []] (.data rId [])]
+    | _ => false
+  | none => false
+
+def expectedEqualsHookTy (adtId : Nat) (adt : AdtDecl) (rId mId : Nat) : Ty :=
+  let k := adt.variances.length
+  let selfArgs := adt.variances.zip ((List.range k).map (fun i => .tvar (2 * k - 1 - i)))
+  let otherArgs := adt.variances.zip ((List.range k).map (fun i => .tvar (k - 1 - i)))
+  wrapForall (2 * k)
+    (.arrow
+      [ .data adtId selfArgs
+      , .data adtId otherArgs
+      , .arrow [.top, .top] (.data rId [])
+      , .data mId [] ]
+      (.data rId []))
+
+def checkHooksInDefs (Δ : Adts) (D : Defs) : Bool :=
+  (List.range Δ.length).all (fun adtId =>
+    match Δ[adtId]? with
+    | none => true
+    | some adt =>
+      match adt.equalsHook with
+      | none => true
+      | some h =>
+        match D[h.defIdx]? with
+        | none => false
+        | some d => tyEq d.ty (expectedEqualsHookTy adtId adt h.eqResAdtId h.eqModeAdtId))
+
+def WfHooksAt (Δ : Adts) (D : Defs) : Prop :=
+  ∀ (adtId : Nat) (adt : AdtDecl) (h : AdtEqualsHook) (d : DefEntry),
+    Δ[adtId]? = some adt →
+    adt.equalsHook = some h →
+    D[h.defIdx]? = some d →
+    d.ty = expectedEqualsHookTy adtId adt h.eqResAdtId h.eqModeAdtId
+
+theorem checkHooksInDefs_sound {Δ : Adts} {D : Defs} (h : checkHooksInDefs Δ D = true) :
+    WfHooksAt Δ D := by
+  intro adtId adt hk d hadt hhook hd
+  have hlt : adtId < Δ.length :=
+    Nat.lt_of_not_le (fun hge => by
+      have hn : Δ[adtId]? = none := List.getElem?_eq_none hge
+      rw [hadt] at hn; cases hn)
+  have hall := List.all_eq_true.mp h adtId (List.mem_range.mpr hlt)
+  simp [hadt, hhook, hd] at hall
+  exact tyEq_sound hall
+
+def noEqualsHookFuel : Nat := 16
+
+mutual
+def noEqualsHookPoly (Δ : Adts) (isNow : Bool) (allowTVars : Nat) (seenAdts : List Nat) : Nat → Ty → Bool
+  | 0, _ => false
+  | _ + 1, .num | _ + 1, .str | _ + 1, .singStr _ | _ + 1, .bool | _ + 1, .nothing | _ + 1, .bot
+  | _ + 1, .arrow _ _ | _ + 1, .meth _ _ _ | _ + 1, .forall_ _ | _ + 1, .forallKey _ _ | _ + 1, .forallRow _ _ => true
+  | _ + 1, .tvar i => i < allowTVars
+  | fuel + 1, .ref elem | fuel + 1, .rawArray elem =>
+    !isNow || noEqualsHookPoly Δ isNow allowTVars seenAdts fuel elem
+  | fuel + 1, .tuple ts => noEqualsHookPolyList Δ isNow allowTVars seenAdts fuel ts
+  | fuel + 1, .row (.mk es .closed _) | fuel + 1, .table (.mk es .closed _) =>
+    noEqualsHookPolyKeyFields Δ isNow allowTVars seenAdts fuel es
+  | fuel + 1, .row (.mk es (.slush u) _) | fuel + 1, .table (.mk es (.slush u) _) =>
+    noEqualsHookPoly Δ isNow allowTVars seenAdts fuel u &&
+    noEqualsHookPolyKeyFields Δ isNow allowTVars seenAdts fuel es
+  | fuel + 1, .data adtId args =>
+    match Δ[adtId]? with
+    | none => false
+    | some adt =>
+      adt.equalsHook.isNone &&
+      args.map Prod.fst == adt.variances &&
+      noEqualsHookPolyDataArgs Δ isNow allowTVars seenAdts fuel args &&
+      (seenAdts.contains adtId ||
+       noEqualsHookPolyVariants Δ isNow adt.variances.length (adtId :: seenAdts) fuel adt.variants)
+  | fuel + 1, .union a b =>
+    noEqualsHookPoly Δ isNow allowTVars seenAdts fuel a &&
+    noEqualsHookPoly Δ isNow allowTVars seenAdts fuel b
+  | _ + 1, .top | _ + 1, .mu _ | _ + 1, .record _ | _ + 1, .openRec _
+  | _ + 1, .row (.mk _ (.rvar _) _) | _ + 1, .table (.mk _ (.rvar _) _) => false
+
+def noEqualsHookPolyList (Δ : Adts) (isNow : Bool) (allowTVars : Nat) (seenAdts : List Nat) (fuel : Nat) : List Ty → Bool
+  | [] => true
+  | t :: ts =>
+    noEqualsHookPoly Δ isNow allowTVars seenAdts fuel t &&
+    noEqualsHookPolyList Δ isNow allowTVars seenAdts fuel ts
+
+def noEqualsHookPolyKeyFields (Δ : Adts) (isNow : Bool) (allowTVars : Nat) (seenAdts : List Nat) (fuel : Nat) :
+    List (ColKey × Ty) → Bool
+  | [] => true
+  | (_, t) :: rest =>
+    noEqualsHookPoly Δ isNow allowTVars seenAdts fuel t &&
+    noEqualsHookPolyKeyFields Δ isNow allowTVars seenAdts fuel rest
+
+def noEqualsHookPolyDataArgs (Δ : Adts) (isNow : Bool) (allowTVars : Nat) (seenAdts : List Nat) (fuel : Nat) :
+    List (Variance × Ty) → Bool
+  | [] => true
+  | (vr, t) :: rest =>
+    (vr == .cov || vr == .inv) &&
+    noEqualsHookPoly Δ isNow allowTVars seenAdts fuel t &&
+    noEqualsHookPolyDataArgs Δ isNow allowTVars seenAdts fuel rest
+
+def noEqualsHookPolyFields (Δ : Adts) (isNow : Bool) (allowTVars : Nat) (seenAdts : List Nat) (fuel : Nat) :
+    List (String × Ty) → Bool
+  | [] => true
+  | (_, ft) :: rest =>
+    noEqualsHookPoly Δ isNow allowTVars seenAdts fuel ft &&
+    noEqualsHookPolyFields Δ isNow allowTVars seenAdts fuel rest
+
+def noEqualsHookPolyVariants (Δ : Adts) (isNow : Bool) (allowTVars : Nat) (seenAdts : List Nat) (fuel : Nat) :
+    List VariantDecl → Bool
+  | [] => true
+  | vd :: rest =>
+    noEqualsHookPolyFields Δ isNow allowTVars seenAdts fuel vd.fields &&
+    noEqualsHookPolyVariants Δ isNow allowTVars seenAdts fuel rest
+end
+
+def noEqualsHook (Δ : Adts) (isNow : Bool) (t : Ty) : Bool :=
+  noEqualsHookPoly Δ isNow 0 [] noEqualsHookFuel t
+
+private theorem map_fst_renameAllVarList (ρT ρK ρR : Nat → Nat) :
+    ∀ (args : List (Variance × Ty)), (renameAllVarList ρT ρK ρR args).map Prod.fst = args.map Prod.fst
+  | [] => rfl
+  | (_, _) :: rest => congrArg (_ :: ·) (map_fst_renameAllVarList ρT ρK ρR rest)
+
+private theorem map_fst_substAllVarList (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
+    ∀ (args : List (Variance × Ty)), (substAllVarList σT σK σR args).map Prod.fst = args.map Prod.fst
+  | [] => rfl
+  | (_, _) :: rest => congrArg (_ :: ·) (map_fst_substAllVarList σT σK σR rest)
+
+mutual
+private theorem noEqualsHookPoly_renameAll (Δ : Adts) (isNow : Bool) (seenAdts : List Nat) (ρT ρK ρR : Nat → Nat) :
+    ∀ (fuel : Nat) {t : Ty},
+      noEqualsHookPoly Δ isNow 0 seenAdts fuel t = true →
+      noEqualsHookPoly Δ isNow 0 seenAdts fuel (renameAll ρT ρK ρR t) = true
+  | 0, _, h => by simp [noEqualsHookPoly] at h
+  | _ + 1, .num, _ | _ + 1, .str, _ | _ + 1, .singStr _, _ | _ + 1, .bool, _
+  | _ + 1, .nothing, _ | _ + 1, .bot, _ | _ + 1, .arrow _ _, _ | _ + 1, .meth _ _ _, _
+  | _ + 1, .forall_ _, _ | _ + 1, .forallKey _ _, _ | _ + 1, .forallRow _ _, _ => by
+    simp [renameAll, noEqualsHookPoly]
+  | _ + 1, .tvar _, h | _ + 1, .top, h | _ + 1, .mu _, h | _ + 1, .record _, h | _ + 1, .openRec _, h
+  | _ + 1, .row (.mk _ (.rvar _) _), h | _ + 1, .table (.mk _ (.rvar _) _), h => by simp [noEqualsHookPoly] at h
+  | fuel + 1, .ref elem, h => by
+    simp [noEqualsHookPoly, renameAll] at h ⊢
+    rcases h with hn | he
+    · exact Or.inl hn
+    · exact Or.inr (noEqualsHookPoly_renameAll Δ isNow seenAdts ρT ρK ρR fuel he)
+  | fuel + 1, .rawArray elem, h => by
+    simp [noEqualsHookPoly, renameAll] at h ⊢
+    rcases h with hn | he
+    · exact Or.inl hn
+    · exact Or.inr (noEqualsHookPoly_renameAll Δ isNow seenAdts ρT ρK ρR fuel he)
+  | fuel + 1, .tuple ts, h => by
+    simp [noEqualsHookPoly, renameAll] at h ⊢
+    exact noEqualsHookPolyList_renameAll Δ isNow seenAdts ρT ρK ρR fuel h
+  | fuel + 1, .row (.mk es .closed ord), h => by
+    simp [noEqualsHookPoly, renameAll, renameAllSchema, renameAllRowTail] at h ⊢
+    exact noEqualsHookPolyKeyFields_renameAll Δ isNow seenAdts ρT ρK ρR fuel h
+  | fuel + 1, .table (.mk es .closed ord), h => by
+    simp [noEqualsHookPoly, renameAll, renameAllSchema, renameAllRowTail] at h ⊢
+    exact noEqualsHookPolyKeyFields_renameAll Δ isNow seenAdts ρT ρK ρR fuel h
+  | fuel + 1, .row (.mk es (.slush u) ord), h => by
+    simp [noEqualsHookPoly, renameAll, renameAllSchema, renameAllRowTail] at h ⊢
+    exact ⟨noEqualsHookPoly_renameAll Δ isNow seenAdts ρT ρK ρR fuel h.1,
+      noEqualsHookPolyKeyFields_renameAll Δ isNow seenAdts ρT ρK ρR fuel h.2⟩
+  | fuel + 1, .table (.mk es (.slush u) ord), h => by
+    simp [noEqualsHookPoly, renameAll, renameAllSchema, renameAllRowTail] at h ⊢
+    exact ⟨noEqualsHookPoly_renameAll Δ isNow seenAdts ρT ρK ρR fuel h.1,
+      noEqualsHookPolyKeyFields_renameAll Δ isNow seenAdts ρT ρK ρR fuel h.2⟩
+  | fuel + 1, .data adtId args, h => by
+    simp only [noEqualsHookPoly, renameAll] at h ⊢
+    cases hadt : Δ[adtId]? with
+    | none => simp [hadt] at h
+    | some adt =>
+      simp only [hadt, Bool.and_eq_true] at h ⊢
+      rw [map_fst_renameAllVarList]
+      exact ⟨⟨⟨h.1.1.1, h.1.1.2⟩, noEqualsHookPolyDataArgs_renameAll Δ isNow seenAdts ρT ρK ρR fuel h.1.2⟩, h.2⟩
+  | fuel + 1, .union a b, h => by
+    simp [noEqualsHookPoly, renameAll] at h ⊢
+    exact ⟨noEqualsHookPoly_renameAll Δ isNow seenAdts ρT ρK ρR fuel h.1,
+      noEqualsHookPoly_renameAll Δ isNow seenAdts ρT ρK ρR fuel h.2⟩
+
+private theorem noEqualsHookPolyList_renameAll (Δ : Adts) (isNow : Bool) (seenAdts : List Nat) (ρT ρK ρR : Nat → Nat) (fuel : Nat) :
+    ∀ {ts : List Ty},
+      noEqualsHookPolyList Δ isNow 0 seenAdts fuel ts = true →
+      noEqualsHookPolyList Δ isNow 0 seenAdts fuel (renameAllList ρT ρK ρR ts) = true
+  | [], _ => by simp [renameAllList, noEqualsHookPolyList]
+  | _ :: _, h => by
+    simp [noEqualsHookPolyList, renameAllList] at h ⊢
+    exact ⟨noEqualsHookPoly_renameAll Δ isNow seenAdts ρT ρK ρR fuel h.1,
+      noEqualsHookPolyList_renameAll Δ isNow seenAdts ρT ρK ρR fuel h.2⟩
+
+private theorem noEqualsHookPolyKeyFields_renameAll (Δ : Adts) (isNow : Bool) (seenAdts : List Nat) (ρT ρK ρR : Nat → Nat) (fuel : Nat) :
+    ∀ {es : List (ColKey × Ty)},
+      noEqualsHookPolyKeyFields Δ isNow 0 seenAdts fuel es = true →
+      noEqualsHookPolyKeyFields Δ isNow 0 seenAdts fuel (renameAllKeyFields ρT ρK ρR es) = true
+  | [], _ => by simp [renameAllKeyFields, noEqualsHookPolyKeyFields]
+  | (_, _) :: _, h => by
+    simp [noEqualsHookPolyKeyFields, renameAllKeyFields] at h ⊢
+    exact ⟨noEqualsHookPoly_renameAll Δ isNow seenAdts ρT ρK ρR fuel h.1,
+      noEqualsHookPolyKeyFields_renameAll Δ isNow seenAdts ρT ρK ρR fuel h.2⟩
+
+private theorem noEqualsHookPolyDataArgs_renameAll (Δ : Adts) (isNow : Bool) (seenAdts : List Nat) (ρT ρK ρR : Nat → Nat) (fuel : Nat) :
+    ∀ {args : List (Variance × Ty)},
+      noEqualsHookPolyDataArgs Δ isNow 0 seenAdts fuel args = true →
+      noEqualsHookPolyDataArgs Δ isNow 0 seenAdts fuel (renameAllVarList ρT ρK ρR args) = true
+  | [], _ => by simp [renameAllVarList, noEqualsHookPolyDataArgs]
+  | (_, _) :: _, h => by
+    simp only [noEqualsHookPolyDataArgs, renameAllVarList, Bool.and_eq_true] at h ⊢
+    exact ⟨⟨h.1.1, noEqualsHookPoly_renameAll Δ isNow seenAdts ρT ρK ρR fuel h.1.2⟩,
+      noEqualsHookPolyDataArgs_renameAll Δ isNow seenAdts ρT ρK ρR fuel h.2⟩
+end
+
+theorem noEqualsHook_renameAll {Δ : Adts} {isNow : Bool} (ρT ρK ρR : Nat → Nat) {t : Ty}
+    (h : noEqualsHook Δ isNow t = true) : noEqualsHook Δ isNow (renameAll ρT ρK ρR t) = true :=
+  noEqualsHookPoly_renameAll Δ isNow [] ρT ρK ρR noEqualsHookFuel h
+
+mutual
+private theorem noEqualsHookPoly_substAll (Δ : Adts) (isNow : Bool) (seenAdts : List Nat)
+    (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
+    ∀ (fuel : Nat) {t : Ty},
+      noEqualsHookPoly Δ isNow 0 seenAdts fuel t = true →
+      noEqualsHookPoly Δ isNow 0 seenAdts fuel (substAll σT σK σR t) = true
+  | 0, _, h => by simp [noEqualsHookPoly] at h
+  | _ + 1, .num, _ | _ + 1, .str, _ | _ + 1, .singStr _, _ | _ + 1, .bool, _
+  | _ + 1, .nothing, _ | _ + 1, .bot, _ | _ + 1, .arrow _ _, _ | _ + 1, .meth _ _ _, _
+  | _ + 1, .forall_ _, _ | _ + 1, .forallKey _ _, _ | _ + 1, .forallRow _ _, _ => by
+    simp [substAll, noEqualsHookPoly]
+  | _ + 1, .tvar _, h | _ + 1, .top, h | _ + 1, .mu _, h | _ + 1, .record _, h | _ + 1, .openRec _, h
+  | _ + 1, .row (.mk _ (.rvar _) _), h | _ + 1, .table (.mk _ (.rvar _) _), h => by simp [noEqualsHookPoly] at h
+  | fuel + 1, .ref elem, h => by
+    simp [noEqualsHookPoly, substAll] at h ⊢
+    rcases h with hn | he
+    · exact Or.inl hn
+    · exact Or.inr (noEqualsHookPoly_substAll Δ isNow seenAdts σT σK σR fuel he)
+  | fuel + 1, .rawArray elem, h => by
+    simp [noEqualsHookPoly, substAll] at h ⊢
+    rcases h with hn | he
+    · exact Or.inl hn
+    · exact Or.inr (noEqualsHookPoly_substAll Δ isNow seenAdts σT σK σR fuel he)
+  | fuel + 1, .tuple ts, h => by
+    simp [noEqualsHookPoly, substAll] at h ⊢
+    exact noEqualsHookPolyList_substAll Δ isNow seenAdts σT σK σR fuel h
+  | fuel + 1, .row (.mk es .closed ord), h => by
+    simp [noEqualsHookPoly, substAll, substAllSchema] at h ⊢
+    exact noEqualsHookPolyKeyFields_substAll Δ isNow seenAdts σT σK σR fuel h
+  | fuel + 1, .table (.mk es .closed ord), h => by
+    simp [noEqualsHookPoly, substAll, substAllSchema] at h ⊢
+    exact noEqualsHookPolyKeyFields_substAll Δ isNow seenAdts σT σK σR fuel h
+  | fuel + 1, .row (.mk es (.slush u) ord), h => by
+    simp [noEqualsHookPoly, substAll, substAllSchema] at h ⊢
+    exact ⟨noEqualsHookPoly_substAll Δ isNow seenAdts σT σK σR fuel h.1,
+      noEqualsHookPolyKeyFields_substAll Δ isNow seenAdts σT σK σR fuel h.2⟩
+  | fuel + 1, .table (.mk es (.slush u) ord), h => by
+    simp [noEqualsHookPoly, substAll, substAllSchema] at h ⊢
+    exact ⟨noEqualsHookPoly_substAll Δ isNow seenAdts σT σK σR fuel h.1,
+      noEqualsHookPolyKeyFields_substAll Δ isNow seenAdts σT σK σR fuel h.2⟩
+  | fuel + 1, .data adtId args, h => by
+    simp only [noEqualsHookPoly, substAll] at h ⊢
+    cases hadt : Δ[adtId]? with
+    | none => simp [hadt] at h
+    | some adt =>
+      simp only [hadt, Bool.and_eq_true] at h ⊢
+      rw [map_fst_substAllVarList]
+      exact ⟨⟨⟨h.1.1.1, h.1.1.2⟩, noEqualsHookPolyDataArgs_substAll Δ isNow seenAdts σT σK σR fuel h.1.2⟩, h.2⟩
+  | fuel + 1, .union a b, h => by
+    simp [noEqualsHookPoly, substAll] at h ⊢
+    exact ⟨noEqualsHookPoly_substAll Δ isNow seenAdts σT σK σR fuel h.1,
+      noEqualsHookPoly_substAll Δ isNow seenAdts σT σK σR fuel h.2⟩
+
+private theorem noEqualsHookPolyList_substAll (Δ : Adts) (isNow : Bool) (seenAdts : List Nat)
+    (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) (fuel : Nat) :
+    ∀ {ts : List Ty},
+      noEqualsHookPolyList Δ isNow 0 seenAdts fuel ts = true →
+      noEqualsHookPolyList Δ isNow 0 seenAdts fuel (substAllList σT σK σR ts) = true
+  | [], _ => by simp [substAllList, noEqualsHookPolyList]
+  | _ :: _, h => by
+    simp [noEqualsHookPolyList, substAllList] at h ⊢
+    exact ⟨noEqualsHookPoly_substAll Δ isNow seenAdts σT σK σR fuel h.1,
+      noEqualsHookPolyList_substAll Δ isNow seenAdts σT σK σR fuel h.2⟩
+
+private theorem noEqualsHookPolyKeyFields_substAll (Δ : Adts) (isNow : Bool) (seenAdts : List Nat)
+    (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) (fuel : Nat) :
+    ∀ {es : List (ColKey × Ty)},
+      noEqualsHookPolyKeyFields Δ isNow 0 seenAdts fuel es = true →
+      noEqualsHookPolyKeyFields Δ isNow 0 seenAdts fuel (substAllKeyFields σT σK σR es) = true
+  | [], _ => by simp [substAllKeyFields, noEqualsHookPolyKeyFields]
+  | (_, _) :: _, h => by
+    simp [noEqualsHookPolyKeyFields, substAllKeyFields] at h ⊢
+    exact ⟨noEqualsHookPoly_substAll Δ isNow seenAdts σT σK σR fuel h.1,
+      noEqualsHookPolyKeyFields_substAll Δ isNow seenAdts σT σK σR fuel h.2⟩
+
+private theorem noEqualsHookPolyDataArgs_substAll (Δ : Adts) (isNow : Bool) (seenAdts : List Nat)
+    (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) (fuel : Nat) :
+    ∀ {args : List (Variance × Ty)},
+      noEqualsHookPolyDataArgs Δ isNow 0 seenAdts fuel args = true →
+      noEqualsHookPolyDataArgs Δ isNow 0 seenAdts fuel (substAllVarList σT σK σR args) = true
+  | [], _ => by simp [substAllVarList, noEqualsHookPolyDataArgs]
+  | (_, _) :: _, h => by
+    simp only [noEqualsHookPolyDataArgs, substAllVarList, Bool.and_eq_true] at h ⊢
+    exact ⟨⟨h.1.1, noEqualsHookPoly_substAll Δ isNow seenAdts σT σK σR fuel h.1.2⟩,
+      noEqualsHookPolyDataArgs_substAll Δ isNow seenAdts σT σK σR fuel h.2⟩
+end
+
+theorem noEqualsHook_substAll {Δ : Adts} {isNow : Bool}
+    (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) {t : Ty}
+    (h : noEqualsHook Δ isNow t = true) : noEqualsHook Δ isNow (substAll σT σK σR t) = true :=
+  noEqualsHookPoly_substAll Δ isNow [] σT σK σR noEqualsHookFuel h
+
 def checkAdtWf (Δ : Adts) (adt : AdtDecl) : Bool :=
   distinctStrings (adt.variants.map (·.name)) &&
-  adt.variants.all (checkVariantWf Δ adt.variances)
+  adt.variants.all (checkVariantWf Δ adt.variances) &&
+  match adt.equalsHook with
+  | none => true
+  | some h => isEqResAdt Δ h.eqResAdtId && isEqModeAdt Δ h.eqModeAdtId
 
 def checkWfAdts (Δ : Adts) : Bool :=
   Δ.all (checkAdtWf Δ)
@@ -594,9 +935,12 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
       HasType Δ D ST tvars ΓK ΓR Γ (.record alloc fs) (.record fts)
   | t_record_val {tvars ΓK ΓR Γ id vfs vfsActive fts} :
       isValFields vfs = true →
+      noWrapperBVarFields vfs = true →
       distinctStrings (vfs.map Prod.fst) = true →
       distinctStrings (fts.map Prod.fst) = true →
       pickRecordFields vfs (fts.map Prod.fst) = some vfsActive →
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ (filterTypedRecordVals vfs)
+        (List.replicate (filterTypedRecordVals vfs).length .top) →
       HasTypeFields Δ D ST tvars ΓK ΓR Γ vfsActive fts →
       HasType Δ D ST tvars ΓK ΓR Γ (.record (some id) vfs) (.record fts)
   | t_getField {tvars ΓK ΓR Γ e k fts t} :
@@ -926,9 +1270,31 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
       HasTypeArgs Δ D ST tvars ΓK ΓR Γ args paramTys →
       HasType Δ D ST tvars ΓK ΓR Γ (.app fn args) retTy
   | t_primApp {tvars ΓK ΓR Γ p args paramTys retTy} :
+      isStructEqPrim p = false →
       δ_ty p = (paramTys, retTy) →
       HasTypeArgs Δ D ST tvars ΓK ΓR Γ args paramTys →
       HasType Δ D ST tvars ΓK ΓR Γ (.primApp p args) retTy
+  | t_structEq2 {tvars ΓK ΓR Γ p isNow e1 e2 t1 t2} :
+      isStructEq2Prim p = some isNow →
+      (noEqualsHook Δ isNow t1 || noEqualsHook Δ isNow t2) = true →
+      noSurfaceMeth t1 = true →
+      noSurfaceMeth t2 = true →
+      HasType Δ D ST tvars ΓK ΓR Γ e1 t1 →
+      HasType Δ D ST tvars ΓK ΓR Γ e2 t2 →
+      HasType Δ D ST tvars ΓK ΓR Γ (.primApp p [e1, e2]) .bool
+  | t_structWithin3 {tvars ΓK ΓR Γ p isNow tol e1 e2 t1 t2} :
+      isStructWithin3Prim p = some isNow →
+      (noEqualsHook Δ isNow t1 || noEqualsHook Δ isNow t2) = true →
+      noSurfaceMeth t1 = true →
+      noSurfaceMeth t2 = true →
+      HasType Δ D ST tvars ΓK ΓR Γ tol .num →
+      HasType Δ D ST tvars ΓK ΓR Γ e1 t1 →
+      HasType Δ D ST tvars ΓK ΓR Γ e2 t2 →
+      HasType Δ D ST tvars ΓK ΓR Γ (.primApp p [tol, e1, e2]) .bool
+  | t_eqStep {tvars ΓK ΓR Γ sId rId mId args} :
+      isEqStepAdt Δ sId rId mId = true →
+      HasTypeArgs Δ D ST tvars ΓK ΓR Γ args [.top, .top, .bool, .num, .num] →
+      HasType Δ D ST tvars ΓK ΓR Γ (.eqStep sId rId mId args) (.data sId [])
   | t_let {tvars ΓK ΓR Γ ty val body resTy} :
       SepTy ΓK ΓR ty = true →
       freeFrom tvars ΓK.length ΓR.length ty = true →
@@ -1938,7 +2304,7 @@ theorem hasType_freeFrom {Δ : Adts} {D : Defs} {ST : StoreTy} :
     (fun _ ih hfΓ => ih hfΓ)
     (fun _ hget ih hfΓ => freeFrom_of_getElem (ih hfΓ) hget)
     (fun _ _ ih hfΓ => ih hfΓ)
-    (fun _ _ _ _ _ ih hfΓ => ih hfΓ)
+    (fun _ _ _ _ _ _ _ _ ih hfΓ => ih hfΓ)
     (fun _ hlk _ ih hfΓ => freeFrom_of_lookupField (ih hfΓ) hlk)
     (fun _ hlk _ ih hfΓ => freeFrom_of_lookupField (ih hfΓ) hlk)
     (fun _ _ _ _ _ _ ihb ihu hfΓ => freeFromFields_recExtend (ihb hfΓ) (ihu hfΓ))
@@ -2070,10 +2436,13 @@ theorem hasType_freeFrom {Δ : Adts} {D : Defs} {ST : StoreTy} :
       have hf := ihf hfΓ
       simp [freeFrom] at hf
       exact hf.2)
-    (fun {tvars0 ΓK0 ΓR0 _ p _ paramTys retTy} hδ _ _ _ => by
+    (fun {tvars0 ΓK0 ΓR0 _ p _ paramTys retTy} _ hδ _ _ _ => by
       have hc : freeFrom 0 0 0 retTy = true := by
         cases p <;> cases hδ <;> rfl
       exact freeFrom_of_closed hc)
+    (fun _ _ _ _ _ _ _ _ _ => rfl)
+    (fun _ _ _ _ _ _ _ _ _ _ _ => rfl)
+    (fun _ _ _ _ => rfl)
     (fun _ hft _ _ _ ihb hfΓ => ihb (by simp [freeFromList, hft, hfΓ]))
     (fun _ _ _ _ iht _ hfΓ => iht hfΓ)
     (fun _ _ _ ih2 hfΓ => ih2 hfΓ)
@@ -2135,7 +2504,7 @@ theorem hasType_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
   case t_tuple => intro _ _ _ _ _ _ _ _ ih; exact .t_tuple ih
   case t_tupleGet => intro _ _ _ _ _ _ _ _ _ hg ih; exact .t_tupleGet ih hg
   case t_record => intro _ _ _ _ _ _ _ hd _ ih; exact .t_record hd ih
-  case t_record_val => intro _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ ih; exact .t_record_val h1 h2 h3 h4 ih
+  case t_record_val => intro _ _ _ _ _ _ _ _ h1 hn h2 h3 h4 _ _ ihRaw ih; exact .t_record_val h1 hn h2 h3 h4 ihRaw ih
   case t_getField => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField ih h1 h2
   case t_getFieldDirect => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getFieldDirect ih h1 h2
   case t_recExtend_rec => intro _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ ih1 ih2; exact .t_recExtend_rec h1 h2 h3 h4 ih1 ih2
@@ -2193,7 +2562,10 @@ theorem hasType_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
   case t_isVariant => intro _ _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_isVariant h1 h2 ih
   case t_asTag => intro _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_asTag h1 ih1 ih2
   case t_app => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_app ih1 ih2
-  case t_primApp => intro _ _ _ _ _ _ _ _ h1 _ ih; exact .t_primApp h1 ih
+  case t_primApp => intro _ _ _ _ _ _ _ _ h0 h1 _ ih; exact .t_primApp h0 h1 ih
+  case t_structEq2 => intro _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ ih1 ih2; exact .t_structEq2 h1 h2 h3 h4 ih1 ih2
+  case t_structWithin3 => intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ _ ih0 ih1 ih2; exact .t_structWithin3 h1 h2 h3 h4 ih0 ih1 ih2
+  case t_eqStep => intro _ _ _ _ _ _ _ _ h1 _ ih; exact .t_eqStep h1 ih
   case t_let => intro _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_let h1 h2 ih1 ih2
   case t_if => intro _ _ _ _ _ _ _ _ _ _ _ ih1 ih2 ih3; exact .t_if ih1 ih2 ih3
   case t_seq => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_seq ih1 ih2
@@ -2240,6 +2612,7 @@ theorem wfDefsAt_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
 
 def WfProgram (p : Program) : Prop :=
   WfAdts p.adts ∧
+  WfHooksAt p.adts p.defs ∧
   WfDefs p.adts p.defs ∧
   freeFrom 0 0 0 p.mainTy = true ∧
   WfTy p.adts 0 [] [] p.mainTy = true ∧

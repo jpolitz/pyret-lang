@@ -1568,6 +1568,7 @@ export type IExpr =
   | { readonly tag: 'iletrec'; readonly sigs: readonly IFixSig[]; readonly bodies: readonly IExpr[]; readonly body: IExpr; readonly loc?: Loc }
   | { readonly tag: 'iapp'; readonly fn: IExpr; readonly fnParamTys: readonly ITy[]; readonly fnRetTy: ITy; readonly args: readonly IExpr[]; readonly loc?: Loc }
   | { readonly tag: 'iprim'; readonly prim: PrimName; readonly paramTys: readonly Ty[]; readonly retTy: Ty; readonly args: readonly IExpr[]; readonly loc?: Loc }
+  | { readonly tag: 'ieq_step'; readonly eqStepAdtId: number; readonly eqResAdtId: number; readonly eqModeAdtId: number; readonly args: readonly IExpr[]; readonly loc?: Loc }
   | { readonly tag: 'ilet'; readonly ty: ITy; readonly val: IExpr; readonly body: IExpr; readonly loc?: Loc }
   | { readonly tag: 'iif'; readonly cond: IExpr; readonly thenBranch: IExpr; readonly elseBranch: IExpr; readonly joinTy: ITy; readonly loc?: Loc }
   | { readonly tag: 'iseq'; readonly first: IExpr; readonly second: IExpr; readonly loc?: Loc }
@@ -2145,6 +2146,7 @@ export function shiftIExprBvars(st: InferContext, ie: IExpr, delta: number, cuto
       }
       case 'iadt_ctor':
       case 'iprim':
+      case 'ieq_step':
         return { ...e, args: e.args.map((a) => sh(a, cut)) };
       case 'ialloc_ref':
         return { ...e, init: sh(e.init, cut) };

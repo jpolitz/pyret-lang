@@ -71,7 +71,7 @@ def δ_ty : Prim → (List Ty × Ty)
     ([.str, .top], .nothing)
   | .timeNow =>
     ([], .num)
-  | .raiseFieldNotFound =>
+  | .raiseFieldNotFound | .raiseEqualityFailure =>
     ([.str], .bot)
   | .unmodeledHost =>
     ([], .bot)
@@ -382,13 +382,13 @@ private def isExactNegOne : NumVal → Bool
   | .exact n d => normRat n d == (-1, 1)
   | .rough _ => false
 
-private def exactInt? : NumVal → Option Int
+def exactInt? : NumVal → Option Int
   | .exact n d =>
     let (m, q) := normRat n d
     if q == 1 then some m else none
   | .rough _ => none
 
-private def numIsNeg : NumVal → Bool
+def numIsNeg : NumVal → Bool
   | .exact n _ => n < 0
   | .rough bits => (Float.ofBits bits) < 0.0
 
@@ -852,7 +852,7 @@ private def isRoughNv : NumVal → Bool
   | .rough _ => true
   | .exact _ _ => false
 
-private def numWithinAbs3Fn (tol x y : NumVal) : Except DynErr Bool := do
+def numWithinAbs3Fn (tol x y : NumVal) : Except DynErr Bool := do
   if numIsNeg tol then .error .domainError
   else
     if tol == .rough 1 && (isRoughNv x || isRoughNv y) then
@@ -872,7 +872,7 @@ private def numWithinAbs3Fn (tol x y : NumVal) : Except DynErr Bool := do
       let (en, ed) := ratSubAbs rx dx ry dy
       .ok (ratLe en ed rt dt)
 
-private def numWithinRelCore (smoothed : Bool) (tol x y : NumVal) : Except DynErr Bool := do
+def numWithinRelCore (smoothed : Bool) (tol x y : NumVal) : Except DynErr Bool := do
   if numIsNeg tol then .error .domainError
   else
     let (rx, dx) ← toRationalNv x
@@ -1468,16 +1468,31 @@ def peelWrappers : Expr → Expr
   | .rowLam _ e => peelWrappers e
   | e => e
 
-private def isFuncVal (v : Expr) : Bool :=
+def isFuncVal (v : Expr) : Bool :=
   match peelWrappers v with
   | .lam _ _ => true
   | .recLam _ _ _ _ => true
   | _ => false
 
-private def isMethVal (v : Expr) : Bool :=
+def isMethVal (v : Expr) : Bool :=
   match peelWrappers v with
   | .methVal _ _ _ => true
   | _ => false
+
+def filterTypedRecordVals : List (String × Expr) → List Expr
+  | [] => []
+  | (_, e) :: rest =>
+    if isFuncVal e || isMethVal e then filterTypedRecordVals rest
+    else e :: filterTypedRecordVals rest
+
+def noWrapperBVar : Expr → Bool
+  | .bvar _ => false
+  | .fold _ e | .tyLam e | .keyLam _ e | .rowLam _ e => noWrapperBVar e
+  | _ => true
+
+def noWrapperBVarFields : List (String × Expr) → Bool
+  | [] => true
+  | (_, e) :: fs => noWrapperBVar e && noWrapperBVarFields fs
 
 private def identicalFn (Δ : Adts) (v1 v2 : Expr) : Except DynErr Bool :=
   let u1 := peelWrappers v1
@@ -1522,11 +1537,11 @@ private def eqAnsToBool : EqAns → Except DynErr Bool
   | .eqFalse => .ok false
   | .eqUnknown => .error .equalityFailure
 
-private def lookupExprField : List (String × Expr) → String → Option Expr
+def lookupExprField : List (String × Expr) → String → Option Expr
   | [], _ => none
   | (k', v) :: rest, k => if k' == k then some v else lookupExprField rest k
 
-private def sameRecordKeySet (fs1 fs2 : List (String × Expr)) : Bool :=
+def sameRecordKeySet (fs1 fs2 : List (String × Expr)) : Bool :=
   fs1.length == fs2.length &&
   fs1.all (fun (k, _) => (lookupExprField fs2 k).isSome) &&
   fs2.all (fun (k, _) => (lookupExprField fs1 k).isSome)
@@ -1666,7 +1681,7 @@ private def eqValNowLoop (σ : Store) (numLeaf : NumVal → NumVal → Except Dy
                 pure (combineEq racc r)) acc) .eqTrue
       | _, _ => .ok .eqFalse
 
-private def equalAlwaysLeaf : NumVal → NumVal → Except DynErr EqAns
+def equalAlwaysLeaf : NumVal → NumVal → Except DynErr EqAns
   | .rough _, _ => .ok .eqUnknown
   | _, .rough _ => .ok .eqUnknown
   | .exact n1 d1, .exact n2 d2 => .ok (if mkExact n1 d1 == mkExact n2 d2 then .eqTrue else .eqFalse)
@@ -1970,6 +1985,10 @@ private def raiseFieldNotFoundStep : List Expr → Option (Except DynErr Expr)
   | [.lit (.str _)] => some (.error .fieldNotFound)
   | _ => none
 
+private def raiseEqualityFailureStep : List Expr → Option (Except DynErr Expr)
+  | [.lit (.str _)] => some (.error .equalityFailure)
+  | _ => none
+
 private def unmodeledHostPrimStep (arity : Nat) (args : List Expr) : Option (Except DynErr Expr) :=
   if args.length == arity && isValList args then some (.error .unmodeledHost) else none
 
@@ -2093,6 +2112,7 @@ def δ_step (Δ : Adts) (σ : Store) : Prim → List Expr → Option (Except Dyn
   | .spyVal => strTopNothing
   | .timeNow => hostPrimStep 0
   | .raiseFieldNotFound => raiseFieldNotFoundStep
+  | .raiseEqualityFailure => raiseEqualityFailureStep
   | .unmodeledHost => unmodeledHostPrimStep 0
 
 inductive PrimArgMatch : Expr → Ty → Prop where
@@ -2406,6 +2426,15 @@ private theorem spec_raiseFieldNotFoundStep :
   refine ⟨.error .fieldNotFound, rfl, ?_⟩
   intro _ hok; cases hok
 
+private theorem spec_raiseEqualityFailureStep :
+    PrimStepSpec raiseEqualityFailureStep [.str] .bot := by
+  intro vs h
+  cases h with | cons h1 hrest =>
+  cases hrest
+  cases h1 with | str _ =>
+  refine ⟨.error .equalityFailure, rfl, ?_⟩
+  intro _ hok; cases hok
+
 private theorem spec_unmodeledHostPrimStep (argTys : List Ty) (retTy : Ty) :
     PrimStepSpec (unmodeledHostPrimStep argTys.length) argTys retTy := by
   intro vs h
@@ -2533,6 +2562,6 @@ theorem δ_step_typed (Δ : Adts) (σ : Store) (p : Prim) {vs : List Expr}
   · exact spec_strTopNothing hargs
   · exact spec_unaryTopNothing hargs
   · exact spec_unaryTopNothing hargs
-  all_goals (first | exact spec_hostPrimStep _ _ hargs | exact spec_raiseFieldNotFoundStep hargs | exact spec_unmodeledHostPrimStep _ _ hargs)
+  all_goals (first | exact spec_hostPrimStep _ _ hargs | exact spec_raiseFieldNotFoundStep hargs | exact spec_raiseEqualityFailureStep hargs | exact spec_unmodeledHostPrimStep _ _ hargs)
 
 end StaticPyret

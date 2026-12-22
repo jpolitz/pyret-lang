@@ -133,6 +133,7 @@ def renameAllExpr (ρT ρK ρR : Nat → Nat) : Expr → Expr
   | .asTag tag s e => .asTag tag (renameAllExpr ρT ρK ρR s) (renameAllExpr ρT ρK ρR e)
   | .app fn args => .app (renameAllExpr ρT ρK ρR fn) (renameAllExprList ρT ρK ρR args)
   | .primApp p args => .primApp p (renameAllExprList ρT ρK ρR args)
+  | .eqStep sId rId mId args => .eqStep sId rId mId (renameAllExprList ρT ρK ρR args)
   | .let_ ty val body =>
     .let_ (renameAll ρT ρK ρR ty) (renameAllExpr ρT ρK ρR val) (renameAllExpr ρT ρK ρR body)
   | .if_ c t e =>
@@ -307,6 +308,7 @@ def substAllExpr (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema
   | .asTag tag s e => .asTag tag (substAllExpr σT σK σR s) (substAllExpr σT σK σR e)
   | .app fn args => .app (substAllExpr σT σK σR fn) (substAllExprList σT σK σR args)
   | .primApp p args => .primApp p (substAllExprList σT σK σR args)
+  | .eqStep sId rId mId args => .eqStep sId rId mId (substAllExprList σT σK σR args)
   | .let_ ty val body =>
     .let_ (substAll σT σK σR ty) (substAllExpr σT σK σR val) (substAllExpr σT σK σR body)
   | .if_ c t e =>
@@ -458,6 +460,7 @@ def rename (Δ : Adts) (ρ : Nat → Nat) : Expr → Expr
   | .asTag tag s e => .asTag tag (rename Δ ρ s) (rename Δ ρ e)
   | .app fn args => .app (rename Δ ρ fn) (renameExprs Δ ρ args)
   | .primApp p args => .primApp p (renameExprs Δ ρ args)
+  | .eqStep sId rId mId args => .eqStep sId rId mId (renameExprs Δ ρ args)
   | .let_ ty val body => .let_ ty (rename Δ ρ val) (rename Δ (liftRen 1 ρ) body)
   | .if_ c t e => .if_ (rename Δ ρ c) (rename Δ ρ t) (rename Δ ρ e)
   | .seq e1 e2 => .seq (rename Δ ρ e1) (rename Δ ρ e2)
@@ -581,6 +584,7 @@ def subst (Δ : Adts) (σ : Nat → Expr) : Expr → Expr
   | .asTag tag s e => .asTag tag (subst Δ σ s) (subst Δ σ e)
   | .app fn args => .app (subst Δ σ fn) (substExprs Δ σ args)
   | .primApp p args => .primApp p (substExprs Δ σ args)
+  | .eqStep sId rId mId args => .eqStep sId rId mId (substExprs Δ σ args)
   | .let_ ty val body => .let_ ty (subst Δ σ val) (subst Δ (liftN Δ 1 σ) body)
   | .if_ c t e => .if_ (subst Δ σ c) (subst Δ σ t) (subst Δ σ e)
   | .seq e1 e2 => .seq (subst Δ σ e1) (subst Δ σ e2)
@@ -908,6 +912,242 @@ def extractGroundVal (tag : GroundTag) (v : Expr) : Option Expr :=
     | .adtCtor a varIdx tyArgs (some id) vs =>
       if a == adtId then some (.adtCtor a varIdx tyArgs (some id) vs) else none
     | _ => none
+
+def maxAvoidLitLen : List ColKey → Nat
+  | [] => 0
+  | .lit s :: rest => Nat.max s.length (maxAvoidLitLen rest)
+  | .kvar _ :: rest => maxAvoidLitLen rest
+
+def freshLitKey (avoid : List ColKey) : ColKey :=
+  .lit (String.ofList (List.replicate (maxAvoidLitLen avoid + 1) 'k'))
+
+def wrapperDepth : Expr → Nat
+  | .fold _ e => wrapperDepth e + 1
+  | .tyLam e => wrapperDepth e + 1
+  | .keyLam _ e => wrapperDepth e + 1
+  | .rowLam _ e => wrapperDepth e + 1
+  | _ => 0
+
+def peelValFuel : Nat → Expr → Expr
+  | 0, e => e
+  | fuel + 1, .fold _ e => peelValFuel fuel e
+  | fuel + 1, .tyLam e => peelValFuel fuel (substTyExpr0 .bot e)
+  | fuel + 1, .keyLam avoid e => peelValFuel fuel (substKeyExpr0 (freshLitKey avoid) e)
+  | fuel + 1, .rowLam _ e => peelValFuel fuel (substRowExpr0 (.mk [] .closed false) e)
+  | _, e => e
+
+def peelValToClosed (e : Expr) : Expr :=
+  peelValFuel (wrapperDepth e) e
+
+def applyTyArgs : Expr → List Ty → Expr
+  | fn, [] => fn
+  | fn, t :: ts => applyTyArgs (.tyApp fn t) ts
+
+def firstNonEmpty (s1 s2 : String) : String :=
+  if s1.isEmpty then s2 else s1
+
+def sanitizeChildPairs : List (Expr × Expr) → String × List Expr × List Expr
+  | [] => ("", [], [])
+  | (a, b) :: rest =>
+    let (unkRest, lsRest, rsRest) := sanitizeChildPairs rest
+    if isFuncVal a && isFuncVal b then
+      (firstNonEmpty "Functions cannot be compared for equality" unkRest, lsRest, rsRest)
+    else if isMethVal a && isMethVal b then
+      (firstNonEmpty "Methods cannot be compared for equality" unkRest, lsRest, rsRest)
+    else if isFuncVal a || isFuncVal b || isMethVal a || isMethVal b then
+      (unkRest, .lit (.num (mkExact 0 1)) :: lsRest, .lit (.num (mkExact 1 1)) :: rsRest)
+    else
+      (unkRest, a :: lsRest, b :: rsRest)
+
+def alignRecordChildPairs (fs2 : List (String × Expr)) : List (String × Expr) → Option (List (Expr × Expr))
+  | [] => some []
+  | (k, a) :: rest =>
+    match lookupExprField fs2 k, alignRecordChildPairs fs2 rest with
+    | some b, some tail => some ((a, b) :: tail)
+    | _, _ => none
+
+def flattenTableChildPairs : List (List Expr) → List (List Expr) → Option (List (Expr × Expr))
+  | [], [] => some []
+  | r1 :: rs1, r2 :: rs2 =>
+    if r1.length != r2.length then none
+    else
+      match flattenTableChildPairs rs1 rs2 with
+      | some tail => some (r1.zip r2 ++ tail)
+      | none => none
+  | _, _ => none
+
+def eqStepNumLeaf (nk : Int) (tol n1 n2 : NumVal) : Except DynErr (EqAns × String) :=
+  if nk == 0 then
+    match equalAlwaysLeaf n1 n2 with
+    | .ok ans => .ok (ans, if ans == .eqUnknown then "Roughnums cannot be compared for equality" else "")
+    | .error err => .error err
+  else
+    let cmpRes : Except DynErr Bool :=
+      if nk == 1 then numWithinRelCore true tol n1 n2
+      else if nk == 2 then numWithinAbs3Fn tol n1 n2
+      else numWithinRelCore false tol n1 n2
+    match cmpRes with
+    | .ok true => .ok (.eqTrue, "")
+    | .ok false => .ok (.eqFalse, "")
+    | .error .equalityFailure => .ok (.eqUnknown, "Numbers cannot be compared for equality")
+    | .error err => .error err
+
+def evalEqStepCore (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) (sId rId mId : Nat) :
+    List Expr → Option (Except DynErr (Store × Nat × Expr))
+  | [v1, v2, .lit (.bool isNow), .lit (.num nkVal), .lit (.num tolVal)] =>
+    if !(isVal v1 && isVal v2) then none
+    else
+      let mkDoneEqual : Except DynErr (Store × Nat × Expr) :=
+        .ok (σ, alloc + 1, .adtCtor sId 0 [] (some alloc) [.adtCtor rId 0 [] (some 0) []])
+      let mkDoneNotEqual (reason : String) : Except DynErr (Store × Nat × Expr) :=
+        let res := Expr.adtCtor rId 1 [] (some alloc) [.lit (.str reason), v1, v2]
+        .ok (σ, alloc + 2, .adtCtor sId 0 [] (some (alloc + 1)) [res])
+      let mkDoneUnknown (reason : String) : Except DynErr (Store × Nat × Expr) :=
+        let res := Expr.adtCtor rId 2 [] (some alloc) [.lit (.str reason), v1, v2]
+        .ok (σ, alloc + 2, .adtCtor sId 0 [] (some (alloc + 1)) [res])
+      let mkChildren (ck id1 id2 : Int) (pairs : List (Expr × Expr)) : Except DynErr (Store × Nat × Expr) :=
+        let (postUnk, lefts, rights) := sanitizeChildPairs pairs
+        let locL := σ.length
+        let locR := σ.length + 1
+        let σ' := σ ++ [.arrCell .top lefts, .arrCell .top rights]
+        .ok (σ', alloc + 1, .adtCtor sId 1 [] (some alloc)
+          [ .lit (.num (mkExact ck 1))
+          , .lit (.num (mkExact id1 1))
+          , .lit (.num (mkExact id2 1))
+          , .lit (.str postUnk)
+          , .arrVal locL
+          , .arrVal locR ])
+      match exactInt? nkVal with
+      | none => some (.error .domainError)
+      | some nk =>
+        if nk < 0 || nk > 3 then some (.error .domainError)
+        else if nk != 0 && numIsNeg tolVal then some (.error .domainError)
+        else
+          let u1 := peelValToClosed v1
+          let u2 := peelValToClosed v2
+          if isFuncVal u1 && isFuncVal u2 then
+            some (mkDoneUnknown "Functions cannot be compared for equality")
+          else if isMethVal u1 && isMethVal u2 then
+            some (mkDoneUnknown "Methods cannot be compared for equality")
+          else
+            match u1, u2 with
+            | .lit (.num n1), .lit (.num n2) =>
+              match eqStepNumLeaf nk tolVal n1 n2 with
+              | .ok (.eqTrue, _) => some mkDoneEqual
+              | .ok (.eqFalse, rsn) => some (mkDoneNotEqual rsn)
+              | .ok (.eqUnknown, rsn) => some (mkDoneUnknown rsn)
+              | .error err => some (.error err)
+            | .lit (.str s1), .lit (.str s2) =>
+              some (if s1 == s2 then mkDoneEqual else mkDoneNotEqual "")
+            | .lit (.bool b1), .lit (.bool b2) =>
+              some (if b1 == b2 then mkDoneEqual else mkDoneNotEqual "")
+            | .lit .nothing, .lit .nothing =>
+              some mkDoneEqual
+            | .refVal l1, .refVal l2 =>
+              if !isNow then
+                some (if l1 == l2 then mkDoneEqual else mkDoneNotEqual "")
+              else if l1 == l2 then
+                some mkDoneEqual
+              else
+                match σ[l1]?, σ[l2]? with
+                | some (.refCell _ none), _ => some (.error .uninitialized)
+                | _, some (.refCell _ none) => some (.error .uninitialized)
+                | some (.refCell _ (some a1)), some (.refCell _ (some a2)) =>
+                  some (mkChildren 1 (Int.ofNat l1) (Int.ofNat l2) [(a1, a2)])
+                | _, _ => some (mkDoneNotEqual "")
+            | .arrVal l1, .arrVal l2 =>
+              if !isNow then
+                some (if l1 == l2 then mkDoneEqual else mkDoneNotEqual "")
+              else if l1 == l2 then
+                some mkDoneEqual
+              else
+                match σ[l1]?, σ[l2]? with
+                | some (.arrCell _ es1), some (.arrCell _ es2) =>
+                  if es1.length != es2.length then some (mkDoneNotEqual "")
+                  else some (mkChildren 2 (Int.ofNat l1) (Int.ofNat l2) (es1.zip es2))
+                | _, _ => some (mkDoneNotEqual "")
+            | .tuple (some id1) es1, .tuple (some id2) es2 =>
+              if id1 == id2 then some mkDoneEqual
+              else if es1.length != es2.length then some (mkDoneNotEqual "")
+              else some (mkChildren 0 0 0 (es1.zip es2))
+            | .record (some id1) fs1, .record (some id2) fs2 =>
+              if id1 == id2 then some mkDoneEqual
+              else if !sameRecordKeySet fs1 fs2 then some (mkDoneNotEqual "")
+              else
+                match alignRecordChildPairs fs2 fs1 with
+                | some pairs => some (mkChildren 0 0 0 pairs)
+                | none => some (mkDoneNotEqual "")
+            | .rowLit (some id1) fs1, .rowLit (some id2) fs2 =>
+              if id1 == id2 then some mkDoneEqual
+              else if fs1.map Prod.fst != fs2.map Prod.fst then some (mkDoneNotEqual "")
+              else some (mkChildren 0 0 0 ((fs1.map Prod.snd).zip (fs2.map Prod.snd)))
+            | .tableLit (some id1) cols1 _ rows1, .tableLit (some id2) cols2 _ rows2 =>
+              if id1 == id2 then some mkDoneEqual
+              else if cols1 != cols2 || rows1.length != rows2.length then some (mkDoneNotEqual "")
+              else
+                match flattenTableChildPairs rows1 rows2 with
+                | some pairs => some (mkChildren 0 0 0 pairs)
+                | none => some (mkDoneNotEqual "")
+            | .adtCtor a1 c1 tyArgs1 (some id1) args1, .adtCtor a2 c2 tyArgs2 (some id2) args2 =>
+              if a1 != a2 then some (mkDoneNotEqual "")
+              else
+                let isSing1 := ((Δ[a1]?.bind (fun d => d.variants[c1]?)).map (·.isSingleton)) == some true
+                let isSing2 := ((Δ[a1]?.bind (fun d => d.variants[c2]?)).map (·.isSingleton)) == some true
+                if c1 == c2 && (isSing1 || id1 == id2) then
+                  some mkDoneEqual
+                else
+                  match Δ[a1]? with
+                  | some adt =>
+                    match adt.equalsHook with
+                    | some h =>
+                      if h.eqResAdtId == rId && h.eqModeAdtId == mId &&
+                         tyArgs1.length == adt.variances.length &&
+                         tyArgs2.length == adt.variances.length &&
+                         (D[h.defIdx]?).isSome then
+                        let cid1 : Int := if isSing1 then -(Int.ofNat (c1 + 1)) else Int.ofNat id1
+                        let cid2 : Int := if isSing2 then -(Int.ofNat (c2 + 1)) else Int.ofNat id2
+                        let eqCbTy : Ty := .arrow [.top, .top] (.data rId [])
+                        let eqModeTy : Ty := .data mId []
+                        let fnInst : Expr := applyTyArgs (.gvar h.defIdx) (tyArgs1 ++ tyArgs2)
+                        let u1Sh : Expr := rename Δ (fun i => i + 2) u1
+                        let u2Sh : Expr := rename Δ (fun i => i + 2) u2
+                        let invokeLam : Expr := .lam [eqCbTy, eqModeTy] (.app fnInst [u1Sh, u2Sh, .bvar 0, .bvar 1])
+                        some (.ok (σ, alloc + 1, .adtCtor sId 2 [] (some alloc)
+                          [ .lit (.num (mkExact cid1 1))
+                          , .lit (.num (mkExact cid2 1))
+                          , invokeLam ]))
+                      else
+                        if c1 != c2 || args1.length != args2.length then some (mkDoneNotEqual "")
+                        else some (mkChildren 0 0 0 (args1.zip args2))
+                    | none =>
+                      if c1 != c2 || args1.length != args2.length then some (mkDoneNotEqual "")
+                      else some (mkChildren 0 0 0 (args1.zip args2))
+                  | none =>
+                    if c1 != c2 || args1.length != args2.length then some (mkDoneNotEqual "")
+                    else some (mkChildren 0 0 0 (args1.zip args2))
+            | _, _ => some (mkDoneNotEqual "")
+  | _ => none
+
+def evalEqStep (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) (sId rId mId : Nat) (vs : List Expr) :
+    Option (Store × Nat × Except DynErr Expr) :=
+  match evalEqStepCore Δ D σ alloc sId rId mId vs with
+  | none => none
+  | some (.ok (σ', alloc', v')) => some (σ', alloc', .ok v')
+  | some (.error err) => some (σ, alloc, .error err)
+
+theorem evalEqStep_err_state_eq {Δ : Adts} {D : Defs} {σ σ' : Store} {alloc alloc' sId rId mId : Nat}
+    {vs : List Expr} {err : DynErr}
+    (h : evalEqStep Δ D σ alloc sId rId mId vs = some (σ', alloc', .error err)) :
+    σ' = σ ∧ alloc' = alloc := by
+  unfold evalEqStep at h
+  cases hc : evalEqStepCore Δ D σ alloc sId rId mId vs with
+  | none => simp [hc] at h
+  | some r =>
+    cases r with
+    | ok sav => simp [hc] at h
+    | error e =>
+      simp [hc] at h
+      exact ⟨h.1.symm, h.2.1.symm⟩
 
 inductive StepOutcome where
   | step : Expr → StepOutcome
@@ -1820,6 +2060,23 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
       (∀ v ∈ vs, isVal v = true) →
       δ_step Δ σ p vs = some (.error err) →
       Step Δ D σ alloc (.primApp p vs) σ alloc (.err err none)
+  | s_eqStep_arg_step {σ σ' alloc alloc' sId rId mId vs e e' rest} :
+      (∀ v ∈ vs, isVal v = true) →
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.eqStep sId rId mId (vs ++ e :: rest))
+        σ' alloc' (.step (.eqStep sId rId mId (vs ++ e' :: rest)))
+  | s_eqStep_arg_err {σ σ' alloc alloc' sId rId mId vs e rest err optV} :
+      (∀ v ∈ vs, isVal v = true) →
+      Step Δ D σ alloc e σ' alloc' (.err err optV) →
+      Step Δ D σ alloc (.eqStep sId rId mId (vs ++ e :: rest)) σ' alloc' (.err err optV)
+  | s_eqStep_ok {σ σ' alloc alloc' sId rId mId vs v'} :
+      (∀ v ∈ vs, isVal v = true) →
+      evalEqStep Δ D σ alloc sId rId mId vs = some (σ', alloc', .ok v') →
+      Step Δ D σ alloc (.eqStep sId rId mId vs) σ' alloc' (.step v')
+  | s_eqStep_err {σ alloc sId rId mId vs err} :
+      (∀ v ∈ vs, isVal v = true) →
+      evalEqStep Δ D σ alloc sId rId mId vs = some (σ, alloc, .error err) →
+      Step Δ D σ alloc (.eqStep sId rId mId vs) σ alloc (.err err none)
   | s_let_step {σ σ' alloc alloc' ty val val' body} :
       Step Δ D σ alloc val σ' alloc' (.step val') →
       Step Δ D σ alloc (.let_ ty val body) σ' alloc' (.step (.let_ ty val' body))

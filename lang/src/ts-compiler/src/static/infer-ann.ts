@@ -8,6 +8,7 @@ import {
   freshRUVar,
   freshSkolemId,
   freshUVar,
+  getLoadedTroveWithDep,
   makeAdtITy,
 } from './infer-context';
 import { inferExpr } from './infer-expr';
@@ -1917,8 +1918,8 @@ function resolveEqualityProtocolTys(
   let eqResAdtId: number | undefined = undefined;
   let eqModeAdtId: number | undefined = undefined;
   const eqMod =
-    st.compiledTroveModules.get('equality') ??
-    (st.opts?.noPrelude !== true ? compileTroveModule(st, 'equality', loc) : undefined);
+    getLoadedTroveWithDep(st, 'equality') ??
+    (!st.compilingTroveSet.has('equality') ? compileTroveModule(st, 'equality', loc) : undefined);
   if (eqMod !== undefined) {
     eqResAdtId = eqMod.adts.get('EqualityResult');
     eqModeAdtId = eqMod.adts.get('EqualityMode');

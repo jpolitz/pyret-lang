@@ -132,6 +132,147 @@ theorem wfTyVars_adtsExt {Δ Δ' : Adts} :
     exact ⟨wfTy_adtsExt (t := t) h.1, wfTyVars_adtsExt (v := vs) h.2⟩
 end
 
+theorem isEqResAdt_adtsExt {Δ Δ' : Adts} {rId : Nat}
+    (h : isEqResAdt Δ rId = true) : isEqResAdt (Δ ++ Δ') rId = true := by
+  unfold isEqResAdt at h ⊢
+  cases hg : Δ[rId]? with
+  | none => simp [hg] at h
+  | some adt =>
+    rw [hg] at h
+    rw [getElem?_append_of_some hg]
+    exact h
+
+theorem isEqModeAdt_adtsExt {Δ Δ' : Adts} {mId : Nat}
+    (h : isEqModeAdt Δ mId = true) : isEqModeAdt (Δ ++ Δ') mId = true := by
+  unfold isEqModeAdt at h ⊢
+  cases hg : Δ[mId]? with
+  | none => simp [hg] at h
+  | some adt =>
+    rw [hg] at h
+    rw [getElem?_append_of_some hg]
+    exact h
+
+theorem isEqStepAdt_adtsExt {Δ Δ' : Adts} {sId rId mId : Nat}
+    (h : isEqStepAdt Δ sId rId mId = true) : isEqStepAdt (Δ ++ Δ') sId rId mId = true := by
+  simp only [isEqStepAdt, Bool.and_eq_true] at h ⊢
+  refine ⟨⟨isEqResAdt_adtsExt h.1.1, isEqModeAdt_adtsExt h.1.2⟩, ?_⟩
+  cases hg : Δ[sId]? with
+  | none => simp [hg] at h
+  | some adt =>
+    rw [hg] at h
+    rw [getElem?_append_of_some hg]
+    exact h.2
+
+mutual
+private theorem noEqualsHookPoly_adtsExt {Δ Δ' : Adts} (isNow : Bool) :
+    ∀ (allowTVars : Nat) (seenAdts : List Nat) (fuel : Nat) {t : Ty},
+      noEqualsHookPoly Δ isNow allowTVars seenAdts fuel t = true →
+      noEqualsHookPoly (Δ ++ Δ') isNow allowTVars seenAdts fuel t = true
+  | _, _, 0, _, h => by simp [noEqualsHookPoly] at h
+  | _, _, _ + 1, .num, _ | _, _, _ + 1, .str, _ | _, _, _ + 1, .singStr _, _ | _, _, _ + 1, .bool, _
+  | _, _, _ + 1, .nothing, _ | _, _, _ + 1, .bot, _ | _, _, _ + 1, .arrow _ _, _ | _, _, _ + 1, .meth _ _ _, _
+  | _, _, _ + 1, .forall_ _, _ | _, _, _ + 1, .forallKey _ _, _ | _, _, _ + 1, .forallRow _ _, _ => by
+    simp [noEqualsHookPoly]
+  | _, _, _ + 1, .tvar _, h => by simp [noEqualsHookPoly] at h ⊢; exact h
+  | _, _, _ + 1, .top, h | _, _, _ + 1, .mu _, h | _, _, _ + 1, .record _, h | _, _, _ + 1, .openRec _, h
+  | _, _, _ + 1, .row (.mk _ (.rvar _) _), h | _, _, _ + 1, .table (.mk _ (.rvar _) _), h => by
+    simp [noEqualsHookPoly] at h
+  | allowTVars, seenAdts, fuel + 1, .ref elem, h => by
+    simp [noEqualsHookPoly] at h ⊢
+    exact h.imp id (noEqualsHookPoly_adtsExt isNow allowTVars seenAdts fuel)
+  | allowTVars, seenAdts, fuel + 1, .rawArray elem, h => by
+    simp [noEqualsHookPoly] at h ⊢
+    exact h.imp id (noEqualsHookPoly_adtsExt isNow allowTVars seenAdts fuel)
+  | allowTVars, seenAdts, fuel + 1, .tuple ts, h => by
+    simp [noEqualsHookPoly] at h ⊢
+    exact noEqualsHookPolyList_adtsExt isNow allowTVars seenAdts fuel h
+  | allowTVars, seenAdts, fuel + 1, .row (.mk es .closed _), h => by
+    simp [noEqualsHookPoly] at h ⊢
+    exact noEqualsHookPolyKeyFields_adtsExt isNow allowTVars seenAdts fuel h
+  | allowTVars, seenAdts, fuel + 1, .table (.mk es .closed _), h => by
+    simp [noEqualsHookPoly] at h ⊢
+    exact noEqualsHookPolyKeyFields_adtsExt isNow allowTVars seenAdts fuel h
+  | allowTVars, seenAdts, fuel + 1, .row (.mk es (.slush u) _), h => by
+    simp [noEqualsHookPoly] at h ⊢
+    exact ⟨noEqualsHookPoly_adtsExt isNow allowTVars seenAdts fuel h.1,
+      noEqualsHookPolyKeyFields_adtsExt isNow allowTVars seenAdts fuel h.2⟩
+  | allowTVars, seenAdts, fuel + 1, .table (.mk es (.slush u) _), h => by
+    simp [noEqualsHookPoly] at h ⊢
+    exact ⟨noEqualsHookPoly_adtsExt isNow allowTVars seenAdts fuel h.1,
+      noEqualsHookPolyKeyFields_adtsExt isNow allowTVars seenAdts fuel h.2⟩
+  | allowTVars, seenAdts, fuel + 1, .data adtId args, h => by
+    simp only [noEqualsHookPoly] at h ⊢
+    cases hadt : Δ[adtId]? with
+    | none => simp [hadt] at h
+    | some adt =>
+      simp only [hadt, getElem?_append_of_some hadt, Bool.and_eq_true, Bool.or_eq_true] at h ⊢
+      exact ⟨⟨⟨h.1.1.1, h.1.1.2⟩, noEqualsHookPolyDataArgs_adtsExt isNow allowTVars seenAdts fuel h.1.2⟩,
+        h.2.imp id (noEqualsHookPolyVariants_adtsExt isNow adt.variances.length (adtId :: seenAdts) fuel)⟩
+  | allowTVars, seenAdts, fuel + 1, .union a b, h => by
+    simp [noEqualsHookPoly] at h ⊢
+    exact ⟨noEqualsHookPoly_adtsExt isNow allowTVars seenAdts fuel h.1,
+      noEqualsHookPoly_adtsExt isNow allowTVars seenAdts fuel h.2⟩
+
+private theorem noEqualsHookPolyList_adtsExt {Δ Δ' : Adts} (isNow : Bool)
+    (allowTVars : Nat) (seenAdts : List Nat) (fuel : Nat) :
+    ∀ {ts : List Ty},
+      noEqualsHookPolyList Δ isNow allowTVars seenAdts fuel ts = true →
+      noEqualsHookPolyList (Δ ++ Δ') isNow allowTVars seenAdts fuel ts = true
+  | [], _ => by simp [noEqualsHookPolyList]
+  | _ :: _, h => by
+    simp [noEqualsHookPolyList] at h ⊢
+    exact ⟨noEqualsHookPoly_adtsExt isNow allowTVars seenAdts fuel h.1,
+      noEqualsHookPolyList_adtsExt isNow allowTVars seenAdts fuel h.2⟩
+
+private theorem noEqualsHookPolyKeyFields_adtsExt {Δ Δ' : Adts} (isNow : Bool)
+    (allowTVars : Nat) (seenAdts : List Nat) (fuel : Nat) :
+    ∀ {es : List (ColKey × Ty)},
+      noEqualsHookPolyKeyFields Δ isNow allowTVars seenAdts fuel es = true →
+      noEqualsHookPolyKeyFields (Δ ++ Δ') isNow allowTVars seenAdts fuel es = true
+  | [], _ => by simp [noEqualsHookPolyKeyFields]
+  | (_, _) :: _, h => by
+    simp [noEqualsHookPolyKeyFields] at h ⊢
+    exact ⟨noEqualsHookPoly_adtsExt isNow allowTVars seenAdts fuel h.1,
+      noEqualsHookPolyKeyFields_adtsExt isNow allowTVars seenAdts fuel h.2⟩
+
+private theorem noEqualsHookPolyDataArgs_adtsExt {Δ Δ' : Adts} (isNow : Bool)
+    (allowTVars : Nat) (seenAdts : List Nat) (fuel : Nat) :
+    ∀ {args : List (Variance × Ty)},
+      noEqualsHookPolyDataArgs Δ isNow allowTVars seenAdts fuel args = true →
+      noEqualsHookPolyDataArgs (Δ ++ Δ') isNow allowTVars seenAdts fuel args = true
+  | [], _ => by simp [noEqualsHookPolyDataArgs]
+  | (_, _) :: _, h => by
+    simp only [noEqualsHookPolyDataArgs, Bool.and_eq_true] at h ⊢
+    exact ⟨⟨h.1.1, noEqualsHookPoly_adtsExt isNow allowTVars seenAdts fuel h.1.2⟩,
+      noEqualsHookPolyDataArgs_adtsExt isNow allowTVars seenAdts fuel h.2⟩
+
+private theorem noEqualsHookPolyFields_adtsExt {Δ Δ' : Adts} (isNow : Bool)
+    (allowTVars : Nat) (seenAdts : List Nat) (fuel : Nat) :
+    ∀ {fs : List (String × Ty)},
+      noEqualsHookPolyFields Δ isNow allowTVars seenAdts fuel fs = true →
+      noEqualsHookPolyFields (Δ ++ Δ') isNow allowTVars seenAdts fuel fs = true
+  | [], _ => by simp [noEqualsHookPolyFields]
+  | (_, _) :: _, h => by
+    simp [noEqualsHookPolyFields] at h ⊢
+    exact ⟨noEqualsHookPoly_adtsExt isNow allowTVars seenAdts fuel h.1,
+      noEqualsHookPolyFields_adtsExt isNow allowTVars seenAdts fuel h.2⟩
+
+private theorem noEqualsHookPolyVariants_adtsExt {Δ Δ' : Adts} (isNow : Bool)
+    (allowTVars : Nat) (seenAdts : List Nat) (fuel : Nat) :
+    ∀ {vs : List VariantDecl},
+      noEqualsHookPolyVariants Δ isNow allowTVars seenAdts fuel vs = true →
+      noEqualsHookPolyVariants (Δ ++ Δ') isNow allowTVars seenAdts fuel vs = true
+  | [], _ => by simp [noEqualsHookPolyVariants]
+  | _ :: _, h => by
+    simp [noEqualsHookPolyVariants] at h ⊢
+    exact ⟨noEqualsHookPolyFields_adtsExt isNow allowTVars seenAdts fuel h.1,
+      noEqualsHookPolyVariants_adtsExt isNow allowTVars seenAdts fuel h.2⟩
+end
+
+theorem noEqualsHook_adtsExt {Δ Δ' : Adts} {isNow : Bool} {t : Ty}
+    (h : noEqualsHook Δ isNow t = true) : noEqualsHook (Δ ++ Δ') isNow t = true :=
+  noEqualsHookPoly_adtsExt isNow 0 [] noEqualsHookFuel h
+
 theorem hasType_envExt {Δ Δ' : Adts} {D D' : Defs} {ST : StoreTy} :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {e : Expr} {T : Ty},
       HasType Δ D ST tvars ΓK ΓR Γ e T →
@@ -168,7 +309,7 @@ theorem hasType_envExt {Δ Δ' : Adts} {D D' : Defs} {ST : StoreTy} :
   case t_tuple => intro _ _ _ _ _ _ _ _ ih; exact .t_tuple ih
   case t_tupleGet => intro _ _ _ _ _ _ _ _ _ hg ih; exact .t_tupleGet ih hg
   case t_record => intro _ _ _ _ _ _ _ hd _ ih; exact .t_record hd ih
-  case t_record_val => intro _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ ih; exact .t_record_val h1 h2 h3 h4 ih
+  case t_record_val => intro _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 _ _ ih1 ih2; exact .t_record_val h1 h2 h3 h4 h5 ih1 ih2
   case t_getField => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField ih h1 h2
   case t_getFieldDirect => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getFieldDirect ih h1 h2
   case t_recExtend_rec => intro _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ ih1 ih2; exact .t_recExtend_rec h1 h2 h3 h4 ih1 ih2
@@ -248,7 +389,20 @@ theorem hasType_envExt {Δ Δ' : Adts} {D D' : Defs} {ST : StoreTy} :
       | _ => rfl
     exact .t_asTag hvalid' ih1 ih2
   case t_app => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_app ih1 ih2
-  case t_primApp => intro _ _ _ _ _ _ _ _ h1 _ ih; exact .t_primApp h1 ih
+  case t_primApp => intro _ _ _ _ _ _ _ _ h0 h1 _ ih; exact .t_primApp h0 h1 ih
+  case t_structEq2 =>
+    intro _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ ih1 ih2
+    refine .t_structEq2 h1 ?_ h3 h4 ih1 ih2
+    simp only [Bool.or_eq_true] at h2 ⊢
+    exact h2.imp noEqualsHook_adtsExt noEqualsHook_adtsExt
+  case t_structWithin3 =>
+    intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ _ ih0 ih1 ih2
+    refine .t_structWithin3 h1 ?_ h3 h4 ih0 ih1 ih2
+    simp only [Bool.or_eq_true] at h2 ⊢
+    exact h2.imp noEqualsHook_adtsExt noEqualsHook_adtsExt
+  case t_eqStep =>
+    intro _ _ _ _ _ _ _ _ h1 _ ih
+    exact .t_eqStep (isEqStepAdt_adtsExt h1) ih
   case t_let => intro _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_let h1 h2 ih1 ih2
   case t_if => intro _ _ _ _ _ _ _ _ _ _ _ ih1 ih2 ih3; exact .t_if ih1 ih2 ih3
   case t_seq => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_seq ih1 ih2
@@ -347,7 +501,7 @@ theorem hasType_sameDefTys {Δ : Adts} {D1 D2 : Defs} {ST : StoreTy}
   case t_tuple => intro _ _ _ _ _ _ _ _ ih; exact .t_tuple ih
   case t_tupleGet => intro _ _ _ _ _ _ _ _ _ hg ih; exact .t_tupleGet ih hg
   case t_record => intro _ _ _ _ _ _ _ hd _ ih; exact .t_record hd ih
-  case t_record_val => intro _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ ih; exact .t_record_val h1 h2 h3 h4 ih
+  case t_record_val => intro _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 _ _ ih1 ih2; exact .t_record_val h1 h2 h3 h4 h5 ih1 ih2
   case t_getField => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField ih h1 h2
   case t_getFieldDirect => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getFieldDirect ih h1 h2
   case t_recExtend_rec => intro _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ ih1 ih2; exact .t_recExtend_rec h1 h2 h3 h4 ih1 ih2
@@ -405,7 +559,10 @@ theorem hasType_sameDefTys {Δ : Adts} {D1 D2 : Defs} {ST : StoreTy}
   case t_isVariant => intro _ _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_isVariant h1 h2 ih
   case t_asTag => intro _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_asTag h1 ih1 ih2
   case t_app => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_app ih1 ih2
-  case t_primApp => intro _ _ _ _ _ _ _ _ h1 _ ih; exact .t_primApp h1 ih
+  case t_primApp => intro _ _ _ _ _ _ _ _ h0 h1 _ ih; exact .t_primApp h0 h1 ih
+  case t_structEq2 => intro _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ ih1 ih2; exact .t_structEq2 h1 h2 h3 h4 ih1 ih2
+  case t_structWithin3 => intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ _ ih0 ih1 ih2; exact .t_structWithin3 h1 h2 h3 h4 ih0 ih1 ih2
+  case t_eqStep => intro _ _ _ _ _ _ _ _ h1 _ ih; exact .t_eqStep h1 ih
   case t_let => intro _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_let h1 h2 ih1 ih2
   case t_if => intro _ _ _ _ _ _ _ _ _ _ _ ih1 ih2 ih3; exact .t_if ih1 ih2 ih3
   case t_seq => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_seq ih1 ih2
@@ -506,15 +663,17 @@ def checkModuleInEnv (Δ : Adts) (D_sig : Defs) (m : ModuleUnit) : Except String
     let Δ' := Δ ++ m.adts
     if checkWfAdts Δ' then do
       let D' ← checkTopDecls Δ' D_sig m.decls
-      match m.main with
-      | none => .ok (Δ', D')
-      | some (mainE, mainTy) =>
-        if checkInputAllocs Δ' mainE && freeFrom 0 0 0 mainTy && WfTy Δ' 0 [] [] mainTy then do
-          let mTy ← synthExpr Δ' D' 0 [] [] [] mainE
-          if subCheck subCheckFuel mTy mainTy then
-            .ok (Δ', D')
-          else .error "main expression type mismatch"
-        else .error "ill-formed module main"
+      if checkHooksInDefs Δ' D' then
+        match m.main with
+        | none => .ok (Δ', D')
+        | some (mainE, mainTy) =>
+          if checkInputAllocs Δ' mainE && freeFrom 0 0 0 mainTy && WfTy Δ' 0 [] [] mainTy then do
+            let mTy ← synthExpr Δ' D' 0 [] [] [] mainE
+            if subCheck subCheckFuel mTy mainTy then
+              .ok (Δ', D')
+            else .error "main expression type mismatch"
+          else .error "ill-formed module main"
+      else .error "ill-formed module equals hooks"
     else .error "ill-formed module adts"
   else .error "module base offset mismatch"
 
@@ -525,7 +684,10 @@ def checkModuleSigInEnv (Δ : Adts) (D_sig : Defs) (baseAdts baseDefs : Nat)
     if checkWfAdts Δ' then
       if slotTys.all (fun ty => freeFrom 0 0 0 ty && WfTy Δ' 0 [] [] ty) then
         let stubDefs := slotTys.map (fun ty => ({ ty := ty, body := .lit .nothing } : DefEntry))
-        .ok (Δ', D_sig ++ stubDefs)
+        let D' := D_sig ++ stubDefs
+        if checkHooksInDefs Δ' D' then
+          .ok (Δ', D')
+        else .error "ill-formed module signature equals hooks"
       else .error "ill-formed module signature slot type"
     else .error "ill-formed module signature adts"
   else .error "module signature base offset mismatch"
@@ -682,12 +844,40 @@ theorem checkTopDecls_sound {Δ : Adts} (hwfΔ : WfAdts Δ) :
       · cases hrest
     · cases h
 
+theorem wfTopDecls_prefixTys {Δ : Adts} :
+    ∀ {D_sig : Defs} {decls : List TopDecl} {D_out : Defs},
+      WfTopDecls Δ D_sig decls D_out →
+      ∃ tail, D_sig.map (·.ty) ++ tail = D_out.map (·.ty)
+  | _, [], _, .nil => ⟨[], List.append_nil _⟩
+  | _, .funGroup fg :: _, _, .cons_funGroup _ hrest => by
+    obtain ⟨tail, h⟩ := wfTopDecls_prefixTys hrest
+    exact ⟨fg.map (·.ty) ++ tail, by rw [← List.append_assoc, ← List.map_append, h]⟩
+  | _, .valDecl ty _ :: _, _, .cons_valDecl _ _ _ hrest => by
+    obtain ⟨tail, h⟩ := wfTopDecls_prefixTys hrest
+    exact ⟨[ty] ++ tail, by rw [← List.append_assoc, ← h]; simp [List.map_append]⟩
+
+theorem wfHooksAt_of_prefixTys {Δ : Adts} {D_sub D_full : Defs} {tail : List Ty}
+    (hfull : WfHooksAt Δ D_full)
+    (hpre : D_sub.map (·.ty) ++ tail = D_full.map (·.ty)) :
+    WfHooksAt Δ D_sub := by
+  intro adtId adt hk d hadt hhook hd
+  have hsubTy : (D_sub.map (·.ty))[hk.defIdx]? = some d.ty := by simp [hd]
+  have hfullTy : (D_full.map (·.ty))[hk.defIdx]? = some d.ty := by
+    rw [← hpre]; exact getElem?_append_of_some hsubTy
+  simp only [List.getElem?_map] at hfullTy
+  cases hdf : D_full[hk.defIdx]? with
+  | none => simp [hdf] at hfullTy
+  | some df =>
+    simp only [hdf, Option.map_some, Option.some.injEq] at hfullTy
+    exact hfullTy.symm.trans (hfull adtId adt hk df hadt hhook hdf)
+
 theorem checkModuleInEnv_sound {Δ : Adts} {D_sig : Defs} {m : ModuleUnit} {Δ_out : Adts} {D_out : Defs}
     (h : checkModuleInEnv Δ D_sig m = .ok (Δ_out, D_out)) :
     m.baseAdts = Δ.length ∧
     m.baseDefs = D_sig.length ∧
     Δ_out = Δ ++ m.adts ∧
     WfAdts Δ_out ∧
+    WfHooksAt Δ_out D_out ∧
     WfTopDecls Δ_out D_sig m.decls D_out ∧
     WfModuleMain Δ_out D_out m.main := by
   dsimp only [checkModuleInEnv] at h
@@ -696,52 +886,58 @@ theorem checkModuleInEnv_sound {Δ : Adts} {D_sig : Defs} {m : ModuleUnit} {Δ_o
     simp only [Bool.and_eq_true, beq_iff_eq] at hoff
     split at h
     · rename_i hwfΔ'
-      obtain ⟨D_top, htop, hmainB⟩ := bind_ok_inv h
+      obtain ⟨D_top, htop, hhookB⟩ := bind_ok_inv h
       have hwfTop := checkTopDecls_sound hwfΔ' htop
-      cases hm : m.main with
-      | none =>
-        rw [hm] at hmainB
-        cases hmainB
-        exact ⟨hoff.1, hoff.2, rfl, hwfΔ', hwfTop, trivial⟩
-      | some pair =>
-        rcases pair with ⟨mainE, mainTy⟩
-        rw [hm] at hmainB
-        dsimp only at hmainB
-        split at hmainB
-        · rename_i hmcond
-          simp only [Bool.and_eq_true] at hmcond
-          obtain ⟨mTy, hmsynth, hmsubB⟩ := bind_ok_inv hmainB
-          split at hmsubB
-          · rename_i hmsub
-            cases hmsubB
-            obtain ⟨htM, hsepM⟩ := synthExpr_sound hwfΔ' rfl rfl rfl hmsynth
-            have htMain : HasType (Δ ++ m.adts) D_out [] 0 [] [] [] mainE mainTy :=
-              .t_subsumption htM hmcond.1.2 (subCheck_sepSub rfl hsepM (wfTy_to_sepTy hmcond.2) hmsub)
-            exact ⟨hoff.1, hoff.2, rfl, hwfΔ', hwfTop, hmcond.1.2, hmcond.2, htMain⟩
-          · cases hmsubB
-        · cases hmainB
+      split at hhookB
+      · rename_i hhooks
+        have hwfHooks := checkHooksInDefs_sound hhooks
+        cases hm : m.main with
+        | none =>
+          rw [hm] at hhookB
+          cases hhookB
+          exact ⟨hoff.1, hoff.2, rfl, hwfΔ', hwfHooks, hwfTop, trivial⟩
+        | some pair =>
+          rcases pair with ⟨mainE, mainTy⟩
+          rw [hm] at hhookB
+          dsimp only at hhookB
+          split at hhookB
+          · rename_i hmcond
+            simp only [Bool.and_eq_true] at hmcond
+            obtain ⟨mTy, hmsynth, hmsubB⟩ := bind_ok_inv hhookB
+            split at hmsubB
+            · rename_i hmsub
+              cases hmsubB
+              obtain ⟨htM, hsepM⟩ := synthExpr_sound hwfΔ' rfl rfl rfl hmsynth
+              have htMain : HasType (Δ ++ m.adts) D_out [] 0 [] [] [] mainE mainTy :=
+                .t_subsumption htM hmcond.1.2 (subCheck_sepSub rfl hsepM (wfTy_to_sepTy hmcond.2) hmsub)
+              exact ⟨hoff.1, hoff.2, rfl, hwfΔ', hwfHooks, hwfTop, hmcond.1.2, hmcond.2, htMain⟩
+            · cases hmsubB
+          · cases hhookB
+      · cases hhookB
     · cases h
   · cases h
 
 private theorem checkModuleList_sound :
     ∀ {ms : List ModuleUnit} {Δ Δ_out : Adts} {D_sig D_out : Defs} {accDecls : List TopDecl},
       WfAdts Δ →
+      WfHooksAt Δ D_sig →
       WfTopDecls Δ [] accDecls D_sig →
       checkModuleList Δ D_sig ms = .ok (Δ_out, D_out) →
       Δ_out = ms.foldl (fun acc m => acc ++ m.adts) Δ ∧
       WfAdts Δ_out ∧
+      WfHooksAt Δ_out D_out ∧
       WfTopDecls Δ_out [] (ms.foldl (fun acc m => acc ++ m.decls) accDecls) D_out
-  | [], _, _, _, _, _, hwfΔ, hacc, h => by
+  | [], _, _, _, _, _, hwfΔ, hwfH, hacc, h => by
     cases h
-    exact ⟨rfl, hwfΔ, hacc⟩
-  | m :: ms, Δ, Δ_out, D_sig, D_out, accDecls, _, hacc, h => by
+    exact ⟨rfl, hwfΔ, hwfH, hacc⟩
+  | m :: ms, Δ, Δ_out, D_sig, D_out, accDecls, _, _, hacc, h => by
     unfold checkModuleList at h
     obtain ⟨⟨Δ', D'⟩, hm, hrest⟩ := bind_ok_inv h
     dsimp only at hrest
-    obtain ⟨_, _, rfl, hwfΔ', htopM, _⟩ := checkModuleInEnv_sound hm
+    obtain ⟨_, _, rfl, hwfΔ', hwfH', htopM, _⟩ := checkModuleInEnv_sound hm
     have hacc' : WfTopDecls (Δ ++ m.adts) [] (accDecls ++ m.decls) D' :=
       wfTopDecls_append (wfTopDecls_adtsExt hacc) htopM
-    exact checkModuleList_sound (ms := ms) (Δ := Δ ++ m.adts) hwfΔ' hacc' hrest
+    exact checkModuleList_sound (ms := ms) (Δ := Δ ++ m.adts) hwfΔ' hwfH' hacc' hrest
 
 private theorem checkModuleList_append :
     ∀ (ms1 ms2 : List ModuleUnit) (Δ : Adts) (D_sig : Defs),
@@ -761,21 +957,23 @@ theorem checkDAG_sound {mods : List ModuleUnit} {leaf : ModuleUnit}
     let allDecls := allMods.foldl (fun acc m => acc ++ m.decls) []
     ∃ D_all,
       WfAdts Δ_all ∧
+      WfHooksAt Δ_all D_all ∧
       WfTopDecls Δ_all [] allDecls D_all ∧
       WfModuleMain Δ_all D_all leaf.main := by
   unfold checkDAG at h
   obtain ⟨⟨Δ_out, D_out⟩, hlist, _⟩ := bind_ok_inv h
   have hwfEmpty : WfAdts [] := rfl
-  obtain ⟨hΔeq, hwfOut, htopOut⟩ := checkModuleList_sound hwfEmpty .nil hlist
+  have hwfHooksEmpty : WfHooksAt [] [] := fun _ _ _ _ hadt => by simp at hadt
+  obtain ⟨hΔeq, hwfOut, hwfHooksOut, htopOut⟩ := checkModuleList_sound hwfEmpty hwfHooksEmpty .nil hlist
   rw [checkModuleList_append] at hlist
   obtain ⟨⟨Δ_mods, D_mods⟩, _, hleafList⟩ := bind_ok_inv hlist
   dsimp only [checkModuleList] at hleafList
   obtain ⟨⟨Δ_leaf, D_leaf⟩, hleaf, hnil⟩ := bind_ok_inv hleafList
   dsimp only [checkModuleList] at hnil
   cases hnil
-  obtain ⟨_, _, _, _, _, hmainLeaf⟩ := checkModuleInEnv_sound hleaf
+  obtain ⟨_, _, _, _, _, _, hmainLeaf⟩ := checkModuleInEnv_sound hleaf
   subst hΔeq
-  exact ⟨D_out, hwfOut, htopOut, hmainLeaf⟩
+  exact ⟨D_out, hwfOut, hwfHooksOut, htopOut, hmainLeaf⟩
 
 private theorem not_isValList_of_false {e : Expr} (he : isVal e = false) :
     ∀ (vs rest : List Expr), isValList (vs ++ e :: rest) = false
@@ -1170,6 +1368,12 @@ theorem stepFn_complete {Δ : Adts} {D : Defs} {σ σ' : Store} {alloc alloc' : 
     simp [stepFn, stepArgList_err _ _ _ _ _ _ _ (step_not_val hs) ih hvs]
   | s_prim_ok hvs hδ | s_prim_err hvs hδ =>
     simp [stepFn, stepArgList_allVals _ _ _ _ hvs, hδ]
+  | s_eqStep_arg_step hvs hs ih =>
+    simp [stepFn, stepArgList_step _ _ _ _ _ _ _ (step_not_val hs) ih hvs]
+  | s_eqStep_arg_err hvs hs ih =>
+    simp [stepFn, stepArgList_err _ _ _ _ _ _ _ (step_not_val hs) ih hvs]
+  | s_eqStep_ok hvs hev | s_eqStep_err hvs hev =>
+    simp [stepFn, stepArgList_allVals _ _ _ _ hvs, hev]
   | s_let_step hs ih | s_let_err hs ih => simp [stepFn, step_not_val hs, ih]
   | s_let_val hv => simp [stepFn, hv]
   | s_if_step hs ih | s_if_err hs ih => simp [stepFn, step_not_val hs, ih]
@@ -1208,6 +1412,7 @@ theorem evalStepsRem_fst (fuel : Nat) (Δ : Adts) (D : Defs) (σ : Store) (alloc
 theorem evalStepsRem_sound {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store}
     (fuel alloc : Nat) {e : Expr} {T : Ty}
     (hwfAdts : WfAdts Δ)
+    (hwfHooks : WfHooksAt Δ D)
     (hwfDefs : WfDefsAt Δ D ST)
     (hwt : WellTypedStore Δ D ST σ)
     (ht : HasType Δ D ST 0 [] [] [] e T) :
@@ -1258,7 +1463,7 @@ theorem evalStepsRem_sound {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store}
             · intro _ _ h; cases h
           | step e' =>
             obtain ⟨ST1, hExt1, hwt1, ht1⟩ :=
-              preservation_step_at hwfAdts hwfDefs hwt ht (stepFn_sound hsf)
+              preservation_step_at hwfAdts hwfHooks hwfDefs hwt ht (stepFn_sound hsf)
             have hwfDefs1 := wfDefsAt_storeExt hExt1 hwfDefs
             obtain ⟨hns, hval⟩ := ih (alloc := alloc') hwfDefs1 hwt1 ht1
             refine ⟨hns, fun σ'' v hres => ?_⟩
@@ -1268,16 +1473,18 @@ theorem evalStepsRem_sound {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store}
 theorem evalSteps_sound {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store}
     (fuel alloc : Nat) {e : Expr} {T : Ty}
     (hwfAdts : WfAdts Δ)
+    (hwfHooks : WfHooksAt Δ D)
     (hwfDefs : WfDefsAt Δ D ST)
     (hwt : WellTypedStore Δ D ST σ)
     (ht : HasType Δ D ST 0 [] [] [] e T) :
     evalSteps fuel Δ D σ alloc e ≠ .stuck := by
   rw [← evalStepsRem_fst]
-  exact (evalStepsRem_sound fuel alloc hwfAdts hwfDefs hwt ht).1
+  exact (evalStepsRem_sound fuel alloc hwfAdts hwfHooks hwfDefs hwt ht).1
 
 theorem evalTopDecls_sound {Δ : Adts} (hwfAdts : WfAdts Δ) :
     ∀ {D_sig : Defs} {decls : List TopDecl} {D_out : Defs}
       {D_rt : Defs} {ST : StoreTy} {σ : Store} (fuel alloc : Nat),
+      WfHooksAt Δ D_out →
       WfTopDecls Δ D_sig decls D_out →
       D_rt.map (·.ty) = D_sig.map (·.ty) →
       WfDefsAt Δ D_rt ST →
@@ -1287,10 +1494,10 @@ theorem evalTopDecls_sound {Δ : Adts} (hwfAdts : WfAdts Δ) :
       | .ok (D_rt', σ', _, _) =>
         D_rt'.map (·.ty) = D_out.map (·.ty) ∧
         ∃ ST', StoreTyExt ST ST' ∧ WfDefsAt Δ D_rt' ST' ∧ WellTypedStore Δ D_rt' ST' σ'
-  | _, [], _, _, ST, _, _, _, .nil, hsame, hwfRt, hwt =>
+  | _, [], _, _, ST, _, _, _, _, .nil, hsame, hwfRt, hwt =>
     ⟨hsame, ST, storeTyExt_refl ST, hwfRt, hwt⟩
   | D_sig, .funGroup fg :: rest, _, D_rt, ST, σ, fuel, alloc,
-    .cons_funGroup hfg hrest, hsame, hwfRt, hwt => by
+    hwfHooksOut, .cons_funGroup hfg hrest, hsame, hwfRt, hwt => by
     unfold evalTopDecls
     have hsame' : (D_rt ++ fg).map (·.ty) = (D_sig ++ fg).map (·.ty) := by
       simp [List.map_append, hsame]
@@ -1305,15 +1512,18 @@ theorem evalTopDecls_sound {Δ : Adts} (hwfAdts : WfAdts Δ) :
       exact ⟨h1, h2, h3, hasType_storeExt (storeTyExt_empty ST) h4_rt⟩
     have hwfRt' : WfDefsAt Δ (D_rt ++ fg) ST := wfDefsAt_defsExt hwfRt hfg'
     have hwt' : WellTypedStore Δ (D_rt ++ fg) ST σ := wellTypedStore_defsExt hwt
-    exact evalTopDecls_sound hwfAdts fuel alloc hrest hsame' hwfRt' hwt'
-  | D_sig, .valDecl ty init :: rest, _, D_rt, ST, σ, fuel, alloc,
-    .cons_valDecl hfTy hwfTy hinit hrest, hsame, hwfRt, hwt => by
+    exact evalTopDecls_sound hwfAdts fuel alloc hwfHooksOut hrest hsame' hwfRt' hwt'
+  | D_sig, .valDecl ty init :: rest, D_out, D_rt, ST, σ, fuel, alloc,
+    hwfHooksOut, .cons_valDecl hfTy hwfTy hinit hrest, hsame, hwfRt, hwt => by
     unfold evalTopDecls
     have hinitRt : HasType Δ D_rt ST 0 [] [] [] init ty :=
       hasType_storeExt (storeTyExt_empty ST) (hasType_sameDefTys hsame.symm hinit)
     have hsubExpr : HasType Δ D_rt ST 0 [] [] [] (.sub init ty) ty :=
       .t_sub hinitRt hfTy (.sep_refl (wfTy_to_sepTy hwfTy))
-    have hstep := evalStepsRem_sound fuel alloc hwfAdts hwfRt hwt hsubExpr
+    obtain ⟨tail, hpreSig⟩ := wfTopDecls_prefixTys (WfTopDecls.cons_valDecl hfTy hwfTy hinit hrest)
+    have hwfHooksRt : WfHooksAt Δ D_rt :=
+      wfHooksAt_of_prefixTys hwfHooksOut (by rw [hsame]; exact hpreSig)
+    have hstep := evalStepsRem_sound fuel alloc hwfAdts hwfHooksRt hwfRt hwt hsubExpr
     cases hres : evalStepsRem fuel Δ D_rt σ alloc (.sub init ty) with
     | mk res pair =>
       rcases pair with ⟨remFuel, alloc'⟩
@@ -1334,7 +1544,7 @@ theorem evalTopDecls_sound {Δ : Adts} (hwfAdts : WfAdts Δ) :
           exact ⟨hvv, hfTy, hwfTy, hasType_defsExt htv⟩
         have hwt' : WellTypedStore Δ (D_rt ++ [{ ty := ty, body := v }]) ST1 σ' :=
           wellTypedStore_defsExt hwt1
-        have hrec := evalTopDecls_sound hwfAdts remFuel alloc' hrest hsame' hwfRt' hwt'
+        have hrec := evalTopDecls_sound hwfAdts remFuel alloc' hwfHooksOut hrest hsame' hwfRt' hwt'
         dsimp only
         cases hevRest : evalTopDecls remFuel Δ (D_rt ++ [{ ty := ty, body := v }]) σ' alloc' rest with
         | error r =>
@@ -1352,12 +1562,12 @@ theorem evalTopDecls_sound {Δ : Adts} (hwfAdts : WfAdts Δ) :
 theorem evalDAG_sound {fuel : Nat} {mods : List ModuleUnit} {leaf : ModuleUnit}
     (h : checkDAG mods leaf = .ok ()) :
     evalDAG fuel mods leaf ≠ .stuck := by
-  obtain ⟨D_all, hwfΔ, htop, hmain⟩ := checkDAG_sound h
+  obtain ⟨D_all, hwfΔ, hwfHooksAll, htop, hmain⟩ := checkDAG_sound h
   dsimp only [evalDAG]
   let Δ_all := (mods ++ [leaf]).foldl (fun acc m => acc ++ m.adts) []
   have hwfRt0 : WfDefsAt Δ_all [] [] := fun _ hd => by cases hd
   have hwt0 : WellTypedStore Δ_all [] [] [] := wellTypedStore_empty
-  have hdecls := evalTopDecls_sound hwfΔ fuel 1 htop rfl hwfRt0 hwt0
+  have hdecls := evalTopDecls_sound hwfΔ fuel 1 hwfHooksAll htop rfl hwfRt0 hwt0
   cases hev : evalTopDecls fuel Δ_all [] [] 1
       ((mods ++ [leaf]).foldl (fun acc m => acc ++ m.decls) []) with
   | error r =>
@@ -1376,6 +1586,8 @@ theorem evalDAG_sound {fuel : Nat} {mods : List ModuleUnit} {leaf : ModuleUnit}
       obtain ⟨_, _, htMain⟩ := hmain
       have htMainRt : HasType Δ_all D_rt ST' 0 [] [] [] mainE mainTy :=
         hasType_storeExt (storeTyExt_empty ST') (hasType_sameDefTys hsame.symm htMain)
-      exact evalSteps_sound remFuel alloc' hwfΔ hwfRt' hwt' htMainRt
+      have hwfHooksRt : WfHooksAt Δ_all D_rt :=
+        wfHooksAt_of_prefixTys (tail := []) hwfHooksAll (by simp [hsame])
+      exact evalSteps_sound remFuel alloc' hwfΔ hwfHooksRt hwfRt' hwt' htMainRt
 
 end StaticPyret

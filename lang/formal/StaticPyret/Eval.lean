@@ -875,6 +875,16 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
     | .stepped σ' alloc' vs e' rest => some (σ', alloc', .step (.primApp p (vs ++ e' :: rest)))
     | .errored σ' alloc' err optV => some (σ', alloc', .err err optV)
     | .stuck => none
+  | .eqStep sId rId mId args =>
+    match stepArgList Δ D σ alloc args with
+    | .allVals =>
+      match evalEqStep Δ D σ alloc sId rId mId args with
+      | some (σ', alloc', .ok v') => some (σ', alloc', .step v')
+      | some (σ', alloc', .error err) => some (σ', alloc', .err err none)
+      | none => none
+    | .stepped σ' alloc' vs e' rest => some (σ', alloc', .step (.eqStep sId rId mId (vs ++ e' :: rest)))
+    | .errored σ' alloc' err optV => some (σ', alloc', .err err optV)
+    | .stuck => none
   | .let_ ty val body =>
     if isVal val then
       some (σ, alloc, .step (substList Δ [val] body))
@@ -2660,6 +2670,35 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
       cases h
       obtain ⟨vs, e0, rest, rfl, hvs, hs0⟩ := hspec
       exact .s_prim_arg_err hvs hs0
+    | stuck => rw [hres] at h; cases h
+  | σ, alloc, .eqStep sId rId mId args, _, _, _, h => by
+    unfold stepFn at h
+    have hspec := stepArgList_spec Δ D σ alloc args
+    cases hres : stepArgList Δ D σ alloc args with
+    | allVals =>
+      rw [hres] at h hspec
+      cases heq : evalEqStep Δ D σ alloc sId rId mId args with
+      | none => simp [heq] at h
+      | some triple =>
+        rcases triple with ⟨σ1, a1, r⟩
+        cases r with
+        | ok v' =>
+          simp [heq] at h; obtain ⟨rfl, rfl, rfl⟩ := h
+          exact .s_eqStep_ok hspec heq
+        | error err =>
+          obtain ⟨rfl, rfl⟩ := evalEqStep_err_state_eq heq
+          simp [heq] at h; obtain ⟨rfl, rfl, rfl⟩ := h
+          exact .s_eqStep_err hspec heq
+    | stepped σ1 a1 vs e' rest =>
+      rw [hres] at h hspec
+      cases h
+      obtain ⟨e0, rfl, hvs, hs0⟩ := hspec
+      exact .s_eqStep_arg_step hvs hs0
+    | errored σ1 a1 err _ =>
+      rw [hres] at h hspec
+      cases h
+      obtain ⟨vs, e0, rest, rfl, hvs, hs0⟩ := hspec
+      exact .s_eqStep_arg_err hvs hs0
     | stuck => rw [hres] at h; cases h
   | σ, alloc, .let_ ty val body, _, _, _, h => by
     unfold stepFn at h

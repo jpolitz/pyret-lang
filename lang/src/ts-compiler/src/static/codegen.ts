@@ -366,6 +366,7 @@ function referencesGvarFrom(root: Expr, minIdx: number): boolean {
       case 'as-tag':
         stack.push(e.scrut, e.elseBranch);
         break;
+      case 'eq-step':
       case 'prim':
         for (const a of e.args) stack.push(a);
         break;
@@ -552,6 +553,7 @@ function collectFreeBvars(root: Expr, initDepth: number, adts: readonly AdtDecl[
       case 'as-tag':
         stack.push({ e: e.scrut, depth }, { e: e.elseBranch, depth });
         break;
+      case 'eq-step':
       case 'prim':
         for (const a of e.args) stack.push({ e: a, depth });
         break;
@@ -787,6 +789,7 @@ function classifyLocalRef(body: Expr, adts: readonly AdtDecl[]): 'unboxed' | 'in
       case 'as-tag':
         stack.push({ e: e.scrut, depth }, { e: e.elseBranch, depth });
         break;
+      case 'eq-step':
       case 'prim':
         for (const a of e.args) stack.push({ e: a, depth });
         break;
@@ -2442,6 +2445,19 @@ function createCodegenContext(
           });
           return resSlot;
         }
+        case 'eq-step': {
+          const sIdJs = resolveAdtIdExpr(e.eqStepAdtId);
+          const rIdJs = resolveAdtIdExpr(e.eqResAdtId);
+          const argAtoms = e.args.map((a) => lowerInto(a, env, buf, false));
+          const resSlot = allocLocal();
+          pushLoc(e.loc);
+          push({
+            tag: 'assign',
+            lhs: resSlot,
+            rhs: `$rt.eqStep(${sIdJs}, ${rIdJs}, ${argAtoms.join(', ')})`,
+          });
+          return resSlot;
+        }
         case 'app': {
           const uFn = unwrapErased(e.fn);
           if (uFn.tag === 'lam' && uFn.params.length === e.args.length) {
@@ -3033,6 +3049,7 @@ function createCodegenContext(
     localFunGvars,
     locFiles,
     locSpans,
+    resolveGvarSlotExpr,
     buildFunctionUnit,
     compileClosedValueExpr,
   };
@@ -3095,6 +3112,12 @@ export function compileProgramToJS(program: CoreProgram, opts?: CodegenOptions):
   out.push(mainUnit.code);
   if (defAssigns.length > 0) {
     out.push(defAssigns.join('\n'));
+  }
+  for (let i = 0; i < program.adts.length; i++) {
+    const h = program.adts[i].equalsHook;
+    if (h !== undefined) {
+      out.push(`$rt.regAdtEqualsHook(${i}, $defs[${h.defIdx}]);`);
+    }
   }
   out.push(`return ${mainUnit.entryName};`);
   out.push('})');
@@ -3263,6 +3286,17 @@ export function compileModuleUnitWithMeta(
     mainEntryName = mainUnit.entryName;
   }
 
+  const eqHookRegs: string[] = [];
+  for (let i = 0; i < unit.adts.length; i++) {
+    const h = unit.adts[i].equalsHook;
+    if (h !== undefined) {
+      relocCtx.usesOwnAdtBase = true;
+      const adtIdJs = i === 0 ? '$adtBase' : `$adtBase + ${i}`;
+      const fnSlotJs = ctx.resolveGvarSlotExpr(h.defIdx);
+      eqHookRegs.push(`    $rt.regAdtEqualsHook(${adtIdJs}, ${fnSlotJs});`);
+    }
+  }
+
   const hasOwnAdts = unit.adts.length > 0 || relocCtx.usesOwnAdtBase;
   const out: string[] = [];
   out.push('(function($rt, $link) {');
@@ -3316,9 +3350,8 @@ export function compileModuleUnitWithMeta(
   for (const fa of funAssigns) {
     out.push(`    ${fa}`);
   }
-  if (unit.jsEqCtors !== undefined) {
-    const [c0, c1, c2, c3, c4] = unit.jsEqCtors;
-    out.push(`    $rt.regEqCtors($defs[${c0}], $defs[${c1}], $defs[${c2}], $defs[${c3}], $defs[${c4}]);`);
+  for (const regLine of eqHookRegs) {
+    out.push(regLine);
   }
   if (unit.jsAdtHooks !== undefined) {
     for (const h of unit.jsAdtHooks) {

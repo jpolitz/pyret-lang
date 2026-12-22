@@ -39,8 +39,8 @@ const s1Pure: PrimSig = { params: [tyStr], ret: tyStr, exec: 'pure-total' };
 const s2Pure: PrimSig = { params: [tyStr, tyStr], ret: tyStr, exec: 'pure-total' };
 const sCmpPure: PrimSig = { params: [tyStr, tyStr], ret: tyBool, exec: 'pure-total' };
 const topPredPure: PrimSig = { params: [tyTop], ret: tyBool, exec: 'pure-total' };
-const top2EqPausable: PrimSig = { params: [tyTop, tyTop], ret: tyBool, exec: 'pausable' };
-const within3Pausable: PrimSig = { params: [tyNum, tyTop, tyTop], ret: tyBool, exec: 'pausable' };
+const top2EqSyncFallible: PrimSig = { params: [tyTop, tyTop], ret: tyBool, exec: 'sync-fallible' };
+const within3SyncFallible: PrimSig = { params: [tyNum, tyTop, tyTop], ret: tyBool, exec: 'sync-fallible' };
 
 export const PRIM_TYPES: Readonly<Record<PrimName, PrimSig>> = {
   'num-add': n2Fallible,
@@ -124,20 +124,20 @@ export const PRIM_TYPES: Readonly<Record<PrimName, PrimSig>> = {
   'str-to-code-point': { params: [tyStr], ret: tyNum, exec: 'sync-fallible' },
   'str-from-code-point': { params: [tyNum], ret: tyStr, exec: 'sync-fallible' },
   'bool-not': { params: [tyBool], ret: tyBool, exec: 'pure-total' },
-  'equal-always': top2EqPausable,
-  'not-equal-always': top2EqPausable,
-  'equal-now': top2EqPausable,
+  'equal-always': top2EqSyncFallible,
+  'not-equal-always': top2EqSyncFallible,
+  'equal-now': top2EqSyncFallible,
   'identical': { params: [tyTop, tyTop], ret: tyBool, exec: 'sync-fallible' },
-  'roughly-equal': top2EqPausable,
-  'roughly-equal-now': top2EqPausable,
+  'roughly-equal': top2EqSyncFallible,
+  'roughly-equal-now': top2EqSyncFallible,
   'val-lt': { params: [tyTop, tyTop], ret: tyBool, exec: 'sync-fallible' },
   'val-gt': { params: [tyTop, tyTop], ret: tyBool, exec: 'sync-fallible' },
-  'within3': within3Pausable,
-  'within-abs3': within3Pausable,
-  'within-rel3': within3Pausable,
-  'within-now3': within3Pausable,
-  'within-abs-now3': within3Pausable,
-  'within-rel-now3': within3Pausable,
+  'within3': within3SyncFallible,
+  'within-abs3': within3SyncFallible,
+  'within-rel3': within3SyncFallible,
+  'within-now3': within3SyncFallible,
+  'within-abs-now3': within3SyncFallible,
+  'within-rel-now3': within3SyncFallible,
   'to-string': { params: [tyTop], ret: tyStr, exec: 'pausable' },
   'to-repr': { params: [tyTop], ret: tyStr, exec: 'pausable' },
   'is-boolean': topPredPure,
@@ -159,6 +159,7 @@ export const PRIM_TYPES: Readonly<Record<PrimName, PrimSig>> = {
   'log-check': { params: [tyTop], ret: tyNothing, exec: 'sync-effect' },
   'time-now': { params: [], ret: tyNum, exec: 'sync-effect' },
   'raise-field-not-found': { params: [tyStr], ret: tyBot, exec: 'sync-fallible' },
+  'raise-equality-failure': { params: [tyStr], ret: tyBot, exec: 'sync-fallible' },
   'unmodeled-host': { params: [], ret: tyBot, exec: 'sync-fallible' },
 };
 
@@ -177,6 +178,7 @@ export type BuiltinEntry =
   | { readonly kind: 'poly-cmp'; readonly prim: 'val-lt' | 'val-gt' }
   | { readonly kind: 'poly-store'; readonly op: PolyStoreOp }
   | { readonly kind: 'try-catch' }
+  | { readonly kind: 'eq-step' }
   | { readonly kind: 'table-empty-from-row' }
   | { readonly kind: 'raw-array-ctor' }
   | { readonly kind: 'raise' }
@@ -312,9 +314,12 @@ const GLOBAL_BUILTINS: ReadonlyMap<string, BuiltinEntry> = new Map<string, Built
 
 export const BUILTIN_PRIMS: ReadonlyMap<string, BuiltinEntry> = new Map<string, BuiltinEntry>([
   ['prim-try-catch', { kind: 'try-catch' }],
+  ['prim-eq-step', { kind: 'eq-step' }],
   ['prim-table-empty-from-row', { kind: 'table-empty-from-row' }],
   ['has-field', p('has-field')],
   ['str-parse-num', p('str-parse-num')],
+  ['check-non-neg-tol', p('check-non-neg-tol')],
+  ['raise-equality-failure', p('raise-equality-failure')],
 ]);
 
 export function lookupBuiltinPrim(name: string): BuiltinEntry | undefined {

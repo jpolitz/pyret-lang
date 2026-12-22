@@ -3,7 +3,6 @@ import { Loc } from '../srcloc';
 import {
   BUILTIN_PRIMS,
   BUILTIN_TYPE_NAMES,
-  elaborateBuiltinValue,
   getBuiltinValueNames,
   lookupBuiltin,
   lookupBuiltinType,
@@ -23,7 +22,7 @@ import {
   recordDepEdge,
   recordDepStep,
 } from './infer-context';
-import { inferExpr } from './infer-expr';
+import { elaborateBuiltinValueInContext, inferExpr } from './infer-expr';
 import {
   ROW_BUILTIN_METHODS,
   TABLE_BUILTIN_METHODS,
@@ -1055,10 +1054,9 @@ export function computeUserModuleExports(st: InferContext,
     if (!v) {
       const bEntry = lookupBuiltin(inName, st.contextName);
       if (bEntry !== undefined) {
-        const elab = elaborateBuiltinValue(bEntry, loc);
-        const expTy = tyToITy(elab.ty);
-        const tlId = addValSlot(st, outName, expTy, { tag: 'iconst', expr: elab.expr, ty: elab.ty }, loc);
-        out.values.set(outName, { kind: 'val', defIdx: tlId, ty: expTy, builtinName: inName });
+        const elab = elaborateBuiltinValueInContext(st, bEntry, loc);
+        const tlId = addValSlot(st, outName, elab.ty, elab.iexpr, loc);
+        out.values.set(outName, { kind: 'val', defIdx: tlId, ty: elab.ty, builtinName: inName });
         return;
       }
       throw new StaticCompileError('provide-error', `Cannot provide unbound value '${inName}'`, loc);
@@ -1277,8 +1275,25 @@ export function tryWarmTrove(st: InferContext, nm: string, loc: Loc): void {
   }
 }
 
+const EQ_WARM_IDENT_NAMES: ReadonlySet<string> = new Set([
+  'equal-always',
+  'not-equal-always',
+  'equal-now',
+  'roughly-equal',
+  'roughly-equal-always',
+  'roughly-equal-now',
+  'within',
+  'within-now',
+  'within-abs',
+  'within-abs-now',
+  'within-rel',
+  'within-rel-now',
+  'prim-eq-step',
+]);
+
 export function scanAndWarmAstPredeps(st: InferContext, prog: A.Program, runChecks: boolean, loc: Loc): boolean {
   let hasChecks = false;
+  let needsEquality = false;
   let needsSrcloc = false;
   let needsError = false;
   let needsOption = false;
@@ -1299,6 +1314,14 @@ export function scanAndWarmAstPredeps(st: InferContext, prog: A.Program, runChec
     if (runChecks && (tag === 's-check' || tag === 's-check-test' || node._check !== undefined)) {
       hasChecks = true;
       needsError = true;
+      needsEquality = true;
+    }
+    if (tag === 's-op' && (node.op === 'op==' || node.op === 'op<>' || node.op === 'op=~')) {
+      needsEquality = true;
+    } else if (tag === 's-method-field' && node.name === '_equals') {
+      needsEquality = true;
+    } else if ((tag === 's-name' || tag === 's-global') && typeof node.s === 'string' && EQ_WARM_IDENT_NAMES.has(node.s)) {
+      needsEquality = true;
     }
     if (tag === 's-template') {
       needsSrcloc = true;
@@ -1342,6 +1365,9 @@ export function scanAndWarmAstPredeps(st: InferContext, prog: A.Program, runChec
       }
     } else if (tag === 's-id' && node.id && typeof node.id.toname === 'function') {
       const idNm = node.id.toname();
+      if (EQ_WARM_IDENT_NAMES.has(idNm)) {
+        needsEquality = true;
+      }
       if (idNm === 'string-to-number') {
         needsOption = true;
       } else if (idNm === 'string-explode' || idNm === 'string-to-code-points' || idNm === 'raw-array-to-list') {
@@ -1357,6 +1383,7 @@ export function scanAndWarmAstPredeps(st: InferContext, prog: A.Program, runChec
       }
     }
   }
+  if (needsEquality) tryWarmTrove(st, 'equality', loc);
   if (needsSrcloc) tryWarmTrove(st, 'srcloc', loc);
   if (needsError) tryWarmTrove(st, 'error', loc);
   if (needsOption) tryWarmTrove(st, 'option', loc);

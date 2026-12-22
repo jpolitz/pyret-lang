@@ -379,11 +379,11 @@ fun _wrap-eq3(cmp :: (Any, Any -> Boolean), a :: Any, b :: Any) -> _EQ.EqualityR
 end
 
 fun equal-always3(a :: Any, b :: Any) -> _EQ.EqualityResult:
-  _wrap-eq3(equal-always, a, b)
+  _EQ._sp-eq-always3(a, b)
 end
 
 fun equal-now3(a :: Any, b :: Any) -> _EQ.EqualityResult:
-  _wrap-eq3(equal-now, a, b)
+  _EQ._sp-eq-now3(a, b)
 end
 
 fun identical3(a :: Any, b :: Any) -> _EQ.EqualityResult:
@@ -391,45 +391,39 @@ fun identical3(a :: Any, b :: Any) -> _EQ.EqualityResult:
 end
 
 fun roughly-equal3(a :: Any, b :: Any) -> _EQ.EqualityResult:
-  _wrap-eq3(roughly-equal, a, b)
+  _EQ._sp-roughly-eq3(a, b)
 end
 
 fun roughly-equal-always3(a :: Any, b :: Any) -> _EQ.EqualityResult:
-  _wrap-eq3(roughly-equal-always, a, b)
+  _EQ._sp-roughly-eq3(a, b)
 end
 
 fun roughly-equal-now3(a :: Any, b :: Any) -> _EQ.EqualityResult:
-  _wrap-eq3(roughly-equal-now, a, b)
+  _EQ._sp-roughly-eq-now3(a, b)
 end
 
 fun within3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
-  w = within(tol)
-  lam(a :: Any, b :: Any) -> _EQ.EqualityResult: _wrap-eq3(w, a, b) end
+  _EQ._sp-within3-curried(_check-rel-tol(tol))
 end
 
 fun within-abs3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
-  w = within-abs(tol)
-  lam(a :: Any, b :: Any) -> _EQ.EqualityResult: _wrap-eq3(w, a, b) end
+  _EQ._sp-within-abs3-curried(tol)
 end
 
 fun within-rel3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
-  w = within-rel(tol)
-  lam(a :: Any, b :: Any) -> _EQ.EqualityResult: _wrap-eq3(w, a, b) end
+  _EQ._sp-within-rel3-curried(_check-rel-tol(tol))
 end
 
 fun within-now3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
-  w = within-now(tol)
-  lam(a :: Any, b :: Any) -> _EQ.EqualityResult: _wrap-eq3(w, a, b) end
+  _EQ._sp-within-now3-curried(_check-rel-tol(tol))
 end
 
 fun within-abs-now3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
-  w = within-abs-now(tol)
-  lam(a :: Any, b :: Any) -> _EQ.EqualityResult: _wrap-eq3(w, a, b) end
+  _EQ._sp-within-abs-now3-curried(tol)
 end
 
 fun within-rel-now3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
-  w = within-rel-now(tol)
-  lam(a :: Any, b :: Any) -> _EQ.EqualityResult: _wrap-eq3(w, a, b) end
+  _EQ._sp-within-rel-now3-curried(_check-rel-tol(tol))
 end
 
 builtins = {

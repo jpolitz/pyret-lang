@@ -1320,3 +1320,77 @@ export function computeAdtVariances(
   }
   return cur;
 }
+
+const NO_EQUALS_HOOK_FUEL = 16;
+
+function noEqualsHookPoly(
+  adts: readonly AdtDecl[],
+  isNow: boolean,
+  allowTVars: number,
+  seenAdts: readonly number[],
+  fuel: number,
+  t: Ty
+): boolean {
+  if (fuel <= 0) return false;
+  const f1 = fuel - 1;
+  switch (t.tag) {
+    case 'num':
+    case 'str':
+    case 'sing-str':
+    case 'bool':
+    case 'nothing':
+    case 'bot':
+      return true;
+    case 'tvar':
+      return t.idx < allowTVars;
+    case 'top':
+    case 'arrow':
+    case 'meth':
+    case 'forall':
+    case 'forall-key':
+    case 'forall-row':
+    case 'mu':
+    case 'record':
+    case 'open-rec':
+      return false;
+    case 'ref':
+      return !isNow || noEqualsHookPoly(adts, isNow, allowTVars, seenAdts, f1, t.ty);
+    case 'raw-array':
+      return !isNow || noEqualsHookPoly(adts, isNow, allowTVars, seenAdts, f1, t.ty);
+    case 'tuple':
+      return t.elems.every((el) => noEqualsHookPoly(adts, isNow, allowTVars, seenAdts, f1, el));
+    case 'row':
+    case 'table': {
+      const tl = t.schema.tail;
+      if (tl.tag === 'rvar') return false;
+      if (tl.tag === 'slush' && !noEqualsHookPoly(adts, isNow, allowTVars, seenAdts, f1, tl.ty)) {
+        return false;
+      }
+      return t.schema.entries.every((en) => noEqualsHookPoly(adts, isNow, allowTVars, seenAdts, f1, en.ty));
+    }
+    case 'data': {
+      const adt = adts[t.adtId];
+      if (!adt || adt.equalsHook !== undefined) return false;
+      if (t.args.length !== adt.variances.length) return false;
+      for (let i = 0; i < t.args.length; i++) {
+        if (t.args[i].variance !== adt.variances[i]) return false;
+        if (!noEqualsHookPoly(adts, isNow, allowTVars, seenAdts, f1, t.args[i].ty)) return false;
+      }
+      if (seenAdts.includes(t.adtId)) return true;
+      const nextSeen = [t.adtId, ...seenAdts];
+      const nVars = adt.variances.length;
+      return adt.variants.every((vd) =>
+        vd.fields.every((fl) => noEqualsHookPoly(adts, isNow, nVars, nextSeen, f1, fl.ty))
+      );
+    }
+    case 'union':
+      return (
+        noEqualsHookPoly(adts, isNow, allowTVars, seenAdts, f1, t.left) &&
+        noEqualsHookPoly(adts, isNow, allowTVars, seenAdts, f1, t.right)
+      );
+  }
+}
+
+export function noEqualsHook(adts: readonly AdtDecl[], isNow: boolean, t: Ty): boolean {
+  return noEqualsHookPoly(adts, isNow, 0, [], NO_EQUALS_HOOK_FUEL, t);
+}

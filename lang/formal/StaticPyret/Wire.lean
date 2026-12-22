@@ -735,6 +735,12 @@ partial def decodeExpr : SExp → Option Expr
     let p ← Prim.fromWireName? pname
     let as_ ← mapOpt decodeExpr args
     pure (.primApp p as_)
+  | .list [.atom "eq-step", .atom sS, .atom rS, .atom mS, .list argsS] => do
+    let sId ← parseNatDec? sS
+    let rId ← parseNatDec? rS
+    let mId ← parseNatDec? mS
+    let as_ ← mapOpt decodeExpr argsS
+    pure (.eqStep sId rId mId as_)
   | .list [.atom "let", t, val, body] => do
     let ty ← decodeTy t
     let v ← decodeExpr val
@@ -780,7 +786,14 @@ def decodeAdtDecl : SExp → Option AdtDecl
   | .list [.atom "adt", .str nm, .list vs, .list vars] => do
     let variances ← mapOpt decodeVariance vs
     let variants ← mapOpt decodeVariantDecl vars
-    pure { name := nm, variances, variants }
+    pure { name := nm, variances, variants, equalsHook := none }
+  | .list [.atom "adt", .str nm, .list vs, .list vars, .list [.atom "eq-hook", .atom dS, .atom rS, .atom mS]] => do
+    let variances ← mapOpt decodeVariance vs
+    let variants ← mapOpt decodeVariantDecl vars
+    let d ← parseNatDec? dS
+    let r ← parseNatDec? rS
+    let m ← parseNatDec? mS
+    pure { name := nm, variances, variants, equalsHook := some { defIdx := d, eqResAdtId := r, eqModeAdtId := m } }
   | _ => none
 
 def decodeDefEntry : SExp → Option DefEntry

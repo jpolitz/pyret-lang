@@ -1566,14 +1566,11 @@
     const adtHostViewHooks = new Map();
     const adtInteractHooks = new Map();
     const adtLegacyMethodHooks = [];
-    let eqCtors = null;
 
     function regAdtHook(adtId, hookName, fn) {
       if (typeof fn !== 'function') return;
       if (hookName === '_output') {
         adtOutputHooks.set(adtId, fn);
-      } else if (hookName === '_equals') {
-        adtEqualsHooks.set(adtId, fn);
       } else if (hookName === '_chart-preview') {
         adtChartPreviewHooks.set(adtId, fn);
       } else if (hookName === '_host-view') {
@@ -1583,14 +1580,10 @@
       }
     }
 
-    function regEqCtors(cEqual, cNotEqual, cUnknown, cEqualAlways, cEqualNow) {
-      eqCtors = {
-        Equal: cEqual,
-        NotEqual: cNotEqual,
-        Unknown: cUnknown,
-        EqualAlways: cEqualAlways,
-        EqualNow: cEqualNow,
-      };
+    function regAdtEqualsHook(adtId, fn) {
+      if (typeof fn === 'function') {
+        adtEqualsHooks.set(adtId, fn);
+      }
     }
 
     function rtStep(val, cont) {
@@ -2059,75 +2052,20 @@
       return K_TRUE;
     }
 
-    function eqResultToKleene(er) {
-      if (isAdtVal(er)) {
-        if (er.$name === 'Equal') return K_TRUE;
-        if (er.$name === 'NotEqual') return K_FALSE;
-        if (er.$name === 'Unknown') {
-          return { code: -1, reason: String(er.fields[0] || 'Values cannot be compared for equality') };
-        }
-      }
-      if (er === true) return K_TRUE;
-      if (er === false) return K_FALSE;
-      return K_FALSE;
-    }
-
-    function makeEqCallback(mode, numLeaf, seenPairs) {
-      return function(x, y) {
-        return rtCall(function() {
-          return rtStep(
-            comparePausable(x, y, mode, numLeaf, seenPairs),
-            function(kr) {
-              if (!eqCtors) return kr.code === 1;
-              if (kr.code === 1) return eqCtors.Equal;
-              if (kr.code === 0) return eqCtors.NotEqual('', x, y);
-              return eqCtors.Unknown(kr.reason || 'Values cannot be compared for equality', x, y);
-            }
-          );
-        });
-      };
-    }
-
-    async function compareSeqPairsAsync(lefts, rights, startIdx, firstPromise, initAcc, mode, numLeaf, seenPairs) {
-      let acc = combineKleeneObj(initAcc, await firstPromise);
-      if (acc.code === 0) return K_FALSE;
-      for (let i = startIdx + 1; i < lefts.length; i++) {
-        if (--rt.gas <= 0 || rt.depth >= rt.maxDepth) {
-          await rt.yieldTick();
-        }
-        const r = comparePausable(lefts[i], rights[i], mode, numLeaf, seenPairs);
-        const v = isPromise(r) ? await r : r;
-        acc = combineKleeneObj(acc, v);
-        if (acc.code === 0) return K_FALSE;
-      }
-      return acc;
-    }
-
-      function compareSeqPairsFrom(lefts, rights, startIdx, initAcc, mode, numLeaf, seenPairs) {
-      let acc = initAcc;
-      for (let i = startIdx; i < lefts.length; i++) {
-        if (i > startIdx && (--rt.gas <= 0 || rt.depth >= rt.maxDepth)) {
-          return rt.yieldCall(function() {
-            return compareSeqPairsFrom(lefts, rights, i, acc, mode, numLeaf, seenPairs);
-          });
-        }
-        const r = comparePausable(lefts[i], rights[i], mode, numLeaf, seenPairs);
-        if (isPromise(r)) {
-          return compareSeqPairsAsync(lefts, rights, i, r, acc, mode, numLeaf, seenPairs);
-        }
+    function compareSeqPairsSync(lefts, rights, mode, numLeaf, seenPairs) {
+      let acc = K_TRUE;
+      for (let i = 0; i < lefts.length; i++) {
+        const r = compareStructuralSync(lefts[i], rights[i], mode, numLeaf, seenPairs);
         acc = combineKleeneObj(acc, r);
         if (acc.code === 0) return K_FALSE;
       }
       return acc;
     }
 
-    function compareSeqPairs(lefts, rights, mode, numLeaf, seenPairs) {
-      return compareSeqPairsFrom(lefts, rights, 0, K_TRUE, mode, numLeaf, seenPairs);
-    }
-
-    function comparePausable(a, b, mode, numLeaf, seenPairs) {
+    function compareStructuralSync(a, b, mode, numLeaf, seenPairs) {
       let curA = a;
       let curB = b;
+      let curSeen = seenPairs;
       let accPrefix = K_TRUE;
       while (true) {
         if (typeof curA === 'function' && typeof curB === 'function') return combineKleeneObj(accPrefix, K_UNK_FUN);
@@ -2146,16 +2084,16 @@
             return curA.$id === curB.$id ? accPrefix : K_FALSE;
           }
           const pKey = 'r:' + String(curA.$id) + ':' + String(curB.$id);
-          if (curA.$id === curB.$id || seenPairs.has(pKey)) return accPrefix;
+          if (curA.$id === curB.$id || curSeen.has(pKey)) return accPrefix;
           if (!curA.hasVal || !curB.hasVal) {
             throw new StaticPyretError('uninitialized', 'Attempted to compare an uninitialized ref');
           }
-          const nextSeen = new Set(seenPairs);
+          const nextSeen = new Set(curSeen);
           nextSeen.add(pKey);
-          return rtStep(
-            comparePausable(curA.val, curB.val, mode, numLeaf, nextSeen),
-            function(r) { return combineKleeneObj(accPrefix, r); }
-          );
+          curA = curA.val;
+          curB = curB.val;
+          curSeen = nextSeen;
+          continue;
         }
 
         if (isRawArrayVal(curA) && isRawArrayVal(curB)) {
@@ -2163,23 +2101,17 @@
             return curA.$id === curB.$id ? accPrefix : K_FALSE;
           }
           const pKey = 'a:' + String(curA.$id) + ':' + String(curB.$id);
-          if (curA.$id === curB.$id || seenPairs.has(pKey)) return accPrefix;
+          if (curA.$id === curB.$id || curSeen.has(pKey)) return accPrefix;
           if (curA.arr.length !== curB.arr.length) return K_FALSE;
-          const nextSeen = new Set(seenPairs);
+          const nextSeen = new Set(curSeen);
           nextSeen.add(pKey);
-          return rtStep(
-            compareSeqPairs(curA.arr, curB.arr, mode, numLeaf, nextSeen),
-            function(r) { return combineKleeneObj(accPrefix, r); }
-          );
+          return combineKleeneObj(accPrefix, compareSeqPairsSync(curA.arr, curB.arr, mode, numLeaf, nextSeen));
         }
 
         if (isTupleVal(curA) && isTupleVal(curB)) {
           if (curA.$id === curB.$id) return accPrefix;
           if (curA.elems.length !== curB.elems.length) return K_FALSE;
-          return rtStep(
-            compareSeqPairs(curA.elems, curB.elems, mode, numLeaf, seenPairs),
-            function(r) { return combineKleeneObj(accPrefix, r); }
-          );
+          return combineKleeneObj(accPrefix, compareSeqPairsSync(curA.elems, curB.elems, mode, numLeaf, curSeen));
         }
 
         if (isRecordVal(curA) && isRecordVal(curB)) {
@@ -2198,62 +2130,23 @@
             leftVals[i] = curA.dict[k];
             rightVals[i] = curB.dict[k];
           }
-          return rtStep(
-            compareSeqPairs(leftVals, rightVals, mode, numLeaf, seenPairs),
-            function(r) { return combineKleeneObj(accPrefix, r); }
-          );
+          return combineKleeneObj(accPrefix, compareSeqPairsSync(leftVals, rightVals, mode, numLeaf, curSeen));
         }
 
         if (isAdtVal(curA) && isAdtVal(curB)) {
-          if (curA.$adt !== curB.$adt) return K_FALSE;
-          if (!curA.$singleton && !curB.$singleton && curA.$id === curB.$id) return accPrefix;
-          const adtHook = adtEqualsHooks.get(curA.$adt);
-          if (adtHook !== undefined) {
-            const pKey = 'd:' + String(curA.$id) + ':' + String(curB.$id);
-            if (
-              (curA.$singleton && curB.$singleton && curA.$var === curB.$var) ||
-              (!curA.$singleton && (curA.$id === curB.$id || seenPairs.has(pKey)))
-            ) {
-              return accPrefix;
-            }
-            const adtA = curA;
-            const adtB = curB;
-            const nextSeen = new Set(seenPairs);
-            if (!curA.$singleton && !curB.$singleton) nextSeen.add(pKey);
-            const eqCb = makeEqCallback(mode, numLeaf, nextSeen);
-            const modeVal = eqCtors ? (mode === 'now' ? eqCtors.EqualNow : eqCtors.EqualAlways) : mode;
-            return rtStep(
-              rtCall(function() { return adtHook(adtA, adtB, eqCb, modeVal); }),
-              function(er) { return combineKleeneObj(accPrefix, eqResultToKleene(er)); }
-            );
+          if (curA.$adt !== curB.$adt || curA.$var !== curB.$var || curA.fields.length !== curB.fields.length) {
+            return K_FALSE;
           }
-          if (curA.$var !== curB.$var || curA.fields.length !== curB.fields.length) return K_FALSE;
-          if (curA.fields.length === 0) return accPrefix;
-          if (curA.fields.length === 2 && --rt.gas > 0 && rt.depth < rt.maxDepth) {
-            const headRes = comparePausable(curA.fields[0], curB.fields[0], mode, numLeaf, seenPairs);
-            if (isPromise(headRes)) {
-              const tailA = curA.fields[1];
-              const tailB = curB.fields[1];
-              const savedPref = accPrefix;
-              return rtStep(headRes, function(ans) {
-                const comb = combineKleeneObj(savedPref, ans);
-                if (comb.code === 0) return K_FALSE;
-                return rtStep(
-                  comparePausable(tailA, tailB, mode, numLeaf, seenPairs),
-                  function(tr) { return combineKleeneObj(comb, tr); }
-                );
-              });
-            }
+          if (curA.$singleton || curA.$id === curB.$id || curA.fields.length === 0) return accPrefix;
+          if (curA.fields.length === 2) {
+            const headRes = compareStructuralSync(curA.fields[0], curB.fields[0], mode, numLeaf, curSeen);
             accPrefix = combineKleeneObj(accPrefix, headRes);
             if (accPrefix.code === 0) return K_FALSE;
             curA = curA.fields[1];
             curB = curB.fields[1];
             continue;
           }
-          return rtStep(
-            compareSeqPairs(curA.fields, curB.fields, mode, numLeaf, seenPairs),
-            function(r) { return combineKleeneObj(accPrefix, r); }
-          );
+          return combineKleeneObj(accPrefix, compareSeqPairsSync(curA.fields, curB.fields, mode, numLeaf, curSeen));
         }
 
         if (isRowVal(curA) && isRowVal(curB)) {
@@ -2262,10 +2155,7 @@
           for (let i = 0; i < curA.cols.length; i++) {
             if (curA.cols[i] !== curB.cols[i]) return K_FALSE;
           }
-          return rtStep(
-            compareSeqPairs(curA.vals, curB.vals, mode, numLeaf, seenPairs),
-            function(r) { return combineKleeneObj(accPrefix, r); }
-          );
+          return combineKleeneObj(accPrefix, compareSeqPairsSync(curA.vals, curB.vals, mode, numLeaf, curSeen));
         }
 
         if (isTableVal(curA) && isTableVal(curB)) {
@@ -2284,10 +2174,7 @@
               flatB.push(rb[c]);
             }
           }
-          return rtStep(
-            compareSeqPairs(flatA, flatB, mode, numLeaf, seenPairs),
-            function(r) { return combineKleeneObj(accPrefix, r); }
-          );
+          return combineKleeneObj(accPrefix, compareSeqPairsSync(flatA, flatB, mode, numLeaf, curSeen));
         }
 
         if (isOpaqueVal(curA) && isOpaqueVal(curB)) {
@@ -2344,9 +2231,9 @@
           throw e;
         }
       };
-      return rtStep(
-        comparePausable(a, b, mode, leaf, new Set()),
-        function(kr) { return kleeneObjToBool(kr, 'Functions or methods cannot be compared for equality'); }
+      return kleeneObjToBool(
+        compareStructuralSync(a, b, mode, leaf, new Set()),
+        'Functions or methods cannot be compared for equality'
       );
     }
 
@@ -2355,17 +2242,207 @@
       if (typeof a === 'string' && typeof b === 'string') return a === b;
       if (typeof a === 'boolean' && typeof b === 'boolean') return a === b;
       if (a === NOTHING && b === NOTHING) return true;
-      return rtStep(
-        comparePausable(a, b, 'always', exactNumLeaf, new Set()),
-        function(kr) { return kleeneObjToBool(kr, 'Values cannot be compared for exact equality'); }
+      return kleeneObjToBool(
+        compareStructuralSync(a, b, 'always', exactNumLeaf, new Set()),
+        'Values cannot be compared for exact equality'
       );
     }
 
     function equalNow(a, b) {
-      return rtStep(
-        comparePausable(a, b, 'now', exactNumLeaf, new Set()),
-        function(kr) { return kleeneObjToBool(kr, 'Values cannot be compared for equality'); }
+      return kleeneObjToBool(
+        compareStructuralSync(a, b, 'now', exactNumLeaf, new Set()),
+        'Values cannot be compared for equality'
       );
+    }
+
+    function makeEqStepChildren(sId, ck, id1, id2, rawLefts, rawRights) {
+      let postUnk = '';
+      const outLefts = [];
+      const outRights = [];
+      for (let i = 0; i < rawLefts.length; i++) {
+        const a = rawLefts[i];
+        const b = rawRights[i];
+        const aFn = typeof a === 'function';
+        const bFn = typeof b === 'function';
+        if (aFn && bFn) {
+          if (postUnk === '') postUnk = 'Functions cannot be compared for equality';
+          continue;
+        }
+        const aMeth = isMethVal(a);
+        const bMeth = isMethVal(b);
+        if (aMeth && bMeth) {
+          if (postUnk === '') postUnk = 'Methods cannot be compared for equality';
+          continue;
+        }
+        if (aFn || bFn || aMeth || bMeth) {
+          outLefts.push(0);
+          outRights.push(1);
+        } else {
+          outLefts.push(a);
+          outRights.push(b);
+        }
+      }
+      return mkAdt(sId, 1, [ck, id1, id2, postUnk, mkRawArray(outLefts), mkRawArray(outRights)], adtsTable);
+    }
+
+    function eqStep(sId, rId, v1, v2, isNow, numKind, tol) {
+      const cEqual = singletonsTable[rId][0];
+      const doneEq = function() {
+        return mkAdt(sId, 0, [cEqual], adtsTable);
+      };
+      const doneNE = function(rsn) {
+        return mkAdt(sId, 0, [mkAdt(rId, 1, [rsn, v1, v2], adtsTable)], adtsTable);
+      };
+      const doneUnk = function(rsn) {
+        return mkAdt(sId, 0, [mkAdt(rId, 2, [rsn, v1, v2], adtsTable)], adtsTable);
+      };
+      let nk;
+      if (typeof numKind === 'number' && Number.isInteger(numKind)) {
+        nk = numKind;
+      } else if (isNum(numKind) && jsnums.isInteger(numKind) && !jsnums.isRoughnum(numKind)) {
+        nk = jsnums.toFixnum(numKind, errbacks);
+      } else {
+        throw new StaticPyretError('domain-error', 'prim-eq-step: invalid numKind');
+      }
+      if (!Number.isInteger(nk) || nk < 0 || nk > 3) {
+        throw new StaticPyretError('domain-error', 'prim-eq-step: numKind out of range');
+      }
+      if (nk !== 0) {
+        checkNonNegTol(tol);
+      }
+      if (typeof v1 === 'function' && typeof v2 === 'function') {
+        return doneUnk('Functions cannot be compared for equality');
+      }
+      if (isMethVal(v1) && isMethVal(v2)) {
+        return doneUnk('Methods cannot be compared for equality');
+      }
+      if (isNum(v1) && isNum(v2)) {
+        if (nk === 0) {
+          if (typeof v1 === 'number' && typeof v2 === 'number') {
+            return v1 === v2 ? doneEq() : doneNE('');
+          }
+          const kr = exactNumLeaf(v1, v2);
+          if (kr.code === 1) return doneEq();
+          if (kr.code === 0) return doneNE('');
+          return doneUnk(kr.reason);
+        }
+        try {
+          const ok = nk === 1
+            ? numWithinSmooth(tol, v1, v2)
+            : (nk === 2 ? numWithinAbs(tol, v1, v2) : numWithinRel(tol, v1, v2));
+          return ok ? doneEq() : doneNE('');
+        } catch (e) {
+          if (e && e.tag === 'equality-failure') {
+            return doneUnk(e.message || 'Numbers cannot be compared for equality');
+          }
+          throw e;
+        }
+      }
+      if (typeof v1 === 'string' && typeof v2 === 'string') {
+        return v1 === v2 ? doneEq() : doneNE('');
+      }
+      if (typeof v1 === 'boolean' && typeof v2 === 'boolean') {
+        return v1 === v2 ? doneEq() : doneNE('');
+      }
+      if (v1 === NOTHING && v2 === NOTHING) {
+        return doneEq();
+      }
+      if (isRefVal(v1) && isRefVal(v2)) {
+        if (!isNow) {
+          return v1.$id === v2.$id ? doneEq() : doneNE('');
+        }
+        if (v1.$id === v2.$id) return doneEq();
+        if (!v1.hasVal || !v2.hasVal) {
+          throw new StaticPyretError('uninitialized', 'Attempted to compare an uninitialized ref');
+        }
+        return makeEqStepChildren(sId, 1, v1.$id, v2.$id, [v1.val], [v2.val]);
+      }
+      if (isRawArrayVal(v1) && isRawArrayVal(v2)) {
+        if (!isNow) {
+          return v1.$id === v2.$id ? doneEq() : doneNE('');
+        }
+        if (v1.$id === v2.$id) return doneEq();
+        if (v1.arr.length !== v2.arr.length) return doneNE('');
+        return makeEqStepChildren(sId, 2, v1.$id, v2.$id, v1.arr, v2.arr);
+      }
+      if (isTupleVal(v1) && isTupleVal(v2)) {
+        if (v1.$id === v2.$id) return doneEq();
+        if (v1.elems.length !== v2.elems.length) return doneNE('');
+        return makeEqStepChildren(sId, 0, 0, 0, v1.elems, v2.elems);
+      }
+      if (isRecordVal(v1) && isRecordVal(v2)) {
+        if (v1.$id === v2.$id) return doneEq();
+        if (v1.keys.length !== v2.keys.length) return doneNE('');
+        for (let i = 0; i < v1.keys.length; i++) {
+          if (!Object.prototype.hasOwnProperty.call(v2.dict, v1.keys[i])) {
+            return doneNE('');
+          }
+        }
+        for (let i = 0; i < v2.keys.length; i++) {
+          if (!Object.prototype.hasOwnProperty.call(v1.dict, v2.keys[i])) {
+            return doneNE('');
+          }
+        }
+        const leftVals = new Array(v1.keys.length);
+        const rightVals = new Array(v1.keys.length);
+        for (let i = 0; i < v1.keys.length; i++) {
+          const k = v1.keys[i];
+          leftVals[i] = v1.dict[k];
+          rightVals[i] = v2.dict[k];
+        }
+        return makeEqStepChildren(sId, 0, 0, 0, leftVals, rightVals);
+      }
+      if (isRowVal(v1) && isRowVal(v2)) {
+        if (v1.$id === v2.$id) return doneEq();
+        if (v1.cols.length !== v2.cols.length) return doneNE('');
+        for (let i = 0; i < v1.cols.length; i++) {
+          if (v1.cols[i] !== v2.cols[i]) return doneNE('');
+        }
+        return makeEqStepChildren(sId, 0, 0, 0, v1.vals, v2.vals);
+      }
+      if (isTableVal(v1) && isTableVal(v2)) {
+        if (v1.$id === v2.$id) return doneEq();
+        if (v1.cols.length !== v2.cols.length || v1.rows.length !== v2.rows.length) {
+          return doneNE('');
+        }
+        for (let c = 0; c < v1.cols.length; c++) {
+          if (v1.cols[c] !== v2.cols[c]) return doneNE('');
+        }
+        const flatA = [];
+        const flatB = [];
+        for (let r = 0; r < v1.rows.length; r++) {
+          const ra = v1.rows[r];
+          const rb = v2.rows[r];
+          if (ra.length !== rb.length) return doneNE('');
+          for (let c = 0; c < ra.length; c++) {
+            flatA.push(ra[c]);
+            flatB.push(rb[c]);
+          }
+        }
+        return makeEqStepChildren(sId, 0, 0, 0, flatA, flatB);
+      }
+      if (isAdtVal(v1) && isAdtVal(v2)) {
+        if (v1.$adt !== v2.$adt) return doneNE('');
+        if (v1.$var === v2.$var && (v1.$singleton || v1.$id === v2.$id)) {
+          return doneEq();
+        }
+        const hookFn = adtEqualsHooks.get(v1.$adt);
+        if (hookFn !== undefined) {
+          const cid1 = v1.$singleton ? -(v1.$var + 1) : v1.$id;
+          const cid2 = v2.$singleton ? -(v2.$var + 1) : v2.$id;
+          return mkAdt(sId, 2, [cid1, cid2, function(cb, modeVal) {
+            return hookFn(v1, v2, cb, modeVal);
+          }], adtsTable);
+        }
+        if (v1.$var !== v2.$var || v1.fields.length !== v2.fields.length) {
+          return doneNE('');
+        }
+        return makeEqStepChildren(sId, 0, 0, 0, v1.fields, v2.fields);
+      }
+      if (isOpaqueVal(v1) && isOpaqueVal(v2)) {
+        return v1.$id === v2.$id ? doneEq() : doneNE('');
+      }
+      return doneNE('');
     }
 
     function identical(a, b) {
@@ -2892,7 +2969,7 @@
         if (typeof a === 'string' && typeof b === 'string') return a !== b;
         if (typeof a === 'boolean' && typeof b === 'boolean') return a !== b;
         if (a === NOTHING && b === NOTHING) return false;
-        return rtStep(equalAlways(a, b), function(ans) { return !ans; });
+        return !equalAlways(a, b);
       },
       'equal-now': equalNow,
       'identical': identical,
@@ -3039,6 +3116,9 @@
       },
       'raise-field-not-found': function(field) {
         throw new StaticPyretError('field-not-found', 'Field not found: ' + String(field));
+      },
+      'raise-equality-failure': function(msg) {
+        throw new StaticPyretError('equality-failure', String(msg));
       },
       'unmodeled-host': function() {
         throw new StaticPyretError('unmodeled-host', 'Unmodeled host operation');
@@ -3833,7 +3913,8 @@
       registerAdts: registerAdts,
       allocAdts: allocAdts,
       regAdtHook: regAdtHook,
-      regEqCtors: regEqCtors,
+      regAdtEqualsHook: regAdtEqualsHook,
+      eqStep: eqStep,
       regLocs: regLocs,
       resolveLoc: resolveLoc,
       gas: typeof opts.initialGas === 'number' ? opts.initialGas : 1000000,

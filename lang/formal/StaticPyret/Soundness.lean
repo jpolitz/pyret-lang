@@ -181,7 +181,7 @@ theorem isPolySafe_renameAllExpr :
   | _, _, _, .arrVal _ | _, _, _, .rawArrayLit _ _ | _, _, _, .rawArrayOf _ _ _ | _, _, _, .rawArrayGet _ _
   | _, _, _, .rawArraySet _ _ _ | _, _, _, .rawArrayLen _
   | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _ | _, _, _, .isVariant _ _ _ | _, _, _, .asTag _ _ _
-  | _, _, _, .app _ _ | _, _, _, .primApp _ _ | _, _, _, .let_ _ _ _
+  | _, _, _, .app _ _ | _, _, _, .primApp _ _ | _, _, _, .eqStep _ _ _ _ | _, _, _, .let_ _ _ _
   | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => rfl
 
 theorem isPolySafe_substAllExpr :
@@ -214,7 +214,7 @@ theorem isPolySafe_substAllExpr :
   | _, _, _, .arrVal _ | _, _, _, .rawArrayLit _ _ | _, _, _, .rawArrayOf _ _ _ | _, _, _, .rawArrayGet _ _
   | _, _, _, .rawArraySet _ _ _ | _, _, _, .rawArrayLen _
   | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _ | _, _, _, .isVariant _ _ _ | _, _, _, .asTag _ _ _
-  | _, _, _, .app _ _ | _, _, _, .primApp _ _ | _, _, _, .let_ _ _ _
+  | _, _, _, .app _ _ | _, _, _, .primApp _ _ | _, _, _, .eqStep _ _ _ _ | _, _, _, .let_ _ _ _
   | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => rfl
 
 theorem wfAdts_variant_field_props {Δ : Adts} {adt : AdtDecl} {vdecl : VariantDecl} {fnm : String} {ft : Ty}
@@ -224,7 +224,7 @@ theorem wfAdts_variant_field_props {Δ : Adts} {adt : AdtDecl} {vdecl : VariantD
     (∀ k (hk : k < adt.variances.length), checkVariance true adt.variances[k] k ft = true) := by
   have h1 : checkAdtWf Δ adt = true := List.all_eq_true.mp hwf adt hadt
   simp only [checkAdtWf, Bool.and_eq_true] at h1
-  have h2 : checkVariantWf Δ adt.variances vdecl = true := List.all_eq_true.mp h1.2 vdecl hvar
+  have h2 : checkVariantWf Δ adt.variances vdecl = true := List.all_eq_true.mp h1.1.2 vdecl hvar
   simp only [checkVariantWf, Bool.and_eq_true] at h2
   have h3 := List.all_eq_true.mp h2.2 (fnm, ft) hf
   simp only [Bool.and_eq_true] at h3
@@ -592,7 +592,7 @@ theorem hasType_sepTy {Δ : Adts} {D : Defs} {ST : StoreTy} :
     intro _ _ _ _ _ _ _ _ _ hget ihe hwfK hsΓ
     exact sepTy_of_getElem (ihe hwfK hsΓ) hget
   case t_record => intro _ _ _ _ _ _ _ _ _ ihFs hwfK hsΓ; exact ihFs hwfK hsΓ
-  case t_record_val => intro _ _ _ _ _ _ _ _ _ _ _ _ _ ihFs hwfK hsΓ; exact ihFs hwfK hsΓ
+  case t_record_val => intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihFs hwfK hsΓ; exact ihFs hwfK hsΓ
   case t_getField =>
     intro _ _ _ _ _ _ _ _ _ hlk _ ihe hwfK hsΓ
     exact sepTy_of_lookupField (ihe hwfK hsΓ) hlk
@@ -783,11 +783,14 @@ theorem hasType_sepTy {Δ : Adts} {D : Defs} {ST : StoreTy} :
     simp [SepTy] at hf
     exact hf.2
   case t_primApp =>
-    intro _ _ _ _ p _ _ retTy hδ _ _ _ _
+    intro _ _ _ _ p _ _ retTy _ hδ _ _ _ _
     have hp := (δ_ty_closed p).2.2
     have heq : (δ_ty p).2 = retTy := by rw [hδ]
     rw [heq] at hp
     exact sepTy_from_empty hp
+  case t_structEq2 => intros; rfl
+  case t_structWithin3 => intros; rfl
+  case t_eqStep => intros; rfl
   case t_let =>
     intro _ _ _ _ ty _ _ _ hsepT _ _ _ _ ihBody hwfK hsΓ
     exact ihBody hwfK (by simp [SepTyList, hsepT, hsΓ])
@@ -1347,7 +1350,7 @@ private theorem isVal_renameAllExpr (ρT ρK ρR : Nat → Nat) :
   | .tableSelect _ _, h | .allocRef _ _, h | .allocUninit _, h | .deref _, h | .setRef _ _, h
   | .rawArrayLit _ _, h | .rawArrayOf _ _ _, h | .rawArrayGet _ _, h | .rawArraySet _ _ _, h
   | .rawArrayLen _, h | .adtCtor _ _ _ none _, h | .cases_ _ _ _ _ _ _, h | .isAdt _ _, h
-  | .isVariant _ _ _, h | .asTag _ _ _, h | .app _ _, h | .primApp _ _, h | .let_ _ _ _, h
+  | .isVariant _ _ _, h | .asTag _ _ _, h | .app _ _, h | .primApp _ _, h | .eqStep _ _ _ _, h | .let_ _ _ _, h
   | .if_ _ _ _, h | .seq _ _, h | .sub _ _, h | .tryCatch _ _, h | .raise _, h => by simp [isVal] at h
 
 private theorem isValList_renameAllExprList (ρT ρK ρR : Nat → Nat) :
@@ -1405,7 +1408,7 @@ private theorem isVal_substAllExpr (σT : Nat → Ty) (σK : Nat → ColKey) (σ
   | .tableSelect _ _, h | .allocRef _ _, h | .allocUninit _, h | .deref _, h | .setRef _ _, h
   | .rawArrayLit _ _, h | .rawArrayOf _ _ _, h | .rawArrayGet _ _, h | .rawArraySet _ _ _, h
   | .rawArrayLen _, h | .adtCtor _ _ _ none _, h | .cases_ _ _ _ _ _ _, h | .isAdt _ _, h
-  | .isVariant _ _ _, h | .asTag _ _ _, h | .app _ _, h | .primApp _ _, h | .let_ _ _ _, h
+  | .isVariant _ _ _, h | .asTag _ _ _, h | .app _ _, h | .primApp _ _, h | .eqStep _ _ _ _, h | .let_ _ _ _, h
   | .if_ _ _ _, h | .seq _ _, h | .sub _ _, h | .tryCatch _ _, h | .raise _, h => by simp [isVal] at h
 
 private theorem isValList_substAllExprList (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
@@ -1429,6 +1432,157 @@ private theorem isValRows_substAllExprRows (σT : Nat → Ty) (σK : Nat → Col
     simp [isValRows] at h
     simp [substAllExprRows, isValRows, isValList_substAllExprList σT σK σR h.1, isValRows_substAllExprRows σT σK σR h.2]
 end
+
+private theorem noWrapperBVar_renameAllExpr :
+    ∀ (ρT ρK ρR : Nat → Nat) (e : Expr), noWrapperBVar (renameAllExpr ρT ρK ρR e) = noWrapperBVar e
+  | _, _, _, .bvar _ => rfl
+  | ρT, ρK, ρR, .fold _ e => noWrapperBVar_renameAllExpr ρT ρK ρR e
+  | ρT, ρK, ρR, .tyLam e => noWrapperBVar_renameAllExpr (liftTyRen 1 ρT) ρK ρR e
+  | ρT, ρK, ρR, .keyLam _ e => noWrapperBVar_renameAllExpr ρT (liftTyRen 1 ρK) ρR e
+  | ρT, ρK, ρR, .rowLam _ e => noWrapperBVar_renameAllExpr ρT ρK (liftTyRen 1 ρR) e
+  | _, _, _, .gvar _ | _, _, _, .lit _ | _, _, _, .lam _ _ | _, _, _, .recLam _ _ _ _
+  | _, _, _, .letrec _ _ _ | _, _, _, .methVal _ _ _ | _, _, _, .tyApp _ _ | _, _, _, .keyApp _ _
+  | _, _, _, .rowApp _ _ | _, _, _, .unfold _ | _, _, _, .tuple _ _ | _, _, _, .tupleGet _ _
+  | _, _, _, .record _ _ | _, _, _, .recExtend _ _ _ | _, _, _, .getField _ _ | _, _, _, .getFieldDirect _ _
+  | _, _, _, .rowLit _ _ | _, _, _, .rowLit1 _ _ | _, _, _, .rowGet _ _ | _, _, _, .rowHas _ _
+  | _, _, _, .rowColCount _ | _, _, _, .rowColNameN _ _ | _, _, _, .tableLit _ _ _ _
+  | _, _, _, .tableEmpty1 _ _ | _, _, _, .tableEmptyFromRow _ | _, _, _, .tableLen _
+  | _, _, _, .tableColCount _ | _, _, _, .tableColNameN _ _ | _, _, _, .tableRowN _ _
+  | _, _, _, .tableCell _ _ _ | _, _, _, .tableCellIndex _ _ _ | _, _, _, .tableRow _ _
+  | _, _, _, .tableEmpty _ | _, _, _, .tableAddRow _ _ | _, _, _, .tableStack _ _
+  | _, _, _, .tableHConcat _ _ | _, _, _, .tableReplaceCol _ _ _ | _, _, _, .tableDrop _ _
+  | _, _, _, .tableRename _ _ _ | _, _, _, .tableSelect _ _ | _, _, _, .refVal _
+  | _, _, _, .allocRef _ _ | _, _, _, .allocUninit _ | _, _, _, .deref _ | _, _, _, .setRef _ _
+  | _, _, _, .arrVal _ | _, _, _, .rawArrayLit _ _ | _, _, _, .rawArrayOf _ _ _
+  | _, _, _, .rawArrayGet _ _ | _, _, _, .rawArraySet _ _ _ | _, _, _, .rawArrayLen _
+  | _, _, _, .adtCtor _ _ _ _ _ | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _
+  | _, _, _, .isVariant _ _ _ | _, _, _, .asTag _ _ _ | _, _, _, .app _ _ | _, _, _, .primApp _ _
+  | _, _, _, .eqStep _ _ _ _ | _, _, _, .let_ _ _ _ | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _
+  | _, _, _, .sub _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => rfl
+
+private theorem noWrapperBVarFields_renameAllExprFields (ρT ρK ρR : Nat → Nat) :
+    ∀ (fs : List (String × Expr)), noWrapperBVarFields (renameAllExprFields ρT ρK ρR fs) = noWrapperBVarFields fs
+  | [] => rfl
+  | (_, e) :: fs => by
+    simp [renameAllExprFields, noWrapperBVarFields, noWrapperBVar_renameAllExpr ρT ρK ρR e,
+      noWrapperBVarFields_renameAllExprFields ρT ρK ρR fs]
+
+private theorem isFuncOrMeth_renameAllExpr :
+    ∀ (ρT ρK ρR : Nat → Nat) (e : Expr),
+      isFuncVal (renameAllExpr ρT ρK ρR e) = isFuncVal e ∧
+      isMethVal (renameAllExpr ρT ρK ρR e) = isMethVal e
+  | ρT, ρK, ρR, .fold _ e => isFuncOrMeth_renameAllExpr ρT ρK ρR e
+  | ρT, ρK, ρR, .tyLam e => isFuncOrMeth_renameAllExpr (liftTyRen 1 ρT) ρK ρR e
+  | ρT, ρK, ρR, .keyLam _ e => isFuncOrMeth_renameAllExpr ρT (liftTyRen 1 ρK) ρR e
+  | ρT, ρK, ρR, .rowLam _ e => isFuncOrMeth_renameAllExpr ρT ρK (liftTyRen 1 ρR) e
+  | _, _, _, .bvar _ | _, _, _, .gvar _ | _, _, _, .lit _ | _, _, _, .lam _ _ | _, _, _, .recLam _ _ _ _
+  | _, _, _, .letrec _ _ _ | _, _, _, .methVal _ _ _ | _, _, _, .tyApp _ _ | _, _, _, .keyApp _ _
+  | _, _, _, .rowApp _ _ | _, _, _, .unfold _ | _, _, _, .tuple _ _ | _, _, _, .tupleGet _ _
+  | _, _, _, .record _ _ | _, _, _, .recExtend _ _ _ | _, _, _, .getField _ _ | _, _, _, .getFieldDirect _ _
+  | _, _, _, .rowLit _ _ | _, _, _, .rowLit1 _ _ | _, _, _, .rowGet _ _ | _, _, _, .rowHas _ _
+  | _, _, _, .rowColCount _ | _, _, _, .rowColNameN _ _ | _, _, _, .tableLit _ _ _ _
+  | _, _, _, .tableEmpty1 _ _ | _, _, _, .tableEmptyFromRow _ | _, _, _, .tableLen _
+  | _, _, _, .tableColCount _ | _, _, _, .tableColNameN _ _ | _, _, _, .tableRowN _ _
+  | _, _, _, .tableCell _ _ _ | _, _, _, .tableCellIndex _ _ _ | _, _, _, .tableRow _ _
+  | _, _, _, .tableEmpty _ | _, _, _, .tableAddRow _ _ | _, _, _, .tableStack _ _
+  | _, _, _, .tableHConcat _ _ | _, _, _, .tableReplaceCol _ _ _ | _, _, _, .tableDrop _ _
+  | _, _, _, .tableRename _ _ _ | _, _, _, .tableSelect _ _ | _, _, _, .refVal _
+  | _, _, _, .allocRef _ _ | _, _, _, .allocUninit _ | _, _, _, .deref _ | _, _, _, .setRef _ _
+  | _, _, _, .arrVal _ | _, _, _, .rawArrayLit _ _ | _, _, _, .rawArrayOf _ _ _
+  | _, _, _, .rawArrayGet _ _ | _, _, _, .rawArraySet _ _ _ | _, _, _, .rawArrayLen _
+  | _, _, _, .adtCtor _ _ _ _ _ | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _
+  | _, _, _, .isVariant _ _ _ | _, _, _, .asTag _ _ _ | _, _, _, .app _ _ | _, _, _, .primApp _ _
+  | _, _, _, .eqStep _ _ _ _ | _, _, _, .let_ _ _ _ | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _
+  | _, _, _, .sub _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => ⟨rfl, rfl⟩
+
+private theorem filterTypedRecordVals_renameAllExprFields (ρT ρK ρR : Nat → Nat) :
+    ∀ (fs : List (String × Expr)),
+      filterTypedRecordVals (renameAllExprFields ρT ρK ρR fs) =
+        renameAllExprList ρT ρK ρR (filterTypedRecordVals fs)
+  | [] => rfl
+  | (_, e) :: rest => by
+    obtain ⟨hf, hm⟩ := isFuncOrMeth_renameAllExpr ρT ρK ρR e
+    simp only [renameAllExprFields, filterTypedRecordVals, hf, hm]
+    split <;> simp [renameAllExprList, filterTypedRecordVals_renameAllExprFields ρT ρK ρR rest]
+
+private theorem noWrapperBVar_substAllExpr :
+    ∀ (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) (e : Expr),
+      noWrapperBVar (substAllExpr σT σK σR e) = noWrapperBVar e
+  | _, _, _, .bvar _ => rfl
+  | σT, σK, σR, .fold _ e => noWrapperBVar_substAllExpr σT σK σR e
+  | σT, σK, σR, .tyLam e =>
+    noWrapperBVar_substAllExpr (liftTySubstAll 1 0 0 σT) σK (liftRowSubstAll 1 0 0 σR) e
+  | σT, σK, σR, .keyLam _ e =>
+    noWrapperBVar_substAllExpr (liftTySubstAll 0 1 0 σT) (liftKeySubstAll 1 σK) (liftRowSubstAll 0 1 0 σR) e
+  | σT, σK, σR, .rowLam _ e =>
+    noWrapperBVar_substAllExpr (liftTySubstAll 0 0 1 σT) σK (liftRowSubstAll 0 0 1 σR) e
+  | _, _, _, .gvar _ | _, _, _, .lit _ | _, _, _, .lam _ _ | _, _, _, .recLam _ _ _ _
+  | _, _, _, .letrec _ _ _ | _, _, _, .methVal _ _ _ | _, _, _, .tyApp _ _ | _, _, _, .keyApp _ _
+  | _, _, _, .rowApp _ _ | _, _, _, .unfold _ | _, _, _, .tuple _ _ | _, _, _, .tupleGet _ _
+  | _, _, _, .record _ _ | _, _, _, .recExtend _ _ _ | _, _, _, .getField _ _ | _, _, _, .getFieldDirect _ _
+  | _, _, _, .rowLit _ _ | _, _, _, .rowLit1 _ _ | _, _, _, .rowGet _ _ | _, _, _, .rowHas _ _
+  | _, _, _, .rowColCount _ | _, _, _, .rowColNameN _ _ | _, _, _, .tableLit _ _ _ _
+  | _, _, _, .tableEmpty1 _ _ | _, _, _, .tableEmptyFromRow _ | _, _, _, .tableLen _
+  | _, _, _, .tableColCount _ | _, _, _, .tableColNameN _ _ | _, _, _, .tableRowN _ _
+  | _, _, _, .tableCell _ _ _ | _, _, _, .tableCellIndex _ _ _ | _, _, _, .tableRow _ _
+  | _, _, _, .tableEmpty _ | _, _, _, .tableAddRow _ _ | _, _, _, .tableStack _ _
+  | _, _, _, .tableHConcat _ _ | _, _, _, .tableReplaceCol _ _ _ | _, _, _, .tableDrop _ _
+  | _, _, _, .tableRename _ _ _ | _, _, _, .tableSelect _ _ | _, _, _, .refVal _
+  | _, _, _, .allocRef _ _ | _, _, _, .allocUninit _ | _, _, _, .deref _ | _, _, _, .setRef _ _
+  | _, _, _, .arrVal _ | _, _, _, .rawArrayLit _ _ | _, _, _, .rawArrayOf _ _ _
+  | _, _, _, .rawArrayGet _ _ | _, _, _, .rawArraySet _ _ _ | _, _, _, .rawArrayLen _
+  | _, _, _, .adtCtor _ _ _ _ _ | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _
+  | _, _, _, .isVariant _ _ _ | _, _, _, .asTag _ _ _ | _, _, _, .app _ _ | _, _, _, .primApp _ _
+  | _, _, _, .eqStep _ _ _ _ | _, _, _, .let_ _ _ _ | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _
+  | _, _, _, .sub _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => rfl
+
+private theorem noWrapperBVarFields_substAllExprFields (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
+    ∀ (fs : List (String × Expr)), noWrapperBVarFields (substAllExprFields σT σK σR fs) = noWrapperBVarFields fs
+  | [] => rfl
+  | (_, e) :: fs => by
+    simp [substAllExprFields, noWrapperBVarFields, noWrapperBVar_substAllExpr σT σK σR e,
+      noWrapperBVarFields_substAllExprFields σT σK σR fs]
+
+private theorem isFuncOrMeth_substAllExpr :
+    ∀ (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) (e : Expr),
+      isFuncVal (substAllExpr σT σK σR e) = isFuncVal e ∧
+      isMethVal (substAllExpr σT σK σR e) = isMethVal e
+  | σT, σK, σR, .fold _ e => isFuncOrMeth_substAllExpr σT σK σR e
+  | σT, σK, σR, .tyLam e =>
+    isFuncOrMeth_substAllExpr (liftTySubstAll 1 0 0 σT) σK (liftRowSubstAll 1 0 0 σR) e
+  | σT, σK, σR, .keyLam _ e =>
+    isFuncOrMeth_substAllExpr (liftTySubstAll 0 1 0 σT) (liftKeySubstAll 1 σK) (liftRowSubstAll 0 1 0 σR) e
+  | σT, σK, σR, .rowLam _ e =>
+    isFuncOrMeth_substAllExpr (liftTySubstAll 0 0 1 σT) σK (liftRowSubstAll 0 0 1 σR) e
+  | _, _, _, .bvar _ | _, _, _, .gvar _ | _, _, _, .lit _ | _, _, _, .lam _ _ | _, _, _, .recLam _ _ _ _
+  | _, _, _, .letrec _ _ _ | _, _, _, .methVal _ _ _ | _, _, _, .tyApp _ _ | _, _, _, .keyApp _ _
+  | _, _, _, .rowApp _ _ | _, _, _, .unfold _ | _, _, _, .tuple _ _ | _, _, _, .tupleGet _ _
+  | _, _, _, .record _ _ | _, _, _, .recExtend _ _ _ | _, _, _, .getField _ _ | _, _, _, .getFieldDirect _ _
+  | _, _, _, .rowLit _ _ | _, _, _, .rowLit1 _ _ | _, _, _, .rowGet _ _ | _, _, _, .rowHas _ _
+  | _, _, _, .rowColCount _ | _, _, _, .rowColNameN _ _ | _, _, _, .tableLit _ _ _ _
+  | _, _, _, .tableEmpty1 _ _ | _, _, _, .tableEmptyFromRow _ | _, _, _, .tableLen _
+  | _, _, _, .tableColCount _ | _, _, _, .tableColNameN _ _ | _, _, _, .tableRowN _ _
+  | _, _, _, .tableCell _ _ _ | _, _, _, .tableCellIndex _ _ _ | _, _, _, .tableRow _ _
+  | _, _, _, .tableEmpty _ | _, _, _, .tableAddRow _ _ | _, _, _, .tableStack _ _
+  | _, _, _, .tableHConcat _ _ | _, _, _, .tableReplaceCol _ _ _ | _, _, _, .tableDrop _ _
+  | _, _, _, .tableRename _ _ _ | _, _, _, .tableSelect _ _ | _, _, _, .refVal _
+  | _, _, _, .allocRef _ _ | _, _, _, .allocUninit _ | _, _, _, .deref _ | _, _, _, .setRef _ _
+  | _, _, _, .arrVal _ | _, _, _, .rawArrayLit _ _ | _, _, _, .rawArrayOf _ _ _
+  | _, _, _, .rawArrayGet _ _ | _, _, _, .rawArraySet _ _ _ | _, _, _, .rawArrayLen _
+  | _, _, _, .adtCtor _ _ _ _ _ | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _
+  | _, _, _, .isVariant _ _ _ | _, _, _, .asTag _ _ _ | _, _, _, .app _ _ | _, _, _, .primApp _ _
+  | _, _, _, .eqStep _ _ _ _ | _, _, _, .let_ _ _ _ | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _
+  | _, _, _, .sub _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => ⟨rfl, rfl⟩
+
+private theorem filterTypedRecordVals_substAllExprFields (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
+    ∀ (fs : List (String × Expr)),
+      filterTypedRecordVals (substAllExprFields σT σK σR fs) =
+        substAllExprList σT σK σR (filterTypedRecordVals fs)
+  | [] => rfl
+  | (_, e) :: rest => by
+    obtain ⟨hf, hm⟩ := isFuncOrMeth_substAllExpr σT σK σR e
+    simp only [substAllExprFields, filterTypedRecordVals, hf, hm]
+    split <;> simp [substAllExprList, filterTypedRecordVals_substAllExprFields σT σK σR rest]
 
 theorem typing_renameAll {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars tvars' : Nat} {ΓK ΓR ΓK' ΓR' : List (List ColKey)} {Γ : List Ty}
@@ -1632,15 +1786,22 @@ theorem typing_renameAll {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ fs _ hdist _ ihFs _ _ _ ρT ρK ρR hv
     exact .t_record (by rw [renameAllExprFields_fst]; exact hdist) (ihFs hv)
   case t_record_val =>
-    intro _ _ _ _ _ vfs vfsAct fts hval hdV hdF hpick _ ihFs _ _ _ ρT ρK ρR hv
+    intro _ _ _ _ _ vfs vfsAct fts hval hnw hdV hdF hpick _ _ ihTop ihFs _ _ _ ρT ρK ρR hv
     have hpick' : pickRecordFields (renameAllExprFields ρT ρK ρR vfs) ((renameAllFields ρT ρK ρR fts).map Prod.fst) =
         some (renameAllExprFields ρT ρK ρR vfsAct) := by
       rw [renameAllFields_fst_eq, renameAllExprFields_eq_map ρT ρK ρR vfs, renameAllExprFields_eq_map ρT ρK ρR vfsAct]
       exact pickRecordFields_mapVal (renameAllExpr ρT ρK ρR) vfs (fts.map Prod.fst) hpick
+    have htop' := ihTop hv
+    rw [List.map_replicate] at htop'
+    change HasTypeArgs _ _ _ _ _ _ _ (renameAllExprList ρT ρK ρR (filterTypedRecordVals vfs))
+      (List.replicate (filterTypedRecordVals vfs).length .top) at htop'
+    rw [← renameAllExprList_length ρT ρK ρR (filterTypedRecordVals vfs),
+      ← filterTypedRecordVals_renameAllExprFields ρT ρK ρR vfs] at htop'
     exact .t_record_val (isValFields_renameAllExprFields ρT ρK ρR hval)
+      (by rw [noWrapperBVarFields_renameAllExprFields]; exact hnw)
       (by rw [renameAllExprFields_fst]; exact hdV)
       (by rw [renameAllFields_fst_eq]; exact hdF)
-      hpick' (ihFs hv)
+      hpick' htop' (ihFs hv)
   case t_getField =>
     intro _ _ _ _ _ k fts t _ hlk hnm ihe _ _ _ ρT ρK ρR hv
     have hlk' : lookupField (renameAllFields ρT ρK ρR fts) k = some (renameAll ρT ρK ρR t) := by
@@ -1956,7 +2117,7 @@ theorem typing_renameAll {Δ : Adts} {D : Defs} {ST : StoreTy}
     rw [← renameAllList_eq_map ρT ρK ρR paramTys] at ha
     exact .t_app (ihFn hv) ha
   case t_primApp =>
-    intro _ _ _ _ p _ paramTys retTy hδ _ ihArgs _ _ _ ρT ρK ρR hv
+    intro _ _ _ _ p _ paramTys retTy hns hδ _ ihArgs _ _ _ ρT ρK ρR hv
     have hp := δ_ty_closed p
     have hp1 : (δ_ty p).1 = paramTys := by rw [hδ]
     have hp2 : (δ_ty p).2 = retTy := by rw [hδ]
@@ -1967,7 +2128,28 @@ theorem typing_renameAll {Δ : Adts} {D : Defs} {ST : StoreTy}
         _ = paramTys := List.map_id _
     rw [hmapP] at ha
     rw [renameAll_closed (hp2 ▸ hp.2.1) ρT ρK ρR]
-    exact .t_primApp hδ ha
+    exact .t_primApp hns hδ ha
+  case t_structEq2 =>
+    intro _ _ _ _ _ isNow _ _ t1 t2 heq2 hnoh hnm1 hnm2 _ _ ih1 ih2 _ _ _ ρT ρK ρR hv
+    have hnoh' : (noEqualsHook Δ isNow (renameAll ρT ρK ρR t1) || noEqualsHook Δ isNow (renameAll ρT ρK ρR t2)) = true := by
+      simp only [Bool.or_eq_true] at hnoh ⊢
+      exact hnoh.imp (noEqualsHook_renameAll ρT ρK ρR) (noEqualsHook_renameAll ρT ρK ρR)
+    exact .t_structEq2 heq2 hnoh'
+      (by rw [noSurfaceMeth_renameAll]; exact hnm1)
+      (by rw [noSurfaceMeth_renameAll]; exact hnm2)
+      (ih1 hv) (ih2 hv)
+  case t_structWithin3 =>
+    intro _ _ _ _ _ isNow _ _ _ t1 t2 heq3 hnoh hnm1 hnm2 _ _ _ ihTol ih1 ih2 _ _ _ ρT ρK ρR hv
+    have hnoh' : (noEqualsHook Δ isNow (renameAll ρT ρK ρR t1) || noEqualsHook Δ isNow (renameAll ρT ρK ρR t2)) = true := by
+      simp only [Bool.or_eq_true] at hnoh ⊢
+      exact hnoh.imp (noEqualsHook_renameAll ρT ρK ρR) (noEqualsHook_renameAll ρT ρK ρR)
+    exact .t_structWithin3 heq3 hnoh'
+      (by rw [noSurfaceMeth_renameAll]; exact hnm1)
+      (by rw [noSurfaceMeth_renameAll]; exact hnm2)
+      (ihTol hv) (ih1 hv) (ih2 hv)
+  case t_eqStep =>
+    intro _ _ _ _ _ _ _ _ hstep _ ihArgs _ _ _ _ _ _ hv
+    exact .t_eqStep hstep (ihArgs hv)
   case t_let =>
     intro _ _ _ _ _ _ _ _ hsepT hfT _ _ ihVal ihBody _ _ _ _ _ _ hv
     exact .t_let (sepTy_renameAll hv.allRen hsepT)
@@ -2939,15 +3121,22 @@ theorem typing_substAll {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ fs _ hdist _ ihFs hfΓ _ _ _ _ _ _ hv
     exact .t_record (by rw [substAllExprFields_fst]; exact hdist) (ihFs hfΓ hv)
   case t_record_val =>
-    intro _ _ _ _ _ vfs vfsAct fts hval hdV hdF hpick _ ihFs hfΓ _ _ _ σT σK σR hv
+    intro _ _ _ _ _ vfs vfsAct fts hval hnw hdV hdF hpick _ _ ihTop ihFs hfΓ _ _ _ σT σK σR hv
     have hpick' : pickRecordFields (substAllExprFields σT σK σR vfs) ((substAllFields σT σK σR fts).map Prod.fst) =
         some (substAllExprFields σT σK σR vfsAct) := by
       rw [substAllFields_fst_eq, substAllExprFields_eq_map σT σK σR vfs, substAllExprFields_eq_map σT σK σR vfsAct]
       exact pickRecordFields_mapVal (substAllExpr σT σK σR) vfs (fts.map Prod.fst) hpick
+    have htop' := ihTop hfΓ hv
+    rw [List.map_replicate] at htop'
+    change HasTypeArgs _ _ _ _ _ _ _ (substAllExprList σT σK σR (filterTypedRecordVals vfs))
+      (List.replicate (filterTypedRecordVals vfs).length .top) at htop'
+    rw [← substAllExprList_length σT σK σR (filterTypedRecordVals vfs),
+      ← filterTypedRecordVals_substAllExprFields σT σK σR vfs] at htop'
     exact .t_record_val (isValFields_substAllExprFields σT σK σR hval)
+      (by rw [noWrapperBVarFields_substAllExprFields]; exact hnw)
       (by rw [substAllExprFields_fst]; exact hdV)
       (by rw [substAllFields_fst_eq]; exact hdF)
-      hpick' (ihFs hfΓ hv)
+      hpick' htop' (ihFs hfΓ hv)
   case t_getField =>
     intro _ _ _ _ _ k fts t _ hlk hnm ihe hfΓ _ _ _ σT σK σR hv
     have hlk' : lookupField (substAllFields σT σK σR fts) k = some (substAll σT σK σR t) := by
@@ -3655,7 +3844,7 @@ theorem typing_substAll {Δ : Adts} {D : Defs} {ST : StoreTy}
     rw [← substAllList_eq_map σT σK σR paramTys] at ha
     exact .t_app (ihFn hfΓ hv) ha
   case t_primApp =>
-    intro _ _ _ _ p _ paramTys retTy hδ _ ihArgs hfΓ _ _ _ σT σK σR hv
+    intro _ _ _ _ p _ paramTys retTy hns hδ _ ihArgs hfΓ _ _ _ σT σK σR hv
     have hp := δ_ty_closed p
     have hp1 : (δ_ty p).1 = paramTys := by rw [hδ]
     have hp2 : (δ_ty p).2 = retTy := by rw [hδ]
@@ -3666,7 +3855,28 @@ theorem typing_substAll {Δ : Adts} {D : Defs} {ST : StoreTy}
         _ = paramTys := List.map_id _
     rw [hmapP] at ha
     rw [substAll_closed (hp2 ▸ hp.2.1) σT σK σR]
-    exact .t_primApp hδ ha
+    exact .t_primApp hns hδ ha
+  case t_structEq2 =>
+    intro _ _ _ _ _ isNow _ _ t1 t2 heq2 hnoh hnm1 hnm2 _ _ ih1 ih2 hfΓ _ _ _ σT σK σR hv
+    have hnoh' : (noEqualsHook Δ isNow (substAll σT σK σR t1) || noEqualsHook Δ isNow (substAll σT σK σR t2)) = true := by
+      simp only [Bool.or_eq_true] at hnoh ⊢
+      exact hnoh.imp (noEqualsHook_substAll σT σK σR) (noEqualsHook_substAll σT σK σR)
+    exact .t_structEq2 heq2 hnoh'
+      (noSurfaceMeth_substAll σK σR (fun i => (hv.allSubst.2.1 i).2) hnm1)
+      (noSurfaceMeth_substAll σK σR (fun i => (hv.allSubst.2.1 i).2) hnm2)
+      (ih1 hfΓ hv) (ih2 hfΓ hv)
+  case t_structWithin3 =>
+    intro _ _ _ _ _ isNow _ _ _ t1 t2 heq3 hnoh hnm1 hnm2 _ _ _ ihTol ih1 ih2 hfΓ _ _ _ σT σK σR hv
+    have hnoh' : (noEqualsHook Δ isNow (substAll σT σK σR t1) || noEqualsHook Δ isNow (substAll σT σK σR t2)) = true := by
+      simp only [Bool.or_eq_true] at hnoh ⊢
+      exact hnoh.imp (noEqualsHook_substAll σT σK σR) (noEqualsHook_substAll σT σK σR)
+    exact .t_structWithin3 heq3 hnoh'
+      (noSurfaceMeth_substAll σK σR (fun i => (hv.allSubst.2.1 i).2) hnm1)
+      (noSurfaceMeth_substAll σK σR (fun i => (hv.allSubst.2.1 i).2) hnm2)
+      (ihTol hfΓ hv) (ih1 hfΓ hv) (ih2 hfΓ hv)
+  case t_eqStep =>
+    intro _ _ _ _ _ _ _ _ hstep _ ihArgs hfΓ _ _ _ _ _ _ hv
+    exact .t_eqStep hstep (ihArgs hfΓ hv)
   case t_let =>
     intro _ _ _ _ _ _ _ _ hsepT hfT _ _ ihVal ihBody hfΓ _ _ _ _ _ _ hv
     exact .t_let (sepTy_substAll hv.allSubst hsepT)
@@ -4111,7 +4321,7 @@ theorem isPolySafe_rename (Δ : Adts) : ∀ (ρ : Nat → Nat) (e : Expr), isPol
   | _, .arrVal _ | _, .rawArrayLit _ _ | _, .rawArrayOf _ _ _ | _, .rawArrayGet _ _
   | _, .rawArraySet _ _ _ | _, .rawArrayLen _
   | _, .cases_ _ _ _ _ _ _ | _, .isAdt _ _ | _, .isVariant _ _ _ | _, .asTag _ _ _
-  | _, .app _ _ | _, .primApp _ _ | _, .let_ _ _ _ | _, .if_ _ _ _ | _, .seq _ _ | _, .tryCatch _ _ | _, .raise _ => rfl
+  | _, .app _ _ | _, .primApp _ _ | _, .eqStep _ _ _ _ | _, .let_ _ _ _ | _, .if_ _ _ _ | _, .seq _ _ | _, .tryCatch _ _ | _, .raise _ => rfl
 
 theorem isPolySafe_subst (Δ : Adts) :
     ∀ (σ : Nat → Expr) {e : Expr}, isPolySafe e = true → isPolySafe (subst Δ σ e) = true
@@ -4136,9 +4346,9 @@ theorem isPolySafe_subst (Δ : Adts) :
   | _, .tableDrop _ _, h | _, .tableRename _ _ _, h | _, .tableSelect _ _, h
   | _, .refVal _, h | _, .allocRef _ _, h | _, .allocUninit _, h | _, .deref _, h | _, .setRef _ _, h
   | _, .arrVal _, h | _, .rawArrayLit _ _, h | _, .rawArrayOf _ _ _, h | _, .rawArrayGet _ _, h
-  | _, .rawArraySet _ _ _, h | _, .rawArrayLen _, h
+  | _, .rawArraySet _ _ _ , h | _, .rawArrayLen _, h
   | _, .cases_ _ _ _ _ _ _, h | _, .isAdt _ _, h | _, .isVariant _ _ _, h | _, .asTag _ _ _, h
-  | _, .app _ _, h | _, .primApp _ _, h | _, .let_ _ _ _, h | _, .if_ _ _ _, h | _, .seq _ _, h | _, .tryCatch _ _, h | _, .raise _, h => by
+  | _, .app _ _, h | _, .primApp _ _, h | _, .eqStep _ _ _ _, h | _, .let_ _ _ _, h | _, .if_ _ _ _, h | _, .seq _ _, h | _, .tryCatch _ _, h | _, .raise _, h => by
     simp [isPolySafe] at h
 
 theorem renameFields_fst (Δ : Adts) (ρ : Nat → Nat) :
@@ -4248,7 +4458,7 @@ private theorem isVal_rename (Δ : Adts) (ρ : Nat → Nat) :
   | .tableSelect _ _, h | .allocRef _ _, h | .allocUninit _, h | .deref _, h | .setRef _ _, h
   | .rawArrayLit _ _, h | .rawArrayOf _ _ _, h | .rawArrayGet _ _, h | .rawArraySet _ _ _, h
   | .rawArrayLen _, h | .adtCtor _ _ _ none _, h | .cases_ _ _ _ _ _ _, h | .isAdt _ _, h
-  | .isVariant _ _ _, h | .asTag _ _ _, h | .app _ _, h | .primApp _ _, h | .let_ _ _ _, h
+  | .isVariant _ _ _, h | .asTag _ _ _, h | .app _ _, h | .primApp _ _, h | .eqStep _ _ _ _, h | .let_ _ _ _, h
   | .if_ _ _ _, h | .seq _ _, h | .sub _ _, h | .tryCatch _ _, h | .raise _, h => by simp [isVal] at h
 
 private theorem isValList_renameExprs (Δ : Adts) (ρ : Nat → Nat) :
@@ -4272,6 +4482,63 @@ private theorem isValRows_renameRows (Δ : Adts) (ρ : Nat → Nat) :
     simp [isValRows] at h
     simp [renameRows, isValRows, isValList_renameExprs Δ ρ h.1, isValRows_renameRows Δ ρ h.2]
 end
+
+private theorem noWrapperBVar_rename (Δ : Adts) (ρ : Nat → Nat) :
+    ∀ (e : Expr), noWrapperBVar (rename Δ ρ e) = noWrapperBVar e
+  | .bvar _ => rfl
+  | .fold _ e => noWrapperBVar_rename Δ ρ e
+  | .tyLam e => noWrapperBVar_rename Δ ρ e
+  | .keyLam _ e => noWrapperBVar_rename Δ ρ e
+  | .rowLam _ e => noWrapperBVar_rename Δ ρ e
+  | .gvar _ | .lit _ | .lam _ _ | .recLam _ _ _ _ | .letrec _ _ _ | .methVal _ _ _
+  | .tyApp _ _ | .keyApp _ _ | .rowApp _ _ | .unfold _ | .tuple _ _ | .tupleGet _ _
+  | .record _ _ | .recExtend _ _ _ | .getField _ _ | .getFieldDirect _ _
+  | .rowLit _ _ | .rowLit1 _ _ | .rowGet _ _ | .rowHas _ _ | .rowColCount _ | .rowColNameN _ _
+  | .tableLit _ _ _ _ | .tableEmpty1 _ _ | .tableEmptyFromRow _ | .tableLen _ | .tableColCount _
+  | .tableColNameN _ _ | .tableRowN _ _ | .tableCell _ _ _ | .tableCellIndex _ _ _
+  | .tableRow _ _ | .tableEmpty _ | .tableAddRow _ _ | .tableStack _ _ | .tableHConcat _ _
+  | .tableReplaceCol _ _ _ | .tableDrop _ _ | .tableRename _ _ _ | .tableSelect _ _
+  | .refVal _ | .allocRef _ _ | .allocUninit _ | .deref _ | .setRef _ _
+  | .arrVal _ | .rawArrayLit _ _ | .rawArrayOf _ _ _ | .rawArrayGet _ _ | .rawArraySet _ _ _ | .rawArrayLen _
+  | .adtCtor _ _ _ _ _ | .cases_ _ _ _ _ _ _ | .isAdt _ _ | .isVariant _ _ _ | .asTag _ _ _
+  | .app _ _ | .primApp _ _ | .eqStep _ _ _ _ | .let_ _ _ _ | .if_ _ _ _ | .seq _ _
+  | .sub _ _ | .tryCatch _ _ | .raise _ => rfl
+
+private theorem noWrapperBVarFields_renameFields (Δ : Adts) (ρ : Nat → Nat) :
+    ∀ (fs : List (String × Expr)), noWrapperBVarFields (renameFields Δ ρ fs) = noWrapperBVarFields fs
+  | [] => rfl
+  | (_, e) :: fs => by
+    simp [renameFields, noWrapperBVarFields, noWrapperBVar_rename Δ ρ e,
+      noWrapperBVarFields_renameFields Δ ρ fs]
+
+private theorem isFuncOrMeth_rename (Δ : Adts) (ρ : Nat → Nat) :
+    ∀ (e : Expr), isFuncVal (rename Δ ρ e) = isFuncVal e ∧ isMethVal (rename Δ ρ e) = isMethVal e
+  | .fold _ e => isFuncOrMeth_rename Δ ρ e
+  | .tyLam e => isFuncOrMeth_rename Δ ρ e
+  | .keyLam _ e => isFuncOrMeth_rename Δ ρ e
+  | .rowLam _ e => isFuncOrMeth_rename Δ ρ e
+  | .bvar _ | .gvar _ | .lit _ | .lam _ _ | .recLam _ _ _ _ | .letrec _ _ _ | .methVal _ _ _
+  | .tyApp _ _ | .keyApp _ _ | .rowApp _ _ | .unfold _ | .tuple _ _ | .tupleGet _ _
+  | .record _ _ | .recExtend _ _ _ | .getField _ _ | .getFieldDirect _ _
+  | .rowLit _ _ | .rowLit1 _ _ | .rowGet _ _ | .rowHas _ _ | .rowColCount _ | .rowColNameN _ _
+  | .tableLit _ _ _ _ | .tableEmpty1 _ _ | .tableEmptyFromRow _ | .tableLen _ | .tableColCount _
+  | .tableColNameN _ _ | .tableRowN _ _ | .tableCell _ _ _ | .tableCellIndex _ _ _
+  | .tableRow _ _ | .tableEmpty _ | .tableAddRow _ _ | .tableStack _ _ | .tableHConcat _ _
+  | .tableReplaceCol _ _ _ | .tableDrop _ _ | .tableRename _ _ _ | .tableSelect _ _
+  | .refVal _ | .allocRef _ _ | .allocUninit _ | .deref _ | .setRef _ _
+  | .arrVal _ | .rawArrayLit _ _ | .rawArrayOf _ _ _ | .rawArrayGet _ _ | .rawArraySet _ _ _ | .rawArrayLen _
+  | .adtCtor _ _ _ _ _ | .cases_ _ _ _ _ _ _ | .isAdt _ _ | .isVariant _ _ _ | .asTag _ _ _
+  | .app _ _ | .primApp _ _ | .eqStep _ _ _ _ | .let_ _ _ _ | .if_ _ _ _ | .seq _ _
+  | .sub _ _ | .tryCatch _ _ | .raise _ => ⟨rfl, rfl⟩
+
+private theorem filterTypedRecordVals_renameFields (Δ : Adts) (ρ : Nat → Nat) :
+    ∀ (fs : List (String × Expr)),
+      filterTypedRecordVals (renameFields Δ ρ fs) = renameExprs Δ ρ (filterTypedRecordVals fs)
+  | [] => rfl
+  | (_, e) :: rest => by
+    obtain ⟨hf, hm⟩ := isFuncOrMeth_rename Δ ρ e
+    simp only [renameFields, filterTypedRecordVals, hf, hm]
+    split <;> simp [renameExprs, filterTypedRecordVals_renameFields Δ ρ rest]
 
 theorem typing_rename {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ Γ' : List Ty}
@@ -4362,11 +4629,16 @@ theorem typing_rename {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ _ _ hdist _ ihFs _ _ hρ
     exact .t_record (by rw [renameFields_fst]; exact hdist) (ihFs hρ)
   case t_record_val =>
-    intro _ _ _ _ _ vfs vfsAct fts hval hdV hdF hpick _ ihFs _ ρ hρ
+    intro _ _ _ _ _ vfs vfsAct fts hval hnw hdV hdF hpick _ _ ihTop ihFs _ ρ hρ
     have hpick' : pickRecordFields (renameFields Δ ρ vfs) (fts.map Prod.fst) = some (renameFields Δ ρ vfsAct) := by
       rw [renameFields_eq_map Δ ρ vfs, renameFields_eq_map Δ ρ vfsAct]
       exact pickRecordFields_mapVal (rename Δ ρ) vfs (fts.map Prod.fst) hpick
-    exact .t_record_val (isValFields_renameFields Δ ρ hval) (by rw [renameFields_fst]; exact hdV) hdF hpick' (ihFs hρ)
+    have htop' := ihTop hρ
+    rw [← renameExprs_length Δ ρ (filterTypedRecordVals vfs),
+      ← filterTypedRecordVals_renameFields Δ ρ vfs] at htop'
+    exact .t_record_val (isValFields_renameFields Δ ρ hval)
+      (by rw [noWrapperBVarFields_renameFields]; exact hnw)
+      (by rw [renameFields_fst]; exact hdV) hdF hpick' htop' (ihFs hρ)
   case t_getField =>
     intro _ _ _ _ _ _ _ _ _ hlk hnm ihe _ _ hρ
     exact .t_getField (ihe hρ) hlk hnm
@@ -4548,8 +4820,17 @@ theorem typing_rename {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ _ _ _ _ _ ihFn ihArgs _ _ hρ
     exact .t_app (ihFn hρ) (ihArgs hρ)
   case t_primApp =>
-    intro _ _ _ _ _ _ _ _ hδ _ ihArgs _ _ hρ
-    exact .t_primApp hδ (ihArgs hρ)
+    intro _ _ _ _ _ _ _ _ hns hδ _ ihArgs _ _ hρ
+    exact .t_primApp hns hδ (ihArgs hρ)
+  case t_structEq2 =>
+    intro _ _ _ _ _ _ _ _ _ _ heq2 hnoh hnm1 hnm2 _ _ ih1 ih2 _ _ hρ
+    exact .t_structEq2 heq2 hnoh hnm1 hnm2 (ih1 hρ) (ih2 hρ)
+  case t_structWithin3 =>
+    intro _ _ _ _ _ _ _ _ _ _ _ heq3 hnoh hnm1 hnm2 _ _ _ ihTol ih1 ih2 _ _ hρ
+    exact .t_structWithin3 heq3 hnoh hnm1 hnm2 (ihTol hρ) (ih1 hρ) (ih2 hρ)
+  case t_eqStep =>
+    intro _ _ _ _ _ _ _ _ hstep _ ihArgs _ _ hρ
+    exact .t_eqStep hstep (ihArgs hρ)
   case t_let =>
     intro _ _ _ _ ty _ _ _ hsepT hfT _ _ ihVal ihBody _ _ hρ
     exact .t_let hsepT hfT (ihVal hρ) (ihBody (renValid_liftRen [ty] hρ))
@@ -4774,7 +5055,7 @@ private theorem isVal_subst (Δ : Adts) (σ : Nat → Expr) :
   | .tableSelect _ _, h | .allocRef _ _, h | .allocUninit _, h | .deref _, h | .setRef _ _, h
   | .rawArrayLit _ _, h | .rawArrayOf _ _ _, h | .rawArrayGet _ _, h | .rawArraySet _ _ _, h
   | .rawArrayLen _, h | .adtCtor _ _ _ none _, h | .cases_ _ _ _ _ _ _, h | .isAdt _ _, h
-  | .isVariant _ _ _, h | .asTag _ _ _, h | .app _ _, h | .primApp _ _, h | .let_ _ _ _, h
+  | .isVariant _ _ _, h | .asTag _ _ _, h | .app _ _, h | .primApp _ _, h | .eqStep _ _ _ _, h | .let_ _ _ _, h
   | .if_ _ _ _, h | .seq _ _, h | .sub _ _, h | .tryCatch _ _, h | .raise _, h => by simp [isVal] at h
 
 private theorem isValList_substExprs (Δ : Adts) (σ : Nat → Expr) :
@@ -4798,6 +5079,66 @@ private theorem isValRows_substRows (Δ : Adts) (σ : Nat → Expr) :
     simp [isValRows] at h
     simp [substRows, isValRows, isValList_substExprs Δ σ h.1, isValRows_substRows Δ σ h.2]
 end
+
+private theorem noWrapperBVar_subst (Δ : Adts) :
+    ∀ (σ : Nat → Expr) {e : Expr}, noWrapperBVar e = true → noWrapperBVar (subst Δ σ e) = true
+  | _, .bvar _, h => by simp [noWrapperBVar] at h
+  | σ, .fold _ e, h => noWrapperBVar_subst Δ σ (e := e) h
+  | σ, .tyLam e, h => noWrapperBVar_subst Δ (shiftAllSubstEnv 1 0 0 σ) (e := e) h
+  | σ, .keyLam _ e, h => noWrapperBVar_subst Δ (shiftAllSubstEnv 0 1 0 σ) (e := e) h
+  | σ, .rowLam _ e, h => noWrapperBVar_subst Δ (shiftAllSubstEnv 0 0 1 σ) (e := e) h
+  | _, .gvar _, _ | _, .lit _, _ | _, .lam _ _, _ | _, .recLam _ _ _ _, _ | _, .letrec _ _ _, _ | _, .methVal _ _ _, _
+  | _, .tyApp _ _, _ | _, .keyApp _ _, _ | _, .rowApp _ _, _ | _, .unfold _, _ | _, .tuple _ _, _ | _, .tupleGet _ _, _
+  | _, .record _ _, _ | _, .recExtend _ _ _, _ | _, .getField _ _, _ | _, .getFieldDirect _ _, _
+  | _, .rowLit _ _, _ | _, .rowLit1 _ _, _ | _, .rowGet _ _, _ | _, .rowHas _ _, _ | _, .rowColCount _, _ | _, .rowColNameN _ _, _
+  | _, .tableLit _ _ _ _, _ | _, .tableEmpty1 _ _, _ | _, .tableEmptyFromRow _, _ | _, .tableLen _, _ | _, .tableColCount _, _
+  | _, .tableColNameN _ _, _ | _, .tableRowN _ _, _ | _, .tableCell _ _ _, _ | _, .tableCellIndex _ _ _, _
+  | _, .tableRow _ _, _ | _, .tableEmpty _, _ | _, .tableAddRow _ _, _ | _, .tableStack _ _, _ | _, .tableHConcat _ _, _
+  | _, .tableReplaceCol _ _ _, _ | _, .tableDrop _ _, _ | _, .tableRename _ _ _, _ | _, .tableSelect _ _, _
+  | _, .refVal _, _ | _, .allocRef _ _, _ | _, .allocUninit _, _ | _, .deref _, _ | _, .setRef _ _, _
+  | _, .arrVal _, _ | _, .rawArrayLit _ _, _ | _, .rawArrayOf _ _ _, _ | _, .rawArrayGet _ _, _ | _, .rawArraySet _ _ _, _ | _, .rawArrayLen _, _
+  | _, .adtCtor _ _ _ _ _, _ | _, .cases_ _ _ _ _ _ _, _ | _, .isAdt _ _, _ | _, .isVariant _ _ _, _ | _, .asTag _ _ _, _
+  | _, .app _ _, _ | _, .primApp _ _, _ | _, .eqStep _ _ _ _, _ | _, .let_ _ _ _, _ | _, .if_ _ _ _, _ | _, .seq _ _, _
+  | _, .sub _ _, _ | _, .tryCatch _ _, _ | _, .raise _, _ => rfl
+
+private theorem noWrapperBVarFields_substFields (Δ : Adts) (σ : Nat → Expr) :
+    ∀ {fs : List (String × Expr)}, noWrapperBVarFields fs = true → noWrapperBVarFields (substFields Δ σ fs) = true
+  | [], _ => rfl
+  | (_, _) :: _, h => by
+    simp [noWrapperBVarFields] at h
+    simp [substFields, noWrapperBVarFields, noWrapperBVar_subst Δ σ h.1, noWrapperBVarFields_substFields Δ σ h.2]
+
+private theorem isFuncOrMeth_subst (Δ : Adts) :
+    ∀ (σ : Nat → Expr) {e : Expr}, noWrapperBVar e = true →
+      isFuncVal (subst Δ σ e) = isFuncVal e ∧ isMethVal (subst Δ σ e) = isMethVal e
+  | _, .bvar _, h => by simp [noWrapperBVar] at h
+  | σ, .fold _ e, h => isFuncOrMeth_subst Δ σ (e := e) h
+  | σ, .tyLam e, h => isFuncOrMeth_subst Δ (shiftAllSubstEnv 1 0 0 σ) (e := e) h
+  | σ, .keyLam _ e, h => isFuncOrMeth_subst Δ (shiftAllSubstEnv 0 1 0 σ) (e := e) h
+  | σ, .rowLam _ e, h => isFuncOrMeth_subst Δ (shiftAllSubstEnv 0 0 1 σ) (e := e) h
+  | _, .gvar _, _ | _, .lit _, _ | _, .lam _ _, _ | _, .recLam _ _ _ _, _ | _, .letrec _ _ _, _ | _, .methVal _ _ _, _
+  | _, .tyApp _ _, _ | _, .keyApp _ _, _ | _, .rowApp _ _, _ | _, .unfold _, _ | _, .tuple _ _, _ | _, .tupleGet _ _, _
+  | _, .record _ _, _ | _, .recExtend _ _ _, _ | _, .getField _ _, _ | _, .getFieldDirect _ _, _
+  | _, .rowLit _ _, _ | _, .rowLit1 _ _, _ | _, .rowGet _ _, _ | _, .rowHas _ _, _ | _, .rowColCount _, _ | _, .rowColNameN _ _, _
+  | _, .tableLit _ _ _ _, _ | _, .tableEmpty1 _ _, _ | _, .tableEmptyFromRow _, _ | _, .tableLen _, _ | _, .tableColCount _, _
+  | _, .tableColNameN _ _, _ | _, .tableRowN _ _, _ | _, .tableCell _ _ _, _ | _, .tableCellIndex _ _ _, _
+  | _, .tableRow _ _, _ | _, .tableEmpty _, _ | _, .tableAddRow _ _, _ | _, .tableStack _ _, _ | _, .tableHConcat _ _, _
+  | _, .tableReplaceCol _ _ _, _ | _, .tableDrop _ _, _ | _, .tableRename _ _ _, _ | _, .tableSelect _ _, _
+  | _, .refVal _, _ | _, .allocRef _ _, _ | _, .allocUninit _, _ | _, .deref _, _ | _, .setRef _ _, _
+  | _, .arrVal _, _ | _, .rawArrayLit _ _, _ | _, .rawArrayOf _ _ _, _ | _, .rawArrayGet _ _, _ | _, .rawArraySet _ _ _, _ | _, .rawArrayLen _, _
+  | _, .adtCtor _ _ _ _ _, _ | _, .cases_ _ _ _ _ _ _, _ | _, .isAdt _ _, _ | _, .isVariant _ _ _, _ | _, .asTag _ _ _, _
+  | _, .app _ _, _ | _, .primApp _ _, _ | _, .eqStep _ _ _ _, _ | _, .let_ _ _ _, _ | _, .if_ _ _ _, _ | _, .seq _ _, _
+  | _, .sub _ _, _ | _, .tryCatch _ _, _ | _, .raise _, _ => ⟨rfl, rfl⟩
+
+private theorem filterTypedRecordVals_substFields (Δ : Adts) (σ : Nat → Expr) :
+    ∀ {fs : List (String × Expr)}, noWrapperBVarFields fs = true →
+      filterTypedRecordVals (substFields Δ σ fs) = substExprs Δ σ (filterTypedRecordVals fs)
+  | [], _ => rfl
+  | (_, e) :: rest, h => by
+    simp [noWrapperBVarFields] at h
+    obtain ⟨hf, hm⟩ := isFuncOrMeth_subst Δ σ h.1
+    simp only [substFields, filterTypedRecordVals, hf, hm]
+    split <;> simp [substExprs, filterTypedRecordVals_substFields Δ σ h.2]
 
 theorem typing_subst {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ Γ' : List Ty}
@@ -4908,11 +5249,16 @@ theorem typing_subst {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ _ _ hdist _ ihFs hwfK _ _ hσ
     exact .t_record (by rw [substFields_fst]; exact hdist) (ihFs hwfK hσ)
   case t_record_val =>
-    intro _ _ _ _ _ vfs vfsAct fts hval hdV hdF hpick _ ihFs hwfK _ σ hσ
+    intro _ _ _ _ _ vfs vfsAct fts hval hnw hdV hdF hpick _ _ ihTop ihFs hwfK _ σ hσ
     have hpick' : pickRecordFields (substFields Δ σ vfs) (fts.map Prod.fst) = some (substFields Δ σ vfsAct) := by
       rw [substFields_eq_map Δ σ vfs, substFields_eq_map Δ σ vfsAct]
       exact pickRecordFields_mapVal (subst Δ σ) vfs (fts.map Prod.fst) hpick
-    exact .t_record_val (isValFields_substFields Δ σ hval) (by rw [substFields_fst]; exact hdV) hdF hpick' (ihFs hwfK hσ)
+    have htop' := ihTop hwfK hσ
+    rw [← substExprs_length Δ σ (filterTypedRecordVals vfs),
+      ← filterTypedRecordVals_substFields Δ σ hnw] at htop'
+    exact .t_record_val (isValFields_substFields Δ σ hval)
+      (noWrapperBVarFields_substFields Δ σ hnw)
+      (by rw [substFields_fst]; exact hdV) hdF hpick' htop' (ihFs hwfK hσ)
   case t_getField =>
     intro _ _ _ _ _ _ _ _ _ hlk hnm ihe hwfK _ _ hσ
     exact .t_getField (ihe hwfK hσ) hlk hnm
@@ -5096,8 +5442,17 @@ theorem typing_subst {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ _ _ _ _ _ ihFn ihArgs hwfK _ _ hσ
     exact .t_app (ihFn hwfK hσ) (ihArgs hwfK hσ)
   case t_primApp =>
-    intro _ _ _ _ _ _ _ _ hδ _ ihArgs hwfK _ _ hσ
-    exact .t_primApp hδ (ihArgs hwfK hσ)
+    intro _ _ _ _ _ _ _ _ hns hδ _ ihArgs hwfK _ _ hσ
+    exact .t_primApp hns hδ (ihArgs hwfK hσ)
+  case t_structEq2 =>
+    intro _ _ _ _ _ _ _ _ _ _ heq2 hnoh hnm1 hnm2 _ _ ih1 ih2 hwfK _ _ hσ
+    exact .t_structEq2 heq2 hnoh hnm1 hnm2 (ih1 hwfK hσ) (ih2 hwfK hσ)
+  case t_structWithin3 =>
+    intro _ _ _ _ _ _ _ _ _ _ _ heq3 hnoh hnm1 hnm2 _ _ _ ihTol ih1 ih2 hwfK _ _ hσ
+    exact .t_structWithin3 heq3 hnoh hnm1 hnm2 (ihTol hwfK hσ) (ih1 hwfK hσ) (ih2 hwfK hσ)
+  case t_eqStep =>
+    intro _ _ _ _ _ _ _ _ hstep _ ihArgs hwfK _ _ hσ
+    exact .t_eqStep hstep (ihArgs hwfK hσ)
   case t_let =>
     intro _ _ _ _ ty _ _ _ hsepT hfT _ _ ihVal ihBody hwfK _ _ hσ
     exact .t_let hsepT hfT (ihVal hwfK hσ) (ihBody hwfK (substValid_liftN [ty] hσ))
@@ -7268,6 +7623,172 @@ theorem isValRows_to_forall_val : ∀ {rs : List (List Expr)}, isValRows rs = tr
     | inl h => subst h; exact isValList_to_forall hv.1 v hvm
     | inr h => exact isValRows_to_forall_val hv.2 _ h v hvm
 
+theorem hasType_noWrapperBVar {Δ : Adts} {D : Defs} {ST : StoreTy}
+    {tvars : Nat} {ΓK ΓR : List (List ColKey)} {e : Expr} {T : Ty}
+    (ht : HasType Δ D ST tvars ΓK ΓR [] e T) :
+    noWrapperBVar e = true := by
+  suffices hmain : ∀ {tv gk gr g e0 U}, HasType Δ D ST tv gk gr g e0 U → g = [] → noWrapperBVar e0 = true from
+    hmain ht rfl
+  intro tv gk gr g e0 U h
+  have hrec := @HasType.rec Δ D ST
+    (fun _ _ _ g e0 _ _ => g = [] → noWrapperBVar e0 = true)
+    (fun _ _ _ _ _ _ _ => True)
+    (fun _ _ _ _ _ _ _ => True)
+    (fun _ _ _ _ _ _ _ => True)
+    (fun _ _ _ _ _ _ _ => True)
+    (fun _ _ _ _ _ _ _ => True)
+    (fun _ _ _ _ _ _ _ _ _ => True)
+  apply hrec
+  case t_bvar => intro _ _ _ _ _ _ hi hg; subst hg; simp at hi
+  case t_tyLam => intro _ _ _ _ _ _ _ _ ih hg; exact ih (by simp [hg])
+  case t_keyLam => intro _ _ _ _ _ _ _ _ _ _ ih hg; exact ih (by simp [hg])
+  case t_rowLam => intro _ _ _ _ _ _ _ _ _ _ ih hg; exact ih (by simp [hg])
+  case t_fold => intro _ _ _ _ _ _ _ _ _ ih hg; exact ih hg
+  case t_subsumption => intro _ _ _ _ _ _ _ _ _ _ ih hg; exact ih hg
+  case nil => intros; trivial
+  case cons => intros; trivial
+  case nil => intros; trivial
+  case cons => intros; trivial
+  case nil => intros; trivial
+  case cons => intros; trivial
+  case nil => intros; trivial
+  case cons => intros; trivial
+  case nil => intros; trivial
+  case cons => intros; trivial
+  case nil => intros; trivial
+  case cons => intros; trivial
+  case t => exact h
+  all_goals (intros; rfl)
+
+theorem hasType_val_nonFuncMeth_top {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {T : Ty}
+    (hv : isVal v = true)
+    (hnfm : (isFuncVal v || isMethVal v) = false)
+    (ht : HasType Δ D ST 0 [] [] [] v T) :
+    HasType Δ D ST 0 [] [] [] v .top := by
+  suffices hmain : ∀ {tvars ΓK ΓR Γ e U},
+      HasType Δ D ST tvars ΓK ΓR Γ e U →
+      isVal e = true → (isFuncVal e || isMethVal e) = false →
+      tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
+      HasType Δ D ST 0 [] [] [] e .top from
+    hmain ht hv hnfm rfl rfl rfl rfl
+  intro tvars ΓK ΓR Γ e U h
+  have hrec := @HasType.rec Δ D ST
+    (fun tvars ΓK ΓR Γ e _ _ =>
+      isVal e = true → (isFuncVal e || isMethVal e) = false →
+      tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
+      HasType Δ D ST 0 [] [] [] e .top)
+    (fun _ _ _ _ _ _ _ => True)
+    (fun _ _ _ _ _ _ _ => True)
+    (fun _ _ _ _ _ _ _ => True)
+    (fun _ _ _ _ _ _ _ => True)
+    (fun _ _ _ _ _ _ _ => True)
+    (fun _ _ _ _ _ _ _ _ _ => True)
+  apply hrec
+  case t_lit_num => intros; exact .t_subsumption .t_lit_num rfl (.sep_top rfl rfl)
+  case t_lit_str => intros; exact .t_subsumption .t_lit_str rfl (.sep_top rfl rfl)
+  case t_lit_bool => intros; exact .t_subsumption .t_lit_bool rfl (.sep_top rfl rfl)
+  case t_lit_nothing => intros; exact .t_subsumption .t_lit_nothing rfl (.sep_top rfl rfl)
+  case t_lam => intro _ _ _ _ _ _ _ _ _ _ _ _ hn; simp [isFuncVal, peelWrappers] at hn
+  case t_recLam => intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hn; simp [isFuncVal, peelWrappers] at hn
+  case t_methVal => intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hn; simp [isMethVal, peelWrappers] at hn
+  case t_tyLam =>
+    intro _ _ _ _ _ _ hps hbody _ _ _ htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    have ht0 := HasType.t_tyLam hps hbody
+    exact .t_subsumption ht0 rfl (.sep_top (hasType_sepTy ht0 rfl rfl) rfl)
+  case t_keyLam =>
+    intro _ _ _ _ _ _ _ hps hwav hbody _ _ _ htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    have ht0 := HasType.t_keyLam hps hwav hbody
+    exact .t_subsumption ht0 rfl (.sep_top (hasType_sepTy ht0 rfl rfl) rfl)
+  case t_rowLam =>
+    intro _ _ _ _ _ _ _ hps hwav hbody _ _ _ htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    have ht0 := HasType.t_rowLam hps hwav hbody
+    exact .t_subsumption ht0 rfl (.sep_top (hasType_sepTy ht0 rfl rfl) rfl)
+  case t_fold =>
+    intro _ _ _ _ _ _ hsepM hfM he _ _ _ htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    exact .t_subsumption (HasType.t_fold hsepM hfM he) rfl (.sep_top hsepM rfl)
+  case t_tuple =>
+    intro _ _ _ _ alloc _ _ hargs _ _ _ htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    have ht0 := HasType.t_tuple (alloc := alloc) hargs
+    exact .t_subsumption ht0 rfl (.sep_top (hasType_sepTy ht0 rfl rfl) rfl)
+  case t_record =>
+    intro _ _ _ _ alloc _ _ hdist hfs _ _ _ htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    have ht0 := HasType.t_record (alloc := alloc) hdist hfs
+    exact .t_subsumption ht0 rfl (.sep_top (hasType_sepTy ht0 rfl rfl) rfl)
+  case t_record_val =>
+    intro _ _ _ _ id _ _ _ hvf hnw hdV hdF hpick htop hfs _ _ _ _ htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    have ht0 := HasType.t_record_val (id := id) hvf hnw hdV hdF hpick htop hfs
+    exact .t_subsumption ht0 rfl (.sep_top (hasType_sepTy ht0 rfl rfl) rfl)
+  case t_rowLit =>
+    intro _ _ _ _ alloc _ _ hdist hnm hfs _ _ _ htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    have ht0 := HasType.t_rowLit (alloc := alloc) hdist hnm hfs
+    exact .t_subsumption ht0 rfl (.sep_top (hasType_sepTy ht0 rfl rfl) rfl)
+  case t_tableLit =>
+    intro _ _ _ _ alloc _ hintTys _ _ hdist hlen hsepC hfC hnmC hrows _ _ _ htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    have ht0 := HasType.t_tableLit (alloc := alloc) (hintTys := hintTys) hdist hlen hsepC hfC hnmC hrows
+    exact .t_subsumption ht0 rfl (.sep_top (hasType_sepTy ht0 rfl rfl) rfl)
+  case t_refVal =>
+    intro _ _ _ _ _ _ hloc hsep hf hnm _ _ htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    exact .t_subsumption (HasType.t_refVal hloc hsep hf hnm) rfl (.sep_top hsep rfl)
+  case t_arrVal =>
+    intro _ _ _ _ _ _ hloc hsep hf hnm _ _ htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    exact .t_subsumption (HasType.t_arrVal hloc hsep hf hnm) rfl (.sep_top hsep rfl)
+  case t_adtCtor =>
+    intro _ _ _ _ _ _ _ alloc _ _ _ hadt hvar hlen hsepA hfA hnmA hargs _ _ _ htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    have ht0 := HasType.t_adtCtor (alloc := alloc) hadt hvar hlen hsepA hfA hnmA hargs
+    exact .t_subsumption ht0 rfl (.sep_top (hasType_sepTy ht0 rfl rfl) rfl)
+  case t_subsumption =>
+    intro _ _ _ _ _ _ _ _ _ _ ih hval hn htv hgk hgr hg
+    exact ih hval hn htv hgk hgr hg
+  case nil => intros; trivial
+  case cons => intros; trivial
+  case nil => intros; trivial
+  case cons => intros; trivial
+  case nil => intros; trivial
+  case cons => intros; trivial
+  case nil => intros; trivial
+  case cons => intros; trivial
+  case nil => intros; trivial
+  case cons => intros; trivial
+  case nil => intros; trivial
+  case cons => intros; trivial
+  case t => exact h
+  all_goals (intro _ _ _ _; intros; rename_i hval _ _ _ _ _; cases hval)
+
+private theorem hasTypeFields_noWrapperBVarFields {Δ : Adts} {D : Defs} {ST : StoreTy}
+    {tvars : Nat} {ΓK ΓR : List (List ColKey)} :
+    ∀ {fs : List (String × Expr)} {fts : List (String × Ty)},
+      HasTypeFields Δ D ST tvars ΓK ΓR [] fs fts → noWrapperBVarFields fs = true
+  | [], [], .nil => rfl
+  | (_, _) :: _, (_, _) :: _, .cons he hrest => by
+    simp [noWrapperBVarFields, hasType_noWrapperBVar he, hasTypeFields_noWrapperBVarFields hrest]
+
+private theorem hasTypeFields_filterTop {Δ : Adts} {D : Defs} {ST : StoreTy} :
+    ∀ {vfs : List (String × Expr)} {fts : List (String × Ty)},
+      isValFields vfs = true →
+      HasTypeFields Δ D ST 0 [] [] [] vfs fts →
+      HasTypeArgs Δ D ST 0 [] [] [] (filterTypedRecordVals vfs)
+        (List.replicate (filterTypedRecordVals vfs).length .top)
+  | [], [], _, .nil => .nil
+  | (_, e) :: rest, (_, _) :: _, hvf, .cons he hrest => by
+    simp [isValFields] at hvf
+    have ih := hasTypeFields_filterTop hvf.2 hrest
+    simp only [filterTypedRecordVals]
+    cases hn : isFuncVal e || isMethVal e with
+    | true => exact ih
+    | false => exact .cons (hasType_val_nonFuncMeth_top hvf.1 hn he) ih
+
 inductive ClosedValInv (Δ : Adts) (D : Defs) (ST : StoreTy) : Expr → Ty → Prop where
   | cvi_num {nv T} :
       SepSub [] [] .num T →
@@ -7337,9 +7858,12 @@ inductive ClosedValInv (Δ : Adts) (D : Defs) (ST : StoreTy) : Expr → Ty → P
       ClosedValInv Δ D ST (.tuple (some id) vs) T
   | cvi_record {id vfs vfsActive fts T} :
       isValFields vfs = true →
-      (distinctStrings (vfs.map Prod.fst) = true ∧
+      (noWrapperBVarFields vfs = true ∧
+       distinctStrings (vfs.map Prod.fst) = true ∧
        distinctStrings (fts.map Prod.fst) = true ∧
-       pickRecordFields vfs (fts.map Prod.fst) = some vfsActive) →
+       pickRecordFields vfs (fts.map Prod.fst) = some vfsActive ∧
+       HasTypeArgs Δ D ST 0 [] [] [] (filterTypedRecordVals vfs)
+         (List.replicate (filterTypedRecordVals vfs).length .top)) →
       HasTypeFields Δ D ST 0 [] [] [] vfsActive fts →
       SepSub [] [] (.record fts) T →
       ClosedValInv Δ D ST (.record (some id) vfs) T
@@ -7510,13 +8034,15 @@ theorem val_typing_inv {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {T : Ty}
               rw [hc] at hd0; cases hd0.1
           simp only [List.map_cons, pickRecordFields, lookupFieldExpr, BEq.rfl, ↓reduceIte,
             hskip (tl.map Prod.fst) hne_tl, ihl hd0.2]
-      exact .cvi_record hval ⟨hdist, hfst ▸ hdist, hfst ▸ hpickSelf vfs hdist⟩ hfs
+      exact .cvi_record hval
+        ⟨hasTypeFields_noWrapperBVarFields hfs, hdist, hfst ▸ hdist, hfst ▸ hpickSelf vfs hdist,
+         hasTypeFields_filterTop hval hfs⟩ hfs
         (.sep_refl (hasType_sepTy (HasType.t_record (alloc := some id) hdist hfs) rfl rfl))
   case t_record_val =>
-    intro _ _ _ _ id _ _ _ hvf hdV hdF hpick hfs _ hval htv hgk hgr hg
+    intro _ _ _ _ id _ _ _ hvf hnw hdV hdF hpick htop hfs _ _ hval htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
-    exact .cvi_record hvf ⟨hdV, hdF, hpick⟩ hfs
-      (.sep_refl (hasType_sepTy (HasType.t_record_val (id := id) hvf hdV hdF hpick hfs) rfl rfl))
+    exact .cvi_record hvf ⟨hnw, hdV, hdF, hpick, htop⟩ hfs
+      (.sep_refl (hasType_sepTy (HasType.t_record_val (id := id) hvf hnw hdV hdF hpick htop hfs) rfl rfl))
   case t_rowLit =>
     intro _ _ _ _ alloc _ _ hdist hnm hfs _ hval htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -8581,7 +9107,7 @@ theorem getField_val_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     simp [isVal, forall_to_isValFields hvs]
   cases val_typing_inv hvRec hrec with
   | cvi_record _ hconj hfs0 hsub =>
-    obtain ⟨_, _, hpick0⟩ := hconj
+    obtain ⟨_, _, _, hpick0, _⟩ := hconj
     obtain ⟨ft0, hlk0, hcase⟩ := sepSub_record_inv hsub k t hlk_fts
     obtain ⟨fv0, hlkv0, hft0⟩ := pickRecordFields_lookup hpick0 hfs0 hlk0
     rw [hlk_vfs] at hlkv0; cases hlkv0
@@ -8606,9 +9132,9 @@ theorem getField_meth_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
   have hvRec : isVal (.record (some id) vfs) = true := by simp [isVal, hvf]
   cases val_typing_inv hvRec hrec with
   | cvi_record _ hconj hfs0 hsub =>
-    obtain ⟨hdV, hdF0, hpick0⟩ := hconj
+    obtain ⟨hnw0, hdV, hdF0, hpick0, htop0⟩ := hconj
     have hrec0 : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.record _) :=
-      .t_record_val hvf hdV hdF0 hpick0 hfs0
+      .t_record_val hvf hnw0 hdV hdF0 hpick0 htop0 hfs0
     obtain ⟨ft0, hlk0, hcase⟩ := sepSub_record_inv hsub k t hlk_fts
     obtain ⟨fv0, hlkv0, hft0⟩ := pickRecordFields_lookup hpick0 hfs0 hlk0
     rw [hlk_vfs] at hlkv0; cases hlkv0
@@ -8659,7 +9185,7 @@ theorem getField_lookup_exists {Δ : Adts} {D : Defs} {ST : StoreTy}
     simp [isVal, forall_to_isValFields hvs]
   cases val_typing_inv hvRec hrec with
   | cvi_record _ hconj hfs0 hsub =>
-    obtain ⟨_, _, hpick0⟩ := hconj
+    obtain ⟨_, _, _, hpick0, _⟩ := hconj
     obtain ⟨ft0, hlk0, _⟩ := sepSub_record_inv hsub k t hlk_fts
     obtain ⟨fv0, hlkv0, _⟩ := pickRecordFields_lookup hpick0 hfs0 hlk0
     exact ⟨fv0, hlkv0⟩
@@ -8676,7 +9202,7 @@ theorem getFieldDirect_not_meth {Δ : Adts} {D : Defs} {ST : StoreTy}
     simp [isVal, forall_to_isValFields hvs]
   cases val_typing_inv hvRec hrec with
   | cvi_record _ hconj hfs0 hsub =>
-    obtain ⟨_, _, hpick0⟩ := hconj
+    obtain ⟨_, _, _, hpick0, _⟩ := hconj
     obtain ⟨ft0, hlk0, hcase⟩ := sepSub_record_inv hsub k t hlk_fts
     obtain ⟨fv0, hlkv0, hft0⟩ := pickRecordFields_lookup hpick0 hfs0 hlk0
     rw [hlk_vfs] at hlkv0; cases hlkv0
@@ -8993,9 +9519,12 @@ private theorem merged_kept_field_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {k : String} {bt : Ty}
     (hwfAdts : WfAdts Δ)
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
+    (hnw0 : noWrapperBVarFields vfs = true)
     (hdV : distinctStrings (vfs.map Prod.fst) = true)
     (hdF0 : distinctStrings (fts0.map Prod.fst) = true)
     (hpick0 : pickRecordFields vfs (fts0.map Prod.fst) = some vfsAct0)
+    (htop0 : HasTypeArgs Δ D ST 0 [] [] [] (filterTypedRecordVals vfs)
+      (List.replicate (filterTypedRecordVals vfs).length .top))
     (hfs0 : HasTypeFields Δ D ST 0 [] [] [] vfsAct0 fts0)
     (hnoneU : lookupFieldExpr uvs k = none)
     (hnotLate : lateMeths.contains k = false)
@@ -9006,7 +9535,7 @@ private theorem merged_kept_field_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
       HasType Δ D ST 0 [] [] [] fv bt := by
   have hvf : isValFields vfs = true := forall_to_isValFields hvs
   have hrec0 : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.record fts0) :=
-    .t_record_val hvf hdV hdF0 hpick0 hfs0
+    .t_record_val hvf hnw0 hdV hdF0 hpick0 htop0 hfs0
   obtain ⟨ft0, hlk0, hcase⟩ := hrel0
   obtain ⟨fv0, hlkv0, hft0⟩ := pickRecordFields_lookup hpick0 hfs0 hlk0
   by_cases hmv : ∃ s ps b, fv0 = .methVal s ps b
@@ -9070,6 +9599,189 @@ private theorem lookupFieldExpr_mergeRecExtend_upd (Δ : Adts) (lateMeths : List
   | some _ => simp [hlu]
   | none => exact (lookupFieldExpr_appendRecExtend_of_none hlv uvs).trans hlu
 
+private theorem hasTypeFields_lookupExpr_some {Δ : Adts} {D : Defs} {ST : StoreTy} :
+    ∀ {uvs : List (String × Expr)} {updTys : List (String × Ty)} {k : String} {uv : Expr},
+      HasTypeFields Δ D ST 0 [] [] [] uvs updTys →
+      lookupFieldExpr uvs k = some uv →
+      ∃ ut, HasType Δ D ST 0 [] [] [] uv ut
+  | [], [], _, _, .nil, h => by simp [lookupFieldExpr] at h
+  | (k0, _) :: _, (_, ut0) :: _, k, _, .cons huv hrest, h => by
+    simp only [lookupFieldExpr] at h
+    by_cases heq : (k0 == k) = true
+    · simp only [heq, ↓reduceIte, Option.some.injEq] at h
+      subst h
+      exact ⟨ut0, huv⟩
+    · simp [heq] at h
+      exact hasTypeFields_lookupExpr_some hrest h
+
+private theorem noWrapperBVarFields_append_both :
+    ∀ {l1 l2 : List (String × Expr)},
+      noWrapperBVarFields l1 = true → noWrapperBVarFields l2 = true →
+      noWrapperBVarFields (l1 ++ l2) = true
+  | [], _, _, h2 => h2
+  | _ :: _, _, h1, h2 => by
+    simp [noWrapperBVarFields] at h1
+    simp [noWrapperBVarFields, h1.1, noWrapperBVarFields_append_both h1.2 h2]
+
+private theorem noWrapperBVarFields_mergeRecExtend {Δ : Adts} {D : Defs} {ST : StoreTy}
+    (lateMeths : List String) (baseRec : Expr)
+    {vfs uvs : List (String × Expr)} {updTys : List (String × Ty)}
+    (hnw0 : noWrapperBVarFields vfs = true)
+    (hupds : HasTypeFields Δ D ST 0 [] [] [] uvs updTys) :
+    noWrapperBVarFields (mergeRecExtend Δ lateMeths baseRec vfs uvs) = true := by
+  have hrep : ∀ {l : List (String × Expr)}, noWrapperBVarFields l = true →
+      noWrapperBVarFields (replaceRecExtendFields Δ lateMeths baseRec uvs l) = true := by
+    intro l hl
+    induction l with
+    | nil => rfl
+    | cons p rest ih =>
+      rcases p with ⟨k, fv⟩
+      simp [noWrapperBVarFields] at hl
+      simp only [replaceRecExtendFields, noWrapperBVarFields, ih hl.2, Bool.and_true]
+      cases hlu : lookupFieldExpr uvs k with
+      | some uv =>
+        obtain ⟨_, huv⟩ := hasTypeFields_lookupExpr_some hupds hlu
+        exact hasType_noWrapperBVar huv
+      | none =>
+        cases lateMeths.contains k with
+        | true => exact hl.1
+        | false =>
+          cases fv <;> first | exact hl.1 | (cases ‹Ty› <;> rfl)
+  have happ : ∀ (l : List (String × Expr)) {lt : List (String × Ty)},
+      HasTypeFields Δ D ST 0 [] [] [] l lt →
+      noWrapperBVarFields (appendRecExtendFields vfs l) = true := by
+    intro l
+    induction l with
+    | nil => intros; rfl
+    | cons p rest ih =>
+      rcases p with ⟨k, uv⟩
+      intro lt hlt
+      cases hlt with
+      | cons huv hrest =>
+        simp only [appendRecExtendFields]
+        cases lookupFieldExpr vfs k with
+        | some _ => exact ih hrest
+        | none => simp [noWrapperBVarFields, hasType_noWrapperBVar huv, ih hrest]
+  exact noWrapperBVarFields_append_both (hrep hnw0) (happ uvs hupds)
+
+private theorem filterTypedRecordVals_append :
+    ∀ (l1 l2 : List (String × Expr)),
+      filterTypedRecordVals (l1 ++ l2) = filterTypedRecordVals l1 ++ filterTypedRecordVals l2
+  | [], _ => rfl
+  | (_, e) :: rest, l2 => by
+    simp only [List.cons_append, filterTypedRecordVals]
+    split <;> simp [filterTypedRecordVals_append rest l2]
+
+private theorem hasTypeArgs_append_top {Δ : Adts} {D : Defs} {ST : StoreTy} :
+    ∀ {xs ys : List Expr},
+      HasTypeArgs Δ D ST 0 [] [] [] xs (List.replicate xs.length .top) →
+      HasTypeArgs Δ D ST 0 [] [] [] ys (List.replicate ys.length .top) →
+      HasTypeArgs Δ D ST 0 [] [] [] (xs ++ ys) (List.replicate (xs ++ ys).length .top)
+  | [], _, .nil, h2 => h2
+  | _ :: _, _, .cons hx hxs, h2 => .cons hx (hasTypeArgs_append_top hxs h2)
+
+private theorem filterTypedRecordVals_mergeRecExtend_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
+    (lateMeths : List String) (baseRec : Expr)
+    {vfs uvs : List (String × Expr)} {updTys : List (String × Ty)}
+    (huvs : ∀ p ∈ uvs, isVal p.2 = true)
+    (htop0 : HasTypeArgs Δ D ST 0 [] [] [] (filterTypedRecordVals vfs)
+      (List.replicate (filterTypedRecordVals vfs).length .top))
+    (hupds : HasTypeFields Δ D ST 0 [] [] [] uvs updTys) :
+    HasTypeArgs Δ D ST 0 [] [] []
+      (filterTypedRecordVals (mergeRecExtend Δ lateMeths baseRec vfs uvs))
+      (List.replicate (filterTypedRecordVals (mergeRecExtend Δ lateMeths baseRec vfs uvs)).length .top) := by
+  have hrep : ∀ {l : List (String × Expr)},
+      HasTypeArgs Δ D ST 0 [] [] [] (filterTypedRecordVals l)
+        (List.replicate (filterTypedRecordVals l).length .top) →
+      HasTypeArgs Δ D ST 0 [] [] []
+        (filterTypedRecordVals (replaceRecExtendFields Δ lateMeths baseRec uvs l))
+        (List.replicate (filterTypedRecordVals (replaceRecExtendFields Δ lateMeths baseRec uvs l)).length .top) := by
+    intro l hl
+    induction l with
+    | nil => exact .nil
+    | cons p rest ih =>
+      rcases p with ⟨k, fv⟩
+      have htail : HasTypeArgs Δ D ST 0 [] [] [] (filterTypedRecordVals rest)
+          (List.replicate (filterTypedRecordVals rest).length .top) := by
+        simp only [filterTypedRecordVals] at hl
+        split at hl
+        · exact hl
+        · cases hl with | cons _ hr => exact hr
+      have hfv_opt : (isFuncVal fv || isMethVal fv) = false → HasType Δ D ST 0 [] [] [] fv .top := by
+        intro hnf
+        simp only [filterTypedRecordVals, hnf] at hl
+        cases hl with | cons hx _ => exact hx
+      simp only [replaceRecExtendFields]
+      cases hlu : lookupFieldExpr uvs k with
+      | some uv =>
+        simp only [filterTypedRecordVals]
+        cases hnu : isFuncVal uv || isMethVal uv with
+        | true =>
+          simp only [↓reduceIte]
+          exact ih htail
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte, List.length_cons, List.replicate_succ]
+          obtain ⟨_, huvTy⟩ := hasTypeFields_lookupExpr_some hupds hlu
+          exact .cons (hasType_val_nonFuncMeth_top (huvs (k, uv) (lookupFieldExpr_mem hlu)) hnu huvTy) (ih htail)
+      | none =>
+        cases hlm : lateMeths.contains k with
+        | true =>
+          simp only [↓reduceIte, filterTypedRecordVals]
+          cases hnf : isFuncVal fv || isMethVal fv with
+          | true =>
+            simp only [↓reduceIte]
+            exact ih htail
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte, List.length_cons, List.replicate_succ]
+            exact .cons (hfv_opt hnf) (ih htail)
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte]
+          cases fv with
+          | methVal s ps b =>
+            have hfnB : isFuncVal (bindMethodSelf Δ baseRec s ps b) = true := by cases s <;> rfl
+            simp only [filterTypedRecordVals, hfnB, Bool.true_or, ↓reduceIte]
+            exact ih htail
+          | _ =>
+            simp only [filterTypedRecordVals]
+            cases hnf : isFuncVal _ || isMethVal _ with
+            | true =>
+              simp only [↓reduceIte]
+              exact ih htail
+            | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte, List.length_cons, List.replicate_succ]
+              exact .cons (hfv_opt hnf) (ih htail)
+  have happ : ∀ (l : List (String × Expr)) {lt : List (String × Ty)},
+      (∀ p ∈ l, isVal p.2 = true) →
+      HasTypeFields Δ D ST 0 [] [] [] l lt →
+      HasTypeArgs Δ D ST 0 [] [] []
+        (filterTypedRecordVals (appendRecExtendFields vfs l))
+        (List.replicate (filterTypedRecordVals (appendRecExtendFields vfs l)).length .top) := by
+    intro l
+    induction l with
+    | nil => intros; exact .nil
+    | cons p rest ih =>
+      rcases p with ⟨k, uv⟩
+      intro lt hvl hlt
+      cases hlt with
+      | cons huv hrest =>
+        have hvUv : isVal uv = true := hvl (k, uv) List.mem_cons_self
+        have hvRest := ih (fun q hq => hvl q (List.mem_cons_of_mem _ hq)) hrest
+        simp only [appendRecExtendFields]
+        cases lookupFieldExpr vfs k with
+        | some _ => exact hvRest
+        | none =>
+          simp only [filterTypedRecordVals]
+          cases hnu : isFuncVal uv || isMethVal uv with
+          | true =>
+            simp only [↓reduceIte]
+            exact hvRest
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte, List.length_cons, List.replicate_succ]
+            exact .cons (hasType_val_nonFuncMeth_top hvUv hnu huv) hvRest
+  unfold mergeRecExtend
+  rw [filterTypedRecordVals_append]
+  exact hasTypeArgs_append_top (hrep htop0) (happ uvs huvs hupds)
+
 theorem mergeRecExtend_rec_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {lateMeths : List String}
     {id alloc : Nat} {vfs uvs : List (String × Expr)} {baseFs updTys : List (String × Ty)}
@@ -9094,9 +9806,9 @@ theorem mergeRecExtend_rec_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
   have hvBase : isVal (.record (some id) vfs) = true := by simp [isVal, hvf]
   cases val_typing_inv hvBase hbase with
   | cvi_record _ hconj hfs0 hsubBase =>
-    obtain ⟨hdistV, hdF0, hpick0⟩ := hconj
+    obtain ⟨hnw0, hdistV, hdF0, hpick0, htop0⟩ := hconj
     have hrec0 : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.record _) :=
-      .t_record_val hvf hdistV hdF0 hpick0 hfs0
+      .t_record_val hvf hnw0 hdistV hdF0 hpick0 htop0 hfs0
     let merged := mergeRecExtend Δ lateMeths (.record (some id) vfs) vfs uvs
     have hvfMerged : isValFields merged = true :=
       isValFields_append_both
@@ -9246,7 +9958,11 @@ theorem mergeRecExtend_rec_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
       buildMidRecFields hexMid hdKs (fun k hk => (hiffKs k).mp hk)
     have hdMid : distinctStrings (midFts.map Prod.fst) = true := hfstMid ▸ hdKs
     have hrecMid : HasType Δ D ST 0 [] [] [] (.record (some alloc) merged) (.record midFts) :=
-      .t_record_val hvfMerged hdistMerged hdMid hpickMid hfsMid
+      .t_record_val hvfMerged
+        (noWrapperBVarFields_mergeRecExtend lateMeths (.record (some id) vfs) hnw0 hupds)
+        hdistMerged hdMid hpickMid
+        (filterTypedRecordVals_mergeRecExtend_typed lateMeths (.record (some id) vfs) huvs htop0 hupds)
+        hfsMid
     have hsepMid : SepTyFields [] [] midFts = true := hasTypeFields_sepTy hfsMid rfl rfl
     have hrfMid : SepRecFields [] [] midFts targetFs :=
       list_rel_to_sepRecFields midFts targetFs (fun p hp => by
@@ -9284,7 +10000,7 @@ theorem mergeRecExtend_open_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     simp [isVal, forall_to_isValFields hvs]
   cases val_typing_inv hvBase hbase with
   | cvi_record _ hconj hfs0 hsubBase =>
-    obtain ⟨hdistV, hdF0, hpick0⟩ := hconj
+    obtain ⟨hnw0, hdistV, hdF0, hpick0, htop0⟩ := hconj
     obtain ⟨_, hlkOpen⟩ := sepSub_rec_to_open_inv hsubBase
     let merged := mergeRecExtend Δ [] (.record (some id) vfs) vfs uvs
     have hvfMerged : isValFields merged = true :=
@@ -9381,7 +10097,7 @@ theorem mergeRecExtend_open_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
                   have hlk_es := lookupColKey_of_mem_pairwise rfl hpw_es hmem_es
                   obtain ⟨_, hkeq, hrel0⟩ := hlkOpen (.lit k) t2 hlk_es
                   cases hkeq
-                  exact merged_kept_field_typed hwfAdts hvs hdistV hdF0 hpick0 hfs0 hnoneUE rfl
+                  exact merged_kept_field_typed hwfAdts hvs hnw0 hdistV hdF0 hpick0 htop0 hfs0 hnoneUE rfl
                     (noSurfaceMeth_of_lookupColKey hnm_es hlk_es) hfT2 hrel0
                 | inr hm => exact ih (fun q hq => hsub_l q (List.mem_cons_of_mem _ hq)) hm
         exact haux (fun _ hq => hq) hrep
@@ -9407,7 +10123,11 @@ theorem mergeRecExtend_open_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
         exact ⟨uv, lookupFieldExpr_mergeRecExtend_upd Δ [] _ hluE, huv⟩
     obtain ⟨act, hpickOut, hfsOut⟩ := pickRecordFields_of_forall merged outFts hallOut
     have hrecOut : HasType Δ D ST 0 [] [] [] (.record (some alloc) merged) (.record outFts) :=
-      .t_record_val hvfMerged hdistMerged hdOut hpickOut hfsOut
+      .t_record_val hvfMerged
+        (noWrapperBVarFields_mergeRecExtend [] (.record (some id) vfs) hnw0 hupds)
+        hdistMerged hdOut hpickOut
+        (filterTypedRecordVals_mergeRecExtend_typed [] (.record (some id) vfs) huvs htop0 hupds)
+        hfsOut
     have hsepOut : SepTyFields [] [] outFts = true := hasTypeFields_sepTy hfsOut rfl rfl
     have hfTargetSch : freeFromSchema 0 0 0 (.mk outEs tl false) = true := by
       simpa [freeFrom] using hfTarget
@@ -12520,9 +13240,51 @@ private theorem step_err_some_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     | s_app_fn_err hfs => exact ihFn rfl rfl rfl rfl hfs
     | s_app_arg_err _ _ hsa => exact ihArgs rfl rfl rfl rfl rfl hsa
   case t_primApp =>
-    intro _ _ _ _ _ _ _ _ _ _ ihArgs htv hgk hgr hg _ _ _ _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ _ _ ihArgs htv hgk hgr hg _ _ _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with | s_prim_arg_err _ hsa => exact ihArgs rfl rfl rfl rfl rfl hsa
+  case t_structEq2 =>
+    intro _ _ _ _ p _ e1 e2 _ _ _ _ _ _ _ _ ih1 ih2 htv hgk hgr hg _ _ _ _ err0 v0 hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    have hmem2 : ∀ {a b e : Expr} {vs rest : List Expr}, [a, b] = vs ++ e :: rest → e = a ∨ e = b := by
+      intro a b e vs rest h
+      cases vs with
+      | nil => simp at h; exact Or.inl h.1.symm
+      | cons _ vs1 =>
+        cases vs1 with
+        | nil => simp at h; exact Or.inr h.2.1.symm
+        | cons _ _ => simp at h
+    generalize hes : ([e1, e2] : List Expr) = es at hs0
+    cases hs0 with
+    | s_prim_arg_err _ hsa =>
+      rcases hmem2 hes with rfl | rfl
+      · exact ih1 rfl rfl rfl rfl hsa
+      · exact ih2 rfl rfl rfl rfl hsa
+  case t_structWithin3 =>
+    intro _ _ _ _ p _ tol e1 e2 _ _ _ _ _ _ _ _ _ ihTol ih1 ih2 htv hgk hgr hg _ _ _ _ err0 v0 hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    have hmem3 : ∀ {a b c e : Expr} {vs rest : List Expr}, [a, b, c] = vs ++ e :: rest → e = a ∨ e = b ∨ e = c := by
+      intro a b c e vs rest h
+      cases vs with
+      | nil => simp at h; exact Or.inl h.1.symm
+      | cons _ vs1 =>
+        cases vs1 with
+        | nil => simp at h; exact Or.inr (Or.inl h.2.1.symm)
+        | cons _ vs2 =>
+          cases vs2 with
+          | nil => simp at h; exact Or.inr (Or.inr h.2.2.1.symm)
+          | cons _ _ => simp at h
+    generalize hes : ([tol, e1, e2] : List Expr) = es at hs0
+    cases hs0 with
+    | s_prim_arg_err _ hsa =>
+      rcases hmem3 hes with rfl | rfl | rfl
+      · exact ihTol rfl rfl rfl rfl hsa
+      · exact ih1 rfl rfl rfl rfl hsa
+      · exact ih2 rfl rfl rfl rfl hsa
+  case t_eqStep =>
+    intro _ _ _ _ _ _ _ _ _ _ ihArgs htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with | s_eqStep_arg_err _ hsa => exact ihArgs rfl rfl rfl rfl rfl hsa
   case t_let =>
     intro _ _ _ _ _ _ _ _ _ _ _ _ ihVal _ htv hgk hgr hg _ _ _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
@@ -12697,9 +13459,1522 @@ private theorem extractGroundVal_typing {Δ : Adts} {D : Defs} {ST : StoreTy}
   | adt0 adtId =>
     exact peelFold_adt_typing hvalid v hv ht hext
 
+private theorem isStructEq2Prim_δ_ty {p : Prim} {isNow : Bool}
+    (h : isStructEq2Prim p = some isNow) : δ_ty p = ([.top, .top], .bool) := by
+  cases p <;> cases h <;> rfl
+
+private theorem isStructWithin3Prim_δ_ty {p : Prim} {isNow : Bool}
+    (h : isStructWithin3Prim p = some isNow) : δ_ty p = ([.num, .top, .top], .bool) := by
+  cases p <;> cases h <;> rfl
+
+private theorem unpack_hasTypeArgs5 {Δ : Adts} {D : Defs} {ST : StoreTy}
+    {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
+    {args : List Expr} {t1 t2 t3 t4 t5 : Ty} :
+    HasTypeArgs Δ D ST tvars ΓK ΓR Γ args [t1, t2, t3, t4, t5] →
+    ∃ v1 v2 v3 v4 v5,
+      args = [v1, v2, v3, v4, v5] ∧
+      HasType Δ D ST tvars ΓK ΓR Γ v1 t1 ∧
+      HasType Δ D ST tvars ΓK ΓR Γ v2 t2 ∧
+      HasType Δ D ST tvars ΓK ΓR Γ v3 t3 ∧
+      HasType Δ D ST tvars ΓK ΓR Γ v4 t4 ∧
+      HasType Δ D ST tvars ΓK ΓR Γ v5 t5
+  | .cons ht1 (.cons ht2 (.cons ht3 (.cons ht4 (.cons ht5 .nil)))) =>
+    ⟨_, _, _, _, _, rfl, ht1, ht2, ht3, ht4, ht5⟩
+
+private theorem step_primApp_step_inv {Δ : Adts} {D : Defs} {σ σ' : Store} {alloc alloc' : Nat}
+    {p : Prim} {args : List Expr} {outE : Expr} :
+    Step Δ D σ alloc (.primApp p args) σ' alloc' (.step outE) →
+    (∃ vs e0 e0' rest, args = vs ++ e0 :: rest ∧ outE = .primApp p (vs ++ e0' :: rest) ∧
+      Step Δ D σ alloc e0 σ' alloc' (.step e0')) ∨
+    (σ' = σ ∧ alloc' = alloc ∧ (∀ v ∈ args, isVal v = true) ∧ δ_step Δ σ p args = some (.ok outE))
+  | .s_prim_arg_step _ hsa => Or.inl ⟨_, _, _, _, rfl, rfl, hsa⟩
+  | .s_prim_ok hvs hok => Or.inr ⟨rfl, rfl, hvs, hok⟩
+
+set_option maxHeartbeats 1600000 in
+private theorem evalEqStepCore_some (Δ : Adts) (D : Defs) (σ : Store) (alloc sId rId mId : Nat)
+    {v1 v2 : Expr} (isNow : Bool) (nkVal tolVal : NumVal)
+    (hv1 : isVal v1 = true) (hv2 : isVal v2 = true) :
+    ∃ r, evalEqStepCore Δ D σ alloc sId rId mId
+      [v1, v2, .lit (.bool isNow), .lit (.num nkVal), .lit (.num tolVal)] = some r := by
+  dsimp only [evalEqStepCore]
+  have hnv : (!(isVal v1 && isVal v2)) = false := by simp [hv1, hv2]
+  rw [hnv]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  cases exactInt? nkVal with
+  | none => exact ⟨_, rfl⟩
+  | some nk =>
+    dsimp only
+    cases (nk < 0 || nk > 3) with
+    | true => exact ⟨_, rfl⟩
+    | false =>
+      rw [ite_eq_right Bool.false_ne_true]
+      cases (nk != 0 && numIsNeg tolVal) with
+      | true => exact ⟨_, rfl⟩
+      | false =>
+        rw [ite_eq_right Bool.false_ne_true]
+        cases (isFuncVal (peelValToClosed v1) && isFuncVal (peelValToClosed v2)) with
+        | true => exact ⟨_, rfl⟩
+        | false =>
+          rw [ite_eq_right Bool.false_ne_true]
+          cases (isMethVal (peelValToClosed v1) && isMethVal (peelValToClosed v2)) with
+          | true => exact ⟨_, rfl⟩
+          | false =>
+            rw [ite_eq_right Bool.false_ne_true]
+            generalize peelValToClosed v1 = u1
+            generalize peelValToClosed v2 = u2
+            cases u1 <;> first
+              | exact ⟨_, rfl⟩
+              | (cases u2 <;>
+                  try ((try cases ‹Lit›) <;> (try cases ‹Lit›) <;> (try cases ‹Option Nat›) <;> (try cases ‹Option Nat›) <;> exact ⟨_, rfl⟩))
+            case lit.lit la lb =>
+              cases la <;> cases lb <;> try exact ⟨_, rfl⟩
+              case num.num n1 n2 =>
+                dsimp only
+                cases eqStepNumLeaf nk tolVal n1 n2 with
+                | error _ => exact ⟨_, rfl⟩
+                | ok p =>
+                  rcases p with ⟨ans, rsn⟩
+                  cases ans <;> exact ⟨_, rfl⟩
+            case refVal.refVal l1 l2 =>
+              dsimp only
+              cases (!isNow) with
+              | true => exact ⟨_, rfl⟩
+              | false =>
+                rw [ite_eq_right Bool.false_ne_true]
+                cases (l1 == l2) with
+                | true => exact ⟨_, rfl⟩
+                | false =>
+                  rw [ite_eq_right Bool.false_ne_true]
+                  cases σ[l1]? with
+                  | none =>
+                    cases σ[l2]? with
+                    | none => exact ⟨_, rfl⟩
+                    | some c2 =>
+                      cases c2 with
+                      | arrCell _ _ => exact ⟨_, rfl⟩
+                      | refCell _ o2 => cases o2 <;> exact ⟨_, rfl⟩
+                  | some c1 =>
+                    cases c1 with
+                    | arrCell _ _ =>
+                      cases σ[l2]? with
+                      | none => exact ⟨_, rfl⟩
+                      | some c2 =>
+                        cases c2 with
+                        | arrCell _ _ => exact ⟨_, rfl⟩
+                        | refCell _ o2 => cases o2 <;> exact ⟨_, rfl⟩
+                    | refCell _ o1 =>
+                      cases o1 with
+                      | none => exact ⟨_, rfl⟩
+                      | some _ =>
+                        cases σ[l2]? with
+                        | none => exact ⟨_, rfl⟩
+                        | some c2 =>
+                          cases c2 with
+                          | arrCell _ _ => exact ⟨_, rfl⟩
+                          | refCell _ o2 => cases o2 <;> exact ⟨_, rfl⟩
+            case arrVal.arrVal l1 l2 =>
+              dsimp only
+              cases (!isNow) with
+              | true => exact ⟨_, rfl⟩
+              | false =>
+                rw [ite_eq_right Bool.false_ne_true]
+                cases (l1 == l2) with
+                | true => exact ⟨_, rfl⟩
+                | false =>
+                  rw [ite_eq_right Bool.false_ne_true]
+                  cases σ[l1]? with
+                  | none => exact ⟨_, rfl⟩
+                  | some c1 =>
+                    cases c1 with
+                    | refCell _ _ => exact ⟨_, rfl⟩
+                    | arrCell _ es1 =>
+                      cases σ[l2]? with
+                      | none => exact ⟨_, rfl⟩
+                      | some c2 =>
+                        cases c2 with
+                        | refCell _ _ => exact ⟨_, rfl⟩
+                        | arrCell _ es2 =>
+                          dsimp only
+                          cases (es1.length != es2.length) <;> exact ⟨_, rfl⟩
+            case tuple.tuple id1? es1 id2? es2 =>
+              cases id1? <;> cases id2? <;> try exact ⟨_, rfl⟩
+              case some.some id1 id2 =>
+                dsimp only
+                cases (id1 == id2) with
+                | true => exact ⟨_, rfl⟩
+                | false =>
+                  cases (es1.length != es2.length) <;> exact ⟨_, rfl⟩
+            case record.record id1? fs1 id2? fs2 =>
+              cases id1? <;> cases id2? <;> try exact ⟨_, rfl⟩
+              case some.some id1 id2 =>
+                dsimp only
+                cases (id1 == id2) with
+                | true => exact ⟨_, rfl⟩
+                | false =>
+                  rw [ite_eq_right Bool.false_ne_true]
+                  cases (!sameRecordKeySet fs1 fs2) with
+                  | true => exact ⟨_, rfl⟩
+                  | false =>
+                    rw [ite_eq_right Bool.false_ne_true]
+                    cases alignRecordChildPairs fs2 fs1 <;> exact ⟨_, rfl⟩
+            case rowLit.rowLit id1? fs1 id2? fs2 =>
+              cases id1? <;> cases id2? <;> try exact ⟨_, rfl⟩
+              case some.some id1 id2 =>
+                dsimp only
+                cases (id1 == id2) with
+                | true => exact ⟨_, rfl⟩
+                | false =>
+                  cases (fs1.map Prod.fst != fs2.map Prod.fst) <;> exact ⟨_, rfl⟩
+            case tableLit.tableLit id1? cols1 _ rows1 id2? cols2 _ rows2 =>
+              cases id1? <;> cases id2? <;> try exact ⟨_, rfl⟩
+              case some.some id1 id2 =>
+                dsimp only
+                cases (id1 == id2) with
+                | true => exact ⟨_, rfl⟩
+                | false =>
+                  rw [ite_eq_right Bool.false_ne_true]
+                  cases (cols1 != cols2 || rows1.length != rows2.length) with
+                  | true => exact ⟨_, rfl⟩
+                  | false =>
+                    rw [ite_eq_right Bool.false_ne_true]
+                    cases flattenTableChildPairs rows1 rows2 <;> exact ⟨_, rfl⟩
+            case adtCtor.adtCtor a1 c1 tyArgs1 id1? args1 a2 c2 tyArgs2 id2? args2 =>
+              cases id1? <;> cases id2? <;> try exact ⟨_, rfl⟩
+              case some.some id1 id2 =>
+                dsimp only
+                cases (a1 != a2) with
+                | true => exact ⟨_, rfl⟩
+                | false =>
+                  rw [ite_eq_right Bool.false_ne_true]
+                  cases (c1 == c2 && (((Δ[a1]?.bind (fun d => d.variants[c1]?)).map (·.isSingleton)) == some true || id1 == id2)) with
+                  | true => exact ⟨_, rfl⟩
+                  | false =>
+                    rw [ite_eq_right Bool.false_ne_true]
+                    cases Δ[a1]? with
+                    | none =>
+                      dsimp only
+                      cases (c1 != c2 || args1.length != args2.length) <;> exact ⟨_, rfl⟩
+                    | some adt =>
+                      dsimp only
+                      cases adt.equalsHook with
+                      | none =>
+                        dsimp only
+                        cases (c1 != c2 || args1.length != args2.length) <;> exact ⟨_, rfl⟩
+                      | some hk =>
+                        dsimp only
+                        cases (hk.eqResAdtId == rId && hk.eqModeAdtId == mId &&
+                          tyArgs1.length == adt.variances.length &&
+                          tyArgs2.length == adt.variances.length &&
+                          (D[hk.defIdx]?).isSome) with
+                        | true => exact ⟨_, rfl⟩
+                        | false =>
+                          rw [ite_eq_right Bool.false_ne_true]
+                          cases (c1 != c2 || args1.length != args2.length) <;> exact ⟨_, rfl⟩
+
+private theorem evalEqStep_total {Δ : Adts} {D : Defs} {ST : StoreTy}
+    (σ : Store) (alloc sId rId mId : Nat) {args : List Expr}
+    (hvs : ∀ v ∈ args, isVal v = true)
+    (hargs : HasTypeArgs Δ D ST 0 [] [] [] args [.top, .top, .bool, .num, .num]) :
+    ∃ σ' alloc' res, evalEqStep Δ D σ alloc sId rId mId args = some (σ', alloc', res) := by
+  obtain ⟨v1, v2, v3, v4, v5, rfl, _, _, ht3, ht4, ht5⟩ := unpack_hasTypeArgs5 hargs
+  have hv1 : isVal v1 = true := hvs v1 (by simp)
+  have hv2 : isVal v2 = true := hvs v2 (by simp)
+  obtain ⟨isNow, rfl⟩ := canonical_bool (hvs v3 (by simp)) ht3
+  obtain ⟨nkVal, rfl⟩ := canonical_num (hvs v4 (by simp)) ht4
+  obtain ⟨tolVal, rfl⟩ := canonical_num (hvs v5 (by simp)) ht5
+  obtain ⟨r, hr⟩ := evalEqStepCore_some Δ D σ alloc sId rId mId isNow nkVal tolVal hv1 hv2
+  unfold evalEqStep
+  rw [hr]
+  cases r with
+  | ok p => exact ⟨p.1, p.2.1, .ok p.2.2, rfl⟩
+  | error err => exact ⟨σ, alloc, .error err, rfl⟩
+
+private theorem fold_typing_inv {Δ : Adts} {D : Defs} {ST : StoreTy}
+    {muTy : Ty} {inner : Expr} {T : Ty}
+    (ht : HasType Δ D ST 0 [] [] [] (.fold muTy inner) T) :
+    ∃ U, HasType Δ D ST 0 [] [] [] inner U := by
+  suffices hmain : ∀ {tv gk gr g e0 W},
+      HasType Δ D ST tv gk gr g e0 W →
+      ∀ m i, e0 = .fold m i → tv = 0 → gk = [] → gr = [] → g = [] →
+        ∃ U, HasType Δ D ST 0 [] [] [] i U from
+    hmain ht muTy inner rfl rfl rfl rfl rfl
+  intro tv gk gr g e0 W h
+  have hrec := @HasType.rec Δ D ST
+    (fun tv gk gr g e0 _ _ =>
+      ∀ m i, e0 = .fold m i → tv = 0 → gk = [] → gr = [] → g = [] →
+        ∃ U, HasType Δ D ST 0 [] [] [] i U)
+    (fun _ _ _ _ _ _ _ => True)
+    (fun _ _ _ _ _ _ _ => True)
+    (fun _ _ _ _ _ _ _ => True)
+    (fun _ _ _ _ _ _ _ => True)
+    (fun _ _ _ _ _ _ _ => True)
+    (fun _ _ _ _ _ _ _ _ _ => True)
+  apply hrec
+  case t_fold =>
+    intro _ _ _ _ _ _ _ _ he _ _ _ heq htv hgk hgr hg
+    cases heq; subst htv; subst hgk; subst hgr; subst hg
+    exact ⟨_, he⟩
+  case t_subsumption =>
+    intro _ _ _ _ _ _ _ _ _ _ ih m i heq htv hgk hgr hg
+    exact ih m i heq htv hgk hgr hg
+  case nil => intros; trivial
+  case cons => intros; trivial
+  case nil => intros; trivial
+  case cons => intros; trivial
+  case nil => intros; trivial
+  case cons => intros; trivial
+  case nil => intros; trivial
+  case cons => intros; trivial
+  case nil => intros; trivial
+  case cons => intros; trivial
+  case nil => intros; trivial
+  case cons => intros; trivial
+  case t => exact h
+  all_goals (intro _ _ _ _; intros; rename_i heq _ _ _ _; cases heq)
+
+private theorem lit_len_le_maxAvoidLitLen :
+    ∀ {avoid : List ColKey} {s : String},
+      ColKey.lit s ∈ avoid → s.length ≤ maxAvoidLitLen avoid
+  | [], _, hm => by cases hm
+  | .lit s0 :: rest, s, hm => by
+    simp only [maxAvoidLitLen]
+    cases List.mem_cons.mp hm with
+    | inl h => cases h; exact Nat.le_max_left _ _
+    | inr h => exact Nat.le_trans (lit_len_le_maxAvoidLitLen h) (Nat.le_max_right _ _)
+  | .kvar _ :: rest, s, hm => by
+    simp only [maxAvoidLitLen]
+    cases List.mem_cons.mp hm with
+    | inl h => cases h
+    | inr h => exact lit_len_le_maxAvoidLitLen h
+
+private theorem wfColKeyList0_mem :
+    ∀ {avoid : List ColKey} {k : ColKey},
+      WfColKeyList 0 avoid = true → k ∈ avoid → WfColKey 0 k = true
+  | [], _, _, hm => by cases hm
+  | _ :: _, _, hw, hm => by
+    simp [WfColKeyList] at hw
+    cases List.mem_cons.mp hm with
+    | inl h => subst h; exact hw.1
+    | inr h => exact wfColKeyList0_mem hw.2 h
+
+private theorem freshLitKey_apart {avoid : List ColKey}
+    (hwav : WfColKeyList 0 avoid = true) :
+    avoid.all (KeyApart [] (freshLitKey avoid)) = true := by
+  refine List.all_eq_true.mpr (fun ak hak => ?_)
+  have hwk := wfColKeyList0_mem hwav hak
+  cases ak with
+  | kvar i => simp [WfColKey] at hwk
+  | lit s =>
+    have hle := lit_len_le_maxAvoidLitLen hak
+    simp only [freshLitKey, KeyApart, bne_iff_ne]
+    intro heq
+    cases heq
+    have hlen : (String.ofList (List.replicate (maxAvoidLitLen avoid + 1) 'k')).length =
+        maxAvoidLitLen avoid + 1 := by simp
+    omega
+
+private theorem peelValFuel_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
+    (hwfAdts : WfAdts Δ) :
+    ∀ (fuel : Nat) {v : Expr} {T : Ty},
+      (isVal v || isPolySafe v) = true →
+      HasType Δ D ST 0 [] [] [] v T →
+      (isVal (peelValFuel fuel v) || isPolySafe (peelValFuel fuel v)) = true ∧
+      ∃ U, HasType Δ D ST 0 [] [] [] (peelValFuel fuel v) U
+  | 0, _, T, hvp, ht => ⟨hvp, T, ht⟩
+  | fuel + 1, .fold muTy inner, _, hvp, ht => by
+    have hvpInner : (isVal inner || isPolySafe inner) = true := by
+      simpa [isVal, isPolySafe] using hvp
+    obtain ⟨U1, htInner⟩ := fold_typing_inv ht
+    exact peelValFuel_typed hwfAdts fuel hvpInner htInner
+  | fuel + 1, .tyLam body, _, _, ht => by
+    cases val_typing_inv rfl ht with
+    | cvi_tyLam hps hbody _ =>
+      have hps' : (isVal (substTyExpr0 .bot body) || isPolySafe (substTyExpr0 .bot body)) = true := by
+        simp [substTyExpr0, isPolySafe_substAllExpr, hps]
+      exact peelValFuel_typed hwfAdts fuel hps' (typing_substTy0 hwfAdts hbody rfl rfl rfl)
+  | fuel + 1, .keyLam avoid body, _, _, ht => by
+    cases val_typing_inv rfl ht with
+    | cvi_keyLam hps hwav hbody _ =>
+      have hps' : (isVal (substKeyExpr0 (freshLitKey avoid) body) ||
+          isPolySafe (substKeyExpr0 (freshLitKey avoid) body)) = true := by
+        simp [substKeyExpr0, isPolySafe_substAllExpr, hps]
+      exact peelValFuel_typed hwfAdts fuel hps'
+        (typing_substKey0 hwfAdts hbody rfl (freshLitKey_apart hwav))
+  | fuel + 1, .rowLam avoid body, _, _, ht => by
+    cases val_typing_inv rfl ht with
+    | cvi_rowLam hps _ hbody _ =>
+      have hps' : (isVal (substRowExpr0 (.mk [] .closed false) body) ||
+          isPolySafe (substRowExpr0 (.mk [] .closed false) body)) = true := by
+        simp [substRowExpr0, isPolySafe_substAllExpr, hps]
+      have hap : avoid.all (fun ak => KeyApartFromSchema [] [] ak (.mk [] .closed false)) = true :=
+        List.all_eq_true.mpr (fun _ _ => rfl)
+      exact peelValFuel_typed hwfAdts fuel hps'
+        (typing_substRow0 hwfAdts hbody rfl rfl hap)
+  | _ + 1, .bvar _, T, hvp, ht | _ + 1, .gvar _, T, hvp, ht | _ + 1, .lit _, T, hvp, ht
+  | _ + 1, .lam _ _, T, hvp, ht | _ + 1, .recLam _ _ _ _, T, hvp, ht | _ + 1, .letrec _ _ _, T, hvp, ht
+  | _ + 1, .methVal _ _ _, T, hvp, ht | _ + 1, .tyApp _ _, T, hvp, ht | _ + 1, .keyApp _ _, T, hvp, ht
+  | _ + 1, .rowApp _ _, T, hvp, ht | _ + 1, .unfold _, T, hvp, ht | _ + 1, .tuple _ _, T, hvp, ht
+  | _ + 1, .tupleGet _ _, T, hvp, ht | _ + 1, .record _ _, T, hvp, ht | _ + 1, .recExtend _ _ _, T, hvp, ht
+  | _ + 1, .getField _ _, T, hvp, ht | _ + 1, .getFieldDirect _ _, T, hvp, ht
+  | _ + 1, .rowLit _ _, T, hvp, ht | _ + 1, .rowLit1 _ _, T, hvp, ht | _ + 1, .rowGet _ _, T, hvp, ht
+  | _ + 1, .rowHas _ _, T, hvp, ht | _ + 1, .rowColCount _, T, hvp, ht | _ + 1, .rowColNameN _ _, T, hvp, ht
+  | _ + 1, .tableLit _ _ _ _, T, hvp, ht | _ + 1, .tableEmpty1 _ _, T, hvp, ht
+  | _ + 1, .tableEmptyFromRow _, T, hvp, ht | _ + 1, .tableLen _, T, hvp, ht
+  | _ + 1, .tableColCount _, T, hvp, ht | _ + 1, .tableColNameN _ _, T, hvp, ht
+  | _ + 1, .tableRowN _ _, T, hvp, ht | _ + 1, .tableCell _ _ _, T, hvp, ht
+  | _ + 1, .tableCellIndex _ _ _, T, hvp, ht | _ + 1, .tableRow _ _, T, hvp, ht
+  | _ + 1, .tableEmpty _, T, hvp, ht | _ + 1, .tableAddRow _ _, T, hvp, ht
+  | _ + 1, .tableStack _ _, T, hvp, ht | _ + 1, .tableHConcat _ _, T, hvp, ht
+  | _ + 1, .tableReplaceCol _ _ _, T, hvp, ht | _ + 1, .tableDrop _ _, T, hvp, ht
+  | _ + 1, .tableRename _ _ _, T, hvp, ht | _ + 1, .tableSelect _ _, T, hvp, ht
+  | _ + 1, .refVal _, T, hvp, ht | _ + 1, .allocRef _ _, T, hvp, ht | _ + 1, .allocUninit _, T, hvp, ht
+  | _ + 1, .deref _, T, hvp, ht | _ + 1, .setRef _ _, T, hvp, ht | _ + 1, .arrVal _, T, hvp, ht
+  | _ + 1, .rawArrayLit _ _, T, hvp, ht | _ + 1, .rawArrayOf _ _ _, T, hvp, ht
+  | _ + 1, .rawArrayGet _ _, T, hvp, ht | _ + 1, .rawArraySet _ _ _, T, hvp, ht
+  | _ + 1, .rawArrayLen _, T, hvp, ht | _ + 1, .adtCtor _ _ _ _ _, T, hvp, ht
+  | _ + 1, .cases_ _ _ _ _ _ _, T, hvp, ht | _ + 1, .isAdt _ _, T, hvp, ht
+  | _ + 1, .isVariant _ _ _, T, hvp, ht | _ + 1, .asTag _ _ _, T, hvp, ht
+  | _ + 1, .app _ _, T, hvp, ht | _ + 1, .primApp _ _, T, hvp, ht | _ + 1, .eqStep _ _ _ _, T, hvp, ht
+  | _ + 1, .let_ _ _ _, T, hvp, ht | _ + 1, .if_ _ _ _, T, hvp, ht | _ + 1, .seq _ _, T, hvp, ht
+  | _ + 1, .sub _ _, T, hvp, ht | _ + 1, .tryCatch _ _, T, hvp, ht | _ + 1, .raise _, T, hvp, ht =>
+    ⟨hvp, T, ht⟩
+
+private theorem peelValToClosed_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {T : Ty}
+    (hwfAdts : WfAdts Δ)
+    (hv : isVal v = true)
+    (ht : HasType Δ D ST 0 [] [] [] v T) :
+    (isVal (peelValToClosed v) || isPolySafe (peelValToClosed v)) = true ∧
+    ∃ U, HasType Δ D ST 0 [] [] [] (peelValToClosed v) U :=
+  peelValFuel_typed hwfAdts (wrapperDepth v) (by simp [hv]) ht
+
+private def substTopTyVar (m : Nat) (a : Ty) (j : Nat) : Ty :=
+  if j < m then .tvar j else if j == m then a else .tvar (j - 1)
+
+private theorem liftTySubstAll_substTopTyVar {a : Ty} (hf : freeFrom 0 0 0 a = true) (m : Nat) :
+    liftTySubstAll 1 0 0 (substTopTyVar m a) = substTopTyVar (m + 1) a := by
+  funext j
+  cases j with
+  | zero => simp [liftTySubstAll, substTopTyVar]
+  | succ k =>
+    have hlt : ¬ (k + 1 < 1) := by omega
+    simp only [liftTySubstAll, hlt, ↓reduceIte, Nat.add_sub_cancel]
+    unfold substTopTyVar
+    by_cases hkm : k < m
+    · have h1 : k + 1 < m + 1 := Nat.succ_lt_succ hkm
+      simp [hkm, h1, shiftAll, renameAll]
+    · by_cases heq : k = m
+      · subst heq
+        have h1 : ¬ (k + 1 < k + 1) := Nat.lt_irrefl _
+        simp only [Nat.lt_irrefl, h1, ↓reduceIte, beq_self_eq_true]
+        exact renameAll_closed hf _ _ _
+      · have hgt1 : ¬ (k + 1 < m + 1) := by omega
+        have hne1 : ((k + 1 == m + 1) = false) := beq_false_of_ne (by omega)
+        have hne0 : ((k == m) = false) := beq_false_of_ne heq
+        have hpos : k - 1 + 1 = k := by omega
+        simp [hkm, hgt1, hne0, hne1, shiftAll, renameAll, hpos]
+
+private theorem liftRowSubstAll1_idRowSubst :
+    liftRowSubstAll 1 0 0 idRowSubst = idRowSubst := by
+  funext r
+  simp [liftRowSubstAll, idRowSubst, shiftSchemaAll, renameAllSchema, renameAllKeyFields, renameAllRowTail]
+
+private theorem substAll_substTopTyVar_wrapForall {a : Ty} (hf : freeFrom 0 0 0 a = true) :
+    ∀ (m n : Nat) (u : Ty),
+      substAll (substTopTyVar n a) ColKey.kvar idRowSubst (wrapForall m u) =
+        wrapForall m (substAll (substTopTyVar (n + m) a) ColKey.kvar idRowSubst u)
+  | 0, n, u => by simp [wrapForall, wrapPolyBinders]
+  | m + 1, n, u => by
+    have hwf : wrapForall (m + 1) u = .forall_ (wrapForall m u) := rfl
+    rw [hwf]
+    simp only [substAll, liftTySubstAll_substTopTyVar hf n, liftRowSubstAll1_idRowSubst]
+    rw [substAll_substTopTyVar_wrapForall hf m (n + 1) u]
+    have hadd : n + 1 + m = n + (m + 1) := by omega
+    rw [hadd]
+    rfl
+
+private theorem substTy0_eq_substTopTyVar0 (a u : Ty) :
+    substTy0 a u = substAll (substTopTyVar 0 a) ColKey.kvar idRowSubst u := by
+  unfold substTy0 substTyList
+  refine substAll_ext (fun j => ?_) (fun _ => rfl) (fun _ => rfl) u
+  cases j <;> rfl
+
+private theorem applyTyArgs_wrapForall {Δ : Adts} {D : Defs} {ST : StoreTy} :
+    ∀ (ts : List Ty) {fn : Expr} {u : Ty},
+      SepTyList [] [] ts = true →
+      freeFromList 0 0 0 ts = true →
+      noSurfaceMethList ts = true →
+      freeFrom ts.length 0 0 u = true →
+      HasType Δ D ST 0 [] [] [] fn (wrapForall ts.length u) →
+      HasType Δ D ST 0 [] [] [] (applyTyArgs fn ts) (substTyList ts.reverse u)
+  | [], fn, u, _, _, _, hfu, hfn => by
+    simp only [List.length_nil, wrapForall, List.replicate, wrapPolyBinders] at hfn
+    simp only [applyTyArgs, List.reverse_nil]
+    have hid : substTyList [] u = u := by
+      unfold substTyList
+      calc substAll (fun i => match [][i]? with | some v => v | none => .tvar (i - [ ].length)) ColKey.kvar idRowSubst u
+        _ = substAll Ty.tvar ColKey.kvar idRowSubst u :=
+          substAll_eq_of_freeFrom hfu (fun _ _ => rfl) (fun _ h => absurd h (Nat.not_lt_zero _))
+            (fun _ h => absurd h (Nat.not_lt_zero _))
+        _ = u := substAll_id u
+    rw [hid]
+    exact hfn
+  | a :: rest, fn, u, hsep, hff, hnm, hfu, hfn => by
+    simp only [SepTyList, Bool.and_eq_true] at hsep
+    simp only [freeFromList, Bool.and_eq_true] at hff
+    simp only [noSurfaceMethList, Bool.and_eq_true] at hnm
+    have hfn' : HasType Δ D ST 0 [] [] [] fn (.forall_ (wrapForall rest.length u)) := hfn
+    have happ1 : HasType Δ D ST 0 [] [] [] (.tyApp fn a) (substTy0 a (wrapForall rest.length u)) :=
+      .t_tyApp hfn' hsep.1 hff.1 hnm.1
+    rw [substTy0_eq_substTopTyVar0, substAll_substTopTyVar_wrapForall hff.1 rest.length 0 u, Nat.zero_add] at happ1
+    let u' := substAll (substTopTyVar rest.length a) ColKey.kvar idRowSubst u
+    have hfu' : freeFrom rest.length 0 0 u' = true := by
+      refine freeFrom_substAll hfu (fun j hj => ?_)
+        (fun _ h => absurd h (Nat.not_lt_zero _)) (fun _ h => absurd h (Nat.not_lt_zero _))
+      simp only [List.length_cons] at hj
+      unfold substTopTyVar
+      by_cases hjm : j < rest.length
+      · simp [hjm, freeFrom]
+      · have heq : j = rest.length := by omega
+        subst heq
+        simp only [Nat.lt_irrefl, ↓reduceIte, beq_self_eq_true]
+        exact freeFrom_mono hff.1 (Nat.zero_le _) (Nat.le_refl 0) (Nat.le_refl 0)
+    have hrec := applyTyArgs_wrapForall rest hsep.2 hff.2 hnm.2 hfu' happ1
+    have hcomp : substTyList rest.reverse u' = substTyList (a :: rest).reverse u := by
+      simp only [List.reverse_cons]
+      unfold substTyList substTy u'
+      rw [substAll_substAll]
+      refine substAll_eq_of_freeFrom hfu (fun j hj => ?_)
+        (fun _ h => absurd h (Nat.not_lt_zero _)) (fun _ h => absurd h (Nat.not_lt_zero _))
+      simp only [List.length_cons] at hj
+      have hlenR : rest.reverse.length = rest.length := List.length_reverse
+      unfold substTopTyVar
+      by_cases hjm : j < rest.length
+      · have hjR : j < rest.reverse.length := hlenR ▸ hjm
+        simp only [hjm, ↓reduceIte, substAll, List.getElem?_append_left hjR, List.getElem?_eq_getElem hjR]
+      · have heq : j = rest.length := by omega
+        subst heq
+        simp only [Nat.lt_irrefl, ↓reduceIte, beq_self_eq_true]
+        rw [substAll_closed hff.1]
+        have hgetA : (rest.reverse ++ [a])[rest.length]? = some a := by
+          rw [← hlenR]; exact getElem?_append_singleton_self rest.reverse a
+        rw [hgetA]
+    rw [hcomp] at hrec
+    exact hrec
+
+private theorem freeFromVars_zip_range (vars : List Variance) (n : Nat)
+    (f : Nat → Nat) (hf : ∀ i < vars.length, f i < n) :
+    freeFromVars n 0 0 (vars.zip ((List.range vars.length).map (fun i => Ty.tvar (f i)))) = true := by
+  have haux : ∀ (vs : List Variance) (l : List Nat),
+      (∀ x ∈ l, f x < n) →
+      freeFromVars n 0 0 (vs.zip (l.map (fun i => Ty.tvar (f i)))) = true := by
+    intro vs
+    induction vs with
+    | nil => intros; rfl
+    | cons _ vrest ih =>
+      intro l hl
+      cases l with
+      | nil => rfl
+      | cons x xs =>
+        simp only [List.map_cons, List.zip_cons_cons, freeFromVars, freeFrom, Bool.and_eq_true]
+        exact ⟨decide_eq_true (hl x List.mem_cons_self), ih xs (fun y hy => hl y (List.mem_cons_of_mem _ hy))⟩
+  exact haux vars (List.range vars.length) (fun x hx => hf x (List.mem_range.mp hx))
+
+private theorem map_getElem_eq_self (xs : List Ty) :
+    (List.range xs.length).map (fun i => match xs[i]? with | some v => v | none => .bot) = xs := by
+  apply List.ext_getElem
+  · simp
+  · intro i h1 h2
+    simp only [List.getElem_map, List.getElem_range]
+    rw [List.getElem?_eq_getElem h2]
+
+private theorem substAllVarList_zip_map (σT : Nat → Ty) :
+    ∀ (vars : List Variance) (ts : List Ty),
+      substAllVarList σT ColKey.kvar idRowSubst (vars.zip ts) =
+        vars.zip (ts.map (substAll σT ColKey.kvar idRowSubst))
+  | [], _ => rfl
+  | _ :: _, [] => rfl
+  | v :: vs, t :: ts =>
+    congrArg ((v, substAll σT ColKey.kvar idRowSubst t) :: ·) (substAllVarList_zip_map σT vs ts)
+
+private theorem getElem?_reverse_of_lt {α : Type} (xs : List α) {j : Nat} (hj : j < xs.length) :
+    xs.reverse[xs.length - 1 - j]? = xs[j]? := by
+  have hr : xs.length - 1 - j < xs.reverse.length := by simp; omega
+  rw [List.getElem?_eq_getElem hr, List.getElem?_eq_getElem hj, List.getElem_reverse]
+  have hidx : xs.length - 1 - (xs.length - 1 - j) = j := by omega
+  simp [hidx]
+
+private theorem applyTyArgs_expectedEqualsHookTy {Δ : Adts} {D : Defs} {ST : StoreTy}
+    {a1 rId mId : Nat} {adt : AdtDecl} {tyArgs1 tyArgs2 : List Ty} {fn : Expr}
+    (hl1 : tyArgs1.length = adt.variances.length)
+    (hl2 : tyArgs2.length = adt.variances.length)
+    (hsep1 : SepTyList [] [] tyArgs1 = true)
+    (hsep2 : SepTyList [] [] tyArgs2 = true)
+    (hf1 : freeFromList 0 0 0 tyArgs1 = true)
+    (hf2 : freeFromList 0 0 0 tyArgs2 = true)
+    (hnm1 : noSurfaceMethList tyArgs1 = true)
+    (hnm2 : noSurfaceMethList tyArgs2 = true)
+    (hfn : HasType Δ D ST 0 [] [] [] fn (expectedEqualsHookTy a1 adt rId mId)) :
+    HasType Δ D ST 0 [] [] [] (applyTyArgs fn (tyArgs1 ++ tyArgs2))
+      (.arrow
+        [ .data a1 (adt.variances.zip tyArgs1)
+        , .data a1 (adt.variances.zip tyArgs2)
+        , .arrow [.top, .top] (.data rId [])
+        , .data mId [] ]
+        (.data rId [])) := by
+  let k := adt.variances.length
+  let ts := tyArgs1 ++ tyArgs2
+  have hlenTs : ts.length = 2 * k := by simp [ts, hl1, hl2, k]; omega
+  have hsepTs : SepTyList [] [] ts = true := sepTyList_append hsep1 hsep2
+  have hfTs : freeFromList 0 0 0 ts = true := freeFromList_append hf1 hf2
+  have hnmTs : noSurfaceMethList ts = true := by
+    have haux : ∀ {l1 l2 : List Ty}, noSurfaceMethList l1 = true → noSurfaceMethList l2 = true →
+        noSurfaceMethList (l1 ++ l2) = true := by
+      intro l1 l2 h1 h2
+      induction l1 with
+      | nil => exact h2
+      | cons _ _ ih => simp [noSurfaceMethList] at h1; simp [noSurfaceMethList, h1.1, ih h1.2]
+    exact haux hnm1 hnm2
+  let selfArgs := adt.variances.zip ((List.range k).map (fun i => Ty.tvar (2 * k - 1 - i)))
+  let otherArgs := adt.variances.zip ((List.range k).map (fun i => Ty.tvar (k - 1 - i)))
+  let body := Ty.arrow
+    [ .data a1 selfArgs
+    , .data a1 otherArgs
+    , .arrow [.top, .top] (.data rId [])
+    , .data mId [] ]
+    (.data rId [])
+  have hfBody : freeFrom ts.length 0 0 body = true := by
+    rw [hlenTs]
+    have hs1 : freeFromVars (2 * k) 0 0 selfArgs = true :=
+      freeFromVars_zip_range adt.variances (2 * k) (fun i => 2 * k - 1 - i) (fun _ hi => by omega)
+    have hs2 : freeFromVars (2 * k) 0 0 otherArgs = true :=
+      freeFromVars_zip_range adt.variances (2 * k) (fun i => k - 1 - i) (fun _ hi => by omega)
+    simp [body, freeFrom, freeFromList, freeFromVars, hs1, hs2]
+  have hfn' : HasType Δ D ST 0 [] [] [] fn (wrapForall ts.length body) := by
+    rw [hlenTs]; exact hfn
+  have hinst := applyTyArgs_wrapForall ts hsepTs hfTs hnmTs hfBody hfn'
+  let σ0 : Nat → Ty := fun j => match ts.reverse[j]? with | some v => v | none => .tvar (j - ts.reverse.length)
+  have hselfEq : substAllVarList σ0 ColKey.kvar idRowSubst selfArgs = adt.variances.zip tyArgs1 := by
+    dsimp only [selfArgs]
+    rw [substAllVarList_zip_map, List.map_map]
+    refine congrArg (adt.variances.zip ·) ?_
+    calc (List.range k).map ((substAll σ0 ColKey.kvar idRowSubst) ∘ fun i => Ty.tvar (2 * k - 1 - i))
+      _ = (List.range tyArgs1.length).map (fun i => match tyArgs1[i]? with | some v => v | none => .bot) := by
+        rw [hl1]
+        refine List.map_congr_left (fun i hi => ?_)
+        have hik : i < k := List.mem_range.mp hi
+        have hiTs : i < ts.length := by omega
+        have hi1 : i < tyArgs1.length := hl1 ▸ hik
+        dsimp only [Function.comp, substAll, σ0]
+        have hidx : 2 * k - 1 - i = ts.length - 1 - i := by omega
+        rw [hidx, getElem?_reverse_of_lt ts hiTs]
+        dsimp only [ts]
+        rw [List.getElem?_append_left hi1, List.getElem?_eq_getElem hi1]
+      _ = tyArgs1 := map_getElem_eq_self tyArgs1
+  have hotherEq : substAllVarList σ0 ColKey.kvar idRowSubst otherArgs = adt.variances.zip tyArgs2 := by
+    dsimp only [otherArgs]
+    rw [substAllVarList_zip_map, List.map_map]
+    refine congrArg (adt.variances.zip ·) ?_
+    calc (List.range k).map ((substAll σ0 ColKey.kvar idRowSubst) ∘ fun i => Ty.tvar (k - 1 - i))
+      _ = (List.range tyArgs2.length).map (fun i => match tyArgs2[i]? with | some v => v | none => .bot) := by
+        rw [hl2]
+        refine List.map_congr_left (fun i hi => ?_)
+        have hik : i < k := List.mem_range.mp hi
+        have hkiTs : k + i < ts.length := by omega
+        have hi2 : i < tyArgs2.length := hl2 ▸ hik
+        dsimp only [Function.comp, substAll, σ0]
+        have hidx : k - 1 - i = ts.length - 1 - (k + i) := by omega
+        rw [hidx, getElem?_reverse_of_lt ts hkiTs]
+        dsimp only [ts]
+        have hle1 : tyArgs1.length ≤ k + i := by omega
+        rw [List.getElem?_append_right hle1]
+        have hsub : k + i - tyArgs1.length = i := by omega
+        rw [hsub, List.getElem?_eq_getElem hi2]
+      _ = tyArgs2 := map_getElem_eq_self tyArgs2
+  change HasType Δ D ST 0 [] [] [] (applyTyArgs fn ts) (substAll σ0 ColKey.kvar idRowSubst body) at hinst
+  simp only [body, substAll, substAllList, substAllVarList, hselfEq, hotherEq] at hinst
+  exact hinst
+
+private theorem rename_applyTyArgs_gvar (Δ : Adts) (ρ : Nat → Nat) :
+    ∀ (ts : List Ty) {fn : Expr},
+      rename Δ ρ fn = fn → rename Δ ρ (applyTyArgs fn ts) = applyTyArgs fn ts
+  | [], _, h => h
+  | t :: ts, fn, h =>
+    rename_applyTyArgs_gvar Δ ρ ts (fn := .tyApp fn t) (by simp [rename, h])
+
+private def ValidChildElem (Δ : Adts) (D : Defs) (ST : StoreTy) (e : Expr) : Prop :=
+  isVal e = true ∧ ((isFuncVal e || isMethVal e) = false → HasType Δ D ST 0 [] [] [] e .top)
+
+private theorem validChildElem_of_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {e : Expr} {t : Ty}
+    (hv : isVal e = true) (ht : HasType Δ D ST 0 [] [] [] e t) :
+    ValidChildElem Δ D ST e :=
+  ⟨hv, fun hn => hasType_val_nonFuncMeth_top hv hn ht⟩
+
+private theorem hasTypeArgs_validChildElems {Δ : Adts} {D : Defs} {ST : StoreTy} :
+    ∀ {es : List Expr} {ts : List Ty},
+      isValList es = true →
+      HasTypeArgs Δ D ST 0 [] [] [] es ts →
+      ∀ e ∈ es, ValidChildElem Δ D ST e
+  | [], [], _, .nil, _, hm => by cases hm
+  | _ :: _, _ :: _, hvl, .cons he hrest, x, hm => by
+    simp [isValList] at hvl
+    cases List.mem_cons.mp hm with
+    | inl h => subst h; exact validChildElem_of_typed hvl.1 he
+    | inr h => exact hasTypeArgs_validChildElems hvl.2 hrest x h
+
+private theorem hasTypeFields_validChildElems {Δ : Adts} {D : Defs} {ST : StoreTy} :
+    ∀ {fs : List (String × Expr)} {fts : List (String × Ty)},
+      isValFields fs = true →
+      HasTypeFields Δ D ST 0 [] [] [] fs fts →
+      ∀ e ∈ fs.map Prod.snd, ValidChildElem Δ D ST e
+  | [], [], _, .nil, _, hm => by cases hm
+  | (_, _) :: _, (_, _) :: _, hvf, .cons he hrest, x, hm => by
+    simp [isValFields] at hvf
+    cases List.mem_cons.mp hm with
+    | inl h => subst h; exact validChildElem_of_typed hvf.1 he
+    | inr h => exact hasTypeFields_validChildElems hvf.2 hrest x h
+
+private theorem hasTypeRows_validChildElems {Δ : Adts} {D : Defs} {ST : StoreTy} :
+    ∀ {rows : List (List Expr)} {colTys : List Ty},
+      isValRows rows = true →
+      HasTypeRows Δ D ST 0 [] [] [] rows colTys →
+      ∀ r ∈ rows, ∀ e ∈ r, ValidChildElem Δ D ST e
+  | [], _, _, .nil, _, hm, _, _ => by cases hm
+  | _ :: _, _, hvr, .cons hr hrest, r, hm, e, he => by
+    simp [isValRows] at hvr
+    cases List.mem_cons.mp hm with
+    | inl h => subst h; exact hasTypeArgs_validChildElems hvr.1 hr e he
+    | inr h => exact hasTypeRows_validChildElems hvr.2 hrest r h e he
+
+private theorem hasTypeArgs_mem_replicate_top {Δ : Adts} {D : Defs} {ST : StoreTy} :
+    ∀ {es : List Expr} {x : Expr},
+      HasTypeArgs Δ D ST 0 [] [] [] es (List.replicate es.length .top) →
+      x ∈ es →
+      HasType Δ D ST 0 [] [] [] x .top
+  | [], _, .nil, hm => by cases hm
+  | _ :: _, _, .cons hx hrest, hm => by
+    cases List.mem_cons.mp hm with
+    | inl h => subst h; exact hx
+    | inr h => exact hasTypeArgs_mem_replicate_top hrest h
+
+private theorem mem_filterTypedRecordVals :
+    ∀ {fs : List (String × Expr)} {k : String} {e : Expr},
+      (k, e) ∈ fs → (isFuncVal e || isMethVal e) = false → e ∈ filterTypedRecordVals fs
+  | [], _, _, hm, _ => by cases hm
+  | (_, e0) :: rest, k, e, hm, hn => by
+    cases List.mem_cons.mp hm with
+    | inl h =>
+      cases h
+      simp [filterTypedRecordVals, hn]
+    | inr h =>
+      simp only [filterTypedRecordVals]
+      split
+      · exact mem_filterTypedRecordVals h hn
+      · exact List.mem_cons_of_mem _ (mem_filterTypedRecordVals h hn)
+
+private theorem recordFields_validChildElems {Δ : Adts} {D : Defs} {ST : StoreTy}
+    {fs : List (String × Expr)}
+    (hvf : isValFields fs = true)
+    (htop : HasTypeArgs Δ D ST 0 [] [] [] (filterTypedRecordVals fs)
+      (List.replicate (filterTypedRecordVals fs).length .top)) :
+    ∀ p ∈ fs, ValidChildElem Δ D ST p.2 := by
+  intro ⟨k, e⟩ hp
+  refine ⟨isValFields_to_forall_val hvf (k, e) hp, fun hn => ?_⟩
+  exact hasTypeArgs_mem_replicate_top htop (mem_filterTypedRecordVals hp hn)
+
+private theorem lookupExprField_mem :
+    ∀ {fs : List (String × Expr)} {k : String} {v : Expr},
+      lookupExprField fs k = some v → (k, v) ∈ fs
+  | [], _, _, h => by simp [lookupExprField] at h
+  | (k0, _) :: rest, k, _, h => by
+    simp only [lookupExprField] at h
+    by_cases heq : (k0 == k) = true
+    · simp only [heq, ↓reduceIte, Option.some.injEq] at h
+      have hk := LawfulBEq.eq_of_beq heq
+      subst hk; subst h
+      exact List.mem_cons_self
+    · simp [heq] at h
+      exact List.mem_cons_of_mem _ (lookupExprField_mem h)
+
+private theorem zip_validChildPairs {Δ : Adts} {D : Defs} {ST : StoreTy} :
+    ∀ {as1 as2 : List Expr},
+      (∀ e ∈ as1, ValidChildElem Δ D ST e) →
+      (∀ e ∈ as2, ValidChildElem Δ D ST e) →
+      ∀ p ∈ as1.zip as2, ValidChildElem Δ D ST p.1 ∧ ValidChildElem Δ D ST p.2
+  | [], _, _, _, _, hm => by simp at hm
+  | _ :: _, [], _, _, _, hm => by simp at hm
+  | a1 :: r1, a2 :: r2, h1, h2, p, hm => by
+    cases List.mem_cons.mp hm with
+    | inl h =>
+      subst h
+      exact ⟨h1 a1 List.mem_cons_self, h2 a2 List.mem_cons_self⟩
+    | inr h =>
+      exact zip_validChildPairs
+        (fun e he => h1 e (List.mem_cons_of_mem _ he))
+        (fun e he => h2 e (List.mem_cons_of_mem _ he)) p h
+
+private theorem alignRecordChildPairs_valid {Δ : Adts} {D : Defs} {ST : StoreTy}
+    {fs2 : List (String × Expr)}
+    (h2 : ∀ q ∈ fs2, ValidChildElem Δ D ST q.2) :
+    ∀ {fs1 : List (String × Expr)} {pairs : List (Expr × Expr)},
+      (∀ q ∈ fs1, ValidChildElem Δ D ST q.2) →
+      alignRecordChildPairs fs2 fs1 = some pairs →
+      ∀ p ∈ pairs, ValidChildElem Δ D ST p.1 ∧ ValidChildElem Δ D ST p.2
+  | [], _, _, h, _, hm => by simp [alignRecordChildPairs] at h; subst h; cases hm
+  | (k, a) :: rest, _, h1, h, p, hm => by
+    simp only [alignRecordChildPairs] at h
+    cases hlk : lookupExprField fs2 k with
+    | none => simp [hlk] at h
+    | some b =>
+      cases htail : alignRecordChildPairs fs2 rest with
+      | none => simp [hlk, htail] at h
+      | some tail =>
+        simp [hlk, htail] at h; subst h
+        cases List.mem_cons.mp hm with
+        | inl heq =>
+          subst heq
+          exact ⟨h1 (k, a) List.mem_cons_self, h2 (k, b) (lookupExprField_mem hlk)⟩
+        | inr hmr =>
+          exact alignRecordChildPairs_valid h2
+            (fun q hq => h1 q (List.mem_cons_of_mem _ hq)) htail p hmr
+
+private theorem flattenTableChildPairs_valid {Δ : Adts} {D : Defs} {ST : StoreTy} :
+    ∀ {rows1 rows2 : List (List Expr)} {pairs : List (Expr × Expr)},
+      (∀ r ∈ rows1, ∀ e ∈ r, ValidChildElem Δ D ST e) →
+      (∀ r ∈ rows2, ∀ e ∈ r, ValidChildElem Δ D ST e) →
+      flattenTableChildPairs rows1 rows2 = some pairs →
+      ∀ p ∈ pairs, ValidChildElem Δ D ST p.1 ∧ ValidChildElem Δ D ST p.2
+  | [], [], _, _, _, h, _, hm => by simp [flattenTableChildPairs] at h; subst h; cases hm
+  | [], _ :: _, _, _, _, h, _, _ => by simp [flattenTableChildPairs] at h
+  | _ :: _, [], _, _, _, h, _, _ => by simp [flattenTableChildPairs] at h
+  | r1 :: rs1, r2 :: rs2, _, h1, h2, h, p, hm => by
+    simp only [flattenTableChildPairs] at h
+    split at h
+    · cases h
+    · cases htail : flattenTableChildPairs rs1 rs2 with
+      | none => simp [htail] at h
+      | some tail =>
+        simp [htail] at h; subst h
+        cases List.mem_append.mp hm with
+        | inl hz =>
+          exact zip_validChildPairs (h1 r1 List.mem_cons_self) (h2 r2 List.mem_cons_self) p hz
+        | inr ht =>
+          exact flattenTableChildPairs_valid
+            (fun r hr => h1 r (List.mem_cons_of_mem _ hr))
+            (fun r hr => h2 r (List.mem_cons_of_mem _ hr)) htail p ht
+
+private theorem sanitizeChildPairs_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
+    (pairs : List (Expr × Expr))
+    (hall : ∀ p ∈ pairs, ValidChildElem Δ D ST p.1 ∧ ValidChildElem Δ D ST p.2) :
+    (∀ v ∈ (sanitizeChildPairs pairs).2.1, isVal v = true) ∧
+    (∀ v ∈ (sanitizeChildPairs pairs).2.2, isVal v = true) ∧
+    HasTypeArgs Δ D ST 0 [] [] [] (sanitizeChildPairs pairs).2.1
+      (List.replicate (sanitizeChildPairs pairs).2.1.length .top) ∧
+    HasTypeArgs Δ D ST 0 [] [] [] (sanitizeChildPairs pairs).2.2
+      (List.replicate (sanitizeChildPairs pairs).2.2.length .top) := by
+  induction pairs with
+  | nil =>
+    exact ⟨fun _ h => (by cases h), fun _ h => (by cases h), HasTypeArgs.nil, HasTypeArgs.nil⟩
+  | cons hd rest ih0 =>
+    rcases hd with ⟨a, b⟩
+    obtain ⟨ha, hb⟩ := hall (a, b) List.mem_cons_self
+    have ih := ih0 (fun p hp => hall p (List.mem_cons_of_mem _ hp))
+    rcases hs : sanitizeChildPairs rest with ⟨unkR, lsR, rsR⟩
+    rw [hs] at ih
+    obtain ⟨hvL, hvR, htL, htR⟩ := ih
+    simp only [sanitizeChildPairs, hs]
+    by_cases hc1 : (isFuncVal a && isFuncVal b) = true
+    · simp [hc1]; exact ⟨hvL, hvR, htL, htR⟩
+    · simp only [hc1, Bool.false_eq_true, ↓reduceIte]
+      by_cases hc2 : (isMethVal a && isMethVal b) = true
+      · simp [hc2]; exact ⟨hvL, hvR, htL, htR⟩
+      · simp only [hc2, Bool.false_eq_true, ↓reduceIte]
+        by_cases hc3 : (isFuncVal a || isFuncVal b || isMethVal a || isMethVal b) = true
+        · simp only [hc3, ↓reduceIte]
+          have hn0 : HasType Δ D ST 0 [] [] [] (.lit (.num (mkExact 0 1))) .top :=
+            .t_subsumption .t_lit_num rfl (.sep_top rfl rfl)
+          have hn1 : HasType Δ D ST 0 [] [] [] (.lit (.num (mkExact 1 1))) .top :=
+            .t_subsumption .t_lit_num rfl (.sep_top rfl rfl)
+          refine ⟨?_, ?_, .cons hn0 htL, .cons hn1 htR⟩
+          · intro v hv; cases List.mem_cons.mp hv with | inl h => subst h; rfl | inr h => exact hvL v h
+          · intro v hv; cases List.mem_cons.mp hv with | inl h => subst h; rfl | inr h => exact hvR v h
+        · simp only [hc3, Bool.false_eq_true, ↓reduceIte]
+          have hna : (isFuncVal a || isMethVal a) = false := by
+            cases hfa : isFuncVal a <;> cases hma : isMethVal a <;> simp [hfa, hma] at hc3 ⊢
+          have hnb : (isFuncVal b || isMethVal b) = false := by
+            cases hfb : isFuncVal b <;> cases hmb : isMethVal b <;> simp [hfb, hmb] at hc3 ⊢
+          refine ⟨?_, ?_, .cons (ha.2 hna) htL, .cons (hb.2 hnb) htR⟩
+          · intro v hv; cases List.mem_cons.mp hv with | inl h => subst h; exact ha.1 | inr h => exact hvL v h
+          · intro v hv; cases List.mem_cons.mp hv with | inl h => subst h; exact hb.1 | inr h => exact hvR v h
+
+private theorem instantiateVariantFields_nil_eq (vd : VariantDecl) {ts : List Ty}
+    (heq : vd.fields.map Prod.snd = ts) :
+    instantiateVariantFields vd [] = ts.map (substTyList []) := by
+  unfold instantiateVariantFields
+  rw [← heq, List.map_map]
+  rfl
+
+private theorem unpack_isEqStepAdt {Δ : Adts} {sId rId mId : Nat}
+    (h : isEqStepAdt Δ sId rId mId = true) :
+    ∃ rAdt rv0 rv1 rv2 sAdt sv0 sv1 sv2,
+      Δ[rId]? = some rAdt ∧
+      rAdt.variances = [] ∧
+      rAdt.variants[0]? = some rv0 ∧ instantiateVariantFields rv0 [] = [] ∧
+      rAdt.variants[1]? = some rv1 ∧ instantiateVariantFields rv1 [] = [.str, .top, .top] ∧
+      rAdt.variants[2]? = some rv2 ∧ instantiateVariantFields rv2 [] = [.str, .top, .top] ∧
+      Δ[sId]? = some sAdt ∧
+      sAdt.variances = [] ∧
+      sAdt.variants[0]? = some sv0 ∧ instantiateVariantFields sv0 [] = [.data rId []] ∧
+      sAdt.variants[1]? = some sv1 ∧
+        instantiateVariantFields sv1 [] = [.num, .num, .num, .str, .rawArray .top, .rawArray .top] ∧
+      sAdt.variants[2]? = some sv2 ∧
+        instantiateVariantFields sv2 [] =
+          [.num, .num, .arrow [.arrow [.top, .top] (.data rId []), .data mId []] (.data rId [])] := by
+  simp only [isEqStepAdt, isEqResAdt, Bool.and_eq_true] at h
+  rcases h with ⟨⟨hr, _⟩, hs⟩
+  cases hgetR : Δ[rId]? with
+  | none => simp [hgetR] at hr
+  | some rAdt =>
+    simp only [hgetR, List.isEmpty_iff, Bool.and_eq_true] at hr
+    rcases hr with ⟨⟨hrVar, _⟩, hrVs⟩
+    cases hvsR : rAdt.variants with
+    | nil => simp [hvsR] at hrVs
+    | cons rv0 rrest0 =>
+      cases rrest0 with
+      | nil => simp [hvsR] at hrVs
+      | cons rv1 rrest1 =>
+        cases rrest1 with
+        | nil => simp [hvsR] at hrVs
+        | cons rv2 rrest2 =>
+          cases rrest2 with
+          | cons _ _ => simp [hvsR] at hrVs
+          | nil =>
+            simp only [hvsR, List.isEmpty_iff, Bool.and_eq_true] at hrVs
+            cases hgetS : Δ[sId]? with
+            | none => simp [hgetS] at hs
+            | some sAdt =>
+              simp only [hgetS, List.isEmpty_iff, Bool.and_eq_true] at hs
+              rcases hs with ⟨⟨hsVar, _⟩, hsVs⟩
+              cases hvsS : sAdt.variants with
+              | nil => simp [hvsS] at hsVs
+              | cons sv0 srest0 =>
+                cases srest0 with
+                | nil => simp [hvsS] at hsVs
+                | cons sv1 srest1 =>
+                  cases srest1 with
+                  | nil => simp [hvsS] at hsVs
+                  | cons sv2 srest2 =>
+                    cases srest2 with
+                    | cons _ _ => simp [hvsS] at hsVs
+                    | nil =>
+                      simp only [hvsS, Bool.and_eq_true] at hsVs
+                      rcases hrVs with ⟨⟨⟨⟨⟨_, hrv0_nil⟩, _⟩, hrv1_ty⟩, _⟩, hrv2_ty⟩
+                      rcases hsVs with ⟨⟨⟨⟨⟨_, hsv0_ty⟩, _⟩, hsv1_ty⟩, _⟩, hsv2_ty⟩
+                      have hrv0 : instantiateVariantFields rv0 [] = [] := by
+                        simp [instantiateVariantFields, hrv0_nil]
+                      have hrv1 : instantiateVariantFields rv1 [] = [.str, .top, .top] :=
+                        instantiateVariantFields_nil_eq rv1 (tyEqList_sound hrv1_ty)
+                      have hrv2 : instantiateVariantFields rv2 [] = [.str, .top, .top] :=
+                        instantiateVariantFields_nil_eq rv2 (tyEqList_sound hrv2_ty)
+                      have hsv0 : instantiateVariantFields sv0 [] = [.data rId []] :=
+                        instantiateVariantFields_nil_eq sv0 (tyEqList_sound hsv0_ty)
+                      have hsv1 : instantiateVariantFields sv1 [] = [.num, .num, .num, .str, .rawArray .top, .rawArray .top] :=
+                        instantiateVariantFields_nil_eq sv1 (tyEqList_sound hsv1_ty)
+                      have hsv2 : instantiateVariantFields sv2 [] =
+                          [.num, .num, .arrow [.arrow [.top, .top] (.data rId []), .data mId []] (.data rId [])] :=
+                        instantiateVariantFields_nil_eq sv2 (tyEqList_sound hsv2_ty)
+                      exact ⟨rAdt, rv0, rv1, rv2, sAdt, sv0, sv1, sv2,
+                        rfl, hrVar, by simp [hvsR], hrv0, by simp [hvsR], hrv1, by simp [hvsR], hrv2,
+                        rfl, hsVar, by simp [hvsS], hsv0, by simp [hvsS], hsv1, by simp [hvsS], hsv2⟩
+
+set_option maxHeartbeats 1600000 in
+private theorem evalEqStep_ok_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store}
+    {alloc alloc' sId rId mId : Nat} {args : List Expr} {v' : Expr}
+    (hwfAdts : WfAdts Δ)
+    (hwfDefs : WfDefsAt Δ D ST)
+    (hwfHooks : WfHooksAt Δ D)
+    (hwt : WellTypedStore Δ D ST σ)
+    (hstepAdt : isEqStepAdt Δ sId rId mId = true)
+    (hvs : ∀ v ∈ args, isVal v = true)
+    (hargs : HasTypeArgs Δ D ST 0 [] [] [] args [.top, .top, .bool, .num, .num])
+    (hev : evalEqStep Δ D σ alloc sId rId mId args = some (σ', alloc', .ok v')) :
+    ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σ' ∧
+      HasType Δ D ST' 0 [] [] [] v' (.data sId []) := by
+  obtain ⟨rAdt, rv0, rv1, rv2, sAdt, sv0, sv1, sv2,
+    hgetR, hrVar, hrv0_get, hrv0_f, hrv1_get, hrv1_f, hrv2_get, hrv2_f,
+    hgetS, hsVar, hsv0_get, hsv0_f, hsv1_get, hsv1_f, hsv2_get, hsv2_f⟩ := unpack_isEqStepAdt hstepAdt
+  obtain ⟨v1, v2, v3, v4, v5, rfl, ht1, ht2, ht3, ht4, ht5⟩ := unpack_hasTypeArgs5 hargs
+  obtain ⟨isNow, rfl⟩ := canonical_bool (hvs v3 (by simp)) ht3
+  obtain ⟨nkVal, rfl⟩ := canonical_num (hvs v4 (by simp)) ht4
+  obtain ⟨tolVal, rfl⟩ := canonical_num (hvs v5 (by simp)) ht5
+  unfold evalEqStep at hev
+  cases hcore : evalEqStepCore Δ D σ alloc sId rId mId
+      [v1, v2, .lit (.bool isNow), .lit (.num nkVal), .lit (.num tolVal)] with
+  | none => rw [hcore] at hev; cases hev
+  | some coreRes =>
+    rw [hcore] at hev
+    cases coreRes with
+    | error _ => cases hev
+    | ok triple =>
+      rcases triple with ⟨σ1, a1, outE⟩
+      cases hev
+      dsimp only [evalEqStepCore] at hcore
+      cases hval12 : !(isVal v1 && isVal v2) with
+      | true => rw [hval12] at hcore; simp at hcore
+      | false =>
+                              rw [hval12, ite_eq_right Bool.false_ne_true] at hcore
+                              simp only [Bool.not_eq_false', Bool.and_eq_true] at hval12
+                              obtain ⟨hv1, hv2⟩ := hval12
+                              have hmkDoneEq : ∀ {σx ax vx},
+                                  (Except.ok (σ, alloc + 1, Expr.adtCtor sId 0 [] (some alloc)
+                                    [Expr.adtCtor rId 0 [] (some 0) []]) : Except DynErr (Store × Nat × Expr)) =
+                                    .ok (σx, ax, vx) →
+                                  ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σx ∧
+                                    HasType Δ D ST' 0 [] [] [] vx (.data sId []) := by
+                                intro σx ax vx hq
+                                cases hq
+                                have hr0 : HasType Δ D ST 0 [] [] [] (.adtCtor rId 0 [] (some 0) []) (.data rId []) := by
+                                  have h0 := HasType.t_adtCtor (Δ := Δ) (D := D) (ST := ST) (tvars := 0) (ΓK := []) (ΓR := []) (Γ := [])
+                                    (tyArgs := []) (alloc := some 0) (args := [])
+                                    hgetR hrv0_get (by simp [hrVar]) rfl rfl rfl (by rw [hrv0_f]; exact .nil)
+                                  simpa [hrVar] using h0
+                                have hs0 : HasType Δ D ST 0 [] [] []
+                                    (.adtCtor sId 0 [] (some alloc) [.adtCtor rId 0 [] (some 0) []]) (.data sId []) := by
+                                  have h0 := HasType.t_adtCtor (Δ := Δ) (D := D) (ST := ST) (tvars := 0) (ΓK := []) (ΓR := []) (Γ := [])
+                                    (tyArgs := []) (alloc := some alloc)
+                                    hgetS hsv0_get (by simp [hsVar]) rfl rfl rfl (by rw [hsv0_f]; exact .cons hr0 .nil)
+                                  simpa [hsVar] using h0
+                                exact ⟨ST, storeTyExt_refl ST, hwt, hs0⟩
+                              have hmkDoneNE : ∀ (rsn : String) {σx ax vx},
+                                  (Except.ok (σ, alloc + 2, Expr.adtCtor sId 0 [] (some (alloc + 1))
+                                    [Expr.adtCtor rId 1 [] (some alloc) [.lit (.str rsn), v1, v2]]) :
+                                      Except DynErr (Store × Nat × Expr)) = .ok (σx, ax, vx) →
+                                  ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σx ∧
+                                    HasType Δ D ST' 0 [] [] [] vx (.data sId []) := by
+                                intro rsn σx ax vx hq
+                                cases hq
+                                have hstr : HasType Δ D ST 0 [] [] [] (.lit (.str rsn)) .str :=
+                                  .t_subsumption .t_lit_str rfl .sep_sing_str
+                                have hr1 : HasType Δ D ST 0 [] [] []
+                                    (.adtCtor rId 1 [] (some alloc) [.lit (.str rsn), v1, v2]) (.data rId []) := by
+                                  have h0 := HasType.t_adtCtor (Δ := Δ) (D := D) (ST := ST) (tvars := 0) (ΓK := []) (ΓR := []) (Γ := [])
+                                    (tyArgs := []) (alloc := some alloc)
+                                    hgetR hrv1_get (by simp [hrVar]) rfl rfl rfl
+                                    (by rw [hrv1_f]; exact .cons hstr (.cons ht1 (.cons ht2 .nil)))
+                                  simpa [hrVar] using h0
+                                have hs0 : HasType Δ D ST 0 [] [] []
+                                    (.adtCtor sId 0 [] (some (alloc + 1))
+                                      [.adtCtor rId 1 [] (some alloc) [.lit (.str rsn), v1, v2]]) (.data sId []) := by
+                                  have h0 := HasType.t_adtCtor (Δ := Δ) (D := D) (ST := ST) (tvars := 0) (ΓK := []) (ΓR := []) (Γ := [])
+                                    (tyArgs := []) (alloc := some (alloc + 1))
+                                    hgetS hsv0_get (by simp [hsVar]) rfl rfl rfl (by rw [hsv0_f]; exact .cons hr1 .nil)
+                                  simpa [hsVar] using h0
+                                exact ⟨ST, storeTyExt_refl ST, hwt, hs0⟩
+                              have hmkDoneUnk : ∀ (rsn : String) {σx ax vx},
+                                  (Except.ok (σ, alloc + 2, Expr.adtCtor sId 0 [] (some (alloc + 1))
+                                    [Expr.adtCtor rId 2 [] (some alloc) [.lit (.str rsn), v1, v2]]) :
+                                      Except DynErr (Store × Nat × Expr)) = .ok (σx, ax, vx) →
+                                  ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σx ∧
+                                    HasType Δ D ST' 0 [] [] [] vx (.data sId []) := by
+                                intro rsn σx ax vx hq
+                                cases hq
+                                have hstr : HasType Δ D ST 0 [] [] [] (.lit (.str rsn)) .str :=
+                                  .t_subsumption .t_lit_str rfl .sep_sing_str
+                                have hr2 : HasType Δ D ST 0 [] [] []
+                                    (.adtCtor rId 2 [] (some alloc) [.lit (.str rsn), v1, v2]) (.data rId []) := by
+                                  have h0 := HasType.t_adtCtor (Δ := Δ) (D := D) (ST := ST) (tvars := 0) (ΓK := []) (ΓR := []) (Γ := [])
+                                    (tyArgs := []) (alloc := some alloc)
+                                    hgetR hrv2_get (by simp [hrVar]) rfl rfl rfl
+                                    (by rw [hrv2_f]; exact .cons hstr (.cons ht1 (.cons ht2 .nil)))
+                                  simpa [hrVar] using h0
+                                have hs0 : HasType Δ D ST 0 [] [] []
+                                    (.adtCtor sId 0 [] (some (alloc + 1))
+                                      [.adtCtor rId 2 [] (some alloc) [.lit (.str rsn), v1, v2]]) (.data sId []) := by
+                                  have h0 := HasType.t_adtCtor (Δ := Δ) (D := D) (ST := ST) (tvars := 0) (ΓK := []) (ΓR := []) (Γ := [])
+                                    (tyArgs := []) (alloc := some (alloc + 1))
+                                    hgetS hsv0_get (by simp [hsVar]) rfl rfl rfl (by rw [hsv0_f]; exact .cons hr2 .nil)
+                                  simpa [hsVar] using h0
+                                exact ⟨ST, storeTyExt_refl ST, hwt, hs0⟩
+                              have hmkChildren : ∀ (ck id1 id2 : Int) (pairs : List (Expr × Expr)) {σx ax vx},
+                                  (∀ p ∈ pairs, ValidChildElem Δ D ST p.1 ∧ ValidChildElem Δ D ST p.2) →
+                                  (let (postUnk, lefts, rights) := sanitizeChildPairs pairs
+                                   (Except.ok (σ ++ [StoreCell.arrCell .top lefts, StoreCell.arrCell .top rights], alloc + 1,
+                                     Expr.adtCtor sId 1 [] (some alloc)
+                                       [ .lit (.num (mkExact ck 1))
+                                       , .lit (.num (mkExact id1 1))
+                                       , .lit (.num (mkExact id2 1))
+                                       , .lit (.str postUnk)
+                                       , .arrVal σ.length
+                                       , .arrVal (σ.length + 1) ]) : Except DynErr (Store × Nat × Expr))) =
+                                    .ok (σx, ax, vx) →
+                                  ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σx ∧
+                                    HasType Δ D ST' 0 [] [] [] vx (.data sId []) := by
+                                intro ck id1 id2 pairs σx ax vx hvalid hq
+                                have hsan := sanitizeChildPairs_typed pairs hvalid
+                                rcases hsP : sanitizeChildPairs pairs with ⟨postUnk, lefts, rights⟩
+                                rw [hsP] at hsan hq
+                                dsimp only at hsan hq
+                                obtain ⟨hvL, hvR, htL, htR⟩ := hsan
+                                cases hq
+                                let ST1 := ST ++ [CellTy.arrTy .top]
+                                let ST2 := ST1 ++ [CellTy.arrTy .top]
+                                have hExt1 : StoreTyExt ST ST1 := storeTyExt_append ST [CellTy.arrTy .top]
+                                have hExt2 : StoreTyExt ST1 ST2 := storeTyExt_append ST1 [CellTy.arrTy .top]
+                                have hExt : StoreTyExt ST ST2 := storeTyExt_trans hExt1 hExt2
+                                have hwt1 : WellTypedStore Δ D ST1 (σ ++ [.arrCell .top lefts]) :=
+                                  wellTypedStore_append hwt (.wt_arr rfl rfl rfl hvL (hasTypeArgs_storeExt hExt1 htL))
+                                have hwt2_assoc : WellTypedStore Δ D ST2
+                                    ((σ ++ [.arrCell .top lefts]) ++ [.arrCell .top rights]) :=
+                                  wellTypedStore_append hwt1 (.wt_arr rfl rfl rfl hvR (hasTypeArgs_storeExt hExt htR))
+                                rw [List.append_assoc] at hwt2_assoc
+                                have hlocL1 : ST1[σ.length]? = some (.arrTy .top) := by
+                                  rw [← hwt.1]; exact getElem?_append_singleton_self ST (.arrTy .top)
+                                have hlocL2 : ST2[σ.length]? = some (.arrTy .top) := hExt2 _ _ hlocL1
+                                have hlocR2 : ST2[σ.length + 1]? = some (.arrTy .top) := by
+                                  have hlen1 : (σ ++ [StoreCell.arrCell .top lefts]).length = σ.length + 1 := by simp
+                                  rw [← hlen1, ← hwt1.1]
+                                  exact getElem?_append_singleton_self ST1 (.arrTy .top)
+                                have hstr : HasType Δ D ST2 0 [] [] [] (.lit (.str postUnk)) .str :=
+                                  .t_subsumption .t_lit_str rfl .sep_sing_str
+                                have hck : HasType Δ D ST2 0 [] [] [] (.lit (.num (mkExact ck 1))) .num := .t_lit_num
+                                have hid1T : HasType Δ D ST2 0 [] [] [] (.lit (.num (mkExact id1 1))) .num := .t_lit_num
+                                have hid2T : HasType Δ D ST2 0 [] [] [] (.lit (.num (mkExact id2 1))) .num := .t_lit_num
+                                have hs1 : HasType Δ D ST2 0 [] [] []
+                                    (.adtCtor sId 1 [] (some alloc)
+                                      [ .lit (.num (mkExact ck 1))
+                                      , .lit (.num (mkExact id1 1))
+                                      , .lit (.num (mkExact id2 1))
+                                      , .lit (.str postUnk)
+                                      , .arrVal σ.length
+                                      , .arrVal (σ.length + 1) ]) (.data sId []) := by
+                                  have h0 := HasType.t_adtCtor (Δ := Δ) (D := D) (ST := ST2)
+                                    (tvars := 0) (ΓK := []) (ΓR := []) (Γ := []) (tyArgs := []) (alloc := some alloc)
+                                    hgetS hsv1_get (by simp [hsVar]) rfl rfl rfl
+                                    (by rw [hsv1_f]
+                                        exact .cons hck (.cons hid1T (.cons hid2T
+                                          (.cons hstr (.cons (.t_arrVal hlocL2 rfl rfl rfl)
+                                            (.cons (.t_arrVal hlocR2 rfl rfl rfl) .nil))))))
+                                  simpa [hsVar] using h0
+                                exact ⟨ST2, hExt, hwt2_assoc, hs1⟩
+                              obtain ⟨hvp1, U1, htu1⟩ := peelValToClosed_typed hwfAdts hv1 ht1
+                              obtain ⟨hvp2, U2, htu2⟩ := peelValToClosed_typed hwfAdts hv2 ht2
+                              cases hnk : exactInt? nkVal with
+                              | none => rw [hnk] at hcore; cases hcore
+                              | some nk =>
+                                rw [hnk] at hcore
+                                dsimp only at hcore
+                                cases hnk1 : (nk < 0 || nk > 3) with
+                                | true => rw [hnk1, ite_eq_left rfl] at hcore; cases hcore
+                                | false =>
+                                  rw [hnk1, ite_eq_right Bool.false_ne_true] at hcore
+                                  cases hnk2 : (nk != 0 && numIsNeg tolVal) with
+                                  | true => rw [hnk2, ite_eq_left rfl] at hcore; cases hcore
+                                  | false =>
+                                    rw [hnk2, ite_eq_right Bool.false_ne_true] at hcore
+                                    cases hfn12 : (isFuncVal (peelValToClosed v1) && isFuncVal (peelValToClosed v2)) with
+                                    | true =>
+                                      rw [hfn12, ite_eq_left rfl] at hcore
+                                      exact hmkDoneUnk _ (Option.some.inj hcore)
+                                    | false =>
+                                      rw [hfn12, ite_eq_right Bool.false_ne_true] at hcore
+                                      cases hmt12 : (isMethVal (peelValToClosed v1) && isMethVal (peelValToClosed v2)) with
+                                      | true =>
+                                        rw [hmt12, ite_eq_left rfl] at hcore
+                                        exact hmkDoneUnk _ (Option.some.inj hcore)
+                                      | false =>
+                                        rw [hmt12, ite_eq_right Bool.false_ne_true] at hcore
+                                        generalize hu1_eq : peelValToClosed v1 = u1 at hcore hvp1 htu1
+                                        generalize hu2_eq : peelValToClosed v2 = u2 at hcore hvp2 htu2
+                                        cases u1 <;> first
+                                          | exact hmkDoneNE "" (Option.some.inj hcore)
+                                          | (cases u2 <;>
+                                              try ((try cases ‹Lit›) <;> (try cases ‹Lit›) <;> (try cases ‹Option Nat›) <;> (try cases ‹Option Nat›) <;> exact hmkDoneNE "" (Option.some.inj hcore)))
+                                        case lit.lit la lb =>
+                                          cases la <;> cases lb <;>
+                                            try (exact hmkDoneNE "" (Option.some.inj hcore))
+                                          case num.num n1 n2 =>
+                                            dsimp only at hcore
+                                            cases hleaf : eqStepNumLeaf nk tolVal n1 n2 with
+                                            | error _ => rw [hleaf] at hcore; cases hcore
+                                            | ok ansP =>
+                                              rw [hleaf] at hcore
+                                              rcases ansP with ⟨ans, rsn⟩
+                                              cases ans with
+                                              | eqTrue => exact hmkDoneEq (Option.some.inj hcore)
+                                              | eqFalse => exact hmkDoneNE rsn (Option.some.inj hcore)
+                                              | eqUnknown => exact hmkDoneUnk rsn (Option.some.inj hcore)
+                                          case str.str s1 s2 =>
+                                            dsimp only at hcore
+                                            cases hs : (s1 == s2) with
+                                            | true =>
+                                              rw [hs, ite_eq_left rfl] at hcore
+                                              exact hmkDoneEq (Option.some.inj hcore)
+                                            | false =>
+                                              rw [hs, ite_eq_right Bool.false_ne_true] at hcore
+                                              exact hmkDoneNE "" (Option.some.inj hcore)
+                                          case bool.bool b1 b2 =>
+                                            dsimp only at hcore
+                                            cases hb : (b1 == b2) with
+                                            | true =>
+                                              rw [hb, ite_eq_left rfl] at hcore
+                                              exact hmkDoneEq (Option.some.inj hcore)
+                                            | false =>
+                                              rw [hb, ite_eq_right Bool.false_ne_true] at hcore
+                                              exact hmkDoneNE "" (Option.some.inj hcore)
+                                          case nothing.nothing =>
+                                            exact hmkDoneEq (Option.some.inj hcore)
+                                        case refVal.refVal l1 l2 =>
+                                          dsimp only at hcore
+                                          cases hnow : (!isNow) with
+                                          | true =>
+                                            rw [hnow, ite_eq_left rfl] at hcore
+                                            cases hl : (l1 == l2) with
+                                            | true =>
+                                              rw [hl, ite_eq_left rfl] at hcore
+                                              exact hmkDoneEq (Option.some.inj hcore)
+                                            | false =>
+                                              rw [hl, ite_eq_right Bool.false_ne_true] at hcore
+                                              exact hmkDoneNE "" (Option.some.inj hcore)
+                                          | false =>
+                                            rw [hnow, ite_eq_right Bool.false_ne_true] at hcore
+                                            cases hl : (l1 == l2) with
+                                            | true =>
+                                              rw [hl, ite_eq_left rfl] at hcore
+                                              exact hmkDoneEq (Option.some.inj hcore)
+                                            | false =>
+                                              rw [hl, ite_eq_right Bool.false_ne_true] at hcore
+                                              cases hc1 : σ[l1]? with
+                                              | none =>
+                                                rw [hc1] at hcore
+                                                cases hc2 : σ[l2]? with
+                                                | none => rw [hc2] at hcore; exact hmkDoneNE "" (Option.some.inj hcore)
+                                                | some cell2 =>
+                                                  rw [hc2] at hcore
+                                                  cases cell2 with
+                                                  | arrCell _ _ => exact hmkDoneNE "" (Option.some.inj hcore)
+                                                  | refCell _ o2 =>
+                                                    cases o2 with
+                                                    | none => cases hcore
+                                                    | some _ => exact hmkDoneNE "" (Option.some.inj hcore)
+                                              | some cell1 =>
+                                                rw [hc1] at hcore
+                                                cases cell1 with
+                                                | arrCell _ _ =>
+                                                  cases hc2 : σ[l2]? with
+                                                  | none => rw [hc2] at hcore; exact hmkDoneNE "" (Option.some.inj hcore)
+                                                  | some cell2 =>
+                                                    rw [hc2] at hcore
+                                                    cases cell2 with
+                                                    | arrCell _ _ => exact hmkDoneNE "" (Option.some.inj hcore)
+                                                    | refCell _ o2 =>
+                                                      cases o2 with
+                                                      | none => cases hcore
+                                                      | some _ => exact hmkDoneNE "" (Option.some.inj hcore)
+                                                | refCell _ o1 =>
+                                                  cases o1 with
+                                                  | none => cases hcore
+                                                  | some a1 =>
+                                                    cases hc2 : σ[l2]? with
+                                                    | none => rw [hc2] at hcore; exact hmkDoneNE "" (Option.some.inj hcore)
+                                                    | some cell2 =>
+                                                      rw [hc2] at hcore
+                                                      cases cell2 with
+                                                      | arrCell _ _ => exact hmkDoneNE "" (Option.some.inj hcore)
+                                                      | refCell _ o2 =>
+                                                        cases o2 with
+                                                        | none => cases hcore
+                                                        | some a2 =>
+                                                          cases val_typing_inv rfl htu1 with
+                                                          | cvi_refVal hST1 _ _ _ _ =>
+                                                            cases val_typing_inv rfl htu2 with
+                                                            | cvi_refVal hST2 _ _ _ _ =>
+                                                              obtain ⟨_, hσ1, hwtc1⟩ := hwt.2 l1 _ hST1
+                                                              obtain ⟨_, hσ2, hwtc2⟩ := hwt.2 l2 _ hST2
+                                                              rw [hc1] at hσ1; cases hσ1
+                                                              rw [hc2] at hσ2; cases hσ2
+                                                              cases hwtc1 with
+                                                              | wt_ref_some _ _ _ hva1 hta1 =>
+                                                                cases hwtc2 with
+                                                                | wt_ref_some _ _ _ hva2 hta2 =>
+                                                                  refine hmkChildren _ _ _ [(a1, a2)] ?_ (Option.some.inj hcore)
+                                                                  intro p hp
+                                                                  simp at hp; subst hp
+                                                                  exact ⟨validChildElem_of_typed hva1 hta1,
+                                                                    validChildElem_of_typed hva2 hta2⟩
+                                        case arrVal.arrVal l1 l2 =>
+                                          dsimp only at hcore
+                                          cases hnow : (!isNow) with
+                                          | true =>
+                                            rw [hnow, ite_eq_left rfl] at hcore
+                                            cases hl : (l1 == l2) with
+                                            | true =>
+                                              rw [hl, ite_eq_left rfl] at hcore
+                                              exact hmkDoneEq (Option.some.inj hcore)
+                                            | false =>
+                                              rw [hl, ite_eq_right Bool.false_ne_true] at hcore
+                                              exact hmkDoneNE "" (Option.some.inj hcore)
+                                          | false =>
+                                            rw [hnow, ite_eq_right Bool.false_ne_true] at hcore
+                                            cases hl : (l1 == l2) with
+                                            | true =>
+                                              rw [hl, ite_eq_left rfl] at hcore
+                                              exact hmkDoneEq (Option.some.inj hcore)
+                                            | false =>
+                                              rw [hl, ite_eq_right Bool.false_ne_true] at hcore
+                                              cases hc1 : σ[l1]? with
+                                              | none => rw [hc1] at hcore; exact hmkDoneNE "" (Option.some.inj hcore)
+                                              | some cell1 =>
+                                                rw [hc1] at hcore
+                                                cases cell1 with
+                                                | refCell _ _ => exact hmkDoneNE "" (Option.some.inj hcore)
+                                                | arrCell _ es1 =>
+                                                  cases hc2 : σ[l2]? with
+                                                  | none => rw [hc2] at hcore; exact hmkDoneNE "" (Option.some.inj hcore)
+                                                  | some cell2 =>
+                                                    rw [hc2] at hcore
+                                                    cases cell2 with
+                                                    | refCell _ _ => exact hmkDoneNE "" (Option.some.inj hcore)
+                                                    | arrCell _ es2 =>
+                                                      dsimp only at hcore
+                                                      split at hcore
+                                                      · exact hmkDoneNE "" (Option.some.inj hcore)
+                                                      · cases val_typing_inv rfl htu1 with
+                                                        | cvi_arrVal hST1 _ _ _ _ =>
+                                                          cases val_typing_inv rfl htu2 with
+                                                          | cvi_arrVal hST2 _ _ _ _ =>
+                                                            obtain ⟨_, hσ1, hwtc1⟩ := hwt.2 l1 _ hST1
+                                                            obtain ⟨_, hσ2, hwtc2⟩ := hwt.2 l2 _ hST2
+                                                            rw [hc1] at hσ1; cases hσ1
+                                                            rw [hc2] at hσ2; cases hσ2
+                                                            cases hwtc1 with
+                                                            | wt_arr _ _ _ hvs1 hts1 =>
+                                                              cases hwtc2 with
+                                                              | wt_arr _ _ _ hvs2 hts2 =>
+                                                                refine hmkChildren _ _ _ (es1.zip es2) ?_ (Option.some.inj hcore)
+                                                                exact zip_validChildPairs
+                                                                  (hasTypeArgs_validChildElems (forall_to_isValList hvs1) hts1)
+                                                                  (hasTypeArgs_validChildElems (forall_to_isValList hvs2) hts2)
+                                        case tuple.tuple id1? es1 id2? es2 =>
+                                          cases id1? <;> cases id2? <;>
+                                            try (exact hmkDoneNE "" (Option.some.inj hcore))
+                                          case some.some id1 id2 =>
+                                              dsimp only at hcore
+                                              split at hcore
+                                              · exact hmkDoneEq (Option.some.inj hcore)
+                                              · split at hcore
+                                                · exact hmkDoneNE "" (Option.some.inj hcore)
+                                                · have hvu1 : isVal (.tuple (some id1) es1) = true := by
+                                                    simpa [isPolySafe] using hvp1
+                                                  have hvu2 : isVal (.tuple (some id2) es2) = true := by
+                                                    simpa [isPolySafe] using hvp2
+                                                  cases val_typing_inv hvu1 htu1 with
+                                                  | cvi_tuple hvl1 hts1 _ =>
+                                                    cases val_typing_inv hvu2 htu2 with
+                                                    | cvi_tuple hvl2 hts2 _ =>
+                                                      exact hmkChildren _ _ _ (es1.zip es2)
+                                                        (zip_validChildPairs
+                                                          (hasTypeArgs_validChildElems hvl1 hts1)
+                                                          (hasTypeArgs_validChildElems hvl2 hts2))
+                                                        (Option.some.inj hcore)
+                                        case record.record id1? fs1 id2? fs2 =>
+                                          cases id1? <;> cases id2? <;>
+                                            try (exact hmkDoneNE "" (Option.some.inj hcore))
+                                          case some.some id1 id2 =>
+                                              dsimp only at hcore
+                                              split at hcore
+                                              · exact hmkDoneEq (Option.some.inj hcore)
+                                              · split at hcore
+                                                · exact hmkDoneNE "" (Option.some.inj hcore)
+                                                · cases hal : alignRecordChildPairs fs2 fs1 with
+                                                  | none => rw [hal] at hcore; exact hmkDoneNE "" (Option.some.inj hcore)
+                                                  | some pairs =>
+                                                    rw [hal] at hcore
+                                                    have hvu1 : isVal (.record (some id1) fs1) = true := by
+                                                      simpa [isPolySafe] using hvp1
+                                                    have hvu2 : isVal (.record (some id2) fs2) = true := by
+                                                      simpa [isPolySafe] using hvp2
+                                                    cases val_typing_inv hvu1 htu1 with
+                                                    | cvi_record hvf1 hc1 _ _ =>
+                                                      cases val_typing_inv hvu2 htu2 with
+                                                      | cvi_record hvf2 hc2 _ _ =>
+                                                        exact hmkChildren _ _ _ pairs
+                                                          (alignRecordChildPairs_valid
+                                                            (recordFields_validChildElems hvf2 hc2.2.2.2.2)
+                                                            (recordFields_validChildElems hvf1 hc1.2.2.2.2) hal)
+                                                          (Option.some.inj hcore)
+                                        case rowLit.rowLit id1? fs1 id2? fs2 =>
+                                          cases id1? <;> cases id2? <;>
+                                            try (exact hmkDoneNE "" (Option.some.inj hcore))
+                                          case some.some id1 id2 =>
+                                              dsimp only at hcore
+                                              split at hcore
+                                              · exact hmkDoneEq (Option.some.inj hcore)
+                                              · split at hcore
+                                                · exact hmkDoneNE "" (Option.some.inj hcore)
+                                                · have hvu1 : isVal (.rowLit (some id1) fs1) = true := by
+                                                    simpa [isPolySafe] using hvp1
+                                                  have hvu2 : isVal (.rowLit (some id2) fs2) = true := by
+                                                    simpa [isPolySafe] using hvp2
+                                                  cases val_typing_inv hvu1 htu1 with
+                                                  | cvi_rowLit hvf1 _ _ hfs1 _ =>
+                                                    cases val_typing_inv hvu2 htu2 with
+                                                    | cvi_rowLit hvf2 _ _ hfs2 _ =>
+                                                      exact hmkChildren _ _ _ ((fs1.map Prod.snd).zip (fs2.map Prod.snd))
+                                                        (zip_validChildPairs
+                                                          (hasTypeFields_validChildElems hvf1 hfs1)
+                                                          (hasTypeFields_validChildElems hvf2 hfs2))
+                                                        (Option.some.inj hcore)
+                                        case tableLit.tableLit id1? cols1 ct1 rows1 id2? cols2 ct2 rows2 =>
+                                          cases id1? <;> cases id2? <;>
+                                            try (exact hmkDoneNE "" (Option.some.inj hcore))
+                                          case some.some id1 id2 =>
+                                              dsimp only at hcore
+                                              split at hcore
+                                              · exact hmkDoneEq (Option.some.inj hcore)
+                                              · split at hcore
+                                                · exact hmkDoneNE "" (Option.some.inj hcore)
+                                                · cases hfl : flattenTableChildPairs rows1 rows2 with
+                                                  | none => rw [hfl] at hcore; exact hmkDoneNE "" (Option.some.inj hcore)
+                                                  | some pairs =>
+                                                    rw [hfl] at hcore
+                                                    have hvu1 : isVal (.tableLit (some id1) cols1 ct1 rows1) = true := by
+                                                      simpa [isPolySafe] using hvp1
+                                                    have hvu2 : isVal (.tableLit (some id2) cols2 ct2 rows2) = true := by
+                                                      simpa [isPolySafe] using hvp2
+                                                    cases val_typing_inv hvu1 htu1 with
+                                                    | cvi_tableLit hvr1 _ _ _ _ _ hrs1 _ =>
+                                                      cases val_typing_inv hvu2 htu2 with
+                                                      | cvi_tableLit hvr2 _ _ _ _ _ hrs2 _ =>
+                                                        exact hmkChildren _ _ _ pairs
+                                                          (flattenTableChildPairs_valid
+                                                            (hasTypeRows_validChildElems hvr1 hrs1)
+                                                            (hasTypeRows_validChildElems hvr2 hrs2) hfl)
+                                                          (Option.some.inj hcore)
+                                        case adtCtor.adtCtor a1 c1 tyArgs1 id1? args1 a2 c2 tyArgs2 id2? args2 =>
+                                          cases id1? <;> cases id2? <;>
+                                            try (exact hmkDoneNE "" (Option.some.inj hcore))
+                                          case some.some id1 id2 =>
+                                              have hvu1 : isVal (.adtCtor a1 c1 tyArgs1 (some id1) args1) = true := by
+                                                cases args1 <;> simp [isVal, isValList, isPolySafe] at hvp1 ⊢ <;> exact hvp1
+                                              have hvu2 : isVal (.adtCtor a2 c2 tyArgs2 (some id2) args2) = true := by
+                                                cases args2 <;> simp [isVal, isValList, isPolySafe] at hvp2 ⊢ <;> exact hvp2
+                                              dsimp only at hcore
+                                              by_cases hneA : (a1 != a2) = true
+                                              · simp only [hneA, ↓reduceIte] at hcore
+                                                exact hmkDoneNE "" (Option.some.inj hcore)
+                                              · have heqA : a1 = a2 := by
+                                                  simp [bne_iff_ne] at hneA; exact hneA
+                                                subst a2
+                                                simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hcore
+                                                split at hcore
+                                                · exact hmkDoneEq (Option.some.inj hcore)
+                                                · cases val_typing_inv hvu1 htu1 with
+                                                  | @cvi_adtCtor _ _ _ _ _ adt1 _ _ hvl1 hadt1 hvar1 hlen1 hsep1 hf1 hnm1 hargs1 _ =>
+                                                    cases val_typing_inv hvu2 htu2 with
+                                                    | cvi_adtCtor hvl2 hadt2 hvar2 hlen2 hsep2 hf2 hnm2 hargs2 _ =>
+                                                      rw [hadt1] at hadt2; cases hadt2
+                                                      rw [hadt1] at hcore
+                                                      dsimp only at hcore
+                                                      have hchildFallback :
+                                                          (if (c1 != c2 || args1.length != args2.length) = true then
+                                                             some (Except.ok (σ, alloc + 2,
+                                                               Expr.adtCtor sId 0 [] (some (alloc + 1))
+                                                                 [Expr.adtCtor rId 1 [] (some alloc) [.lit (.str ""), v1, v2]]) :
+                                                               Except DynErr (Store × Nat × Expr))
+                                                           else
+                                                             some (let (postUnk, lefts, rights) := sanitizeChildPairs (args1.zip args2)
+                                                               (Except.ok (σ ++ [StoreCell.arrCell .top lefts, StoreCell.arrCell .top rights], alloc + 1,
+                                                                 Expr.adtCtor sId 1 [] (some alloc)
+                                                                   [ .lit (.num (mkExact 0 1))
+                                                                   , .lit (.num (mkExact 0 1))
+                                                                   , .lit (.num (mkExact 0 1))
+                                                                   , .lit (.str postUnk)
+                                                                   , .arrVal σ.length
+                                                                   , .arrVal (σ.length + 1) ]) :
+                                                                 Except DynErr (Store × Nat × Expr)))) =
+                                                            some (Except.ok (σ', alloc', v') : Except DynErr (Store × Nat × Expr)) →
+                                                          ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σ' ∧
+                                                            HasType Δ D ST' 0 [] [] [] v' (.data sId []) := by
+                                                        intro hfb
+                                                        split at hfb
+                                                        · exact hmkDoneNE "" (Option.some.inj hfb)
+                                                        · exact hmkChildren 0 0 0 (args1.zip args2)
+                                                            (zip_validChildPairs
+                                                              (hasTypeArgs_validChildElems hvl1 hargs1)
+                                                              (hasTypeArgs_validChildElems hvl2 hargs2))
+                                                            (Option.some.inj hfb)
+                                                      cases hhk : adt1.equalsHook with
+                                                      | none =>
+                                                        rw [hhk] at hcore
+                                                        dsimp only at hcore
+                                                        exact hchildFallback hcore
+                                                      | some hk =>
+                                                        rw [hhk] at hcore
+                                                        dsimp only at hcore
+                                                        by_cases hcond :
+                                                            (hk.eqResAdtId == rId && hk.eqModeAdtId == mId &&
+                                                             tyArgs1.length == adt1.variances.length &&
+                                                             tyArgs2.length == adt1.variances.length &&
+                                                             (D[hk.defIdx]?).isSome) = true
+                                                        · rw [hcond] at hcore
+                                                          simp only [↓reduceIte, Option.some.injEq, Except.ok.injEq, Prod.mk.injEq] at hcore
+                                                          rcases hcore with ⟨rfl, rfl, rfl⟩
+                                                          simp only [Bool.and_eq_true, beq_iff_eq, Option.isSome_iff_exists] at hcond
+                                                          rcases hcond with ⟨⟨⟨⟨hrEq, hmEq⟩, _⟩, _⟩, d, hd⟩
+                                                          subst hrEq; subst hmEq
+                                                          have hdProps := hwfDefs d (List.mem_of_getElem? hd)
+                                                          have htyD := hwfHooks a1 adt1 hk d hadt1 hhk hd
+                                                          have hgvar : HasType Δ D ST 0 [] [] [] (.gvar hk.defIdx)
+                                                              (expectedEqualsHookTy a1 adt1 hk.eqResAdtId hk.eqModeAdtId) := by
+                                                            rw [← htyD]
+                                                            exact .t_gvar hd hdProps.2.1 (wfTy_to_sepTy hdProps.2.2.1)
+                                                          have hfnInst := applyTyArgs_expectedEqualsHookTy
+                                                            hlen1 hlen2 hsep1 hsep2 hf1 hf2 hnm1 hnm2 hgvar
+                                                          let eqCbTy : Ty := .arrow [.top, .top] (.data hk.eqResAdtId [])
+                                                          let eqModeTy : Ty := .data hk.eqModeAdtId []
+                                                          have hrv2 : RenValid [] [eqCbTy, eqModeTy] (fun i => i + 2) :=
+                                                            fun _ _ hi => by simp at hi
+                                                          have hfnInstSh : HasType Δ D ST 0 [] [] [eqCbTy, eqModeTy]
+                                                              (applyTyArgs (.gvar hk.defIdx) (tyArgs1 ++ tyArgs2))
+                                                              (.arrow
+                                                                [ .data a1 (adt1.variances.zip tyArgs1)
+                                                                , .data a1 (adt1.variances.zip tyArgs2)
+                                                                , eqCbTy
+                                                                , eqModeTy ]
+                                                                (.data hk.eqResAdtId [])) := by
+                                                            have hren := typing_rename hfnInst hrv2
+                                                            rw [rename_applyTyArgs_gvar Δ (fun i => i + 2) (tyArgs1 ++ tyArgs2) rfl] at hren
+                                                            exact hren
+                                                          have hu1_exact := HasType.t_adtCtor (alloc := some id1)
+                                                            hadt1 hvar1 hlen1 hsep1 hf1 hnm1 hargs1
+                                                          have hu2_exact := HasType.t_adtCtor (alloc := some id2)
+                                                            hadt1 hvar2 hlen2 hsep2 hf2 hnm2 hargs2
+                                                          have hu1Sh := typing_rename hu1_exact hrv2
+                                                          have hu2Sh := typing_rename hu2_exact hrv2
+                                                          have hlam : HasType Δ D ST 0 [] [] []
+                                                              (.lam [eqCbTy, eqModeTy]
+                                                                (.app (applyTyArgs (.gvar hk.defIdx) (tyArgs1 ++ tyArgs2))
+                                                                  [ rename Δ (fun i => i + 2) (.adtCtor a1 c1 tyArgs1 (some id1) args1)
+                                                                  , rename Δ (fun i => i + 2) (.adtCtor a1 c2 tyArgs2 (some id2) args2)
+                                                                  , .bvar 0, .bvar 1 ]))
+                                                              (.arrow [eqCbTy, eqModeTy] (.data hk.eqResAdtId [])) :=
+                                                            .t_lam rfl rfl
+                                                              (.t_app hfnInstSh
+                                                                (.cons hu1Sh (.cons hu2Sh
+                                                                  (.cons (.t_bvar rfl) (.cons (.t_bvar rfl) .nil)))))
+                                                          refine ⟨ST, storeTyExt_refl ST, hwt, ?_⟩
+                                                          have hzipNil : Ty.data sId [] = Ty.data sId (sAdt.variances.zip []) := by
+                                                            simp [hsVar]
+                                                          rw [hzipNil]
+                                                          refine HasType.t_adtCtor hgetS hsv2_get (by simp [hsVar]) rfl rfl rfl ?_
+                                                          rw [hsv2_f]
+                                                          exact .cons .t_lit_num (.cons .t_lit_num (.cons hlam .nil))
+                                                        · rw [Bool.eq_false_iff.mpr hcond] at hcore
+                                                          simp only [Bool.false_eq_true, ↓reduceIte] at hcore
+                                                          exact hchildFallback hcore
+
 set_option maxHeartbeats 2000000 in
 theorem preservation_step_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {alloc alloc' : Nat} {e e' : Expr} {T : Ty}
-    (hwfAdts : WfAdts Δ) (hwfDefs : WfDefsAt Δ D ST)
+    (hwfAdts : WfAdts Δ) (hwfHooks : WfHooksAt Δ D) (hwfDefs : WfDefsAt Δ D ST)
     (hwt : WellTypedStore Δ D ST σ)
     (ht : HasType Δ D ST 0 [] [] [] e T)
     (hs : Step Δ D σ alloc e σ' alloc' (.step e')) :
@@ -13622,16 +15897,72 @@ theorem preservation_step_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Sto
           (typing_substList hwfAdts rfl (hasTypeArgs_append hvsTyped hrecTyped) (by simpa using hpolyBody))
           hfRet hret⟩
   case t_primApp =>
-    intro _ _ _ _ p args paramTys retTy hδ hargs ihArgs htv hgk hgr hg _ _ _ _ hs0
+    intro _ _ _ _ p args paramTys retTy hns hδ hargs ihArgs htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_prim_arg_step _ hsa =>
       obtain ⟨ST', hExt, hwt', hargs'⟩ := ihArgs rfl rfl rfl rfl rfl hsa
-      exact ⟨ST', hExt, hwt', .t_primApp hδ hargs'⟩
+      exact ⟨ST', hExt, hwt', .t_primApp hns hδ hargs'⟩
     | s_prim_ok hvs hok =>
       obtain ⟨res, hres, hvalid⟩ := δ_sound (σ := σ) p hδ hvs hargs
       rw [hok] at hres; cases hres
       exact ⟨ST, storeTyExt_refl ST, hwt, (hvalid _ rfl).2⟩
+  case t_structEq2 =>
+    intro _ _ _ _ p isNow e1 e2 t1 t2 heq2 hnoh hnm1 hnm2 he1 he2 ih1 ih2 htv hgk hgr hg _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases step_primApp_step_inv hs0 with ⟨vs, _, _, _, hes, rfl, hsa⟩ | ⟨hσEq, _, hvs, hok⟩
+    · rcases vs with _ | ⟨_, _ | ⟨_, _⟩⟩
+      · simp at hes; obtain ⟨rfl, rfl⟩ := hes
+        obtain ⟨ST', hExt, hwt', he1'⟩ := ih1 rfl rfl rfl rfl hsa
+        exact ⟨ST', hExt, hwt', .t_structEq2 heq2 hnoh hnm1 hnm2 he1' (hasType_storeExt hExt he2)⟩
+      · simp at hes; obtain ⟨rfl, rfl, rfl⟩ := hes
+        obtain ⟨ST', hExt, hwt', he2'⟩ := ih2 rfl rfl rfl rfl hsa
+        exact ⟨ST', hExt, hwt', .t_structEq2 heq2 hnoh hnm1 hnm2 (hasType_storeExt hExt he1) he2'⟩
+      · simp at hes
+    · rw [hσEq]
+      have he1_top : HasType Δ D ST 0 [] [] [] e1 .top :=
+        .t_subsumption he1 rfl (.sep_top (hasType_sepTy he1 rfl rfl) hnm1)
+      have he2_top : HasType Δ D ST 0 [] [] [] e2 .top :=
+        .t_subsumption he2 rfl (.sep_top (hasType_sepTy he2 rfl rfl) hnm2)
+      obtain ⟨res, hres, hvalid⟩ := δ_sound (σ := σ) p (isStructEq2Prim_δ_ty heq2) hvs (.cons he1_top (.cons he2_top .nil))
+      rw [hok] at hres; cases hres
+      exact ⟨ST, storeTyExt_refl ST, hwt, (hvalid _ rfl).2⟩
+  case t_structWithin3 =>
+    intro _ _ _ _ p isNow tol e1 e2 t1 t2 heq3 hnoh hnm1 hnm2 htol he1 he2 ihTol ih1 ih2 htv hgk hgr hg _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases step_primApp_step_inv hs0 with ⟨vs, _, _, _, hes, rfl, hsa⟩ | ⟨hσEq, _, hvs, hok⟩
+    · rcases vs with _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩
+      · simp at hes; obtain ⟨rfl, rfl⟩ := hes
+        obtain ⟨ST', hExt, hwt', htol'⟩ := ihTol rfl rfl rfl rfl hsa
+        exact ⟨ST', hExt, hwt', .t_structWithin3 heq3 hnoh hnm1 hnm2 htol'
+          (hasType_storeExt hExt he1) (hasType_storeExt hExt he2)⟩
+      · simp at hes; obtain ⟨rfl, rfl, rfl⟩ := hes
+        obtain ⟨ST', hExt, hwt', he1'⟩ := ih1 rfl rfl rfl rfl hsa
+        exact ⟨ST', hExt, hwt', .t_structWithin3 heq3 hnoh hnm1 hnm2
+          (hasType_storeExt hExt htol) he1' (hasType_storeExt hExt he2)⟩
+      · simp at hes; obtain ⟨rfl, rfl, rfl, rfl⟩ := hes
+        obtain ⟨ST', hExt, hwt', he2'⟩ := ih2 rfl rfl rfl rfl hsa
+        exact ⟨ST', hExt, hwt', .t_structWithin3 heq3 hnoh hnm1 hnm2
+          (hasType_storeExt hExt htol) (hasType_storeExt hExt he1) he2'⟩
+      · simp at hes
+    · rw [hσEq]
+      have he1_top : HasType Δ D ST 0 [] [] [] e1 .top :=
+        .t_subsumption he1 rfl (.sep_top (hasType_sepTy he1 rfl rfl) hnm1)
+      have he2_top : HasType Δ D ST 0 [] [] [] e2 .top :=
+        .t_subsumption he2 rfl (.sep_top (hasType_sepTy he2 rfl rfl) hnm2)
+      obtain ⟨res, hres, hvalid⟩ := δ_sound (σ := σ) p (isStructWithin3Prim_δ_ty heq3) hvs
+        (.cons htol (.cons he1_top (.cons he2_top .nil)))
+      rw [hok] at hres; cases hres
+      exact ⟨ST, storeTyExt_refl ST, hwt, (hvalid _ rfl).2⟩
+  case t_eqStep =>
+    intro _ _ _ _ sId rId mId args hstepAdt hargs ihArgs htv hgk hgr hg _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_eqStep_arg_step _ hsa =>
+      obtain ⟨ST', hExt, hwt', hargs'⟩ := ihArgs rfl rfl rfl rfl rfl hsa
+      exact ⟨ST', hExt, hwt', .t_eqStep hstepAdt hargs'⟩
+    | s_eqStep_ok hvs hev =>
+      exact evalEqStep_ok_typed hwfAdts hwfDefs hwfHooks hwt hstepAdt hvs hargs hev
   case t_let =>
     intro _ _ _ _ _ _ _ _ hsepT hfT hval hbody ihVal _ htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
@@ -13757,16 +16088,16 @@ theorem preservation_step_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Sto
   exact h
 
 theorem preservation_step {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {alloc alloc' : Nat} {e e' : Expr} {T : Ty}
-    (hwfAdts : WfAdts Δ) (hwfDefs : WfDefs Δ D)
+    (hwfAdts : WfAdts Δ) (hwfHooks : WfHooksAt Δ D) (hwfDefs : WfDefs Δ D)
     (hwt : WellTypedStore Δ D ST σ)
     (ht : HasType Δ D ST 0 [] [] [] e T)
     (hs : Step Δ D σ alloc e σ' alloc' (.step e')) :
     ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σ' ∧ HasType Δ D ST' 0 [] [] [] e' T :=
-  preservation_step_at hwfAdts (wfDefsAt_storeExt (storeTyExt_empty ST) hwfDefs) hwt ht hs
+  preservation_step_at hwfAdts hwfHooks (wfDefsAt_storeExt (storeTyExt_empty ST) hwfDefs) hwt ht hs
 
 theorem preservation_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {alloc alloc' : Nat}
     {e : Expr} {out : StepOutcome} {T : Ty}
-    (hwfAdts : WfAdts Δ) (hwfDefs : WfDefsAt Δ D ST)
+    (hwfAdts : WfAdts Δ) (hwfHooks : WfHooksAt Δ D) (hwfDefs : WfDefsAt Δ D ST)
     (hwt : WellTypedStore Δ D ST σ)
     (ht : HasType Δ D ST 0 [] [] [] e T)
     (hs : Step Δ D σ alloc e σ' alloc' out) :
@@ -13778,14 +16109,14 @@ theorem preservation_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {
         | none => True
         | some v => isVal v = true ∧ HasType Δ D ST' 0 [] [] [] v .top := by
   cases out with
-  | step e' => exact preservation_step_at hwfAdts hwfDefs hwt ht hs
+  | step e' => exact preservation_step_at hwfAdts hwfHooks hwfDefs hwt ht hs
   | err _ optV =>
     obtain ⟨ST', hExt, hwt', hpay⟩ := preservation_err hwt ht hs
     exact ⟨ST', hExt, hwt', by cases optV <;> exact hpay⟩
 
 theorem preservation {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {alloc alloc' : Nat}
     {e : Expr} {out : StepOutcome} {T : Ty}
-    (hwfAdts : WfAdts Δ) (hwfDefs : WfDefs Δ D)
+    (hwfAdts : WfAdts Δ) (hwfHooks : WfHooksAt Δ D) (hwfDefs : WfDefs Δ D)
     (hwt : WellTypedStore Δ D ST σ)
     (ht : HasType Δ D ST 0 [] [] [] e T)
     (hs : Step Δ D σ alloc e σ' alloc' out) :
@@ -13796,7 +16127,7 @@ theorem preservation {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {all
         match optV with
         | none => True
         | some v => isVal v = true ∧ HasType Δ D ST' 0 [] [] [] v .top :=
-  preservation_at hwfAdts (wfDefsAt_storeExt (storeTyExt_empty ST) hwfDefs) hwt ht hs
+  preservation_at hwfAdts hwfHooks (wfDefsAt_storeExt (storeTyExt_empty ST) hwfDefs) hwt ht hs
 
 set_option maxHeartbeats 800000 in
 theorem progress_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : Nat) {e : Expr} {T : Ty}
@@ -13940,7 +16271,8 @@ theorem progress_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : 
       | step e' => exact Or.inr ⟨σ', alloc', .step (.record optId (vfs ++ (fk, e') :: rest)), .s_record_field_step hvfs hsE⟩
       | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_record_field_err hvfs hsE⟩
   case t_record_val =>
-    intro _ _ _ _ _ _ _ _ hvf _ _ _ _ _ _ _ _ _
+    intro _ _ _ _ _ _ _ _ hvf
+    intros
     exact Or.inl hvf
   case t_getField =>
     intro _ _ _ _ e k _ _ he hlk _ ihe htv hgk hgr hg
@@ -14815,7 +17147,7 @@ theorem progress_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : 
       | step fn' => exact Or.inr ⟨σ', alloc', .step (.app fn' args), .s_app_fn_step hsFn⟩
       | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_app_fn_err hsFn⟩
   case t_primApp =>
-    intro _ _ _ _ p args _ _ hδ hargs ihArgs htv hgk hgr hg
+    intro _ _ _ _ p args _ _ _ hδ hargs ihArgs htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
     rcases ihArgs rfl rfl rfl rfl with hvArgs | ⟨σ', alloc', vs, e1, rest, outA, rfl, hvs, hsA⟩
     · obtain ⟨res, hstep, _⟩ := δ_sound (σ := σ) p hδ hvArgs hargs
@@ -14825,6 +17157,88 @@ theorem progress_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : 
     · cases outA with
       | step a' => exact Or.inr ⟨σ', alloc', .step (.primApp p (vs ++ a' :: rest)), .s_prim_arg_step hvs hsA⟩
       | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_prim_arg_err hvs hsA⟩
+  case t_structEq2 =>
+    intro _ _ _ _ p _ e1 e2 _ _ heq2 _ hnm1 hnm2 he1 he2 ih1 ih2 htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases ih1 rfl rfl rfl rfl with hv1 | ⟨σ', alloc', out1, hs1⟩
+    · rcases ih2 rfl rfl rfl rfl with hv2 | ⟨σ', alloc', out2, hs2⟩
+      · have hvs : ∀ v ∈ [e1, e2], isVal v = true := by
+          intro v hv; simp at hv; rcases hv with rfl | rfl <;> assumption
+        have he1_top : HasType Δ D ST 0 [] [] [] e1 .top :=
+          .t_subsumption he1 rfl (.sep_top (hasType_sepTy he1 rfl rfl) hnm1)
+        have he2_top : HasType Δ D ST 0 [] [] [] e2 .top :=
+          .t_subsumption he2 rfl (.sep_top (hasType_sepTy he2 rfl rfl) hnm2)
+        obtain ⟨res, hstep, _⟩ := δ_sound (σ := σ) p (isStructEq2Prim_δ_ty heq2) hvs
+          (.cons he1_top (.cons he2_top .nil))
+        cases res with
+        | ok v' => exact Or.inr ⟨σ, alloc, .step v', .s_prim_ok hvs hstep⟩
+        | error err => exact Or.inr ⟨σ, alloc, .err err none, .s_prim_err hvs hstep⟩
+      · cases out2 with
+        | step e2' =>
+          exact Or.inr ⟨σ', alloc', .step (.primApp p [e1, e2']),
+            .s_prim_arg_step (vs := [e1]) (by intro v hv; simp at hv; subst hv; exact hv1) hs2⟩
+        | err err optV =>
+          exact Or.inr ⟨σ', alloc', .err err optV,
+            .s_prim_arg_err (vs := [e1]) (by intro v hv; simp at hv; subst hv; exact hv1) hs2⟩
+    · cases out1 with
+      | step e1' =>
+        exact Or.inr ⟨σ', alloc', .step (.primApp p [e1', e2]),
+          .s_prim_arg_step (vs := []) (by intro _ hv; cases hv) hs1⟩
+      | err err optV =>
+        exact Or.inr ⟨σ', alloc', .err err optV,
+          .s_prim_arg_err (vs := []) (by intro _ hv; cases hv) hs1⟩
+  case t_structWithin3 =>
+    intro _ _ _ _ p _ tol e1 e2 _ _ heq3 _ hnm1 hnm2 htol he1 he2 ihTol ih1 ih2 htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases ihTol rfl rfl rfl rfl with hvTol | ⟨σ', alloc', out0, hs0⟩
+    · rcases ih1 rfl rfl rfl rfl with hv1 | ⟨σ', alloc', out1, hs1⟩
+      · rcases ih2 rfl rfl rfl rfl with hv2 | ⟨σ', alloc', out2, hs2⟩
+        · have hvs : ∀ v ∈ [tol, e1, e2], isVal v = true := by
+            intro v hv; simp at hv; rcases hv with rfl | rfl | rfl <;> assumption
+          have he1_top : HasType Δ D ST 0 [] [] [] e1 .top :=
+            .t_subsumption he1 rfl (.sep_top (hasType_sepTy he1 rfl rfl) hnm1)
+          have he2_top : HasType Δ D ST 0 [] [] [] e2 .top :=
+            .t_subsumption he2 rfl (.sep_top (hasType_sepTy he2 rfl rfl) hnm2)
+          obtain ⟨res, hstep, _⟩ := δ_sound (σ := σ) p (isStructWithin3Prim_δ_ty heq3) hvs
+            (.cons htol (.cons he1_top (.cons he2_top .nil)))
+          cases res with
+          | ok v' => exact Or.inr ⟨σ, alloc, .step v', .s_prim_ok hvs hstep⟩
+          | error err => exact Or.inr ⟨σ, alloc, .err err none, .s_prim_err hvs hstep⟩
+        · cases out2 with
+          | step e2' =>
+            exact Or.inr ⟨σ', alloc', .step (.primApp p [tol, e1, e2']),
+              .s_prim_arg_step (vs := [tol, e1]) (by intro v hv; simp at hv; rcases hv with rfl | rfl <;> assumption) hs2⟩
+          | err err optV =>
+            exact Or.inr ⟨σ', alloc', .err err optV,
+              .s_prim_arg_err (vs := [tol, e1]) (by intro v hv; simp at hv; rcases hv with rfl | rfl <;> assumption) hs2⟩
+      · cases out1 with
+        | step e1' =>
+          exact Or.inr ⟨σ', alloc', .step (.primApp p [tol, e1', e2]),
+            .s_prim_arg_step (vs := [tol]) (by intro v hv; simp at hv; subst hv; exact hvTol) hs1⟩
+        | err err optV =>
+          exact Or.inr ⟨σ', alloc', .err err optV,
+            .s_prim_arg_err (vs := [tol]) (by intro v hv; simp at hv; subst hv; exact hvTol) hs1⟩
+    · cases out0 with
+      | step tol' =>
+        exact Or.inr ⟨σ', alloc', .step (.primApp p [tol', e1, e2]),
+          .s_prim_arg_step (vs := []) (by intro _ hv; cases hv) hs0⟩
+      | err err optV =>
+        exact Or.inr ⟨σ', alloc', .err err optV,
+          .s_prim_arg_err (vs := []) (by intro _ hv; cases hv) hs0⟩
+  case t_eqStep =>
+    intro _ _ _ _ sId rId mId args _ hargs ihArgs htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases ihArgs rfl rfl rfl rfl with hvArgs | ⟨σ', alloc', vs, e1, rest, outA, rfl, hvs, hsA⟩
+    · obtain ⟨σ1, alloc1, res, hev⟩ := evalEqStep_total σ alloc sId rId mId hvArgs hargs
+      cases res with
+      | ok v' => exact Or.inr ⟨σ1, alloc1, .step v', .s_eqStep_ok hvArgs hev⟩
+      | error err =>
+        obtain ⟨hσ, ha⟩ := evalEqStep_err_state_eq hev
+        rw [hσ, ha] at hev
+        exact Or.inr ⟨σ, alloc, .err err none, .s_eqStep_err hvArgs hev⟩
+    · cases outA with
+      | step a' => exact Or.inr ⟨σ', alloc', .step (.eqStep sId rId mId (vs ++ a' :: rest)), .s_eqStep_arg_step hvs hsA⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_eqStep_arg_err hvs hsA⟩
   case t_let =>
     intro _ _ _ _ ty val body _ _ _ _ _ ihVal _ htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg

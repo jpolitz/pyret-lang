@@ -446,6 +446,142 @@ const accepts = [
       'end',
     ].join('\n'),
   ],
+  [
+    'custom-equals-mode-always-vs-now-and-nested',
+    [
+      'use static prelude',
+      'import equality as EQ',
+      'data MutBox<A>:',
+      '  | mut-box(ref v :: A)',
+      'sharing:',
+      '  method _equals(self, other, eq, mode):',
+      '    cases (EQ.EqualityMode) mode:',
+      '      | EqualAlways => EQ.NotEqual("mutable-always", self, other)',
+      '      | EqualNow => eq(self!v, other!v)',
+      '    end',
+      '  end',
+      'end',
+      'block:',
+      '  b1 = mut-box(10)',
+      '  b2 = mut-box(10)',
+      '  r1 = b1 == b2',
+      '  r2 = b1 <> b2',
+      '  r3 = b1 =~ b2',
+      '  r4 = b1 == b1',
+      '  r5 = [list: b1] == [list: b2]',
+      '  r6 = [list: b1] =~ [list: b2]',
+      '  r7 = ({ a: b1, k: 7 } == { k: 7, a: b2 })',
+      '  r8 = ({ a: b1, k: 7 } =~ { k: 7, a: b2 })',
+      '  r9 = ({ b1; "ok" } =~ { b2; "ok" })',
+      '  b2!{ v: 99 }',
+      '  r10 = [list: b1] =~ [list: b2]',
+      '  { r1; r2; r3; r4; r5; r6; r7; r8; r9; r10 }',
+      'end',
+    ].join('\n'),
+  ],
+  [
+    'custom-equals-cyclic-graph-termination',
+    [
+      'use static prelude',
+      'import equality as EQ',
+      'data GNode:',
+      '  | gnode(label :: String, ref next :: Option<GNode>)',
+      'sharing:',
+      '  method _equals(self, other, eq, mode):',
+      '    r1 = eq(self.label, other.label)',
+      '    cases (EQ.EqualityResult) r1:',
+      '      | Equal => eq(self!next, other!next)',
+      '      | NotEqual(r, a, b) => EQ.NotEqual(r, a, b)',
+      '      | Unknown(r, a, b) => EQ.Unknown(r, a, b)',
+      '    end',
+      '  end',
+      'end',
+      'block:',
+      '  a1 = gnode("x", none)',
+      '  a2 = gnode("y", some(a1))',
+      '  a1!{ next: some(a2) }',
+      '  b1 = gnode("x", none)',
+      '  b2 = gnode("y", some(b1))',
+      '  b1!{ next: some(b2) }',
+      '  c1 = gnode("x", none)',
+      '  c2 = gnode("z", some(c1))',
+      '  c1!{ next: some(c2) }',
+      '  { a1 == b1; a1 =~ b1; a1 == c1; a1 =~ c1 }',
+      'end',
+    ].join('\n'),
+  ],
+  [
+    'custom-equals-side-effects-and-pause-safety',
+    [
+      'use static prelude',
+      'var hook-calls = 0',
+      'data Counted:',
+      '  | counted(n :: Number)',
+      'sharing:',
+      '  method _equals(self, other, eq, _mode) block:',
+      '    hook-calls := hook-calls + 1',
+      '    eq(self.n, other.n)',
+      '  end',
+      'end',
+      'block:',
+      '  xs = [list: counted(1), counted(2), counted(3)]',
+      '  ys = [list: counted(1), counted(2), counted(3)]',
+      '  zs = [list: counted(1), counted(9), counted(3)]',
+      '  e1 = xs == ys',
+      '  c1 = hook-calls',
+      '  e2 = xs == zs',
+      '  c2 = hook-calls',
+      '  { e1; c1; e2; c2 }',
+      'end',
+    ].join('\n'),
+  ],
+  [
+    'custom-equals-poly-cross-instantiation-equal3-and-first-class-within',
+    [
+      'use static prelude',
+      'import equality as EQ',
+      'data TagBox<A>:',
+      '  | tag-box(tag :: Number, payload :: A)',
+      'sharing:',
+      '  method _equals(self, other, _eq, _mode):',
+      '    if self.tag == other.tag:',
+      '      EQ.Equal',
+      '    else:',
+      '      EQ.NotEqual("tag-mismatch", self.tag, other.tag)',
+      '    end',
+      '  end',
+      'end',
+      'data ApproxPt:',
+      '  | approx-pt(x :: Number, y :: Number)',
+      'sharing:',
+      '  method _equals(self, other, eq, _mode):',
+      '    rx = eq(self.x, other.x)',
+      '    cases (EQ.EqualityResult) rx:',
+      '      | Equal => eq(self.y, other.y)',
+      '      | NotEqual(r, a, b) => EQ.NotEqual(r, a, b)',
+      '      | Unknown(r, a, b) => EQ.Unknown(r, a, b)',
+      '    end',
+      '  end',
+      'end',
+      'block:',
+      '  tb-num :: Any = tag-box(10, 42)',
+      '  tb-str :: Any = tag-box(10, "hello")',
+      '  r-cross = tb-num == tb-str',
+      '  res3 = equal-always3(tag-box(10, 42), tag-box(20, "hello"))',
+      '  r-reason = cases (EQ.EqualityResult) res3:',
+      '    | Equal => "eq"',
+      '    | NotEqual(reason, v1, v2) => [string: reason, ":", v1, ":", v2]',
+      '    | Unknown(reason, _, _) => reason',
+      '  end',
+      '  eq-fn = equal-always',
+      '  w-fn = within-abs(0.5)',
+      '  r-fc1 = eq-fn(tb-num, tb-str)',
+      '  r-fc2 = w-fn(approx-pt(1, 2), approx-pt(1.25, 1.75))',
+      '  r-fc3 = within-abs(0.5)(approx-pt(1, 2), approx-pt(1.25, 2.9))',
+      '  { r-cross; r-reason; r-fc1; r-fc2; r-fc3 }',
+      'end',
+    ].join('\n'),
+  ],
 ];
 
 const rejects = [
@@ -581,7 +717,108 @@ const rejects = [
 ];
 
 function forged() {
-  return [];
+  const SP = require('../../../build/ts-compiler/static');
+  const num1 = { tag: 'lit', lit: { tag: 'num', val: { tag: 'exact', num: 1n, den: 1n } } };
+  const topNum1 = { tag: 'sub', expr: num1, ty: SP.tyTop };
+  const eqResultAdt = {
+    name: 'EqualityResult',
+    variances: [],
+    variants: [
+      { name: 'Equal', isSingleton: true, fields: [] },
+      {
+        name: 'NotEqual',
+        isSingleton: false,
+        fields: [
+          { name: 'reason', ty: SP.tyStr },
+          { name: 'v1', ty: SP.tyTop },
+          { name: 'v2', ty: SP.tyTop },
+        ],
+      },
+      {
+        name: 'Unknown',
+        isSingleton: false,
+        fields: [
+          { name: 'reason', ty: SP.tyStr },
+          { name: 'v1', ty: SP.tyTop },
+          { name: 'v2', ty: SP.tyTop },
+        ],
+      },
+    ],
+  };
+  const eqModeAdt = {
+    name: 'EqualityMode',
+    variances: [],
+    variants: [
+      { name: 'EqualAlways', isSingleton: true, fields: [] },
+      { name: 'EqualNow', isSingleton: true, fields: [] },
+    ],
+  };
+  const hookedBoxAdt = {
+    name: 'HookedBox',
+    variances: [],
+    variants: [{ name: 'hbox', isSingleton: false, fields: [{ name: 'x', ty: SP.tyNum }] }],
+    equalsHook: { defIdx: 0, eqResAdtId: 1, eqModeAdtId: 2 },
+  };
+  const hookedBoxTy = SP.tyData(0, []);
+  const eqResTy = SP.tyData(1, []);
+  const eqModeTy = SP.tyData(2, []);
+  const eqCbTy = SP.tyArrow([SP.tyTop, SP.tyTop], eqResTy);
+  return [
+    [
+      'forged-prim-equal-always-on-top',
+      {
+        adts: [],
+        defs: [],
+        main: { tag: 'prim', prim: 'equal-always', args: [topNum1, topNum1] },
+        mainTy: SP.tyBool,
+      },
+    ],
+    [
+      'forged-prim-equal-always-on-hooked-adt',
+      {
+        adts: [hookedBoxAdt, eqResultAdt, eqModeAdt],
+        defs: [
+          {
+            name: 'hbox_equals',
+            ty: SP.tyArrow([hookedBoxTy, hookedBoxTy, eqCbTy, eqModeTy], eqResTy),
+            body: {
+              tag: 'lam',
+              params: [hookedBoxTy, hookedBoxTy, eqCbTy, eqModeTy],
+              body: { tag: 'adt-ctor', adtId: 1, varIdx: 0, tyArgs: [], args: [] },
+            },
+          },
+        ],
+        main: {
+          tag: 'prim',
+          prim: 'equal-always',
+          args: [
+            { tag: 'adt-ctor', adtId: 0, varIdx: 0, tyArgs: [], args: [num1] },
+            { tag: 'adt-ctor', adtId: 0, varIdx: 0, tyArgs: [], args: [num1] },
+          ],
+        },
+        mainTy: SP.tyBool,
+      },
+    ],
+    [
+      'forged-adt-equals-hook-wrong-def-signature',
+      {
+        adts: [hookedBoxAdt, eqResultAdt, eqModeAdt],
+        defs: [
+          {
+            name: 'hbox_bad_equals',
+            ty: SP.tyArrow([hookedBoxTy, hookedBoxTy], SP.tyBool),
+            body: {
+              tag: 'lam',
+              params: [hookedBoxTy, hookedBoxTy],
+              body: { tag: 'lit', lit: { tag: 'bool', val: true } },
+            },
+          },
+        ],
+        main: num1,
+        mainTy: SP.tyNum,
+      },
+    ],
+  ];
 }
 
 module.exports = { accepts, rejects, forged };

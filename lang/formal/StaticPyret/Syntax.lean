@@ -29,10 +29,17 @@ structure VariantDecl where
   fields      : List (String × Ty)
   deriving Repr, BEq, Inhabited
 
+structure AdtEqualsHook where
+  defIdx      : Nat
+  eqResAdtId  : Nat
+  eqModeAdtId : Nat
+  deriving Repr, DecidableEq, BEq, Inhabited
+
 structure AdtDecl where
-  name      : String
-  variances : List Variance
-  variants  : List VariantDecl
+  name       : String
+  variances  : List Variance
+  variants   : List VariantDecl
+  equalsHook : Option AdtEqualsHook := none
   deriving Repr, BEq, Inhabited
 
 abbrev Adts := List AdtDecl
@@ -125,6 +132,7 @@ inductive Expr where
   | asTag             : GroundTag → Expr → Expr → Expr
   | app               : Expr → List Expr → Expr
   | primApp           : Prim → List Expr → Expr
+  | eqStep            : Nat → Nat → Nat → List Expr → Expr
   | let_              : Ty → Expr → Expr → Expr
   | if_               : Expr → Expr → Expr → Expr
   | seq               : Expr → Expr → Expr

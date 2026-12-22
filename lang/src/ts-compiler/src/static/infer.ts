@@ -393,7 +393,6 @@ function inferProgramWithSessionAttempt(
       adts: leafUnit.adts,
       decls: leafUnit.decls,
       ...(leafUnit.jsAdtHooks ? { jsAdtHooks: leafUnit.jsAdtHooks } : {}),
-      ...(leafUnit.jsEqCtors ? { jsEqCtors: leafUnit.jsEqCtors } : {}),
     };
     replCacheEntry = {
       key: `repl:${st.opts.replTurn.turnKey}`,

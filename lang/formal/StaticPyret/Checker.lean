@@ -93,6 +93,7 @@ def checkInputAllocs (Δ : Adts) : Expr → Bool
   | .asTag _ s e => checkInputAllocs Δ s && checkInputAllocs Δ e
   | .app fn args => checkInputAllocs Δ fn && checkInputAllocsList Δ args
   | .primApp _ args => checkInputAllocsList Δ args
+  | .eqStep _ _ _ args => checkInputAllocsList Δ args
   | .let_ _ val body => checkInputAllocs Δ val && checkInputAllocs Δ body
   | .if_ c t e => checkInputAllocs Δ c && checkInputAllocs Δ t && checkInputAllocs Δ e
   | .seq e1 e2 => checkInputAllocs Δ e1 && checkInputAllocs Δ e2
@@ -699,10 +700,40 @@ def synthExpr (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)
       checkArgList Δ D tvars ΓK ΓR Γ args paramTys
       .ok retTy
     | _ => .error "application of non-arrow type"
-  | .primApp p args => do
-    let dp := δ_ty p
-    checkArgList Δ D tvars ΓK ΓR Γ args dp.1
-    .ok dp.2
+  | .primApp p args =>
+    match isStructEq2Prim p with
+    | some isNow =>
+      match args with
+      | [e1, e2] => do
+        let t1 ← synthExpr Δ D tvars ΓK ΓR Γ e1
+        let t2 ← synthExpr Δ D tvars ΓK ΓR Γ e2
+        if (noEqualsHook Δ isNow t1 || noEqualsHook Δ isNow t2) && noSurfaceMeth t1 && noSurfaceMeth t2 then
+          .ok .bool
+        else .error "structural equality prim requires unhooked non-method operand"
+      | _ => .error "structural equality prim arity mismatch"
+    | none =>
+      match isStructWithin3Prim p with
+      | some isNow =>
+        match args with
+        | [tol, e1, e2] => do
+          let tolTy ← synthExpr Δ D tvars ΓK ΓR Γ tol
+          let t1 ← synthExpr Δ D tvars ΓK ΓR Γ e1
+          let t2 ← synthExpr Δ D tvars ΓK ΓR Γ e2
+          if subCheck subCheckFuel tolTy .num &&
+             (noEqualsHook Δ isNow t1 || noEqualsHook Δ isNow t2) &&
+             noSurfaceMeth t1 && noSurfaceMeth t2 then
+            .ok .bool
+          else .error "structural within prim requires num tolerance and unhooked non-method operand"
+        | _ => .error "structural within prim arity mismatch"
+      | none => do
+        let dp := δ_ty p
+        checkArgList Δ D tvars ΓK ΓR Γ args dp.1
+        .ok dp.2
+  | .eqStep sId rId mId args =>
+    if isEqStepAdt Δ sId rId mId then do
+      checkArgList Δ D tvars ΓK ΓR Γ args [.top, .top, .bool, .num, .num]
+      .ok (.data sId [])
+    else .error "invalid eq-step protocol adts"
   | .let_ ty val body =>
     if WfTy Δ tvars ΓK ΓR ty then do
       let valTy ← synthExpr Δ D tvars ΓK ΓR Γ val
@@ -827,7 +858,7 @@ def checkDefList (Δ : Adts) (D : Defs) : List DefEntry → Except String Unit
     else .error "invalid def entry"
 
 def checkProgram (p : Program) : Except String Unit :=
-  if checkWfAdts p.adts && checkInputAllocs p.adts p.main &&
+  if checkWfAdts p.adts && checkHooksInDefs p.adts p.defs && checkInputAllocs p.adts p.main &&
      freeFrom 0 0 0 p.mainTy && WfTy p.adts 0 [] [] p.mainTy then do
     checkDefList p.adts p.defs p.defs
     let mainActual ← synthExpr p.adts p.defs 0 [] [] [] p.main
@@ -3247,7 +3278,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
               List.all_eq_true.mp hwfΔ adt (List.mem_of_getElem? hadt)
             have hvdecl_wf : checkVariantWf Δ adt.variances vdecl = true := by
               simp [checkAdtWf] at hadt_wf
-              exact hadt_wf.2 vdecl (List.mem_of_getElem? hvar)
+              exact hadt_wf.1.2 vdecl (List.mem_of_getElem? hvar)
             have hfields_wf : ∀ p ∈ vdecl.fields, WfTy Δ adt.variances.length [] [] p.2 = true := by
               simp [checkVariantWf] at hvdecl_wf
               intro p hp
@@ -3370,20 +3401,83 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
     | _ => cases hrest
   | tvars, ΓK, ΓR, _, .primApp p args, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr at h
-    obtain ⟨_, hargs, hret⟩ := bind_ok_inv h
-    cases hret
-    have hdp : δ_ty p = ((δ_ty p).1, (δ_ty p).2) := by cases p <;> rfl
-    have hsepP : SepTyList ΓK ΓR (δ_ty p).1 = true := by cases p <;> rfl
-    have hfP : freeFromList tvars ΓK.length ΓR.length (δ_ty p).1 = true := by
-      have hc : freeFromList 0 0 0 (δ_ty p).1 = true := by cases p <;> rfl
-      have hm : ∀ {l : List Ty}, freeFromList 0 0 0 l = true → freeFromList tvars ΓK.length ΓR.length l = true := by
-        intro l hl
-        induction l with
-        | nil => rfl
-        | cons _ _ ih => simp [freeFromList] at hl ⊢; exact ⟨freeFrom_of_closed hl.1, ih hl.2⟩
-      exact hm hc
-    have hsepR : SepTy ΓK ΓR (δ_ty p).2 = true := by cases p <;> rfl
-    exact ⟨.t_primApp hdp (checkArgList_sound hwfΔ hwfK hsepΓ hfΓ hsepP hfP hargs), hsepR⟩
+    cases heq2 : isStructEq2Prim p with
+    | some isNow =>
+      rw [heq2] at h
+      cases args with
+      | nil => cases h
+      | cons e1 rest1 =>
+        cases rest1 with
+        | nil => cases h
+        | cons e2 rest2 =>
+          cases rest2 with
+          | cons _ _ => cases h
+          | nil =>
+            obtain ⟨t1, he1, hr1⟩ := bind_ok_inv h
+            obtain ⟨t2, he2, hr2⟩ := bind_ok_inv hr1
+            split at hr2
+            · rename_i hcond
+              cases hr2
+              simp only [Bool.and_eq_true] at hcond
+              obtain ⟨ht1, _⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he1
+              obtain ⟨ht2, _⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he2
+              exact ⟨.t_structEq2 heq2 hcond.1.1 hcond.1.2 hcond.2 ht1 ht2, rfl⟩
+            · cases hr2
+    | none =>
+      rw [heq2] at h
+      cases hw3 : isStructWithin3Prim p with
+      | some isNow =>
+        rw [hw3] at h
+        cases args with
+        | nil => cases h
+        | cons tol rest1 =>
+          cases rest1 with
+          | nil => cases h
+          | cons e1 rest2 =>
+            cases rest2 with
+            | nil => cases h
+            | cons e2 rest3 =>
+              cases rest3 with
+              | cons _ _ => cases h
+              | nil =>
+                obtain ⟨tolTy, htol, hr0⟩ := bind_ok_inv h
+                obtain ⟨t1, he1, hr1⟩ := bind_ok_inv hr0
+                obtain ⟨t2, he2, hr2⟩ := bind_ok_inv hr1
+                split at hr2
+                · rename_i hcond
+                  cases hr2
+                  simp only [Bool.and_eq_true] at hcond
+                  obtain ⟨htTol, hsepTol⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ htol
+                  obtain ⟨ht1, _⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he1
+                  obtain ⟨ht2, _⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he2
+                  have htTolNum := hasType_subCheck hwfK hsepTol rfl rfl htTol hcond.1.1.1
+                  exact ⟨.t_structWithin3 hw3 hcond.1.1.2 hcond.1.2 hcond.2 htTolNum ht1 ht2, rfl⟩
+                · cases hr2
+      | none =>
+        rw [hw3] at h
+        obtain ⟨_, hargs, hret⟩ := bind_ok_inv h
+        cases hret
+        have hnotEq : isStructEqPrim p = false := by simp [isStructEqPrim, heq2, hw3]
+        have hdp : δ_ty p = ((δ_ty p).1, (δ_ty p).2) := by cases p <;> rfl
+        have hsepP : SepTyList ΓK ΓR (δ_ty p).1 = true := by cases p <;> rfl
+        have hfP : freeFromList tvars ΓK.length ΓR.length (δ_ty p).1 = true := by
+          have hc : freeFromList 0 0 0 (δ_ty p).1 = true := by cases p <;> rfl
+          have hm : ∀ {l : List Ty}, freeFromList 0 0 0 l = true → freeFromList tvars ΓK.length ΓR.length l = true := by
+            intro l hl
+            induction l with
+            | nil => rfl
+            | cons _ _ ih => simp [freeFromList] at hl ⊢; exact ⟨freeFrom_of_closed hl.1, ih hl.2⟩
+          exact hm hc
+        have hsepR : SepTy ΓK ΓR (δ_ty p).2 = true := by cases p <;> rfl
+        exact ⟨.t_primApp hnotEq hdp (checkArgList_sound hwfΔ hwfK hsepΓ hfΓ hsepP hfP hargs), hsepR⟩
+  | tvars, ΓK, ΓR, _, .eqStep sId rId mId args, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+    unfold synthExpr at h
+    split at h
+    · rename_i hprot
+      obtain ⟨_, hargs, hret⟩ := bind_ok_inv h
+      cases hret
+      exact ⟨.t_eqStep hprot (checkArgList_sound hwfΔ hwfK hsepΓ hfΓ rfl rfl hargs), rfl⟩
+    · cases h
   | _, _, _, _, .let_ ty val body, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr at h
     split at h
@@ -3666,7 +3760,7 @@ theorem checkCasesBranches_sound {Δ : Adts} {D : Defs} :
           List.all_eq_true.mp hwfΔ adt (List.mem_of_getElem? hadt)
         have hvdecl_wf : checkVariantWf Δ adt.variances vdecl = true := by
           simp [checkAdtWf] at hadt_wf
-          exact hadt_wf.2 vdecl (List.mem_of_getElem? hvar)
+          exact hadt_wf.1.2 vdecl (List.mem_of_getElem? hvar)
         have hfields_wf : ∀ p ∈ vdecl.fields, WfTy Δ adt.variances.length [] [] p.2 = true := by
           simp [checkVariantWf] at hvdecl_wf
           intro p hp
@@ -3755,8 +3849,8 @@ theorem checkProgram_sound {p : Program} (h : checkProgram p = .ok ()) : WfProgr
     obtain ⟨mainActual, hmain, hsubB⟩ := bind_ok_inv hrest
     split at hsubB
     · rename_i hsub
-      obtain ⟨htM, hsepM⟩ := synthExpr_sound hp.1.1.1 rfl rfl rfl hmain
-      exact ⟨hp.1.1.1, checkDefList_sound hp.1.1.1 hdefs, hp.1.2, hp.2,
+      obtain ⟨htM, hsepM⟩ := synthExpr_sound hp.1.1.1.1 rfl rfl rfl hmain
+      exact ⟨hp.1.1.1.1, checkHooksInDefs_sound hp.1.1.1.2, checkDefList_sound hp.1.1.1.1 hdefs, hp.1.2, hp.2,
         hasType_subCheck rfl hsepM (wfTy_to_sepTy hp.2) hp.1.2 htM hsub⟩
     · cases hsubB
   · cases h

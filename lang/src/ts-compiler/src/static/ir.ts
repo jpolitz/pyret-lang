@@ -2,7 +2,7 @@ import { Loc } from '../srcloc';
 
 export type { Loc };
 
-export const MODULE_STORE_FORMAT = 'sp-modstore-v12';
+export const MODULE_STORE_FORMAT = 'sp-modstore-v13';
 
 export type Variance = 'cov' | 'contra' | 'inv' | 'bivar';
 
@@ -141,6 +141,7 @@ export type PrimName =
   | 'print-val' | 'display-val' | 'spy-val' | 'top-output' | 'log-check'
   | 'time-now'
   | 'raise-field-not-found'
+  | 'raise-equality-failure'
   | 'unmodeled-host';
 
 export interface FixSig {
@@ -174,10 +175,17 @@ export interface VariantDecl {
   readonly fields: readonly RecordFieldTy[];
 }
 
+export interface AdtEqualsHook {
+  readonly defIdx: number;
+  readonly eqResAdtId: number;
+  readonly eqModeAdtId: number;
+}
+
 export interface AdtDecl {
   readonly name: string;
   readonly variances: readonly Variance[];
   readonly variants: readonly VariantDecl[];
+  readonly equalsHook?: AdtEqualsHook;
 }
 
 export type Expr =
@@ -276,6 +284,14 @@ export type Expr =
   | { readonly tag: 'as-tag'; readonly groundTag: GroundTag; readonly scrut: Expr; readonly elseBranch: Expr; readonly loc?: Loc }
   | { readonly tag: 'app'; readonly fn: Expr; readonly args: readonly Expr[]; readonly loc?: Loc }
   | { readonly tag: 'prim'; readonly prim: PrimName; readonly args: readonly Expr[]; readonly loc?: Loc }
+  | {
+      readonly tag: 'eq-step';
+      readonly eqStepAdtId: number;
+      readonly eqResAdtId: number;
+      readonly eqModeAdtId: number;
+      readonly args: readonly Expr[];
+      readonly loc?: Loc;
+    }
   | { readonly tag: 'let'; readonly ty: Ty; readonly val: Expr; readonly body: Expr; readonly loc?: Loc }
   | { readonly tag: 'if'; readonly cond: Expr; readonly thenBranch: Expr; readonly elseBranch: Expr; readonly loc?: Loc }
   | { readonly tag: 'seq'; readonly first: Expr; readonly second: Expr; readonly loc?: Loc }
@@ -310,7 +326,7 @@ export interface JsFfiModuleBinding {
   readonly exports: readonly JsFfiExportSlot[];
 }
 
-export type JsAdtHookName = '_output' | '_equals' | '_chart-preview' | '_host-view' | 'interact';
+export type JsAdtHookName = '_output' | '_chart-preview' | '_host-view' | 'interact';
 
 export interface JsAdtHookEntry {
   readonly adtOffset: number;
@@ -328,7 +344,6 @@ export interface CoreModuleUnit {
   readonly mainTy?: Ty;
   readonly jsFfi?: JsFfiModuleBinding;
   readonly jsAdtHooks?: readonly JsAdtHookEntry[];
-  readonly jsEqCtors?: readonly [number, number, number, number, number];
 }
 
 export interface CoreModuleDAG {

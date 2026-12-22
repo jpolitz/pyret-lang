@@ -360,8 +360,94 @@ async function run() {
     assert.equal(rReexport.outcome.value.val, 'n=6:a,6');
     passed++;
 
+    const eqHookCacheDir = path.join(tmpRoot, 'eq-hook-cache');
+    const eqLibPath = path.join(projDir, 'eq-hook-lib.arr');
+    const eqCons1Path = path.join(projDir, 'eq-consumer1.arr');
+    const eqCons2Path = path.join(projDir, 'eq-consumer2.arr');
+    fs.writeFileSync(
+      eqLibPath,
+      [
+        'use static prelude',
+        'provide: data ModCell, mod-cell end',
+        'import equality as EQ',
+        'data ModCell<A>:',
+        '  | mod-cell(ref v :: A)',
+        'sharing:',
+        '  method _equals(self, other, eq, mode):',
+        '    cases (EQ.EqualityMode) mode:',
+        '      | EqualAlways => EQ.NotEqual("always-mutable", self, other)',
+        '      | EqualNow => eq(self!v, other!v)',
+        '    end',
+        '  end',
+        'end',
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(
+      eqCons1Path,
+      [
+        'use static prelude',
+        'import file("eq-hook-lib.arr") as EL',
+        'block:',
+        '  c1 = EL.mod-cell(42)',
+        '  c2 = EL.mod-cell(42)',
+        '  [string: c1 == c2, ":", c1 =~ c2, ":", [list: c1] =~ [list: c2]]',
+        'end',
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(
+      eqCons2Path,
+      [
+        'use static prelude',
+        'import file("pad.arr") as P',
+        'import file("eq-hook-lib.arr") as EL',
+        'block:',
+        '  n = P.pad-f2(39)',
+        '  c1 = EL.mod-cell(n)',
+        '  c2 = EL.mod-cell(42)',
+        '  [string: c1 == c2, ":", c1 =~ c2, ":", [list: c1] =~ [list: c2]]',
+        'end',
+      ].join('\n'),
+      'utf8'
+    );
+    SP.resetDefaultModuleSession();
+    SP.compileStatic(fs.readFileSync(eqCons1Path, 'utf8'), {
+      uri: eqCons1Path,
+      baseDir: projDir,
+      compiledDir: eqHookCacheDir,
+      checkMode: false,
+    });
+    SP.resetDefaultModuleSession();
+    const eqWarmStats = SP.createModuleStoreStats();
+    const cEqWarm = SP.compileStatic(fs.readFileSync(eqCons1Path, 'utf8'), {
+      uri: eqCons1Path,
+      baseDir: projDir,
+      compiledDir: eqHookCacheDir,
+      storeStats: eqWarmStats,
+      checkMode: false,
+    });
+    assert.equal(eqWarmStats.ifaceSaves, 0);
+    assert.equal(eqWarmStats.jsSaves, 0);
+    const rEqWarm = await SP.evalStaticProgramAsync(cEqWarm.ir, undefined, cEqWarm.js);
+    assert.equal(rEqWarm.outcome.value.val, 'false:true:true');
+    SP.resetDefaultModuleSession();
+    const eqShiftStats = SP.createModuleStoreStats();
+    const cEqShift = SP.compileStatic(fs.readFileSync(eqCons2Path, 'utf8'), {
+      uri: eqCons2Path,
+      baseDir: projDir,
+      compiledDir: eqHookCacheDir,
+      storeStats: eqShiftStats,
+      checkMode: false,
+    });
+    assert.equal(eqShiftStats.ifaceSaves, 1);
+    assert.equal(eqShiftStats.jsSaves, 1);
+    const rEqShift = await SP.evalStaticProgramAsync(cEqShift.ir, undefined, cEqShift.js);
+    assert.equal(rEqShift.outcome.value.val, 'false:true:true');
+    passed++;
+
     console.log(
-      `module-cache-test: ${passed}/8 passed (cold ${coldMs.toFixed(1)} ms -> warm fresh-session ${warmMs.toFixed(1)} ms)`
+      `module-cache-test: ${passed}/9 passed (cold ${coldMs.toFixed(1)} ms -> warm fresh-session ${warmMs.toFixed(1)} ms)`
     );
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
