@@ -313,8 +313,10 @@ theorem hasType_envExt {Δ Δ' : Adts} {D D' : Defs} {ST : StoreTy} :
   case t_record_val => intro _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 _ _ ih1 ih2; exact .t_record_val h1 h2 h3 h4 h5 ih1 ih2
   case t_getField => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField ih h1 h2
   case t_getFieldDirect => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getFieldDirect ih h1 h2
-  case t_recExtend_rec => intro _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ ih1 ih2; exact .t_recExtend_rec h1 h2 h3 h4 ih1 ih2
-  case t_recExtend_open => intro _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 _ _ ih1 ih2; exact .t_recExtend_open h1 h2 h3 h4 h5 ih1 ih2
+  case t_getField_meth => intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField_meth ih h1 h2
+  case t_getField_open => intro _ _ _ _ _ _ _ _ h1 _ h2 h3 ih; exact .t_getField_open h1 ih h2 h3
+  case t_recExtend_rec => intro _ _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_recExtend_rec h1 ih1 ih2
+  case t_recExtend_open => intro _ _ _ _ _ _ _ _ h1 h2 h3 _ _ ih1 ih2; exact .t_recExtend_open h1 h2 h3 ih1 ih2
   case t_rowLit => intro _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_rowLit h1 h2 ih
   case t_rowLit1_static => intro _ _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowLit1_static h1 ih1 ih2
   case t_rowLit1_slush => intro _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowLit1_slush h1 ih1 ih2
@@ -505,8 +507,10 @@ theorem hasType_sameDefTys {Δ : Adts} {D1 D2 : Defs} {ST : StoreTy}
   case t_record_val => intro _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 _ _ ih1 ih2; exact .t_record_val h1 h2 h3 h4 h5 ih1 ih2
   case t_getField => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField ih h1 h2
   case t_getFieldDirect => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getFieldDirect ih h1 h2
-  case t_recExtend_rec => intro _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ ih1 ih2; exact .t_recExtend_rec h1 h2 h3 h4 ih1 ih2
-  case t_recExtend_open => intro _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 _ _ ih1 ih2; exact .t_recExtend_open h1 h2 h3 h4 h5 ih1 ih2
+  case t_getField_meth => intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField_meth ih h1 h2
+  case t_getField_open => intro _ _ _ _ _ _ _ _ h1 _ h2 h3 ih; exact .t_getField_open h1 ih h2 h3
+  case t_recExtend_rec => intro _ _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_recExtend_rec h1 ih1 ih2
+  case t_recExtend_open => intro _ _ _ _ _ _ _ _ h1 h2 h3 _ _ ih1 ih2; exact .t_recExtend_open h1 h2 h3 ih1 ih2
   case t_rowLit => intro _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_rowLit h1 h2 ih
   case t_rowLit1_static => intro _ _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowLit1_static h1 ih1 ih2
   case t_rowLit1_slush => intro _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowLit1_slush h1 ih1 ih2

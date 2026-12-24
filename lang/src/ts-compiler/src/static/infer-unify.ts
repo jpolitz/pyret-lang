@@ -24,6 +24,7 @@ import {
   IColKey,
   IDataArg,
   IExpr,
+  IMuObjNode,
   IPolyArg,
   IPolyBinder,
   IRecordField,
@@ -713,11 +714,15 @@ export function zonkTy(t: ITy, stacks: ZonkStacks, st?: InferContext): Ty {
         return tyVar(idx);
       }
       const innerStacks = pushTyToStacks(d.paramId, stacks);
-      const fields: RecordFieldTy[] = d.fields.map((f) => ({
-        name: f.name,
-        ty: zonkTy(f.ty, innerStacks, st),
-      }));
-      return tyMu(tyRecord(fields));
+      const entries: SchemaEntry[] = d.fields.map((f) => {
+        const df = deref(f.ty);
+        const erasedITy = df.tag === 'meth' ? ityArrow(df.params, df.ret, df.isPolyMeth) : df;
+        return {
+          key: colKeyLit(f.name),
+          ty: zonkTy(erasedITy, innerStacks, st),
+        };
+      });
+      return tyMu(tyOpenRec({ entries, tail: { tag: 'closed' }, ordered: false }));
     }
     case 'tuple':
       return tyTuple(d.elems.map((e) => zonkTy(e, stacks, st)));
@@ -769,7 +774,12 @@ export function applyDeferredDotFieldsToResolvedTy(st: InferContext,
   targetTy: ITy,
   fields: ReadonlyMap<string, { ty: ITy; loc: Loc }>
 ): void {
-  const dt = deref(targetTy);
+  let dt = deref(targetTy);
+  if (dt.tag === 'imu_obj') {
+    dt = unfoldImuObjITy(dt);
+  } else if (dt.tag === 'mu_db') {
+    dt = substITyDb0(dt, dt.body, 0);
+  }
   if (dt.tag === 'data') {
     const meta = st.adts[dt.adtId];
     const map = new Map<number, ITy>();
@@ -807,7 +817,7 @@ export function applyDeferredDotFieldsToResolvedTy(st: InferContext,
         );
       }
       const drf = deref(rf.ty);
-      const baseResTy = drf.tag === 'meth' ? ityArrow(drf.params, drf.ret) : drf;
+      const baseResTy = drf.tag === 'meth' ? ityArrow(drf.params, drf.ret, drf.isPolyMeth) : drf;
       constrainSub(st, baseResTy, info.ty, info.loc);
     }
     return;
@@ -838,7 +848,7 @@ export function applyDeferredDotFieldsToResolvedTy(st: InferContext,
         throw new StaticTypeError(formatMissingRecordFieldMsg(openNames, fName), info.loc);
       }
       const drf = deref(fEntry.ty);
-      const baseResTy = drf.tag === 'meth' ? ityArrow(drf.params, drf.ret) : drf;
+      const baseResTy = drf.tag === 'meth' ? ityArrow(drf.params, drf.ret, drf.isPolyMeth) : drf;
       constrainSub(st, baseResTy, info.ty, info.loc);
     }
     return;
@@ -1022,7 +1032,7 @@ export function applyDeferredExtendsToResolvedTy(st: InferContext,
     return;
   }
   if (dt.tag === 'imu_obj') {
-    dt = ityRecord(dt.fields);
+    dt = unfoldImuObjITy(dt);
   } else if (dt.tag === 'mu_db') {
     dt = substITyDb0(dt, dt.body, 0);
   }
@@ -1031,28 +1041,6 @@ export function applyDeferredExtendsToResolvedTy(st: InferContext,
       const updateMap = new Map<string, { ty: ITy; valLoc: Loc }>();
       for (const u of ext.updates) {
         updateMap.set(u.name, { ty: u.ty, valLoc: u.valLoc });
-      }
-      for (const bf of dt.fields) {
-        if (updateMap.has(bf.name)) continue;
-        const dbf = deref(bf.ty);
-        if (dbf.tag === 'meth') {
-          const dSelf = deref(dbf.selfTy);
-          if (dSelf.tag === 'record') {
-            for (const sf of dSelf.fields) {
-              if (updateMap.has(sf.name)) {
-                const du = updateMap.get(sf.name)!;
-                const uConc = toConcreteIfGround(du.ty);
-                const sfConc = toConcreteIfGround(sf.ty);
-                if (uConc && sfConc && !isSubtype(uConc, sfConc)) {
-                  throw new StaticTypeError(
-                    `Cannot extend field '${sf.name}' with type ${formatITyForUser(st, du.ty)}: method '${bf.name}' requires '${sf.name}' to have type ${formatITyForUser(st, sf.ty)} on 'self'`,
-                    ext.loc
-                  );
-                }
-              }
-            }
-          }
-        }
       }
       const mergedFields: IRecordField[] = dt.fields.map((bf) =>
         updateMap.has(bf.name) ? { name: bf.name, ty: updateMap.get(bf.name)!.ty } : bf
@@ -1068,33 +1056,38 @@ export function applyDeferredExtendsToResolvedTy(st: InferContext,
   }
   if (dt.tag === 'open_rec') {
     for (const ext of exts) {
-      const updateMap = new Map<string, ITy>();
+      let ns = normalizeISchema(dt.schema);
       for (const u of ext.updates) {
-        updateMap.set(u.name, u.ty);
+        let fEntry = lookupISchemaEntry(ns, iklit(u.name));
+        if (!fEntry && ns.tail.tag === 'ruvar' && ns.tail.generalizedParamId === undefined) {
+          for (const av of ns.tail.avoid) requireKeyApart(st, iklit(u.name), av, u.fieldLoc);
+          const fTy = freshUVar(st, ns.tail.level);
+          const nextR = freshRUVar(st, ns.tail.level, [...ns.tail.avoid, iklit(u.name)]);
+          ns.tail.linkSchema = {
+            entries: [{ key: iklit(u.name), ty: fTy }],
+            tail: nextR,
+            ordered: false,
+          };
+          ns = normalizeISchema(dt.schema);
+          fEntry = lookupISchemaEntry(ns, iklit(u.name));
+        }
+        if (!fEntry) {
+          throw new StaticTypeError(
+            `Cannot extend undeclared field '${u.name}' on ${formatITyForUser(st, dt)}`,
+            u.fieldLoc
+          );
+        }
+        const sObjTy = ityOpenRec({ entries: ns.entries, tail: ns.tail, ordered: false });
+        const duTy = deref(u.ty);
+        if (duTy.tag === 'meth') {
+          constrainSub(st, sObjTy, duTy.selfTy, u.valLoc);
+          constrainSub(st, ityArrow(duTy.params, duTy.ret, duTy.isPolyMeth), fEntry.ty, u.valLoc);
+        } else {
+          constrainSub(st, u.ty, fEntry.ty, u.valLoc);
+        }
       }
-      const ns = normalizeISchema(dt.schema);
-      const mergedEntries: ISchemaEntry[] = ns.entries.map((be) => {
-        const bk = derefKey(be.key);
-        if (bk.tag === 'klit' && updateMap.has(bk.name)) {
-          return { key: be.key, ty: updateMap.get(bk.name)! };
-        }
-        const dbe = deref(be.ty);
-        if (dbe.tag === 'meth') {
-          return { key: be.key, ty: ityArrow(dbe.params, dbe.ret) };
-        }
-        return be;
-      });
-      for (const u of ext.updates) {
-        const alreadyPresent = mergedEntries.some((me) => {
-          const mk = derefKey(me.key);
-          return mk.tag === 'klit' && mk.name === u.name;
-        });
-        if (!alreadyPresent) {
-          requireKeyApartFromSchema(st, iklit(u.name), ns, ext.loc);
-          mergedEntries.push({ key: iklit(u.name), ty: u.ty });
-        }
-      }
-      unify(st, ext.resTy, ityOpenRec({ entries: mergedEntries, tail: ns.tail, ordered: false }), ext.loc);
+      ns = normalizeISchema(dt.schema);
+      unify(st, ext.resTy, ityOpenRec({ entries: ns.entries, tail: ns.tail, ordered: false }), ext.loc);
     }
     return;
   }
@@ -1153,6 +1146,10 @@ export function unify(st: InferContext, a: ITy, b: ITy, loc: Loc): void {
       }
       return;
     }
+    if (db.tag === 'record' && db.selfMu !== undefined && occursInAndAdjustLevel(da.id, da.level, db)) {
+      unify(st, da, db.selfMu, loc);
+      return;
+    }
     if (db.tag === 'imu_obj') {
       occursInAndAdjustLevel(-1, da.level, db);
     } else if (occursInAndAdjustLevel(da.id, da.level, db)) {
@@ -1179,6 +1176,10 @@ export function unify(st: InferContext, a: ITy, b: ITy, loc: Loc): void {
     return;
   }
   if (db.tag === 'uvar' && db.generalizedParamId === undefined) {
+    if (da.tag === 'record' && da.selfMu !== undefined && occursInAndAdjustLevel(db.id, db.level, da)) {
+      unify(st, db, da.selfMu, loc);
+      return;
+    }
     if (da.tag === 'imu_obj') {
       occursInAndAdjustLevel(-1, db.level, da);
     } else if (occursInAndAdjustLevel(db.id, db.level, da)) {
@@ -1534,13 +1535,55 @@ export function sameFixedRowTail(t1: IRowTail, t2: IRowTail): boolean {
   return false;
 }
 
+function unfoldImuObjITy(d: IMuObjNode): ITy {
+  const entries: ISchemaEntry[] = d.fields.map((f) => {
+    const df = deref(f.ty);
+    return {
+      key: iklit(f.name),
+      ty: df.tag === 'meth' ? ityArrow(df.params, df.ret, df.isPolyMeth) : df,
+    };
+  });
+  return ityOpenRec({ entries, tail: { tag: 'closed' }, ordered: false });
+}
+
+function isKnownNonMethITy(t0: ITy): boolean {
+  const d = deref(t0);
+  switch (d.tag) {
+    case 'uvar':
+    case 'skolem':
+    case 'dbvar':
+    case 'top':
+    case 'arrow':
+    case 'meth':
+      return false;
+    case 'union':
+      return isKnownNonMethITy(d.left) && isKnownNonMethITy(d.right);
+    default:
+      return true;
+  }
+}
+
 export function constrainSchemaSub(st: InferContext, 
   s1Raw: ISchema,
   s2Raw: ISchema,
   allowWidthForget: boolean,
   loc: Loc,
-  entryKind: 'column' | 'field' = 'column'
+  entryKind: 'column' | 'field' = 'column',
+  invariantEntries: boolean = false,
+  allowMethErase: boolean = allowWidthForget
 ): void {
+  const constrainEntryTy = (f1: ITy, f2: ITy): void => {
+    if (invariantEntries) {
+      if (hasActiveUVar(f1) || hasActiveUVar(f2)) {
+        unify(st, f1, f2, loc);
+      } else {
+        constrainSub(st, f1, f2, loc);
+        constrainSub(st, f2, f1, loc);
+      }
+    } else {
+      constrainFieldSub(st, f1, f2, allowMethErase, loc);
+    }
+  };
   const s1 = normalizeISchema(s1Raw);
   const s2 = normalizeISchema(s2Raw);
   if (s2.ordered && !s1.ordered) {
@@ -1573,10 +1616,10 @@ export function constrainSchemaSub(st: InferContext,
     }
     for (let i = 0; i < s2.entries.length; i++) {
       unifyKey(st, s1Entries[i].key, s2.entries[i].key, loc);
-      constrainFieldSub(st, s1Entries[i].ty, s2.entries[i].ty, allowWidthForget, loc);
+      constrainEntryTy(s1Entries[i].ty, s2.entries[i].ty);
     }
     const unmatchedOrdered = s1Entries.slice(s2.entries.length);
-    constrainSchemaTailSub(st, unmatchedOrdered, curTail1, s2.tail, allowWidthForget, loc, entryKind);
+    constrainSchemaTailSub(st, unmatchedOrdered, curTail1, s2.tail, allowWidthForget, loc, entryKind, invariantEntries);
     return;
   }
 
@@ -1607,7 +1650,7 @@ export function constrainSchemaSub(st: InferContext,
     }
     if (foundIdx >= 0) {
       matchedS1[foundIdx] = 1;
-      constrainFieldSub(st, s1Entries[foundIdx].ty, e2.ty, allowWidthForget, loc);
+      constrainEntryTy(s1Entries[foundIdx].ty, e2.ty);
     } else if (curTail1.tag === 'ruvar' && curTail1.generalizedParamId === undefined) {
       for (const av of curTail1.avoid) requireKeyApart(st, k2, av, loc);
       const freshFieldTy = freshUVar(st, curTail1.level);
@@ -1618,7 +1661,7 @@ export function constrainSchemaSub(st: InferContext,
         ordered: false,
       };
       curTail1 = nextR;
-      constrainFieldSub(st, freshFieldTy, e2.ty, allowWidthForget, loc);
+      constrainEntryTy(freshFieldTy, e2.ty);
     } else {
       const availCols: string[] = [];
       for (const se of s1Entries) {
@@ -1647,7 +1690,7 @@ export function constrainSchemaSub(st: InferContext,
   for (let i = 0; i < s1Entries.length; i++) {
     if (!matchedS1[i]) unmatchedUnordered.push(s1Entries[i]);
   }
-  constrainSchemaTailSub(st, unmatchedUnordered, curTail1, s2.tail, allowWidthForget, loc, entryKind);
+  constrainSchemaTailSub(st, unmatchedUnordered, curTail1, s2.tail, allowWidthForget, loc, entryKind, invariantEntries);
 }
 
 export function constrainSchemaTailSub(st: InferContext, 
@@ -1656,12 +1699,13 @@ export function constrainSchemaTailSub(st: InferContext,
   tail2Raw: IRowTail,
   allowWidthForget: boolean,
   loc: Loc,
-  entryKind: 'column' | 'field' = 'column'
+  entryKind: 'column' | 'field' = 'column',
+  invariantEntries: boolean = false
 ): void {
   const norm1 = normalizeISchema({ entries: unmatchedS1, tail: tail1Raw, ordered: false });
   const norm2 = normalizeISchema({ entries: [], tail: tail2Raw, ordered: false });
   if (norm2.entries.length > 0) {
-    constrainSchemaSub(st, norm1, norm2, allowWidthForget, loc, entryKind);
+    constrainSchemaSub(st, norm1, norm2, allowWidthForget, loc, entryKind, invariantEntries);
     return;
   }
   const extra1 = norm1.entries;
@@ -1831,7 +1875,7 @@ export function constrainSub(st: InferContext, s: ITy, t: ITy, loc: Loc): void {
     if (st.activeMuSubStack.has(pairKey)) return;
     st.activeMuSubStack.add(pairKey);
     try {
-      constrainSub(st, ityRecord(ds.fields), ityRecord(dt.fields), loc);
+      constrainSub(st, unfoldImuObjITy(ds), unfoldImuObjITy(dt), loc);
     } finally {
       st.activeMuSubStack.delete(pairKey);
     }
@@ -1934,7 +1978,7 @@ export function constrainSub(st: InferContext, s: ITy, t: ITy, loc: Loc): void {
     }
     st.activeMuSubStack.add(pairKey);
     try {
-      constrainSub(st, ityRecord(ds.fields), dt, loc);
+      constrainSub(st, unfoldImuObjITy(ds), dt, loc);
     } finally {
       st.activeMuSubStack.delete(pairKey);
     }
@@ -1960,7 +2004,7 @@ export function constrainSub(st: InferContext, s: ITy, t: ITy, loc: Loc): void {
     }
     st.activeMuSubStack.add(pairKey);
     try {
-      constrainSub(st, ds, ityRecord(dt.fields), loc);
+      constrainSub(st, ds, unfoldImuObjITy(dt), loc);
     } finally {
       st.activeMuSubStack.delete(pairKey);
     }
@@ -1989,40 +2033,110 @@ export function constrainSub(st: InferContext, s: ITy, t: ITy, loc: Loc): void {
         const availSuffix = availFields.length > 0 ? ` (available fields: ${availFields.join(', ')})` : '';
         throw new StaticTypeError(`Record is missing required field '${tf.name}'${hintStr}${availSuffix}`, loc);
       }
-      constrainFieldSub(st, sf.ty, tf.ty, true, loc, ds);
+      constrainFieldSub(st, sf.ty, tf.ty, false, loc);
     }
     return;
   }
   if (ds.tag === 'record' && dt.tag === 'open_rec') {
+    const s2 = normalizeISchema(dt.schema);
+    const allowForget =
+      s2.tail.tag === 'closed' || (s2.tail.tag === 'ruvar' && s2.tail.generalizedParamId === undefined);
     const recAsEntries: ISchemaEntry[] = ds.fields.map((f) => {
       const df = deref(f.ty);
       if (df.tag === 'meth') {
-        constrainSub(st, ds, df.selfTy, loc);
         return { key: iklit(f.name), ty: ityArrow(df.params, df.ret, df.isPolyMeth) };
       }
       return { key: iklit(f.name), ty: f.ty };
     });
-    constrainSchemaSub(st, 
+    constrainSchemaSub(
+      st,
       { entries: recAsEntries, tail: { tag: 'closed' }, ordered: false },
-      { ...dt.schema, ordered: false },
-      true,
+      { ...s2, ordered: false },
+      allowForget,
       loc,
-      'field'
+      'field',
+      false,
+      true
     );
+    const s2Post = normalizeISchema(dt.schema);
+    const exposedNames = new Set<string>();
+    const witnessEntries: ISchemaEntry[] = [];
+    for (const e2 of s2Post.entries) {
+      const dk2 = derefKey(e2.key);
+      let wTy = deref(e2.ty);
+      if (dk2.tag === 'klit') {
+        exposedNames.add(dk2.name);
+        const sf = ds.fields.find((x) => x.name === dk2.name);
+        if (sf) {
+          const dsf = deref(sf.ty);
+          if (dsf.tag === 'meth' && dsf.isPolyMeth) {
+            wTy = ityArrow(dsf.params, dsf.ret, true);
+          } else if (
+            (dsf.tag === 'arrow' && dsf.isPolyMeth) ||
+            dsf.tag === 'forall_skolem' ||
+            dsf.tag === 'forall_db'
+          ) {
+            wTy = dsf;
+          }
+        }
+      }
+      witnessEntries.push({ key: dk2, ty: wTy });
+    }
+    for (const f of ds.fields) {
+      if (!exposedNames.has(f.name)) {
+        const df = deref(f.ty);
+        witnessEntries.push({
+          key: iklit(f.name),
+          ty: df.tag === 'meth' ? ityArrow(df.params, df.ret, df.isPolyMeth) : df,
+        });
+      }
+    }
+    const witnessOpen = ityOpenRec({ entries: witnessEntries, tail: s2Post.tail, ordered: false });
+    for (const f of ds.fields) {
+      if (exposedNames.has(f.name)) {
+        const df = deref(f.ty);
+        if (df.tag === 'meth') {
+          constrainSub(st, witnessOpen, df.selfTy, loc);
+        }
+      }
+    }
     return;
   }
   if (ds.tag === 'open_rec' && dt.tag === 'record') {
-    constrainSchemaSub(st, 
+    constrainSchemaSub(
+      st,
       { ...ds.schema, ordered: false },
       { entries: dt.fields.map((f) => ({ key: iklit(f.name), ty: f.ty })), tail: { tag: 'closed' }, ordered: false },
       true,
       loc,
-      'field'
+      'field',
+      false
     );
+    for (const tf of dt.fields) {
+      if (!hasActiveUVar(tf.ty) && !isKnownNonMethITy(tf.ty)) {
+        const allStacks = makeAllSkolemsZonkStacks(st);
+        throw new StaticTypeError(formatTypeMismatchMsg(st, zonkTy(dt, allStacks), zonkTy(ds, allStacks)), loc);
+      }
+    }
     return;
   }
   if (ds.tag === 'open_rec' && dt.tag === 'open_rec') {
-    constrainSchemaSub(st, { ...ds.schema, ordered: false }, { ...dt.schema, ordered: false }, true, loc, 'field');
+    const s1 = normalizeISchema(ds.schema);
+    const s2 = normalizeISchema(dt.schema);
+    const isClosedTarget = s2.tail.tag === 'closed';
+    const canForgetToClosed =
+      isClosedTarget ||
+      (s1.tail.tag === 'closed' && s2.tail.tag === 'ruvar' && s2.tail.generalizedParamId === undefined);
+    const covAllowed = isClosedTarget && s2.entries.every((e) => isKnownNonMethITy(e.ty));
+    constrainSchemaSub(
+      st,
+      { ...s1, ordered: false },
+      { ...s2, ordered: false },
+      canForgetToClosed,
+      loc,
+      'field',
+      !covAllowed
+    );
     return;
   }
   if (ds.tag === 'table' && dt.tag === 'table') {
@@ -2047,17 +2161,35 @@ export function constrainSub(st: InferContext, s: ITy, t: ITy, loc: Loc): void {
     return;
   }
   if (
+    ds.tag === 'record' &&
+    ds.selfMu !== undefined &&
+    dt.tag === 'uvar' &&
+    dt.generalizedParamId === undefined &&
+    occursInAndAdjustLevel(dt.id, dt.level, ds)
+  ) {
+    unify(st, ds.selfMu, dt, loc);
+    return;
+  }
+  if (
     (ds.tag === 'record' || ds.tag === 'open_rec' || ds.tag === 'imu_obj' || ds.tag === 'mu_db') &&
     dt.tag === 'uvar' &&
     dt.generalizedParamId === undefined &&
     dt.deferredDotFields !== undefined &&
     dt.deferredExtends === undefined
   ) {
-    const recFields = Array.from(dt.deferredDotFields.entries()).map(([name, info]) => ({ name, ty: info.ty }));
+    const recEntries: ISchemaEntry[] = Array.from(dt.deferredDotFields.entries()).map(([name, info]) => ({
+      key: iklit(name),
+      ty: info.ty,
+    }));
     dt.deferredDotFields = undefined;
-    const targetRec = ityRecord(recFields);
-    unify(st, dt, targetRec, loc);
-    constrainSub(st, ds, targetRec, loc);
+    const rTail = freshRUVar(
+      st,
+      dt.level,
+      recEntries.map((e) => e.key)
+    );
+    const targetOpen = ityOpenRec({ entries: recEntries, tail: rTail, ordered: false });
+    unify(st, dt, targetOpen, loc);
+    constrainSub(st, ds, targetOpen, loc);
     return;
   }
   if (
@@ -2199,6 +2331,18 @@ export function extractErasedRecordFieldsForJoin(t0: ITy): Map<string, ITy> | un
     }
     return m;
   }
+  if (t.tag === 'open_rec') {
+    const ns = normalizeISchema(t.schema);
+    if (ns.tail.tag !== 'closed') return undefined;
+    const m = new Map<string, ITy>();
+    for (const e of ns.entries) {
+      const dk = derefKey(e.key);
+      if (dk.tag !== 'klit') return undefined;
+      const df = deref(e.ty);
+      m.set(dk.name, df.tag === 'meth' ? ityArrow(df.params, df.ret, df.isPolyMeth) : df);
+    }
+    return m;
+  }
   if (t.tag === 'imu_obj') {
     const m = new Map<string, ITy>();
     for (const f of t.fields) {
@@ -2212,15 +2356,7 @@ export function extractErasedRecordFieldsForJoin(t0: ITy): Map<string, ITy> | un
   }
   if (t.tag === 'mu_db') {
     const unf = deref(substITyDb0(t, t.body, 0));
-    if (unf.tag === 'record') {
-      const m = new Map<string, ITy>();
-      for (const f of unf.fields) {
-        const df = deref(f.ty);
-        const erased = df.tag === 'meth' ? ityArrow(df.params, df.ret, df.isPolyMeth) : df;
-        m.set(f.name, erased);
-      }
-      return m;
-    }
+    return extractErasedRecordFieldsForJoin(unf);
   }
   return undefined;
 }
@@ -2512,7 +2648,11 @@ function joinTypeListWithPolicy(
               }
             }
             if (!recJoinFailed) {
-              const candRec = ityRecord(joinedFields);
+              const candRec = ityOpenRec({
+                entries: joinedFields.map((jf) => ({ key: iklit(jf.name), ty: jf.ty })),
+                tail: { tag: 'closed' },
+                ordered: false,
+              });
               if (!hasActiveUVar(da) && !hasActiveUVar(dn) && !hasActiveUVar(candRec)) {
                 const ca0 = zonkTy(da, allStacks);
                 const cn0 = zonkTy(dn, allStacks);
@@ -2550,18 +2690,21 @@ function joinTypeListWithPolicy(
       if (!hasActiveUVar(da) && !hasActiveUVar(dn)) {
         const ca = zonkTy(da, allStacks);
         const cn = zonkTy(dn, allStacks);
-        if (isSubtype(cn, ca)) {
+        if (isSubtype(cn, ca) || (ca.tag === 'mu' && isSubtype(cn, unfoldMu(ca)))) {
           merged = true;
           break;
         }
-        if (isSubtype(ca, cn)) {
+        if (isSubtype(ca, cn) || (cn.tag === 'mu' && isSubtype(ca, unfoldMu(cn)))) {
           alts[ai] = { ity: dn, loc: item.loc };
           for (let rj = alts.length - 1; rj >= 0; rj--) {
             if (rj === ai) continue;
             const dr = deref(alts[rj].ity);
-            if (!hasActiveUVar(dr) && isSubtype(zonkTy(dr, allStacks), cn)) {
-              alts.splice(rj, 1);
-              if (rj < ai) ai--;
+            if (!hasActiveUVar(dr)) {
+              const cr = zonkTy(dr, allStacks);
+              if (isSubtype(cr, cn) || (cn.tag === 'mu' && isSubtype(cr, unfoldMu(cn)))) {
+                alts.splice(rj, 1);
+                if (rj < ai) ai--;
+              }
             }
           }
           merged = true;
@@ -2861,7 +3004,7 @@ export function unwrapMuExpr(
 ): { ir: IExpr; ty: ITy } {
   const d = deref(objTy);
   if (d.tag === 'imu_obj') {
-    const unfolded = ityRecord(d.fields);
+    const unfolded = unfoldImuObjITy(d);
     return {
       ir: { tag: 'iunfold', muTy: d, unfoldedTy: unfolded, expr: objIr, loc },
       ty: unfolded,
@@ -3083,17 +3226,41 @@ export function resolveModuleDeferredDotsAndBlankAdts(st: InferContext,
     const dd = st.deferredDotNodes[i];
     const dObj = deref(dd.objTy);
     if (dObj.tag === 'uvar' && dObj.generalizedParamId === undefined && dObj.deferredDotFields !== undefined) {
-      const recFields = Array.from(dObj.deferredDotFields.entries()).map(([name, info]) => ({ name, ty: info.ty }));
+      const recEntries: ISchemaEntry[] = Array.from(dObj.deferredDotFields.entries()).map(([name, info]) => ({
+        key: iklit(name),
+        ty: info.ty,
+      }));
       dObj.deferredDotFields = undefined;
-      unify(st, dObj, ityRecord(recFields), dd.loc);
+      const rTail = freshRUVar(
+        st,
+        dObj.level,
+        recEntries.map((e) => e.key)
+      );
+      unify(st, dObj, ityOpenRec({ entries: recEntries, tail: rTail, ordered: false }), dd.loc);
     }
   }
   for (let i = extStart; i < st.deferredExtendNodes.length; i++) {
     const de = st.deferredExtendNodes[i];
     const dObj = deref(de.baseTy);
     if (dObj.tag === 'uvar' && dObj.generalizedParamId === undefined) {
-      const rTail = freshRUVar(st, dObj.level);
-      unify(st, dObj, ityOpenRec({ entries: [], tail: rTail, ordered: false }), de.loc);
+      const neededNames = new Set<string>();
+      if (dObj.deferredExtends) {
+        for (const ext of dObj.deferredExtends) {
+          for (const u of ext.updates) neededNames.add(u.name);
+        }
+      } else {
+        for (const u of de.updates) neededNames.add(u.name);
+      }
+      const entries: ISchemaEntry[] = Array.from(neededNames).map((nm) => ({
+        key: iklit(nm),
+        ty: freshUVar(st, dObj.level),
+      }));
+      const rTail = freshRUVar(
+        st,
+        dObj.level,
+        entries.map((e) => e.key)
+      );
+      unify(st, dObj, ityOpenRec({ entries, tail: rTail, ordered: false }), de.loc);
     }
   }
   while (st.pendingBlankAdtFinalizers.length > blankFinalizerStart) {

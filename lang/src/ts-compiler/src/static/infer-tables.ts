@@ -43,6 +43,7 @@ import {
   ityBool,
   ityBot,
   ityNum,
+  ityOpenRec,
   ityRawArray,
   ityRecord,
   ityRef,
@@ -1128,10 +1129,14 @@ export function inferReducerParts(st: InferContext,
   const pairTy = ityTuple([accTy, outTy]);
   const oneExpected = ityArrow([inTy], pairTy);
   const redExpected = ityArrow([accTy, inTy], pairTy);
-  const expectedRec = ityRecord([
-    { name: 'one', ty: oneExpected },
-    { name: 'reduce', ty: redExpected },
-  ]);
+  const expectedRec = ityOpenRec({
+    entries: [
+      { key: iklit('one'), ty: oneExpected },
+      { key: iklit('reduce'), ty: redExpected },
+    ],
+    tail: { tag: 'closed' },
+    ordered: false,
+  });
   const { iexpr: rawRedIr, ty: rawRedTy } = inferExpr(st, reducerAst, ctx, scope, level, expectedRec);
   const { ir: unwRedIr, ty: unwRedTy } = unwrapMuExpr(rawRedIr, rawRedTy, loc);
   constrainSub(st, unwRedTy, expectedRec, reducerAst.l);

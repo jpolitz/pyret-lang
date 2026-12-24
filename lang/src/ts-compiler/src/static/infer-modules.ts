@@ -55,6 +55,7 @@ import {
   ityBool,
   ityNothing,
   ityNum,
+  ityOpenRec,
   ityRawArray,
   ityRecord,
   ityRef,
@@ -2025,12 +2026,14 @@ export function compileJsFileModule(st: InferContext,
           case 'tuple':
             return ityTuple(d.elems.map((e) => elaborateFfiSpec(e, tvarEnv)));
           case 'record':
-            return ityRecord(
-              Object.keys(d.fields).map((k) => ({
-                name: k,
+            return ityOpenRec({
+              entries: Object.keys(d.fields).map((k) => ({
+                key: iklit(k),
                 ty: elaborateFfiSpec(d.fields[k], tvarEnv),
-              }))
-            );
+              })),
+              tail: { tag: 'closed' },
+              ordered: false,
+            });
           case 'table': {
             if (d.columns && Object.keys(d.columns).length > 0) {
               return ityTable({
@@ -2133,12 +2136,14 @@ export function compileJsFileModule(st: InferContext,
         }
         if (tag === 'record' && spec[1] && typeof spec[1] === 'object') {
           const fObj = spec[1] as Record<string, unknown>;
-          return ityRecord(
-            Object.keys(fObj).map((k) => ({
-              name: k,
+          return ityOpenRec({
+            entries: Object.keys(fObj).map((k) => ({
+              key: iklit(k),
               ty: elaborateFfiSpec(fObj[k], tvarEnv),
-            }))
-          );
+            })),
+            tail: { tag: 'closed' },
+            ordered: false,
+          });
         }
         if (tag === 'forall' && Array.isArray(spec[1])) {
           const nextEnv = new Map(tvarEnv);
@@ -2184,12 +2189,14 @@ export function compileJsFileModule(st: InferContext,
         }
         if (obj.tag === 'any') return ityTop;
         if (obj.tag === 'record' && obj.fields && typeof obj.fields === 'object') {
-          return ityRecord(
-            Object.keys(obj.fields).map((k) => ({
-              name: k,
+          return ityOpenRec({
+            entries: Object.keys(obj.fields).map((k) => ({
+              key: iklit(k),
               ty: elaborateFfiSpec(obj.fields[k], tvarEnv),
-            }))
-          );
+            })),
+            tail: { tag: 'closed' },
+            ordered: false,
+          });
         }
         if (obj.tag === 'name' && typeof obj.name === 'string') {
           if (obj.origin && obj.origin['import-type'] === '$ELF') {

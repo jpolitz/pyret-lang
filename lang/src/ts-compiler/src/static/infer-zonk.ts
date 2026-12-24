@@ -109,6 +109,7 @@ import {
   keyApart,
   keyApartFromSchema,
   lookupRecordField,
+  lookupSchemaEntry,
   noEqualsHook,
   noSurfaceMeth,
   shiftAll,
@@ -421,10 +422,9 @@ export function tryCoercePolyRecordToMono(
       if (!validSelfCheck(srcRec, fTy.selfTy)) return undefined;
       const mParams = fTy.params;
       const mRet = fTy.ret;
-      const erasedRecTy = tyRecord([{ name: ef.name, ty: tyArrow(mParams, mRet) }]);
       fExpr = {
         tag: 'get-field',
-        expr: { tag: 'sub', expr: { tag: 'bvar', idx: 0, loc }, ty: erasedRecTy, loc },
+        expr: { tag: 'bvar', idx: 0, loc },
         field: ef.name,
         loc,
       };
@@ -543,34 +543,6 @@ export function zonkCoerce(st: InferContext,
     if (!tyEq(ty, expected) && !isSubtype(ty, expected)) {
       throw new StaticTypeError(formatTypeMismatchMsg(st, expected, ty), loc ?? dummyLoc);
     }
-  }
-  if (
-    ty.tag === 'record' &&
-    expected.tag === 'open-rec' &&
-    expected.schema.tail.tag === 'closed' &&
-    expected.schema.entries.every((e) => e.key.tag === 'lit') &&
-    (ty.fields.length > expected.schema.entries.length || !ty.fields.every((f) => noSurfaceMeth(f.ty)))
-  ) {
-    const midRec = tyRecord(
-      expected.schema.entries.map((e) => ({ name: (e.key as Extract<ColKey, { tag: 'lit' }>).name, ty: e.ty }))
-    );
-    if (!tyEq(ty, midRec) && isSubtype(ty, midRec)) {
-      const step1: Expr = expr.tag === 'sub' ? { tag: 'sub', expr: expr.expr, ty: midRec, loc } : { tag: 'sub', expr, ty: midRec, loc };
-      return { tag: 'sub', expr: step1, ty: expected, loc };
-    }
-  }
-  if (
-    ty.tag === 'open-rec' &&
-    expected.tag === 'open-rec' &&
-    expected.schema.tail.tag === 'closed' &&
-    expected.schema.entries.every((e) => e.key.tag === 'lit') &&
-    (ty.schema.tail.tag !== 'closed' || ty.schema.entries.length > expected.schema.entries.length)
-  ) {
-    const midRec = tyRecord(
-      expected.schema.entries.map((e) => ({ name: (e.key as Extract<ColKey, { tag: 'lit' }>).name, ty: e.ty }))
-    );
-    const step1: Expr = expr.tag === 'sub' ? { tag: 'sub', expr: expr.expr, ty: midRec, loc } : { tag: 'sub', expr, ty: midRec, loc };
-    return { tag: 'sub', expr: step1, ty: expected, loc };
   }
   if (expr.tag === 'sub') {
     return { tag: 'sub', expr: expr.expr, ty: expected, loc };
@@ -897,8 +869,6 @@ export function zonkExpr(st: InferContext,
         cUpdates.push({ name: u.name, expr: cu });
         cUpdateMap.set(u.name, cut);
       }
-      let cBaseFinal: Expr = cBase;
-      const lateMeths: string[] = [];
       let synthResTy: Ty;
       if (cBaseExpected.tag === 'record') {
         const candMerged: RecordFieldTy[] = cBaseExpected.fields.map((bf) =>
@@ -919,98 +889,134 @@ export function zonkExpr(st: InferContext,
                 ie.loc ?? dummyLoc
               );
             }
-            lateMeths.push(bf.name);
           }
         }
         synthResTy = candResTy;
       } else if (cBaseExpected.tag === 'open-rec') {
-        const s = cBaseExpected.schema;
-        const mergedEntries: SchemaEntry[] = s.entries.map((be) =>
-          be.key.tag === 'lit' && cUpdateMap.has(be.key.name)
-            ? { key: be.key, ty: cUpdateMap.get(be.key.name)! }
-            : be
-        );
-        for (const u of cUpdates) {
-          const uTy = cUpdateMap.get(u.name)!;
-          if (!noSurfaceMeth(uTy)) {
-            throw new StaticTypeError('Cannot extend an open record with a bare method value', ie.loc ?? dummyLoc);
+        const sObj: Schema = {
+          entries: cBaseExpected.schema.entries,
+          tail: cBaseExpected.schema.tail,
+          ordered: false,
+        };
+        const sObjTy = tyOpenRec(sObj);
+        for (let i = 0; i < ie.updates.length; i++) {
+          const u = ie.updates[i];
+          const declTy = lookupSchemaEntry(sObj.entries, colKeyLit(u.name));
+          if (declTy === undefined) {
+            throw new StaticTypeError(
+              `Cannot extend undeclared field '${u.name}' on ${formatTy(cBaseExpected, st.adts)}`,
+              ie.loc ?? dummyLoc
+            );
           }
-          if (!mergedEntries.some((me) => me.key.tag === 'lit' && me.key.name === u.name)) {
-            const uk = colKeyLit(u.name);
-            if (!keyApartFromSchema(uk, s, stacks.keyAvoids, stacks.rowAvoids)) {
+          const cut = cUpdateMap.get(u.name)!;
+          if (noSurfaceMeth(cut)) {
+            if (!tyEq(cut, declTy)) {
+              cUpdates[i] = {
+                name: u.name,
+                expr: zonkCoerce(st, cUpdates[i].expr, cut, declTy, cUpdates[i].expr.loc ?? ie.loc),
+              };
+              cUpdateMap.set(u.name, declTy);
+            }
+          } else if (cut.tag === 'meth') {
+            if (!validSelfCheck(sObjTy, cut.selfTy) || !isSubtype(tyArrow(cut.params, cut.ret), declTy)) {
               throw new StaticTypeError(
-                `Cannot guarantee extended field '${u.name}' is apart from open record tail`,
-                ie.loc ?? dummyLoc,
-                'apartness-violation'
+                `Incompatible method override for '${u.name}' on ${formatTy(cBaseExpected, st.adts)}`,
+                cUpdates[i].expr.loc ?? ie.loc ?? dummyLoc
               );
             }
-            mergedEntries.push({ key: uk, ty: uTy });
+          } else {
+            throw new StaticTypeError('Cannot extend an open record with a bare method value', ie.loc ?? dummyLoc);
           }
         }
-        synthResTy = tyOpenRec({ entries: mergedEntries, tail: s.tail, ordered: false });
+        synthResTy = sObjTy;
       } else {
         throw new StaticTypeError('Record extension requires a record or open-record base', ie.loc ?? dummyLoc);
       }
       return {
-        expr: { tag: 'rec-extend', lateMeths, base: cBaseFinal, updates: cUpdates, loc: ie.loc },
+        expr: { tag: 'rec-extend', base: cBase, updates: cUpdates, loc: ie.loc },
         ty: synthResTy,
       };
     }
     case 'iget_field': {
-      const { expr: rawRec, ty: rawRecTy } = zonkExpr(st, ie.expr, stacks, valDepth, activeTopLetCount);
+      let { expr: rawRec, ty: rawRecTy } = zonkExpr(st, ie.expr, stacks, valDepth, activeTopLetCount);
       const cResTy = zonkTy(ie.resTy, stacks);
-      if (ie.eraseMeth || rawRecTy.tag !== 'record') {
-        const targetRec = tyRecord([{ name: ie.field, ty: cResTy }]);
-        if (!isSubtype(rawRecTy, targetRec)) {
+      if (rawRecTy.tag === 'mu') {
+        rawRec = { tag: 'unfold', expr: rawRec, loc: ie.loc };
+        rawRecTy = unfoldMu(rawRecTy);
+      }
+      if (rawRecTy.tag === 'record') {
+        const fTy = lookupRecordField(rawRecTy.fields, ie.field);
+        if (!fTy) {
+          throw new StaticTypeError(`Missing field '${ie.field}'`, ie.loc ?? dummyLoc);
+        }
+        if (fTy.tag === 'meth') {
+          if (!validSelfCheck(rawRecTy, fTy.selfTy)) {
+            throw new StaticTypeError(
+              `Invalid self type when projecting method '${ie.field}'`,
+              ie.loc ?? dummyLoc
+            );
+          }
+          const erasedFnTy = tyArrow(fTy.params, fTy.ret);
+          return {
+            expr: {
+              tag: 'get-field',
+              expr: rawRec,
+              field: ie.field,
+              loc: ie.loc,
+            },
+            ty: erasedFnTy,
+          };
+        }
+        return {
+          expr: {
+            tag: isNonMethFieldTy(fTy) ? 'get-field-direct' : 'get-field',
+            expr: rawRec,
+            field: ie.field,
+            loc: ie.loc,
+          },
+          ty: fTy,
+        };
+      }
+      if (rawRecTy.tag === 'open-rec') {
+        const fTy = lookupSchemaEntry(rawRecTy.schema.entries, colKeyLit(ie.field));
+        if (!fTy) {
           throw new StaticTypeError(
             `Cannot project '${ie.field}' from ${formatTy(rawRecTy, st.adts)}`,
             ie.loc ?? dummyLoc
           );
         }
-        const coerced: Expr = tyEq(rawRecTy, targetRec)
-          ? rawRec
-          : { tag: 'sub', expr: rawRec, ty: targetRec, loc: ie.loc };
         return {
           expr: {
-            tag: !ie.eraseMeth && isNonMethFieldTy(cResTy) ? 'get-field-direct' : 'get-field',
-            expr: coerced,
+            tag: isNonMethFieldTy(fTy) ? 'get-field-direct' : 'get-field',
+            expr: rawRec,
             field: ie.field,
             loc: ie.loc,
           },
-          ty: cResTy,
+          ty: fTy,
         };
       }
-      const fTy = lookupRecordField(rawRecTy.fields, ie.field);
-      if (!fTy) {
-        throw new StaticTypeError(`Missing field '${ie.field}'`, ie.loc ?? dummyLoc);
+      const targetOpen = tyOpenRec({
+        entries: [{ key: colKeyLit(ie.field), ty: cResTy }],
+        tail: { tag: 'closed' },
+        ordered: false,
+      });
+      if (!isSubtype(rawRecTy, targetOpen)) {
+        throw new StaticTypeError(
+          `Cannot project '${ie.field}' from ${formatTy(rawRecTy, st.adts)}`,
+          ie.loc ?? dummyLoc
+        );
       }
-      if (fTy.tag === 'meth') {
-        const erasedFnTy = tyArrow(fTy.params, fTy.ret);
-        const targetRec = tyRecord([{ name: ie.field, ty: erasedFnTy }]);
-        if (!isSubtype(rawRecTy, targetRec)) {
-          throw new StaticTypeError(
-            `Invalid self type when projecting method '${ie.field}'`,
-            ie.loc ?? dummyLoc
-          );
-        }
-        return {
-          expr: {
-            tag: 'get-field',
-            expr: { tag: 'sub', expr: rawRec, ty: targetRec, loc: ie.loc },
-            field: ie.field,
-            loc: ie.loc,
-          },
-          ty: erasedFnTy,
-        };
-      }
+      const coerced: Expr = tyEq(rawRecTy, targetOpen)
+        ? rawRec
+        : { tag: 'sub', expr: rawRec, ty: targetOpen, loc: ie.loc };
       return {
         expr: {
-          tag: isNonMethFieldTy(fTy) ? 'get-field-direct' : 'get-field',
-          expr: rawRec,
+          tag: isNonMethFieldTy(cResTy) ? 'get-field-direct' : 'get-field',
+          expr: coerced,
           field: ie.field,
           loc: ie.loc,
         },
-        ty: fTy,
+        ty: cResTy,
       };
     }
     case 'irow_lit': {
@@ -2273,32 +2279,11 @@ export function zonkExpr(st: InferContext,
       }
       const { ir: unwBaseIr, ty: unwBaseTy } = unwrapMuExpr(ie.base, dBase0, ie.loc);
       const dBase = deref(unwBaseTy);
-      let coercedBaseIr = unwBaseIr;
-      let effectiveBaseTy: ITy = dBase;
-      if (dBase.tag === 'open_rec') {
-        const updNames = new Set(ie.updates.map((u) => u.name));
-        const ns = normalizeISchema(dBase.schema);
-        let erasedAnyMeth = false;
-        const cleanedEntries: ISchemaEntry[] = ns.entries.map((be) => {
-          const bk = derefKey(be.key);
-          if (bk.tag === 'klit' && updNames.has(bk.name)) return be;
-          const dbe = deref(be.ty);
-          if (dbe.tag === 'meth') {
-            erasedAnyMeth = true;
-            return { key: be.key, ty: ityArrow(dbe.params, dbe.ret) };
-          }
-          return be;
-        });
-        if (erasedAnyMeth) {
-          effectiveBaseTy = ityOpenRec({ entries: cleanedEntries, tail: ns.tail, ordered: false });
-          coercedBaseIr = { tag: 'iascribe', expr: unwBaseIr, targetTy: effectiveBaseTy, loc: ie.loc };
-        }
-      }
       return zonkExpr(st, 
         {
           tag: 'irec_extend',
-          base: coercedBaseIr,
-          baseTy: effectiveBaseTy,
+          base: unwBaseIr,
+          baseTy: dBase,
           updates: ie.updates.map((u) => ({ name: u.name, expr: u.expr })),
           resTy: ie.resTy,
           loc: ie.loc,

@@ -1031,11 +1031,10 @@
       return val;
     }
 
-    function recExtend(baseVal, updates, lateMeths) {
+    function recExtend(baseVal, updates) {
       if (!baseVal || baseVal.$record !== true) {
         throw new StaticPyretError('domain-error', 'Record extension requires a record');
       }
-      const lateSet = lateMeths && lateMeths.length > 0 ? new Set(lateMeths) : null;
       const updDict = Object.create(null);
       const updKeys = new Array(updates.length);
       for (let i = 0; i < updates.length; i++) {
@@ -1054,12 +1053,7 @@
         if (Object.prototype.hasOwnProperty.call(updDict, bk)) {
           newDict[bk] = updDict[bk];
         } else {
-          const orig = baseVal.dict[bk];
-          if (lateSet && lateSet.has(bk)) {
-            newDict[bk] = orig;
-          } else {
-            newDict[bk] = isMethVal(orig) ? bindMethodToSelf(orig, baseVal) : orig;
-          }
+          newDict[bk] = baseVal.dict[bk];
         }
       }
       for (let i = 0; i < updKeys.length; i++) {
@@ -1480,18 +1474,18 @@
       return table;
     }
 
-        adtNamedHooks.delete(a);
-        adtOutputHooks.delete(a);
-        adtEqualsHooks.delete(a);
-        adtChartPreviewHooks.delete(a);
-        adtHostViewHooks.delete(a);
-        adtInteractHooks.delete(a);
     function registerAdts(baseAdts, adtsMeta) {
       adtsTable.length = baseAdts;
       singletonsTable.length = baseAdts;
       for (let i = 0; i < adtsMeta.length; i++) {
         const a = baseAdts + i;
         adtsTable[a] = adtsMeta[i];
+        adtNamedHooks.delete(a);
+        adtOutputHooks.delete(a);
+        adtEqualsHooks.delete(a);
+        adtChartPreviewHooks.delete(a);
+        adtHostViewHooks.delete(a);
+        adtInteractHooks.delete(a);
         const variants = adtsMeta[i].variants;
         const row = new Array(variants.length);
         for (let v = 0; v < variants.length; v++) {
@@ -1567,14 +1561,20 @@
       return normalizeNum(jsnums.divide(roundOp(jsnums.multiply(n, ten, errbacks)), ten, errbacks));
     }
 
-    const adtNamedHooks = new Map();
     function roundPlaceHelper(n, place, roundOp, who) {
       requireInt(place, who);
       const ten = jsnums.expt(10, place, errbacks);
       return normalizeNum(jsnums.multiply(roundOp(jsnums.divide(n, ten, errbacks)), ten, errbacks));
     }
 
+    const adtNamedHooks = new Map();
     const adtOutputHooks = new Map();
+    const adtEqualsHooks = new Map();
+    const adtChartPreviewHooks = new Map();
+    const adtHostViewHooks = new Map();
+    const adtInteractHooks = new Map();
+    const adtLegacyMethodHooks = [];
+
     function regNamedAdtHook(adtId, hookName, fn) {
       let row = adtNamedHooks.get(adtId);
       if (row === undefined) {
@@ -1584,15 +1584,9 @@
       row.set(String(hookName), fn);
     }
 
-    const adtEqualsHooks = new Map();
-    const adtChartPreviewHooks = new Map();
-      regNamedAdtHook(adtId, hookName, fn);
-    const adtHostViewHooks = new Map();
-    const adtInteractHooks = new Map();
-    const adtLegacyMethodHooks = [];
-
     function regAdtHook(adtId, hookName, fn) {
       if (typeof fn !== 'function') return;
+      regNamedAdtHook(adtId, hookName, fn);
       if (hookName === '_output') {
         adtOutputHooks.set(adtId, fn);
       } else if (hookName === '_chart-preview') {
@@ -1601,13 +1595,13 @@
         adtHostViewHooks.set(adtId, fn);
       } else if (hookName === 'interact') {
         adtInteractHooks.set(adtId, fn);
-        regNamedAdtHook(adtId, '_equals', fn);
       }
     }
 
     function regAdtEqualsHook(adtId, fn) {
       if (typeof fn === 'function') {
         adtEqualsHooks.set(adtId, fn);
+        regNamedAdtHook(adtId, '_equals', fn);
       }
     }
 
@@ -4264,6 +4258,12 @@
       isRecord: isRecordVal,
       isRawArray: isRawArrayVal,
       isRef: isRefVal,
+      isTable: isTableVal,
+      isRow: isRowVal,
+      isAdt: isAdtVal,
+      isOpaque: function(v, tag) {
+        return isOpaqueVal(v) && (tag === undefined || v.$opaque === tag);
+      },
       adtTypeName: function(v) {
         if (!isAdtVal(v)) return '';
         const aMeta = adtsTable[v.$adt];
@@ -4314,12 +4314,6 @@
         bound.$name = key;
         bound.app = bound;
         return bound;
-      },
-      isTable: isTableVal,
-      isRow: isRowVal,
-      isAdt: isAdtVal,
-      isOpaque: function(v, tag) {
-        return isOpaqueVal(v) && (tag === undefined || v.$opaque === tag);
       },
       int: function(n) {
         if (typeof n === 'number' && Number.isInteger(n) && n >= FIX_MIN && n <= FIX_MAX) {
@@ -4629,6 +4623,12 @@
       definePyretModule: function(spec) {
         return Object.assign({}, spec, { __staticPyretFfiModule: true });
       },
+      isFfiTypeDesc: function(v) {
+        return Boolean(v && typeof v === 'object' && v.__ffiDesc === true && v.desc);
+      },
+    };
+
+    const jsModEvalCache = createStaticRuntime._jsModEvalCache || (createStaticRuntime._jsModEvalCache = new Map());
     const liveJsModRegistry = createStaticRuntime._liveJsModules || (createStaticRuntime._liveJsModules = new Map());
 
     function unwrapLiveJsMod(rawMod) {
@@ -4645,8 +4645,8 @@
       }
       return rawMod;
     }
-      isFfiTypeDesc: function(v) {
-        return Boolean(v && typeof v === 'object' && v.__ffiDesc === true && v.desc);
+
+    function evaluateJsFfiDescriptorRuntime(uri, source) {
       const optJsMods = opts && opts.jsModules && typeof opts.jsModules === 'object' ? opts.jsModules : null;
       if (typeof source === 'string' && source.indexOf('$live-js-module:') === 0) {
         const key = source.slice('$live-js-module:'.length);
@@ -4663,12 +4663,6 @@
       if (liveJsModRegistry.has(uri)) {
         return unwrapLiveJsMod(liveJsModRegistry.get(uri));
       }
-      },
-    };
-
-    const jsModEvalCache = createStaticRuntime._jsModEvalCache || (createStaticRuntime._jsModEvalCache = new Map());
-
-    function evaluateJsFfiDescriptorRuntime(uri, source) {
       const cacheKey = uri + '\0' + String(source.length) + '\0' + source;
       if (jsModEvalCache.has(cacheKey)) {
         return jsModEvalCache.get(cacheKey);
@@ -4852,30 +4846,30 @@
         if (isPromise(out)) {
           return Promise.resolve(out).then(extractVals);
         }
-    rt.jsnums = jsnums;
         return extractVals(out);
       }
       throw new StaticPyretError('host-io', "Invalid JS FFI module '" + uri + "'");
     }
 
     rt.ffi = ffiHandle;
+    rt.jsnums = jsnums;
     rt.legacyJsRuntime = legacyJsRuntime;
+    rt.isOpaqueVal = isOpaqueVal;
+    rt.initJsFfiModule = initJsFfiModule;
+
+    return rt;
+  }
+
   function registerLiveJsModule(key, spec) {
     const reg = createStaticRuntime._liveJsModules || (createStaticRuntime._liveJsModules = new Map());
     reg.set(String(key), spec);
   }
   createStaticRuntime.registerLiveJsModule = registerLiveJsModule;
 
-    rt.isOpaqueVal = isOpaqueVal;
-    rt.initJsFfiModule = initJsFfiModule;
-
-    registerLiveJsModule: registerLiveJsModule,
-    return rt;
-  }
-
   return {
     StaticPyretError: StaticPyretError,
     createStaticRuntime: createStaticRuntime,
+    registerLiveJsModule: registerLiveJsModule,
     floatToBits: floatToBits,
     bitsToFloat: bitsToFloat,
   };

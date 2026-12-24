@@ -31,7 +31,7 @@ type VmInstr =
   | { readonly op: 'tuple'; readonly count: number }
   | { readonly op: 'tuple_get'; readonly idx: number }
   | { readonly op: 'record'; readonly names: readonly string[] }
-  | { readonly op: 'rec_extend'; readonly names: readonly string[]; readonly lateMeths: readonly string[]; readonly locSpan: number }
+  | { readonly op: 'rec_extend'; readonly names: readonly string[]; readonly locSpan: number }
   | { readonly op: 'get_field'; readonly field: string; readonly locSpan: number }
   | { readonly op: 'get_field_direct'; readonly field: string }
   | { readonly op: 'row_lit'; readonly names: readonly string[] }
@@ -453,7 +453,7 @@ function enterVmFrame(frame: VmFrame): any {
             if (ins.locSpan >= 0) rt.curLoc = mod.baseLoc + ins.locSpan;
             const vals = popN(stack, ins.names.length);
             const base = stack.pop();
-            stack.push(rt.recExtend(base, ins.names.map((n, i) => [n, vals[i]]), ins.lateMeths));
+            stack.push(rt.recExtend(base, ins.names.map((n, i) => [n, vals[i]])));
             break;
           }
           case 'get_field': {
@@ -1141,7 +1141,6 @@ export function compileVmModuleUnit(
         code.push({
           op: 'rec_extend',
           names: e.updates.map((f) => f.name),
-          lateMeths: e.lateMeths,
           locSpan: internLocSpan(e.loc),
         });
         return;

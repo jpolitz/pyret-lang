@@ -192,7 +192,7 @@ export type ITy =
   | { readonly tag: 'mu_db'; readonly body: ITy }
   | IMuObjNode
   | { readonly tag: 'tuple'; readonly elems: readonly ITy[] }
-  | { readonly tag: 'record'; readonly fields: readonly IRecordField[] }
+  | { readonly tag: 'record'; readonly fields: readonly IRecordField[]; readonly selfMu?: IMuObjNode }
   | { readonly tag: 'open_rec'; readonly schema: ISchema }
   | { readonly tag: 'table'; readonly schema: ISchema }
   | { readonly tag: 'row'; readonly schema: ISchema }
@@ -233,7 +233,8 @@ export function freshClonedMuParamId(): number {
 
 export const ityTuple = (elems: readonly ITy[]): ITy => ({ tag: 'tuple', elems });
 
-export const ityRecord = (fields: readonly IRecordField[]): ITy => ({ tag: 'record', fields });
+export const ityRecord = (fields: readonly IRecordField[], selfMu?: IMuObjNode): ITy =>
+  selfMu ? { tag: 'record', fields, selfMu } : { tag: 'record', fields };
 
 export const ityOpenRec = (schema: ISchema): ITy => ({ tag: 'open_rec', schema });
 
@@ -568,8 +569,14 @@ export function substSkolemsAll(maps: SkolemSubstMaps, t: ITy, seenMu?: Map<numb
     }
     case 'tuple':
       return ityTuple(d.elems.map((e) => substSkolemsAll(maps, e, seenMu)));
-    case 'record':
-      return ityRecord(d.fields.map((f) => ({ name: f.name, ty: substSkolemsAll(maps, f.ty, seenMu) })));
+    case 'record': {
+      const muMap = seenMu ?? new Map<number, IMuObjNode>();
+      const newSelfMu = d.selfMu ? (substSkolemsAll(maps, d.selfMu, muMap) as IMuObjNode) : undefined;
+      return ityRecord(
+        d.fields.map((f) => ({ name: f.name, ty: substSkolemsAll(maps, f.ty, muMap) })),
+        newSelfMu
+      );
+    }
     case 'open_rec':
       return ityOpenRec(substSkolemsSchema(maps, d.schema, seenMu));
     case 'table':
@@ -1449,7 +1456,12 @@ export function collectUVarVariance(
     case 'record':
       for (const f of d.fields) collectUVarVariance(f.ty, pol, cov, contra, seenMu);
       return;
-    case 'open_rec':
+    case 'open_rec': {
+      const s = normalizeISchema(d.schema);
+      for (const e of s.entries) collectUVarVariance(e.ty, 0, cov, contra, seenMu);
+      if (s.tail.tag === 'slush') collectUVarVariance(s.tail.ty, 0, cov, contra, seenMu);
+      return;
+    }
     case 'table':
     case 'row': {
       const s = normalizeISchema(d.schema);
@@ -1878,6 +1890,11 @@ export interface InferOptions {
   readonly resources?: Readonly<Record<string, string>>;
   readonly csvResources?: Readonly<Record<string, string>>;
   readonly modules?: Readonly<Record<string, string>>;
+  readonly moduleAliases?: Readonly<Record<string, { readonly canonicalUri: string; readonly baseDir: string }>>;
+  readonly jsModules?: Readonly<Record<string, unknown>>;
+  readonly jsSources?: Readonly<Record<string, string>>;
+  readonly hermeticModules?: boolean;
+  readonly parsedAstCache?: Map<string, A.Program>;
   readonly urlFileMode?: UrlFileMode;
   readonly checks?: string;
   readonly checkAll?: boolean;
@@ -1890,11 +1907,6 @@ export interface InferOptions {
   readonly staticFlagEnabled?: boolean;
   readonly queryTailType?: boolean;
   readonly session?: StaticModuleSession | null;
-  readonly moduleAliases?: Readonly<Record<string, { readonly canonicalUri: string; readonly baseDir: string }>>;
-  readonly jsModules?: Readonly<Record<string, unknown>>;
-  readonly jsSources?: Readonly<Record<string, string>>;
-  readonly hermeticModules?: boolean;
-  readonly parsedAstCache?: Map<string, A.Program>;
   readonly replTurn?: ReplTurnOptions;
   readonly onResolvedLocalPath?: (absPath: string) => void;
   readonly onResolvedRemoteUrl?: (url: string, contentHash: string) => void;

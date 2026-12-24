@@ -2,7 +2,7 @@ import { Loc } from '../srcloc';
 
 export type { Loc };
 
-export const MODULE_STORE_FORMAT = 'sp-modstore-v13';
+export const MODULE_STORE_FORMAT = 'sp-modstore-v14';
 
 export type Variance = 'cov' | 'contra' | 'inv' | 'bivar';
 
@@ -215,7 +215,7 @@ export type Expr =
   | { readonly tag: 'tuple'; readonly allocId?: number; readonly elems: readonly Expr[]; readonly loc?: Loc }
   | { readonly tag: 'tuple-get'; readonly tup: Expr; readonly idx: number; readonly loc?: Loc }
   | { readonly tag: 'record'; readonly allocId?: number; readonly fields: readonly RecordFieldExpr[]; readonly loc?: Loc }
-  | { readonly tag: 'rec-extend'; readonly lateMeths: readonly string[]; readonly base: Expr; readonly updates: readonly RecordFieldExpr[]; readonly loc?: Loc }
+  | { readonly tag: 'rec-extend'; readonly base: Expr; readonly updates: readonly RecordFieldExpr[]; readonly loc?: Loc }
   | { readonly tag: 'get-field'; readonly expr: Expr; readonly field: string; readonly loc?: Loc }
   | { readonly tag: 'get-field-direct'; readonly expr: Expr; readonly field: string; readonly loc?: Loc }
   | { readonly tag: 'row-lit'; readonly allocId?: number; readonly fields: readonly RecordFieldExpr[]; readonly loc?: Loc }

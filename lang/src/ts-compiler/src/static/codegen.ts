@@ -2024,10 +2024,9 @@ function createCodegenContext(
             const fAtom = lowerInto(f.expr, env, buf);
             return `[${escapeJsString(f.name)}, ${fAtom}]`;
           });
-          const lateJs = `[${e.lateMeths.map(escapeJsString).join(', ')}]`;
           const slot = allocLocal();
           pushLoc(e.loc);
-          push({ tag: 'assign', lhs: slot, rhs: `$rt.recExtend(${baseAtom}, [${updatePairs.join(', ')}], ${lateJs})` });
+          push({ tag: 'assign', lhs: slot, rhs: `$rt.recExtend(${baseAtom}, [${updatePairs.join(', ')}])` });
           return slot;
         }
         case 'get-field': {

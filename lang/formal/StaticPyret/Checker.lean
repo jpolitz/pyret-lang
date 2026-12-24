@@ -35,7 +35,7 @@ def checkInputAllocs (Δ : Adts) : Expr → Bool
   | .tupleGet e _ => checkInputAllocs Δ e
   | .record (some _) _ => false
   | .record none fs => checkInputAllocsFields Δ fs
-  | .recExtend _ base updates => checkInputAllocs Δ base && checkInputAllocsFields Δ updates
+  | .recExtend base updates => checkInputAllocs Δ base && checkInputAllocsFields Δ updates
   | .getField e _ => checkInputAllocs Δ e
   | .getFieldDirect e _ => checkInputAllocs Δ e
   | .rowLit (some _) _ => false
@@ -133,6 +133,22 @@ def extractSingKeys : List Ty → Option (List ColKey)
 def allSubStr : List Ty → Bool
   | [] => true
   | t :: ts => subCheck subCheckFuel t .str && allSubStr ts
+
+def checkOpenOverrides (fuel : Nat) (sObj : Schema) : List (String × Ty) → Bool
+  | [] => true
+  | (k, uTy) :: rest =>
+    (match lookupColKey sObj.entries (.lit k) with
+     | none => false
+     | some tDecl =>
+       if noSurfaceMeth uTy then
+         subCheck fuel uTy tDecl
+       else
+         match uTy with
+         | .meth selfU ps r =>
+           validSelfCheck fuel (.openRec sObj) selfU &&
+           subCheck fuel (.arrow ps r) tDecl
+         | _ => false) &&
+    checkOpenOverrides fuel sObj rest
 
 mutual
 def synthExpr (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) :
@@ -252,21 +268,16 @@ def synthExpr (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)
       let fts ← synthFieldList Δ D tvars ΓK ΓR Γ fs
       .ok (.record fts)
     else .error "duplicate field in record literal"
-  | .recExtend lateMeths base updates =>
+  | .recExtend base updates =>
     if distinctStrings (updates.map Prod.fst) then do
       let baseTy ← synthExpr Δ D tvars ΓK ΓR Γ base
       let updTys ← synthFieldList Δ D tvars ΓK ΓR Γ updates
       match baseTy with
       | .record baseFs =>
-        if distinctStrings lateMeths &&
-           checkLateMethsInBase lateMeths updTys baseFs &&
-           checkKeptRecExtend lateMeths updTys baseFs then
-          .ok (.record (recExtendFields baseFs updTys))
-        else .error "rec-extend cannot preserve unoverridden method field"
-      | .openRec (.mk es tl ord) =>
-        if lateMeths.isEmpty && noSurfaceMethFields updTys && !isSlushTail tl &&
-           checkNewOpenApart ΓK ΓR (.mk es tl ord) updTys then
-          .ok (.openRec (.mk (openRecExtendEntries es updTys) tl false))
+        .ok (.record (recExtendFields baseFs updTys))
+      | .openRec s =>
+        if !isSlushTail s.tail && checkOpenOverrides subCheckFuel (s.withOrdered false) updTys then
+          .ok (.openRec (s.withOrdered false))
         else .error "invalid rec-extend on open record"
       | _ => .error "rec-extend on non-record type"
     else .error "duplicate field in rec-extend"
@@ -1203,195 +1214,41 @@ theorem distinctStrings_to_pairwiseLit (ΓK : List (List ColKey)) :
     subst heq
     exact h.1 hs2
 
-private theorem sepSchema_openRecExtend {ΓK ΓR : List (List ColKey)}
-    {es : List (ColKey × Ty)} {tl : RowTail} {ord : Bool} {updTys : List (String × Ty)}
-    (hs : SepSchema ΓK ΓR (.mk es tl ord) = true)
-    (hnsl : !isSlushTail tl = true)
-    (hdist : distinctStrings (updTys.map Prod.fst) = true)
-    (hnm : noSurfaceMethFields updTys = true)
-    (hsepU : SepTyFields ΓK ΓR updTys = true)
-    (hap : checkNewOpenApart ΓK ΓR (.mk es tl ord) updTys = true) :
-    SepSchema ΓK ΓR (.mk (openRecExtendEntries es updTys) tl false) = true := by
-  have hpw_es : pairwiseKeyApart ΓK (es.map Prod.fst) = true := by
-    simp only [SepSchema, Bool.and_eq_true] at hs; exact hs.1.1.1.1
-  have hnm_es : noSurfaceMethKeyFields es = true := by
-    simp only [SepSchema, Bool.and_eq_true] at hs; exact hs.1.1.1.2
-  have hkf_es : SepKeyFields ΓK ΓR es = true := by
-    simp only [SepSchema, Bool.and_eq_true] at hs; exact hs.1.1.2
-  have hnm_lookup : ∀ {l : List (String × Ty)} {k : String} {u : Ty},
-      noSurfaceMethFields l = true → lookupField l k = some u → noSurfaceMeth u = true := by
-    intro l k u hn hl
-    induction l with
-    | nil => simp [lookupField] at hl
-    | cons p rest ih =>
-      simp [noSurfaceMethFields] at hn
-      simp [lookupField] at hl
-      split at hl
-      · cases hl; exact hn.1
-      · exact ih hn.2 hl
-  have hrep_fst : ∀ (l : List (ColKey × Ty)), (replaceOpenEntries updTys l).map Prod.fst = l.map Prod.fst := by
-    intro l
-    induction l with
-    | nil => rfl
-    | cons p rest ih =>
-      rcases p with ⟨ck, t⟩
-      cases ck with
-      | lit k =>
-        simp only [replaceOpenEntries]
-        cases lookupField updTys k <;> simp [ih]
-      | kvar i => simp [replaceOpenEntries, ih]
-  have hrep_nm : ∀ {l : List (ColKey × Ty)}, noSurfaceMethKeyFields l = true →
-      noSurfaceMethKeyFields (replaceOpenEntries updTys l) = true := by
-    intro l hl
-    induction l with
-    | nil => rfl
-    | cons p rest ih =>
-      rcases p with ⟨ck, t⟩
-      simp [noSurfaceMethKeyFields] at hl
-      cases ck with
-      | lit k =>
-        simp only [replaceOpenEntries]
-        cases hlk : lookupField updTys k with
-        | some u => simp [noSurfaceMethKeyFields, hnm_lookup hnm hlk, ih hl.2]
-        | none => simp [noSurfaceMethKeyFields, hl.1, ih hl.2]
-      | kvar _ => simp [replaceOpenEntries, noSurfaceMethKeyFields, hl.1, ih hl.2]
-  have hrep_kf : ∀ {l : List (ColKey × Ty)}, SepKeyFields ΓK ΓR l = true →
-      SepKeyFields ΓK ΓR (replaceOpenEntries updTys l) = true := by
-    intro l hl
-    induction l with
-    | nil => rfl
-    | cons p rest ih =>
-      rcases p with ⟨ck, t⟩
-      simp [SepKeyFields] at hl
-      cases ck with
-      | lit k =>
-        simp only [replaceOpenEntries]
-        cases hlk : lookupField updTys k with
-        | some u => simp [SepKeyFields, sepTy_of_lookupField hsepU hlk, ih hl.2]
-        | none => simp [SepKeyFields, hl.1, ih hl.2]
-      | kvar _ => simp [replaceOpenEntries, SepKeyFields, hl.1, ih hl.2]
-  have happ_mem : ∀ {l : List (String × Ty)} {ck : ColKey} {u : Ty},
-      checkNewOpenApart ΓK ΓR (.mk es tl ord) l = true →
-      (ck, u) ∈ appendNewOpenEntries es l →
-      ∃ k, ck = .lit k ∧ KeyApartFromSchema ΓK ΓR (.lit k) (.mk es tl false) = true ∧ k ∈ l.map Prod.fst := by
-    intro l ck u ha hm
-    induction l with
-    | nil => cases hm
-    | cons p rest ih =>
-      rcases p with ⟨k0, u0⟩
-      simp only [checkNewOpenApart, Schema.entries, Schema.withOrdered, Bool.and_eq_true] at ha
-      simp only [appendNewOpenEntries] at hm
-      cases hlk : lookupColKey es (.lit k0) with
-      | some _ =>
-        rw [hlk] at hm
-        obtain ⟨k, hck, hka, hkm⟩ := ih ha.2 hm
-        exact ⟨k, hck, hka, List.mem_cons_of_mem _ hkm⟩
-      | none =>
-        rw [hlk] at hm
-        rw [hlk] at ha
-        cases List.mem_cons.mp hm with
-        | inl heq => cases heq; exact ⟨k0, rfl, ha.1, List.mem_cons_self⟩
-        | inr hrest =>
-          obtain ⟨k, hck, hka, hkm⟩ := ih ha.2 hrest
-          exact ⟨k, hck, hka, List.mem_cons_of_mem _ hkm⟩
-  have happ_pw : ∀ {l : List (String × Ty)},
-      distinctStrings (l.map Prod.fst) = true →
-      checkNewOpenApart ΓK ΓR (.mk es tl ord) l = true →
-      pairwiseKeyApart ΓK ((appendNewOpenEntries es l).map Prod.fst) = true := by
-    intro l hd ha
-    induction l with
-    | nil => rfl
-    | cons p rest ih =>
-      rcases p with ⟨k0, u0⟩
-      simp only [List.map_cons, distinctStrings, Bool.and_eq_true] at hd
-      simp only [checkNewOpenApart, Bool.and_eq_true] at ha
-      simp only [appendNewOpenEntries]
-      cases hlk : lookupColKey es (.lit k0) with
-      | some _ => exact ih hd.2 ha.2
-      | none =>
-        simp only [List.map_cons, pairwiseKeyApart, Bool.and_eq_true, List.all_eq_true]
-        refine ⟨?_, ih hd.2 ha.2⟩
-        intro ck hck
-        obtain ⟨⟨ck', u'⟩, hp', rfl⟩ := List.mem_map.mp hck
-        obtain ⟨k', rfl, _, hkm⟩ := happ_mem ha.2 hp'
-        simp only [KeyApart, bne_iff_ne]
-        intro heq
-        subst heq
-        simp at hd
-        obtain ⟨⟨_, u''⟩, hpu, rfl⟩ := List.mem_map.mp hkm
-        exact hd.1 u'' hpu
-  have happ_nm : ∀ {l : List (String × Ty)}, noSurfaceMethFields l = true →
-      noSurfaceMethKeyFields (appendNewOpenEntries es l) = true := by
-    intro l hl
-    induction l with
-    | nil => rfl
-    | cons p rest ih =>
-      rcases p with ⟨k0, u0⟩
-      simp [noSurfaceMethFields] at hl
-      simp only [appendNewOpenEntries]
-      cases lookupColKey es (.lit k0) with
-      | some _ => exact ih hl.2
-      | none => simp [noSurfaceMethKeyFields, hl.1, ih hl.2]
-  have happ_kf : ∀ {l : List (String × Ty)}, SepTyFields ΓK ΓR l = true →
-      SepKeyFields ΓK ΓR (appendNewOpenEntries es l) = true := by
-    intro l hl
-    induction l with
-    | nil => rfl
-    | cons p rest ih =>
-      rcases p with ⟨k0, u0⟩
-      simp [SepTyFields] at hl
-      simp only [appendNewOpenEntries]
-      cases lookupColKey es (.lit k0) with
-      | some _ => exact ih hl.2
-      | none => simp [SepKeyFields, hl.1, ih hl.2]
-  have hnm_app : ∀ {l1 l2 : List (ColKey × Ty)},
-      noSurfaceMethKeyFields l1 = true → noSurfaceMethKeyFields l2 = true →
-      noSurfaceMethKeyFields (l1 ++ l2) = true := by
-    intro l1 l2 h1 h2
-    induction l1 with
-    | nil => exact h2
-    | cons _ _ ih => simp [noSurfaceMethKeyFields] at h1 ⊢; exact ⟨h1.1, ih h1.2⟩
-  have hkf_app : ∀ {l1 l2 : List (ColKey × Ty)},
-      SepKeyFields ΓK ΓR l1 = true → SepKeyFields ΓK ΓR l2 = true →
-      SepKeyFields ΓK ΓR (l1 ++ l2) = true := by
-    intro l1 l2 h1 h2
-    induction l1 with
-    | nil => exact h2
-    | cons _ _ ih => simp [SepKeyFields] at h1 ⊢; exact ⟨h1.1, ih h1.2⟩
-  have hpw_all : pairwiseKeyApart ΓK ((openRecExtendEntries es updTys).map Prod.fst) = true := by
-    simp only [openRecExtendEntries, List.map_append]
-    refine pairwiseKeyApart_append (by rw [hrep_fst]; exact hpw_es) (happ_pw hdist hap) ?_
-    intro x hx y hy
-    rw [hrep_fst] at hx
-    obtain ⟨⟨kx, tx⟩, hpx, rfl⟩ := List.mem_map.mp hx
-    obtain ⟨⟨ky, uy⟩, hpy, rfl⟩ := List.mem_map.mp hy
-    obtain ⟨k', rfl, hka, _⟩ := happ_mem hap hpy
-    simp only [KeyApartFromSchema, Schema.entries, Bool.and_eq_true, List.all_eq_true] at hka
-    rw [keyApart_symm]
-    exact hka.1 (kx, tx) hpx
-  have hnm_all := hnm_app (hrep_nm hnm_es) (happ_nm hnm)
-  have hkf_all := hkf_app (hrep_kf hkf_es) (happ_kf hsepU)
-  cases tl with
-  | slush _ => simp [isSlushTail] at hnsl
-  | closed =>
-    simp only [SepSchema, SepRowTail, Bool.and_eq_true]
-    exact ⟨⟨⟨⟨hpw_all, hnm_all⟩, hkf_all⟩, trivial⟩, trivial⟩
-  | rvar r =>
-    simp only [SepSchema, SepRowTail, Bool.and_eq_true, List.all_eq_true] at hs ⊢
-    refine ⟨⟨⟨⟨hpw_all, hnm_all⟩, hkf_all⟩, trivial⟩, rfl, ?_⟩
-    intro p hp
-    cases List.mem_append.mp hp with
-    | inl hp1 =>
-      have hfst : p.1 ∈ (replaceOpenEntries updTys es).map Prod.fst := List.mem_map.mpr ⟨p, hp1, rfl⟩
-      rw [hrep_fst] at hfst
-      obtain ⟨p0, hp0, heqk⟩ := List.mem_map.mp hfst
-      rw [← heqk]
-      exact hs.2.2 p0 hp0
-    | inr hp2 =>
-      rcases p with ⟨ck, u⟩
-      obtain ⟨k', rfl, hka, _⟩ := happ_mem hap hp2
-      simp only [KeyApartFromSchema, Schema.tail, Bool.and_eq_true] at hka
-      exact hka.2
+private theorem checkOpenOverrides_sound {ΓK ΓR : List (List ColKey)} {sObj : Schema}
+    (hwfK : WfKeyCtx ΓK = true)
+    (hsepObj : SepSchema ΓK ΓR sObj = true) :
+    ∀ {updTys : List (String × Ty)},
+      SepTyFields ΓK ΓR updTys = true →
+      checkOpenOverrides subCheckFuel sObj updTys = true →
+      OpenOverrideFields ΓK ΓR sObj updTys
+  | [], _, _ => .nil
+  | (k, uTy) :: rest, hsepU, hc => by
+    simp only [SepTyFields, Bool.and_eq_true] at hsepU
+    simp only [checkOpenOverrides, Bool.and_eq_true] at hc
+    have hkf : SepKeyFields ΓK ΓR sObj.entries = true := by
+      cases sObj; simp only [SepSchema, Bool.and_eq_true] at hsepObj; exact hsepObj.1.1.2
+    cases hlk : lookupColKey sObj.entries (.lit k) with
+    | none => simp [hlk] at hc
+    | some tDecl =>
+      rw [hlk] at hc
+      dsimp only at hc
+      have htDecl : SepTy ΓK ΓR tDecl = true := sepTy_of_lookupColKey hkf hlk
+      split at hc
+      · rename_i hnm
+        exact .cons_val hlk hnm (subCheck_sepSub hwfK hsepU.1 htDecl hc.1)
+          (checkOpenOverrides_sound hwfK hsepObj hsepU.2 hc.2)
+      · cases uTy with
+        | meth selfU ps r =>
+          simp only [Bool.and_eq_true] at hc
+          have hselfU : SepTy ΓK ΓR selfU = true := by
+            simp [SepTy] at hsepU; exact hsepU.1.1.1
+          have harr : SepTy ΓK ΓR (.arrow ps r) = true := by
+            simp [SepTy] at hsepU ⊢; exact ⟨hsepU.1.1.2, hsepU.1.2⟩
+          exact .cons_meth hlk
+            (validSelfCheck_sepSub hwfK hsepObj hselfU hc.1.1)
+            (subCheck_sepSub hwfK harr htDecl hc.1.2)
+            (checkOpenOverrides_sound hwfK hsepObj hsepU.2 hc.2)
+        | _ => simp at hc
 
 private theorem sepKeyFields_to_sepTyList {ΓK ΓR : List (List ColKey)} :
     ∀ {es : List (ColKey × Ty)}, SepKeyFields ΓK ΓR es = true → SepTyList ΓK ΓR (es.map Prod.snd) = true
@@ -2182,7 +2039,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
       obtain ⟨htFs, hsepFts⟩ := synthFieldList_sound hwfΔ hwfK hsepΓ hfΓ hfs
       exact ⟨.t_record hdist htFs, hsepFts⟩
     · cases h
-  | _, ΓK, ΓR, _, .recExtend lateMeths base updates, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+  | _, ΓK, ΓR, _, .recExtend base updates, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr at h
     split at h
     · rename_i hdist
@@ -2190,38 +2047,29 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
       obtain ⟨updTys, hupds, hrest2⟩ := bind_ok_inv hrest
       obtain ⟨htBase, hsepBase⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hbase
       obtain ⟨htUpds, hsepUpds⟩ := synthFieldList_sound hwfΔ hwfK hsepΓ hfΓ hupds
-      have hdistU : distinctStrings (updTys.map Prod.fst) = true := by
-        rwa [synthFieldList_fst hupds]
       cases baseTy with
       | record baseFs =>
-        simp only at hrest2
-        split at hrest2
-        · rename_i hkept
-          simp only [Bool.and_eq_true] at hkept
-          cases hrest2
-          exact ⟨.t_recExtend_rec hkept.1.1 hdist hkept.1.2 hkept.2 htBase htUpds,
-            sepTyFields_recExtend hsepBase hsepUpds⟩
-        · cases hrest2
+        cases hrest2
+        exact ⟨.t_recExtend_rec hdist htBase htUpds,
+          sepTyFields_recExtend hsepBase hsepUpds⟩
       | openRec s =>
-        rcases s with ⟨es, tl, ord⟩
         simp only at hrest2
         split at hrest2
         · rename_i hc
           simp only [Bool.and_eq_true] at hc
           cases hrest2
-          cases lateMeths with
-          | cons _ _ => cases hc.1.1.1
-          | nil =>
-            exact ⟨.t_recExtend_open hdist hc.1.1.2 hsepBase hsepUpds hc.2 htBase htUpds,
-              sepSchema_openRecExtend hsepBase hc.1.2 hdistU hc.1.1.2 hsepUpds hc.2⟩
+          have hsepObj : SepSchema ΓK ΓR (s.withOrdered false) = true :=
+            sepSchema_withOrdered hsepBase
+          exact ⟨.t_recExtend_open hdist hsepBase
+              (checkOpenOverrides_sound hwfK hsepObj hsepUpds hc.2) htBase htUpds,
+            hsepObj⟩
         · cases hrest2
       | _ => cases hrest2
     · cases h
-  | tvars, ΓK, ΓR, _, .getField e k, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+  | _, ΓK, ΓR, _, .getField e k, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr at h
     obtain ⟨eTy, he, hrest⟩ := bind_ok_inv h
     obtain ⟨htE, hsepE⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
-    have hfE := hasType_freeFrom htE hfΓ
     cases eTy with
     | record fts =>
       cases hlk : lookupField fts k with
@@ -2239,12 +2087,8 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
             · rename_i hvself
               cases hrest
               have hm_sep := sepTy_of_lookupField hsepE hlk
-              have hm_ff := freeFrom_of_lookupField hfE hlk
               simp [SepTy] at hm_sep
-              simp [freeFrom] at hm_ff
-              have hfArr : freeFrom tvars ΓK.length ΓR.length (.arrow ps r) = true := by
-                simp [freeFrom, hm_ff.1.2, hm_ff.2]
-              exact ⟨t_getField_meth hwfK hsepE hfArr htE hlk hvself,
+              exact ⟨.t_getField_meth htE hlk (validSelfCheck_sepSub hwfK hsepE hm_sep.1.1 hvself),
                 by simp [SepTy, hm_sep.1.2, hm_sep.2]⟩
             · cases hrest
           | _ => cases hrest
@@ -2258,10 +2102,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
           cases hrest
           have hkf : SepKeyFields ΓK ΓR s.entries = true := by
             cases s; simp only [SepTy, SepSchema, Bool.and_eq_true] at hsepE; exact hsepE.1.1.2
-          have hffk : freeFromKeyFields tvars ΓK.length ΓR.length s.entries = true := by
-            cases s; simp [freeFrom, freeFromSchema] at hfE; exact hfE.1
-          exact ⟨t_getField_open hsepE (freeFrom_of_lookupColKey hffk hlk) htE hlk hnm,
-            sepTy_of_lookupColKey hkf hlk⟩
+          exact ⟨.t_getField_open hsepE htE hlk hnm, sepTy_of_lookupColKey hkf hlk⟩
         · cases hrest
     | _ => cases hrest
   | tvars, ΓK, ΓR, _, .getFieldDirect e k, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by

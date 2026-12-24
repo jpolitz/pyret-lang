@@ -730,50 +730,26 @@ def isMethTy : Ty → Bool
   | .meth _ _ _ => true
   | _ => false
 
-def checkLateMethsInBase (lateMeths : List String) (updTys baseFs : List (String × Ty)) : Bool :=
-  lateMeths.all (fun m =>
-    (lookupField updTys m).isNone &&
-    match lookupField baseFs m with
-    | some t => isMethTy t
-    | none => false)
+def ValidSelfSep (ΓK ΓR : List (List ColKey)) (recTy selfTy : Ty) : Prop :=
+  SepSub ΓK ΓR recTy selfTy ∨
+  ∃ muBody, SepSub ΓK ΓR (.mu muBody) selfTy ∧
+    SepSub ΓK ΓR recTy (substTy0 (.mu muBody) muBody)
 
-def checkKeptRecExtend (lateMeths : List String) (updTys : List (String × Ty)) : List (String × Ty) → Bool
-  | [] => true
-  | (k, t) :: rest =>
-    (match lookupField updTys k with
-     | some _ => true
-     | none =>
-       if lateMeths.contains k then isMethTy t
-       else noSurfaceMeth t) &&
-    checkKeptRecExtend lateMeths updTys rest
-
-def replaceOpenEntries (updTys : List (String × Ty)) : List (ColKey × Ty) → List (ColKey × Ty)
-  | [] => []
-  | (ck, t) :: rest =>
-    match ck with
-    | .lit k =>
-      match lookupField updTys k with
-      | some u => (.lit k, u) :: replaceOpenEntries updTys rest
-      | none => (.lit k, t) :: replaceOpenEntries updTys rest
-    | .kvar i => (.kvar i, t) :: replaceOpenEntries updTys rest
-
-def appendNewOpenEntries (es : List (ColKey × Ty)) : List (String × Ty) → List (ColKey × Ty)
-  | [] => []
-  | (k, u) :: rest =>
-    match lookupColKey es (.lit k) with
-    | some _ => appendNewOpenEntries es rest
-    | none => (.lit k, u) :: appendNewOpenEntries es rest
-
-def openRecExtendEntries (es : List (ColKey × Ty)) (updTys : List (String × Ty)) : List (ColKey × Ty) :=
-  replaceOpenEntries updTys es ++ appendNewOpenEntries es updTys
-
-def checkNewOpenApart (ΓK ΓR : List (List ColKey)) (s : Schema) : List (String × Ty) → Bool
-  | [] => true
-  | (k, _) :: rest =>
-    (match lookupColKey s.entries (.lit k) with
-     | some _ => true
-     | none => KeyApartFromSchema ΓK ΓR (.lit k) (s.withOrdered false)) &&
-    checkNewOpenApart ΓK ΓR s rest
+inductive OpenOverrideFields (ΓK ΓR : List (List ColKey)) (sObj : Schema) :
+    List (String × Ty) → Prop where
+  | nil : OpenOverrideFields ΓK ΓR sObj []
+  | cons_val {k uTy tDecl rest} :
+      lookupColKey sObj.entries (.lit k) = some tDecl →
+      noSurfaceMeth uTy = true →
+      SepSub ΓK ΓR uTy tDecl →
+      OpenOverrideFields ΓK ΓR sObj rest →
+      OpenOverrideFields ΓK ΓR sObj ((k, uTy) :: rest)
+  | cons_meth {k selfU ps r tDecl rest} :
+      lookupColKey sObj.entries (.lit k) = some tDecl →
+      ValidSelfSep ΓK ΓR (.openRec sObj) selfU →
+      SepSub ΓK ΓR (.arrow ps r) tDecl →
+      OpenOverrideFields ΓK ΓR sObj rest →
+      OpenOverrideFields ΓK ΓR sObj ((k, .meth selfU ps r) :: rest)
 
 def replaceColEntries (target : ColKey) (vTy : Ty) : List (ColKey × Ty) → List (ColKey × Ty)
   | [] => []
@@ -953,24 +929,29 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
       lookupField fts k = some t →
       nonMethFieldTy t = true →
       HasType Δ D ST tvars ΓK ΓR Γ (.getFieldDirect e k) t
-  | t_recExtend_rec {tvars ΓK ΓR Γ lateMeths base updates baseFs updTys} :
-      distinctStrings lateMeths = true →
+  | t_getField_meth {tvars ΓK ΓR Γ e k fts selfTy ps r} :
+      HasType Δ D ST tvars ΓK ΓR Γ e (.record fts) →
+      lookupField fts k = some (.meth selfTy ps r) →
+      ValidSelfSep ΓK ΓR (.record fts) selfTy →
+      HasType Δ D ST tvars ΓK ΓR Γ (.getField e k) (.arrow ps r)
+  | t_getField_open {tvars ΓK ΓR Γ e k s t} :
+      SepSchema ΓK ΓR s = true →
+      HasType Δ D ST tvars ΓK ΓR Γ e (.openRec s) →
+      lookupColKey s.entries (.lit k) = some t →
+      noSurfaceMeth t = true →
+      HasType Δ D ST tvars ΓK ΓR Γ (.getField e k) t
+  | t_recExtend_rec {tvars ΓK ΓR Γ base updates baseFs updTys} :
       distinctStrings (updates.map Prod.fst) = true →
-      checkLateMethsInBase lateMeths updTys baseFs = true →
-      checkKeptRecExtend lateMeths updTys baseFs = true →
       HasType Δ D ST tvars ΓK ΓR Γ base (.record baseFs) →
       HasTypeFields Δ D ST tvars ΓK ΓR Γ updates updTys →
-      HasType Δ D ST tvars ΓK ΓR Γ (.recExtend lateMeths base updates) (.record (recExtendFields baseFs updTys))
-  | t_recExtend_open {tvars ΓK ΓR Γ base updates es tl ord updTys} :
+      HasType Δ D ST tvars ΓK ΓR Γ (.recExtend base updates) (.record (recExtendFields baseFs updTys))
+  | t_recExtend_open {tvars ΓK ΓR Γ base updates s updTys} :
       distinctStrings (updates.map Prod.fst) = true →
-      noSurfaceMethFields updTys = true →
-      SepSchema ΓK ΓR (.mk es tl ord) = true →
-      SepTyFields ΓK ΓR updTys = true →
-      checkNewOpenApart ΓK ΓR (.mk es tl ord) updTys = true →
-      HasType Δ D ST tvars ΓK ΓR Γ base (.openRec (.mk es tl ord)) →
+      SepSchema ΓK ΓR s = true →
+      OpenOverrideFields ΓK ΓR (s.withOrdered false) updTys →
+      HasType Δ D ST tvars ΓK ΓR Γ base (.openRec s) →
       HasTypeFields Δ D ST tvars ΓK ΓR Γ updates updTys →
-      HasType Δ D ST tvars ΓK ΓR Γ (.recExtend [] base updates)
-        (.openRec (.mk (openRecExtendEntries es updTys) tl false))
+      HasType Δ D ST tvars ΓK ΓR Γ (.recExtend base updates) (.openRec (s.withOrdered false))
   | t_rowLit {tvars ΓK ΓR Γ alloc fs fts} :
       distinctStrings (fs.map Prod.fst) = true →
       noSurfaceMethFields fts = true →
@@ -1389,75 +1370,34 @@ inductive HasTypeBranches (Δ : Adts) (D : Defs) (ST : StoreTy) :
       HasTypeBranches Δ D ST tvars ΓK ΓR Γ adt tyArgs retTy ((vIdx, body) :: rest)
 end
 
-theorem t_getField_meth {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
-    {e : Expr} {k : String} {fts : List (String × Ty)} {selfTy : Ty} {ps : List Ty} {r : Ty}
+theorem validSelfCheck_sepSub {fuel : Nat} {ΓK ΓR : List (List ColKey)} {recTy selfTy : Ty}
     (hwfK : WfKeyCtx ΓK = true)
-    (hsepFts : SepTyFields ΓK ΓR fts = true)
-    (hfreeArr : freeFrom tvars ΓK.length ΓR.length (.arrow ps r) = true)
-    (he : HasType Δ D ST tvars ΓK ΓR Γ e (.record fts))
-    (hlk : lookupField fts k = some (.meth selfTy ps r))
-    (hvself : validSelfCheck subCheckFuel (.record fts) selfTy = true) :
-    HasType Δ D ST tvars ΓK ΓR Γ (.getField e k) (.arrow ps r) := by
-  have hm_sep : SepTy ΓK ΓR (.meth selfTy ps r) = true := sepTy_of_lookupField hsepFts hlk
-  have hself_sep : SepTy ΓK ΓR selfTy = true := by simp [SepTy] at hm_sep; exact hm_sep.1.1
-  have hps_sep : SepTyList ΓK ΓR ps = true := by simp [SepTy] at hm_sep; exact hm_sep.1.2
-  have hr_sep : SepTy ΓK ΓR r = true := by simp [SepTy] at hm_sep; exact hm_sep.2
-  have harr_sep : SepTy ΓK ΓR (.arrow ps r) = true := by simp [SepTy, hps_sep, hr_sep]
-  have hrec_sep : SepTy ΓK ΓR (.record fts) = true := hsepFts
-  have hrf : SepRecFields ΓK ΓR fts [(k, .arrow ps r)] := by
-    simp [validSelfCheck] at hvself
-    rcases hvself with hdir | hmu
-    · exact .cons_erase_direct hlk (.sep_refl hm_sep)
-        (subCheck_sepSub hwfK hrec_sep hself_sep hdir)
-        (.sep_refl harr_sep) .nil
-    · have hmu_loop : ∀ {mus : List Ty},
-          (∀ mb ∈ mus, SepTy ΓK ΓR (.mu mb) = true) →
-          scMuSelf (subCheck subCheckFuel) (.record fts) selfTy mus = true →
-          ∃ muBody, SepSub ΓK ΓR (.mu muBody) selfTy ∧
-            SepSub ΓK ΓR (.record fts) (substTy0 (.mu muBody) muBody) := by
-        intro mus
-        induction mus with
-        | nil => intro _ hm; simp [scMuSelf] at hm
-        | cons mb rest ihm =>
-          intro hall hm
-          simp [scMuSelf] at hm
-          rcases hm with ⟨h1, h2⟩ | hrest
-          · have hmb_sep : SepTy ΓK ΓR (.mu mb) = true := hall mb List.mem_cons_self
-            have hunf_sep : SepTy ΓK ΓR (substTy0 (.mu mb) mb) = true :=
-              sepTy_substTy0 hwfK hmb_sep rfl hmb_sep
-            exact ⟨mb, subCheck_sepSub hwfK hmb_sep hself_sep h1,
-              subCheck_sepSub hwfK hrec_sep hunf_sep h2⟩
-          · exact ihm (fun x hx => hall x (List.mem_cons_of_mem _ hx)) hrest
-      obtain ⟨muBody, hmuSub, hunfSub⟩ :=
-        hmu_loop (fun _ hmb => sepTy_extractMuBodies hself_sep hmb) hmu
-      exact .cons_erase_mu hlk (.sep_refl hm_sep) hmuSub hunfSub (.sep_refl harr_sep) .nil
-  have hfreeRec : freeFrom tvars ΓK.length ΓR.length (.record [(k, .arrow ps r)]) = true := by
-    simp [freeFrom] at hfreeArr
-    simp [freeFrom, freeFromFields, hfreeArr.1, hfreeArr.2]
-  have he' : HasType Δ D ST tvars ΓK ΓR Γ e (.record [(k, .arrow ps r)]) :=
-    .t_subsumption he hfreeRec (.sep_record hsepFts hrf)
-  have hlk' : lookupField [(k, .arrow ps r)] k = some (.arrow ps r) := by simp [lookupField]
-  exact .t_getField he' hlk' rfl
-
-theorem t_getField_open {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
-    {e : Expr} {k : String} {s : Schema} {t : Ty}
-    (hsepS : SepSchema ΓK ΓR s = true)
-    (hfreeT : freeFrom tvars ΓK.length ΓR.length t = true)
-    (he : HasType Δ D ST tvars ΓK ΓR Γ e (.openRec s))
-    (hlk : lookupColKey s.entries (.lit k) = some t)
-    (hnm : noSurfaceMeth t = true) :
-    HasType Δ D ST tvars ΓK ΓR Γ (.getField e k) t := by
-  have hkf : SepKeyFields ΓK ΓR s.entries = true := by
-    cases s; simp only [SepSchema, Bool.and_eq_true] at hsepS; exact hsepS.1.1.2
-  have ht_sep : SepTy ΓK ΓR t = true := sepTy_of_lookupColKey hkf hlk
-  have hfreeRec : freeFrom tvars ΓK.length ΓR.length (.record [(k, t)]) = true := by
-    simp [freeFrom, freeFromFields, hfreeT]
-  have he' : HasType Δ D ST tvars ΓK ΓR Γ e (.record [(k, t)]) :=
-    .t_subsumption he hfreeRec (.sep_open_to_rec hsepS (.cons hlk (.sep_refl ht_sep) .nil))
-  have hlk' : lookupField [(k, t)] k = some t := by simp [lookupField]
-  exact .t_getField he' hlk' hnm
+    (hrec : SepTy ΓK ΓR recTy = true)
+    (hself : SepTy ΓK ΓR selfTy = true)
+    (hvself : validSelfCheck fuel recTy selfTy = true) :
+    ValidSelfSep ΓK ΓR recTy selfTy := by
+  simp [validSelfCheck] at hvself
+  rcases hvself with hdir | hmu
+  · exact Or.inl (subCheck_sepSub hwfK hrec hself hdir)
+  · have hmu_loop : ∀ {mus : List Ty},
+        (∀ mb ∈ mus, SepTy ΓK ΓR (.mu mb) = true) →
+        scMuSelf (subCheck fuel) recTy selfTy mus = true →
+        ∃ muBody, SepSub ΓK ΓR (.mu muBody) selfTy ∧
+          SepSub ΓK ΓR recTy (substTy0 (.mu muBody) muBody) := by
+      intro mus
+      induction mus with
+      | nil => intro _ hm; simp [scMuSelf] at hm
+      | cons mb rest ihm =>
+        intro hall hm
+        simp [scMuSelf] at hm
+        rcases hm with ⟨h1, h2⟩ | hrest
+        · have hmb_sep : SepTy ΓK ΓR (.mu mb) = true := hall mb List.mem_cons_self
+          have hunf_sep : SepTy ΓK ΓR (substTy0 (.mu mb) mb) = true :=
+            sepTy_substTy0 hwfK hmb_sep rfl hmb_sep
+          exact ⟨mb, subCheck_sepSub hwfK hmb_sep hself h1,
+            subCheck_sepSub hwfK hrec hunf_sep h2⟩
+        · exact ihm (fun x hx => hall x (List.mem_cons_of_mem _ hx)) hrest
+    exact Or.inr (hmu_loop (fun _ hmb => sepTy_extractMuBodies hself hmb) hmu)
 
 theorem t_getFieldDirect_open {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
@@ -1473,8 +1413,10 @@ theorem t_getFieldDirect_open {Δ : Adts} {D : Defs} {ST : StoreTy}
   have ht_sep : SepTy ΓK ΓR t = true := sepTy_of_lookupColKey hkf hlk
   have hfreeRec : freeFrom tvars ΓK.length ΓR.length (.record [(k, t)]) = true := by
     simp [freeFrom, freeFromFields, hfreeT]
+  have hanm : allNonMethFields [(k, t)] = true := by
+    simp [allNonMethFields, hnm]
   have he' : HasType Δ D ST tvars ΓK ΓR Γ e (.record [(k, t)]) :=
-    .t_subsumption he hfreeRec (.sep_open_to_rec hsepS (.cons hlk (.sep_refl ht_sep) .nil))
+    .t_subsumption he hfreeRec (.sep_open_to_rec hsepS hanm (.cons hlk (.sep_refl ht_sep) .nil))
   have hlk' : lookupField [(k, t)] k = some t := by simp [lookupField]
   exact .t_getFieldDirect he' hlk' hnm
 
@@ -2108,41 +2050,6 @@ theorem freeFromFields_recExtend {nt nk nr : Nat} {baseFs updTys : List (String 
       exact ⟨h1.1, ih h1.2⟩
   exact hmrg (hrep hb) (happ hu)
 
-theorem freeFromKeyFields_openRecExtend {nt nk nr : Nat}
-    {es : List (ColKey × Ty)} {updTys : List (String × Ty)}
-    (hes : freeFromKeyFields nt nk nr es = true)
-    (hu : freeFromFields nt nk nr updTys = true) :
-    freeFromKeyFields nt nk nr (openRecExtendEntries es updTys) = true := by
-  have hrep : ∀ {l : List (ColKey × Ty)}, freeFromKeyFields nt nk nr l = true →
-      freeFromKeyFields nt nk nr (replaceOpenEntries updTys l) = true := by
-    intro l hl
-    induction l with
-    | nil => rfl
-    | cons p rest ih =>
-      rcases p with ⟨ck, t⟩
-      simp [freeFromKeyFields] at hl
-      cases ck with
-      | lit k =>
-        simp only [replaceOpenEntries]
-        cases hlk : lookupField updTys k with
-        | some u => simp [freeFromKeyFields, freeColKey, freeFrom_of_lookupField hu hlk, ih hl.2]
-        | none => simp [freeFromKeyFields, freeColKey, hl.1.2, ih hl.2]
-      | kvar i =>
-        simp [replaceOpenEntries, freeFromKeyFields, hl.1.1, hl.1.2, ih hl.2]
-  have happ : ∀ {l : List (String × Ty)}, freeFromFields nt nk nr l = true →
-      freeFromKeyFields nt nk nr (appendNewOpenEntries es l) = true := by
-    intro l hl
-    induction l with
-    | nil => rfl
-    | cons p rest ih =>
-      rcases p with ⟨k, u⟩
-      simp [freeFromFields] at hl
-      simp only [appendNewOpenEntries]
-      cases lookupColKey es (.lit k) with
-      | some _ => exact ih hl.2
-      | none => simp [freeFromKeyFields, freeColKey, hl.1, ih hl.2]
-  exact freeFromKeyFields_append (hrep hes) (happ hu)
-
 theorem freeFromKeyFields_of_fields {nt nk nr : Nat} :
     ∀ {fts : List (String × Ty)},
       freeFromFields nt nk nr fts = true →
@@ -2307,11 +2214,21 @@ theorem hasType_freeFrom {Δ : Adts} {D : Defs} {ST : StoreTy} :
     (fun _ _ _ _ _ _ _ _ ih hfΓ => ih hfΓ)
     (fun _ hlk _ ih hfΓ => freeFrom_of_lookupField (ih hfΓ) hlk)
     (fun _ hlk _ ih hfΓ => freeFrom_of_lookupField (ih hfΓ) hlk)
-    (fun _ _ _ _ _ _ ihb ihu hfΓ => freeFromFields_recExtend (ihb hfΓ) (ihu hfΓ))
-    (fun _ _ _ _ _ _ _ ihb ihu hfΓ => by
+    (fun _ hlk _ ih hfΓ => by
+      have hm := freeFrom_of_lookupField (ih hfΓ) hlk
+      simp [freeFrom] at hm ⊢
+      exact ⟨hm.1.2, hm.2⟩)
+    (fun {_ _ _ _ _ _ s _} _ _ hlk _ ih hfΓ => by
+      have hs := ih hfΓ
+      cases s with
+      | mk es tl ord =>
+        simp [freeFrom, freeFromSchema] at hs
+        exact freeFrom_of_lookupColKey hs.1 hlk)
+    (fun _ _ _ ihb ihu hfΓ => freeFromFields_recExtend (ihb hfΓ) (ihu hfΓ))
+    (fun {_ _ _ _ _ _ s _} _ _ _ _ _ ihb _ hfΓ => by
       have hb := ihb hfΓ
-      simp [freeFrom, freeFromSchema] at hb ⊢
-      exact ⟨freeFromKeyFields_openRecExtend hb.1 (ihu hfΓ), hb.2⟩)
+      cases s
+      exact hb)
     (fun _ _ _ ih hfΓ => by
       simp [freeFrom, freeFromSchema, freeFromRowTail, freeFromKeyFields_of_fields (ih hfΓ)])
     (fun _ _ _ ihc ihv hfΓ => by
@@ -2507,8 +2424,10 @@ theorem hasType_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
   case t_record_val => intro _ _ _ _ _ _ _ _ h1 hn h2 h3 h4 _ _ ihRaw ih; exact .t_record_val h1 hn h2 h3 h4 ihRaw ih
   case t_getField => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField ih h1 h2
   case t_getFieldDirect => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getFieldDirect ih h1 h2
-  case t_recExtend_rec => intro _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 _ _ ih1 ih2; exact .t_recExtend_rec h1 h2 h3 h4 ih1 ih2
-  case t_recExtend_open => intro _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 _ _ ih1 ih2; exact .t_recExtend_open h1 h2 h3 h4 h5 ih1 ih2
+  case t_getField_meth => intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField_meth ih h1 h2
+  case t_getField_open => intro _ _ _ _ _ _ _ _ h1 _ h2 h3 ih; exact .t_getField_open h1 ih h2 h3
+  case t_recExtend_rec => intro _ _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_recExtend_rec h1 ih1 ih2
+  case t_recExtend_open => intro _ _ _ _ _ _ _ _ h1 h2 h3 _ _ ih1 ih2; exact .t_recExtend_open h1 h2 h3 ih1 ih2
   case t_rowLit => intro _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_rowLit h1 h2 ih
   case t_rowLit1_static => intro _ _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowLit1_static h1 ih1 ih2
   case t_rowLit1_slush => intro _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowLit1_slush h1 ih1 ih2

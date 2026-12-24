@@ -1365,7 +1365,6 @@ class RelEncoder {
       case 'rec-extend':
         return withLoc({
           tag: 'rec-extend',
-          lateMeths: e.lateMeths,
           base: this.encodeExpr(e.base, ownUri, usedExtDefs),
           updates: e.updates.map((u) => ({ name: u.name, expr: this.encodeExpr(u.expr, ownUri, usedExtDefs) })),
         });
@@ -2306,7 +2305,6 @@ class RelDecoder {
       case 'rec-extend':
         return withLoc({
           tag: 'rec-extend' as const,
-          lateMeths: re.lateMeths,
           base: this.decodeExpr(re.base, targetUri),
           updates: re.updates.map((u: any): RecordFieldExpr => ({ name: u.name, expr: this.decodeExpr(u.expr, targetUri) })),
         });

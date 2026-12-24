@@ -590,6 +590,20 @@ export function noSurfaceMeth(t: Ty): boolean {
   return true;
 }
 
+export function nonMethFieldTy(t: Ty): boolean {
+  switch (t.tag) {
+    case 'top':
+    case 'tvar':
+    case 'arrow':
+    case 'meth':
+      return false;
+    case 'union':
+      return nonMethFieldTy(t.left) && nonMethFieldTy(t.right);
+    default:
+      return true;
+  }
+}
+
 export function noMuOrTvarOnUnionSpine(t: Ty): boolean {
   if (t.tag === 'mu' || t.tag === 'tvar') return false;
   if (t.tag === 'union') return noMuOrTvarOnUnionSpine(t.left) && noMuOrTvarOnUnionSpine(t.right);
@@ -628,28 +642,143 @@ export function validSelfCheck(recTy: Ty, selfTy: Ty, fuel: number = SUBTYPE_CHE
   return false;
 }
 
-function checkFieldSubtypeWithMethErase(
-  ownerRecTy: Ty,
-  sFieldTy: Ty,
-  tFieldTy: Ty,
-  allowMethErase: boolean,
-  fuel: number = SUBTYPE_CHECK_FUEL
+function collectMethCandidates(t0: Ty): Extract<Ty, { tag: 'meth' }>[] {
+  const out: Extract<Ty, { tag: 'meth' }>[] = [];
+  function walk(t: Ty): void {
+    if (t.tag === 'meth') {
+      out.push(t);
+    } else if (t.tag === 'union') {
+      walk(t.left);
+      walk(t.right);
+    }
+  }
+  walk(t0);
+  return out;
+}
+
+function scMethEraseObj(
+  esFull: readonly SchemaEntry[],
+  t1: Ty,
+  t2: Ty,
+  meths: readonly Extract<Ty, { tag: 'meth' }>[],
+  fuel: number
 ): boolean {
-  if (fuel <= 0) return false;
-  if (isSubtype(sFieldTy, tFieldTy, fuel)) return true;
-  if (allowMethErase && sFieldTy.tag === 'meth') {
-    if (validSelfCheck(ownerRecTy, sFieldTy.selfTy, fuel)) {
-      return isSubtype(tyArrow(sFieldTy.params, sFieldTy.ret), tFieldTy, fuel);
+  const objTy = tyOpenRec({ entries: esFull, tail: { tag: 'closed' }, ordered: false });
+  for (const m of meths) {
+    if (
+      isSubtype(t1, m, fuel) &&
+      validSelfCheck(objTy, m.selfTy, fuel) &&
+      isSubtype(tyArrow(m.params, m.ret), t2, fuel)
+    ) {
+      return true;
     }
   }
   return false;
+}
+
+function scLitKeyObj(
+  fs1: readonly RecordFieldTy[],
+  esFull: readonly SchemaEntry[],
+  entries: readonly SchemaEntry[],
+  fuel: number
+): boolean {
+  for (const e of entries) {
+    if (e.key.tag !== 'lit') return false;
+    const t1 = lookupRecordField(fs1, e.key.name);
+    if (t1 === undefined) return false;
+    if (!isSubtype(t1, e.ty, fuel) && !scMethEraseObj(esFull, t1, e.ty, collectMethCandidates(t1), fuel)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function scKeyLookup(
+  es1: readonly SchemaEntry[],
+  es2: readonly SchemaEntry[],
+  fuel: number
+): boolean {
+  for (const e2 of es2) {
+    const t1 = lookupSchemaEntry(es1, e2.key);
+    if (t1 === undefined || !isSubtype(t1, e2.ty, fuel)) return false;
+  }
+  return true;
+}
+
+function scKeyLookupInv(
+  es1: readonly SchemaEntry[],
+  es2: readonly SchemaEntry[],
+  fuel: number
+): boolean {
+  for (const e2 of es2) {
+    const t1 = lookupSchemaEntry(es1, e2.key);
+    if (t1 === undefined || !isSubtype(t1, e2.ty, fuel) || !isSubtype(e2.ty, t1, fuel)) return false;
+  }
+  return true;
+}
+
+function scOpenSame(s1: Schema, s2: Schema, fuel: number): boolean {
+  if (s1.tail.tag === 'closed' && s2.tail.tag === 'closed') {
+    return (
+      scKeyLookupInv(s1.entries, s2.entries, fuel) &&
+      s1.entries.every((e1) => lookupSchemaEntry(s2.entries, e1.key) !== undefined)
+    );
+  }
+  if (s1.tail.tag === 'rvar' && s2.tail.tag === 'rvar' && s1.tail.idx === s2.tail.idx) {
+    return (
+      scKeyLookupInv(s1.entries, s2.entries, fuel) &&
+      s1.entries.every((e1) => lookupSchemaEntry(s2.entries, e1.key) !== undefined)
+    );
+  }
+  return false;
+}
+
+function addLitIfFresh(k: string, t: Ty, acc: readonly SchemaEntry[]): SchemaEntry[] {
+  if (lookupSchemaEntry(acc, colKeyLit(k)) === undefined && noSurfaceMeth(t)) {
+    return [{ key: colKeyLit(k), ty: t }, ...acc];
+  }
+  return [...acc];
+}
+
+function buildObjDataAndAllMeths(
+  fs1: readonly RecordFieldTy[],
+  es2: readonly SchemaEntry[]
+): SchemaEntry[] {
+  let acc: SchemaEntry[] = [...es2];
+  for (const f of fs1) {
+    if (f.ty.tag === 'meth') {
+      acc = addLitIfFresh(f.name, tyArrow(f.ty.params, f.ty.ret), acc);
+    } else {
+      acc = addLitIfFresh(f.name, f.ty, acc);
+    }
+  }
+  return acc;
+}
+
+function buildObjWitness(
+  fs1: readonly RecordFieldTy[],
+  es2: readonly SchemaEntry[],
+  fuel: number
+): SchemaEntry[] {
+  const cand = buildObjDataAndAllMeths(fs1, es2);
+  const candTy = tyOpenRec({ entries: cand, tail: { tag: 'closed' }, ordered: false });
+  let acc: SchemaEntry[] = [...es2];
+  for (const f of fs1) {
+    if (f.ty.tag === 'meth') {
+      if (validSelfCheck(candTy, f.ty.selfTy, fuel)) {
+        acc = addLitIfFresh(f.name, tyArrow(f.ty.params, f.ty.ret), acc);
+      }
+    } else {
+      acc = addLitIfFresh(f.name, f.ty, acc);
+    }
+  }
+  return acc;
 }
 
 export function isSchemaSubtype(
   s1: Schema,
   s2: Schema,
   allowWidthForget: boolean = false,
-  ownerRecTy?: Ty,
   fuel: number = SUBTYPE_CHECK_FUEL
 ): boolean {
   if (fuel <= 0) return false;
@@ -660,10 +789,7 @@ export function isSchemaSubtype(
     if (s1.entries.length < s2.entries.length) return false;
     for (let i = 0; i < s2.entries.length; i++) {
       if (!colKeyEq(s1.entries[i].key, s2.entries[i].key)) return false;
-      const ok = ownerRecTy
-        ? checkFieldSubtypeWithMethErase(ownerRecTy, s1.entries[i].ty, s2.entries[i].ty, true, fuel)
-        : isSubtype(s1.entries[i].ty, s2.entries[i].ty, fuel);
-      if (!ok) return false;
+      if (!isSubtype(s1.entries[i].ty, s2.entries[i].ty, fuel)) return false;
     }
     const extraEntries = s1.entries.slice(s2.entries.length);
     return checkSchemaTailSub(extraEntries, s1.tail, s2.tail, allowWidthForget, fuel);
@@ -680,10 +806,7 @@ export function isSchemaSubtype(
     }
     if (foundIdx < 0) return false;
     matchedS1[foundIdx] = 1;
-    const ok = ownerRecTy
-      ? checkFieldSubtypeWithMethErase(ownerRecTy, s1.entries[foundIdx].ty, e2.ty, true, fuel)
-      : isSubtype(s1.entries[foundIdx].ty, e2.ty, fuel);
-    if (!ok) return false;
+    if (!isSubtype(s1.entries[foundIdx].ty, e2.ty, fuel)) return false;
   }
 
   const unmatchedS1: SchemaEntry[] = [];
@@ -782,31 +905,45 @@ export function isSubtype(s: Ty, t: Ty, fuel: number = SUBTYPE_CHECK_FUEL): bool
     for (const tf of t.fields) {
       const sf = lookupRecordField(s.fields, tf.name);
       if (sf === undefined) return false;
-      if (!checkFieldSubtypeWithMethErase(s, sf, tf.ty, true, nextFuel)) return false;
+      if (!isSubtype(sf, tf.ty, nextFuel)) return false;
     }
     return true;
   }
   if (s.tag === 'record' && t.tag === 'open-rec') {
-    const okEntries = t.schema.entries.every((e) => noSurfaceMeth(e.ty));
-    if (!okEntries) return false;
-    return isSchemaSubtype(recordFieldsToSchema(s.fields), { ...t.schema, ordered: false }, true, s, nextFuel);
+    if (t.schema.tail.tag !== 'closed') return false;
+    if (!t.schema.entries.every((e) => e.key.tag === 'lit' && noSurfaceMeth(e.ty))) return false;
+    const esFull = buildObjWitness(s.fields, t.schema.entries, nextFuel);
+    return scLitKeyObj(s.fields, esFull, esFull, nextFuel) && scKeyLookupInv(esFull, t.schema.entries, nextFuel);
   }
   if (s.tag === 'open-rec' && t.tag === 'record') {
-    const okEntries = s.schema.entries.every((e) => noSurfaceMeth(e.ty));
-    if (!okEntries) return false;
-    return isSchemaSubtype({ ...s.schema, ordered: false }, recordFieldsToSchema(t.fields), true, s, nextFuel);
+    if (s.schema.tail.tag === 'slush') return false;
+    if (!s.schema.entries.every((e) => noSurfaceMeth(e.ty))) return false;
+    if (!t.fields.every((f) => nonMethFieldTy(f.ty))) return false;
+    for (const tf of t.fields) {
+      const sf = lookupSchemaEntry(s.schema.entries, colKeyLit(tf.name));
+      if (sf === undefined || !isSubtype(sf, tf.ty, nextFuel)) return false;
+    }
+    return true;
   }
   if (s.tag === 'open-rec' && t.tag === 'open-rec') {
+    if (s.schema.tail.tag === 'slush' || t.schema.tail.tag === 'slush') return false;
     if (!s.schema.entries.every((e) => noSurfaceMeth(e.ty)) || !t.schema.entries.every((e) => noSurfaceMeth(e.ty))) {
       return false;
     }
-    return isSchemaSubtype({ ...s.schema, ordered: false }, { ...t.schema, ordered: false }, true, s, nextFuel);
+    if (scOpenSame(s.schema, t.schema, nextFuel)) return true;
+    if (t.schema.tail.tag === 'closed') {
+      if (scKeyLookupInv(s.schema.entries, t.schema.entries, nextFuel)) return true;
+      if (t.schema.entries.every((e) => nonMethFieldTy(e.ty)) && scKeyLookup(s.schema.entries, t.schema.entries, nextFuel)) {
+        return true;
+      }
+    }
+    return false;
   }
   if (s.tag === 'table' && t.tag === 'table') {
-    return isSchemaSubtype(s.schema, t.schema, false, undefined, nextFuel);
+    return isSchemaSubtype(s.schema, t.schema, false, nextFuel);
   }
   if (s.tag === 'row' && t.tag === 'row') {
-    return isSchemaSubtype({ ...s.schema, ordered: false }, { ...t.schema, ordered: false }, false, undefined, nextFuel);
+    return isSchemaSubtype({ ...s.schema, ordered: false }, { ...t.schema, ordered: false }, false, nextFuel);
   }
   if (s.tag === 'ref' && t.tag === 'ref') {
     return isSubtype(s.ty, t.ty, nextFuel) && isSubtype(t.ty, s.ty, nextFuel);
@@ -1177,7 +1314,11 @@ export function checkVariance(pos: boolean, v: Variance, idx: number, t: Ty): bo
       return t.elems.every((e) => checkVariance(pos, v, idx, e));
     case 'record':
       return t.fields.every((f) => checkVariance(pos, v, idx, f.ty));
-    case 'open-rec':
+    case 'open-rec': {
+      const s = t.schema;
+      if (s.tail.tag === 'slush') return false;
+      return s.entries.every((e) => checkVariance(pos, v, idx, e.ty) && checkVariance(!pos, v, idx, e.ty));
+    }
     case 'table':
     case 'row': {
       const s = t.schema;

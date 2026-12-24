@@ -459,6 +459,17 @@ export function resolveAnn(st: InferContext,
         ty: resolveAnn(st, f.ann, scope, level, ctxForPred, false, allowBareAdtWildcards),
       });
     }
+    const hasBareMeth = (t0: ITy): boolean => {
+      const dt = deref(t0);
+      return dt.tag === 'meth' || (dt.tag === 'union' && (hasBareMeth(dt.left) || hasBareMeth(dt.right)));
+    };
+    if (!fields.some((f) => hasBareMeth(f.ty))) {
+      return ityOpenRec({
+        entries: fields.map((f) => ({ key: iklit(f.name), ty: f.ty })),
+        tail: { tag: 'closed' },
+        ordered: false,
+      });
+    }
     return ityRecord(fields);
   }
   if (A.isAPred(ann)) {
