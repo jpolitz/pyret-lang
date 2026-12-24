@@ -324,8 +324,20 @@ export function freshKUVar(st: InferContext, level: number, avoid: readonly ICol
   return kv;
 }
 
-export function freshRUVar(st: InferContext, level: number, avoid: readonly IColKey[] = []): RUVarNode {
-  const rv: RUVarNode = { tag: 'ruvar', id: st.allRUVars.length, level, avoid: [...avoid] };
+export function freshRUVar(
+  st: InferContext,
+  level: number,
+  avoid: readonly IColKey[] = [],
+  inheritFrom?: RUVarNode
+): RUVarNode {
+  const rv: RUVarNode = {
+    tag: 'ruvar',
+    id: st.allRUVars.length,
+    level,
+    avoid: [...avoid],
+    ...(inheritFrom?.defaultToSlushTop ? { defaultToSlushTop: true } : {}),
+    ...(inheritFrom?.requiresNonSlush ? { requiresNonSlush: true } : {}),
+  };
   st.allRUVars.push(rv);
   return rv;
 }

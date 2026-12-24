@@ -559,7 +559,7 @@ export function inferRowLookup(st: InferContext,
   const ns0 = normalizeISchema(rowTy.schema);
   const canPromoteKey = ns0.tail.tag === 'ruvar' && ns0.tail.generalizedParamId === undefined;
   const { ir: colIr, ty: colTy } = inferColKeyArg(st, keyAst, ctx, scope, level, canPromoteKey);
-  const ns = normalizeISchema(rowTy.schema);
+  let ns = normalizeISchema(rowTy.schema);
   if (colTy.tag === 'sing_str') {
     const hit = lookupISchemaEntry(ns, colTy.key);
     if (hit !== undefined) {
@@ -579,7 +579,7 @@ export function inferRowLookup(st: InferContext,
     if (ns.tail.tag === 'ruvar' && ns.tail.generalizedParamId === undefined) {
       for (const av of ns.tail.avoid) requireKeyApart(st, colTy.key, av, loc);
       const fTy = freshUVar(st, ns.tail.level);
-      const nextR = freshRUVar(st, ns.tail.level, [...ns.tail.avoid, colTy.key]);
+      const nextR = freshRUVar(st, ns.tail.level, [...ns.tail.avoid, colTy.key], ns.tail);
       ns.tail.linkSchema = {
         entries: [{ key: colTy.key, ty: fTy }],
         tail: nextR,
@@ -628,6 +628,10 @@ export function inferRowLookup(st: InferContext,
     );
   }
 
+  if (ns.tail.tag === 'ruvar' && ns.tail.generalizedParamId === undefined && !ns.tail.requiresNonSlush) {
+    ns.tail.linkSchema = { entries: [], tail: { tag: 'slush', ty: ityTop }, ordered: false };
+    ns = normalizeISchema(rowTy.schema);
+  }
   if (ns.tail.tag === 'slush') {
     const joinTy = schemaJoinAllCols(st, ns, loc);
     return {
@@ -891,7 +895,7 @@ export function resolveTableColLookupFromKey(
   methodName: string,
   allowSlushApart: boolean = false
 ): { colIr: IExpr; colTy: ITy; cellTy: ITy; isSlushFallback: boolean } {
-  const ns = normalizeISchema(tblSchema);
+  let ns = normalizeISchema(tblSchema);
   if (colTy.tag === 'sing_str') {
     const hit = lookupISchemaEntry(ns, colTy.key);
     if (hit !== undefined) {
@@ -900,7 +904,7 @@ export function resolveTableColLookupFromKey(
     if (ns.tail.tag === 'ruvar' && ns.tail.generalizedParamId === undefined) {
       for (const av of ns.tail.avoid) requireKeyApart(st, colTy.key, av, loc);
       const fTy = freshUVar(st, ns.tail.level);
-      const nextR = freshRUVar(st, ns.tail.level, [...ns.tail.avoid, colTy.key]);
+      const nextR = freshRUVar(st, ns.tail.level, [...ns.tail.avoid, colTy.key], ns.tail);
       ns.tail.linkSchema = {
         entries: [{ key: colTy.key, ty: fTy }],
         tail: nextR,
@@ -928,6 +932,10 @@ export function resolveTableColLookupFromKey(
     );
   }
 
+  if (ns.tail.tag === 'ruvar' && ns.tail.generalizedParamId === undefined && !ns.tail.requiresNonSlush) {
+    ns.tail.linkSchema = { entries: [], tail: { tag: 'slush', ty: ityTop }, ordered: false };
+    ns = normalizeISchema(tblSchema);
+  }
   if (ns.tail.tag === 'slush') {
     const joinTy = schemaJoinAllCols(st, ns, loc);
     return { colIr, colTy: ityStr, cellTy: joinTy, isSlushFallback: true };
@@ -1425,7 +1433,7 @@ export function inferTableMethodAccess(st: InferContext,
       level,
       normalizeISchema(tblTy.schema).tail.tag !== 'slush'
     );
-    const nsAfter = normalizeISchema(tblTy.schema);
+    let nsAfter = normalizeISchema(tblTy.schema);
     if (!oldSpec.isSlushFallback && oldSpec.colTy.tag === 'sing_str' && newColTy.tag === 'sing_str') {
       const oldK = derefKey(oldSpec.colTy.key);
       const newK = derefKey(newColTy.key);
@@ -1448,6 +1456,10 @@ export function inferTableMethodAccess(st: InferContext,
         },
         ty: resTy,
       };
+    }
+    if (nsAfter.tail.tag === 'ruvar' && nsAfter.tail.generalizedParamId === undefined && !nsAfter.tail.requiresNonSlush) {
+      nsAfter.tail.linkSchema = { entries: [], tail: { tag: 'slush', ty: ityTop }, ordered: false };
+      nsAfter = normalizeISchema(tblTy.schema);
     }
     if (nsAfter.tail.tag === 'slush') {
       const joinTy = schemaJoinAllCols(st, nsAfter, loc);
@@ -1962,12 +1974,16 @@ export function inferTableMethodAccess(st: InferContext,
       throw new StaticTypeError(`Table.adjoin expects 1 argument, got ${callArgs.length}`, loc);
     }
     const { iexpr: t2Ir, ty: t2RawTy } = inferExpr(st, callArgs[0], ctx, scope, level);
-    const t2Ty = deref(t2RawTy);
+    let t2Ty = deref(t2RawTy);
+    if (t2Ty.tag === 'uvar' && t2Ty.generalizedParamId === undefined) {
+      unify(st, t2Ty, ityTable({ entries: [], tail: freshRUVar(st, t2Ty.level), ordered: false }), callArgs[0].l);
+      t2Ty = deref(t2Ty);
+    }
     if (t2Ty.tag !== 'table') {
       throw new StaticTypeError('Table.adjoin expects a Table argument', callArgs[0].l);
     }
-    const ns1 = normalizeISchema(tblTy.schema);
-    const ns2 = normalizeISchema(t2Ty.schema);
+    let ns1 = normalizeISchema(tblTy.schema);
+    let ns2 = normalizeISchema(t2Ty.schema);
     if (ns2.tail.tag === 'closed' && ns1.tail.tag !== 'slush') {
       for (const e2 of ns2.entries) {
         requireKeyApartFromSchema(st, e2.key, ns1, callArgs[0].l);
@@ -1981,6 +1997,14 @@ export function inferTableMethodAccess(st: InferContext,
         iexpr: { tag: 'itable_hconcat', t1: tblIr, t1Ty: tblTy, t2: t2Ir, t2Ty, resTy, loc },
         ty: resTy,
       };
+    }
+    if (ns1.tail.tag === 'ruvar' && ns1.tail.generalizedParamId === undefined && !ns1.tail.requiresNonSlush) {
+      ns1.tail.linkSchema = { entries: [], tail: { tag: 'slush', ty: ityTop }, ordered: false };
+      ns1 = normalizeISchema(tblTy.schema);
+    }
+    if (ns2.tail.tag === 'ruvar' && ns2.tail.generalizedParamId === undefined && !ns2.tail.requiresNonSlush) {
+      ns2.tail.linkSchema = { entries: [], tail: { tag: 'slush', ty: ityTop }, ordered: false };
+      ns2 = normalizeISchema(t2Ty.schema);
     }
     const tailOk = (t: ISchema['tail']): boolean => t.tag === 'closed' || t.tag === 'slush';
     if (!tailOk(ns1.tail) || !tailOk(ns2.tail)) {

@@ -251,7 +251,8 @@ export function resolveAnn(st: InferContext,
   level: number,
   ctxForPred: readonly LocalEntry[],
   allowBlank: boolean,
-  allowBareAdtWildcards: boolean
+  allowBareAdtWildcards: boolean,
+  wildcardTopTableRow: boolean = false
 ): ITy {
   if (A.isABlank(ann)) {
     if (!allowBlank) {
@@ -277,6 +278,24 @@ export function resolveAnn(st: InferContext,
     const tp = scope.typeParams.get(nm);
     if (tp !== undefined) return resolveTypeParamRef(tp, ann.l);
     const tb = scope.types.get(nm);
+    if (wildcardTopTableRow && (nm === 'Table' || nm === 'Row')) {
+      const expectedTag = nm === 'Table' ? 'table' : 'row';
+      const isUnshadowedBuiltin =
+        tb === undefined ||
+        (tb.kind === 'alias' &&
+          tb.binders.length === 0 &&
+          tb.body.tag === expectedTag &&
+          tb.body.schema.entries.length === 0 &&
+          tb.body.schema.tail.tag === 'slush' &&
+          deref(tb.body.schema.tail.ty).tag === 'top');
+      if (isUnshadowedBuiltin) {
+        const rv = freshRUVar(st, level);
+        rv.defaultToSlushTop = true;
+        return nm === 'Table'
+          ? ityTable({ entries: [], tail: rv, ordered: false })
+          : ityRow({ entries: [], tail: rv, ordered: false });
+      }
+    }
     if (tb !== undefined) {
       if (tb.kind === 'alias') {
         return instantiateTypeAlias(st, tb, undefined, allowBareAdtWildcards, level, ann.l);
@@ -473,13 +492,13 @@ export function resolveAnn(st: InferContext,
     return ityRecord(fields);
   }
   if (A.isAPred(ann)) {
-    const base = resolveAnn(st, ann.ann, scope, level, ctxForPred, allowBlank, allowBareAdtWildcards);
+    const base = resolveAnn(st, ann.ann, scope, level, ctxForPred, allowBlank, allowBareAdtWildcards, wildcardTopTableRow);
     const { ty: predTy } = inferExpr(st, ann.exp, ctxForPred, scope, level, ityArrow([base], ityBool));
     constrainSub(st, predTy, ityArrow([base], ityBool), ann.l);
     return base;
   }
   if (A.isAChecked(ann)) {
-    return resolveAnn(st, ann.residual, scope, level, ctxForPred, allowBlank, allowBareAdtWildcards);
+    return resolveAnn(st, ann.residual, scope, level, ctxForPred, allowBlank, allowBareAdtWildcards, wildcardTopTableRow);
   }
   throw new StaticCompileError('bad-type-annotation', `Unsupported type annotation '${(ann as any).$name}'`, A.annLoc(ann));
 }
@@ -531,13 +550,14 @@ export function resolvePatternType(st: InferContext,
   scope: ScopeEnv,
   level: number,
   ctx: readonly LocalEntry[],
-  expected?: ITy
+  expected?: ITy,
+  wildcardBareTableRow: boolean = false
 ): ITy {
   if (A.isSBind(b)) {
     if (A.isABlank(b.ann) && expected !== undefined) {
       return expected;
     }
-    const annTy = resolveAnn(st, b.ann, scope, level, ctx, true, true);
+    const annTy = resolveAnn(st, b.ann, scope, level, ctx, true, true, wildcardBareTableRow);
     if (expected !== undefined) {
       constrainSub(st, expected, annTy, b.l);
     }
@@ -548,7 +568,7 @@ export function resolvePatternType(st: InferContext,
       ? (deref(expected) as Extract<ITy, { tag: 'tuple' }>).elems
       : undefined;
   const elemTys = b.fields.map((fb, idx) =>
-    resolvePatternType(st, fb, scope, level, ctx, expElems ? expElems[idx] : undefined)
+    resolvePatternType(st, fb, scope, level, ctx, expElems ? expElems[idx] : undefined, wildcardBareTableRow)
   );
   const tupTy = ityTuple(elemTys);
   if (b.asName !== undefined) {
@@ -704,29 +724,7 @@ export function buildCallableParams(st: InferContext,
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const exp = expectedParamTys && i < expectedParamTys.length ? expectedParamTys[i] : undefined;
-    let pTy = resolvePatternType(st, arg, scope, level, [...baseParamEntries, ...outerCtx], exp);
-    const existingRowTb = scope.types.get('Row');
-    const isUnshadowedBuiltinRow =
-      existingRowTb === undefined ||
-      (existingRowTb.kind === 'alias' &&
-        existingRowTb.binders.length === 0 &&
-        existingRowTb.body.tag === 'row' &&
-        existingRowTb.body.schema.entries.length === 0 &&
-        existingRowTb.body.schema.tail.tag === 'slush');
-    if (
-      exp === undefined &&
-      bodyAst !== undefined &&
-      A.isSBind(arg) &&
-      !A.isSUnderscore(arg.id) &&
-      A.isAName(arg.ann) &&
-      arg.ann.id.toname() === 'Row' &&
-      !scope.typeParams.has('Row') &&
-      isUnshadowedBuiltinRow &&
-      st.opts?.noPrelude !== true &&
-      exprHasLiteralRowLookupAndNoDynamic(bodyAst, arg.id.toname())
-    ) {
-      pTy = ityRow({ entries: [], tail: freshRUVar(st, level), ordered: false });
-    }
+    let pTy = resolvePatternType(st, arg, scope, level, [...baseParamEntries, ...outerCtx], exp, true);
     if (
       exp === undefined &&
       bodyAst !== undefined &&
@@ -1592,7 +1590,7 @@ export function elaborateSDataGroup(st: InferContext,
         const polyRes = withPolyTypeParams(st, rep.params, adtScope, mKinds);
         mScope = polyRes.nextScope;
         mBinders = polyRes.binders;
-        const paramOnlyTys = nonSelfBinds.map((b) => resolvePatternType(st, b, mScope, level + 1, []));
+        const paramOnlyTys = nonSelfBinds.map((b) => resolvePatternType(st, b, mScope, level + 1, [], undefined, true));
         retTy = A.isABlank(rep.ann)
           ? freshUVar(st, level + 1)
           : resolveAnn(st, rep.ann, mScope, level + 1, [], false, true);
@@ -1697,7 +1695,7 @@ export function elaborateSDataGroup(st: InferContext,
           for (let i = 0; i < impl.args.length; i++) {
             const b = impl.args[i];
             const expectedPTy = paramTys[i];
-            const resolvedPTy = resolvePatternType(st, b, implScope, level + 1, [], expectedPTy);
+            const resolvedPTy = resolvePatternType(st, b, implScope, level + 1, [], expectedPTy, true);
             constrainSub(st, expectedPTy, resolvedPTy, b.l);
             if (mName === '_equals') {
               constrainSub(st, resolvedPTy, expectedPTy, b.l);

@@ -119,6 +119,8 @@ export interface RUVarNode {
   linkSchema?: ISchema;
   generalizedParamId?: number;
   avoid: IColKey[];
+  defaultToSlushTop?: boolean;
+  requiresNonSlush?: boolean;
 }
 
 export type IColKey =

@@ -288,6 +288,7 @@ export function requireKeyApartFromSchema(st: InferContext, k0: IColKey, s0: ISc
       if (s.tail.generalizedParamId !== undefined) {
         st.rowAvoidConstraints.push({ rowId: s.tail.generalizedParamId, key: k, loc });
       } else {
+        s.tail.requiresNonSlush = true;
         addUniqueIColKey(s.tail.avoid, k);
       }
       return;
@@ -1654,7 +1655,7 @@ export function constrainSchemaSub(st: InferContext,
     } else if (curTail1.tag === 'ruvar' && curTail1.generalizedParamId === undefined) {
       for (const av of curTail1.avoid) requireKeyApart(st, k2, av, loc);
       const freshFieldTy = freshUVar(st, curTail1.level);
-      const nextR = freshRUVar(st, curTail1.level, [...curTail1.avoid, k2]);
+      const nextR = freshRUVar(st, curTail1.level, [...curTail1.avoid, k2], curTail1);
       curTail1.linkSchema = {
         entries: [{ key: k2, ty: freshFieldTy }],
         tail: nextR,
@@ -1791,8 +1792,10 @@ export function constrainSchemaTailSub(st: InferContext,
     for (const av of t2.avoid) {
       requireKeyApartFromSchema(st, av, candidate, loc);
     }
-    if (chosenTail.tag === 'ruvar' && chosenTail.generalizedParamId === undefined && chosenTail.level > t2.level) {
-      chosenTail.level = t2.level;
+    if (chosenTail.tag === 'ruvar' && chosenTail.generalizedParamId === undefined) {
+      if (chosenTail.level > t2.level) chosenTail.level = t2.level;
+      if (t2.defaultToSlushTop) chosenTail.defaultToSlushTop = true;
+      if (t2.requiresNonSlush) chosenTail.requiresNonSlush = true;
     }
     for (const ce of chosenEntries) {
       occursInAndAdjustLevel(-1, t2.level, ce.ty);
@@ -1838,6 +1841,10 @@ export function constrainSchemaTailSub(st: InferContext,
   if (extra1.length === 0) {
     if (sameFixedRowTail(t1, t2)) return;
     if (t1.tag === 'ruvar' && t1.generalizedParamId === undefined) {
+      if (t2.tag === 'ruvar' && t2.generalizedParamId === undefined) {
+        if (t1.defaultToSlushTop) t2.defaultToSlushTop = true;
+        if (t1.requiresNonSlush) t2.requiresNonSlush = true;
+      }
       t1.linkSchema = { entries: [], tail: t2, ordered: false };
       return;
     }
@@ -3317,7 +3324,11 @@ export function closeModuleInternalUVars(st: InferContext,
   for (let i = ruvStart; i < st.allRUVars.length; i++) {
     const rv = st.allRUVars[i];
     if (rv.linkSchema === undefined && rv.generalizedParamId === undefined) {
-      rv.linkSchema = { entries: [], tail: { tag: 'closed' }, ordered: false };
+      rv.linkSchema = {
+        entries: [],
+        tail: rv.defaultToSlushTop && !rv.requiresNonSlush ? { tag: 'slush', ty: ityTop } : { tag: 'closed' },
+        ordered: false,
+      };
     }
   }
 }

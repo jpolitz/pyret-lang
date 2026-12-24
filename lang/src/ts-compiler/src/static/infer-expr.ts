@@ -1182,7 +1182,7 @@ export function buildUsingRowLambda(st: InferContext,
   level: number,
   expectedBodyTy?: ITy
 ): { lamIr: IExpr; rowTy: ITy; bodyTy: ITy } {
-  const ns = normalizeISchema(tblSchema);
+  let ns = normalizeISchema(tblSchema);
   const rowTy = ityRow({ entries: ns.entries, tail: ns.tail, ordered: false });
   const rowEntry: LocalEntry = { name: null, scheme: { binders: [], bodyTy: rowTy }, shadowedInFrame: false };
   let curCtx: LocalEntry[] = [rowEntry, ...outerCtx];
@@ -1190,6 +1190,7 @@ export function buildUsingRowLambda(st: InferContext,
   const seenCols = new Set<string>();
 
   for (let i = 0; i < binds.length; i++) {
+    ns = normalizeISchema(tblSchema);
     const b = binds[i];
     if (!A.isSBind(b) || A.isSUnderscore(b.id)) {
       throw new StaticCompileError('bad-using-bind', "Table 'using' clause requires named column bindings", b.l);
@@ -1206,7 +1207,7 @@ export function buildUsingRowLambda(st: InferContext,
     } else if (ns.tail.tag === 'ruvar' && ns.tail.generalizedParamId === undefined) {
       for (const av of ns.tail.avoid) requireKeyApart(st, iklit(colName), av, b.l);
       const fTy = freshUVar(st, ns.tail.level);
-      const nextR = freshRUVar(st, ns.tail.level, [...ns.tail.avoid, iklit(colName)]);
+      const nextR = freshRUVar(st, ns.tail.level, [...ns.tail.avoid, iklit(colName)], ns.tail);
       ns.tail.linkSchema = {
         entries: [{ key: iklit(colName), ty: fTy }],
         tail: nextR,
