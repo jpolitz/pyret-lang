@@ -86,7 +86,12 @@ import {
   tySingStr,
 } from './ir';
 import { loadJsModuleDescriptor, originToImportType, parseLegacyOrigin } from './js-ffi-loader';
-import { ModuleResolverOptions, checkStaticModeGate, resolveModuleImport } from './module-loader';
+import {
+  ModuleResolverOptions,
+  astCacheKey,
+  checkStaticModeGate,
+  resolveModuleImport,
+} from './module-loader';
 import {
   SerializedDepStep,
   computeModuleBuildKey,
@@ -252,7 +257,11 @@ export function resolverOptsForCurrentModule(st: InferContext): ModuleResolverOp
     urlFileMode: st.opts?.urlFileMode ?? 'local-if-present',
     modules: st.opts?.modules,
     resources: st.opts?.resources ?? st.opts?.csvResources,
+    moduleAliases: st.opts?.moduleAliases,
     onResolvedLocalPath: st.opts?.onResolvedLocalPath,
+    jsModules: st.opts?.jsModules,
+    jsSources: st.opts?.jsSources,
+    hermeticModules: st.opts?.hermeticModules,
     onResolvedRemoteUrl: st.opts?.onResolvedRemoteUrl,
   };
 }
@@ -493,7 +502,15 @@ export function resolveCsvResourceText(st: InferContext,
   const effBaseDir = st.currentModuleBaseDir ?? st.opts?.baseDir;
   if (isUrl) {
     const targetUri = args[0];
-    const csvText = fetchCsvSourceSync(targetUri, resMap, loc, urlMode, effBaseDir, st.opts?.onResolvedLocalPath);
+    const csvText = fetchCsvSourceSync(
+      targetUri,
+      resMap,
+      loc,
+      urlMode,
+      effBaseDir,
+      st.opts?.onResolvedLocalPath,
+      st.opts?.hermeticModules === true
+    );
     return { targetUri, csvText };
   }
   const joinedKey = `${args[0].replace(/\/+$/, '')}/${args[1]}`;
@@ -504,7 +521,15 @@ export function resolveCsvResourceText(st: InferContext,
   if (resMap && Object.prototype.hasOwnProperty.call(resMap, args[1])) {
     return { targetUri: args[1], csvText: resMap[args[1]] };
   }
-  const csvText = fetchCsvSourceSync(resolvedPath, resMap, loc, urlMode, effBaseDir, st.opts?.onResolvedLocalPath);
+  const csvText = fetchCsvSourceSync(
+    resolvedPath,
+    resMap,
+    loc,
+    urlMode,
+    effBaseDir,
+    st.opts?.onResolvedLocalPath,
+    st.opts?.hermeticModules === true
+  );
   return { targetUri: resolvedPath, csvText };
 }
 
@@ -1545,7 +1570,8 @@ export function compileUserModule(st: InferContext,
       }
     }
 
-    const modProg = staticSurfaceParse(source, uri);
+    const cachedAst = st.opts?.parsedAstCache?.get(astCacheKey(uri, source));
+    const modProg = cachedAst ?? staticSurfaceParse(source, uri);
     checkStaticModeGate(modProg, true, true);
     if (!st.opts?.skipWellFormed) {
       enforceProgramWellFormed(modProg, st.opts?.allowShadow === true);
@@ -1787,7 +1813,7 @@ export function compileJsFileModule(st: InferContext,
         myStepCollector.enabled = true;
       }
     }
-    const desc = loadJsModuleDescriptor(source, uri, errLoc);
+    const desc = loadJsModuleDescriptor(source, uri, errLoc, st.opts?.jsModules);
     const jsDepSpecs: A.ImportType[] = [];
     const reqModules = new Map<string, ModuleExports>();
     const originModules = new Map<string, ModuleExports>();

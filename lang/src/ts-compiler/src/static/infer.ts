@@ -13,6 +13,7 @@ import {
   seedContextOrigins,
 } from './infer-modules';
 import { checkUserLexicalShadowing } from './infer-prepass';
+import { astCacheKey } from './module-loader';
 import {
   EMPTY_ZONK_STACKS,
   GlobalValRef,
@@ -500,7 +501,9 @@ function inferProgramWithSessionAttempt(
 }
 
 export function elaborateSourceWithMeta(src: string, opts?: InferOptions): InferResultMeta {
-  const prog = parseStaticSurface(src, opts?.uri ?? 'interactions');
+  const uri = opts?.uri ?? 'interactions';
+  const cached = opts?.parsedAstCache?.get(astCacheKey(uri, src));
+  const prog = cached ?? parseStaticSurface(src, uri);
   return inferProgramWithMeta(prog, opts?.rawSource !== undefined ? opts : { ...opts, rawSource: src });
 }
 

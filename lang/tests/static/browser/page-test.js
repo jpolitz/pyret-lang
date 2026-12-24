@@ -9,9 +9,18 @@ const { chromium } = require(playwrightPkgPath);
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.arr': 'text/plain; charset=utf-8',
+  '.csv': 'text/csv; charset=utf-8',
   '.wasm': 'application/wasm',
   '.svg': 'image/svg+xml',
 };
+
+const ESM_HARNESS_HTML =
+  '<!doctype html><html><head><meta charset="utf-8"></head><body><div id="mount"></div></body></html>';
+
+const REMOTE_HELPER_ARR =
+  'use static prelude\nprovide *\nfun triple(n :: Number) -> Number: n * 3 end\n';
 
 const TEST_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="16"><rect width="24" height="16" fill="#ff0000"/></svg>';
@@ -23,6 +32,16 @@ function startStaticServer(rootDir) {
       if (urlPath === '/test-badge.svg') {
         res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
         res.end(TEST_SVG);
+        return;
+      }
+      if (urlPath === '/esm-harness.html') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(ESM_HARNESS_HTML);
+        return;
+      }
+      if (urlPath === '/remote-libs/helper.arr') {
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(REMOTE_HELPER_ARR);
         return;
       }
       const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
@@ -299,6 +318,158 @@ async function imagesChartsAndReactors(page, port) {
 
 const SCENARIOS = { runReplStopAndNumbers, dataAndObjects, tablesAndRows, imagesChartsAndReactors };
 
+async function runEvaluatorAndRendererEsmScenario(browser, port) {
+  const page = await browser.newPage();
+  const pageErrors = [];
+  page.on('pageerror', (e) => pageErrors.push(String(e)));
+  await page.goto(`http://127.0.0.1:${port}/esm-harness.html`);
+
+  const result = await page.evaluate(async (srvPort) => {
+    const origin = `http://127.0.0.1:${srvPort}`;
+    const evalMod = await import(`${origin}/pyret-eval.mjs`);
+    const renderMod = await import(`${origin}/pyret-render.mjs`);
+
+    const highlightedLocs = [];
+    const renderer = renderMod.createPyretRenderer({
+      modalContainer: document.body,
+      compactChecks: true,
+      onHighlightLoc(loc) {
+        highlightedLocs.push(loc);
+      },
+    });
+
+    renderer.registerOpaqueRenderer('Badge', (label, _raw, ctx) => {
+      const el = ctx.document.createElement('strong');
+      el.className = 'custom-badge-widget';
+      el.textContent = `BADGE:${label}`;
+      return el;
+    });
+
+    const badgeMod = evalMod.definePyretModule({
+      provides: {
+        types: { Badge: evalMod.t.opaque('Badge') },
+        values: { badge: evalMod.t.fn([evalMod.t.str], evalMod.t.opaque('Badge')) },
+      },
+      setup(rt) {
+        return {
+          badge(s) {
+            return rt.opaque('Badge', s);
+          },
+        };
+      },
+    });
+
+    const pyret = await evalMod.createPyret({
+      ...renderer.runtimeHooks,
+      moduleLoader: evalMod.httpModuleLoader({
+        allowOrigins: [origin],
+        urlFileMap: {
+          'https://virtual.example/libs/': `${origin}/remote-libs/`,
+        },
+      }),
+      jsModules: {
+        'badge-lib': badgeMod,
+      },
+    });
+
+    const mount = document.getElementById('mount');
+    const secDoc = evalMod.serializeSectionDoc({
+      headerSource: [
+        'use static context starter2024',
+        'include tables',
+        'import url-file("https://virtual.example/libs/", "helper.arr") as H',
+        'import badge-lib as B',
+      ].join('\n'),
+      sections: [
+        { data: { editor: 'esm-test' }, source: '' },
+        {
+          data: { id: 'sec1' },
+          source: [
+            't = table: name, score',
+            '  row: "Ada", 1 / 3',
+            '  row: "Grace", H.triple(4)',
+            'end',
+            'fun fib(n :: Number) -> Number:',
+            '  if n <= 1: n else: fib(n - 1) + fib(n - 2) end',
+            'end',
+            'check "math":',
+            '  fib(5) is 5',
+            'end',
+            '{ t; B.badge("ok") }',
+          ].join('\n'),
+        },
+      ],
+    });
+
+    const secRun = await pyret.runSections(secDoc, { trace: true });
+    const secDom = await renderer.renderOutcome(secRun.sections[1]);
+    mount.appendChild(secDom);
+
+    const ratEl = mount.querySelector('.rationalNumber');
+    const ratBefore = ratEl ? ratEl.textContent : '';
+    if (ratEl) ratEl.click();
+    const ratAfter = ratEl ? ratEl.textContent : '';
+
+    const errRun = await pyret.run('use static prelude\n1 + "bad"', { uri: 'box-err.arr' });
+    const errDom = renderer.renderError(errRun.error, {
+      sources: { 'box-err.arr': 'use static prelude\n1 + "bad"' },
+    });
+    mount.appendChild(errDom);
+    const locLink = errDom.querySelector('.srcloc');
+    if (locLink) locLink.click();
+
+    const reactorPromise = pyret.run([
+      'use static context starter2024',
+      'include reactors',
+      'r = reactor:',
+      '  init: 5,',
+      '  title: "Dialog Reactor",',
+      '  on-key: lam(s, k): if k == "right": s + 10 else: s end end,',
+      '  to-draw: lam(s): circle(s + 10, "solid", "blue") end',
+      'end',
+      'r.interact().get-value()',
+    ].join('\n'));
+
+    await new Promise((r) => setTimeout(r, 80));
+    const dialogEl = document.querySelector('dialog.pyret-modal-dialog');
+    const dialogWasOpen = Boolean(dialogEl && dialogEl.open);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    const closeBtn = dialogEl ? dialogEl.querySelector('.pyret-modal-close') : null;
+    if (closeBtn) closeBtn.click();
+    const reactorRes = await reactorPromise;
+    const dialogClosedAfter = !document.querySelector('dialog.pyret-modal-dialog');
+
+    return {
+      ok: secRun.ok,
+      hasTable: Boolean(mount.querySelector('table.pyret-table')),
+      hasBadge: mount.querySelector('.custom-badge-widget')?.textContent === 'BADGE:ok',
+      hasTrace: Boolean(mount.querySelector('.pyret-call-trace')),
+      hasCheck: Boolean(mount.querySelector('.check-block-success')),
+      ratBefore,
+      ratAfter,
+      highlightedCount: highlightedLocs.length,
+      dialogWasOpen,
+      dialogClosedAfter,
+      reactorFinal: pyret.ffi.toFloat(reactorRes.answer),
+    };
+  }, port);
+
+  assert.equal(result.ok, true);
+  assert.equal(result.hasTable, true);
+  assert.equal(result.hasBadge, true);
+  assert.equal(result.hasTrace, true);
+  assert.equal(result.hasCheck, true);
+  assert.equal(result.ratBefore, '0.3');
+  assert.equal(result.ratAfter, '1/3');
+  assert.ok(result.highlightedCount >= 1);
+  assert.equal(result.dialogWasOpen, true);
+  assert.equal(result.dialogClosedAfter, true);
+  assert.equal(result.reactorFinal, 15);
+  assert.deepEqual(pageErrors, [], '[evaluatorAndRendererEsm] page errors');
+  await page.close();
+}
+
 async function main() {
   const rootDir = path.resolve(__dirname, '..', '..', '..', 'build', 'static-browser');
   const { server, port } = await startStaticServer(rootDir);
@@ -317,7 +488,8 @@ async function main() {
       assert.deepEqual(pageErrors, [], `[${name}] page errors`);
       await page.close();
     }
-    console.log(`BROWSER_PAGE_OK: scenarios=${Object.keys(SCENARIOS).length}`);
+    await runEvaluatorAndRendererEsmScenario(browser, port);
+    console.log(`BROWSER_PAGE_OK: scenarios=${Object.keys(SCENARIOS).length + 1}`);
   } finally {
     await browser.close();
     server.close();

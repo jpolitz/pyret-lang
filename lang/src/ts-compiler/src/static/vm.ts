@@ -77,11 +77,163 @@ type VmInstr =
 export interface VmProto {
   readonly arity: number;
   readonly name?: string;
+  readonly isUserCallable?: boolean;
   readonly code: readonly VmInstr[];
+}
+
+export interface CallTraceNode {
+  readonly id: number;
+  readonly fnName: string;
+  readonly uri: string;
+  readonly loc?: string;
+  readonly args: readonly unknown[];
+  readonly isTail: boolean;
+  status: 'running' | 'returned' | 'threw';
+  returnValue?: unknown;
+  error?: unknown;
+  readonly children: CallTraceNode[];
+}
+
+export interface CallTraceResult {
+  readonly roots: readonly CallTraceNode[];
+  readonly totalCalls: number;
+  readonly truncated: boolean;
+}
+
+export interface VmCallTraceOptions {
+  readonly maxNodes?: number;
+  readonly capture?: (val: unknown) => unknown;
+  readonly includeUris?: ReadonlySet<string>;
+  readonly excludeTrove?: boolean;
+}
+
+interface InternalCallTraceNode extends CallTraceNode {
+  tailParent?: InternalCallTraceNode;
+}
+
+export interface VmCallTracer {
+  active: InternalCallTraceNode | undefined;
+  acceptsUri(uri: string): boolean;
+  enterFrame(
+    fnName: string,
+    uri: string,
+    loc: string | undefined,
+    args: readonly unknown[],
+    parent: InternalCallTraceNode | undefined
+  ): InternalCallTraceNode | undefined;
+  enterTailFrame(
+    fnName: string,
+    uri: string,
+    loc: string | undefined,
+    args: readonly unknown[],
+    replacing: InternalCallTraceNode | undefined
+  ): InternalCallTraceNode | undefined;
+  finishFrame(node: InternalCallTraceNode | undefined, ans: unknown): void;
+  failFrame(node: InternalCallTraceNode | undefined, err: unknown): void;
+  getResult(): CallTraceResult;
+}
+
+export function createVmCallTracer(opts?: VmCallTraceOptions): VmCallTracer {
+  const maxNodes = opts?.maxNodes ?? 10000;
+  const capture = opts?.capture;
+  const includeUris = opts?.includeUris;
+  const excludeTrove = opts?.excludeTrove !== false;
+  const roots: CallTraceNode[] = [];
+  let nextId = 1;
+  let totalCalls = 0;
+  let truncated = false;
+
+  const snap = (v: unknown): unknown => (capture ? capture(v) : v);
+
+  return {
+    active: undefined,
+    acceptsUri(uri: string): boolean {
+      if (includeUris) return includeUris.has(uri);
+      if (excludeTrove && (uri.startsWith('builtin://') || uri.startsWith('builtin-js://'))) {
+        return false;
+      }
+      return true;
+    },
+    enterFrame(fnName, uri, loc, args, parent) {
+      totalCalls++;
+      if (nextId > maxNodes) {
+        truncated = true;
+        return parent;
+      }
+      const node: InternalCallTraceNode = {
+        id: nextId++,
+        fnName,
+        uri,
+        ...(loc ? { loc } : {}),
+        args: args.map(snap),
+        isTail: false,
+        status: 'running',
+        children: [],
+      };
+      if (parent) {
+        parent.children.push(node);
+      } else {
+        roots.push(node);
+      }
+      return node;
+    },
+    enterTailFrame(fnName, uri, loc, args, replacing) {
+      totalCalls++;
+      if (nextId > maxNodes) {
+        truncated = true;
+        return replacing;
+      }
+      const parent = replacing ?? this.active;
+      const node: InternalCallTraceNode = {
+        id: nextId++,
+        fnName,
+        uri,
+        ...(loc ? { loc } : {}),
+        args: args.map(snap),
+        isTail: true,
+        status: 'running',
+        children: [],
+        tailParent: replacing,
+      };
+      if (parent) {
+        parent.children.push(node);
+      } else {
+        roots.push(node);
+      }
+      return node;
+    },
+    finishFrame(node, ans) {
+      if (!node || node.status !== 'running') return;
+      const capturedAns = snap(ans);
+      let cur: InternalCallTraceNode | undefined = node;
+      while (cur && cur.status === 'running') {
+        cur.status = 'returned';
+        cur.returnValue = capturedAns;
+        cur = cur.tailParent;
+      }
+    },
+    failFrame(node, err) {
+      if (!node || node.status !== 'running') return;
+      let cur: InternalCallTraceNode | undefined = node;
+      while (cur && cur.status === 'running') {
+        cur.status = 'threw';
+        cur.error = err;
+        cur = cur.tailParent;
+      }
+    },
+    getResult(): CallTraceResult {
+      return {
+        roots,
+        totalCalls,
+        truncated,
+      };
+    },
+  };
 }
 
 interface VmModuleInstance {
   readonly rt: any;
+  readonly uri: string;
   readonly defs: any[];
   readonly imps: readonly (readonly [any[], number])[];
   readonly impAdts: readonly number[];
@@ -97,6 +249,7 @@ interface VmFrame {
   env: any[];
   envStack: any[][];
   stack: any[];
+  traceNode?: InternalCallTraceNode;
 }
 
 function unwrapErased(e: Expr): Expr {
@@ -145,6 +298,13 @@ function makeClosure(mod: VmModuleInstance, proto: VmProto, capturedEnv: any[]):
     for (let i = 0; i < proto.arity; i++) {
       params[i] = args[i];
     }
+    const rt = mod.rt;
+    const tracer = rt.$vmTracer as VmCallTracer | undefined;
+    let traceNode: InternalCallTraceNode | undefined = undefined;
+    if (tracer && proto.isUserCallable && tracer.acceptsUri(mod.uri)) {
+      const locStr = rt.curLoc && typeof rt.resolveLoc === 'function' ? rt.resolveLoc(rt.curLoc) : undefined;
+      traceNode = tracer.enterFrame(cleanVmName(proto.name) || '<anonymous>', mod.uri, locStr, params, tracer.active);
+    }
     const frame: VmFrame = {
       mod,
       proto,
@@ -152,8 +312,8 @@ function makeClosure(mod: VmModuleInstance, proto: VmProto, capturedEnv: any[]):
       env: capturedEnv.length === 0 ? params : [...params, ...capturedEnv],
       envStack: [],
       stack: [],
+      traceNode,
     };
-    const rt = mod.rt;
     if (--rt.gas <= 0 || rt.depth >= rt.maxDepth) {
       return rt.yieldCall(() => enterVmFrame(frame));
     }
@@ -188,6 +348,11 @@ function resumeAfterAwait(_pc: number, ans: any, saved: any): any {
 
 function enterVmFrame(frame: VmFrame): any {
   const rt = frame.mod.rt;
+  const tracer = rt.$vmTracer as VmCallTracer | undefined;
+  const prevActiveTrace = tracer ? tracer.active : undefined;
+  if (tracer && frame.traceNode !== undefined) {
+    tracer.active = frame.traceNode;
+  }
   rt.depth++;
   let activeSpan = -1;
   try {
@@ -582,6 +747,7 @@ function enterVmFrame(frame: VmFrame): any {
             if (locId) rt.curLoc = locId;
             const res = rt.prims[ins.prim](...args);
             if (rt.isPromise(res)) {
+              if (tracer) tracer.active = prevActiveTrace;
               rt.depth--;
               return rt.awaitThen(res, resumeAfterAwait, frame.pc, frame, locId);
             }
@@ -606,6 +772,7 @@ function enterVmFrame(frame: VmFrame): any {
             if (locId) rt.curLoc = locId;
             const res = fn(...args);
             if (rt.isPromise(res)) {
+              if (tracer) tracer.active = prevActiveTrace;
               rt.depth--;
               return rt.awaitThen(res, resumeAfterAwait, frame.pc, frame, locId);
             }
@@ -624,6 +791,17 @@ function enterVmFrame(frame: VmFrame): any {
               for (let i = 0; i < tgt.proto.arity; i++) {
                 nextParams[i] = args[i];
               }
+              if (tracer && tgt.proto.isUserCallable && tracer.acceptsUri(tgt.mod.uri)) {
+                const locStr = locId && typeof rt.resolveLoc === 'function' ? rt.resolveLoc(locId) : undefined;
+                frame.traceNode = tracer.enterTailFrame(
+                  cleanVmName(tgt.proto.name) || '<anonymous>',
+                  tgt.mod.uri,
+                  locStr,
+                  nextParams,
+                  frame.traceNode
+                );
+                tracer.active = frame.traceNode;
+              }
               frame.mod = tgt.mod;
               frame.proto = tgt.proto;
               frame.pc = 0;
@@ -632,13 +810,20 @@ function enterVmFrame(frame: VmFrame): any {
               frame.stack.length = 0;
               activeSpan = -1;
               if (--rt.gas <= 0) {
+                if (tracer) tracer.active = prevActiveTrace;
                 rt.depth--;
                 return rt.yieldCall(() => enterVmFrame(frame));
               }
               continue outer;
             }
-            rt.depth--;
-            return fn(...args);
+            const extRes = fn(...args);
+            if (rt.isPromise(extRes)) {
+              if (tracer) tracer.active = prevActiveTrace;
+              rt.depth--;
+              return rt.awaitThen(extRes, resumeAfterAwait, frame.pc, frame, locId);
+            }
+            stack.push(extRes);
+            break;
           }
           case 'try_catch': {
             const bodyThunk = () => makeClosure(mod, ins.bodyProto, frame.env)();
@@ -648,6 +833,7 @@ function enterVmFrame(frame: VmFrame): any {
             };
             const res = rt.runTryCatch(bodyThunk, handlerFn);
             if (rt.isPromise(res)) {
+              if (tracer) tracer.active = prevActiveTrace;
               rt.depth--;
               return rt.awaitThen(res, resumeAfterAwait, frame.pc, frame, 0);
             }
@@ -663,16 +849,28 @@ function enterVmFrame(frame: VmFrame): any {
           }
           case 'ret': {
             const ans = stack.pop();
+            if (tracer) {
+              if (frame.traceNode !== undefined) tracer.finishFrame(frame.traceNode, ans);
+              tracer.active = prevActiveTrace;
+            }
             rt.depth--;
             return ans;
           }
         }
       }
       const fallbackAns = stack.length > 0 ? stack.pop() : rt.NOTHING;
+      if (tracer) {
+        if (frame.traceNode !== undefined) tracer.finishFrame(frame.traceNode, fallbackAns);
+        tracer.active = prevActiveTrace;
+      }
       rt.depth--;
       return fallbackAns;
     }
   } catch (err: any) {
+    if (tracer) {
+      if (frame.traceNode !== undefined) tracer.failFrame(frame.traceNode, err);
+      tracer.active = prevActiveTrace;
+    }
     rt.depth--;
     if (activeSpan >= 0 && typeof rt.appendLoc === 'function') {
       rt.appendLoc(err, frame.mod.baseLoc + activeSpan);
@@ -786,11 +984,11 @@ export function compileVmModuleUnit(
     return { factory, meta };
   }
 
-  function compileProto(arity: number, body: Expr, name?: string): VmProto {
+  function compileProto(arity: number, body: Expr, name?: string, isUserCallable: boolean = false): VmProto {
     const code: VmInstr[] = [];
     emitExpr(body, code, true);
     code.push({ op: 'ret' });
-    return { arity, name, code };
+    return { arity, name, isUserCallable, code };
   }
 
   function emitExpr(rawExpr: Expr, code: VmInstr[], inTailPos: boolean): void {
@@ -840,18 +1038,18 @@ export function compileVmModuleUnit(
           }
         }
       case 'lam':
-        code.push({ op: 'lam', proto: compileProto(e.params.length, e.body) });
+        code.push({ op: 'lam', proto: compileProto(e.params.length, e.body, undefined, true) });
         return;
       case 'meth-val':
-        code.push({ op: 'meth', proto: compileProto(e.params.length + 1, e.body), arity: e.params.length });
+        code.push({ op: 'meth', proto: compileProto(e.params.length + 1, e.body, undefined, true), arity: e.params.length });
         return;
       case 'rec-lam': {
-        const protos = e.sigs.map((s, j) => compileProto(s.params.length, e.bodies[j], s.name));
+        const protos = e.sigs.map((s, j) => compileProto(s.params.length, e.bodies[j], s.name, true));
         code.push({ op: 'rec_lam', protos, idx: e.idx });
         return;
       }
       case 'letrec': {
-        const protos = e.sigs.map((s, j) => compileProto(s.params.length, e.bodies[j], s.name));
+        const protos = e.sigs.map((s, j) => compileProto(s.params.length, e.bodies[j], s.name, true));
         code.push({ op: 'push_letrec', protos });
         emitExpr(e.body, code, inTailPos);
         code.push({ op: 'pop_env' });
@@ -1200,13 +1398,13 @@ export function compileVmModuleUnit(
     const u = unwrapErased(rawExpr);
     switch (u.tag) {
       case 'lam':
-        return { kind: 'lam', proto: compileProto(u.params.length, u.body, name) };
+        return { kind: 'lam', proto: compileProto(u.params.length, u.body, name, true) };
       case 'meth-val':
-        return { kind: 'meth', proto: compileProto(u.params.length + 1, u.body, name), arity: u.params.length };
+        return { kind: 'meth', proto: compileProto(u.params.length + 1, u.body, name, true), arity: u.params.length };
       case 'rec-lam':
         return {
           kind: 'rec_lam',
-          protos: u.sigs.map((s, j) => compileProto(s.params.length, u.bodies[j], s.name ?? name)),
+          protos: u.sigs.map((s, j) => compileProto(s.params.length, u.bodies[j], s.name ?? name, true)),
           idx: u.idx,
         };
       case 'adt-ctor': {
@@ -1317,6 +1515,7 @@ export function compileVmModuleUnit(
     const defs = new Array(numOwnDefs);
     const modInst: VmModuleInstance = {
       rt,
+      uri,
       defs,
       imps,
       impAdts,

@@ -17,3 +17,4 @@ export * from './sections';
 export * from './template-recovery';
 export * from './repartee';
 export * from './ffi';
+export * from './evaluator';

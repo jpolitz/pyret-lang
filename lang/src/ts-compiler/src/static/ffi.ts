@@ -326,6 +326,11 @@ export interface RuntimeFFI {
   isRow(v: unknown): v is PRow;
   isAdt(v: unknown): v is PAdt;
   isOpaque<Tag extends string, Inner = unknown>(v: unknown, tag?: Tag): v is POpaque<Tag, Inner>;
+  adtTypeName(v: PAdt): string;
+  adtVariantName(v: PAdt): string;
+  adtFieldNames(v: PAdt): readonly string[];
+  adtFieldMutabilities(v: PAdt): readonly boolean[];
+  getAdtMethod(v: PAdt, name: string): ((...args: any[]) => any) | undefined;
 
   int(n: number | bigint | string): PNumber;
   rat(num: number | bigint | string, den: number | bigint | string): PNumber;

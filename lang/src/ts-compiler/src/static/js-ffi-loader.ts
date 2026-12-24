@@ -159,69 +159,52 @@ export function originToImportType(origin: FfiImportOrigin, loc: Loc): A.ImportT
   return new A.SSpecialImport(loc, 'js-file', [origin['js-file']]);
 }
 
-export function loadJsModuleDescriptor(
+export const LIVE_JS_MODULE_PREFIX = '$live-js-module:';
+
+const globalLiveJsModules = new Map<string, unknown>();
+
+export function registerLiveJsModule(key: string, spec: unknown): string {
+  globalLiveJsModules.set(key, spec);
+  const g = typeof globalThis !== 'undefined' ? (globalThis as any) : undefined;
+  if (g && g.StaticPyretRuntime && typeof g.StaticPyretRuntime.registerLiveJsModule === 'function') {
+    g.StaticPyretRuntime.registerLiveJsModule(key, spec);
+  }
+  return `${LIVE_JS_MODULE_PREFIX}${key}`;
+}
+
+export function getRegisteredLiveJsModule(key: string): unknown {
+  return globalLiveJsModules.get(key);
+}
+
+export function lookupLiveJsModule(
+  uri: string,
   source: string,
+  liveModules?: Readonly<Record<string, unknown>>
+): unknown {
+  if (source.startsWith(LIVE_JS_MODULE_PREFIX)) {
+    const key = source.slice(LIVE_JS_MODULE_PREFIX.length);
+    if (liveModules && Object.prototype.hasOwnProperty.call(liveModules, key)) {
+      return liveModules[key];
+    }
+    if (globalLiveJsModules.has(key)) {
+      return globalLiveJsModules.get(key);
+    }
+  }
+  if (liveModules && Object.prototype.hasOwnProperty.call(liveModules, uri)) {
+    return liveModules[uri];
+  }
+  if (globalLiveJsModules.has(uri)) {
+    return globalLiveJsModules.get(uri);
+  }
+  return undefined;
+}
+
+export function normalizeLoadedJsModuleObject(
+  rawModInput: any,
   uri: string,
   loc: Loc
 ): LoadedJsModuleDescriptor {
-  const customRequire = makeCompileTimeRequire(uri);
-  let rawMod: any = undefined;
-  try {
-    const initialExports: Record<string, any> = {};
-    const modBox: { exports: any } = { exports: initialExports };
-    let amdDefined = false;
-    let amdValue: any = undefined;
-    const customDefine: any = (...dArgs: any[]) => {
-      amdDefined = true;
-      const last = dArgs[dArgs.length - 1];
-      if (typeof last === 'function') {
-        const depNames: string[] = Array.isArray(dArgs[0])
-          ? dArgs[0]
-          : Array.isArray(dArgs[1])
-            ? dArgs[1]
-            : [];
-        const depVals = depNames.map((nm) => {
-          if (nm === 'exports') return modBox.exports;
-          if (nm === 'module') return modBox;
-          if (nm === 'require') return customRequire;
-          return customRequire(nm);
-        });
-        const res = last(...depVals);
-        amdValue = res !== undefined ? res : modBox.exports;
-      } else {
-        amdValue = last;
-      }
-    };
-    customDefine.amd = {};
-    const dirname = uri.includes('/') ? uri.slice(0, uri.lastIndexOf('/')) : '.';
-    const fn = new Function(
-      'module',
-      'exports',
-      'require',
-      'define',
-      '__filename',
-      '__dirname',
-      `${source}\n//# sourceURL=${uri}`
-    );
-    fn(modBox, initialExports, customRequire, customDefine, uri, dirname);
-
-    if (modBox.exports !== initialExports || Object.keys(initialExports).length > 0) {
-      rawMod = modBox.exports;
-    } else if (amdDefined) {
-      rawMod = amdValue;
-    } else {
-      const exprFn = new Function('require', `return (\n${source}\n);\n//# sourceURL=${uri}`);
-      rawMod = exprFn(customRequire);
-    }
-  } catch (e: any) {
-    const msg = e && e.message ? String(e.message) : String(e);
-    throw new StaticCompileError(
-      'module-load-error',
-      `Failed to evaluate JS FFI module '${uri}': ${msg}`,
-      loc
-    );
-  }
-
+  let rawMod = rawModInput;
   if (
     rawMod &&
     typeof rawMod === 'object' &&
@@ -322,4 +305,75 @@ export function loadJsModuleDescriptor(
     `Invalid JS FFI module '${uri}': expected definePyretModule(...) or legacy { provides, theModule }`,
     loc
   );
+}
+
+export function loadJsModuleDescriptor(
+  source: string,
+  uri: string,
+  loc: Loc,
+  liveModules?: Readonly<Record<string, unknown>>
+): LoadedJsModuleDescriptor {
+  const liveHit = lookupLiveJsModule(uri, source, liveModules);
+  if (liveHit !== undefined) {
+    return normalizeLoadedJsModuleObject(liveHit, uri, loc);
+  }
+  const customRequire = makeCompileTimeRequire(uri);
+  let rawMod: any = undefined;
+  try {
+    const initialExports: Record<string, any> = {};
+    const modBox: { exports: any } = { exports: initialExports };
+    let amdDefined = false;
+    let amdValue: any = undefined;
+    const customDefine: any = (...dArgs: any[]) => {
+      amdDefined = true;
+      const last = dArgs[dArgs.length - 1];
+      if (typeof last === 'function') {
+        const depNames: string[] = Array.isArray(dArgs[0])
+          ? dArgs[0]
+          : Array.isArray(dArgs[1])
+            ? dArgs[1]
+            : [];
+        const depVals = depNames.map((nm) => {
+          if (nm === 'exports') return modBox.exports;
+          if (nm === 'module') return modBox;
+          if (nm === 'require') return customRequire;
+          return customRequire(nm);
+        });
+        const res = last(...depVals);
+        amdValue = res !== undefined ? res : modBox.exports;
+      } else {
+        amdValue = last;
+      }
+    };
+    customDefine.amd = {};
+    const dirname = uri.includes('/') ? uri.slice(0, uri.lastIndexOf('/')) : '.';
+    const fn = new Function(
+      'module',
+      'exports',
+      'require',
+      'define',
+      '__filename',
+      '__dirname',
+      `${source}\n//# sourceURL=${uri}`
+    );
+    fn(modBox, initialExports, customRequire, customDefine, uri, dirname);
+
+    if (modBox.exports !== initialExports || Object.keys(initialExports).length > 0) {
+      rawMod = modBox.exports;
+    } else if (amdDefined) {
+      rawMod = amdValue;
+    } else {
+      const exprFn = new Function('require', `return (\n${source}\n);\n//# sourceURL=${uri}`);
+      rawMod = exprFn(customRequire);
+    }
+  } catch (e: any) {
+    const msg = e && e.message ? String(e.message) : String(e);
+    throw new StaticCompileError(
+      'module-load-error',
+      `Failed to evaluate JS FFI module '${uri}': ${msg}`,
+      loc
+    );
+  }
+
+  return normalizeLoadedJsModuleObject(rawMod, uri, loc);
 }

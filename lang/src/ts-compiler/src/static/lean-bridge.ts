@@ -33,8 +33,22 @@ export interface WasmCheckerInstance {
   UTF8ToString(ptr: number): string;
 }
 
+type ShadowModuleEntry =
+  | { kind: 'unit'; mod: CoreModuleUnit }
+  | {
+      kind: 'sig';
+      name: string;
+      baseAdts: number;
+      baseDefs: number;
+      adts: readonly AdtDecl[];
+      slotTys: readonly Ty[];
+    };
+
 let cachedWasmPromise: Promise<WasmCheckerInstance> | undefined = undefined;
 let cachedWasmInstance: WasmCheckerInstance | undefined = undefined;
+let cachedNodeEvalWasmInstance: WasmCheckerInstance | undefined = undefined;
+let shadowRegisteredModules: ShadowModuleEntry[] = [];
+let evalRegistryDirty = false;
 let wasmModuleMutationEpoch = 0;
 
 export function getWasmModuleMutationEpoch(): number {
@@ -44,6 +58,8 @@ export function getWasmModuleMutationEpoch(): number {
 export function setLeanWasmInstance(mod: WasmCheckerInstance): void {
   cachedWasmInstance = mod;
   cachedWasmPromise = Promise.resolve(mod);
+  shadowRegisteredModules = [];
+  evalRegistryDirty = true;
   wasmModuleMutationEpoch++;
 }
 
@@ -74,6 +90,7 @@ export async function initLeanWasm(wasmFactoryOrOptions?: any): Promise<WasmChec
 
   const loadPromise = (async (): Promise<WasmCheckerInstance> => {
     let factory = wasmFactoryOrOptions;
+    let evalPromise: Promise<WasmCheckerInstance | undefined> = Promise.resolve(undefined);
     const g = typeof globalThis !== 'undefined' ? (globalThis as any) : undefined;
     if (!factory && g && typeof g.createStaticPyretChecker === 'function') {
       factory = g.createStaticPyretChecker;
@@ -84,9 +101,22 @@ export async function initLeanWasm(wasmFactoryOrOptions?: any): Promise<WasmChec
         throw new Error('Could not locate checker.js for Lean WASM initialization');
       }
       factory = require(checkerJsPath);
+      const evalJsPath = findNodeArtifact(['formal', 'wasm', 'dist', 'eval.js']);
+      if (evalJsPath) {
+        const evalFactory = require(evalJsPath);
+        evalPromise = typeof evalFactory === 'function' ? evalFactory() : Promise.resolve(evalFactory);
+      }
     }
-    const inst: WasmCheckerInstance = typeof factory === 'function' ? await factory() : await factory;
+    const [inst, evalInst]: [WasmCheckerInstance, WasmCheckerInstance | undefined] = await Promise.all([
+      typeof factory === 'function' ? factory() : Promise.resolve(factory),
+      evalPromise,
+    ]);
     cachedWasmInstance = inst;
+    if (evalInst) {
+      cachedNodeEvalWasmInstance = evalInst;
+      shadowRegisteredModules = [];
+      evalRegistryDirty = false;
+    }
     return inst;
   })();
 
@@ -146,14 +176,66 @@ export function checkProgramWasm(
   return decodeCheckResponse(raw);
 }
 
+function isDefaultCheckerInstance(inst?: WasmCheckerInstance): boolean {
+  return !inst || inst === cachedWasmInstance;
+}
+
+function resolveEvalWasmInstance(inst?: WasmCheckerInstance): WasmCheckerInstance | undefined {
+  if (isDefaultCheckerInstance(inst) && cachedNodeEvalWasmInstance) {
+    return cachedNodeEvalWasmInstance;
+  }
+  return inst ?? cachedWasmInstance;
+}
+
+function syncEvalModuleRegistry(evalInst: WasmCheckerInstance): void {
+  if (!evalRegistryDirty) return;
+  const resetRes = decodeCheckResponse(callLeanWasmRaw(encodeResetModulesRequest(), evalInst));
+  if (!resetRes.ok) {
+    throw new Error(`Failed to reset Lean WASM evaluator modules: ${resetRes.error}`);
+  }
+  for (const entry of shadowRegisteredModules) {
+    const raw =
+      entry.kind === 'unit'
+        ? callLeanWasmRaw(encodeRegisterModuleRequest(entry.mod), evalInst)
+        : callLeanWasmRaw(
+            encodeRegisterModuleSigRequest(
+              entry.name,
+              entry.baseAdts,
+              entry.baseDefs,
+              entry.adts,
+              entry.slotTys
+            ),
+            evalInst
+          );
+    const regRes = decodeRegisterModuleResponse(raw);
+    if (!regRes.ok) {
+      throw new Error(`Failed to sync module to Lean WASM evaluator: ${regRes.error}`);
+    }
+  }
+  evalRegistryDirty = false;
+}
+
 export function resetModulesWasm(inst?: WasmCheckerInstance): { ok: true } | { ok: false; error: string } {
   wasmModuleMutationEpoch++;
-  return decodeCheckResponse(callLeanWasmRaw(encodeResetModulesRequest(), inst));
+  const res = decodeCheckResponse(callLeanWasmRaw(encodeResetModulesRequest(), inst));
+  if (res.ok && isDefaultCheckerInstance(inst)) {
+    shadowRegisteredModules = [];
+    evalRegistryDirty = true;
+  }
+  return res;
 }
 
 export function truncateModulesWasm(count: number, inst?: WasmCheckerInstance): { ok: true } | { ok: false; error: string } {
   wasmModuleMutationEpoch++;
-  return decodeCheckResponse(callLeanWasmRaw(encodeTruncateModulesRequest(count), inst));
+  const res = decodeCheckResponse(callLeanWasmRaw(encodeTruncateModulesRequest(count), inst));
+  if (res.ok && isDefaultCheckerInstance(inst)) {
+    const k = Math.max(0, count);
+    if (k < shadowRegisteredModules.length) {
+      shadowRegisteredModules.length = k;
+    }
+    evalRegistryDirty = true;
+  }
+  return res;
 }
 
 export function registerModuleWasm(
@@ -161,7 +243,12 @@ export function registerModuleWasm(
   inst?: WasmCheckerInstance
 ): { ok: true; index: number } | { ok: false; error: string } {
   wasmModuleMutationEpoch++;
-  return decodeRegisterModuleResponse(callLeanWasmRaw(encodeRegisterModuleRequest(mod), inst));
+  const res = decodeRegisterModuleResponse(callLeanWasmRaw(encodeRegisterModuleRequest(mod), inst));
+  if (res.ok && isDefaultCheckerInstance(inst)) {
+    shadowRegisteredModules.push({ kind: 'unit', mod });
+    evalRegistryDirty = true;
+  }
+  return res;
 }
 
 export function registerModuleSigWasm(
@@ -173,9 +260,14 @@ export function registerModuleSigWasm(
   inst?: WasmCheckerInstance
 ): { ok: true; index: number } | { ok: false; error: string } {
   wasmModuleMutationEpoch++;
-  return decodeRegisterModuleResponse(
+  const res = decodeRegisterModuleResponse(
     callLeanWasmRaw(encodeRegisterModuleSigRequest(name, baseAdts, baseDefs, adts, slotTys), inst)
   );
+  if (res.ok && isDefaultCheckerInstance(inst)) {
+    shadowRegisteredModules.push({ kind: 'sig', name, baseAdts, baseDefs, adts, slotTys });
+    evalRegistryDirty = true;
+  }
+  return res;
 }
 
 export function checkLeafWasm(leaf: CoreModuleUnit, inst?: WasmCheckerInstance): { ok: true } | { ok: false; error: string } {
@@ -187,7 +279,11 @@ export function evalLeafWasm(
   fuel: number = 200000,
   inst?: WasmCheckerInstance
 ): { kind: 'done'; outcome: CanonicalOutcome } | { kind: 'out-of-fuel' } | { kind: 'error'; message: string } {
-  return decodeEvalResponse(callLeanWasmRaw(encodeEvalLeafRequest(leaf, fuel), inst));
+  const evalInst = resolveEvalWasmInstance(inst);
+  if (evalInst && evalInst === cachedNodeEvalWasmInstance && isDefaultCheckerInstance(inst)) {
+    syncEvalModuleRegistry(evalInst);
+  }
+  return decodeEvalResponse(callLeanWasmRaw(encodeEvalLeafRequest(leaf, fuel), evalInst));
 }
 
 export function checkDagWasm(dag: CoreModuleDAG, inst?: WasmCheckerInstance): { ok: true } | { ok: false; error: string } {
@@ -199,7 +295,8 @@ export function evalDagWasm(
   fuel: number = 200000,
   inst?: WasmCheckerInstance
 ): { kind: 'done'; outcome: CanonicalOutcome } | { kind: 'out-of-fuel' } | { kind: 'error'; message: string } {
-  return decodeEvalResponse(callLeanWasmRaw(encodeEvalDagRequest(dag, fuel), inst));
+  const evalInst = resolveEvalWasmInstance(inst);
+  return decodeEvalResponse(callLeanWasmRaw(encodeEvalDagRequest(dag, fuel), evalInst));
 }
 
 export function evalProgramWasm(
@@ -210,7 +307,8 @@ export function evalProgramWasm(
   if (isCoreModuleDAG(prog)) {
     return evalDagWasm(normalizeDagCompat(prog), fuel, inst);
   }
-  const raw = callLeanWasmRaw(encodeEvalRequest(prog, fuel), inst);
+  const evalInst = resolveEvalWasmInstance(inst);
+  const raw = callLeanWasmRaw(encodeEvalRequest(prog, fuel), evalInst);
   return decodeEvalResponse(raw);
 }
 

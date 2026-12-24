@@ -188,6 +188,39 @@ def pickRecordFields (vfs : List (String × Expr)) : List String → Option (Lis
     | some v, some rest => some ((k, v) :: rest)
     | _, _ => none
 
+def peelWrappers : Expr → Expr
+  | .fold _ e => peelWrappers e
+  | .tyLam e => peelWrappers e
+  | .keyLam _ e => peelWrappers e
+  | .rowLam _ e => peelWrappers e
+  | e => e
+
+def isFuncVal (v : Expr) : Bool :=
+  match peelWrappers v with
+  | .lam _ _ => true
+  | .recLam _ _ _ _ => true
+  | _ => false
+
+def isMethVal (v : Expr) : Bool :=
+  match peelWrappers v with
+  | .methVal _ _ _ => true
+  | _ => false
+
+def filterTypedRecordVals : List (String × Expr) → List Expr
+  | [] => []
+  | (_, e) :: rest =>
+    if isFuncVal e || isMethVal e then filterTypedRecordVals rest
+    else e :: filterTypedRecordVals rest
+
+def noWrapperBVar : Expr → Bool
+  | .bvar _ => false
+  | .fold _ e | .tyLam e | .keyLam _ e | .rowLam _ e => noWrapperBVar e
+  | _ => true
+
+def noWrapperBVarFields : List (String × Expr) → Bool
+  | [] => true
+  | (_, e) :: fs => noWrapperBVar e && noWrapperBVarFields fs
+
 mutual
 def isPolySafe : Expr → Bool
   | .lit _               => true

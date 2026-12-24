@@ -12,6 +12,8 @@ import {
   t,
 } from '../ffi';
 
+import type { ReactorFrameView, ReactorInputEvent, ReactorPort } from '../evaluator';
+
 type RawReactorEvent = [string, string, number, number, string, unknown];
 type PyretReactorEventTuple = PTuple<[PString, PString, PNumber, PNumber, PString, unknown]>;
 
@@ -70,6 +72,15 @@ function extractKeyCode(ev: any): number {
 function cleanupReactorSession(session: any, removeDom: boolean): void {
   if (!session || session.closed) return;
   session.closed = true;
+  if (Array.isArray(session.closeListeners)) {
+    const cls = session.closeListeners.slice();
+    session.closeListeners = null;
+    for (const cb of cls) {
+      if (typeof cb === 'function') {
+        try { cb(removeDom); } catch (_e) {}
+      }
+    }
+  }
   if (Array.isArray(session.unsubscribes)) {
     const unsubs = session.unsubscribes;
     session.unsubscribes = null;
@@ -687,7 +698,120 @@ const reactorLibModule = definePyretModule({
             session.queue.push(rawEv);
           }
         };
-        const renderSessionView = (viewVal: unknown): void => {
+        const decodeView = (viewVal: unknown): ReactorFrameView => {
+          if (rt.isAdt(viewVal) && viewVal.$name === 'reactor-view-state') {
+            return {
+              kind: 'state',
+              value: viewVal.fields[0],
+              formattedState: formatRawStateSync(viewVal.fields[0]),
+            };
+          }
+          const imgVal =
+            rt.isAdt(viewVal) && viewVal.$name === 'reactor-view-image'
+              ? viewVal.fields[0]
+              : viewVal;
+          return {
+            kind: 'image',
+            value: imgVal,
+          };
+        };
+
+        const customOnInteract =
+          typeof hostOpts.onInteract === 'function' ? (hostOpts.onInteract as (port: ReactorPort) => void) : null;
+
+        if (customOnInteract !== null && scriptedReactorQueue === null) {
+          session.frameListeners = [] as ((view: ReactorFrameView, secPerTick: number, isStopped: boolean, closeWhenStop: boolean) => void)[];
+          session.closeListeners = [] as ((removeDom: boolean) => void)[];
+          session.manualTicks = false;
+          const stopPort = (): void => {
+            if (session.closed) return;
+            const wakeFn = session.wake;
+            session.wake = null;
+            cleanupReactorSession(session, true);
+            const stopEv: RawReactorEvent = ['stop', '', 0, 0, '', rt.NOTHING];
+            if (wakeFn) {
+              wakeFn(stopEv);
+            } else {
+              session.queue.push(stopEv);
+            }
+          };
+          const port: ReactorPort = {
+            id,
+            title: session.title,
+            initialView: decodeView(initView),
+            runtime: rt,
+            get manualTicks() {
+              return Boolean(session.manualTicks);
+            },
+            set manualTicks(v: boolean) {
+              session.manualTicks = Boolean(v);
+            },
+            pushEvent(ev: ReactorInputEvent) {
+              if (!ev || session.closed) return;
+              if (ev.kind === 'stop') {
+                stopPort();
+                return;
+              }
+              if (ev.kind === 'tick') {
+                pushEvent(['tick', '', 0, 0, '', rt.NOTHING]);
+                return;
+              }
+              if (ev.kind === 'keypress' || ev.kind === 'keyup') {
+                const k = String(ev.key || '');
+                if (!k) return;
+                pushEvent([
+                  ev.kind,
+                  k,
+                  Number.isFinite(ev.code) ? Math.trunc(ev.code!) : 0,
+                  Number.isFinite(ev.modifiers) ? Math.trunc(ev.modifiers!) : 0,
+                  String(ev.symbol || k),
+                  rt.NOTHING,
+                ]);
+                return;
+              }
+              if (ev.kind === 'mouse') {
+                pushEvent([
+                  'mouse',
+                  String(ev.mouseKind || 'move'),
+                  Math.round(Number(ev.x || 0)),
+                  Math.round(Number(ev.y || 0)),
+                  '',
+                  rt.NOTHING,
+                ]);
+              }
+            },
+            stop: stopPort,
+            normalizeKeyEvent(domEv: any) {
+              const key = normalizePyretKey(domEv);
+              return {
+                key,
+                code: extractKeyCode(domEv),
+                modifiers: packModifierBits(domEv),
+                symbol: String((domEv && domEv.key) || key),
+              };
+            },
+            onFrame(cb) {
+              if (Array.isArray(session.frameListeners)) {
+                session.frameListeners.push(cb);
+              }
+            },
+            onClose(cb) {
+              if (Array.isArray(session.closeListeners)) {
+                session.closeListeners.push(cb);
+              }
+            },
+          };
+          session.customPort = port;
+          session.renderView = (viewVal: unknown, secVal?: number, stoppedFlag?: boolean, closeFlag?: boolean) => {
+            if (!Array.isArray(session.frameListeners)) return;
+            const decoded = decodeView(viewVal);
+            for (const fn of session.frameListeners) {
+              fn(decoded, Number(secVal || 0), Boolean(stoppedFlag), Boolean(closeFlag));
+            }
+          };
+          customOnInteract(port);
+        } else {
+          const renderSessionView = (viewVal: unknown): void => {
           if (rt.isAdt(viewVal) && viewVal.$name === 'reactor-view-state') {
             if (session.canvas) session.canvas.style.display = 'none';
             if (session.statePre) {
@@ -867,15 +991,16 @@ const reactorLibModule = definePyretModule({
           canvas.addEventListener('mousemove', onMove);
           canvas.addEventListener('mousedown', onDown);
           canvas.addEventListener('mouseup', onUp);
-          session.detachListeners = () => {
-            if (win) {
-              win.removeEventListener('keydown', onKeyDown, true);
-              win.removeEventListener('keyup', onKeyUp, true);
-            }
-            canvas.removeEventListener('mousemove', onMove);
-            canvas.removeEventListener('mousedown', onDown);
-            canvas.removeEventListener('mouseup', onUp);
-          };
+            session.detachListeners = () => {
+              if (win) {
+                win.removeEventListener('keydown', onKeyDown, true);
+                win.removeEventListener('keyup', onKeyUp, true);
+              }
+              canvas.removeEventListener('mousemove', onMove);
+              canvas.removeEventListener('mousedown', onDown);
+              canvas.removeEventListener('mouseup', onUp);
+            };
+          }
         }
 
         const specs = unpackBindingSpecs(bindingSpecsList);
@@ -1023,7 +1148,7 @@ const reactorLibModule = definePyretModule({
           return toPyretEventTuple(['stop', '', 0, 0, '', rt.NOTHING]);
         }
         if (typeof session.renderView === 'function') {
-          session.renderView(viewVal);
+          session.renderView(viewVal, rt.toFloat(secPerTick), Boolean(isStopped), Boolean(closeWhenStop));
         } else if (session.canvas) {
           rt.image.renderOnCanvas(viewVal, session.canvas);
         }
@@ -1103,7 +1228,7 @@ const reactorLibModule = definePyretModule({
             });
           });
         }
-        const sec = rt.toFloat(secPerTick);
+        const sec = session.manualTicks ? 0 : rt.toFloat(secPerTick);
         const hasTickTimer = sec > 0;
         const delayMs = hasTickTimer ? Math.max(4, Math.round(sec * 1000)) : 0;
         const now = Date.now();

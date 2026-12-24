@@ -326,7 +326,7 @@ export interface JsFfiModuleBinding {
   readonly exports: readonly JsFfiExportSlot[];
 }
 
-export type JsAdtHookName = '_output' | '_chart-preview' | '_host-view' | 'interact';
+export type JsAdtHookName = string;
 
 export interface JsAdtHookEntry {
   readonly adtOffset: number;

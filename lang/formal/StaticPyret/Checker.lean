@@ -2,7 +2,7 @@ import StaticPyret.Types
 import StaticPyret.PrimId
 import StaticPyret.Syntax
 import StaticPyret.Subtyping
-import StaticPyret.Prim
+import StaticPyret.PrimSig
 import StaticPyret.Typing
 
 namespace StaticPyret

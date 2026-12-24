@@ -1890,6 +1890,11 @@ export interface InferOptions {
   readonly staticFlagEnabled?: boolean;
   readonly queryTailType?: boolean;
   readonly session?: StaticModuleSession | null;
+  readonly moduleAliases?: Readonly<Record<string, { readonly canonicalUri: string; readonly baseDir: string }>>;
+  readonly jsModules?: Readonly<Record<string, unknown>>;
+  readonly jsSources?: Readonly<Record<string, string>>;
+  readonly hermeticModules?: boolean;
+  readonly parsedAstCache?: Map<string, A.Program>;
   readonly replTurn?: ReplTurnOptions;
   readonly onResolvedLocalPath?: (absPath: string) => void;
   readonly onResolvedRemoteUrl?: (url: string, contentHash: string) => void;

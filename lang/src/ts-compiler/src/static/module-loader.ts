@@ -2,11 +2,67 @@ import * as A from '../ast';
 import { sha256 } from '../sha256';
 import { Loc, dummyLoc } from '../srcloc';
 import { StaticCompileError } from './errors';
+import { PyretFfiModuleSpec } from './ffi';
 import { MODULE_STORE_FORMAT } from './ir';
-import { UrlFileMode } from './resource-loader';
+import {
+  LIVE_JS_MODULE_PREFIX,
+  loadJsModuleDescriptor,
+  originToImportType,
+} from './js-ffi-loader';
+import { staticSurfaceParse } from './parse';
+import { resolveCsvFileTarget, UrlFileMode } from './resource-loader';
 import { getStaticJsTroveSource, isStaticJsTroveModule, isStaticTroveModule } from './stdlib';
 
 export type { UrlFileMode };
+
+export interface ModuleLoadRequest {
+  readonly kind: 'file' | 'url' | 'url-file' | 'csv-url' | 'csv-file';
+  readonly args: readonly string[];
+  readonly importerUri: string;
+  readonly importerBaseDir: string;
+}
+
+export type ModuleLoadResult =
+  | {
+      readonly kind: 'pyret';
+      readonly canonicalUri: string;
+      readonly baseDir: string;
+      readonly text: string;
+    }
+  | {
+      readonly kind: 'csv';
+      readonly canonicalUri: string;
+      readonly text: string;
+    };
+
+export type PyretModuleLoader = (
+  req: ModuleLoadRequest
+) => ModuleLoadResult | undefined | Promise<ModuleLoadResult | undefined>;
+
+export interface JsModuleLoadRequest {
+  readonly kind: 'const' | 'js-file' | 'js-url' | 'js-http';
+  readonly specifier: string;
+  readonly importerUri: string;
+  readonly importerBaseDir: string;
+}
+
+export type JsModuleLoadResult =
+  | {
+      readonly kind: 'spec';
+      readonly canonicalUri: string;
+      readonly baseDir: string;
+      readonly spec: PyretFfiModuleSpec<any, any, any>;
+    }
+  | {
+      readonly kind: 'source';
+      readonly canonicalUri: string;
+      readonly baseDir: string;
+      readonly source: string;
+    };
+
+export type UnsafeJsModuleLoader = (
+  req: JsModuleLoadRequest
+) => JsModuleLoadResult | undefined | Promise<JsModuleLoadResult | undefined>;
 
 export interface ModuleResolverOptions {
   readonly baseDir?: string;
@@ -15,7 +71,11 @@ export interface ModuleResolverOptions {
   readonly compiledReadOnlyDirs?: readonly string[];
   readonly urlFileMode?: UrlFileMode;
   readonly modules?: Readonly<Record<string, string>>;
+  readonly moduleAliases?: Readonly<Record<string, { readonly canonicalUri: string; readonly baseDir: string }>>;
   readonly resources?: Readonly<Record<string, string>>;
+  readonly jsModules?: Readonly<Record<string, unknown>>;
+  readonly jsSources?: Readonly<Record<string, string>>;
+  readonly hermeticModules?: boolean;
   readonly onResolvedLocalPath?: (absPath: string) => void;
   readonly onResolvedRemoteUrl?: (url: string, contentHash: string) => void;
 }
@@ -249,6 +309,23 @@ function tryResolveVirtualModule(
 ): ResolvedModuleSpec | undefined {
   const mods = opts?.modules;
   if (!mods) return undefined;
+  const aliases = opts?.moduleAliases;
+  if (aliases) {
+    for (const k of keys) {
+      if (Object.prototype.hasOwnProperty.call(aliases, k)) {
+        const target = aliases[k];
+        if (Object.prototype.hasOwnProperty.call(mods, target.canonicalUri)) {
+          return {
+            kind: 'user',
+            canonicalKey: target.canonicalUri,
+            baseDir: target.baseDir || baseDirFallback,
+            uri: target.canonicalUri,
+            source: mods[target.canonicalUri],
+          };
+        }
+      }
+    }
+  }
   for (const k of keys) {
     if (Object.prototype.hasOwnProperty.call(mods, k)) {
       const src = mods[k];
@@ -270,6 +347,54 @@ function tryResolveVirtualModule(
   return undefined;
 }
 
+function tryResolveRegisteredJsModule(
+  keys: readonly string[],
+  baseDirFallback: string,
+  opts?: ModuleResolverOptions
+): ResolvedModuleSpec | undefined {
+  const liveMods = opts?.jsModules;
+  if (liveMods) {
+    for (const k of keys) {
+      if (Object.prototype.hasOwnProperty.call(liveMods, k)) {
+        const normKey = /^https?:\/\//i.test(k) ? k : posixNormalize(k);
+        const nextDir = /^https?:\/\//i.test(k)
+          ? k.slice(0, k.lastIndexOf('/') + 1)
+          : normKey.includes('/')
+            ? posixDirname(normKey)
+            : '';
+        return {
+          kind: 'js-file',
+          canonicalKey: `live-js://${normKey}`,
+          baseDir: nextDir || baseDirFallback,
+          uri: k,
+          source: `${LIVE_JS_MODULE_PREFIX}${k}`,
+        };
+      }
+    }
+  }
+  const jsSrcs = opts?.jsSources;
+  if (jsSrcs) {
+    for (const k of keys) {
+      if (Object.prototype.hasOwnProperty.call(jsSrcs, k)) {
+        const normKey = /^https?:\/\//i.test(k) ? k : posixNormalize(k);
+        const nextDir = /^https?:\/\//i.test(k)
+          ? k.slice(0, k.lastIndexOf('/') + 1)
+          : normKey.includes('/')
+            ? posixDirname(normKey)
+            : '';
+        return {
+          kind: 'js-file',
+          canonicalKey: `js-source://${normKey}`,
+          baseDir: nextDir || baseDirFallback,
+          uri: k,
+          source: jsSrcs[k],
+        };
+      }
+    }
+  }
+  return undefined;
+}
+
 export function resolveModuleImport(
   impType: A.ImportType,
   importerDir: string | undefined,
@@ -277,7 +402,8 @@ export function resolveModuleImport(
   loc: Loc
 ): ResolvedModuleSpec {
   const urlMode: UrlFileMode = opts?.urlFileMode ?? 'local-if-present';
-  const effDir = importerDir ?? opts?.baseDir ?? (isNodeRuntime() ? process.cwd() : '.');
+  const hermetic = opts?.hermeticModules === true;
+  const effDir = importerDir ?? opts?.baseDir ?? (!hermetic && isNodeRuntime() ? process.cwd() : '.');
 
   if (A.isSConstImport(impType)) {
     const m = impType.mod;
@@ -306,6 +432,8 @@ export function resolveModuleImport(
         };
       }
     }
+    const regJs = tryResolveRegisteredJsModule([m, `${m}.js`], effDir, opts);
+    if (regJs) return regJs;
     const virt = tryResolveVirtualModule([m, `${m}.arr`], effDir, opts);
     if (virt) return virt;
     throw new StaticCompileError('module-load-error', `Unknown module '${m}'`, loc);
@@ -318,8 +446,35 @@ export function resolveModuleImport(
     return { kind: 'resource-csv', spec: impType };
   }
 
-  if (kind === 'npm' || kind === 'js-http' || kind === 'my-gdrive' || kind === 'shared-gdrive') {
-    if (kind === 'npm' && args.length >= 1 && isNodeRuntime() && !/^https?:\/\//i.test(effDir)) {
+  if (kind === 'js-url' || kind === 'js-http') {
+    if (args.length !== 1) {
+      throw new StaticCompileError('module-load-error', `${kind}(...) import expects 1 URL argument`, loc);
+    }
+    const rawUrl = args[0];
+    const shortName = rawUrl.includes('/') ? rawUrl.slice(rawUrl.lastIndexOf('/') + 1).replace(/\.js$/i, '') : rawUrl.replace(/\.js$/i, '');
+    const regJs = tryResolveRegisteredJsModule([rawUrl, shortName], effDir, opts);
+    if (regJs) return regJs;
+    if (!hermetic) {
+      if (shortName === 'table') return { kind: 'trove', modName: 'tables' };
+      if (shortName === 'chart') return { kind: 'trove', modName: 'charts' };
+      if (shortName === 'essentials2020' || shortName === 'essentials2021' || shortName === 'starter2024') {
+        return { kind: 'trove', modName: 'starter2024' };
+      }
+      if (isStaticTroveModule(shortName)) {
+        return { kind: 'trove', modName: shortName };
+      }
+      const virt = tryResolveVirtualModule([rawUrl, shortName], effDir, opts);
+      if (virt) return virt;
+    }
+    throw new StaticCompileError(
+      'module-load-error',
+      `JS module import '${rawUrl}' is disabled unless registered in jsModules or unsafeJsModuleLoader`,
+      loc
+    );
+  }
+
+  if (kind === 'npm' || kind === 'my-gdrive' || kind === 'shared-gdrive') {
+    if (!hermetic && kind === 'npm' && args.length >= 1 && isNodeRuntime() && !/^https?:\/\//i.test(effDir)) {
       const fsMod = require('fs');
       const pathMod = require('path');
       const pkgName = args[0] ?? '';
@@ -380,7 +535,7 @@ export function resolveModuleImport(
     if (args.length !== 1) {
       throw new StaticCompileError('module-load-error', 'project-path(...) import expects 1 path argument', loc);
     }
-    const projDir = opts?.projectDir ?? (isNodeRuntime() ? process.cwd() : effDir);
+    const projDir = opts?.projectDir ?? (!hermetic && isNodeRuntime() ? process.cwd() : effDir);
     return resolveModuleImport(new A.SSpecialImport(loc, 'file', args), projDir, opts, loc);
   }
 
@@ -393,6 +548,9 @@ export function resolveModuleImport(
       const joinedUrl = new URL(relPath, effDir.endsWith('/') ? effDir : `${effDir}/`).toString();
       const virtUrl = tryResolveVirtualModule([joinedUrl, relPath], effDir, opts);
       if (virtUrl) return virtUrl;
+      if (hermetic) {
+        throw new StaticCompileError('module-load-error', `Module file not loaded: '${joinedUrl}'`, loc);
+      }
       const src = fetchUrlTextSync(joinedUrl, loc);
       opts?.onResolvedRemoteUrl?.(joinedUrl, sha256(src));
       return {
@@ -403,10 +561,11 @@ export function resolveModuleImport(
         source: src,
       };
     }
+    const cleanRel = relPath.replace(/^\.\//, '');
     const joinedPosix = posixNormalize(`${effDir}/${relPath}`);
-    const virt = tryResolveVirtualModule([joinedPosix, relPath], effDir, opts);
+    const virt = tryResolveVirtualModule([joinedPosix, relPath, cleanRel], effDir, opts);
     if (virt) return virt;
-    if (isNodeRuntime()) {
+    if (!hermetic && isNodeRuntime()) {
       const pathMod = require('path');
       const abs = pathMod.resolve(effDir, relPath);
       const localFound = tryReadLocalModule([abs], opts);
@@ -423,7 +582,7 @@ export function resolveModuleImport(
     if (urlMode !== 'all-remote') {
       const virt = tryResolveVirtualModule([rawUrl], effDir, opts);
       if (virt) return virt;
-      if (isNodeRuntime() && !/^https?:\/\//i.test(effDir)) {
+      if (!hermetic && isNodeRuntime() && !/^https?:\/\//i.test(effDir)) {
         const pathMod = require('path');
         let pathname = rawUrl;
         try {
@@ -448,6 +607,9 @@ export function resolveModuleImport(
     }
     const virtRemote = tryResolveVirtualModule([rawUrl], effDir, opts);
     if (virtRemote) return virtRemote;
+    if (hermetic) {
+      throw new StaticCompileError('module-load-error', `URL module not loaded: '${rawUrl}'`, loc);
+    }
     const src = fetchUrlTextSync(rawUrl, loc);
     opts?.onResolvedRemoteUrl?.(rawUrl, sha256(src));
     return {
@@ -478,7 +640,7 @@ export function resolveModuleImport(
       const joinedPosix = posixNormalize(`${effDir}/${relPath}`);
       const virt = tryResolveVirtualModule([joinedPosix, remoteUrl, relPath], effDir, opts);
       if (virt) return virt;
-      if (isNodeRuntime() && !/^https?:\/\//i.test(effDir)) {
+      if (!hermetic && isNodeRuntime() && !/^https?:\/\//i.test(effDir)) {
         const pathMod = require('path');
         const cands: string[] = [
           pathMod.resolve(effDir, relPath),
@@ -500,6 +662,9 @@ export function resolveModuleImport(
 
     const virtRemote = tryResolveVirtualModule([remoteUrl], effDir, opts);
     if (virtRemote) return virtRemote;
+    if (hermetic) {
+      throw new StaticCompileError('module-load-error', `URL module not loaded: '${remoteUrl}'`, loc);
+    }
     const src = fetchUrlTextSync(remoteUrl, loc);
     opts?.onResolvedRemoteUrl?.(remoteUrl, sha256(src));
     return {
@@ -516,7 +681,9 @@ export function resolveModuleImport(
       throw new StaticCompileError('module-load-error', 'js-file(...) import expects 1 path argument', loc);
     }
     const relPath = args[0];
-    const relCands = relPath.endsWith('.js') ? [relPath] : [`${relPath}.js`, relPath];
+    const cleanRel = relPath.replace(/^\.\//, '');
+    const stemRel = cleanRel.replace(/\.js$/i, '');
+    const relCands = relPath.endsWith('.js') ? [relPath, cleanRel, stemRel] : [`${relPath}.js`, relPath, `${cleanRel}.js`, cleanRel];
 
     if (effDir === 'builtin-trove://' && isStaticJsTroveModule(relPath)) {
       const jsSrc = getStaticJsTroveSource(relPath);
@@ -534,7 +701,18 @@ export function resolveModuleImport(
 
     if (/^https?:\/\//i.test(effDir)) {
       const baseWithSlash = effDir.endsWith('/') ? effDir : `${effDir}/`;
-      const urlCands = relCands.map((rc) => new URL(rc, baseWithSlash).toString());
+      const urlCands = (relPath.endsWith('.js') ? [relPath] : [`${relPath}.js`, relPath]).map((rc) =>
+        new URL(rc, baseWithSlash).toString()
+      );
+      const regUrlJs = tryResolveRegisteredJsModule([...urlCands, ...relCands], effDir, opts);
+      if (regUrlJs) return regUrlJs;
+      if (hermetic) {
+        throw new StaticCompileError(
+          'module-load-error',
+          `JS module '${relPath}' is disabled unless registered in jsModules or unsafeJsModuleLoader`,
+          loc
+        );
+      }
       const virtUrl = tryResolveVirtualModule([...urlCands, ...relCands], effDir, opts);
       if (virtUrl && virtUrl.kind === 'user') {
         return {
@@ -564,21 +742,30 @@ export function resolveModuleImport(
       if (lastErr) throw lastErr;
     }
 
-    const joinedPosixCands = relCands.map((rc) => posixNormalize(`${effDir}/${rc}`));
-    const virt = tryResolveVirtualModule([...joinedPosixCands, ...relCands], effDir, opts);
-    if (virt && virt.kind === 'user') {
-      return {
-        kind: 'js-file',
-        canonicalKey: `js-${virt.canonicalKey}`,
-        baseDir: virt.baseDir,
-        uri: virt.uri,
-        source: virt.source,
-      };
+    const joinedPosixCands = (relPath.endsWith('.js') ? [relPath] : [`${relPath}.js`, relPath]).map((rc) =>
+      posixNormalize(`${effDir}/${rc}`)
+    );
+    const regLocalJs = tryResolveRegisteredJsModule([...joinedPosixCands, ...relCands], effDir, opts);
+    if (regLocalJs) return regLocalJs;
+
+    if (!hermetic) {
+      const virt = tryResolveVirtualModule([...joinedPosixCands, ...relCands], effDir, opts);
+      if (virt && virt.kind === 'user') {
+        return {
+          kind: 'js-file',
+          canonicalKey: `js-${virt.canonicalKey}`,
+          baseDir: virt.baseDir,
+          uri: virt.uri,
+          source: virt.source,
+        };
+      }
     }
 
-    if (isNodeRuntime() && effDir !== 'builtin-trove://') {
+    if (!hermetic && isNodeRuntime() && effDir !== 'builtin-trove://') {
       const pathMod = require('path');
-      const absCands = relCands.map((rc) => pathMod.resolve(effDir, rc));
+      const absCands = (relPath.endsWith('.js') ? [relPath] : [`${relPath}.js`, relPath]).map((rc) =>
+        pathMod.resolve(effDir, rc)
+      );
       const localFound = tryReadLocalModule(absCands, opts);
       if (localFound && localFound.kind === 'user') {
         return {
@@ -604,6 +791,14 @@ export function resolveModuleImport(
           builtinJsName: relPath,
         };
       }
+    }
+
+    if (hermetic) {
+      throw new StaticCompileError(
+        'module-load-error',
+        `JS module '${relPath}' is not registered in jsModules`,
+        loc
+      );
     }
 
     throw new StaticCompileError('module-load-error', `JS module file not found: '${relPath}'`, loc);
@@ -672,6 +867,556 @@ export function checkStaticModeGate(
     `Static Pyret requires 'use static ...' (got 'use ${kind} ...')`,
     prog._use.l
   );
+}
+
+export interface HttpModuleLoaderOptions {
+  readonly allowOrigins?: readonly string[];
+  readonly urlFileMap?: Readonly<Record<string, string>>;
+  readonly baseUrl?: string;
+  readonly fetch?: (
+    url: string,
+    init?: { readonly signal?: AbortSignal }
+  ) => Promise<{ readonly ok: boolean; readonly status: number; text(): Promise<string> }>;
+  readonly signal?: AbortSignal;
+}
+
+function applyUrlPrefixMap(rawUrl: string, map?: Readonly<Record<string, string>>): string {
+  if (!map) return rawUrl;
+  let bestKey = '';
+  let bestTarget = '';
+  for (const [k, v] of Object.entries(map)) {
+    if (rawUrl === k || rawUrl.startsWith(k)) {
+      if (k.length > bestKey.length) {
+        bestKey = k;
+        bestTarget = v;
+      }
+    } else {
+      const kSlash = k.endsWith('/') ? k : `${k}/`;
+      if (rawUrl.startsWith(kSlash) && kSlash.length > bestKey.length) {
+        bestKey = kSlash;
+        bestTarget = v.endsWith('/') ? v : `${v}/`;
+      }
+    }
+  }
+  if (!bestKey) return rawUrl;
+  if (rawUrl === bestKey) return bestTarget;
+  const rest = rawUrl.slice(bestKey.length);
+  if (bestKey.endsWith('/') && !bestTarget.endsWith('/')) {
+    return `${bestTarget}/${rest}`;
+  }
+  return `${bestTarget}${rest}`;
+}
+
+function joinHttpOrPath(base: string, rel: string, fallbackBaseUrl?: string): string {
+  if (/^https?:\/\//i.test(rel)) return rel;
+  if (/^https?:\/\//i.test(base)) {
+    const normBase = base.endsWith('/') ? base : `${base}/`;
+    return new URL(rel, normBase).toString();
+  }
+  if (base.startsWith('/') && !base.startsWith('//') && fallbackBaseUrl && /^https?:\/\//i.test(fallbackBaseUrl)) {
+    const rootOrigin = new URL(fallbackBaseUrl).origin;
+    const normBase = base.endsWith('/') ? base : `${base}/`;
+    return new URL(rel, `${rootOrigin}${normBase}`).toString();
+  }
+  if (fallbackBaseUrl && /^https?:\/\//i.test(fallbackBaseUrl)) {
+    const normFb = fallbackBaseUrl.endsWith('/') ? fallbackBaseUrl : `${fallbackBaseUrl}/`;
+    const combined = base && base !== '.' ? `${base.replace(/\/+$/, '')}/${rel}` : rel;
+    return new URL(combined, normFb).toString();
+  }
+  const normBase = base.endsWith('/') ? base : `${base}/`;
+  return posixNormalize(`${normBase}${rel}`);
+}
+
+export function hermeticModuleLoader(): PyretModuleLoader {
+  return () => undefined;
+}
+
+export function httpModuleLoader(options?: HttpModuleLoaderOptions): PyretModuleLoader {
+  const fetchImpl =
+    options?.fetch ??
+    (typeof globalThis !== 'undefined' && typeof (globalThis as any).fetch === 'function'
+      ? ((globalThis as any).fetch.bind(globalThis) as NonNullable<HttpModuleLoaderOptions['fetch']>)
+      : undefined);
+  const allowed =
+    options?.allowOrigins && options.allowOrigins.length > 0
+      ? new Set(options.allowOrigins.map((o) => new URL(o).origin))
+      : undefined;
+  const inflight = new Map<string, Promise<string>>();
+
+  const fetchCached = async (targetUrl: string): Promise<string> => {
+    if (!fetchImpl) {
+      throw new Error(`No fetch implementation available to load '${targetUrl}'`);
+    }
+    if (allowed) {
+      const origin = new URL(targetUrl).origin;
+      if (!allowed.has(origin)) {
+        throw new Error(`Origin '${origin}' is not permitted by httpModuleLoader allowOrigins`);
+      }
+    }
+    let p = inflight.get(targetUrl);
+    if (!p) {
+      p = (async () => {
+        const resp = await fetchImpl(targetUrl, options?.signal ? { signal: options.signal } : undefined);
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status} loading '${targetUrl}'`);
+        }
+        return await resp.text();
+      })();
+      inflight.set(targetUrl, p);
+    }
+    return await p;
+  };
+
+  return async (req: ModuleLoadRequest): Promise<ModuleLoadResult | undefined> => {
+    const fbBase =
+      options?.baseUrl ??
+      (typeof globalThis !== 'undefined' &&
+      (globalThis as any).location &&
+      typeof (globalThis as any).location.href === 'string' &&
+      /^https?:\/\//i.test((globalThis as any).location.href)
+        ? (globalThis as any).location.href
+        : undefined);
+
+    if (req.kind === 'url') {
+      const mapped = applyUrlPrefixMap(req.args[0], options?.urlFileMap);
+      const fullUrl = joinHttpOrPath('', mapped, fbBase);
+      if (!/^https?:\/\//i.test(fullUrl)) return undefined;
+      const text = await fetchCached(fullUrl);
+      return {
+        kind: 'pyret',
+        canonicalUri: fullUrl,
+        baseDir: new URL('.', fullUrl).toString(),
+        text,
+      };
+    }
+
+    if (req.kind === 'url-file') {
+      const rawBase = applyUrlPrefixMap(req.args[0], options?.urlFileMap);
+      const candidate = joinHttpOrPath(rawBase, req.args[1], fbBase);
+      const fullUrl = applyUrlPrefixMap(candidate, options?.urlFileMap);
+      if (!/^https?:\/\//i.test(fullUrl)) return undefined;
+      const text = await fetchCached(fullUrl);
+      return {
+        kind: 'pyret',
+        canonicalUri: fullUrl,
+        baseDir: new URL('.', fullUrl).toString(),
+        text,
+      };
+    }
+
+    if (req.kind === 'file') {
+      const effBase = /^https?:\/\//i.test(req.importerBaseDir) ? req.importerBaseDir : fbBase;
+      if (!effBase || !/^https?:\/\//i.test(effBase)) return undefined;
+      const fullUrl = applyUrlPrefixMap(joinHttpOrPath(effBase, req.args[0], fbBase), options?.urlFileMap);
+      if (!/^https?:\/\//i.test(fullUrl)) return undefined;
+      const text = await fetchCached(fullUrl);
+      return {
+        kind: 'pyret',
+        canonicalUri: fullUrl,
+        baseDir: new URL('.', fullUrl).toString(),
+        text,
+      };
+    }
+
+    if (req.kind === 'csv-url') {
+      const mapped = applyUrlPrefixMap(req.args[0], options?.urlFileMap);
+      const fullUrl = /^https?:\/\//i.test(mapped)
+        ? mapped
+        : joinHttpOrPath(req.importerBaseDir, mapped, fbBase);
+      if (!/^https?:\/\//i.test(fullUrl)) return undefined;
+      const text = await fetchCached(fullUrl);
+      return { kind: 'csv', canonicalUri: fullUrl, text };
+    }
+
+    if (req.kind === 'csv-file') {
+      const rawBase = applyUrlPrefixMap(req.args[0], options?.urlFileMap);
+      const fullUrl = applyUrlPrefixMap(joinHttpOrPath(rawBase, req.args[1], fbBase), options?.urlFileMap);
+      if (!/^https?:\/\//i.test(fullUrl)) return undefined;
+      const text = await fetchCached(fullUrl);
+      return { kind: 'csv', canonicalUri: fullUrl, text };
+    }
+
+    return undefined;
+  };
+}
+
+export function hostRpcModuleLoader(
+  readResource: (req: ModuleLoadRequest) => Promise<ModuleLoadResult | undefined>
+): PyretModuleLoader {
+  const cache = new Map<string, Promise<ModuleLoadResult | undefined>>();
+  return (req: ModuleLoadRequest) => {
+    const key = JSON.stringify([req.kind, req.importerBaseDir, req.args]);
+    let p = cache.get(key);
+    if (!p) {
+      p = readResource(req);
+      cache.set(key, p);
+    }
+    return p;
+  };
+}
+
+export interface AsyncDependencyChaseInput {
+  readonly uri: string;
+  readonly source: string;
+  readonly baseDir?: string;
+}
+
+export interface AsyncDependencyChaseOptions {
+  readonly baseDir?: string;
+  readonly projectDir?: string;
+  readonly urlFileMode?: UrlFileMode;
+  readonly modules?: Readonly<Record<string, string>>;
+  readonly moduleAliases?: Readonly<Record<string, { readonly canonicalUri: string; readonly baseDir: string }>>;
+  readonly resources?: Readonly<Record<string, string>>;
+  readonly jsModules?: Readonly<Record<string, unknown>>;
+  readonly jsSources?: Readonly<Record<string, string>>;
+  readonly moduleLoader?: PyretModuleLoader;
+  readonly unsafeJsModuleLoader?: UnsafeJsModuleLoader;
+  readonly parsedAstCache?: Map<string, A.Program>;
+}
+
+export interface AsyncDependencyChaseResult {
+  readonly modules: Record<string, string>;
+  readonly moduleAliases: Record<string, { readonly canonicalUri: string; readonly baseDir: string }>;
+  readonly resources: Record<string, string>;
+  readonly jsModules: Record<string, unknown>;
+  readonly jsSources: Record<string, string>;
+  readonly parsedAstCache: Map<string, A.Program>;
+}
+
+export function astCacheKey(uri: string, source: string): string {
+  return `${uri}\0${source.length}\0${sha256(source)}`;
+}
+
+export async function chaseModuleDependenciesAsync(
+  roots: readonly AsyncDependencyChaseInput[],
+  opts?: AsyncDependencyChaseOptions
+): Promise<AsyncDependencyChaseResult> {
+  const modules: Record<string, string> = { ...(opts?.modules ?? {}) };
+  const moduleAliases: Record<string, { readonly canonicalUri: string; readonly baseDir: string }> = {
+    ...(opts?.moduleAliases ?? {}),
+  };
+  const resources: Record<string, string> = { ...(opts?.resources ?? {}) };
+  const jsModules: Record<string, unknown> = { ...(opts?.jsModules ?? {}) };
+  const jsSources: Record<string, string> = { ...(opts?.jsSources ?? {}) };
+  const parsedAstCache = opts?.parsedAstCache ?? new Map<string, A.Program>();
+  const moduleLoader = opts?.moduleLoader;
+  const unsafeJsLoader = opts?.unsafeJsModuleLoader;
+  const rootBaseDir = opts?.baseDir ?? '.';
+  const projectDir = opts?.projectDir ?? rootBaseDir;
+
+  const visitedPyret = new Set<string>();
+  const visitedJs = new Set<string>();
+  const pyretQueue: { readonly uri: string; readonly source: string; readonly baseDir: string }[] = [];
+  const jsQueue: { readonly uri: string; readonly source: string; readonly baseDir: string; readonly loc: Loc }[] = [];
+
+  const enqueuePyret = (uri: string, source: string, baseDir: string): void => {
+    const vKey = `${uri}\0${baseDir}\0${source.length}`;
+    if (visitedPyret.has(vKey)) return;
+    visitedPyret.add(vKey);
+    pyretQueue.push({ uri, source, baseDir });
+  };
+
+  const enqueueJs = (uri: string, source: string, baseDir: string, loc: Loc): void => {
+    const vKey = `${uri}\0${baseDir}`;
+    if (visitedJs.has(vKey)) return;
+    visitedJs.add(vKey);
+    jsQueue.push({ uri, source, baseDir, loc });
+  };
+
+  for (const r of roots) {
+    enqueuePyret(r.uri, r.source, r.baseDir ?? rootBaseDir);
+  }
+
+  const parseCached = (source: string, uri: string): A.Program | undefined => {
+    const ck = astCacheKey(uri, source);
+    const hit = parsedAstCache.get(ck);
+    if (hit) return hit;
+    try {
+      const prog = staticSurfaceParse(source, uri);
+      parsedAstCache.set(ck, prog);
+      return prog;
+    } catch (_e) {
+      return undefined;
+    }
+  };
+
+  const buildCurrentResolverOpts = (curBase: string): ModuleResolverOptions => ({
+    baseDir: curBase,
+    projectDir,
+    urlFileMode: opts?.urlFileMode ?? 'local-if-present',
+    modules,
+    moduleAliases,
+    resources,
+    jsModules,
+    jsSources,
+    hermeticModules: true,
+  });
+
+  const handleImportSpec = async (
+    impType: A.ImportType,
+    importerUri: string,
+    importerBaseDir: string,
+    loc: Loc
+  ): Promise<void> => {
+    if (A.isSConstImport(impType)) {
+      const m = impType.mod;
+      if (
+        m === 'builtin-prims' ||
+        m === 'table' ||
+        m === 'chart' ||
+        isStaticTroveModule(m) ||
+        isStaticJsTroveModule(m)
+      ) {
+        return;
+      }
+      const curOpts = buildCurrentResolverOpts(importerBaseDir);
+      const regJs = tryResolveRegisteredJsModule([m, `${m}.js`], importerBaseDir, curOpts);
+      if (regJs && regJs.kind === 'js-file') {
+        enqueueJs(regJs.uri, regJs.source, regJs.baseDir, loc);
+        return;
+      }
+      const virt = tryResolveVirtualModule([m, `${m}.arr`], importerBaseDir, curOpts);
+      if (virt && virt.kind === 'user') {
+        enqueuePyret(virt.uri, virt.source, virt.baseDir);
+        return;
+      }
+      if (unsafeJsLoader) {
+        let loaded: JsModuleLoadResult | undefined;
+        try {
+          loaded = await unsafeJsLoader({
+            kind: 'const',
+            specifier: m,
+            importerUri,
+            importerBaseDir,
+          });
+        } catch (e: any) {
+          throw new StaticCompileError('module-load-error', String(e?.message || e), loc);
+        }
+        if (loaded) {
+          if (loaded.kind === 'spec') {
+            jsModules[m] = loaded.spec;
+            jsModules[loaded.canonicalUri] = loaded.spec;
+            enqueueJs(loaded.canonicalUri, `${LIVE_JS_MODULE_PREFIX}${loaded.canonicalUri}`, loaded.baseDir, loc);
+          } else {
+            jsSources[m] = loaded.source;
+            jsSources[loaded.canonicalUri] = loaded.source;
+            enqueueJs(loaded.canonicalUri, loaded.source, loaded.baseDir, loc);
+          }
+        }
+      }
+      return;
+    }
+
+    const kind = impType.kind;
+    const args = impType.args;
+    if (kind === 'repl') return;
+
+    if (kind === 'project-path' && args.length === 1) {
+      await handleImportSpec(new A.SSpecialImport(loc, 'file', args), importerUri, projectDir, loc);
+      return;
+    }
+
+    if (kind === 'resource-csv-url' && args.length >= 1) {
+      const target = args[0];
+      if (Object.prototype.hasOwnProperty.call(resources, target)) return;
+      if (moduleLoader) {
+        let loaded: ModuleLoadResult | undefined;
+        try {
+          loaded = await moduleLoader({
+            kind: 'csv-url',
+            args,
+            importerUri,
+            importerBaseDir,
+          });
+        } catch (e: any) {
+          throw new StaticCompileError('resource-load-error', String(e?.message || e), loc);
+        }
+        if (loaded && loaded.kind === 'csv') {
+          resources[target] = loaded.text;
+          resources[loaded.canonicalUri] = loaded.text;
+        }
+      }
+      return;
+    }
+
+    if (kind === 'resource-csv-file' && args.length >= 2) {
+      const joinedKey = `${args[0].replace(/\/+$/, '')}/${args[1]}`;
+      const resolvedTarget = resolveCsvFileTarget(args[0], args[1], importerUri, importerBaseDir);
+      if (
+        Object.prototype.hasOwnProperty.call(resources, joinedKey) ||
+        Object.prototype.hasOwnProperty.call(resources, resolvedTarget) ||
+        Object.prototype.hasOwnProperty.call(resources, args[1])
+      ) {
+        return;
+      }
+      if (moduleLoader) {
+        let loaded: ModuleLoadResult | undefined;
+        try {
+          loaded = await moduleLoader({
+            kind: 'csv-file',
+            args,
+            importerUri,
+            importerBaseDir,
+          });
+        } catch (e: any) {
+          throw new StaticCompileError('resource-load-error', String(e?.message || e), loc);
+        }
+        if (loaded && loaded.kind === 'csv') {
+          resources[joinedKey] = loaded.text;
+          resources[resolvedTarget] = loaded.text;
+          resources[loaded.canonicalUri] = loaded.text;
+        }
+      }
+      return;
+    }
+
+    if ((kind === 'file' && args.length === 1) || (kind === 'url' && args.length === 1) || (kind === 'url-file' && args.length === 2)) {
+      const curOpts = buildCurrentResolverOpts(importerBaseDir);
+      try {
+        const already = resolveModuleImport(impType, importerBaseDir, curOpts, loc);
+        if (already.kind === 'user') {
+          enqueuePyret(already.uri, already.source, already.baseDir);
+          return;
+        }
+      } catch (_miss) {}
+
+      if (moduleLoader) {
+        let loaded: ModuleLoadResult | undefined;
+        try {
+          loaded = await moduleLoader({
+            kind,
+            args,
+            importerUri,
+            importerBaseDir,
+          });
+        } catch (e: any) {
+          throw new StaticCompileError('module-load-error', String(e?.message || e), loc);
+        }
+        if (loaded && loaded.kind === 'pyret') {
+          const aliasTarget = { canonicalUri: loaded.canonicalUri, baseDir: loaded.baseDir };
+          modules[loaded.canonicalUri] = loaded.text;
+          moduleAliases[loaded.canonicalUri] = aliasTarget;
+          if (kind === 'url') {
+            moduleAliases[args[0]] = aliasTarget;
+          } else if (kind === 'url-file') {
+            const normBase = args[0].endsWith('/') ? args[0] : `${args[0]}/`;
+            let remoteKey = `${normBase}${args[1]}`;
+            if (args[0].startsWith('/') && !args[0].startsWith('//')) {
+              remoteKey = posixNormalize(remoteKey);
+            } else {
+              try {
+                remoteKey = new URL(args[1], normBase).toString();
+              } catch (_e) {}
+            }
+            moduleAliases[remoteKey] = aliasTarget;
+          } else if (kind === 'file') {
+            if (/^https?:\/\//i.test(importerBaseDir)) {
+              const joinedUrl = new URL(
+                args[0],
+                importerBaseDir.endsWith('/') ? importerBaseDir : `${importerBaseDir}/`
+              ).toString();
+              moduleAliases[joinedUrl] = aliasTarget;
+            } else {
+              moduleAliases[posixNormalize(`${importerBaseDir}/${args[0]}`)] = aliasTarget;
+            }
+          }
+          enqueuePyret(loaded.canonicalUri, loaded.text, loaded.baseDir);
+        }
+      }
+      return;
+    }
+
+    if ((kind === 'js-file' || kind === 'js-url' || kind === 'js-http') && args.length === 1) {
+      const specStr = args[0];
+      const curOpts = buildCurrentResolverOpts(importerBaseDir);
+      try {
+        const alreadyJs = resolveModuleImport(impType, importerBaseDir, curOpts, loc);
+        if (alreadyJs.kind === 'js-file' && alreadyJs.builtinJsName === undefined) {
+          enqueueJs(alreadyJs.uri, alreadyJs.source, alreadyJs.baseDir, loc);
+        }
+        return;
+      } catch (_miss) {}
+
+      if (unsafeJsLoader) {
+        let loaded: JsModuleLoadResult | undefined;
+        try {
+          loaded = await unsafeJsLoader({
+            kind,
+            specifier: specStr,
+            importerUri,
+            importerBaseDir,
+          });
+        } catch (e: any) {
+          throw new StaticCompileError('module-load-error', String(e?.message || e), loc);
+        }
+        if (loaded) {
+          const aliasKeys = [loaded.canonicalUri, specStr];
+          if (kind === 'js-file') {
+            if (/^https?:\/\//i.test(importerBaseDir)) {
+              const baseWithSlash = importerBaseDir.endsWith('/') ? importerBaseDir : `${importerBaseDir}/`;
+              const rc = specStr.endsWith('.js') ? specStr : `${specStr}.js`;
+              aliasKeys.push(new URL(rc, baseWithSlash).toString());
+            } else {
+              const rc = specStr.endsWith('.js') ? specStr : `${specStr}.js`;
+              aliasKeys.push(posixNormalize(`${importerBaseDir}/${rc}`));
+            }
+          }
+          if (loaded.kind === 'spec') {
+            for (const ak of aliasKeys) jsModules[ak] = loaded.spec;
+            enqueueJs(loaded.canonicalUri, `${LIVE_JS_MODULE_PREFIX}${loaded.canonicalUri}`, loaded.baseDir, loc);
+          } else {
+            for (const ak of aliasKeys) jsSources[ak] = loaded.source;
+            enqueueJs(loaded.canonicalUri, loaded.source, loaded.baseDir, loc);
+          }
+        }
+      }
+    }
+  };
+
+  while (pyretQueue.length > 0 || jsQueue.length > 0) {
+    while (pyretQueue.length > 0) {
+      const item = pyretQueue.shift()!;
+      const prog = parseCached(item.source, item.uri);
+      if (!prog) continue;
+      if (prog._use && prog._use.mod) {
+        await handleImportSpec(prog._use.mod, item.uri, item.baseDir, prog._use.l);
+      }
+      for (const imp of prog.imports) {
+        if (A.isSInclude(imp)) {
+          await handleImportSpec(imp.mod, item.uri, item.baseDir, imp.l);
+        } else if (!A.isSIncludeFrom(imp) && (imp as any).file) {
+          await handleImportSpec((imp as any).file, item.uri, item.baseDir, imp.l);
+        }
+      }
+    }
+    while (jsQueue.length > 0) {
+      const jItem = jsQueue.shift()!;
+      let desc;
+      try {
+        desc = loadJsModuleDescriptor(jItem.source, jItem.uri, jItem.loc, jsModules);
+      } catch (_e) {
+        continue;
+      }
+      for (const req of desc.requires) {
+        const impSpec = originToImportType(req.origin, jItem.loc);
+        await handleImportSpec(impSpec, jItem.uri, jItem.baseDir, jItem.loc);
+      }
+      for (const orig of desc.importedTypeOrigins) {
+        const impSpec = originToImportType(orig, jItem.loc);
+        await handleImportSpec(impSpec, jItem.uri, jItem.baseDir, jItem.loc);
+      }
+    }
+  }
+
+  return {
+    modules,
+    moduleAliases,
+    resources,
+    jsModules,
+    jsSources,
+    parsedAstCache,
+  };
 }
 
 export { dummyLoc };

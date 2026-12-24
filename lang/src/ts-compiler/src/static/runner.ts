@@ -34,7 +34,13 @@ import {
   resetModulesWasm,
   truncateModulesWasm,
 } from './lean-bridge';
-import { UrlFileMode } from './module-loader';
+import {
+  AsyncDependencyChaseInput,
+  chaseModuleDependenciesAsync,
+  PyretModuleLoader,
+  UnsafeJsModuleLoader,
+  UrlFileMode,
+} from './module-loader';
 import {
   createDiskModuleStore,
   saveLeafJsToStore,
@@ -82,7 +88,13 @@ export interface RuntimeOptions {
   readonly promptHandler?: (msg: string) => string | Promise<string>;
   readonly cliArgs?: readonly string[];
   readonly imageUrls?: Record<string, string | { readonly width: number; readonly height: number; readonly pixels?: readonly number[] }>;
+  readonly transformImageUrl?: (url: string) => string;
   readonly outputContainer?: any;
+  readonly suppressInteractiveModal?: () => boolean;
+  readonly onInteract?: (port: any) => void;
+  readonly onChartDisplay?: (session: any) => void | Promise<void>;
+  readonly vegaLib?: any;
+  readonly jsModules?: Readonly<Record<string, unknown>>;
   readonly baseDir?: string;
   readonly urlFileMode?: UrlFileMode;
   readonly reactorEvents?: readonly any[];

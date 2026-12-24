@@ -1,80 +1,11 @@
 import StaticPyret.Types
 import StaticPyret.PrimId
+import StaticPyret.PrimSig
 import StaticPyret.Syntax
 import StaticPyret.Wire
 import StaticPyret.Subtyping
 
 namespace StaticPyret
-
-def δ_ty : Prim → (List Ty × Ty)
-  | .numAdd | .numSub | .numMul | .numDiv
-  | .numMax | .numMin | .numAtan2 | .numExpt
-  | .numModulo | .numRemainder
-  | .numFloorDigits | .numCeilingDigits | .numTruncateDigits | .numRoundDigits | .numRoundEvenDigits
-  | .numFloorPlace | .numCeilingPlace | .numTruncatePlace | .numRoundPlace | .numRoundEvenPlace =>
-    ([.num, .num], .num)
-  | .numLt | .numLe | .numGt | .numGe | .numEqual =>
-    ([.num, .num], .bool)
-  | .numAbs | .numSqr | .numSqrt
-  | .numSin | .numCos | .numTan | .numAsin | .numAcos | .numAtan
-  | .numExp | .numLog
-  | .numFloor | .numCeiling | .numTruncate | .numRound | .numRoundEven
-  | .numExact | .numToRoughnum | .numToFixnum
-  | .checkNonNegTol =>
-    ([.num], .num)
-  | .numIsInteger | .numIsRational | .numIsRoughnum | .numIsFixnum
-  | .numIsPositive | .numIsNegative | .numIsNonPositive | .numIsNonNegative =>
-    ([.num], .bool)
-  | .numWithin3 | .numWithinAbs3 | .numWithinRel3 =>
-    ([.num, .num, .num], .bool)
-  | .numToString =>
-    ([.num], .str)
-  | .numToStringDigits =>
-    ([.num, .num], .str)
-  | .strAppend =>
-    ([.str, .str], .str)
-  | .strEqual | .strLt | .strLe | .strGt | .strGe
-  | .strContains | .strStartsWith | .strEndsWith =>
-    ([.str, .str], .bool)
-  | .strLength | .strParseNum | .strToCodePoint =>
-    ([.str], .num)
-  | .strRepeat | .strCharAt =>
-    ([.str, .num], .str)
-  | .strSubstring =>
-    ([.str, .num, .num], .str)
-  | .strReplace =>
-    ([.str, .str, .str], .str)
-  | .strIndexOf | .strFind =>
-    ([.str, .str], .num)
-  | .strToUpper | .strToLower =>
-    ([.str], .str)
-  | .strIsNumber =>
-    ([.str], .bool)
-  | .strFromCodePoint =>
-    ([.num], .str)
-  | .boolNot =>
-    ([.bool], .bool)
-  | .equalAlways | .notEqualAlways | .equalNow | .identical | .roughlyEqual | .roughlyEqualNow
-  | .valLt | .valGt =>
-    ([.top, .top], .bool)
-  | .within3 | .withinAbs3 | .withinRel3 | .withinNow3 | .withinAbsNow3 | .withinRelNow3 =>
-    ([.num, .top, .top], .bool)
-  | .toString | .toRepr =>
-    ([.top], .str)
-  | .isBoolean | .isNumber | .isString | .isNothing | .isFunction | .isTuple | .isObject | .isTable | .isRow | .isRawArray | .isRef =>
-    ([.top], .bool)
-  | .hasField =>
-    ([.record [], .str], .bool)
-  | .printVal | .displayVal | .topOutput | .logCheck =>
-    ([.top], .nothing)
-  | .spyVal =>
-    ([.str, .top], .nothing)
-  | .timeNow =>
-    ([], .num)
-  | .raiseFieldNotFound | .raiseEqualityFailure =>
-    ([.str], .bot)
-  | .unmodeledHost =>
-    ([], .bot)
 
 private def minFixnum : Int := -9000000000000000
 private def maxFixnum : Int := 9000000000000000
@@ -1460,39 +1391,6 @@ private def strParseNumFn (s : String) : Except DynErr NumVal :=
   match parsePyretNumStr? s with
   | some res => res
   | none => .error .domainError
-
-def peelWrappers : Expr → Expr
-  | .fold _ e => peelWrappers e
-  | .tyLam e => peelWrappers e
-  | .keyLam _ e => peelWrappers e
-  | .rowLam _ e => peelWrappers e
-  | e => e
-
-def isFuncVal (v : Expr) : Bool :=
-  match peelWrappers v with
-  | .lam _ _ => true
-  | .recLam _ _ _ _ => true
-  | _ => false
-
-def isMethVal (v : Expr) : Bool :=
-  match peelWrappers v with
-  | .methVal _ _ _ => true
-  | _ => false
-
-def filterTypedRecordVals : List (String × Expr) → List Expr
-  | [] => []
-  | (_, e) :: rest =>
-    if isFuncVal e || isMethVal e then filterTypedRecordVals rest
-    else e :: filterTypedRecordVals rest
-
-def noWrapperBVar : Expr → Bool
-  | .bvar _ => false
-  | .fold _ e | .tyLam e | .keyLam _ e | .rowLam _ e => noWrapperBVar e
-  | _ => true
-
-def noWrapperBVarFields : List (String × Expr) → Bool
-  | [] => true
-  | (_, e) :: fs => noWrapperBVar e && noWrapperBVarFields fs
 
 private def identicalFn (Δ : Adts) (v1 v2 : Expr) : Except DynErr Bool :=
   let u1 := peelWrappers v1

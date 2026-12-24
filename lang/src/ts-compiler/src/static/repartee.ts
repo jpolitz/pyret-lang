@@ -16,6 +16,11 @@ import {
 } from './infer';
 import { AdtDecl } from './ir';
 import {
+  chaseModuleDependenciesAsync,
+  PyretModuleLoader,
+  UnsafeJsModuleLoader,
+} from './module-loader';
+import {
   createDiskModuleStore,
   saveModuleJsToStore,
   StaticModuleStore,
@@ -37,6 +42,12 @@ import {
   TemplateSubstitutionSite,
   elaborateSourceWithTemplateRecovery,
 } from './template-recovery';
+import {
+  CallTraceResult,
+  compileVmModuleUnit,
+  createVmCallTracer,
+  VmCallTraceOptions,
+} from './vm';
 
 export type StaticReparteeChunkKind = 'definitions' | 'interaction' | 'section';
 
@@ -61,6 +72,7 @@ export interface StaticReparteeDefinedFunction {
   readonly name: string;
   readonly typeText: string;
   readonly multilineTypeText: string;
+  readonly value?: any;
 }
 
 export interface StaticReparteeDefinedType {
@@ -96,6 +108,7 @@ export type StaticReparteeEntry =
       readonly message: string;
       readonly stdout: string;
       readonly isUserBreak: boolean;
+      readonly callTrace?: CallTraceResult;
     }
   | {
       readonly tag: 'run-success';
@@ -109,10 +122,12 @@ export type StaticReparteeEntry =
       readonly definedValues: readonly StaticReparteeDefinedBinding[];
       readonly definedFunctions?: readonly StaticReparteeDefinedFunction[];
       readonly definedTypes?: readonly StaticReparteeDefinedType[];
+      readonly allBindings?: ReadonlyMap<string, any>;
       readonly checkSummary?: CheckSummary;
       readonly hasCheckLog: boolean;
       readonly stdout: string;
       readonly templateRecovery?: StaticReparteeTemplateRecoveryInfo;
+      readonly callTrace?: CallTraceResult;
     };
 
 export interface StaticReparteeStep {
@@ -137,6 +152,10 @@ export interface StaticReparteeRunOptions extends CompileStaticOptions, RuntimeO
   readonly checkDefinitions?: boolean;
   readonly checkInteractions?: boolean;
   readonly recoverWithTemplates?: boolean;
+  readonly backend?: 'js' | 'vm';
+  readonly trace?: boolean | VmCallTraceOptions;
+  readonly moduleLoader?: PyretModuleLoader;
+  readonly unsafeJsModuleLoader?: UnsafeJsModuleLoader;
   readonly createCustomRuntime?: (delegatedHooks: {
     readonly stdout: (s: string) => void;
     readonly onTopOutput: (v: any) => any;
@@ -214,6 +233,7 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
   const endStates = new Map<string, ChunkEndSnapshot>();
   let rt: any = undefined;
   let running = false;
+  let lastBackend: 'js' | 'vm' = 'js';
 
   let activeStdout: (s: string) => void = () => {};
   let activeTopOutput: ((v: any) => any) | undefined = undefined;
@@ -266,7 +286,9 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
     }
 
     const effOpts: StaticReparteeRunOptions = { ...baseOpts, ...turnOpts };
-    const noGas = Boolean(effOpts.noGas);
+    const useVmBackend = effOpts.backend === 'vm' || Boolean(effOpts.trace);
+    const activeBackend: 'js' | 'vm' = useVmBackend ? 'vm' : 'js';
+    const noGas = Boolean(effOpts.noGas) && !useVmBackend;
     const cgOpts: CodegenOptions | undefined = noGas ? { noGas: true } : undefined;
     const cacheDir = effOpts.compiledDir ?? effOpts.compiledCache;
     const activeStore: StaticModuleStore | undefined =
@@ -280,6 +302,10 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
     }
 
     let startIndex = Math.max(0, Math.min(requestedStartIndex, roster.length));
+    if (lastBackend !== activeBackend) {
+      startIndex = 0;
+      lastBackend = activeBackend;
+    }
     while (startIndex > 0 && !endStates.has(roster[startIndex - 1].id)) {
       startIndex--;
     }
@@ -329,6 +355,60 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
         accFlatGvars = new Map(predSnap.accFlatGvars);
         placedInstances = predSnap.placedInstances.slice();
         executedModCount = session.modules.length;
+      }
+
+      let stagedModules = effOpts.modules;
+      let stagedModuleAliases = effOpts.moduleAliases;
+      let stagedResources = effOpts.resources ?? effOpts.csvResources;
+      let stagedJsModules = effOpts.jsModules;
+      let stagedJsSources = effOpts.jsSources;
+      let stagedAstCache = effOpts.parsedAstCache;
+
+      if (effOpts.moduleLoader || effOpts.unsafeJsModuleLoader || effOpts.hermeticModules) {
+        try {
+          const roots = roster.slice(startIndex).map((c, off) => ({
+            uri: c.uri ?? (startIndex + off === 0 ? 'definitions' : `interactions://${c.id}`),
+            source: c.source,
+            baseDir: effOpts.baseDir,
+          }));
+          const chased = await chaseModuleDependenciesAsync(roots, {
+            baseDir: effOpts.baseDir,
+            projectDir: effOpts.projectDir,
+            urlFileMode: effOpts.urlFileMode,
+            modules: stagedModules,
+            moduleAliases: stagedModuleAliases,
+            resources: stagedResources,
+            jsModules: stagedJsModules,
+            jsSources: stagedJsSources,
+            moduleLoader: effOpts.moduleLoader,
+            unsafeJsModuleLoader: effOpts.unsafeJsModuleLoader,
+            parsedAstCache: stagedAstCache,
+          });
+          stagedModules = chased.modules;
+          stagedModuleAliases = chased.moduleAliases;
+          stagedResources = chased.resources;
+          stagedJsModules = chased.jsModules;
+          stagedJsSources = chased.jsSources;
+          stagedAstCache = chased.parsedAstCache;
+        } catch (chaseErr: any) {
+          const failIdx = startIndex;
+          const failChunk = roster[failIdx];
+          const failUri = failChunk.uri ?? (failIdx === 0 ? 'definitions' : `interactions://${failChunk.id}`);
+          yield {
+            index: failIdx,
+            entry: {
+              tag: 'compile-error',
+              id: failChunk.id,
+              uri: failUri,
+              error: chaseErr,
+              message: chaseErr && chaseErr.message ? String(chaseErr.message) : String(chaseErr),
+            },
+          };
+          for (let restIdx = failIdx + 1; restIdx < roster.length; restIdx++) {
+            yield { index: restIdx, entry: { tag: 'not-reached', id: roster[restIdx].id } };
+          }
+          return;
+        }
       }
 
       let halted = false;
@@ -504,6 +584,12 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
 
         const inferTurnOpts = {
           ...effOpts,
+          modules: stagedModules,
+          moduleAliases: stagedModuleAliases,
+          resources: stagedResources,
+          jsModules: stagedJsModules,
+          jsSources: stagedJsSources,
+          parsedAstCache: stagedAstCache,
           uri: chunkUri,
           rawSource: chunk.source,
           compiledDir: cacheDir ?? effOpts.compiledDir,
@@ -556,6 +642,13 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
         const newDepFactories: ((r: any, link?: JsModuleLinkInput) => any)[] = [];
         for (let mIdx = executedModCount; mIdx < session.modules.length; mIdx++) {
           const cm = session.modules[mIdx];
+          const isUserDep = cm.key.startsWith('user:') || cm.key.startsWith('repl:');
+          if (useVmBackend && isUserDep) {
+            const vmDep = compileVmModuleUnit(cm.unit, accAdts);
+            newDepFactories.push(vmDep.factory);
+            for (const a of cm.unit.adts) accAdts.push(a);
+            continue;
+          }
           if (
             cm.jsCode === undefined ||
             cm.jsFactory === undefined ||
@@ -604,16 +697,28 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
         }
 
         const leafFlatBefore = new Map(accFlatGvars);
-        const leafRes = compileModuleUnitWithMeta(meta.dag.leaf, accAdts, accFlatGvars, cgOpts);
-        const leafFactory = compileProgramFactory(leafRes.code, meta.dag.leaf.name, leafRes.meta);
+        let leafCode: string | undefined;
+        let leafMeta: JsUnitLinkMeta;
+        let leafFactory: (r: any, link?: JsModuleLinkInput) => any;
         const addedLeafFlats: [number, number][] = [];
-        for (const [fk, fv] of accFlatGvars) {
-          if (!leafFlatBefore.has(fk) && fk >= meta.dag.leaf.baseDefs) {
-            addedLeafFlats.push([fk, fv]);
+        if (useVmBackend) {
+          const vmLeaf = compileVmModuleUnit(meta.dag.leaf, accAdts);
+          leafCode = undefined;
+          leafMeta = vmLeaf.meta;
+          leafFactory = vmLeaf.factory;
+        } else {
+          const leafRes = compileModuleUnitWithMeta(meta.dag.leaf, accAdts, accFlatGvars, cgOpts);
+          leafCode = leafRes.code;
+          leafMeta = leafRes.meta;
+          leafFactory = compileProgramFactory(leafRes.code, meta.dag.leaf.name, leafRes.meta);
+          for (const [fk, fv] of accFlatGvars) {
+            if (!leafFlatBefore.has(fk) && fk >= meta.dag.leaf.baseDefs) {
+              addedLeafFlats.push([fk, fv]);
+            }
           }
         }
 
-        const curRt = ensureRuntime(effOpts);
+        const curRt = ensureRuntime({ ...effOpts, jsModules: stagedJsModules });
         let capturedStdout = '';
         const pendingHookPromises: Promise<any>[] = [];
         activeStdout = (s: string) => {
@@ -648,6 +753,15 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
         const turnFactories = [...newDepFactories, leafFactory];
         const workingPlaced = placedInstances.slice();
 
+        const turnTracer = effOpts.trace
+          ? createVmCallTracer(typeof effOpts.trace === 'object' ? effOpts.trace : undefined)
+          : undefined;
+        if (turnTracer) {
+          curRt.$vmTracer = turnTracer;
+        } else {
+          curRt.$vmTracer = undefined;
+        }
+
         let rawValue: any;
         let leafInst: any;
         try {
@@ -658,6 +772,8 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
             await Promise.allSettled(pendingHookPromises);
           }
         } catch (err: any) {
+          const errCallTrace = turnTracer ? turnTracer.getResult() : undefined;
+          curRt.$vmTracer = undefined;
           if (pendingHookPromises.length > 0) {
             await Promise.allSettled(pendingHookPromises);
           }
@@ -706,19 +822,23 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
               message: msg,
               stdout: capturedStdout,
               isUserBreak: isBreak,
+              ...(errCallTrace !== undefined ? { callTrace: errCallTrace } : {}),
             },
           };
           continue;
         } finally {
+          curRt.$vmTracer = undefined;
           activeStdout = () => {};
           activeTopOutput = undefined;
           activeDisplay = undefined;
           activeSpy = undefined;
         }
 
+        const chunkCallTrace = turnTracer ? turnTracer.getResult() : undefined;
+
         if (meta.replCacheEntry) {
-          meta.replCacheEntry.jsCode = leafRes.code;
-          meta.replCacheEntry.jsLinkMeta = leafRes.meta;
+          meta.replCacheEntry.jsCode = leafCode;
+          meta.replCacheEntry.jsLinkMeta = leafMeta;
           meta.replCacheEntry.jsFactory = leafFactory;
           meta.replCacheEntry.flatEntries = addedLeafFlats;
           meta.replCacheEntry.jsNoGas = noGas;
@@ -741,8 +861,12 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
         const definedTypes: StaticReparteeDefinedType[] = meta.replDefinedTypes
           ? [...meta.replDefinedTypes]
           : [];
-        const definedFunNameSet = new Set(definedFunctions.map((f) => f.name));
+        const definedFunIndexByName = new Map<string, number>();
+        for (let fi = 0; fi < definedFunctions.length; fi++) {
+          definedFunIndexByName.set(definedFunctions[fi].name, fi);
+        }
         const definedValues: StaticReparteeDefinedBinding[] = [];
+        const allBindings = new Map<string, any>();
         if (meta.replTurnExports && leafInst && Array.isArray(leafInst.$defs)) {
           const adtHelperDefs = new Set<number>();
           if (meta.replCacheEntry) {
@@ -754,7 +878,7 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
             }
           }
           const lookupPlacedSlot = (defIdx: number): { found: boolean; val: any } => {
-            const localSlot = defIdx - leafRes.meta.baseDefs;
+            const localSlot = defIdx - leafMeta.baseDefs;
             if (localSlot >= 0 && localSlot < leafInst.$defs.length) {
               return { found: true, val: leafInst.$defs[localSlot] };
             }
@@ -772,24 +896,33 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
           for (const [bName, vRef] of turnExports.values as ReadonlyMap<string, GlobalValRef>) {
             if (vRef.kind === 'internal-prim') continue;
             if (bName.startsWith('$') || bName.startsWith('__')) continue;
-            if (adtHelperDefs.has(vRef.defIdx)) continue;
-            if (definedFunNameSet.has(bName)) continue;
             const slotRes = lookupPlacedSlot(vRef.defIdx);
             if (!slotRes.found) continue;
             const rawSlot = slotRes.val;
             const unwrapped =
               vRef.kind === 'topref' && rawSlot && rawSlot.$ref === true ? rawSlot.val : rawSlot;
+            allBindings.set(bName, unwrapped);
+            if (adtHelperDefs.has(vRef.defIdx)) continue;
+            const existingFunIdx = definedFunIndexByName.get(bName);
+            if (existingFunIdx !== undefined) {
+              definedFunctions[existingFunIdx] = {
+                ...definedFunctions[existingFunIdx],
+                value: unwrapped,
+              };
+              continue;
+            }
             if (typeof unwrapped === 'function') {
               const fmt = meta.replDefinedBindingTypes?.get(bName) ?? {
                 typeText: 'Any',
                 multilineTypeText: 'Any',
               };
+              definedFunIndexByName.set(bName, definedFunctions.length);
               definedFunctions.push({
                 name: bName,
                 typeText: fmt.typeText,
                 multilineTypeText: fmt.multilineTypeText,
+                value: unwrapped,
               });
-              definedFunNameSet.add(bName);
             } else {
               definedValues.push({ name: bName, value: unwrapped });
             }
@@ -829,9 +962,11 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
             definedValues,
             definedFunctions,
             definedTypes,
+            allBindings,
             checkSummary,
             hasCheckLog: chunkHasCheckLog,
             stdout: capturedStdout,
+            ...(chunkCallTrace !== undefined ? { callTrace: chunkCallTrace } : {}),
             ...(activeRecovery !== undefined
               ? {
                   templateRecovery: {

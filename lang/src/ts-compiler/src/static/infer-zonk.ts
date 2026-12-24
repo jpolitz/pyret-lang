@@ -54,7 +54,6 @@ import {
   Expr,
   FixSig,
   JsAdtHookEntry,
-  JsAdtHookName,
   PrimName,
   RecordFieldExpr,
   RecordFieldTy,
@@ -285,14 +284,12 @@ export function finalizeModuleUnit(st: InferContext,
   flushGroup();
 
   const jsAdtHooks: JsAdtHookEntry[] = [];
-  const hookNames: readonly JsAdtHookName[] = ['_output', '_chart-preview', '_host-view', 'interact'];
   for (let i = modBaseAdts; i < st.adts.length; i++) {
     const am = st.adts[i];
     const adtOffset = i - modBaseAdts;
     if (st.opts?.noPrelude !== true) {
-      for (const hk of hookNames) {
-        const mInfo = am.methods.get(hk);
-        if (mInfo !== undefined) {
+      for (const [hk, mInfo] of am.methods.entries()) {
+        if (hk !== '_equals') {
           jsAdtHooks.push({
             adtOffset,
             hook: hk,

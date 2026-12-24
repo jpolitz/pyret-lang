@@ -1480,6 +1480,12 @@
       return table;
     }
 
+        adtNamedHooks.delete(a);
+        adtOutputHooks.delete(a);
+        adtEqualsHooks.delete(a);
+        adtChartPreviewHooks.delete(a);
+        adtHostViewHooks.delete(a);
+        adtInteractHooks.delete(a);
     function registerAdts(baseAdts, adtsMeta) {
       adtsTable.length = baseAdts;
       singletonsTable.length = baseAdts;
@@ -1561,6 +1567,7 @@
       return normalizeNum(jsnums.divide(roundOp(jsnums.multiply(n, ten, errbacks)), ten, errbacks));
     }
 
+    const adtNamedHooks = new Map();
     function roundPlaceHelper(n, place, roundOp, who) {
       requireInt(place, who);
       const ten = jsnums.expt(10, place, errbacks);
@@ -1568,8 +1575,18 @@
     }
 
     const adtOutputHooks = new Map();
+    function regNamedAdtHook(adtId, hookName, fn) {
+      let row = adtNamedHooks.get(adtId);
+      if (row === undefined) {
+        row = new Map();
+        adtNamedHooks.set(adtId, row);
+      }
+      row.set(String(hookName), fn);
+    }
+
     const adtEqualsHooks = new Map();
     const adtChartPreviewHooks = new Map();
+      regNamedAdtHook(adtId, hookName, fn);
     const adtHostViewHooks = new Map();
     const adtInteractHooks = new Map();
     const adtLegacyMethodHooks = [];
@@ -1584,6 +1601,7 @@
         adtHostViewHooks.set(adtId, fn);
       } else if (hookName === 'interact') {
         adtInteractHooks.set(adtId, fn);
+        regNamedAdtHook(adtId, '_equals', fn);
       }
     }
 
@@ -4246,6 +4264,57 @@
       isRecord: isRecordVal,
       isRawArray: isRawArrayVal,
       isRef: isRefVal,
+      adtTypeName: function(v) {
+        if (!isAdtVal(v)) return '';
+        const aMeta = adtsTable[v.$adt];
+        return aMeta && typeof aMeta.name === 'string' ? aMeta.name : '';
+      },
+      adtVariantName: function(v) {
+        if (!isAdtVal(v)) return '';
+        if (typeof v.$name === 'string' && v.$name.length > 0) return v.$name;
+        const aMeta = adtsTable[v.$adt];
+        const vMeta = aMeta && aMeta.variants ? aMeta.variants[v.$var] : null;
+        return vMeta && typeof vMeta.name === 'string' ? vMeta.name : '';
+      },
+      adtFieldNames: function(v) {
+        if (!isAdtVal(v) || v.$singleton) return [];
+        const aMeta = adtsTable[v.$adt];
+        const vMeta = aMeta && aMeta.variants ? aMeta.variants[v.$var] : null;
+        return vMeta && Array.isArray(vMeta.fields) ? vMeta.fields.slice() : [];
+      },
+      adtFieldMutabilities: function(v) {
+        if (!isAdtVal(v) || v.$singleton || !Array.isArray(v.fields)) return [];
+        const out = new Array(v.fields.length);
+        for (let i = 0; i < v.fields.length; i++) {
+          out[i] = isRefVal(v.fields[i]);
+        }
+        return out;
+      },
+      getAdtMethod: function(v, name) {
+        if (!isAdtVal(v)) return undefined;
+        const key = String(name);
+        const hooks = adtNamedHooks.get(v.$adt);
+        let fn = hooks ? hooks.get(key) : undefined;
+        if (typeof fn !== 'function') {
+          for (let i = 0; i < adtLegacyMethodHooks.length; i++) {
+            const entry = adtLegacyMethodHooks[i];
+            if (entry.pred(v) && Object.prototype.hasOwnProperty.call(entry.methods, key)) {
+              fn = entry.methods[key];
+              break;
+            }
+          }
+        }
+        if (typeof fn !== 'function') return undefined;
+        const bound = function() {
+          const callArgs = new Array(arguments.length + 1);
+          callArgs[0] = v;
+          for (let i = 0; i < arguments.length; i++) callArgs[i + 1] = arguments[i];
+          return fn.apply(null, callArgs);
+        };
+        bound.$name = key;
+        bound.app = bound;
+        return bound;
+      },
       isTable: isTableVal,
       isRow: isRowVal,
       isAdt: isAdtVal,
@@ -4560,8 +4629,40 @@
       definePyretModule: function(spec) {
         return Object.assign({}, spec, { __staticPyretFfiModule: true });
       },
+    const liveJsModRegistry = createStaticRuntime._liveJsModules || (createStaticRuntime._liveJsModules = new Map());
+
+    function unwrapLiveJsMod(rawMod) {
+      if (
+        rawMod &&
+        typeof rawMod === 'object' &&
+        rawMod.__staticPyretFfiModule !== true &&
+        typeof rawMod.setup !== 'function' &&
+        typeof rawMod.theModule !== 'function' &&
+        rawMod.default &&
+        typeof rawMod.default === 'object'
+      ) {
+        return rawMod.default;
+      }
+      return rawMod;
+    }
       isFfiTypeDesc: function(v) {
         return Boolean(v && typeof v === 'object' && v.__ffiDesc === true && v.desc);
+      const optJsMods = opts && opts.jsModules && typeof opts.jsModules === 'object' ? opts.jsModules : null;
+      if (typeof source === 'string' && source.indexOf('$live-js-module:') === 0) {
+        const key = source.slice('$live-js-module:'.length);
+        if (optJsMods && Object.prototype.hasOwnProperty.call(optJsMods, key)) {
+          return unwrapLiveJsMod(optJsMods[key]);
+        }
+        if (liveJsModRegistry.has(key)) {
+          return unwrapLiveJsMod(liveJsModRegistry.get(key));
+        }
+      }
+      if (optJsMods && Object.prototype.hasOwnProperty.call(optJsMods, uri)) {
+        return unwrapLiveJsMod(optJsMods[uri]);
+      }
+      if (liveJsModRegistry.has(uri)) {
+        return unwrapLiveJsMod(liveJsModRegistry.get(uri));
+      }
       },
     };
 
@@ -4751,6 +4852,7 @@
         if (isPromise(out)) {
           return Promise.resolve(out).then(extractVals);
         }
+    rt.jsnums = jsnums;
         return extractVals(out);
       }
       throw new StaticPyretError('host-io', "Invalid JS FFI module '" + uri + "'");
@@ -4758,9 +4860,16 @@
 
     rt.ffi = ffiHandle;
     rt.legacyJsRuntime = legacyJsRuntime;
+  function registerLiveJsModule(key, spec) {
+    const reg = createStaticRuntime._liveJsModules || (createStaticRuntime._liveJsModules = new Map());
+    reg.set(String(key), spec);
+  }
+  createStaticRuntime.registerLiveJsModule = registerLiveJsModule;
+
     rt.isOpaqueVal = isOpaqueVal;
     rt.initJsFfiModule = initJsFfiModule;
 
+    registerLiveJsModule: registerLiveJsModule,
     return rt;
   }
 

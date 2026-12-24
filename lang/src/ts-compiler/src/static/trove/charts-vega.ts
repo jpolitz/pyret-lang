@@ -5,6 +5,10 @@ type ChartBitmapTuple = PTuple<[PNumber, PNumber, PRawArray<PNumber>]>;
 let cachedVegaLib: any = null;
 
 function getVegaLib(rt: RuntimeFFI): any {
+  const optVega = rt && rt.host && rt.host.runtimeOptions ? (rt.host.runtimeOptions as any).vegaLib : null;
+  if (optVega && typeof optVega.parse === 'function' && typeof optVega.View === 'function') {
+    return optVega;
+  }
   const gVega =
     typeof globalThis !== 'undefined' && (globalThis as any).vega
       ? (globalThis as any).vega
@@ -3212,8 +3216,35 @@ const chartsVegaModule = definePyretModule({
       },
       'chart-display': (reqVal: unknown): Awaitable<ChartBitmapTuple> => {
         const built = buildVegaChartFromRequest(reqVal);
-        const target = rt.host.getOutputContainer();
         const modalSuppressed = rt.host.isModalSuppressed();
+        const customChartDisplay =
+          rt.host.runtimeOptions && typeof (rt.host.runtimeOptions as any).onChartDisplay === 'function'
+            ? (rt.host.runtimeOptions as any).onChartDisplay
+            : null;
+        if (!modalSuppressed && customChartDisplay !== null && !rt.host.hasVirtualFs) {
+          return rt.pause<ChartBitmapTuple>((restarter) => {
+            try {
+              const vega = getVegaLib(rt);
+              customChartDisplay({
+                spec: built.spec,
+                width: built.width,
+                height: built.height,
+                vega,
+                rebuildAxisLabelsAsync: rebuildVegaAxisLabelsAsync,
+                renderSnapshot: (w?: number, h?: number) =>
+                  renderVegaSpecToPackedTupleSync(built.spec, w || built.width, h || built.height).tuple,
+                renderViewSnapshot: (view: any, w: number, h: number) =>
+                  renderVegaViewToPackedTupleSync(vega, view, w, h).tuple,
+                resolve: (tup: ChartBitmapTuple) => restarter.resume(tup),
+                reject: (err: unknown) => restarter.error(err),
+                onCancel: (fn: () => void) => restarter.onCancel(fn),
+              });
+            } catch (err) {
+              restarter.error(err);
+            }
+          });
+        }
+        const target = rt.host.getOutputContainer();
         if (!modalSuppressed && target && target.ownerDocument && !rt.host.hasVirtualFs) {
           const doc = target.ownerDocument;
           const win = doc.defaultView || (typeof (globalThis as any).window !== 'undefined' ? (globalThis as any).window : null);

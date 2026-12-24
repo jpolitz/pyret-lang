@@ -293,10 +293,14 @@ export function fetchCsvSourceSync(
   loc: Loc = dummyLoc,
   urlFileMode: UrlFileMode = 'local-if-present',
   baseDir?: string,
-  onResolvedLocalPath?: (absPath: string) => void
+  onResolvedLocalPath?: (absPath: string) => void,
+  hermetic: boolean = false
 ): string {
   if (overrideMap && Object.prototype.hasOwnProperty.call(overrideMap, target)) {
     return overrideMap[target];
+  }
+  if (hermetic) {
+    throw new StaticCompileError('resource-load-error', `CSV resource not loaded: '${target}'`, loc);
   }
   if (urlFileMode !== 'all-remote' || !(typeof process !== 'undefined' && process.versions && process.versions.node)) {
     const reg = registeredCsvResources.get(target);
