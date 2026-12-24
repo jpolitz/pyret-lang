@@ -69,8 +69,8 @@ const suitesArg = arg("suites");
 const suites = suitesArg === undefined ? "all" : suitesArg;
 const reporter = arg("reporter") || "spec";
 const compiler = arg("compiler") || process.env.PYRET_COMPILER || "pyret";
-if (!["pyret", "ts"].includes(compiler)) {
-  console.error("--compiler must be pyret or ts");
+if (!["pyret", "ts", "static"].includes(compiler)) {
+  console.error("--compiler must be pyret, ts, or static");
   process.exit(2);
 }
 

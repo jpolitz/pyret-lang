@@ -18,13 +18,25 @@ define("pyret-base/js/pyret-tokenizer", ["jglr/jglr"], function(E) {
     }
     GenTokenizer.call(this, spec);
     this.parenIsForExp = "PARENSPACE";
+    this.useHeaderStep = 0;
   }
   Tokenizer.prototype = Object.create(GenTokenizer.prototype);
   Tokenizer.prototype.tokenizeFrom = function(str) {
     GenTokenizer.prototype.tokenizeFrom.call(this, str);
     this.parenIsForExp = "PARENSPACE";
+    this.useHeaderStep = 0;
   }
   Tokenizer.prototype.makeToken = function makeToken(tok_name, s, pos, tok_spec) { 
+    if (tok_name === "USE") {
+      this.useHeaderStep = 1;
+    } else if (this.useHeaderStep === 1) {
+      this.useHeaderStep = (tok_name === "NAME" && s === "static") ? 2 : 0;
+    } else if (this.useHeaderStep === 2) {
+      this.useHeaderStep = 0;
+      if (tok_name === "NAME" && s === "context") {
+        tok_name = "USE-CONTEXT";
+      }
+    }
     var t = new E.Token(tok_name, s);
     t.pos = pos;
     this.parenIsForExp = tok_spec && tok_spec.parenIsForExp;
@@ -225,6 +237,7 @@ define("pyret-base/js/pyret-tokenizer", ["jglr/jglr"], function(E) {
     {name: "EXAMPLESCOLON", val: "examples:", parenIsForExp: true},
     {name: "OTHERWISECOLON", val: "otherwise:", parenIsForExp: true},
     {name: "PROVIDECOLON", val: "provide:", parenIsForExp: true},
+    {name: "SECTIONCOLON", val: "@section:", parenIsForExp: true},
     {name: "ROW", val: "row:"},
     {name: "SHARING", val: "sharing:", parenIsForExp: true},
     {name: "SOURCECOLON", val: "source:"},

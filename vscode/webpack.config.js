@@ -83,6 +83,10 @@ const webExtensionConfig = {
 							"**/js/cpo-main-ts.jarr.js",
 							"**/js/cpo-main-ts.jarr.min",
 							"**/js/ts-compiler.js",
+							"**/js/static-pyret-bundle.js",
+							"**/static-pyret.js",
+							"**/static-pyret.js.min",
+							"**/static-pyret-entry.js",
 						],
 					},
 					// Terser skip this file for minification

@@ -58,6 +58,12 @@ async function setup() {
         "(`npm ci --ignore-scripts && npx webpack` in embed/ produce it)"
     );
   }
+  if (COMPILER === "static") {
+    const staticBundle = path.join(BUILD_ROOT, "js", "static-pyret.gz.js");
+    if (!fs.existsSync(staticBundle)) {
+      throw new Error("embed-static: " + staticBundle + " not found -- run `make web-static` in code.pyret.org");
+    }
+  }
   if (COMPILER === "ts") {
     const tsCompiler = path.join(BUILD_ROOT, "js", "ts-compiler.gz.js");
     if (!fs.existsSync(tsCompiler)) {

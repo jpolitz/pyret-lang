@@ -279,8 +279,12 @@ window.CPO = {
   documents : new Documents()
 };
 $(function() {
-  const CONTEXT_FOR_NEW_FILES = "use context starter2024\n";
-  const CONTEXT_PREFIX = /^use context\s+/;
+  const CONTEXT_FOR_NEW_FILES = window.CPO_COMPILER === "static"
+    ? "use static starter2024\n"
+    : "use context starter2024\n";
+  const CONTEXT_PREFIX = window.CPO_COMPILER === "static"
+    ? /^use\s+static(?:\s+context)?\s+/
+    : /^use context\s+/;
 
   function merge(obj, extension) {
     var newobj = {};
@@ -637,7 +641,7 @@ $(function() {
         .append($("<li>").append("You might use something like ", shared, " if one was provided as part of a course."));
       element.append(greeting);
       element.append($("<p>").append(list));
-      const useContext = $("<tt>use context</tt>").css({ 'flex-grow': '0', 'padding-right': '1em' });
+      const useContext = $("<tt>" + (window.CPO_COMPILER === "static" ? "use static" : "use context") + "</tt>").css({ 'flex-grow': '0', 'padding-right': '1em' });
       const inputWrapper = $("<div>").append(input).css({ 'flex-grow': '1' });
       const entry = $("<div>").css({
         display: 'flex',
@@ -662,7 +666,7 @@ $(function() {
       });
     namespaceResult.show((result) => {
       if(!result) { return; }
-      CPO.editor.setContextLine("use context " + result.trim() + "\n");
+      CPO.editor.setContextLine((window.CPO_COMPILER === "static" ? "use static " : "use context ") + result.trim() + "\n");
     });
   }
   $("#choose-context").on("click", function() {
@@ -1531,7 +1535,7 @@ $(function() {
   }
 
   function recordPrimaryFailure() {
-    if (primaryPyret === window.PYRET && !window.PYRET_GZIPPED && window.CPO_COMPILER !== "ts") {
+    if (primaryPyret === window.PYRET && !window.PYRET_GZIPPED && window.CPO_COMPILER !== "ts" && window.CPO_COMPILER !== "static") {
       localSettings.setItem(PYRET_FAILED_KEY, String(Date.now()));
     }
   }
@@ -1540,7 +1544,7 @@ $(function() {
   // `requirejs`; if neither exists after a script's "load" event, whatever
   // the network handed us was not Pyret (e.g. a filter's empty 200).
   function pyretActuallyLoaded() {
-    return !(typeof window.define === "undefined" && typeof window.requirejs === "undefined");
+    return Boolean(window.STATIC_PYRET_LOADED) || !(typeof window.define === "undefined" && typeof window.requirejs === "undefined");
   }
 
   var primaryPyret = window.PYRET;
@@ -1548,7 +1552,7 @@ $(function() {
   // No swapping in the gzipped (webview) configuration, where the two URLs
   // are fetched by different mechanisms, or in the ts flavor, where the
   // primary is the ts jarr but every fallback goes to the plain compiler.
-  if (!window.PYRET_GZIPPED && window.CPO_COMPILER !== "ts" && backupPyret && primaryFailedRecently()) {
+  if (!window.PYRET_GZIPPED && window.CPO_COMPILER !== "ts" && window.CPO_COMPILER !== "static" && backupPyret && primaryFailedRecently()) {
     console.log("Primary Pyret URL failed recently; loading from backup first");
     primaryPyret = process.env.PYRET_BACKUP;
     backupPyret = window.PYRET;

@@ -1,0 +1,432 @@
+use static global
+
+provide:
+  * hiding (
+    _gensym-cnt,
+    _check-rel-tol,
+    _orig-within,
+    _orig-within-rel,
+    _orig-within-now,
+    _orig-within-rel-now,
+    _orig-num-within,
+    _orig-num-within-rel,
+    _wrap-eq3
+  ),
+  type *,
+  type Number,
+  type String,
+  type Boolean,
+  type Nothing,
+  type Any,
+  type Bot,
+  type Table,
+  type Row,
+  nothing,
+  raise,
+  print,
+  display,
+  print-error,
+  display-error,
+  time-now,
+  not,
+  tostring,
+  to-string,
+  torepr,
+  to-repr,
+  equal-always,
+  equal-now,
+  identical,
+  roughly-equal,
+  roughly-equal-always,
+  roughly-equal-now,
+  less,
+  greater,
+  is-boolean,
+  is-number,
+  is-string,
+  is-nothing,
+  is-function,
+  is-tuple,
+  is-object,
+  is-table,
+  is-row,
+  is-raw-array,
+  is-ref,
+  ref-get,
+  ref-set,
+  raw-array,
+  raw-array-of,
+  raw-array-get,
+  raw-array-set,
+  raw-array-length,
+  within-abs,
+  within-abs-now,
+  num-within-abs,
+  num-equal,
+  num-max,
+  num-min,
+  num-abs,
+  num-sqr,
+  num-sqrt,
+  num-sin,
+  num-cos,
+  num-tan,
+  num-asin,
+  num-acos,
+  num-atan,
+  num-atan2,
+  num-exp,
+  num-log,
+  num-expt,
+  num-modulo,
+  num-remainder,
+  num-floor,
+  num-ceiling,
+  num-truncate,
+  num-round,
+  num-round-even,
+  num-floor-digits,
+  num-ceiling-digits,
+  num-truncate-digits,
+  num-round-digits,
+  num-round-even-digits,
+  num-floor-place,
+  num-ceiling-place,
+  num-truncate-place,
+  num-round-place,
+  num-round-even-place,
+  num-exact,
+  num-to-rational,
+  num-to-roughnum,
+  num-to-fixnum,
+  num-is-integer,
+  num-is-rational,
+  num-is-roughnum,
+  num-is-fixnum,
+  num-is-positive,
+  num-is-negative,
+  num-is-non-positive,
+  num-is-non-negative,
+  num-to-string,
+  num-tostring,
+  num-to-string-digits,
+  string-append,
+  string-equal,
+  string-length,
+  string-repeat,
+  string-substring,
+  string-char-at,
+  string-replace,
+  string-contains,
+  string-starts-with,
+  string-ends-with,
+  string-index-of,
+  string-find,
+  string-get-index,
+  string-to-upper,
+  string-toupper,
+  string-to-lower,
+  string-tolower,
+  string-is-number,
+  string-isnumber,
+  string-to-code-point,
+  string-from-code-point
+end
+
+include builtin-prims
+import option as _Opt
+import either as _Eith
+import lists as _Lists
+import error as _Err
+import equality as _EQ
+import js-file("prelude-lib") as _PL
+
+type Exactnum = Number
+type Roughnum = Number
+type NumInteger = Number
+type NumRational = Number
+type NumPositive = Number
+type NumNegative = Number
+type NumNonPositive = Number
+type NumNonNegative = Number
+type NumNatural = Number
+
+fun string-to-number(s :: String) -> _Opt.Option<Number>:
+  if string-is-number(s):
+    _Opt.some(str-parse-num(s))
+  else:
+    _Opt.none
+  end
+end
+
+fun string-tonumber(s :: String) -> Union<Number, Nothing>:
+  if string-is-number(s):
+    str-parse-num(s)
+  else:
+    nothing
+  end
+end
+
+fun string-find-opt(s :: String, needle :: String) -> _Opt.Option<Number>:
+  idx = string-index-of(s, needle)
+  if idx < 0:
+    _Opt.none
+  else:
+    _Opt.some(idx)
+  end
+end
+
+fun string-find-index(s :: String, needle :: String) -> _Opt.Option<Number>:
+  string-find-opt(s, needle)
+end
+
+fun string-explode(s :: String) -> _Lists.List<String>:
+  _Lists.build-list(lam(i :: Number) -> String: string-char-at(s, i) end, string-length(s))
+end
+
+fun string-split(s :: String, splitstr :: String) -> _Lists.List<String>:
+  idx = string-index-of(s, splitstr)
+  if idx < 0:
+    _Lists.link(s, _Lists.empty)
+  else:
+    _Lists.link(
+      string-substring(s, 0, idx),
+      _Lists.link(string-substring(s, idx + string-length(splitstr), string-length(s)), _Lists.empty))
+  end
+end
+
+fun string-split-all(s :: String, splitstr :: String) -> _Lists.List<String>:
+  if splitstr == "":
+    string-explode(s)
+  else:
+    step = string-length(splitstr)
+    fun loop(rem :: String) -> _Lists.List<String>:
+      idx = string-index-of(rem, splitstr)
+      if idx < 0:
+        _Lists.link(rem, _Lists.empty)
+      else:
+        _Lists.link(
+          string-substring(rem, 0, idx),
+          loop(string-substring(rem, idx + step, string-length(rem))))
+      end
+    end
+    loop(s)
+  end
+end
+
+fun string-to-code-points(s :: String) -> _Lists.List<Number>:
+  _Lists.build-list(lam(i :: Number) -> Number: string-to-code-point(string-char-at(s, i)) end, string-length(s))
+end
+
+fun string-from-code-points(cps :: _Lists.List<Number>) -> String:
+  _Lists.fold(lam(acc :: String, cp :: Number) -> String: string-append(acc, string-from-code-point(cp)) end, "", cps)
+end
+
+string = block:
+  fun join-raw(arr :: RawArray<Any>) -> String:
+    len = raw-array-length(arr)
+    fun loop(i :: Number, acc :: String) -> String:
+      if i >= len:
+        acc
+      else:
+        loop(i + 1, string-append(acc, to-string(raw-array-get(arr, i))))
+      end
+    end
+    loop(0, "")
+  end
+  {
+    make0: lam() -> String: "" end,
+    make1: lam(a :: Any) -> String: to-string(a) end,
+    make2: lam(a :: Any, b :: Any) -> String:
+      string-append(to-string(a), to-string(b))
+    end,
+    make3: lam(a :: Any, b :: Any, c :: Any) -> String:
+      string-append(string-append(to-string(a), to-string(b)), to-string(c))
+    end,
+    make4: lam(a :: Any, b :: Any, c :: Any, d :: Any) -> String:
+      string-append(string-append(string-append(to-string(a), to-string(b)), to-string(c)), to-string(d))
+    end,
+    make5: lam(a :: Any, b :: Any, c :: Any, d :: Any, e :: Any) -> String:
+      string-append(
+        string-append(string-append(string-append(to-string(a), to-string(b)), to-string(c)), to-string(d)),
+        to-string(e))
+    end,
+    make: lam(arr :: RawArray<Any>) -> String:
+      join-raw(arr)
+    end
+  }
+end
+
+fun trace-value<A>(lbl :: Any, v :: A) -> A:
+  block:
+    print(lbl)
+    print(v)
+    v
+  end
+end
+
+var _gensym-cnt :: Number = 0
+
+fun gensym(base :: String) -> String:
+  block:
+    id = _gensym-cnt
+    _gensym-cnt := id + 1
+    string-append(base, to-string(id))
+  end
+end
+
+fun exn-unwrap(v :: _Err.ExnBox) -> _Err.RuntimeError:
+  v.err
+end
+
+fun run-task<A>(thunk :: (-> A)) -> _Eith.Either<A, _Err.ExnBox>:
+  prim-try-catch(
+    lam() -> _Eith.Either<A, _Err.ExnBox>:
+      _Eith.left(thunk())
+    end,
+    lam(tag :: String, payload :: Any) -> _Eith.Either<A, _Err.ExnBox>:
+      _Eith.right(_Err.exn-box(_Err.runtime-error-from-catch(tag, payload)))
+    end)
+end
+
+fun fun-arity(f :: Any) -> Number:
+  _PL.fun-arity(f)
+end
+
+fun check-num(x :: Any) -> Number:
+  if is-number(x):
+    str-parse-num(to-string(x))
+  else:
+    raise(string-append("check-num: expected a Number, got ", to-repr(x)))
+  end
+end
+
+fun check-str(x :: Any) -> String:
+  if is-string(x):
+    to-string(x)
+  else:
+    raise(string-append("check-str: expected a String, got ", to-repr(x)))
+  end
+end
+
+fun check-bool(x :: Any) -> Boolean:
+  if is-boolean(x):
+    x == true
+  else:
+    raise(string-append("check-bool: expected a Boolean, got ", to-repr(x)))
+  end
+end
+
+fun check-table(x :: Any) -> Table:
+  _PL.check-table(x)
+end
+
+fun check-row(x :: Any) -> Row:
+  _PL.check-row(x)
+end
+
+fun _check-rel-tol(tol :: Number) -> Number:
+  if tol < 0:
+    raise(string-append("negative relative tolerance ", to-string(tol)))
+  else:
+    tol
+  end
+end
+
+_orig-within = within
+_orig-within-rel = within-rel
+_orig-within-now = within-now
+_orig-within-rel-now = within-rel-now
+_orig-num-within = num-within
+_orig-num-within-rel = num-within-rel
+
+shadow within = lam(tol :: Number) -> (Any, Any -> Boolean):
+  _orig-within(_check-rel-tol(tol))
+end
+
+shadow within-rel = lam(tol :: Number) -> (Any, Any -> Boolean):
+  _orig-within-rel(_check-rel-tol(tol))
+end
+
+shadow within-now = lam(tol :: Number) -> (Any, Any -> Boolean):
+  _orig-within-now(_check-rel-tol(tol))
+end
+
+shadow within-rel-now = lam(tol :: Number) -> (Any, Any -> Boolean):
+  _orig-within-rel-now(_check-rel-tol(tol))
+end
+
+shadow num-within = lam(tol :: Number) -> (Number, Number -> Boolean):
+  _orig-num-within(_check-rel-tol(tol))
+end
+
+shadow num-within-rel = lam(tol :: Number) -> (Number, Number -> Boolean):
+  _orig-num-within-rel(_check-rel-tol(tol))
+end
+
+fun _wrap-eq3(cmp :: (Any, Any -> Boolean), a :: Any, b :: Any) -> _EQ.EqualityResult:
+  prim-try-catch(
+    lam() -> _EQ.EqualityResult:
+      if cmp(a, b): _EQ.Equal else: _EQ.NotEqual("", a, b) end
+    end,
+    lam(tag :: String, payload :: Any) -> _EQ.EqualityResult:
+      if tag == "equality-failure":
+        _EQ.Unknown(to-string(payload), a, b)
+      else:
+        raise(payload)
+      end
+    end)
+end
+
+fun equal-always3(a :: Any, b :: Any) -> _EQ.EqualityResult:
+  _EQ._sp-eq-always3(a, b)
+end
+
+fun equal-now3(a :: Any, b :: Any) -> _EQ.EqualityResult:
+  _EQ._sp-eq-now3(a, b)
+end
+
+fun identical3(a :: Any, b :: Any) -> _EQ.EqualityResult:
+  _wrap-eq3(identical, a, b)
+end
+
+fun roughly-equal3(a :: Any, b :: Any) -> _EQ.EqualityResult:
+  _EQ._sp-roughly-eq3(a, b)
+end
+
+fun roughly-equal-always3(a :: Any, b :: Any) -> _EQ.EqualityResult:
+  _EQ._sp-roughly-eq3(a, b)
+end
+
+fun roughly-equal-now3(a :: Any, b :: Any) -> _EQ.EqualityResult:
+  _EQ._sp-roughly-eq-now3(a, b)
+end
+
+fun within3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
+  _EQ._sp-within3-curried(_check-rel-tol(tol))
+end
+
+fun within-abs3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
+  _EQ._sp-within-abs3-curried(tol)
+end
+
+fun within-rel3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
+  _EQ._sp-within-rel3-curried(_check-rel-tol(tol))
+end
+
+fun within-now3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
+  _EQ._sp-within-now3-curried(_check-rel-tol(tol))
+end
+
+fun within-abs-now3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
+  _EQ._sp-within-abs-now3-curried(tol)
+end
+
+fun within-rel-now3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
+  _EQ._sp-within-rel-now3-curried(_check-rel-tol(tol))
+end
+
+builtins = {
+  has-field: lam(o :: {}, f :: String) -> Boolean: has-field(o, f) end,
+  trace-value: lam<A>(lbl :: Any, v :: A) -> A: trace-value(lbl, v) end
+}
