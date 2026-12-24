@@ -33,7 +33,7 @@ inductive Ty where
   | bot       : Ty
   | tvar      : Nat → Ty
   | arrow     : List Ty → Ty → Ty
-  | meth      : Ty → List Ty → Ty → Ty
+  | meth      : Ty → Ty → Ty
   | forall_   : Ty → Ty
   | forallKey : List ColKey → Ty → Ty
   | forallRow : List ColKey → Ty → Ty
@@ -103,7 +103,7 @@ def renameAll (ρT ρK ρR : Nat → Nat) : Ty → Ty
   | .bot => .bot
   | .tvar i => .tvar (ρT i)
   | .arrow ps r => .arrow (renameAllList ρT ρK ρR ps) (renameAll ρT ρK ρR r)
-  | .meth s ps r => .meth (renameAll ρT ρK ρR s) (renameAllList ρT ρK ρR ps) (renameAll ρT ρK ρR r)
+  | .meth s fn => .meth (renameAll ρT ρK ρR s) (renameAll ρT ρK ρR fn)
   | .forall_ b => .forall_ (renameAll (liftTyRen 1 ρT) ρK ρR b)
   | .forallKey avoid b =>
     .forallKey (renameColKeyList ρK avoid) (renameAll ρT (liftTyRen 1 ρK) ρR b)
@@ -201,7 +201,7 @@ def substAll (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) : 
   | .bot => .bot
   | .tvar i => σT i
   | .arrow ps r => .arrow (substAllList σT σK σR ps) (substAll σT σK σR r)
-  | .meth s ps r => .meth (substAll σT σK σR s) (substAllList σT σK σR ps) (substAll σT σK σR r)
+  | .meth s fn => .meth (substAll σT σK σR s) (substAll σT σK σR fn)
   | .forall_ b =>
     .forall_ (substAll (liftTySubstAll 1 0 0 σT) σK (liftRowSubstAll 1 0 0 σR) b)
   | .forallKey avoid b =>

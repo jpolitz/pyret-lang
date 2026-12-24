@@ -588,8 +588,11 @@ function forgedPhase2() {
                   expr: {
                     tag: 'meth-val',
                     selfTy: SP.tyRecord([{ name: 'missing', ty: SP.tyNum }]),
-                    params: [],
-                    body: { tag: 'get-field', expr: { tag: 'bvar', idx: 0 }, field: 'missing' },
+                    fnBody: {
+                      tag: 'lam',
+                      params: [],
+                      body: { tag: 'get-field', expr: { tag: 'bvar', idx: 0 }, field: 'missing' },
+                    },
                   },
                 },
               ],
@@ -620,8 +623,12 @@ function forgedPhase2() {
                 expr: {
                   tag: 'meth-val',
                   selfTy: SP.tyRecord([]),
-                  params: [],
-                  body: { tag: 'lit', lit: { tag: 'num', val: { tag: 'exact', num: 1n, den: 1n } } } },
+                  fnBody: {
+                    tag: 'lam',
+                    params: [],
+                    body: { tag: 'lit', lit: { tag: 'num', val: { tag: 'exact', num: 1n, den: 1n } } },
+                  },
+                },
               },
             ],
           },
@@ -645,8 +652,11 @@ function forgedPhase2() {
                 expr: {
                   tag: 'meth-val',
                   selfTy: SP.tyRecord([{ name: 'missing', ty: SP.tyNum }]),
-                  params: [],
-                  body: { tag: 'get-field', expr: { tag: 'bvar', idx: 0 }, field: 'missing' },
+                  fnBody: {
+                    tag: 'lam',
+                    params: [],
+                    body: { tag: 'get-field', expr: { tag: 'bvar', idx: 0 }, field: 'missing' },
+                  },
                 },
               },
             ],
@@ -924,8 +934,7 @@ function forged() {
                 expr: {
                   tag: 'meth-val',
                   selfTy: SP.tyRecord([]),
-                  params: [],
-                  body: num1,
+                  fnBody: { tag: 'lam', params: [], body: num1 },
                 },
               },
             ],
@@ -965,8 +974,7 @@ function forged() {
             expr: {
               tag: 'meth-val',
               selfTy: SP.tyRecord([]),
-              params: [],
-              body: num1,
+              fnBody: { tag: 'lam', params: [], body: num1 },
             },
             ty: SP.tyTop,
           },
@@ -983,11 +991,10 @@ function forged() {
             body: {
               tag: 'meth-val',
               selfTy: SP.tyVar(0),
-              params: [],
-              body: num1,
+              fnBody: { tag: 'lam', params: [], body: num1 },
             },
           },
-          mainTy: SP.tyForall(SP.tyMeth(SP.tyVar(0), [], SP.tyNum)),
+          mainTy: SP.tyForall(SP.tyMeth(SP.tyVar(0), SP.tyArrow([], SP.tyNum))),
         },
       ],
       [
@@ -1000,8 +1007,7 @@ function forged() {
             expr: {
               tag: 'meth-val',
               selfTy: SP.tyRecord([]),
-              params: [],
-              body: num1,
+              fnBody: { tag: 'lam', params: [], body: num1 },
             },
           },
           mainTy: SP.tyBot,
@@ -1024,8 +1030,7 @@ function forged() {
             expr: {
               tag: 'meth-val',
               selfTy: SP.tyRecord([]),
-              params: [],
-              body: num1,
+              fnBody: { tag: 'lam', params: [], body: num1 },
             },
           },
           mainTy: SP.tyBool,

@@ -111,8 +111,7 @@ export function renameAll(
     case 'meth':
       return tyMeth(
         renameAll(rhoT, rhoK, rhoR, t.selfTy),
-        t.params.map((p) => renameAll(rhoT, rhoK, rhoR, p)),
-        renameAll(rhoT, rhoK, rhoR, t.ret)
+        renameAll(rhoT, rhoK, rhoR, t.fnTy)
       );
     case 'forall':
       return tyForall(renameAll(liftTyRen(1, rhoT), rhoK, rhoR, t.body));
@@ -270,8 +269,7 @@ export function substAll(
     case 'meth':
       return tyMeth(
         substAll(sigT, sigK, sigR, t.selfTy),
-        t.params.map((p) => substAll(sigT, sigK, sigR, p)),
-        substAll(sigT, sigK, sigR, t.ret)
+        substAll(sigT, sigK, sigR, t.fnTy)
       );
     case 'forall':
       return tyForall(
@@ -467,11 +465,7 @@ export function tyEq(a: Ty, b: Ty): boolean {
     }
     case 'meth': {
       const bm = b as Extract<Ty, { tag: 'meth' }>;
-      if (!tyEq(a.selfTy, bm.selfTy) || a.params.length !== bm.params.length) return false;
-      for (let i = 0; i < a.params.length; i++) {
-        if (!tyEq(a.params[i], bm.params[i])) return false;
-      }
-      return tyEq(a.ret, bm.ret);
+      return tyEq(a.selfTy, bm.selfTy) && tyEq(a.fnTy, bm.fnTy);
     }
     case 'forall':
       return tyEq(a.body, (b as Extract<Ty, { tag: 'forall' }>).body);
@@ -596,6 +590,9 @@ export function nonMethFieldTy(t: Ty): boolean {
     case 'tvar':
     case 'arrow':
     case 'meth':
+    case 'forall':
+    case 'forall-key':
+    case 'forall-row':
       return false;
     case 'union':
       return nonMethFieldTy(t.left) && nonMethFieldTy(t.right);
@@ -668,7 +665,7 @@ function scMethEraseObj(
     if (
       isSubtype(t1, m, fuel) &&
       validSelfCheck(objTy, m.selfTy, fuel) &&
-      isSubtype(tyArrow(m.params, m.ret), t2, fuel)
+      isSubtype(m.fnTy, t2, fuel)
     ) {
       return true;
     }
@@ -747,7 +744,7 @@ function buildObjDataAndAllMeths(
   let acc: SchemaEntry[] = [...es2];
   for (const f of fs1) {
     if (f.ty.tag === 'meth') {
-      acc = addLitIfFresh(f.name, tyArrow(f.ty.params, f.ty.ret), acc);
+      acc = addLitIfFresh(f.name, f.ty.fnTy, acc);
     } else {
       acc = addLitIfFresh(f.name, f.ty, acc);
     }
@@ -766,7 +763,7 @@ function buildObjWitness(
   for (const f of fs1) {
     if (f.ty.tag === 'meth') {
       if (validSelfCheck(candTy, f.ty.selfTy, fuel)) {
-        acc = addLitIfFresh(f.name, tyArrow(f.ty.params, f.ty.ret), acc);
+        acc = addLitIfFresh(f.name, f.ty.fnTy, acc);
       }
     } else {
       acc = addLitIfFresh(f.name, f.ty, acc);
@@ -875,12 +872,7 @@ export function isSubtype(s: Ty, t: Ty, fuel: number = SUBTYPE_CHECK_FUEL): bool
     return isSubtype(s.ret, t.ret, nextFuel);
   }
   if (s.tag === 'meth' && t.tag === 'meth') {
-    if (s.params.length !== t.params.length) return false;
-    if (!isSubtype(t.selfTy, s.selfTy, nextFuel)) return false;
-    for (let i = 0; i < s.params.length; i++) {
-      if (!isSubtype(t.params[i], s.params[i], nextFuel)) return false;
-    }
-    return isSubtype(s.ret, t.ret, nextFuel);
+    return isSubtype(t.selfTy, s.selfTy, nextFuel) && isSubtype(s.fnTy, t.fnTy, nextFuel);
   }
   if (s.tag === 'forall' && t.tag === 'forall') {
     return isSubtype(s.body, t.body, nextFuel);
@@ -1021,11 +1013,7 @@ function tyMentionsTVarAt(t: Ty, targetIdx: number): boolean {
     case 'arrow':
       return t.params.some((p) => tyMentionsTVarAt(p, targetIdx)) || tyMentionsTVarAt(t.ret, targetIdx);
     case 'meth':
-      return (
-        tyMentionsTVarAt(t.selfTy, targetIdx) ||
-        t.params.some((p) => tyMentionsTVarAt(p, targetIdx)) ||
-        tyMentionsTVarAt(t.ret, targetIdx)
-      );
+      return tyMentionsTVarAt(t.selfTy, targetIdx) || tyMentionsTVarAt(t.fnTy, targetIdx);
     case 'forall':
     case 'mu':
       return tyMentionsTVarAt(t.body, targetIdx + 1);
@@ -1165,12 +1153,55 @@ export function formatSurfaceTy(
       case 'arrow':
         return `(${t.params.map((p) => fmt(p, stacks, indent, false)).join(', ')} -> ${fmt(t.ret, stacks, indent, false)})`;
       case 'meth': {
-        if (inRecordField) {
-          const ps = t.params.map((p) => fmt(p, stacks, indent, false));
-          const head = ps.length > 0 ? `self, ${ps.join(', ')}` : 'self';
-          return `method(${head} -> ${fmt(t.ret, stacks, indent, false)})`;
+        const used = new Set<string>([...stacks.ty, ...stacks.key, ...stacks.row]);
+        const kinds: ('ty' | 'key' | 'row')[] = [];
+        let cur: Ty = t.fnTy;
+        while (cur.tag === 'forall' || cur.tag === 'forall-key' || cur.tag === 'forall-row') {
+          kinds.push(cur.tag === 'forall' ? 'ty' : cur.tag === 'forall-key' ? 'key' : 'row');
+          cur = cur.body;
         }
-        return `method(${[t.selfTy, ...t.params].map((p) => fmt(p, stacks, indent, false)).join(', ')} -> ${fmt(t.ret, stacks, indent, false)})`;
+        const totalKeys = kinds.filter((k) => k === 'key').length;
+        const totalRows = kinds.filter((k) => k === 'row').length;
+        const nextTy = [...stacks.ty];
+        const nextKey = [...stacks.key];
+        const nextRow = [...stacks.row];
+        const headerNames: string[] = [];
+        let tyOrd = 0;
+        let keyOrd = 0;
+        let rowOrd = 0;
+        for (const k of kinds) {
+          let nm: string;
+          if (k === 'ty') {
+            const base = tyOrd < TY_PARAM_LETTERS.length ? TY_PARAM_LETTERS[tyOrd] : `T${tyOrd - TY_PARAM_LETTERS.length + 1}`;
+            tyOrd++;
+            nm = pickFreshName(base, used);
+            nextTy.push(nm);
+          } else if (k === 'key') {
+            keyOrd++;
+            const base = totalKeys === 1 && !used.has('K') ? 'K' : `K${keyOrd}`;
+            nm = pickFreshName(base, used);
+            nextKey.push(nm);
+          } else {
+            rowOrd++;
+            const base = totalRows === 1 && !used.has('R') ? 'R' : `R${rowOrd}`;
+            nm = pickFreshName(base, used);
+            nextRow.push(nm);
+          }
+          used.add(nm);
+          headerNames.push(nm);
+        }
+        const fnStacks: TyFormatStacks = { ty: nextTy, key: nextKey, row: nextRow };
+        const polyPrefix = headerNames.length > 0 ? `<${headerNames.join(', ')}>` : '';
+        if (cur.tag === 'arrow') {
+          const ps = cur.params.map((p) => fmt(p, fnStacks, indent, false));
+          if (inRecordField) {
+            const head = ps.length > 0 ? `self, ${ps.join(', ')}` : 'self';
+            return `method${polyPrefix}(${head} -> ${fmt(cur.ret, fnStacks, indent, false)})`;
+          }
+          const selfStr = fmt(t.selfTy, stacks, indent, false);
+          return `method${polyPrefix}(${[selfStr, ...ps].join(', ')} -> ${fmt(cur.ret, fnStacks, indent, false)})`;
+        }
+        return `method(${inRecordField ? 'self' : fmt(t.selfTy, stacks, indent, false)} -> ${fmt(t.fnTy, stacks, indent, false)})`;
       }
       case 'mu': {
         const used = new Set<string>([...stacks.ty, ...stacks.key, ...stacks.row]);
@@ -1299,11 +1330,7 @@ export function checkVariance(pos: boolean, v: Variance, idx: number, t: Ty): bo
     case 'arrow':
       return t.params.every((p) => checkVariance(!pos, v, idx, p)) && checkVariance(pos, v, idx, t.ret);
     case 'meth':
-      return (
-        checkVariance(!pos, v, idx, t.selfTy) &&
-        t.params.every((p) => checkVariance(!pos, v, idx, p)) &&
-        checkVariance(pos, v, idx, t.ret)
-      );
+      return checkVariance(!pos, v, idx, t.selfTy) && checkVariance(pos, v, idx, t.fnTy);
     case 'forall':
     case 'mu':
       return checkVariance(pos, v, idx + 1, t.body);
@@ -1372,8 +1399,7 @@ export function computeAdtVariances(
       case 'meth':
         return tyMeth(
           patchSelfVariances(t.selfTy),
-          t.params.map(patchSelfVariances),
-          patchSelfVariances(t.ret)
+          patchSelfVariances(t.fnTy)
         );
       case 'forall':
         return tyForall(patchSelfVariances(t.body));

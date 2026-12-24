@@ -456,7 +456,7 @@ export function inferDotAccess(st: InferContext,
     }
     const drf = deref(rf.ty);
     const isMeth = drf.tag === 'meth';
-    const baseResTy = isMeth ? ityArrow(drf.params, drf.ret, drf.isPolyMeth) : drf;
+    const baseResTy = isMeth ? drf.fnTy : drf;
     const baseProjIr: IExpr = {
       tag: 'iget_field',
       expr: objIr,
@@ -466,17 +466,9 @@ export function inferDotAccess(st: InferContext,
       eraseMeth: isMeth,
       loc,
     };
-    const unwrappedPolyMethIr: IExpr =
-      baseResTy.tag === 'arrow' && baseResTy.isPolyMeth && baseResTy.params.length === 0
-        ? { tag: 'iapp', fn: baseProjIr, fnParamTys: [], fnRetTy: baseResTy.ret, args: [], loc }
-        : baseProjIr;
-    const unwrappedPolyMethTy: ITy =
-      baseResTy.tag === 'arrow' && baseResTy.isPolyMeth && baseResTy.params.length === 0
-        ? baseResTy.ret
-        : baseResTy;
     const { ir: projIr, ty: curTy } = instantiateFieldForallIfNeeded(st, 
-      unwrappedPolyMethIr,
-      unwrappedPolyMethTy,
+      baseProjIr,
+      baseResTy,
       field,
       explicitTyArgs,
       level,
@@ -511,7 +503,7 @@ export function inferDotAccess(st: InferContext,
     }
     const drf = deref(fEntry.ty);
     const isMeth = drf.tag === 'meth';
-    const baseResTy = isMeth ? ityArrow(drf.params, drf.ret, drf.isPolyMeth) : drf;
+    const baseResTy = isMeth ? drf.fnTy : drf;
     const baseProjIr: IExpr = {
       tag: 'iget_field',
       expr: objIr,
@@ -521,17 +513,9 @@ export function inferDotAccess(st: InferContext,
       eraseMeth: isMeth,
       loc,
     };
-    const unwrappedOpenPolyIr: IExpr =
-      baseResTy.tag === 'arrow' && baseResTy.isPolyMeth && baseResTy.params.length === 0
-        ? { tag: 'iapp', fn: baseProjIr, fnParamTys: [], fnRetTy: baseResTy.ret, args: [], loc }
-        : baseProjIr;
-    const unwrappedOpenPolyTy: ITy =
-      baseResTy.tag === 'arrow' && baseResTy.isPolyMeth && baseResTy.params.length === 0
-        ? baseResTy.ret
-        : baseResTy;
     const { ir: projIr, ty: curTy } = instantiateFieldForallIfNeeded(st, 
-      unwrappedOpenPolyIr,
-      unwrappedOpenPolyTy,
+      baseProjIr,
+      baseResTy,
       field,
       explicitTyArgs,
       level,
@@ -760,17 +744,9 @@ export function inferDotAccess(st: InferContext,
         eraseMeth: false,
         loc,
       };
-      const unwUnionIr: IExpr =
-        duField.tag === 'arrow' && duField.isPolyMeth && duField.params.length === 0
-          ? { tag: 'iapp', fn: baseProjIr, fnParamTys: [], fnRetTy: duField.ret, args: [], loc }
-          : baseProjIr;
-      const unwUnionTy: ITy =
-        duField.tag === 'arrow' && duField.isPolyMeth && duField.params.length === 0
-          ? duField.ret
-          : duField;
       const { ir: projIr, ty: curTy } = instantiateFieldForallIfNeeded(st, 
-        unwUnionIr,
-        unwUnionTy,
+        baseProjIr,
+        duField,
         field,
         explicitTyArgs,
         level,
@@ -1481,13 +1457,7 @@ export function inferExpr(st: InferContext,
           const elemTy = deref(locHit.scheme.bodyTy);
           const refBvar: IExpr = { tag: 'ibvar', idx: locHit.idx, ty: ityRef(elemTy), loc: expr.l };
           const derefIr: IExpr = { tag: 'ideref', ref: refBvar, elemTy, loc: expr.l };
-          const unwIr: IExpr =
-            elemTy.tag === 'arrow' && elemTy.isPolyMeth && elemTy.params.length === 0
-              ? { tag: 'iapp', fn: derefIr, fnParamTys: [], fnRetTy: elemTy.ret, args: [], loc: expr.l }
-              : derefIr;
-          const unwTy: ITy =
-            elemTy.tag === 'arrow' && elemTy.isPolyMeth && elemTy.params.length === 0 ? elemTy.ret : elemTy;
-          const inst = instantiateFieldForallIfNeeded(st, unwIr, unwTy, name, explicitTyArgs, level, expr.l);
+          const inst = instantiateFieldForallIfNeeded(st, derefIr, elemTy, name, explicitTyArgs, level, expr.l);
           return { iexpr: inst.ir, ty: inst.ty };
         }
         const fullTy = wrapPolyBindersITy(locHit.scheme.binders, locHit.scheme.bodyTy);
@@ -1502,13 +1472,7 @@ export function inferExpr(st: InferContext,
     }
     const { iexpr: baseIr, ty: baseTy } = inferExpr(st, expr.expr, ctx, scope, level);
     const dBase = deref(baseTy);
-    const unwBaseIr: IExpr =
-      dBase.tag === 'arrow' && dBase.isPolyMeth && dBase.params.length === 0
-        ? { tag: 'iapp', fn: baseIr, fnParamTys: [], fnRetTy: dBase.ret, args: [], loc: expr.l }
-        : baseIr;
-    const unwBaseTy: ITy =
-      dBase.tag === 'arrow' && dBase.isPolyMeth && dBase.params.length === 0 ? dBase.ret : dBase;
-    const inst = instantiateFieldForallIfNeeded(st, unwBaseIr, unwBaseTy, '<expr>', explicitTyArgs, level, expr.l);
+    const inst = instantiateFieldForallIfNeeded(st, baseIr, dBase, '<expr>', explicitTyArgs, level, expr.l);
     return { iexpr: inst.ir, ty: inst.ty };
   }
   if (A.isSDot(expr)) {
@@ -1542,30 +1506,33 @@ export function inferExpr(st: InferContext,
         if (fPos >= 0) {
           const instStoredFTy = substSkolemsITy(map, vFields[fPos].ty);
           const isMut = meta.variantFieldMutable[vIdx][fPos];
+          const dStored = deref(instStoredFTy);
+          let instElemTy: ITy;
           if (isMut) {
-            const instElemTy = substSkolemsITy(map, meta.variantElemITys[vIdx][fPos].ty);
-            joinedFieldTy = joinedFieldTy === undefined ? instElemTy : joinInferTypes(st, joinedFieldTy, instElemTy, expr.l);
-            matchingBranches.push({
-              varIdx: vIdx,
-              body: {
-                tag: 'ideref',
-                ref: { tag: 'ibvar', idx: fPos, ty: instStoredFTy, loc: expr.l },
-                elemTy: instElemTy,
-                loc: expr.l,
-              },
-            });
+            instElemTy = substSkolemsITy(map, meta.variantElemITys[vIdx][fPos].ty);
+          } else if (dStored.tag === 'ref') {
+            instElemTy = dStored.ty;
           } else {
-            joinedFieldTy =
-              joinedFieldTy === undefined ? instStoredFTy : joinInferTypes(st, joinedFieldTy, instStoredFTy, expr.l);
-            matchingBranches.push({
-              varIdx: vIdx,
-              body: { tag: 'ibvar', idx: fPos, ty: instStoredFTy, loc: expr.l },
-            });
+            throw new StaticTypeError(`Cannot access non-ref field '${expr.field}' with '!' on '${meta.name}'`, expr.l);
           }
+          joinedFieldTy =
+            joinedFieldTy === undefined ? instElemTy : joinInferTypes(st, joinedFieldTy, instElemTy, expr.l);
+          matchingBranches.push({
+            varIdx: vIdx,
+            body: {
+              tag: 'ideref',
+              ref: { tag: 'ibvar', idx: fPos, ty: instStoredFTy, loc: expr.l },
+              elemTy: instElemTy,
+              loc: expr.l,
+            },
+          });
         }
       }
       if (matchingBranches.length === 0 || joinedFieldTy === undefined) {
         throw new StaticTypeError(`Type '${meta.name}' has no field '${expr.field}'`, expr.l);
+      }
+      if (expectedTy !== undefined) {
+        constrainSub(st, joinedFieldTy, expectedTy, expr.l);
       }
       const allCovered = matchingBranches.length === meta.variants.length;
       const elseBr: IExpr | undefined = allCovered
@@ -1608,10 +1575,10 @@ export function inferExpr(st: InferContext,
         ty: elemTy,
       };
     }
-    if (expectedTy !== undefined) {
-      constrainSub(st, dotRes.ty, expectedTy, expr.l);
-    }
-    return dotRes;
+    throw new StaticTypeError(
+      `Cannot access non-ref field '${expr.field}' with '!' (field has type ${formatITyForUser(st, dDot)})`,
+      expr.l
+    );
   }
   if (A.isSUpdate(expr)) {
     const seenUpd = new Set<string>();
@@ -2452,10 +2419,13 @@ export function inferExpr(st: InferContext,
     let expRet: ITy | undefined = undefined;
     if (expectedTy !== undefined && rawBinders.length === 0) {
       const de = deref(expectedTy);
-      if (de.tag === 'meth' && de.params.length === expr.args.length - 1) {
-        expSelf = de.selfTy;
-        expParams = de.params;
-        expRet = de.ret;
+      if (de.tag === 'meth') {
+        const dfn = deref(de.fnTy);
+        if (dfn.tag === 'arrow' && dfn.params.length === expr.args.length - 1) {
+          expSelf = de.selfTy;
+          expParams = dfn.params;
+          expRet = dfn.ret;
+        }
       }
     }
     const selfBind = expr.args[0];
@@ -2751,7 +2721,7 @@ export function inferExpr(st: InferContext,
           const dpu = deref(pu.ty);
           if (dpu.tag === 'meth') {
             constrainSub(st, sObjTy, dpu.selfTy, pu.valLoc);
-            constrainSub(st, ityArrow(dpu.params, dpu.ret, dpu.isPolyMeth), declTy, pu.valLoc);
+            constrainSub(st, dpu.fnTy, declTy, pu.valLoc);
           } else {
             constrainSub(st, pu.ty, declTy, pu.valLoc);
           }
@@ -2768,7 +2738,7 @@ export function inferExpr(st: InferContext,
           const dfTy = deref(fTy);
           if (dfTy.tag === 'meth') {
             constrainSub(st, sObjTy, dfTy.selfTy, f.value.l);
-            constrainSub(st, ityArrow(dfTy.params, dfTy.ret, dfTy.isPolyMeth), declTy, f.value.l);
+            constrainSub(st, dfTy.fnTy, declTy, f.value.l);
           } else {
             constrainSub(st, fTy, declTy, f.value.l);
           }
@@ -2799,17 +2769,19 @@ export function inferExpr(st: InferContext,
             mAst.args.length >= 1
               ? ityMeth(
                   sObjTy,
-                  dDecl.tag === 'arrow' && dDecl.params.length === mAst.args.length - 1
-                    ? dDecl.params
-                    : mAst.args.slice(1).map(() => freshUVar(st, level)),
-                  dDecl.tag === 'arrow' ? dDecl.ret : freshUVar(st, level)
+                  ityArrow(
+                    dDecl.tag === 'arrow' && dDecl.params.length === mAst.args.length - 1
+                      ? dDecl.params
+                      : mAst.args.slice(1).map(() => freshUVar(st, level)),
+                    dDecl.tag === 'arrow' ? dDecl.ret : freshUVar(st, level)
+                  )
                 )
               : undefined;
           const { iexpr: mIr, ty: mTy } = inferExpr(st, f.value, ctx, scope, level, expMeth);
           const dmTy = deref(mTy);
           if (dmTy.tag === 'meth') {
             constrainSub(st, sObjTy, dmTy.selfTy, f.l);
-            constrainSub(st, ityArrow(dmTy.params, dmTy.ret, dmTy.isPolyMeth), declTy, f.l);
+            constrainSub(st, dmTy.fnTy, declTy, f.l);
           } else {
             constrainSub(st, mTy, declTy, f.l);
           }
@@ -2877,7 +2849,7 @@ export function inferExpr(st: InferContext,
           const dmTy = deref(methTy);
           if (dmTy.tag === 'meth') {
             constrainSub(st, sObjTy, dmTy.selfTy, selfBind.l);
-            constrainSub(st, ityArrow(dmTy.params, dmTy.ret, dmTy.isPolyMeth), declTy, f.l);
+            constrainSub(st, dmTy.fnTy, declTy, f.l);
           }
           updateExprs.push({ name: f.name, expr: methIr });
         }
@@ -2937,7 +2909,11 @@ export function inferExpr(st: InferContext,
       }
     }
 
-    let extNeedsMu = false;
+    const extMethsNeedingMu = new Set<string>();
+    const extMethUsages = new Map<
+      string,
+      { callsSelfMethod: boolean; escapesSelf: boolean; extendsSelf: boolean; usedFields: Set<string> }
+    >();
     for (const f of expr.fields) {
       const mArgs = A.isSMethodField(f)
         ? f.args
@@ -2951,19 +2927,34 @@ export function inferExpr(st: InferContext,
           : undefined;
       if (mArgs && mBody && mArgs.length >= 1) {
         const sb = mArgs[0];
-        if (A.isSBind(sb) && A.isABlank(sb.ann) && !A.isSUnderscore(sb.id)) {
-          const selfNm = sb.id.toname();
-          const usage = { callsSelfMethod: false, escapesSelf: false };
-          const initSh = new Set<string>();
-          for (let k = 1; k < mArgs.length; k++) bindNamesInPat(mArgs[k], initSh);
-          analyzeSelfUsageInExpr(selfNm, allKnownMethNames, mBody, initSh, usage);
-          if (usage.callsSelfMethod || usage.escapesSelf) {
-            extNeedsMu = true;
-            break;
+        if (A.isSBind(sb) && A.isABlank(sb.ann)) {
+          if (A.isSUnderscore(sb.id)) {
+            extMethUsages.set(f.name, {
+              callsSelfMethod: false,
+              escapesSelf: false,
+              extendsSelf: false,
+              usedFields: new Set(),
+            });
+          } else {
+            const selfNm = sb.id.toname();
+            const usage = {
+              callsSelfMethod: false,
+              escapesSelf: false,
+              extendsSelf: false,
+              usedFields: new Set<string>(),
+            };
+            const initSh = new Set<string>();
+            for (let k = 1; k < mArgs.length; k++) bindNamesInPat(mArgs[k], initSh);
+            analyzeSelfUsageInExpr(selfNm, allKnownMethNames, mBody, initSh, usage);
+            extMethUsages.set(f.name, usage);
+            if (usage.callsSelfMethod || usage.escapesSelf || usage.extendsSelf) {
+              extMethsNeedingMu.add(f.name);
+            }
           }
         }
       }
     }
+    const extNeedsMu = extMethsNeedingMu.size > 0;
 
     const findBaseArrowSig = (
       fieldName: string,
@@ -2972,10 +2963,13 @@ export function inferExpr(st: InferContext,
       const origBf = dBase.fields.find((bf) => bf.name === fieldName);
       if (!origBf) return undefined;
       const dbf = deref(origBf.ty);
-      if (dbf.tag === 'meth' && !dbf.isPolyMeth && dbf.params.length === arity) {
-        return { params: dbf.params, ret: dbf.ret };
+      if (dbf.tag === 'meth') {
+        const dfn = deref(dbf.fnTy);
+        if (dfn.tag === 'arrow' && dfn.params.length === arity) {
+          return { params: dfn.params, ret: dfn.ret };
+        }
       }
-      if (dbf.tag === 'arrow' && !dbf.isPolyMeth && dbf.params.length === arity) {
+      if (dbf.tag === 'arrow' && dbf.params.length === arity) {
         return { params: dbf.params, ret: dbf.ret };
       }
       return undefined;
@@ -2987,7 +2981,7 @@ export function inferExpr(st: InferContext,
         const dbf = deref(bf.ty);
         dataSelfEntries.push({
           key: iklit(bf.name),
-          ty: dbf.tag === 'meth' ? ityArrow(dbf.params, dbf.ret, dbf.isPolyMeth) : bf.ty,
+          ty: dbf.tag === 'meth' ? dbf.fnTy : bf.ty,
         });
       } else if (dataUpdates.has(bf.name)) {
         dataSelfEntries.push({ key: iklit(bf.name), ty: dataUpdates.get(bf.name)!.ty });
@@ -2999,11 +2993,32 @@ export function inferExpr(st: InferContext,
       }
     }
     const flatDefaultSelfTy = ityOpenRec({ entries: dataSelfEntries, tail: { tag: 'closed' }, ordered: false });
+    const dataSelfEntryNames = new Set(
+      dataSelfEntries.map((e) => (e.key as Extract<IColKey, { tag: 'klit' }>).name)
+    );
+    const pickExtFlatSelfTy = (mName: string): ITy => {
+      const u = extMethUsages.get(mName);
+      if (
+        u !== undefined &&
+        !u.callsSelfMethod &&
+        !u.escapesSelf &&
+        !u.extendsSelf &&
+        Array.from(u.usedFields).every((uf) => dataSelfEntryNames.has(uf))
+      ) {
+        return ityOpenRec({
+          entries: dataSelfEntries.filter((e) =>
+            u.usedFields.has((e.key as Extract<IColKey, { tag: 'klit' }>).name)
+          ),
+          tail: { tag: 'closed' },
+          ordered: false,
+        });
+      }
+      return flatDefaultSelfTy;
+    };
 
     const muExtObjTy: IMuObjNode | undefined = extNeedsMu
       ? { tag: 'imu_obj', paramId: -(freshSkolemId(st) + 1), fields: [] }
       : undefined;
-    const defaultSelfTy: ITy = muExtObjTy ?? flatDefaultSelfTy;
 
     const preExtMethods = new Map<
       string,
@@ -3037,7 +3052,7 @@ export function inferExpr(st: InferContext,
           const paramBinds = f.args.slice(1);
           const selfTy =
             A.isSBind(selfBind) && A.isABlank(selfBind.ann)
-              ? muExtObjTy
+              ? (extMethsNeedingMu.has(f.name) ? muExtObjTy : pickExtFlatSelfTy(f.name))
               : resolvePatternType(st, selfBind, nextScope, level, ctx);
           const baseSig = rawBinders.length === 0 ? findBaseArrowSig(f.name, paramBinds.length) : undefined;
           const { paramTys, baseParamEntries, destructOps } = buildCallableParams(
@@ -3062,10 +3077,7 @@ export function inferExpr(st: InferContext,
             destructOps,
             retTy,
           });
-          const preMethTy =
-            rawBinders.length === 0
-              ? ityMeth(selfTy, paramTys, retTy)
-              : ityMeth(selfTy, [], wrapPolyBindersITy(rawBinders, ityArrow(paramTys, retTy)), true);
+          const preMethTy = ityMeth(selfTy, wrapPolyBindersITy(rawBinders, ityArrow(paramTys, retTy)));
           preFieldMap.set(f.name, preMethTy);
         } else if (A.isSDataField(f) && isDataFieldMeth(f)) {
           const mAst = unwrapParens(f.value) as A.SMethod;
@@ -3075,7 +3087,8 @@ export function inferExpr(st: InferContext,
           const preRet = !A.isABlank(mAst.ann)
             ? resolveAnn(st, mAst.ann, scope, level, ctx, false, true)
             : freshUVar(st, level);
-          preFieldMap.set(f.name, ityMeth(muExtObjTy, preParams, preRet));
+          const preSelf = extMethsNeedingMu.has(f.name) ? muExtObjTy : pickExtFlatSelfTy(f.name);
+          preFieldMap.set(f.name, ityMeth(preSelf, ityArrow(preParams, preRet)));
         }
       }
       const orderedPreFields: IRecordField[] = [];
@@ -3107,9 +3120,11 @@ export function inferExpr(st: InferContext,
             ? dPreField
             : mAst.args.length >= 1
               ? ityMeth(
-                  defaultSelfTy,
-                  baseSig ? baseSig.params : mAst.args.slice(1).map(() => freshUVar(st, level)),
-                  freshUVar(st, level)
+                  extMethsNeedingMu.has(f.name) && muExtObjTy !== undefined ? muExtObjTy : pickExtFlatSelfTy(f.name),
+                  ityArrow(
+                    baseSig ? baseSig.params : mAst.args.slice(1).map(() => freshUVar(st, level)),
+                    freshUVar(st, level)
+                  )
                 )
               : undefined;
         const { iexpr: mIr, ty: mTy } = inferExpr(st, f.value, ctx, scope, level, expMeth);
@@ -3132,7 +3147,7 @@ export function inferExpr(st: InferContext,
         const selfTy = preM
           ? preM.selfTy
           : A.isSBind(selfBind) && A.isABlank(selfBind.ann)
-            ? defaultSelfTy
+            ? (extMethsNeedingMu.has(f.name) && muExtObjTy !== undefined ? muExtObjTy : pickExtFlatSelfTy(f.name))
             : resolvePatternType(st, selfBind, nextScope, level, ctx);
         const baseSig = rawBinders.length === 0 ? findBaseArrowSig(f.name, paramBinds.length) : undefined;
         const callableInfo = preM
@@ -3280,30 +3295,68 @@ export function inferExpr(st: InferContext,
       }
     }
 
-    let needsMu = false;
+    const methsNeedingMu = new Set<string>();
+    const objMethUsages = new Map<
+      string,
+      { callsSelfMethod: boolean; escapesSelf: boolean; extendsSelf: boolean; usedFields: Set<string> }
+    >();
     for (const f of expr.fields) {
       if (A.isSMethodField(f)) {
         const sb = f.args[0];
-        if (A.isSBind(sb) && A.isABlank(sb.ann) && !A.isSUnderscore(sb.id)) {
-          const selfNm = sb.id.toname();
-          const usage = { callsSelfMethod: false, escapesSelf: false };
-          const initSh = new Set<string>();
-          for (let k = 1; k < f.args.length; k++) bindNamesInPat(f.args[k], initSh);
-          analyzeSelfUsageInExpr(selfNm, methodNames, f.body, initSh, usage);
-          if (usage.callsSelfMethod || usage.escapesSelf) {
-            needsMu = true;
-            break;
+        if (A.isSBind(sb) && A.isABlank(sb.ann)) {
+          if (A.isSUnderscore(sb.id)) {
+            objMethUsages.set(f.name, {
+              callsSelfMethod: false,
+              escapesSelf: false,
+              extendsSelf: false,
+              usedFields: new Set(),
+            });
+          } else {
+            const selfNm = sb.id.toname();
+            const usage = {
+              callsSelfMethod: false,
+              escapesSelf: false,
+              extendsSelf: false,
+              usedFields: new Set<string>(),
+            };
+            const initSh = new Set<string>();
+            for (let k = 1; k < f.args.length; k++) bindNamesInPat(f.args[k], initSh);
+            analyzeSelfUsageInExpr(selfNm, methodNames, f.body, initSh, usage);
+            objMethUsages.set(f.name, usage);
+            if (usage.callsSelfMethod || usage.escapesSelf || usage.extendsSelf) {
+              methsNeedingMu.add(f.name);
+            }
           }
         }
       }
     }
+    const needsMu = methsNeedingMu.size > 0;
+    const dataOnlySelfTy = ityOpenRec({
+      entries: dataFieldTys.map((df) => ({ key: iklit(df.name), ty: df.ty })),
+      tail: { tag: 'closed' },
+      ordered: false,
+    });
+    const pickObjFlatSelfTy = (mName: string): ITy => {
+      const u = objMethUsages.get(mName);
+      if (
+        u !== undefined &&
+        !u.callsSelfMethod &&
+        !u.escapesSelf &&
+        !u.extendsSelf &&
+        Array.from(u.usedFields).every((uf) => dataFieldMap.has(uf))
+      ) {
+        return ityOpenRec({
+          entries: dataFieldTys
+            .filter((df) => u.usedFields.has(df.name))
+            .map((df) => ({ key: iklit(df.name), ty: df.ty })),
+          tail: { tag: 'closed' },
+          ordered: false,
+        });
+      }
+      return dataOnlySelfTy;
+    };
 
     if (!needsMu) {
-      const defaultSelfTy = ityOpenRec({
-        entries: dataFieldTys.map((df) => ({ key: iklit(df.name), ty: df.ty })),
-        tail: { tag: 'closed' },
-        ordered: false,
-      });
       const recFieldExprs: IRecordFieldExpr[] = [];
       const recFieldTys: IRecordField[] = [];
       for (const f of expr.fields) {
@@ -3318,7 +3371,7 @@ export function inferExpr(st: InferContext,
           const paramBinds = f.args.slice(1);
           const selfTy =
             A.isSBind(selfBind) && A.isABlank(selfBind.ann)
-              ? defaultSelfTy
+              ? pickObjFlatSelfTy(f.name)
               : resolvePatternType(st, selfBind, nextScope, level, ctx);
           const expF = expRecFields?.find((x) => x.name === f.name)?.ty;
           const dExpF = expF !== undefined ? deref(expF) : undefined;
@@ -3407,7 +3460,7 @@ export function inferExpr(st: InferContext,
         const paramBinds = f.args.slice(1);
         const selfTy =
           A.isSBind(selfBind) && A.isABlank(selfBind.ann)
-            ? muObjTy
+            ? (methsNeedingMu.has(f.name) ? muObjTy : pickObjFlatSelfTy(f.name))
             : resolvePatternType(st, selfBind, nextScope, level, ctx);
         const expF = expRecFields?.find((x) => x.name === f.name)?.ty;
         const dExpF = expF !== undefined ? deref(expF) : undefined;
@@ -3437,10 +3490,7 @@ export function inferExpr(st: InferContext,
           destructOps,
           retTy,
         });
-        const methTy =
-          rawBinders.length === 0
-            ? ityMeth(selfTy, paramTys, retTy)
-            : ityMeth(selfTy, [], wrapPolyBindersITy(rawBinders, ityArrow(paramTys, retTy)), true);
+        const methTy = ityMeth(selfTy, wrapPolyBindersITy(rawBinders, ityArrow(paramTys, retTy)));
         recFieldTys.push({ name: f.name, ty: methTy });
       }
     }
@@ -5124,11 +5174,7 @@ export function inferExpr(st: InferContext,
               ? lookupISchemaEntry(normalizeISchema(dp.schema), iklit(makeField))?.ty
               : undefined;
         if (mfTy !== undefined) {
-          const mfRaw = deref(mfTy);
-          const mfInner =
-            mfRaw.tag === 'arrow' && mfRaw.isPolyMeth && mfRaw.params.length === 0
-              ? deref(mfRaw.ret)
-              : mfRaw;
+          const mfInner = deref(mfTy);
           if (
             (mfInner.tag === 'forall_skolem' || mfInner.tag === 'forall_db') &&
             deref(mfInner.body).tag === 'arrow'

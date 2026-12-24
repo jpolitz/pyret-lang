@@ -37,7 +37,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
   | .lit _ => none
   | .lam _ _ => none
   | .recLam _ _ _ _ => none
-  | .methVal _ _ _ => none
+  | .methVal _ _ => none
   | .tyLam _ => none
   | .keyLam _ _ => none
   | .rowLam _ _ => none
@@ -164,14 +164,27 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
       | some (σ', alloc', .step base') => some (σ', alloc', .step (.recExtend base' updates))
       | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
+  | .instFields e insts =>
+    if isVal e then
+      match e with
+      | .record (some id) vfs =>
+        if isValFields vfs then
+          some (σ, alloc, .step (.record (some id) (applyInstFields Δ insts vfs)))
+        else none
+      | _ => none
+    else
+      match stepFn Δ D σ alloc e with
+      | some (σ', alloc', .step e') => some (σ', alloc', .step (.instFields e' insts))
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
+      | none => none
   | .getField e k =>
     if isVal e then
       match e with
       | .record (some id) vfs =>
         if isValFields vfs then
           match lookupFieldExpr vfs k with
-          | some (.methVal selfTy ps body) =>
-            some (σ, alloc, .step (bindMethodSelf Δ (.record (some id) vfs) selfTy ps body))
+          | some (.methVal selfTy fnBody) =>
+            some (σ, alloc, .step (bindMethodSelf Δ (.record (some id) vfs) selfTy fnBody))
           | some fv => some (σ, alloc, .step fv)
           | none => none
         else none
@@ -187,7 +200,7 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
       | .record (some _) vfs =>
         if isValFields vfs then
           match lookupFieldExpr vfs k with
-          | some (.methVal _ _ _) => none
+          | some (.methVal _ _) => none
           | some fv => some (σ, alloc, .step fv)
           | none => none
         else none
@@ -1080,7 +1093,7 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
   | _, _, .lit _, _, _, _, h => by simp [stepFn] at h
   | _, _, .lam _ _, _, _, _, h => by simp [stepFn] at h
   | _, _, .recLam _ _ _ _, _, _, _, h => by simp [stepFn] at h
-  | _, _, .methVal _ _ _, _, _, _, h => by simp [stepFn] at h
+  | _, _, .methVal _ _, _, _, _, h => by simp [stepFn] at h
   | _, _, .tyLam _, _, _, _, h => by simp [stepFn] at h
   | _, _, .keyLam _ _, _, _, _, h => by simp [stepFn] at h
   | _, _, .rowLam _ _, _, _, _, h => by simp [stepFn] at h
@@ -1325,6 +1338,32 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_recExtend_base_err (stepFn_sound_main hs)
+  | σ, alloc, .instFields e insts, _, _, _, h => by
+    unfold stepFn at h
+    split at h
+    · cases e with
+      | record optId vfs =>
+        cases optId with
+        | none => cases h
+        | some id =>
+          simp only at h
+          split at h
+          · rename_i hvf
+            cases h
+            exact .s_instFields_val (isValFields_to_forall hvf)
+          · cases h
+      | _ => cases h
+    · cases hs : stepFn Δ D σ alloc e with
+      | none => simp [hs] at h
+      | some pair =>
+        rcases pair with ⟨σ1, a1, outE⟩
+        cases outE with
+        | step e' =>
+          simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
+          exact .s_instFields_step (stepFn_sound_main hs)
+        | err err _ =>
+          simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
+          exact .s_instFields_err (stepFn_sound_main hs)
   | σ, alloc, .getField e k, _, _, _, h => by
     unfold stepFn at h
     split at h
@@ -1342,12 +1381,12 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
             | some fv =>
               simp only [hlk] at h
               cases fv with
-              | methVal selfTy ps body =>
+              | methVal selfTy fnBody =>
                 cases h
                 exact .s_getField_meth hvfs hlk
               | _ =>
                 cases h
-                exact .s_getField_val hvfs hlk (fun _ _ _ hc => by cases hc)
+                exact .s_getField_val hvfs hlk (fun _ _ hc => by cases hc)
           · cases h
       | _ => cases h
     · cases hs : stepFn Δ D σ alloc e with
@@ -1378,10 +1417,10 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
             | some fv =>
               simp only [hlk] at h
               cases fv with
-              | methVal _ _ _ => cases h
+              | methVal _ _ => cases h
               | _ =>
                 cases h
-                exact .s_getFieldDirect_val hvfs hlk (fun _ _ _ hc => by cases hc)
+                exact .s_getFieldDirect_val hvfs hlk (fun _ _ hc => by cases hc)
           · cases h
       | _ => cases h
     · cases hs : stepFn Δ D σ alloc e with

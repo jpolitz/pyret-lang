@@ -192,7 +192,7 @@ export function inferAdtMethodProjection(st: InferContext,
       const d = deref(t);
       if (d.tag === 'skolem') return d.id === pid;
       if (d.tag === 'arrow') return d.params.some(visit) || visit(d.ret);
-      if (d.tag === 'meth') return visit(d.selfTy) || d.params.some(visit) || visit(d.ret);
+      if (d.tag === 'meth') return visit(d.selfTy) || visit(d.fnTy);
       if (d.tag === 'data') return d.args.some((a) => visit(a.ty));
       if (d.tag === 'tuple') return d.elems.some(visit);
       if (d.tag === 'record') return d.fields.some((f) => visit(f.ty));

@@ -19,11 +19,16 @@ const accepts = [
   ],
   [
     'adt-ref-fields-bang-update-and-equality',
-    'data Box<A>:\n  | box(ref v :: A)\nend\nb1 = box(5)\nb2 = box(5)\nv0 = b1!v\n_ = b1!{ v: 10 }\nv1 = ref-get(b1.v)\n_ = ref-set(b1.v, 20)\nrc = { x: 7 }\n{v0; v1; b1!v; b1 == b1; not(b1 == b2); equal-now(b1, box(20)); b1 =~ box(20); not(b1 =~ box(99)); is-ref(b1.v); rc!x; to-repr(b1.v); to-repr(b1); to-string(b1.v)}',
+    'data Box<A>:\n  | box(ref v :: A)\nend\nb1 = box(5)\nb2 = box(5)\nv0 = b1!v\n_ = b1!{ v: 10 }\nv1 = ref-get(b1.v)\n_ = ref-set(b1.v, 20)\nrc = { ref x: 7 }\n{v0; v1; b1!v; b1 == b1; not(b1 == b2); equal-now(b1, box(20)); b1 =~ box(20); not(b1 =~ box(99)); is-ref(b1.v); rc!x; to-repr(b1.v); to-repr(b1); to-string(b1.v)}',
   ],
   [
     'adt-multi-ref-cases-pattern',
-    'data MultiBox:\n  | mbox(ref v1 :: String, ref v2 :: Number, imm :: Boolean)\nend\nm = mbox("init", 1, true)\n_ = m!{ v1: "updated", v2: 99 }\ncases (MultiBox) m:\n  | mbox(ref s, ref n, flag) => {s; n; flag; m.imm; m!imm}\nend',
+    'data MultiBox:\n  | mbox(ref v1 :: String, ref v2 :: Number, imm :: Boolean)\nend\nm = mbox("init", 1, true)\n_ = m!{ v1: "updated", v2: 99 }\ncases (MultiBox) m:\n  | mbox(ref s, ref n, flag) => {s; n; flag; m.imm}\nend',
+  ],
+  [
+    'get-bang-on-joined-ref-record',
+    'block:\n  o = { ref x: 1 }\n  fun f(v): v end\n  not(is-ref((if true: o else: f(o) end)!x))\nend',
+    { value: true },
   ],
   [
     'cyclic-ref-equal-now-and-torepr',
@@ -119,6 +124,18 @@ const rejects = [
   [
     'bare-method-in-raw-array',
     'block:\n  arr = [raw-array: method(self :: { x :: Number }) -> Number: self.x end]\n  arr\nend',
+  ],
+  [
+    'get-bang-on-non-ref-record-field',
+    'block:\n  rc = { x: 7 }\n  rc!x\nend',
+  ],
+  [
+    'get-bang-on-non-ref-adt-field',
+    'data MultiBox:\n  | mbox(ref v1 :: String, imm :: Boolean)\nend\nmbox("init", true)!imm',
+  ],
+  [
+    'get-bang-on-widened-any-field',
+    'block:\n  o = { ref x: 1 }\n  fun keep(v :: { x :: Any }): v end\n  (if true: o else: keep(o) end)!x\nend',
   ],
 ];
 

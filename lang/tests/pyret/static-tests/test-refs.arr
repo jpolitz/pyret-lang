@@ -26,7 +26,7 @@ check "alternative lookups":
   b = box(5)
   ref-get(b.v) is 5
 
-  b2 = { x: 5 }
+  b2 = { ref x: 5 }
   b2!x is 5
 end
 
@@ -67,7 +67,6 @@ check "update multiple":
   m!v2 is "2"
   m!v3 is "3"
   m.v4 is 4
-  m!v4 is 4
 
   m!{v1: "v1", v2: "v2", v3: "v3"}
   m!v1 is "v1"
@@ -75,5 +74,4 @@ check "update multiple":
   m!v2 is "v2"
   m!v3 is "v3"
   m.v4 is 4
-  m!v4 is 4
 end

@@ -68,6 +68,13 @@ def validGroundTag (Δ : Adts) : GroundTag → Bool
 
 abbrev RecSig := List PolyBinder × List Ty × Ty
 
+abbrev FieldPolyInst := String × List PolyArg × List Ty
+
+def lookupFieldInst : List FieldPolyInst → String → Option (List PolyArg × List Ty)
+  | [], _ => none
+  | (k', pArgs, ps) :: rest, k =>
+    if k' == k then some (pArgs, ps) else lookupFieldInst rest k
+
 inductive Expr where
   | bvar              : Nat → Expr
   | gvar              : Nat → Expr
@@ -75,7 +82,7 @@ inductive Expr where
   | lam               : List Ty → Expr → Expr
   | recLam            : List RecSig → List Expr → Nat → List PolyArg → Expr
   | letrec            : List RecSig → List Expr → Expr → Expr
-  | methVal           : Ty → List Ty → Expr → Expr
+  | methVal           : Ty → Expr → Expr
   | tyLam             : Expr → Expr
   | tyApp             : Expr → Ty → Expr
   | keyLam            : List ColKey → Expr → Expr
@@ -88,6 +95,7 @@ inductive Expr where
   | tupleGet          : Expr → Nat → Expr
   | record            : Option Nat → List (String × Expr) → Expr
   | recExtend         : Expr → List (String × Expr) → Expr
+  | instFields        : Expr → List FieldPolyInst → Expr
   | getField          : Expr → String → Expr
   | getFieldDirect    : Expr → String → Expr
   | rowLit            : Option Nat → List (String × Expr) → Expr
@@ -146,7 +154,7 @@ def isVal : Expr → Bool
   | .lit _                     => true
   | .lam _ _                   => true
   | .recLam _ _ _ _            => true
-  | .methVal _ _ _             => true
+  | .methVal _ _               => true
   | .tyLam _                   => true
   | .keyLam _ _                => true
   | .rowLam _ _                => true
@@ -203,7 +211,7 @@ def isFuncVal (v : Expr) : Bool :=
 
 def isMethVal (v : Expr) : Bool :=
   match peelWrappers v with
-  | .methVal _ _ _ => true
+  | .methVal _ _ => true
   | _ => false
 
 def filterTypedRecordVals : List (String × Expr) → List Expr
@@ -226,7 +234,7 @@ def isPolySafe : Expr → Bool
   | .lit _               => true
   | .lam _ _             => true
   | .recLam _ _ _ _      => true
-  | .methVal _ _ _       => true
+  | .methVal _ _         => true
   | .tyLam e             => isPolySafe e
   | .keyLam _ e          => isPolySafe e
   | .rowLam _ e          => isPolySafe e

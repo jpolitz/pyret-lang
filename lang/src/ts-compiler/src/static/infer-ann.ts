@@ -454,7 +454,7 @@ export function resolveAnn(st: InferContext,
       resolveAnn(st, a, scope, level, ctxForPred, false, allowBareAdtWildcards)
     );
     const ret = resolveAnn(st, ann.ret, scope, level, ctxForPred, false, allowBareAdtWildcards);
-    return ityMeth(resolved[0], resolved.slice(1), ret);
+    return ityMeth(resolved[0], ityArrow(resolved.slice(1), ret));
   }
   if (A.isATuple(ann)) {
     return ityTuple(
@@ -809,15 +809,11 @@ export function ityMentionsBinderIds(
         if (h !== undefined) return h;
       }
       return ityMentionsBinderIds(d.ret, tyIds, keyIds, rowIds, seenMu);
-    case 'meth': {
-      const hs = ityMentionsBinderIds(d.selfTy, tyIds, keyIds, rowIds, seenMu);
-      if (hs !== undefined) return hs;
-      for (const p of d.params) {
-        const h = ityMentionsBinderIds(p, tyIds, keyIds, rowIds, seenMu);
-        if (h !== undefined) return h;
-      }
-      return ityMentionsBinderIds(d.ret, tyIds, keyIds, rowIds, seenMu);
-    }
+    case 'meth':
+      return (
+        ityMentionsBinderIds(d.selfTy, tyIds, keyIds, rowIds, seenMu) ??
+        ityMentionsBinderIds(d.fnTy, tyIds, keyIds, rowIds, seenMu)
+      );
     case 'forall_skolem': {
       if (!tyIds.has(d.paramId)) return ityMentionsBinderIds(d.body, tyIds, keyIds, rowIds, seenMu);
       const nextTy = new Set(tyIds);
@@ -919,15 +915,11 @@ export function ityMentionsDisallowedSkolem(t: ITy, allowedTyIds: ReadonlySet<nu
         if (h !== undefined) return h;
       }
       return ityMentionsDisallowedSkolem(d.ret, allowedTyIds, seenMu);
-    case 'meth': {
-      const hs = ityMentionsDisallowedSkolem(d.selfTy, allowedTyIds, seenMu);
-      if (hs !== undefined) return hs;
-      for (const p of d.params) {
-        const h = ityMentionsDisallowedSkolem(p, allowedTyIds, seenMu);
-        if (h !== undefined) return h;
-      }
-      return ityMentionsDisallowedSkolem(d.ret, allowedTyIds, seenMu);
-    }
+    case 'meth':
+      return (
+        ityMentionsDisallowedSkolem(d.selfTy, allowedTyIds, seenMu) ??
+        ityMentionsDisallowedSkolem(d.fnTy, allowedTyIds, seenMu)
+      );
     case 'forall_skolem': {
       const nextAllowed = new Set(allowedTyIds);
       nextAllowed.add(d.paramId);
@@ -1010,33 +1002,29 @@ export function buildMethodExprAndTy(
   if (!checkValidIMethSelfTy(selfTy)) {
     throw new StaticTypeError("Invalid method 'self' type", selfLoc);
   }
-  if (binders.length === 0) {
-    return {
-      methIr: { tag: 'imeth', selfTy, params: paramTys, body: bodyIr, retTy, loc },
-      methTy: ityMeth(selfTy, paramTys, retTy),
-    };
+  if (binders.length > 0) {
+    const tyIds = new Set<number>();
+    const keyIds = new Set<number>();
+    const rowIds = new Set<number>();
+    for (const b of binders) {
+      if (b.kind === 'ty') tyIds.add(b.id);
+      else if (b.kind === 'key') keyIds.add(b.id);
+      else rowIds.add(b.id);
+    }
+    const selfHit = ityMentionsBinderIds(selfTy, tyIds, keyIds, rowIds);
+    if (selfHit !== undefined) {
+      throw new StaticCompileError(
+        'bad-type-annotation',
+        `Method 'self' annotation cannot reference method type parameter '${selfHit}'`,
+        selfLoc
+      );
+    }
   }
-  const tyIds = new Set<number>();
-  const keyIds = new Set<number>();
-  const rowIds = new Set<number>();
-  for (const b of binders) {
-    if (b.kind === 'ty') tyIds.add(b.id);
-    else if (b.kind === 'key') keyIds.add(b.id);
-    else rowIds.add(b.id);
-  }
-  const selfHit = ityMentionsBinderIds(selfTy, tyIds, keyIds, rowIds);
-  if (selfHit !== undefined) {
-    throw new StaticCompileError(
-      'bad-type-annotation',
-      `Method 'self' annotation cannot reference method type parameter '${selfHit}'`,
-      selfLoc
-    );
-  }
-  const polyFnTy = wrapPolyBindersITy(binders, ityArrow(paramTys, retTy));
-  const polyFnIr = wrapIPolyLams(binders, { tag: 'ilam', params: paramTys, body: bodyIr, retTy, loc }, loc);
+  const fnTy = wrapPolyBindersITy(binders, ityArrow(paramTys, retTy));
+  const fnBody = wrapIPolyLams(binders, { tag: 'ilam', params: paramTys, body: bodyIr, retTy, loc }, loc);
   return {
-    methIr: { tag: 'imeth', selfTy, params: [], body: polyFnIr, retTy: polyFnTy, loc },
-    methTy: ityMeth(selfTy, [], polyFnTy, true),
+    methIr: { tag: 'imeth', selfTy, fnBody, fnTy, loc },
+    methTy: ityMeth(selfTy, fnTy),
   };
 }
 
@@ -1244,8 +1232,7 @@ export function elaborateSDataGroup(st: InferContext,
       case 'meth':
         return tyMeth(
           refreshGroupVariancesInTy(t.selfTy),
-          t.params.map(refreshGroupVariancesInTy),
-          refreshGroupVariancesInTy(t.ret)
+          refreshGroupVariancesInTy(t.fnTy)
         );
       case 'forall':
         return tyForall(refreshGroupVariancesInTy(t.body));
@@ -1298,13 +1285,11 @@ export function elaborateSDataGroup(st: InferContext,
           }))
         );
       case 'arrow':
-        return ityArrow(d.params.map(refreshGroupVariancesInITy), refreshGroupVariancesInITy(d.ret), d.isPolyMeth);
+        return ityArrow(d.params.map(refreshGroupVariancesInITy), refreshGroupVariancesInITy(d.ret));
       case 'meth':
         return ityMeth(
           refreshGroupVariancesInITy(d.selfTy),
-          d.params.map(refreshGroupVariancesInITy),
-          refreshGroupVariancesInITy(d.ret),
-          d.isPolyMeth
+          refreshGroupVariancesInITy(d.fnTy)
         );
       case 'forall_skolem':
         return {

@@ -257,6 +257,7 @@ function unwrapErased(e: Expr): Expr {
   for (;;) {
     switch (cur.tag) {
       case 'sub':
+      case 'inst-fields':
       case 'ty-app':
       case 'key-app':
       case 'row-app':
@@ -273,6 +274,14 @@ function unwrapErased(e: Expr): Expr {
         return cur;
     }
   }
+}
+
+function unwrapMethValFn(fnBody: Expr): Extract<Expr, { tag: 'lam' }> {
+  const inner = unwrapErased(fnBody);
+  if (inner.tag !== 'lam') {
+    throw new Error(`Expected lam inside meth-val, got ${inner.tag}`);
+  }
+  return inner;
 }
 
 function popN(stack: any[], count: number): any[] {
@@ -1040,9 +1049,11 @@ export function compileVmModuleUnit(
       case 'lam':
         code.push({ op: 'lam', proto: compileProto(e.params.length, e.body, undefined, true) });
         return;
-      case 'meth-val':
-        code.push({ op: 'meth', proto: compileProto(e.params.length + 1, e.body, undefined, true), arity: e.params.length });
+      case 'meth-val': {
+        const inner = unwrapMethValFn(e.fnBody);
+        code.push({ op: 'meth', proto: compileProto(inner.params.length + 1, inner.body, undefined, true), arity: inner.params.length });
         return;
+      }
       case 'rec-lam': {
         const protos = e.sigs.map((s, j) => compileProto(s.params.length, e.bodies[j], s.name, true));
         code.push({ op: 'rec_lam', protos, idx: e.idx });
@@ -1445,8 +1456,10 @@ export function compileVmModuleUnit(
     switch (u.tag) {
       case 'lam':
         return { kind: 'lam', proto: compileProto(u.params.length, u.body, name, true) };
-      case 'meth-val':
-        return { kind: 'meth', proto: compileProto(u.params.length + 1, u.body, name, true), arity: u.params.length };
+      case 'meth-val': {
+        const inner = unwrapMethValFn(u.fnBody);
+        return { kind: 'meth', proto: compileProto(inner.params.length + 1, inner.body, name, true), arity: inner.params.length };
+      }
       case 'rec-lam':
         return {
           kind: 'rec_lam',

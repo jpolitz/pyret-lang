@@ -21,7 +21,7 @@ def checkInputAllocs (Δ : Adts) : Expr → Bool
   | .lam _ body => checkInputAllocs Δ body
   | .recLam _ bodies _ _ => checkInputAllocsList Δ bodies
   | .letrec _ bodies body => checkInputAllocsList Δ bodies && checkInputAllocs Δ body
-  | .methVal _ _ body => checkInputAllocs Δ body
+  | .methVal _ body => checkInputAllocs Δ body
   | .tyLam body => checkInputAllocs Δ body
   | .tyApp e _ => checkInputAllocs Δ e
   | .keyLam _ body => checkInputAllocs Δ body
@@ -36,6 +36,7 @@ def checkInputAllocs (Δ : Adts) : Expr → Bool
   | .record (some _) _ => false
   | .record none fs => checkInputAllocsFields Δ fs
   | .recExtend base updates => checkInputAllocs Δ base && checkInputAllocsFields Δ updates
+  | .instFields e _ => checkInputAllocs Δ e
   | .getField e _ => checkInputAllocs Δ e
   | .getFieldDirect e _ => checkInputAllocs Δ e
   | .rowLit (some _) _ => false
@@ -144,9 +145,9 @@ def checkOpenOverrides (fuel : Nat) (sObj : Schema) : List (String × Ty) → Bo
          subCheck fuel uTy tDecl
        else
          match uTy with
-         | .meth selfU ps r =>
+         | .meth selfU fnTy =>
            validSelfCheck fuel (.openRec sObj) selfU &&
-           subCheck fuel (.arrow ps r) tDecl
+           subCheck fuel fnTy tDecl
          | _ => false) &&
     checkOpenOverrides fuel sObj rest
 
@@ -188,10 +189,12 @@ def synthExpr (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)
       checkRecBodies Δ D tvars ΓK ΓR (sigRecTys sig ++ Γ) sig bodies
       synthExpr Δ D tvars ΓK ΓR (sigRecTys sig ++ Γ) body
     else .error "letrec signature/body mismatch"
-  | .methVal selfTy ps body =>
-    if WfTy Δ tvars ΓK ΓR selfTy && validMethSelfTy selfTy && WfTyList Δ tvars ΓK ΓR ps then do
-      let retTy ← synthExpr Δ D tvars ΓK ΓR (ps ++ [selfTy] ++ Γ) body
-      .ok (.meth selfTy ps retTy)
+  | .methVal selfTy fnBody =>
+    if WfTy Δ tvars ΓK ΓR selfTy && validMethSelfTy selfTy then do
+      let fnTy ← synthExpr Δ D tvars ΓK ΓR (selfTy :: Γ) fnBody
+      if isCallableMethFnTy fnTy then
+        .ok (.meth selfTy fnTy)
+      else .error "ill-formed method body type"
     else .error "ill-formed method types"
   | .tyLam body =>
     if isPolySafe body then do
@@ -281,6 +284,18 @@ def synthExpr (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)
         else .error "invalid rec-extend on open record"
       | _ => .error "rec-extend on non-record type"
     else .error "duplicate field in rec-extend"
+  | .instFields e insts =>
+    if distinctStrings (insts.map Prod.fst) then do
+      let eTy ← synthExpr Δ D tvars ΓK ΓR Γ e
+      match eTy with
+      | .record fts =>
+        if distinctStrings (fts.map Prod.fst) && checkInstTargetsInRecord fts insts then
+          match applyInstFieldTys Δ tvars ΓK ΓR insts fts with
+          | some outFts => .ok (.record outFts)
+          | none => .error "invalid inst-fields instantiation"
+        else .error "unknown inst-fields target"
+      | _ => .error "inst-fields on non-record"
+    else .error "duplicate field in inst-fields"
   | .getField e k => do
     let eTy ← synthExpr Δ D tvars ΓK ΓR Γ e
     match eTy with
@@ -290,9 +305,9 @@ def synthExpr (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)
         if noSurfaceMeth t then .ok t
         else
           match t with
-          | .meth selfTy ps r =>
+          | .meth selfTy fnTy =>
             if validSelfCheck subCheckFuel (.record fts) selfTy then
-              .ok (.arrow ps r)
+              .ok fnTy
             else .error "invalid self type in method projection"
           | _ => .error "cannot project method union without coercion"
       | none => .error "missing record field"
@@ -1238,15 +1253,15 @@ private theorem checkOpenOverrides_sound {ΓK ΓR : List (List ColKey)} {sObj : 
         exact .cons_val hlk hnm (subCheck_sepSub hwfK hsepU.1 htDecl hc.1)
           (checkOpenOverrides_sound hwfK hsepObj hsepU.2 hc.2)
       · cases uTy with
-        | meth selfU ps r =>
+        | meth selfU fnTy =>
           simp only [Bool.and_eq_true] at hc
           have hselfU : SepTy ΓK ΓR selfU = true := by
             simp [SepTy] at hsepU; exact hsepU.1.1.1
-          have harr : SepTy ΓK ΓR (.arrow ps r) = true := by
-            simp [SepTy] at hsepU ⊢; exact ⟨hsepU.1.1.2, hsepU.1.2⟩
+          have hfn : SepTy ΓK ΓR fnTy = true := by
+            simp [SepTy] at hsepU; exact hsepU.1.1.2
           exact .cons_meth hlk
             (validSelfCheck_sepSub hwfK hsepObj hselfU hc.1.1)
-            (subCheck_sepSub hwfK harr htDecl hc.1.2)
+            (subCheck_sepSub hwfK hfn htDecl hc.1.2)
             (checkOpenOverrides_sound hwfK hsepObj hsepU.2 hc.2)
         | _ => simp at hc
 
@@ -1875,23 +1890,22 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
         (freeFromList_append hfSig hfΓ) hbody
       exact ⟨.t_letrec hsb.1 hsepSig hfSig htBs htB, hsepT⟩
     · cases h
-  | _, _, _, _, .methVal selfTy ps body, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+  | tvars, ΓK, ΓR, Γ, .methVal selfTy fnBody, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr at h
     split at h
     · rename_i hwf
       simp only [Bool.and_eq_true] at hwf
-      obtain ⟨retTy, hbody, hret⟩ := bind_ok_inv h
-      cases hret
-      have hsepS := wfTy_to_sepTy hwf.1.1
-      have hsepP := wfTyList_to_sepTyList hwf.2
-      have hfS := wfTy_to_freeFrom hwf.1.1
-      have hfP := wfTyList_to_freeFrom hwf.2
-      have hsepΓ' : SepTyList _ _ (ps ++ [selfTy] ++ _) = true :=
-        sepTyList_append (sepTyList_append hsepP (by simp [SepTyList, hsepS])) hsepΓ
-      have hfΓ' : freeFromList _ _ _ (ps ++ [selfTy] ++ _) = true :=
-        freeFromList_append (freeFromList_append hfP (by simp [freeFromList, hfS])) hfΓ
-      obtain ⟨htB, hsepR⟩ := synthExpr_sound hwfΔ hwfK hsepΓ' hfΓ' hbody
-      exact ⟨.t_methVal hsepS hwf.1.2 hsepP hfS hfP htB, by simp [SepTy, hsepS, hsepP, hsepR]⟩
+      obtain ⟨fnTy, hbody, hret⟩ := bind_ok_inv h
+      split at hret
+      · rename_i hcall
+        cases hret
+        have hsepS := wfTy_to_sepTy hwf.1
+        have hfS := wfTy_to_freeFrom hwf.1
+        have hsepΓ' : SepTyList ΓK ΓR (selfTy :: Γ) = true := by simp [SepTyList, hsepS, hsepΓ]
+        have hfΓ' : freeFromList tvars ΓK.length ΓR.length (selfTy :: Γ) = true := by simp [freeFromList, hfS, hfΓ]
+        obtain ⟨htB, hsepFn⟩ := synthExpr_sound hwfΔ hwfK hsepΓ' hfΓ' hbody
+        exact ⟨.t_methVal hsepS hwf.2 hfS hcall htB, by simp [SepTy, hsepS, hsepFn, hcall]⟩
+      · cases hret
     · cases h
   | _, _, _, _, .tyLam body, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr at h
@@ -2066,6 +2080,29 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
         · cases hrest2
       | _ => cases hrest2
     · cases h
+  | tvars, ΓK, ΓR, _, .instFields e insts, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+    unfold synthExpr at h
+    split at h
+    · rename_i hdist
+      obtain ⟨eTy, he, hrest⟩ := bind_ok_inv h
+      obtain ⟨htE, hsepE⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
+      cases eTy with
+      | record fts =>
+        simp only at hrest
+        split at hrest
+        · rename_i hcond
+          simp only [Bool.and_eq_true] at hcond
+          cases happ : applyInstFieldTys Δ tvars ΓK ΓR insts fts with
+          | none => simp [happ] at hrest
+          | some outFts =>
+            simp [happ] at hrest
+            cases hrest
+            have hrel := applyInstFieldTys_to_rel happ
+            exact ⟨.t_instFields hcond.1 hdist hcond.2 hrel htE,
+              sepTyFields_applyInstFieldTysRel hwfK hsepE hrel⟩
+        · cases hrest
+      | _ => cases hrest
+    · cases h
   | _, ΓK, ΓR, _, .getField e k, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr at h
     obtain ⟨eTy, he, hrest⟩ := bind_ok_inv h
@@ -2081,7 +2118,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
           cases hrest
           exact ⟨.t_getField htE hlk hnm, sepTy_of_lookupField hsepE hlk⟩
         · cases t with
-          | meth selfTy ps r =>
+          | meth selfTy fnTy =>
             simp only at hrest
             split at hrest
             · rename_i hvself
@@ -2089,7 +2126,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
               have hm_sep := sepTy_of_lookupField hsepE hlk
               simp [SepTy] at hm_sep
               exact ⟨.t_getField_meth htE hlk (validSelfCheck_sepSub hwfK hsepE hm_sep.1.1 hvself),
-                by simp [SepTy, hm_sep.1.2, hm_sep.2]⟩
+                hm_sep.1.2⟩
             · cases hrest
           | _ => cases hrest
     | openRec s =>
@@ -3439,7 +3476,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
           | cons _ _ => cases hrest2
         | nil => cases hrest2
       | nil => cases hrest2
-    | num | str | singStr _ | bool | nothing | top | bot | tvar _ | meth _ _ _
+    | num | str | singStr _ | bool | nothing | top | bot | tvar _ | meth _ _
     | forall_ _ | forallKey _ _ | forallRow _ _ | mu _ | tuple _ | record _
     | openRec _ | table _ | row _ | ref _ | rawArray _ | data _ _ | union _ _ => cases hrest2
   | _, _, _, _, .raise e, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by

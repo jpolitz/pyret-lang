@@ -301,11 +301,15 @@ partial def decodeTy : SExp → Option Ty
     let dom ← mapOpt decodeTy ps
     let cod ← decodeTy r
     pure (.arrow dom cod)
+  | .list [.atom "meth", s, fn] => do
+    let st ← decodeTy s
+    let fnt ← decodeTy fn
+    pure (.meth st fnt)
   | .list [.atom "meth", s, .list ps, r] => do
     let st ← decodeTy s
     let dom ← mapOpt decodeTy ps
     let cod ← decodeTy r
-    pure (.meth st dom cod)
+    pure (.meth st (.arrow dom cod))
   | .list [.atom "forall", b] => do
     let body ← decodeTy b
     pure (.forall_ body)
@@ -473,11 +477,15 @@ partial def decodeExpr : SExp → Option Expr
     let bodies ← mapOpt decodeExpr bs
     let b ← decodeExpr body
     pure (.letrec sig bodies b)
+  | .list [.atom "meth-val", s, body] => do
+    let st ← decodeTy s
+    let b ← decodeExpr body
+    pure (.methVal st b)
   | .list [.atom "meth-val", s, .list ps, body] => do
     let st ← decodeTy s
     let dom ← mapOpt decodeTy ps
     let b ← decodeExpr body
-    pure (.methVal st dom b)
+    pure (.methVal st (.lam dom b))
   | .list [.atom "ty-lam", body] => do
     let b ← decodeExpr body
     pure (.tyLam b)
@@ -532,6 +540,15 @@ partial def decodeExpr : SExp → Option Expr
         pure (k, ev)
       | _ => none) fs
     pure (.recExtend base updates)
+  | .list [.atom "inst-fields", eS, .list isS] => do
+    let ev ← decodeExpr eS
+    let insts ← mapOpt (fun
+      | .list [.str k, .list paS, .list psS] => do
+        let pas ← mapOpt decodePolyArg paS
+        let ps ← mapOpt decodeTy psS
+        pure (k, pas, ps)
+      | _ => none) isS
+    pure (.instFields ev insts)
   | .list [.atom "get-field", e, .str k] => do
     let ev ← decodeExpr e
     pure (.getField ev k)
@@ -922,7 +939,7 @@ partial def encodeValueSummaryWithStore (σ : Store) (seen : List Nat) : Expr �
   | .lit .nothing => "(vnothing)"
   | .lam _ _ => "(vfun)"
   | .recLam _ _ _ _ => "(vfun)"
-  | .methVal _ _ _ => "(vmeth)"
+  | .methVal _ _ => "(vmeth)"
   | .refVal _ => "(vref)"
   | .arrVal loc =>
     if seen.contains loc then "(vcycle)"

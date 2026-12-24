@@ -386,8 +386,8 @@ type RelITy =
   | { readonly t: 'db'; readonly i: number }
   | { readonly t: 'bnd'; readonly b: number; readonly n: string }
   | { readonly t: 'free'; readonly r: RelSymRef; readonly n: string }
-  | { readonly t: 'arrow'; readonly p: readonly RelITy[]; readonly r: RelITy; readonly pm?: boolean }
-  | { readonly t: 'meth'; readonly s: RelITy; readonly p: readonly RelITy[]; readonly r: RelITy; readonly pm?: boolean }
+  | { readonly t: 'arrow'; readonly p: readonly RelITy[]; readonly r: RelITy }
+  | { readonly t: 'meth'; readonly s: RelITy; readonly f: RelITy }
   | { readonly t: 'fa_sk'; readonly b: number; readonly s?: number; readonly body: RelITy }
   | { readonly t: 'fa_db'; readonly body: RelITy }
   | { readonly t: 'fak_sk'; readonly b: number; readonly s?: number; readonly av: readonly RelIColKey[]; readonly body: RelITy }
@@ -616,8 +616,7 @@ function collectITyOwnRefs(
       return;
     case 'meth':
       collectITyOwnRefs(t.selfTy, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
-      for (const p of t.params) collectITyOwnRefs(p, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
-      collectITyOwnRefs(t.ret, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
+      collectITyOwnRefs(t.fnTy, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
       return;
     case 'forall_skolem': {
       const next = new Set(boundIds);
@@ -940,15 +939,12 @@ class RelEncoder {
           t: 'arrow',
           p: t.params.map((p) => this.encodeITyInner(p, seenMu)),
           r: this.encodeITyInner(t.ret, seenMu),
-          ...(t.isPolyMeth ? { pm: true } : {}),
         };
       case 'meth':
         return {
           t: 'meth',
           s: this.encodeITyInner(t.selfTy, seenMu),
-          p: t.params.map((p) => this.encodeITyInner(p, seenMu)),
-          r: this.encodeITyInner(t.ret, seenMu),
-          ...(t.isPolyMeth ? { pm: true } : {}),
+          f: this.encodeITyInner(t.fnTy, seenMu),
         };
       case 'forall_skolem':
         return this.withFreshBinderScope(() => {
@@ -1115,8 +1111,7 @@ class RelEncoder {
         return {
           tag: 'meth',
           selfTy: this.encodeCoreTy(ty.selfTy),
-          params: ty.params.map((p) => this.encodeCoreTy(p)),
-          ret: this.encodeCoreTy(ty.ret),
+          fnTy: this.encodeCoreTy(ty.fnTy),
         };
       case 'forall':
       case 'mu':
@@ -1317,8 +1312,17 @@ class RelEncoder {
         return withLoc({
           tag: 'meth-val',
           selfTy: this.encodeCoreTy(e.selfTy),
-          params: e.params.map((p) => this.encodeCoreTy(p)),
-          body: this.encodeExpr(e.body, ownUri, usedExtDefs),
+          fnBody: this.encodeExpr(e.fnBody, ownUri, usedExtDefs),
+        });
+      case 'inst-fields':
+        return withLoc({
+          tag: 'inst-fields',
+          expr: this.encodeExpr(e.expr, ownUri, usedExtDefs),
+          insts: e.insts.map((fi) => ({
+            name: fi.name,
+            polyArgs: fi.polyArgs.map((pa) => this.encodePolyArg(pa)),
+            params: fi.params.map((p) => this.encodeCoreTy(p)),
+          })),
         });
       case 'ty-lam':
       case 'unfold':
@@ -1886,15 +1890,12 @@ class RelDecoder {
           tag: 'arrow',
           params: rt.p.map((p) => this.decodeITyInner(p, muMap)),
           ret: this.decodeITyInner(rt.r, muMap),
-          ...(rt.pm ? { isPolyMeth: true } : {}),
         };
       case 'meth':
         return {
           tag: 'meth',
           selfTy: this.decodeITyInner(rt.s, muMap),
-          params: rt.p.map((p) => this.decodeITyInner(p, muMap)),
-          ret: this.decodeITyInner(rt.r, muMap),
-          ...(rt.pm ? { isPolyMeth: true } : {}),
+          fnTy: this.decodeITyInner(rt.f, muMap),
         };
       case 'fa_sk':
         return this.withFreshBinderScope(() => {
@@ -2054,8 +2055,7 @@ class RelDecoder {
         return {
           tag: 'meth',
           selfTy: this.decodeCoreTy(rt.selfTy),
-          params: rt.params.map((p: any) => this.decodeCoreTy(p)),
-          ret: this.decodeCoreTy(rt.ret),
+          fnTy: this.decodeCoreTy(rt.fnTy),
         };
       case 'forall':
       case 'mu':
@@ -2255,8 +2255,17 @@ class RelDecoder {
         return withLoc({
           tag: 'meth-val' as const,
           selfTy: this.decodeCoreTy(re.selfTy),
-          params: re.params.map((p: any) => this.decodeCoreTy(p)),
-          body: this.decodeExpr(re.body, targetUri),
+          fnBody: this.decodeExpr(re.fnBody, targetUri),
+        });
+      case 'inst-fields':
+        return withLoc({
+          tag: 'inst-fields' as const,
+          expr: this.decodeExpr(re.expr, targetUri),
+          insts: re.insts.map((fi: any) => ({
+            name: fi.name as string,
+            polyArgs: fi.polyArgs.map((pa: any) => this.decodePolyArg(pa)),
+            params: fi.params.map((p: any) => this.decodeCoreTy(p)),
+          })),
         });
       case 'ty-lam':
         return withLoc({ tag: 'ty-lam' as const, body: this.decodeExpr(re.body, targetUri) });

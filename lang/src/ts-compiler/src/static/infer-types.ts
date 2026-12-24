@@ -183,8 +183,8 @@ export type ITy =
   | { readonly tag: 'bot' }
   | { readonly tag: 'skolem'; readonly id: number; readonly name: string }
   | { readonly tag: 'dbvar'; readonly idx: number }
-  | { readonly tag: 'arrow'; readonly params: readonly ITy[]; readonly ret: ITy; readonly isPolyMeth?: boolean }
-  | { readonly tag: 'meth'; readonly selfTy: ITy; readonly params: readonly ITy[]; readonly ret: ITy; readonly isPolyMeth?: boolean }
+  | { readonly tag: 'arrow'; readonly params: readonly ITy[]; readonly ret: ITy }
+  | { readonly tag: 'meth'; readonly selfTy: ITy; readonly fnTy: ITy }
   | { readonly tag: 'forall_skolem'; readonly paramId: number; readonly surfaceIdx?: number; readonly body: ITy }
   | { readonly tag: 'forall_db'; readonly body: ITy }
   | { readonly tag: 'forall_key_skolem'; readonly paramId: number; readonly surfaceIdx?: number; readonly avoid: readonly IColKey[]; readonly body: ITy }
@@ -220,11 +220,9 @@ export const ityTop: ITy = { tag: 'top' };
 
 export const ityBot: ITy = { tag: 'bot' };
 
-export const ityArrow = (params: readonly ITy[], ret: ITy, isPolyMeth?: boolean): ITy =>
-  isPolyMeth ? { tag: 'arrow', params, ret, isPolyMeth: true } : { tag: 'arrow', params, ret };
+export const ityArrow = (params: readonly ITy[], ret: ITy): ITy => ({ tag: 'arrow', params, ret });
 
-export const ityMeth = (selfTy: ITy, params: readonly ITy[], ret: ITy, isPolyMeth?: boolean): ITy =>
-  isPolyMeth ? { tag: 'meth', selfTy, params, ret, isPolyMeth: true } : { tag: 'meth', selfTy, params, ret };
+export const ityMeth = (selfTy: ITy, fnTy: ITy): ITy => ({ tag: 'meth', selfTy, fnTy });
 
 let nextClonedMuParamId = -1000000;
 
@@ -280,7 +278,7 @@ export function tyToITy(t: Ty): ITy {
     case 'bot': return ityBot;
     case 'tvar': return { tag: 'dbvar', idx: t.idx };
     case 'arrow': return ityArrow(t.params.map(tyToITy), tyToITy(t.ret));
-    case 'meth': return ityMeth(tyToITy(t.selfTy), t.params.map(tyToITy), tyToITy(t.ret));
+    case 'meth': return ityMeth(tyToITy(t.selfTy), tyToITy(t.fnTy));
     case 'forall': return { tag: 'forall_db', body: tyToITy(t.body) };
     case 'forall-key': return { tag: 'forall_key_db', avoid: t.avoid.map(colKeyToIColKey), body: tyToITy(t.body) };
     case 'forall-row': return { tag: 'forall_row_db', avoid: t.avoid.map(colKeyToIColKey), body: tyToITy(t.body) };
@@ -481,15 +479,12 @@ export function substSkolemsAll(maps: SkolemSubstMaps, t: ITy, seenMu?: Map<numb
     case 'arrow':
       return ityArrow(
         d.params.map((p) => substSkolemsAll(maps, p, seenMu)),
-        substSkolemsAll(maps, d.ret, seenMu),
-        d.isPolyMeth
+        substSkolemsAll(maps, d.ret, seenMu)
       );
     case 'meth':
       return ityMeth(
         substSkolemsAll(maps, d.selfTy, seenMu),
-        d.params.map((p) => substSkolemsAll(maps, p, seenMu)),
-        substSkolemsAll(maps, d.ret, seenMu),
-        d.isPolyMeth
+        substSkolemsAll(maps, d.fnTy, seenMu)
       );
     case 'forall_skolem': {
       const sOpt = d.surfaceIdx !== undefined ? { surfaceIdx: d.surfaceIdx } : {};
@@ -674,15 +669,12 @@ export function shiftITyAllDb(
     case 'arrow':
       return ityArrow(
         d.params.map((p) => shiftITyAllDb(dt, dk, dr, p, ct, ck, cr, seenMu)),
-        shiftITyAllDb(dt, dk, dr, d.ret, ct, ck, cr, seenMu),
-        d.isPolyMeth
+        shiftITyAllDb(dt, dk, dr, d.ret, ct, ck, cr, seenMu)
       );
     case 'meth':
       return ityMeth(
         shiftITyAllDb(dt, dk, dr, d.selfTy, ct, ck, cr, seenMu),
-        d.params.map((p) => shiftITyAllDb(dt, dk, dr, p, ct, ck, cr, seenMu)),
-        shiftITyAllDb(dt, dk, dr, d.ret, ct, ck, cr, seenMu),
-        d.isPolyMeth
+        shiftITyAllDb(dt, dk, dr, d.fnTy, ct, ck, cr, seenMu)
       );
     case 'forall_skolem':
       return {
@@ -810,15 +802,12 @@ export function substITyDb0(
     case 'arrow':
       return ityArrow(
         d.params.map((p) => substITyDb0(replacement, p, depth, dk, dr, seenMu)),
-        substITyDb0(replacement, d.ret, depth, dk, dr, seenMu),
-        d.isPolyMeth
+        substITyDb0(replacement, d.ret, depth, dk, dr, seenMu)
       );
     case 'meth':
       return ityMeth(
         substITyDb0(replacement, d.selfTy, depth, dk, dr, seenMu),
-        d.params.map((p) => substITyDb0(replacement, p, depth, dk, dr, seenMu)),
-        substITyDb0(replacement, d.ret, depth, dk, dr, seenMu),
-        d.isPolyMeth
+        substITyDb0(replacement, d.fnTy, depth, dk, dr, seenMu)
       );
     case 'forall_skolem':
       return {
@@ -920,13 +909,11 @@ export function substIKeyDb0(repl: IColKey, body: ITy, dk: number = 0, seenMu?: 
     case 'sing_str':
       return itySingStr(substIKeyColDb0(repl, d.key, dk));
     case 'arrow':
-      return ityArrow(d.params.map((p) => substIKeyDb0(repl, p, dk, seenMu)), substIKeyDb0(repl, d.ret, dk, seenMu), d.isPolyMeth);
+      return ityArrow(d.params.map((p) => substIKeyDb0(repl, p, dk, seenMu)), substIKeyDb0(repl, d.ret, dk, seenMu));
     case 'meth':
       return ityMeth(
         substIKeyDb0(repl, d.selfTy, dk, seenMu),
-        d.params.map((p) => substIKeyDb0(repl, p, dk, seenMu)),
-        substIKeyDb0(repl, d.ret, dk, seenMu),
-        d.isPolyMeth
+        substIKeyDb0(repl, d.fnTy, dk, seenMu)
       );
     case 'forall_skolem':
       return {
@@ -1028,15 +1015,12 @@ export function substIRowDb0(
     case 'arrow':
       return ityArrow(
         d.params.map((p) => substIRowDb0(repl, p, dt, dk, dr, seenMu)),
-        substIRowDb0(repl, d.ret, dt, dk, dr, seenMu),
-        d.isPolyMeth
+        substIRowDb0(repl, d.ret, dt, dk, dr, seenMu)
       );
     case 'meth':
       return ityMeth(
         substIRowDb0(repl, d.selfTy, dt, dk, dr, seenMu),
-        d.params.map((p) => substIRowDb0(repl, p, dt, dk, dr, seenMu)),
-        substIRowDb0(repl, d.ret, dt, dk, dr, seenMu),
-        d.isPolyMeth
+        substIRowDb0(repl, d.fnTy, dt, dk, dr, seenMu)
       );
     case 'forall_skolem':
       return {
@@ -1136,11 +1120,7 @@ export function hasActiveUVar(t: ITy, seenMu?: Set<number>): boolean {
     case 'arrow':
       return d.params.some((p) => hasActiveUVar(p, seenMu)) || hasActiveUVar(d.ret, seenMu);
     case 'meth':
-      return (
-        hasActiveUVar(d.selfTy, seenMu) ||
-        d.params.some((p) => hasActiveUVar(p, seenMu)) ||
-        hasActiveUVar(d.ret, seenMu)
-      );
+      return hasActiveUVar(d.selfTy, seenMu) || hasActiveUVar(d.fnTy, seenMu);
     case 'forall_skolem':
     case 'forall_db':
     case 'mu_db':
@@ -1225,12 +1205,9 @@ export function occursInAndAdjustLevel(uvarId: number, maxLevel: number, t: ITy,
       return hit;
     }
     case 'meth': {
-      let hit = occursInAndAdjustLevel(uvarId, maxLevel, d.selfTy, seenMu);
-      for (const p of d.params) {
-        if (occursInAndAdjustLevel(uvarId, maxLevel, p, seenMu)) hit = true;
-      }
-      if (occursInAndAdjustLevel(uvarId, maxLevel, d.ret, seenMu)) hit = true;
-      return hit;
+      const l = occursInAndAdjustLevel(uvarId, maxLevel, d.selfTy, seenMu);
+      const r = occursInAndAdjustLevel(uvarId, maxLevel, d.fnTy, seenMu);
+      return l || r;
     }
     case 'forall_skolem':
     case 'forall_db':
@@ -1342,8 +1319,7 @@ export function collectActiveVarsAll(t: ITy, buckets: ActiveVarBuckets, seenMu?:
       return;
     case 'meth':
       collectActiveVarsAll(d.selfTy, buckets, seenMu);
-      for (const p of d.params) collectActiveVarsAll(p, buckets, seenMu);
-      collectActiveVarsAll(d.ret, buckets, seenMu);
+      collectActiveVarsAll(d.fnTy, buckets, seenMu);
       return;
     case 'forall_skolem':
     case 'forall_db':
@@ -1426,8 +1402,7 @@ export function collectUVarVariance(
     case 'meth': {
       const domPol: 1 | -1 | 0 = pol === 0 ? 0 : pol === 1 ? -1 : 1;
       collectUVarVariance(d.selfTy, domPol, cov, contra, seenMu);
-      for (const p of d.params) collectUVarVariance(p, domPol, cov, contra, seenMu);
-      collectUVarVariance(d.ret, pol, cov, contra, seenMu);
+      collectUVarVariance(d.fnTy, pol, cov, contra, seenMu);
       return;
     }
     case 'forall_skolem':
@@ -1534,7 +1509,7 @@ export type IExpr =
   | { readonly tag: 'igvar'; readonly idx: number; readonly ty: ITy; readonly capturedArity: number; readonly loc?: Loc }
   | { readonly tag: 'ilit'; readonly lit: Lit; readonly ty: Ty; readonly loc?: Loc }
   | { readonly tag: 'ilam'; readonly params: readonly ITy[]; readonly body: IExpr; readonly retTy: ITy; readonly loc?: Loc }
-  | { readonly tag: 'imeth'; readonly selfTy: ITy; readonly params: readonly ITy[]; readonly body: IExpr; readonly retTy: ITy; readonly loc?: Loc }
+  | { readonly tag: 'imeth'; readonly selfTy: ITy; readonly fnBody: IExpr; readonly fnTy: ITy; readonly loc?: Loc }
   | { readonly tag: 'itylam'; readonly paramId: number; readonly body: IExpr; readonly loc?: Loc }
   | { readonly tag: 'ityapp'; readonly expr: IExpr; readonly argTy: ITy; readonly resTy: ITy; readonly loc?: Loc }
   | { readonly tag: 'ikeylam'; readonly paramId: number; readonly avoid: readonly IColKey[]; readonly body: IExpr; readonly loc?: Loc }
@@ -2046,7 +2021,7 @@ export function shiftIExprBvars(st: InferContext, ie: IExpr, delta: number, cuto
       case 'ilam':
         return { ...e, body: sh(e.body, cut + e.params.length) };
       case 'imeth':
-        return { ...e, body: sh(e.body, cut + e.params.length + 1) };
+        return { ...e, fnBody: sh(e.fnBody, cut + 1) };
       case 'itylam':
       case 'ikeylam':
       case 'irowlam':
@@ -2316,6 +2291,9 @@ export function isNonMethFieldTy(t: Ty): boolean {
     case 'tvar':
     case 'arrow':
     case 'meth':
+    case 'forall':
+    case 'forall-key':
+    case 'forall-row':
       return false;
     case 'union':
       return isNonMethFieldTy(t.left) && isNonMethFieldTy(t.right);

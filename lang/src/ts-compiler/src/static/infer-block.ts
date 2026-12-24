@@ -860,8 +860,7 @@ export function inferBlock(st: InferContext,
           case 'meth':
             return (
               itMentionsForeignSccSkolem(d.selfTy, ownIds, allIds, seenMu) ||
-              d.params.some((p) => itMentionsForeignSccSkolem(p, ownIds, allIds, seenMu)) ||
-              itMentionsForeignSccSkolem(d.ret, ownIds, allIds, seenMu)
+              itMentionsForeignSccSkolem(d.fnTy, ownIds, allIds, seenMu)
             );
           case 'forall_skolem':
           case 'forall_db':

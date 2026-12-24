@@ -2,7 +2,7 @@ import { Loc } from '../srcloc';
 
 export type { Loc };
 
-export const MODULE_STORE_FORMAT = 'sp-modstore-v14';
+export const MODULE_STORE_FORMAT = 'sp-modstore-v15';
 
 export type Variance = 'cov' | 'contra' | 'inv' | 'bivar';
 
@@ -59,7 +59,7 @@ export type Ty =
   | { readonly tag: 'bot' }
   | { readonly tag: 'tvar'; readonly idx: number }
   | { readonly tag: 'arrow'; readonly params: readonly Ty[]; readonly ret: Ty }
-  | { readonly tag: 'meth'; readonly selfTy: Ty; readonly params: readonly Ty[]; readonly ret: Ty }
+  | { readonly tag: 'meth'; readonly selfTy: Ty; readonly fnTy: Ty }
   | { readonly tag: 'forall'; readonly body: Ty }
   | { readonly tag: 'forall-key'; readonly avoid: readonly ColKey[]; readonly body: Ty }
   | { readonly tag: 'forall-row'; readonly avoid: readonly ColKey[]; readonly body: Ty }
@@ -83,7 +83,7 @@ export const tyTop: Ty = { tag: 'top' };
 export const tyBot: Ty = { tag: 'bot' };
 export const tyVar = (idx: number): Ty => ({ tag: 'tvar', idx });
 export const tyArrow = (params: readonly Ty[], ret: Ty): Ty => ({ tag: 'arrow', params, ret });
-export const tyMeth = (selfTy: Ty, params: readonly Ty[], ret: Ty): Ty => ({ tag: 'meth', selfTy, params, ret });
+export const tyMeth = (selfTy: Ty, fnTy: Ty): Ty => ({ tag: 'meth', selfTy, fnTy });
 export const tyForall = (body: Ty): Ty => ({ tag: 'forall', body });
 export const tyForallKey = (avoid: readonly ColKey[], body: Ty): Ty => ({ tag: 'forall-key', avoid, body });
 export const tyForallRow = (avoid: readonly ColKey[], body: Ty): Ty => ({ tag: 'forall-row', avoid, body });
@@ -157,6 +157,12 @@ export interface RecordFieldExpr {
   readonly expr: Expr;
 }
 
+export interface FieldPolyInst {
+  readonly name: string;
+  readonly polyArgs: readonly PolyArg[];
+  readonly params: readonly Ty[];
+}
+
 export interface CasesBranchExpr {
   readonly varIdx: number;
   readonly body: Expr;
@@ -203,7 +209,8 @@ export type Expr =
       readonly loc?: Loc;
     }
   | { readonly tag: 'letrec'; readonly sigs: readonly FixSig[]; readonly bodies: readonly Expr[]; readonly body: Expr; readonly loc?: Loc }
-  | { readonly tag: 'meth-val'; readonly selfTy: Ty; readonly params: readonly Ty[]; readonly body: Expr; readonly loc?: Loc }
+  | { readonly tag: 'meth-val'; readonly selfTy: Ty; readonly fnBody: Expr; readonly loc?: Loc }
+  | { readonly tag: 'inst-fields'; readonly expr: Expr; readonly insts: readonly FieldPolyInst[]; readonly loc?: Loc }
   | { readonly tag: 'ty-lam'; readonly body: Expr; readonly loc?: Loc }
   | { readonly tag: 'ty-app'; readonly expr: Expr; readonly ty: Ty; readonly loc?: Loc }
   | { readonly tag: 'key-lam'; readonly avoid: readonly ColKey[]; readonly body: Expr; readonly loc?: Loc }

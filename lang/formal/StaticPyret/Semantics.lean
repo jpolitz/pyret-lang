@@ -23,6 +23,11 @@ def renamePolyArgs (ρT ρK ρR : Nat → Nat) : List PolyArg → List PolyArg
   | .key k :: rest => .key (renameColKey ρK k) :: renamePolyArgs ρT ρK ρR rest
   | .row s :: rest => .row (renameAllSchema ρT ρK ρR s) :: renamePolyArgs ρT ρK ρR rest
 
+def renameFieldInsts (ρT ρK ρR : Nat → Nat) : List FieldPolyInst → List FieldPolyInst
+  | [] => []
+  | (k, pArgs, ps) :: rest =>
+    (k, renamePolyArgs ρT ρK ρR pArgs, renameAllList ρT ρK ρR ps) :: renameFieldInsts ρT ρK ρR rest
+
 def renameAllSig (ρT ρK ρR : Nat → Nat) : List RecSig → List RecSig
   | [] => []
   | (pbs, ps, rt) :: ss =>
@@ -42,8 +47,8 @@ def renameAllExpr (ρT ρK ρR : Nat → Nat) : Expr → Expr
   | .letrec sig bodies body =>
     .letrec (renameAllSig ρT ρK ρR sig) (renameAllBodies sig ρT ρK ρR bodies)
       (renameAllExpr ρT ρK ρR body)
-  | .methVal selfTy ps body =>
-    .methVal (renameAll ρT ρK ρR selfTy) (renameAllList ρT ρK ρR ps) (renameAllExpr ρT ρK ρR body)
+  | .methVal selfTy fnBody =>
+    .methVal (renameAll ρT ρK ρR selfTy) (renameAllExpr ρT ρK ρR fnBody)
   | .tyLam body => .tyLam (renameAllExpr (liftTyRen 1 ρT) ρK ρR body)
   | .tyApp e argTy => .tyApp (renameAllExpr ρT ρK ρR e) (renameAll ρT ρK ρR argTy)
   | .keyLam avoid body =>
@@ -59,6 +64,8 @@ def renameAllExpr (ρT ρK ρR : Nat → Nat) : Expr → Expr
   | .record alloc fs => .record alloc (renameAllExprFields ρT ρK ρR fs)
   | .recExtend base updates =>
     .recExtend (renameAllExpr ρT ρK ρR base) (renameAllExprFields ρT ρK ρR updates)
+  | .instFields e insts =>
+    .instFields (renameAllExpr ρT ρK ρR e) (renameFieldInsts ρT ρK ρR insts)
   | .getField e k => .getField (renameAllExpr ρT ρK ρR e) k
   | .getFieldDirect e k => .getFieldDirect (renameAllExpr ρT ρK ρR e) k
   | .rowLit alloc fs => .rowLit alloc (renameAllExprFields ρT ρK ρR fs)
@@ -195,6 +202,12 @@ def substPolyArgs (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schem
   | .key k :: rest => .key (substColKey σK k) :: substPolyArgs σT σK σR rest
   | .row s :: rest => .row (substAllSchema σT σK σR s) :: substPolyArgs σT σK σR rest
 
+def substFieldInsts (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
+    List FieldPolyInst → List FieldPolyInst
+  | [] => []
+  | (k, pArgs, ps) :: rest =>
+    (k, substPolyArgs σT σK σR pArgs, substAllList σT σK σR ps) :: substFieldInsts σT σK σR rest
+
 def substAllSig (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) : List RecSig → List RecSig
   | [] => []
   | (pbs, ps, rt) :: ss =>
@@ -214,8 +227,8 @@ def substAllExpr (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema
   | .letrec sig bodies body =>
     .letrec (substAllSig σT σK σR sig) (substAllBodies sig σT σK σR bodies)
       (substAllExpr σT σK σR body)
-  | .methVal selfTy ps body =>
-    .methVal (substAll σT σK σR selfTy) (substAllList σT σK σR ps) (substAllExpr σT σK σR body)
+  | .methVal selfTy fnBody =>
+    .methVal (substAll σT σK σR selfTy) (substAllExpr σT σK σR fnBody)
   | .tyLam body =>
     .tyLam (substAllExpr (liftTySubstAll 1 0 0 σT) σK (liftRowSubstAll 1 0 0 σR) body)
   | .tyApp e argTy => .tyApp (substAllExpr σT σK σR e) (substAll σT σK σR argTy)
@@ -234,6 +247,8 @@ def substAllExpr (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema
   | .record alloc fs => .record alloc (substAllExprFields σT σK σR fs)
   | .recExtend base updates =>
     .recExtend (substAllExpr σT σK σR base) (substAllExprFields σT σK σR updates)
+  | .instFields e insts =>
+    .instFields (substAllExpr σT σK σR e) (substFieldInsts σT σK σR insts)
   | .getField e k => .getField (substAllExpr σT σK σR e) k
   | .getFieldDirect e k => .getFieldDirect (substAllExpr σT σK σR e) k
   | .rowLit alloc fs => .rowLit alloc (substAllExprFields σT σK σR fs)
@@ -395,8 +410,8 @@ def rename (Δ : Adts) (ρ : Nat → Nat) : Expr → Expr
     .recLam sig (renameBodies Δ sig sig.length ρ bodies) idx pArgs
   | .letrec sig bodies body =>
     .letrec sig (renameBodies Δ sig sig.length ρ bodies) (rename Δ (liftRen sig.length ρ) body)
-  | .methVal selfTy ps body =>
-    .methVal selfTy ps (rename Δ (liftRen (ps.length + 1) ρ) body)
+  | .methVal selfTy fnBody =>
+    .methVal selfTy (rename Δ (liftRen 1 ρ) fnBody)
   | .tyLam body => .tyLam (rename Δ ρ body)
   | .tyApp e argTy => .tyApp (rename Δ ρ e) argTy
   | .keyLam avoid body => .keyLam avoid (rename Δ ρ body)
@@ -409,6 +424,7 @@ def rename (Δ : Adts) (ρ : Nat → Nat) : Expr → Expr
   | .tupleGet e idx => .tupleGet (rename Δ ρ e) idx
   | .record alloc fs => .record alloc (renameFields Δ ρ fs)
   | .recExtend base updates => .recExtend (rename Δ ρ base) (renameFields Δ ρ updates)
+  | .instFields e insts => .instFields (rename Δ ρ e) insts
   | .getField e k => .getField (rename Δ ρ e) k
   | .getFieldDirect e k => .getFieldDirect (rename Δ ρ e) k
   | .rowLit alloc fs => .rowLit alloc (renameFields Δ ρ fs)
@@ -519,8 +535,8 @@ def subst (Δ : Adts) (σ : Nat → Expr) : Expr → Expr
     .recLam sig (substBodies Δ sig sig.length σ bodies) idx pArgs
   | .letrec sig bodies body =>
     .letrec sig (substBodies Δ sig sig.length σ bodies) (subst Δ (liftN Δ sig.length σ) body)
-  | .methVal selfTy ps body =>
-    .methVal selfTy ps (subst Δ (liftN Δ (ps.length + 1) σ) body)
+  | .methVal selfTy fnBody =>
+    .methVal selfTy (subst Δ (liftN Δ 1 σ) fnBody)
   | .tyLam body => .tyLam (subst Δ (shiftAllSubstEnv 1 0 0 σ) body)
   | .tyApp e argTy => .tyApp (subst Δ σ e) argTy
   | .keyLam avoid body => .keyLam avoid (subst Δ (shiftAllSubstEnv 0 1 0 σ) body)
@@ -533,6 +549,7 @@ def subst (Δ : Adts) (σ : Nat → Expr) : Expr → Expr
   | .tupleGet e idx => .tupleGet (subst Δ σ e) idx
   | .record alloc fs => .record alloc (substFields Δ σ fs)
   | .recExtend base updates => .recExtend (subst Δ σ base) (substFields Δ σ updates)
+  | .instFields e insts => .instFields (subst Δ σ e) insts
   | .getField e k => .getField (subst Δ σ e) k
   | .getFieldDirect e k => .getFieldDirect (subst Δ σ e) k
   | .rowLit alloc fs => .rowLit alloc (substFields Δ σ fs)
@@ -639,10 +656,34 @@ def findCasesBranch : List (Nat × Expr) → Nat → Option Expr
 def substSelf (Δ : Adts) (selfVal : Expr) (arity : Nat) (body : Expr) : Expr :=
   subst Δ (liftN Δ arity (substEnv [selfVal])) body
 
-def bindMethodSelf (Δ : Adts) (recVal : Expr) (selfTy : Ty) (ps : List Ty) (body : Expr) : Expr :=
+def bindMethodSelf (Δ : Adts) (recVal : Expr) (selfTy : Ty) (fnBody : Expr) : Expr :=
   match selfTy with
-  | .mu b => .lam ps (substSelf Δ (.fold (.mu b) recVal) ps.length body)
-  | _ => .lam ps (substSelf Δ recVal ps.length body)
+  | .mu b => substList Δ [.fold (.mu b) recVal] fnBody
+  | _     => substList Δ [recVal] fnBody
+
+def wrapPolyApps : Expr → List PolyArg → Expr
+  | e, [] => e
+  | e, .ty t :: rest => wrapPolyApps (.tyApp e t) rest
+  | e, .key k :: rest => wrapPolyApps (.keyApp e k) rest
+  | e, .row s :: rest => wrapPolyApps (.rowApp e s) rest
+
+def applyInstFieldVal (Δ : Adts) (pArgs : List PolyArg) (ps : List Ty) (fv : Expr) : Expr :=
+  match fv with
+  | .methVal selfTy fnBody => .methVal selfTy (wrapPolyApps fnBody pArgs)
+  | _ =>
+    let shifted := rename Δ (fun i => i + ps.length) fv
+    let args := (List.range ps.length).map Expr.bvar
+    .lam ps (.app (wrapPolyApps shifted pArgs) args)
+
+def applyInstFields (Δ : Adts) (insts : List FieldPolyInst) :
+    List (String × Expr) → List (String × Expr)
+  | [] => []
+  | (k, fv) :: rest =>
+    let fv' :=
+      match lookupFieldInst insts k with
+      | some (pArgs, ps) => applyInstFieldVal Δ pArgs ps fv
+      | none => fv
+    (k, fv') :: applyInstFields Δ insts rest
 
 def replaceRecExtendFields (uvs : List (String × Expr)) :
     List (String × Expr) → List (String × Expr)
@@ -1256,21 +1297,31 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
       (∀ p ∈ uvs, isVal p.2 = true) →
       Step Δ D σ alloc (.recExtend (.record (some id) vfs) uvs)
         σ (alloc + 1) (.step (.record (some alloc) (mergeRecExtend vfs uvs)))
+  | s_instFields_step {σ σ' alloc alloc' e e' insts} :
+      Step Δ D σ alloc e σ' alloc' (.step e') →
+      Step Δ D σ alloc (.instFields e insts) σ' alloc' (.step (.instFields e' insts))
+  | s_instFields_err {σ σ' alloc alloc' e insts err optV} :
+      Step Δ D σ alloc e σ' alloc' (.err err optV) →
+      Step Δ D σ alloc (.instFields e insts) σ' alloc' (.err err optV)
+  | s_instFields_val {σ alloc id vfs insts} :
+      (∀ p ∈ vfs, isVal p.2 = true) →
+      Step Δ D σ alloc (.instFields (.record (some id) vfs) insts)
+        σ alloc (.step (.record (some id) (applyInstFields Δ insts vfs)))
   | s_getField_step {σ σ' alloc alloc' e e' k} :
       Step Δ D σ alloc e σ' alloc' (.step e') →
       Step Δ D σ alloc (.getField e k) σ' alloc' (.step (.getField e' k))
   | s_getField_err {σ σ' alloc alloc' e k err optV} :
       Step Δ D σ alloc e σ' alloc' (.err err optV) →
       Step Δ D σ alloc (.getField e k) σ' alloc' (.err err optV)
-  | s_getField_meth {σ alloc id vfs k selfTy ps body} :
+  | s_getField_meth {σ alloc id vfs k selfTy fnBody} :
       (∀ p ∈ vfs, isVal p.2 = true) →
-      lookupFieldExpr vfs k = some (.methVal selfTy ps body) →
+      lookupFieldExpr vfs k = some (.methVal selfTy fnBody) →
       Step Δ D σ alloc (.getField (.record (some id) vfs) k)
-        σ alloc (.step (bindMethodSelf Δ (.record (some id) vfs) selfTy ps body))
+        σ alloc (.step (bindMethodSelf Δ (.record (some id) vfs) selfTy fnBody))
   | s_getField_val {σ alloc id vfs k fv} :
       (∀ p ∈ vfs, isVal p.2 = true) →
       lookupFieldExpr vfs k = some fv →
-      (∀ selfTy ps body, fv ≠ .methVal selfTy ps body) →
+      (∀ selfTy fnBody, fv ≠ .methVal selfTy fnBody) →
       Step Δ D σ alloc (.getField (.record (some id) vfs) k) σ alloc (.step fv)
   | s_getFieldDirect_step {σ σ' alloc alloc' e e' k} :
       Step Δ D σ alloc e σ' alloc' (.step e') →
@@ -1281,7 +1332,7 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
   | s_getFieldDirect_val {σ alloc id vfs k fv} :
       (∀ p ∈ vfs, isVal p.2 = true) →
       lookupFieldExpr vfs k = some fv →
-      (∀ selfTy ps body, fv ≠ .methVal selfTy ps body) →
+      (∀ selfTy fnBody, fv ≠ .methVal selfTy fnBody) →
       Step Δ D σ alloc (.getFieldDirect (.record (some id) vfs) k) σ alloc (.step fv)
   | s_rowLit_field_step {σ σ' alloc alloc' optId vfs k e e' rest} :
       (∀ p ∈ vfs, isVal p.2 = true) →

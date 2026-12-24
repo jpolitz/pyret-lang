@@ -34,9 +34,9 @@ theorem wfTy_adtsExt {Δ Δ' : Adts} :
   | _, _, _, .arrow ps r, h => by
     simp only [WfTy, Bool.and_eq_true] at h ⊢
     exact ⟨wfTyList_adtsExt (l := ps) h.1, wfTy_adtsExt (t := r) h.2⟩
-  | _, _, _, .meth s ps r, h => by
+  | _, _, _, .meth s fn, h => by
     simp only [WfTy, Bool.and_eq_true] at h ⊢
-    exact ⟨⟨wfTy_adtsExt (t := s) h.1.1, wfTyList_adtsExt (l := ps) h.1.2⟩, wfTy_adtsExt (t := r) h.2⟩
+    exact ⟨⟨wfTy_adtsExt (t := s) h.1.1, wfTy_adtsExt (t := fn) h.1.2⟩, h.2⟩
   | _, _, _, .forall_ b, h => by
     simp only [WfTy] at h ⊢
     exact wfTy_adtsExt (t := b) h
@@ -171,7 +171,7 @@ private theorem noEqualsHookPoly_adtsExt {Δ Δ' : Adts} (isNow : Bool) :
       noEqualsHookPoly (Δ ++ Δ') isNow allowTVars seenAdts fuel t = true
   | _, _, 0, _, h => by simp [noEqualsHookPoly] at h
   | _, _, _ + 1, .num, _ | _, _, _ + 1, .str, _ | _, _, _ + 1, .singStr _, _ | _, _, _ + 1, .bool, _
-  | _, _, _ + 1, .nothing, _ | _, _, _ + 1, .bot, _ | _, _, _ + 1, .arrow _ _, _ | _, _, _ + 1, .meth _ _ _, _
+  | _, _, _ + 1, .nothing, _ | _, _, _ + 1, .bot, _ | _, _, _ + 1, .arrow _ _, _ | _, _, _ + 1, .meth _ _, _
   | _, _, _ + 1, .forall_ _, _ | _, _, _ + 1, .forallKey _ _, _ | _, _, _ + 1, .forallRow _ _, _ => by
     simp [noEqualsHookPoly]
   | _, _, _ + 1, .tvar _, h => by simp [noEqualsHookPoly] at h ⊢; exact h
@@ -298,7 +298,7 @@ theorem hasType_envExt {Δ Δ' : Adts} {D D' : Defs} {ST : StoreTy} :
   case t_lam => intro _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_lam h1 h2 ih
   case t_recLam => intro _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 _ ih; exact .t_recLam h1 h2 h3 h4 h5 h6 h7 ih
   case t_letrec => intro _ _ _ _ _ _ _ _ h1 h2 h3 _ _ ih1 ih2; exact .t_letrec h1 h2 h3 ih1 ih2
-  case t_methVal => intro _ _ _ _ _ _ _ _ h1 hv h2 h3 h4 _ ih; exact .t_methVal h1 hv h2 h3 h4 ih
+  case t_methVal => intro _ _ _ _ _ _ _ h1 hv h2 hc _ ih; exact .t_methVal h1 hv h2 hc ih
   case t_tyLam => intro _ _ _ _ _ _ hp _ ih; exact .t_tyLam hp ih
   case t_tyApp => intro _ _ _ _ _ _ _ _ h1 h2 h3 ih; exact .t_tyApp ih h1 h2 h3
   case t_keyLam => intro _ _ _ _ _ _ _ hp hw _ ih; exact .t_keyLam hp hw ih
@@ -313,10 +313,11 @@ theorem hasType_envExt {Δ Δ' : Adts} {D D' : Defs} {ST : StoreTy} :
   case t_record_val => intro _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 _ _ ih1 ih2; exact .t_record_val h1 h2 h3 h4 h5 ih1 ih2
   case t_getField => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField ih h1 h2
   case t_getFieldDirect => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getFieldDirect ih h1 h2
-  case t_getField_meth => intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField_meth ih h1 h2
+  case t_getField_meth => intro _ _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField_meth ih h1 h2
   case t_getField_open => intro _ _ _ _ _ _ _ _ h1 _ h2 h3 ih; exact .t_getField_open h1 ih h2 h3
   case t_recExtend_rec => intro _ _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_recExtend_rec h1 ih1 ih2
   case t_recExtend_open => intro _ _ _ _ _ _ _ _ h1 h2 h3 _ _ ih1 ih2; exact .t_recExtend_open h1 h2 h3 ih1 ih2
+  case t_instFields => intro _ _ _ _ _ _ _ _ h0 h1 h2 h3 _ ih; exact .t_instFields h0 h1 h2 h3 ih
   case t_rowLit => intro _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_rowLit h1 h2 ih
   case t_rowLit1_static => intro _ _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowLit1_static h1 ih1 ih2
   case t_rowLit1_slush => intro _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowLit1_slush h1 ih1 ih2
@@ -492,7 +493,7 @@ theorem hasType_sameDefTys {Δ : Adts} {D1 D2 : Defs} {ST : StoreTy}
   case t_lam => intro _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_lam h1 h2 ih
   case t_recLam => intro _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 _ ih; exact .t_recLam h1 h2 h3 h4 h5 h6 h7 ih
   case t_letrec => intro _ _ _ _ _ _ _ _ h1 h2 h3 _ _ ih1 ih2; exact .t_letrec h1 h2 h3 ih1 ih2
-  case t_methVal => intro _ _ _ _ _ _ _ _ h1 hv h2 h3 h4 _ ih; exact .t_methVal h1 hv h2 h3 h4 ih
+  case t_methVal => intro _ _ _ _ _ _ _ h1 hv h2 hc _ ih; exact .t_methVal h1 hv h2 hc ih
   case t_tyLam => intro _ _ _ _ _ _ hp _ ih; exact .t_tyLam hp ih
   case t_tyApp => intro _ _ _ _ _ _ _ _ h1 h2 h3 ih; exact .t_tyApp ih h1 h2 h3
   case t_keyLam => intro _ _ _ _ _ _ _ hp hw _ ih; exact .t_keyLam hp hw ih
@@ -507,10 +508,11 @@ theorem hasType_sameDefTys {Δ : Adts} {D1 D2 : Defs} {ST : StoreTy}
   case t_record_val => intro _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 _ _ ih1 ih2; exact .t_record_val h1 h2 h3 h4 h5 ih1 ih2
   case t_getField => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField ih h1 h2
   case t_getFieldDirect => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getFieldDirect ih h1 h2
-  case t_getField_meth => intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField_meth ih h1 h2
+  case t_getField_meth => intro _ _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField_meth ih h1 h2
   case t_getField_open => intro _ _ _ _ _ _ _ _ h1 _ h2 h3 ih; exact .t_getField_open h1 ih h2 h3
   case t_recExtend_rec => intro _ _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_recExtend_rec h1 ih1 ih2
   case t_recExtend_open => intro _ _ _ _ _ _ _ _ h1 h2 h3 _ _ ih1 ih2; exact .t_recExtend_open h1 h2 h3 ih1 ih2
+  case t_instFields => intro _ _ _ _ _ _ _ _ h0 h1 h2 h3 _ ih; exact .t_instFields h0 h1 h2 h3 ih
   case t_rowLit => intro _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_rowLit h1 h2 ih
   case t_rowLit1_static => intro _ _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowLit1_static h1 ih1 ih2
   case t_rowLit1_slush => intro _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowLit1_slush h1 ih1 ih2
@@ -1078,19 +1080,19 @@ private theorem stepFn_getField_nonMeth {Δ : Adts} {D : Defs} {σ : Store} {all
     {vfs : List (String × Expr)} {k : String} {fv : Expr}
     (hvfs : ∀ p ∈ vfs, isVal p.2 = true)
     (hlk : lookupFieldExpr vfs k = some fv)
-    (hnm : ∀ selfTy ps body, fv ≠ .methVal selfTy ps body) :
+    (hnm : ∀ selfTy fnBody, fv ≠ .methVal selfTy fnBody) :
     stepFn Δ D σ alloc (.getField (.record (some id) vfs) k) = some (σ, alloc, .step fv) := by
   cases fv <;> simp [stepFn, isVal, forall_to_isValFields hvfs, hlk]
-  case methVal s p b => exact False.elim (hnm s p b rfl)
+  case methVal s b => exact False.elim (hnm s b rfl)
 
 private theorem stepFn_getFieldDirect_nonMeth {Δ : Adts} {D : Defs} {σ : Store} {alloc id : Nat}
     {vfs : List (String × Expr)} {k : String} {fv : Expr}
     (hvfs : ∀ p ∈ vfs, isVal p.2 = true)
     (hlk : lookupFieldExpr vfs k = some fv)
-    (hnm : ∀ selfTy ps body, fv ≠ .methVal selfTy ps body) :
+    (hnm : ∀ selfTy fnBody, fv ≠ .methVal selfTy fnBody) :
     stepFn Δ D σ alloc (.getFieldDirect (.record (some id) vfs) k) = some (σ, alloc, .step fv) := by
   cases fv <;> simp [stepFn, isVal, forall_to_isValFields hvfs, hlk]
-  case methVal s p b => exact False.elim (hnm s p b rfl)
+  case methVal s b => exact False.elim (hnm s b rfl)
 
 set_option maxHeartbeats 1600000 in
 theorem stepFn_complete {Δ : Adts} {D : Defs} {σ σ' : Store} {alloc alloc' : Nat}
@@ -1131,6 +1133,8 @@ theorem stepFn_complete {Δ : Adts} {D : Defs} {σ σ' : Store} {alloc alloc' : 
     simp [stepFn, hvb, stepFieldList_err _ _ _ _ _ _ _ _ (step_not_val hs) ih huvs]
   | s_recExtend_val hvfs huvs =>
     simp [stepFn, isVal, forall_to_isValFields hvfs, stepFieldList_allVals _ _ _ _ huvs]
+  | s_instFields_step hs ih | s_instFields_err hs ih => simp [stepFn, step_not_val hs, ih]
+  | s_instFields_val hvfs => simp [stepFn, isVal, forall_to_isValFields hvfs]
   | s_getField_step hs ih | s_getField_err hs ih => simp [stepFn, step_not_val hs, ih]
   | s_getField_meth hvfs hlk => simp [stepFn, isVal, forall_to_isValFields hvfs, hlk]
   | s_getField_val hvfs hlk hnm => exact stepFn_getField_nonMeth hvfs hlk hnm

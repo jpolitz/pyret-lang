@@ -198,6 +198,7 @@ function unwrapErased(e0: Expr): Expr {
   for (;;) {
     if (
       cur.tag === 'sub' ||
+      cur.tag === 'inst-fields' ||
       cur.tag === 'ty-app' ||
       cur.tag === 'key-app' ||
       cur.tag === 'row-app' ||
@@ -213,6 +214,14 @@ function unwrapErased(e0: Expr): Expr {
     }
     return cur;
   }
+}
+
+function unwrapMethValFn(fnBody: Expr): Extract<Expr, { tag: 'lam' }> {
+  const inner = unwrapErased(fnBody);
+  if (inner.tag !== 'lam') {
+    throw new Error(`Expected lam inside meth-val, got ${inner.tag}`);
+  }
+  return inner;
 }
 
 function referencesGvarFrom(root: Expr, minIdx: number): boolean {
@@ -233,8 +242,10 @@ function referencesGvarFrom(root: Expr, minIdx: number): boolean {
       case 'key-lam':
       case 'row-lam':
       case 'lam':
-      case 'meth-val':
         stack.push(e.body);
+        break;
+      case 'meth-val':
+        stack.push(e.fnBody);
         break;
       case 'rec-lam':
         for (const b of e.bodies) stack.push(b);
@@ -244,6 +255,7 @@ function referencesGvarFrom(root: Expr, minIdx: number): boolean {
         stack.push(e.body);
         break;
       case 'sub':
+      case 'inst-fields':
       case 'ty-app':
       case 'key-app':
       case 'row-app':
@@ -426,6 +438,7 @@ function collectFreeBvars(root: Expr, initDepth: number, adts: readonly AdtDecl[
         stack.push({ e: e.body, depth });
         break;
       case 'sub':
+      case 'inst-fields':
       case 'ty-app':
       case 'key-app':
       case 'row-app':
@@ -575,7 +588,7 @@ function collectFreeBvars(root: Expr, initDepth: number, adts: readonly AdtDecl[
         stack.push({ e: e.body, depth: depth + e.params.length });
         break;
       case 'meth-val':
-        stack.push({ e: e.body, depth: depth + e.params.length + 1 });
+        stack.push({ e: e.fnBody, depth: depth + 1 });
         break;
       case 'rec-lam': {
         const k = e.sigs.length;
@@ -635,7 +648,7 @@ function classifyLocalRef(body: Expr, adts: readonly AdtDecl[]): 'unboxed' | 'in
       }
       case 'meth-val': {
         const free = new Set<number>();
-        collectFreeBvars(e.body, e.params.length + 1, adts, free);
+        collectFreeBvars(e.fnBody, 1, adts, free);
         if (free.has(depth)) return 'init-ref';
         break;
       }
@@ -664,6 +677,7 @@ function classifyLocalRef(body: Expr, adts: readonly AdtDecl[]): 'unboxed' | 'in
         stack.push({ e: e.body, depth });
         break;
       case 'sub':
+      case 'inst-fields':
       case 'ty-app':
       case 'key-app':
       case 'row-app':
@@ -1940,6 +1954,7 @@ function createCodegenContext(
 
       switch (e.tag) {
         case 'sub':
+        case 'inst-fields':
         case 'ty-app':
         case 'key-app':
         case 'row-app':
@@ -1973,7 +1988,8 @@ function createCodegenContext(
           return slot;
         }
         case 'meth-val': {
-          const factoryExpr = compileMethFactory(e.params.length, e.body, env);
+          const inner = unwrapMethValFn(e.fnBody);
+          const factoryExpr = compileMethFactory(inner.params.length, inner.body, env);
           const slot = allocLocal();
           push({ tag: 'assign', lhs: slot, rhs: factoryExpr, pure: true });
           return slot;
@@ -3173,11 +3189,12 @@ function createCodegenContext(
       return { rhs: unit.entryName, flatArity: unit.isFlat ? u.params.length : undefined };
     }
     if (u.tag === 'meth-val') {
-      const unit = buildFunctionUnit(`$def_m${localIdx}`, u.params.length + 1, u.body, [], {
-        allowFlat: allowSelfAndFlat && !referencesGvarFrom(u.body, defIdx),
+      const inner = unwrapMethValFn(u.fnBody);
+      const unit = buildFunctionUnit(`$def_m${localIdx}`, inner.params.length + 1, inner.body, [], {
+        allowFlat: allowSelfAndFlat && !referencesGvarFrom(inner.body, defIdx),
       });
       hoistedDecls.push(unit.code);
-      return { rhs: `$rt.mkMeth(${unit.entryName}, ${u.params.length})` };
+      return { rhs: `$rt.mkMeth(${unit.entryName}, ${inner.params.length})` };
     }
     if (u.tag === 'rec-lam') {
       const groupRes = compileRecGroupFactory(u.sigs, u.bodies, []);

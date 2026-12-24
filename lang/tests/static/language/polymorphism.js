@@ -212,6 +212,25 @@ const accepts = [
     ].join('\n'),
     { compile: { checkMode: true } },
   ],
+  [
+    'erasure-agreement-poly-field-and-poly-method',
+    [
+      "use static prelude",
+      "o1 = { x: 1, id: lam<A>(z :: A) -> A: z end, method read-x(self) -> Number: self.x end }",
+      "fun keep-unann-1(v): v end",
+      "fun keep-ann-1(v :: { x :: Number, id :: (Number -> Number), read-x :: ( -> Number) }): v end",
+      "o2 = { x: 1, method tag<A>(self, y :: A) -> { Number; A }: { self.x; y } end }",
+      "fun keep-unann-2(v): v end",
+      "fun keep-ann-2(v :: { x :: Number, tag :: (String -> { Number; String }) }): v end",
+      "check:",
+      "  { keep-unann-1(o1).{ x: 2 }.read-x(); identical(o1, keep-unann-1(o1)) } is { 2; true }",
+      "  { keep-ann-1(o1).{ x: 2 }.read-x(); identical(o1, keep-ann-1(o1)) } is { 2; true }",
+      "  { keep-unann-2(o2).{ x: 2 }.tag(\"hi\"); identical(o2, keep-unann-2(o2)) } is { { 2; \"hi\" }; true }",
+      "  { keep-ann-2(o2).{ x: 2 }.tag(\"hi\"); identical(o2, keep-ann-2(o2)) } is { { 2; \"hi\" }; true }",
+      "end",
+    ].join('\n'),
+    { compile: { checkMode: true } },
+  ],
 ];
 
 const rejects = [
@@ -221,13 +240,61 @@ const rejects = [
     'block:\n  bad-obj = {\n    id: lam<A>(x :: A) -> A: x end,\n    method boom(self :: { missing :: String }) -> String:\n      self.missing\n    end\n  }\n  coerced :: { id :: (Number -> Number), boom :: ( -> String) } = bad-obj\n  coerced.boom()\nend',
   ],
   [
+    'poly-meth-self-recursive-unsound-mono-coercion',
+    'block:\n  evil = {\n    method id<T>(self, x :: T) -> T: x end,\n    method call-num(self) -> Number: self.id<Number>(42) end\n  }\n  coerced :: { id :: (String -> String), call-num :: ( -> Number) } = evil\n  coerced.{ id: lam(s :: String) -> String: string-append(s, "!") end }.call-num()\nend',
+  ],
+  [
     'imu-record-pingpong-occurs-check',
     'block:\n  boom = lam(x, y):\n    block:\n      obj1 = { inner: x, method me(self): self end }\n      rec1 = { a: obj1, me: 0 }\n      _ = if false: x else: rec1 end\n      obj2 = { a: { inner: y }, method me(self): self end }\n      _ = if false: y else: obj2 end\n      var box = y\n      box := x\n      0\n    end\n  end\n  boom\nend',
   ],
 ];
 
 function forged() {
-  return [];
+  const { SP } = require('../harness');
+  const num1 = { tag: 'lit', lit: { tag: 'num', val: { tag: 'exact', num: 1n, den: 1n } } };
+  return [
+    [
+      'get-field-direct-on-forall-field-rejected',
+      {
+        adts: [],
+        defs: [],
+        main: {
+          tag: 'get-field-direct',
+          expr: {
+            tag: 'sub',
+            expr: {
+              tag: 'record',
+              fields: [
+                {
+                  name: 'm',
+                  expr: {
+                    tag: 'meth-val',
+                    selfTy: SP.tyRecord([]),
+                    fnBody: {
+                      tag: 'ty-lam',
+                      body: { tag: 'lam', params: [SP.tyVar(0)], body: { tag: 'bvar', idx: 0 } },
+                    },
+                  },
+                },
+              ],
+            },
+            ty: SP.tyOpenRec({
+              entries: [
+                {
+                  key: { tag: 'lit', name: 'm' },
+                  ty: SP.tyForall(SP.tyArrow([SP.tyVar(0)], SP.tyVar(0))),
+                },
+              ],
+              tail: { tag: 'closed' },
+              ordered: false,
+            }),
+          },
+          field: 'm',
+        },
+        mainTy: SP.tyForall(SP.tyArrow([SP.tyVar(0)], SP.tyVar(0))),
+      },
+    ],
+  ];
 }
 
 module.exports = { accepts, rejects, forged };

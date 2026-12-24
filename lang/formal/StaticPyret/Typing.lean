@@ -31,7 +31,7 @@ def WfTy (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey)) : Ty → Bool
   | .singStr k => WfColKey ΓK.length k
   | .tvar i => i < tvars
   | .arrow ps r => WfTyList Δ tvars ΓK ΓR ps && WfTy Δ tvars ΓK ΓR r
-  | .meth s ps r => WfTy Δ tvars ΓK ΓR s && WfTyList Δ tvars ΓK ΓR ps && WfTy Δ tvars ΓK ΓR r
+  | .meth s fn => WfTy Δ tvars ΓK ΓR s && WfTy Δ tvars ΓK ΓR fn && isCallableMethFnTy fn
   | .forall_ b => WfTy Δ (tvars + 1) ΓK ΓR b
   | .forallKey avoid b =>
     WfColKeyList ΓK.length avoid &&
@@ -90,9 +90,9 @@ theorem wfTy_to_sepTy {Δ : Adts} :
   | _, _, _, .arrow ps r, h => by
     simp [WfTy] at h
     simp [SepTy, wfTyList_to_sepTyList (l := ps) h.1, wfTy_to_sepTy (t := r) h.2]
-  | _, _, _, .meth s ps r, h => by
+  | _, _, _, .meth s fn, h => by
     simp [WfTy] at h
-    simp [SepTy, wfTy_to_sepTy (t := s) h.1.1, wfTyList_to_sepTyList (l := ps) h.1.2, wfTy_to_sepTy (t := r) h.2]
+    simp [SepTy, wfTy_to_sepTy (t := s) h.1.1, wfTy_to_sepTy (t := fn) h.1.2, h.2]
   | _, _, _, .forall_ b, h => by simp [WfTy] at h; exact wfTy_to_sepTy (t := b) h
   | _, _, _, .forallKey _ b, h => by simp [WfTy] at h; exact wfTy_to_sepTy (t := b) h.2
   | _, _, _, .forallRow _ b, h => by simp [WfTy] at h; exact wfTy_to_sepTy (t := b) h.2
@@ -170,9 +170,9 @@ theorem wfTy_to_freeFrom {Δ : Adts} :
   | _, _, _, .arrow ps r, h => by
     simp [WfTy] at h
     simp [freeFrom, wfTyList_to_freeFrom (l := ps) h.1, wfTy_to_freeFrom (t := r) h.2]
-  | _, _, _, .meth s ps r, h => by
+  | _, _, _, .meth s fn, h => by
     simp [WfTy] at h
-    simp [freeFrom, wfTy_to_freeFrom (t := s) h.1.1, wfTyList_to_freeFrom (l := ps) h.1.2, wfTy_to_freeFrom (t := r) h.2]
+    simp [freeFrom, wfTy_to_freeFrom (t := s) h.1.1, wfTy_to_freeFrom (t := fn) h.1.2]
   | _, _, _, .forall_ b, h => by simp [WfTy] at h; exact wfTy_to_freeFrom (t := b) h
   | _, ΓK, ΓR, .forallKey av b, h => by
     simp [WfTy] at h
@@ -346,7 +346,7 @@ mutual
 def noEqualsHookPoly (Δ : Adts) (isNow : Bool) (allowTVars : Nat) (seenAdts : List Nat) : Nat → Ty → Bool
   | 0, _ => false
   | _ + 1, .num | _ + 1, .str | _ + 1, .singStr _ | _ + 1, .bool | _ + 1, .nothing | _ + 1, .bot
-  | _ + 1, .arrow _ _ | _ + 1, .meth _ _ _ | _ + 1, .forall_ _ | _ + 1, .forallKey _ _ | _ + 1, .forallRow _ _ => true
+  | _ + 1, .arrow _ _ | _ + 1, .meth _ _ | _ + 1, .forall_ _ | _ + 1, .forallKey _ _ | _ + 1, .forallRow _ _ => true
   | _ + 1, .tvar i => i < allowTVars
   | fuel + 1, .ref elem | fuel + 1, .rawArray elem =>
     !isNow || noEqualsHookPoly Δ isNow allowTVars seenAdts fuel elem
@@ -427,7 +427,7 @@ private theorem noEqualsHookPoly_renameAll (Δ : Adts) (isNow : Bool) (seenAdts 
       noEqualsHookPoly Δ isNow 0 seenAdts fuel (renameAll ρT ρK ρR t) = true
   | 0, _, h => by simp [noEqualsHookPoly] at h
   | _ + 1, .num, _ | _ + 1, .str, _ | _ + 1, .singStr _, _ | _ + 1, .bool, _
-  | _ + 1, .nothing, _ | _ + 1, .bot, _ | _ + 1, .arrow _ _, _ | _ + 1, .meth _ _ _, _
+  | _ + 1, .nothing, _ | _ + 1, .bot, _ | _ + 1, .arrow _ _, _ | _ + 1, .meth _ _, _
   | _ + 1, .forall_ _, _ | _ + 1, .forallKey _ _, _ | _ + 1, .forallRow _ _, _ => by
     simp [renameAll, noEqualsHookPoly]
   | _ + 1, .tvar _, h | _ + 1, .top, h | _ + 1, .mu _, h | _ + 1, .record _, h | _ + 1, .openRec _, h
@@ -515,7 +515,7 @@ private theorem noEqualsHookPoly_substAll (Δ : Adts) (isNow : Bool) (seenAdts :
       noEqualsHookPoly Δ isNow 0 seenAdts fuel (substAll σT σK σR t) = true
   | 0, _, h => by simp [noEqualsHookPoly] at h
   | _ + 1, .num, _ | _ + 1, .str, _ | _ + 1, .singStr _, _ | _ + 1, .bool, _
-  | _ + 1, .nothing, _ | _ + 1, .bot, _ | _ + 1, .arrow _ _, _ | _ + 1, .meth _ _ _, _
+  | _ + 1, .nothing, _ | _ + 1, .bot, _ | _ + 1, .arrow _ _, _ | _ + 1, .meth _ _, _
   | _ + 1, .forall_ _, _ | _ + 1, .forallKey _ _, _ | _ + 1, .forallRow _ _, _ => by
     simp [substAll, noEqualsHookPoly]
   | _ + 1, .tvar _, h | _ + 1, .top, h | _ + 1, .mu _, h | _ + 1, .record _, h | _ + 1, .openRec _, h
@@ -727,8 +727,156 @@ def recExtendFields (baseFs updTys : List (String × Ty)) : List (String × Ty) 
   replaceRecordFields updTys baseFs ++ appendNewRecordFields baseFs updTys
 
 def isMethTy : Ty → Bool
-  | .meth _ _ _ => true
+  | .meth _ _ => true
   | _ => false
+
+def checkInstTargetsInRecord (fts : List (String × Ty)) : List FieldPolyInst → Bool
+  | [] => true
+  | (k, _, _) :: rest => (lookupField fts k).isSome && checkInstTargetsInRecord fts rest
+
+def checkFieldInstsWf (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey)) : List FieldPolyInst → Bool
+  | [] => true
+  | (_, _, ps) :: rest => WfTyList Δ tvars ΓK ΓR ps && checkFieldInstsWf Δ tvars ΓK ΓR rest
+
+def checkFieldInstsRel (tvars : Nat) (ΓK ΓR : List (List ColKey)) : List FieldPolyInst → Bool
+  | [] => true
+  | (_, _, ps) :: rest =>
+    SepTyList ΓK ΓR ps && freeFromList tvars ΓK.length ΓR.length ps && checkFieldInstsRel tvars ΓK ΓR rest
+
+def instOneFieldTy (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey))
+    (pArgs : List PolyArg) (ps : List Ty) (ft : Ty) : Option Ty :=
+  match ft with
+  | .meth selfTy fnTy =>
+    match applyPolyArgs Δ tvars ΓK ΓR pArgs fnTy with
+    | some (.arrow ps' retTy) =>
+      if tyEqList ps ps' then some (.meth selfTy (.arrow ps retTy)) else none
+    | _ => none
+  | _ =>
+    if noSurfaceMeth ft then
+      match applyPolyArgs Δ tvars ΓK ΓR pArgs ft with
+      | some (.arrow ps' retTy) =>
+        if tyEqList ps ps' then some (.arrow ps retTy) else none
+      | _ => none
+    else none
+
+def instOneFieldTyRel (tvars : Nat) (ΓK ΓR : List (List ColKey))
+    (pArgs : List PolyArg) (ps : List Ty) (ft : Ty) : Option Ty :=
+  match ft with
+  | .meth selfTy fnTy =>
+    match applyPolyArgsRel tvars ΓK ΓR pArgs fnTy with
+    | some (.arrow ps' retTy) =>
+      if tyEqList ps ps' then some (.meth selfTy (.arrow ps retTy)) else none
+    | _ => none
+  | _ =>
+    if noSurfaceMeth ft then
+      match applyPolyArgsRel tvars ΓK ΓR pArgs ft with
+      | some (.arrow ps' retTy) =>
+        if tyEqList ps ps' then some (.arrow ps retTy) else none
+      | _ => none
+    else none
+
+def applyInstFieldTys (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey))
+    (insts : List FieldPolyInst) : List (String × Ty) → Option (List (String × Ty))
+  | [] => some []
+  | (k, ft) :: rest =>
+    match applyInstFieldTys Δ tvars ΓK ΓR insts rest with
+    | none => none
+    | some rest' =>
+      match lookupFieldInst insts k with
+      | none => some ((k, ft) :: rest')
+      | some (pArgs, ps) =>
+        match instOneFieldTy Δ tvars ΓK ΓR pArgs ps ft with
+        | some ft' => some ((k, ft') :: rest')
+        | none => none
+
+def applyInstFieldTysRel (tvars : Nat) (ΓK ΓR : List (List ColKey))
+    (insts : List FieldPolyInst) : List (String × Ty) → Option (List (String × Ty))
+  | [] => some []
+  | (k, ft) :: rest =>
+    match applyInstFieldTysRel tvars ΓK ΓR insts rest with
+    | none => none
+    | some rest' =>
+      match lookupFieldInst insts k with
+      | none => some ((k, ft) :: rest')
+      | some (pArgs, ps) =>
+        match instOneFieldTyRel tvars ΓK ΓR pArgs ps ft with
+        | some ft' => some ((k, ft') :: rest')
+        | none => none
+
+theorem instOneFieldTy_of_noSurfaceMeth (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey))
+    (pArgs : List PolyArg) (ps : List Ty) {ft : Ty} (hnm : noSurfaceMeth ft = true) :
+    instOneFieldTy Δ tvars ΓK ΓR pArgs ps ft =
+      match applyPolyArgs Δ tvars ΓK ΓR pArgs ft with
+      | some (.arrow ps' retTy) =>
+        if tyEqList ps ps' then some (.arrow ps retTy) else none
+      | _ => none := by
+  cases ft <;> simp [instOneFieldTy, hnm]
+  simp [noSurfaceMeth] at hnm
+
+theorem instOneFieldTyRel_of_noSurfaceMeth (tvars : Nat) (ΓK ΓR : List (List ColKey))
+    (pArgs : List PolyArg) (ps : List Ty) {ft : Ty} (hnm : noSurfaceMeth ft = true) :
+    instOneFieldTyRel tvars ΓK ΓR pArgs ps ft =
+      match applyPolyArgsRel tvars ΓK ΓR pArgs ft with
+      | some (.arrow ps' retTy) =>
+        if tyEqList ps ps' then some (.arrow ps retTy) else none
+      | _ => none := by
+  cases ft <;> simp [instOneFieldTyRel, hnm]
+  simp [noSurfaceMeth] at hnm
+
+theorem instOneFieldTy_to_rel {Δ : Adts} {tvars : Nat} {ΓK ΓR : List (List ColKey)}
+    {pArgs : List PolyArg} {ps : List Ty} {ft ft' : Ty}
+    (h : instOneFieldTy Δ tvars ΓK ΓR pArgs ps ft = some ft') :
+    instOneFieldTyRel tvars ΓK ΓR pArgs ps ft = some ft' := by
+  by_cases hmeth : ∃ selfTy fnTy, ft = .meth selfTy fnTy
+  · rcases hmeth with ⟨selfTy, fnTy, rfl⟩
+    simp only [instOneFieldTy, instOneFieldTyRel] at h ⊢
+    cases happ : applyPolyArgs Δ tvars ΓK ΓR pArgs fnTy with
+    | none => rw [happ] at h; cases h
+    | some res =>
+      rw [happ] at h
+      rw [applyPolyArgs_to_rel happ]
+      exact h
+  · have hnm : noSurfaceMeth ft = true := by
+      cases hnm0 : noSurfaceMeth ft with
+      | true => rfl
+      | false =>
+        cases ft <;> try exact False.elim (hmeth ⟨_, _, rfl⟩)
+        all_goals (simp [instOneFieldTy, hnm0] at h)
+    rw [instOneFieldTy_of_noSurfaceMeth _ _ _ _ _ _ hnm] at h
+    rw [instOneFieldTyRel_of_noSurfaceMeth _ _ _ _ _ hnm]
+    cases happ : applyPolyArgs Δ tvars ΓK ΓR pArgs ft with
+    | none => rw [happ] at h; cases h
+    | some res =>
+      rw [happ] at h
+      rw [applyPolyArgs_to_rel happ]
+      exact h
+
+theorem applyInstFieldTys_to_rel {Δ : Adts} {tvars : Nat} {ΓK ΓR : List (List ColKey)}
+    {insts : List FieldPolyInst} :
+    ∀ {fts outFts : List (String × Ty)},
+      applyInstFieldTys Δ tvars ΓK ΓR insts fts = some outFts →
+      applyInstFieldTysRel tvars ΓK ΓR insts fts = some outFts
+  | [], _, h => h
+  | (k, ft) :: rest, _, h => by
+    simp only [applyInstFieldTys, applyInstFieldTysRel] at h ⊢
+    cases hr : applyInstFieldTys Δ tvars ΓK ΓR insts rest with
+    | none => rw [hr] at h; cases h
+    | some rest' =>
+      rw [hr] at h
+      rw [applyInstFieldTys_to_rel hr]
+      dsimp only at h ⊢
+      cases hlk : lookupFieldInst insts k with
+      | none => rw [hlk] at h; exact h
+      | some pair =>
+        rw [hlk] at h
+        rcases pair with ⟨pArgs, ps⟩
+        dsimp only at h ⊢
+        cases hi : instOneFieldTy Δ tvars ΓK ΓR pArgs ps ft with
+        | none => rw [hi] at h; cases h
+        | some ft' =>
+          rw [hi] at h
+          rw [instOneFieldTy_to_rel hi]
+          exact h
 
 def ValidSelfSep (ΓK ΓR : List (List ColKey)) (recTy selfTy : Ty) : Prop :=
   SepSub ΓK ΓR recTy selfTy ∨
@@ -744,12 +892,12 @@ inductive OpenOverrideFields (ΓK ΓR : List (List ColKey)) (sObj : Schema) :
       SepSub ΓK ΓR uTy tDecl →
       OpenOverrideFields ΓK ΓR sObj rest →
       OpenOverrideFields ΓK ΓR sObj ((k, uTy) :: rest)
-  | cons_meth {k selfU ps r tDecl rest} :
+  | cons_meth {k selfU fnTy tDecl rest} :
       lookupColKey sObj.entries (.lit k) = some tDecl →
       ValidSelfSep ΓK ΓR (.openRec sObj) selfU →
-      SepSub ΓK ΓR (.arrow ps r) tDecl →
+      SepSub ΓK ΓR fnTy tDecl →
       OpenOverrideFields ΓK ΓR sObj rest →
-      OpenOverrideFields ΓK ΓR sObj ((k, .meth selfU ps r) :: rest)
+      OpenOverrideFields ΓK ΓR sObj ((k, .meth selfU fnTy) :: rest)
 
 def replaceColEntries (target : ColKey) (vTy : Ty) : List (ColKey × Ty) → List (ColKey × Ty)
   | [] => []
@@ -847,14 +995,13 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
       HasTypeBodies Δ D ST tvars ΓK ΓR (sigRecTys sig ++ Γ) sig bodies →
       HasType Δ D ST tvars ΓK ΓR (sigRecTys sig ++ Γ) body T →
       HasType Δ D ST tvars ΓK ΓR Γ (.letrec sig bodies body) T
-  | t_methVal {tvars ΓK ΓR Γ selfTy ps body retTy} :
+  | t_methVal {tvars ΓK ΓR Γ selfTy fnBody fnTy} :
       SepTy ΓK ΓR selfTy = true →
       validMethSelfTy selfTy = true →
-      SepTyList ΓK ΓR ps = true →
       freeFrom tvars ΓK.length ΓR.length selfTy = true →
-      freeFromList tvars ΓK.length ΓR.length ps = true →
-      HasType Δ D ST tvars ΓK ΓR (ps ++ [selfTy] ++ Γ) body retTy →
-      HasType Δ D ST tvars ΓK ΓR Γ (.methVal selfTy ps body) (.meth selfTy ps retTy)
+      isCallableMethFnTy fnTy = true →
+      HasType Δ D ST tvars ΓK ΓR (selfTy :: Γ) fnBody fnTy →
+      HasType Δ D ST tvars ΓK ΓR Γ (.methVal selfTy fnBody) (.meth selfTy fnTy)
   | t_tyLam {tvars ΓK ΓR Γ body bodyTy} :
       isPolySafe body = true →
       HasType Δ D ST (tvars + 1) ΓK ΓR (Γ.map (shiftAll 1 0 0)) body bodyTy →
@@ -929,11 +1076,11 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
       lookupField fts k = some t →
       nonMethFieldTy t = true →
       HasType Δ D ST tvars ΓK ΓR Γ (.getFieldDirect e k) t
-  | t_getField_meth {tvars ΓK ΓR Γ e k fts selfTy ps r} :
+  | t_getField_meth {tvars ΓK ΓR Γ e k fts selfTy fnTy} :
       HasType Δ D ST tvars ΓK ΓR Γ e (.record fts) →
-      lookupField fts k = some (.meth selfTy ps r) →
+      lookupField fts k = some (.meth selfTy fnTy) →
       ValidSelfSep ΓK ΓR (.record fts) selfTy →
-      HasType Δ D ST tvars ΓK ΓR Γ (.getField e k) (.arrow ps r)
+      HasType Δ D ST tvars ΓK ΓR Γ (.getField e k) fnTy
   | t_getField_open {tvars ΓK ΓR Γ e k s t} :
       SepSchema ΓK ΓR s = true →
       HasType Δ D ST tvars ΓK ΓR Γ e (.openRec s) →
@@ -952,6 +1099,13 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
       HasType Δ D ST tvars ΓK ΓR Γ base (.openRec s) →
       HasTypeFields Δ D ST tvars ΓK ΓR Γ updates updTys →
       HasType Δ D ST tvars ΓK ΓR Γ (.recExtend base updates) (.openRec (s.withOrdered false))
+  | t_instFields {tvars ΓK ΓR Γ e insts fts outFts} :
+      distinctStrings (fts.map Prod.fst) = true →
+      distinctStrings (insts.map Prod.fst) = true →
+      checkInstTargetsInRecord fts insts = true →
+      applyInstFieldTysRel tvars ΓK ΓR insts fts = some outFts →
+      HasType Δ D ST tvars ΓK ΓR Γ e (.record fts) →
+      HasType Δ D ST tvars ΓK ΓR Γ (.instFields e insts) (.record outFts)
   | t_rowLit {tvars ΓK ΓR Γ alloc fs fts} :
       distinctStrings (fs.map Prod.fst) = true →
       noSurfaceMethFields fts = true →
@@ -1579,10 +1733,9 @@ theorem freeFrom_renameAll :
   | .arrow ps r, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
     simp [freeFrom, renameAll] at h ⊢
     exact ⟨freeFromList_renameAll h.1 hT hK hR, freeFrom_renameAll h.2 hT hK hR⟩
-  | .meth s ps r, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+  | .meth s fn, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
     simp [freeFrom, renameAll] at h ⊢
-    exact ⟨⟨freeFrom_renameAll h.1.1 hT hK hR, freeFromList_renameAll h.1.2 hT hK hR⟩,
-      freeFrom_renameAll h.2 hT hK hR⟩
+    exact ⟨freeFrom_renameAll h.1 hT hK hR, freeFrom_renameAll h.2 hT hK hR⟩
   | .forall_ b, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
     freeFrom_renameAll (t := b) h (liftTyRen_bound hT) hK hR
   | .forallKey av b, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
@@ -1749,10 +1902,9 @@ theorem freeFrom_substAll :
   | .arrow ps r, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
     simp [freeFrom, substAll] at h ⊢
     exact ⟨freeFromList_substAll h.1 hT hK hR, freeFrom_substAll h.2 hT hK hR⟩
-  | .meth s ps r, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+  | .meth s fn, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
     simp [freeFrom, substAll] at h ⊢
-    exact ⟨⟨freeFrom_substAll h.1.1 hT hK hR, freeFromList_substAll h.1.2 hT hK hR⟩,
-      freeFrom_substAll h.2 hT hK hR⟩
+    exact ⟨freeFrom_substAll h.1 hT hK hR, freeFrom_substAll h.2 hT hK hR⟩
   | .forall_ b, _, _, _, nt', nk', nr', σT, σK, σR, h, hT, hK, hR => by
     refine freeFrom_substAll (t := b) h ?_ hK ?_
     · intro i hi
@@ -2138,6 +2290,187 @@ theorem freeFromVars_zip {nt nk nr : Nat} :
     simp [freeFromList] at h
     simp [freeFromVars, h.1, freeFromVars_zip h.2]
 
+theorem tyEqList_eq : ∀ {l1 l2 : List Ty}, tyEqList l1 l2 = true → l1 = l2
+  | [], [], _ => rfl
+  | _ :: _, [], h | [], _ :: _, h => by simp [tyEqList] at h
+  | _ :: _, _ :: _, h => by
+    simp [tyEqList] at h
+    rw [tyEq_sound h.1, tyEqList_eq h.2]
+
+theorem sepTy_applyPolyArgsRel {tvars : Nat} {ΓK ΓR : List (List ColKey)}
+    (hwfK : WfKeyCtx ΓK = true) :
+    ∀ {args : List PolyArg} {u res : Ty},
+      SepTy ΓK ΓR u = true →
+      applyPolyArgsRel tvars ΓK ΓR args u = some res →
+      SepTy ΓK ΓR res = true
+  | [], _, _, hu, h => by cases h; exact hu
+  | arg :: rest, u, _, hu, h => by
+    cases arg with
+    | ty argTy =>
+      cases u <;> simp only [applyPolyArgsRel] at h <;> try cases h
+      simp only [SepTy] at hu
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true] at hc
+        exact sepTy_applyPolyArgsRel hwfK (sepTy_substTy0 hwfK hc.1.1 hc.2 hu) h
+      · cases h
+    | key k =>
+      cases u <;> simp only [applyPolyArgsRel] at h <;> try cases h
+      simp only [SepTy] at hu
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true] at hc
+        exact sepTy_applyPolyArgsRel hwfK (sepTy_substAll (allSubstValid_substKey0 hwfK hc.2) hu) h
+      · cases h
+    | row sch =>
+      cases u <;> simp only [applyPolyArgsRel] at h <;> try cases h
+      simp only [SepTy] at hu
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
+        exact sepTy_applyPolyArgsRel hwfK (sepTy_substAll (allSubstValid_substRow0 hwfK hc.1.1.1 hc.2) hu) h
+      · cases h
+
+theorem instOneFieldTyRel_inv {tvars : Nat} {ΓK ΓR : List (List ColKey)}
+    {pArgs : List PolyArg} {ps : List Ty} {ft ft' : Ty}
+    (h : instOneFieldTyRel tvars ΓK ΓR pArgs ps ft = some ft') :
+    (∃ selfTy fnTy retTy,
+      ft = .meth selfTy fnTy ∧
+      ft' = .meth selfTy (.arrow ps retTy) ∧
+      applyPolyArgsRel tvars ΓK ΓR pArgs fnTy = some (.arrow ps retTy)) ∨
+    (∃ retTy,
+      noSurfaceMeth ft = true ∧
+      ft' = .arrow ps retTy ∧
+      applyPolyArgsRel tvars ΓK ΓR pArgs ft = some (.arrow ps retTy)) := by
+  by_cases hmeth : ∃ selfTy fnTy, ft = .meth selfTy fnTy
+  · rcases hmeth with ⟨selfTy, fnTy, rfl⟩
+    simp only [instOneFieldTyRel] at h
+    cases happ : applyPolyArgsRel tvars ΓK ΓR pArgs fnTy with
+    | none => rw [happ] at h; cases h
+    | some res =>
+      rw [happ] at h
+      cases res <;> try cases h
+      case arrow ps' retTy =>
+        dsimp only at h
+        cases heq : tyEqList ps ps' with
+        | false => rw [heq] at h; simp at h
+        | true =>
+          rw [heq] at h; simp only [↓reduceIte, Option.some.injEq] at h
+          have hps := tyEqList_eq heq
+          subst hps
+          exact Or.inl ⟨selfTy, fnTy, retTy, rfl, h.symm, happ⟩
+  · have hnm : noSurfaceMeth ft = true := by
+      cases hnm0 : noSurfaceMeth ft with
+      | true => rfl
+      | false =>
+        cases ft <;> try exact False.elim (hmeth ⟨_, _, rfl⟩)
+        all_goals (simp [instOneFieldTyRel, hnm0] at h)
+    rw [instOneFieldTyRel_of_noSurfaceMeth _ _ _ _ _ hnm] at h
+    cases happ : applyPolyArgsRel tvars ΓK ΓR pArgs ft with
+    | none => rw [happ] at h; cases h
+    | some res =>
+      rw [happ] at h
+      cases res <;> try cases h
+      case arrow ps' retTy =>
+        dsimp only at h
+        cases heq : tyEqList ps ps' with
+        | false => rw [heq] at h; simp at h
+        | true =>
+          rw [heq] at h; simp only [↓reduceIte, Option.some.injEq] at h
+          have hps := tyEqList_eq heq
+          subst hps
+          exact Or.inr ⟨retTy, hnm, h.symm, rfl⟩
+
+theorem freeFrom_instOneFieldTyRel {tvars : Nat} {ΓK ΓR : List (List ColKey)}
+    {pArgs : List PolyArg} {ps : List Ty} {ft ft' : Ty}
+    (hft : freeFrom tvars ΓK.length ΓR.length ft = true)
+    (h : instOneFieldTyRel tvars ΓK ΓR pArgs ps ft = some ft') :
+    freeFrom tvars ΓK.length ΓR.length ft' = true := by
+  rcases instOneFieldTyRel_inv h with ⟨selfTy, fnTy, retTy, rfl, rfl, happ⟩ | ⟨retTy, _, rfl, happ⟩
+  · simp [freeFrom] at hft
+    have harr := freeFrom_applyPolyArgsRel hft.2 happ
+    simp [freeFrom] at harr ⊢
+    exact ⟨hft.1, harr⟩
+  · exact freeFrom_applyPolyArgsRel hft happ
+
+theorem freeFromFields_applyInstFieldTysRel {tvars : Nat} {ΓK ΓR : List (List ColKey)}
+    {insts : List FieldPolyInst} :
+    ∀ {fts outFts : List (String × Ty)},
+      freeFromFields tvars ΓK.length ΓR.length fts = true →
+      applyInstFieldTysRel tvars ΓK ΓR insts fts = some outFts →
+      freeFromFields tvars ΓK.length ΓR.length outFts = true
+  | [], _, _, h => by simp [applyInstFieldTysRel] at h; subst h; rfl
+  | (k, ft) :: rest, _, hf, h => by
+    simp [freeFromFields] at hf
+    simp only [applyInstFieldTysRel] at h
+    cases hr : applyInstFieldTysRel tvars ΓK ΓR insts rest with
+    | none => rw [hr] at h; cases h
+    | some rest' =>
+      rw [hr] at h
+      dsimp only at h
+      have ihr := freeFromFields_applyInstFieldTysRel hf.2 hr
+      cases hlk : lookupFieldInst insts k with
+      | none =>
+        rw [hlk] at h
+        cases h
+        simp [freeFromFields, hf.1, ihr]
+      | some pair =>
+        rw [hlk] at h
+        rcases pair with ⟨pArgs, ps⟩
+        dsimp only at h
+        cases hi : instOneFieldTyRel tvars ΓK ΓR pArgs ps ft with
+        | none => rw [hi] at h; cases h
+        | some ft' =>
+          rw [hi] at h
+          cases h
+          simp [freeFromFields, freeFrom_instOneFieldTyRel hf.1 hi, ihr]
+
+theorem sepTy_instOneFieldTyRel {tvars : Nat} {ΓK ΓR : List (List ColKey)}
+    (hwfK : WfKeyCtx ΓK = true)
+    {pArgs : List PolyArg} {ps : List Ty} {ft ft' : Ty}
+    (hft : SepTy ΓK ΓR ft = true)
+    (h : instOneFieldTyRel tvars ΓK ΓR pArgs ps ft = some ft') :
+    SepTy ΓK ΓR ft' = true := by
+  rcases instOneFieldTyRel_inv h with ⟨selfTy, fnTy, retTy, rfl, rfl, happ⟩ | ⟨retTy, _, rfl, happ⟩
+  · simp [SepTy] at hft
+    have harr := sepTy_applyPolyArgsRel hwfK hft.1.2 happ
+    simp [SepTy, isCallableMethFnTy] at harr ⊢
+    exact ⟨hft.1.1, harr⟩
+  · exact sepTy_applyPolyArgsRel hwfK hft happ
+
+theorem sepTyFields_applyInstFieldTysRel {tvars : Nat} {ΓK ΓR : List (List ColKey)}
+    (hwfK : WfKeyCtx ΓK = true)
+    {insts : List FieldPolyInst} :
+    ∀ {fts outFts : List (String × Ty)},
+      SepTyFields ΓK ΓR fts = true →
+      applyInstFieldTysRel tvars ΓK ΓR insts fts = some outFts →
+      SepTyFields ΓK ΓR outFts = true
+  | [], _, _, h => by simp [applyInstFieldTysRel] at h; subst h; rfl
+  | (k, ft) :: rest, _, hs, h => by
+    simp [SepTyFields] at hs
+    simp only [applyInstFieldTysRel] at h
+    cases hr : applyInstFieldTysRel tvars ΓK ΓR insts rest with
+    | none => rw [hr] at h; cases h
+    | some rest' =>
+      rw [hr] at h
+      dsimp only at h
+      have ihr := sepTyFields_applyInstFieldTysRel hwfK hs.2 hr
+      cases hlk : lookupFieldInst insts k with
+      | none =>
+        rw [hlk] at h
+        cases h
+        simp [SepTyFields, hs.1, ihr]
+      | some pair =>
+        rw [hlk] at h
+        rcases pair with ⟨pArgs, ps⟩
+        dsimp only at h
+        cases hi : instOneFieldTyRel tvars ΓK ΓR pArgs ps ft with
+        | none => rw [hi] at h; cases h
+        | some ft' =>
+          rw [hi] at h
+          cases h
+          simp [SepTyFields, sepTy_instOneFieldTyRel hwfK hs.1 hi, ihr]
+
 theorem hasType_freeFrom {Δ : Adts} {D : Defs} {ST : StoreTy} :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {e : Expr} {T : Ty},
       HasType Δ D ST tvars ΓK ΓR Γ e T →
@@ -2170,10 +2503,10 @@ theorem hasType_freeFrom {Δ : Adts} {D : Defs} {ST : StoreTy} :
       simp [freeFrom, hfp, ih (freeFromList_append hfp hfΓ)])
     (fun _ _ _ _ _ hfr _ _ _ _ => hfr)
     (fun _ _ hfs _ _ _ ihb hfΓ => ihb (freeFromList_append hfs hfΓ))
-    (fun {tvars0 ΓK0 ΓR0 Γ0 selfTy ps _ _} _ _ _ hfs hfp _ ih hfΓ => by
-      have hfΓ' : freeFromList tvars0 ΓK0.length ΓR0.length (ps ++ [selfTy] ++ Γ0) = true :=
-        freeFromList_append (freeFromList_append hfp (by simp [freeFromList, hfs])) hfΓ
-      simp [freeFrom, hfs, hfp, ih hfΓ'])
+    (fun {tvars0 ΓK0 ΓR0 Γ0 selfTy _ _} _ _ hfs _ _ ih hfΓ => by
+      have hfΓ' : freeFromList tvars0 ΓK0.length ΓR0.length (selfTy :: Γ0) = true := by
+        simp [freeFromList, hfs, hfΓ]
+      simp [freeFrom, hfs, ih hfΓ'])
     (fun _ _ ih hfΓ => by
       have hsh := freeFromList_map_shiftAll (dt := 1) (dk := 0) (dr := 0) hfΓ
       simpa [freeFrom] using ih hsh)
@@ -2216,8 +2549,8 @@ theorem hasType_freeFrom {Δ : Adts} {D : Defs} {ST : StoreTy} :
     (fun _ hlk _ ih hfΓ => freeFrom_of_lookupField (ih hfΓ) hlk)
     (fun _ hlk _ ih hfΓ => by
       have hm := freeFrom_of_lookupField (ih hfΓ) hlk
-      simp [freeFrom] at hm ⊢
-      exact ⟨hm.1.2, hm.2⟩)
+      simp [freeFrom] at hm
+      exact hm.2)
     (fun {_ _ _ _ _ _ s _} _ _ hlk _ ih hfΓ => by
       have hs := ih hfΓ
       cases s with
@@ -2229,6 +2562,7 @@ theorem hasType_freeFrom {Δ : Adts} {D : Defs} {ST : StoreTy} :
       have hb := ihb hfΓ
       cases s
       exact hb)
+    (fun _ _ _ happ _ ihe hfΓ => freeFromFields_applyInstFieldTysRel (ihe hfΓ) happ)
     (fun _ _ _ ih hfΓ => by
       simp [freeFrom, freeFromSchema, freeFromRowTail, freeFromKeyFields_of_fields (ih hfΓ)])
     (fun _ _ _ ihc ihv hfΓ => by
@@ -2409,7 +2743,7 @@ theorem hasType_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
   case t_lam => intro _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_lam h1 h2 ih
   case t_recLam => intro _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 _ ih; exact .t_recLam h1 h2 h3 h4 h5 h6 h7 ih
   case t_letrec => intro _ _ _ _ _ _ _ _ h1 h2 h3 _ _ ih1 ih2; exact .t_letrec h1 h2 h3 ih1 ih2
-  case t_methVal => intro _ _ _ _ _ _ _ _ h1 hv h2 h3 h4 _ ih; exact .t_methVal h1 hv h2 h3 h4 ih
+  case t_methVal => intro _ _ _ _ _ _ _ h1 hv h2 hc _ ih; exact .t_methVal h1 hv h2 hc ih
   case t_tyLam => intro _ _ _ _ _ _ hp _ ih; exact .t_tyLam hp ih
   case t_tyApp => intro _ _ _ _ _ _ _ _ h1 h2 h3 ih; exact .t_tyApp ih h1 h2 h3
   case t_keyLam => intro _ _ _ _ _ _ _ hp hw _ ih; exact .t_keyLam hp hw ih
@@ -2424,10 +2758,11 @@ theorem hasType_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
   case t_record_val => intro _ _ _ _ _ _ _ _ h1 hn h2 h3 h4 _ _ ihRaw ih; exact .t_record_val h1 hn h2 h3 h4 ihRaw ih
   case t_getField => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField ih h1 h2
   case t_getFieldDirect => intro _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getFieldDirect ih h1 h2
-  case t_getField_meth => intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField_meth ih h1 h2
+  case t_getField_meth => intro _ _ _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_getField_meth ih h1 h2
   case t_getField_open => intro _ _ _ _ _ _ _ _ h1 _ h2 h3 ih; exact .t_getField_open h1 ih h2 h3
   case t_recExtend_rec => intro _ _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_recExtend_rec h1 ih1 ih2
   case t_recExtend_open => intro _ _ _ _ _ _ _ _ h1 h2 h3 _ _ ih1 ih2; exact .t_recExtend_open h1 h2 h3 ih1 ih2
+  case t_instFields => intro _ _ _ _ _ _ _ _ h0 h1 h2 h3 _ ih; exact .t_instFields h0 h1 h2 h3 ih
   case t_rowLit => intro _ _ _ _ _ _ _ h1 h2 _ ih; exact .t_rowLit h1 h2 ih
   case t_rowLit1_static => intro _ _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowLit1_static h1 ih1 ih2
   case t_rowLit1_slush => intro _ _ _ _ _ _ _ h1 _ _ ih1 ih2; exact .t_rowLit1_slush h1 ih1 ih2

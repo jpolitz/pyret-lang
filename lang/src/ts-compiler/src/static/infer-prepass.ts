@@ -46,7 +46,7 @@ export function analyzeSelfUsageInExpr(
   methodNames: ReadonlySet<string>,
   expr: A.Expr,
   shadowed: ReadonlySet<string>,
-  res: { callsSelfMethod: boolean; escapesSelf: boolean }
+  res: { callsSelfMethod: boolean; escapesSelf: boolean; extendsSelf?: boolean; usedFields?: Set<string> }
 ): void {
   if (shadowed.has(selfName)) return;
   if (A.isSParen(expr)) {
@@ -63,11 +63,13 @@ export function analyzeSelfUsageInExpr(
     }
     return;
   }
-  if (A.isSDot(expr)) {
+  if (A.isSDot(expr) || A.isSGetBang(expr)) {
     const inner = unwrapParens(expr.obj);
     if ((A.isSId(inner) || A.isSIdLetrec(inner)) && !A.isSUnderscore(inner.id) && inner.id.toname() === selfName) {
       if (methodNames.has(expr.field)) {
         res.callsSelfMethod = true;
+      } else {
+        res.usedFields?.add(expr.field);
       }
       return;
     }
@@ -188,7 +190,7 @@ export function analyzeSelfUsageInExpr(
   }
   if (A.isSObj(expr)) {
     for (const m of expr.fields) {
-      if (A.isSDataField(m)) {
+      if (A.isSDataField(m) || A.isSMutableField(m)) {
         analyzeSelfUsageInExpr(selfName, methodNames, m.value, shadowed, res);
       } else if (A.isSMethodField(m)) {
         const mSh = new Set(shadowed);
@@ -200,11 +202,13 @@ export function analyzeSelfUsageInExpr(
   }
   if (A.isSExtend(expr)) {
     const innerSupe = unwrapParens(expr.supe);
-    if (!((A.isSId(innerSupe) || A.isSIdLetrec(innerSupe)) && !A.isSUnderscore(innerSupe.id) && innerSupe.id.toname() === selfName)) {
+    if ((A.isSId(innerSupe) || A.isSIdLetrec(innerSupe)) && !A.isSUnderscore(innerSupe.id) && innerSupe.id.toname() === selfName) {
+      res.extendsSelf = true;
+    } else {
       analyzeSelfUsageInExpr(selfName, methodNames, expr.supe, shadowed, res);
     }
     for (const m of expr.fields) {
-      if (A.isSDataField(m)) {
+      if (A.isSDataField(m) || A.isSMutableField(m)) {
         analyzeSelfUsageInExpr(selfName, methodNames, m.value, shadowed, res);
       } else if (A.isSMethodField(m)) {
         const mSh = new Set(shadowed);

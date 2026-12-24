@@ -97,7 +97,7 @@ export function encodeTy(t: Ty): string {
     case 'arrow':
       return `(arrow (${t.params.map(encodeTy).join(' ')}) ${encodeTy(t.ret)})`;
     case 'meth':
-      return `(meth ${encodeTy(t.selfTy)} (${t.params.map(encodeTy).join(' ')}) ${encodeTy(t.ret)})`;
+      return `(meth ${encodeTy(t.selfTy)} ${encodeTy(t.fnTy)})`;
     case 'forall':
       return `(forall ${encodeTy(t.body)})`;
     case 'forall-key':
@@ -178,7 +178,16 @@ export function encodeExpr(e: Expr): string {
     case 'letrec':
       return `(letrec (${e.sigs.map(encodeFixSig).join(' ')}) (${e.bodies.map(encodeExpr).join(' ')}) ${encodeExpr(e.body)})`;
     case 'meth-val':
-      return `(meth-val ${encodeTy(e.selfTy)} (${e.params.map(encodeTy).join(' ')}) ${encodeExpr(e.body)})`;
+      return `(meth-val ${encodeTy(e.selfTy)} ${encodeExpr(e.fnBody)})`;
+    case 'inst-fields': {
+      const items = e.insts
+        .map(
+          (fi) =>
+            `(${escapeWireString(fi.name)} (${fi.polyArgs.map(encodePolyArg).join(' ')}) (${fi.params.map(encodeTy).join(' ')}))`
+        )
+        .join(' ');
+      return `(inst-fields ${encodeExpr(e.expr)} (${items}))`;
+    }
     case 'ty-lam':
       return `(ty-lam ${encodeExpr(e.body)})`;
     case 'ty-app':

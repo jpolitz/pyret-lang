@@ -1712,7 +1712,7 @@ private def fmtValLoop (Δ : Adts) (σ : Store) :
     | .lit (.bool true) => ("true", st)
     | .lit (.bool false) => ("false", st)
     | .lit .nothing => ("nothing", st)
-    | .methVal _ _ _ => ("<method>", st)
+    | .methVal _ _ => ("<method>", st)
     | .lam _ _ => ("<function>", st)
     | .recLam _ _ _ _ => ("<function>", st)
     | .refVal loc =>

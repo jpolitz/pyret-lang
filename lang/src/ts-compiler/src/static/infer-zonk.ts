@@ -52,8 +52,10 @@ import {
   CoreModuleUnit,
   DefEntry,
   Expr,
+  FieldPolyInst,
   FixSig,
   JsAdtHookEntry,
+  PolyArg,
   PrimName,
   RecordFieldExpr,
   RecordFieldTy,
@@ -399,81 +401,78 @@ export function matchClosedTyVars(pat: Ty, actual: Ty, depth: number, solved: (T
   }
 }
 
-export function tryCoercePolyRecordToMono(
+export function tryInstPolyRecordFields(
   expr: Expr,
   srcRec: Extract<Ty, { tag: 'record' }>,
-  expRec: Extract<Ty, { tag: 'record' }>,
+  expected: Ty,
   loc?: Loc
 ): Expr | undefined {
-  let usedPoly = false;
-  const outFields: { name: string; expr: Expr }[] = [];
-  for (const ef of expRec.fields) {
+  let targetFields: { name: string; ty: Ty }[];
+  if (expected.tag === 'record') {
+    targetFields = expected.fields.map((f) => ({ name: f.name, ty: f.ty }));
+  } else if (
+    expected.tag === 'open-rec' &&
+    expected.schema.tail.tag === 'closed' &&
+    expected.schema.entries.every((e) => e.key.tag === 'lit')
+  ) {
+    targetFields = expected.schema.entries.map((e) => ({
+      name: (e.key as Extract<ColKey, { tag: 'lit' }>).name,
+      ty: e.ty,
+    }));
+  } else {
+    return undefined;
+  }
+
+  const instMap = new Map<string, { polyArgs: PolyArg[]; params: readonly Ty[]; newFieldTy: Ty }>();
+  for (const ef of targetFields) {
     const sf = srcRec.fields.find((x) => x.name === ef.name);
     if (!sf) return undefined;
-    let fExpr: Expr = {
-      tag: isNonMethFieldTy(sf.ty) ? 'get-field-direct' : 'get-field',
-      expr: { tag: 'bvar', idx: 0, loc },
-      field: ef.name,
-      loc,
-    };
-    let fTy: Ty = sf.ty;
-    if (fTy.tag === 'meth') {
-      if (ef.ty.tag === 'meth') return undefined;
-      if (!validSelfCheck(srcRec, fTy.selfTy)) return undefined;
-      const mParams = fTy.params;
-      const mRet = fTy.ret;
-      fExpr = {
-        tag: 'get-field',
-        expr: { tag: 'bvar', idx: 0, loc },
-        field: ef.name,
-        loc,
-      };
-      if (
-        mParams.length === 0 &&
-        (mRet.tag === 'forall' || mRet.tag === 'forall-key' || mRet.tag === 'forall-row') &&
-        !(ef.ty.tag === 'arrow' && ef.ty.params.length === 0 && isSubtype(mRet, ef.ty.ret))
-      ) {
-        fExpr = { tag: 'app', fn: fExpr, args: [], loc };
-        fTy = mRet;
-        usedPoly = true;
-      } else {
-        fTy = tyArrow(mParams, mRet);
-      }
-    }
-    if (fTy.tag === 'forall' && ef.ty.tag !== 'forall') {
+    const isSrcMeth = sf.ty.tag === 'meth';
+    const srcCallable = isSrcMeth ? sf.ty.fnTy : sf.ty;
+    const dstCallable = ef.ty.tag === 'meth' ? ef.ty.fnTy : ef.ty;
+    if (!isSrcMeth && ef.ty.tag === 'meth') return undefined;
+    if (srcCallable.tag === 'forall' && dstCallable.tag !== 'forall') {
       const bodies: Ty[] = [];
-      let cur: Ty = fTy;
+      let cur: Ty = srcCallable;
       while (cur.tag === 'forall') {
         bodies.push(cur.body);
         cur = cur.body;
       }
       const k = bodies.length;
       const solved: (Ty | undefined)[] = new Array(k).fill(undefined);
-      matchClosedTyVars(cur, ef.ty, 0, solved);
-      let instTy: Ty = fTy;
+      matchClosedTyVars(cur, dstCallable, 0, solved);
+      const polyArgs: PolyArg[] = [];
+      let instTy: Ty = srcCallable;
       for (let i = k - 1; i >= 0; i--) {
         const arg = solved[i] ?? tyBot;
         if (!noSurfaceMeth(arg)) return undefined;
-        fExpr = { tag: 'ty-app', expr: fExpr, ty: arg, loc };
+        polyArgs.push({ tag: 'ty', ty: arg });
         instTy = substTy0(arg, (instTy as Extract<Ty, { tag: 'forall' }>).body);
       }
-      fTy = instTy;
-      usedPoly = true;
+      if (instTy.tag !== 'arrow') return undefined;
+      const newFieldTy: Ty = isSrcMeth ? tyMeth(sf.ty.selfTy, instTy) : instTy;
+      instMap.set(ef.name, { polyArgs, params: instTy.params, newFieldTy });
     }
-    if (!isSubtype(fTy, ef.ty)) return undefined;
-    if (!tyEq(fTy, ef.ty)) {
-      fExpr = { tag: 'sub', expr: fExpr, ty: ef.ty, loc };
-    }
-    outFields.push({ name: ef.name, expr: fExpr });
   }
-  if (!usedPoly) return undefined;
-  return {
-    tag: 'let',
-    ty: srcRec,
-    val: expr,
-    body: { tag: 'record', fields: outFields, loc },
-    loc,
-  };
+
+  if (instMap.size === 0) return undefined;
+
+  const insts: FieldPolyInst[] = [];
+  const outFieldTys: RecordFieldTy[] = [];
+  for (const sf of srcRec.fields) {
+    const hit = instMap.get(sf.name);
+    if (hit !== undefined) {
+      insts.push({ name: sf.name, polyArgs: hit.polyArgs, params: hit.params });
+      outFieldTys.push({ name: sf.name, ty: hit.newFieldTy });
+    } else {
+      outFieldTys.push(sf);
+    }
+  }
+
+  const instRecTy = tyRecord(outFieldTys);
+  if (!isSubtype(instRecTy, expected)) return undefined;
+  const instExpr: Expr = { tag: 'inst-fields', expr, insts, loc };
+  return tyEq(instRecTy, expected) ? instExpr : { tag: 'sub', expr: instExpr, ty: expected, loc };
 }
 
 export function zonkCoerce(st: InferContext, 
@@ -520,24 +519,9 @@ export function zonkCoerce(st: InferContext,
       }
     }
     if (polySrcTy.tag === 'record') {
-      if (expected.tag === 'record') {
-        const polyRecCoerced = tryCoercePolyRecordToMono(polySrcExpr, polySrcTy, expected, loc);
-        if (polyRecCoerced !== undefined) {
-          return polyRecCoerced;
-        }
-      } else if (
-        expected.tag === 'open-rec' &&
-        expected.schema.tail.tag === 'closed' &&
-        expected.schema.entries.every((e) => e.key.tag === 'lit')
-      ) {
-        const midRec: Extract<Ty, { tag: 'record' }> = {
-          tag: 'record',
-          fields: expected.schema.entries.map((e) => ({ name: (e.key as Extract<ColKey, { tag: 'lit' }>).name, ty: e.ty })),
-        };
-        const polyRecCoerced = tryCoercePolyRecordToMono(polySrcExpr, polySrcTy, midRec, loc);
-        if (polyRecCoerced !== undefined) {
-          return { tag: 'sub', expr: polyRecCoerced, ty: expected, loc };
-        }
+      const polyRecCoerced = tryInstPolyRecordFields(polySrcExpr, polySrcTy, expected, loc);
+      if (polyRecCoerced !== undefined) {
+        return polyRecCoerced;
       }
     }
     if (!tyEq(ty, expected) && !isSubtype(ty, expected)) {
@@ -688,12 +672,11 @@ export function zonkExpr(st: InferContext,
       if (!validMethSelfTy(cSelf)) {
         throw new StaticTypeError("Invalid method 'self' type", ie.loc ?? dummyLoc);
       }
-      const cParams = ie.params.map((p) => zonkTy(p, stacks));
-      const cRet = zonkTy(ie.retTy, stacks);
-      const cBody = zonkCheck(st, ie.body, cRet, stacks, valDepth + cParams.length + 1, activeTopLetCount, ie.loc);
+      const cFnTy = zonkTy(ie.fnTy, stacks);
+      const cFnBody = zonkCheck(st, ie.fnBody, cFnTy, stacks, valDepth + 1, activeTopLetCount, ie.loc);
       return {
-        expr: { tag: 'meth-val', selfTy: cSelf, params: cParams, body: cBody, loc: ie.loc },
-        ty: tyMeth(cSelf, cParams, cRet),
+        expr: { tag: 'meth-val', selfTy: cSelf, fnBody: cFnBody, loc: ie.loc },
+        ty: tyMeth(cSelf, cFnTy),
       };
     }
     case 'itylam': {
@@ -918,7 +901,7 @@ export function zonkExpr(st: InferContext,
               cUpdateMap.set(u.name, declTy);
             }
           } else if (cut.tag === 'meth') {
-            if (!validSelfCheck(sObjTy, cut.selfTy) || !isSubtype(tyArrow(cut.params, cut.ret), declTy)) {
+            if (!validSelfCheck(sObjTy, cut.selfTy) || !isSubtype(cut.fnTy, declTy)) {
               throw new StaticTypeError(
                 `Incompatible method override for '${u.name}' on ${formatTy(cBaseExpected, st.adts)}`,
                 cUpdates[i].expr.loc ?? ie.loc ?? dummyLoc
@@ -956,7 +939,6 @@ export function zonkExpr(st: InferContext,
               ie.loc ?? dummyLoc
             );
           }
-          const erasedFnTy = tyArrow(fTy.params, fTy.ret);
           return {
             expr: {
               tag: 'get-field',
@@ -964,7 +946,7 @@ export function zonkExpr(st: InferContext,
               field: ie.field,
               loc: ie.loc,
             },
-            ty: erasedFnTy,
+            ty: fTy.fnTy,
           };
         }
         return {
