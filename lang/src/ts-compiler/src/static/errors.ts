@@ -13,6 +13,7 @@ export type StaticCompileErrorCode =
   | 'bad-using-bind'
   | 'bad-load-table-src'
   | 'empty-load-table'
+  | 'unsupported-newtype'
   | 'module-load-error'
   | 'cyclic-import'
   | 'provide-error'

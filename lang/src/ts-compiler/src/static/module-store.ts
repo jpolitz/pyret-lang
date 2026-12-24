@@ -1576,12 +1576,33 @@ class RelEncoder {
           fn: this.encodeExpr(e.fn, ownUri, usedExtDefs),
           args: e.args.map((a) => this.encodeExpr(a, ownUri, usedExtDefs)),
         });
-      case 'prim':
+      case 'prim': {
+        if (e.args.length === 2 && e.args[0].tag === 'prim') {
+          const frames: Extract<Expr, { tag: 'prim' }>[] = [];
+          let cur: Expr = e;
+          while (cur.tag === 'prim' && cur.args.length === 2) {
+            frames.push(cur);
+            cur = cur.args[0];
+          }
+          let acc = this.encodeExpr(cur, ownUri, usedExtDefs);
+          for (let i = frames.length - 1; i >= 0; i--) {
+            const f = frames[i];
+            const fLoc = this.encodeLoc(f.loc, ownUri);
+            const obj = {
+              tag: 'prim',
+              prim: f.prim,
+              args: [acc, this.encodeExpr(f.args[1], ownUri, usedExtDefs)],
+            };
+            acc = fLoc !== undefined ? { ...obj, loc: fLoc } : obj;
+          }
+          return acc;
+        }
         return withLoc({
           tag: 'prim',
           prim: e.prim,
           args: e.args.map((a) => this.encodeExpr(a, ownUri, usedExtDefs)),
         });
+      }
       case 'eq-step':
         return withLoc({
           tag: 'eq-step',
@@ -1590,26 +1611,62 @@ class RelEncoder {
           eqModeAdt: this.encodeAdtRef(e.eqModeAdtId),
           args: e.args.map((a) => this.encodeExpr(a, ownUri, usedExtDefs)),
         });
-      case 'let':
-        return withLoc({
-          tag: 'let',
-          ty: this.encodeCoreTy(e.ty),
-          val: this.encodeExpr(e.val, ownUri, usedExtDefs),
-          body: this.encodeExpr(e.body, ownUri, usedExtDefs),
-        });
-      case 'if':
-        return withLoc({
-          tag: 'if',
-          cond: this.encodeExpr(e.cond, ownUri, usedExtDefs),
-          thenBranch: this.encodeExpr(e.thenBranch, ownUri, usedExtDefs),
-          elseBranch: this.encodeExpr(e.elseBranch, ownUri, usedExtDefs),
-        });
-      case 'seq':
-        return withLoc({
-          tag: 'seq',
-          first: this.encodeExpr(e.first, ownUri, usedExtDefs),
-          second: this.encodeExpr(e.second, ownUri, usedExtDefs),
-        });
+      case 'let': {
+        const frames: { ty: any; val: any; loc: any }[] = [];
+        let cur: Expr = e;
+        while (cur.tag === 'let') {
+          frames.push({
+            ty: this.encodeCoreTy(cur.ty),
+            val: this.encodeExpr(cur.val, ownUri, usedExtDefs),
+            loc: this.encodeLoc(cur.loc, ownUri),
+          });
+          cur = cur.body;
+        }
+        let acc = this.encodeExpr(cur, ownUri, usedExtDefs);
+        for (let i = frames.length - 1; i >= 0; i--) {
+          const f = frames[i];
+          const obj = { tag: 'let', ty: f.ty, val: f.val, body: acc };
+          acc = f.loc !== undefined ? { ...obj, loc: f.loc } : obj;
+        }
+        return acc;
+      }
+      case 'if': {
+        const frames: { cond: any; thenBranch: any; loc: any }[] = [];
+        let cur: Expr = e;
+        while (cur.tag === 'if') {
+          frames.push({
+            cond: this.encodeExpr(cur.cond, ownUri, usedExtDefs),
+            thenBranch: this.encodeExpr(cur.thenBranch, ownUri, usedExtDefs),
+            loc: this.encodeLoc(cur.loc, ownUri),
+          });
+          cur = cur.elseBranch;
+        }
+        let acc = this.encodeExpr(cur, ownUri, usedExtDefs);
+        for (let i = frames.length - 1; i >= 0; i--) {
+          const f = frames[i];
+          const obj = { tag: 'if', cond: f.cond, thenBranch: f.thenBranch, elseBranch: acc };
+          acc = f.loc !== undefined ? { ...obj, loc: f.loc } : obj;
+        }
+        return acc;
+      }
+      case 'seq': {
+        const frames: { first: any; loc: any }[] = [];
+        let cur: Expr = e;
+        while (cur.tag === 'seq') {
+          frames.push({
+            first: this.encodeExpr(cur.first, ownUri, usedExtDefs),
+            loc: this.encodeLoc(cur.loc, ownUri),
+          });
+          cur = cur.second;
+        }
+        let acc = this.encodeExpr(cur, ownUri, usedExtDefs);
+        for (let i = frames.length - 1; i >= 0; i--) {
+          const f = frames[i];
+          const obj = { tag: 'seq', first: f.first, second: acc };
+          acc = f.loc !== undefined ? { ...obj, loc: f.loc } : obj;
+        }
+        return acc;
+      }
       case 'try-catch':
         return withLoc({
           tag: 'try-catch',
@@ -2462,12 +2519,33 @@ class RelDecoder {
           fn: this.decodeExpr(re.fn, targetUri),
           args: re.args.map((a: any) => this.decodeExpr(a, targetUri)),
         });
-      case 'prim':
+      case 'prim': {
+        if (Array.isArray(re.args) && re.args.length === 2 && re.args[0] && re.args[0].tag === 'prim') {
+          const frames: any[] = [];
+          let cur: any = re;
+          while (cur && cur.tag === 'prim' && Array.isArray(cur.args) && cur.args.length === 2) {
+            frames.push(cur);
+            cur = cur.args[0];
+          }
+          let acc: Expr = this.decodeExpr(cur, targetUri);
+          for (let i = frames.length - 1; i >= 0; i--) {
+            const f = frames[i];
+            const fLoc = this.decodeLoc(f.loc, targetUri);
+            const obj: Expr = {
+              tag: 'prim',
+              prim: f.prim,
+              args: [acc, this.decodeExpr(f.args[1], targetUri)],
+            };
+            acc = fLoc !== undefined ? { ...obj, loc: fLoc } : obj;
+          }
+          return acc;
+        }
         return withLoc({
           tag: 'prim' as const,
           prim: re.prim,
           args: re.args.map((a: any) => this.decodeExpr(a, targetUri)),
         });
+      }
       case 'eq-step':
         return withLoc({
           tag: 'eq-step' as const,
@@ -2476,26 +2554,62 @@ class RelDecoder {
           eqModeAdtId: this.decodeAdtRef(re.eqModeAdt),
           args: re.args.map((a: any) => this.decodeExpr(a, targetUri)),
         });
-      case 'let':
-        return withLoc({
-          tag: 'let' as const,
-          ty: this.decodeCoreTy(re.ty),
-          val: this.decodeExpr(re.val, targetUri),
-          body: this.decodeExpr(re.body, targetUri),
-        });
-      case 'if':
-        return withLoc({
-          tag: 'if' as const,
-          cond: this.decodeExpr(re.cond, targetUri),
-          thenBranch: this.decodeExpr(re.thenBranch, targetUri),
-          elseBranch: this.decodeExpr(re.elseBranch, targetUri),
-        });
-      case 'seq':
-        return withLoc({
-          tag: 'seq' as const,
-          first: this.decodeExpr(re.first, targetUri),
-          second: this.decodeExpr(re.second, targetUri),
-        });
+      case 'let': {
+        const frames: { ty: Ty; val: Expr; loc: Expr['loc'] }[] = [];
+        let cur: any = re;
+        while (cur && cur.tag === 'let') {
+          frames.push({
+            ty: this.decodeCoreTy(cur.ty),
+            val: this.decodeExpr(cur.val, targetUri),
+            loc: this.decodeLoc(cur.loc, targetUri),
+          });
+          cur = cur.body;
+        }
+        let acc: Expr = this.decodeExpr(cur, targetUri);
+        for (let i = frames.length - 1; i >= 0; i--) {
+          const f = frames[i];
+          const obj: Expr = { tag: 'let', ty: f.ty, val: f.val, body: acc };
+          acc = f.loc !== undefined ? { ...obj, loc: f.loc } : obj;
+        }
+        return acc;
+      }
+      case 'if': {
+        const frames: { cond: Expr; thenBranch: Expr; loc: Expr['loc'] }[] = [];
+        let cur: any = re;
+        while (cur && cur.tag === 'if') {
+          frames.push({
+            cond: this.decodeExpr(cur.cond, targetUri),
+            thenBranch: this.decodeExpr(cur.thenBranch, targetUri),
+            loc: this.decodeLoc(cur.loc, targetUri),
+          });
+          cur = cur.elseBranch;
+        }
+        let acc: Expr = this.decodeExpr(cur, targetUri);
+        for (let i = frames.length - 1; i >= 0; i--) {
+          const f = frames[i];
+          const obj: Expr = { tag: 'if', cond: f.cond, thenBranch: f.thenBranch, elseBranch: acc };
+          acc = f.loc !== undefined ? { ...obj, loc: f.loc } : obj;
+        }
+        return acc;
+      }
+      case 'seq': {
+        const frames: { first: Expr; loc: Expr['loc'] }[] = [];
+        let cur: any = re;
+        while (cur && cur.tag === 'seq') {
+          frames.push({
+            first: this.decodeExpr(cur.first, targetUri),
+            loc: this.decodeLoc(cur.loc, targetUri),
+          });
+          cur = cur.second;
+        }
+        let acc: Expr = this.decodeExpr(cur, targetUri);
+        for (let i = frames.length - 1; i >= 0; i--) {
+          const f = frames[i];
+          const obj: Expr = { tag: 'seq', first: f.first, second: acc };
+          acc = f.loc !== undefined ? { ...obj, loc: f.loc } : obj;
+        }
+        return acc;
+      }
       case 'try-catch':
         return withLoc({
           tag: 'try-catch' as const,

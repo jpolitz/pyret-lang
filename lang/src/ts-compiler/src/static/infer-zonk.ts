@@ -1948,16 +1948,57 @@ export function zonkExpr(st: InferContext,
           ty: tyBool,
         };
       }
-      const cArgs = ie.args.map((a, i) =>
-        zonkCheck(st, 
-          a,
+      const isSpecialEqPrim = (p: PrimName): boolean =>
+        p === 'equal-always' ||
+        p === 'not-equal-always' ||
+        p === 'equal-now' ||
+        p === 'roughly-equal' ||
+        p === 'roughly-equal-now';
+      if (ie.args.length === 2 && ie.args[0].tag === 'iprim' && !isSpecialEqPrim(ie.args[0].prim)) {
+        const frames: Extract<IExpr, { tag: 'iprim' }>[] = [];
+        let cur: IExpr = ie;
+        while (
+          cur.tag === 'iprim' &&
+          cur.args.length === 2 &&
+          !isSpecialEqPrim(cur.prim)
+        ) {
+          frames.push(cur);
+          cur = cur.args[0];
+        }
+        const lowest = frames[frames.length - 1];
+        let accExpr = zonkCheck(
+          st,
+          cur,
+          shiftAll(stacks.ty.length, stacks.key.length, stacks.row.length, lowest.paramTys[0]),
+          stacks,
+          valDepth,
+          activeTopLetCount,
+          lowest.loc
+        );
+        let accTy = shiftAll(stacks.ty.length, stacks.key.length, stacks.row.length, lowest.paramTys[0]);
+        for (let i = frames.length - 1; i >= 0; i--) {
+          const f = frames[i];
+          const p0 = shiftAll(stacks.ty.length, stacks.key.length, stacks.row.length, f.paramTys[0]);
+          const p1 = shiftAll(stacks.ty.length, stacks.key.length, stacks.row.length, f.paramTys[1]);
+          const cLeft = i === frames.length - 1 ? accExpr : zonkCoerce(st, accExpr, accTy, p0, f.loc);
+          const cRight = zonkCheck(st, f.args[1], p1, stacks, valDepth, activeTopLetCount, f.loc);
+          accExpr = { tag: 'prim', prim: f.prim, args: [cLeft, cRight], loc: f.loc };
+          accTy = shiftAll(stacks.ty.length, stacks.key.length, stacks.row.length, f.retTy);
+        }
+        return { expr: accExpr, ty: accTy };
+      }
+      const cArgs: Expr[] = new Array(ie.args.length);
+      for (let i = 0; i < ie.args.length; i++) {
+        cArgs[i] = zonkCheck(
+          st,
+          ie.args[i],
           shiftAll(stacks.ty.length, stacks.key.length, stacks.row.length, ie.paramTys[i]),
           stacks,
           valDepth,
           activeTopLetCount,
           ie.loc
-        )
-      );
+        );
+      }
       return {
         expr: { tag: 'prim', prim: ie.prim, args: cArgs, loc: ie.loc },
         ty: shiftAll(stacks.ty.length, stacks.key.length, stacks.row.length, ie.retTy),
@@ -1982,22 +2023,37 @@ export function zonkExpr(st: InferContext,
       return { expr: acc, ty: cTailTy };
     }
     case 'iif': {
-      const frames: { cond: Expr; thenBranch: Expr; joinTy: Ty; loc?: Loc }[] = [];
+      const frames: {
+        dir: 'else' | 'then';
+        cond: Expr;
+        fixedBranch: Expr;
+        joinTy: Ty;
+        loc?: Loc;
+      }[] = [];
       let cur: IExpr = ie;
       let outerJoin: Ty | undefined = undefined;
       while (cur.tag === 'iif') {
         const cCond = zonkCheck(st, cur.cond, tyBool, stacks, valDepth, activeTopLetCount, cur.loc);
         const cJoin = zonkTy(cur.joinTy, stacks);
         if (outerJoin === undefined) outerJoin = cJoin;
-        const cThen = zonkCheck(st, cur.thenBranch, cJoin, stacks, valDepth, activeTopLetCount, cur.loc);
-        frames.push({ cond: cCond, thenBranch: cThen, joinTy: cJoin, loc: cur.loc });
-        cur = cur.elseBranch;
+        if (cur.thenBranch.tag === 'iif' && cur.elseBranch.tag !== 'iif') {
+          const cElse = zonkCheck(st, cur.elseBranch, cJoin, stacks, valDepth, activeTopLetCount, cur.loc);
+          frames.push({ dir: 'then', cond: cCond, fixedBranch: cElse, joinTy: cJoin, loc: cur.loc });
+          cur = cur.thenBranch;
+        } else {
+          const cThen = zonkCheck(st, cur.thenBranch, cJoin, stacks, valDepth, activeTopLetCount, cur.loc);
+          frames.push({ dir: 'else', cond: cCond, fixedBranch: cThen, joinTy: cJoin, loc: cur.loc });
+          cur = cur.elseBranch;
+        }
       }
       const lastJoin = frames[frames.length - 1].joinTy;
       let acc: Expr = zonkCheck(st, cur, lastJoin, stacks, valDepth, activeTopLetCount, frames[frames.length - 1].loc);
       for (let i = frames.length - 1; i >= 0; i--) {
         const f = frames[i];
-        acc = { tag: 'if', cond: f.cond, thenBranch: f.thenBranch, elseBranch: acc, loc: f.loc };
+        acc =
+          f.dir === 'else'
+            ? { tag: 'if', cond: f.cond, thenBranch: f.fixedBranch, elseBranch: acc, loc: f.loc }
+            : { tag: 'if', cond: f.cond, thenBranch: acc, elseBranch: f.fixedBranch, loc: f.loc };
         if (i > 0) {
           const parentJoin = frames[i - 1].joinTy;
           if (!tyEq(f.joinTy, parentJoin)) {

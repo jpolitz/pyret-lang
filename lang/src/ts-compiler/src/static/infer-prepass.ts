@@ -15,17 +15,20 @@ export function unwrapParens(e: A.Expr): A.Expr {
   return cur;
 }
 
-export function checkNoMixedBinops(parentLoc: Loc, opL: Loc, op: string, child: A.Expr): void {
-  if (A.isSOp(child)) {
-    if (child.op !== op) {
-      throw new StaticCompileError(
-        'well-formed',
-        `Cannot mix binary operators '${op.substring(2)}' and '${child.op.substring(2)}' without parentheses`,
-        parentLoc
-      );
+export function checkNoMixedBinops(parentLoc: Loc, _opL: Loc, op: string, child: A.Expr): void {
+  const stack: A.Expr[] = [child];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (A.isSOp(cur)) {
+      if (cur.op !== op) {
+        throw new StaticCompileError(
+          'well-formed',
+          `Cannot mix binary operators '${op.substring(2)}' and '${cur.op.substring(2)}' without parentheses`,
+          parentLoc
+        );
+      }
+      stack.push(cur.right, cur.left);
     }
-    checkNoMixedBinops(parentLoc, opL, op, child.left);
-    checkNoMixedBinops(parentLoc, opL, op, child.right);
   }
 }
 
@@ -81,8 +84,12 @@ export function analyzeSelfUsageInExpr(
     return;
   }
   if (A.isSOp(expr)) {
-    analyzeSelfUsageInExpr(selfName, methodNames, expr.left, shadowed, res);
-    analyzeSelfUsageInExpr(selfName, methodNames, expr.right, shadowed, res);
+    let cur: A.Expr = expr;
+    while (A.isSOp(cur)) {
+      analyzeSelfUsageInExpr(selfName, methodNames, cur.right, shadowed, res);
+      cur = cur.left;
+    }
+    analyzeSelfUsageInExpr(selfName, methodNames, cur, shadowed, res);
     return;
   }
   if (A.isSUserBlock(expr)) {
@@ -1322,8 +1329,6 @@ export function scanExprForKeyParamUsages(
           const aliasParams = withoutShadowedTypeParams(nextParams, tb.params);
           scanAnnForParamKinds(tb.ann, aliasParams, kinds);
           nextParams.delete(tb.name.toname());
-        } else if (A.isSNewtypeBind(tb)) {
-          nextParams.delete(tb.name.toname());
         }
       }
       scanNode(node.body, nextParams, curEnv);
@@ -1979,6 +1984,13 @@ export function enforceProgramWellFormed(prog: A.Program, allowShadow: boolean =
   if (CS.isErr(wfRes)) {
     const first = wfRes.problems[0];
     const loc = extractWfErrorLoc(first, prog.l);
+    if ((first as any)?.$name === 'non-toplevel' && (first as any)?.kind === 'newtype') {
+      throw new StaticCompileError(
+        'unsupported-newtype',
+        "'newtype' is not supported in Static Pyret; use a 'data' definition instead",
+        loc
+      );
+    }
     const msg = RED.displayToString(first.renderReason(), String, []).trim();
     throw new StaticCompileError('well-formed', msg || 'Well-formedness error', loc);
   }
@@ -2017,8 +2029,7 @@ export function checkUserLexicalShadowing(
       A.isSContract(st) ||
       A.isSData(st) ||
       A.isSRec(st) ||
-      A.isSType(st) ||
-      A.isSNewtype(st)
+      A.isSType(st)
     );
   }
 
@@ -2204,6 +2215,40 @@ export function checkUserLexicalShadowing(
     }
     if (A.isSCheck(e)) {
       walkExpr(e.body, env);
+      return;
+    }
+    if (A.isSOp(e)) {
+      const rights: A.Expr[] = [];
+      let cur: A.Expr = e;
+      while (A.isSOp(cur)) {
+        rights.push(cur.right);
+        cur = cur.left;
+      }
+      walkExpr(cur, env);
+      for (let i = rights.length - 1; i >= 0; i--) {
+        walkExpr(rights[i], env);
+      }
+      return;
+    }
+    if (A.isSDot(e) || A.isSApp(e)) {
+      const argGroups: A.Expr[][] = [];
+      let cur: A.Expr = e;
+      while (true) {
+        if (A.isSApp(cur)) {
+          argGroups.push(cur.args);
+          cur = cur._fun;
+        } else if (A.isSDot(cur)) {
+          cur = cur.obj;
+        } else if (A.isSParen(cur)) {
+          cur = cur.expr;
+        } else {
+          break;
+        }
+      }
+      walkExpr(cur, env);
+      for (let i = argGroups.length - 1; i >= 0; i--) {
+        for (const a of argGroups[i]) walkExpr(a, env);
+      }
       return;
     }
     for (const k of Object.keys(e as any)) {

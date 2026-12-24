@@ -49,7 +49,9 @@ import {
   unwrapParens,
 } from './infer-prepass';
 import {
+  buildBalancedClosedTableHConcat,
   buildOrderSortComparatorLam,
+  buildStaticListLiteralIr,
   ensureListAdtId,
   inferAdtMethodProjection,
   inferColKeyArg,
@@ -3974,26 +3976,13 @@ export function inferExpr(st: InferContext,
       }
     }
 
-    const emptyStrList = inferGlobalRefExpr(st, listsMod.values.get('empty')!, level, expr.l, [ityStr]).iexpr;
-    const linkStrFn = inferGlobalRefExpr(st, listsMod.values.get('link')!, level, expr.l, [ityStr]).iexpr;
-    let titlesListIr = emptyStrList;
-    for (let i = expr.headers.length - 1; i >= 0; i--) {
-      const h = expr.headers[i];
-      const hStrIr: IExpr = {
-        tag: 'iascribe',
-        expr: { tag: 'ilit', lit: { tag: 'str', val: h.name }, ty: tySingStr(colKeyLit(h.name)), loc: h.l },
-        targetTy: ityStr,
-        loc: h.l,
-      };
-      titlesListIr = {
-        tag: 'iapp',
-        fn: linkStrFn,
-        fnParamTys: [ityStr, strListTy],
-        fnRetTy: strListTy,
-        args: [hStrIr, titlesListIr],
-        loc: h.l,
-      };
-    }
+    const titleElemIrs: IExpr[] = expr.headers.map((h) => ({
+      tag: 'iascribe',
+      expr: { tag: 'ilit', lit: { tag: 'str', val: h.name }, ty: tySingStr(colKeyLit(h.name)), loc: h.l },
+      targetTy: ityStr,
+      loc: h.l,
+    }));
+    const titlesListIr = buildStaticListLiteralIr(st, listsMod, ityStr, titleElemIrs, level, expr.l).iexpr;
 
     const sanColCtorRef = dsMod.values.get('sanitize-col')!;
     const defaultStrSanRef = dsMod.values.get('string-sanitizer')!;
@@ -4001,11 +3990,9 @@ export function inferExpr(st: InferContext,
     const hasInferContentField =
       dSrc.tag === 'record' && dSrc.fields.some((f) => f.name === 'infer-content');
     const inferContentAuto = hasLiteralInferContentTrue(srcAst) || hasInferContentField;
-    const emptyOptList = inferGlobalRefExpr(st, listsMod.values.get('empty')!, level, expr.l, [loaderOptAnyTy]).iexpr;
-    const linkOptFn = inferGlobalRefExpr(st, listsMod.values.get('link')!, level, expr.l, [loaderOptAnyTy]).iexpr;
 
     const colBuildInfos: { colName: string; colTy: ITy; sanIr: IExpr; loc: Loc }[] = [];
-    let optsListIr = emptyOptList;
+    const optItemIrs: IExpr[] = [];
 
     const resolveAutoSanIr = (targetTy: ITy, loc: Loc): IExpr | undefined => {
       const dt = deref(targetTy);
@@ -4078,14 +4065,7 @@ export function inferExpr(st: InferContext,
           args: [hStrIr, sanAsTop],
           loc: explicitSan.loc,
         };
-        optsListIr = {
-          tag: 'iapp',
-          fn: linkOptFn,
-          fnParamTys: [loaderOptAnyTy, loaderOptListTy],
-          fnRetTy: loaderOptListTy,
-          args: [optItemIr, optsListIr],
-          loc: explicitSan.loc,
-        };
+        optItemIrs.push(optItemIr);
       } else if (inferContentAuto && A.isABlank(h.ann)) {
         const idSanArgs = idSanRef.kind === 'def' && idSanRef.scheme.binders.length > 0 ? [ityTop] : undefined;
         const { iexpr: defIdSanIr } = inferGlobalRefExpr(st, idSanRef, level, h.l, idSanArgs);
@@ -4129,6 +4109,7 @@ export function inferExpr(st: InferContext,
       }
     }
 
+    const optsListIr = buildStaticListLiteralIr(st, listsMod, loaderOptAnyTy, optItemIrs, level, expr.l).iexpr;
     const cellRowListTy = makeAdtITy(st, listAdtId, [cellAnyTy]);
     const contentsTy = makeAdtITy(st, listAdtId, [cellRowListTy]);
     const loadedHeadersElem = ityTuple([ityStr, ityArrow([cellAnyTy, ityStr, ityNum], ityTop)]);
@@ -4169,13 +4150,10 @@ export function inferExpr(st: InferContext,
     };
 
     const bvarContents: IExpr = { tag: 'ibvar', idx: 0, ty: contentsTy, loc: expr.l };
-    let accTblIr: IExpr | undefined = undefined;
-    let accEntries: ISchemaEntry[] = [];
-
-    for (let k = 0; k < colBuildInfos.length; k++) {
-      const info = colBuildInfos[k];
+    const colItems = colBuildInfos.map((info, k) => {
+      const entry: ISchemaEntry = { key: iklit(info.colName), ty: info.colTy };
       const oneColTy = ityTable({
-        entries: [{ key: iklit(info.colName), ty: info.colTy }],
+        entries: [entry],
         tail: { tag: 'closed' },
         ordered: true,
       });
@@ -4195,35 +4173,18 @@ export function inferExpr(st: InferContext,
         resTy: oneColTy,
         loc: info.loc,
       };
-      if (accTblIr === undefined) {
-        accTblIr = oneColIr;
-        accEntries = [{ key: iklit(info.colName), ty: info.colTy }];
-      } else {
-        const prevTy = ityTable({ entries: accEntries, tail: { tag: 'closed' }, ordered: true });
-        accEntries = [...accEntries, { key: iklit(info.colName), ty: info.colTy }];
-        const nextTy = ityTable({ entries: accEntries, tail: { tag: 'closed' }, ordered: true });
-        accTblIr = {
-          tag: 'itable_hconcat',
-          t1: accTblIr,
-          t1Ty: prevTy,
-          t2: oneColIr,
-          t2Ty: oneColTy,
-          resTy: nextTy,
-          loc: info.loc,
-        };
-      }
-    }
-
-    const finalTblTy = ityTable({ entries: accEntries, tail: { tag: 'closed' }, ordered: true });
+      return { entry, oneColIr, oneColTy, loc: info.loc };
+    });
+    const mergedCols = buildBalancedClosedTableHConcat(colItems);
     return {
       iexpr: {
         tag: 'ilet',
         ty: contentsTy,
         val: contentsExtractIr,
-        body: accTblIr!,
+        body: mergedCols.ir,
         loc: expr.l,
       },
-      ty: finalTblTy,
+      ty: mergedCols.ty,
     };
   }
   if (A.isSCases(expr) || A.isSCasesElse(expr)) {
@@ -4565,43 +4526,7 @@ export function inferExpr(st: InferContext,
         elemTy = elemExpected;
       }
       const finalElemTy = elemTy!;
-      const listTy = makeAdtITy(st, listAdtId, [finalElemTy]);
-      const litHelperRef = listsMod.values.get('_raw-array-to-list-lit');
-      if (valIrs.length > 32 && litHelperRef !== undefined) {
-        const { iexpr: helperFnIr } = inferGlobalRefExpr(st, litHelperRef, level, expr.l, [finalElemTy]);
-        const rawArrTy = ityRawArray(finalElemTy);
-        const rawArrIr: IExpr = {
-          tag: 'iraw_array_lit',
-          elemTy: finalElemTy,
-          elems: valIrs,
-          loc: expr.l,
-        };
-        return {
-          iexpr: {
-            tag: 'iapp',
-            fn: helperFnIr,
-            fnParamTys: [rawArrTy],
-            fnRetTy: listTy,
-            args: [rawArrIr],
-            loc: expr.l,
-          },
-          ty: listTy,
-        };
-      }
-      const { iexpr: emptyIr } = inferGlobalRefExpr(st, emptyRef, level, expr.l, [finalElemTy]);
-      const { iexpr: linkFnIr } = inferGlobalRefExpr(st, linkRef, level, expr.l, [finalElemTy]);
-      let accIr = emptyIr;
-      for (let i = valIrs.length - 1; i >= 0; i--) {
-        accIr = {
-          tag: 'iapp',
-          fn: linkFnIr,
-          fnParamTys: [finalElemTy, listTy],
-          fnRetTy: listTy,
-          args: [valIrs[i], accIr],
-          loc: expr.l,
-        };
-      }
-      return { iexpr: accIr, ty: listTy };
+      return buildStaticListLiteralIr(st, listsMod, finalElemTy, valIrs, level, expr.l);
     }
 
     if (ctorSpec?.kind === 'raw-row') {
@@ -4719,14 +4644,12 @@ export function inferExpr(st: InferContext,
               loc: pairs[i].loc,
             });
           }
-          let accIr: IExpr | undefined = undefined;
-          let builtEntries: ISchemaEntry[] = [];
-          for (let i = 0; i < m; i++) {
-            const ic = inferredCols[i];
+          const colItems = inferredCols.map((ic, i) => {
             const bCol: IExpr = { tag: 'ibvar', idx: totalLets - 1 - 2 * i, ty: ic.colTy, loc: pairs[i].colAst.l };
             const bLst: IExpr = { tag: 'ibvar', idx: totalLets - 2 - 2 * i, ty: ic.lstTy, loc: pairs[i].lstAst.l };
+            const entry: ISchemaEntry = { key: ic.ck, ty: ic.valTy };
             const oneColTy = ityTable({
-              entries: [{ key: ic.ck, ty: ic.valTy }],
+              entries: [entry],
               tail: { tag: 'closed' },
               ordered: true,
             });
@@ -4744,25 +4667,9 @@ export function inferExpr(st: InferContext,
               resTy: oneColTy,
               loc: ic.loc,
             };
-            if (accIr === undefined) {
-              accIr = oneColIr;
-              builtEntries = [{ key: ic.ck, ty: ic.valTy }];
-            } else {
-              const prevTy = ityTable({ entries: builtEntries, tail: { tag: 'closed' }, ordered: true });
-              builtEntries = [...builtEntries, { key: ic.ck, ty: ic.valTy }];
-              const nextTy = ityTable({ entries: builtEntries, tail: { tag: 'closed' }, ordered: true });
-              accIr = {
-                tag: 'itable_hconcat',
-                t1: accIr,
-                t1Ty: prevTy,
-                t2: oneColIr,
-                t2Ty: oneColTy,
-                resTy: nextTy,
-                loc: ic.loc,
-              };
-            }
-          }
-          let outIr: IExpr = accIr!;
+            return { entry, oneColIr, oneColTy, loc: ic.loc };
+          });
+          let outIr: IExpr = buildBalancedClosedTableHConcat(colItems).ir;
           for (let i = m - 1; i >= 0; i--) {
             const ic = inferredCols[i];
             outIr = {
@@ -5155,7 +5062,11 @@ export function inferExpr(st: InferContext,
     };
     for (const b of expr.binds) {
       if (A.isSNewtypeBind(b)) {
-        throw new StaticCompileError('well-formed', 'newtype is not supported in Phase 3', b.l);
+        throw new StaticCompileError(
+          'unsupported-newtype',
+          "'newtype' is not supported in Static Pyret; use a 'data' definition instead",
+          b.l
+        );
       }
       const pKinds = inferTypeParamKinds(b.params, [b.ann]);
       const { nextScope: aliasScope, binders: rawBinders } = withPolyTypeParams(st, b.params, nextScope, pKinds);
@@ -5504,27 +5415,37 @@ export function inferExpr(st: InferContext,
     if (op === 'op^') {
       return inferExpr(st, new A.SApp(expr.l, expr.right, [expr.left]), ctx, scope, level, expectedTy);
     }
-    if (op === 'opand') {
-      const { iexpr: lIr, ty: lTy } = inferExpr(st, expr.left, ctx, scope, level, ityBool);
-      withDiagContext(st, "in 'and' left operand", () => constrainSub(st, lTy, ityBool, expr.left.l));
-      const { iexpr: rIr, ty: rTy } = inferExpr(st, expr.right, ctx, scope, level, ityBool);
-      withDiagContext(st, "in 'and' right operand", () => constrainSub(st, rTy, ityBool, expr.right.l));
-      const falseLit: IExpr = { tag: 'ilit', lit: { tag: 'bool', val: false }, ty: tyBool, loc: expr.l };
-      return {
-        iexpr: { tag: 'iif', cond: lIr, thenBranch: rIr, elseBranch: falseLit, joinTy: ityBool, loc: expr.l },
-        ty: ityBool,
-      };
-    }
-    if (op === 'opor') {
-      const { iexpr: lIr, ty: lTy } = inferExpr(st, expr.left, ctx, scope, level, ityBool);
-      withDiagContext(st, "in 'or' left operand", () => constrainSub(st, lTy, ityBool, expr.left.l));
-      const { iexpr: rIr, ty: rTy } = inferExpr(st, expr.right, ctx, scope, level, ityBool);
-      withDiagContext(st, "in 'or' right operand", () => constrainSub(st, rTy, ityBool, expr.right.l));
-      const trueLit: IExpr = { tag: 'ilit', lit: { tag: 'bool', val: true }, ty: tyBool, loc: expr.l };
-      return {
-        iexpr: { tag: 'iif', cond: lIr, thenBranch: trueLit, elseBranch: rIr, joinTy: ityBool, loc: expr.l },
-        ty: ityBool,
-      };
+    if (op === 'opand' || op === 'opor') {
+      const chainNodes: A.SOp[] = [];
+      let curLeft: A.Expr = expr;
+      while (A.isSOp(curLeft) && curLeft.op === op) {
+        checkNoMixedBinops(curLeft.l, curLeft.opL, op, curLeft.right);
+        chainNodes.push(curLeft);
+        curLeft = curLeft.left;
+      }
+      checkNoMixedBinops(chainNodes[chainNodes.length - 1].l, chainNodes[chainNodes.length - 1].opL, op, curLeft);
+      const shortLogical = op === 'opand' ? 'and' : 'or';
+      const { iexpr: firstIr, ty: firstTy } = inferExpr(st, curLeft, ctx, scope, level, ityBool);
+      withDiagContext(st, `in '${shortLogical}' left operand`, () => constrainSub(st, firstTy, ityBool, curLeft.l));
+      const operandIrs: { ir: IExpr; loc: Loc }[] = [{ ir: firstIr, loc: curLeft.l }];
+      for (let i = chainNodes.length - 1; i >= 0; i--) {
+        const cn = chainNodes[i];
+        const { iexpr: rIr, ty: rTy } = inferExpr(st, cn.right, ctx, scope, level, ityBool);
+        withDiagContext(st, `in '${shortLogical}' right operand`, () => constrainSub(st, rTy, ityBool, cn.right.l));
+        operandIrs.push({ ir: rIr, loc: cn.l });
+      }
+      let accIr = operandIrs[operandIrs.length - 1].ir;
+      for (let i = operandIrs.length - 2; i >= 0; i--) {
+        const stepLoc = operandIrs[i + 1].loc;
+        if (op === 'opand') {
+          const falseLit: IExpr = { tag: 'ilit', lit: { tag: 'bool', val: false }, ty: tyBool, loc: stepLoc };
+          accIr = { tag: 'iif', cond: operandIrs[i].ir, thenBranch: accIr, elseBranch: falseLit, joinTy: ityBool, loc: stepLoc };
+        } else {
+          const trueLit: IExpr = { tag: 'ilit', lit: { tag: 'bool', val: true }, ty: tyBool, loc: stepLoc };
+          accIr = { tag: 'iif', cond: operandIrs[i].ir, thenBranch: trueLit, elseBranch: accIr, joinTy: ityBool, loc: stepLoc };
+        }
+      }
+      return { iexpr: accIr, ty: ityBool };
     }
     if (op === 'op==' || op === 'op<>') {
       const negate = op === 'op<>';
@@ -5653,27 +5574,38 @@ export function inferExpr(st: InferContext,
 
     if (op === 'op+' || op === 'op-' || op === 'op*' || op === 'op/') {
       const shortArith = op.substring(2);
-      const { iexpr: lIr, ty: lTy } = inferExpr(st, expr.left, ctx, scope, level, ityNum);
-      withDiagContext(st, `in '${shortArith}' left operand`, () => constrainSub(st, lTy, ityNum, expr.left.l));
-      const { iexpr: rIr, ty: rTy } = inferExpr(st, expr.right, ctx, scope, level, ityNum);
-      withDiagContext(st, `in '${shortArith}' right operand`, () => constrainSub(st, rTy, ityNum, expr.right.l));
       const primMap: Record<string, PrimName> = {
         'op+': 'num-add',
         'op-': 'num-sub',
         'op*': 'num-mul',
         'op/': 'num-div',
       };
-      return {
-        iexpr: {
+      const prim = primMap[op];
+      const chainNodes: A.SOp[] = [];
+      let curLeft: A.Expr = expr;
+      while (A.isSOp(curLeft) && curLeft.op === op) {
+        checkNoMixedBinops(curLeft.l, curLeft.opL, op, curLeft.right);
+        chainNodes.push(curLeft);
+        curLeft = curLeft.left;
+      }
+      checkNoMixedBinops(chainNodes[chainNodes.length - 1].l, chainNodes[chainNodes.length - 1].opL, op, curLeft);
+      const { iexpr: firstIr, ty: firstTy } = inferExpr(st, curLeft, ctx, scope, level, ityNum);
+      withDiagContext(st, `in '${shortArith}' left operand`, () => constrainSub(st, firstTy, ityNum, curLeft.l));
+      let accIr = firstIr;
+      for (let i = chainNodes.length - 1; i >= 0; i--) {
+        const cn = chainNodes[i];
+        const { iexpr: rIr, ty: rTy } = inferExpr(st, cn.right, ctx, scope, level, ityNum);
+        withDiagContext(st, `in '${shortArith}' right operand`, () => constrainSub(st, rTy, ityNum, cn.right.l));
+        accIr = {
           tag: 'iprim',
-          prim: primMap[op],
+          prim,
           paramTys: [tyNum, tyNum],
           retTy: tyNum,
-          args: [lIr, rIr],
-          loc: expr.l,
-        },
-        ty: ityNum,
-      };
+          args: [accIr, rIr],
+          loc: cn.l,
+        };
+      }
+      return { iexpr: accIr, ty: ityNum };
     }
     if (op === 'op<' || op === 'op<=' || op === 'op>' || op === 'op>=') {
       const shortCmp = op.substring(2) as '<' | '<=' | '>' | '>=';
@@ -5834,6 +5766,14 @@ export function inferExpr(st: InferContext,
       }
     }
     return finishAppOnInferredFn(st, expr.l, fnIr, fnTy, expr.args, ctx, scope, level, expectedTy, directCalleeName);
+  }
+
+  if (A.isSNewtype(expr)) {
+    throw new StaticCompileError(
+      'unsupported-newtype',
+      "'newtype' is not supported in Static Pyret; use a 'data' definition instead",
+      expr.l
+    );
   }
 
   throw new StaticCompileError('well-formed', `Unsupported construct '${expr.$name}' in Static Pyret Phase 3`, (expr as any).l ?? dummyLoc);

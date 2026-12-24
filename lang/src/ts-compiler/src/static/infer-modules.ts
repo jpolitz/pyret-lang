@@ -31,7 +31,7 @@ import {
   throwShadowDiagnostic,
   unwrapParens,
 } from './infer-prepass';
-import { ensureListAdtId, ensureOptionAdtId, inferGlobalRefExpr } from './infer-tables';
+import { buildStaticListLiteralIr, ensureListAdtId, ensureOptionAdtId, inferGlobalRefExpr } from './infer-tables';
 import {
   EMPTY_ZONK_STACKS,
   GlobalValRef,
@@ -256,12 +256,12 @@ export function resolverOptsForCurrentModule(st: InferContext): ModuleResolverOp
     compiledReadOnlyDirs: st.opts?.compiledReadOnlyDirs,
     urlFileMode: st.opts?.urlFileMode ?? 'local-if-present',
     modules: st.opts?.modules,
-    resources: st.opts?.resources ?? st.opts?.csvResources,
     moduleAliases: st.opts?.moduleAliases,
-    onResolvedLocalPath: st.opts?.onResolvedLocalPath,
+    resources: st.opts?.resources ?? st.opts?.csvResources,
     jsModules: st.opts?.jsModules,
     jsSources: st.opts?.jsSources,
     hermeticModules: st.opts?.hermeticModules,
+    onResolvedLocalPath: st.opts?.onResolvedLocalPath,
     onResolvedRemoteUrl: st.opts?.onResolvedRemoteUrl,
   };
 }
@@ -656,25 +656,13 @@ export function processResourceCsvImport(st: InferContext,
   const loadFnTy = ityArrow([strListTy, loaderOptListTy], loadedTupleTy);
   const loaderRecTy = ityRecord([{ name: 'load', ty: loadFnTy }]);
 
-  let rawHeadersListIr = inferGlobalRefExpr(st, emptyRef, 0, loc, [ityStr]).iexpr;
-  const linkStrFn = inferGlobalRefExpr(st, linkRef, 0, loc, [ityStr]).iexpr;
-  for (let i = loaded.headers.length - 1; i >= 0; i--) {
-    const hVal = loaded.headers[i];
-    const hIr: IExpr = {
-      tag: 'iascribe',
-      expr: { tag: 'ilit', lit: { tag: 'str', val: hVal }, ty: tySingStr(colKeyLit(hVal)), loc },
-      targetTy: ityStr,
-      loc,
-    };
-    rawHeadersListIr = {
-      tag: 'iapp',
-      fn: linkStrFn,
-      fnParamTys: [ityStr, strListTy],
-      fnRetTy: strListTy,
-      args: [hIr, rawHeadersListIr],
-      loc,
-    };
-  }
+  const rawHeaderElemIrs: IExpr[] = loaded.headers.map((hVal) => ({
+    tag: 'iascribe',
+    expr: { tag: 'ilit', lit: { tag: 'str', val: hVal }, ty: tySingStr(colKeyLit(hVal)), loc },
+    targetTy: ityStr,
+    loc,
+  }));
+  const rawHeadersListIr = buildStaticListLiteralIr(st, listsMod, ityStr, rawHeaderElemIrs, 0, loc).iexpr;
 
   const someStrListFn = inferGlobalRefExpr(st, someStrListRef, 0, loc, [strListTy]).iexpr;
   const optHeadersIr: IExpr = {
@@ -686,11 +674,6 @@ export function processResourceCsvImport(st: InferContext,
     loc,
   };
 
-  const linkCellFn = inferGlobalRefExpr(st, linkRef, 0, loc, [cellAnyTy]).iexpr;
-  const emptyCellRowIr = inferGlobalRefExpr(st, emptyRef, 0, loc, [cellAnyTy]).iexpr;
-  const linkRowListFn = inferGlobalRefExpr(st, linkRef, 0, loc, [cellRowListTy]).iexpr;
-  let contentsListIr = inferGlobalRefExpr(st, emptyRef, 0, loc, [cellRowListTy]).iexpr;
-
   const cEmptyIr = inferGlobalRefExpr(st, cEmptyRef, 0, loc, [ityTop]).iexpr;
   const cStrFn = inferGlobalRefExpr(st, cStrRef, 0, loc, [ityTop]).iexpr;
   const cNumFn = inferGlobalRefExpr(st, cNumRef, 0, loc, [ityTop]).iexpr;
@@ -700,8 +683,8 @@ export function processResourceCsvImport(st: InferContext,
   for (let r = 0; r < loaded.rawDataRows.length; r++) {
     const rawRow = loaded.rawDataRows[r];
     const typedRow = loaded.typedRows[r];
-    let rowCellList = emptyCellRowIr;
-    for (let c = rawRow.length - 1; c >= 0; c--) {
+    const rowCellIrs: IExpr[] = [];
+    for (let c = 0; c < rawRow.length; c++) {
       const rawStr = rawRow[c] ?? '';
       const tc = typedRow[c];
       let cellIr: IExpr;
@@ -745,41 +728,11 @@ export function processResourceCsvImport(st: InferContext,
           };
         }
       }
-      rowCellList = {
-        tag: 'iapp',
-        fn: linkCellFn,
-        fnParamTys: [cellAnyTy, cellRowListTy],
-        fnRetTy: cellRowListTy,
-        args: [cellIr, rowCellList],
-        loc,
-      };
+      rowCellIrs.push(cellIr);
     }
-    rowCellLists.push(rowCellList);
+    rowCellLists.push(buildStaticListLiteralIr(st, listsMod, cellAnyTy, rowCellIrs, 0, loc).iexpr);
   }
-  const litHelperRef = listsMod.values.get('_raw-array-to-list-lit');
-  if (rowCellLists.length > 32 && litHelperRef !== undefined) {
-    const helperFnIr = inferGlobalRefExpr(st, litHelperRef, 0, loc, [cellRowListTy]).iexpr;
-    const rawArrTy = ityRawArray(cellRowListTy);
-    contentsListIr = {
-      tag: 'iapp',
-      fn: helperFnIr,
-      fnParamTys: [rawArrTy],
-      fnRetTy: contentsTy,
-      args: [{ tag: 'iraw_array_lit', elemTy: cellRowListTy, elems: rowCellLists, loc }],
-      loc,
-    };
-  } else {
-    for (let r = rowCellLists.length - 1; r >= 0; r--) {
-      contentsListIr = {
-        tag: 'iapp',
-        fn: linkRowListFn,
-        fnParamTys: [cellRowListTy, contentsTy],
-        fnRetTy: contentsTy,
-        args: [rowCellLists[r], contentsListIr],
-        loc,
-      };
-    }
-  }
+  const contentsListIr = buildStaticListLiteralIr(st, listsMod, cellRowListTy, rowCellLists, 0, loc).iexpr;
 
   const emptyLoadedHeadersIr = inferGlobalRefExpr(st, emptyRef, 0, loc, [loadedHeadersElem]).iexpr;
   const loaderBodyTuple: IExpr = {

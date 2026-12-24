@@ -138,6 +138,23 @@ async function runDiagnosticAndNegativeTests() {
     assert.match(caught.message, expectedPattern, `[${name}] diagnostic mismatch: ${caught.message}`);
   }
 
+  for (const ntProg of [
+    'use static prelude\nnewtype Meter as MeterT\n1',
+    'use static prelude\nfun f():\n  block:\n    newtype Meter as MeterT\n    1\n  end\nend\nf()',
+    'use static prelude\ntype-let newtype Meter as MeterT:\n  1\nend',
+  ]) {
+    let ntErr = null;
+    try {
+      SP.compileStatic(ntProg);
+    } catch (e) {
+      ntErr = e;
+    }
+    assert.notEqual(ntErr, null);
+    assert.equal(ntErr.code, 'unsupported-newtype');
+    assert.match(ntErr.message, /'newtype' is not supported in Static Pyret; use a 'data' definition instead/);
+    assert.doesNotMatch(ntErr.message, /Phase 3/);
+  }
+
   const allowedShadow = SP.compileStatic('use static prelude\nscore = 10\nscore = 20\nscore', {
     uri: 'allow-shadow.arr',
     allowShadow: true,

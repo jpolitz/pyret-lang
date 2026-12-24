@@ -43,6 +43,7 @@ import {
   ityBool,
   ityBot,
   ityNum,
+  ityRawArray,
   ityRecord,
   ityRef,
   ityRow,
@@ -2368,4 +2369,97 @@ export function inferTableMethodAccess(st: InferContext,
   }
 
   throw new StaticTypeError(`Table has no method '${field}'`, loc, 'unknown-method');
+}
+
+export function buildStaticListLiteralIr(
+  st: InferContext,
+  listsMod: ModuleExports,
+  elemTy: ITy,
+  elemIrs: readonly IExpr[],
+  level: number,
+  loc: Loc
+): { readonly iexpr: IExpr; readonly ty: ITy } {
+  const listAdtId = listsMod.adts.get('List')!;
+  const emptyRef = listsMod.values.get('empty')!;
+  const linkRef = listsMod.values.get('link')!;
+  const listTy = makeAdtITy(st, listAdtId, [elemTy]);
+  if (elemIrs.length === 0) {
+    return inferGlobalRefExpr(st, emptyRef, level, loc, [elemTy]);
+  }
+  const litHelperRef = listsMod.values.get('_raw-array-to-list-lit');
+  if (elemIrs.length > 32 && litHelperRef !== undefined) {
+    const { iexpr: helperFnIr } = inferGlobalRefExpr(st, litHelperRef, level, loc, [elemTy]);
+    const rawArrTy = ityRawArray(elemTy);
+    const rawArrIr: IExpr = {
+      tag: 'iraw_array_lit',
+      elemTy,
+      elems: [...elemIrs],
+      loc,
+    };
+    return {
+      iexpr: {
+        tag: 'iapp',
+        fn: helperFnIr,
+        fnParamTys: [rawArrTy],
+        fnRetTy: listTy,
+        args: [rawArrIr],
+        loc,
+      },
+      ty: listTy,
+    };
+  }
+  const { iexpr: emptyIr } = inferGlobalRefExpr(st, emptyRef, level, loc, [elemTy]);
+  const { iexpr: linkFnIr } = inferGlobalRefExpr(st, linkRef, level, loc, [elemTy]);
+  let accIr = emptyIr;
+  for (let i = elemIrs.length - 1; i >= 0; i--) {
+    accIr = {
+      tag: 'iapp',
+      fn: linkFnIr,
+      fnParamTys: [elemTy, listTy],
+      fnRetTy: listTy,
+      args: [elemIrs[i], accIr],
+      loc,
+    };
+  }
+  return { iexpr: accIr, ty: listTy };
+}
+
+export interface ClosedTableColBuildItem {
+  readonly entry: ISchemaEntry;
+  readonly oneColIr: IExpr;
+  readonly oneColTy: ITy;
+  readonly loc: Loc;
+}
+
+export function buildBalancedClosedTableHConcat(
+  cols: readonly ClosedTableColBuildItem[]
+): { readonly ir: IExpr; readonly ty: ITy; readonly entries: ISchemaEntry[] } {
+  const buildRange = (
+    lo: number,
+    hi: number
+  ): { readonly ir: IExpr; readonly ty: ITy; readonly entries: ISchemaEntry[] } => {
+    if (hi - lo === 1) {
+      const c = cols[lo];
+      return { ir: c.oneColIr, ty: c.oneColTy, entries: [c.entry] };
+    }
+    const mid = (lo + hi) >> 1;
+    const left = buildRange(lo, mid);
+    const right = buildRange(mid, hi);
+    const entries = [...left.entries, ...right.entries];
+    const resTy = ityTable({ entries, tail: { tag: 'closed' }, ordered: true });
+    return {
+      ir: {
+        tag: 'itable_hconcat',
+        t1: left.ir,
+        t1Ty: left.ty,
+        t2: right.ir,
+        t2Ty: right.ty,
+        resTy,
+        loc: cols[mid].loc,
+      },
+      ty: resTy,
+      entries,
+    };
+  };
+  return buildRange(0, cols.length);
 }

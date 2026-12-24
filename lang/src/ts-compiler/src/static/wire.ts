@@ -293,16 +293,60 @@ export function encodeExpr(e: Expr): string {
     }
     case 'app':
       return `(app ${encodeExpr(e.fn)} (${e.args.map(encodeExpr).join(' ')}))`;
-    case 'prim':
+    case 'prim': {
+      if (e.args.length === 2 && e.args[0].tag === 'prim') {
+        const frames: Extract<Expr, { tag: 'prim' }>[] = [];
+        let cur: Expr = e;
+        while (cur.tag === 'prim' && cur.args.length === 2) {
+          frames.push(cur);
+          cur = cur.args[0];
+        }
+        let acc = encodeExpr(cur);
+        for (let i = frames.length - 1; i >= 0; i--) {
+          const f = frames[i];
+          acc = `(prim ${f.prim} (${acc} ${encodeExpr(f.args[1])}))`;
+        }
+        return acc;
+      }
       return `(prim ${e.prim} (${e.args.map(encodeExpr).join(' ')}))`;
+    }
     case 'eq-step':
       return `(eq-step ${e.eqStepAdtId} ${e.eqResAdtId} ${e.eqModeAdtId} (${e.args.map(encodeExpr).join(' ')}))`;
-    case 'let':
-      return `(let ${encodeTy(e.ty)} ${encodeExpr(e.val)} ${encodeExpr(e.body)})`;
-    case 'if':
-      return `(if ${encodeExpr(e.cond)} ${encodeExpr(e.thenBranch)} ${encodeExpr(e.elseBranch)})`;
-    case 'seq':
-      return `(seq ${encodeExpr(e.first)} ${encodeExpr(e.second)})`;
+    case 'let': {
+      const prefixes: string[] = [];
+      let cur: Expr = e;
+      while (cur.tag === 'let') {
+        prefixes.push(`(let ${encodeTy(cur.ty)} ${encodeExpr(cur.val)} `);
+        cur = cur.body;
+      }
+      return prefixes.join('') + encodeExpr(cur) + ')'.repeat(prefixes.length);
+    }
+    case 'if': {
+      const prefixes: string[] = [];
+      const suffixes: string[] = [];
+      let cur: Expr = e;
+      while (cur.tag === 'if') {
+        if (cur.thenBranch.tag === 'if' && cur.elseBranch.tag !== 'if') {
+          prefixes.push(`(if ${encodeExpr(cur.cond)} `);
+          suffixes.push(` ${encodeExpr(cur.elseBranch)})`);
+          cur = cur.thenBranch;
+        } else {
+          prefixes.push(`(if ${encodeExpr(cur.cond)} ${encodeExpr(cur.thenBranch)} `);
+          suffixes.push(')');
+          cur = cur.elseBranch;
+        }
+      }
+      return prefixes.join('') + encodeExpr(cur) + suffixes.reverse().join('');
+    }
+    case 'seq': {
+      const prefixes: string[] = [];
+      let cur: Expr = e;
+      while (cur.tag === 'seq') {
+        prefixes.push(`(seq ${encodeExpr(cur.first)} `);
+        cur = cur.second;
+      }
+      return prefixes.join('') + encodeExpr(cur) + ')'.repeat(prefixes.length);
+    }
     case 'sub':
       return `(sub ${encodeExpr(e.expr)} ${encodeTy(e.ty)})`;
     case 'try-catch':

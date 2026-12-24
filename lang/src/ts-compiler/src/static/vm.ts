@@ -1081,15 +1081,46 @@ export function compileVmModuleUnit(
         return;
       }
       case 'if': {
-        emitExpr(e.cond, code, false);
-        const jmpFalse: VmInstr = { op: 'jmp_false', target: 0 };
-        code.push(jmpFalse);
-        emitExpr(e.thenBranch, code, inTailPos);
-        const jmpEnd: VmInstr = { op: 'jmp', target: 0 };
-        code.push(jmpEnd);
-        jmpFalse.target = code.length;
-        emitExpr(e.elseBranch, code, inTailPos);
-        jmpEnd.target = code.length;
+        const endJmps: { op: 'jmp'; target: number }[] = [];
+        const deferredElses: { jmpFalse: { op: 'jmp_false'; target: number }; elseExpr: Expr }[] = [];
+        let cur: Expr = e;
+        while (cur.tag === 'if') {
+          emitExpr(cur.cond, code, false);
+          const jmpFalse: { op: 'jmp_false'; target: number } = { op: 'jmp_false', target: 0 };
+          code.push(jmpFalse);
+          const uThen = unwrapErased(cur.thenBranch);
+          const uElse = unwrapErased(cur.elseBranch);
+          if (uThen.tag === 'if' && uElse.tag !== 'if') {
+            deferredElses.push({ jmpFalse, elseExpr: uElse });
+            cur = uThen;
+          } else {
+            emitExpr(cur.thenBranch, code, inTailPos);
+            const jmpEnd: { op: 'jmp'; target: number } = { op: 'jmp', target: 0 };
+            code.push(jmpEnd);
+            endJmps.push(jmpEnd);
+            jmpFalse.target = code.length;
+            cur = uElse;
+          }
+        }
+        emitExpr(cur, code, inTailPos);
+        if (deferredElses.length > 0) {
+          const tailEndJmp: { op: 'jmp'; target: number } = { op: 'jmp', target: 0 };
+          code.push(tailEndJmp);
+          endJmps.push(tailEndJmp);
+          for (let i = deferredElses.length - 1; i >= 0; i--) {
+            const de = deferredElses[i];
+            de.jmpFalse.target = code.length;
+            emitExpr(de.elseExpr, code, inTailPos);
+            if (i > 0) {
+              const ej: { op: 'jmp'; target: number } = { op: 'jmp', target: 0 };
+              code.push(ej);
+              endJmps.push(ej);
+            }
+          }
+        }
+        for (const j of endJmps) {
+          j.target = code.length;
+        }
         return;
       }
       case 'tuple':
@@ -1351,10 +1382,26 @@ export function compileVmModuleUnit(
         }
         return;
       }
-      case 'prim':
+      case 'prim': {
+        if (e.args.length === 2 && e.args[0].tag === 'prim') {
+          const frames: Extract<Expr, { tag: 'prim' }>[] = [];
+          let cur: Expr = e;
+          while (cur.tag === 'prim' && cur.args.length === 2) {
+            frames.push(cur);
+            cur = cur.args[0];
+          }
+          emitExpr(cur, code, false);
+          for (let i = frames.length - 1; i >= 0; i--) {
+            const f = frames[i];
+            emitExpr(f.args[1], code, false);
+            code.push({ op: 'prim', prim: f.prim, arity: 2, locSpan: internLocSpan(f.loc) });
+          }
+          return;
+        }
         for (const a of e.args) emitExpr(a, code, false);
         code.push({ op: 'prim', prim: e.prim, arity: e.args.length, locSpan: internLocSpan(e.loc) });
         return;
+      }
       case 'eq-step':
         for (const a of e.args) emitExpr(a, code, false);
         code.push({

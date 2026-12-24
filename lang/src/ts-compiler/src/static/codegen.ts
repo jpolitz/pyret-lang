@@ -101,8 +101,15 @@ function isStmtTerminator(s: Stmt): boolean {
     case 'tail-call':
     case 'tail-self-call':
       return true;
-    case 'inline-if':
-      return isListTerminated(s.thenStmts) && isListTerminated(s.elseStmts);
+    case 'inline-if': {
+      let cur: Stmt = s;
+      while (cur.tag === 'inline-if') {
+        if (!isListTerminated(cur.thenStmts)) return false;
+        if (cur.elseStmts.length === 0) return false;
+        cur = cur.elseStmts[cur.elseStmts.length - 1];
+      }
+      return isStmtTerminator(cur);
+    }
     case 'inline-cases':
       return isListTerminated(s.defaultStmts) && s.cases.every((c) => isListTerminated(c.stmts));
     default:
@@ -970,12 +977,23 @@ function truncateAfterTerminator(stmts: readonly Stmt[]): Stmt[] {
   for (let i = 0; i < stmts.length; i++) {
     const s = stmts[i];
     if (s.tag === 'inline-if') {
-      const nextIf: Stmt = {
-        tag: 'inline-if',
-        cond: s.cond,
-        thenStmts: truncateAfterTerminator(s.thenStmts),
-        elseStmts: truncateAfterTerminator(s.elseStmts),
-      };
+      const chain: { cond: string; thenStmts: Stmt[] }[] = [];
+      let curIf: Extract<Stmt, { tag: 'inline-if' }> | null = s;
+      let tailElse: readonly Stmt[] = [];
+      while (curIf !== null) {
+        chain.push({ cond: curIf.cond, thenStmts: truncateAfterTerminator(curIf.thenStmts) });
+        if (curIf.elseStmts.length === 1 && curIf.elseStmts[0].tag === 'inline-if') {
+          curIf = curIf.elseStmts[0];
+        } else {
+          tailElse = truncateAfterTerminator(curIf.elseStmts);
+          curIf = null;
+        }
+      }
+      let accElse: Stmt[] = [...tailElse];
+      for (let k = chain.length - 1; k >= 0; k--) {
+        accElse = [{ tag: 'inline-if', cond: chain[k].cond, thenStmts: chain[k].thenStmts, elseStmts: accElse }];
+      }
+      const nextIf = accElse[0];
       out.push(nextIf);
       if (isStmtTerminator(nextIf)) break;
       continue;
@@ -1007,7 +1025,9 @@ function countStmtTreeInfo(stmts: readonly Stmt[]): {
   let tailCalls = 0;
   let hasTailSelfCall = false;
   let totalNodes = 0;
-  function walk(list: readonly Stmt[]): void {
+  const worklist: (readonly Stmt[])[] = [stmts];
+  while (worklist.length > 0) {
+    const list = worklist.pop()!;
     for (const s of list) {
       totalNodes++;
       switch (s.tag) {
@@ -1021,19 +1041,17 @@ function countStmtTreeInfo(stmts: readonly Stmt[]): {
           hasTailSelfCall = true;
           break;
         case 'inline-if':
-          walk(s.thenStmts);
-          walk(s.elseStmts);
+          worklist.push(s.elseStmts, s.thenStmts);
           break;
         case 'inline-cases':
-          for (const c of s.cases) walk(c.stmts);
-          walk(s.defaultStmts);
+          worklist.push(s.defaultStmts);
+          for (let ci = s.cases.length - 1; ci >= 0; ci--) worklist.push(s.cases[ci].stmts);
           break;
         default:
           break;
       }
     }
   }
-  walk(stmts);
   return { capturingCalls, tailCalls, hasTailSelfCall, totalNodes };
 }
 
@@ -1058,17 +1076,31 @@ function evalFewSuspendCost(stmts: readonly Stmt[]): {
       };
     }
     if (s.tag === 'inline-if') {
-      const t = evalFewSuspendCost(s.thenStmts);
-      if (!t.ok) return t;
-      const e = evalFewSuspendCost(s.elseStmts);
-      if (!e.ok) return e;
-      const branchCalls = Math.max(t.maxPathCalls, e.maxPathCalls);
-      if (branchCalls > 0 && i !== stmts.length - 1) {
+      let curIf: Extract<Stmt, { tag: 'inline-if' }> | null = s;
+      let chainNodes = 0;
+      let maxBranchCalls = 0;
+      while (curIf !== null) {
+        chainNodes++;
+        const t = evalFewSuspendCost(curIf.thenStmts);
+        if (!t.ok) return t;
+        chainNodes += t.emittedNodes;
+        if (t.maxPathCalls > maxBranchCalls) maxBranchCalls = t.maxPathCalls;
+        if (curIf.elseStmts.length === 1 && curIf.elseStmts[0].tag === 'inline-if') {
+          curIf = curIf.elseStmts[0];
+        } else {
+          const e = evalFewSuspendCost(curIf.elseStmts);
+          if (!e.ok) return e;
+          chainNodes += e.emittedNodes;
+          if (e.maxPathCalls > maxBranchCalls) maxBranchCalls = e.maxPathCalls;
+          curIf = null;
+        }
+      }
+      if (maxBranchCalls > 0 && i !== stmts.length - 1) {
         return { ok: false, maxPathCalls: 99, emittedNodes: 999 };
       }
-      emittedNodes += 1 + t.emittedNodes + e.emittedNodes;
-      if (branchCalls > 0) {
-        return { ok: true, maxPathCalls: branchCalls, emittedNodes };
+      emittedNodes += chainNodes;
+      if (maxBranchCalls > 0) {
+        return { ok: true, maxPathCalls: maxBranchCalls, emittedNodes };
       }
       continue;
     }
@@ -1126,12 +1158,23 @@ function canRenderHybridSync(stmts: readonly Stmt[], disableFewSuspend: boolean 
 function distributeShortTails(stmts: readonly Stmt[]): Stmt[] {
   const mapped: Stmt[] = stmts.map((s) => {
     if (s.tag === 'inline-if') {
-      return {
-        tag: 'inline-if',
-        cond: s.cond,
-        thenStmts: distributeShortTails(s.thenStmts),
-        elseStmts: distributeShortTails(s.elseStmts),
-      };
+      const chain: { cond: string; thenStmts: Stmt[] }[] = [];
+      let curIf: Extract<Stmt, { tag: 'inline-if' }> | null = s;
+      let tailElse: Stmt[] = [];
+      while (curIf !== null) {
+        chain.push({ cond: curIf.cond, thenStmts: distributeShortTails(curIf.thenStmts) });
+        if (curIf.elseStmts.length === 1 && curIf.elseStmts[0].tag === 'inline-if') {
+          curIf = curIf.elseStmts[0];
+        } else {
+          tailElse = distributeShortTails(curIf.elseStmts);
+          curIf = null;
+        }
+      }
+      let accElse = tailElse;
+      for (let k = chain.length - 1; k >= 0; k--) {
+        accElse = [{ tag: 'inline-if', cond: chain[k].cond, thenStmts: chain[k].thenStmts, elseStmts: accElse }];
+      }
+      return accElse[0];
     }
     if (s.tag === 'inline-cases') {
       return {
@@ -1308,13 +1351,22 @@ function optimizeFunctionStmts(
             });
           }
           break;
-        case 'inline-if':
-          forEachLocalUse(s.cond, (u) => {
-            useCounts[u]++;
-          });
-          countStmtList(s.thenStmts);
-          countStmtList(s.elseStmts);
+        case 'inline-if': {
+          let curIf: Extract<Stmt, { tag: 'inline-if' }> | null = s;
+          while (curIf !== null) {
+            forEachLocalUse(curIf.cond, (u) => {
+              useCounts[u]++;
+            });
+            countStmtList(curIf.thenStmts);
+            if (curIf.elseStmts.length === 1 && curIf.elseStmts[0].tag === 'inline-if') {
+              curIf = curIf.elseStmts[0];
+            } else {
+              countStmtList(curIf.elseStmts);
+              curIf = null;
+            }
+          }
           break;
+        }
         case 'inline-cases':
           forEachLocalUse(s.scrutVar, (u) => {
             useCounts[u]++;
@@ -1344,14 +1396,33 @@ function optimizeFunctionStmts(
     for (let i = stmts.length - 1; i >= 0; i--) {
       const s = stmts[i];
       if (s.tag === 'inline-if') {
-        const eRes = pruneDeadPureList(s.elseStmts);
-        const tRes = pruneDeadPureList(s.thenStmts);
-        if (tRes.changed || eRes.changed) {
-          changed = true;
-          rev.push({ tag: 'inline-if', cond: s.cond, thenStmts: tRes.list, elseStmts: eRes.list });
-        } else {
-          rev.push(s);
+        const chain: Extract<Stmt, { tag: 'inline-if' }>[] = [];
+        let curIf: Extract<Stmt, { tag: 'inline-if' }> | null = s;
+        let tailElseRaw: readonly Stmt[] = [];
+        while (curIf !== null) {
+          chain.push(curIf);
+          if (curIf.elseStmts.length === 1 && curIf.elseStmts[0].tag === 'inline-if') {
+            curIf = curIf.elseStmts[0];
+          } else {
+            tailElseRaw = curIf.elseStmts;
+            curIf = null;
+          }
         }
+        const tailRes = pruneDeadPureList(tailElseRaw);
+        let chainChanged = tailRes.changed;
+        let accElse: readonly Stmt[] = tailRes.list;
+        for (let k = chain.length - 1; k >= 0; k--) {
+          const arm = chain[k];
+          const tRes = pruneDeadPureList(arm.thenStmts);
+          if (tRes.changed || chainChanged) {
+            chainChanged = true;
+            accElse = [{ tag: 'inline-if', cond: arm.cond, thenStmts: tRes.list, elseStmts: accElse }];
+          } else {
+            accElse = [arm];
+          }
+        }
+        if (chainChanged) changed = true;
+        rev.push(accElse[0]);
         continue;
       }
       if (s.tag === 'inline-cases') {
@@ -1456,31 +1527,50 @@ function optimizeFunctionStmts(
       let cur: Stmt = stmts[idx];
 
       if (cur.tag === 'inline-if') {
-        const tList = inlineStmtList(cur.thenStmts);
-        const eList = inlineStmtList(cur.elseStmts);
-        if (
-          tList.length === 1 &&
-          eList.length === 1 &&
-          tList[0].tag === 'assign' &&
-          eList[0].tag === 'assign' &&
-          !tList[0].flatCallLoc &&
-          !eList[0].flatCallLoc &&
-          tList[0].lhs === eList[0].lhs &&
-          tList[0].rhs.length + eList[0].rhs.length + cur.cond.length <= 160
-        ) {
-          const tA = tList[0];
-          const eA = eList[0];
-          const lhsIdx = parseLocalIdx(tA.lhs);
-          if (lhsIdx >= 0) defCounts[lhsIdx]--;
-          cur = {
-            tag: 'assign',
-            lhs: tA.lhs,
-            rhs: `(${cur.cond} ? ${wrapInlineRhs(tA.rhs)} : ${wrapInlineRhs(eA.rhs)})`,
-            pure: Boolean(tA.pure && eA.pure),
-          };
-        } else {
-          cur = { tag: 'inline-if', cond: cur.cond, thenStmts: tList, elseStmts: eList };
+        const chain: { cond: string; thenStmts: Stmt[] }[] = [];
+        let curIf: Extract<Stmt, { tag: 'inline-if' }> | null = cur;
+        let tailElse: Stmt[] = [];
+        while (curIf !== null) {
+          chain.push({ cond: curIf.cond, thenStmts: inlineStmtList(curIf.thenStmts) });
+          if (curIf.elseStmts.length === 1 && curIf.elseStmts[0].tag === 'inline-if') {
+            curIf = curIf.elseStmts[0];
+          } else {
+            tailElse = inlineStmtList(curIf.elseStmts);
+            curIf = null;
+          }
         }
+        let accElse = tailElse;
+        for (let k = chain.length - 1; k >= 0; k--) {
+          const tList = chain[k].thenStmts;
+          const eList = accElse;
+          const armCond = chain[k].cond;
+          if (
+            tList.length === 1 &&
+            eList.length === 1 &&
+            tList[0].tag === 'assign' &&
+            eList[0].tag === 'assign' &&
+            !tList[0].flatCallLoc &&
+            !eList[0].flatCallLoc &&
+            tList[0].lhs === eList[0].lhs &&
+            tList[0].rhs.length + eList[0].rhs.length + armCond.length <= 160
+          ) {
+            const tA = tList[0];
+            const eA = eList[0];
+            const lhsIdx = parseLocalIdx(tA.lhs);
+            if (lhsIdx >= 0) defCounts[lhsIdx]--;
+            accElse = [
+              {
+                tag: 'assign',
+                lhs: tA.lhs,
+                rhs: `(${armCond} ? ${wrapInlineRhs(tA.rhs)} : ${wrapInlineRhs(eA.rhs)})`,
+                pure: Boolean(tA.pure && eA.pure),
+              },
+            ];
+          } else {
+            accElse = [{ tag: 'inline-if', cond: armCond, thenStmts: tList, elseStmts: eList }];
+          }
+        }
+        cur = accElse[0];
       } else if (cur.tag === 'inline-cases') {
         const nextCases = cur.cases.map((c) => ({ varIdx: c.varIdx, stmts: inlineStmtList(c.stmts) }));
         const nextDef = inlineStmtList(cur.defaultStmts);
@@ -2387,36 +2477,107 @@ function createCodegenContext(
           return lowerInto(cur, env, buf, inTailPos);
         }
         case 'if': {
-          const condAtom = lowerInto(e.cond, env, buf, false);
-          if (inTailPos) {
+          const resSlot = inTailPos ? '$NOTHING' : allocLocal();
+          const arms: { condAtom: string; thenStmts: Stmt[]; elsePrefixBuf: Stmt[] }[] = [];
+          let cur: Expr = e;
+          let condTargetBuf: Stmt[] = buf;
+          while (cur.tag === 'if') {
+            const condAtom = lowerInto(cur.cond, env, condTargetBuf, false);
+            const uThen = unwrapErased(cur.thenBranch);
+            const uElse = unwrapErased(cur.elseBranch);
+            if (uThen.tag === 'if' && uElse.tag !== 'if') {
+              const elseStmts: Stmt[] = [];
+              const elseAtom = lowerInto(cur.elseBranch, env, elseStmts, inTailPos);
+              if (!isListTerminated(elseStmts)) {
+                if (inTailPos) {
+                  elseStmts.push({ tag: 'ret', expr: elseAtom });
+                } else {
+                  elseStmts.push({ tag: 'assign', lhs: resSlot, rhs: elseAtom, pure: true });
+                }
+              }
+              const nextThenAsElseBuf: Stmt[] = [];
+              arms.push({ condAtom: `!${wrapInlineRhs(condAtom)}`, thenStmts: elseStmts, elsePrefixBuf: nextThenAsElseBuf });
+              condTargetBuf = nextThenAsElseBuf;
+              cur = uThen;
+              continue;
+            }
             const thenStmts: Stmt[] = [];
-            const thenAtom = lowerInto(e.thenBranch, env, thenStmts, true);
+            const thenAtom = lowerInto(cur.thenBranch, env, thenStmts, inTailPos);
             if (!isListTerminated(thenStmts)) {
-              thenStmts.push({ tag: 'ret', expr: thenAtom });
+              if (inTailPos) {
+                thenStmts.push({ tag: 'ret', expr: thenAtom });
+              } else {
+                thenStmts.push({ tag: 'assign', lhs: resSlot, rhs: thenAtom, pure: true });
+              }
             }
-            const elseStmts: Stmt[] = [];
-            const elseAtom = lowerInto(e.elseBranch, env, elseStmts, true);
-            if (!isListTerminated(elseStmts)) {
-              elseStmts.push({ tag: 'ret', expr: elseAtom });
+            const nextElseBuf: Stmt[] = [];
+            arms.push({ condAtom, thenStmts, elsePrefixBuf: nextElseBuf });
+            condTargetBuf = nextElseBuf;
+            cur = unwrapErased(cur.elseBranch);
+          }
+          const finalAtom = lowerInto(cur, env, condTargetBuf, inTailPos);
+          if (!isListTerminated(condTargetBuf)) {
+            if (inTailPos) {
+              condTargetBuf.push({ tag: 'ret', expr: finalAtom });
+            } else {
+              condTargetBuf.push({ tag: 'assign', lhs: resSlot, rhs: finalAtom, pure: true });
             }
-            push({ tag: 'inline-if', cond: condAtom, thenStmts, elseStmts });
-            return '$NOTHING';
           }
-          const resSlot = allocLocal();
-          const thenStmts: Stmt[] = [];
-          const thenAtom = lowerInto(e.thenBranch, env, thenStmts, false);
-          if (!isListTerminated(thenStmts)) {
-            thenStmts.push({ tag: 'assign', lhs: resSlot, rhs: thenAtom, pure: true });
+          for (let k = arms.length - 1; k >= 1; k--) {
+            arms[k - 1].elsePrefixBuf.push({
+              tag: 'inline-if',
+              cond: arms[k].condAtom,
+              thenStmts: arms[k].thenStmts,
+              elseStmts: arms[k].elsePrefixBuf,
+            });
           }
-          const elseStmts: Stmt[] = [];
-          const elseAtom = lowerInto(e.elseBranch, env, elseStmts, false);
-          if (!isListTerminated(elseStmts)) {
-            elseStmts.push({ tag: 'assign', lhs: resSlot, rhs: elseAtom, pure: true });
-          }
-          push({ tag: 'inline-if', cond: condAtom, thenStmts, elseStmts });
+          push({
+            tag: 'inline-if',
+            cond: arms[0].condAtom,
+            thenStmts: arms[0].thenStmts,
+            elseStmts: arms[0].elsePrefixBuf,
+          });
           return resSlot;
         }
         case 'prim': {
+          if (
+            e.args.length === 2 &&
+            PRIM_TYPES[e.prim].exec !== 'pausable' &&
+            e.args[0].tag === 'prim' &&
+            PRIM_TYPES[e.args[0].prim].exec !== 'pausable'
+          ) {
+            const chain: Extract<Expr, { tag: 'prim' }>[] = [];
+            let cur: Expr = e;
+            while (
+              cur.tag === 'prim' &&
+              cur.args.length === 2 &&
+              PRIM_TYPES[cur.prim].exec !== 'pausable'
+            ) {
+              chain.push(cur);
+              cur = cur.args[0];
+            }
+            let accAtom = lowerInto(cur, env, buf, false);
+            for (let k = chain.length - 1; k >= 0; k--) {
+              const arm = chain[k];
+              const rAtom = lowerInto(arm.args[1], env, buf, false);
+              const armExec = PRIM_TYPES[arm.prim].exec;
+              const armLoc = internLoc(arm.loc);
+              const armSlot = allocLocal();
+              const needsLoc = armExec === 'sync-fallible';
+              const rendered = renderPrimRhs(arm.prim, [accAtom, rAtom], needsLoc ? armLoc : undefined);
+              if (needsLoc && !rendered.inlineLoc) {
+                if (armLoc !== undefined) buf.push({ tag: 'loc', locExpr: armLoc });
+              }
+              buf.push({
+                tag: 'assign',
+                lhs: armSlot,
+                rhs: rendered.rhs,
+                pure: armExec === 'pure-total',
+              });
+              accAtom = armSlot;
+            }
+            return accAtom;
+          }
           const pLoc = internLoc(e.loc);
           const exec = PRIM_TYPES[e.prim].exec;
           if (exec === 'pausable') {

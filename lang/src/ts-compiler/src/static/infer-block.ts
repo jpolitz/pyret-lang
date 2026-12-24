@@ -218,7 +218,6 @@ export function inferBlock(st: InferContext,
     A.isSFun(s) ||
     A.isSData(s) ||
     A.isSType(s) ||
-    A.isSNewtype(s) ||
     A.isSContract(s) ||
     A.isSCheck(s);
 
@@ -236,7 +235,7 @@ export function inferBlock(st: InferContext,
       let segHasTypeOrData = false;
       while (sj < stmts.length && isLetrecGroupMember(stmts[sj])) {
         if (A.isSRec(stmts[sj])) segHasRec = true;
-        if (A.isSType(stmts[sj]) || A.isSNewtype(stmts[sj]) || A.isSData(stmts[sj])) segHasTypeOrData = true;
+        if (A.isSType(stmts[sj]) || A.isSData(stmts[sj])) segHasTypeOrData = true;
         sj++;
       }
       if (segHasRec && segHasTypeOrData) {
@@ -246,7 +245,6 @@ export function inferBlock(st: InferContext,
           const cur = stmts[k];
           if (
             A.isSType(cur) ||
-            A.isSNewtype(cur) ||
             (A.isSData(cur) &&
               cur.sharedMembers.length === 0 &&
               cur._check === undefined &&
@@ -400,11 +398,25 @@ export function inferBlock(st: InferContext,
     };
   }
 
-  function step(
+  type BlockRes = { iexpr: IExpr; ty: ITy };
+  type BlockStep =
+    | { readonly done: true; readonly res: BlockRes }
+    | {
+        readonly done: false;
+        readonly nextIdx: number;
+        readonly nextCtx: readonly LocalEntry[];
+        readonly nextScope: ScopeEnv;
+        readonly incFunNesting?: boolean;
+        readonly wrap?: (res: BlockRes) => BlockRes;
+      };
+
+  let pendingFunNestingDecs = 0;
+
+  function stepOnce(
     idx: number,
     curCtx: readonly LocalEntry[],
     curScope: ScopeEnv
-  ): { iexpr: IExpr; ty: ITy } {
+  ): BlockStep {
     if (idx >= stmts.length) {
       if (!isTopLevel) {
         throw new StaticCompileError('well-formed', 'Block must end with an expression', blockLoc);
@@ -416,14 +428,17 @@ export function inferBlock(st: InferContext,
       for (const [cName, cInfo] of pendingContracts) {
         throw new StaticCompileError('well-formed', `Contract for '${cName}' has no matching definition`, cInfo.loc);
       }
-      return runDeferredTopChecksAfter(
-        {
-          iexpr: { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: blockLoc },
-          ty: ityNothing,
-        },
-        curCtx,
-        curScope
-      );
+      return {
+        done: true,
+        res: runDeferredTopChecksAfter(
+          {
+            iexpr: { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: blockLoc },
+            ty: ityNothing,
+          },
+          curCtx,
+          curScope
+        ),
+      };
     }
 
     const segPlans = !enteredSegments.has(idx) ? forwardPlansBySegStart.get(idx) : undefined;
@@ -449,7 +464,7 @@ export function inferBlock(st: InferContext,
           typeParams: curScope.typeParams,
           modules: curScope.modules,
         };
-        return step(idx, curCtx, segScope);
+        return { done: false, nextIdx: idx, nextCtx: curCtx, nextScope: segScope };
       }
       let segCtx = curCtx;
       for (const fwd of segPlans) {
@@ -463,22 +478,37 @@ export function inferBlock(st: InferContext,
           ...segCtx,
         ];
       }
-      const segRes = step(idx, segCtx, curScope);
-      let wrappedIr = segRes.iexpr;
-      for (let i = segPlans.length - 1; i >= 0; i--) {
-        const fwd = segPlans[i];
-        wrappedIr = {
-          tag: 'ilet',
-          ty: ityRef(fwd.elemTy),
-          val: { tag: 'ialloc_uninit', elemTy: fwd.elemTy, name: fwd.name, loc: fwd.loc },
-          body: wrappedIr,
-          loc: fwd.loc,
-        };
-      }
-      return { iexpr: wrappedIr, ty: segRes.ty };
+      return {
+        done: false,
+        nextIdx: idx,
+        nextCtx: segCtx,
+        nextScope: curScope,
+        wrap: (segRes) => {
+          let wrappedIr = segRes.iexpr;
+          for (let i = segPlans.length - 1; i >= 0; i--) {
+            const fwd = segPlans[i];
+            wrappedIr = {
+              tag: 'ilet',
+              ty: ityRef(fwd.elemTy),
+              val: { tag: 'ialloc_uninit', elemTy: fwd.elemTy, name: fwd.name, loc: fwd.loc },
+              body: wrappedIr,
+              loc: fwd.loc,
+            };
+          }
+          return { iexpr: wrappedIr, ty: segRes.ty };
+        },
+      };
     }
 
     const stmt = stmts[idx];
+
+    if (A.isSNewtype(stmt)) {
+      throw new StaticCompileError(
+        'unsupported-newtype',
+        "'newtype' is not supported in Static Pyret; use a 'data' definition instead",
+        stmt.l
+      );
+    }
 
     if (A.isSType(stmt)) {
       if (!isTopLevel && idx === stmts.length - 1) {
@@ -500,7 +530,7 @@ export function inferBlock(st: InferContext,
       if (isTopLevel && moduleExports) {
         moduleExports.types.set(stmt.name.toname(), tb);
       }
-      return step(idx + 1, curCtx, nextScope);
+      return { done: false, nextIdx: idx + 1, nextCtx: curCtx, nextScope };
     }
 
     if (A.isSData(stmt)) {
@@ -529,7 +559,7 @@ export function inferBlock(st: InferContext,
         let probe = scan;
         while (
           probe < stmts.length &&
-          (A.isSType(stmts[probe]) || A.isSNewtype(stmts[probe]) || A.isSData(stmts[probe]))
+          (A.isSType(stmts[probe]) || A.isSData(stmts[probe]))
         ) {
           probe++;
         }
@@ -551,6 +581,7 @@ export function inferBlock(st: InferContext,
         (dataFunRefs.size > 0 || pendingTopDataMethods.length > 0);
       if (deferDataMethodsToAdjacentFun) {
         st.funOrMethodNesting++;
+        let handedOff = false;
         try {
           const localMethodSinks: ((
             extraValues?: ReadonlyMap<string, GlobalValRef>,
@@ -571,31 +602,47 @@ export function inferBlock(st: InferContext,
               methodNames: dataMethodNames,
             });
           }
-          const dataWhereChecks: IExpr[] = [];
-          const contRes = step(scan, curCtx, nextScope);
-          for (const gd of groupDatas) {
-            if (gd._check !== undefined) {
-              dataWhereChecks.push(
-                inferCheckBlockExpr(st, gd._checkLoc ?? gd.l, gd.name, gd._check, curCtx, nextScope, level)
-              );
-            }
-          }
-          if (isTopLevel && moduleExports && curCtx.length === 0 && dataWhereChecks.length > 0) {
-            for (let ci = 0; ci < dataWhereChecks.length; ci++) {
-              addValSlot(st, `$data_where_${st.pendingDefs.length}`, ityNothing, dataWhereChecks[ci], groupDatas[0].l);
-            }
-            return contRes;
-          }
-          if (dataWhereChecks.length === 0) {
-            return contRes;
-          }
-          let seqOut = contRes.iexpr;
-          for (let ci = dataWhereChecks.length - 1; ci >= 0; ci--) {
-            seqOut = { tag: 'iseq', first: dataWhereChecks[ci], second: seqOut, loc: groupDatas[0].l };
-          }
-          return { iexpr: seqOut, ty: contRes.ty };
+          handedOff = true;
+          return {
+            done: false,
+            nextIdx: scan,
+            nextCtx: curCtx,
+            nextScope,
+            incFunNesting: true,
+            wrap: (contRes) => {
+              try {
+                const dataWhereChecks: IExpr[] = [];
+                for (const gd of groupDatas) {
+                  if (gd._check !== undefined) {
+                    dataWhereChecks.push(
+                      inferCheckBlockExpr(st, gd._checkLoc ?? gd.l, gd.name, gd._check, curCtx, nextScope, level)
+                    );
+                  }
+                }
+                if (isTopLevel && moduleExports && curCtx.length === 0 && dataWhereChecks.length > 0) {
+                  for (let ci = 0; ci < dataWhereChecks.length; ci++) {
+                    addValSlot(st, `$data_where_${st.pendingDefs.length}`, ityNothing, dataWhereChecks[ci], groupDatas[0].l);
+                  }
+                  return contRes;
+                }
+                if (dataWhereChecks.length === 0) {
+                  return contRes;
+                }
+                let seqOut = contRes.iexpr;
+                for (let ci = dataWhereChecks.length - 1; ci >= 0; ci--) {
+                  seqOut = { tag: 'iseq', first: dataWhereChecks[ci], second: seqOut, loc: groupDatas[0].l };
+                }
+                return { iexpr: seqOut, ty: contRes.ty };
+              } finally {
+                st.funOrMethodNesting--;
+                pendingFunNestingDecs--;
+              }
+            },
+          };
         } finally {
-          st.funOrMethodNesting--;
+          if (!handedOff) {
+            st.funOrMethodNesting--;
+          }
         }
       }
       elaborateSDataGroup(st, groupDatas, nextScope, level, curCtx, isTopLevel ? moduleExports : undefined);
@@ -611,17 +658,24 @@ export function inferBlock(st: InferContext,
         for (let ci = 0; ci < dataWhereChecks.length; ci++) {
           addValSlot(st, `$data_where_${st.pendingDefs.length}`, ityNothing, dataWhereChecks[ci], groupDatas[0].l);
         }
-        return step(scan, curCtx, nextScope);
+        return { done: false, nextIdx: scan, nextCtx: curCtx, nextScope };
       }
-      const restRes = step(scan, curCtx, nextScope);
       if (dataWhereChecks.length === 0) {
-        return restRes;
+        return { done: false, nextIdx: scan, nextCtx: curCtx, nextScope };
       }
-      let seqOut = restRes.iexpr;
-      for (let ci = dataWhereChecks.length - 1; ci >= 0; ci--) {
-        seqOut = { tag: 'iseq', first: dataWhereChecks[ci], second: seqOut, loc: groupDatas[0].l };
-      }
-      return { iexpr: seqOut, ty: restRes.ty };
+      return {
+        done: false,
+        nextIdx: scan,
+        nextCtx: curCtx,
+        nextScope,
+        wrap: (restRes) => {
+          let seqOut = restRes.iexpr;
+          for (let ci = dataWhereChecks.length - 1; ci >= 0; ci--) {
+            seqOut = { tag: 'iseq', first: dataWhereChecks[ci], second: seqOut, loc: groupDatas[0].l };
+          }
+          return { iexpr: seqOut, ty: restRes.ty };
+        },
+      };
     }
 
     if (A.isSContract(stmt) || A.isSFun(stmt)) {
@@ -657,7 +711,7 @@ export function inferBlock(st: InferContext,
         if (!isTopLevel && scan >= stmts.length) {
           throw new StaticCompileError('well-formed', 'Block cannot end with a standalone contract', stmt.l);
         }
-        return step(scan, curCtx, nextScope);
+        return { done: false, nextIdx: scan, nextCtx: curCtx, nextScope };
       }
 
       if (!isTopLevel && scan >= stmts.length) {
@@ -746,11 +800,11 @@ export function inferBlock(st: InferContext,
         return { finalBinders: explicitBinders, contractTy: contract.ty };
       };
 
-      const wrapFunWhereChecks = (
+      const buildFunWhereStep = (
         whereCtx: readonly LocalEntry[],
         whereScope: ScopeEnv,
-        cont: () => { iexpr: IExpr; ty: ITy }
-      ): { iexpr: IExpr; ty: ITy } => {
+        extraWrap?: (res: BlockRes) => BlockRes
+      ): BlockStep => {
         const funChecks: IExpr[] = [];
         for (const f of groupFuns) {
           if (f._check !== undefined) {
@@ -759,19 +813,29 @@ export function inferBlock(st: InferContext,
             );
           }
         }
-        if (funChecks.length === 0) return cont();
+        if (funChecks.length === 0) {
+          return { done: false, nextIdx: scan, nextCtx: whereCtx, nextScope: whereScope, wrap: extraWrap };
+        }
         if (isTopLevel && moduleExports && whereCtx.length === 0) {
           for (let ci = 0; ci < funChecks.length; ci++) {
             addValSlot(st, `$fun_where_${st.pendingDefs.length}`, ityNothing, funChecks[ci], groupFuns[0].l);
           }
-          return cont();
+          return { done: false, nextIdx: scan, nextCtx: whereCtx, nextScope: whereScope, wrap: extraWrap };
         }
-        const innerRes = cont();
-        let seqOut = innerRes.iexpr;
-        for (let ci = funChecks.length - 1; ci >= 0; ci--) {
-          seqOut = { tag: 'iseq', first: funChecks[ci], second: seqOut, loc: groupFuns[0].l };
-        }
-        return { iexpr: seqOut, ty: innerRes.ty };
+        return {
+          done: false,
+          nextIdx: scan,
+          nextCtx: whereCtx,
+          nextScope: whereScope,
+          wrap: (innerRes) => {
+            let seqOut = innerRes.iexpr;
+            for (let ci = funChecks.length - 1; ci >= 0; ci--) {
+              seqOut = { tag: 'iseq', first: funChecks[ci], second: seqOut, loc: groupFuns[0].l };
+            }
+            const wrapped = { iexpr: seqOut, ty: innerRes.ty };
+            return extraWrap ? extraWrap(wrapped) : wrapped;
+          },
+        };
       };
 
       const itMentionsForeignSccSkolem = (
@@ -1102,60 +1166,11 @@ export function inferBlock(st: InferContext,
             }
           }
         }
-        return wrapFunWhereChecks(curCtx, nextScope, () => step(scan, curCtx, nextScope));
+        return buildFunWhereStep(curCtx, nextScope);
       } else {
-        const stepScc = (sccIdx: number, sccCtx: readonly LocalEntry[]): { iexpr: IExpr; ty: ITy } => {
-          if (sccIdx >= sccs.length) {
-            const afterFunsRes = wrapFunWhereChecks(sccCtx, nextScope, () => step(scan, sccCtx, nextScope));
-            const curSegStart = stmtToSegStart.get(idx);
-            const segFuns = curSegStart !== undefined ? forwardFunsBySeg.get(curSegStart) : undefined;
-            if (!segFuns) return afterFunsRes;
-            let bodyIr = afterFunsRes.iexpr;
-            for (let fi = groupFuns.length - 1; fi >= 0; fi--) {
-              const gf = groupFuns[fi];
-              const fPlan = segFuns.get(gf.name);
-              if (!fPlan) continue;
-              let valSlotIdx = -1;
-              let valScheme: PolyScheme | undefined = undefined;
-              let refSlotIdx = -1;
-              for (let ci = 0; ci < sccCtx.length; ci++) {
-                const ce = sccCtx[ci];
-                if (ce.name === gf.name) {
-                  if (valSlotIdx < 0 && ce.refKind === undefined) {
-                    valSlotIdx = ci;
-                    valScheme = ce.scheme;
-                  } else if (refSlotIdx < 0 && ce.refKind === 'forward') {
-                    refSlotIdx = ci;
-                  }
-                }
-              }
-              if (valSlotIdx >= 0 && refSlotIdx >= 0 && valScheme) {
-                const rawBvar: IExpr = {
-                  tag: 'ibvar',
-                  idx: valSlotIdx,
-                  ty: wrapPolyBindersITy(valScheme.binders, valScheme.bodyTy),
-                  loc: gf.l,
-                };
-                let fnValIr: IExpr = rawBvar;
-                let fnValTy = valScheme.bodyTy;
-                if (valScheme.binders.length > 0) {
-                  const inst = instantiateScheme(st, valScheme, level, undefined, gf.l);
-                  fnValIr = applyIPolyApps(rawBvar, inst.polyArgs, inst.ty, gf.l);
-                  fnValTy = inst.ty;
-                }
-                constrainSub(st, fnValTy, fPlan.elemTy, gf.l);
-                const setIr: IExpr = {
-                  tag: 'iset_ref',
-                  ref: { tag: 'ibvar', idx: refSlotIdx, ty: ityRef(fPlan.elemTy), loc: gf.l },
-                  elemTy: fPlan.elemTy,
-                  val: fnValIr,
-                  loc: gf.l,
-                };
-                bodyIr = { tag: 'iseq', first: setIr, second: bodyIr, loc: gf.l };
-              }
-            }
-            return { iexpr: bodyIr, ty: afterFunsRes.ty };
-          }
+        const sccWraps: { sigs: IFixSig[]; bodies: IExpr[]; loc: Loc }[] = [];
+        let sccCtx = curCtx;
+        for (let sccIdx = 0; sccIdx < sccs.length; sccIdx++) {
           const sccFuns = sccs[sccIdx];
           const sccParamKinds = inferTypeParamKindsForScc(sccFuns);
           const specs: {
@@ -1305,15 +1320,65 @@ export function inferBlock(st: InferContext,
             });
           }
 
-          const nextCtx = [...postRecEntries, ...sccCtx];
-          const { iexpr: restIr, ty: restTy } = stepScc(sccIdx + 1, nextCtx);
-          return {
-            iexpr: { tag: 'iletrec', sigs, bodies, body: restIr, loc: sccFuns[0].l },
-            ty: restTy,
-          };
-        };
-
-        return stepScc(0, curCtx);
+          sccWraps.push({ sigs, bodies, loc: sccFuns[0].l });
+          sccCtx = [...postRecEntries, ...sccCtx];
+        }
+        const finalSccCtx = sccCtx;
+        const curSegStart = stmtToSegStart.get(idx);
+        const segFuns = curSegStart !== undefined ? forwardFunsBySeg.get(curSegStart) : undefined;
+        return buildFunWhereStep(finalSccCtx, nextScope, (afterFunsRes) => {
+          let bodyIr = afterFunsRes.iexpr;
+          if (segFuns) {
+            for (let fi = groupFuns.length - 1; fi >= 0; fi--) {
+              const gf = groupFuns[fi];
+              const fPlan = segFuns.get(gf.name);
+              if (!fPlan) continue;
+              let valSlotIdx = -1;
+              let valScheme: PolyScheme | undefined = undefined;
+              let refSlotIdx = -1;
+              for (let ci = 0; ci < finalSccCtx.length; ci++) {
+                const ce = finalSccCtx[ci];
+                if (ce.name === gf.name) {
+                  if (valSlotIdx < 0 && ce.refKind === undefined) {
+                    valSlotIdx = ci;
+                    valScheme = ce.scheme;
+                  } else if (refSlotIdx < 0 && ce.refKind === 'forward') {
+                    refSlotIdx = ci;
+                  }
+                }
+              }
+              if (valSlotIdx >= 0 && refSlotIdx >= 0 && valScheme) {
+                const rawBvar: IExpr = {
+                  tag: 'ibvar',
+                  idx: valSlotIdx,
+                  ty: wrapPolyBindersITy(valScheme.binders, valScheme.bodyTy),
+                  loc: gf.l,
+                };
+                let fnValIr: IExpr = rawBvar;
+                let fnValTy = valScheme.bodyTy;
+                if (valScheme.binders.length > 0) {
+                  const inst = instantiateScheme(st, valScheme, level, undefined, gf.l);
+                  fnValIr = applyIPolyApps(rawBvar, inst.polyArgs, inst.ty, gf.l);
+                  fnValTy = inst.ty;
+                }
+                constrainSub(st, fnValTy, fPlan.elemTy, gf.l);
+                const setIr: IExpr = {
+                  tag: 'iset_ref',
+                  ref: { tag: 'ibvar', idx: refSlotIdx, ty: ityRef(fPlan.elemTy), loc: gf.l },
+                  elemTy: fPlan.elemTy,
+                  val: fnValIr,
+                  loc: gf.l,
+                };
+                bodyIr = { tag: 'iseq', first: setIr, second: bodyIr, loc: gf.l };
+              }
+            }
+          }
+          for (let si = sccWraps.length - 1; si >= 0; si--) {
+            const sw = sccWraps[si];
+            bodyIr = { tag: 'iletrec', sigs: sw.sigs, bodies: sw.bodies, body: bodyIr, loc: sw.loc };
+          }
+          return { iexpr: bodyIr, ty: afterFunsRes.ty };
+        });
       }
     }
 
@@ -1374,7 +1439,7 @@ export function inferBlock(st: InferContext,
         };
         nextScope.values.set(nm, tlRef);
         moduleExports.values.set(nm, tlRef);
-        return step(idx + 1, curCtx, nextScope);
+        return { done: false, nextIdx: idx + 1, nextCtx: curCtx, nextScope };
       }
 
       const nextCtx: LocalEntry[] = [
@@ -1386,16 +1451,21 @@ export function inferBlock(st: InferContext,
         },
         ...curCtx,
       ];
-      const { iexpr: restIr, ty: restTy } = step(idx + 1, nextCtx, curScope);
       return {
-        iexpr: {
-          tag: 'ilet',
-          ty: ityRef(elemTy),
-          val: { tag: 'ialloc_ref', elemTy, init: initIr, loc: stmt.l },
-          body: restIr,
-          loc: stmt.l,
-        },
-        ty: restTy,
+        done: false,
+        nextIdx: idx + 1,
+        nextCtx,
+        nextScope: curScope,
+        wrap: ({ iexpr: restIr, ty: restTy }) => ({
+          iexpr: {
+            tag: 'ilet',
+            ty: ityRef(elemTy),
+            val: { tag: 'ialloc_ref', elemTy, init: initIr, loc: stmt.l },
+            body: restIr,
+            loc: stmt.l,
+          },
+          ty: restTy,
+        }),
       };
     }
 
@@ -1458,7 +1528,7 @@ export function inferBlock(st: InferContext,
             },
             stmt.l
           );
-          return step(idx + 1, curCtx, curScope);
+          return { done: false, nextIdx: idx + 1, nextCtx: curCtx, nextScope: curScope };
         }
         const slotHit = lookupLocal(fwdPlan.name, curCtx)!;
         const setIr: IExpr = {
@@ -1468,10 +1538,15 @@ export function inferBlock(st: InferContext,
           val: valIr,
           loc: stmt.l,
         };
-        const { iexpr: restIr, ty: restTy } = step(idx + 1, curCtx, curScope);
         return {
-          iexpr: { tag: 'iseq', first: setIr, second: restIr, loc: stmt.l },
-          ty: restTy,
+          done: false,
+          nextIdx: idx + 1,
+          nextCtx: curCtx,
+          nextScope: curScope,
+          wrap: ({ iexpr: restIr, ty: restTy }) => ({
+            iexpr: { tag: 'iseq', first: setIr, second: restIr, loc: stmt.l },
+            ty: restTy,
+          }),
         };
       }
       if (isTopLevel && moduleExports && curCtx.length === 0 && nm !== null) {
@@ -1490,7 +1565,7 @@ export function inferBlock(st: InferContext,
         };
         nextScope.values.set(nm, tlRef);
         moduleExports.values.set(nm, tlRef);
-        return step(idx + 1, curCtx, nextScope);
+        return { done: false, nextIdx: idx + 1, nextCtx: curCtx, nextScope };
       }
       const nextCtx: LocalEntry[] = [
         {
@@ -1501,16 +1576,21 @@ export function inferBlock(st: InferContext,
         },
         ...curCtx,
       ];
-      const { iexpr: restIr, ty: restTy } = step(idx + 1, nextCtx, curScope);
       return {
-        iexpr: {
-          tag: 'ilet',
-          ty: ityRef(slotElemTy),
-          val: { tag: 'ialloc_ref', elemTy: slotElemTy, init: valIr, loc: stmt.l },
-          body: restIr,
-          loc: stmt.l,
-        },
-        ty: restTy,
+        done: false,
+        nextIdx: idx + 1,
+        nextCtx,
+        nextScope: curScope,
+        wrap: ({ iexpr: restIr, ty: restTy }) => ({
+          iexpr: {
+            tag: 'ilet',
+            ty: ityRef(slotElemTy),
+            val: { tag: 'ialloc_ref', elemTy: slotElemTy, init: valIr, loc: stmt.l },
+            body: restIr,
+            loc: stmt.l,
+          },
+          ty: restTy,
+        }),
       };
     }
 
@@ -1586,7 +1666,7 @@ export function inferBlock(st: InferContext,
               };
               nextScope.values.set(nm, aliasedWithOrigin);
               moduleExports.values.set(nm, aliasedWithOrigin);
-              return step(idx + 1, curCtx, nextScope);
+              return { done: false, nextIdx: idx + 1, nextCtx: curCtx, nextScope };
             }
           }
           const directLit = extractDirectLit(rawValIr);
@@ -1609,7 +1689,7 @@ export function inferBlock(st: InferContext,
             };
             nextScope.values.set(nm, gRef);
             moduleExports.values.set(nm, gRef);
-            return step(idx + 1, curCtx, nextScope);
+            return { done: false, nextIdx: idx + 1, nextCtx: curCtx, nextScope };
           }
           const valIr = wrapIPolyLams(allGenBinders, rawValIr, stmt.l);
           const slotTy = wrapPolyBindersITy(allGenBinders, boundTy);
@@ -1629,7 +1709,7 @@ export function inferBlock(st: InferContext,
           };
           nextScope.values.set(nm, tlRef);
           moduleExports.values.set(nm, tlRef);
-          return step(idx + 1, curCtx, nextScope);
+          return { done: false, nextIdx: idx + 1, nextCtx: curCtx, nextScope };
         }
 
         const valIr = wrapIPolyLams(allGenBinders, rawValIr, stmt.l);
@@ -1643,10 +1723,15 @@ export function inferBlock(st: InferContext,
           },
           ...curCtx,
         ];
-        const { iexpr: restIr, ty: restTy } = step(idx + 1, nextCtx, curScope);
         return {
-          iexpr: { tag: 'ilet', ty: slotTy, val: valIr, body: restIr, loc: stmt.l },
-          ty: restTy,
+          done: false,
+          nextIdx: idx + 1,
+          nextCtx,
+          nextScope: curScope,
+          wrap: ({ iexpr: restIr, ty: restTy }) => ({
+            iexpr: { tag: 'ilet', ty: slotTy, val: valIr, body: restIr, loc: stmt.l },
+            ty: restTy,
+          }),
         };
       } else {
         const patTy = resolvePatternType(st, stmt.name, curScope, level, curCtx);
@@ -1734,21 +1819,32 @@ export function inferBlock(st: InferContext,
             typeParams: curScope.typeParams,
             modules: curScope.modules,
           };
-          return step(idx + 1, curCtx, nextScope);
+          return { done: false, nextIdx: idx + 1, nextCtx: curCtx, nextScope };
         }
         const ops: DestructOp[] = [];
         const frameNames = new Map<string, boolean>();
         planDestructuringFromSlot(stmt.name, (added) => added, patTy, ops, frameNames);
-        const ctxWithTmp: LocalEntry[] = [
+        let destructCtx: LocalEntry[] = [
           { name: null, scheme: { binders: [], bodyTy: patTy }, shadowedInFrame: false },
           ...curCtx,
-        ];
-        const innerRes = applyDestructOps(ctxWithTmp, ops, (innerCtx) =>
-          step(idx + 1, innerCtx, curScope)
-        );
+        ].map((e) => ({ ...e }));
+        const destructValIrs: IExpr[] = [];
+        for (const op of ops) {
+          destructValIrs.push(op.buildVal(destructCtx));
+          destructCtx = [{ name: op.slotName, scheme: op.slotScheme, shadowedInFrame: false }, ...destructCtx];
+        }
         return {
-          iexpr: { tag: 'ilet', ty: patTy, val: valIr, body: innerRes.iexpr, loc: stmt.l },
-          ty: innerRes.ty,
+          done: false,
+          nextIdx: idx + 1,
+          nextCtx: destructCtx,
+          nextScope: curScope,
+          wrap: (innerRes) => {
+            let acc = innerRes.iexpr;
+            for (let i = ops.length - 1; i >= 0; i--) {
+              acc = { tag: 'ilet', ty: ops[i].slotTy, val: destructValIrs[i], body: acc, loc: ops[i].loc };
+            }
+            return { iexpr: { tag: 'ilet', ty: patTy, val: valIr, body: acc, loc: stmt.l }, ty: innerRes.ty };
+          },
         };
       }
     }
@@ -1777,19 +1873,25 @@ export function inferBlock(st: InferContext,
             } else if (!lookupBuiltin(nm, st.contextName)) {
               if (curScope.types.has(nm)) {
                 st.queryState.typeDef = describeTypeBinding(st, nm, curScope.types.get(nm));
-                return runDeferredTopChecksAfter(
-                  { iexpr: { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: stmt.l }, ty: ityNothing },
-                  curCtx,
-                  curScope
-                );
+                return {
+                  done: true,
+                  res: runDeferredTopChecksAfter(
+                    { iexpr: { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: stmt.l }, ty: ityNothing },
+                    curCtx,
+                    curScope
+                  ),
+                };
               }
               if (BUILTIN_TYPE_CTOR_NAMES.has(nm)) {
                 st.queryState.typeDef = `type ${nm}`;
-                return runDeferredTopChecksAfter(
-                  { iexpr: { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: stmt.l }, ty: ityNothing },
-                  curCtx,
-                  curScope
-                );
+                return {
+                  done: true,
+                  res: runDeferredTopChecksAfter(
+                    { iexpr: { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: stmt.l }, ty: ityNothing },
+                    curCtx,
+                    curScope
+                  ),
+                };
               }
             }
           }
@@ -1806,18 +1908,21 @@ export function inferBlock(st: InferContext,
                 `${modChain.modName}.${unw.field}`,
                 modChain.mod.types.get(unw.field)
               );
-              return runDeferredTopChecksAfter(
-                { iexpr: { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: stmt.l }, ty: ityNothing },
-                curCtx,
-                curScope
-              );
+              return {
+                done: true,
+                res: runDeferredTopChecksAfter(
+                  { iexpr: { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: stmt.l }, ty: ityNothing },
+                  curCtx,
+                  curScope
+                ),
+              };
             }
           }
         }
 
         if (st.queryState.scheme !== undefined) {
           const lastRes = inferExpr(st, stmt, curCtx, curScope, level, expectedTy);
-          return runDeferredTopChecksAfter(lastRes, curCtx, curScope);
+          return { done: true, res: runDeferredTopChecksAfter(lastRes, curCtx, curScope) };
         }
 
         const qDotStart = st.deferredDotNodes.length;
@@ -1834,14 +1939,17 @@ export function inferBlock(st: InferContext,
         const valIr = wrapIPolyLams(genBinders, qRes.iexpr, stmt.l);
         const slotTy = wrapPolyBindersITy(genBinders, qRes.ty);
         const nothingIr: IExpr = { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: stmt.l };
-        return runDeferredTopChecksAfter(
-          {
-            iexpr: { tag: 'ilet', ty: slotTy, val: valIr, body: nothingIr, loc: stmt.l },
-            ty: ityNothing,
-          },
-          curCtx,
-          curScope
-        );
+        return {
+          done: true,
+          res: runDeferredTopChecksAfter(
+            {
+              iexpr: { tag: 'ilet', ty: slotTy, val: valIr, body: nothingIr, loc: stmt.l },
+              ty: ityNothing,
+            },
+            curCtx,
+            curScope
+          ),
+        };
       }
       const lastRes = inferExpr(st, stmt, curCtx, curScope, level, expectedTy);
       if (logTopOutputs && !A.isSCheck(stmt) && !A.isSCheckTest(stmt) && deref(lastRes.ty).tag !== 'nothing' && noISurfaceMeth(lastRes.ty)) {
@@ -1857,9 +1965,9 @@ export function inferBlock(st: InferContext,
           } as IExpr,
           ty: lastRes.ty,
         };
-        return runDeferredTopChecksAfter(loggedRes, curCtx, curScope);
+        return { done: true, res: runDeferredTopChecksAfter(loggedRes, curCtx, curScope) };
       }
-      return runDeferredTopChecksAfter(lastRes, curCtx, curScope);
+      return { done: true, res: runDeferredTopChecksAfter(lastRes, curCtx, curScope) };
     }
 
     const { iexpr: firstIr, ty: firstTy } = inferExpr(st, stmt, curCtx, curScope, level);
@@ -1877,14 +1985,46 @@ export function inferBlock(st: InferContext,
     }
     if (isTopLevel && moduleExports && curCtx.length === 0) {
       addValSlot(st, `$stmt_${st.pendingDefs.length}`, firstTy, effectiveFirstIr, stmt.l);
-      return step(idx + 1, curCtx, curScope);
+      return { done: false, nextIdx: idx + 1, nextCtx: curCtx, nextScope: curScope };
     }
-    const { iexpr: restIr, ty: restTy } = step(idx + 1, curCtx, curScope);
     return {
-      iexpr: { tag: 'iseq', first: effectiveFirstIr, second: restIr, loc: stmt.l },
-      ty: restTy,
+      done: false,
+      nextIdx: idx + 1,
+      nextCtx: curCtx,
+      nextScope: curScope,
+      wrap: ({ iexpr: restIr, ty: restTy }) => ({
+        iexpr: { tag: 'iseq', first: effectiveFirstIr, second: restIr, loc: stmt.l },
+        ty: restTy,
+      }),
     };
   }
 
-  return step(0, ctx, scope);
+  const postWrappers: ((res: BlockRes) => BlockRes)[] = [];
+  try {
+    let curIdx = 0;
+    let curCtx: readonly LocalEntry[] = ctx;
+    let curScope: ScopeEnv = scope;
+    let finalRes: BlockRes | undefined = undefined;
+    while (finalRes === undefined) {
+      const out = stepOnce(curIdx, curCtx, curScope);
+      if (out.done) {
+        finalRes = out.res;
+      } else {
+        if (out.incFunNesting) pendingFunNestingDecs++;
+        if (out.wrap) postWrappers.push(out.wrap);
+        curIdx = out.nextIdx;
+        curCtx = out.nextCtx;
+        curScope = out.nextScope;
+      }
+    }
+    for (let w = postWrappers.length - 1; w >= 0; w--) {
+      finalRes = postWrappers[w](finalRes);
+    }
+    return finalRes;
+  } finally {
+    if (pendingFunNestingDecs > 0) {
+      st.funOrMethodNesting -= pendingFunNestingDecs;
+      pendingFunNestingDecs = 0;
+    }
+  }
 }

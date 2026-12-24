@@ -231,12 +231,15 @@ def parseUInt64Dec? (s : String) : Option UInt64 :=
     if n < 18446744073709551616 then some (UInt64.ofNat n) else none
   | none => none
 
-private def mapOpt {α β : Type} (f : α → Option β) : List α → Option (List β)
-  | [] => some []
-  | x :: xs => do
-    let y ← f x
-    let ys ← mapOpt f xs
-    pure (y :: ys)
+private def mapOptLoop {α β : Type} (f : α → Option β) : List α → List β → Option (List β)
+  | [], acc => some acc.reverse
+  | x :: xs, acc =>
+    match f x with
+    | some y => mapOptLoop f xs (y :: acc)
+    | none => none
+
+private def mapOpt {α β : Type} (f : α → Option β) (xs : List α) : Option (List β) :=
+  mapOptLoop f xs []
 
 def decodeVariance : SExp → Option Variance
   | .atom "cov" => some .cov
@@ -731,30 +734,80 @@ partial def decodeExpr : SExp → Option Expr
     let f ← decodeExpr fn
     let as_ ← mapOpt decodeExpr args
     pure (.app f as_)
-  | .list [.atom "prim", .atom pname, .list args] => do
-    let p ← Prim.fromWireName? pname
-    let as_ ← mapOpt decodeExpr args
-    pure (.primApp p as_)
+  | .list [.atom "prim", .atom pname, .list args] =>
+    match args with
+    | [lS, rS] =>
+      let rec loopPrim (cur : SExp) (acc : List (Prim × SExp)) : Option Expr :=
+        match cur with
+        | .list [.atom "prim", .atom pn, .list [cl, cr]] =>
+          match Prim.fromWireName? pn with
+          | some p => loopPrim cl ((p, cr) :: acc)
+          | none => none
+        | _ => do
+          let mut res ← decodeExpr cur
+          for (p, rs) in acc do
+            let rv ← decodeExpr rs
+            res := .primApp p [res, rv]
+          pure res
+      do
+        let p0 ← Prim.fromWireName? pname
+        loopPrim lS [(p0, rS)]
+    | _ => do
+      let p ← Prim.fromWireName? pname
+      let as_ ← mapOpt decodeExpr args
+      pure (.primApp p as_)
   | .list [.atom "eq-step", .atom sS, .atom rS, .atom mS, .list argsS] => do
     let sId ← parseNatDec? sS
     let rId ← parseNatDec? rS
     let mId ← parseNatDec? mS
     let as_ ← mapOpt decodeExpr argsS
     pure (.eqStep sId rId mId as_)
-  | .list [.atom "let", t, val, body] => do
-    let ty ← decodeTy t
-    let v ← decodeExpr val
-    let b ← decodeExpr body
-    pure (.let_ ty v b)
-  | .list [.atom "if", c, t, e] => do
-    let cv ← decodeExpr c
-    let tv ← decodeExpr t
-    let ev ← decodeExpr e
-    pure (.if_ cv tv ev)
-  | .list [.atom "seq", e1, e2] => do
-    let a ← decodeExpr e1
-    let b ← decodeExpr e2
-    pure (.seq a b)
+  | .list [.atom "let", t, val, body] =>
+    let rec loopLet (cur : SExp) (acc : List (Ty × Expr)) : Option Expr :=
+      match cur with
+      | .list [.atom "let", ct, cval, cbody] => do
+        let ty ← decodeTy ct
+        let v ← decodeExpr cval
+        loopLet cbody ((ty, v) :: acc)
+      | _ => do
+        let mut res ← decodeExpr cur
+        for (ty, v) in acc do
+          res := .let_ ty v res
+        pure res
+    do
+      let ty0 ← decodeTy t
+      let v0 ← decodeExpr val
+      loopLet body [(ty0, v0)]
+  | .list [.atom "if", c, t, e] =>
+    let rec loopIf (cur : SExp) (acc : List (Expr × Expr)) : Option Expr :=
+      match cur with
+      | .list [.atom "if", cc, ct, ce] => do
+        let cv ← decodeExpr cc
+        let tv ← decodeExpr ct
+        loopIf ce ((cv, tv) :: acc)
+      | _ => do
+        let mut res ← decodeExpr cur
+        for (cv, tv) in acc do
+          res := .if_ cv tv res
+        pure res
+    do
+      let cv0 ← decodeExpr c
+      let tv0 ← decodeExpr t
+      loopIf e [(cv0, tv0)]
+  | .list [.atom "seq", e1, e2] =>
+    let rec loopSeq (cur : SExp) (acc : List Expr) : Option Expr :=
+      match cur with
+      | .list [.atom "seq", c1, c2] => do
+        let a ← decodeExpr c1
+        loopSeq c2 (a :: acc)
+      | _ => do
+        let mut res ← decodeExpr cur
+        for a in acc do
+          res := .seq a res
+        pure res
+    do
+      let a0 ← decodeExpr e1
+      loopSeq e2 [a0]
   | .list [.atom "sub", e, t] => do
     let ev ← decodeExpr e
     let ty ← decodeTy t

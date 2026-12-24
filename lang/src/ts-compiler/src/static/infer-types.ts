@@ -2191,17 +2191,64 @@ export function shiftIExprBvars(st: InferContext, ie: IExpr, delta: number, cuto
       }
       case 'iapp':
         return { ...e, fn: sh(e.fn, cut), args: e.args.map((a) => sh(a, cut)) };
-      case 'ilet':
-        return { ...e, val: sh(e.val, cut), body: sh(e.body, cut + 1) };
-      case 'iif':
-        return {
-          ...e,
-          cond: sh(e.cond, cut),
-          thenBranch: sh(e.thenBranch, cut),
-          elseBranch: sh(e.elseBranch, cut),
-        };
-      case 'iseq':
-        return { ...e, first: sh(e.first, cut), second: sh(e.second, cut) };
+      case 'iprim': {
+        if (e.args.length === 2 && e.args[0].tag === 'iprim') {
+          const frames: Extract<IExpr, { tag: 'iprim' }>[] = [];
+          let cur: IExpr = e;
+          while (cur.tag === 'iprim' && cur.args.length === 2) {
+            frames.push(cur);
+            cur = cur.args[0];
+          }
+          let acc = sh(cur, cut);
+          for (let i = frames.length - 1; i >= 0; i--) {
+            const f = frames[i];
+            acc = { ...f, args: [acc, sh(f.args[1], cut)] };
+          }
+          return acc;
+        }
+        return { ...e, args: e.args.map((a) => sh(a, cut)) };
+      }
+      case 'ilet': {
+        const frames: { node: Extract<IExpr, { tag: 'ilet' }>; val: IExpr }[] = [];
+        let cur: IExpr = e;
+        let curCut = cut;
+        while (cur.tag === 'ilet') {
+          frames.push({ node: cur, val: sh(cur.val, curCut) });
+          cur = cur.body;
+          curCut++;
+        }
+        let acc = sh(cur, curCut);
+        for (let i = frames.length - 1; i >= 0; i--) {
+          acc = { ...frames[i].node, val: frames[i].val, body: acc };
+        }
+        return acc;
+      }
+      case 'iif': {
+        const frames: { node: Extract<IExpr, { tag: 'iif' }>; cond: IExpr; thenBranch: IExpr }[] = [];
+        let cur: IExpr = e;
+        while (cur.tag === 'iif') {
+          frames.push({ node: cur, cond: sh(cur.cond, cut), thenBranch: sh(cur.thenBranch, cut) });
+          cur = cur.elseBranch;
+        }
+        let acc = sh(cur, cut);
+        for (let i = frames.length - 1; i >= 0; i--) {
+          acc = { ...frames[i].node, cond: frames[i].cond, thenBranch: frames[i].thenBranch, elseBranch: acc };
+        }
+        return acc;
+      }
+      case 'iseq': {
+        const frames: { node: Extract<IExpr, { tag: 'iseq' }>; first: IExpr }[] = [];
+        let cur: IExpr = e;
+        while (cur.tag === 'iseq') {
+          frames.push({ node: cur, first: sh(cur.first, cut) });
+          cur = cur.second;
+        }
+        let acc = sh(cur, cut);
+        for (let i = frames.length - 1; i >= 0; i--) {
+          acc = { ...frames[i].node, first: frames[i].first, second: acc };
+        }
+        return acc;
+      }
       case 'itry_catch':
         return { ...e, body: sh(e.body, cut), handler: sh(e.handler, cut) };
       case 'ideferred_dot':
