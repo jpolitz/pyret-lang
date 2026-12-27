@@ -39,7 +39,8 @@
     "vega": "^6.3.0",
     "vega-tooltip": "^1.0.0",
     "websocket": "^1.0.34",
-    "ws": "^8.18.0"
+    "ws": "^8.18.0",
+    "z3-solver": "5.5.0"
   },
   "scripts": {
     "install": "make phaseA-deps",

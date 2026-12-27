@@ -870,6 +870,11 @@ static-browser: $(STATIC_BROWSER)
 .PHONY : static-browser-test
 static-browser-test: static-browser
 	$(NODE) tests/static/browser/page-test.js
+	$(NODE) tests/static/browser/z3-test.js
+
+.PHONY : static-z3-browser-test
+static-z3-browser-test:
+	$(NODE) tests/static/browser/z3-test.js
 
 .PHONY : static-bench
 static-bench: static
