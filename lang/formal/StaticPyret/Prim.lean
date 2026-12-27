@@ -1461,43 +1461,54 @@ private def eqValLoop (numLeaf : NumVal → NumVal → Except DynErr EqAns) :
         if id1?.isSome && id1? == id2? then .ok .eqTrue
         else if es1.length != es2.length then .ok .eqFalse
         else
-          (es1.zip es2).foldlM (fun acc (a, b) => do
-            let r ← eqValLoop numLeaf fuel a b
-            pure (combineEq acc r)) .eqTrue
+          (es1.zip es2).foldlM (fun acc (a, b) =>
+            if acc == .eqFalse then pure .eqFalse
+            else do
+              let r ← eqValLoop numLeaf fuel a b
+              pure (combineEq acc r)) .eqTrue
       | .record id1? fs1, .record id2? fs2 =>
         if id1?.isSome && id1? == id2? then .ok .eqTrue
         else if !sameRecordKeySet fs1 fs2 then .ok .eqFalse
         else
           fs1.foldlM (fun acc (k, a) =>
-            match lookupExprField fs2 k with
-            | none => .ok .eqFalse
-            | some b => do
+            if acc == .eqFalse then pure .eqFalse
+            else
+              match lookupExprField fs2 k with
+              | none => .ok .eqFalse
+              | some b => do
+                let r ← eqValLoop numLeaf fuel a b
+                pure (combineEq acc r)) .eqTrue
+      | .adtCtor a1 c1 _ id1? args1, .adtCtor a2 c2 _ id1_2? args2 =>
+        if a1 != a2 || c1 != c2 || args1.length != args2.length then .ok .eqFalse
+        else if id1?.isSome && id1? == id1_2? then .ok .eqTrue
+        else
+          (args1.zip args2).foldlM (fun acc (a, b) =>
+            if acc == .eqFalse then pure .eqFalse
+            else do
               let r ← eqValLoop numLeaf fuel a b
               pure (combineEq acc r)) .eqTrue
-      | .adtCtor a1 c1 _ id1? args1, .adtCtor a2 c2 _ id2? args2 =>
-        if a1 != a2 || c1 != c2 || args1.length != args2.length then .ok .eqFalse
-        else if id1?.isSome && id1? == id2? then .ok .eqTrue
-        else
-          (args1.zip args2).foldlM (fun acc (a, b) => do
-            let r ← eqValLoop numLeaf fuel a b
-            pure (combineEq acc r)) .eqTrue
       | .rowLit id1? fs1, .rowLit id2? fs2 =>
         if id1?.isSome && id1? == id2? then .ok .eqTrue
         else if fs1.map Prod.fst != fs2.map Prod.fst then .ok .eqFalse
         else
-          (fs1.zip fs2).foldlM (fun acc ((_, a), (_, b)) => do
-            let r ← eqValLoop numLeaf fuel a b
-            pure (combineEq acc r)) .eqTrue
+          (fs1.zip fs2).foldlM (fun acc ((_, a), (_, b)) =>
+            if acc == .eqFalse then pure .eqFalse
+            else do
+              let r ← eqValLoop numLeaf fuel a b
+              pure (combineEq acc r)) .eqTrue
       | .tableLit id1? cols1 _ rows1, .tableLit id2? cols2 _ rows2 =>
         if id1?.isSome && id1? == id2? then .ok .eqTrue
         else if cols1 != cols2 || rows1.length != rows2.length then .ok .eqFalse
         else
           (rows1.zip rows2).foldlM (fun acc (r1, r2) =>
-            if r1.length != r2.length then .ok .eqFalse
+            if acc == .eqFalse then pure .eqFalse
+            else if r1.length != r2.length then .ok .eqFalse
             else
-              (r1.zip r2).foldlM (fun racc (a, b) => do
-                let r ← eqValLoop numLeaf fuel a b
-                pure (combineEq racc r)) acc) .eqTrue
+              (r1.zip r2).foldlM (fun racc (a, b) =>
+                if racc == .eqFalse then pure .eqFalse
+                else do
+                  let r ← eqValLoop numLeaf fuel a b
+                  pure (combineEq racc r)) acc) .eqTrue
       | .refVal l1, .refVal l2 => .ok (if l1 == l2 then .eqTrue else .eqFalse)
       | .arrVal l1, .arrVal l2 => .ok (if l1 == l2 then .eqTrue else .eqFalse)
       | _, _ => .ok .eqFalse
@@ -1532,51 +1543,64 @@ private def eqValNowLoop (σ : Store) (numLeaf : NumVal → NumVal → Except Dy
             if es1.length != es2.length then .ok .eqFalse
             else
               let seen' := (l1, l2) :: seenPairs
-              (es1.zip es2).foldlM (fun acc (a, b) => do
-                let r ← eqValNowLoop σ numLeaf fuel seen' a b
-                pure (combineEq acc r)) .eqTrue
+              (es1.zip es2).foldlM (fun acc (a, b) =>
+                if acc == .eqFalse then pure .eqFalse
+                else do
+                  let r ← eqValNowLoop σ numLeaf fuel seen' a b
+                  pure (combineEq acc r)) .eqTrue
           | _, _ => .ok .eqFalse
       | .tuple id1? es1, .tuple id2? es2 =>
         if id1?.isSome && id1? == id2? then .ok .eqTrue
         else if es1.length != es2.length then .ok .eqFalse
         else
-          (es1.zip es2).foldlM (fun acc (a, b) => do
-            let r ← eqValNowLoop σ numLeaf fuel seenPairs a b
-            pure (combineEq acc r)) .eqTrue
+          (es1.zip es2).foldlM (fun acc (a, b) =>
+            if acc == .eqFalse then pure .eqFalse
+            else do
+              let r ← eqValNowLoop σ numLeaf fuel seenPairs a b
+              pure (combineEq acc r)) .eqTrue
       | .record id1? fs1, .record id2? fs2 =>
         if id1?.isSome && id1? == id2? then .ok .eqTrue
         else if !sameRecordKeySet fs1 fs2 then .ok .eqFalse
         else
           fs1.foldlM (fun acc (k, a) =>
-            match lookupExprField fs2 k with
-            | none => .ok .eqFalse
-            | some b => do
-              let r ← eqValNowLoop σ numLeaf fuel seenPairs a b
-              pure (combineEq acc r)) .eqTrue
+            if acc == .eqFalse then pure .eqFalse
+            else
+              match lookupExprField fs2 k with
+              | none => .ok .eqFalse
+              | some b => do
+                let r ← eqValNowLoop σ numLeaf fuel seenPairs a b
+                pure (combineEq acc r)) .eqTrue
       | .adtCtor a1 c1 _ id1? args1, .adtCtor a2 c2 _ id2? args2 =>
         if a1 != a2 || c1 != c2 || args1.length != args2.length then .ok .eqFalse
         else if id1?.isSome && id1? == id2? then .ok .eqTrue
         else
-          (args1.zip args2).foldlM (fun acc (a, b) => do
-            let r ← eqValNowLoop σ numLeaf fuel seenPairs a b
-            pure (combineEq acc r)) .eqTrue
+          (args1.zip args2).foldlM (fun acc (a, b) =>
+            if acc == .eqFalse then pure .eqFalse
+            else do
+              let r ← eqValNowLoop σ numLeaf fuel seenPairs a b
+              pure (combineEq acc r)) .eqTrue
       | .rowLit id1? fs1, .rowLit id2? fs2 =>
         if id1?.isSome && id1? == id2? then .ok .eqTrue
         else if fs1.map Prod.fst != fs2.map Prod.fst then .ok .eqFalse
         else
-          (fs1.zip fs2).foldlM (fun acc ((_, a), (_, b)) => do
-            let r ← eqValNowLoop σ numLeaf fuel seenPairs a b
-            pure (combineEq acc r)) .eqTrue
+          (fs1.zip fs2).foldlM (fun acc ((_, a), (_, b)) =>
+            if acc == .eqFalse then pure .eqFalse
+            else do
+              let r ← eqValNowLoop σ numLeaf fuel seenPairs a b
+              pure (combineEq acc r)) .eqTrue
       | .tableLit id1? cols1 _ rows1, .tableLit id2? cols2 _ rows2 =>
         if id1?.isSome && id1? == id2? then .ok .eqTrue
         else if cols1 != cols2 || rows1.length != rows2.length then .ok .eqFalse
         else
           (rows1.zip rows2).foldlM (fun acc (r1, r2) =>
-            if r1.length != r2.length then .ok .eqFalse
+            if acc == .eqFalse then pure .eqFalse
+            else if r1.length != r2.length then .ok .eqFalse
             else
-              (r1.zip r2).foldlM (fun racc (a, b) => do
-                let r ← eqValNowLoop σ numLeaf fuel seenPairs a b
-                pure (combineEq racc r)) acc) .eqTrue
+              (r1.zip r2).foldlM (fun racc (a, b) =>
+                if racc == .eqFalse then pure .eqFalse
+                else do
+                  let r ← eqValNowLoop σ numLeaf fuel seenPairs a b
+                  pure (combineEq racc r)) acc) .eqTrue
       | _, _ => .ok .eqFalse
 
 def equalAlwaysLeaf : NumVal → NumVal → Except DynErr EqAns

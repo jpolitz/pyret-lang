@@ -2294,8 +2294,8 @@
           continue;
         }
         if (aFn || bFn || aMeth || bMeth) {
-          outLefts.push(0);
-          outRights.push(1);
+          outLefts.push(true);
+          outRights.push(false);
         } else {
           outLefts.push(a);
           outRights.push(b);

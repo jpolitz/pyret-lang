@@ -14342,10 +14342,10 @@ private theorem sanitizeChildPairs_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
       · simp only [hc2, Bool.false_eq_true, ↓reduceIte]
         by_cases hc3 : (isFuncVal a || isFuncVal b || isMethVal a || isMethVal b) = true
         · simp only [hc3, ↓reduceIte]
-          have hn0 : HasType Δ D ST 0 [] [] [] (.lit (.num (mkExact 0 1))) .top :=
-            .t_subsumption .t_lit_num rfl (.sep_top rfl rfl)
-          have hn1 : HasType Δ D ST 0 [] [] [] (.lit (.num (mkExact 1 1))) .top :=
-            .t_subsumption .t_lit_num rfl (.sep_top rfl rfl)
+          have hn0 : HasType Δ D ST 0 [] [] [] (.lit (.bool true)) .top :=
+            .t_subsumption .t_lit_bool rfl (.sep_top rfl rfl)
+          have hn1 : HasType Δ D ST 0 [] [] [] (.lit (.bool false)) .top :=
+            .t_subsumption .t_lit_bool rfl (.sep_top rfl rfl)
           refine ⟨?_, ?_, .cons hn0 htL, .cons hn1 htR⟩
           · intro v hv; cases List.mem_cons.mp hv with | inl h => subst h; rfl | inr h => exact hvL v h
           · intro v hv; cases List.mem_cons.mp hv with | inl h => subst h; rfl | inr h => exact hvR v h

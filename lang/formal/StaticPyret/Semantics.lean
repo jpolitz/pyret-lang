@@ -991,7 +991,7 @@ def sanitizeChildPairs : List (Expr × Expr) → String × List Expr × List Exp
     else if isMethVal a && isMethVal b then
       (firstNonEmpty "Methods cannot be compared for equality" unkRest, lsRest, rsRest)
     else if isFuncVal a || isFuncVal b || isMethVal a || isMethVal b then
-      (unkRest, .lit (.num (mkExact 0 1)) :: lsRest, .lit (.num (mkExact 1 1)) :: rsRest)
+      (unkRest, .lit (.bool true) :: lsRest, .lit (.bool false) :: rsRest)
     else
       (unkRest, a :: lsRest, b :: rsRest)
 
