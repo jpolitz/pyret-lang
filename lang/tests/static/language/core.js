@@ -417,6 +417,18 @@ const accepts = [
     ].join('\n'),
     { value: true },
   ],
+  [
+    'top-level-check-deferred-across-mutual-funs-with-rec',
+    [
+      'use static context dcic2024',
+      'fun a(x :: Number) -> Number: b(x) end',
+      'check: a(1) is 2 end',
+      'fun b(x :: Number) -> Number: x + 1 end',
+      'rec s = b(2)',
+      'check: s is 3 end',
+    ].join('\n'),
+    { value: true },
+  ],
 ];
 
 const rejects = [

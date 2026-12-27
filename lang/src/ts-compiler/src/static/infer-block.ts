@@ -186,10 +186,7 @@ export function inferBlock(st: InferContext,
     if (hoisted.length > 0 && rest.length > 0) {
       stmts = [...hoisted, ...rest];
     }
-    if (
-      !stmts.some((s) => A.isSRec(s)) &&
-      [...boundCounts.values()].every((c) => c <= 1)
-    ) {
+    if ([...boundCounts.values()].every((c) => c <= 1)) {
       let seenCheck = false;
       let hasCheckBeforeNonCheck = false;
       for (const s of stmts) {

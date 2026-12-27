@@ -667,6 +667,31 @@ const accepts = [
     ].join('\n'),
     { value: true },
   ],
+  [
+    'adt-and-variant-predicates-with-explicit-type-args',
+    [
+      'use static context dcic2024',
+      'data PairBox<A, B>: | pbox(a :: A, b :: B) end',
+      'b1 = is-List<Number>([list: 1])',
+      'b2 = is-link<Number>([list: 1])',
+      'b3 = is-empty<String>(empty)',
+      'b4 = is-Option<Number>(some(5))',
+      'b5 = is-some<Number>(some(5))',
+      'b6 = is-PairBox<Number, String>(pbox(1, "x"))',
+      'b7 = is-pbox<Number, String>(pbox(1, "x"))',
+      'check:',
+      '  b1 is true',
+      '  b2 is true',
+      '  b3 is true',
+      '  b4 is true',
+      '  b5 is true',
+      '  b6 is true',
+      '  b7 is true',
+      'end',
+      '{ b1; b2; b3; b4; b5; b6; b7 }',
+    ].join('\n'),
+    { value: true },
+  ],
 ];
 
 const rejects = [

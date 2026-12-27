@@ -1501,6 +1501,8 @@ async function testTrimmedEmptyContextAndContextExports(wasm) {
     'use static essentials2020\nE\n',
     'use static essentials2020\npi\n',
     'use static essentials2020\ne\n',
+    'use static essentials2020\nabove\n',
+    'use static essentials2020\nbelow\n',
     'use static starter2024\nhas-field({ x: 1 }, "x")\n',
     'use static starter2024\nprim-time-now()\n',
     'use static empty-context\ninclude empty-context\nnum-sqrt(16)\n',
@@ -1609,6 +1611,28 @@ async function testTrimmedEmptyContextAndContextExports(wasm) {
   assert.deepEqual(viaStarterRes.outcome, {
     status: 'val',
     value: { kind: 'num', val: { tag: 'exact', num: 18n, den: 1n } },
+  });
+
+  const essentialsStudentVars = SP.compileStatic(
+    [
+      'use static context essentials2020',
+      'above = 10',
+      'below = 20',
+      'beside = 5',
+      'var acc = 0',
+      'each4_n(lam(i, a, b, c, d): acc := acc + i + a + b + c + d end, 1, [list: 1], [list: 2], [list: 3], [list: 4])',
+      'above + below + beside + acc + lists.length([list: some(1)])',
+    ].join('\n'),
+    { uri: 'essentials2020-student-vars.arr' }
+  );
+  const essentialsRes = await SP.evalStaticProgramAsync(
+    essentialsStudentVars.ir,
+    undefined,
+    essentialsStudentVars.js
+  );
+  assert.deepEqual(essentialsRes.outcome, {
+    status: 'val',
+    value: { kind: 'num', val: { tag: 'exact', num: 47n, den: 1n } },
   });
 }
 

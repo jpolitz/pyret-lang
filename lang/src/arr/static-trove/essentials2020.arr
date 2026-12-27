@@ -1,10 +1,21 @@
 use static empty-context
 
-provide from _St:
-  * hiding (PI, E),
+provide from _Prel:
+  * hiding (PI),
   type *,
-  data *,
-  module *
+  data *
+end
+provide:
+  module lists,
+  module sets,
+  module option,
+  module arrays,
+  module error
 end
 
-import starter2024 as _St
+import prelude as _Prel
+import lists as lists
+import sets as sets
+import option as option
+import arrays as arrays
+import error as error

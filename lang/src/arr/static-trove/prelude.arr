@@ -32,6 +32,7 @@ provide from _Lists:
   each_n,
   each2_n,
   each3_n,
+  each4_n,
   fold,
   fold2,
   fold3,

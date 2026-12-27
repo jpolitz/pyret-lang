@@ -1303,6 +1303,28 @@ export function inferTableMethodAccess(st: InferContext,
     };
   }
 
+  const widenBotTableSchema = (
+    sch: ISchema
+  ): { readonly schema: ISchema; readonly widened: boolean } => {
+    let widened = false;
+    const entries = sch.entries.map((en) => {
+      if (deref(en.ty).tag === 'bot') {
+        widened = true;
+        return { key: en.key, ty: freshUVar(st, level) };
+      }
+      return en;
+    });
+    let tail = sch.tail;
+    if (tail.tag === 'slush' && deref(tail.ty).tag === 'bot') {
+      widened = true;
+      tail = { tag: 'slush', ty: freshUVar(st, level) };
+    }
+    return {
+      schema: widened ? { entries, tail, ordered: sch.ordered } : sch,
+      widened,
+    };
+  };
+
   if (field === 'row') {
     if (!ns.ordered || ns.tail.tag !== 'closed') {
       throw new StaticTypeError(
@@ -1318,16 +1340,18 @@ export function inferTableMethodAccess(st: InferContext,
         'row-arity-mismatch'
       );
     }
+    const { schema: rowSchema, widened: rowWidened } = widenBotTableSchema(ns);
+    const rowTblTy = rowWidened ? ityTable(rowSchema) : tblTy;
     const argIrs = inferCallArgsWithDeferredLams(st, 
       callArgs,
-      ns.entries.map((e) => e.ty),
+      rowSchema.entries.map((e) => e.ty),
       ctx,
       scope,
       level
     );
-    const resRowTy = ityRow({ entries: ns.entries, tail: { tag: 'closed' }, ordered: false });
+    const resRowTy = ityRow({ entries: rowSchema.entries, tail: { tag: 'closed' }, ordered: false });
     return {
-      iexpr: { tag: 'itable_row', tbl: tblIr, tblTy, args: argIrs, resTy: resRowTy, loc },
+      iexpr: { tag: 'itable_row', tbl: tblIr, tblTy: rowTblTy, args: argIrs, resTy: resRowTy, loc },
       ty: resRowTy,
     };
   }
@@ -1349,12 +1373,14 @@ export function inferTableMethodAccess(st: InferContext,
     if (callArgs.length !== 1) {
       throw new StaticTypeError(`Table.add-row expects 1 argument, got ${callArgs.length}`, loc);
     }
-    const expectedRowTy = ityRow({ entries: ns.entries, tail: ns.tail, ordered: false });
+    const { schema: addSchema, widened: addWidened } = widenBotTableSchema(ns);
+    const addTblTy = addWidened ? ityTable(addSchema) : tblTy;
+    const expectedRowTy = ityRow({ entries: addSchema.entries, tail: addSchema.tail, ordered: false });
     const { iexpr: rIr, ty: rTy } = inferExpr(st, callArgs[0], ctx, scope, level, expectedRowTy);
     constrainSub(st, rTy, expectedRowTy, callArgs[0].l);
     return {
-      iexpr: { tag: 'itable_add_row', tbl: tblIr, tblTy, row: rIr, expectedRowTy, loc },
-      ty: tblTy,
+      iexpr: { tag: 'itable_add_row', tbl: tblIr, tblTy: addTblTy, row: rIr, expectedRowTy, loc },
+      ty: addTblTy,
     };
   }
 
@@ -1362,10 +1388,12 @@ export function inferTableMethodAccess(st: InferContext,
     if (callArgs.length !== 1) {
       throw new StaticTypeError(`Table.stack expects 1 argument, got ${callArgs.length}`, loc);
     }
-    const expectedT2Ty = ityTable({ entries: ns.entries, tail: ns.tail, ordered: false });
+    const { schema: stackSchema, widened: stackWidened } = widenBotTableSchema(ns);
+    const baseStackTblTy = stackWidened ? ityTable(stackSchema) : tblTy;
+    const expectedT2Ty = ityTable({ entries: stackSchema.entries, tail: stackSchema.tail, ordered: false });
     const { iexpr: t2Ir, ty: t2Ty } = inferExpr(st, callArgs[0], ctx, scope, level, expectedT2Ty);
     constrainSub(st, t2Ty, expectedT2Ty, callArgs[0].l);
-    let outOrdered = ns.ordered && ns.tail.tag === 'closed';
+    let outOrdered = stackSchema.ordered && stackSchema.tail.tag === 'closed';
     if (outOrdered) {
       const dt2 = deref(t2Ty);
       if (dt2.tag !== 'table') {
@@ -1375,14 +1403,14 @@ export function inferTableMethodAccess(st: InferContext,
         if (
           !ns2.ordered ||
           ns2.tail.tag !== 'closed' ||
-          ns2.entries.length !== ns.entries.length ||
-          ns2.entries.some((e2, idx) => !iColKeySame(e2.key, ns.entries[idx].key))
+          ns2.entries.length !== stackSchema.entries.length ||
+          ns2.entries.some((e2, idx) => !iColKeySame(e2.key, stackSchema.entries[idx].key))
         ) {
           outOrdered = false;
         }
       }
     }
-    const stackTblTy = outOrdered ? tblTy : expectedT2Ty;
+    const stackTblTy = outOrdered ? baseStackTblTy : expectedT2Ty;
     return {
       iexpr: { tag: 'itable_stack', t1: tblIr, t1Ty: stackTblTy, t2: t2Ir, expectedT2Ty: stackTblTy, loc },
       ty: stackTblTy,

@@ -871,6 +871,25 @@ const accepts = [
     ].join('\n'),
     { value: true },
   ],
+  [
+    'empty-table-row-add-row-and-stack-widening',
+    [
+      'use static context dcic2024',
+      'e = table: id, lab end',
+      't1 = e.add-row(e.row(1, 2))',
+      't2 = e.add-row([e.new-row: 3, "hi"])',
+      't3 = e.stack(table: id, lab row: 10, 20 end)',
+      'check:',
+      '  t1.length() is 1',
+      '  t1.row-n(0)["id"] is 1',
+      '  t1.row-n(0)["lab"] is 2',
+      '  t2.row-n(0)["lab"] is "hi"',
+      '  t3.row-n(0)["id"] is 10',
+      'end',
+      '{ t1; t2; t3 }',
+    ].join('\n'),
+    { value: true },
+  ],
 ];
 
 const rejects = [

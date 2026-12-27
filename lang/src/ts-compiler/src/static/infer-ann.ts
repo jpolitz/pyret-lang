@@ -1070,16 +1070,20 @@ export function elaborateSDataGroup(st: InferContext,
       localModuleExports.adts.set(stmt.name, adtId);
     }
     const isAdtName = A.makeCheckerName(stmt.name);
+    let isAdtBody: Expr = {
+      tag: 'lam',
+      params: [tyTop],
+      body: { tag: 'is-adt', adtId, expr: { tag: 'bvar', idx: 0, loc: stmt.l }, loc: stmt.l },
+      loc: stmt.l,
+    };
+    for (let i = 0; i < k; i++) {
+      isAdtBody = { tag: 'ty-lam', body: isAdtBody, loc: stmt.l };
+    }
     const isAdtIdx = addExactDef(st, 
       isAdtName,
-      tyArrow([tyTop], tyBool),
-      {
-        tag: 'lam',
-        params: [tyTop],
-        body: { tag: 'is-adt', adtId, expr: { tag: 'bvar', idx: 0, loc: stmt.l }, loc: stmt.l },
-        loc: stmt.l,
-      },
-      [],
+      wrapForall(k, tyArrow([tyTop], tyBool)),
+      isAdtBody,
+      adtParamIds,
       ityArrow([ityTop], ityBool),
       stmt.l
     );
@@ -1114,22 +1118,26 @@ export function elaborateSDataGroup(st: InferContext,
       }
       seenVariants.add(v.name);
       const isPredName = A.makeCheckerName(v.name);
-      const predIdx = addExactDef(st, 
-        isPredName,
-        tyArrow([tyTop], tyBool),
-        {
-          tag: 'lam',
-          params: [tyTop],
-          body: {
-            tag: 'is-variant',
-            adtId,
-            varIdx: vIdx,
-            expr: { tag: 'bvar', idx: 0, loc: v.l },
-            loc: v.l,
-          },
+      let isPredBody: Expr = {
+        tag: 'lam',
+        params: [tyTop],
+        body: {
+          tag: 'is-variant',
+          adtId,
+          varIdx: vIdx,
+          expr: { tag: 'bvar', idx: 0, loc: v.l },
           loc: v.l,
         },
-        [],
+        loc: v.l,
+      };
+      for (let i = 0; i < ent.k; i++) {
+        isPredBody = { tag: 'ty-lam', body: isPredBody, loc: v.l };
+      }
+      const predIdx = addExactDef(st, 
+        isPredName,
+        wrapForall(ent.k, tyArrow([tyTop], tyBool)),
+        isPredBody,
+        adtParamIds,
         ityArrow([ityTop], ityBool),
         v.l
       );

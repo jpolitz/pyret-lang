@@ -600,6 +600,27 @@ fun each3_n<A, B, C>(f :: (Number, A, B, C -> Any), num :: Number, lst1 :: List<
   end
 end
 
+fun each4_n<A, B, C, D>(f :: (Number, A, B, C, D -> Any), num :: Number, lst1 :: List<A>, lst2 :: List<B>, lst3 :: List<C>, lst4 :: List<D>) -> Nothing:
+  cases(List<A>) lst1 block:
+    | empty => nothing
+    | link(h1, t1) =>
+      cases(List<B>) lst2 block:
+        | empty => nothing
+        | link(h2, t2) =>
+          cases(List<C>) lst3 block:
+            | empty => nothing
+            | link(h3, t3) =>
+              cases(List<D>) lst4 block:
+                | empty => nothing
+                | link(h4, t4) =>
+                  _ = f(num, h1, h2, h3, h4)
+                  each4_n(f, num + 1, t1, t2, t3, t4)
+              end
+          end
+      end
+  end
+end
+
 fun fold<A, B>(f :: (A, B -> A), base :: A, lst :: List<B>) -> A:
   cases(List<B>) lst:
     | empty => base
