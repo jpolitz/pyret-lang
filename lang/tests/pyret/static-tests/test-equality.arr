@@ -202,8 +202,8 @@ check "identical pre-check overrides method in true case, but not in false case"
   eq-none is-not=~ eq-all
 end
 
-f-func-err = "Functions"
-f-meth-err = "Methods"
+f-func-err = "equality-failure"
+f-meth-err = "equality-failure"
 f = lam(): "no-op" end
 
 check "eq-all is not equal to values with different tags":
@@ -232,12 +232,12 @@ check "error on bare fun and meth and roughnum":
   equal-now(f, f) raises f-func-err
 
   identical(1, ~1) is false
-  equal-always(1, ~1) raises "Roughnum"
-  equal-now(1, ~1) raises "Roughnum"
+  equal-always(1, ~1) raises "equality-failure"
+  equal-now(1, ~1) raises "equality-failure"
 
   identical(~1, 1) is false
-  equal-always(~1, 1) raises "Roughnum"
-  equal-now(~1, 1) raises "Roughnum"
+  equal-always(~1, 1) raises "equality-failure"
+  equal-now(~1, 1) raises "equality-failure"
 end
 
 check "error (and non-error) on nested fun and meth":

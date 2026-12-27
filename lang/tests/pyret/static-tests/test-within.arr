@@ -13,7 +13,7 @@ check "num-within-abs":
    2  is-not%(num-within-abs(0.9))  ~3
    5  is%(num-within-abs(4))         3
 
-   num-within-abs(-0.1)(1, 1.05) raises "negative tolerance"
+   num-within-abs(-0.1)(1, 1.05) raises "negative-tolerance"
 end
 
 check "within":
@@ -30,7 +30,7 @@ check "within":
    2  is-not%(within-abs(0.9))  ~3
    5  is%(within-abs(4))         3
 
-   within-abs(-0.1)(1, 1.05) raises "negative tolerance"
+   within-abs(-0.1)(1, 1.05) raises "negative-tolerance"
 
    l1 = [list: 1]
    l2 = [list: 1.2]
@@ -70,7 +70,7 @@ check "within-rel":
    2  is-not%(within-rel(0.1))    ~3
    5  is-not%(within-rel(0.5))         3
 
-   within-rel(-0.1)(1, 1.05) raises "tolerance"
+   within-rel(-0.1)(1, 1.05) raises "negative-tolerance"
    within-rel(1.1)(~2, ~3)   is true
    within-rel(4)(5, 3)       is true
 
@@ -145,7 +145,7 @@ check "num-within-rel":
 end
 
 check "comparing very small roughnums":
-  within-abs(~5e-324)(~12e-324, ~5e-324) raises "too small"
+  within-abs(~5e-324)(~12e-324, ~5e-324) raises "domain-error"
   within-abs(~5e-324)(~12e-300, ~5e-324) is false
   within-abs(~5e-312)(~12e-300, ~5e-324) is false
   within-abs(5e-324)(12e-324, 5e-324) is false

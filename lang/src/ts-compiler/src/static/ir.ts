@@ -2,7 +2,7 @@ import { Loc } from '../srcloc';
 
 export type { Loc };
 
-export const MODULE_STORE_FORMAT = 'sp-modstore-v15';
+export const MODULE_STORE_FORMAT = 'sp-modstore-v16';
 
 export type Variance = 'cov' | 'contra' | 'inv' | 'bivar';
 
@@ -367,6 +367,11 @@ export interface CoreProgram {
 
 export const DYN_ERR_TAGS = [
   'div-by-zero',
+  'roughnum-overflow',
+  'non-integer',
+  'negative-tolerance',
+  'invalid-code-point',
+  'string-not-found',
   'domain-error',
   'equality-failure',
   'index-out-of-bounds',

@@ -8,35 +8,35 @@ check:
   fun negate(f): lam(x): not(f(x)) end end
   fun around(n, delta): lam(other): num-abs(other - n) < delta end end
 
-  3 / (4 - 4) raises "division by zero"
+  3 / (4 - 4) raises "div-by-zero"
 
-  within-abs(-3)(1, 2) raises "negative tolerance"
-  within(-3)(2, 3) raises "negative relative tolerance"
-  within-rel(-3)(2, 3) raises "negative relative tolerance"
+  within-abs(-3)(1, 2) raises "negative-tolerance"
+  within(-3)(2, 3) raises "negative-tolerance"
+  within-rel(-3)(2, 3) raises "negative-tolerance"
 
   min-number = ~0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005
-  within-abs(min-number)(0, min-number) raises "roughnum tolerance too small"
+  within-abs(min-number)(0, min-number) raises "domain-error"
 
-  num-expt(0, -1) raises "expt: division by zero"
+  num-expt(0, -1) raises "div-by-zero"
 
-  num-exp(5000) raises "exp: argument too large"
+  num-exp(5000) raises "roughnum-overflow"
 
-  num-modulo(0.5, 5) raises "NumInteger"
-  num-modulo(5, 0.5) raises "NumInteger"
-  num-modulo(6, 0) raises "second argument is zero"
+  num-modulo(0.5, 5) raises "non-integer"
+  num-modulo(5, 0.5) raises "non-integer"
+  num-modulo(6, 0) raises "domain-error"
 
-  num-sqrt(-3) raises "NumNonNegative"
+  num-sqrt(-3) raises "domain-error"
 
-  num-acos(-2) raises "acos: out of domain"
-  num-acos(2) raises "acos: out of domain"
+  num-acos(-2) raises "domain-error"
+  num-acos(2) raises "domain-error"
 
-  num-asin(-2) raises "asin: out of domain"
-  num-asin(2) raises "asin: out of domain"
+  num-asin(-2) raises "domain-error"
+  num-asin(2) raises "domain-error"
 
-  num-to-string-digits(3, 1/2) raises "NumInteger"
-  num-to-string-digits(3, ~3) raises "NumInteger"
+  num-to-string-digits(3, 1/2) raises "non-integer"
+  num-to-string-digits(3, ~3) raises "non-integer"
 
-  num-equal(~3, ~4) raises "cannot be compared for equality"
+  num-equal(~3, ~4) raises "equality-failure"
 
   num-max(1, 3) is 3
   num-max(-1, -1) is -1
@@ -66,16 +66,16 @@ check:
   num-sin(0) is 0
   num-sin(3.14 / 2) satisfies around(1, 0.1)
   num-sin(3.14) satisfies around(0, 0.1)
-  num-sin(very-bignum) raises "roughnum overflow"
+  num-sin(very-bignum) raises "roughnum-overflow"
 
   num-cos(0) is 1
   num-cos(3.14 / 2) satisfies around(0, 0.1)
   num-cos(3.14) satisfies around(-1, 0.1)
-  num-cos(very-bignum) raises "roughnum overflow"
+  num-cos(very-bignum) raises "roughnum-overflow"
 
   num-tan(0) is 0
   num-tan(3.14 / 4) satisfies around(1, 0.01)
-  num-tan(very-bignum) raises "roughnum overflow"
+  num-tan(very-bignum) raises "roughnum-overflow"
 
   num-asin(0) is 0
   num-asin(1) satisfies around(1.57, 0.01)
@@ -93,7 +93,7 @@ check:
 
   degree = (2 * num-asin(1)) / 180
 
-  num-atan2(                       0,  0) raises "atan2: out of domain"
+  num-atan2(                       0,  0) raises "domain-error"
 
   num-atan2(                       0,  1) satisfies around(           0, 0.001)
 
@@ -149,7 +149,7 @@ check:
   num-floor(5.1) is 5
   num-floor(-5.5) is -6
 
-  num-log(0) raises "NumPositive"
+  num-log(0) raises "domain-error"
   num-log(1) is 0
   num-log(num-exp(1)) satisfies around(1, 0.0001)
 
@@ -182,7 +182,7 @@ check:
   num-sqrt(9) is 3
 
   num-expt(3, 2) is 9
-  num-expt(7, num-expt(10, 36789)) raises "too large"
+  num-expt(7, num-expt(10, 36789)) raises "domain-error"
 
   num-ceiling(2.5) is 3
 
@@ -199,7 +199,7 @@ check:
   (3 + _)(12) is 15
   (_ / _)(6, 3) is 2
 
-  ~2e222 * ~2e222 raises "roughnum overflow"
+  ~2e222 * ~2e222 raises "roughnum-overflow"
 end
 
 check:

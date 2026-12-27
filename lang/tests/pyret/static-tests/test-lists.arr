@@ -160,7 +160,7 @@ check "member":
 
   traditional-member(ln, 1) is true
   traditional-member(ln, 3) is true
-  traditional-member(lf, f) raises "function"
+  traditional-member(lf, f) raises "equality-failure"
   traditional-member(ln, 5) is false
 
   lists.member3(ln, 1) is E.Equal
@@ -170,7 +170,7 @@ check "member":
 
   lists.member(ln, 1) is true
   lists.member(ln, 3) is true
-  lists.member(lf, f) raises "function"
+  lists.member(lf, f) raises "equality-failure"
   lists.member(ln, 5) is false
 
   b1 = box(5)

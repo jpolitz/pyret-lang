@@ -336,7 +336,7 @@ check "add-row":
   t.add-row(t.row(true, true, 12)) is answer
   t.add-row(t2.row(true, true, 12)) is answer
 
-  t.add-row(t3.row(10, false, true)) raises "row-name"
+  t.add-row(t3.row(10, false, true)) raises "domain-error"
 
 end
 

@@ -116,30 +116,13 @@ fun runtime-error-from-catch(tag :: String, payload :: Any) -> RuntimeError:
   else if tag == "equality-failure":
     equality-failure(to-string(payload), 0, 0)
   else if tag == "uninitialized":
-    s = to-string(payload)
-    if string-starts-with(s, "Uninitialized identifier: "):
-      uninitialized-id(false, string-substring(s, 26, string-length(s)))
-    else:
-      uninitialized-id(false, s)
-    end
+    uninitialized-id(false, to-string(payload))
   else if tag == "field-not-found":
-    s = to-string(payload)
-    if string-starts-with(s, "Field not found: "):
-      field-not-found(false, false, string-substring(s, 17, string-length(s)))
-    else:
-      field-not-found(false, false, s)
-    end
+    field-not-found(false, false, to-string(payload))
   else if tag == "column-not-found":
     column-not-found(false, to-string(payload))
   else if tag == "div-by-zero":
     numeric-binop-error(0, 0, "/", tag)
-  else if tag == "index-out-of-bounds":
-    s = to-string(payload)
-    if string-contains(s, "array"):
-      invalid-array-index("index", false, 0, s)
-    else:
-      message-exception(s)
-    end
   else:
     message-exception(to-string(payload))
   end

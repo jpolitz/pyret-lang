@@ -11,14 +11,14 @@ include from G:
 end
 
 check:
-  string-char-at("", 0) raises "index"
-  string-char-at("a", -1) raises "index"
-  string-char-at("a", 1.5) raises "integer"
+  string-char-at("", 0) raises "index-out-of-bounds"
+  string-char-at("a", -1) raises "index-out-of-bounds"
+  string-char-at("a", 1.5) raises "non-integer"
 end
 
 check:
-  string-substring("abc", 1.5, 3) raises "NumInteger"
-  string-substring("abc", 1, 1.5) raises "NumInteger"
+  string-substring("abc", 1.5, 3) raises "non-integer"
+  string-substring("abc", 1, 1.5) raises "non-integer"
 end
 
 check:
@@ -46,7 +46,7 @@ check "string index functions":
   string-find-opt("headache", "add") is none
 
   string-find("headache", "adac") is 2
-  string-find("headache", "add") raises "headache"
+  string-find("headache", "add") raises "string-not-found"
 
   string-get-index("headache", "adac") is 2
   string-get-index("headache", "add") raises ""
@@ -129,11 +129,11 @@ check:
 end
 
 check:
-  string-to-code-point("ab") raises "length exactly one"
-  string-to-code-point("") raises "length exactly one"
-  string-from-code-point(-1) raises "Natural Number"
-  string-from-code-point(1000000000000000000000) raises "Invalid code point"
-  string-from-code-point(1.1) raises "Natural Number"
+  string-to-code-point("ab") raises "invalid-code-point"
+  string-to-code-point("") raises "invalid-code-point"
+  string-from-code-point(-1) raises "invalid-code-point"
+  string-from-code-point(1000000000000000000000) raises "invalid-code-point"
+  string-from-code-point(1.1) raises "non-integer"
 
   string-to-code-point("a") is 97
   string-to-code-point("\n") is 10
@@ -155,13 +155,13 @@ check:
   string-to-code-point("\101") is 65
 
   string-from-code-points([list: 955, 97, 10]) is "λa\n"
-  string-from-code-points([list: 955, -1]) raises "Natural Number"
+  string-from-code-points([list: 955, -1]) raises "invalid-code-point"
   string-from-code-points([list:]) is ""
 
   string-from-code-point(65535) is "\uFFFF"
   string-from-code-point(65534) is "\uFFFE"
-  string-from-code-point(65536) raises "Invalid code point"
-  string-from-code-point(65537) raises "Invalid code point"
+  string-from-code-point(65536) raises "invalid-code-point"
+  string-from-code-point(65537) raises "invalid-code-point"
 
   for each(i from range(0, 1000)):
     ix1 = random(65535)

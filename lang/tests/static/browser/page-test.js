@@ -418,6 +418,13 @@ async function runEvaluatorAndRendererEsmScenario(browser, port) {
     const locLink = errDom.querySelector('.srcloc');
     if (locLink) locLink.click();
 
+    const rtErrRun = await pyret.run('use static prelude\n1 / 0', { uri: 'rt-div0.arr' });
+    const rtErrDom = await renderer.renderOutcome(rtErrRun, {
+      sources: { 'rt-div0.arr': 'use static prelude\n1 / 0' },
+    });
+    mount.appendChild(rtErrDom);
+    const rtTagBadgeText = rtErrDom.querySelector('.pyret-error-tag')?.textContent || '';
+
     const reactorPromise = pyret.run([
       'use static context starter2024',
       'include reactors',
@@ -452,6 +459,8 @@ async function runEvaluatorAndRendererEsmScenario(browser, port) {
       dialogWasOpen,
       dialogClosedAfter,
       reactorFinal: pyret.ffi.toFloat(reactorRes.answer),
+      rtTagBadgeText,
+      rtErrMsg: rtErrRun.errorMessage || '',
     };
   }, port);
 
@@ -466,6 +475,8 @@ async function runEvaluatorAndRendererEsmScenario(browser, port) {
   assert.equal(result.dialogWasOpen, true);
   assert.equal(result.dialogClosedAfter, true);
   assert.equal(result.reactorFinal, 15);
+  assert.equal(result.rtTagBadgeText, '[div-by-zero]');
+  assert.match(result.rtErrMsg, /^\[div-by-zero\] /);
   assert.deepEqual(pageErrors, [], '[evaluatorAndRendererEsm] page errors');
   await page.close();
 }

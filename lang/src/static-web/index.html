@@ -69,9 +69,9 @@ fact(6)</textarea>
         outputEl.scrollTop = outputEl.scrollHeight;
       }
 
-      function formatOutcome(outcome, rt, rawValue) {
+      function formatOutcome(outcome, rt, rawValue, errorMessage) {
         if (outcome.status === 'dyn-err') {
-          return 'Dynamic error: ' + outcome.err;
+          return errorMessage || ('[' + outcome.err + ']');
         }
         if (outcome.value.kind === 'nothing') {
           return '';
@@ -108,7 +108,7 @@ fact(6)</textarea>
           if (res.outcome.status === 'val' && rt.isImageVal && rt.isImageVal(res.rawValue)) {
             rt.renderImageToContainer(res.rawValue, outputEl);
           } else {
-            const rendered = formatOutcome(res.outcome, rt, res.rawValue);
+            const rendered = formatOutcome(res.outcome, rt, res.rawValue, res.errorMessage);
             if (rendered) appendLog(rendered, res.outcome.status === 'dyn-err' ? 'badge-err' : 'result-line');
           }
           return res;

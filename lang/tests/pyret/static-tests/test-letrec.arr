@@ -37,15 +37,15 @@ check:
 
   e8 = get-err(lam(): letrec x-unbound :: Number = x-unbound + 1: 5 end end)
   e8 satisfies E.is-uninitialized-id
-  e8.name is "x-unbound"
+  e8.name is "uninitialized"
 
   e9 = get-err(lam(): letrec x = y-unbound, y-unbound = 10: x end end)
   e9 satisfies E.is-uninitialized-id
-  e9.name is "y-unbound"
+  e9.name is "uninitialized"
 
   fun app(f): f() end
   e29 = get-err(lam(): letrec x-appd :: Number = app(lam(): x-appd end): x-appd end end)
   e29 satisfies E.is-uninitialized-id
-  e29.name is "x-appd"
+  e29.name is "uninitialized"
 
 end

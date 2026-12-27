@@ -5,8 +5,8 @@ fun negate(f): lam(x): not(f(x)) end end
 check:
   a1 = [array: 1, 2, 3]
 
-  a1.get-now(-1) raises "negative"
-  a1.get-now(1 / 2) raises "integer"
+  a1.get-now(-1) raises "index-out-of-bounds"
+  a1.get-now(1 / 2) raises "non-integer"
 
 end
 
@@ -65,7 +65,7 @@ check:
   a1.get-now(0) is 1
   a1.get-now(1) is 2
   a1.get-now(2) is 3
-  a1.get-now(3) raises "too large"
+  a1.get-now(3) raises "index-out-of-bounds"
 
   a1.set-now(1, 5)
   a1 satisfies identical(_, a1)
@@ -93,7 +93,7 @@ check:
   raw-array-get(a1, 0) is 1
   raw-array-get(a1, 1) is 2
   raw-array-get(a1, 2) is 3
-  raw-array-get(a1, 3) raises "too large"
+  raw-array-get(a1, 3) raises "index-out-of-bounds"
 
   raw-array-set(a1, 1, 5) satisfies identical(_, a1)
   raw-array-get(a1, 1) is 5
@@ -109,10 +109,10 @@ end
 check:
   a :: Array<String> = [array: ]
   a.length() is 0
-  a.get-now(0) raises "too large"
-  a.get-now(1) raises "too large"
+  a.get-now(0) raises "index-out-of-bounds"
+  a.get-now(1) raises "index-out-of-bounds"
 
-  a.set-now(0, "val") raises "too large"
+  a.set-now(0, "val") raises "index-out-of-bounds"
 end
 
 check:
@@ -121,7 +121,7 @@ check:
   a1 satisfies is-raw-array
 
   raw-array-length(a1) is 5
-  raw-array-get(a1, 5) raises "too large"
+  raw-array-get(a1, 5) raises "index-out-of-bounds"
   a2 = [array: "init","init","init","init","init"]
 
   raw-array-to-list(a1) is a2.to-list-now()
@@ -382,8 +382,8 @@ check:
   raw-array-build-opt(lam(x): some(x) end, 9007199254740992) raises "larger than"
   raw-array-build-opt(lam(x): some(x) end, 4294967296) raises "larger than"
 
-  raw-array-of("a", 2.5) raises "NumInteger"
-  raw-array-of("a", -2) raises "NumNonNegative"
-  raw-array-of("a", 9007199254740992) raises "larger than"
-  raw-array-of("a", 4294967296) raises "larger than"
+  raw-array-of("a", 2.5) raises "non-integer"
+  raw-array-of("a", -2) raises "domain-error"
+  raw-array-of("a", 9007199254740992) raises "domain-error"
+  raw-array-of("a", 4294967296) raises "domain-error"
 end

@@ -14,10 +14,10 @@ check "roughnum":
   1 < 2 is true
   ~1 < ~2 is true
   2 == (1 + 1) is true
-  ~2 == (~1 + ~1) raises "Roughnum"
+  ~2 == (~1 + ~1) raises "equality-failure"
   ~2 < ~2 is false
   ~2 <= ~2 is true
-  ~2 == ~2 raises "Roughnum"
+  ~2 == ~2 raises "equality-failure"
   ~2 >= ~2 is true
   ~2 > ~2 is false
   ~2 is%(local-within-abs(~0.01)) (~1 + ~1)
@@ -28,7 +28,7 @@ check "roughnum":
   ~2 is%(num-within-abs(~0.01)) (~1 + ~1)
   ~2 is%(within-abs(~0.01)) (~1 + ~1)
   1.5 is 3/2
-  num-sqrt(-1) raises "negative argument"
+  num-sqrt(-1) raises "domain-error"
   num-is-integer(2) is true
   num-is-integer(2.0) is true
   num-is-integer(2.1) is false
@@ -71,7 +71,7 @@ check "roughnum":
   num-is-non-positive(~-2) is true
   num-is-non-positive(-2) is true
   num-modulo(10,3) is 1
-  num-modulo(10,0) raises "second argument is zero"
+  num-modulo(10,0) raises "domain-error"
 end
 
 check "number casting":
@@ -98,20 +98,20 @@ check "num-expt on roughs, zeroes, negs":
   num-expt(234,~-0)  is%(num-within-abs(0.001)) 1
   num-expt(~234,-0)  is%(num-within-abs(0.001)) 1
   num-expt(~234,~-0) is%(num-within-abs(0.001)) 1
-  num-expt(0, -3)    raises "division by zero"
-  num-expt(0, ~-3)   raises "division by zero"
-  num-expt(~0, -3)   raises "division by zero"
-  num-expt(~0, ~-3)  raises "division by zero"
+  num-expt(0, -3)    raises "div-by-zero"
+  num-expt(0, ~-3)   raises "div-by-zero"
+  num-expt(~0, -3)   raises "div-by-zero"
+  num-expt(~0, ~-3)  raises "div-by-zero"
 end
 
 check "overflow rather than infinity":
-  num-exp(710)          raises "too large"
-  num-exp(~710)         raises "too large"
-  num-exp(1000000000000000000000000) raises "too large"
-  num-expt(2.718,~710)  raises "overflow"
-  num-expt(~2.718,710)  raises "overflow"
-  num-expt(~2.718,~710) raises "overflow"
-  99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999 * ~9 raises "overflow"
+  num-exp(710)          raises "roughnum-overflow"
+  num-exp(~710)         raises "roughnum-overflow"
+  num-exp(1000000000000000000000000) raises "roughnum-overflow"
+  num-expt(2.718,~710)  raises "roughnum-overflow"
+  num-expt(~2.718,710)  raises "roughnum-overflow"
+  num-expt(~2.718,~710) raises "roughnum-overflow"
+  99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999 * ~9 raises "roughnum-overflow"
 end
 
 check "long decimals (incl bigints) should behave exactly":
@@ -170,5 +170,5 @@ check "fractional rational powers":
   num-is-roughnum(num-expt(255, 1/8)) is true
   num-expt(512, 1/9) is%(within(0.01)) 2
   num-is-roughnum(num-expt(512, 1/9)) is true
-  num-expt(-125, 1/9) raises "negative"
+  num-expt(-125, 1/9) raises "domain-error"
 end

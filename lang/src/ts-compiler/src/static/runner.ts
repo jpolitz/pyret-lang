@@ -553,6 +553,17 @@ function asModeledRuntimeDynErrTag(err: any): DynErrTag | undefined {
   return undefined;
 }
 
+export function formatRuntimeErrorWithTag(err: any, dynTag?: DynErrTag): string {
+  const tag = dynTag ?? asModeledRuntimeDynErrTag(err);
+  const rawMsg = err && err.message ? String(err.message) : '';
+  if (tag !== undefined && tag !== 'user-raise') {
+    const prefix = `[${tag}]`;
+    if (rawMsg.startsWith(prefix)) return rawMsg;
+    return rawMsg ? `${prefix} ${rawMsg}` : prefix;
+  }
+  return rawMsg || (tag ?? String(err));
+}
+
 function resolvePauseScheduleObj(opts?: EvalRuntimeOptions): any {
   if (!opts) return undefined;
   if (opts.pauseScheduleObj && typeof opts.pauseScheduleObj === 'object') {
@@ -664,7 +675,7 @@ export async function evalStaticProgramVmAsync(
         stdout: capturedStdout,
         checkResults,
         exitCode: 1,
-        errorMessage: err.message ? String(err.message) : dynTag,
+        errorMessage: formatRuntimeErrorWithTag(err, dynTag),
       };
     }
     throw err;
@@ -758,7 +769,7 @@ export async function evalStaticProgramAsync(
         stdout: capturedStdout,
         checkResults,
         exitCode: 1,
-        errorMessage: err.message ? String(err.message) : dynTag,
+        errorMessage: formatRuntimeErrorWithTag(err, dynTag),
       };
     }
     throw err;
@@ -1037,7 +1048,9 @@ export function buildStaticStandaloneFile(
     '        }',
     '        process.exit(typeof e.exitCode === "number" ? e.exitCode : 0);',
     '      }',
-    '      process.stderr.write("The run ended in error: " + (e && e.message ? e.message : String(e)) + "\\n");',
+    '      const $tagPrefix = (e && e.name === "StaticPyretError" && typeof e.tag === "string" && e.tag !== "user-raise" && e.tag !== "user-break") ? ("[" + e.tag + "] ") : "";',
+    '      const $errBody = e && e.message ? String(e.message) : String(e);',
+    '      process.stderr.write("The run ended in error: " + ($tagPrefix && !$errBody.startsWith($tagPrefix.trim()) ? ($tagPrefix + $errBody) : $errBody) + "\\n");',
     '      process.exit(1);',
     '    }',
     '  })();',
@@ -1217,8 +1230,8 @@ export function createStaticRepl(baseOpts?: EvalStaticOptions): StaticReplSessio
     } catch (err: any) {
       const rawStack: string[] = Array.isArray(err?.pyretStack) ? err.pyretStack.map(String) : [];
       const formattedStack = rawStack.map(formatReplStackFrame);
-      const msg = err && err.message ? String(err.message) : String(err);
       const replDynTag = asModeledRuntimeDynErrTag(err);
+      const msg = replDynTag !== undefined ? formatRuntimeErrorWithTag(err, replDynTag) : (err && err.message ? String(err.message) : String(err));
       return {
         ok: false,
         isCompileError: false,

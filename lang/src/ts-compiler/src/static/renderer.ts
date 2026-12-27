@@ -201,6 +201,7 @@ export const PYRET_OUTPUT_CSS = [
   '.pyret-output .compile-error { border: 1px solid var(--pyret-err-border); background: var(--pyret-err-bg); color: var(--pyret-err-fg); border-radius: 6px; padding: 8px 10px; font-family: system-ui, -apple-system, sans-serif; font-size: 13px; }',
   '.pyret-output .compile-error p { margin: 4px 0; }',
   '.pyret-output .compile-error code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: rgba(0,0,0,0.06); padding: 1px 4px; border-radius: 3px; }',
+  '.pyret-output .pyret-error-tag-header { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-weight: 600; font-size: 12.5px; }',
   '.pyret-output .srcloc, .pyret-output .hinted-highlight { color: var(--pyret-rat); text-decoration: underline; cursor: pointer; }',
   '.pyret-output .cm-snippet { border: 1px solid var(--pyret-border); border-radius: 5px; background: var(--pyret-bg); color: var(--pyret-fg); margin: 5px 0; overflow-x: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }',
   '.pyret-output .cm-snippet > header { padding: 2px 8px; background: var(--pyret-table-header); border-bottom: 1px solid var(--pyret-border); font-size: 11px; }',
@@ -1680,9 +1681,33 @@ export function createPyretRenderer(options?: CreatePyretRendererOptions): Pyret
       } catch (_e) {}
     }
 
+    const dynTag =
+      rawErr &&
+      rawErr.name === 'StaticPyretError' &&
+      typeof rawErr.tag === 'string' &&
+      rawErr.tag.length > 0 &&
+      rawErr.tag !== 'user-raise' &&
+      rawErr.tag !== 'user-break'
+        ? rawErr.tag
+        : undefined;
+    if (dynTag) {
+      const hdr = doc.createElement('div');
+      hdr.className = 'pyret-error-tag-header';
+      hdr.appendChild(doc.createTextNode('Runtime error '));
+      const badge = doc.createElement('code');
+      badge.className = 'pyret-error-tag';
+      badge.textContent = `[${dynTag}]`;
+      hdr.appendChild(badge);
+      errDiv.appendChild(hdr);
+    }
+
     const p = doc.createElement('p');
     p.style.whiteSpace = 'pre-wrap';
-    p.textContent = lead ? lead.rest : msgText;
+    let bodyText = lead ? lead.rest : msgText;
+    if (dynTag && bodyText.startsWith(`[${dynTag}]`)) {
+      bodyText = bodyText.slice(dynTag.length + 2).trimStart();
+    }
+    p.textContent = bodyText || (dynTag ? `[${dynTag}]` : '');
     errDiv.appendChild(p);
 
     if (locInfo) {

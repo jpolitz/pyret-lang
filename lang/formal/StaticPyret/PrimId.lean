@@ -2,6 +2,11 @@ namespace StaticPyret
 
 inductive DynErr where
   | divByZero
+  | roughnumOverflow
+  | nonInteger
+  | negativeTolerance
+  | invalidCodePoint
+  | stringNotFound
   | domainError
   | equalityFailure
   | indexOutOfBounds
@@ -293,6 +298,11 @@ def Prim.fromWireName? : String → Option Prim
 
 def DynErr.toWireName : DynErr → String
   | .divByZero => "div-by-zero"
+  | .roughnumOverflow => "roughnum-overflow"
+  | .nonInteger => "non-integer"
+  | .negativeTolerance => "negative-tolerance"
+  | .invalidCodePoint => "invalid-code-point"
+  | .stringNotFound => "string-not-found"
   | .domainError => "domain-error"
   | .equalityFailure => "equality-failure"
   | .indexOutOfBounds => "index-out-of-bounds"

@@ -157,6 +157,27 @@ runMain(async () => {
     assert.equal(resSec.status, 0, resSec.stderr);
     assert.equal(resSec.stdout.trim(), '42');
 
+    const dynErrFile = path.join(projDir, 'dyn-err.arr');
+    fs.writeFileSync(dynErrFile, 'use static prelude\nprint(1 / 0)\n', 'utf8');
+    const resDynErr = cp.spawnSync(
+      process.execPath,
+      [STATIC_PYRET_BIN, '--compiled-read-only-dir', roTroveDir, '-q', 'dyn-err.arr'],
+      { cwd: projDir, encoding: 'utf8' }
+    );
+    assert.equal(resDynErr.status, 1);
+    assert.match(resDynErr.stderr, /The run ended in error: \[div-by-zero\] /);
+
+    const dynErrOut = path.join(projDir, 'dyn-err.jarr');
+    const resDynBuild = cp.spawnSync(
+      process.execPath,
+      [STATIC_PYRET_BIN, '--compiled-read-only-dir', roTroveDir, '-c', '-o', dynErrOut, 'dyn-err.arr'],
+      { cwd: projDir, encoding: 'utf8' }
+    );
+    assert.equal(resDynBuild.status, 0, resDynBuild.stderr);
+    const resDynStandalone = cp.spawnSync(process.execPath, [dynErrOut], { cwd: projDir, encoding: 'utf8' });
+    assert.equal(resDynStandalone.status, 1);
+    assert.match(resDynStandalone.stderr, /The run ended in error: \[div-by-zero\] /);
+
     const resClean = cp.spawnSync(process.execPath, [STATIC_PYRET_BIN, '--clean', '-q'], {
       cwd: projDir,
       encoding: 'utf8',

@@ -20,8 +20,8 @@
       super(message);
       this.name = 'StaticPyretError';
       this.tag = tag;
-      this.value = value;
-      this.payload = value !== undefined ? value : (message || tag);
+      this.value = tag === 'user-raise' && value === undefined ? String(message || '') : value;
+      this.payload = tag === 'user-raise' ? this.value : tag;
       this.$turnId = globalTurnId;
     }
   }
@@ -176,7 +176,11 @@
       throw new StaticPyretError('div-by-zero', String(msg));
     },
     throwDomainError: function(msg) {
-      throw new StaticPyretError('domain-error', String(msg));
+      const s = String(msg);
+      const tag = (s === 'roughnum overflow error' || s.startsWith('exp: argument too large:'))
+        ? 'roughnum-overflow'
+        : 'domain-error';
+      throw new StaticPyretError(tag, s);
     },
     throwSqrtNegative: function(msg) {
       throw new StaticPyretError('domain-error', 'sqrt: negative argument (NumNonNegative): ' + String(msg));
@@ -185,13 +189,19 @@
       throw new StaticPyretError('domain-error', 'log: non-positive argument (NumPositive): ' + String(msg));
     },
     throwToleranceError: function(msg) {
-      throw new StaticPyretError('domain-error', String(msg));
+      const s = String(msg);
+      throw new StaticPyretError(s.startsWith('negative ') ? 'negative-tolerance' : 'domain-error', s);
     },
     throwRelToleranceError: function(msg) {
-      throw new StaticPyretError('domain-error', String(msg));
+      const s = String(msg);
+      throw new StaticPyretError(s.startsWith('negative ') ? 'negative-tolerance' : 'domain-error', s);
     },
     throwGeneralError: function(msg) {
-      throw new StaticPyretError('domain-error', String(msg));
+      const s = String(msg);
+      const tag = (s === 'roughnum overflow error' || s.startsWith('exp: argument too large:'))
+        ? 'roughnum-overflow'
+        : 'domain-error';
+      throw new StaticPyretError(tag, s);
     },
     throwInternalError: function(msg) {
       throw new StaticPyretError('domain-error', String(msg));
@@ -313,7 +323,7 @@
           return v;
         }
         if (!jsnums.isPyretNumber(v) || !jsnums.isInteger(v) || jsnums.isRoughnum(v)) {
-          throw new StaticPyretError('domain-error', who + ': expected an exact integer index (NumInteger)');
+          throw new StaticPyretError('non-integer', who + ': expected an exact integer index (NumInteger)');
         }
         if (jsnums.lessThan(v, FIX_MIN, errbacks) || jsnums.greaterThan(v, FIX_MAX, errbacks)) {
           throw new StaticPyretError('index-out-of-bounds', who + ': index out of bounds (too large)');
@@ -898,7 +908,7 @@
 
     function rawArrayOf(init, count) {
       if (!isNum(count) || !jsnums.isInteger(count) || jsnums.isRoughnum(count)) {
-        throw new StaticPyretError('domain-error', 'raw-array-of: expected an exact integer count (NumInteger)');
+        throw new StaticPyretError('non-integer', 'raw-array-of: expected an exact integer count (NumInteger)');
       }
       if (jsnums.lessThan(count, 0, errbacks)) {
         throw new StaticPyretError('domain-error', 'raw-array-of: count cannot be negative (NumNonNegative)');
@@ -1189,12 +1199,12 @@
         throw new StaticPyretError('domain-error', 'table-cell: invalid table or column');
       }
       const r = toExactIndex(rowIdx, 'table-cell');
+      if (r < 0 || r >= tbl._len) {
+        throw new StaticPyretError('index-out-of-bounds', 'table-cell: row index out of bounds');
+      }
       const c = tbl.index[col];
       if (c === undefined) {
         throw new StaticPyretError('column-not-found', 'Table does not have column: ' + col);
-      }
-      if (r < 0 || r >= tbl._len) {
-        throw new StaticPyretError('index-out-of-bounds', 'table-cell: row index out of bounds');
       }
       return tbl._buf[r][c];
     }
@@ -1544,7 +1554,7 @@
 
     function requireInt(v, who) {
       if (!jsnums.isInteger(v) || jsnums.isRoughnum(v)) {
-        throw new StaticPyretError('domain-error', who + ': expected an integer (NumInteger), got ' + String(v));
+        throw new StaticPyretError('non-integer', who + ': expected an integer (NumInteger), got ' + String(v));
       }
     }
 
@@ -2008,7 +2018,7 @@
 
     function checkNonNegTol(tol) {
       if (jsnums.isNegative(tol)) {
-        throw new StaticPyretError('domain-error', 'negative tolerance ' + String(tol));
+        throw new StaticPyretError('negative-tolerance', 'negative tolerance ' + String(tol));
       }
       return tol;
     }
@@ -2321,7 +2331,7 @@
       } else if (isNum(numKind) && jsnums.isInteger(numKind) && !jsnums.isRoughnum(numKind)) {
         nk = jsnums.toFixnum(numKind, errbacks);
       } else {
-        throw new StaticPyretError('domain-error', 'prim-eq-step: invalid numKind');
+        throw new StaticPyretError('non-integer', 'prim-eq-step: invalid numKind');
       }
       if (!Number.isInteger(nk) || nk < 0 || nk > 3) {
         throw new StaticPyretError('domain-error', 'prim-eq-step: numKind out of range');
@@ -2343,7 +2353,7 @@
           const kr = exactNumLeaf(v1, v2);
           if (kr.code === 1) return doneEq();
           if (kr.code === 0) return doneNE('');
-          return doneUnk(kr.reason);
+          return doneUnk('Roughnums cannot be compared for equality');
         }
         try {
           const ok = nk === 1
@@ -2855,7 +2865,7 @@
       'num-to-fixnum': function(n) {
         const f = jsnums.toFixnum(n, errbacks);
         if (!Number.isFinite(f)) {
-          throw new StaticPyretError('domain-error', 'num-to-fixnum: overflow');
+          throw new StaticPyretError('roughnum-overflow', 'num-to-fixnum: overflow');
         }
         if (Number.isInteger(f) && f >= -9000000000000000 && f <= 9000000000000000) {
           return f === 0 ? 0 : f;
@@ -2931,7 +2941,7 @@
       'str-find': function(s, needle) {
         const idx = s.indexOf(needle);
         if (idx < 0) {
-          throw new StaticPyretError('domain-error', 'string-find: "' + needle + '" not found in "' + s + '"');
+          throw new StaticPyretError('string-not-found', 'string-find: "' + needle + '" not found in "' + s + '"');
         }
         return idx;
       },
@@ -2965,16 +2975,19 @@
       },
       'str-to-code-point': function(s) {
         if (s.length !== 1) {
-          throw new StaticPyretError('domain-error', 'string-to-code-point: expected string of length exactly one');
+          throw new StaticPyretError('invalid-code-point', 'string-to-code-point: expected string of length exactly one');
         }
         return s.charCodeAt(0);
       },
       'str-from-code-point': function(c) {
-        if (!jsnums.isInteger(c) || jsnums.isRoughnum(c) || jsnums.lessThan(c, 0, errbacks)) {
-          throw new StaticPyretError('domain-error', 'string-from-code-point: expected a Natural Number (NumInteger, NumNonNegative)');
+        if (!jsnums.isInteger(c) || jsnums.isRoughnum(c)) {
+          throw new StaticPyretError('non-integer', 'string-from-code-point: expected a Natural Number (NumInteger, NumNonNegative)');
+        }
+        if (jsnums.lessThan(c, 0, errbacks)) {
+          throw new StaticPyretError('invalid-code-point', 'string-from-code-point: expected a Natural Number (NumInteger, NumNonNegative)');
         }
         if (jsnums.greaterThan(c, 65535, errbacks)) {
-          throw new StaticPyretError('domain-error', 'string-from-code-point: Invalid code point: ' + String(c));
+          throw new StaticPyretError('invalid-code-point', 'string-from-code-point: Invalid code point: ' + String(c));
         }
         const cp = jsnums.toFixnum(c, errbacks);
         return String.fromCharCode(cp);
@@ -3613,13 +3626,18 @@
       );
     }
 
+    function caughtErrorPayload(err) {
+      return err.tag === 'user-raise'
+        ? (err.value !== undefined ? err.value : String(err.message || ''))
+        : err.tag;
+    }
+
     function handleCaughtPyretError(err, handlerFn) {
       attachRuntimeTrace(err);
       if (!isCatchableError(err)) {
         throw err;
       }
-      const payload = err.value !== undefined ? err.value : (err.message || err.tag);
-      return handlerFn(err.tag, payload, err);
+      return handlerFn(err.tag, caughtErrorPayload(err), err);
     }
 
     function runTryCatch(bodyThunk, handlerFn) {
@@ -3635,8 +3653,7 @@
         if (!isCatchableError(err)) {
           throw err;
         }
-        const payload = err.value !== undefined ? err.value : (err.message || err.tag);
-        return handlerFn(err.tag, payload, err);
+        return handlerFn(err.tag, caughtErrorPayload(err), err);
       }
       if (isPromise(res)) {
         return res.then(

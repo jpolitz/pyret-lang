@@ -3,13 +3,6 @@ use static global
 provide:
   * hiding (
     _gensym-cnt,
-    _check-rel-tol,
-    _orig-within,
-    _orig-within-rel,
-    _orig-within-now,
-    _orig-within-rel-now,
-    _orig-num-within,
-    _orig-num-within-rel,
     _wrap-eq3
   ),
   type *,
@@ -59,6 +52,12 @@ provide:
   raw-array-get,
   raw-array-set,
   raw-array-length,
+  within,
+  within-rel,
+  within-now,
+  within-rel-now,
+  num-within,
+  num-within-rel,
   within-abs,
   within-abs-now,
   num-within-abs,
@@ -325,45 +324,6 @@ fun check-row(x :: Any) -> Row:
   _PL.check-row(x)
 end
 
-fun _check-rel-tol(tol :: Number) -> Number:
-  if tol < 0:
-    raise(string-append("negative relative tolerance ", to-string(tol)))
-  else:
-    tol
-  end
-end
-
-_orig-within = within
-_orig-within-rel = within-rel
-_orig-within-now = within-now
-_orig-within-rel-now = within-rel-now
-_orig-num-within = num-within
-_orig-num-within-rel = num-within-rel
-
-shadow within = lam(tol :: Number) -> (Any, Any -> Boolean):
-  _orig-within(_check-rel-tol(tol))
-end
-
-shadow within-rel = lam(tol :: Number) -> (Any, Any -> Boolean):
-  _orig-within-rel(_check-rel-tol(tol))
-end
-
-shadow within-now = lam(tol :: Number) -> (Any, Any -> Boolean):
-  _orig-within-now(_check-rel-tol(tol))
-end
-
-shadow within-rel-now = lam(tol :: Number) -> (Any, Any -> Boolean):
-  _orig-within-rel-now(_check-rel-tol(tol))
-end
-
-shadow num-within = lam(tol :: Number) -> (Number, Number -> Boolean):
-  _orig-num-within(_check-rel-tol(tol))
-end
-
-shadow num-within-rel = lam(tol :: Number) -> (Number, Number -> Boolean):
-  _orig-num-within-rel(_check-rel-tol(tol))
-end
-
 fun _wrap-eq3(cmp :: (Any, Any -> Boolean), a :: Any, b :: Any) -> _EQ.EqualityResult:
   prim-try-catch(
     lam() -> _EQ.EqualityResult:
@@ -403,7 +363,7 @@ fun roughly-equal-now3(a :: Any, b :: Any) -> _EQ.EqualityResult:
 end
 
 fun within3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
-  _EQ._sp-within3-curried(_check-rel-tol(tol))
+  _EQ._sp-within3-curried(tol)
 end
 
 fun within-abs3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
@@ -411,11 +371,11 @@ fun within-abs3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
 end
 
 fun within-rel3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
-  _EQ._sp-within-rel3-curried(_check-rel-tol(tol))
+  _EQ._sp-within-rel3-curried(tol)
 end
 
 fun within-now3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
-  _EQ._sp-within-now3-curried(_check-rel-tol(tol))
+  _EQ._sp-within-now3-curried(tol)
 end
 
 fun within-abs-now3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
@@ -423,7 +383,7 @@ fun within-abs-now3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
 end
 
 fun within-rel-now3(tol :: Number) -> (Any, Any -> _EQ.EqualityResult):
-  _EQ._sp-within-rel-now3-curried(_check-rel-tol(tol))
+  _EQ._sp-within-rel-now3-curried(tol)
 end
 
 builtins = {

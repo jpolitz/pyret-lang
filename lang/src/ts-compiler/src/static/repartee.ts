@@ -14,7 +14,7 @@ import {
   SessionCachedModule,
   StaticModuleSession,
 } from './infer';
-import { AdtDecl } from './ir';
+import { AdtDecl, isDynErrTag } from './ir';
 import {
   chaseModuleDependenciesAsync,
   PyretModuleLoader,
@@ -784,11 +784,16 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
           executedModCount = savedExecutedModCount;
           halted = true;
           const isBreak = isAbortOrBreakError(err);
+          const rawErrMsg = err && err.message ? String(err.message) : String(err);
+          const errDynTag =
+            !isBreak && err && err.name === 'StaticPyretError' && isDynErrTag(err.tag) && err.tag !== 'user-raise'
+              ? err.tag
+              : undefined;
           const msg = isBreak
             ? 'Program stopped by user'
-            : err && err.message
-            ? String(err.message)
-            : String(err);
+            : errDynTag && !rawErrMsg.startsWith(`[${errDynTag}]`)
+            ? (rawErrMsg ? `[${errDynTag}] ${rawErrMsg}` : `[${errDynTag}]`)
+            : rawErrMsg;
           if (
             activeRecovery !== undefined &&
             !isBreak &&

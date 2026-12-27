@@ -16,7 +16,7 @@ private def normRat (n : Int) (d : Nat) : Int × Nat :=
   | .rough _ => (0, 1)
 
 def mkRough (f : Float) : Except DynErr NumVal :=
-  if f.isNaN || f.isInf then .error .domainError else .ok (.rough f.toBits)
+  if f.isNaN || f.isInf then .error .roughnumOverflow else .ok (.rough f.toBits)
 
 private def scalePow2Up (f : Float) : Nat → Float
   | 0 => f
@@ -603,7 +603,10 @@ private def numExptFn (x y : NumVal) : Except DynErr NumVal :=
       let fx := numValToFloat x
       let fy := numValToFloat y
       if fx == 0.0 && fy < 0.0 then .error .divByZero
-      else mkRough (Float.pow fx fy)
+      else
+        let p := Float.pow fx fy
+        if p.isNaN then .error .domainError
+        else mkRough p
 
 private def numModuloFn (a b : NumVal) : Except DynErr NumVal :=
   match exactInt? a, exactInt? b with
@@ -617,7 +620,7 @@ private def numModuloFn (a b : NumVal) : Except DynErr NumVal :=
         else
           if r < 0 then r + n else r
       .ok (mkExact ans 1)
-  | _, _ => .error .domainError
+  | _, _ => .error .nonInteger
 
 private def floatExactRat (bits : UInt64) : Int × Nat :=
   let mag := bits &&& 0x7FFFFFFFFFFFFFFF
@@ -652,7 +655,8 @@ private def numRemainderFn (a b : NumVal) : Except DynErr NumVal :=
     | _, _ =>
       let fx := numValToFloat a
       let fy := numValToFloat b
-      if !fx.isFinite || !fy.isFinite then .error .domainError
+      if !fx.isFinite then .error .roughnumOverflow
+      else if !fy.isFinite then mkRough fx
       else
         let (m1, q1) := floatExactRat fx.toBits
         let (m2, q2) := floatExactRat fy.toBits
@@ -725,7 +729,7 @@ private def numRoundEvenFn (nv : NumVal) : Except DynErr NumVal :=
 
 private def roundDigitsWith (op : NumVal → Except DynErr NumVal) (n digits : NumVal) : Except DynErr NumVal := do
   match exactInt? digits with
-  | none => .error .domainError
+  | none => .error .nonInteger
   | some _ =>
     let ten ← numExptFn (mkExact 10 1) digits
     let prod ← numMulFn n ten
@@ -734,7 +738,7 @@ private def roundDigitsWith (op : NumVal → Except DynErr NumVal) (n digits : N
 
 private def roundPlaceWith (op : NumVal → Except DynErr NumVal) (n place : NumVal) : Except DynErr NumVal := do
   match exactInt? place with
-  | none => .error .domainError
+  | none => .error .nonInteger
   | some _ =>
     let ten ← numExptFn (mkExact 10 1) place
     let quot ← numDivFn n ten
@@ -750,7 +754,7 @@ private def numToRoughnumFn (nv : NumVal) : Except DynErr NumVal :=
 
 private def numToFixnumFn (nv : NumVal) : Except DynErr NumVal :=
   let f := numValToFloat nv
-  if f.isNaN || f.isInf then .error .domainError
+  if f.isNaN || f.isInf then .error .roughnumOverflow
   else
     let (m, q) := floatExactRat f.toBits
     if q == 1 && minFixnum ≤ m && m ≤ maxFixnum then
@@ -765,7 +769,7 @@ private def numIsFixnumBool : NumVal → Bool
   | .rough _ => false
 
 private def checkNonNegTolFn (nv : NumVal) : Except DynErr NumVal :=
-  if numIsNeg nv then .error .domainError else .ok nv
+  if numIsNeg nv then .error .negativeTolerance else .ok nv
 
 private def ratSubAbs (n1 : Int) (d1 : Nat) (n2 : Int) (d2 : Nat) : Int × Nat :=
   let diff := n1 * Int.ofNat d2 - n2 * Int.ofNat d1
@@ -784,7 +788,7 @@ private def isRoughNv : NumVal → Bool
   | .exact _ _ => false
 
 def numWithinAbs3Fn (tol x y : NumVal) : Except DynErr Bool := do
-  if numIsNeg tol then .error .domainError
+  if numIsNeg tol then .error .negativeTolerance
   else
     if tol == .rough 1 && (isRoughNv x || isRoughNv y) then
       let diff ← numSubFn x y
@@ -804,7 +808,7 @@ def numWithinAbs3Fn (tol x y : NumVal) : Except DynErr Bool := do
       .ok (ratLe en ed rt dt)
 
 def numWithinRelCore (smoothed : Bool) (tol x y : NumVal) : Except DynErr Bool := do
-  if numIsNeg tol then .error .domainError
+  if numIsNeg tol then .error .negativeTolerance
   else
     let (rx, dx) ← toRationalNv x
     let (ry, dy) ← toRationalNv y
@@ -838,7 +842,7 @@ private def zpadLeft (w : Nat) (s : String) : String :=
 
 private def numToStringDigitsFn (nv digits : NumVal) : Except DynErr String := do
   match exactInt? digits with
-  | none => .error .domainError
+  | none => .error .nonInteger
   | some d =>
     if d.natAbs > 10000 then .error .domainError
     else
@@ -959,11 +963,11 @@ private def strRepeatFn (s : String) (nv : NumVal) : Except DynErr String :=
   | some n =>
     if n < 0 || n > 10000000 then .error .domainError
     else .ok (String.join (List.replicate n.toNat s))
-  | none => .error .domainError
+  | none => .error .nonInteger
 
 private def strCharAtFn (s : String) (nv : NumVal) : Except DynErr String :=
   match exactInt? nv with
-  | none => .error .domainError
+  | none => .error .nonInteger
   | some idx =>
     let u := toUtf16Units s
     if idx < 0 || idx.toNat ≥ u.size then .error .indexOutOfBounds
@@ -975,7 +979,7 @@ private def strSubstringFn (s : String) (loNv hiNv : NumVal) : Except DynErr Str
     let u := toUtf16Units s
     if lo < 0 || hi < lo || hi.toNat > u.size then .error .indexOutOfBounds
     else .ok (fromUtf16Units (u.extract lo.toNat hi.toNat))
-  | _, _ => .error .domainError
+  | _, _ => .error .nonInteger
 
 private def strReplaceFn (s find repl : String) : Except DynErr String :=
   let us := toUtf16Units s
@@ -988,7 +992,7 @@ private def strReplaceFn (s find repl : String) : Except DynErr String :=
 
 private def strFindFn (s find : String) : Except DynErr NumVal :=
   let idx := utf16IndexOf (toUtf16Units s) (toUtf16Units find)
-  if idx < 0 then .error .domainError else .ok (mkExact idx 1)
+  if idx < 0 then .error .stringNotFound else .ok (mkExact idx 1)
 
 private def bmpUpperRuns : Array UInt64 := #[
   0x0061007a0100ffe0, 0x00b500b5010102e7, 0x00e000f60100ffe0, 0x00f800fe0100ffe0, 0x00ff00ff01010079, 0x0101012f0200ffff,
@@ -1374,14 +1378,14 @@ private def strIsNumberFn (s : String) : Except DynErr Bool :=
 
 private def strToCodePointFn (s : String) : Except DynErr NumVal :=
   let u := toUtf16Units s
-  if u.size != 1 then .error .domainError
+  if u.size != 1 then .error .invalidCodePoint
   else .ok (mkExact (Int.ofNat u[0]!.toNat) 1)
 
 private def strFromCodePointFn (nv : NumVal) : Except DynErr String :=
   match exactInt? nv with
-  | none => .error .domainError
+  | none => .error .nonInteger
   | some c =>
-    if c < 0 || c > 65535 then .error .domainError
+    if c < 0 || c > 65535 then .error .invalidCodePoint
     else
       let cp := c.toNat
       if 0xD800 ≤ cp && cp ≤ 0xDFFF then .ok (String.singleton (Char.ofNat (0x100000 + cp)))

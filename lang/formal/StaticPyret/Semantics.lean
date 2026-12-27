@@ -709,9 +709,9 @@ def mergeRecExtend (vfs uvs : List (String × Expr)) :
 
 def checkExactIndex (nv : NumVal) (len : Nat) : Except DynErr Nat :=
   match nv with
-  | .rough _ => .error .domainError
+  | .rough _ => .error .nonInteger
   | .exact n d =>
-    if d != 1 then .error .domainError
+    if d != 1 then .error .nonInteger
     else if n < 0 then .error .indexOutOfBounds
     else
       let idx := n.toNat
@@ -720,9 +720,10 @@ def checkExactIndex (nv : NumVal) (len : Nat) : Except DynErr Nat :=
 
 def checkExactNonNegCount (nv : NumVal) : Except DynErr Nat :=
   match nv with
-  | .rough _ => .error .domainError
+  | .rough _ => .error .nonInteger
   | .exact n d =>
-    if d != 1 || n < 0 then .error .domainError
+    if d != 1 then .error .nonInteger
+    else if n < 0 || n ≥ 50000000 then .error .domainError
     else .ok n.toNat
 
 def evalRawArrayGet (vs : List Expr) (nv : NumVal) : Except DynErr Expr :=
@@ -1052,10 +1053,10 @@ def evalEqStepCore (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) (sId rId mI
           , .arrVal locL
           , .arrVal locR ])
       match exactInt? nkVal with
-      | none => some (.error .domainError)
+      | none => some (.error .nonInteger)
       | some nk =>
         if nk < 0 || nk > 3 then some (.error .domainError)
-        else if nk != 0 && numIsNeg tolVal then some (.error .domainError)
+        else if nk != 0 && numIsNeg tolVal then some (.error .negativeTolerance)
         else
           let u1 := peelValToClosed v1
           let u2 := peelValToClosed v2
