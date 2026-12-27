@@ -1,5 +1,99 @@
 namespace StaticPyret
 
+structure PString where
+  units : Array UInt16
+  deriving Repr, DecidableEq, Inhabited
+
+instance : BEq PString where
+  beq a b := decide (a = b)
+
+instance : LawfulBEq PString where
+  eq_of_beq h := of_decide_eq_true h
+  rfl := decide_eq_true rfl
+
+namespace PString
+
+def empty : PString := ⟨#[]⟩
+
+def size (s : PString) : Nat := s.units.size
+
+def length (s : PString) : Nat := s.units.size
+
+def isEmpty (s : PString) : Bool := s.units.isEmpty
+
+def singleton (u : UInt16) : PString := ⟨#[u]⟩
+
+def repeatUnit (n : Nat) (u : UInt16) : PString :=
+  ⟨Array.mk (List.replicate n u)⟩
+
+@[simp] theorem length_repeatUnit (n : Nat) (u : UInt16) :
+    (repeatUnit n u).length = n := by
+  simp [length, repeatUnit]
+
+def ofString (s : String) : PString := Id.run do
+  let mut out : Array UInt16 := #[]
+  for c in s.toList do
+    let cp := c.toNat
+    if cp ≤ 0xFFFF then
+      out := out.push cp.toUInt16
+    else
+      let adj := cp - 0x10000
+      out := out.push (0xD800 + (adj >>> 10)).toUInt16
+      out := out.push (0xDC00 + (adj &&& 0x3FF)).toUInt16
+  return ⟨out⟩
+
+def toAsciiString? (s : PString) : Option String := Id.run do
+  let mut cs : List Char := []
+  for i in [0:s.units.size] do
+    let w := s.units[i]!.toNat
+    if w ≤ 0x7F then
+      cs := Char.ofNat w :: cs
+    else
+      return none
+  return some (String.ofList cs.reverse)
+
+def append (a b : PString) : PString := ⟨a.units ++ b.units⟩
+
+def intercalate (sep : PString) : List PString → PString
+  | [] => empty
+  | [x] => x
+  | x :: xs =>
+    Id.run do
+      let mut out := x.units
+      for y in xs do
+        out := out ++ sep.units
+        out := out ++ y.units
+      return ⟨out⟩
+
+private def cmpLoop (a b : Array UInt16) : Nat → Nat → Ordering
+  | 0, _ => compare a.size b.size
+  | fuel + 1, i =>
+    if ha : i < a.size then
+      if hb : i < b.size then
+        if a[i] < b[i] then .lt
+        else if a[i] > b[i] then .gt
+        else cmpLoop a b fuel (i + 1)
+      else .gt
+    else
+      if i < b.size then .lt else .eq
+
+def cmp (a b : PString) : Ordering :=
+  cmpLoop a.units b.units (Nat.min a.units.size b.units.size + 1) 0
+
+end PString
+
+instance : Coe String PString where
+  coe := PString.ofString
+
+instance : Append PString where
+  append := PString.append
+
+instance : HAppend String PString PString where
+  hAppend a b := PString.append (PString.ofString a) b
+
+instance : HAppend PString String PString where
+  hAppend a b := PString.append a (PString.ofString b)
+
 inductive Variance where
   | cov
   | contra
@@ -8,7 +102,7 @@ inductive Variance where
   deriving Repr, DecidableEq, BEq, Inhabited
 
 inductive ColKey where
-  | lit  : String → ColKey
+  | lit  : PString → ColKey
   | kvar : Nat → ColKey
   deriving Repr, DecidableEq, BEq, Inhabited
 
@@ -39,7 +133,7 @@ inductive Ty where
   | forallRow : List ColKey → Ty → Ty
   | mu        : Ty → Ty
   | tuple     : List Ty → Ty
-  | record    : List (String × Ty) → Ty
+  | record    : List (PString × Ty) → Ty
   | openRec   : Schema → Ty
   | table     : Schema → Ty
   | row       : Schema → Ty
@@ -137,7 +231,7 @@ def renameAllList (ρT ρK ρR : Nat → Nat) : List Ty → List Ty
   | [] => []
   | t :: ts => renameAll ρT ρK ρR t :: renameAllList ρT ρK ρR ts
 
-def renameAllFields (ρT ρK ρR : Nat → Nat) : List (String × Ty) → List (String × Ty)
+def renameAllFields (ρT ρK ρR : Nat → Nat) : List (PString × Ty) → List (PString × Ty)
   | [] => []
   | (k, t) :: fs => (k, renameAll ρT ρK ρR t) :: renameAllFields ρT ρK ρR fs
 
@@ -152,7 +246,7 @@ def renameTy (ρ : Nat → Nat) (t : Ty) : Ty :=
 def renameTyList (ρ : Nat → Nat) (ts : List Ty) : List Ty :=
   renameAllList ρ (fun i => i) (fun i => i) ts
 
-def renameTyFields (ρ : Nat → Nat) (fs : List (String × Ty)) : List (String × Ty) :=
+def renameTyFields (ρ : Nat → Nat) (fs : List (PString × Ty)) : List (PString × Ty) :=
   renameAllFields ρ (fun i => i) (fun i => i) fs
 
 def renameTyVarList (ρ : Nat → Nat) (vs : List (Variance × Ty)) : List (Variance × Ty) :=
@@ -242,7 +336,7 @@ def substAllList (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema
   | t :: ts => substAll σT σK σR t :: substAllList σT σK σR ts
 
 def substAllFields (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
-    List (String × Ty) → List (String × Ty)
+    List (PString × Ty) → List (PString × Ty)
   | [] => []
   | (k, t) :: fs => (k, substAll σT σK σR t) :: substAllFields σT σK σR fs
 
@@ -258,7 +352,7 @@ def substTy (σ : Nat → Ty) (t : Ty) : Ty :=
 def substTyListMap (σ : Nat → Ty) (ts : List Ty) : List Ty :=
   substAllList σ ColKey.kvar idRowSubst ts
 
-def substTyFields (σ : Nat → Ty) (fs : List (String × Ty)) : List (String × Ty) :=
+def substTyFields (σ : Nat → Ty) (fs : List (PString × Ty)) : List (PString × Ty) :=
   substAllFields σ ColKey.kvar idRowSubst fs
 
 def substTyVarList (σ : Nat → Ty) (vs : List (Variance × Ty)) : List (Variance × Ty) :=

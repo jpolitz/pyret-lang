@@ -15,7 +15,7 @@ inductive ArgStepResult where
 
 inductive FieldStepResult where
   | allVals : FieldStepResult
-  | stepped : Store → Nat → List (String × Expr) → String → Expr → List (String × Expr) → FieldStepResult
+  | stepped : Store → Nat → List (PString × Expr) → PString → Expr → List (PString × Expr) → FieldStepResult
   | errored : Store → Nat → DynErr → Option Expr → FieldStepResult
   | stuck   : FieldStepResult
   deriving Repr, BEq, Inhabited
@@ -970,7 +970,7 @@ def stepArgList (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : List Expr �
       | some (σ', alloc', .err err optV) => .errored σ' alloc' err optV
       | none => .stuck
 
-def stepFieldList (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : List (String × Expr) → FieldStepResult
+def stepFieldList (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : List (PString × Expr) → FieldStepResult
   | [] => .allVals
   | (k, e) :: fs =>
     if isVal e then
@@ -1016,7 +1016,7 @@ theorem forall_to_isValList : ∀ {vs : List Expr}, (∀ v ∈ vs, isVal v = tru
       forall_to_isValList (fun x hx => hall x (List.mem_cons_of_mem _ hx))]
 
 theorem isValFields_to_forall :
-    ∀ {vfs : List (String × Expr)}, isValFields vfs = true → ∀ p ∈ vfs, isVal p.2 = true
+    ∀ {vfs : List (PString × Expr)}, isValFields vfs = true → ∀ p ∈ vfs, isVal p.2 = true
   | [], _, _, hm => by cases hm
   | (_, _) :: _, h, _, hm => by
     simp [isValFields] at h
@@ -1025,7 +1025,7 @@ theorem isValFields_to_forall :
     | inr hrest => exact isValFields_to_forall h.2 _ hrest
 
 theorem forall_to_isValFields :
-    ∀ {vfs : List (String × Expr)}, (∀ p ∈ vfs, isVal p.2 = true) → isValFields vfs = true
+    ∀ {vfs : List (PString × Expr)}, (∀ p ∈ vfs, isVal p.2 = true) → isValFields vfs = true
   | [], _ => rfl
   | (k, v) :: vfs, hall => by
     simp [isValFields, hall (k, v) List.mem_cons_self,
@@ -1055,7 +1055,7 @@ private def ArgStepSpec (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) (es : 
     ∃ vs e0 rest, es = vs ++ e0 :: rest ∧ (∀ v ∈ vs, isVal v = true) ∧ Step Δ D σ alloc e0 σ' alloc' (.err err optV)
   | .stuck => True
 
-private def FieldStepSpec (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) (fs : List (String × Expr)) :
+private def FieldStepSpec (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) (fs : List (PString × Expr)) :
     FieldStepResult → Prop
   | .allVals => ∀ p ∈ fs, isVal p.2 = true
   | .stepped σ' alloc' vfs k e' rest =>
@@ -2897,7 +2897,7 @@ theorem stepArgList_spec (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) :
           exact ⟨[], e, rest, rfl, (fun _ hv => by cases hv), stepFn_sound_main hs⟩
 
 theorem stepFieldList_spec (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) :
-    ∀ (fs : List (String × Expr)), FieldStepSpec Δ D σ alloc fs (stepFieldList Δ D σ alloc fs)
+    ∀ (fs : List (PString × Expr)), FieldStepSpec Δ D σ alloc fs (stepFieldList Δ D σ alloc fs)
   | [] => fun _ hp => by cases hp
   | (k, e) :: rest => by
     unfold stepFieldList

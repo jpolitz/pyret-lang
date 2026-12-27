@@ -106,7 +106,7 @@ def checkInputAllocsList (Δ : Adts) : List Expr → Bool
   | [] => true
   | e :: es => checkInputAllocs Δ e && checkInputAllocsList Δ es
 
-def checkInputAllocsFields (Δ : Adts) : List (String × Expr) → Bool
+def checkInputAllocsFields (Δ : Adts) : List (PString × Expr) → Bool
   | [] => true
   | (_, e) :: fs => checkInputAllocs Δ e && checkInputAllocsFields Δ fs
 
@@ -135,7 +135,7 @@ def allSubStr : List Ty → Bool
   | [] => true
   | t :: ts => subCheck subCheckFuel t .str && allSubStr ts
 
-def checkOpenOverrides (fuel : Nat) (sObj : Schema) : List (String × Ty) → Bool
+def checkOpenOverrides (fuel : Nat) (sObj : Schema) : List (PString × Ty) → Bool
   | [] => true
   | (k, uTy) :: rest =>
     (match lookupColKey sObj.entries (.lit k) with
@@ -810,7 +810,7 @@ def synthTupleList (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List Co
     .ok (t :: ts)
 
 def synthFieldList (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) :
-    List (String × Expr) → Except String (List (String × Ty))
+    List (PString × Expr) → Except String (List (PString × Ty))
   | [] => .ok []
   | (k, e) :: fs => do
     let t ← synthExpr Δ D tvars ΓK ΓR Γ e
@@ -1104,7 +1104,7 @@ theorem sepTyList_substTyList_any {ΓK ΓR : List (List ColKey)}
     (hwfK : WfKeyCtx ΓK = true)
     (hsepArgs : SepTyList ΓK ΓR tyArgs = true)
     (hnmArgs : noSurfaceMethList tyArgs = true) :
-    ∀ {fs : List (String × Ty)},
+    ∀ {fs : List (PString × Ty)},
       (∀ p ∈ fs, SepTy [] [] p.2 = true) →
       SepTyList ΓK ΓR (fs.map (fun (_, ft) => substTyList tyArgs ft)) = true
   | [], _ => rfl
@@ -1142,7 +1142,7 @@ theorem sepTyList_substTyList_any {ΓK ΓR : List (List ColKey)}
 
 theorem freeFromList_substTyList_any {nt nk nr : Nat} {tyArgs : List Ty}
     (hfArgs : freeFromList nt nk nr tyArgs = true) :
-    ∀ {fs : List (String × Ty)},
+    ∀ {fs : List (PString × Ty)},
       (∀ p ∈ fs, freeFrom tyArgs.length 0 0 p.2 = true) →
       freeFromList nt nk nr (fs.map (fun (_, ft) => substTyList tyArgs ft)) = true
   | [], _ => rfl
@@ -1178,11 +1178,11 @@ private theorem hasType_to_top {Δ : Adts} {D : Defs}
   .t_subsumption he rfl (.sep_top hsepS hnmS)
 
 theorem sepTyFields_recExtend {ΓK ΓR : List (List ColKey)}
-    {baseFs updTys : List (String × Ty)}
+    {baseFs updTys : List (PString × Ty)}
     (hb : SepTyFields ΓK ΓR baseFs = true)
     (hu : SepTyFields ΓK ΓR updTys = true) :
     SepTyFields ΓK ΓR (recExtendFields baseFs updTys) = true := by
-  have hrep : ∀ {l : List (String × Ty)}, SepTyFields ΓK ΓR l = true →
+  have hrep : ∀ {l : List (PString × Ty)}, SepTyFields ΓK ΓR l = true →
       SepTyFields ΓK ΓR (replaceRecordFields updTys l) = true := by
     intro l hl
     induction l with
@@ -1194,7 +1194,7 @@ theorem sepTyFields_recExtend {ΓK ΓR : List (List ColKey)}
       cases hlk : lookupField updTys k with
       | some u => simp [SepTyFields, sepTy_of_lookupField hu hlk, ih hl.2]
       | none => simp [SepTyFields, hl.1, ih hl.2]
-  have happ : ∀ {l : List (String × Ty)}, SepTyFields ΓK ΓR l = true →
+  have happ : ∀ {l : List (PString × Ty)}, SepTyFields ΓK ΓR l = true →
       SepTyFields ΓK ΓR (appendNewRecordFields baseFs l) = true := by
     intro l hl
     induction l with
@@ -1206,7 +1206,7 @@ theorem sepTyFields_recExtend {ΓK ΓR : List (List ColKey)}
       cases lookupField baseFs k with
       | some _ => exact ih hl.2
       | none => simp [SepTyFields, hl.1, ih hl.2]
-  have hmrg : ∀ {l1 l2 : List (String × Ty)},
+  have hmrg : ∀ {l1 l2 : List (PString × Ty)},
       SepTyFields ΓK ΓR l1 = true → SepTyFields ΓK ΓR l2 = true →
       SepTyFields ΓK ΓR (l1 ++ l2) = true := by
     intro l1 l2 h1 h2
@@ -1216,7 +1216,7 @@ theorem sepTyFields_recExtend {ΓK ΓR : List (List ColKey)}
   exact hmrg (hrep hb) (happ hu)
 
 theorem distinctStrings_to_pairwiseLit (ΓK : List (List ColKey)) :
-    ∀ {ss : List String}, distinctStrings ss = true → pairwiseKeyApart ΓK (ss.map ColKey.lit) = true
+    ∀ {ss : List PString}, distinctStrings ss = true → pairwiseKeyApart ΓK (ss.map ColKey.lit) = true
   | [], _ => rfl
   | s :: ss, h => by
     simp [distinctStrings] at h
@@ -1232,7 +1232,7 @@ theorem distinctStrings_to_pairwiseLit (ΓK : List (List ColKey)) :
 private theorem checkOpenOverrides_sound {ΓK ΓR : List (List ColKey)} {sObj : Schema}
     (hwfK : WfKeyCtx ΓK = true)
     (hsepObj : SepSchema ΓK ΓR sObj = true) :
-    ∀ {updTys : List (String × Ty)},
+    ∀ {updTys : List (PString × Ty)},
       SepTyFields ΓK ΓR updTys = true →
       checkOpenOverrides subCheckFuel sObj updTys = true →
       OpenOverrideFields ΓK ΓR sObj updTys
@@ -1789,7 +1789,7 @@ private theorem hasTypeArgs_str_of_allSubStr {Δ : Adts} {D : Defs}
       (hasTypeArgs_str_of_allSubStr hwfK hts hsep.2 hall.2)
 
 private theorem synthFieldList_fst {Δ : Adts} {D : Defs} {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
-    ∀ {fs : List (String × Expr)} {fts : List (String × Ty)},
+    ∀ {fs : List (PString × Expr)} {fts : List (PString × Ty)},
       synthFieldList Δ D tvars ΓK ΓR Γ fs = .ok fts → fts.map Prod.fst = fs.map Prod.fst
   | [], _, h => by unfold synthFieldList at h; cases h; rfl
   | (_, _) :: _, _, h => by
@@ -2190,13 +2190,13 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
             exact List.map_congr_left (fun ⟨_, _⟩ _ => rfl)
           rw [heq]
           exact distinctStrings_to_pairwiseLit ΓK hdistFts
-        have hnmK : ∀ {l : List (String × Ty)}, noSurfaceMethFields l = true →
+        have hnmK : ∀ {l : List (PString × Ty)}, noSurfaceMethFields l = true →
             noSurfaceMethKeyFields (l.map (fun (k, t) => (.lit k, t))) = true := by
           intro l hl
           induction l with
           | nil => rfl
           | cons _ _ ih => simp [noSurfaceMethFields] at hl; simp [noSurfaceMethKeyFields, hl.1, ih hl.2]
-        have hkfK : ∀ {l : List (String × Ty)}, SepTyFields ΓK ΓR l = true →
+        have hkfK : ∀ {l : List (PString × Ty)}, SepTyFields ΓK ΓR l = true →
             SepKeyFields ΓK ΓR (l.map (fun (k, t) => (.lit k, t))) = true := by
           intro l hl
           induction l with
@@ -2349,7 +2349,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
       have hsepH := wfTyList_to_sepTyList hc.1.2
       have hfH := wfTyList_to_freeFrom hc.1.2
       have htRows := checkTableRows_sound hwfΔ hwfK hsepΓ hfΓ hsepH hfH hrows
-      have hfst : ∀ {cs : List String} {ts : List Ty}, cs.length = ts.length →
+      have hfst : ∀ {cs : List PString} {ts : List Ty}, cs.length = ts.length →
           ((cs.zip ts).map (fun (c, t) => (ColKey.lit c, t))).map Prod.fst = cs.map ColKey.lit := by
         intro cs ts hlen
         induction cs generalizing ts with
@@ -2358,7 +2358,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
           cases ts with
           | nil => cases hlen
           | cons t ts' => simp [ih (Nat.succ.inj hlen)]
-      have hnmZ : ∀ {cs : List String} {ts : List Ty}, noSurfaceMethList ts = true →
+      have hnmZ : ∀ {cs : List PString} {ts : List Ty}, noSurfaceMethList ts = true →
           noSurfaceMethKeyFields ((cs.zip ts).map (fun (c, t) => (.lit c, t))) = true := by
         intro cs ts hn
         induction cs generalizing ts with
@@ -2367,7 +2367,7 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
           cases ts with
           | nil => rfl
           | cons _ _ => simp [noSurfaceMethList] at hn; simp [noSurfaceMethKeyFields, hn.1, ih hn.2]
-      have hkfZ : ∀ {cs : List String} {ts : List Ty}, SepTyList ΓK ΓR ts = true →
+      have hkfZ : ∀ {cs : List PString} {ts : List Ty}, SepTyList ΓK ΓR ts = true →
           SepKeyFields ΓK ΓR ((cs.zip ts).map (fun (c, t) => (.lit c, t))) = true := by
         intro cs ts hs
         induction cs generalizing ts with
@@ -3509,7 +3509,7 @@ theorem synthTupleList_sound {Δ : Adts} {D : Defs} :
 
 theorem synthFieldList_sound {Δ : Adts} {D : Defs} :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
-      {fs : List (String × Expr)} {fts : List (String × Ty)},
+      {fs : List (PString × Expr)} {fts : List (PString × Ty)},
       WfAdts Δ →
       WfKeyCtx ΓK = true →
       SepTyList ΓK ΓR Γ = true →

@@ -980,57 +980,6 @@ private def numToStringDigitsFn (nv digits : NumVal) : Except DynErr String := d
           else
             .ok (sign ++ toString quo ++ "." ++ zpadLeft w (toString rem))
 
-def toUtf16Units (s : String) : Array UInt16 := Id.run do
-  let mut out : Array UInt16 := #[]
-  for c in s.toList do
-    let cp := c.toNat
-    if cp ≤ 0xFFFF then
-      out := out.push cp.toUInt16
-    else if 0x10D800 ≤ cp && cp ≤ 0x10DFFF then
-      out := out.push (cp - 0x100000).toUInt16
-    else
-      let adj := cp - 0x10000
-      out := out.push (0xD800 + (adj >>> 10)).toUInt16
-      out := out.push (0xDC00 + (adj &&& 0x3FF)).toUInt16
-  return out
-
-private def decodeUtf16Loop (u : Array UInt16) : Nat → Nat → List Char → List Char
-  | 0, _, acc => acc.reverse
-  | fuel + 1, i, acc =>
-    if h : i < u.size then
-      let w := u[i].toNat
-      if 0xD800 ≤ w && w ≤ 0xDBFF && i + 1 < u.size then
-        let w2 := u[i + 1]!.toNat
-        if 0xDC00 ≤ w2 && w2 ≤ 0xDFFF then
-          let cp := 0x10000 + (((w - 0xD800) <<< 10) ||| (w2 - 0xDC00))
-          decodeUtf16Loop u fuel (i + 2) (Char.ofNat cp :: acc)
-        else
-          decodeUtf16Loop u fuel (i + 1) (Char.ofNat (0x100000 + w) :: acc)
-      else if 0xD800 ≤ w && w ≤ 0xDFFF then
-        decodeUtf16Loop u fuel (i + 1) (Char.ofNat (0x100000 + w) :: acc)
-      else
-        decodeUtf16Loop u fuel (i + 1) (Char.ofNat w :: acc)
-    else
-      acc.reverse
-
-def fromUtf16Units (u : Array UInt16) : String :=
-  String.ofList (decodeUtf16Loop u (u.size + 1) 0 [])
-
-private def utf16CmpLoop (a b : Array UInt16) : Nat → Nat → Ordering
-  | 0, _ => compare a.size b.size
-  | fuel + 1, i =>
-    if ha : i < a.size then
-      if hb : i < b.size then
-        if a[i] < b[i] then .lt
-        else if a[i] > b[i] then .gt
-        else utf16CmpLoop a b fuel (i + 1)
-      else .gt
-    else
-      if i < b.size then .lt else .eq
-
-private def utf16Cmp (a b : Array UInt16) : Ordering :=
-  utf16CmpLoop a b (Nat.min a.size b.size + 1) 0
-
 private def utf16MatchAt (hay needle : Array UInt16) (pos : Nat) : Nat → Nat → Bool
   | 0, _ => true
   | fuel + 1, j =>
@@ -1071,40 +1020,47 @@ private def utf16Intercalate (s repl : Array UInt16) : Array UInt16 := Id.run do
     out := out.push s[i]!
   return out
 
-private def strRepeatFn (s : String) (nv : NumVal) : Except DynErr String :=
+private def strRepeatFn (s : PString) (nv : NumVal) : Except DynErr PString :=
   match exactInt? nv with
   | some n =>
     if n < 0 || n > 10000000 then .error .domainError
-    else .ok (String.join (List.replicate n.toNat s))
+    else
+      let k := n.toNat
+      if k == 0 || s.units.isEmpty then .ok PString.empty
+      else
+        let out := Id.run do
+          let mut acc : Array UInt16 := Array.mkEmpty (s.units.size * k)
+          for _ in [0:k] do
+            acc := acc ++ s.units
+          return acc
+        .ok ⟨out⟩
   | none => .error .nonInteger
 
-private def strCharAtFn (s : String) (nv : NumVal) : Except DynErr String :=
+private def strCharAtFn (s : PString) (nv : NumVal) : Except DynErr PString :=
   match exactInt? nv with
   | none => .error .nonInteger
   | some idx =>
-    let u := toUtf16Units s
-    if idx < 0 || idx.toNat ≥ u.size then .error .indexOutOfBounds
-    else .ok (fromUtf16Units #[u[idx.toNat]!])
+    if idx < 0 || idx.toNat ≥ s.units.size then .error .indexOutOfBounds
+    else .ok ⟨#[s.units[idx.toNat]!]⟩
 
-private def strSubstringFn (s : String) (loNv hiNv : NumVal) : Except DynErr String :=
+private def strSubstringFn (s : PString) (loNv hiNv : NumVal) : Except DynErr PString :=
   match exactInt? loNv, exactInt? hiNv with
   | some lo, some hi =>
-    let u := toUtf16Units s
-    if lo < 0 || hi < lo || hi.toNat > u.size then .error .indexOutOfBounds
-    else .ok (fromUtf16Units (u.extract lo.toNat hi.toNat))
+    if lo < 0 || hi < lo || hi.toNat > s.units.size then .error .indexOutOfBounds
+    else .ok ⟨s.units.extract lo.toNat hi.toNat⟩
   | _, _ => .error .nonInteger
 
-private def strReplaceFn (s find repl : String) : Except DynErr String :=
-  let us := toUtf16Units s
-  let uf := toUtf16Units find
-  let ur := toUtf16Units repl
+private def strReplaceFn (s find repl : PString) : Except DynErr PString :=
+  let us := s.units
+  let uf := find.units
+  let ur := repl.units
   if uf.size == 0 then
-    .ok (fromUtf16Units (utf16Intercalate us ur))
+    .ok ⟨utf16Intercalate us ur⟩
   else
-    .ok (fromUtf16Units (utf16ReplaceLoop us uf ur (us.size + 1) 0 #[]))
+    .ok ⟨utf16ReplaceLoop us uf ur (us.size + 1) 0 #[]⟩
 
-private def strFindFn (s find : String) : Except DynErr NumVal :=
-  let idx := utf16IndexOf (toUtf16Units s) (toUtf16Units find)
+private def strFindFn (s find : PString) : Except DynErr NumVal :=
+  let idx := utf16IndexOf s.units find.units
   if idx < 0 then .error .stringNotFound else .ok (mkExact idx 1)
 
 private def bmpUpperRuns : Array UInt64 := #[
@@ -1416,96 +1372,143 @@ private def inRanges24 (ranges : Array UInt64) (cp : Nat) : Bool := Id.run do
       return lo ≤ cp
   return false
 
-private def isCharCaseIgnorable (c : Char) : Bool :=
-  inRanges24 caseIgnorableRanges c.toNat
+private def utf16ToCodePoints (u : Array UInt16) : Array UInt32 := Id.run do
+  let mut out : Array UInt32 := Array.mkEmpty u.size
+  let mut i : Nat := 0
+  while i < u.size do
+    let w1 := u[i]!.toUInt32
+    if 0xD800 ≤ w1 && w1 ≤ 0xDBFF && i + 1 < u.size then
+      let w2 := u[i + 1]!.toUInt32
+      if 0xDC00 ≤ w2 && w2 ≤ 0xDFFF then
+        let cp := (0x10000 : UInt32) + (((w1 - 0xD800) <<< 10) ||| (w2 - 0xDC00))
+        out := out.push cp
+        i := i + 2
+      else
+        out := out.push w1
+        i := i + 1
+    else
+      out := out.push w1
+      i := i + 1
+  return out
 
-private def isCharCased (c : Char) : Bool :=
-  let cp := c.toNat
-  (bmpUpperMulti cp).isSome || (bmpLowerMulti cp).isSome ||
-  applyBmpRuns bmpUpperRuns c != c || applyBmpRuns bmpLowerRuns c != c ||
-  applyAstralUpper c != c || applyAstralLower c != c ||
-  inRanges24 casedExtraRanges cp
+private def pushCodePointUtf16 (out : Array UInt16) (cp : Nat) : Array UInt16 :=
+  if cp ≤ 0xFFFF then
+    out.push cp.toUInt16
+  else
+    let adj := cp - 0x10000
+    let hi := (0xD800 + (adj >>> 10)).toUInt16
+    let lo := (0xDC00 + (adj &&& 0x3FF)).toUInt16
+    (out.push hi).push lo
 
-private def hasPrevCased (arr : Array Char) (idx : Nat) : Bool := Id.run do
+private def pushStringUtf16 (out : Array UInt16) (s : String) : Array UInt16 := Id.run do
+  let mut acc := out
+  for c in s.toList do
+    acc := pushCodePointUtf16 acc c.toNat
+  return acc
+
+private def isCpCaseIgnorable (cp : UInt32) : Bool :=
+  if 0xD800 ≤ cp && cp ≤ 0xDFFF then false
+  else inRanges24 caseIgnorableRanges cp.toNat
+
+private def isCpCased (cp : UInt32) : Bool :=
+  if 0xD800 ≤ cp && cp ≤ 0xDFFF then false
+  else
+    let n := cp.toNat
+    let c := Char.ofNat n
+    (bmpUpperMulti n).isSome || (bmpLowerMulti n).isSome ||
+    applyBmpRuns bmpUpperRuns c != c || applyBmpRuns bmpLowerRuns c != c ||
+    applyAstralUpper c != c || applyAstralLower c != c ||
+    inRanges24 casedExtraRanges n
+
+private def hasPrevCasedCp (arr : Array UInt32) (idx : Nat) : Bool := Id.run do
   let mut k := idx
   while k > 0 do
     k := k - 1
-    let ch := arr[k]!
-    if !isCharCaseIgnorable ch then
-      return isCharCased ch
+    let cp := arr[k]!
+    if !isCpCaseIgnorable cp then
+      return isCpCased cp
   return false
 
-private def hasNextCased (arr : Array Char) (start : Nat) : Bool := Id.run do
+private def hasNextCasedCp (arr : Array UInt32) (start : Nat) : Bool := Id.run do
   let mut k := start
   while k < arr.size do
-    let ch := arr[k]!
-    if !isCharCaseIgnorable ch then
-      return isCharCased ch
+    let cp := arr[k]!
+    if !isCpCaseIgnorable cp then
+      return isCpCased cp
     k := k + 1
   return false
 
-private def strToUpperStr (s : String) : String := Id.run do
-  let mut out := ""
-  for c in s.toList do
-    match bmpUpperMulti c.toNat with
-    | some m => out := out ++ m
-    | none =>
-      if c.toNat ≤ 0xFFFF then out := out.push (applyBmpRuns bmpUpperRuns c)
-      else out := out.push (applyAstralUpper c)
-  return out
-
-private def strToLowerStr (s : String) : String := Id.run do
-  let cs := s.toList
-  if !cs.any (fun c => c.toNat == 0x03A3) then
-    let mut out := ""
-    for c in cs do
-      match bmpLowerMulti c.toNat with
-      | some m => out := out ++ m
+private def strToUpperStr (s : PString) : PString := Id.run do
+  let cps := utf16ToCodePoints s.units
+  let mut out : Array UInt16 := Array.mkEmpty s.units.size
+  for cp in cps do
+    if 0xD800 ≤ cp && cp ≤ 0xDFFF then
+      out := out.push cp.toUInt16
+    else
+      let n := cp.toNat
+      match bmpUpperMulti n with
+      | some m => out := pushStringUtf16 out m
       | none =>
-        if c.toNat ≤ 0xFFFF then out := out.push (applyBmpRuns bmpLowerRuns c)
-        else out := out.push (applyAstralLower c)
-    return out
-  else
-    let arr := cs.toArray
-    let mut out := ""
-    for i in [0:arr.size] do
-      let c := arr[i]!
-      if c.toNat == 0x03A3 then
-        if hasPrevCased arr i && !hasNextCased arr (i + 1) then
-          out := out.push (Char.ofNat 0x03C2)
-        else
-          out := out.push (Char.ofNat 0x03C3)
-      else
-        match bmpLowerMulti c.toNat with
-        | some m => out := out ++ m
-        | none =>
-          if c.toNat ≤ 0xFFFF then out := out.push (applyBmpRuns bmpLowerRuns c)
-          else out := out.push (applyAstralLower c)
-    return out
+        let c := Char.ofNat n
+        if n ≤ 0xFFFF then out := pushCodePointUtf16 out (applyBmpRuns bmpUpperRuns c).toNat
+        else out := pushCodePointUtf16 out (applyAstralUpper c).toNat
+  return ⟨out⟩
 
-private def strIsNumberFn (s : String) : Except DynErr Bool :=
-  match parsePyretNumStr? s with
+private def strToLowerStr (s : PString) : PString := Id.run do
+  let cps := utf16ToCodePoints s.units
+  let mut out : Array UInt16 := Array.mkEmpty s.units.size
+  if !cps.any (fun cp => cp == 0x03A3) then
+    for cp in cps do
+      if 0xD800 ≤ cp && cp ≤ 0xDFFF then
+        out := out.push cp.toUInt16
+      else
+        let n := cp.toNat
+        match bmpLowerMulti n with
+        | some m => out := pushStringUtf16 out m
+        | none =>
+          let c := Char.ofNat n
+          if n ≤ 0xFFFF then out := pushCodePointUtf16 out (applyBmpRuns bmpLowerRuns c).toNat
+          else out := pushCodePointUtf16 out (applyAstralLower c).toNat
+    return ⟨out⟩
+  else
+    for i in [0:cps.size] do
+      let cp := cps[i]!
+      if 0xD800 ≤ cp && cp ≤ 0xDFFF then
+        out := out.push cp.toUInt16
+      else if cp == 0x03A3 then
+        if hasPrevCasedCp cps i && !hasNextCasedCp cps (i + 1) then
+          out := out.push 0x03C2
+        else
+          out := out.push 0x03C3
+      else
+        let n := cp.toNat
+        match bmpLowerMulti n with
+        | some m => out := pushStringUtf16 out m
+        | none =>
+          let c := Char.ofNat n
+          if n ≤ 0xFFFF then out := pushCodePointUtf16 out (applyBmpRuns bmpLowerRuns c).toNat
+          else out := pushCodePointUtf16 out (applyAstralLower c).toNat
+    return ⟨out⟩
+
+private def strIsNumberFn (s : PString) : Except DynErr Bool :=
+  match s.toAsciiString?.bind parsePyretNumStr? with
   | none => .ok false
   | some (.ok _) => .ok true
   | some (.error err) => .error err
 
-private def strToCodePointFn (s : String) : Except DynErr NumVal :=
-  let u := toUtf16Units s
-  if u.size != 1 then .error .invalidCodePoint
-  else .ok (mkExact (Int.ofNat u[0]!.toNat) 1)
+private def strToCodePointFn (s : PString) : Except DynErr NumVal :=
+  if s.units.size != 1 then .error .invalidCodePoint
+  else .ok (mkExact (Int.ofNat s.units[0]!.toNat) 1)
 
-private def strFromCodePointFn (nv : NumVal) : Except DynErr String :=
+private def strFromCodePointFn (nv : NumVal) : Except DynErr PString :=
   match exactInt? nv with
   | none => .error .nonInteger
   | some c =>
     if c < 0 || c > 65535 then .error .invalidCodePoint
-    else
-      let cp := c.toNat
-      if 0xD800 ≤ cp && cp ≤ 0xDFFF then .ok (String.singleton (Char.ofNat (0x100000 + cp)))
-      else .ok (String.singleton (Char.ofNat cp))
+    else .ok ⟨#[c.toNat.toUInt16]⟩
 
-private def strParseNumFn (s : String) : Except DynErr NumVal :=
-  match parsePyretNumStr? s with
+private def strParseNumFn (s : PString) : Except DynErr NumVal :=
+  match s.toAsciiString?.bind parsePyretNumStr? with
   | some res => res
   | none => .error .domainError
 
@@ -1552,11 +1555,11 @@ private def eqAnsToBool : EqAns → Except DynErr Bool
   | .eqFalse => .ok false
   | .eqUnknown => .error .equalityFailure
 
-def lookupExprField : List (String × Expr) → String → Option Expr
+def lookupExprField : List (PString × Expr) → PString → Option Expr
   | [], _ => none
   | (k', v) :: rest, k => if k' == k then some v else lookupExprField rest k
 
-def sameRecordKeySet (fs1 fs2 : List (String × Expr)) : Bool :=
+def sameRecordKeySet (fs1 fs2 : List (PString × Expr)) : Bool :=
   fs1.length == fs2.length &&
   fs1.all (fun (k, _) => (lookupExprField fs2 k).isSome) &&
   fs2.all (fun (k, _) => (lookupExprField fs1 k).isSome)
@@ -1742,7 +1745,7 @@ private def valDepthList : List Expr → Nat
   | [] => 1
   | e :: es => Nat.max (valDepth e) (valDepthList es)
 
-private def valDepthFields : List (String × Expr) → Nat
+private def valDepthFields : List (PString × Expr) → Nat
   | [] => 1
   | (_, e) :: fs => Nat.max (valDepth e) (valDepthFields fs)
 
@@ -1774,7 +1777,7 @@ private def valOrderCmpLoop : Nat → Expr → Expr → Except DynErr Ordering
     | .lit (.num n1), .lit (.num n2) =>
       .ok (if numLtBool n1 n2 then .lt else if numGtBool n1 n2 then .gt else .eq)
     | .lit (.str s1), .lit (.str s2) =>
-      .ok (utf16Cmp (toUtf16Units s1) (toUtf16Units s2))
+      .ok (PString.cmp s1 s2)
     | .lit (.bool b1), .lit (.bool b2) =>
       .ok (if b1 == b2 then .eq else if !b1 && b2 then .lt else .gt)
     | .tuple _ es1, .tuple _ es2 =>
@@ -1828,28 +1831,28 @@ private structure FmtSt where
   nextCid : Nat := 1
   assigned : List (Nat × Nat) := []
 
-private def fmtHitCycle (prefixStr : String) (fid : Nat) (st : FmtSt) : String × FmtSt :=
+private def fmtHitCycle (prefixStr : String) (fid : Nat) (st : FmtSt) : PString × FmtSt :=
   match st.assigned.find? (fun p => p.1 == fid) with
-  | some (_, cid) => (prefixStr ++ toString cid ++ ">", st)
+  | some (_, cid) => (PString.ofString (prefixStr ++ toString cid ++ ">"), st)
   | none =>
     let cid := st.nextCid
-    (prefixStr ++ toString cid ++ ">", { st with nextCid := cid + 1, assigned := (fid, cid) :: st.assigned })
+    (PString.ofString (prefixStr ++ toString cid ++ ">"), { st with nextCid := cid + 1, assigned := (fid, cid) :: st.assigned })
 
 private def fmtValLoop (Δ : Adts) (σ : Store) :
-    Nat → Bool → Bool → List (Nat × Nat) → FmtSt → Expr → String × FmtSt
+    Nat → Bool → Bool → List (Nat × Nat) → FmtSt → Expr → PString × FmtSt
   | 0, _, _, _, st, _ => ("<value>", st)
   | fuel + 1, isRepr, inAdtField, activeLocs, st, v =>
-    let fmtList (rep : Bool) (inAdt : Bool) (act : List (Nat × Nat)) (s0 : FmtSt) (xs : List Expr) : List String × FmtSt :=
+    let fmtList (rep : Bool) (inAdt : Bool) (act : List (Nat × Nat)) (s0 : FmtSt) (xs : List Expr) : List PString × FmtSt :=
       xs.foldl (fun (acc, curSt) e =>
         let (s, nextSt) := fmtValLoop Δ σ fuel rep inAdt act curSt e
         (acc ++ [s], nextSt)) ([], s0)
-    let fmtFields (rep : Bool) (act : List (Nat × Nat)) (s0 : FmtSt) (fs : List (String × Expr)) : List String × FmtSt :=
+    let fmtFields (rep : Bool) (act : List (Nat × Nat)) (s0 : FmtSt) (fs : List (PString × Expr)) : List PString × FmtSt :=
       fs.foldl (fun (acc, curSt) (k, fv) =>
         let (s, nextSt) := fmtValLoop Δ σ fuel rep false act curSt fv
         (acc ++ [k ++ ": " ++ s], nextSt)) ([], s0)
     match peelWrappers v with
-    | .lit (.num nv) => (numToStringStr nv, st)
-    | .lit (.str s) => (if isRepr then escapeWireString s else s, st)
+    | .lit (.num nv) => (PString.ofString (numToStringStr nv), st)
+    | .lit (.str s) => (if isRepr then escapeWirePStringToPString s else s, st)
     | .lit (.bool true) => ("true", st)
     | .lit (.bool false) => ("false", st)
     | .lit .nothing => ("nothing", st)
@@ -1875,43 +1878,43 @@ private def fmtValLoop (Δ : Adts) (σ : Store) :
         | some (.arrCell _ es) =>
           let fid := st.nextFrame
           let (parts, st') := fmtList true false ((loc, fid) :: activeLocs) { st with nextFrame := fid + 1 } es
-          ("[raw-array: " ++ String.intercalate ", " parts ++ "]", st')
+          ("[raw-array: " ++ PString.intercalate ", " parts ++ "]", st')
         | _ => ("[raw-array: ]", st)
     | .tuple _ es =>
       let (parts, st') := fmtList isRepr false activeLocs st es
-      ("{ " ++ String.intercalate "; " parts ++ " }", st')
+      ("{ " ++ PString.intercalate "; " parts ++ " }", st')
     | .record _ fs =>
       let (parts, st') := fmtFields isRepr activeLocs st fs
-      ("{" ++ String.intercalate ", " parts ++ "}", st')
+      ("{" ++ PString.intercalate ", " parts ++ "}", st')
     | .rowLit _ fs =>
       let (parts, st') := fmtFields true activeLocs st fs
-      ("row: " ++ String.intercalate ", " parts, st')
+      ("row: " ++ PString.intercalate ", " parts, st')
     | .tableLit _ cols _ rows =>
       if rows.isEmpty then
-        ("table: " ++ String.intercalate ", " cols ++ " end", st)
+        ("table: " ++ PString.intercalate ", " cols ++ " end", st)
       else
         let (rowLines, st') := rows.foldl (fun (acc, curSt) r =>
           let (cells, nextSt) := fmtList true false activeLocs curSt r
-          (acc ++ ["  row: " ++ String.intercalate ", " cells], nextSt)) ([], st)
-        ("table: " ++ String.intercalate ", " cols ++ "\n" ++ String.intercalate "\n" rowLines ++ "\nend", st')
+          (acc ++ ["  row: " ++ PString.intercalate ", " cells], nextSt)) ([], st)
+        ("table: " ++ PString.intercalate ", " cols ++ "\n" ++ PString.intercalate "\n" rowLines ++ "\nend", st')
     | .adtCtor aIdx vIdx _ _ es =>
       let (vname, isSing) :=
         match Δ[aIdx]?.bind (fun d => d.variants[vIdx]?) with
         | some vd => (vd.name, vd.isSingleton)
-        | none => ("variant", false)
+        | none => (("variant" : PString), false)
       if isSing then (vname, st)
       else
         let (parts, st') := fmtList isRepr true activeLocs st es
-        (vname ++ "(" ++ String.intercalate ", " parts ++ ")", st')
+        (vname ++ "(" ++ PString.intercalate ", " parts ++ ")", st')
     | _ => ("<function>", st)
 
-def fmtVal (Δ : Adts) (σ : Store) (isRepr : Bool) (v : Expr) : String :=
+def fmtVal (Δ : Adts) (σ : Store) (isRepr : Bool) (v : Expr) : PString :=
   (fmtValLoop Δ σ ((σ.length + 2) * (maxStoreDepth σ + valDepth v + 4)) isRepr false [] {} v).1
 
 private def wrapNum (r : Except DynErr NumVal) : Except DynErr Expr :=
   r.map (fun v => .lit (.num v))
 
-private def wrapStr (r : Except DynErr String) : Except DynErr Expr :=
+private def wrapStr (r : Except DynErr PString) : Except DynErr Expr :=
   r.map (fun v => .lit (.str v))
 
 private def wrapBool (r : Except DynErr Bool) : Except DynErr Expr :=
@@ -1937,47 +1940,47 @@ private def triNumBool (f : NumVal → NumVal → NumVal → Except DynErr Bool)
   | [.lit (.num a), .lit (.num b), .lit (.num c)] => some (wrapBool (f a b c))
   | _ => none
 
-private def unaryNumStr (f : NumVal → Except DynErr String) : List Expr → Option (Except DynErr Expr)
+private def unaryNumStr (f : NumVal → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
   | [.lit (.num a)] => some (wrapStr (f a))
   | _ => none
 
-private def binNumStr (f : NumVal → NumVal → Except DynErr String) : List Expr → Option (Except DynErr Expr)
+private def binNumStr (f : NumVal → NumVal → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
   | [.lit (.num a), .lit (.num b)] => some (wrapStr (f a b))
   | _ => none
 
-private def unaryStrStr (f : String → Except DynErr String) : List Expr → Option (Except DynErr Expr)
+private def unaryStrStr (f : PString → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
   | [.lit (.str s)] => some (wrapStr (f s))
   | _ => none
 
-private def binStrStr (f : String → String → Except DynErr String) : List Expr → Option (Except DynErr Expr)
+private def binStrStr (f : PString → PString → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
   | [.lit (.str a), .lit (.str b)] => some (wrapStr (f a b))
   | _ => none
 
-private def triStrStr (f : String → String → String → Except DynErr String) : List Expr → Option (Except DynErr Expr)
+private def triStrStr (f : PString → PString → PString → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
   | [.lit (.str a), .lit (.str b), .lit (.str c)] => some (wrapStr (f a b c))
   | _ => none
 
-private def unaryStrNum (f : String → Except DynErr NumVal) : List Expr → Option (Except DynErr Expr)
+private def unaryStrNum (f : PString → Except DynErr NumVal) : List Expr → Option (Except DynErr Expr)
   | [.lit (.str s)] => some (wrapNum (f s))
   | _ => none
 
-private def binStrNum (f : String → String → Except DynErr NumVal) : List Expr → Option (Except DynErr Expr)
+private def binStrNum (f : PString → PString → Except DynErr NumVal) : List Expr → Option (Except DynErr Expr)
   | [.lit (.str a), .lit (.str b)] => some (wrapNum (f a b))
   | _ => none
 
-private def unaryStrBool (f : String → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
+private def unaryStrBool (f : PString → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
   | [.lit (.str s)] => some (wrapBool (f s))
   | _ => none
 
-private def binStrBool (f : String → String → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
+private def binStrBool (f : PString → PString → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
   | [.lit (.str a), .lit (.str b)] => some (wrapBool (f a b))
   | _ => none
 
-private def strNumStr (f : String → NumVal → Except DynErr String) : List Expr → Option (Except DynErr Expr)
+private def strNumStr (f : PString → NumVal → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
   | [.lit (.str s), .lit (.num n)] => some (wrapStr (f s n))
   | _ => none
 
-private def strNumNumStr (f : String → NumVal → NumVal → Except DynErr String) : List Expr → Option (Except DynErr Expr)
+private def strNumNumStr (f : PString → NumVal → NumVal → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
   | [.lit (.str s), .lit (.num a), .lit (.num b)] => some (wrapStr (f s a b))
   | _ => none
 
@@ -1985,7 +1988,7 @@ private def unaryBoolBool (f : Bool → Except DynErr Bool) : List Expr → Opti
   | [.lit (.bool b)] => some (wrapBool (f b))
   | _ => none
 
-private def unaryTopStr (f : Expr → Except DynErr String) : List Expr → Option (Except DynErr Expr)
+private def unaryTopStr (f : Expr → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
   | [v] => if isVal v then some (wrapStr (f v)) else none
   | _ => none
 
@@ -2009,7 +2012,7 @@ private def numTopTopBool (f : NumVal → Expr → Expr → Except DynErr Bool) 
   | [.lit (.num n), v1, v2] => if isVal v1 && isVal v2 then some (wrapBool (f n v1 v2)) else none
   | _ => none
 
-private def recStrBool (f : List (String × Expr) → String → Except DynErr Bool) :
+private def recStrBool (f : List (PString × Expr) → PString → Except DynErr Bool) :
     List Expr → Option (Except DynErr Expr)
   | [v, .lit (.str k)] =>
     match peelWrappers v with
@@ -2088,29 +2091,29 @@ def δ_step (Δ : Adts) (σ : Store) : Prim → List Expr → Option (Except Dyn
   | .numWithin3 => triNumBool (numWithinRelCore true)
   | .numWithinAbs3 => triNumBool numWithinAbs3Fn
   | .numWithinRel3 => triNumBool (numWithinRelCore false)
-  | .numToString => unaryNumStr (fun a => .ok (numToStringStr a))
-  | .numToStringDigits => binNumStr numToStringDigitsFn
-  | .strAppend => binStrStr (fun a b => .ok (fromUtf16Units (toUtf16Units a ++ toUtf16Units b)))
+  | .numToString => unaryNumStr (fun a => .ok (PString.ofString (numToStringStr a)))
+  | .numToStringDigits => binNumStr (fun a b => (numToStringDigitsFn a b).map PString.ofString)
+  | .strAppend => binStrStr (fun a b => .ok (a ++ b))
   | .strEqual => binStrBool (fun a b => .ok (a == b))
-  | .strLt => binStrBool (fun a b => .ok (utf16Cmp (toUtf16Units a) (toUtf16Units b) == .lt))
-  | .strLe => binStrBool (fun a b => .ok (utf16Cmp (toUtf16Units a) (toUtf16Units b) != .gt))
-  | .strGt => binStrBool (fun a b => .ok (utf16Cmp (toUtf16Units a) (toUtf16Units b) == .gt))
-  | .strGe => binStrBool (fun a b => .ok (utf16Cmp (toUtf16Units a) (toUtf16Units b) != .lt))
-  | .strLength => unaryStrNum (fun s => .ok (mkExact (Int.ofNat (toUtf16Units s).size) 1))
+  | .strLt => binStrBool (fun a b => .ok (PString.cmp a b == .lt))
+  | .strLe => binStrBool (fun a b => .ok (PString.cmp a b != .gt))
+  | .strGt => binStrBool (fun a b => .ok (PString.cmp a b == .gt))
+  | .strGe => binStrBool (fun a b => .ok (PString.cmp a b != .lt))
+  | .strLength => unaryStrNum (fun s => .ok (mkExact (Int.ofNat s.units.size) 1))
   | .strRepeat => strNumStr strRepeatFn
   | .strSubstring => strNumNumStr strSubstringFn
   | .strCharAt => strNumStr strCharAtFn
   | .strReplace => triStrStr strReplaceFn
-  | .strContains => binStrBool (fun a b => .ok (utf16IndexOf (toUtf16Units a) (toUtf16Units b) ≥ 0))
+  | .strContains => binStrBool (fun a b => .ok (utf16IndexOf a.units b.units ≥ 0))
   | .strStartsWith => binStrBool (fun a b =>
-      let ua := toUtf16Units a
-      let ub := toUtf16Units b
+      let ua := a.units
+      let ub := b.units
       .ok (ub.size ≤ ua.size && utf16MatchAt ua ub 0 (ub.size + 1) 0))
   | .strEndsWith => binStrBool (fun a b =>
-      let ua := toUtf16Units a
-      let ub := toUtf16Units b
+      let ua := a.units
+      let ub := b.units
       .ok (ub.size ≤ ua.size && utf16MatchAt ua ub (ua.size - ub.size) (ub.size + 1) 0))
-  | .strIndexOf => binStrNum (fun a b => .ok (mkExact (utf16IndexOf (toUtf16Units a) (toUtf16Units b)) 1))
+  | .strIndexOf => binStrNum (fun a b => .ok (mkExact (utf16IndexOf a.units b.units) 1))
   | .strFind => binStrNum strFindFn
   | .strToUpper => unaryStrStr (fun s => .ok (strToUpperStr s))
   | .strToLower => unaryStrStr (fun s => .ok (strToLowerStr s))
@@ -2156,15 +2159,15 @@ def δ_step (Δ : Adts) (σ : Store) : Prim → List Expr → Option (Except Dyn
 
 inductive PrimArgMatch : Expr → Ty → Prop where
   | num (nv : NumVal) : PrimArgMatch (.lit (.num nv)) .num
-  | str (s : String) : PrimArgMatch (.lit (.str s)) .str
+  | str (s : PString) : PrimArgMatch (.lit (.str s)) .str
   | bool (b : Bool) : PrimArgMatch (.lit (.bool b)) .bool
-  | recEmpty {id : Nat} {fs : List (String × Expr)} (hv : isValFields fs = true) :
+  | recEmpty {id : Nat} {fs : List (PString × Expr)} (hv : isValFields fs = true) :
       PrimArgMatch (.record (some id) fs) (.record [])
   | top {v : Expr} (hv : isVal v = true) : PrimArgMatch v .top
 
 inductive PrimRetMatch : Expr → Ty → Prop where
   | num (nv : NumVal) : PrimRetMatch (.lit (.num nv)) .num
-  | str (s : String) : PrimRetMatch (.lit (.str s)) .str
+  | str (s : PString) : PrimRetMatch (.lit (.str s)) .str
   | bool (b : Bool) : PrimRetMatch (.lit (.bool b)) .bool
   | nothing : PrimRetMatch (.lit .nothing) .nothing
 
@@ -2177,7 +2180,7 @@ private theorem wrapNum_match (r : Except DynErr NumVal) :
     cases h
     exact ⟨rfl, .num nv⟩
 
-private theorem wrapStr_match (r : Except DynErr String) :
+private theorem wrapStr_match (r : Except DynErr PString) :
     ∀ v', wrapStr r = .ok v' → isVal v' = true ∧ PrimRetMatch v' .str := by
   intro v' h
   cases r with
@@ -2248,7 +2251,7 @@ private theorem spec_triNumBool (f : NumVal → NumVal → NumVal → Except Dyn
   cases h3 with | num c =>
   exact ⟨wrapBool (f a b c), rfl, wrapBool_match (f a b c)⟩
 
-private theorem spec_unaryNumStr (f : NumVal → Except DynErr String) :
+private theorem spec_unaryNumStr (f : NumVal → Except DynErr PString) :
     PrimStepSpec (unaryNumStr f) [.num] .str := by
   intro vs h
   cases h with | cons h1 hrest =>
@@ -2256,7 +2259,7 @@ private theorem spec_unaryNumStr (f : NumVal → Except DynErr String) :
   cases h1 with | num a =>
   exact ⟨wrapStr (f a), rfl, wrapStr_match (f a)⟩
 
-private theorem spec_binNumStr (f : NumVal → NumVal → Except DynErr String) :
+private theorem spec_binNumStr (f : NumVal → NumVal → Except DynErr PString) :
     PrimStepSpec (binNumStr f) [.num, .num] .str := by
   intro vs h
   cases h with | cons h1 hrest =>
@@ -2266,7 +2269,7 @@ private theorem spec_binNumStr (f : NumVal → NumVal → Except DynErr String) 
   cases h2 with | num b =>
   exact ⟨wrapStr (f a b), rfl, wrapStr_match (f a b)⟩
 
-private theorem spec_unaryStrStr (f : String → Except DynErr String) :
+private theorem spec_unaryStrStr (f : PString → Except DynErr PString) :
     PrimStepSpec (unaryStrStr f) [.str] .str := by
   intro vs h
   cases h with | cons h1 hrest =>
@@ -2274,7 +2277,7 @@ private theorem spec_unaryStrStr (f : String → Except DynErr String) :
   cases h1 with | str s =>
   exact ⟨wrapStr (f s), rfl, wrapStr_match (f s)⟩
 
-private theorem spec_binStrStr (f : String → String → Except DynErr String) :
+private theorem spec_binStrStr (f : PString → PString → Except DynErr PString) :
     PrimStepSpec (binStrStr f) [.str, .str] .str := by
   intro vs h
   cases h with | cons h1 hrest =>
@@ -2284,7 +2287,7 @@ private theorem spec_binStrStr (f : String → String → Except DynErr String) 
   cases h2 with | str b =>
   exact ⟨wrapStr (f a b), rfl, wrapStr_match (f a b)⟩
 
-private theorem spec_triStrStr (f : String → String → String → Except DynErr String) :
+private theorem spec_triStrStr (f : PString → PString → PString → Except DynErr PString) :
     PrimStepSpec (triStrStr f) [.str, .str, .str] .str := by
   intro vs h
   cases h with | cons h1 hrest =>
@@ -2296,7 +2299,7 @@ private theorem spec_triStrStr (f : String → String → String → Except DynE
   cases h3 with | str c =>
   exact ⟨wrapStr (f a b c), rfl, wrapStr_match (f a b c)⟩
 
-private theorem spec_unaryStrNum (f : String → Except DynErr NumVal) :
+private theorem spec_unaryStrNum (f : PString → Except DynErr NumVal) :
     PrimStepSpec (unaryStrNum f) [.str] .num := by
   intro vs h
   cases h with | cons h1 hrest =>
@@ -2304,7 +2307,7 @@ private theorem spec_unaryStrNum (f : String → Except DynErr NumVal) :
   cases h1 with | str s =>
   exact ⟨wrapNum (f s), rfl, wrapNum_match (f s)⟩
 
-private theorem spec_binStrNum (f : String → String → Except DynErr NumVal) :
+private theorem spec_binStrNum (f : PString → PString → Except DynErr NumVal) :
     PrimStepSpec (binStrNum f) [.str, .str] .num := by
   intro vs h
   cases h with | cons h1 hrest =>
@@ -2314,7 +2317,7 @@ private theorem spec_binStrNum (f : String → String → Except DynErr NumVal) 
   cases h2 with | str b =>
   exact ⟨wrapNum (f a b), rfl, wrapNum_match (f a b)⟩
 
-private theorem spec_unaryStrBool (f : String → Except DynErr Bool) :
+private theorem spec_unaryStrBool (f : PString → Except DynErr Bool) :
     PrimStepSpec (unaryStrBool f) [.str] .bool := by
   intro vs h
   cases h with | cons h1 hrest =>
@@ -2322,7 +2325,7 @@ private theorem spec_unaryStrBool (f : String → Except DynErr Bool) :
   cases h1 with | str s =>
   exact ⟨wrapBool (f s), rfl, wrapBool_match (f s)⟩
 
-private theorem spec_binStrBool (f : String → String → Except DynErr Bool) :
+private theorem spec_binStrBool (f : PString → PString → Except DynErr Bool) :
     PrimStepSpec (binStrBool f) [.str, .str] .bool := by
   intro vs h
   cases h with | cons h1 hrest =>
@@ -2332,7 +2335,7 @@ private theorem spec_binStrBool (f : String → String → Except DynErr Bool) :
   cases h2 with | str b =>
   exact ⟨wrapBool (f a b), rfl, wrapBool_match (f a b)⟩
 
-private theorem spec_strNumStr (f : String → NumVal → Except DynErr String) :
+private theorem spec_strNumStr (f : PString → NumVal → Except DynErr PString) :
     PrimStepSpec (strNumStr f) [.str, .num] .str := by
   intro vs h
   cases h with | cons h1 hrest =>
@@ -2342,7 +2345,7 @@ private theorem spec_strNumStr (f : String → NumVal → Except DynErr String) 
   cases h2 with | num n =>
   exact ⟨wrapStr (f s n), rfl, wrapStr_match (f s n)⟩
 
-private theorem spec_strNumNumStr (f : String → NumVal → NumVal → Except DynErr String) :
+private theorem spec_strNumNumStr (f : PString → NumVal → NumVal → Except DynErr PString) :
     PrimStepSpec (strNumNumStr f) [.str, .num, .num] .str := by
   intro vs h
   cases h with | cons h1 hrest =>
@@ -2362,7 +2365,7 @@ private theorem spec_unaryBoolBool (f : Bool → Except DynErr Bool) :
   cases h1 with | bool b =>
   exact ⟨wrapBool (f b), rfl, wrapBool_match (f b)⟩
 
-private theorem spec_unaryTopStr (f : Expr → Except DynErr String) :
+private theorem spec_unaryTopStr (f : Expr → Except DynErr PString) :
     PrimStepSpec (unaryTopStr f) [.top] .str := by
   intro vs h
   cases h with | @cons v _ _ _ h1 hrest =>
@@ -2424,7 +2427,7 @@ private theorem spec_numTopTopBool (f : NumVal → Expr → Expr → Except DynE
   cases h3 with | top hv2 =>
   exact ⟨wrapBool (f n v1 v2), by simp [numTopTopBool, hv1, hv2], wrapBool_match (f n v1 v2)⟩
 
-private theorem spec_recStrBool (f : List (String × Expr) → String → Except DynErr Bool) :
+private theorem spec_recStrBool (f : List (PString × Expr) → PString → Except DynErr Bool) :
     PrimStepSpec (recStrBool f) [.record [], .str] .bool := by
   intro vs h
   cases h with | cons h1 hrest =>

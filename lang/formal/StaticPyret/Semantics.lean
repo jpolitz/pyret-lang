@@ -154,7 +154,7 @@ def renameAllExprList (ρT ρK ρR : Nat → Nat) : List Expr → List Expr
   | [] => []
   | e :: es => renameAllExpr ρT ρK ρR e :: renameAllExprList ρT ρK ρR es
 
-def renameAllExprFields (ρT ρK ρR : Nat → Nat) : List (String × Expr) → List (String × Expr)
+def renameAllExprFields (ρT ρK ρR : Nat → Nat) : List (PString × Expr) → List (PString × Expr)
   | [] => []
   | (k, e) :: fs => (k, renameAllExpr ρT ρK ρR e) :: renameAllExprFields ρT ρK ρR fs
 
@@ -338,7 +338,7 @@ def substAllExprList (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Sc
   | e :: es => substAllExpr σT σK σR e :: substAllExprList σT σK σR es
 
 def substAllExprFields (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
-    List (String × Expr) → List (String × Expr)
+    List (PString × Expr) → List (PString × Expr)
   | [] => []
   | (k, e) :: fs => (k, substAllExpr σT σK σR e) :: substAllExprFields σT σK σR fs
 
@@ -488,7 +488,7 @@ def renameExprs (Δ : Adts) (ρ : Nat → Nat) : List Expr → List Expr
   | [] => []
   | e :: es => rename Δ ρ e :: renameExprs Δ ρ es
 
-def renameFields (Δ : Adts) (ρ : Nat → Nat) : List (String × Expr) → List (String × Expr)
+def renameFields (Δ : Adts) (ρ : Nat → Nat) : List (PString × Expr) → List (PString × Expr)
   | [] => []
   | (k, e) :: fs => (k, rename Δ ρ e) :: renameFields Δ ρ fs
 
@@ -613,7 +613,7 @@ def substExprs (Δ : Adts) (σ : Nat → Expr) : List Expr → List Expr
   | [] => []
   | e :: es => subst Δ σ e :: substExprs Δ σ es
 
-def substFields (Δ : Adts) (σ : Nat → Expr) : List (String × Expr) → List (String × Expr)
+def substFields (Δ : Adts) (σ : Nat → Expr) : List (PString × Expr) → List (PString × Expr)
   | [] => []
   | (k, e) :: fs => (k, subst Δ σ e) :: substFields Δ σ fs
 
@@ -676,7 +676,7 @@ def applyInstFieldVal (Δ : Adts) (pArgs : List PolyArg) (ps : List Ty) (fv : Ex
     .lam ps (.app (wrapPolyApps shifted pArgs) args)
 
 def applyInstFields (Δ : Adts) (insts : List FieldPolyInst) :
-    List (String × Expr) → List (String × Expr)
+    List (PString × Expr) → List (PString × Expr)
   | [] => []
   | (k, fv) :: rest =>
     let fv' :=
@@ -685,8 +685,8 @@ def applyInstFields (Δ : Adts) (insts : List FieldPolyInst) :
       | none => fv
     (k, fv') :: applyInstFields Δ insts rest
 
-def replaceRecExtendFields (uvs : List (String × Expr)) :
-    List (String × Expr) → List (String × Expr)
+def replaceRecExtendFields (uvs : List (PString × Expr)) :
+    List (PString × Expr) → List (PString × Expr)
   | [] => []
   | (k, fv) :: rest =>
     let fv' :=
@@ -695,16 +695,16 @@ def replaceRecExtendFields (uvs : List (String × Expr)) :
       | none => fv
     (k, fv') :: replaceRecExtendFields uvs rest
 
-def appendRecExtendFields (vfs : List (String × Expr)) :
-    List (String × Expr) → List (String × Expr)
+def appendRecExtendFields (vfs : List (PString × Expr)) :
+    List (PString × Expr) → List (PString × Expr)
   | [] => []
   | (k, uv) :: rest =>
     match lookupFieldExpr vfs k with
     | some _ => appendRecExtendFields vfs rest
     | none => (k, uv) :: appendRecExtendFields vfs rest
 
-def mergeRecExtend (vfs uvs : List (String × Expr)) :
-    List (String × Expr) :=
+def mergeRecExtend (vfs uvs : List (PString × Expr)) :
+    List (PString × Expr) :=
   replaceRecExtendFields uvs vfs ++ appendRecExtendFields vfs uvs
 
 def checkExactIndex (nv : NumVal) (len : Nat) : Except DynErr Nat :=
@@ -734,7 +734,7 @@ def evalRawArrayGet (vs : List Expr) (nv : NumVal) : Except DynErr Expr :=
     | some v => .ok v
     | none => .error .indexOutOfBounds
 
-def findColIdx : List String → String → Option Nat
+def findColIdx : List PString → PString → Option Nat
   | [], _ => none
   | c :: cs, target =>
     if c == target then some 0
@@ -743,7 +743,7 @@ def findColIdx : List String → String → Option Nat
       | some j => some (j + 1)
       | none => none
 
-def evalTableColIdxs (cols : List String) : List String → Option (List Nat)
+def evalTableColIdxs (cols : List PString) : List PString → Option (List Nat)
   | [] => some []
   | target :: rest =>
     match findColIdx cols target, evalTableColIdxs cols rest with
@@ -785,11 +785,11 @@ def dropIdxList {α : Type} : Nat → List α → List α
   | 0, _ :: xs => xs
   | j + 1, x :: xs => x :: dropIdxList j xs
 
-def renameColNames (kOld kNew : String) : List String → List String
+def renameColNames (kOld kNew : PString) : List PString → List PString
   | [] => []
   | c :: cs => (if c == kOld then kNew else c) :: renameColNames kOld kNew cs
 
-def extractStrList : List Expr → Option (List String)
+def extractStrList : List Expr → Option (List PString)
   | [] => some []
   | .lit (.str s) :: es =>
     match extractStrList es with
@@ -805,7 +805,7 @@ def hconcatRows : List (List Expr) → List (List Expr) → Option (List (List E
     | none => none
   | _, _ => none
 
-def evalRowColNameN (vfs : List (String × Expr)) (nv : NumVal) : Except DynErr String :=
+def evalRowColNameN (vfs : List (PString × Expr)) (nv : NumVal) : Except DynErr PString :=
   match checkExactIndex nv vfs.length with
   | .error err => .error err
   | .ok i =>
@@ -813,7 +813,7 @@ def evalRowColNameN (vfs : List (String × Expr)) (nv : NumVal) : Except DynErr 
     | some (c, _) => .ok c
     | none => .error .indexOutOfBounds
 
-def evalTableColNameN (cols : List String) (nv : NumVal) : Except DynErr String :=
+def evalTableColNameN (cols : List PString) (nv : NumVal) : Except DynErr PString :=
   match checkExactIndex nv cols.length with
   | .error err => .error err
   | .ok i =>
@@ -821,8 +821,8 @@ def evalTableColNameN (cols : List String) (nv : NumVal) : Except DynErr String 
     | some c => .ok c
     | none => .error .indexOutOfBounds
 
-def evalTableRowN (cols : List String) (rows : List (List Expr)) (nv : NumVal) :
-    Except DynErr (List (String × Expr)) :=
+def evalTableRowN (cols : List PString) (rows : List (List Expr)) (nv : NumVal) :
+    Except DynErr (List (PString × Expr)) :=
   match checkExactIndex nv rows.length with
   | .error err => .error err
   | .ok i =>
@@ -830,7 +830,7 @@ def evalTableRowN (cols : List String) (rows : List (List Expr)) (nv : NumVal) :
     | some r => .ok (cols.zip r)
     | none => .error .indexOutOfBounds
 
-def evalTableCell (cols : List String) (rows : List (List Expr)) (nv : NumVal) (k : String) :
+def evalTableCell (cols : List PString) (rows : List (List Expr)) (nv : NumVal) (k : PString) :
     Except DynErr Expr :=
   match checkExactIndex nv rows.length with
   | .error err => .error err
@@ -843,7 +843,7 @@ def evalTableCell (cols : List String) (rows : List (List Expr)) (nv : NumVal) (
     | _, none => .error .columnNotFound
     | none, _ => .error .indexOutOfBounds
 
-def evalTableCellIndex (cols : List String) (rows : List (List Expr)) (rnv cnv : NumVal) :
+def evalTableCellIndex (cols : List PString) (rows : List (List Expr)) (rnv cnv : NumVal) :
     Except DynErr Expr :=
   match checkExactIndex rnv rows.length with
   | .error err => .error err
@@ -858,17 +858,17 @@ def evalTableCellIndex (cols : List String) (rows : List (List Expr)) (rnv cnv :
         | none => .error .indexOutOfBounds
       | none => .error .indexOutOfBounds
 
-def evalTableRow (cols : List String) (vs : List Expr) : Except DynErr (List (String × Expr)) :=
+def evalTableRow (cols : List PString) (vs : List Expr) : Except DynErr (List (PString × Expr)) :=
   if cols.length == vs.length then .ok (cols.zip vs)
   else .error .domainError
 
-def evalTableAddRow (cols : List String) (rows : List (List Expr)) (vfs : List (String × Expr)) :
+def evalTableAddRow (cols : List PString) (rows : List (List Expr)) (vfs : List (PString × Expr)) :
     Except DynErr (List (List Expr)) :=
   if vfs.map Prod.fst == cols then .ok (rows ++ [vfs.map Prod.snd])
   else .error .domainError
 
-def evalTableStack (cols1 : List String) (rows1 : List (List Expr))
-    (cols2 : List String) (rows2 : List (List Expr)) : Except DynErr (List (List Expr)) :=
+def evalTableStack (cols1 : List PString) (rows1 : List (List Expr))
+    (cols2 : List PString) (rows2 : List (List Expr)) : Except DynErr (List (List Expr)) :=
   if cols1.length != cols2.length then .error .domainError
   else
     match evalTableColIdxs cols2 cols1 with
@@ -878,16 +878,16 @@ def evalTableStack (cols1 : List String) (rows1 : List (List Expr))
       | none => .error .domainError
       | some rows2' => .ok (rows1 ++ rows2')
 
-def evalTableHConcat (cols1 : List String) (rows1 : List (List Expr))
-    (cols2 : List String) (rows2 : List (List Expr)) : Except DynErr (List (List Expr)) :=
+def evalTableHConcat (cols1 : List PString) (rows1 : List (List Expr))
+    (cols2 : List PString) (rows2 : List (List Expr)) : Except DynErr (List (List Expr)) :=
   if !(cols2.all (fun c => !(cols1.contains c))) then .error .domainError
   else
     match hconcatRows rows1 rows2 with
     | none => .error .domainError
     | some outRows => .ok outRows
 
-def evalTableReplaceCol (cols : List String) (hintTys : List Ty) (rows : List (List Expr)) (k : String)
-    (vCols : List String) (vHints : List Ty) (vRows : List (List Expr)) : Except DynErr (List Ty × List (List Expr)) :=
+def evalTableReplaceCol (cols : List PString) (hintTys : List Ty) (rows : List (List Expr)) (k : PString)
+    (vCols : List PString) (vHints : List Ty) (vRows : List (List Expr)) : Except DynErr (List Ty × List (List Expr)) :=
   match findColIdx cols k with
   | none => .error .columnNotFound
   | some j =>
@@ -899,19 +899,19 @@ def evalTableReplaceCol (cols : List String) (hintTys : List Ty) (rows : List (L
         let newHint := match vHints with | [vh] => vh | _ => .top
         .ok (hintTys.set j newHint, outRows)
 
-def evalTableDrop (cols : List String) (hintTys : List Ty) (rows : List (List Expr)) (k : String) :
-    Except DynErr (List String × List Ty × List (List Expr)) :=
+def evalTableDrop (cols : List PString) (hintTys : List Ty) (rows : List (List Expr)) (k : PString) :
+    Except DynErr (List PString × List Ty × List (List Expr)) :=
   match findColIdx cols k with
   | none => .error .columnNotFound
   | some j => .ok (dropIdxList j cols, dropIdxList j hintTys, rows.map (dropIdxList j))
 
-def evalTableRename (cols : List String) (kOld kNew : String) : Except DynErr (List String) :=
+def evalTableRename (cols : List PString) (kOld kNew : PString) : Except DynErr (List PString) :=
   if !(cols.contains kOld) then .error .columnNotFound
   else if cols.contains kNew then .error .domainError
   else .ok (renameColNames kOld kNew cols)
 
-def evalTableSelect (cols : List String) (hintTys : List Ty) (rows : List (List Expr)) (vs : List Expr) :
-    Except DynErr (List String × List Ty × List (List Expr)) :=
+def evalTableSelect (cols : List PString) (hintTys : List Ty) (rows : List (List Expr)) (vs : List Expr) :
+    Except DynErr (List PString × List Ty × List (List Expr)) :=
   match extractStrList vs with
   | none => .error .domainError
   | some cs =>
@@ -956,7 +956,7 @@ def maxAvoidLitLen : List ColKey → Nat
   | .kvar _ :: rest => maxAvoidLitLen rest
 
 def freshLitKey (avoid : List ColKey) : ColKey :=
-  .lit (String.ofList (List.replicate (maxAvoidLitLen avoid + 1) 'k'))
+  .lit (PString.repeatUnit (maxAvoidLitLen avoid + 1) 107)
 
 def wrapperDepth : Expr → Nat
   | .fold _ e => wrapperDepth e + 1
@@ -980,10 +980,10 @@ def applyTyArgs : Expr → List Ty → Expr
   | fn, [] => fn
   | fn, t :: ts => applyTyArgs (.tyApp fn t) ts
 
-def firstNonEmpty (s1 s2 : String) : String :=
+def firstNonEmpty (s1 s2 : PString) : PString :=
   if s1.isEmpty then s2 else s1
 
-def sanitizeChildPairs : List (Expr × Expr) → String × List Expr × List Expr
+def sanitizeChildPairs : List (Expr × Expr) → PString × List Expr × List Expr
   | [] => ("", [], [])
   | (a, b) :: rest =>
     let (unkRest, lsRest, rsRest) := sanitizeChildPairs rest
@@ -996,7 +996,7 @@ def sanitizeChildPairs : List (Expr × Expr) → String × List Expr × List Exp
     else
       (unkRest, a :: lsRest, b :: rsRest)
 
-def alignRecordChildPairs (fs2 : List (String × Expr)) : List (String × Expr) → Option (List (Expr × Expr))
+def alignRecordChildPairs (fs2 : List (PString × Expr)) : List (PString × Expr) → Option (List (Expr × Expr))
   | [] => some []
   | (k, a) :: rest =>
     match lookupExprField fs2 k, alignRecordChildPairs fs2 rest with
@@ -1013,7 +1013,7 @@ def flattenTableChildPairs : List (List Expr) → List (List Expr) → Option (L
       | none => none
   | _, _ => none
 
-def eqStepNumLeaf (nk : Int) (tol n1 n2 : NumVal) : Except DynErr (EqAns × String) :=
+def eqStepNumLeaf (nk : Int) (tol n1 n2 : NumVal) : Except DynErr (EqAns × PString) :=
   if nk == 0 then
     match equalAlwaysLeaf n1 n2 with
     | .ok ans => .ok (ans, if ans == .eqUnknown then "Roughnums cannot be compared for equality" else "")
@@ -1036,10 +1036,10 @@ def evalEqStepCore (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) (sId rId mI
     else
       let mkDoneEqual : Except DynErr (Store × Nat × Expr) :=
         .ok (σ, alloc + 1, .adtCtor sId 0 [] (some alloc) [.adtCtor rId 0 [] (some 0) []])
-      let mkDoneNotEqual (reason : String) : Except DynErr (Store × Nat × Expr) :=
+      let mkDoneNotEqual (reason : PString) : Except DynErr (Store × Nat × Expr) :=
         let res := Expr.adtCtor rId 1 [] (some alloc) [.lit (.str reason), v1, v2]
         .ok (σ, alloc + 2, .adtCtor sId 0 [] (some (alloc + 1)) [res])
-      let mkDoneUnknown (reason : String) : Except DynErr (Store × Nat × Expr) :=
+      let mkDoneUnknown (reason : PString) : Except DynErr (Store × Nat × Expr) :=
         let res := Expr.adtCtor rId 2 [] (some alloc) [.lit (.str reason), v1, v2]
         .ok (σ, alloc + 2, .adtCtor sId 0 [] (some (alloc + 1)) [res])
       let mkChildren (trackCycle : Bool) (pairs : List (Expr × Expr)) : Except DynErr (Store × Nat × Expr) :=

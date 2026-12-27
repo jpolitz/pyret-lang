@@ -71,7 +71,7 @@ def WfTyList (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey)) : List Ty 
   | [] => true
   | t :: ts => WfTy Δ tvars ΓK ΓR t && WfTyList Δ tvars ΓK ΓR ts
 
-def WfTyFields (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey)) : List (String × Ty) → Bool
+def WfTyFields (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey)) : List (PString × Ty) → Bool
   | [] => true
   | (_, t) :: rest => WfTy Δ tvars ΓK ΓR t && WfTyFields Δ tvars ΓK ΓR rest
 
@@ -143,7 +143,7 @@ theorem wfTyList_to_sepTyList {Δ : Adts} :
     simp [SepTyList, wfTy_to_sepTy (t := t) h.1, wfTyList_to_sepTyList (l := ts) h.2]
 
 theorem wfTyFields_to_sepTyFields {Δ : Adts} :
-    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {f : List (String × Ty)},
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {f : List (PString × Ty)},
       WfTyFields Δ tvars ΓK ΓR f = true → SepTyFields ΓK ΓR f = true
   | _, _, _, [], _ => rfl
   | _, _, _, (_, t) :: fs, h => by
@@ -231,7 +231,7 @@ theorem wfTyList_to_freeFrom {Δ : Adts} :
     simp [freeFromList, wfTy_to_freeFrom (t := t) h.1, wfTyList_to_freeFrom (l := ts) h.2]
 
 theorem wfTyFields_to_freeFrom {Δ : Adts} :
-    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {f : List (String × Ty)},
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {f : List (PString × Ty)},
       WfTyFields Δ tvars ΓK ΓR f = true → freeFromFields tvars ΓK.length ΓR.length f = true
   | _, _, _, [], _ => rfl
   | _, _, _, (_, t) :: fs, h => by
@@ -393,7 +393,7 @@ def noEqualsHookPolyDataArgs (Δ : Adts) (isNow : Bool) (allowTVars : Nat) (seen
     noEqualsHookPolyDataArgs Δ isNow allowTVars seenAdts fuel rest
 
 def noEqualsHookPolyFields (Δ : Adts) (isNow : Bool) (allowTVars : Nat) (seenAdts : List Nat) (fuel : Nat) :
-    List (String × Ty) → Bool
+    List (PString × Ty) → Bool
   | [] => true
   | (_, ft) :: rest =>
     noEqualsHookPoly Δ isNow allowTVars seenAdts fuel ft &&
@@ -709,28 +709,28 @@ def branchesCoverAll (numVars : Nat) (branches : List (Nat × Expr)) : Bool :=
 def instantiateVariantFields (vdecl : VariantDecl) (tyArgs : List Ty) : List Ty :=
   vdecl.fields.map (fun (_, ft) => substTyList tyArgs ft)
 
-def replaceRecordFields (updTys : List (String × Ty)) : List (String × Ty) → List (String × Ty)
+def replaceRecordFields (updTys : List (PString × Ty)) : List (PString × Ty) → List (PString × Ty)
   | [] => []
   | (k, t) :: rest =>
     match lookupField updTys k with
     | some u => (k, u) :: replaceRecordFields updTys rest
     | none => (k, t) :: replaceRecordFields updTys rest
 
-def appendNewRecordFields (baseFs : List (String × Ty)) : List (String × Ty) → List (String × Ty)
+def appendNewRecordFields (baseFs : List (PString × Ty)) : List (PString × Ty) → List (PString × Ty)
   | [] => []
   | (k, u) :: rest =>
     match lookupField baseFs k with
     | some _ => appendNewRecordFields baseFs rest
     | none => (k, u) :: appendNewRecordFields baseFs rest
 
-def recExtendFields (baseFs updTys : List (String × Ty)) : List (String × Ty) :=
+def recExtendFields (baseFs updTys : List (PString × Ty)) : List (PString × Ty) :=
   replaceRecordFields updTys baseFs ++ appendNewRecordFields baseFs updTys
 
 def isMethTy : Ty → Bool
   | .meth _ _ => true
   | _ => false
 
-def checkInstTargetsInRecord (fts : List (String × Ty)) : List FieldPolyInst → Bool
+def checkInstTargetsInRecord (fts : List (PString × Ty)) : List FieldPolyInst → Bool
   | [] => true
   | (k, _, _) :: rest => (lookupField fts k).isSome && checkInstTargetsInRecord fts rest
 
@@ -776,7 +776,7 @@ def instOneFieldTyRel (tvars : Nat) (ΓK ΓR : List (List ColKey))
     else none
 
 def applyInstFieldTys (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey))
-    (insts : List FieldPolyInst) : List (String × Ty) → Option (List (String × Ty))
+    (insts : List FieldPolyInst) : List (PString × Ty) → Option (List (PString × Ty))
   | [] => some []
   | (k, ft) :: rest =>
     match applyInstFieldTys Δ tvars ΓK ΓR insts rest with
@@ -790,7 +790,7 @@ def applyInstFieldTys (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey))
         | none => none
 
 def applyInstFieldTysRel (tvars : Nat) (ΓK ΓR : List (List ColKey))
-    (insts : List FieldPolyInst) : List (String × Ty) → Option (List (String × Ty))
+    (insts : List FieldPolyInst) : List (PString × Ty) → Option (List (PString × Ty))
   | [] => some []
   | (k, ft) :: rest =>
     match applyInstFieldTysRel tvars ΓK ΓR insts rest with
@@ -853,7 +853,7 @@ theorem instOneFieldTy_to_rel {Δ : Adts} {tvars : Nat} {ΓK ΓR : List (List Co
 
 theorem applyInstFieldTys_to_rel {Δ : Adts} {tvars : Nat} {ΓK ΓR : List (List ColKey)}
     {insts : List FieldPolyInst} :
-    ∀ {fts outFts : List (String × Ty)},
+    ∀ {fts outFts : List (PString × Ty)},
       applyInstFieldTys Δ tvars ΓK ΓR insts fts = some outFts →
       applyInstFieldTysRel tvars ΓK ΓR insts fts = some outFts
   | [], _, h => h
@@ -884,7 +884,7 @@ def ValidSelfSep (ΓK ΓR : List (List ColKey)) (recTy selfTy : Ty) : Prop :=
     SepSub ΓK ΓR recTy (substTy0 (.mu muBody) muBody)
 
 inductive OpenOverrideFields (ΓK ΓR : List (List ColKey)) (sObj : Schema) :
-    List (String × Ty) → Prop where
+    List (PString × Ty) → Prop where
   | nil : OpenOverrideFields ΓK ΓR sObj []
   | cons_val {k uTy tDecl rest} :
       lookupColKey sObj.entries (.lit k) = some tDecl →
@@ -1473,7 +1473,7 @@ inductive HasTypeArgs (Δ : Adts) (D : Defs) (ST : StoreTy) :
 
 inductive HasTypeFields (Δ : Adts) (D : Defs) (ST : StoreTy) :
     Nat → List (List ColKey) → List (List ColKey) → List Ty →
-    List (String × Expr) → List (String × Ty) → Prop where
+    List (PString × Expr) → List (PString × Ty) → Prop where
   | nil {tvars ΓK ΓR Γ} : HasTypeFields Δ D ST tvars ΓK ΓR Γ [] []
   | cons {tvars ΓK ΓR Γ k e fs t fts} :
       HasType Δ D ST tvars ΓK ΓR Γ e t →
@@ -1555,7 +1555,7 @@ theorem validSelfCheck_sepSub {fuel : Nat} {ΓK ΓR : List (List ColKey)} {recTy
 
 theorem t_getFieldDirect_open {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
-    {e : Expr} {k : String} {s : Schema} {t : Ty}
+    {e : Expr} {k : PString} {s : Schema} {t : Ty}
     (hsepS : SepSchema ΓK ΓR s = true)
     (hfreeT : freeFrom tvars ΓK.length ΓR.length t = true)
     (he : HasType Δ D ST tvars ΓK ΓR Γ e (.openRec s))
@@ -1808,7 +1808,7 @@ theorem freeFromList_renameAll :
     exact ⟨freeFrom_renameAll h.1 hT hK hR, freeFromList_renameAll h.2 hT hK hR⟩
 
 theorem freeFromFields_renameAll :
-    ∀ {f : List (String × Ty)} {nt nk nr nt' nk' nr' : Nat} {ρT ρK ρR : Nat → Nat},
+    ∀ {f : List (PString × Ty)} {nt nk nr nt' nk' nr' : Nat} {ρT ρK ρR : Nat → Nat},
       freeFromFields nt nk nr f = true →
       (∀ i < nt, ρT i < nt') → (∀ i < nk, ρK i < nk') → (∀ i < nr, ρR i < nr') →
       freeFromFields nt' nk' nr' (renameAllFields ρT ρK ρR f) = true
@@ -2027,7 +2027,7 @@ theorem freeFromList_substAll :
     exact ⟨freeFrom_substAll h.1 hT hK hR, freeFromList_substAll h.2 hT hK hR⟩
 
 theorem freeFromFields_substAll :
-    ∀ {f : List (String × Ty)} {nt nk nr nt' nk' nr' : Nat}
+    ∀ {f : List (PString × Ty)} {nt nk nr nt' nk' nr' : Nat}
       {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
       freeFromFields nt nk nr f = true →
       (∀ i < nt, freeFrom nt' nk' nr' (σT i) = true) →
@@ -2142,7 +2142,7 @@ theorem freeFromList_append {nt nk nr : Nat} :
     exact ⟨h1.1, freeFromList_append h1.2 h2⟩
 
 theorem freeFrom_of_lookupField {nt nk nr : Nat} :
-    ∀ {fs : List (String × Ty)} {k : String} {t : Ty},
+    ∀ {fs : List (PString × Ty)} {k : PString} {t : Ty},
       freeFromFields nt nk nr fs = true → lookupField fs k = some t → freeFrom nt nk nr t = true
   | [], _, _, _, h => by simp [lookupField] at h
   | (_, _) :: rest, _, _, hf, h => by
@@ -2163,11 +2163,11 @@ theorem freeFrom_of_lookupColKey {nt nk nr : Nat} :
     · cases h; exact hf.1.2
     · exact freeFrom_of_lookupColKey hf.2 h
 
-theorem freeFromFields_recExtend {nt nk nr : Nat} {baseFs updTys : List (String × Ty)}
+theorem freeFromFields_recExtend {nt nk nr : Nat} {baseFs updTys : List (PString × Ty)}
     (hb : freeFromFields nt nk nr baseFs = true)
     (hu : freeFromFields nt nk nr updTys = true) :
     freeFromFields nt nk nr (recExtendFields baseFs updTys) = true := by
-  have hrep : ∀ {l : List (String × Ty)}, freeFromFields nt nk nr l = true →
+  have hrep : ∀ {l : List (PString × Ty)}, freeFromFields nt nk nr l = true →
       freeFromFields nt nk nr (replaceRecordFields updTys l) = true := by
     intro l hl
     induction l with
@@ -2179,7 +2179,7 @@ theorem freeFromFields_recExtend {nt nk nr : Nat} {baseFs updTys : List (String 
       cases hlk : lookupField updTys k with
       | some u => simp [freeFromFields, freeFrom_of_lookupField hu hlk, ih hl.2]
       | none => simp [freeFromFields, hl.1, ih hl.2]
-  have happ : ∀ {l : List (String × Ty)}, freeFromFields nt nk nr l = true →
+  have happ : ∀ {l : List (PString × Ty)}, freeFromFields nt nk nr l = true →
       freeFromFields nt nk nr (appendNewRecordFields baseFs l) = true := by
     intro l hl
     induction l with
@@ -2191,7 +2191,7 @@ theorem freeFromFields_recExtend {nt nk nr : Nat} {baseFs updTys : List (String 
       cases lookupField baseFs k with
       | some _ => exact ih hl.2
       | none => simp [freeFromFields, hl.1, ih hl.2]
-  have hmrg : ∀ {l1 l2 : List (String × Ty)},
+  have hmrg : ∀ {l1 l2 : List (PString × Ty)},
       freeFromFields nt nk nr l1 = true → freeFromFields nt nk nr l2 = true →
       freeFromFields nt nk nr (l1 ++ l2) = true := by
     intro l1 l2 h1 h2
@@ -2203,7 +2203,7 @@ theorem freeFromFields_recExtend {nt nk nr : Nat} {baseFs updTys : List (String 
   exact hmrg (hrep hb) (happ hu)
 
 theorem freeFromKeyFields_of_fields {nt nk nr : Nat} :
-    ∀ {fts : List (String × Ty)},
+    ∀ {fts : List (PString × Ty)},
       freeFromFields nt nk nr fts = true →
       freeFromKeyFields nt nk nr (fts.map (fun (k, t) => (.lit k, t))) = true
   | [], _ => rfl
@@ -2212,7 +2212,7 @@ theorem freeFromKeyFields_of_fields {nt nk nr : Nat} :
     simp [freeFromKeyFields, freeColKey, h.1, freeFromKeyFields_of_fields h.2]
 
 theorem freeFromKeyFields_zip_lit {nt nk nr : Nat} :
-    ∀ {cols : List String} {ts : List Ty},
+    ∀ {cols : List PString} {ts : List Ty},
       freeFromList nt nk nr ts = true →
       freeFromKeyFields nt nk nr ((cols.zip ts).map (fun (c, t) => (.lit c, t))) = true
   | [], _, _ => rfl
@@ -2395,7 +2395,7 @@ theorem freeFrom_instOneFieldTyRel {tvars : Nat} {ΓK ΓR : List (List ColKey)}
 
 theorem freeFromFields_applyInstFieldTysRel {tvars : Nat} {ΓK ΓR : List (List ColKey)}
     {insts : List FieldPolyInst} :
-    ∀ {fts outFts : List (String × Ty)},
+    ∀ {fts outFts : List (PString × Ty)},
       freeFromFields tvars ΓK.length ΓR.length fts = true →
       applyInstFieldTysRel tvars ΓK ΓR insts fts = some outFts →
       freeFromFields tvars ΓK.length ΓR.length outFts = true
@@ -2441,7 +2441,7 @@ theorem sepTy_instOneFieldTyRel {tvars : Nat} {ΓK ΓR : List (List ColKey)}
 theorem sepTyFields_applyInstFieldTysRel {tvars : Nat} {ΓK ΓR : List (List ColKey)}
     (hwfK : WfKeyCtx ΓK = true)
     {insts : List FieldPolyInst} :
-    ∀ {fts outFts : List (String × Ty)},
+    ∀ {fts outFts : List (PString × Ty)},
       SepTyFields ΓK ΓR fts = true →
       applyInstFieldTysRel tvars ΓK ΓR insts fts = some outFts →
       SepTyFields ΓK ΓR outFts = true

@@ -18,15 +18,15 @@ def mkExact (n : Int) (d : Nat) : NumVal :=
 
 inductive Lit where
   | num     : NumVal → Lit
-  | str     : String → Lit
+  | str     : PString → Lit
   | bool    : Bool → Lit
   | nothing : Lit
   deriving Repr, DecidableEq, BEq, Inhabited
 
 structure VariantDecl where
-  name        : String
+  name        : PString
   isSingleton : Bool
-  fields      : List (String × Ty)
+  fields      : List (PString × Ty)
   deriving Repr, BEq, Inhabited
 
 structure AdtEqualsHook where
@@ -36,7 +36,7 @@ structure AdtEqualsHook where
   deriving Repr, DecidableEq, BEq, Inhabited
 
 structure AdtDecl where
-  name       : String
+  name       : PString
   variances  : List Variance
   variants   : List VariantDecl
   equalsHook : Option AdtEqualsHook := none
@@ -68,9 +68,9 @@ def validGroundTag (Δ : Adts) : GroundTag → Bool
 
 abbrev RecSig := List PolyBinder × List Ty × Ty
 
-abbrev FieldPolyInst := String × List PolyArg × List Ty
+abbrev FieldPolyInst := PString × List PolyArg × List Ty
 
-def lookupFieldInst : List FieldPolyInst → String → Option (List PolyArg × List Ty)
+def lookupFieldInst : List FieldPolyInst → PString → Option (List PolyArg × List Ty)
   | [], _ => none
   | (k', pArgs, ps) :: rest, k =>
     if k' == k then some (pArgs, ps) else lookupFieldInst rest k
@@ -93,18 +93,18 @@ inductive Expr where
   | unfold            : Expr → Expr
   | tuple             : Option Nat → List Expr → Expr
   | tupleGet          : Expr → Nat → Expr
-  | record            : Option Nat → List (String × Expr) → Expr
-  | recExtend         : Expr → List (String × Expr) → Expr
+  | record            : Option Nat → List (PString × Expr) → Expr
+  | recExtend         : Expr → List (PString × Expr) → Expr
   | instFields        : Expr → List FieldPolyInst → Expr
-  | getField          : Expr → String → Expr
-  | getFieldDirect    : Expr → String → Expr
-  | rowLit            : Option Nat → List (String × Expr) → Expr
+  | getField          : Expr → PString → Expr
+  | getFieldDirect    : Expr → PString → Expr
+  | rowLit            : Option Nat → List (PString × Expr) → Expr
   | rowLit1           : Expr → Expr → Expr
   | rowGet            : Expr → Expr → Expr
   | rowHas            : Expr → Expr → Expr
   | rowColCount       : Expr → Expr
   | rowColNameN       : Expr → Expr → Expr
-  | tableLit          : Option Nat → List String → List Ty → List (List Expr) → Expr
+  | tableLit          : Option Nat → List PString → List Ty → List (List Expr) → Expr
   | tableEmpty1       : Expr → Ty → Expr
   | tableEmptyFromRow : Expr → Expr
   | tableLen          : Expr → Expr
@@ -172,7 +172,7 @@ def isValList : List Expr → Bool
   | [] => true
   | e :: es => isVal e && isValList es
 
-def isValFields : List (String × Expr) → Bool
+def isValFields : List (PString × Expr) → Bool
   | [] => true
   | (_, e) :: fs => isVal e && isValFields fs
 
@@ -181,15 +181,15 @@ def isValRows : List (List Expr) → Bool
   | r :: rs => isValList r && isValRows rs
 end
 
-def distinctStrings : List String → Bool
+def distinctStrings : List PString → Bool
   | [] => true
   | s :: ss => !(ss.contains s) && distinctStrings ss
 
-def lookupFieldExpr : List (String × Expr) → String → Option Expr
+def lookupFieldExpr : List (PString × Expr) → PString → Option Expr
   | [], _ => none
   | (k', v) :: rest, k => if k' == k then some v else lookupFieldExpr rest k
 
-def pickRecordFields (vfs : List (String × Expr)) : List String → Option (List (String × Expr))
+def pickRecordFields (vfs : List (PString × Expr)) : List PString → Option (List (PString × Expr))
   | [] => some []
   | k :: ks =>
     match lookupFieldExpr vfs k, pickRecordFields vfs ks with
@@ -214,7 +214,7 @@ def isMethVal (v : Expr) : Bool :=
   | .methVal _ _ => true
   | _ => false
 
-def filterTypedRecordVals : List (String × Expr) → List Expr
+def filterTypedRecordVals : List (PString × Expr) → List Expr
   | [] => []
   | (_, e) :: rest =>
     if isFuncVal e || isMethVal e then filterTypedRecordVals rest
@@ -225,7 +225,7 @@ def noWrapperBVar : Expr → Bool
   | .fold _ e | .tyLam e | .keyLam _ e | .rowLam _ e => noWrapperBVar e
   | _ => true
 
-def noWrapperBVarFields : List (String × Expr) → Bool
+def noWrapperBVarFields : List (PString × Expr) → Bool
   | [] => true
   | (_, e) :: fs => noWrapperBVar e && noWrapperBVarFields fs
 
@@ -271,7 +271,7 @@ inductive TopDecl where
   deriving Repr, BEq, Inhabited
 
 structure ModuleUnit where
-  name     : String
+  name     : PString
   baseAdts : Nat
   baseDefs : Nat
   adts     : Adts

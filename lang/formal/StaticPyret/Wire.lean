@@ -6,7 +6,7 @@ namespace StaticPyret
 
 inductive SExp where
   | atom : String → SExp
-  | str  : String → SExp
+  | str  : PString → SExp
   | list : List SExp → SExp
   deriving Repr, BEq, Inhabited
 
@@ -22,34 +22,16 @@ private def hexVal? (b : UInt8) : Option UInt32 :=
   else if 97 ≤ b && b ≤ 102 then some (b.toUInt32 - 87)
   else none
 
-private def pushUtf8CodePoint (acc : ByteArray) (cp : UInt32) : ByteArray :=
-  if cp ≤ 0x7F then
-    acc.push cp.toUInt8
-  else if cp ≤ 0x7FF then
-    let b1 := ((0xC0 : UInt32) ||| (cp >>> 6)).toUInt8
-    let b2 := ((0x80 : UInt32) ||| (cp &&& 0x3F)).toUInt8
-    (acc.push b1).push b2
-  else if cp ≤ 0xFFFF then
-    let b1 := ((0xE0 : UInt32) ||| (cp >>> 12)).toUInt8
-    let b2 := ((0x80 : UInt32) ||| ((cp >>> 6) &&& 0x3F)).toUInt8
-    let b3 := ((0x80 : UInt32) ||| (cp &&& 0x3F)).toUInt8
-    ((acc.push b1).push b2).push b3
-  else
-    let b1 := ((0xF0 : UInt32) ||| (cp >>> 18)).toUInt8
-    let b2 := ((0x80 : UInt32) ||| ((cp >>> 12) &&& 0x3F)).toUInt8
-    let b3 := ((0x80 : UInt32) ||| ((cp >>> 6) &&& 0x3F)).toUInt8
-    let b4 := ((0x80 : UInt32) ||| (cp &&& 0x3F)).toUInt8
-    (((acc.push b1).push b2).push b3).push b4
+private def isUtf8Cont (b : UInt8) : Bool :=
+  (b &&& 0xC0) == 0x80
 
-private def scanString (bs : ByteArray) : Nat → ByteArray → Nat → Option (String × Nat)
+private def scanString (bs : ByteArray) : Nat → Array UInt16 → Nat → Option (PString × Nat)
   | 0, _, _ => none
   | fuel + 1, acc, i =>
     if h : i < bs.size then
       let b := bs[i]
       if b == 34 then
-        match String.fromUTF8? acc with
-        | some s => some (s, i + 1)
-        | none => none
+        some (⟨acc⟩, i + 1)
       else if b == 92 then
         if h2 : i + 1 < bs.size then
           let esc := bs[i + 1]
@@ -64,26 +46,35 @@ private def scanString (bs : ByteArray) : Nat → ByteArray → Nat → Option (
               match hexVal? bs[i + 2], hexVal? bs[i + 3], hexVal? bs[i + 4], hexVal? bs[i + 5] with
               | some d0, some d1, some d2, some d3 =>
                 let u16 := (d0 <<< 12) ||| (d1 <<< 8) ||| (d2 <<< 4) ||| d3
-                if 0xD800 ≤ u16 && u16 ≤ 0xDBFF && i + 11 < bs.size && bs[i + 6]! == 92 && bs[i + 7]! == 117 then
-                  match hexVal? bs[i + 8]!, hexVal? bs[i + 9]!, hexVal? bs[i + 10]!, hexVal? bs[i + 11]! with
-                  | some l0, some l1, some l2, some l3 =>
-                    let lo := (l0 <<< 12) ||| (l1 <<< 8) ||| (l2 <<< 4) ||| l3
-                    if 0xDC00 ≤ lo && lo ≤ 0xDFFF then
-                      let cp := (0x10000 : UInt32) + (((u16 - 0xD800) <<< 10) ||| (lo - 0xDC00))
-                      scanString bs fuel (pushUtf8CodePoint acc cp) (i + 12)
-                    else
-                      scanString bs fuel (pushUtf8CodePoint acc ((0x100000 : UInt32) + u16)) (i + 6)
-                  | _, _, _, _ => none
-                else if 0xD800 ≤ u16 && u16 ≤ 0xDFFF then
-                  scanString bs fuel (pushUtf8CodePoint acc ((0x100000 : UInt32) + u16)) (i + 6)
-                else
-                  scanString bs fuel (pushUtf8CodePoint acc u16) (i + 6)
+                scanString bs fuel (acc.push u16.toUInt16) (i + 6)
               | _, _, _, _ => none
             else none
           else none
         else none
-      else
-        scanString bs fuel (acc.push b) (i + 1)
+      else if b < 0x80 then
+        scanString bs fuel (acc.push b.toUInt16) (i + 1)
+      else if 0xC2 ≤ b && b ≤ 0xDF then
+        if i + 1 < bs.size && isUtf8Cont bs[i + 1]! then
+          let cp := ((b.toUInt32 &&& 0x1F) <<< 6) ||| (bs[i + 1]!.toUInt32 &&& 0x3F)
+          scanString bs fuel (acc.push cp.toUInt16) (i + 2)
+        else none
+      else if 0xE0 ≤ b && b ≤ 0xEF then
+        if i + 2 < bs.size && isUtf8Cont bs[i + 1]! && isUtf8Cont bs[i + 2]! then
+          let cp := ((b.toUInt32 &&& 0x0F) <<< 12) ||| ((bs[i + 1]!.toUInt32 &&& 0x3F) <<< 6) ||| (bs[i + 2]!.toUInt32 &&& 0x3F)
+          if cp < 0x800 || (0xD800 ≤ cp && cp ≤ 0xDFFF) then none
+          else scanString bs fuel (acc.push cp.toUInt16) (i + 3)
+        else none
+      else if 0xF0 ≤ b && b ≤ 0xF4 then
+        if i + 3 < bs.size && isUtf8Cont bs[i + 1]! && isUtf8Cont bs[i + 2]! && isUtf8Cont bs[i + 3]! then
+          let cp := ((b.toUInt32 &&& 0x07) <<< 18) ||| ((bs[i + 1]!.toUInt32 &&& 0x3F) <<< 12) ||| ((bs[i + 2]!.toUInt32 &&& 0x3F) <<< 6) ||| (bs[i + 3]!.toUInt32 &&& 0x3F)
+          if cp < 0x10000 || cp > 0x10FFFF then none
+          else
+            let adj := cp - 0x10000
+            let hi := ((0xD800 : UInt32) + (adj >>> 10)).toUInt16
+            let lo := ((0xDC00 : UInt32) + (adj &&& 0x3FF)).toUInt16
+            scanString bs fuel ((acc.push hi).push lo) (i + 4)
+        else none
+      else none
     else none
 
 private def scanAtomEnd (bs : ByteArray) : Nat → Nat → Nat
@@ -115,7 +106,7 @@ private def parseSExpLoop (bs : ByteArray) : Nat → Nat → List (List SExp) �
           let node := SExp.list cur.reverse
           parseSExpLoop bs fuel (j + 1) rest (node :: parent)
       else if b == 34 then
-        match scanString bs (bs.size + 1) ByteArray.empty (j + 1) with
+        match scanString bs (bs.size + 1) #[] (j + 1) with
         | some (s, nextIdx) =>
           parseSExpLoop bs fuel nextIdx stack (SExp.str s :: cur)
         | none => none
@@ -149,55 +140,55 @@ private def pushHex4 (acc : ByteArray) (u : UInt32) : ByteArray :=
   let a4 := a3.push (hexDigitByte (u >>> 4))
   a4.push (hexDigitByte u)
 
-def escapeWireString (s : String) : String := Id.run do
-  let bs := s.toUTF8
-  let mut out := ByteArray.empty.push 34
-  let mut i : Nat := 0
-  while i < bs.size do
-    let b0 := bs[i]!
-    if b0 == 34 then
+def escapeWirePStringToPString (s : PString) : PString := Id.run do
+  let mut out : Array UInt16 := #[34]
+  for i in [0:s.units.size] do
+    let u := s.units[i]!
+    if u == 34 then
       out := (out.push 92).push 34
-      i := i + 1
-    else if b0 == 92 then
+    else if u == 92 then
       out := (out.push 92).push 92
-      i := i + 1
-    else if b0 == 10 then
+    else if u == 10 then
       out := (out.push 92).push 110
-      i := i + 1
-    else if b0 == 13 then
+    else if u == 13 then
       out := (out.push 92).push 114
-      i := i + 1
-    else if b0 == 9 then
+    else if u == 9 then
       out := (out.push 92).push 116
-      i := i + 1
-    else if 32 ≤ b0 && b0 ≤ 126 then
-      out := out.push b0
-      i := i + 1
-    else if b0 < 0x80 then
-      out := pushHex4 out b0.toUInt32
-      i := i + 1
-    else if b0 < 0xE0 && i + 1 < bs.size then
-      let cp := ((b0.toUInt32 &&& 0x1F) <<< 6) ||| (bs[i + 1]!.toUInt32 &&& 0x3F)
-      out := pushHex4 out cp
-      i := i + 2
-    else if b0 < 0xF0 && i + 2 < bs.size then
-      let cp := ((b0.toUInt32 &&& 0x0F) <<< 12) ||| ((bs[i + 1]!.toUInt32 &&& 0x3F) <<< 6) ||| (bs[i + 2]!.toUInt32 &&& 0x3F)
-      out := pushHex4 out cp
-      i := i + 3
-    else if i + 3 < bs.size then
-      let cp := ((b0.toUInt32 &&& 0x07) <<< 18) ||| ((bs[i + 1]!.toUInt32 &&& 0x3F) <<< 12) ||| ((bs[i + 2]!.toUInt32 &&& 0x3F) <<< 6) ||| (bs[i + 3]!.toUInt32 &&& 0x3F)
-      if 0x10D800 ≤ cp && cp ≤ 0x10DFFF then
-        out := pushHex4 out (cp - 0x100000)
-      else
-        let adj := cp - 0x10000
-        let hi := (0xD800 : UInt32) + (adj >>> 10)
-        let lo := (0xDC00 : UInt32) + (adj &&& 0x3FF)
-        out := pushHex4 (pushHex4 out hi) lo
-      i := i + 4
+    else if 32 ≤ u && u ≤ 126 then
+      out := out.push u
     else
-      i := i + 1
+      let v := u.toUInt32
+      out := (out.push 92).push 117
+      out := out.push (hexDigitByte (v >>> 12)).toUInt16
+      out := out.push (hexDigitByte (v >>> 8)).toUInt16
+      out := out.push (hexDigitByte (v >>> 4)).toUInt16
+      out := out.push (hexDigitByte v).toUInt16
+  out := out.push 34
+  return ⟨out⟩
+
+def escapeWirePString (s : PString) : String := Id.run do
+  let mut out := ByteArray.empty.push 34
+  for i in [0:s.units.size] do
+    let u := s.units[i]!.toUInt32
+    if u == 34 then
+      out := (out.push 92).push 34
+    else if u == 92 then
+      out := (out.push 92).push 92
+    else if u == 10 then
+      out := (out.push 92).push 110
+    else if u == 13 then
+      out := (out.push 92).push 114
+    else if u == 9 then
+      out := (out.push 92).push 116
+    else if 32 ≤ u && u ≤ 126 then
+      out := out.push u.toUInt8
+    else
+      out := pushHex4 out u
   out := out.push 34
   return String.fromUTF8! out
+
+def escapeWireString (s : String) : String :=
+  escapeWirePString (PString.ofString s)
 
 def parseNatDec? (s : String) : Option Nat :=
   let bs := s.toUTF8
@@ -444,7 +435,7 @@ private def decodeOptAlloc : SExp → Option (Option Nat)
     pure (some n)
   | _ => none
 
-private def decodeStrList : List SExp → Option (List String) :=
+private def decodeStrList : List SExp → Option (List PString) :=
   mapOpt (fun | .str s => some s | _ => none)
 
 partial def decodeExpr : SExp → Option Expr
@@ -908,7 +899,7 @@ def decodeModuleUnit : SExp → Option ModuleUnit
 def decodeModuleUnits : List SExp → Option (List ModuleUnit) :=
   mapOpt decodeModuleUnit
 
-def decodeModuleSig : SExp → Option (String × Nat × Nat × List AdtDecl × List Ty)
+def decodeModuleSig : SExp → Option (PString × Nat × Nat × List AdtDecl × List Ty)
   | .list [.atom "module-sig", .str nm, .atom bAdtsS, .atom bDefsS, .list as_, .list tysS] => do
     let baseAdts ← parseNatDec? bAdtsS
     let baseDefs ← parseNatDec? bDefsS
@@ -921,19 +912,19 @@ def encodeNumVal : NumVal → String
   | .exact n d => "(exact " ++ toString n ++ " " ++ toString d ++ ")"
   | .rough bits => "(rough " ++ toString bits.toNat ++ ")"
 
-private def insertSortedField (pair : String × String) : List (String × String) → List (String × String)
+private def insertSortedField (pair : PString × String) : List (PString × String) → List (PString × String)
   | [] => [pair]
   | (k, v) :: rest =>
-    if pair.1 ≤ k then pair :: (k, v) :: rest
+    if PString.cmp pair.1 k != .gt then pair :: (k, v) :: rest
     else (k, v) :: insertSortedField pair rest
 
-private def sortEncodedFields : List (String × String) → List (String × String)
+private def sortEncodedFields : List (PString × String) → List (PString × String)
   | [] => []
   | p :: ps => insertSortedField p (sortEncodedFields ps)
 
 partial def encodeValueSummaryWithStore (σ : Store) (seen : List Nat) : Expr → String
   | .lit (.num nv) => "(vnum " ++ encodeNumVal nv ++ ")"
-  | .lit (.str s) => "(vstr " ++ escapeWireString s ++ ")"
+  | .lit (.str s) => "(vstr " ++ escapeWirePString s ++ ")"
   | .lit (.bool true) => "(vbool true)"
   | .lit (.bool false) => "(vbool false)"
   | .lit .nothing => "(vnothing)"
@@ -956,13 +947,13 @@ partial def encodeValueSummaryWithStore (σ : Store) (seen : List Nat) : Expr �
   | .tuple _ es =>
     "(vtuple (" ++ String.intercalate " " (es.map (encodeValueSummaryWithStore σ seen)) ++ "))"
   | .record _ fs =>
-    let pairs := sortEncodedFields (fs.map (fun (k, v) => (k, "(" ++ escapeWireString k ++ " " ++ encodeValueSummaryWithStore σ seen v ++ ")")))
+    let pairs := sortEncodedFields (fs.map (fun (k, v) => (k, "(" ++ escapeWirePString k ++ " " ++ encodeValueSummaryWithStore σ seen v ++ ")")))
     "(vrec (" ++ String.intercalate " " (pairs.map Prod.snd) ++ "))"
   | .rowLit _ fs =>
-    let enc := fs.map (fun (k, v) => "(" ++ escapeWireString k ++ " " ++ encodeValueSummaryWithStore σ seen v ++ ")")
+    let enc := fs.map (fun (k, v) => "(" ++ escapeWirePString k ++ " " ++ encodeValueSummaryWithStore σ seen v ++ ")")
     "(vrow (" ++ String.intercalate " " enc ++ "))"
   | .tableLit _ cols _ rows =>
-    let encCols := cols.map escapeWireString
+    let encCols := cols.map escapeWirePString
     let encRows := rows.map (fun r => "(" ++ String.intercalate " " (r.map (encodeValueSummaryWithStore σ seen)) ++ ")")
     "(vtbl (" ++ String.intercalate " " encCols ++ ") (" ++ String.intercalate " " encRows ++ "))"
   | .adtCtor adtId varIdx _ _ es =>

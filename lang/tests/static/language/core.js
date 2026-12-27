@@ -429,6 +429,39 @@ const accepts = [
     ].join('\n'),
     { value: true },
   ],
+  [
+    'utf16-surrogate-and-plane16-coherence',
+    [
+      'use static prelude',
+      'p16 = "\\uDBF6\\uDC00"',
+      'lone = "\\uD800"',
+      'rep2 = string-repeat("\\uDC00\\uD83D", 2)',
+      'up = string-to-upper("\\uDBF6\\uDC00a\\uD800\\uD801\\uDC28")',
+      'lo = string-to-lower("\\uDBF6\\uDC00A\\uD800\\uD801\\uDC00")',
+      'r-p16 = to-repr(p16)',
+      'r-lone = to-repr(lone)',
+      's-rec = to-string({a: lone, b: p16})',
+      'check:',
+      '  string-length(p16) is 2',
+      '  string-length(lone) is 1',
+      '  (p16 == lone) is false',
+      '  string-char-at(p16, 0) is "\\uDBF6"',
+      '  string-char-at(p16, 1) is "\\uDC00"',
+      '  string-append("\\uDBF6", "\\uDC00") is p16',
+      '  rep2 is "\\uDC00\\uD83D\\uDC00\\uD83D"',
+      '  string-length(rep2) is 4',
+      '  string-to-code-point(lone) is 55296',
+      '  string-from-code-point(55296) is lone',
+      '  up is "\\uDBF6\\uDC00A\\uD800\\uD801\\uDC00"',
+      '  lo is "\\uDBF6\\uDC00a\\uD800\\uD801\\uDC28"',
+      '  r-p16 is "\\"\\\\uDBF6\\\\uDC00\\""',
+      '  r-lone is "\\"\\\\uD800\\""',
+      '  s-rec is "{a: \\uD800, b: \\uDBF6\\uDC00}"',
+      'end',
+      '{ p16; lone; rep2; up; lo; r-p16; r-lone; s-rec }',
+    ].join('\n'),
+    { value: true },
+  ],
 ];
 
 const rejects = [
@@ -632,6 +665,7 @@ const forgedWire = [
   ['nan-rough-bits', '(check (program () (lit (lnum (rough 9221120237041090560))) num))'],
   ['inf-rough-bits', '(check (program () (lit (lnum (rough 9218868437227405312))) num))'],
   ['unknown-prim-name', '(check (program () (prim forged-prim ()) num))'],
+  ['sing-str-plane16-lone-surrogate-distinct', '(check (program () (lit (lstr "\\uDBF6\\uDC00")) (sing-str (klit "\\uD800"))))'],
   ['malformed-sexp', '(check (program () (lit (lnothing))'],
 ];
 

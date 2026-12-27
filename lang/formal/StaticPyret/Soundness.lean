@@ -38,12 +38,12 @@ theorem substAllList_eq_map (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat
   | t :: ts => congrArg (substAll σT σK σR t :: ·) (substAllList_eq_map σT σK σR ts)
 
 theorem renameAllFields_fst (ρT ρK ρR : Nat → Nat) :
-    ∀ (fs : List (String × Ty)), (renameAllFields ρT ρK ρR fs).map Prod.fst = fs.map Prod.fst
+    ∀ (fs : List (PString × Ty)), (renameAllFields ρT ρK ρR fs).map Prod.fst = fs.map Prod.fst
   | [] => rfl
   | (k, _) :: fs => congrArg (k :: ·) (renameAllFields_fst ρT ρK ρR fs)
 
 theorem substAllFields_fst (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
-    ∀ (fs : List (String × Ty)), (substAllFields σT σK σR fs).map Prod.fst = fs.map Prod.fst
+    ∀ (fs : List (PString × Ty)), (substAllFields σT σK σR fs).map Prod.fst = fs.map Prod.fst
   | [] => rfl
   | (k, _) :: fs => congrArg (k :: ·) (substAllFields_fst σT σK σR fs)
 
@@ -80,12 +80,12 @@ theorem substAllExprList_length (σT : Nat → Ty) (σK : Nat → ColKey) (σR :
   | _ :: es => congrArg (· + 1) (substAllExprList_length σT σK σR es)
 
 theorem renameAllExprFields_fst (ρT ρK ρR : Nat → Nat) :
-    ∀ (fs : List (String × Expr)), (renameAllExprFields ρT ρK ρR fs).map Prod.fst = fs.map Prod.fst
+    ∀ (fs : List (PString × Expr)), (renameAllExprFields ρT ρK ρR fs).map Prod.fst = fs.map Prod.fst
   | [] => rfl
   | (k, _) :: fs => congrArg (k :: ·) (renameAllExprFields_fst ρT ρK ρR fs)
 
 theorem substAllExprFields_fst (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
-    ∀ (fs : List (String × Expr)), (substAllExprFields σT σK σR fs).map Prod.fst = fs.map Prod.fst
+    ∀ (fs : List (PString × Expr)), (substAllExprFields σT σK σR fs).map Prod.fst = fs.map Prod.fst
   | [] => rfl
   | (k, _) :: fs => congrArg (k :: ·) (substAllExprFields_fst σT σK σR fs)
 
@@ -217,7 +217,7 @@ theorem isPolySafe_substAllExpr :
   | _, _, _, .app _ _ | _, _, _, .primApp _ _ | _, _, _, .eqStep _ _ _ _ | _, _, _, .let_ _ _ _
   | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => rfl
 
-theorem wfAdts_variant_field_props {Δ : Adts} {adt : AdtDecl} {vdecl : VariantDecl} {fnm : String} {ft : Ty}
+theorem wfAdts_variant_field_props {Δ : Adts} {adt : AdtDecl} {vdecl : VariantDecl} {fnm : PString} {ft : Ty}
     (hwf : WfAdts Δ) (hadt : adt ∈ Δ) (hvar : vdecl ∈ adt.variants) (hf : (fnm, ft) ∈ vdecl.fields) :
     WfTy Δ adt.variances.length [] [] ft = true ∧
     noSurfaceMeth ft = true ∧
@@ -360,7 +360,7 @@ theorem sepSchema_hconcat_static_any {ΓK ΓR : List (List ColKey)}
 
 theorem hasTypeFields_fst_eq {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
-    ∀ {fs : List (String × Expr)} {fts : List (String × Ty)},
+    ∀ {fs : List (PString × Expr)} {fts : List (PString × Ty)},
       HasTypeFields Δ D ST tvars ΓK ΓR Γ fs fts → fs.map Prod.fst = fts.map Prod.fst
   | _, _, .nil => rfl
   | _, _, .cons _ hrest => congrArg _ (hasTypeFields_fst_eq hrest)
@@ -458,7 +458,7 @@ theorem hasType_sepTy {Δ : Adts} {D : Defs} {ST : StoreTy} :
     rw [hasTypeFields_fst_eq hfs] at hdist
     have hmapFst : (fts.map (fun (k, t) => (ColKey.lit k, t))).map Prod.fst = (fts.map Prod.fst).map ColKey.lit := by
       simp [List.map_map]
-    have hkf : ∀ {l : List (String × Ty)}, SepTyFields ΓK0 ΓR0 l = true →
+    have hkf : ∀ {l : List (PString × Ty)}, SepTyFields ΓK0 ΓR0 l = true →
         SepKeyFields ΓK0 ΓR0 (l.map (fun (k, t) => (.lit k, t))) = true := by
       intro l hl
       induction l with
@@ -493,19 +493,19 @@ theorem hasType_sepTy {Δ : Adts} {D : Defs} {ST : StoreTy} :
   case t_rowColNameN => intros; rfl
   case t_tableLit =>
     intro _ ΓK0 ΓR0 _ _ cols _ _ colTys hdist hlen hsepC _ hnmC _ _ _ _
-    have hfst : ∀ {cs : List String} {ts : List Ty}, cs.length = ts.length →
+    have hfst : ∀ {cs : List PString} {ts : List Ty}, cs.length = ts.length →
         ((cs.zip ts).map (fun (c, t) => (ColKey.lit c, t))).map Prod.fst = cs.map ColKey.lit := by
       intro cs ts hl
       induction cs generalizing ts with
       | nil => rfl
       | cons _ _ ih => cases ts with | nil => cases hl | cons _ _ => simp [ih (Nat.succ.inj hl)]
-    have hnmZ : ∀ {cs : List String} {ts : List Ty}, noSurfaceMethList ts = true →
+    have hnmZ : ∀ {cs : List PString} {ts : List Ty}, noSurfaceMethList ts = true →
         noSurfaceMethKeyFields ((cs.zip ts).map (fun (c, t) => (.lit c, t))) = true := by
       intro cs ts hn
       induction cs generalizing ts with
       | nil => rfl
       | cons _ _ ih => cases ts with | nil => rfl | cons _ _ => simp [noSurfaceMethList] at hn; simp [noSurfaceMethKeyFields, hn.1, ih hn.2]
-    have hkfZ : ∀ {cs : List String} {ts : List Ty}, SepTyList ΓK0 ΓR0 ts = true →
+    have hkfZ : ∀ {cs : List PString} {ts : List Ty}, SepTyList ΓK0 ΓR0 ts = true →
         SepKeyFields ΓK0 ΓR0 ((cs.zip ts).map (fun (c, t) => (.lit c, t))) = true := by
       intro cs ts hs
       induction cs generalizing ts with
@@ -670,7 +670,7 @@ theorem hasType_sepTy {Δ : Adts} {D : Defs} {ST : StoreTy} :
 
 theorem hasTypeFields_sepTy {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
-    ∀ {fs : List (String × Expr)} {fts : List (String × Ty)},
+    ∀ {fs : List (PString × Expr)} {fts : List (PString × Ty)},
       HasTypeFields Δ D ST tvars ΓK ΓR Γ fs fts →
       WfKeyCtx ΓK = true →
       SepTyList ΓK ΓR Γ = true →
@@ -967,10 +967,10 @@ theorem applyPolyArgsRel_renameAll {tvars tvars' : Nat} {ΓK ΓR ΓK' ΓR' : Lis
       · cases h
 
 private theorem recExtendFields_renameAll (ρT ρK ρR : Nat → Nat)
-    (baseFs updTys : List (String × Ty)) :
+    (baseFs updTys : List (PString × Ty)) :
     renameAllFields ρT ρK ρR (recExtendFields baseFs updTys) =
       recExtendFields (renameAllFields ρT ρK ρR baseFs) (renameAllFields ρT ρK ρR updTys) := by
-  have hrep : ∀ (l : List (String × Ty)),
+  have hrep : ∀ (l : List (PString × Ty)),
       renameAllFields ρT ρK ρR (replaceRecordFields updTys l) =
         replaceRecordFields (renameAllFields ρT ρK ρR updTys) (renameAllFields ρT ρK ρR l) := by
     intro l
@@ -980,7 +980,7 @@ private theorem recExtendFields_renameAll (ρT ρK ρR : Nat → Nat)
       rcases p with ⟨k, t⟩
       simp only [replaceRecordFields, renameAllFields, lookupField_renameAllFields]
       cases lookupField updTys k <;> simp [renameAllFields, ih]
-  have happ : ∀ (l : List (String × Ty)),
+  have happ : ∀ (l : List (PString × Ty)),
       renameAllFields ρT ρK ρR (appendNewRecordFields baseFs l) =
         appendNewRecordFields (renameAllFields ρT ρK ρR baseFs) (renameAllFields ρT ρK ρR l) := by
     intro l
@@ -990,7 +990,7 @@ private theorem recExtendFields_renameAll (ρT ρK ρR : Nat → Nat)
       rcases p with ⟨k, u⟩
       simp only [appendNewRecordFields, renameAllFields, lookupField_renameAllFields]
       cases lookupField baseFs k <;> simp [renameAllFields, ih]
-  have hmrg : ∀ (a b : List (String × Ty)),
+  have hmrg : ∀ (a b : List (PString × Ty)),
       renameAllFields ρT ρK ρR (a ++ b) = renameAllFields ρT ρK ρR a ++ renameAllFields ρT ρK ρR b := by
     intro a b; induction a with | nil => rfl | cons _ _ ih => simp [renameAllFields, ih]
   rw [recExtendFields, hmrg, hrep, happ]; rfl
@@ -1048,7 +1048,7 @@ private theorem tyEqList_refl : ∀ (ts : List Ty), tyEqList ts ts = true
   | [] => by simp [tyEqList]
   | t :: rest => by simp [tyEqList, tyEq_refl t, tyEqList_refl rest]
 
-private theorem tyEqFields_refl : ∀ (fs : List (String × Ty)), tyEqFields fs fs = true
+private theorem tyEqFields_refl : ∀ (fs : List (PString × Ty)), tyEqFields fs fs = true
   | [] => by simp [tyEqFields]
   | (k, t) :: rest => by simp [tyEqFields, tyEq_refl t, tyEqFields_refl rest]
 
@@ -1062,7 +1062,7 @@ private theorem renameFieldInsts_fst (ρT ρK ρR : Nat → Nat) :
   | [] => rfl
   | (k, _, _) :: rest => congrArg (k :: ·) (renameFieldInsts_fst ρT ρK ρR rest)
 
-private theorem checkInstTargetsInRecord_renameAll (ρT ρK ρR : Nat → Nat) (fts : List (String × Ty)) :
+private theorem checkInstTargetsInRecord_renameAll (ρT ρK ρR : Nat → Nat) (fts : List (PString × Ty)) :
     ∀ (insts : List FieldPolyInst),
       checkInstTargetsInRecord (renameAllFields ρT ρK ρR fts) (renameFieldInsts ρT ρK ρR insts) =
         checkInstTargetsInRecord fts insts
@@ -1072,7 +1072,7 @@ private theorem checkInstTargetsInRecord_renameAll (ρT ρK ρR : Nat → Nat) (
     cases lookupField fts k <;> simp [checkInstTargetsInRecord_renameAll ρT ρK ρR fts rest]
 
 private theorem lookupFieldInst_renameFieldInsts (ρT ρK ρR : Nat → Nat) :
-    ∀ (insts : List FieldPolyInst) (k : String),
+    ∀ (insts : List FieldPolyInst) (k : PString),
       lookupFieldInst (renameFieldInsts ρT ρK ρR insts) k =
         match lookupFieldInst insts k with
         | some (pArgs, ps) => some (renamePolyArgs ρT ρK ρR pArgs, renameAllList ρT ρK ρR ps)
@@ -1104,7 +1104,7 @@ private theorem instOneFieldTyRel_renameAll {tvars tvars' : Nat} {ΓK ΓR ΓK' �
 private theorem applyInstFieldTysRel_renameAll {tvars tvars' : Nat} {ΓK ΓR ΓK' ΓR' : List (List ColKey)}
     {ρT ρK ρR : Nat → Nat} (hv : FullRenValid tvars tvars' ΓK ΓR ΓK' ΓR' ρT ρK ρR)
     {insts : List FieldPolyInst} :
-    ∀ {fts outFts : List (String × Ty)},
+    ∀ {fts outFts : List (PString × Ty)},
       applyInstFieldTysRel tvars ΓK ΓR insts fts = some outFts →
       applyInstFieldTysRel tvars' ΓK' ΓR' (renameFieldInsts ρT ρK ρR insts)
         (renameAllFields ρT ρK ρR fts) = some (renameAllFields ρT ρK ρR outFts)
@@ -1138,7 +1138,7 @@ private theorem applyInstFieldTysRel_renameAll {tvars tvars' : Nat} {ΓK ΓR ΓK
 private theorem openOverrideFields_renameAll {ΓK ΓR ΓK' ΓR' : List (List ColKey)}
     (ρT : Nat → Nat) {ρK ρR : Nat → Nat} (hv : AllRenValid ΓK ΓR ΓK' ΓR' ρK ρR)
     {sObj : Schema} :
-    ∀ {updTys : List (String × Ty)},
+    ∀ {updTys : List (PString × Ty)},
       OpenOverrideFields ΓK ΓR sObj updTys →
       OpenOverrideFields ΓK' ΓR' (renameAllSchema ρT ρK ρR sObj) (renameAllFields ρT ρK ρR updTys)
   | [], .nil => .nil
@@ -1213,7 +1213,7 @@ private theorem selectLookupCols_renameAll {ρT ρK ρR : Nat → Nat}
           selectLookupCols_renameAll hinj es hrest, renameAllKeyFields]
 
 private theorem zip_lit_renameAll (ρT ρK ρR : Nat → Nat) :
-    ∀ (cols : List String) (ts : List Ty),
+    ∀ (cols : List PString) (ts : List Ty),
       renameAllKeyFields ρT ρK ρR ((cols.zip ts).map (fun (c, t) => (.lit c, t))) =
         (cols.zip (renameAllList ρT ρK ρR ts)).map (fun (c, t) => (.lit c, t))
   | [], _ => rfl
@@ -1222,7 +1222,7 @@ private theorem zip_lit_renameAll (ρT ρK ρR : Nat → Nat) :
     simp [renameAllList, renameAllKeyFields, renameColKey, zip_lit_renameAll ρT ρK ρR cs ts]
 
 private theorem lookupFieldExpr_mapVal (f : Expr → Expr) :
-    ∀ (vfs : List (String × Expr)) (k : String),
+    ∀ (vfs : List (PString × Expr)) (k : PString),
       lookupFieldExpr (vfs.map (fun (s, e) => (s, f e))) k = (lookupFieldExpr vfs k).map f
   | [], _ => rfl
   | (k', v) :: rest, k => by
@@ -1231,8 +1231,8 @@ private theorem lookupFieldExpr_mapVal (f : Expr → Expr) :
     · rfl
     · exact lookupFieldExpr_mapVal f rest k
 
-private theorem pickRecordFields_mapVal (f : Expr → Expr) (vfs : List (String × Expr)) :
-    ∀ (ks : List String) {act : List (String × Expr)},
+private theorem pickRecordFields_mapVal (f : Expr → Expr) (vfs : List (PString × Expr)) :
+    ∀ (ks : List PString) {act : List (PString × Expr)},
       pickRecordFields vfs ks = some act →
       pickRecordFields (vfs.map (fun (s, e) => (s, f e))) ks = some (act.map (fun (s, e) => (s, f e)))
   | [], _, h => by simp [pickRecordFields] at h; subst h; rfl
@@ -1250,12 +1250,12 @@ private theorem pickRecordFields_mapVal (f : Expr → Expr) (vfs : List (String 
         rfl
 
 private theorem renameAllFields_fst_eq (ρT ρK ρR : Nat → Nat) :
-    ∀ (fts : List (String × Ty)), (renameAllFields ρT ρK ρR fts).map Prod.fst = fts.map Prod.fst
+    ∀ (fts : List (PString × Ty)), (renameAllFields ρT ρK ρR fts).map Prod.fst = fts.map Prod.fst
   | [] => rfl
   | (k, _) :: rest => congrArg (k :: ·) (renameAllFields_fst_eq ρT ρK ρR rest)
 
 private theorem renameAllExprFields_eq_map (ρT ρK ρR : Nat → Nat) :
-    ∀ (vfs : List (String × Expr)),
+    ∀ (vfs : List (PString × Expr)),
       renameAllExprFields ρT ρK ρR vfs = vfs.map (fun (k, e) => (k, renameAllExpr ρT ρK ρR e))
   | [] => rfl
   | (k, e) :: rest => congrArg ((k, renameAllExpr ρT ρK ρR e) :: ·) (renameAllExprFields_eq_map ρT ρK ρR rest)
@@ -1293,7 +1293,7 @@ private theorem isValList_renameAllExprList (ρT ρK ρR : Nat → Nat) :
     simp [renameAllExprList, isValList, isVal_renameAllExpr ρT ρK ρR h.1, isValList_renameAllExprList ρT ρK ρR h.2]
 
 private theorem isValFields_renameAllExprFields (ρT ρK ρR : Nat → Nat) :
-    ∀ {fs : List (String × Expr)}, isValFields fs = true → isValFields (renameAllExprFields ρT ρK ρR fs) = true
+    ∀ {fs : List (PString × Expr)}, isValFields fs = true → isValFields (renameAllExprFields ρT ρK ρR fs) = true
   | [], _ => rfl
   | (_, _) :: _, h => by
     simp [isValFields] at h
@@ -1308,12 +1308,12 @@ private theorem isValRows_renameAllExprRows (ρT ρK ρR : Nat → Nat) :
 end
 
 private theorem substAllFields_fst_eq (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
-    ∀ (fts : List (String × Ty)), (substAllFields σT σK σR fts).map Prod.fst = fts.map Prod.fst
+    ∀ (fts : List (PString × Ty)), (substAllFields σT σK σR fts).map Prod.fst = fts.map Prod.fst
   | [] => rfl
   | (k, _) :: rest => congrArg (k :: ·) (substAllFields_fst_eq σT σK σR rest)
 
 private theorem substAllExprFields_eq_map (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
-    ∀ (vfs : List (String × Expr)),
+    ∀ (vfs : List (PString × Expr)),
       substAllExprFields σT σK σR vfs = vfs.map (fun (k, e) => (k, substAllExpr σT σK σR e))
   | [] => rfl
   | (k, e) :: rest => congrArg ((k, substAllExpr σT σK σR e) :: ·) (substAllExprFields_eq_map σT σK σR rest)
@@ -1351,7 +1351,7 @@ private theorem isValList_substAllExprList (σT : Nat → Ty) (σK : Nat → Col
     simp [substAllExprList, isValList, isVal_substAllExpr σT σK σR h.1, isValList_substAllExprList σT σK σR h.2]
 
 private theorem isValFields_substAllExprFields (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
-    ∀ {fs : List (String × Expr)}, isValFields fs = true → isValFields (substAllExprFields σT σK σR fs) = true
+    ∀ {fs : List (PString × Expr)}, isValFields fs = true → isValFields (substAllExprFields σT σK σR fs) = true
   | [], _ => rfl
   | (_, _) :: _, h => by
     simp [isValFields] at h
@@ -1393,7 +1393,7 @@ private theorem noWrapperBVar_renameAllExpr :
   | _, _, _, .sub _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => rfl
 
 private theorem noWrapperBVarFields_renameAllExprFields (ρT ρK ρR : Nat → Nat) :
-    ∀ (fs : List (String × Expr)), noWrapperBVarFields (renameAllExprFields ρT ρK ρR fs) = noWrapperBVarFields fs
+    ∀ (fs : List (PString × Expr)), noWrapperBVarFields (renameAllExprFields ρT ρK ρR fs) = noWrapperBVarFields fs
   | [] => rfl
   | (_, e) :: fs => by
     simp [renameAllExprFields, noWrapperBVarFields, noWrapperBVar_renameAllExpr ρT ρK ρR e,
@@ -1428,7 +1428,7 @@ private theorem isFuncOrMeth_renameAllExpr :
   | _, _, _, .sub _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => ⟨rfl, rfl⟩
 
 private theorem filterTypedRecordVals_renameAllExprFields (ρT ρK ρR : Nat → Nat) :
-    ∀ (fs : List (String × Expr)),
+    ∀ (fs : List (PString × Expr)),
       filterTypedRecordVals (renameAllExprFields ρT ρK ρR fs) =
         renameAllExprList ρT ρK ρR (filterTypedRecordVals fs)
   | [] => rfl
@@ -1469,7 +1469,7 @@ private theorem noWrapperBVar_substAllExpr :
   | _, _, _, .sub _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => rfl
 
 private theorem noWrapperBVarFields_substAllExprFields (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
-    ∀ (fs : List (String × Expr)), noWrapperBVarFields (substAllExprFields σT σK σR fs) = noWrapperBVarFields fs
+    ∀ (fs : List (PString × Expr)), noWrapperBVarFields (substAllExprFields σT σK σR fs) = noWrapperBVarFields fs
   | [] => rfl
   | (_, e) :: fs => by
     simp [substAllExprFields, noWrapperBVarFields, noWrapperBVar_substAllExpr σT σK σR e,
@@ -1507,7 +1507,7 @@ private theorem isFuncOrMeth_substAllExpr :
   | _, _, _, .sub _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => ⟨rfl, rfl⟩
 
 private theorem filterTypedRecordVals_substAllExprFields (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
-    ∀ (fs : List (String × Expr)),
+    ∀ (fs : List (PString × Expr)),
       filterTypedRecordVals (substAllExprFields σT σK σR fs) =
         substAllExprList σT σK σR (filterTypedRecordVals fs)
   | [] => rfl
@@ -2478,10 +2478,10 @@ theorem applyPolyArgsRel_substAll {tvars tvars' : Nat} {ΓK ΓR ΓK' ΓR' : List
       · cases h
 
 private theorem recExtendFields_substAll (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema)
-    (baseFs updTys : List (String × Ty)) :
+    (baseFs updTys : List (PString × Ty)) :
     substAllFields σT σK σR (recExtendFields baseFs updTys) =
       recExtendFields (substAllFields σT σK σR baseFs) (substAllFields σT σK σR updTys) := by
-  have hrep : ∀ (l : List (String × Ty)),
+  have hrep : ∀ (l : List (PString × Ty)),
       substAllFields σT σK σR (replaceRecordFields updTys l) =
         replaceRecordFields (substAllFields σT σK σR updTys) (substAllFields σT σK σR l) := by
     intro l
@@ -2491,7 +2491,7 @@ private theorem recExtendFields_substAll (σT : Nat → Ty) (σK : Nat → ColKe
       rcases p with ⟨k, t⟩
       simp only [replaceRecordFields, substAllFields, lookupField_substAllFields]
       cases lookupField updTys k <;> simp [substAllFields, ih]
-  have happ : ∀ (l : List (String × Ty)),
+  have happ : ∀ (l : List (PString × Ty)),
       substAllFields σT σK σR (appendNewRecordFields baseFs l) =
         appendNewRecordFields (substAllFields σT σK σR baseFs) (substAllFields σT σK σR l) := by
     intro l
@@ -2501,7 +2501,7 @@ private theorem recExtendFields_substAll (σT : Nat → Ty) (σK : Nat → ColKe
       rcases p with ⟨k, u⟩
       simp only [appendNewRecordFields, substAllFields, lookupField_substAllFields]
       cases lookupField baseFs k <;> simp [substAllFields, ih]
-  have hmrg : ∀ (a b : List (String × Ty)),
+  have hmrg : ∀ (a b : List (PString × Ty)),
       substAllFields σT σK σR (a ++ b) = substAllFields σT σK σR a ++ substAllFields σT σK σR b := by
     intro a b; induction a with | nil => rfl | cons _ _ ih => simp [substAllFields, ih]
   rw [recExtendFields, hmrg, hrep, happ]; rfl
@@ -2801,7 +2801,7 @@ private theorem substFieldInsts_fst (σT : Nat → Ty) (σK : Nat → ColKey) (�
   | (k, _, _) :: rest => congrArg (k :: ·) (substFieldInsts_fst σT σK σR rest)
 
 private theorem checkInstTargetsInRecord_substAll (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema)
-    (fts : List (String × Ty)) :
+    (fts : List (PString × Ty)) :
     ∀ (insts : List FieldPolyInst),
       checkInstTargetsInRecord (substAllFields σT σK σR fts) (substFieldInsts σT σK σR insts) =
         checkInstTargetsInRecord fts insts
@@ -2811,7 +2811,7 @@ private theorem checkInstTargetsInRecord_substAll (σT : Nat → Ty) (σK : Nat 
     cases lookupField fts k <;> simp [checkInstTargetsInRecord_substAll σT σK σR fts rest]
 
 private theorem lookupFieldInst_substFieldInsts (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
-    ∀ (insts : List FieldPolyInst) (k : String),
+    ∀ (insts : List FieldPolyInst) (k : PString),
       lookupFieldInst (substFieldInsts σT σK σR insts) k =
         match lookupFieldInst insts k with
         | some (pArgs, ps) => some (substPolyArgs σT σK σR pArgs, substAllList σT σK σR ps)
@@ -2845,7 +2845,7 @@ private theorem applyInstFieldTysRel_substAll {tvars tvars' : Nat} {ΓK ΓR ΓK'
     {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema}
     (hv : FullSubstValid tvars tvars' ΓK ΓR ΓK' ΓR' σT σK σR)
     {insts : List FieldPolyInst} :
-    ∀ {fts outFts : List (String × Ty)},
+    ∀ {fts outFts : List (PString × Ty)},
       applyInstFieldTysRel tvars ΓK ΓR insts fts = some outFts →
       applyInstFieldTysRel tvars' ΓK' ΓR' (substFieldInsts σT σK σR insts)
         (substAllFields σT σK σR fts) = some (substAllFields σT σK σR outFts)
@@ -2880,7 +2880,7 @@ private theorem openOverrideFields_substAll {ΓK ΓR ΓK' ΓR' : List (List ColK
     {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema}
     (hv : AllSubstValid ΓK ΓR ΓK' ΓR' σT σK σR)
     {sObj : Schema} (hsepObj : SepSchema ΓK ΓR sObj = true) :
-    ∀ {updTys : List (String × Ty)},
+    ∀ {updTys : List (PString × Ty)},
       OpenOverrideFields ΓK ΓR sObj updTys →
       OpenOverrideFields ΓK' ΓR' (substAllSchema σT σK σR sObj) (substAllFields σT σK σR updTys)
   | [], .nil => .nil
@@ -2919,7 +2919,7 @@ private theorem selectLookupCols_substAll {ΓK ΓR ΓK' ΓR' : List (List ColKey
           selectLookupCols_substAll hv hsepS hrest, substAllKeyFields]
 
 private theorem zip_lit_substAll (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
-    ∀ (cols : List String) (ts : List Ty),
+    ∀ (cols : List PString) (ts : List Ty),
       substAllKeyFields σT σK σR ((cols.zip ts).map (fun (c, t) => (.lit c, t))) =
         (cols.zip (substAllList σT σK σR ts)).map (fun (c, t) => (.lit c, t))
   | [], _ => rfl
@@ -4060,12 +4060,12 @@ theorem isPolySafe_subst (Δ : Adts) :
     simp [isPolySafe] at h
 
 theorem renameFields_fst (Δ : Adts) (ρ : Nat → Nat) :
-    ∀ (fs : List (String × Expr)), (renameFields Δ ρ fs).map Prod.fst = fs.map Prod.fst
+    ∀ (fs : List (PString × Expr)), (renameFields Δ ρ fs).map Prod.fst = fs.map Prod.fst
   | [] => rfl
   | (k, _) :: fs => congrArg (k :: ·) (renameFields_fst Δ ρ fs)
 
 theorem substFields_fst (Δ : Adts) (σ : Nat → Expr) :
-    ∀ (fs : List (String × Expr)), (substFields Δ σ fs).map Prod.fst = fs.map Prod.fst
+    ∀ (fs : List (PString × Expr)), (substFields Δ σ fs).map Prod.fst = fs.map Prod.fst
   | [] => rfl
   | (k, _) :: fs => congrArg (k :: ·) (substFields_fst Δ σ fs)
 
@@ -4139,7 +4139,7 @@ private theorem enterPolyBinders_renValid (pbs : List PolyBinder) :
       exact ⟨ht, hk, hr, R1, G0, G', he1, he2, hl.trans (List.length_map _), hrv⟩
 
 private theorem renameFields_eq_map (Δ : Adts) (ρ : Nat → Nat) :
-    ∀ (vfs : List (String × Expr)),
+    ∀ (vfs : List (PString × Expr)),
       renameFields Δ ρ vfs = vfs.map (fun (k, e) => (k, rename Δ ρ e))
   | [] => rfl
   | (k, e) :: rest => congrArg ((k, rename Δ ρ e) :: ·) (renameFields_eq_map Δ ρ rest)
@@ -4177,7 +4177,7 @@ private theorem isValList_renameExprs (Δ : Adts) (ρ : Nat → Nat) :
     simp [renameExprs, isValList, isVal_rename Δ ρ h.1, isValList_renameExprs Δ ρ h.2]
 
 private theorem isValFields_renameFields (Δ : Adts) (ρ : Nat → Nat) :
-    ∀ {fs : List (String × Expr)}, isValFields fs = true → isValFields (renameFields Δ ρ fs) = true
+    ∀ {fs : List (PString × Expr)}, isValFields fs = true → isValFields (renameFields Δ ρ fs) = true
   | [], _ => rfl
   | (_, _) :: _, h => by
     simp [isValFields] at h
@@ -4213,7 +4213,7 @@ private theorem noWrapperBVar_rename (Δ : Adts) (ρ : Nat → Nat) :
   | .sub _ _ | .tryCatch _ _ | .raise _ => rfl
 
 private theorem noWrapperBVarFields_renameFields (Δ : Adts) (ρ : Nat → Nat) :
-    ∀ (fs : List (String × Expr)), noWrapperBVarFields (renameFields Δ ρ fs) = noWrapperBVarFields fs
+    ∀ (fs : List (PString × Expr)), noWrapperBVarFields (renameFields Δ ρ fs) = noWrapperBVarFields fs
   | [] => rfl
   | (_, e) :: fs => by
     simp [renameFields, noWrapperBVarFields, noWrapperBVar_rename Δ ρ e,
@@ -4240,7 +4240,7 @@ private theorem isFuncOrMeth_rename (Δ : Adts) (ρ : Nat → Nat) :
   | .sub _ _ | .tryCatch _ _ | .raise _ => ⟨rfl, rfl⟩
 
 private theorem filterTypedRecordVals_renameFields (Δ : Adts) (ρ : Nat → Nat) :
-    ∀ (fs : List (String × Expr)),
+    ∀ (fs : List (PString × Expr)),
       filterTypedRecordVals (renameFields Δ ρ fs) = renameExprs Δ ρ (filterTypedRecordVals fs)
   | [] => rfl
   | (_, e) :: rest => by
@@ -4743,7 +4743,7 @@ private theorem enterPolyBinders_substValid {Δ : Adts} {D : Defs} {ST : StoreTy
       exact ⟨ht, hk, hr, hwk1, R1, G0, G', he1, he2, hl.trans (List.length_map _), hsv⟩
 
 private theorem substFields_eq_map (Δ : Adts) (σ : Nat → Expr) :
-    ∀ (vfs : List (String × Expr)),
+    ∀ (vfs : List (PString × Expr)),
       substFields Δ σ vfs = vfs.map (fun (k, e) => (k, subst Δ σ e))
   | [] => rfl
   | (k, e) :: rest => congrArg ((k, subst Δ σ e) :: ·) (substFields_eq_map Δ σ rest)
@@ -4781,7 +4781,7 @@ private theorem isValList_substExprs (Δ : Adts) (σ : Nat → Expr) :
     simp [substExprs, isValList, isVal_subst Δ σ h.1, isValList_substExprs Δ σ h.2]
 
 private theorem isValFields_substFields (Δ : Adts) (σ : Nat → Expr) :
-    ∀ {fs : List (String × Expr)}, isValFields fs = true → isValFields (substFields Δ σ fs) = true
+    ∀ {fs : List (PString × Expr)}, isValFields fs = true → isValFields (substFields Δ σ fs) = true
   | [], _ => rfl
   | (_, _) :: _, h => by
     simp [isValFields] at h
@@ -4817,7 +4817,7 @@ private theorem noWrapperBVar_subst (Δ : Adts) :
   | _, .sub _ _, _ | _, .tryCatch _ _, _ | _, .raise _, _ => rfl
 
 private theorem noWrapperBVarFields_substFields (Δ : Adts) (σ : Nat → Expr) :
-    ∀ {fs : List (String × Expr)}, noWrapperBVarFields fs = true → noWrapperBVarFields (substFields Δ σ fs) = true
+    ∀ {fs : List (PString × Expr)}, noWrapperBVarFields fs = true → noWrapperBVarFields (substFields Δ σ fs) = true
   | [], _ => rfl
   | (_, _) :: _, h => by
     simp [noWrapperBVarFields] at h
@@ -4846,7 +4846,7 @@ private theorem isFuncOrMeth_subst (Δ : Adts) :
   | _, .sub _ _, _ | _, .tryCatch _ _, _ | _, .raise _, _ => ⟨rfl, rfl⟩
 
 private theorem filterTypedRecordVals_substFields (Δ : Adts) (σ : Nat → Expr) :
-    ∀ {fs : List (String × Expr)}, noWrapperBVarFields fs = true →
+    ∀ {fs : List (PString × Expr)}, noWrapperBVarFields fs = true →
       filterTypedRecordVals (substFields Δ σ fs) = substExprs Δ σ (filterTypedRecordVals fs)
   | [], _ => rfl
   | (_, e) :: rest, h => by
@@ -5380,16 +5380,16 @@ theorem subHead_meth_not_noSurfaceMeth {s fn : Ty} :
   | .mu _, h, _ | .tuple _, h, _ | .record _, h, _ | .openRec _, h, _ | .table _, h, _
   | .row _, h, _ | .ref _, h, _ | .rawArray _, h, _ | .data _ _, h, _ => by cases h
 
-def SepRecFieldRel (ΓK ΓR : List (List ColKey)) (fs1 : List (String × Ty)) (k : String) (t2 : Ty) : Prop :=
+def SepRecFieldRel (ΓK ΓR : List (List ColKey)) (fs1 : List (PString × Ty)) (k : PString) (t2 : Ty) : Prop :=
   ∃ t1, lookupField fs1 k = some t1 ∧ SepSub ΓK ΓR t1 t2
 
-theorem sepRecFieldRel_sub_right {ΓK ΓR : List (List ColKey)} {fs1 : List (String × Ty)} {k : String} {t2 t3 : Ty}
+theorem sepRecFieldRel_sub_right {ΓK ΓR : List (List ColKey)} {fs1 : List (PString × Ty)} {k : PString} {t2 t3 : Ty}
     (hrel : SepRecFieldRel ΓK ΓR fs1 k t2) (hsub : SepSub ΓK ΓR t2 t3) :
     SepRecFieldRel ΓK ΓR fs1 k t3 := by
   obtain ⟨t1, hlk, h1⟩ := hrel
   exact ⟨t1, hlk, .sep_trans h1 hsub⟩
 
-theorem sepRecFieldRel_compose {ΓK ΓR : List (List ColKey)} {fs1 fs2 : List (String × Ty)} {k : String} {t3 : Ty}
+theorem sepRecFieldRel_compose {ΓK ΓR : List (List ColKey)} {fs1 fs2 : List (PString × Ty)} {k : PString} {t3 : Ty}
     (hrel12 : ∀ k' t2', lookupField fs2 k' = some t2' → SepRecFieldRel ΓK ΓR fs1 k' t2')
     (hrel23 : SepRecFieldRel ΓK ΓR fs2 k t3) :
     SepRecFieldRel ΓK ΓR fs1 k t3 := by
@@ -5397,7 +5397,7 @@ theorem sepRecFieldRel_compose {ΓK ΓR : List (List ColKey)} {fs1 fs2 : List (S
   exact sepRecFieldRel_sub_right (hrel12 k t2 hlk2) hsub23
 
 theorem sepRecFields_to_forall {ΓK ΓR : List (List ColKey)} :
-    ∀ {fs1 fs2 : List (String × Ty)}, SepRecFields ΓK ΓR fs1 fs2 →
+    ∀ {fs1 fs2 : List (PString × Ty)}, SepRecFields ΓK ΓR fs1 fs2 →
       ∀ k t2, lookupField fs2 k = some t2 → SepRecFieldRel ΓK ΓR fs1 k t2
   | _, [], .nil, _, _, h => by simp [lookupField] at h
   | _, (k', _) :: _, .cons_keep hlk hsub hrest, k, t2, h => by
@@ -5409,8 +5409,8 @@ theorem sepRecFields_to_forall {ΓK ΓR : List (List ColKey)} :
       exact ⟨_, hlk, hsub⟩
     · exact sepRecFields_to_forall hrest k t2 h
 
-theorem list_rel_to_sepRecFields {ΓK ΓR : List (List ColKey)} (fs1 : List (String × Ty)) :
-    ∀ (fs2 : List (String × Ty)),
+theorem list_rel_to_sepRecFields {ΓK ΓR : List (List ColKey)} (fs1 : List (PString × Ty)) :
+    ∀ (fs2 : List (PString × Ty)),
       (∀ p ∈ fs2, SepRecFieldRel ΓK ΓR fs1 p.1 p.2) → SepRecFields ΓK ΓR fs1 fs2
   | [], _ => .nil
   | (k, t2) :: rest, hall => by
@@ -5418,24 +5418,24 @@ theorem list_rel_to_sepRecFields {ΓK ΓR : List (List ColKey)} (fs1 : List (Str
     exact .cons_keep hlk hsub
       (list_rel_to_sepRecFields fs1 rest (fun p hp => hall p (List.mem_cons_of_mem _ hp)))
 
-def SepObjFieldRel (ΓK ΓR : List (List ColKey)) (fs1 : List (String × Ty))
-    (esFull : List (ColKey × Ty)) (k : String) (t2 : Ty) : Prop :=
+def SepObjFieldRel (ΓK ΓR : List (List ColKey)) (fs1 : List (PString × Ty))
+    (esFull : List (ColKey × Ty)) (k : PString) (t2 : Ty) : Prop :=
   ∃ t1, lookupField fs1 k = some t1 ∧
     (SepSub ΓK ΓR t1 t2 ∨
       ∃ selfTy fnTy, SepSub ΓK ΓR t1 (.meth selfTy fnTy) ∧
         ValidSelfSep ΓK ΓR (.openRec (.mk esFull .closed false)) selfTy ∧
         SepSub ΓK ΓR fnTy t2)
 
-theorem sepObjFieldRel_sub_right {ΓK ΓR : List (List ColKey)} {fs1 : List (String × Ty)}
-    {esFull : List (ColKey × Ty)} {k : String} {t2 t3 : Ty}
+theorem sepObjFieldRel_sub_right {ΓK ΓR : List (List ColKey)} {fs1 : List (PString × Ty)}
+    {esFull : List (ColKey × Ty)} {k : PString} {t2 t3 : Ty}
     (hrel : SepObjFieldRel ΓK ΓR fs1 esFull k t2) (hsub : SepSub ΓK ΓR t2 t3) :
     SepObjFieldRel ΓK ΓR fs1 esFull k t3 := by
   rcases hrel with ⟨t1, hlk, h1 | ⟨selfTy, fnTy, hm, hv, ha⟩⟩
   · exact ⟨t1, hlk, Or.inl (.sep_trans h1 hsub)⟩
   · exact ⟨t1, hlk, Or.inr ⟨selfTy, fnTy, hm, hv, .sep_trans ha hsub⟩⟩
 
-theorem sepObjFieldRel_compose_left {ΓK ΓR : List (List ColKey)} {fs1 fs2 : List (String × Ty)}
-    {esFull : List (ColKey × Ty)} {k : String} {tFull : Ty}
+theorem sepObjFieldRel_compose_left {ΓK ΓR : List (List ColKey)} {fs1 fs2 : List (PString × Ty)}
+    {esFull : List (ColKey × Ty)} {k : PString} {tFull : Ty}
     (hrel12 : ∀ k' t2', lookupField fs2 k' = some t2' → SepRecFieldRel ΓK ΓR fs1 k' t2')
     (hobj2 : SepObjFieldRel ΓK ΓR fs2 esFull k tFull) :
     SepObjFieldRel ΓK ΓR fs1 esFull k tFull := by
@@ -5446,7 +5446,7 @@ theorem sepObjFieldRel_compose_left {ΓK ΓR : List (List ColKey)} {fs1 fs2 : Li
     exact ⟨t1, hlk1, Or.inr ⟨selfTy, fnTy, .sep_trans hs12 hm, hv, ha⟩⟩
 
 theorem list_rel_to_sepLitKeyObj {ΓK ΓR : List (List ColKey)}
-    (fs1 : List (String × Ty)) (esFull : List (ColKey × Ty)) :
+    (fs1 : List (PString × Ty)) (esFull : List (ColKey × Ty)) :
     ∀ (rem : List (ColKey × Ty)),
       (∀ ck t, (ck, t) ∈ rem → ∃ str, ck = .lit str ∧ SepObjFieldRel ΓK ΓR fs1 esFull str t) →
       SepLitKeyObj ΓK ΓR fs1 esFull rem
@@ -5699,7 +5699,7 @@ theorem sepOpenSchemaRel_trans {ΓK ΓR : List (List ColKey)} {s1 s2 s3 : Schema
       obtain ⟨t1, tMid1, hlk1, _, hs1m, hms2⟩ := hcov12 k3 t2 hlk2
       exact ⟨t1, tMid2, hlk1, hnm2, .sep_trans hs1m (.sep_trans hms2 hs2m), hms3⟩
 
-def SepRecToOpenRel (ΓK ΓR : List (List ColKey)) (fs1 : List (String × Ty)) (s2 : Schema) : Prop :=
+def SepRecToOpenRel (ΓK ΓR : List (List ColKey)) (fs1 : List (PString × Ty)) (s2 : Schema) : Prop :=
   s2.tail = .closed ∧
   ∃ esFull,
     SepSchema ΓK ΓR (.mk esFull .closed false) = true ∧
@@ -6213,7 +6213,7 @@ private theorem sepKeyLookupInv_to_forall {ΓK ΓR : List (List ColKey)} :
     | inr h => exact sepKeyLookupInv_to_forall hrest k2 t2 h
 
 private theorem sepLitKeyObj_lit {ΓK ΓR : List (List ColKey)} :
-    ∀ {fs1 : List (String × Ty)} {esFull rem : List (ColKey × Ty)},
+    ∀ {fs1 : List (PString × Ty)} {esFull rem : List (ColKey × Ty)},
       SepLitKeyObj ΓK ΓR fs1 esFull rem →
       ∀ ck t, (ck, t) ∈ rem → ∃ str, ck = .lit str
   | _, _, [], .nil, _, _, hm => by cases hm
@@ -6231,7 +6231,7 @@ private theorem sepLitKeyObj_lit {ΓK ΓR : List (List ColKey)} :
     | inr h => exact sepLitKeyObj_lit hrest ck t h
 
 private theorem sepLitKeyObj_to_forall {ΓK ΓR : List (List ColKey)} :
-    ∀ {fs1 : List (String × Ty)} {esFull rem : List (ColKey × Ty)},
+    ∀ {fs1 : List (PString × Ty)} {esFull rem : List (ColKey × Ty)},
       SepLitKeyObj ΓK ΓR fs1 esFull rem →
       ∀ str t2, lookupColKey rem (.lit str) = some t2 → SepObjFieldRel ΓK ΓR fs1 esFull str t2
   | _, _, [], .nil, _, _, h => by simp [lookupColKey] at h
@@ -6261,7 +6261,7 @@ private theorem sepLitKeyObj_to_forall {ΓK ΓR : List (List ColKey)} :
     · exact sepLitKeyObj_to_forall hrest str t2 h
 
 private theorem sepRecFields_mem {ΓK ΓR : List (List ColKey)} :
-    ∀ {fs1 fs2 : List (String × Ty)}, SepRecFields ΓK ΓR fs1 fs2 →
+    ∀ {fs1 fs2 : List (PString × Ty)}, SepRecFields ΓK ΓR fs1 fs2 →
       ∀ p ∈ fs2, SepRecFieldRel ΓK ΓR fs1 p.1 p.2
   | _, [], .nil, _, hm => by cases hm
   | _, (_, _) :: _, .cons_keep hlk hsub hrest, p, hm => by
@@ -6270,7 +6270,7 @@ private theorem sepRecFields_mem {ΓK ΓR : List (List ColKey)} :
     | inr h => exact sepRecFields_mem hrest p h
 
 private theorem sepOpenToRec_mem_nonMeth {ΓK ΓR : List (List ColKey)} :
-    ∀ {es1 : List (ColKey × Ty)} {fs2 : List (String × Ty)},
+    ∀ {es1 : List (ColKey × Ty)} {fs2 : List (PString × Ty)},
       SepKeyFields ΓK ΓR es1 = true →
       allNonMethFields fs2 = true →
       SepOpenToRec ΓK ΓR es1 fs2 →
@@ -6436,14 +6436,14 @@ theorem sepSub_data_inv {ΓK ΓR : List (List ColKey)} {id1 id2 : Nat} {args1 ar
   cases sepSub_to_sepSubHead h with
   | ssh_data has => exact ⟨rfl, has⟩
 
-theorem sepSub_record_inv {ΓK ΓR : List (List ColKey)} {fs1 fs2 : List (String × Ty)}
+theorem sepSub_record_inv {ΓK ΓR : List (List ColKey)} {fs1 fs2 : List (PString × Ty)}
     (h : SepSub ΓK ΓR (.record fs1) (.record fs2)) :
     ∀ k t2, lookupField fs2 k = some t2 → SepRecFieldRel ΓK ΓR fs1 k t2 := by
   cases sepSub_to_sepSubHead h with
   | ssh_record _ hrel _ => exact hrel
 
 private theorem lookupField_of_mem_distinct :
-    ∀ {fs : List (String × Ty)} {k : String} {t : Ty},
+    ∀ {fs : List (PString × Ty)} {k : PString} {t : Ty},
       distinctStrings (fs.map Prod.fst) = true → (k, t) ∈ fs → lookupField fs k = some t
   | [], _, _, _, hm => by cases hm
   | (k0, t0) :: rest, k, t, hd, hm => by
@@ -6460,7 +6460,7 @@ private theorem lookupField_of_mem_distinct :
           rw [hc] at hd; cases hd.1
       simp [lookupField, hne, lookupField_of_mem_distinct hd.2 h]
 
-theorem sepSub_record_mem_inv {ΓK ΓR : List (List ColKey)} {fs1 fs2 : List (String × Ty)}
+theorem sepSub_record_mem_inv {ΓK ΓR : List (List ColKey)} {fs1 fs2 : List (PString × Ty)}
     (hdist1 : distinctStrings (fs1.map Prod.fst) = true)
     (h : SepSub ΓK ΓR (.record fs1) (.record fs2)) :
     ∀ p ∈ fs2, SepRecFieldRel ΓK ΓR fs1 p.1 p.2 := by
@@ -6474,14 +6474,14 @@ theorem sepSub_record_mem_inv {ΓK ΓR : List (List ColKey)} {fs1 fs2 : List (St
       exact ⟨t2, hlk, .sep_refl (sepTy_of_lookupField hsep1 hlk)⟩
     · exact hr
 
-theorem sepSub_rec_to_open_inv {ΓK ΓR : List (List ColKey)} {fs1 : List (String × Ty)} {s2 : Schema}
+theorem sepSub_rec_to_open_inv {ΓK ΓR : List (List ColKey)} {fs1 : List (PString × Ty)} {s2 : Schema}
     (h : SepSub ΓK ΓR (.record fs1) (.openRec s2)) :
     SepRecToOpenRel ΓK ΓR fs1 s2 := by
   cases sepSub_to_sepSubHead h with
   | ssh_rec_to_open _ hrto => exact hrto
 
 theorem sepRecToOpenRel_to_witness_sub {ΓK ΓR : List (List ColKey)}
-    {fs1 : List (String × Ty)} {esFull : List (ColKey × Ty)}
+    {fs1 : List (PString × Ty)} {esFull : List (ColKey × Ty)}
     (hfs1 : SepTyFields ΓK ΓR fs1 = true)
     (hsepFull : SepSchema ΓK ΓR (.mk esFull .closed false) = true)
     (hlitFull : ∀ ck t, (ck, t) ∈ esFull → ∃ str, ck = .lit str)
@@ -6609,7 +6609,7 @@ theorem sepSchemaRel_to_sepSchemaSub_closed {ΓK ΓR : List (List ColKey)}
     exact .unordered_slush hs1 hs2 (hkl_of hpw2 hlk)
       (forall_to_sepSlushDropped_aux hdrop es1 (fun _ hp => hp)) .closed
 
-def keyFieldsToFields : List (ColKey × Ty) → List (String × Ty)
+def keyFieldsToFields : List (ColKey × Ty) → List (PString × Ty)
   | [] => []
   | (.lit s, t) :: rest => (s, t) :: keyFieldsToFields rest
   | (.kvar _, _) :: rest => keyFieldsToFields rest
@@ -6759,8 +6759,8 @@ private theorem sepCovList_to_contra {ΓK ΓR : List (List ColKey)} :
   | [], [], .nil => .nil
   | _ :: _, _ :: _, .cons h hs => .cons h (sepCovList_to_contra hs)
 
-private theorem distinct_cov_to_sepRecFields {ΓK ΓR : List (List ColKey)} (fs0 : List (String × Ty)) :
-    ∀ {fs2 : List (String × Ty)},
+private theorem distinct_cov_to_sepRecFields {ΓK ΓR : List (List ColKey)} (fs0 : List (PString × Ty)) :
+    ∀ {fs2 : List (PString × Ty)},
       (∀ p ∈ fs2, ∃ t1, lookupField fs0 p.1 = some t1 ∧ SepSub ΓK ΓR t1 p.2) →
       SepRecFields ΓK ΓR fs0 fs2
   | [], _ => .nil
@@ -7283,7 +7283,7 @@ theorem variance_sepSub_list {Δ : Adts} :
     cases pol <;> simp [substAllList, substTy] at hx hxs ⊢ <;> exact .cons hx hxs
 
 theorem variance_sepSub_fields {Δ : Adts} :
-    ∀ (f : List (String × Ty)) (pol : Bool) (depth : Nat) (vars : List Variance)
+    ∀ (f : List (PString × Ty)) (pol : Bool) (depth : Nat) (vars : List Variance)
       (ΓK ΓR : List (List ColKey)) (σ1 σ2 : Nat → Ty),
       WfTyFields Δ (depth + vars.length) ΓK ΓR f = true →
       SepVarEnvRel ΓK ΓR depth vars σ1 σ2 →
@@ -7453,7 +7453,7 @@ theorem variance_substTyList_sepSub {Δ : Adts} {vars : List Variance} {as1 as2 
     intro k hk; simpa using hchk k hk
   exact variance_sepSub (Δ := Δ) ft true 0 vars [] [] _ _ hwfFt' hrel hchk'
 
-theorem isValFields_to_forall_val : ∀ {fs : List (String × Expr)}, isValFields fs = true → ∀ p ∈ fs, isVal p.2 = true
+theorem isValFields_to_forall_val : ∀ {fs : List (PString × Expr)}, isValFields fs = true → ∀ p ∈ fs, isVal p.2 = true
   | [], _, _, hm => by cases hm
   | (_, _) :: _, hv, _, hm => by
     simp [isValFields] at hv
@@ -7614,14 +7614,14 @@ theorem hasType_val_nonFuncMeth_top {Δ : Adts} {D : Defs} {ST : StoreTy} {v : E
 
 private theorem hasTypeFields_noWrapperBVarFields {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} :
-    ∀ {fs : List (String × Expr)} {fts : List (String × Ty)},
+    ∀ {fs : List (PString × Expr)} {fts : List (PString × Ty)},
       HasTypeFields Δ D ST tvars ΓK ΓR [] fs fts → noWrapperBVarFields fs = true
   | [], [], .nil => rfl
   | (_, _) :: _, (_, _) :: _, .cons he hrest => by
     simp [noWrapperBVarFields, hasType_noWrapperBVar he, hasTypeFields_noWrapperBVarFields hrest]
 
 private theorem hasTypeFields_filterTop {Δ : Adts} {D : Defs} {ST : StoreTy} :
-    ∀ {vfs : List (String × Expr)} {fts : List (String × Ty)},
+    ∀ {vfs : List (PString × Expr)} {fts : List (PString × Ty)},
       isValFields vfs = true →
       HasTypeFields Δ D ST 0 [] [] [] vfs fts →
       HasTypeArgs Δ D ST 0 [] [] [] (filterTypedRecordVals vfs)
@@ -7851,7 +7851,7 @@ theorem val_typing_inv {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {T : Ty}
     | none => cases hval
     | some id =>
       have hfst : vfs.map Prod.fst = fts.map Prod.fst := hasTypeFields_fst_eq hfs
-      have hpickSelf : ∀ (l : List (String × Expr)), distinctStrings (l.map Prod.fst) = true →
+      have hpickSelf : ∀ (l : List (PString × Expr)), distinctStrings (l.map Prod.fst) = true →
           pickRecordFields l (l.map Prod.fst) = some l := by
         intro l
         induction l with
@@ -7860,7 +7860,7 @@ theorem val_typing_inv {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {T : Ty}
           rcases hd with ⟨k, v⟩
           intro hd0
           simp only [List.map_cons, distinctStrings, Bool.and_eq_true, Bool.not_eq_true'] at hd0
-          have hskip : ∀ (ks : List String), (∀ x ∈ ks, (k == x) = false) →
+          have hskip : ∀ (ks : List PString), (∀ x ∈ ks, (k == x) = false) →
               pickRecordFields ((k, v) :: tl) ks = pickRecordFields tl ks := by
             intro ks hne
             induction ks with
@@ -8352,7 +8352,7 @@ theorem canonical_tuple {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {ts : L
   | cvi_record _ _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
   | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs => cases sub_to_subHead (sepSub_to_sub hs)
 
-theorem canonical_record {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {fts : List (String × Ty)}
+theorem canonical_record {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {fts : List (PString × Ty)}
     (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v (.record fts)) :
     ∃ id vfs, v = .record (some id) vfs ∧ isValFields vfs = true := by
   cases val_typing_inv hv ht with
@@ -8609,7 +8609,7 @@ theorem hasTypeArgs_focus {Δ : Adts} {D : Defs} {ST : StoreTy}
 
 theorem hasTypeFields_focus {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
-    ∀ {vfs : List (String × Expr)} {k : String} {e : Expr} {rest : List (String × Expr)} {fts : List (String × Ty)},
+    ∀ {vfs : List (PString × Expr)} {k : PString} {e : Expr} {rest : List (PString × Expr)} {fts : List (PString × Ty)},
       HasTypeFields Δ D ST tvars ΓK ΓR Γ (vfs ++ (k, e) :: rest) fts →
       ∃ t, HasType Δ D ST tvars ΓK ΓR Γ e t ∧
         ∀ e', HasType Δ D ST tvars ΓK ΓR Γ e' t → HasTypeFields Δ D ST tvars ΓK ΓR Γ (vfs ++ (k, e') :: rest) fts
@@ -8698,7 +8698,7 @@ theorem hasTypeRows_cov {Δ : Adts} {D : Defs} {ST : StoreTy} {ts1 ts2 : List Ty
 
 private theorem hasTypeFields_snd_args {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
-    ∀ {fs : List (String × Expr)} {fts : List (String × Ty)},
+    ∀ {fs : List (PString × Expr)} {fts : List (PString × Ty)},
       HasTypeFields Δ D ST tvars ΓK ΓR Γ fs fts →
       HasTypeArgs Δ D ST tvars ΓK ΓR Γ (fs.map Prod.snd) (fts.map Prod.snd)
   | [], [], .nil => .nil
@@ -8706,7 +8706,7 @@ private theorem hasTypeFields_snd_args {Δ : Adts} {D : Defs} {ST : StoreTy}
 
 theorem hasTypeFields_lookup {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
-    ∀ {fs : List (String × Expr)} {fts : List (String × Ty)} {k : String} {ft : Ty},
+    ∀ {fs : List (PString × Expr)} {fts : List (PString × Ty)} {k : PString} {ft : Ty},
       HasTypeFields Δ D ST tvars ΓK ΓR Γ fs fts →
       lookupField fts k = some ft →
       ∃ fv, lookupFieldExpr fs k = some fv ∧ HasType Δ D ST tvars ΓK ΓR Γ fv ft
@@ -8720,7 +8720,7 @@ theorem hasTypeFields_lookup {Δ : Adts} {D : Defs} {ST : StoreTy}
 
 theorem hasTypeFields_lookup_rev {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
-    ∀ {fs : List (String × Expr)} {fts : List (String × Ty)} {k : String} {fv : Expr},
+    ∀ {fs : List (PString × Expr)} {fts : List (PString × Ty)} {k : PString} {fv : Expr},
       HasTypeFields Δ D ST tvars ΓK ΓR Γ fs fts →
       lookupFieldExpr fs k = some fv →
       ∃ ft, lookupField fts k = some ft ∧ HasType Δ D ST tvars ΓK ΓR Γ fv ft
@@ -8734,7 +8734,7 @@ theorem hasTypeFields_lookup_rev {Δ : Adts} {D : Defs} {ST : StoreTy}
 
 theorem hasTypeFields_lookup_none {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
-    ∀ {fs : List (String × Expr)} {fts : List (String × Ty)} {k : String},
+    ∀ {fs : List (PString × Expr)} {fts : List (PString × Ty)} {k : PString},
       HasTypeFields Δ D ST tvars ΓK ΓR Γ fs fts →
       lookupFieldExpr fs k = none →
       lookupField fts k = none
@@ -8834,8 +8834,8 @@ private theorem wellTypedCell_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
   | wt_arr h1 h2 h3 hvs hts => exact .wt_arr h1 h2 h3 hvs (hasTypeArgs_storeExt hext hts)
 
 private theorem pickRecordFields_lookup {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {vfs : List (String × Expr)} :
-    ∀ {vfsAct : List (String × Expr)} {fts0 : List (String × Ty)} {k : String} {ft0 : Ty},
+    {vfs : List (PString × Expr)} :
+    ∀ {vfsAct : List (PString × Expr)} {fts0 : List (PString × Ty)} {k : PString} {ft0 : Ty},
       pickRecordFields vfs (fts0.map Prod.fst) = some vfsAct →
       HasTypeFields Δ D ST 0 [] [] [] vfsAct fts0 →
       lookupField fts0 k = some ft0 →
@@ -8859,7 +8859,7 @@ private theorem pickRecordFields_lookup {Δ : Adts} {D : Defs} {ST : StoreTy}
         · simp [heq] at hlk
           exact pickRecordFields_lookup hpr hrest hlk
 
-private theorem subHead_mu_noMuSpine_implies_record_sub {b : Ty} {fts0 : List (String × Ty)}
+private theorem subHead_mu_noMuSpine_implies_record_sub {b : Ty} {fts0 : List (PString × Ty)}
     (hsepRec : SepTy [] [] (.record fts0) = true) :
     ∀ {u : Ty}, SubHead (.mu b) u → SepTy [] [] u = true → noMuOrTvarOnUnionSpine u = true →
       SepSub [] [] (.record fts0) u
@@ -8879,7 +8879,7 @@ private theorem subHead_mu_noMuSpine_implies_record_sub {b : Ty} {fts0 : List (S
 
 theorem bindMethodSelf_typed_of_validSelf {Δ : Adts} {D : Defs} {ST : StoreTy}
     {mSelf : Ty} {mBody : Expr} {mFnTy : Ty}
-    {recVal : Expr} {fts0 : List (String × Ty)} {selfTy : Ty}
+    {recVal : Expr} {fts0 : List (PString × Ty)} {selfTy : Ty}
     (hwfAdts : WfAdts Δ)
     (hsepS : SepTy [] [] mSelf = true)
     (hvalS : validMethSelfTy mSelf = true)
@@ -8920,7 +8920,7 @@ theorem bindMethodSelf_typed_of_validSelf {Δ : Adts} {D : Defs} {ST : StoreTy}
       exact hsubstSelf (.t_subsumption hrec0 hfS hrecM)
 
 private theorem lookupFieldExpr_mem :
-    ∀ {fs : List (String × Expr)} {k : String} {v : Expr},
+    ∀ {fs : List (PString × Expr)} {k : PString} {v : Expr},
       lookupFieldExpr fs k = some v → (k, v) ∈ fs
   | [], _, _, h => by simp [lookupFieldExpr] at h
   | (k', _) :: _, _, _, h => by
@@ -8938,7 +8938,7 @@ theorem validSelfSep_sub_left {ΓK ΓR : List (List ColKey)} {rec1 rec2 selfTy :
   · exact Or.inr ⟨muBody, hmu, .sep_trans hsub hunf⟩
 
 theorem getField_val_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id : Nat} {vfs : List (String × Expr)} {fts : List (String × Ty)} {k : String} {t : Ty} {fv : Expr}
+    {id : Nat} {vfs : List (PString × Expr)} {fts : List (PString × Ty)} {k : PString} {t : Ty} {fv : Expr}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
     (hrec : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.record fts))
     (hlk_fts : lookupField fts k = some t)
@@ -8957,7 +8957,7 @@ theorem getField_val_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     exact .t_subsumption hft0 hfT hsub0
 
 theorem getField_noMeth_not_methVal {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id : Nat} {vfs : List (String × Expr)} {fts : List (String × Ty)} {k : String} {t : Ty}
+    {id : Nat} {vfs : List (PString × Expr)} {fts : List (PString × Ty)} {k : PString} {t : Ty}
     {mSelf : Ty} {mBody : Expr}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
     (hrec : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.record fts))
@@ -8977,7 +8977,7 @@ theorem getField_noMeth_not_methVal {Δ : Adts} {D : Defs} {ST : StoreTy}
       exact subHead_meth_not_noSurfaceMeth (sub_to_subHead (sepSub_to_sub (.sep_trans hm_ft0 hsub0))) hnm_t
 
 theorem getField_methRule_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id : Nat} {vfs : List (String × Expr)} {fts : List (String × Ty)} {k : String}
+    {id : Nat} {vfs : List (PString × Expr)} {fts : List (PString × Ty)} {k : PString}
     {selfTy fnTy : Ty}
     {mSelf : Ty} {mBody : Expr}
     (hwfAdts : WfAdts Δ)
@@ -9010,7 +9010,7 @@ theorem getField_methRule_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
       exact .t_subsumption hbind hfFn hfnSub
 
 theorem getField_methRule_not_nonMethVal {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id : Nat} {vfs : List (String × Expr)} {fts : List (String × Ty)} {k : String}
+    {id : Nat} {vfs : List (PString × Expr)} {fts : List (PString × Ty)} {k : PString}
     {selfTy fnTy : Ty} {fv : Expr}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
     (hrec : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.record fts))
@@ -9029,7 +9029,7 @@ theorem getField_methRule_not_nonMethVal {Δ : Adts} {D : Defs} {ST : StoreTy}
     exact nonMethVal_not_sub_meth hvFv hnmv hft0 hsub0
 
 theorem getField_open_lookup_exists {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id : Nat} {vfs : List (String × Expr)} {s : Schema} {k : String} {t : Ty}
+    {id : Nat} {vfs : List (PString × Expr)} {s : Schema} {k : PString} {t : Ty}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
     (hrec : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.openRec s))
     (hlk_s : lookupColKey s.entries (.lit k) = some t) :
@@ -9046,7 +9046,7 @@ theorem getField_open_lookup_exists {Δ : Adts} {D : Defs} {ST : StoreTy}
     exact ⟨fv0, hlkv0⟩
 
 theorem getField_open_val_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id : Nat} {vfs : List (String × Expr)} {s : Schema} {k : String} {t : Ty} {fv : Expr}
+    {id : Nat} {vfs : List (PString × Expr)} {s : Schema} {k : PString} {t : Ty} {fv : Expr}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
     (hrec : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.openRec s))
     (hlk_s : lookupColKey s.entries (.lit k) = some t)
@@ -9073,7 +9073,7 @@ theorem getField_open_val_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     · exact False.elim (nonMethVal_not_sub_meth hvFv hnmv hft0 hmeth)
 
 theorem getField_open_meth_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id : Nat} {vfs : List (String × Expr)} {s : Schema} {k : String} {t : Ty}
+    {id : Nat} {vfs : List (PString × Expr)} {s : Schema} {k : PString} {t : Ty}
     {mSelf : Ty} {mBody : Expr}
     (hwfAdts : WfAdts Δ)
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
@@ -9114,7 +9114,7 @@ theorem getField_open_meth_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
         exact .t_subsumption hbind hfT (.sep_trans hfnSub (.sep_trans hfn hsFt))
 
 theorem getField_lookup_exists {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id : Nat} {vfs : List (String × Expr)} {fts : List (String × Ty)} {k : String} {t : Ty}
+    {id : Nat} {vfs : List (PString × Expr)} {fts : List (PString × Ty)} {k : PString} {t : Ty}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
     (hrec : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.record fts))
     (hlk_fts : lookupField fts k = some t) :
@@ -9129,7 +9129,7 @@ theorem getField_lookup_exists {Δ : Adts} {D : Defs} {ST : StoreTy}
     exact ⟨fv0, hlkv0⟩
 
 theorem getFieldDirect_not_meth {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id : Nat} {vfs : List (String × Expr)} {fts : List (String × Ty)} {k : String} {t : Ty}
+    {id : Nat} {vfs : List (PString × Expr)} {fts : List (PString × Ty)} {k : PString} {t : Ty}
     {mSelf : Ty} {mBody : Expr}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
     (hrec : HasType Δ D ST 0 [] [] [] (.record (some id) vfs) (.record fts))
@@ -9149,7 +9149,7 @@ theorem getFieldDirect_not_meth {Δ : Adts} {D : Defs} {ST : StoreTy}
       exact subHead_meth_not_nonMethFieldTy (sub_to_subHead (sepSub_to_sub (.sep_trans hm_ft0 hsub0))) hnm_t
 
 private theorem lookupFieldExpr_mem_fst :
-    ∀ {fs : List (String × Expr)} {k : String} {v : Expr},
+    ∀ {fs : List (PString × Expr)} {k : PString} {v : Expr},
       lookupFieldExpr fs k = some v → k ∈ fs.map Prod.fst
   | [], _, _, h => by simp [lookupFieldExpr] at h
   | (k', _) :: rest, k, _, h => by
@@ -9159,7 +9159,7 @@ private theorem lookupFieldExpr_mem_fst :
     · exact List.mem_cons_of_mem _ (lookupFieldExpr_mem_fst h)
 
 private theorem lookupFieldExpr_none_not_mem :
-    ∀ {fs : List (String × Expr)} {k : String},
+    ∀ {fs : List (PString × Expr)} {k : PString},
       lookupFieldExpr fs k = none → k ∉ fs.map Prod.fst
   | [], _, _, hm => by cases hm
   | (k', _) :: rest, k, h, hm => by
@@ -9171,7 +9171,7 @@ private theorem lookupFieldExpr_none_not_mem :
       · cases h
       · exact lookupFieldExpr_none_not_mem h hmem
 
-private theorem distinctStrings_append {l1 l2 : List String}
+private theorem distinctStrings_append {l1 l2 : List PString}
     (hd1 : distinctStrings l1 = true)
     (hd2 : distinctStrings l2 = true)
     (hdisj : ∀ x ∈ l2, x ∉ l1) :
@@ -9189,13 +9189,13 @@ private theorem distinctStrings_append {l1 l2 : List String}
       have hm : x ∈ l2 := List.contains_iff_mem.mp hc
       exact False.elim (hdisj x hm List.mem_cons_self)
 
-private theorem replaceRecExtendFields_fst (uvs : List (String × Expr)) :
-    ∀ (vfs : List (String × Expr)), (replaceRecExtendFields uvs vfs).map Prod.fst = vfs.map Prod.fst
+private theorem replaceRecExtendFields_fst (uvs : List (PString × Expr)) :
+    ∀ (vfs : List (PString × Expr)), (replaceRecExtendFields uvs vfs).map Prod.fst = vfs.map Prod.fst
   | [] => rfl
   | (k, _) :: rest => congrArg (k :: ·) (replaceRecExtendFields_fst uvs rest)
 
-private theorem appendRecExtendFields_fst_props (vfs : List (String × Expr)) :
-    ∀ {uvs : List (String × Expr)},
+private theorem appendRecExtendFields_fst_props (vfs : List (PString × Expr)) :
+    ∀ {uvs : List (PString × Expr)},
       distinctStrings (uvs.map Prod.fst) = true →
       distinctStrings ((appendRecExtendFields vfs uvs).map Prod.fst) = true ∧
       (∀ x ∈ (appendRecExtendFields vfs uvs).map Prod.fst, x ∈ uvs.map Prod.fst ∧ x ∉ vfs.map Prod.fst)
@@ -9224,8 +9224,8 @@ private theorem appendRecExtendFields_fst_props (vfs : List (String × Expr)) :
       | inr hm => exact ⟨List.mem_cons_of_mem _ (hmem_rest x hm).1, (hmem_rest x hm).2⟩
 
 private theorem isValFields_replaceRecExtend
-    {uvs : List (String × Expr)} (huvs : ∀ p ∈ uvs, isVal p.2 = true) :
-    ∀ {vfs : List (String × Expr)}, (∀ p ∈ vfs, isVal p.2 = true) →
+    {uvs : List (PString × Expr)} (huvs : ∀ p ∈ uvs, isVal p.2 = true) :
+    ∀ {vfs : List (PString × Expr)}, (∀ p ∈ vfs, isVal p.2 = true) →
       isValFields (replaceRecExtendFields uvs vfs) = true
   | [], _ => rfl
   | (k, fv) :: rest, hvs => by
@@ -9237,8 +9237,8 @@ private theorem isValFields_replaceRecExtend
     | some uv => exact huvs (k, uv) (lookupFieldExpr_mem hlu)
     | none => exact hv0
 
-private theorem isValFields_appendRecExtend (vfs : List (String × Expr)) :
-    ∀ {uvs : List (String × Expr)}, (∀ p ∈ uvs, isVal p.2 = true) →
+private theorem isValFields_appendRecExtend (vfs : List (PString × Expr)) :
+    ∀ {uvs : List (PString × Expr)}, (∀ p ∈ uvs, isVal p.2 = true) →
       isValFields (appendRecExtendFields vfs uvs) = true
   | [], _ => rfl
   | (k, uv) :: rest, huvs => by
@@ -9249,14 +9249,14 @@ private theorem isValFields_appendRecExtend (vfs : List (String × Expr)) :
     | none => simp [isValFields, huvs (k, uv) List.mem_cons_self, hvTail]
 
 private theorem isValFields_append_both :
-    ∀ {l1 l2 : List (String × Expr)}, isValFields l1 = true → isValFields l2 = true →
+    ∀ {l1 l2 : List (PString × Expr)}, isValFields l1 = true → isValFields l2 = true →
       isValFields (l1 ++ l2) = true
   | [], _, _, h2 => h2
   | _ :: _, _, h1, h2 => by
     simp [isValFields] at h1
     simp [isValFields, h1.1, isValFields_append_both h1.2 h2]
 
-private theorem lookupFieldExpr_append_eq {f1 f2 : List (String × Expr)} {k : String} :
+private theorem lookupFieldExpr_append_eq {f1 f2 : List (PString × Expr)} {k : PString} :
     lookupFieldExpr (f1 ++ f2) k = match lookupFieldExpr f1 k with | some v => some v | none => lookupFieldExpr f2 k := by
   induction f1 with
   | nil => rfl
@@ -9266,8 +9266,8 @@ private theorem lookupFieldExpr_append_eq {f1 f2 : List (String × Expr)} {k : S
     split <;> simp [ih]
 
 private theorem lookupFieldExpr_replaceRecExtend
-    (uvs : List (String × Expr)) (k : String) :
-    ∀ (vfs : List (String × Expr)),
+    (uvs : List (PString × Expr)) (k : PString) :
+    ∀ (vfs : List (PString × Expr)),
       lookupFieldExpr (replaceRecExtendFields uvs vfs) k =
         match lookupFieldExpr vfs k with
         | none => none
@@ -9284,9 +9284,9 @@ private theorem lookupFieldExpr_replaceRecExtend
       cases lookupFieldExpr uvs k0 <;> rfl
     · simp [heq, lookupFieldExpr_replaceRecExtend uvs k rest]
 
-private theorem lookupFieldExpr_appendRecExtend_of_none {vfs : List (String × Expr)} {k : String}
+private theorem lookupFieldExpr_appendRecExtend_of_none {vfs : List (PString × Expr)} {k : PString}
     (hnone : lookupFieldExpr vfs k = none) :
-    ∀ (uvs : List (String × Expr)),
+    ∀ (uvs : List (PString × Expr)),
       lookupFieldExpr (appendRecExtendFields vfs uvs) k = lookupFieldExpr uvs k
   | [] => rfl
   | (k0, _) :: rest => by
@@ -9298,14 +9298,14 @@ private theorem lookupFieldExpr_appendRecExtend_of_none {vfs : List (String × E
       | some _ => simp [lookupFieldExpr, heq, lookupFieldExpr_appendRecExtend_of_none hnone rest]
       | none => simp [lookupFieldExpr, heq, lookupFieldExpr_appendRecExtend_of_none hnone rest]
 
-private def dedupStrings : List String → List String
+private def dedupStrings : List PString → List PString
   | [] => []
   | s :: rest =>
     let tail := dedupStrings rest
     if tail.contains s then tail else s :: tail
 
 private theorem dedupStrings_props :
-    ∀ (xs : List String),
+    ∀ (xs : List PString),
       distinctStrings (dedupStrings xs) = true ∧
       ∀ x, x ∈ dedupStrings xs ↔ x ∈ xs
   | [] => ⟨rfl, fun _ => Iff.rfl⟩
@@ -9324,13 +9324,13 @@ private theorem dedupStrings_props :
       simp only [List.mem_cons, hiff]
 
 private theorem buildMidRecFields {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {merged : List (String × Expr)} {targetFs : List (String × Ty)}
+    {merged : List (PString × Expr)} {targetFs : List (PString × Ty)}
     (hex : ∀ k ∈ targetFs.map Prod.fst,
       ∃ midTy fv,
         lookupFieldExpr merged k = some fv ∧
         HasType Δ D ST 0 [] [] [] fv midTy ∧
         ∀ t_target, (k, t_target) ∈ targetFs → SepSub [] [] midTy t_target) :
-    ∀ {ks : List String},
+    ∀ {ks : List PString},
       distinctStrings ks = true →
       (∀ k ∈ ks, k ∈ targetFs.map Prod.fst) →
       ∃ midFts act,
@@ -9366,7 +9366,7 @@ private theorem buildMidRecFields {Δ : Adts} {D : Defs} {ST : StoreTy}
       exact ⟨mt, by simp [lookupField, hne, hlkR], hcR⟩
 
 private theorem hasTypeFields_lookup_some {Δ : Adts} {D : Defs} {ST : StoreTy} :
-    ∀ {uvs : List (String × Expr)} {updTys : List (String × Ty)} {k : String} {ut : Ty},
+    ∀ {uvs : List (PString × Expr)} {updTys : List (PString × Ty)} {k : PString} {ut : Ty},
       HasTypeFields Δ D ST 0 [] [] [] uvs updTys →
       lookupField updTys k = some ut →
       ∃ uv, lookupFieldExpr uvs k = some uv ∧ HasType Δ D ST 0 [] [] [] uv ut
@@ -9380,7 +9380,7 @@ private theorem hasTypeFields_lookup_some {Δ : Adts} {D : Defs} {ST : StoreTy} 
     · simp [heq] at h ⊢; exact hasTypeFields_lookup_some hrest h
 
 private theorem hasTypeFields_lookupExpr_none {Δ : Adts} {D : Defs} {ST : StoreTy} :
-    ∀ {uvs : List (String × Expr)} {updTys : List (String × Ty)} {k : String},
+    ∀ {uvs : List (PString × Expr)} {updTys : List (PString × Ty)} {k : PString},
       HasTypeFields Δ D ST 0 [] [] [] uvs updTys →
       lookupField updTys k = none →
       lookupFieldExpr uvs k = none
@@ -9392,7 +9392,7 @@ private theorem hasTypeFields_lookupExpr_none {Δ : Adts} {D : Defs} {ST : Store
     · simp [heq] at h ⊢; exact hasTypeFields_lookupExpr_none hrest h
 
 private theorem lookupFieldExpr_mergeRecExtend_upd
-    {vfs uvs : List (String × Expr)} {k : String} {uv : Expr}
+    {vfs uvs : List (PString × Expr)} {k : PString} {uv : Expr}
     (hlu : lookupFieldExpr uvs k = some uv) :
     lookupFieldExpr (mergeRecExtend vfs uvs) k = some uv := by
   unfold mergeRecExtend
@@ -9402,7 +9402,7 @@ private theorem lookupFieldExpr_mergeRecExtend_upd
   | none => exact (lookupFieldExpr_appendRecExtend_of_none hlv uvs).trans hlu
 
 private theorem lookupFieldExpr_mergeRecExtend_kept
-    {vfs uvs : List (String × Expr)} {k : String} {fv : Expr}
+    {vfs uvs : List (PString × Expr)} {k : PString} {fv : Expr}
     (hlv : lookupFieldExpr vfs k = some fv)
     (hnu : lookupFieldExpr uvs k = none) :
     lookupFieldExpr (mergeRecExtend vfs uvs) k = some fv := by
@@ -9410,7 +9410,7 @@ private theorem lookupFieldExpr_mergeRecExtend_kept
   rw [lookupFieldExpr_append_eq, lookupFieldExpr_replaceRecExtend, hlv, hnu]
 
 private theorem hasTypeFields_lookupExpr_some {Δ : Adts} {D : Defs} {ST : StoreTy} :
-    ∀ {uvs : List (String × Expr)} {updTys : List (String × Ty)} {k : String} {uv : Expr},
+    ∀ {uvs : List (PString × Expr)} {updTys : List (PString × Ty)} {k : PString} {uv : Expr},
       HasTypeFields Δ D ST 0 [] [] [] uvs updTys →
       lookupFieldExpr uvs k = some uv →
       ∃ ut, HasType Δ D ST 0 [] [] [] uv ut
@@ -9425,7 +9425,7 @@ private theorem hasTypeFields_lookupExpr_some {Δ : Adts} {D : Defs} {ST : Store
       exact hasTypeFields_lookupExpr_some hrest h
 
 private theorem noWrapperBVarFields_append_both :
-    ∀ {l1 l2 : List (String × Expr)},
+    ∀ {l1 l2 : List (PString × Expr)},
       noWrapperBVarFields l1 = true → noWrapperBVarFields l2 = true →
       noWrapperBVarFields (l1 ++ l2) = true
   | [], _, _, h2 => h2
@@ -9434,11 +9434,11 @@ private theorem noWrapperBVarFields_append_both :
     simp [noWrapperBVarFields, h1.1, noWrapperBVarFields_append_both h1.2 h2]
 
 private theorem noWrapperBVarFields_mergeRecExtend {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {vfs uvs : List (String × Expr)} {updTys : List (String × Ty)}
+    {vfs uvs : List (PString × Expr)} {updTys : List (PString × Ty)}
     (hnw0 : noWrapperBVarFields vfs = true)
     (hupds : HasTypeFields Δ D ST 0 [] [] [] uvs updTys) :
     noWrapperBVarFields (mergeRecExtend vfs uvs) = true := by
-  have hrep : ∀ {l : List (String × Expr)}, noWrapperBVarFields l = true →
+  have hrep : ∀ {l : List (PString × Expr)}, noWrapperBVarFields l = true →
       noWrapperBVarFields (replaceRecExtendFields uvs l) = true := by
     intro l hl
     induction l with
@@ -9452,7 +9452,7 @@ private theorem noWrapperBVarFields_mergeRecExtend {Δ : Adts} {D : Defs} {ST : 
         obtain ⟨_, huv⟩ := hasTypeFields_lookupExpr_some hupds hlu
         exact hasType_noWrapperBVar huv
       | none => exact hl.1
-  have happ : ∀ (l : List (String × Expr)) {lt : List (String × Ty)},
+  have happ : ∀ (l : List (PString × Expr)) {lt : List (PString × Ty)},
       HasTypeFields Δ D ST 0 [] [] [] l lt →
       noWrapperBVarFields (appendRecExtendFields vfs l) = true := by
     intro l
@@ -9470,7 +9470,7 @@ private theorem noWrapperBVarFields_mergeRecExtend {Δ : Adts} {D : Defs} {ST : 
   exact noWrapperBVarFields_append_both (hrep hnw0) (happ uvs hupds)
 
 private theorem filterTypedRecordVals_append :
-    ∀ (l1 l2 : List (String × Expr)),
+    ∀ (l1 l2 : List (PString × Expr)),
       filterTypedRecordVals (l1 ++ l2) = filterTypedRecordVals l1 ++ filterTypedRecordVals l2
   | [], _ => rfl
   | (_, _) :: rest, l2 => by
@@ -9486,7 +9486,7 @@ private theorem hasTypeArgs_append_top {Δ : Adts} {D : Defs} {ST : StoreTy} :
   | _ :: _, _, .cons hx hxs, h2 => .cons hx (hasTypeArgs_append_top hxs h2)
 
 private theorem filterTypedRecordVals_mergeRecExtend_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {vfs uvs : List (String × Expr)} {updTys : List (String × Ty)}
+    {vfs uvs : List (PString × Expr)} {updTys : List (PString × Ty)}
     (huvs : ∀ p ∈ uvs, isVal p.2 = true)
     (htop0 : HasTypeArgs Δ D ST 0 [] [] [] (filterTypedRecordVals vfs)
       (List.replicate (filterTypedRecordVals vfs).length .top))
@@ -9494,7 +9494,7 @@ private theorem filterTypedRecordVals_mergeRecExtend_typed {Δ : Adts} {D : Defs
     HasTypeArgs Δ D ST 0 [] [] []
       (filterTypedRecordVals (mergeRecExtend vfs uvs))
       (List.replicate (filterTypedRecordVals (mergeRecExtend vfs uvs)).length .top) := by
-  have hrep : ∀ {l : List (String × Expr)},
+  have hrep : ∀ {l : List (PString × Expr)},
       HasTypeArgs Δ D ST 0 [] [] [] (filterTypedRecordVals l)
         (List.replicate (filterTypedRecordVals l).length .top) →
       HasTypeArgs Δ D ST 0 [] [] []
@@ -9536,7 +9536,7 @@ private theorem filterTypedRecordVals_mergeRecExtend_typed {Δ : Adts} {D : Defs
         | false =>
           simp only [Bool.false_eq_true, ↓reduceIte, List.length_cons, List.replicate_succ]
           exact .cons (hfv_opt hnf) (ih htail)
-  have happ : ∀ (l : List (String × Expr)) {lt : List (String × Ty)},
+  have happ : ∀ (l : List (PString × Expr)) {lt : List (PString × Ty)},
       (∀ p ∈ l, isVal p.2 = true) →
       HasTypeFields Δ D ST 0 [] [] [] l lt →
       HasTypeArgs Δ D ST 0 [] [] []
@@ -9569,7 +9569,7 @@ private theorem filterTypedRecordVals_mergeRecExtend_typed {Δ : Adts} {D : Defs
   exact hasTypeArgs_append_top (hrep htop0) (happ uvs huvs hupds)
 
 theorem mergeRecExtend_rec_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id alloc : Nat} {vfs uvs : List (String × Expr)} {baseFs updTys : List (String × Ty)}
+    {id alloc : Nat} {vfs uvs : List (PString × Expr)} {baseFs updTys : List (PString × Ty)}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
     (huvs : ∀ p ∈ uvs, isVal p.2 = true)
     (hdistU : distinctStrings (uvs.map Prod.fst) = true)
@@ -9600,7 +9600,7 @@ theorem mergeRecExtend_rec_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
       exact distinctStrings_append hdistV hdistApp (fun x hx => (hmemApp x hx).2)
     have hmemBase := sepSub_record_mem_inv hdF0 hsubBase
     let targetFs := recExtendFields baseFs updTys
-    have hrep_mem : ∀ {bfs : List (String × Ty)} {k : String} {t : Ty},
+    have hrep_mem : ∀ {bfs : List (PString × Ty)} {k : PString} {t : Ty},
         (∀ q ∈ bfs, q ∈ baseFs) →
         (k, t) ∈ replaceRecordFields updTys bfs →
         (∃ ut, lookupField updTys k = some ut ∧ t = ut) ∨ (lookupField updTys k = none ∧ (k, t) ∈ baseFs) := by
@@ -9621,7 +9621,7 @@ theorem mergeRecExtend_rec_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
           cases List.mem_cons.mp hrp with
           | inl heq => cases heq; exact Or.inr ⟨hlu, hsubB (k, t) List.mem_cons_self⟩
           | inr hm => exact ih (fun q hq => hsubB q (List.mem_cons_of_mem _ hq)) hm
-    have happ_mem : ∀ {l : List (String × Ty)} {k : String} {t : Ty},
+    have happ_mem : ∀ {l : List (PString × Ty)} {k : PString} {t : Ty},
         (k, t) ∈ appendNewRecordFields baseFs l → (k, t) ∈ l := by
       intro l k t hl
       induction l with
@@ -9636,7 +9636,7 @@ theorem mergeRecExtend_rec_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
           cases List.mem_cons.mp hl with
           | inl heq => cases heq; exact List.mem_cons_self
           | inr hm => exact List.mem_cons_of_mem _ (ih hm)
-    have htarget_mem : ∀ {k : String} {t : Ty}, (k, t) ∈ targetFs →
+    have htarget_mem : ∀ {k : PString} {t : Ty}, (k, t) ∈ targetFs →
         (∃ ut, lookupField updTys k = some ut ∧ t = ut) ∨ (lookupField updTys k = none ∧ (k, t) ∈ baseFs) := by
       intro k t hkt
       cases List.mem_append.mp hkt with
@@ -9696,7 +9696,7 @@ theorem mergeRecExtend_rec_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     exact .t_subsumption hrecMid hfTarget (.sep_record hsepMid hrfMid)
 
 private theorem openOverrideFields_lookup {ΓK ΓR : List (List ColKey)} {sObj : Schema} :
-    ∀ {updTys : List (String × Ty)} {k : String} {uTy : Ty},
+    ∀ {updTys : List (PString × Ty)} {k : PString} {uTy : Ty},
       OpenOverrideFields ΓK ΓR sObj updTys →
       lookupField updTys k = some uTy →
       ∃ tDecl, lookupColKey sObj.entries (.lit k) = some tDecl ∧
@@ -9721,8 +9721,8 @@ private theorem openOverrideFields_lookup {ΓK ΓR : List (List ColKey)} {sObj :
     · exact openOverrideFields_lookup hrest h
 
 theorem mergeRecExtend_open_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id alloc : Nat} {vfs uvs : List (String × Expr)}
-    {s : Schema} {updTys : List (String × Ty)}
+    {id alloc : Nat} {vfs uvs : List (PString × Expr)}
+    {s : Schema} {updTys : List (PString × Ty)}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
     (huvs : ∀ p ∈ uvs, isVal p.2 = true)
     (hdistU : distinctStrings (uvs.map Prod.fst) = true)
@@ -9781,7 +9781,7 @@ theorem mergeRecExtend_open_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
             (fullFts.map Prod.fst).map ColKey.lit := by
           rw [List.map_map, List.map_map]; rfl
         rw [← hfn, hfull_map]; exact hpwFull
-      have haux : ∀ {ks : List String}, pairwiseKeyApart [] (ks.map ColKey.lit) = true → distinctStrings ks = true := by
+      have haux : ∀ {ks : List PString}, pairwiseKeyApart [] (ks.map ColKey.lit) = true → distinctStrings ks = true := by
         intro ks hpwK
         induction ks with
         | nil => rfl
@@ -9795,7 +9795,7 @@ theorem mergeRecExtend_open_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
               simp [Function.comp, KeyApart] at hka
           simp only [distinctStrings, hnc, ih hpwK.2]; rfl
       exact haux hpw_lit
-    have hbuildMid : ∀ {rem : List (String × Ty)},
+    have hbuildMid : ∀ {rem : List (PString × Ty)},
         distinctStrings (rem.map Prod.fst) = true →
         (∀ p ∈ rem, lookupColKey esFull (.lit p.1) = some p.2) →
         ∃ midFts act,
@@ -9888,12 +9888,12 @@ private theorem applyInstFieldVal_props (Δ : Adts) (pArgs : List PolyArg) (ps :
   cases fv <;> exact ⟨rfl, rfl, rfl⟩
 
 private theorem applyInstFields_fst (Δ : Adts) (insts : List FieldPolyInst) :
-    ∀ (vfs : List (String × Expr)), (applyInstFields Δ insts vfs).map Prod.fst = vfs.map Prod.fst
+    ∀ (vfs : List (PString × Expr)), (applyInstFields Δ insts vfs).map Prod.fst = vfs.map Prod.fst
   | [] => rfl
   | (k, _) :: rest => congrArg (k :: ·) (applyInstFields_fst Δ insts rest)
 
 private theorem isValFields_applyInstFields (Δ : Adts) (insts : List FieldPolyInst) :
-    ∀ {vfs : List (String × Expr)}, isValFields vfs = true → isValFields (applyInstFields Δ insts vfs) = true
+    ∀ {vfs : List (PString × Expr)}, isValFields vfs = true → isValFields (applyInstFields Δ insts vfs) = true
   | [], _ => rfl
   | (k, fv) :: rest, h => by
     simp only [isValFields, Bool.and_eq_true] at h
@@ -9903,7 +9903,7 @@ private theorem isValFields_applyInstFields (Δ : Adts) (insts : List FieldPolyI
     | some pair => exact (applyInstFieldVal_props Δ pair.1 pair.2 fv).1
 
 private theorem noWrapperBVarFields_applyInstFields (Δ : Adts) (insts : List FieldPolyInst) :
-    ∀ {vfs : List (String × Expr)}, noWrapperBVarFields vfs = true →
+    ∀ {vfs : List (PString × Expr)}, noWrapperBVarFields vfs = true →
       noWrapperBVarFields (applyInstFields Δ insts vfs) = true
   | [], _ => rfl
   | (k, fv) :: rest, h => by
@@ -9915,7 +9915,7 @@ private theorem noWrapperBVarFields_applyInstFields (Δ : Adts) (insts : List Fi
 
 private theorem filterTypedRecordVals_applyInstFields_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     (insts : List FieldPolyInst) :
-    ∀ {vfs : List (String × Expr)},
+    ∀ {vfs : List (PString × Expr)},
       HasTypeArgs Δ D ST 0 [] [] [] (filterTypedRecordVals vfs)
         (List.replicate (filterTypedRecordVals vfs).length .top) →
       HasTypeArgs Δ D ST 0 [] [] [] (filterTypedRecordVals (applyInstFields Δ insts vfs))
@@ -9943,8 +9943,8 @@ private theorem filterTypedRecordVals_applyInstFields_typed {Δ : Adts} {D : Def
         simp only [hnf, Bool.false_eq_true, ↓reduceIte] at hl ⊢
         cases hl with | cons hx _ => exact .cons hx ih
 
-private theorem lookupFieldExpr_applyInstFields (Δ : Adts) (insts : List FieldPolyInst) (k : String) :
-    ∀ (vfs : List (String × Expr)),
+private theorem lookupFieldExpr_applyInstFields (Δ : Adts) (insts : List FieldPolyInst) (k : PString) :
+    ∀ (vfs : List (PString × Expr)),
       lookupFieldExpr (applyInstFields Δ insts vfs) k =
         match lookupFieldExpr vfs k with
         | none => none
@@ -10082,7 +10082,7 @@ private theorem applyInstFieldVal_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
 
 private theorem applyInstFieldTysRel_fst {tvars : Nat} {ΓK ΓR : List (List ColKey)}
     {insts : List FieldPolyInst} :
-    ∀ {fts outFts : List (String × Ty)},
+    ∀ {fts outFts : List (PString × Ty)},
       applyInstFieldTysRel tvars ΓK ΓR insts fts = some outFts →
       outFts.map Prod.fst = fts.map Prod.fst
   | [], _, h => by simp [applyInstFieldTysRel] at h; subst h; rfl
@@ -10102,8 +10102,8 @@ private theorem applyInstFieldTysRel_fst {tvars : Nat} {ΓK ΓR : List (List Col
         | some ft' => rw [hi] at h; cases h; exact congrArg (k :: ·) ih
 
 theorem instFields_val_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id : Nat} {vfs : List (String × Expr)} {insts : List FieldPolyInst}
-    {fts outFts : List (String × Ty)}
+    {id : Nat} {vfs : List (PString × Expr)} {insts : List FieldPolyInst}
+    {fts outFts : List (PString × Ty)}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
     (hdistF : distinctStrings (fts.map Prod.fst) = true)
     (happ : applyInstFieldTysRel 0 [] [] insts fts = some outFts)
@@ -10128,7 +10128,7 @@ theorem instFields_val_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     have htop' : HasTypeArgs Δ D ST 0 [] [] [] (filterTypedRecordVals vfs')
         (List.replicate (filterTypedRecordVals vfs').length .top) :=
       filterTypedRecordVals_applyInstFields_typed insts htop0
-    have hbuild : ∀ {rem remOut : List (String × Ty)},
+    have hbuild : ∀ {rem remOut : List (PString × Ty)},
         (∀ p ∈ rem, lookupField fts p.1 = some p.2) →
         applyInstFieldTysRel 0 [] [] insts rem = some remOut →
         ∃ act,
@@ -10250,7 +10250,7 @@ private theorem hasTypeRows_get? {Δ : Adts} {D : Defs} {ST : StoreTy} {colTys :
   | _ :: _, _ + 1, _, .cons _ hrs, hg => hasTypeRows_get? hrs hg
 
 private theorem zip_typed_fields {Δ : Adts} {D : Defs} {ST : StoreTy} :
-    ∀ {cols : List String} {r : List Expr} {colTys : List Ty},
+    ∀ {cols : List PString} {r : List Expr} {colTys : List Ty},
       cols.length = colTys.length →
       HasTypeArgs Δ D ST 0 [] [] [] r colTys →
       HasTypeFields Δ D ST 0 [] [] [] (cols.zip r) (cols.zip colTys)
@@ -10276,7 +10276,7 @@ private theorem zip_fst_snd_self {α β : Type} :
   | (_, _) :: rest => congrArg (_ :: ·) (zip_fst_snd_self rest)
 
 private theorem noSurfaceMethFields_zip :
-    ∀ {cols : List String} {colTys : List Ty},
+    ∀ {cols : List PString} {colTys : List Ty},
       noSurfaceMethList colTys = true → noSurfaceMethFields (cols.zip colTys) = true
   | [], _, _ => rfl
   | _ :: _, [], _ => rfl
@@ -10285,7 +10285,7 @@ private theorem noSurfaceMethFields_zip :
     simp [noSurfaceMethFields, hnm.1, noSurfaceMethFields_zip hnm.2]
 
 private theorem sepKeyFields_zip_lit :
-    ∀ {cols : List String} {colTys : List Ty},
+    ∀ {cols : List PString} {colTys : List Ty},
       SepTyList [] [] colTys = true →
       SepKeyFields [] [] ((cols.zip colTys).map (fun (c, t) => (.lit c, t))) = true
   | [], _, _ => rfl
@@ -10295,7 +10295,7 @@ private theorem sepKeyFields_zip_lit :
     simp [SepKeyFields, hs.1, sepKeyFields_zip_lit hs.2]
 
 private theorem pairwiseKeyApart_map_lit :
-    ∀ {cols : List String},
+    ∀ {cols : List PString},
       distinctStrings cols = true →
       pairwiseKeyApart [] (cols.map ColKey.lit) = true
   | [], _ => rfl
@@ -10311,7 +10311,7 @@ private theorem pairwiseKeyApart_map_lit :
     have hc := list_contains_of_mem hx
     rw [hc] at hd; cases hd.1
 
-private theorem sepSchema_zip_lit_closed {cols : List String} {colTys : List Ty}
+private theorem sepSchema_zip_lit_closed {cols : List PString} {colTys : List Ty}
     (hdist : distinctStrings cols = true)
     (hlen : cols.length = colTys.length)
     (hsepC : SepTyList [] [] colTys = true)
@@ -10320,7 +10320,7 @@ private theorem sepSchema_zip_lit_closed {cols : List String} {colTys : List Ty}
     SepSchema [] [] (.mk ((cols.zip colTys).map (fun (c, t) => (.lit c, t))) .closed ord) = true := by
   have hfst : ((cols.zip colTys).map (fun (c, t) => (ColKey.lit c, t))).map Prod.fst = cols.map ColKey.lit := by
     rw [List.map_map]
-    have h1 : (Prod.fst ∘ fun (p : String × Ty) => (ColKey.lit p.1, p.2)) = ColKey.lit ∘ Prod.fst := rfl
+    have h1 : (Prod.fst ∘ fun (p : PString × Ty) => (ColKey.lit p.1, p.2)) = ColKey.lit ∘ Prod.fst := rfl
     rw [h1, ← List.map_map, zip_fst_eq_of_len hlen]
   have hnm : noSurfaceMethKeyFields ((cols.zip colTys).map (fun (c, t) => (.lit c, t))) = true := by
     rw [noSurfaceMethKeyFields_map_lit]
@@ -10328,7 +10328,7 @@ private theorem sepSchema_zip_lit_closed {cols : List String} {colTys : List Ty}
   simp only [SepSchema, SepRowTail, hfst, Bool.and_eq_true]
   exact ⟨⟨⟨⟨pairwiseKeyApart_map_lit hdist, hnm⟩, sepKeyFields_zip_lit hsepC⟩, trivial⟩, trivial⟩
 
-private theorem colKey_lit_beq (c k : String) : (ColKey.lit c == ColKey.lit k) = (c == k) := by
+private theorem colKey_lit_beq (c k : PString) : (ColKey.lit c == ColKey.lit k) = (c == k) := by
   cases hb : (c == k) with
   | true => have h := LawfulBEq.eq_of_beq hb; subst h; simp
   | false =>
@@ -10337,7 +10337,7 @@ private theorem colKey_lit_beq (c k : String) : (ColKey.lit c == ColKey.lit k) =
     | true => have h := LawfulBEq.eq_of_beq hb2; cases h; simp at hb
 
 private theorem findColIdx_lookupColKey :
-    ∀ {cols : List String} {colTys : List Ty} {k : String} {j : Nat},
+    ∀ {cols : List PString} {colTys : List Ty} {k : PString} {j : Nat},
       cols.length = colTys.length →
       findColIdx cols k = some j →
       ∃ ct, colTys[j]? = some ct ∧
@@ -10359,7 +10359,7 @@ private theorem findColIdx_lookupColKey :
         exact ⟨ct, hget, by simp [lookupColKey, colKey_lit_beq, heq, hlk]⟩
 
 private theorem getElem_lookupColKey :
-    ∀ {cols : List String} {colTys : List Ty} {j : Nat},
+    ∀ {cols : List PString} {colTys : List Ty} {j : Nat},
       distinctStrings cols = true →
       (hlen : cols.length = colTys.length) →
       (hj : j < cols.length) →
@@ -10381,7 +10381,7 @@ private theorem getElem_lookupColKey :
     simp [lookupColKey, colKey_lit_beq, hne, getElem_lookupColKey hdist.2 (Nat.succ.inj hlen) hj']
 
 private theorem lookupColKey_zip_lit_mem :
-    ∀ {cols : List String} {colTys : List Ty} {k : ColKey} {ct : Ty},
+    ∀ {cols : List PString} {colTys : List Ty} {k : ColKey} {ct : Ty},
       lookupColKey ((cols.zip colTys).map (fun (c, t) => (.lit c, t))) k = some ct →
       ∃ s, k = .lit s ∧ s ∈ cols ∧ ct ∈ colTys
   | [], _, _, _, hlk => by simp [lookupColKey] at hlk
@@ -10407,7 +10407,7 @@ private theorem mem_split_list {α : Type} :
       exact ⟨x :: pre, post, rfl⟩
 
 private theorem distinctStrings_erase_mid :
-    ∀ {pre post : List String} {a : String},
+    ∀ {pre post : List PString} {a : PString},
       distinctStrings (pre ++ a :: post) = true →
       distinctStrings (pre ++ post) = true ∧ a ∉ pre ++ post
   | [], post, a, hd => by
@@ -10438,7 +10438,7 @@ private theorem distinctStrings_erase_mid :
     | inr hm' => exact hna_sub hm'
 
 private theorem distinctStrings_subset_symm :
-    ∀ {l1 l2 : List String},
+    ∀ {l1 l2 : List PString},
       distinctStrings l1 = true →
       distinctStrings l2 = true →
       l1.length = l2.length →
@@ -10529,12 +10529,12 @@ private theorem projectRows_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
         exact .cons (projectRow_typed hr hpr ht) (projectRows_typed ht hrs hprs)
 
 private theorem evalTableColIdxs_projectTys
-    {cols : List String} {colTys : List Ty}
+    {cols : List PString} {colTys : List Ty}
     (hlen : cols.length = colTys.length)
     (hsepC : SepTyList [] [] colTys = true)
     (hfC : freeFromList 0 0 0 colTys = true)
     (hnmC : noSurfaceMethList colTys = true) :
-    ∀ {targetCols : List String} {idxs : List Nat},
+    ∀ {targetCols : List PString} {idxs : List Nat},
       evalTableColIdxs cols targetCols = some idxs →
       ∃ outTys,
         projectTys colTys idxs = some outTys ∧
@@ -10613,7 +10613,7 @@ private theorem zipWith_union_props :
       .cons (.sep_union_r hs1.1 (.sep_refl hs2.1)) hc2⟩
 
 private theorem lookupColKey_zip_union :
-    ∀ {cols : List String} {ts1 ts2 : List Ty} {k : ColKey},
+    ∀ {cols : List PString} {ts1 ts2 : List Ty} {k : ColKey},
       cols.length = ts1.length →
       cols.length = ts2.length →
       lookupColKey ((cols.zip (List.zipWith Ty.union ts1 ts2)).map (fun (c, t) => (.lit c, t))) k =
@@ -10632,7 +10632,7 @@ private theorem lookupColKey_zip_union :
     · simp [heq, lookupColKey_zip_union (Nat.succ.inj hl1) (Nat.succ.inj hl2)]
 
 private theorem tableLit_union_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {alloc : Nat} {cols : List String} {hintTys colTys1 colTys2 : List Ty}
+    {alloc : Nat} {cols : List PString} {hintTys colTys1 colTys2 : List Ty}
     {rows1 rows2 : List (List Expr)} {s : Schema}
     (hdist : distinctStrings cols = true)
     (hlen1 : cols.length = colTys1.length)
@@ -10666,7 +10666,7 @@ private theorem tableLit_union_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
         ((cols.zip ys).map (fun (c, t) => (ColKey.lit c, t))).map Prod.fst = cols.map ColKey.lit := by
       intro ys hy
       rw [List.map_map]
-      have hfn : (Prod.fst ∘ fun (p : String × Ty) => (ColKey.lit p.1, p.2)) = ColKey.lit ∘ Prod.fst := rfl
+      have hfn : (Prod.fst ∘ fun (p : PString × Ty) => (ColKey.lit p.1, p.2)) = ColKey.lit ∘ Prod.fst := rfl
       rw [hfn, ← List.map_map, zip_fst_eq_of_len hy]
     rw [hf hlenU, hf hlen1]
   have hsOut := sepSchema_zip_lit_closed hdist hlenU hsU hnU true
@@ -10733,7 +10733,7 @@ private theorem dropIdxList_subset {α : Type} :
     | inr h => exact List.mem_cons_of_mem _ (dropIdxList_subset j h)
 
 private theorem hasTypeFields_freeFrom0 {Δ : Adts} {D : Defs} {ST : StoreTy} :
-    ∀ {fs : List (String × Expr)} {fts : List (String × Ty)},
+    ∀ {fs : List (PString × Expr)} {fts : List (PString × Ty)},
       HasTypeFields Δ D ST 0 [] [] [] fs fts →
       freeFromFields 0 0 0 fts = true
   | [], [], .nil => rfl
@@ -10742,7 +10742,7 @@ private theorem hasTypeFields_freeFrom0 {Δ : Adts} {D : Defs} {ST : StoreTy} :
     simp [freeFromFields, ht, hasTypeFields_freeFrom0 hs]
 
 private theorem rowLit_val_inv {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id : Nat} {vfs : List (String × Expr)} {T : Ty}
+    {id : Nat} {vfs : List (PString × Expr)} {T : Ty}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
     (ht : HasType Δ D ST 0 [] [] [] (.rowLit (some id) vfs) T) :
     ∃ fts0,
@@ -10755,7 +10755,7 @@ private theorem rowLit_val_inv {Δ : Adts} {D : Defs} {ST : StoreTy}
   | cvi_rowLit _ hdist hnm hfs hsub => exact ⟨_, hdist, hnm, hfs, hsub⟩
 
 private theorem tableLit_val_inv {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id : Nat} {cols : List String} {hintTys : List Ty} {rows : List (List Expr)} {T : Ty}
+    {id : Nat} {cols : List PString} {hintTys : List Ty} {rows : List (List Expr)} {T : Ty}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (ht : HasType Δ D ST 0 [] [] [] (.tableLit (some id) cols hintTys rows) T) :
     ∃ colTys,
@@ -10772,7 +10772,7 @@ private theorem tableLit_val_inv {Δ : Adts} {D : Defs} {ST : StoreTy}
     exact ⟨_, hdist, hlen, hsC, hfC, hnC, hrows, hsub⟩
 
 theorem rowLit1_alloc_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {alloc : Nat} {s : String} {v : Expr} {k : ColKey} {valTy : Ty}
+    {alloc : Nat} {s : PString} {v : Expr} {k : ColKey} {valTy : Ty}
     (hnm : noSurfaceMeth valTy = true)
     (hcol : HasType Δ D ST 0 [] [] [] (.lit (.str s)) (.singStr k))
     (hval : HasType Δ D ST 0 [] [] [] v valTy) :
@@ -10782,7 +10782,7 @@ theorem rowLit1_alloc_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
   exact .t_rowLit rfl (by simp [noSurfaceMethFields, hnm]) (.cons hval .nil)
 
 theorem rowLit1_alloc_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {alloc : Nat} {s : String} {v : Expr} {valTy : Ty}
+    {alloc : Nat} {s : PString} {v : Expr} {valTy : Ty}
     (hnm : noSurfaceMeth valTy = true)
     (hval : HasType Δ D ST 0 [] [] [] v valTy) :
     HasType Δ D ST 0 [] [] [] (.rowLit (some alloc) [(s, v)]) (.row (.mk [] (.slush valTy) false)) := by
@@ -10800,7 +10800,7 @@ theorem rowLit1_alloc_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     (.sep_row hs0 hs1 hsch)
 
 theorem rowGet_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id : Nat} {vfs : List (String × Expr)} {k : String} {fv : Expr}
+    {id : Nat} {vfs : List (PString × Expr)} {k : PString} {fv : Expr}
     {s : Schema} {ck : ColKey} {t : Ty}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
     (hlkv : lookupFieldExpr vfs k = some fv)
@@ -10825,7 +10825,7 @@ theorem rowGet_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
   exact .t_subsumption hft0 hfT hsub0
 
 theorem rowGet_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id : Nat} {vfs : List (String × Expr)} {k : String} {fv : Expr} {u : Ty}
+    {id : Nat} {vfs : List (PString × Expr)} {k : PString} {fv : Expr} {u : Ty}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
     (hlkv : lookupFieldExpr vfs k = some fv)
     (hrow : HasType Δ D ST 0 [] [] [] (.rowLit (some id) vfs) (.row (.mk [] (.slush u) false))) :
@@ -10851,7 +10851,7 @@ private theorem lookupColKey_none_of_keyApartFromClosed {es : List (ColKey × Ty
   exact hap.1 (k0, t0) hp
 
 theorem rowGet_slush_apart_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id : Nat} {vfs : List (String × Expr)} {k : String} {fv : Expr}
+    {id : Nat} {vfs : List (PString × Expr)} {k : PString} {fv : Expr}
     {es : List (ColKey × Ty)} {u : Ty} {ord : Bool} {ck : ColKey}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
     (hlkv : lookupFieldExpr vfs k = some fv)
@@ -10873,7 +10873,7 @@ theorem rowGet_slush_apart_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
   exact .t_subsumption hft0 hfU hsl
 
 theorem tableEmpty1_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {alloc : Nat} {s : String} {k : ColKey} {valTy : Ty}
+    {alloc : Nat} {s : PString} {k : ColKey} {valTy : Ty}
     (hsepV : SepTy [] [] valTy = true)
     (hfV : freeFrom 0 0 0 valTy = true)
     (hnmV : noSurfaceMeth valTy = true)
@@ -10885,7 +10885,7 @@ theorem tableEmpty1_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     (by simp [noSurfaceMethList, hnmV]) .nil
 
 theorem tableEmpty1_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {alloc : Nat} {s : String} {valTy : Ty}
+    {alloc : Nat} {s : PString} {valTy : Ty}
     (hsepV : SepTy [] [] valTy = true)
     (hfV : freeFrom 0 0 0 valTy = true)
     (hnmV : noSurfaceMeth valTy = true) :
@@ -10901,7 +10901,7 @@ theorem tableEmpty1_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     (.sep_table hsch)
 
 private theorem fields_snd_props :
-    ∀ {fts : List (String × Ty)},
+    ∀ {fts : List (PString × Ty)},
       SepTyFields [] [] fts = true →
       freeFromFields 0 0 0 fts = true →
       noSurfaceMethFields fts = true →
@@ -10915,7 +10915,7 @@ private theorem fields_snd_props :
     exact ⟨by simp [SepTyList, hs.1, s2], by simp [freeFromList, hf.1, f2], by simp [noSurfaceMethList, hn.1, n2]⟩
 
 theorem tableEmptyFromRow_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id alloc : Nat} {vfs : List (String × Expr)} {hintTys : List Ty} {s : Schema}
+    {id alloc : Nat} {vfs : List (PString × Expr)} {hintTys : List Ty} {s : Schema}
     (hvs : ∀ p ∈ vfs, isVal p.2 = true)
     (hrow : HasType Δ D ST 0 [] [] [] (.rowLit (some id) vfs) (.row s)) :
     HasType Δ D ST 0 [] [] []
@@ -10951,7 +10951,7 @@ theorem tableEmptyFromRow_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
   exact .t_subsumption ht0 hfOut (.sep_table hsch)
 
 theorem tableEmpty_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id alloc : Nat} {cols : List String} {hintTys : List Ty} {rows : List (List Expr)} {s : Schema}
+    {id alloc : Nat} {cols : List PString} {hintTys : List Ty} {rows : List (List Expr)} {s : Schema}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table s)) :
     HasType Δ D ST 0 [] [] [] (.tableLit (some alloc) cols hintTys []) (.table s) := by
@@ -10960,8 +10960,8 @@ theorem tableEmpty_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
   exact .t_subsumption (.t_tableLit (hintTys := hintTys) (colTys := colTys) hdist hlen hsepC hfC hnmC .nil) hfS hsub
 
 theorem tableRowN_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id alloc : Nat} {cols : List String} {hintTys : List Ty} {rows : List (List Expr)}
-    {nv : NumVal} {outFs : List (String × Expr)} {s : Schema}
+    {id alloc : Nat} {cols : List PString} {hintTys : List Ty} {rows : List (List Expr)}
+    {nv : NumVal} {outFs : List (PString × Expr)} {s : Schema}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableRowN cols rows nv = .ok outFs)
     (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table s)) :
@@ -10998,8 +10998,8 @@ theorem tableRowN_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
       exact .t_subsumption htRow0 hfOut (.sep_row hs0 hsepS (by cases s; exact hsch))
 
 theorem tableCell_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id : Nat} {cols : List String} {hintTys : List Ty} {rows : List (List Expr)}
-    {nv : NumVal} {k : String} {cell : Expr} {s : Schema} {ck : ColKey} {t : Ty}
+    {id : Nat} {cols : List PString} {hintTys : List Ty} {rows : List (List Expr)}
+    {nv : NumVal} {k : PString} {cell : Expr} {s : Schema} {ck : ColKey} {t : Ty}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableCell cols rows nv k = .ok cell)
     (hlkS : lookupColKey s.entries ck = some t)
@@ -11037,8 +11037,8 @@ theorem tableCell_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
           exact .t_subsumption hcell0 hfT hsub1
 
 theorem tableCell_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id : Nat} {cols : List String} {hintTys : List Ty} {rows : List (List Expr)}
-    {nv : NumVal} {k : String} {cell : Expr} {u : Ty}
+    {id : Nat} {cols : List PString} {hintTys : List Ty} {rows : List (List Expr)}
+    {nv : NumVal} {k : PString} {cell : Expr} {u : Ty}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableCell cols rows nv k = .ok cell)
     (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table (.mk [] (.slush u) false))) :
@@ -11069,8 +11069,8 @@ theorem tableCell_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
           exact .t_subsumption hcell0 hfU hsl
 
 theorem tableCell_slush_apart_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id : Nat} {cols : List String} {hintTys : List Ty} {rows : List (List Expr)}
-    {nv : NumVal} {k : String} {cell : Expr}
+    {id : Nat} {cols : List PString} {hintTys : List Ty} {rows : List (List Expr)}
+    {nv : NumVal} {k : PString} {cell : Expr}
     {es : List (ColKey × Ty)} {u : Ty} {ord : Bool} {ck : ColKey}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableCell cols rows nv k = .ok cell)
@@ -11107,7 +11107,7 @@ theorem tableCell_slush_apart_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
           exact .t_subsumption hcell0 hfU hsl
 
 theorem tableCellIndex_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id : Nat} {cols : List String} {hintTys : List Ty} {rows : List (List Expr)}
+    {id : Nat} {cols : List PString} {hintTys : List Ty} {rows : List (List Expr)}
     {rnv cnv : NumVal} {cell : Expr} {u : Ty}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableCellIndex cols rows rnv cnv = .ok cell)
@@ -11155,8 +11155,8 @@ theorem tableCellIndex_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
           exact .t_subsumption hcell0 hfU hsl
 
 theorem tableRow_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id alloc : Nat} {cols : List String} {hintTys : List Ty} {rows : List (List Expr)}
-    {vs : List Expr} {outFs : List (String × Expr)} {es : List (ColKey × Ty)}
+    {id alloc : Nat} {cols : List PString} {hintTys : List Ty} {rows : List (List Expr)}
+    {vs : List Expr} {outFs : List (PString × Expr)} {es : List (ColKey × Ty)}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableRow cols vs = .ok outFs)
     (htbl : HasType Δ D ST 0 [] [] [] (.tableLit (some id) cols hintTys rows) (.table (.mk es .closed true)))
@@ -11175,11 +11175,11 @@ theorem tableRow_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     obtain ⟨hord, _, _, _⟩ := sepSchemaRel_closed_spec (sepSub_table_inv hsub)
     have hfst0 : ((cols.zip colTys).map (fun (c, t) => (ColKey.lit c, t))).map Prod.fst = cols.map ColKey.lit := by
       rw [List.map_map]
-      have hfn : (Prod.fst ∘ fun (p : String × Ty) => (ColKey.lit p.1, p.2)) = ColKey.lit ∘ Prod.fst := rfl
+      have hfn : (Prod.fst ∘ fun (p : PString × Ty) => (ColKey.lit p.1, p.2)) = ColKey.lit ∘ Prod.fst := rfl
       rw [hfn, ← List.map_map, zip_fst_eq_of_len hlen0]
     have hes_fst : es.map Prod.fst = cols.map ColKey.lit := (hord rfl).2.symm.trans hfst0
     have hmap_eq : (cols.zip (es.map Prod.snd)).map (fun (k, t) => (ColKey.lit k, t)) = es := by
-      have haux : ∀ {cs : List String} {ps : List (ColKey × Ty)},
+      have haux : ∀ {cs : List PString} {ps : List (ColKey × Ty)},
           ps.map Prod.fst = cs.map ColKey.lit →
           (cs.zip (ps.map Prod.snd)).map (fun (k, t) => (ColKey.lit k, t)) = ps := by
         intro cs ps hps
@@ -11205,8 +11205,8 @@ theorem tableRow_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
   · cases hev
 
 theorem tableAddRow_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id1 id2 alloc : Nat} {cols : List String} {hintTys : List Ty} {rows outRows : List (List Expr)}
-    {vfs : List (String × Expr)} {s : Schema}
+    {id1 id2 alloc : Nat} {cols : List PString} {hintTys : List Ty} {rows outRows : List (List Expr)}
+    {vfs : List (PString × Expr)} {s : Schema}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hvfsV : ∀ p ∈ vfs, isVal p.2 = true)
     (hev : evalTableAddRow cols rows vfs = .ok outRows)
@@ -11241,7 +11241,7 @@ theorem tableAddRow_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
   · cases hev
 
 theorem tableStack_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id1 id2 alloc : Nat} {cols1 cols2 : List String} {hint1 hint2 : List Ty}
+    {id1 id2 alloc : Nat} {cols1 cols2 : List PString} {hint1 hint2 : List Ty}
     {rows1 rows2 outRows : List (List Expr)} {s : Schema}
     (hrows1V : ∀ r ∈ rows1, ∀ v ∈ r, isVal v = true)
     (hrows2V : ∀ r ∈ rows2, ∀ v ∈ r, isVal v = true)
@@ -11287,7 +11287,7 @@ theorem tableStack_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
               have hsc1 : sc ∈ cols1 := hsymCols sc hsc2
               have hsc_in_fst : ColKey.lit sc ∈ ((cols1.zip outTys2).map (fun (c, t) => (ColKey.lit c, t))).map Prod.fst := by
                 rw [List.map_map]
-                have hfn : (Prod.fst ∘ fun (p : String × Ty) => (ColKey.lit p.1, p.2)) = ColKey.lit ∘ Prod.fst := rfl
+                have hfn : (Prod.fst ∘ fun (p : PString × Ty) => (ColKey.lit p.1, p.2)) = ColKey.lit ∘ Prod.fst := rfl
                 rw [hfn, ← List.map_map, zip_fst_eq_of_len hlenOut2]
                 exact List.mem_map.mpr ⟨sc, hsc1, rfl⟩
               obtain ⟨⟨_, ct1⟩, hm1, hkeq⟩ := List.mem_map.mp hsc_in_fst
@@ -11308,7 +11308,7 @@ theorem tableStack_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
           · have hpw1 := pairwiseKeyApart_map_lit hdist1
             have hfst1 : ((cols1.zip outTys2).map (fun (c, t) => (ColKey.lit c, t))).map Prod.fst = cols1.map ColKey.lit := by
               rw [List.map_map]
-              have hfn : (Prod.fst ∘ fun (q : String × Ty) => (ColKey.lit q.1, q.2)) = ColKey.lit ∘ Prod.fst := rfl
+              have hfn : (Prod.fst ∘ fun (q : PString × Ty) => (ColKey.lit q.1, q.2)) = ColKey.lit ∘ Prod.fst := rfl
               rw [hfn, ← List.map_map, zip_fst_eq_of_len hlenOut2]
             have hlk_p := lookupColKey_of_mem_pairwise rfl (hfst1 ▸ hpw1) hp
             rw [hlkEq] at hlk_p
@@ -11350,7 +11350,7 @@ private theorem hconcatRows_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {ts1 ts2
       exact .cons (hasTypeArgs_append hr1 hr2) (hconcatRows_typed hrs1 hrs2 hrest)
 
 theorem tableHConcat_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id1 id2 alloc : Nat} {cols1 cols2 : List String} {hint1 hint2 : List Ty}
+    {id1 id2 alloc : Nat} {cols1 cols2 : List PString} {hint1 hint2 : List Ty}
     {rows1 rows2 outRows : List (List Expr)} {s1 : Schema} {es2 : List (ColKey × Ty)} {ord2 : Bool}
     (hrows1V : ∀ r ∈ rows1, ∀ v ∈ r, isVal v = true)
     (hrows2V : ∀ r ∈ rows2, ∀ v ∈ r, isVal v = true)
@@ -11462,7 +11462,7 @@ theorem tableHConcat_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
             simp [Schema.entries, hnoneOut] at his2
 
 theorem tableHConcat_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id1 id2 alloc : Nat} {cols1 cols2 : List String} {hint1 hint2 : List Ty}
+    {id1 id2 alloc : Nat} {cols1 cols2 : List PString} {hint1 hint2 : List Ty}
     {rows1 rows2 outRows : List (List Expr)} {es1 : List (ColKey × Ty)} {u : Ty}
     (hrows1V : ∀ r ∈ rows1, ∀ v ∈ r, isVal v = true)
     (hrows2V : ∀ r ∈ rows2, ∀ v ∈ r, isVal v = true)
@@ -11615,7 +11615,7 @@ private theorem replaceColInRows_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {j 
               exact .cons (replaceColInRow_typed hv hrow h1) (replaceColInRows_typed hrows hvrs h2)
 
 private theorem zip_replaceAtIdx_eq :
-    ∀ {cols : List String} {colTys : List Ty} {k : String} {j : Nat} {vt : Ty},
+    ∀ {cols : List PString} {colTys : List Ty} {k : PString} {j : Nat} {vt : Ty},
       distinctStrings cols = true →
       cols.length = colTys.length →
       findColIdx cols k = some j →
@@ -11630,7 +11630,7 @@ private theorem zip_replaceAtIdx_eq :
     by_cases heq : (c == k) = true
     · simp [heq] at hf; subst hf
       have hk := LawfulBEq.eq_of_beq heq; subst hk
-      have hnone : ∀ {l1 : List String} {l2 : List Ty},
+      have hnone : ∀ {l1 : List PString} {l2 : List Ty},
           (∀ x ∈ l1, x ∈ cs) →
           replaceColEntries (.lit c) vt ((l1.zip l2).map (fun (x, y) => (.lit x, y))) =
             (l1.zip l2).map (fun (x, y) => (.lit x, y)) := by
@@ -11692,8 +11692,8 @@ private theorem replaceColEntries_fst (target : ColKey) (vTy : Ty) :
     split <;> simp [replaceColEntries_fst target vTy rest]
 
 theorem tableReplaceCol_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id1 id2 alloc : Nat} {cols vCols : List String} {hintTys vHints outHints : List Ty}
-    {rows vRows outRows : List (List Expr)} {k : String}
+    {id1 id2 alloc : Nat} {cols vCols : List PString} {hintTys vHints outHints : List Ty}
+    {rows vRows outRows : List (List Expr)} {k : PString}
     {s : Schema} {ck kv : ColKey} {vTy : Ty} {ordv : Bool}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hvRowsV : ∀ r ∈ vRows, ∀ v ∈ r, isVal v = true)
@@ -11804,8 +11804,8 @@ theorem tableReplaceCol_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
                     exact hsl1 u2 htlS k1 t1 hnoneOut hlkRep
 
 theorem tableReplaceCol_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id1 id2 alloc : Nat} {cols vCols : List String} {hintTys vHints outHints : List Ty}
-    {rows vRows outRows : List (List Expr)} {k : String} {u : Ty}
+    {id1 id2 alloc : Nat} {cols vCols : List PString} {hintTys vHints outHints : List Ty}
+    {rows vRows outRows : List (List Expr)} {k : PString} {u : Ty}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hvRowsV : ∀ r ∈ vRows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableReplaceCol cols hintTys rows k vCols vHints vRows = .ok (outHints, outRows))
@@ -11879,7 +11879,7 @@ theorem tableReplaceCol_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
                 exact .t_subsumption htRaw hfOut (.sep_table hsch)
 
 private theorem dropIdxList_props :
-    ∀ (j : Nat) {cols : List String} {colTys : List Ty},
+    ∀ (j : Nat) {cols : List PString} {colTys : List Ty},
       distinctStrings cols = true →
       cols.length = colTys.length →
       SepTyList [] [] colTys = true →
@@ -11935,7 +11935,7 @@ private theorem dropIdxList_rows_typed {Δ : Adts} {D : Defs} {ST : StoreTy} (j 
   | _ :: _, .cons hr hrs => .cons (dropIdxList_row_typed j hr) (dropIdxList_rows_typed j hrs)
 
 private theorem zip_dropIdxList_eq :
-    ∀ {cols : List String} {colTys : List Ty} {k : String} {j : Nat},
+    ∀ {cols : List PString} {colTys : List Ty} {k : PString} {j : Nat},
       distinctStrings cols = true →
       cols.length = colTys.length →
       findColIdx cols k = some j →
@@ -11950,7 +11950,7 @@ private theorem zip_dropIdxList_eq :
     by_cases heq : (c == k) = true
     · simp [heq] at hf; subst hf
       have hk := LawfulBEq.eq_of_beq heq; subst hk
-      have hnone : ∀ {l1 : List String} {l2 : List Ty},
+      have hnone : ∀ {l1 : List PString} {l2 : List Ty},
           (∀ x ∈ l1, x ∈ cs) →
           dropColEntries (.lit c) ((l1.zip l2).map (fun (x, y) => (.lit x, y))) =
             (l1.zip l2).map (fun (x, y) => (.lit x, y)) := by
@@ -12013,8 +12013,8 @@ private theorem dropColEntries_fst_eq_filter (target : ColKey) :
     · simp [h, dropColEntries_fst_eq_filter target rest]
 
 theorem tableDrop_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id alloc : Nat} {cols outCols : List String} {hintTys outHints : List Ty}
-    {rows outRows : List (List Expr)} {k : String} {s : Schema} {ck : ColKey}
+    {id alloc : Nat} {cols outCols : List PString} {hintTys outHints : List Ty}
+    {rows outRows : List (List Expr)} {k : PString} {s : Schema} {ck : ColKey}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableDrop cols hintTys rows k = .ok (outCols, outHints, outRows))
     (hsepS : SepSchema [] [] s = true)
@@ -12102,8 +12102,8 @@ theorem tableDrop_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
         exact hsl1 u2 htlS k1 t1 hnoneOut hlkDrop
 
 theorem tableDrop_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id alloc : Nat} {cols outCols : List String} {hintTys outHints : List Ty}
-    {rows outRows : List (List Expr)} {k : String} {u : Ty}
+    {id alloc : Nat} {cols outCols : List PString} {hintTys outHints : List Ty}
+    {rows outRows : List (List Expr)} {k : PString} {u : Ty}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableDrop cols hintTys rows k = .ok (outCols, outHints, outRows))
     (hsepU : SepTy [] [] u = true)
@@ -12147,8 +12147,8 @@ theorem tableDrop_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
       .closed
     exact .t_subsumption htRaw hfOut (.sep_table hsch)
 
-private theorem renameColNames_props (kOld kNew : String) :
-    ∀ {cols : List String},
+private theorem renameColNames_props (kOld kNew : PString) :
+    ∀ {cols : List PString},
       distinctStrings cols = true →
       cols.contains kNew = false →
       distinctStrings (renameColNames kOld kNew cols) = true ∧
@@ -12166,7 +12166,7 @@ private theorem renameColNames_props (kOld kNew : String) :
         | false => rfl
         | true =>
           have hm_ren : kNew ∈ renameColNames c kNew cs := List.contains_iff_mem.mp hc
-          have haux : ∀ {l : List String}, l.contains c = false → l.contains kNew = false →
+          have haux : ∀ {l : List PString}, l.contains c = false → l.contains kNew = false →
               kNew ∉ renameColNames c kNew l := by
             intro l hnc hnk hmem
             induction l with
@@ -12210,8 +12210,8 @@ private theorem renameColNames_props (kOld kNew : String) :
             | inl hn => exact Or.inl hn
             | inr hc_in => exact Or.inr (List.mem_cons_of_mem _ hc_in)⟩
 
-private theorem zip_renameColNames_eq (kOld kNew : String) :
-    ∀ (cols : List String) (colTys : List Ty),
+private theorem zip_renameColNames_eq (kOld kNew : PString) :
+    ∀ (cols : List PString) (colTys : List Ty),
       ((renameColNames kOld kNew cols).zip colTys).map (fun (c, t) => (.lit c, t)) =
         renameColEntries (.lit kOld) (.lit kNew) ((cols.zip colTys).map (fun (c, t) => (.lit c, t)))
   | [], _ => rfl
@@ -12272,8 +12272,8 @@ private theorem renameColEntries_fst (kOld kNew : ColKey) :
       simp only [renameColEntries, List.map_cons, h, Bool.false_eq_true, ↓reduceIte, renameColEntries_fst kOld kNew rest]
 
 theorem tableRename_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id alloc : Nat} {cols outCols : List String} {hintTys : List Ty} {rows : List (List Expr)}
-    {kOld kNew : String} {s : Schema} {ckOld ckNew : ColKey}
+    {id alloc : Nat} {cols outCols : List PString} {hintTys : List Ty} {rows : List (List Expr)}
+    {kOld kNew : PString} {s : Schema} {ckOld ckNew : ColKey}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableRename cols kOld kNew = .ok outCols)
     (hsepS : SepSchema [] [] s = true)
@@ -12414,8 +12414,8 @@ theorem tableRename_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
             exact hsl1 u2 htlS k1 t1 hnoneOut hlkRen
 
 theorem tableRename_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id alloc : Nat} {cols outCols : List String} {hintTys : List Ty} {rows : List (List Expr)}
-    {kOld kNew : String} {u : Ty}
+    {id alloc : Nat} {cols outCols : List PString} {hintTys : List Ty} {rows : List (List Expr)}
+    {kOld kNew : PString} {u : Ty}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableRename cols kOld kNew = .ok outCols)
     (hsepU : SepTy [] [] u = true)
@@ -12465,7 +12465,7 @@ theorem tableRename_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
       exact .t_subsumption htRaw hfOut (.sep_table hsch)
 
 private theorem extractStrList_selectCols {Δ : Adts} {D : Defs} {ST : StoreTy} :
-    ∀ {vs : List Expr} {ks : List ColKey} {cs : List String},
+    ∀ {vs : List Expr} {ks : List ColKey} {cs : List PString},
       HasTypeSelectCols Δ D ST 0 [] [] [] vs ks →
       extractStrList vs = some cs →
       ks = cs.map ColKey.lit
@@ -12512,7 +12512,7 @@ private theorem selectLookupCols_spec {es : List (ColKey × Ty)} :
         | inr hr => exact hmem k' t' hr
 
 theorem tableSelect_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id alloc : Nat} {cols outCols : List String} {hintTys outHints : List Ty}
+    {id alloc : Nat} {cols outCols : List PString} {hintTys outHints : List Ty}
     {rows outRows : List (List Expr)} {vs : List Expr}
     {s : Schema} {ks : List ColKey} {outEs : List (ColKey × Ty)}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
@@ -12567,7 +12567,7 @@ theorem tableSelect_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
           obtain ⟨_, _, hlk1, _⟩ := sepSchemaRel_closed_spec (sepSub_table_inv hsub1)
           have hfstRaw : ((cs.zip outTys).map (fun (c, t) => (ColKey.lit c, t))).map Prod.fst = cs.map ColKey.lit := by
             rw [List.map_map]
-            have hfn : (Prod.fst ∘ fun (p : String × Ty) => (ColKey.lit p.1, p.2)) = ColKey.lit ∘ Prod.fst := rfl
+            have hfn : (Prod.fst ∘ fun (p : PString × Ty) => (ColKey.lit p.1, p.2)) = ColKey.lit ∘ Prod.fst := rfl
             rw [hfn, ← List.map_map, zip_fst_eq_of_len hlenOut]
           have hsch := sepSchemaSub_closed_of_spec hsRaw hsepOut hfOut
             (fun _ => ⟨rfl, hfstRaw.trans houtEs_fst.symm⟩)
@@ -12596,7 +12596,7 @@ theorem tableSelect_static_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
           exact .t_subsumption htRaw hfOut (.sep_table hsch)
 
 theorem tableSelect_slush_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {id alloc : Nat} {cols outCols : List String} {hintTys outHints : List Ty}
+    {id alloc : Nat} {cols outCols : List PString} {hintTys outHints : List Ty}
     {rows outRows : List (List Expr)} {vs : List Expr} {u : Ty}
     (hrowsV : ∀ r ∈ rows, ∀ v ∈ r, isVal v = true)
     (hev : evalTableSelect cols hintTys rows vs = .ok (outCols, outHints, outRows))
@@ -12710,7 +12710,7 @@ private theorem instantiateVariantFields_cov {Δ : Adts} {adt : AdtDecl} {vdecl 
       hlen2 ▸ wfTy_to_freeFrom (wfAdts_variant_field_props hwfAdts hadt hvar hp).1)
   refine ⟨hfInst, ?_⟩
   unfold instantiateVariantFields
-  have haux : ∀ {fs : List (String × Ty)}, (∀ p ∈ fs, p ∈ vdecl.fields) →
+  have haux : ∀ {fs : List (PString × Ty)}, (∀ p ∈ fs, p ∈ vdecl.fields) →
       SepCovList [] [] (fs.map (fun (_, ft) => substTyList cTyArgs ft))
                        (fs.map (fun (_, ft) => substTyList tyArgs ft)) := by
     intro fs hsub
@@ -12781,7 +12781,7 @@ private theorem wellTypedStore_set {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : S
 private theorem hasTypeFields_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
     (hext : StoreTyExt ST ST') :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
-      {fs : List (String × Expr)} {fts : List (String × Ty)},
+      {fs : List (PString × Expr)} {fts : List (PString × Ty)},
       HasTypeFields Δ D ST tvars ΓK ΓR Γ fs fts →
       HasTypeFields Δ D ST' tvars ΓK ΓR Γ fs fts
   | _, _, _, _, [], [], .nil => .nil
@@ -13785,7 +13785,7 @@ private theorem fold_typing_inv {Δ : Adts} {D : Defs} {ST : StoreTy}
   all_goals (intro _ _ _ _; intros; rename_i heq _ _ _ _; cases heq)
 
 private theorem lit_len_le_maxAvoidLitLen :
-    ∀ {avoid : List ColKey} {s : String},
+    ∀ {avoid : List ColKey} {s : PString},
       ColKey.lit s ∈ avoid → s.length ≤ maxAvoidLitLen avoid
   | [], _, hm => by cases hm
   | .lit s0 :: rest, s, hm => by
@@ -13821,7 +13821,7 @@ private theorem freshLitKey_apart {avoid : List ColKey}
     simp only [freshLitKey, KeyApart, bne_iff_ne]
     intro heq
     cases heq
-    have hlen : (String.ofList (List.replicate (maxAvoidLitLen avoid + 1) 'k')).length =
+    have hlen : (PString.repeatUnit (maxAvoidLitLen avoid + 1) 107).length =
         maxAvoidLitLen avoid + 1 := by simp
     omega
 
@@ -14174,7 +14174,7 @@ private theorem hasTypeArgs_validChildElems {Δ : Adts} {D : Defs} {ST : StoreTy
     | inr h => exact hasTypeArgs_validChildElems hvl.2 hrest x h
 
 private theorem hasTypeFields_validChildElems {Δ : Adts} {D : Defs} {ST : StoreTy} :
-    ∀ {fs : List (String × Expr)} {fts : List (String × Ty)},
+    ∀ {fs : List (PString × Expr)} {fts : List (PString × Ty)},
       isValFields fs = true →
       HasTypeFields Δ D ST 0 [] [] [] fs fts →
       ∀ e ∈ fs.map Prod.snd, ValidChildElem Δ D ST e
@@ -14209,7 +14209,7 @@ private theorem hasTypeArgs_mem_replicate_top {Δ : Adts} {D : Defs} {ST : Store
     | inr h => exact hasTypeArgs_mem_replicate_top hrest h
 
 private theorem mem_filterTypedRecordVals :
-    ∀ {fs : List (String × Expr)} {k : String} {e : Expr},
+    ∀ {fs : List (PString × Expr)} {k : PString} {e : Expr},
       (k, e) ∈ fs → (isFuncVal e || isMethVal e) = false → e ∈ filterTypedRecordVals fs
   | [], _, _, hm, _ => by cases hm
   | (_, e0) :: rest, k, e, hm, hn => by
@@ -14224,7 +14224,7 @@ private theorem mem_filterTypedRecordVals :
       · exact List.mem_cons_of_mem _ (mem_filterTypedRecordVals h hn)
 
 private theorem recordFields_validChildElems {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {fs : List (String × Expr)}
+    {fs : List (PString × Expr)}
     (hvf : isValFields fs = true)
     (htop : HasTypeArgs Δ D ST 0 [] [] [] (filterTypedRecordVals fs)
       (List.replicate (filterTypedRecordVals fs).length .top)) :
@@ -14234,7 +14234,7 @@ private theorem recordFields_validChildElems {Δ : Adts} {D : Defs} {ST : StoreT
   exact hasTypeArgs_mem_replicate_top htop (mem_filterTypedRecordVals hp hn)
 
 private theorem lookupExprField_mem :
-    ∀ {fs : List (String × Expr)} {k : String} {v : Expr},
+    ∀ {fs : List (PString × Expr)} {k : PString} {v : Expr},
       lookupExprField fs k = some v → (k, v) ∈ fs
   | [], _, _, h => by simp [lookupExprField] at h
   | (k0, _) :: rest, k, _, h => by
@@ -14265,9 +14265,9 @@ private theorem zip_validChildPairs {Δ : Adts} {D : Defs} {ST : StoreTy} :
         (fun e he => h2 e (List.mem_cons_of_mem _ he)) p h
 
 private theorem alignRecordChildPairs_valid {Δ : Adts} {D : Defs} {ST : StoreTy}
-    {fs2 : List (String × Expr)}
+    {fs2 : List (PString × Expr)}
     (h2 : ∀ q ∈ fs2, ValidChildElem Δ D ST q.2) :
-    ∀ {fs1 : List (String × Expr)} {pairs : List (Expr × Expr)},
+    ∀ {fs1 : List (PString × Expr)} {pairs : List (Expr × Expr)},
       (∀ q ∈ fs1, ValidChildElem Δ D ST q.2) →
       alignRecordChildPairs fs2 fs1 = some pairs →
       ∀ p ∈ pairs, ValidChildElem Δ D ST p.1 ∧ ValidChildElem Δ D ST p.2
@@ -14496,7 +14496,7 @@ private theorem evalEqStep_ok_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ
                                     hgetS hsv0_get (by simp [hsVar]) rfl rfl rfl (by rw [hsv0_f]; exact .cons hr0 .nil)
                                   simpa [hsVar] using h0
                                 exact ⟨ST, storeTyExt_refl ST, hwt, hs0⟩
-                              have hmkDoneNE : ∀ (rsn : String) {σx ax vx},
+                              have hmkDoneNE : ∀ (rsn : PString) {σx ax vx},
                                   (Except.ok (σ, alloc + 2, Expr.adtCtor sId 0 [] (some (alloc + 1))
                                     [Expr.adtCtor rId 1 [] (some alloc) [.lit (.str rsn), v1, v2]]) :
                                       Except DynErr (Store × Nat × Expr)) = .ok (σx, ax, vx) →
@@ -14521,7 +14521,7 @@ private theorem evalEqStep_ok_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ
                                     hgetS hsv0_get (by simp [hsVar]) rfl rfl rfl (by rw [hsv0_f]; exact .cons hr1 .nil)
                                   simpa [hsVar] using h0
                                 exact ⟨ST, storeTyExt_refl ST, hwt, hs0⟩
-                              have hmkDoneUnk : ∀ (rsn : String) {σx ax vx},
+                              have hmkDoneUnk : ∀ (rsn : PString) {σx ax vx},
                                   (Except.ok (σ, alloc + 2, Expr.adtCtor sId 0 [] (some (alloc + 1))
                                     [Expr.adtCtor rId 2 [] (some alloc) [.lit (.str rsn), v1, v2]]) :
                                       Except DynErr (Store × Nat × Expr)) = .ok (σx, ax, vx) →

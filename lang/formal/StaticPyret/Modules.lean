@@ -117,7 +117,7 @@ theorem wfTyList_adtsExt {Δ Δ' : Adts} :
     exact ⟨wfTy_adtsExt (t := t) h.1, wfTyList_adtsExt (l := ts) h.2⟩
 
 theorem wfTyFields_adtsExt {Δ Δ' : Adts} :
-    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {f : List (String × Ty)},
+    ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {f : List (PString × Ty)},
       WfTyFields Δ tvars ΓK ΓR f = true → WfTyFields (Δ ++ Δ') tvars ΓK ΓR f = true
   | _, _, _, [], _ => rfl
   | _, _, _, (_, t) :: fs, h => by
@@ -249,7 +249,7 @@ private theorem noEqualsHookPolyDataArgs_adtsExt {Δ Δ' : Adts} (isNow : Bool)
 
 private theorem noEqualsHookPolyFields_adtsExt {Δ Δ' : Adts} (isNow : Bool)
     (allowTVars : Nat) (seenAdts : List Nat) (fuel : Nat) :
-    ∀ {fs : List (String × Ty)},
+    ∀ {fs : List (PString × Ty)},
       noEqualsHookPolyFields Δ isNow allowTVars seenAdts fuel fs = true →
       noEqualsHookPolyFields (Δ ++ Δ') isNow allowTVars seenAdts fuel fs = true
   | [], _ => by simp [noEqualsHookPolyFields]
@@ -926,8 +926,8 @@ private theorem not_isValList_of_false {e : Expr} (he : isVal e = false) :
   | [], _ => by simp [isValList, he]
   | _ :: vs, rest => by simp [isValList, not_isValList_of_false he vs rest]
 
-private theorem not_isValFields_of_false {k : String} {e : Expr} (he : isVal e = false) :
-    ∀ (vfs rest : List (String × Expr)), isValFields (vfs ++ (k, e) :: rest) = false
+private theorem not_isValFields_of_false {k : PString} {e : Expr} (he : isVal e = false) :
+    ∀ (vfs rest : List (PString × Expr)), isValFields (vfs ++ (k, e) :: rest) = false
   | [], _ => by simp [isValFields, he]
   | (_, _) :: vfs, rest => by simp [isValFields, not_isValFields_of_false he vfs rest]
 
@@ -942,15 +942,15 @@ private theorem isVal_tuple_false {optId : Option Nat} {es : List Expr}
     (h : isValList es = false) : isVal (.tuple optId es) = false := by
   cases optId <;> simp [isVal, h]
 
-private theorem isVal_record_false {optId : Option Nat} {fs : List (String × Expr)}
+private theorem isVal_record_false {optId : Option Nat} {fs : List (PString × Expr)}
     (h : isValFields fs = false) : isVal (.record optId fs) = false := by
   cases optId <;> simp [isVal, h]
 
-private theorem isVal_rowLit_false {optId : Option Nat} {fs : List (String × Expr)}
+private theorem isVal_rowLit_false {optId : Option Nat} {fs : List (PString × Expr)}
     (h : isValFields fs = false) : isVal (.rowLit optId fs) = false := by
   cases optId <;> simp [isVal, h]
 
-private theorem isVal_tableLit_false {optId : Option Nat} {cols : List String} {tys : List Ty}
+private theorem isVal_tableLit_false {optId : Option Nat} {cols : List PString} {tys : List Ty}
     {rows : List (List Expr)}
     (h : isValRows rows = false) : isVal (.tableLit optId cols tys rows) = false := by
   cases optId <;> simp [isVal, h]
@@ -1008,7 +1008,7 @@ private theorem stepArgList_err (Δ : Adts) (D : Defs) (σ σ' : Store) (alloc a
     simp [stepArgList, hv, hrest]
 
 private theorem stepFieldList_allVals (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) :
-    ∀ {vfs : List (String × Expr)}, (∀ p ∈ vfs, isVal p.2 = true) → stepFieldList Δ D σ alloc vfs = .allVals
+    ∀ {vfs : List (PString × Expr)}, (∀ p ∈ vfs, isVal p.2 = true) → stepFieldList Δ D σ alloc vfs = .allVals
   | [], _ => rfl
   | (k, v) :: vfs, hall => by
     have hv := hall (k, v) List.mem_cons_self
@@ -1016,9 +1016,9 @@ private theorem stepFieldList_allVals (Δ : Adts) (D : Defs) (σ : Store) (alloc
     simp [stepFieldList, hv, hrest]
 
 private theorem stepFieldList_step (Δ : Adts) (D : Defs) (σ σ' : Store) (alloc alloc' : Nat)
-    (k : String) {e e' : Expr} (rest : List (String × Expr))
+    (k : PString) {e e' : Expr} (rest : List (PString × Expr))
     (he : isVal e = false) (hs : stepFn Δ D σ alloc e = some (σ', alloc', .step e')) :
-    ∀ {vfs : List (String × Expr)}, (∀ p ∈ vfs, isVal p.2 = true) →
+    ∀ {vfs : List (PString × Expr)}, (∀ p ∈ vfs, isVal p.2 = true) →
       stepFieldList Δ D σ alloc (vfs ++ (k, e) :: rest) = .stepped σ' alloc' vfs k e' rest
   | [], _ => by simp [stepFieldList, he, hs]
   | (k0, v0) :: vfs, hall => by
@@ -1028,9 +1028,9 @@ private theorem stepFieldList_step (Δ : Adts) (D : Defs) (σ σ' : Store) (allo
     simp [stepFieldList, hv, hrest]
 
 private theorem stepFieldList_err (Δ : Adts) (D : Defs) (σ σ' : Store) (alloc alloc' : Nat)
-    (k : String) {e : Expr} {err : DynErr} {optV : Option Expr} (rest : List (String × Expr))
+    (k : PString) {e : Expr} {err : DynErr} {optV : Option Expr} (rest : List (PString × Expr))
     (he : isVal e = false) (hs : stepFn Δ D σ alloc e = some (σ', alloc', .err err optV)) :
-    ∀ {vfs : List (String × Expr)}, (∀ p ∈ vfs, isVal p.2 = true) →
+    ∀ {vfs : List (PString × Expr)}, (∀ p ∈ vfs, isVal p.2 = true) →
       stepFieldList Δ D σ alloc (vfs ++ (k, e) :: rest) = .errored σ' alloc' err optV
   | [], _ => by simp [stepFieldList, he, hs]
   | (k0, v0) :: vfs, hall => by
@@ -1077,7 +1077,7 @@ private theorem stepRowList_err (Δ : Adts) (D : Defs) (σ σ' : Store) (alloc a
     simp [stepRowList, hr0, hrest]
 
 private theorem stepFn_getField_nonMeth {Δ : Adts} {D : Defs} {σ : Store} {alloc id : Nat}
-    {vfs : List (String × Expr)} {k : String} {fv : Expr}
+    {vfs : List (PString × Expr)} {k : PString} {fv : Expr}
     (hvfs : ∀ p ∈ vfs, isVal p.2 = true)
     (hlk : lookupFieldExpr vfs k = some fv)
     (hnm : ∀ selfTy fnBody, fv ≠ .methVal selfTy fnBody) :
@@ -1086,7 +1086,7 @@ private theorem stepFn_getField_nonMeth {Δ : Adts} {D : Defs} {σ : Store} {all
   case methVal s b => exact False.elim (hnm s b rfl)
 
 private theorem stepFn_getFieldDirect_nonMeth {Δ : Adts} {D : Defs} {σ : Store} {alloc id : Nat}
-    {vfs : List (String × Expr)} {k : String} {fv : Expr}
+    {vfs : List (PString × Expr)} {k : PString} {fv : Expr}
     (hvfs : ∀ p ∈ vfs, isVal p.2 = true)
     (hlk : lookupFieldExpr vfs k = some fv)
     (hnm : ∀ selfTy fnBody, fv ≠ .methVal selfTy fnBody) :
