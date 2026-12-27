@@ -665,7 +665,128 @@ define("pyret-base/js/js-numbers", function() {
     };
 
     // expt: pyretnum pyretnum -> pyretnum
-    var expt = makeNumericBinop(
+    var floatBitsBuf = new ArrayBuffer(8);
+    var floatBitsView = new DataView(floatBitsBuf);
+
+    var doubleToBinaryRat = function(x) {
+      floatBitsView.setFloat64(0, x, false);
+      var hi = floatBitsView.getUint32(0, false);
+      var lo = floatBitsView.getUint32(4, false);
+      var neg = (hi >>> 31) !== 0;
+      var bexp = (hi >>> 20) & 0x7ff;
+      var hiFrac = hi & 0xfffff;
+      var mant = (BigInt(hiFrac) << BigInt(32)) | BigInt(lo);
+      var e2;
+      if (bexp === 0) {
+        e2 = -1074;
+      } else {
+        mant = (BIG_ONE << BigInt(52)) | mant;
+        e2 = bexp - 1075;
+      }
+      if (mant === BIG_ZERO) { return [BIG_ZERO, BIG_ONE]; }
+      while ((mant & BIG_ONE) === BIG_ZERO && e2 < 0) {
+        mant = mant >> BIG_ONE;
+        e2 += 1;
+      }
+      if (neg) { mant = -mant; }
+      if (e2 >= 0) { return [mant << BigInt(e2), BIG_ONE]; }
+      return [mant, BIG_ONE << BigInt(-e2)];
+    };
+
+    var toBigRaw = function(m) {
+      return (m instanceof BigInteger) ? m.v : BigInt(m);
+    };
+
+    var pyretNumToExactRat = function(z) {
+      if (z instanceof Roughnum) {
+        return doubleToBinaryRat(z.n);
+      }
+      if (z instanceof Rational) {
+        return [toBigRaw(z.n), toBigRaw(z.d)];
+      }
+      return [toBigRaw(z), BIG_ONE];
+    };
+
+    var scaleFloatPow2 = function(val, expInt) {
+      if (val === 0 || !isFinite(val)) { return val; }
+      if (expInt > 1030) { return val > 0 ? Infinity : -Infinity; }
+      if (expInt < -1085) { return val > 0 ? 0 : -0; }
+      var r = val;
+      var e = expInt;
+      while (e > 0) {
+        var up = e > 900 ? 900 : e;
+        r *= Math.pow(2, up);
+        e -= up;
+        if (!isFinite(r)) { return r; }
+      }
+      while (e < 0) {
+        var dn = (-e) > 900 ? 900 : (-e);
+        r *= Math.pow(2, -dn);
+        e += dn;
+        if (r === 0) { return r; }
+      }
+      return r;
+    };
+
+    var bigRatPowToDouble = function(anRaw, dRaw, pyRaw, qyRaw) {
+      var an = toBigRaw(anRaw);
+      var d = toBigRaw(dRaw);
+      var py = toBigRaw(pyRaw);
+      var qy = toBigRaw(qyRaw);
+      var f0 = bigIntegerQuotientToDouble(nbv(an), nbv(d));
+      var fy0 = bigIntegerQuotientToDouble(nbv(py), nbv(qy));
+      if (f0 > 0 && isFinite(f0) && fy0 !== 0 && isFinite(fy0)) {
+        return Math.pow(f0, fy0);
+      }
+      var yPair = (fy0 !== 0 && isFinite(fy0)) ? doubleToBinaryRat(fy0) : [py, qy];
+      var yp = yPair[0], yq = yPair[1];
+      if (yp === BIG_ZERO) { return 1; }
+      var absYp = yp < BIG_ZERO ? -yp : yp;
+      var k = bigBitLength(an) - bigBitLength(d);
+      if (f0 === 0 || !isFinite(f0)) {
+        if (absYp >= (BigInt(2) * yq)) {
+          return ((an > d) === (yp > BIG_ZERO)) ? Infinity : 0;
+        }
+      } else if (fy0 === 0) {
+        return 1;
+      } else {
+        return ((an > d) === (yp > BIG_ZERO)) ? Infinity : 0;
+      }
+      var kp = BigInt(k) * yp;
+      var eBig = kp / yq;
+      var rBig = kp % yq;
+      if (rBig < BIG_ZERO) { eBig -= BIG_ONE; rBig += yq; }
+      if (eBig > BigInt(1030)) { return Infinity; }
+      if (eBig < BigInt(-1085)) { return 0; }
+      var fm = bigIntegerQuotientToDoubleScaled(nbv(an), nbv(d), k);
+      var fy = bigIntegerQuotientToDouble(nbv(yp), nbv(yq));
+      var fr = bigIntegerQuotientToDouble(nbv(rBig), nbv(yq));
+      return scaleFloatPow2(Math.pow(fm, fy) * Math.pow(2, fr), Number(eBig));
+    };
+
+    var exptExactWithRough = function(x, fy) {
+      if (fy === 0) { return Roughnum.makeInstance(1); }
+      var fx0 = toFixnum(x);
+      if (fx0 !== 0 && isFinite(fx0)) {
+        var pow0 = Math.pow(fx0, fy);
+        if (isNaN(pow0)) {
+          errbacks.throwDomainError('expt: taking nonintegral power ' + fy + ' of negative number ' + x);
+        }
+        return Roughnum.makeInstance(pow0);
+      }
+      var xPair = pyretNumToExactRat(x);
+      var mx = xPair[0], qx = xPair[1];
+      var yPair = doubleToBinaryRat(fy);
+      var yp = yPair[0], yq = yPair[1];
+      if (mx < BIG_ZERO && yq !== BIG_ONE) {
+        errbacks.throwDomainError('expt: taking nonintegral power ' + fy + ' of negative number ' + x);
+      }
+      var negOut = (mx < BIG_ZERO) && ((yp & BIG_ONE) !== BIG_ZERO);
+      var mag = bigRatPowToDouble(mx < BIG_ZERO ? -mx : mx, qx, yp, yq);
+      return Roughnum.makeInstance(negOut ? -mag : mag);
+    };
+
+    var exptBase = makeNumericBinop(
       function(x, y) {
         // Reached only with integer y >= 1 (0 and negative exponents are
         // special-cased below); Math.pow is not guaranteed exact for
@@ -732,6 +853,9 @@ define("pyret-base/js/js-numbers", function() {
               if (equalsAnyZero(x)) {
                 errbacks.throwDivByZero("expt: division by zero");
               }
+              if (!(x instanceof Roughnum) && (y instanceof Roughnum)) {
+                return exptExactWithRough(x, y.n);
+              }
               var pow = Math.pow(toFixnum(x), toFixnum(y));
               if (isNaN(pow)) {
                 errbacks.throwDomainError('expt: taking nonintegral power ' + y +
@@ -743,6 +867,13 @@ define("pyret-base/js/js-numbers", function() {
           }
         }
       });
+
+    var expt = function(x, y) {
+      if (!eqv(x, 0) && !eqv(x, 1) && !(x instanceof Roughnum) && (y instanceof Roughnum)) {
+        return exptExactWithRough(x, y.n);
+      }
+      return exptBase(x, y);
+    };
 
     // exp: pyretnum -> pyretnum
     var exp = function(n) {
@@ -958,14 +1089,25 @@ define("pyret-base/js/js-numbers", function() {
         return 0;
       }
       var fy = toFixnum(y), fx = toFixnum(x);
-      if (!isFinite(fy) || !isFinite(fx)) {
-        // both exact and at least one beyond the double range: scale by the larger
-        var m = greaterThan(abs(y), abs(x)) ? abs(y) : abs(x);
-        fy = toFixnum(divide(y, m));
-        fx = toFixnum(divide(x, m));
+      var yLost = !equalsAnyZero(y) && (!isFinite(fy) || fy === 0);
+      var xLost = !equalsAnyZero(x) && (!isFinite(fx) || fx === 0);
+      if (yLost || xLost) {
+        if (equalsAnyZero(y)) {
+          fx = isPositive(x) ? 1 : -1;
+        } else if (equalsAnyZero(x)) {
+          fy = isPositive(y) ? 1 : -1;
+        } else {
+          var yRat = pyretNumToExactRat(y);
+          var xRat = pyretNumToExactRat(x);
+          var ky = bigBitLength(yRat[0]) - bigBitLength(yRat[1]);
+          var kx = bigBitLength(xRat[0]) - bigBitLength(xRat[1]);
+          var s = ky >= kx ? ky : kx;
+          fy = bigIntegerQuotientToDoubleScaled(nbv(yRat[0]), nbv(yRat[1]), s);
+          fx = bigIntegerQuotientToDoubleScaled(nbv(xRat[0]), nbv(xRat[1]), s);
+        }
       }
       var res = Math.atan2(fy, fx);
-      if (res < 0) { res += 2 * Math.PI; }
+      if (res < 0 || (res === 0 && isNegative(y))) { res += 2 * Math.PI; }
       return Roughnum.makeInstance(res);
     };
 
@@ -1372,7 +1514,7 @@ define("pyret-base/js/js-numbers", function() {
     // bits, then rounds to the double's significand width using the
     // division remainder as the sticky bit, handling subnormals and
     // overflow to +/-Infinity.
-    var bigIntegerQuotientToDouble = function(n, d) {
+    var bigIntegerQuotientToDoubleScaled = function(n, d, scaleShift) {
       var negative = false;
       if (n.signum() < 0) { n = n.negate(); negative = !negative; }
       if (d.signum() < 0) { d = d.negate(); negative = !negative; }
@@ -1386,7 +1528,11 @@ define("pyret-base/js/js-numbers", function() {
       if (shift > 0) { num = n.shiftLeft(shift); }
       else if (shift < 0) { den = d.shiftLeft(-shift); }
       var qr = num.divideAndRemainder(den);
-      return roundScaledToDouble(qr[0], shift, qr[1].signum() !== 0, negative);
+      return roundScaledToDouble(qr[0], shift + scaleShift, qr[1].signum() !== 0, negative);
+    };
+
+    var bigIntegerQuotientToDouble = function(n, d) {
+      return bigIntegerQuotientToDoubleScaled(n, d, 0);
     };
 
     // roundScaledToDouble: BigInteger int boolean boolean -> JS-double
@@ -1427,6 +1573,23 @@ define("pyret-base/js/js-numbers", function() {
     //
     // Correctly rounded double of the square root of a nonnegative
     // BigInteger, for radicands that do not fit a double themselves.
+    var bigRatSqrtToDouble = function(nVal, dVal) {
+      var n = (nVal instanceof BigInteger) ? nVal : nbv(BigInt(nVal));
+      var d = (dVal instanceof BigInteger) ? dVal : nbv(BigInt(dVal));
+      if (n.signum() === 0) { return 0; }
+      var diff = n.bitLength() - d.bitLength();
+      if (diff > 2050) { return Infinity; }
+      if (diff < -2154) { return 0; }
+      var k = Math.floor((114 - diff) / 2);
+      var num = k >= 0 ? n.shiftLeft(2 * k) : n;
+      var den = k >= 0 ? d : d.shiftLeft(-2 * k);
+      var qr = num.divideAndRemainder(den);
+      var s = qr[0].integerSqrt();
+      if (typeof(s) === 'number') { s = nbv(BigInt(s)); }
+      var sticky = (!s.multiply(s).equals(qr[0])) || (qr[1].signum() !== 0);
+      return roundScaledToDouble(s, k, sticky, false);
+    };
+
     var bigIntegerSqrtToDouble = function(n) {
       var k = Math.max(0, 56 - (n.bitLength() >> 1));
       var m = n.shiftLeft(2 * k);
@@ -1779,7 +1942,6 @@ define("pyret-base/js/js-numbers", function() {
     };
 
     Rational.prototype.sqrt = function() {
-      // callers ensure this >= 0, so this.n >= 0 and this.d > 0
       var rootN = integerSqrt(this.n);
       var rootD = integerSqrt(this.d);
       if (equals(multiply(rootN, rootN), this.n) &&
@@ -1790,8 +1952,7 @@ define("pyret-base/js/js-numbers", function() {
       if (fix > 0 && isFinite(fix)) {
         return Roughnum.makeInstance(Math.sqrt(fix));
       }
-      // magnitudes beyond double range: approximate componentwise
-      return divide(sqrt(this.n), sqrt(this.d));
+      return Roughnum.makeInstance(bigRatSqrtToDouble(this.n, this.d));
     };
 
     Rational.prototype.abs = function() {
@@ -1922,9 +2083,8 @@ define("pyret-base/js/js-numbers", function() {
       if (mNeg) approx = negate(approx);
       if (eqv(expt(approx, n), m)) return approx;
 
-      approx = Roughnum.makeInstance(Math.pow(toFixnum(mAbs),
-                                              toFixnum(divide(1,n))));
-      return (mNeg ? negate(approx) : approx);
+      var mag = bigRatPowToDouble(mAbs, 1, 1, n);
+      return Roughnum.makeInstance(mNeg ? -mag : mag);
     };
 
     Rational.prototype.expt = function(a) {
@@ -1934,21 +2094,24 @@ define("pyret-base/js/js-numbers", function() {
         }
         return fastExpt(this, a);
       } else if (_integerLessThanOrEqual(a.d, 8)) {
-        var nRaisedToAn = expt(this.n, a.n);
-        var dRaisedToAn = expt(this.d, a.n);
-        var newN = nthRoot(a.d, nRaisedToAn);
-        var newD = nthRoot(a.d, dRaisedToAn);
-        if (isRational(newN) && isRational(newD) &&
-            equals(floor(newN), newN) &&
-            equals(floor(newD), newD)) {
-          return Rational.makeInstance(newN, newD);
-        } else {
-          return divide(newN, newD);
+        var neg = this.isNegative();
+        if (neg && _integerModulo(a.d, 2) === 0) {
+          errbacks.throwDomainError('expt: taking even (' + a.d + ') root of negative number ' + this);
         }
+        var absN = abs(this.n);
+        var rootN = integerNthRoot(a.d, absN);
+        var rootD = integerNthRoot(a.d, this.d);
+        var negOut = neg && _integerModulo(a.n, 2) !== 0;
+        if (eqv(expt(rootN, a.d), absN) && eqv(expt(rootD, a.d), this.d)) {
+          var baseRoot = Rational.makeInstance(neg ? negate(rootN) : rootN, rootD);
+          return expt(baseRoot, a.n);
+        }
+        var mag = bigRatPowToDouble(absN, this.d, a.n, a.d);
+        return Roughnum.makeInstance(negOut ? -mag : mag);
       } else {
         if (this.isNegative() && !a.isInteger())
           errbacks.throwDomainError('expt: raising negative number ' + this + ' to nonintegral power ' + a);
-        return Roughnum.makeInstance(Math.pow(this.toFixnum(), a.toFixnum()));
+        return Roughnum.makeInstance(bigRatPowToDouble(this.n, this.d, a.n, a.d));
       }
     };
 

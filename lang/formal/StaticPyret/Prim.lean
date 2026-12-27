@@ -26,21 +26,11 @@ private def scalePow2Down (f : Float) : Nat → Float
   | 0 => f
   | k + 1 => scalePow2Down (f * 0.5) k
 
-def exactToFloat (n : Int) (d : Nat) : Float :=
-  let d' := if d == 0 then 1 else d
-  if n == 0 then 0.0
+private def roundScaledFloat (q : Nat) (shift : Int) (sticky : Bool) (neg : Bool) : Float :=
+  if q == 0 then
+    if neg then -0.0 else 0.0
   else
-    let neg := n < 0
-    let an := n.natAbs
-    let bn := Nat.log2 an + 1
-    let bd := Nat.log2 d' + 1
-    let shift : Int := 55 - ((Int.ofNat bn) - (Int.ofNat bd))
-    let (num, den) :=
-      if shift ≥ 0 then (an <<< shift.toNat, d')
-      else (an, d' <<< (-shift).toNat)
-    let q := num / den
-    let sticky := (num % den) != 0
-    let bq := if q == 0 then 0 else Nat.log2 q + 1
+    let bq := Nat.log2 q + 1
     let e2 : Int := (Int.ofNat bq) - 1 - shift
     if e2 > 1023 then
       if neg then -(1.0 / 0.0) else (1.0 / 0.0)
@@ -65,6 +55,25 @@ def exactToFloat (n : Int) (d : Nat) : Float :=
           if s ≥ 0 then scalePow2Up base s.toNat
           else scalePow2Down base (-s).toNat
         if neg then -scaled else scaled
+
+private def exactToFloatScaled (n : Int) (d : Nat) (scaleShift : Int) : Float :=
+  let d' := if d == 0 then 1 else d
+  if n == 0 then 0.0
+  else
+    let neg := n < 0
+    let an := n.natAbs
+    let bn := Nat.log2 an + 1
+    let bd := Nat.log2 d' + 1
+    let shift : Int := 55 - ((Int.ofNat bn) - (Int.ofNat bd))
+    let (num, den) :=
+      if shift ≥ 0 then (an <<< shift.toNat, d')
+      else (an, d' <<< (-shift).toNat)
+    let q := num / den
+    let sticky := (num % den) != 0
+    roundScaledFloat q (shift + scaleShift) sticky neg
+
+def exactToFloat (n : Int) (d : Nat) : Float :=
+  exactToFloatScaled n d 0
 
 def numValToFloat : NumVal → Float
   | .rough bits => Float.ofBits bits
@@ -438,30 +447,103 @@ private def natNthRoot (k m : Nat) : Nat :=
     let hi := (1 : Nat) <<< ((Nat.log2 m) / k + 1)
     natNthRootLoop k m ((Nat.log2 m) / k + 5) 1 hi
 
-private def bigNatSqrtFloat (n : Nat) : Float :=
+private def floorHalfInt (t : Int) : Int :=
+  if t ≥ 0 then Int.tdiv t 2
+  else -(Int.tdiv (-t + 1) 2)
+
+private def floatBitsToBinaryRat (bits : UInt64) : Int × Nat :=
+  let neg := (bits >>> 63) == 1
+  let bexp := ((bits >>> 52) &&& 0x7FF).toNat
+  let frac := (bits &&& 0xFFFFFFFFFFFFF).toNat
+  let (mant, e2) : Nat × Int :=
+    if bexp == 0 then (frac, -1074)
+    else (((1 : Nat) <<< 52) + frac, (Int.ofNat bexp) - 1075)
+  if mant == 0 then (0, 1)
+  else
+    let sm : Int := if neg then -(Int.ofNat mant) else Int.ofNat mant
+    if e2 ≥ 0 then (sm * Int.ofNat ((1 : Nat) <<< e2.toNat), 1)
+    else normRat sm ((1 : Nat) <<< (-e2).toNat)
+
+private def numValToExactRat : NumVal → Int × Nat
+  | .exact n d => normRat n d
+  | .rough bits => floatBitsToBinaryRat bits
+
+private def scaleFloatPow2 (val : Float) (expInt : Int) : Float :=
+  if val == 0.0 || !val.isFinite then val
+  else if expInt > 1030 then
+    if val > 0.0 then (1.0 / 0.0) else -(1.0 / 0.0)
+  else if expInt < -1085 then
+    if val > 0.0 then 0.0 else -0.0
+  else if expInt ≥ 0 then
+    let e := expInt.toNat
+    if e ≤ 900 then val * scalePow2Up 1.0 e
+    else (val * scalePow2Up 1.0 900) * scalePow2Up 1.0 (e - 900)
+  else
+    let e := (-expInt).toNat
+    if e ≤ 900 then val * scalePow2Down 1.0 e
+    else (val * scalePow2Down 1.0 900) * scalePow2Down 1.0 (e - 900)
+
+private def bigRatSqrtFloat (n d : Nat) : Float :=
+  let d' := if d == 0 then 1 else d
   if n == 0 then 0.0
   else
     let bn := Nat.log2 n + 1
-    let k : Nat := if bn / 2 < 56 then 56 - bn / 2 else 0
-    let m := n <<< (2 * k)
-    let s := natSqrt m
-    let sticky := (s * s) != m
-    let bs := if s == 0 then 0 else Nat.log2 s + 1
-    let e2 : Int := (Int.ofNat bs) - 1 - (Int.ofNat k)
-    if e2 > 1023 then (1.0 / 0.0)
+    let bd := Nat.log2 d' + 1
+    let diff : Int := (Int.ofNat bn) - (Int.ofNat bd)
+    if diff > 2050 then (1.0 / 0.0)
+    else if diff < -2154 then 0.0
     else
-      let keep : Nat := Nat.min 53 (1075 + e2).toNat
-      let drop : Nat := bs - keep
-      let q2 := if drop == 0 then s else s >>> drop
-      let q3 :=
-        if drop == 0 then q2
+      let k : Int := floorHalfInt (114 - diff)
+      let (num, den) :=
+        if k ≥ 0 then (n <<< (2 * k.toNat), d')
+        else (n, d' <<< (2 * (-k).toNat))
+      let m := num / den
+      let rem := num % den
+      let s := natSqrt m
+      let sticky := (s * s != m) || (rem != 0)
+      roundScaledFloat s k sticky false
+
+private def bigRatPowFloat (an d : Nat) (py : Int) (qy : Nat) : Float :=
+  let d' := if d == 0 then 1 else d
+  let qy' := if qy == 0 then 1 else qy
+  if an == 0 then 0.0
+  else
+    let f0 := exactToFloat (Int.ofNat an) d'
+    let fy0 := exactToFloat py qy'
+    if f0 > 0.0 && f0.isFinite && fy0 != 0.0 && fy0.isFinite then
+      Float.pow f0 fy0
+    else
+      let (yp, yq) : Int × Nat :=
+        if fy0 != 0.0 && fy0.isFinite then floatBitsToBinaryRat fy0.toBits
+        else (py, qy')
+      if yp == 0 then 1.0
+      else
+        let absYp := yp.natAbs
+        if f0 == 0.0 || !f0.isFinite then
+          if absYp ≥ 2 * yq then
+            if (an > d') == (yp > 0) then (1.0 / 0.0) else 0.0
+          else
+            let bn := Nat.log2 an + 1
+            let bd := Nat.log2 d' + 1
+            let k : Int := (Int.ofNat bn) - (Int.ofNat bd)
+            let yqInt : Int := Int.ofNat yq
+            let kp : Int := k * yp
+            let q0 : Int := Int.tdiv kp yqInt
+            let r0 : Int := Int.tmod kp yqInt
+            let (eBig, rBig) : Int × Nat :=
+              if r0 < 0 then (q0 - 1, (r0 + yqInt).toNat)
+              else (q0, r0.toNat)
+            if eBig > 1030 then (1.0 / 0.0)
+            else if eBig < -1085 then 0.0
+            else
+              let fm := exactToFloatScaled (Int.ofNat an) d' k
+              let fy := exactToFloat yp yq
+              let fr := exactToFloat (Int.ofNat rBig) yq
+              scaleFloatPow2 (Float.pow fm fy * Float.pow 2.0 fr) eBig
+        else if fy0 == 0.0 then
+          1.0
         else
-          let rem := s - (q2 <<< drop)
-          let half := (1 : Nat) <<< (drop - 1)
-          if rem > half || (rem == half && (sticky || q2 % 2 == 1)) then q2 + 1 else q2
-      let base := Float.ofNat q3
-      let sc : Int := e2 - (Int.ofNat keep) + 1
-      if sc ≥ 0 then scalePow2Up base sc.toNat else scalePow2Down base (-sc).toNat
+          if (an > d') == (yp > 0) then (1.0 / 0.0) else 0.0
 
 private def numSqrtFn (nv : NumVal) : Except DynErr NumVal :=
   if numIsNeg nv then .error .domainError
@@ -478,7 +560,7 @@ private def numSqrtFn (nv : NumVal) : Except DynErr NumVal :=
         if fix > 0.0 && fix.isFinite then
           mkRough (Float.sqrt fix)
         else
-          mkRough (bigNatSqrtFloat m.natAbs / bigNatSqrtFloat q)
+          mkRough (bigRatSqrtFloat m.natAbs q)
 
 private def numSinFn (nv : NumVal) : Except DynErr NumVal :=
   if isExactZero nv then .ok (mkExact 0 1)
@@ -508,24 +590,33 @@ private def numAtanFn (nv : NumVal) : Except DynErr NumVal :=
 
 private def twoPiFloat : Float := 2.0 * Float.ofBits 0x400921fb54442d18
 
+private def bitLenNat (n : Nat) : Int :=
+  if n == 0 then 0 else Int.ofNat (Nat.log2 n + 1)
+
 private def numAtan2Fn (y x : NumVal) : Except DynErr NumVal :=
   if equalsAnyZero x && equalsAnyZero y then .error .domainError
   else if isExactZero y && numIsPos x then .ok (mkExact 0 1)
   else do
     let fy0 := numValToFloat y
     let fx0 := numValToFloat x
-    let (fy, fx) ←
-      if fy0.isFinite && fx0.isFinite then
-        .ok (fy0, fx0)
-      else do
-        let ay ← numAbsFn y
-        let ax ← numAbsFn x
-        let m := if numGtBool ay ax then ay else ax
-        let sy ← numDivFn y m
-        let sx ← numDivFn x m
-        .ok (numValToFloat sy, numValToFloat sx)
+    let yLost := !equalsAnyZero y && (!fy0.isFinite || fy0 == 0.0)
+    let xLost := !equalsAnyZero x && (!fx0.isFinite || fx0 == 0.0)
+    let (fy, fx) : Float × Float :=
+      if !(yLost || xLost) then
+        (fy0, fx0)
+      else if equalsAnyZero y then
+        (fy0, if numIsPos x then 1.0 else -1.0)
+      else if equalsAnyZero x then
+        (if numIsPos y then 1.0 else -1.0, fx0)
+      else
+        let (ny, dy) := numValToExactRat y
+        let (nx, dx) := numValToExactRat x
+        let ky : Int := bitLenNat ny.natAbs - bitLenNat dy
+        let kx : Int := bitLenNat nx.natAbs - bitLenNat dx
+        let s : Int := if ky ≥ kx then ky else kx
+        (exactToFloatScaled ny dy s, exactToFloatScaled nx dx s)
     let res := Float.atan2 fy fx
-    let res' := if res < 0.0 then res + twoPiFloat else res
+    let res' := if res < 0.0 || (res == 0.0 && numIsNeg y) then res + twoPiFloat else res
     mkRough res'
 
 private def numExpFn (nv : NumVal) : Except DynErr NumVal :=
@@ -588,17 +679,39 @@ private def numExptFn (x y : NumVal) : Except DynErr NumVal :=
       else if qy ≤ 8 then
         if bx < 0 && qy % 2 == 0 then .error .domainError
         else
-          let rn := natNthRoot qy (bx.natAbs ^ ay)
-          let rd := natNthRoot qy (bq ^ ay)
-          if rn ^ qy == (bx.natAbs ^ ay) && rd ^ qy == (bq ^ ay) then
-            let sgn : Int := if bx < 0 && ay % 2 == 1 then -1 else 1
-            .ok (mkExact (sgn * Int.ofNat rn) rd)
+          let rn := natNthRoot qy bx.natAbs
+          let rd := natNthRoot qy bq
+          let sgn : Int := if bx < 0 && ay % 2 == 1 then -1 else 1
+          if rn ^ qy == bx.natAbs && rd ^ qy == bq then
+            if rn == 1 && rd == 1 then
+              .ok (mkExact sgn 1)
+            else if ay > 0xffffffff then
+              .error .domainError
+            else
+              .ok (mkExact (sgn * Int.ofNat (rn ^ ay)) (rd ^ ay))
           else
-            let mag := Float.pow (exactToFloat (Int.ofNat bx.natAbs) bq) (exactToFloat (Int.ofNat ay) qy)
+            let mag := bigRatPowFloat bx.natAbs bq (Int.ofNat ay) qy
             mkRough (if bx < 0 && ay % 2 == 1 then -mag else mag)
       else
         if bx < 0 then .error .domainError
-        else mkRough (Float.pow (exactToFloat bx bq) (exactToFloat (Int.ofNat ay) qy))
+        else mkRough (bigRatPowFloat bx.natAbs bq (Int.ofNat ay) qy)
+    | .exact xn xd, .rough ybits =>
+      let fy := Float.ofBits ybits
+      if fy == 0.0 then mkRough 1.0
+      else
+        let (mx, qx) := normRat xn xd
+        let fx0 := exactToFloat mx qx
+        if fx0 != 0.0 && fx0.isFinite then
+          let p := Float.pow fx0 fy
+          if p.isNaN then .error .domainError
+          else mkRough p
+        else
+          let (yp, yq) := floatBitsToBinaryRat ybits
+          if mx < 0 && yq != 1 then .error .domainError
+          else
+            let negOut := mx < 0 && yp.natAbs % 2 == 1
+            let mag := bigRatPowFloat mx.natAbs qx yp yq
+            mkRough (if negOut then -mag else mag)
     | _, _ =>
       let fx := numValToFloat x
       let fy := numValToFloat y
