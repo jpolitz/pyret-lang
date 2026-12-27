@@ -1220,7 +1220,7 @@ export function inferTableMethodAccess(st: InferContext,
         const arrName = new A.SName(loc, `$nr_arr_${nextFreshCurryId()}`);
         const arrBind = new A.SBind(loc, false, arrName, new A.ABlank());
         const pRefs = Array.from({ length: arity }, (_, idx) =>
-          new A.SApp(loc, new A.SId(loc, new A.SName(loc, 'raw-array-get')), [
+          new A.SApp(loc, new A.SId(loc, new A.SGlobal('raw-array-get')), [
             new A.SId(loc, arrName),
             new A.SNum(loc, idx),
           ])

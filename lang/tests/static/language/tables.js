@@ -849,6 +849,28 @@ const accepts = [
     ].join('\n'),
     { value: true },
   ],
+  [
+    'table-new-row-single-eval-and-gt5-heterogeneous-cols',
+    [
+      'use static starter2024',
+      'var tbl-evals = 0',
+      't6 = table: c1 :: String, c2 :: Number, c3 :: Boolean, c4 :: String, c5 :: Number, c6 :: Boolean',
+      '  row: "a", 1, true, "b", 2, false',
+      'end',
+      'fun get-t6() block:',
+      '  tbl-evals := tbl-evals + 1',
+      '  t6',
+      'end',
+      'r6 = [get-t6().new-row: "x", 10, false, "y", 20, true]',
+      't-num6 = table: n1 :: Number, n2 :: Number, n3 :: Number, n4 :: Number, n5 :: Number, n6 :: Number',
+      '  row: 1, 2, 3, 4, 5, 6',
+      'end',
+      'nr6 = t-num6.new-row',
+      'r-num6 = [nr6: 10, 20, 30, 40, 50, 60]',
+      '{ r6["c1"]; r6["c2"]; r6["c6"]; tbl-evals; r-num6["n6"] }',
+    ].join('\n'),
+    { value: true },
+  ],
 ];
 
 const rejects = [

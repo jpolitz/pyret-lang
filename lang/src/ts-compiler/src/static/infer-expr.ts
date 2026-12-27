@@ -4777,20 +4777,52 @@ export function inferExpr(st: InferContext,
       throw new StaticCompileError('well-formed', 'Lazy constructors are not supported in Phase 3', expr.l);
     }
     const ctorAst = unwrapParens(expr.constructorVal);
+    let fallbackCtorAst: A.Expr = expr.constructorVal;
+    let fallbackCtx: readonly LocalEntry[] = ctx;
+    let wrapFallbackIr: ((inner: IExpr) => IExpr) | undefined = undefined;
 
-    if (A.isSDot(ctorAst) && ctorAst.field === 'new-row') {
-      return inferDotAccess(
-        st,
-        expr.l,
-        ctorAst.obj,
-        'row',
-        undefined,
-        expr.values,
-        ctx,
-        scope,
-        level,
-        expectedTy
-      );
+    if (
+      A.isSDot(ctorAst) &&
+      ctorAst.field === 'new-row' &&
+      tryResolveModuleExprChain(unwrapParens(ctorAst.obj), ctx, scope) === undefined
+    ) {
+      const { iexpr: rawObjIr, ty: rawObjTy } = inferExpr(st, ctorAst.obj, ctx, scope, level);
+      const { ir: objIr, ty: objTy } = unwrapMuExpr(rawObjIr, rawObjTy, ctorAst.obj.l);
+      const recvNm = `$nr_recv_${nextFreshCurryId()}`;
+      const recvEntry: LocalEntry = {
+        name: recvNm,
+        scheme: { binders: [], bodyTy: objTy },
+        shadowedInFrame: false,
+      };
+      const recvIdAst = new A.SId(ctorAst.obj.l, new A.SName(ctorAst.obj.l, recvNm));
+      const recvCtx: readonly LocalEntry[] = [recvEntry, ...ctx];
+      if (deref(objTy).tag === 'table') {
+        const { iexpr: rowIr, ty: rowTy } = inferDotAccess(
+          st,
+          expr.l,
+          recvIdAst,
+          'row',
+          undefined,
+          expr.values,
+          recvCtx,
+          scope,
+          level,
+          expectedTy
+        );
+        return {
+          iexpr: { tag: 'ilet', ty: objTy, val: objIr, body: rowIr, loc: expr.l },
+          ty: rowTy,
+        };
+      }
+      fallbackCtorAst = new A.SDot(ctorAst.l, recvIdAst, 'new-row');
+      fallbackCtx = recvCtx;
+      wrapFallbackIr = (inner: IExpr): IExpr => ({
+        tag: 'ilet',
+        ty: objTy,
+        val: objIr,
+        body: inner,
+        loc: expr.l,
+      });
     }
 
     if (
@@ -5152,15 +5184,15 @@ export function inferExpr(st: InferContext,
       return inferExpr(st, desugaredDict, ctx, scope, level, expectedTy);
     }
 
-    const { iexpr: ctorIr, ty: ctorTy } = inferExpr(st, expr.constructorVal, ctx, scope, level);
+    const { iexpr: ctorIr, ty: ctorTy } = inferExpr(st, fallbackCtorAst, fallbackCtx, scope, level);
     const ctorNm = `$ctor_self_${nextFreshCurryId()}`;
     const ctorEntry: LocalEntry = {
       name: ctorNm,
       scheme: { binders: [], bodyTy: ctorTy },
       shadowedInFrame: false,
     };
-    const ctorIdAst = new A.SId(expr.constructorVal.l, new A.SName(expr.constructorVal.l, ctorNm));
-    const innerCtx: readonly LocalEntry[] = [ctorEntry, ...ctx];
+    const ctorIdAst = new A.SId(fallbackCtorAst.l, new A.SName(fallbackCtorAst.l, ctorNm));
+    const innerCtx: readonly LocalEntry[] = [ctorEntry, ...fallbackCtx];
     const makeField = expr.values.length <= 5 ? `make${expr.values.length}` : 'make';
 
     if (expr.values.length <= 5) {
@@ -5195,8 +5227,9 @@ export function inferExpr(st: InferContext,
         level,
         expectedTy
       );
+      const outIr: IExpr = { tag: 'ilet', ty: ctorTy, val: ctorIr, body: callIr, loc: expr.l };
       return {
-        iexpr: { tag: 'ilet', ty: ctorTy, val: ctorIr, body: callIr, loc: expr.l },
+        iexpr: wrapFallbackIr ? wrapFallbackIr(outIr) : outIr,
         ty: callTy,
       };
     }
@@ -5208,8 +5241,9 @@ export function inferExpr(st: InferContext,
       [rawArrAst]
     );
     const { iexpr: callIr, ty: callTy } = inferExpr(st, desugaredMake, innerCtx, scope, level, expectedTy);
+    const outIr: IExpr = { tag: 'ilet', ty: ctorTy, val: ctorIr, body: callIr, loc: expr.l };
     return {
-      iexpr: { tag: 'ilet', ty: ctorTy, val: ctorIr, body: callIr, loc: expr.l },
+      iexpr: wrapFallbackIr ? wrapFallbackIr(outIr) : outIr,
       ty: callTy,
     };
   }

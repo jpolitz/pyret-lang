@@ -383,6 +383,30 @@ const accepts = [
     ].join('\n'),
     { value: true },
   ],
+  [
+    'plain-object-new-row-constructor-not-rewritten-to-row-method',
+    [
+      'var recv-evals = 0',
+      'r = {',
+      '  new-row: {',
+      '    make1: lam(x :: Number) -> Number: 100 + x end,',
+      '    make: lam(arr :: RawArray<Number>) -> Number: raw-array-length(arr) * 10 end',
+      '  },',
+      '  method row(self, _x :: Number) -> Number: 42 end',
+      '}',
+      'fun get-r() block:',
+      '  recv-evals := recv-evals + 1',
+      '  r',
+      'end',
+      'fun via-param(obj): [obj.new-row: 1] end',
+      'v1 = [r.new-row: 1]',
+      'v2 = [get-r().new-row: 5]',
+      'v3 = via-param(r)',
+      'v6 = [get-r().new-row: 1, 2, 3, 4, 5, 6]',
+      '{ v1; v2; v3; v6; recv-evals; r.row(1) }',
+    ].join('\n'),
+    { value: true },
+  ],
 ];
 
 const rejects = [
