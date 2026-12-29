@@ -51,6 +51,7 @@ def WfTy (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey)) : Ty → Bool
      | some adt => args.map Prod.fst == adt.variances
      | none => false) &&
     WfTyVars Δ tvars ΓK ΓR args
+  | .refine _ args _ u => WfTyVars Δ tvars ΓK ΓR args && WfTy Δ tvars ΓK ΓR u
   | .union a b => WfTy Δ tvars ΓK ΓR a && WfTy Δ tvars ΓK ΓR b
 
 def WfSchema (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey)) : Schema → Bool
@@ -105,6 +106,9 @@ theorem wfTy_to_sepTy {Δ : Adts} :
   | _, _, _, .table s, h => by simp [WfTy] at h; exact wfSchema_to_sepSchema (s := s) h
   | _, _, _, .row s, h => by simp [WfTy] at h; exact wfSchema_to_sepSchema (s := s) h.1
   | _, _, _, .data _ vs, h => by simp [WfTy] at h; exact wfTyVars_to_sepTyVars (v := vs) h.2
+  | _, _, _, .refine _ vs _ u, h => by
+    simp [WfTy] at h
+    simp [SepTy, wfTyVars_to_sepTyVars (v := vs) h.1, wfTy_to_sepTy (t := u) h.2]
   | _, _, _, .union a b, h => by
     simp [WfTy] at h
     simp [SepTy, wfTy_to_sepTy (t := a) h.1, wfTy_to_sepTy (t := b) h.2]
@@ -193,6 +197,9 @@ theorem wfTy_to_freeFrom {Δ : Adts} :
   | _, _, _, .table s, h => by simp [WfTy] at h; exact wfSchema_to_freeFromSchema (s := s) h
   | _, _, _, .row s, h => by simp [WfTy] at h; exact wfSchema_to_freeFromSchema (s := s) h.1
   | _, _, _, .data _ vs, h => by simp [WfTy] at h; exact wfTyVars_to_freeFrom (v := vs) h.2
+  | _, _, _, .refine _ vs _ u, h => by
+    simp [WfTy] at h
+    simp [freeFrom, wfTyVars_to_freeFrom (v := vs) h.1, wfTy_to_freeFrom (t := u) h.2]
   | _, _, _, .union a b, h => by
     simp [WfTy] at h
     simp [freeFrom, wfTy_to_freeFrom (t := a) h.1, wfTy_to_freeFrom (t := b) h.2]
@@ -365,6 +372,8 @@ def noEqualsHookPoly (Δ : Adts) (isNow : Bool) (allowTVars : Nat) (seenAdts : L
       noEqualsHookPolyDataArgs Δ isNow allowTVars seenAdts fuel args &&
       (seenAdts.contains adtId ||
        noEqualsHookPolyVariants Δ isNow adt.variances.length (adtId :: seenAdts) fuel adt.variants)
+  | fuel + 1, .refine _ _ _ u =>
+    noEqualsHookPoly Δ isNow allowTVars seenAdts fuel u
   | fuel + 1, .union a b =>
     noEqualsHookPoly Δ isNow allowTVars seenAdts fuel a &&
     noEqualsHookPoly Δ isNow allowTVars seenAdts fuel b
@@ -467,6 +476,9 @@ private theorem noEqualsHookPoly_renameAll (Δ : Adts) (isNow : Bool) (seenAdts 
       simp only [hadt, Bool.and_eq_true] at h ⊢
       rw [map_fst_renameAllVarList]
       exact ⟨⟨⟨h.1.1.1, h.1.1.2⟩, noEqualsHookPolyDataArgs_renameAll Δ isNow seenAdts ρT ρK ρR fuel h.1.2⟩, h.2⟩
+  | fuel + 1, .refine _ _ _ u, h => by
+    simp [noEqualsHookPoly, renameAll] at h ⊢
+    exact noEqualsHookPoly_renameAll Δ isNow seenAdts ρT ρK ρR fuel h
   | fuel + 1, .union a b, h => by
     simp [noEqualsHookPoly, renameAll] at h ⊢
     exact ⟨noEqualsHookPoly_renameAll Δ isNow seenAdts ρT ρK ρR fuel h.1,
@@ -555,6 +567,9 @@ private theorem noEqualsHookPoly_substAll (Δ : Adts) (isNow : Bool) (seenAdts :
       simp only [hadt, Bool.and_eq_true] at h ⊢
       rw [map_fst_substAllVarList]
       exact ⟨⟨⟨h.1.1.1, h.1.1.2⟩, noEqualsHookPolyDataArgs_substAll Δ isNow seenAdts σT σK σR fuel h.1.2⟩, h.2⟩
+  | fuel + 1, .refine _ _ _ u, h => by
+    simp [noEqualsHookPoly, substAll] at h ⊢
+    exact noEqualsHookPoly_substAll Δ isNow seenAdts σT σK σR fuel h
   | fuel + 1, .union a b, h => by
     simp [noEqualsHookPoly, substAll] at h ⊢
     exact ⟨noEqualsHookPoly_substAll Δ isNow seenAdts σT σK σR fuel h.1,
@@ -611,6 +626,125 @@ def checkWfAdts (Δ : Adts) : Bool :=
 
 def WfAdts (Δ : Adts) : Prop :=
   checkWfAdts Δ = true
+
+def refineBaseFuel : Nat := 32
+
+mutual
+def checkRefineBasePoly (Δ : Adts) (allowTVars : Nat) (seenAdts : List Nat) : Nat → Ty → Bool
+  | 0, _ => false
+  | _ + 1, .num | _ + 1, .str | _ + 1, .singStr _ | _ + 1, .bool | _ + 1, .nothing | _ + 1, .bot => true
+  | _ + 1, .tvar i => i < allowTVars
+  | fuel + 1, .tuple ts => checkRefineBasePolyList Δ allowTVars seenAdts fuel ts
+  | fuel + 1, .record fs => checkRefineBasePolyFields Δ allowTVars seenAdts fuel fs
+  | fuel + 1, .openRec (.mk es .closed _) =>
+    checkRefineBasePolyKeyFields Δ allowTVars seenAdts fuel es
+  | fuel + 1, .table (.mk es .closed _) | fuel + 1, .row (.mk es .closed _) =>
+    checkRefineBasePolyKeyFields Δ allowTVars seenAdts fuel es
+  | fuel + 1, .table (.mk es (.slush u) _) | fuel + 1, .row (.mk es (.slush u) _) =>
+    checkRefineBasePoly Δ allowTVars seenAdts fuel u &&
+    checkRefineBasePolyKeyFields Δ allowTVars seenAdts fuel es
+  | fuel + 1, .data adtId args =>
+    match Δ[adtId]? with
+    | none => false
+    | some adt =>
+      checkRefineBasePolyVarArgs Δ allowTVars seenAdts fuel args &&
+      (seenAdts.contains adtId ||
+       checkRefineBasePolyVariants Δ adt.variances.length (adtId :: seenAdts) fuel adt.variants)
+  | fuel + 1, .refine _ args _ u =>
+    checkRefineBasePolyVarArgs Δ allowTVars seenAdts fuel args &&
+    checkRefineBasePoly Δ allowTVars seenAdts fuel u
+  | fuel + 1, .union a b =>
+    checkRefineBasePoly Δ allowTVars seenAdts fuel a &&
+    checkRefineBasePoly Δ allowTVars seenAdts fuel b
+  | _ + 1, .top | _ + 1, .ref _ | _ + 1, .rawArray _ | _ + 1, .meth _ _ | _ + 1, .mu _
+  | _ + 1, .arrow _ _ | _ + 1, .forall_ _ | _ + 1, .forallKey _ _ | _ + 1, .forallRow _ _
+  | _ + 1, .openRec (.mk _ (.slush _) _) | _ + 1, .openRec (.mk _ (.rvar _) _)
+  | _ + 1, .table (.mk _ (.rvar _) _) | _ + 1, .row (.mk _ (.rvar _) _) => false
+
+def checkRefineBasePolyList (Δ : Adts) (allowTVars : Nat) (seenAdts : List Nat) (fuel : Nat) : List Ty → Bool
+  | [] => true
+  | t :: ts =>
+    checkRefineBasePoly Δ allowTVars seenAdts fuel t &&
+    checkRefineBasePolyList Δ allowTVars seenAdts fuel ts
+
+def checkRefineBasePolyFields (Δ : Adts) (allowTVars : Nat) (seenAdts : List Nat) (fuel : Nat) :
+    List (PString × Ty) → Bool
+  | [] => true
+  | (_, t) :: rest =>
+    checkRefineBasePoly Δ allowTVars seenAdts fuel t &&
+    checkRefineBasePolyFields Δ allowTVars seenAdts fuel rest
+
+def checkRefineBasePolyKeyFields (Δ : Adts) (allowTVars : Nat) (seenAdts : List Nat) (fuel : Nat) :
+    List (ColKey × Ty) → Bool
+  | [] => true
+  | (_, t) :: rest =>
+    checkRefineBasePoly Δ allowTVars seenAdts fuel t &&
+    checkRefineBasePolyKeyFields Δ allowTVars seenAdts fuel rest
+
+def checkRefineBasePolyVarArgs (Δ : Adts) (allowTVars : Nat) (seenAdts : List Nat) (fuel : Nat) :
+    List (Variance × Ty) → Bool
+  | [] => true
+  | (_, t) :: rest =>
+    checkRefineBasePoly Δ allowTVars seenAdts fuel t &&
+    checkRefineBasePolyVarArgs Δ allowTVars seenAdts fuel rest
+
+def checkRefineBasePolyVariants (Δ : Adts) (allowTVars : Nat) (seenAdts : List Nat) (fuel : Nat) :
+    List VariantDecl → Bool
+  | [] => true
+  | vd :: rest =>
+    checkRefineBasePolyFields Δ allowTVars seenAdts fuel vd.fields &&
+    checkRefineBasePolyVariants Δ allowTVars seenAdts fuel rest
+end
+
+def checkRefineDeclWf (Δ : Adts) (rd : RefineDecl) : Bool :=
+  let k := rd.variances.length
+  WfTyList Δ k [] [] rd.valParamTys &&
+  noSurfaceMethList rd.valParamTys &&
+  WfTy Δ k [] [] rd.baseTy &&
+  noSurfaceMeth rd.baseTy &&
+  checkRefineBasePoly Δ k [] refineBaseFuel rd.baseTy &&
+  checkFieldVariances rd.variances (.arrow rd.valParamTys rd.baseTy)
+
+def checkWfRefines (Δ : Adts) (R : Refines) : Bool :=
+  R.all (checkRefineDeclWf Δ)
+
+def WfRefines (Δ : Adts) (R : Refines) : Prop :=
+  checkWfRefines Δ R = true
+
+def expectedRefinePredTy (rd : RefineDecl) : Ty :=
+  let k := rd.variances.length
+  let revArgs := (List.range k).map (fun i => Ty.tvar (k - 1 - i))
+  wrapForall k (substTyList revArgs (.arrow (rd.valParamTys ++ [rd.baseTy]) .bool))
+
+def checkRefinesInDefs (R : Refines) (D : Defs) : Bool :=
+  (List.range R.length).all (fun rId =>
+    match R[rId]? with
+    | none => true
+    | some rd =>
+      match rd.predDefIdx with
+      | none => true
+      | some defIdx =>
+        match D[defIdx]? with
+        | none => false
+        | some d => tyEq d.ty (expectedRefinePredTy rd))
+
+def WfRefinePredsAt (R : Refines) (D : Defs) : Prop :=
+  ∀ (rId : Nat) (rd : RefineDecl) (defIdx : Nat) (d : DefEntry),
+    R[rId]? = some rd →
+    rd.predDefIdx = some defIdx →
+    D[defIdx]? = some d →
+    d.ty = expectedRefinePredTy rd
+
+theorem checkRefinesInDefs_sound {R : Refines} {D : Defs} (h : checkRefinesInDefs R D = true) :
+    WfRefinePredsAt R D := by
+  intro rId rd defIdx d hrd hp hd
+  have hlt : rId < R.length :=
+    Nat.lt_of_not_le (fun hge => by
+      have hn : R[rId]? = none := List.getElem?_eq_none hge
+      rw [hrd] at hn; cases hn)
+  have hall := List.all_eq_true.mp h rId (List.mem_range.mpr hlt)
+  simp [hrd, hp, hd] at hall
+  exact tyEq_sound hall
 
 def checkPolyBindersWf (kvars : Nat) : List PolyBinder → Bool
   | [] => true
@@ -1457,19 +1591,27 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
   | t_raise {tvars ΓK ΓR Γ e} :
       HasType Δ D ST tvars ΓK ΓR Γ e .top →
       HasType Δ D ST tvars ΓK ΓR Γ (.raise e) .bot
-  | t_refineCast {tvars ΓK ΓR Γ ty lbl val cond} :
-      SepTy ΓK ΓR ty = true →
-      freeFrom tvars ΓK.length ΓR.length ty = true →
-      HasType Δ D ST tvars ΓK ΓR Γ val ty →
-      HasType Δ D ST tvars ΓK ΓR (ty :: Γ) cond .bool →
-      HasType Δ D ST tvars ΓK ΓR Γ (.refineCast ty lbl val cond) ty
-  | t_refineCheck {tvars ΓK ΓR Γ ty lbl v cond} :
+  | t_refineCast {tvars ΓK ΓR Γ rId args valArgs unfolded lbl val cond} :
+      SepTy ΓK ΓR (.refine rId args valArgs unfolded) = true →
+      freeFrom tvars ΓK.length ΓR.length (.refine rId args valArgs unfolded) = true →
+      HasType Δ D ST tvars ΓK ΓR Γ val unfolded →
+      HasType Δ D ST tvars ΓK ΓR (unfolded :: Γ) cond .bool →
+      HasType Δ D ST tvars ΓK ΓR Γ (.refineCast (.refine rId args valArgs unfolded) lbl val cond)
+        (.refine rId args valArgs unfolded)
+  | t_refineCheck {tvars ΓK ΓR Γ rId args valArgs unfolded lbl v cond} :
       isVal v = true →
-      SepTy ΓK ΓR ty = true →
-      freeFrom tvars ΓK.length ΓR.length ty = true →
-      HasType Δ D ST tvars ΓK ΓR Γ v ty →
+      SepTy ΓK ΓR (.refine rId args valArgs unfolded) = true →
+      freeFrom tvars ΓK.length ΓR.length (.refine rId args valArgs unfolded) = true →
+      HasType Δ D ST tvars ΓK ΓR Γ v unfolded →
       HasType Δ D ST tvars ΓK ΓR Γ cond .bool →
-      HasType Δ D ST tvars ΓK ΓR Γ (.refineCheck ty lbl v cond) ty
+      HasType Δ D ST tvars ΓK ΓR Γ (.refineCheck (.refine rId args valArgs unfolded) lbl v cond)
+        (.refine rId args valArgs unfolded)
+  | t_refine_val {tvars ΓK ΓR Γ rId args valArgs unfolded v} :
+      isVal v = true →
+      SepTy ΓK ΓR (.refine rId args valArgs unfolded) = true →
+      freeFrom tvars ΓK.length ΓR.length (.refine rId args valArgs unfolded) = true →
+      HasType Δ D ST tvars ΓK ΓR Γ v unfolded →
+      HasType Δ D ST tvars ΓK ΓR Γ v (.refine rId args valArgs unfolded)
   | t_subsumption {tvars ΓK ΓR Γ e S T} :
       HasType Δ D ST tvars ΓK ΓR Γ e S →
       freeFrom tvars ΓK.length ΓR.length T = true →
@@ -1537,18 +1679,18 @@ inductive HasTypeBranches (Δ : Adts) (D : Defs) (ST : StoreTy) :
       HasTypeBranches Δ D ST tvars ΓK ΓR Γ adt tyArgs retTy ((vIdx, body) :: rest)
 end
 
-theorem validSelfCheck_sepSub {fuel : Nat} {ΓK ΓR : List (List ColKey)} {recTy selfTy : Ty}
+theorem validSelfCheckGen_sepSub {strict : Bool} {fuel : Nat} {ΓK ΓR : List (List ColKey)} {recTy selfTy : Ty}
     (hwfK : WfKeyCtx ΓK = true)
     (hrec : SepTy ΓK ΓR recTy = true)
     (hself : SepTy ΓK ΓR selfTy = true)
-    (hvself : validSelfCheck fuel recTy selfTy = true) :
+    (hvself : validSelfCheckGen strict fuel recTy selfTy = true) :
     ValidSelfSep ΓK ΓR recTy selfTy := by
-  simp [validSelfCheck] at hvself
+  simp [validSelfCheckGen] at hvself
   rcases hvself with hdir | hmu
-  · exact Or.inl (subCheck_sepSub hwfK hrec hself hdir)
+  · exact Or.inl (subCheckGen_sepSub hwfK hrec hself hdir)
   · have hmu_loop : ∀ {mus : List Ty},
         (∀ mb ∈ mus, SepTy ΓK ΓR (.mu mb) = true) →
-        scMuSelf (subCheck fuel) recTy selfTy mus = true →
+        scMuSelf (subCheckGen strict fuel) recTy selfTy mus = true →
         ∃ muBody, SepSub ΓK ΓR (.mu muBody) selfTy ∧
           SepSub ΓK ΓR recTy (substTy0 (.mu muBody) muBody) := by
       intro mus
@@ -1561,10 +1703,26 @@ theorem validSelfCheck_sepSub {fuel : Nat} {ΓK ΓR : List (List ColKey)} {recTy
         · have hmb_sep : SepTy ΓK ΓR (.mu mb) = true := hall mb List.mem_cons_self
           have hunf_sep : SepTy ΓK ΓR (substTy0 (.mu mb) mb) = true :=
             sepTy_substTy0 hwfK hmb_sep rfl hmb_sep
-          exact ⟨mb, subCheck_sepSub hwfK hmb_sep hself h1,
-            subCheck_sepSub hwfK hrec hunf_sep h2⟩
+          exact ⟨mb, subCheckGen_sepSub hwfK hmb_sep hself h1,
+            subCheckGen_sepSub hwfK hrec hunf_sep h2⟩
         · exact ihm (fun x hx => hall x (List.mem_cons_of_mem _ hx)) hrest
     exact Or.inr (hmu_loop (fun _ hmb => sepTy_extractMuBodies hself hmb) hmu)
+
+theorem validSelfCheck_sepSub {fuel : Nat} {ΓK ΓR : List (List ColKey)} {recTy selfTy : Ty}
+    (hwfK : WfKeyCtx ΓK = true)
+    (hrec : SepTy ΓK ΓR recTy = true)
+    (hself : SepTy ΓK ΓR selfTy = true)
+    (hvself : validSelfCheck fuel recTy selfTy = true) :
+    ValidSelfSep ΓK ΓR recTy selfTy :=
+  validSelfCheckGen_sepSub hwfK hrec hself hvself
+
+theorem strictValidSelfCheck_sepSub {fuel : Nat} {ΓK ΓR : List (List ColKey)} {recTy selfTy : Ty}
+    (hwfK : WfKeyCtx ΓK = true)
+    (hrec : SepTy ΓK ΓR recTy = true)
+    (hself : SepTy ΓK ΓR selfTy = true)
+    (hvself : strictValidSelfCheck fuel recTy selfTy = true) :
+    ValidSelfSep ΓK ΓR recTy selfTy :=
+  validSelfCheckGen_sepSub hwfK hrec hself hvself
 
 theorem t_getFieldDirect_open {Δ : Adts} {D : Defs} {ST : StoreTy}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
@@ -1775,6 +1933,9 @@ theorem freeFrom_renameAll :
     freeFromSchema_renameAll (s := s) h hT hK hR
   | .data _ vs, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
     freeFromVars_renameAll (v := vs) h hT hK hR
+  | .refine _ vs _ u, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+    simp [freeFrom, renameAll] at h ⊢
+    exact ⟨freeFromVars_renameAll (v := vs) h.1 hT hK hR, freeFrom_renameAll (t := u) h.2 hT hK hR⟩
   | .union a b, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
     simp [freeFrom, renameAll] at h ⊢
     exact ⟨freeFrom_renameAll h.1 hT hK hR, freeFrom_renameAll h.2 hT hK hR⟩
@@ -1983,6 +2144,9 @@ theorem freeFrom_substAll :
     freeFromSchema_substAll (s := s) h hT hK hR
   | .data _ vs, _, _, _, _, _, _, _, _, _, h, hT, hK, hR =>
     freeFromVars_substAll (v := vs) h hT hK hR
+  | .refine _ vs _ u, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
+    simp [freeFrom, substAll] at h ⊢
+    exact ⟨freeFromVars_substAll (v := vs) h.1 hT hK hR, freeFrom_substAll (t := u) h.2 hT hK hR⟩
   | .union a b, _, _, _, _, _, _, _, _, _, h, hT, hK, hR => by
     simp [freeFrom, substAll] at h ⊢
     exact ⟨freeFrom_substAll h.1 hT hK hR, freeFrom_substAll h.2 hT hK hR⟩
@@ -2715,6 +2879,7 @@ theorem hasType_freeFrom {Δ : Adts} {D : Defs} {ST : StoreTy} :
     (fun _ _ _ => rfl)
     (fun _ hft _ _ _ _ _ => hft)
     (fun _ _ hft _ _ _ _ _ => hft)
+    (fun _ _ hft _ _ _ => hft)
     (fun _ hft _ _ _ => hft)
     (fun _ => rfl)
     (fun _ _ ihe ihts hfΓ => by simp [freeFromList, ihe hfΓ, ihts hfΓ])
@@ -2841,8 +3006,9 @@ theorem hasType_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
   case t_sub => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_sub ih h1 h2
   case t_tryCatch => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tryCatch ih1 ih2
   case t_raise => intro _ _ _ _ _ _ ih; exact .t_raise ih
-  case t_refineCast => intro _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_refineCast h1 h2 ih1 ih2
-  case t_refineCheck => intro _ _ _ _ _ _ _ _ hv h1 h2 _ _ ih1 ih2; exact .t_refineCheck hv h1 h2 ih1 ih2
+  case t_refineCast => intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_refineCast h1 h2 ih1 ih2
+  case t_refineCheck => intro _ _ _ _ _ _ _ _ _ _ _ hv h1 h2 _ _ ih1 ih2; exact .t_refineCheck hv h1 h2 ih1 ih2
+  case t_refine_val => intro _ _ _ _ _ _ _ _ _ hv h1 h2 _ ih; exact .t_refine_val hv h1 h2 ih
   case t_subsumption => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_subsumption ih h1 h2
   case nil => intros; exact .nil
   case cons => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .cons ih1 ih2
@@ -2883,7 +3049,9 @@ theorem wfDefsAt_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
 
 def WfProgram (p : Program) : Prop :=
   WfAdts p.adts ∧
+  WfRefines p.adts p.refines ∧
   WfHooksAt p.adts p.defs ∧
+  WfRefinePredsAt p.refines p.defs ∧
   WfDefs p.adts p.defs ∧
   freeFrom 0 0 0 p.mainTy = true ∧
   WfTy p.adts 0 [] [] p.mainTy = true ∧

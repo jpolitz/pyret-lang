@@ -2732,6 +2732,9 @@ function createCodegenContext(
           return '$NOTHING';
         }
         case 'refine-cast': {
+          if (e.cond.tag === 'lit' && e.cond.lit.tag === 'bool' && e.cond.lit.val === true) {
+            return lowerInto(e.val, env, buf, inTailPos);
+          }
           const curFlats = env.map((x) => x.flatArity);
           const aliasFlat = inferExprFlatLamArity(e.val, curFlats, knownFlatGvars);
           const valAtom = lowerInto(e.val, env, buf, false);

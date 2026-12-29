@@ -104,6 +104,7 @@ import {
   tyRawArray,
   tyRecord,
   tyRef,
+  tyRefine,
   tyRow,
   tySingStr,
   tyStr,
@@ -121,6 +122,8 @@ import {
   isSubtype,
   lookupRecordField,
   lookupSchemaEntry,
+  substRefineDeclValParams,
+  substTyList,
   unfoldMu,
   validSelfCheck,
 } from './types';
@@ -217,18 +220,18 @@ export function formatTypeMismatchMsg(st: InferContext, expTy: Ty, gotTy0: Ty, s
   const uAliases = buildFormatUnionAliasesForTypes(st, 
     scopeForAliases ? scopeForAliases.types : st.activeFormatTypesMap
   );
-  const expSingle = formatSurfaceTy(expTy, st.adts, { unionAliases: uAliases });
-  const gotSingle = formatSurfaceTy(gotTy, st.adts, { unionAliases: uAliases });
+  const expSingle = formatSurfaceTy(expTy, st.adts, { unionAliases: uAliases, refines: st.refines });
+  const gotSingle = formatSurfaceTy(gotTy, st.adts, { unionAliases: uAliases, refines: st.refines });
   const detail = describeStructuralMismatch(st, expTy, gotTy);
   if (expSingle.length + gotSingle.length <= 68 && !expSingle.includes('\n') && !gotSingle.includes('\n')) {
     return `Type mismatch${ctxSuffix}: expected ${expSingle}, got ${gotSingle}${detail ? ' ' + detail : ''}`;
   }
   const expMulti = indentLinesAfterFirst(
-    formatSurfaceTy(expTy, st.adts, { multiline: true, maxWidth: 64, unionAliases: uAliases }),
+    formatSurfaceTy(expTy, st.adts, { multiline: true, maxWidth: 64, unionAliases: uAliases, refines: st.refines }),
     12
   );
   const gotMulti = indentLinesAfterFirst(
-    formatSurfaceTy(gotTy, st.adts, { multiline: true, maxWidth: 64, unionAliases: uAliases }),
+    formatSurfaceTy(gotTy, st.adts, { multiline: true, maxWidth: 64, unionAliases: uAliases, refines: st.refines }),
     12
   );
   const detailLine = detail ? `\n      note: ${detail.replace(/^\(|\)$/g, '')}` : '';
@@ -749,8 +752,31 @@ export function zonkTy(t: ITy, stacks: ZonkStacks, st?: InferContext): Ty {
         d.adtId,
         d.args.map((a) => ({ variance: a.variance, ty: zonkTy(a.ty, stacks, st) }))
       );
-    case 'refine':
-      return zonkTy(d.unfolded, stacks, st);
+    case 'refine': {
+      const cArgs = d.args.map((a) => ({ variance: a.variance, ty: zonkTy(a.ty, stacks, st) }));
+      const cValArgs: import('./ir').ValIndex[] = d.valArgs.map((va): import('./ir').ValIndex => {
+        if (va.kind === 'global') {
+          return { kind: 'global', defIdx: va.defIdx, derefTopRef: va.derefTopRef };
+        }
+        if (va.kind === 'param') {
+          return { kind: 'param', arrowDepth: va.arrowDepth, paramIdx: va.paramIdx };
+        }
+        const idx = stacks.valSyms !== undefined ? stacks.valSyms.indexOf(va.symId) : -1;
+        return idx >= 0 ? { kind: 'local', idx } : { kind: 'unres' };
+      });
+      const rDecl = stacks.coreRefines?.[d.refineId] ?? st?.refines[d.refineId]?.coreDecl;
+      const cUnfolded =
+        rDecl !== undefined
+          ? substRefineDeclValParams(
+              cValArgs,
+              substTyList(
+                cArgs.map((a) => a.ty),
+                rDecl.baseTy
+              )
+            )
+          : zonkTy(d.unfolded, stacks, st);
+      return tyRefine(d.refineId, cArgs, cValArgs, cUnfolded);
+    }
     case 'union':
       return tyUnion(zonkTy(d.left, stacks, st), zonkTy(d.right, stacks, st));
   }
@@ -765,6 +791,7 @@ export function makeAllSkolemsZonkStacks(st: InferContext): ZonkStacks {
     row: allIds,
     keyAvoids: allIds.map(() => []),
     rowAvoids: allIds.map(() => []),
+    valSyms: allIds,
   };
 }
 
@@ -2417,6 +2444,11 @@ export function closedTyContainsUnion(t: Ty): boolean {
       return true;
     case 'data':
       return t.args.some((a) => (a.variance === 'cov' || a.variance === 'bivar') && closedTyContainsUnion(a.ty));
+    case 'refine':
+      return (
+        t.args.some((a) => (a.variance === 'cov' || a.variance === 'bivar') && closedTyContainsUnion(a.ty)) ||
+        closedTyContainsUnion(t.unfolded)
+      );
     case 'tuple':
       return t.elems.some(closedTyContainsUnion);
     case 'record':
@@ -2472,6 +2504,11 @@ export function ityMentionsImuParam(t0: ITy, targetParamId: number, seen = new S
       );
     case 'data':
       return t.args.some((a) => ityMentionsImuParam(a.ty, targetParamId, seen));
+    case 'refine':
+      return (
+        t.args.some((a) => ityMentionsImuParam(a.ty, targetParamId, seen)) ||
+        ityMentionsImuParam(t.unfolded, targetParamId, seen)
+      );
     case 'union':
       return ityMentionsImuParam(t.left, targetParamId, seen) || ityMentionsImuParam(t.right, targetParamId, seen);
     default:

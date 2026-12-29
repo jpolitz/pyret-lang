@@ -276,7 +276,10 @@ function collectPathHintsInModule(
       }
       case 'letrec': {
         const k = e.sigs.length;
-        const recSymIds: (number | undefined)[] = new Array(k).fill(undefined);
+        const recSymIds: (number | undefined)[] =
+          hint?.kind === 'letrec-bind' && hint.fnSymIds && hint.fnSymIds.length === k
+            ? [...hint.fnSymIds]
+            : new Array(k).fill(undefined);
         if (hint?.kind === 'letrec-bind' && hint.paramLists.length === k) {
           const paramLists: WireParamHintTriple[][] = [];
           for (let bi = 0; bi < e.bodies.length; bi++) {
@@ -315,7 +318,10 @@ function collectPathHintsInModule(
       }
       case 'rec-lam': {
         const k = e.sigs.length;
-        const recSymIds: (number | undefined)[] = new Array(k).fill(undefined);
+        const recSymIds: (number | undefined)[] =
+          hint?.kind === 'letrec-bind' && hint.fnSymIds && hint.fnSymIds.length === k
+            ? [...hint.fnSymIds]
+            : new Array(k).fill(undefined);
         for (let bi = 0; bi < e.bodies.length; bi++) {
           const m = e.sigs[bi]?.params.length ?? 0;
           walkExpr(e.bodies[bi], [...path, bi], [...new Array(m).fill(undefined), ...recSymIds, ...symIds]);

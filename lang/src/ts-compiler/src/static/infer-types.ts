@@ -205,6 +205,7 @@ export interface RefineMeta {
   readonly baseTy: ITy;
   readonly hasPredicate: boolean;
   predDefIdx: number;
+  coreDecl?: import('./ir').RefineDecl;
 }
 
 export interface RecordedAsCast {
@@ -310,6 +311,7 @@ export type CoreExprVcHint =
   | {
       readonly kind: 'letrec-bind';
       readonly fnNames: readonly (string | null)[];
+      readonly fnSymIds?: readonly (number | undefined)[];
       readonly paramLists: readonly {
         readonly innerStacks: ZonkStacks;
         readonly params: readonly { readonly name: string | null; readonly symId?: number; readonly ty: ITy }[];
@@ -432,7 +434,9 @@ export function unfoldRefineAll(t: ITy): ITy {
 
 export function sameValIndex(a: IValIndex, b: IValIndex): boolean {
   if (a.kind !== b.kind) return false;
-  if (a.kind === 'global' && b.kind === 'global') return a.defIdx === b.defIdx;
+  if (a.kind === 'global' && b.kind === 'global') {
+    return a.defIdx === b.defIdx && a.derefTopRef === b.derefTopRef;
+  }
   if (a.kind === 'local' && b.kind === 'local') return a.symId === b.symId;
   if (a.kind === 'param' && b.kind === 'param') {
     return a.arrowDepth === b.arrowDepth && a.paramIdx === b.paramIdx;
@@ -693,6 +697,8 @@ export function substArrowParamsInITy(
             const repl = va.paramIdx >= 0 && va.paramIdx < actuals.length ? actuals[va.paramIdx] : null;
             if (repl === null || repl === undefined) {
               dropRefine = true;
+            } else if (repl.kind === 'param' && targetDepth > 0) {
+              nextValArgs.push({ ...repl, arrowDepth: repl.arrowDepth + targetDepth });
             } else {
               nextValArgs.push(repl);
             }
@@ -1190,6 +1196,23 @@ export function tyToITy(t: Ty): ITy {
     case 'ref': return ityRef(tyToITy(t.ty));
     case 'raw-array': return ityRawArray(tyToITy(t.ty));
     case 'data': return ityData(t.adtId, t.args.map((a) => ({ variance: a.variance, ty: tyToITy(a.ty) })));
+    case 'refine': {
+      const valArgs: IValIndex[] = t.valArgs.map((va): IValIndex => {
+        if (va.kind === 'global') {
+          return { kind: 'global', defIdx: va.defIdx, derefTopRef: va.derefTopRef, label: `$g${va.defIdx}` };
+        }
+        if (va.kind === 'param') {
+          return { kind: 'param', arrowDepth: va.arrowDepth, paramIdx: va.paramIdx, label: `$p${va.paramIdx}` };
+        }
+        return { kind: 'local', symId: -1, level: 0, label: '_' };
+      });
+      return ityRefine(
+        t.refineId,
+        t.args.map((a) => ({ variance: a.variance, ty: tyToITy(a.ty) })),
+        valArgs,
+        tyToITy(t.unfolded)
+      );
+    }
     case 'union': return ityUnion(tyToITy(t.left), tyToITy(t.right));
   }
 }
@@ -2420,6 +2443,7 @@ export function collectUVarVariance(
 
 export interface IFixSig {
   readonly name?: string;
+  readonly symId?: number;
   readonly binders: readonly IPolyBinder[];
   readonly params: readonly ITy[];
   readonly paramBinders?: readonly ParamBinderHint[];
@@ -2506,7 +2530,7 @@ export type IExpr =
   | { readonly tag: 'iis_variant'; readonly adtId: number; readonly varIdx: number; readonly expr: IExpr; readonly loc?: Loc }
   | { readonly tag: 'ias_tag'; readonly groundTag: GroundTag; readonly scrut: IExpr; readonly elseBranch: IExpr; readonly loc?: Loc }
   | { readonly tag: 'iletrec'; readonly sigs: readonly IFixSig[]; readonly bodies: readonly IExpr[]; readonly body: IExpr; readonly loc?: Loc }
-  | { readonly tag: 'iapp'; readonly fn: IExpr; readonly fnParamTys: readonly ITy[]; readonly fnRetTy: ITy; readonly args: readonly IExpr[]; readonly loc?: Loc }
+  | { readonly tag: 'iapp'; readonly fn: IExpr; readonly fnParamTys: readonly ITy[]; readonly fnRetTy: ITy; readonly rawFnTy?: ITy; readonly args: readonly IExpr[]; readonly loc?: Loc }
   | { readonly tag: 'iprim'; readonly prim: PrimName; readonly paramTys: readonly Ty[]; readonly retTy: Ty; readonly args: readonly IExpr[]; readonly loc?: Loc }
   | { readonly tag: 'ieq_step'; readonly eqStepAdtId: number; readonly eqResAdtId: number; readonly eqModeAdtId: number; readonly args: readonly IExpr[]; readonly loc?: Loc }
   | { readonly tag: 'ilet'; readonly ty: ITy; readonly val: IExpr; readonly body: IExpr; readonly loc?: Loc; readonly binderMeta?: LetBinderHint }
@@ -2855,12 +2879,14 @@ export type LegacyCompatIr = CoreModuleDAG & {
 
 export interface InferResultMeta {
   readonly dag: CoreModuleDAG;
+  readonly unelidedDag?: CoreModuleDAG;
   readonly session: StaticModuleSession;
   readonly program: LegacyCompatIr;
   readonly hasCheckLog: boolean;
   readonly queriedTy?: Ty;
   readonly queriedTypeDef?: string;
   readonly allAdts?: readonly AdtDecl[];
+  readonly allRefines?: readonly { readonly name: string; readonly isInlinePred?: boolean }[];
   readonly unionAliases?: readonly SurfaceUnionAlias[];
   readonly replNextScope?: ReplScopeState;
   readonly replTurnExports?: any;
@@ -2887,6 +2913,8 @@ export interface ZonkStacks {
   readonly row: readonly number[];
   readonly keyAvoids: readonly (readonly ColKey[])[];
   readonly rowAvoids: readonly (readonly ColKey[])[];
+  readonly valSyms?: readonly (number | undefined)[];
+  readonly coreRefines?: readonly import('./ir').RefineDecl[];
 }
 
 export const EMPTY_ZONK_STACKS: ZonkStacks = {
@@ -2906,9 +2934,8 @@ export function pushKeyToStacks(paramId: number, cAvoidOuter: readonly ColKey[],
   const shiftedExistingKeyAvoids = s.keyAvoids.map((av) => av.map((k) => shiftKey(1, k)));
   const shiftedExistingRowAvoids = s.rowAvoids.map((av) => av.map((k) => shiftKey(1, k)));
   return {
-    ty: s.ty,
+    ...s,
     key: [paramId, ...s.key],
-    row: s.row,
     keyAvoids: [shiftedNewAvoid, ...shiftedExistingKeyAvoids],
     rowAvoids: shiftedExistingRowAvoids,
   };
@@ -3257,6 +3284,8 @@ export function isNonMethFieldTy(t: Ty): boolean {
     case 'forall-key':
     case 'forall-row':
       return false;
+    case 'refine':
+      return isNonMethFieldTy(t.unfolded);
     case 'union':
       return isNonMethFieldTy(t.left) && isNonMethFieldTy(t.right);
     default:

@@ -487,7 +487,7 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
                   replModules,
                 },
               });
-              verifyDagWithSessionAndLean(session, qMeta.dag, effOpts.skipLeanCheck);
+              verifyDagWithSessionAndLean(session, qMeta.unelidedDag ?? qMeta.dag, effOpts.skipLeanCheck);
               session.truncate(prevSessionLen);
               const qAdts = qMeta.allAdts ?? [];
               let queryKind: 'value' | 'type' = 'value';
@@ -503,12 +503,14 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
                   multiline: false,
                   botAsWildcard: true,
                   unionAliases: qMeta.unionAliases,
+                  refines: qMeta.allRefines,
                 });
                 multilineFormatted = formatSurfaceTy(ty, qAdts, {
                   multiline: true,
                   maxWidth: 76,
                   botAsWildcard: true,
                   unionAliases: qMeta.unionAliases,
+                  refines: qMeta.allRefines,
                 });
               }
               endStates.set(chunk.id, {
@@ -633,7 +635,7 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
           } else {
             meta = elaborateSourceWithMeta(chunk.source, inferTurnOpts);
           }
-          verifyDagWithSessionAndLean(session, meta.dag, effOpts.skipLeanCheck);
+          verifyDagWithSessionAndLean(session, meta.unelidedDag ?? meta.dag, effOpts.skipLeanCheck);
         } catch (err: any) {
           session.truncate(prevSessionLen);
           halted = true;

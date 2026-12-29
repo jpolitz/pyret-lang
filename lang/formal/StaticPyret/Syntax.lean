@@ -44,6 +44,16 @@ structure AdtDecl where
 
 abbrev Adts := List AdtDecl
 
+structure RefineDecl where
+  name        : PString
+  variances   : List Variance
+  valParamTys : List Ty
+  baseTy      : Ty
+  predDefIdx  : Option Nat := none
+  deriving Repr, BEq, Inhabited
+
+abbrev Refines := List RefineDecl
+
 inductive GroundTag where
   | num
   | str
@@ -186,10 +196,6 @@ def isValRows : List (List Expr) → Bool
   | r :: rs => isValList r && isValRows rs
 end
 
-def distinctStrings : List PString → Bool
-  | [] => true
-  | s :: ss => !(ss.contains s) && distinctStrings ss
-
 def lookupFieldExpr : List (PString × Expr) → PString → Option Expr
   | [], _ => none
   | (k', v) :: rest, k => if k' == k then some v else lookupFieldExpr rest k
@@ -264,10 +270,11 @@ inductive StoreCell where
 abbrev Store := List StoreCell
 
 structure Program where
-  adts   : Adts
-  defs   : Defs
-  main   : Expr
-  mainTy : Ty
+  adts    : Adts
+  refines : Refines := []
+  defs    : Defs
+  main    : Expr
+  mainTy  : Ty
   deriving Repr, BEq, Inhabited
 
 inductive TopDecl where
@@ -276,12 +283,14 @@ inductive TopDecl where
   deriving Repr, BEq, Inhabited
 
 structure ModuleUnit where
-  name     : PString
-  baseAdts : Nat
-  baseDefs : Nat
-  adts     : Adts
-  decls    : List TopDecl
-  main     : Option (Expr × Ty)
+  name        : PString
+  baseAdts    : Nat
+  baseRefines : Nat := 0
+  baseDefs    : Nat
+  adts        : Adts
+  refines     : Refines := []
+  decls       : List TopDecl
+  main        : Option (Expr × Ty)
   deriving Repr, BEq, Inhabited
 
 end StaticPyret

@@ -57,6 +57,7 @@ import {
   iklit,
   ityArrow,
   ityBool,
+  ityContainsParamValIndex,
   ityContainsRefine,
   ityData,
   ityMeth,
@@ -76,6 +77,7 @@ import {
   normalizeISchema,
   pushBindersToZonkStacks,
   stripEscapingLocalValIndices,
+  substArrowParamsInITy,
   substSkolemsAll,
   tyToITy,
   unfoldRefineAll,
@@ -113,6 +115,7 @@ import {
   tyRawArray,
   tyRecord,
   tyRef,
+  tyRefine,
   tyRow,
   tySingStr,
   tyTable,
@@ -310,6 +313,14 @@ function resolveValArgToIndex(
     if (bEntry !== undefined) {
       const elab = elaborateBuiltinValueInContext(st, bEntry, valAst.l);
       constrainSub(st, elab.ty, expectedTy, valAst.l);
+      if (elab.iexpr.tag === 'igvar' && elab.iexpr.capturedArity === 0) {
+        return {
+          kind: 'global',
+          defIdx: elab.iexpr.idx,
+          derefTopRef: false,
+          label: nm,
+        };
+      }
       const slotIdx = addValSlot(st, `$refine_bval_${nm}_${st.pendingDefs.length}`, elab.ty, elab.iexpr, valAst.l);
       return {
         kind: 'global',
@@ -426,7 +437,10 @@ function instantiateRefineType(
   const valArgs: IValIndex[] = [];
   if (explicitValAsts !== undefined) {
     for (let j = 0; j < explicitValAsts.length; j++) {
-      const expVpTy = tyMap.size > 0 ? substSkolemsAll(substMaps, rm.valParams[j].ty) : rm.valParams[j].ty;
+      let expVpTy = tyMap.size > 0 ? substSkolemsAll(substMaps, rm.valParams[j].ty) : rm.valParams[j].ty;
+      if (valArgs.length > 0 && ityContainsParamValIndex(expVpTy, 0)) {
+        expVpTy = substArrowParamsInITy(expVpTy, valArgs, 0);
+      }
       valArgs.push(resolveValArgToIndex(st, explicitValAsts[j], ctxForPred, scope, level, expVpTy));
     }
   }
@@ -784,11 +798,100 @@ function internInlinePredAnn(
     );
   }
 
-  const baseKey = serializeCanonITyKey(base, skolemPos, uvarPos);
+  const capturedSymToIdx = new Map<number, number>();
+  const capturedValArgs: IValIndex[] = [];
+  const capturedRawValParams: { readonly name: string; readonly symId: number; readonly ty: ITy }[] = [];
+  const collectFreeLocalVals = (t0: ITy, seenMu = new Set<number>()): void => {
+    const d = deref(t0);
+    switch (d.tag) {
+      case 'refine':
+        for (const a of d.args) collectFreeLocalVals(a.ty, seenMu);
+        for (const va of d.valArgs) {
+          if (va.kind === 'local' && !capturedSymToIdx.has(va.symId)) {
+            const entry = ctxForPred.find((ce) => ce.symId === va.symId);
+            if (entry === undefined) continue;
+            collectFreeLocalVals(entry.scheme.bodyTy, seenMu);
+            if (!capturedSymToIdx.has(va.symId)) {
+              const idx = capturedValArgs.length;
+              capturedSymToIdx.set(va.symId, idx);
+              capturedValArgs.push(va);
+              capturedRawValParams.push({
+                name: va.label,
+                symId: va.symId,
+                ty: entry.scheme.bodyTy,
+              });
+            }
+          }
+        }
+        collectFreeLocalVals(d.unfolded, seenMu);
+        return;
+      case 'arrow':
+        for (const p of d.params) collectFreeLocalVals(p, seenMu);
+        collectFreeLocalVals(d.ret, seenMu);
+        return;
+      case 'meth':
+        collectFreeLocalVals(d.selfTy, seenMu);
+        collectFreeLocalVals(d.fnTy, seenMu);
+        return;
+      case 'forall_skolem':
+      case 'forall_db':
+      case 'forall_key_skolem':
+      case 'forall_key_db':
+      case 'forall_row_skolem':
+      case 'forall_row_db':
+      case 'mu_db':
+        collectFreeLocalVals(d.body, seenMu);
+        return;
+      case 'imu_obj':
+        if (seenMu.has(d.paramId)) return;
+        seenMu.add(d.paramId);
+        for (const f of d.fields) collectFreeLocalVals(f.ty, seenMu);
+        return;
+      case 'tuple':
+        for (const e of d.elems) collectFreeLocalVals(e, seenMu);
+        return;
+      case 'record':
+        for (const f of d.fields) collectFreeLocalVals(f.ty, seenMu);
+        return;
+      case 'open_rec':
+      case 'table':
+      case 'row': {
+        const s = normalizeISchema(d.schema);
+        for (const e of s.entries) collectFreeLocalVals(e.ty, seenMu);
+        if (s.tail.tag === 'slush') collectFreeLocalVals(s.tail.ty, seenMu);
+        return;
+      }
+      case 'ref':
+      case 'raw_array':
+        collectFreeLocalVals(d.ty, seenMu);
+        return;
+      case 'data':
+        for (const a of d.args) collectFreeLocalVals(a.ty, seenMu);
+        return;
+      case 'union':
+        collectFreeLocalVals(d.left, seenMu);
+        collectFreeLocalVals(d.right, seenMu);
+        return;
+      default:
+        return;
+    }
+  };
+  collectFreeLocalVals(base);
+  for (const cvp of capturedRawValParams) {
+    collectFreePoly(cvp.ty);
+  }
+
+  const baseKey =
+    capturedSymToIdx.size === 0
+      ? serializeCanonITyKey(base, skolemPos, uvarPos)
+      : `${serializeCanonITyKey(base, skolemPos, uvarPos)}|cap(${capturedValArgs
+          .map((v) => (v.kind === 'local' ? v.symId : ''))
+          .join(',')})`;
   const inlineKey = `${baseKey}|%(${predKey})`;
+  const allCallValArgs: IValIndex[] = [...capturedValArgs, ...(localValArg ? [localValArg] : [])];
   const existingRid = st.inlinePredRefineMap.get(inlineKey);
   if (existingRid !== undefined) {
-    return makeRefineITy(st, existingRid, extractedArgs, localValArg ? [localValArg] : []);
+    return makeRefineITy(st, existingRid, extractedArgs, allCallValArgs);
   }
 
   const canonParamIds = extractedArgs.map(() => freshSkolemId(st));
@@ -802,52 +905,87 @@ function internInlinePredAnn(
     id,
     name: extractedNames[i],
   }));
-  const canonBaseTy = extractedArgs.length > 0 ? replaceWithCanonSkolems(base, canonSkolems) : base;
-  const valParams: RefineValParam[] = localValArg
-    ? [{ name: predLabel, ty: ityArrow([canonBaseTy], ityBool) }]
-    : [];
+  const rawCanonBaseTy = extractedArgs.length > 0 ? replaceWithCanonSkolems(base, canonSkolems) : base;
+  const rawCapturedVpTys = capturedRawValParams.map((cvp) =>
+    extractedArgs.length > 0 ? replaceWithCanonSkolems(cvp.ty, canonSkolems) : cvp.ty
+  );
+  const rawLocalFnParamTy: ITy | undefined = localValArg ? ityArrow([rawCanonBaseTy], ityBool) : undefined;
+  const absCanonBaseTy =
+    capturedSymToIdx.size > 0
+      ? abstractLocalSymsToArrowParams(rawCanonBaseTy, capturedSymToIdx, 0)
+      : rawCanonBaseTy;
+  const valParams: RefineValParam[] = [
+    ...capturedRawValParams.map((cvp, idx) => ({
+      name: cvp.name,
+      ty:
+        capturedSymToIdx.size > 0
+          ? abstractLocalSymsToArrowParams(rawCapturedVpTys[idx], capturedSymToIdx, 0)
+          : rawCapturedVpTys[idx],
+    })),
+    ...(rawLocalFnParamTy !== undefined
+      ? [
+          {
+            name: predLabel,
+            ty:
+              capturedSymToIdx.size > 0
+                ? abstractLocalSymsToArrowParams(rawLocalFnParamTy, capturedSymToIdx, 0)
+                : rawLocalFnParamTy,
+          },
+        ]
+      : []),
+  ];
   const variances = computeRefineVariances(
     canonBinders,
-    canonBaseTy,
+    absCanonBaseTy,
     valParams.map((vp) => vp.ty)
   );
 
-  const predFnParamTys: ITy[] = localValArg ? [valParams[0].ty, canonBaseTy] : [canonBaseTy];
-  const predArrowTy = ityArrow(predFnParamTys, ityBool);
+  const rawPredFnParamTys: ITy[] = [
+    ...rawCapturedVpTys,
+    ...(rawLocalFnParamTy !== undefined ? [rawLocalFnParamTy] : []),
+    rawCanonBaseTy,
+  ];
+  const predParamBinders: { readonly name: string | null; readonly symId?: number }[] = [
+    ...capturedRawValParams.map((cvp) => ({ name: cvp.name, symId: cvp.symId })),
+    ...(rawLocalFnParamTy !== undefined ? [{ name: predLabel }] : []),
+    { name: null },
+  ];
+  const predArrowTy = ityArrow([...valParams.map((vp) => vp.ty), absCanonBaseTy], ityBool);
+  const valBvarIdx = valParams.length;
   let predBodyIr: IExpr;
   if (localValArg !== undefined) {
-    const fnParamTy = valParams[0].ty;
+    const fnBvarIdx = capturedRawValParams.length;
     predBodyIr = {
       tag: 'iapp',
-      fn: { tag: 'ibvar', idx: 0, ty: fnParamTy, loc },
-      fnParamTys: [canonBaseTy],
+      fn: { tag: 'ibvar', idx: fnBvarIdx, ty: rawLocalFnParamTy!, loc },
+      fnParamTys: [rawCanonBaseTy],
       fnRetTy: ityBool,
-      args: [{ tag: 'ibvar', idx: 1, ty: canonBaseTy, loc }],
+      args: [{ tag: 'ibvar', idx: valBvarIdx, ty: rawCanonBaseTy, loc }],
       loc,
     };
   } else if (globalPredRef !== undefined) {
     const { iexpr: gIr, ty: gTy } = inferGlobalRefExpr(st, globalPredRef, level + 1, loc);
-    const expectedPredFnTy = ityArrow([canonBaseTy], ityBool);
+    const expectedPredFnTy = ityArrow([rawCanonBaseTy], ityBool);
     constrainSub(st, gTy, expectedPredFnTy, loc);
     predBodyIr = {
       tag: 'iapp',
       fn: { tag: 'iascribe', expr: gIr, targetTy: expectedPredFnTy, loc },
-      fnParamTys: [canonBaseTy],
+      fnParamTys: [rawCanonBaseTy],
       fnRetTy: ityBool,
-      args: [{ tag: 'ibvar', idx: 0, ty: canonBaseTy, loc }],
+      args: [{ tag: 'ibvar', idx: valBvarIdx, ty: rawCanonBaseTy, loc }],
       loc,
     };
   } else {
     const bEntry = lookupBuiltin(builtinPredName!, st.contextName)!;
     const elab = elaborateBuiltinValueInContext(st, bEntry, loc);
-    const expectedPredFnTy = ityArrow([canonBaseTy], ityBool);
+    const expectedPredFnTy = ityArrow([rawCanonBaseTy], ityBool);
     constrainSub(st, elab.ty, expectedPredFnTy, loc);
     predBodyIr = {
       tag: 'iapp',
       fn: { tag: 'iascribe', expr: elab.iexpr, targetTy: expectedPredFnTy, loc },
-      fnParamTys: [canonBaseTy],
+      fnParamTys: [rawCanonBaseTy],
       fnRetTy: ityBool,
-      args: [{ tag: 'ibvar', idx: 0, ty: canonBaseTy, loc }],
+      args: [{ tag: 'ibvar', idx: valBvarIdx, ty: rawCanonBaseTy, loc }],
       loc,
     };
   }
@@ -857,7 +995,14 @@ function internInlinePredAnn(
     slotKind: 'def',
     name: `$inline_pred_${predDefIdx}`,
     binders: canonBinders,
-    kind: { tag: 'fun', paramTys: predFnParamTys, retTy: ityBool, body: predBodyIr, bodyLoc: loc },
+    kind: {
+      tag: 'fun',
+      paramTys: rawPredFnParamTys,
+      paramBinders: predParamBinders,
+      retTy: ityBool,
+      body: predBodyIr,
+      bodyLoc: loc,
+    },
     scheme: { binders: canonBinders, bodyTy: predArrowTy },
     loc,
   });
@@ -871,13 +1016,13 @@ function internInlinePredAnn(
     binders: canonBinders,
     variances,
     valParams,
-    baseTy: canonBaseTy,
+    baseTy: absCanonBaseTy,
     hasPredicate: true,
     predDefIdx,
   };
   st.refines.push(rMeta);
   st.inlinePredRefineMap.set(inlineKey, refineId);
-  return makeRefineITy(st, refineId, extractedArgs, localValArg ? [localValArg] : []);
+  return makeRefineITy(st, refineId, extractedArgs, allCallValArgs);
 }
 
 export function instantiateTypeAlias(st: InferContext, 
@@ -1454,7 +1599,19 @@ export function buildCallableParams(st: InferContext,
   const frameNames = new Map<string, boolean>();
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    const exp = expectedParamTys && i < expectedParamTys.length ? expectedParamTys[i] : undefined;
+    const rawExp = expectedParamTys && i < expectedParamTys.length ? expectedParamTys[i] : undefined;
+    const exp =
+      rawExp !== undefined && i > 0 && ityContainsParamValIndex(rawExp, 0)
+        ? substArrowParamsInITy(
+            rawExp,
+            baseParamEntries.map((pe) =>
+              pe.symId !== undefined
+                ? { kind: 'local', symId: pe.symId, level: pe.bindLevel ?? level, label: pe.name ?? '_' }
+                : null
+            ),
+            0
+          )
+        : rawExp;
     let pTy = resolvePatternType(st, arg, scope, level, [...baseParamEntries, ...outerCtx], exp, true);
     if (
       exp === undefined &&
@@ -1515,6 +1672,20 @@ export function buildCallableParams(st: InferContext,
     }
   }
   return { paramTys, baseParamEntries, destructOps };
+}
+
+export function openExpectedArrowRet(
+  expRet: ITy,
+  baseParamEntries: readonly LocalEntry[],
+  level: number
+): ITy {
+  if (!ityContainsParamValIndex(expRet, 0)) return expRet;
+  const actuals: (IValIndex | null)[] = baseParamEntries.map((pe) =>
+    pe.symId !== undefined
+      ? { kind: 'local', symId: pe.symId, level: pe.bindLevel ?? level, label: pe.name ?? '_' }
+      : null
+  );
+  return substArrowParamsInITy(expRet, actuals, 0);
 }
 
 export function buildCallableArrowITy(
@@ -1863,7 +2034,19 @@ export function buildMethodExprAndTy(
       );
     }
   }
-  const fnTy = wrapPolyBindersITy(binders, ityArrow(paramTys, retTy));
+  const arrowPart = paramBinders
+    ? buildCallableArrowITy(
+        paramBinders.map((pb, idx) => ({
+          name: pb.name,
+          scheme: { binders: [], bodyTy: paramTys[idx] },
+          symId: pb.symId,
+          shadowedInFrame: false,
+        })),
+        paramTys,
+        retTy
+      )
+    : ityArrow(paramTys, retTy);
+  const fnTy = wrapPolyBindersITy(binders, arrowPart);
   const fnBody = wrapIPolyLams(
     binders,
     {
@@ -2127,6 +2310,16 @@ export function elaborateSDataGroup(st: InferContext,
             variance: groupIds.has(t.adtId) ? st.adts[t.adtId].variances[idx] : a.variance,
             ty: refreshGroupVariancesInTy(a.ty),
           }))
+        );
+      case 'refine':
+        return tyRefine(
+          t.refineId,
+          t.args.map((a) => ({
+            variance: a.variance,
+            ty: refreshGroupVariancesInTy(a.ty),
+          })),
+          t.valArgs,
+          refreshGroupVariancesInTy(t.unfolded)
         );
     }
   };

@@ -15,6 +15,7 @@ import {
   buildCallableArrowITy,
   buildCallableParams,
   buildMethodExprAndTy,
+  openExpectedArrowRet,
   planDestructuringFromSlot,
   resolveAnn,
   resolvePatternType,
@@ -1058,6 +1059,7 @@ function inferDependentTelescopeCall(
     fn: finalFnIr,
     fnParamTys: instParamTys,
     fnRetTy: callRetTy,
+    rawFnTy: dFn,
     args: finalArgIrs,
     loc,
   };
@@ -1529,8 +1531,22 @@ function buildRefineCheckIExpr(
   castRecordMeta?: { readonly castRecordIdx: number; readonly stepCountForCast: number }
 ): IExpr {
   const rm = st.refines[rTy.refineId];
-  if (!rm || !rm.hasPredicate || rm.predDefIdx < 0) {
+  if (!rm) {
     return valIr;
+  }
+  if (!rm.hasPredicate || rm.predDefIdx < 0) {
+    const baseITy = rTy.unfolded;
+    const valAscribed: IExpr = { tag: 'iascribe', expr: valIr, targetTy: baseITy, loc };
+    const displayName = formatITyForUser(st, rTy);
+    return {
+      tag: 'irefine_cast',
+      baseTy: baseITy,
+      targetTy: rTy,
+      label: displayName,
+      val: valAscribed,
+      cond: { tag: 'ilit', lit: { tag: 'bool', val: true }, ty: tyBool, loc },
+      loc,
+    };
   }
   const predSlot = st.pendingDefs[rm.predDefIdx];
   const predRef: GlobalValRef = { kind: 'def', defIdx: rm.predDefIdx, scheme: predSlot.scheme };
@@ -5853,8 +5869,10 @@ function inferExprCore(
       expr.body
     );
     const baseCtx = [...baseParamEntries, ...ctx];
+    const openedExpRet =
+      expRet !== undefined ? openExpectedArrowRet(expRet, baseParamEntries, level) : undefined;
     const declaredRet = A.isABlank(expr.ann)
-      ? (expRet ?? freshUVar(st, level))
+      ? (openedExpRet ?? freshUVar(st, level))
       : resolveAnn(st, expr.ann, nextScope, level, baseCtx, false, true);
     const { iexpr: bodyIr, ty: bodyTy } = applyDestructOps(baseCtx, destructOps, (innerCtx) =>
       inferExpr(st, expr.body, innerCtx, nextScope, level, declaredRet)
@@ -6153,9 +6171,11 @@ function inferExprCore(
         ? { binders: [] as IPolyBinder[], bodyTy: s.arrowTy }
         : undefined
     );
+    const recSymIds: number[] = funSpecs.map(() => freshSkolemId(st));
     const recEntries: LocalEntry[] = funSpecs.map((s, idx) => ({
       name: s.name,
       scheme: { binders: s.explicitBinders, bodyTy: s.arrowTy },
+      symId: recSymIds[idx],
       recSelfSig: recSelfSigs[idx],
       shadowedInFrame: false,
     }));
@@ -6182,6 +6202,7 @@ function inferExprCore(
       }
       finalSigs.push({
         name: s.name ?? undefined,
+        symId: recSymIds[i],
         binders: allBinders,
         params: s.paramTys,
         paramBinders: s.baseParamEntries.map((pe) => ({ name: pe.name, symId: pe.symId })),
@@ -6190,6 +6211,7 @@ function inferExprCore(
       postRecEntries.push({
         name: s.name,
         scheme: { binders: allBinders, bodyTy: s.arrowTy },
+        symId: recSymIds[i],
         shadowedInFrame: false,
       });
     }

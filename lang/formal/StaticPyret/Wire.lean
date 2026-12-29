@@ -251,6 +251,21 @@ def decodeBoolAtom : SExp → Option Bool
   | .atom "false" => some false
   | _ => none
 
+def decodeValIndex : SExp → Option ValIndex
+  | .list [.atom "vg", .atom dS, drS] => do
+    let defIdx ← parseNatDec? dS
+    let dr ← decodeBoolAtom drS
+    pure (.global defIdx dr)
+  | .list [.atom "vl", .atom iS] => do
+    let idx ← parseNatDec? iS
+    pure (.local idx)
+  | .list [.atom "vp", .atom dS, .atom pS] => do
+    let ad ← parseNatDec? dS
+    let p ← parseNatDec? pS
+    pure (.param ad p)
+  | .atom "vunres" => some .unres
+  | _ => none
+
 mutual
 partial def decodeRowTail : SExp → Option RowTail
   | .atom "rclosed" => some .closed
@@ -349,6 +364,17 @@ partial def decodeTy : SExp → Option Ty
         pure (vr, ty)
       | _ => none) as_
     pure (.data id args)
+  | .list [.atom "refine", .atom idS, .list as_, .list vasS, uS] => do
+    let id ← parseNatDec? idS
+    let args ← mapOpt (fun
+      | .list [v, t] => do
+        let vr ← decodeVariance v
+        let ty ← decodeTy t
+        pure (vr, ty)
+      | _ => none) as_
+    let vas ← mapOpt decodeValIndex vasS
+    let u ← decodeTy uS
+    pure (.refine id args vas u)
   | .list [.atom "union", t1, t2] => do
     let a ← decodeTy t1
     let b ← decodeTy t2
@@ -762,21 +788,26 @@ partial def decodeExpr : SExp → Option Expr
     let as_ ← mapOpt decodeExpr argsS
     pure (.eqStep sId rId mId as_)
   | .list [.atom "let", t, val, body] =>
-    let rec loopLet (cur : SExp) (acc : List (Ty × Expr)) : Option Expr :=
+    let rec loopLetSeq (cur : SExp) (acc : List (Sum (Ty × Expr) Expr)) : Option Expr :=
       match cur with
       | .list [.atom "let", ct, cval, cbody] => do
         let ty ← decodeTy ct
         let v ← decodeExpr cval
-        loopLet cbody ((ty, v) :: acc)
+        loopLetSeq cbody (.inl (ty, v) :: acc)
+      | .list [.atom "seq", c1, c2] => do
+        let a ← decodeExpr c1
+        loopLetSeq c2 (.inr a :: acc)
       | _ => do
         let mut res ← decodeExpr cur
-        for (ty, v) in acc do
-          res := .let_ ty v res
+        for item in acc do
+          match item with
+          | .inl (ty, v) => res := .let_ ty v res
+          | .inr a => res := .seq a res
         pure res
     do
       let ty0 ← decodeTy t
       let v0 ← decodeExpr val
-      loopLet body [(ty0, v0)]
+      loopLetSeq body [.inl (ty0, v0)]
   | .list [.atom "if", c, t, e] =>
     let rec loopIf (cur : SExp) (acc : List (Expr × Expr)) : Option Expr :=
       match cur with
@@ -794,19 +825,25 @@ partial def decodeExpr : SExp → Option Expr
       let tv0 ← decodeExpr t
       loopIf e [(cv0, tv0)]
   | .list [.atom "seq", e1, e2] =>
-    let rec loopSeq (cur : SExp) (acc : List Expr) : Option Expr :=
+    let rec loopSeqLet (cur : SExp) (acc : List (Sum (Ty × Expr) Expr)) : Option Expr :=
       match cur with
+      | .list [.atom "let", ct, cval, cbody] => do
+        let ty ← decodeTy ct
+        let v ← decodeExpr cval
+        loopSeqLet cbody (.inl (ty, v) :: acc)
       | .list [.atom "seq", c1, c2] => do
         let a ← decodeExpr c1
-        loopSeq c2 (a :: acc)
+        loopSeqLet c2 (.inr a :: acc)
       | _ => do
         let mut res ← decodeExpr cur
-        for a in acc do
-          res := .seq a res
+        for item in acc do
+          match item with
+          | .inl (ty, v) => res := .let_ ty v res
+          | .inr a => res := .seq a res
         pure res
     do
       let a0 ← decodeExpr e1
-      loopSeq e2 [a0]
+      loopSeqLet e2 [.inr a0]
   | .list [.atom "sub", e, t] => do
     let ev ← decodeExpr e
     let ty ← decodeTy t
@@ -853,6 +890,15 @@ def decodeAdtDecl : SExp → Option AdtDecl
     pure { name := nm, variances, variants, equalsHook := some { defIdx := d, eqResAdtId := r, eqModeAdtId := m } }
   | _ => none
 
+def decodeRefineDecl : SExp → Option RefineDecl
+  | .list [.atom "refine-decl", .str nm, .list vs, .list vpS, bS, pS] => do
+    let variances ← mapOpt decodeVariance vs
+    let valParamTys ← mapOpt decodeTy vpS
+    let baseTy ← decodeTy bS
+    let predDefIdx ← decodeOptAlloc pS
+    pure { name := nm, variances, valParamTys, baseTy, predDefIdx }
+  | _ => none
+
 def decodeDefEntry : SExp → Option DefEntry
   | .list [.atom "def", t, b] => do
     let ty ← decodeTy t
@@ -861,17 +907,24 @@ def decodeDefEntry : SExp → Option DefEntry
   | _ => none
 
 def decodeProgram : SExp → Option Program
+  | .list [.atom "program", .list as_, .list rs, .list ds, mainE, mainT] => do
+    let adts ← mapOpt decodeAdtDecl as_
+    let refines ← mapOpt decodeRefineDecl rs
+    let defs ← mapOpt decodeDefEntry ds
+    let main ← decodeExpr mainE
+    let mainTy ← decodeTy mainT
+    pure { adts, refines, defs, main, mainTy }
   | .list [.atom "program", .list as_, .list ds, mainE, mainT] => do
     let adts ← mapOpt decodeAdtDecl as_
     let defs ← mapOpt decodeDefEntry ds
     let main ← decodeExpr mainE
     let mainTy ← decodeTy mainT
-    pure { adts, defs, main, mainTy }
+    pure { adts, refines := [], defs, main, mainTy }
   | .list [.atom "program", .list ds, mainE, mainT] => do
     let defs ← mapOpt decodeDefEntry ds
     let main ← decodeExpr mainE
     let mainTy ← decodeTy mainT
-    pure { adts := [], defs, main, mainTy }
+    pure { adts := [], refines := [], defs, main, mainTy }
   | _ => none
 
 def decodeTopDecl : SExp → Option TopDecl
@@ -885,12 +938,30 @@ def decodeTopDecl : SExp → Option TopDecl
   | _ => none
 
 def decodeModuleUnit : SExp → Option ModuleUnit
+  | .list [.atom "module", .str nm, .atom bAdtsS, .atom bRefS, .atom bDefsS, .list as_, .list rs, .list declsS] => do
+    let baseAdts ← parseNatDec? bAdtsS
+    let baseRefines ← parseNatDec? bRefS
+    let baseDefs ← parseNatDec? bDefsS
+    let adts ← mapOpt decodeAdtDecl as_
+    let refines ← mapOpt decodeRefineDecl rs
+    let decls ← mapOpt decodeTopDecl declsS
+    pure { name := nm, baseAdts, baseRefines, baseDefs, adts, refines, decls, main := none }
+  | .list [.atom "module", .str nm, .atom bAdtsS, .atom bRefS, .atom bDefsS, .list as_, .list rs, .list declsS, mainES, mainTS] => do
+    let baseAdts ← parseNatDec? bAdtsS
+    let baseRefines ← parseNatDec? bRefS
+    let baseDefs ← parseNatDec? bDefsS
+    let adts ← mapOpt decodeAdtDecl as_
+    let refines ← mapOpt decodeRefineDecl rs
+    let decls ← mapOpt decodeTopDecl declsS
+    let mainE ← decodeExpr mainES
+    let mainTy ← decodeTy mainTS
+    pure { name := nm, baseAdts, baseRefines, baseDefs, adts, refines, decls, main := some (mainE, mainTy) }
   | .list [.atom "module", .str nm, .atom bAdtsS, .atom bDefsS, .list as_, .list declsS] => do
     let baseAdts ← parseNatDec? bAdtsS
     let baseDefs ← parseNatDec? bDefsS
     let adts ← mapOpt decodeAdtDecl as_
     let decls ← mapOpt decodeTopDecl declsS
-    pure { name := nm, baseAdts, baseDefs, adts, decls, main := none }
+    pure { name := nm, baseAdts, baseRefines := 0, baseDefs, adts, refines := [], decls, main := none }
   | .list [.atom "module", .str nm, .atom bAdtsS, .atom bDefsS, .list as_, .list declsS, mainES, mainTS] => do
     let baseAdts ← parseNatDec? bAdtsS
     let baseDefs ← parseNatDec? bDefsS
@@ -898,19 +969,27 @@ def decodeModuleUnit : SExp → Option ModuleUnit
     let decls ← mapOpt decodeTopDecl declsS
     let mainE ← decodeExpr mainES
     let mainTy ← decodeTy mainTS
-    pure { name := nm, baseAdts, baseDefs, adts, decls, main := some (mainE, mainTy) }
+    pure { name := nm, baseAdts, baseRefines := 0, baseDefs, adts, refines := [], decls, main := some (mainE, mainTy) }
   | _ => none
 
 def decodeModuleUnits : List SExp → Option (List ModuleUnit) :=
   mapOpt decodeModuleUnit
 
-def decodeModuleSig : SExp → Option (PString × Nat × Nat × List AdtDecl × List Ty)
+def decodeModuleSig : SExp → Option (PString × Nat × Nat × Nat × List AdtDecl × List RefineDecl × List Ty)
+  | .list [.atom "module-sig", .str nm, .atom bAdtsS, .atom bRefS, .atom bDefsS, .list as_, .list rs, .list tysS] => do
+    let baseAdts ← parseNatDec? bAdtsS
+    let baseRefines ← parseNatDec? bRefS
+    let baseDefs ← parseNatDec? bDefsS
+    let adts ← mapOpt decodeAdtDecl as_
+    let refines ← mapOpt decodeRefineDecl rs
+    let tys ← mapOpt decodeTy tysS
+    pure (nm, baseAdts, baseRefines, baseDefs, adts, refines, tys)
   | .list [.atom "module-sig", .str nm, .atom bAdtsS, .atom bDefsS, .list as_, .list tysS] => do
     let baseAdts ← parseNatDec? bAdtsS
     let baseDefs ← parseNatDec? bDefsS
     let adts ← mapOpt decodeAdtDecl as_
     let tys ← mapOpt decodeTy tysS
-    pure (nm, baseAdts, baseDefs, adts, tys)
+    pure (nm, baseAdts, 0, baseDefs, adts, [], tys)
   | _ => none
 
 def encodeNumVal : NumVal → String

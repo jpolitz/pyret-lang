@@ -1,3 +1,5 @@
+const { SP } = require('../harness');
+
 const accepts = [
   [
     'phase1-sorted-insertion-sort-guided-as',
@@ -538,7 +540,185 @@ const rejects = [
 ];
 
 function forged() {
-  return [];
+  const posPredDef = {
+    name: '$refine_pred_Pos',
+    ty: SP.tyArrow([SP.tyNum], SP.tyBool),
+    body: {
+      tag: 'lam',
+      params: [SP.tyNum],
+      body: {
+        tag: 'prim',
+        prim: 'num-gt',
+        args: [
+          { tag: 'bvar', idx: 0 },
+          { tag: 'lit', lit: { tag: 'num', val: { tag: 'exact', num: 0n, den: 1n } } },
+        ],
+      },
+    },
+  };
+  const altPredDef = {
+    name: '$refine_pred_Alt',
+    ty: SP.tyArrow([SP.tyNum], SP.tyBool),
+    body: {
+      tag: 'lam',
+      params: [SP.tyNum],
+      body: { tag: 'lit', lit: { tag: 'bool', val: true } },
+    },
+  };
+  const posDecl = {
+    name: 'Pos',
+    variances: [],
+    valParamTys: [],
+    baseTy: SP.tyNum,
+    predDefIdx: 0,
+  };
+  const posTy = SP.tyRefine(0, [], [], SP.tyNum);
+  const gtPredDef = {
+    name: '$refine_pred_GT',
+    ty: SP.tyArrow([SP.tyNum, SP.tyNum], SP.tyBool),
+    body: {
+      tag: 'lam',
+      params: [SP.tyNum, SP.tyNum],
+      body: {
+        tag: 'prim',
+        prim: 'num-gt',
+        args: [
+          { tag: 'bvar', idx: 0 },
+          { tag: 'bvar', idx: 1 },
+        ],
+      },
+    },
+  };
+  const gtDecl = {
+    name: 'GT',
+    variances: [],
+    valParamTys: [SP.tyNum],
+    baseTy: SP.tyNum,
+    predDefIdx: 0,
+  };
+  const numOne = { tag: 'lit', lit: { tag: 'num', val: { tag: 'exact', num: 1n, den: 1n } } };
+  const numZero = { tag: 'lit', lit: { tag: 'num', val: { tag: 'exact', num: 0n, den: 1n } } };
+
+  return [
+    [
+      'forged-sub-bypass-refine-cast',
+      {
+        adts: [],
+        refines: [posDecl],
+        defs: [posPredDef],
+        main: { tag: 'sub', expr: numZero, ty: posTy },
+        mainTy: posTy,
+      },
+    ],
+    [
+      'forged-refine-cast-constant-true-when-pred-present',
+      {
+        adts: [],
+        refines: [posDecl],
+        defs: [posPredDef],
+        main: {
+          tag: 'refine-cast',
+          ty: posTy,
+          label: 'Pos',
+          val: numZero,
+          cond: { tag: 'lit', lit: { tag: 'bool', val: true } },
+        },
+        mainTy: posTy,
+      },
+    ],
+    [
+      'forged-refine-cast-wrong-predicate-gvar',
+      {
+        adts: [],
+        refines: [posDecl],
+        defs: [posPredDef, altPredDef],
+        main: {
+          tag: 'refine-cast',
+          ty: posTy,
+          label: 'Pos',
+          val: numZero,
+          cond: {
+            tag: 'app',
+            fn: { tag: 'gvar', idx: 1 },
+            args: [{ tag: 'bvar', idx: 0 }],
+          },
+        },
+        mainTy: posTy,
+      },
+    ],
+    [
+      'forged-refine-decl-mutable-ref-base',
+      {
+        adts: [],
+        refines: [
+          {
+            name: 'BadRef',
+            variances: [],
+            valParamTys: [],
+            baseTy: SP.tyRef(SP.tyNum),
+          },
+        ],
+        defs: [],
+        main: numOne,
+        mainTy: SP.tyNum,
+      },
+    ],
+    [
+      'forged-refine-decl-top-base',
+      {
+        adts: [],
+        refines: [
+          {
+            name: 'BadTop',
+            variances: [],
+            valParamTys: [],
+            baseTy: SP.tyTop,
+          },
+        ],
+        defs: [],
+        main: numOne,
+        mainTy: SP.tyNum,
+      },
+    ],
+    [
+      'forged-refine-unfolded-mismatch',
+      {
+        adts: [],
+        refines: [posDecl],
+        defs: [posPredDef],
+        main: numOne,
+        mainTy: SP.tyArrow([SP.tyRefine(0, [], [], SP.tyStr)], SP.tyNum),
+      },
+    ],
+    [
+      'forged-refine-escape-local-val-index-out-of-let',
+      {
+        adts: [],
+        refines: [gtDecl],
+        defs: [gtPredDef],
+        main: {
+          tag: 'let',
+          ty: SP.tyNum,
+          val: numZero,
+          body: {
+            tag: 'refine-cast',
+            ty: SP.tyRefine(0, [], [{ kind: 'local', idx: 0 }], SP.tyNum),
+            label: 'GT(0)',
+            val: numOne,
+            cond: {
+              tag: 'app',
+              fn: { tag: 'gvar', idx: 0 },
+              args: [
+                { tag: 'bvar', idx: 1 },
+                { tag: 'bvar', idx: 0 },
+              ],
+            },
+          },
+        },
+        mainTy: SP.tyRefine(0, [], [{ kind: 'local', idx: 0 }], SP.tyNum),
+      },
+    ],
+  ];
 }
 
 module.exports = { accepts, rejects, forged };

@@ -21,11 +21,13 @@ import {
   PrimName,
   RecordFieldExpr,
   RecordFieldTy,
+  RefineDecl,
   RowTail,
   Schema,
   SchemaEntry,
   TopDecl,
   Ty,
+  ValIndex,
   Variance,
   VariantDecl,
   isDynErrTag,
@@ -89,6 +91,19 @@ export function encodePolyArg(a: PolyArg): string {
   }
 }
 
+export function encodeValIndex(v: ValIndex): string {
+  switch (v.kind) {
+    case 'global':
+      return `(vg ${v.defIdx} ${v.derefTopRef ? 'true' : 'false'})`;
+    case 'local':
+      return `(vl ${v.idx})`;
+    case 'param':
+      return `(vp ${v.arrowDepth} ${v.paramIdx})`;
+    case 'unres':
+      return 'vunres';
+  }
+}
+
 export function encodeTy(t: Ty): string {
   switch (t.tag) {
     case 'num':
@@ -130,6 +145,8 @@ export function encodeTy(t: Ty): string {
       return `(raw-array ${encodeTy(t.ty)})`;
     case 'data':
       return `(data ${t.adtId} (${t.args.map((a) => `(${a.variance} ${encodeTy(a.ty)})`).join(' ')}))`;
+    case 'refine':
+      return `(refine ${t.refineId} (${t.args.map((a) => `(${a.variance} ${encodeTy(a.ty)})`).join(' ')}) (${t.valArgs.map(encodeValIndex).join(' ')}) ${encodeTy(t.unfolded)})`;
     case 'union':
       return `(union ${encodeTy(t.left)} ${encodeTy(t.right)})`;
   }
@@ -329,12 +346,18 @@ export function encodeExpr(e: Expr): string {
     }
     case 'eq-step':
       return `(eq-step ${e.eqStepAdtId} ${e.eqResAdtId} ${e.eqModeAdtId} (${e.args.map(encodeExpr).join(' ')}))`;
-    case 'let': {
+    case 'let':
+    case 'seq': {
       const prefixes: string[] = [];
       let cur: Expr = e;
-      while (cur.tag === 'let') {
-        prefixes.push(`(let ${encodeTy(cur.ty)} ${encodeExpr(cur.val)} `);
-        cur = cur.body;
+      while (cur.tag === 'let' || cur.tag === 'seq') {
+        if (cur.tag === 'let') {
+          prefixes.push(`(let ${encodeTy(cur.ty)} ${encodeExpr(cur.val)} `);
+          cur = cur.body;
+        } else {
+          prefixes.push(`(seq ${encodeExpr(cur.first)} `);
+          cur = cur.second;
+        }
       }
       return prefixes.join('') + encodeExpr(cur) + ')'.repeat(prefixes.length);
     }
@@ -354,15 +377,6 @@ export function encodeExpr(e: Expr): string {
         }
       }
       return prefixes.join('') + encodeExpr(cur) + suffixes.reverse().join('');
-    }
-    case 'seq': {
-      const prefixes: string[] = [];
-      let cur: Expr = e;
-      while (cur.tag === 'seq') {
-        prefixes.push(`(seq ${encodeExpr(cur.first)} `);
-        cur = cur.second;
-      }
-      return prefixes.join('') + encodeExpr(cur) + ')'.repeat(prefixes.length);
     }
     case 'sub':
       return `(sub ${encodeExpr(e.expr)} ${encodeTy(e.ty)})`;
@@ -387,6 +401,11 @@ export function encodeAdtDecl(a: AdtDecl): string {
   return `(adt ${escapeWireString(a.name)} (${a.variances.join(' ')}) (${a.variants.map(encodeVariantDecl).join(' ')}))`;
 }
 
+export function encodeRefineDecl(r: RefineDecl): string {
+  const predStr = r.predDefIdx === undefined ? 'none' : `(some ${r.predDefIdx})`;
+  return `(refine-decl ${escapeWireString(r.name)} (${r.variances.join(' ')}) (${r.valParamTys.map(encodeTy).join(' ')}) ${encodeTy(r.baseTy)} ${predStr})`;
+}
+
 export function encodeDefEntry(d: DefEntry): string {
   return `(def ${encodeTy(d.ty)} ${encodeExpr(d.body)})`;
 }
@@ -399,16 +418,20 @@ export function encodeTopDecl(d: TopDecl): string {
 }
 
 export function encodeModuleUnit(m: CoreModuleUnit): string {
+  const baseRefines = m.baseRefines ?? 0;
+  const refines = m.refines ?? [];
   const adtsStr = m.adts.map(encodeAdtDecl).join(' ');
+  const refinesStr = refines.map(encodeRefineDecl).join(' ');
   const declsStr = m.decls.map(encodeTopDecl).join(' ');
   if (m.main !== undefined && m.mainTy !== undefined) {
-    return `(module ${escapeWireString(m.name)} ${m.baseAdts} ${m.baseDefs} (${adtsStr}) (${declsStr}) ${encodeExpr(m.main)} ${encodeTy(m.mainTy)})`;
+    return `(module ${escapeWireString(m.name)} ${m.baseAdts} ${baseRefines} ${m.baseDefs} (${adtsStr}) (${refinesStr}) (${declsStr}) ${encodeExpr(m.main)} ${encodeTy(m.mainTy)})`;
   }
-  return `(module ${escapeWireString(m.name)} ${m.baseAdts} ${m.baseDefs} (${adtsStr}) (${declsStr}))`;
+  return `(module ${escapeWireString(m.name)} ${m.baseAdts} ${baseRefines} ${m.baseDefs} (${adtsStr}) (${refinesStr}) (${declsStr}))`;
 }
 
 export function encodeProgram(p: CoreProgram): string {
-  return `(program (${p.adts.map(encodeAdtDecl).join(' ')}) (${p.defs.map(encodeDefEntry).join(' ')}) ${encodeExpr(p.main)} ${encodeTy(p.mainTy)})`;
+  const refines = p.refines ?? [];
+  return `(program (${p.adts.map(encodeAdtDecl).join(' ')}) (${refines.map(encodeRefineDecl).join(' ')}) (${p.defs.map(encodeDefEntry).join(' ')}) ${encodeExpr(p.main)} ${encodeTy(p.mainTy)})`;
 }
 
 export function encodeCheckRequest(p: CoreProgram): string {
@@ -434,13 +457,16 @@ export function encodeRegisterModuleRequest(m: CoreModuleUnit): string {
 export function encodeRegisterModuleSigRequest(
   name: string,
   baseAdts: number,
+  baseRefines: number,
   baseDefs: number,
   adts: readonly AdtDecl[],
+  refines: readonly RefineDecl[],
   slotTys: readonly Ty[]
 ): string {
   const adtsStr = adts.map(encodeAdtDecl).join(' ');
+  const refinesStr = refines.map(encodeRefineDecl).join(' ');
   const tysStr = slotTys.map(encodeTy).join(' ');
-  return `(register-module-sig (module-sig ${escapeWireString(name)} ${baseAdts} ${baseDefs} (${adtsStr}) (${tysStr})))`;
+  return `(register-module-sig (module-sig ${escapeWireString(name)} ${baseAdts} ${baseRefines} ${baseDefs} (${adtsStr}) (${refinesStr}) (${tysStr})))`;
 }
 
 export function encodeCheckLeafRequest(leaf: CoreModuleUnit): string {
@@ -994,6 +1020,22 @@ function decodeSchemaFromSExp(s: WireSExp): Schema {
   throw new Error('Malformed wire Schema');
 }
 
+export function decodeValIndexFromSExp(s: WireSExp): ValIndex {
+  if (s.kind === 'atom' && s.val === 'vunres') return { kind: 'unres' };
+  const items = expectList(s);
+  const tag = expectAtom(items[0]);
+  if (tag === 'vg' && items.length === 3) {
+    return { kind: 'global', defIdx: expectNat(items[1]), derefTopRef: expectBool(items[2]) };
+  }
+  if (tag === 'vl' && items.length === 2) {
+    return { kind: 'local', idx: expectNat(items[1]) };
+  }
+  if (tag === 'vp' && items.length === 3) {
+    return { kind: 'param', arrowDepth: expectNat(items[1]), paramIdx: expectNat(items[2]) };
+  }
+  throw new Error('Malformed wire ValIndex');
+}
+
 export function decodeTyFromSExp(s: WireSExp): Ty {
   if (s.kind === 'atom') {
     switch (s.val) {
@@ -1073,6 +1115,16 @@ export function decodeTyFromSExp(s: WireSExp): Ty {
         return { variance: decodeVarianceFromSExp(pair[0]), ty: decodeTyFromSExp(pair[1]) };
       });
       return { tag: 'data', adtId, args };
+    }
+    case 'refine': {
+      const refineId = expectNat(items[1]);
+      const args: DataTypeArg[] = expectList(items[2]).map((a) => {
+        const pair = expectList(a);
+        return { variance: decodeVarianceFromSExp(pair[0]), ty: decodeTyFromSExp(pair[1]) };
+      });
+      const valArgs = expectList(items[3]).map(decodeValIndexFromSExp);
+      const unfolded = decodeTyFromSExp(items[4]);
+      return { tag: 'refine', refineId, args, valArgs, unfolded };
     }
     case 'union':
       return { tag: 'union', left: decodeTyFromSExp(items[1]), right: decodeTyFromSExp(items[2]) };
@@ -1501,21 +1553,32 @@ export function decodeExprFromSExp(s: WireSExp): Expr {
         eqModeAdtId: expectNat(items[3]),
         args: expectList(items[4]).map(decodeExprFromSExp),
       };
-    case 'let': {
-      const frames: { ty: Ty; val: Expr }[] = [];
+    case 'let':
+    case 'seq': {
+      const frames: (
+        | { kind: 'let'; ty: Ty; val: Expr }
+        | { kind: 'seq'; first: Expr }
+      )[] = [];
       let cur: WireSExp = s;
-      while (
-        cur.kind === 'list' &&
-        cur.items.length === 4 &&
-        cur.items[0].kind === 'atom' &&
-        cur.items[0].val === 'let'
-      ) {
-        frames.push({ ty: decodeTyFromSExp(cur.items[1]), val: decodeExprFromSExp(cur.items[2]) });
-        cur = cur.items[3];
+      while (cur.kind === 'list' && cur.items.length >= 3 && cur.items[0].kind === 'atom') {
+        const h = cur.items[0].val;
+        if (h === 'let' && cur.items.length === 4) {
+          frames.push({ kind: 'let', ty: decodeTyFromSExp(cur.items[1]), val: decodeExprFromSExp(cur.items[2]) });
+          cur = cur.items[3];
+        } else if (h === 'seq' && cur.items.length === 3) {
+          frames.push({ kind: 'seq', first: decodeExprFromSExp(cur.items[1]) });
+          cur = cur.items[2];
+        } else {
+          break;
+        }
       }
       let acc = decodeExprFromSExp(cur);
       for (let i = frames.length - 1; i >= 0; i--) {
-        acc = { tag: 'let', ty: frames[i].ty, val: frames[i].val, body: acc };
+        const f = frames[i];
+        acc =
+          f.kind === 'let'
+            ? { tag: 'let', ty: f.ty, val: f.val, body: acc }
+            : { tag: 'seq', first: f.first, second: acc };
       }
       return acc;
     }
@@ -1534,24 +1597,6 @@ export function decodeExprFromSExp(s: WireSExp): Expr {
       let acc = decodeExprFromSExp(cur);
       for (let i = frames.length - 1; i >= 0; i--) {
         acc = { tag: 'if', cond: frames[i].cond, thenBranch: frames[i].thenBranch, elseBranch: acc };
-      }
-      return acc;
-    }
-    case 'seq': {
-      const frames: Expr[] = [];
-      let cur: WireSExp = s;
-      while (
-        cur.kind === 'list' &&
-        cur.items.length === 3 &&
-        cur.items[0].kind === 'atom' &&
-        cur.items[0].val === 'seq'
-      ) {
-        frames.push(decodeExprFromSExp(cur.items[1]));
-        cur = cur.items[2];
-      }
-      let acc = decodeExprFromSExp(cur);
-      for (let i = frames.length - 1; i >= 0; i--) {
-        acc = { tag: 'seq', first: frames[i], second: acc };
       }
       return acc;
     }

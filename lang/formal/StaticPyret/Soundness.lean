@@ -649,8 +649,9 @@ theorem hasType_sepTy {Δ : Adts} {D : Defs} {ST : StoreTy} :
     exact (sepSub_sepTy hsub).2
   case t_tryCatch => intro _ _ _ _ _ _ _ _ _ ihb _ hwfK hsΓ; exact ihb hwfK hsΓ
   case t_raise => intros; rfl
-  case t_refineCast => intro _ _ _ _ _ _ _ _ hsepT _ _ _ _ _ _ _; exact hsepT
-  case t_refineCheck => intro _ _ _ _ _ _ _ _ _ hsepT _ _ _ _ _ _ _; exact hsepT
+  case t_refineCast => intro _ _ _ _ _ _ _ _ _ _ _ hsepT _ _ _ _ _ _ _; exact hsepT
+  case t_refineCheck => intro _ _ _ _ _ _ _ _ _ _ _ _ hsepT _ _ _ _ _ _ _; exact hsepT
+  case t_refine_val => intro _ _ _ _ _ _ _ _ _ _ hsepT _ _ _ _ _; exact hsepT
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ _ hsub _ _ _
     exact (sepSub_sepTy hsub).2
@@ -1034,6 +1035,7 @@ private theorem tyEq_refl : ∀ (t : Ty), tyEq t t = true
   | .table s => by simp [tyEq, schemaEq_refl s]
   | .row s => by simp [tyEq, schemaEq_refl s]
   | .data id as_ => by simp [tyEq, tyEqVarList_refl as_]
+  | .refine id as_ va u => by simp [tyEq, tyEqVarList_refl as_, tyEq_refl u]
   | .union a b => by simp [tyEq, tyEq_refl a, tyEq_refl b]
 
 private theorem rowTailEq_refl : ∀ (tl : RowTail), rowTailEq tl tl = true
@@ -2133,13 +2135,17 @@ theorem typing_renameAll {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ _ ih _ _ _ _ _ _ hv
     exact .t_raise (ih hv)
   case t_refineCast =>
-    intro _ _ _ _ _ _ _ _ hsepT hfT _ _ ihVal ihCond _ _ _ _ _ _ hv
+    intro _ _ _ _ _ _ _ _ _ _ _ hsepT hfT _ _ ihVal ihCond _ _ _ _ _ _ hv
     exact .t_refineCast (sepTy_renameAll hv.allRen hsepT)
       (freeFrom_renameAll hfT hv.tyRen hv.keyRen hv.rowRen) (ihVal hv) (ihCond hv)
   case t_refineCheck =>
-    intro _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ ihVal ihCond _ _ _ ρT ρK ρR hv
+    intro _ _ _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ ihVal ihCond _ _ _ ρT ρK ρR hv
     exact .t_refineCheck (isVal_renameAllExpr ρT ρK ρR hv0) (sepTy_renameAll hv.allRen hsepT)
       (freeFrom_renameAll hfT hv.tyRen hv.keyRen hv.rowRen) (ihVal hv) (ihCond hv)
+  case t_refine_val =>
+    intro _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ ihVal _ _ _ ρT ρK ρR hv
+    exact .t_refine_val (isVal_renameAllExpr ρT ρK ρR hv0) (sepTy_renameAll hv.allRen hsepT)
+      (freeFrom_renameAll hfT hv.tyRen hv.keyRen hv.rowRen) (ihVal hv)
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ hfT hsub ih _ _ _ ρT ρK ρR hv
     exact .t_subsumption (ih hv) (freeFrom_renameAll hfT hv.tyRen hv.keyRen hv.rowRen)
@@ -2534,7 +2540,7 @@ private theorem isMethTy_substAll {σT : Nat → Ty} (σK : Nat → ColKey) (σR
   | .num | .str | .singStr _ | .bool | .nothing | .top | .bot
   | .arrow _ _ | .meth _ _ | .forall_ _ | .forallKey _ _ | .forallRow _ _
   | .mu _ | .tuple _ | .ref _ | .rawArray _ | .record _ | .openRec _
-  | .table _ | .row _ | .data _ _ | .union _ _ => rfl
+  | .table _ | .row _ | .data _ _ | .refine _ _ _ _ | .union _ _ => rfl
 
 private theorem pairwise_ne_substColKey {ΓK ΓR ΓK' ΓR' : List (List ColKey)}
     {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema}
@@ -3625,14 +3631,18 @@ theorem typing_substAll {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ _ ih hfΓ _ _ _ _ _ _ hv
     exact .t_raise (ih hfΓ hv)
   case t_refineCast =>
-    intro _ _ _ _ _ _ _ _ hsepT hfT _ _ ihVal ihCond hfΓ _ _ _ _ _ _ hv
+    intro _ _ _ _ _ _ _ _ _ _ _ hsepT hfT _ _ ihVal ihCond hfΓ _ _ _ _ _ _ hv
     exact .t_refineCast (sepTy_substAll hv.allSubst hsepT)
       (freeFrom_substAll hfT hv.tyFree hv.keyFree hv.rowFree)
-      (ihVal hfΓ hv) (ihCond (by simp [freeFromList, hfT, hfΓ]) hv)
+      (ihVal hfΓ hv) (ihCond (by simp only [freeFrom, Bool.and_eq_true] at hfT; simp [freeFromList, hfT.2, hfΓ]) hv)
   case t_refineCheck =>
-    intro _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ ihVal ihCond hfΓ _ _ _ σT σK σR hv
+    intro _ _ _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ ihVal ihCond hfΓ _ _ _ σT σK σR hv
     exact .t_refineCheck (isVal_substAllExpr σT σK σR hv0) (sepTy_substAll hv.allSubst hsepT)
       (freeFrom_substAll hfT hv.tyFree hv.keyFree hv.rowFree) (ihVal hfΓ hv) (ihCond hfΓ hv)
+  case t_refine_val =>
+    intro _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ ihVal hfΓ _ _ _ σT σK σR hv
+    exact .t_refine_val (isVal_substAllExpr σT σK σR hv0) (sepTy_substAll hv.allSubst hsepT)
+      (freeFrom_substAll hfT hv.tyFree hv.keyFree hv.rowFree) (ihVal hfΓ hv)
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ hfT hsub ih hfΓ _ _ _ σT σK σR hv
     exact .t_subsumption (ih hfΓ hv) (freeFrom_substAll hfT hv.tyFree hv.keyFree hv.rowFree)
@@ -4595,11 +4605,14 @@ theorem typing_rename {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ _ ih _ _ hρ
     exact .t_raise (ih hρ)
   case t_refineCast =>
-    intro _ _ _ _ ty _ _ _ hsepT hfT _ _ ihVal ihCond _ _ hρ
-    exact .t_refineCast hsepT hfT (ihVal hρ) (ihCond (renValid_liftRen [ty] hρ))
+    intro _ _ _ _ _ _ _ unfolded _ _ _ hsepT hfT _ _ ihVal ihCond _ _ hρ
+    exact .t_refineCast hsepT hfT (ihVal hρ) (ihCond (renValid_liftRen [unfolded] hρ))
   case t_refineCheck =>
-    intro _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ ihVal ihCond _ ρ hρ
+    intro _ _ _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ ihVal ihCond _ ρ hρ
     exact .t_refineCheck (isVal_rename Δ ρ hv0) hsepT hfT (ihVal hρ) (ihCond hρ)
+  case t_refine_val =>
+    intro _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ ihVal _ ρ hρ
+    exact .t_refine_val (isVal_rename Δ ρ hv0) hsepT hfT (ihVal hρ)
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ hfT hsub ih _ _ hρ
     exact .t_subsumption (ih hρ) hfT hsub
@@ -5233,11 +5246,14 @@ theorem typing_subst {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ _ ih hwfK _ _ hσ
     exact .t_raise (ih hwfK hσ)
   case t_refineCast =>
-    intro _ _ _ _ ty _ _ _ hsepT hfT _ _ ihVal ihCond hwfK _ _ hσ
-    exact .t_refineCast hsepT hfT (ihVal hwfK hσ) (ihCond hwfK (substValid_liftN [ty] hσ))
+    intro _ _ _ _ _ _ _ unfolded _ _ _ hsepT hfT _ _ ihVal ihCond hwfK _ _ hσ
+    exact .t_refineCast hsepT hfT (ihVal hwfK hσ) (ihCond hwfK (substValid_liftN [unfolded] hσ))
   case t_refineCheck =>
-    intro _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ ihVal ihCond hwfK _ σ hσ
+    intro _ _ _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ ihVal ihCond hwfK _ σ hσ
     exact .t_refineCheck (isVal_subst Δ σ hv0) hsepT hfT (ihVal hwfK hσ) (ihCond hwfK hσ)
+  case t_refine_val =>
+    intro _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ ihVal hwfK _ σ hσ
+    exact .t_refine_val (isVal_subst Δ σ hv0) hsepT hfT (ihVal hwfK hσ)
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ hfT hsub ih hwfK _ _ hσ
     exact .t_subsumption (ih hwfK hσ) hfT hsub
@@ -5387,17 +5403,19 @@ theorem mkRecLams_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
   have h := mkRecLams_typed_aux hlen hsepSig hfSig hbodies 0 sig (Nat.zero_add _) (fun _ _ hj => by simpa using hj)
   simpa [mkRecLams] using h
 
-theorem sepSub_to_bot_of_sub_bot {ΓK ΓR : List (List ColKey)} :
-    ∀ {t : Ty}, Sub t .bot → SepSub ΓK ΓR t .bot
-  | .bot, _ => .sep_bot rfl
-  | .union a b, h =>
-    .sep_union_elim
-      (sepSub_to_bot_of_sub_bot (.sub_trans (.sub_union_l .sub_refl) h))
-      (sepSub_to_bot_of_sub_bot (.sub_trans (.sub_union_r .sub_refl) h))
-  | .num, h | .str, h | .singStr _, h | .bool, h | .nothing, h | .top, h
-  | .tvar _, h | .arrow _ _, h | .meth _ _, h | .forall_ _, h | .forallKey _ _, h | .forallRow _ _, h
-  | .mu _, h | .tuple _, h | .ref _, h | .rawArray _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .data _ _, h => by
-    cases sub_to_subHead h
+private theorem subHead_to_bot_of_sepTy {ΓK ΓR : List (List ColKey)} :
+    ∀ {t : Ty}, SepTy ΓK ΓR t = true → SubHead t .bot → SepSub ΓK ΓR t .bot
+  | .bot, _, _ => .sep_bot rfl
+  | .union _ _, hsep, .sh_union_elim ha hb => by
+    simp [SepTy] at hsep
+    exact .sep_union_elim (subHead_to_bot_of_sepTy hsep.1 ha) (subHead_to_bot_of_sepTy hsep.2 hb)
+  | .refine _ _ _ _, hsep, .sh_refine_unfold hu => by
+    simp [SepTy] at hsep
+    exact .sep_refine_unfold hsep.1 (subHead_to_bot_of_sepTy hsep.2 hu)
+
+theorem sepSub_to_bot_of_sub_bot {ΓK ΓR : List (List ColKey)} {t : Ty}
+    (hsep : SepTy ΓK ΓR t = true) (h : Sub t .bot) : SepSub ΓK ΓR t .bot :=
+  subHead_to_bot_of_sepTy hsep (sub_to_subHead h)
 
 private theorem subHead_meth_sub {s fn : Ty} :
     ∀ {u : Ty}, SubHead (.meth s fn) u → Sub (.meth s fn) u
@@ -5407,7 +5425,8 @@ private theorem subHead_meth_sub {s fn : Ty} :
   | .union _ _, .sh_union_r hr => .sub_union_r (subHead_meth_sub hr)
   | .num, h | .str, h | .singStr _, h | .bool, h | .nothing, h | .bot, h
   | .tvar _, h | .arrow _ _, h | .forall_ _, h | .forallKey _ _, h | .forallRow _ _, h
-  | .mu _, h | .tuple _, h | .ref _, h | .rawArray _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .data _ _, h => by
+  | .mu _, h | .tuple _, h | .ref _, h | .rawArray _, h | .record _, h | .openRec _, h
+  | .table _, h | .row _, h | .data _ _, h | .refine _ _ _ _, h => by
     cases h
 
 theorem subHead_meth_not_noSurfaceMeth {s fn : Ty} :
@@ -5423,7 +5442,7 @@ theorem subHead_meth_not_noSurfaceMeth {s fn : Ty} :
   | .num, h, _ | .str, h, _ | .singStr _, h, _ | .bool, h, _ | .nothing, h, _ | .bot, h, _
   | .tvar _, h, _ | .arrow _ _, h, _ | .forall_ _, h, _ | .forallKey _ _, h, _ | .forallRow _ _, h, _
   | .mu _, h, _ | .tuple _, h, _ | .record _, h, _ | .openRec _, h, _ | .table _, h, _
-  | .row _, h, _ | .ref _, h, _ | .rawArray _, h, _ | .data _ _, h, _ => by cases h
+  | .row _, h, _ | .ref _, h, _ | .rawArray _, h, _ | .data _ _, h, _ | .refine _ _ _ _, h, _ => by cases h
 
 def SepRecFieldRel (ΓK ΓR : List (List ColKey)) (fs1 : List (PString × Ty)) (k : PString) (t2 : Ty) : Prop :=
   ∃ t1, lookupField fs1 k = some t1 ∧ SepSub ΓK ΓR t1 t2
@@ -5518,7 +5537,7 @@ private theorem subHead_meth_not_nonMethFieldTy {s fn : Ty} :
   | .num, h, _ | .str, h, _ | .singStr _, h, _ | .bool, h, _ | .nothing, h, _ | .bot, h, _
   | .tvar _, h, _ | .arrow _ _, h, _ | .forall_ _, h, _ | .forallKey _ _, h, _ | .forallRow _ _, h, _
   | .mu _, h, _ | .tuple _, h, _ | .ref _, h, _ | .rawArray _, h, _ | .record _, h, _
-  | .openRec _, h, _ | .table _, h, _ | .row _, h, _ | .data _ _, h, _ => by cases h
+  | .openRec _, h, _ | .table _, h, _ | .row _, h, _ | .data _ _, h, _ | .refine _ _ _ _, h, _ => by cases h
 
 private theorem subHead_callable_not_nonMethFieldTy :
     ∀ {fn u : Ty}, isCallableMethFnTy fn = true → SubHead fn u → nonMethFieldTy u = true → False
@@ -5535,7 +5554,7 @@ private theorem subHead_callable_not_nonMethFieldTy :
   | fn, .nothing, hc, h, _ | fn, .bot, hc, h, _ | fn, .tvar _, hc, h, _ | fn, .meth _ _, hc, h, _
   | fn, .mu _, hc, h, _ | fn, .tuple _, hc, h, _ | fn, .ref _, hc, h, _ | fn, .rawArray _, hc, h, _
   | fn, .record _, hc, h, _ | fn, .openRec _, hc, h, _ | fn, .table _, hc, h, _ | fn, .row _, hc, h, _
-  | fn, .data _ _, hc, h, _ => by
+  | fn, .data _ _, hc, h, _ | fn, .refine _ _ _ _, hc, h, _ => by
     cases fn <;> simp [isCallableMethFnTy] at hc <;> cases h
 
 def SepSchemaRel (ΓK ΓR : List (List ColKey)) (s1 s2 : Schema) : Prop :=
@@ -5800,6 +5819,15 @@ inductive SepSubHead (ΓK ΓR : List (List ColKey)) : Ty → Ty → Prop where
   | ssh_data {id args1 args2} :
       SepDataArgs ΓK ΓR args1 args2 →
       SepSubHead ΓK ΓR (.data id args1) (.data id args2)
+  | ssh_refine_unfold {id args vas u t} :
+      SepTyVars ΓK ΓR args = true →
+      SepSubHead ΓK ΓR u t →
+      SepSubHead ΓK ΓR (.refine id args vas u) t
+  | ssh_refine_same {id args1 args2 vas1 vas2 u1 u2} :
+      SepDataArgs ΓK ΓR args1 args2 →
+      SepSub ΓK ΓR u1 u2 →
+      SepSubHead ΓK ΓR u1 u2 →
+      SepSubHead ΓK ΓR (.refine id args1 vas1 u1) (.refine id args2 vas2 u2)
   | ssh_record {fs1 fs2} :
       SepSub ΓK ΓR (.record fs1) (.record fs2) →
       (∀ k t2, lookupField fs2 k = some t2 → SepRecFieldRel ΓK ΓR fs1 k t2) →
@@ -5892,6 +5920,10 @@ theorem sepSubHead_sepTy {ΓK ΓR : List (List ColKey)} :
   | _, _, .ssh_ref h12 h21 => sepSub_sepTy (.sep_ref h12 h21)
   | _, _, .ssh_rawArray h12 h21 => sepSub_sepTy (.sep_rawArray h12 h21)
   | _, _, .ssh_data has => sepSub_sepTy (.sep_data has)
+  | _, _, .ssh_refine_unfold hargs hu =>
+    let ih := sepSubHead_sepTy hu
+    ⟨by simp [SepTy, hargs, ih.1], ih.2⟩
+  | _, _, .ssh_refine_same has hsub _ => sepSub_sepTy (.sep_refine_same has hsub)
   | _, _, .ssh_record hsub _ _ => sepSub_sepTy hsub
   | _, _, .ssh_table hrel => ⟨hrel.1, hrel.2.1⟩
   | _, _, .ssh_row hs1 hs2 _ => ⟨hs1, hs2⟩
@@ -5933,6 +5965,9 @@ theorem sepSubHead_refl {ΓK ΓR : List (List ColKey)} :
   | .ref _, hs => .ssh_ref (.sep_refl hs) (.sep_refl hs)
   | .rawArray _, hs => .ssh_rawArray (.sep_refl hs) (.sep_refl hs)
   | .data _ _, hs => .ssh_data (sepDataArgs_refl hs)
+  | .refine _ _ _ _, hs => by
+    simp [SepTy] at hs
+    exact .ssh_refine_same (sepDataArgs_refl hs.1) (.sep_refl hs.2) (sepSubHead_refl hs.2)
   | .record fs, hs =>
     .ssh_record (.sep_refl hs)
       (fun _ t2 hlk => ⟨t2, hlk, .sep_refl (sepTy_of_lookupField hs hlk)⟩)
@@ -5947,16 +5982,22 @@ theorem sepSubHead_refl {ΓK ΓR : List (List ColKey)} :
 private def isNonBotNonUnionS : Ty → Bool
   | .bot => false
   | .union _ _ => false
+  | .refine _ _ _ _ => false
   | _ => true
 
 private def unionSizeS : Ty → Nat
   | .union a b => 1 + unionSizeS a + unionSizeS b
+  | .refine _ _ _ u => 1 + unionSizeS u
   | _ => 0
 
 private theorem sepSubHead_noSurfaceMeth_left {ΓK ΓR : List (List ColKey)} :
     ∀ {t u : Ty}, SepSubHead ΓK ΓR t u → noSurfaceMeth u = true → noSurfaceMeth t = true
   | _, .top, .ssh_top _ hnm, _ => hnm
   | .meth _ _, .meth _ _, .ssh_meth _ _ _ _, hnm => by simp [noSurfaceMeth] at hnm
+  | .refine _ _ _ u, v, .ssh_refine_unfold _ hu, hnm =>
+    sepSubHead_noSurfaceMeth_left (t := u) (u := v) hu hnm
+  | .refine _ _ _ u1, .refine _ _ _ u2, .ssh_refine_same _ _ hsh, hnm =>
+    sepSubHead_noSurfaceMeth_left (t := u1) (u := u2) hsh hnm
   | _, .union _ _, .ssh_union_l _ hl, hnm => by
     simp [noSurfaceMeth] at hnm
     exact sepSubHead_noSurfaceMeth_left hl hnm.1
@@ -5979,7 +6020,8 @@ private theorem sepSubHead_union_r1 {ΓK ΓR : List (List ColKey)} {u1 u2 : Ty} 
   | .union _ _, .ssh_top ht hnm => .ssh_union_l hu2 (.ssh_top ht hnm)
   | .num, h | .str, h | .singStr _, h | .bool, h | .nothing, h | .top, h | .bot, h
   | .tvar _, h | .arrow _ _, h | .meth _ _, h | .forall_ _, h | .forallKey _ _, h | .forallRow _ _, h
-  | .mu _, h | .tuple _, h | .ref _, h | .rawArray _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .data _ _, h =>
+  | .mu _, h | .tuple _, h | .ref _, h | .rawArray _, h | .record _, h | .openRec _, h | .table _, h | .row _, h
+  | .data _ _, h | .refine _ _ _ _, h =>
     .ssh_union_l hu2 h
 
 private theorem sepSubHead_union_r2 {ΓK ΓR : List (List ColKey)} {u1 u2 : Ty} (hu1 : SepTy ΓK ΓR u1 = true) :
@@ -5990,7 +6032,8 @@ private theorem sepSubHead_union_r2 {ΓK ΓR : List (List ColKey)} {u1 u2 : Ty} 
   | .union _ _, .ssh_top ht hnm => .ssh_union_r hu1 (.ssh_top ht hnm)
   | .num, h | .str, h | .singStr _, h | .bool, h | .nothing, h | .top, h | .bot, h
   | .tvar _, h | .arrow _ _, h | .meth _ _, h | .forall_ _, h | .forallKey _ _, h | .forallRow _ _, h
-  | .mu _, h | .tuple _, h | .ref _, h | .rawArray _, h | .record _, h | .openRec _, h | .table _, h | .row _, h | .data _ _, h =>
+  | .mu _, h | .tuple _, h | .ref _, h | .rawArray _, h | .record _, h | .openRec _, h | .table _, h | .row _, h
+  | .data _ _, h | .refine _ _ _ _, h =>
     .ssh_union_r hu1 h
 
 private theorem sepOpenSchemaRel_lookup {ΓK ΓR : List (List ColKey)} {s1 s2 : Schema}
@@ -6048,6 +6091,50 @@ private theorem sepSubHead_trans_aux {ΓK ΓR : List (List ColKey)} :
             exact sepSubHead_union_r2 hu3a (ih (.union a b) _ _ (by simp only [unionSizeS] at hsz ⊢; omega) (.ssh_union_r hu1 h2) hu3b)
           | ssh_union_elim _ hm2 =>
             exact ih (.union a b) _ t3 (by simp only [unionSizeS] at hsz ⊢; omega) h2 hm2
+      | refine id1 as1 va1 u1 =>
+        simp [SepTy] at hsep1
+        cases h12 with
+        | ssh_refine_unfold has1 hu1 =>
+          exact .ssh_refine_unfold has1 (ih u1 t2 t3 (by simp only [unionSizeS] at hsz; omega) hu1 h23)
+        | ssh_top _ hnm =>
+          exact .ssh_refine_unfold hsep1.1
+            (ih u1 .top t3 (by simp only [unionSizeS] at hsz ⊢; omega) (.ssh_top hsep1.2 hnm) h23)
+        | ssh_union_l hu2 h1 =>
+          cases h23 with
+          | ssh_top _ hnm2 =>
+            exact .ssh_top (by simp [SepTy, hsep1.1, hsep1.2]) (sepSubHead_noSurfaceMeth_left (.ssh_union_l hu2 h1) hnm2)
+          | ssh_union_l hu3b hu3a =>
+            exact .ssh_union_l hu3b (ih (.refine id1 as1 va1 u1) _ _ (by simp only [unionSizeS] at hsz ⊢; omega) (.ssh_union_l hu2 h1) hu3a)
+          | ssh_union_r hu3a hu3b =>
+            exact .ssh_union_r hu3a (ih (.refine id1 as1 va1 u1) _ _ (by simp only [unionSizeS] at hsz ⊢; omega) (.ssh_union_l hu2 h1) hu3b)
+          | ssh_union_elim hm1 _ =>
+            exact ih (.refine id1 as1 va1 u1) _ t3 (by simp only [unionSizeS] at hsz ⊢; omega) h1 hm1
+        | ssh_union_r hu1 h2 =>
+          cases h23 with
+          | ssh_top _ hnm2 =>
+            exact .ssh_top (by simp [SepTy, hsep1.1, hsep1.2]) (sepSubHead_noSurfaceMeth_left (.ssh_union_r hu1 h2) hnm2)
+          | ssh_union_l hu3b hu3a =>
+            exact .ssh_union_l hu3b (ih (.refine id1 as1 va1 u1) _ _ (by simp only [unionSizeS] at hsz ⊢; omega) (.ssh_union_r hu1 h2) hu3a)
+          | ssh_union_r hu3a hu3b =>
+            exact .ssh_union_r hu3a (ih (.refine id1 as1 va1 u1) _ _ (by simp only [unionSizeS] at hsz ⊢; omega) (.ssh_union_r hu1 h2) hu3b)
+          | ssh_union_elim _ hm2 =>
+            exact ih (.refine id1 as1 va1 u1) _ t3 (by simp only [unionSizeS] at hsz ⊢; omega) h2 hm2
+        | ssh_refine_same has12 hsub12 hsh12 =>
+          cases h23 with
+          | ssh_top _ hnm2 =>
+            exact .ssh_top (by simp [SepTy, hsep1.1, hsep1.2])
+              (sepSubHead_noSurfaceMeth_left (.ssh_refine_same has12 hsub12 hsh12) hnm2)
+          | ssh_union_l hu3b hu3a =>
+            exact .ssh_union_l hu3b (ih (.refine id1 as1 va1 u1) _ _ (by simp only [unionSizeS] at hsz ⊢; omega)
+              (.ssh_refine_same has12 hsub12 hsh12) hu3a)
+          | ssh_union_r hu3a hu3b =>
+            exact .ssh_union_r hu3a (ih (.refine id1 as1 va1 u1) _ _ (by simp only [unionSizeS] at hsz ⊢; omega)
+              (.ssh_refine_same has12 hsub12 hsh12) hu3b)
+          | ssh_refine_unfold _ hu23 =>
+            exact .ssh_refine_unfold hsep1.1 (ih u1 _ t3 (by simp only [unionSizeS] at hsz; omega) hsh12 hu23)
+          | ssh_refine_same has23 hsub23 hsh23 =>
+            exact .ssh_refine_same (sepDataArgs_trans has12 has23) (.sep_trans hsub12 hsub23)
+              (ih u1 _ _ (by simp only [unionSizeS] at hsz; omega) hsh12 hsh23)
       | _ => simp [isNonBotNonUnionS] at hnb1
     | true =>
       cases h23 with
@@ -6062,8 +6149,9 @@ private theorem sepSubHead_trans_aux {ΓK ΓR : List (List ColKey)} :
           exact ih t1 _ t3 (by simp only [unionSizeS] at hsz; omega) h1 hm1
         | ssh_union_r _ h2 =>
           exact ih t1 _ t3 (by simp only [unionSizeS] at hsz; omega) h2 hm2
-        | ssh_bot _ => simp [isNonBotNonUnionS] at hnb1
-        | ssh_union_elim _ _ => simp [isNonBotNonUnionS] at hnb1
+        | _ => simp [isNonBotNonUnionS] at hnb1
+      | ssh_refine_unfold _ _ | ssh_refine_same _ _ _ =>
+        cases h12 <;> simp [isNonBotNonUnionS] at hnb1
       | ssh_bot _ => cases h12 <;> simp [isNonBotNonUnionS] at hnb1
       | ssh_num => cases h12 <;> simp [isNonBotNonUnionS] at hnb1; exact .ssh_num
       | ssh_str =>
@@ -6211,7 +6299,7 @@ private theorem sepSubHead_trans_aux {ΓK ΓR : List (List ColKey)} :
                 (.sub_trans (sepSub_to_sub hms2) (sepSub_to_sub hm2)) (nonMethFieldTy_noSurfaceMeth hnm)
               have ht3 := sepTy_of_lookupColKey hkf3 hlk3
               exact ⟨t1Field, tMid, hlk1, hnm, hs1m,
-                .sep_trans (sepSub_to_bot_of_sub_bot hbot) (.sep_bot ht3)⟩
+                .sep_trans (sepSub_to_bot_of_sub_bot (sepSub_sepTy hms2).1 hbot) (.sep_bot ht3)⟩
           refine .ssh_open (.sep_trans hsub12 hsub23)
             ⟨hsep1, hsep3, ⟨(fun k3 t3Field hlk3 => ?_), ?_⟩, fun _ => hc3, Or.inr ⟨hc3, hcov13⟩⟩
           · obtain ⟨t1Field, _, hlk1, _, hs1m, hms3⟩ := hcov13 k3 t3Field hlk3
@@ -6360,6 +6448,8 @@ theorem sepSub_to_sepSubHead {ΓK ΓR : List (List ColKey)} {t u : Ty} (h : SepS
   case sep_ref => intro _ _ _ _ h12 h21 _ _; exact .ssh_ref h12 h21
   case sep_rawArray => intro _ _ _ _ h12 h21 _ _; exact .ssh_rawArray h12 h21
   case sep_data => intro _ _ _ _ _ has _; exact .ssh_data has
+  case sep_refine_unfold => intro _ _ _ _ _ _ _ hargs _ ih; exact .ssh_refine_unfold hargs ih
+  case sep_refine_same => intro _ _ _ _ _ _ _ _ _ has hsub _ ih; exact .ssh_refine_same has hsub ih
   case sep_record =>
     intro _ _ _ _ hfs1 hrf _
     exact .ssh_record (.sep_record hfs1 hrf) (sepRecFields_to_forall hrf)
@@ -7173,6 +7263,13 @@ theorem variance_sepSub {Δ : Adts} :
     have has := variance_sepSub_vars (Δ := Δ) as_ pol depth vars ΓK ΓR σ1 σ2 hwf.2 hrel
       (fun k hk => by have h := hchk k hk; simp [checkVariance] at h; exact h)
     cases pol <;> simp [substTy, substAll] at has ⊢ <;> exact .sep_data has
+  | .refine _ as_ _ u, pol, depth, vars, ΓK, ΓR, σ1, σ2, hwf, hrel, hchk => by
+    simp [WfTy] at hwf
+    have has := variance_sepSub_vars (Δ := Δ) as_ pol depth vars ΓK ΓR σ1 σ2 hwf.1 hrel
+      (fun k hk => by have h := hchk k hk; simp [checkVariance] at h; exact h.1)
+    have hu := variance_sepSub (Δ := Δ) u pol depth vars ΓK ΓR σ1 σ2 hwf.2 hrel
+      (fun k hk => by have h := hchk k hk; simp [checkVariance] at h; exact h.2)
+    cases pol <;> simp [substTy, substAll] at has hu ⊢ <;> exact .sep_refine_same has hu
   | .union a b, pol, depth, vars, ΓK, ΓR, σ1, σ2, hwf, hrel, hchk => by
     simp [WfTy] at hwf
     have ha := variance_sepSub (Δ := Δ) a pol depth vars ΓK ΓR σ1 σ2 hwf.1 hrel
@@ -7535,6 +7632,7 @@ theorem hasType_noWrapperBVar {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_keyLam => intro _ _ _ _ _ _ _ _ _ _ ih hg; exact ih (by simp [hg])
   case t_rowLam => intro _ _ _ _ _ _ _ _ _ _ ih hg; exact ih (by simp [hg])
   case t_fold => intro _ _ _ _ _ _ _ _ _ ih hg; exact ih hg
+  case t_refine_val => intro _ _ _ _ _ _ _ _ _ _ _ _ _ ih hg; exact ih hg
   case t_subsumption => intro _ _ _ _ _ _ _ _ _ _ ih hg; exact ih hg
   case nil => intros; trivial
   case cons => intros; trivial
@@ -7639,6 +7737,9 @@ theorem hasType_val_nonFuncMeth_top {Δ : Adts} {D : Defs} {ST : StoreTy} {v : E
     subst htv; subst hgk; subst hgr; subst hg
     have ht0 := HasType.t_adtCtor (alloc := alloc) hadt hvar hlen hsepA hfA hnmA hargs
     exact .t_subsumption ht0 rfl (.sep_top (hasType_sepTy ht0 rfl rfl) rfl)
+  case t_refine_val =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ ih hval hn htv hgk hgr hg
+    exact ih hval hn htv hgk hgr hg
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ _ _ ih hval hn htv hgk hgr hg
     exact ih hval hn htv hgk hgr hg
@@ -7822,17 +7923,118 @@ theorem ClosedValInv.sub {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {S T :
   | cvi_refVal a b c d hs => exact .cvi_refVal a b c d (.sep_trans hs hsub)
   | cvi_arrVal a b c d hs => exact .cvi_arrVal a b c d (.sep_trans hs hsub)
 
+def unfoldRefineSpine : Ty → Ty
+  | .refine _ _ _ u => unfoldRefineSpine u
+  | .union a b => .union (unfoldRefineSpine a) (unfoldRefineSpine b)
+  | t => t
+
+theorem sepTy_unfoldRefineSpine {ΓK ΓR : List (List ColKey)} :
+    ∀ {t : Ty}, SepTy ΓK ΓR t = true → SepTy ΓK ΓR (unfoldRefineSpine t) = true
+  | .refine _ _ _ u, hs => by
+    simp [SepTy] at hs
+    exact sepTy_unfoldRefineSpine (t := u) hs.2
+  | .union a b, hs => by
+    simp [SepTy] at hs
+    simp [unfoldRefineSpine, SepTy, sepTy_unfoldRefineSpine hs.1, sepTy_unfoldRefineSpine hs.2]
+  | .num, hs | .str, hs | .singStr _, hs | .bool, hs | .nothing, hs | .top, hs | .bot, hs
+  | .tvar _, hs | .arrow _ _, hs | .meth _ _, hs | .forall_ _, hs | .forallKey _ _, hs | .forallRow _ _, hs
+  | .mu _, hs | .tuple _, hs | .ref _, hs | .rawArray _, hs | .record _, hs | .openRec _, hs
+  | .table _, hs | .row _, hs | .data _ _, hs => hs
+
+theorem noSurfaceMeth_unfoldRefineSpine :
+    ∀ (t : Ty), noSurfaceMeth (unfoldRefineSpine t) = noSurfaceMeth t
+  | .refine _ _ _ u => noSurfaceMeth_unfoldRefineSpine u
+  | .union a b => by
+    simp [unfoldRefineSpine, noSurfaceMeth, noSurfaceMeth_unfoldRefineSpine a, noSurfaceMeth_unfoldRefineSpine b]
+  | .num | .str | .singStr _ | .bool | .nothing | .top | .bot
+  | .tvar _ | .arrow _ _ | .meth _ _ | .forall_ _ | .forallKey _ _ | .forallRow _ _
+  | .mu _ | .tuple _ | .ref _ | .rawArray _ | .record _ | .openRec _
+  | .table _ | .row _ | .data _ _ => rfl
+
+theorem nonMethFieldTy_unfoldRefineSpine :
+    ∀ (t : Ty), nonMethFieldTy (unfoldRefineSpine t) = nonMethFieldTy t
+  | .refine _ _ _ u => nonMethFieldTy_unfoldRefineSpine u
+  | .union a b => by
+    simp [unfoldRefineSpine, nonMethFieldTy, nonMethFieldTy_unfoldRefineSpine a, nonMethFieldTy_unfoldRefineSpine b]
+  | .num | .str | .singStr _ | .bool | .nothing | .top | .bot
+  | .tvar _ | .arrow _ _ | .meth _ _ | .forall_ _ | .forallKey _ _ | .forallRow _ _
+  | .mu _ | .tuple _ | .ref _ | .rawArray _ | .record _ | .openRec _
+  | .table _ | .row _ | .data _ _ => rfl
+
+theorem sepSub_to_unfoldRefineSpine {ΓK ΓR : List (List ColKey)} :
+    ∀ {t : Ty}, SepTy ΓK ΓR t = true → SepSub ΓK ΓR t (unfoldRefineSpine t)
+  | .refine _ _ _ u, hs => by
+    simp [SepTy] at hs
+    exact .sep_refine_unfold hs.1 (sepSub_to_unfoldRefineSpine (t := u) hs.2)
+  | .union a b, hs => by
+    simp [SepTy] at hs
+    exact .sep_union_elim
+      (.sep_union_l (sepTy_unfoldRefineSpine hs.2) (sepSub_to_unfoldRefineSpine hs.1))
+      (.sep_union_r (sepTy_unfoldRefineSpine hs.1) (sepSub_to_unfoldRefineSpine hs.2))
+  | .num, hs | .str, hs | .singStr _, hs | .bool, hs | .nothing, hs | .top, hs | .bot, hs
+  | .tvar _, hs | .arrow _ _, hs | .meth _ _, hs | .forall_ _, hs | .forallKey _ _, hs | .forallRow _ _, hs
+  | .mu _, hs | .tuple _, hs | .ref _, hs | .rawArray _, hs | .record _, hs | .openRec _, hs
+  | .table _, hs | .row _, hs | .data _ _, hs => .sep_refl hs
+
+theorem sepSub_unfoldRefineSpine {ΓK ΓR : List (List ColKey)} {t1 t2 : Ty}
+    (h : SepSub ΓK ΓR t1 t2) : SepSub ΓK ΓR (unfoldRefineSpine t1) (unfoldRefineSpine t2) := by
+  have hrec := @SepSub.rec
+    (fun ΓK ΓR t1 t2 _ => SepSub ΓK ΓR (unfoldRefineSpine t1) (unfoldRefineSpine t2))
+    (fun _ _ _ _ _ => True)
+    (fun _ _ _ _ _ => True)
+    (fun _ _ _ _ _ => True)
+    (fun _ _ _ _ _ => True)
+    (fun _ _ _ _ _ _ => True)
+    (fun _ _ _ _ _ => True)
+    (fun _ _ _ _ _ => True)
+    (fun _ _ _ _ _ => True)
+    (fun _ _ _ _ _ _ _ => True)
+    (fun _ _ _ _ _ => True)
+    (fun _ _ _ _ _ => True)
+  apply hrec
+  case sep_refl => intro _ _ _ ht; exact .sep_refl (sepTy_unfoldRefineSpine ht)
+  case sep_bot => intro _ _ _ ht; exact .sep_bot (sepTy_unfoldRefineSpine ht)
+  case sep_top =>
+    intro _ _ t ht hnm
+    exact .sep_top (sepTy_unfoldRefineSpine ht) (by rw [noSurfaceMeth_unfoldRefineSpine]; exact hnm)
+  case sep_sing_str => intros; exact .sep_sing_str
+  case sep_arrow => intro _ _ _ _ _ _ hps hr _ _; exact .sep_arrow hps hr
+  case sep_meth => intro _ _ _ _ _ _ hc1 hc2 hs hfn _ _; exact .sep_meth hc1 hc2 hs hfn
+  case sep_forall => intro _ _ _ _ hb _; exact .sep_forall hb
+  case sep_forallKey => intro _ _ _ _ _ hb _; exact .sep_forallKey hb
+  case sep_forallRow => intro _ _ _ _ _ hb _; exact .sep_forallRow hb
+  case sep_tuple => intro _ _ _ _ hts _; exact .sep_tuple hts
+  case sep_ref => intro _ _ _ _ h12 h21 _ _; exact .sep_ref h12 h21
+  case sep_rawArray => intro _ _ _ _ h12 h21 _ _; exact .sep_rawArray h12 h21
+  case sep_data => intro _ _ _ _ _ has _; exact .sep_data has
+  case sep_refine_unfold => intro _ _ _ _ _ _ _ _ _ ih; exact ih
+  case sep_refine_same => intro _ _ _ _ _ _ _ _ _ _ _ _ ih; exact ih
+  case sep_record => intro _ _ _ _ hfs hrf _; exact .sep_record hfs hrf
+  case sep_table => intro _ _ _ _ hs _; exact .sep_table hs
+  case sep_row => intro _ _ _ _ hs1 hs2 hs _; exact .sep_row hs1 hs2 hs
+  case sep_open_same => intro _ _ _ _ _ _ _ hs1 hs2 hp hk _; exact .sep_open_same hs1 hs2 hp hk
+  case sep_open_closed_inv => intro _ _ _ _ _ hs1 hs2 hk _; exact .sep_open_closed_inv hs1 hs2 hk
+  case sep_open_closed_cov => intro _ _ _ _ _ hs1 hs2 ha hk _; exact .sep_open_closed_cov hs1 hs2 ha hk
+  case sep_rec_to_open => intro _ _ _ _ _ hf hs hl _; exact .sep_rec_to_open hf hs hl
+  case sep_open_to_rec => intro _ _ _ _ hs ha ho _; exact .sep_open_to_rec hs ha ho
+  case sep_union_l => intro _ _ _ _ _ hu2 _ ih; exact .sep_union_l (sepTy_unfoldRefineSpine hu2) ih
+  case sep_union_r => intro _ _ _ _ _ hu1 _ ih; exact .sep_union_r (sepTy_unfoldRefineSpine hu1) ih
+  case sep_union_elim => intro _ _ _ _ _ _ _ ih1 ih2; exact .sep_union_elim ih1 ih2
+  case sep_trans => intro _ _ _ _ _ _ _ ih1 ih2; exact .sep_trans ih1 ih2
+  case t => exact h
+  all_goals (intros; trivial)
+
 theorem val_typing_inv {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {T : Ty}
     (hv : isVal v = true) (ht : HasType Δ D ST 0 [] [] [] v T) :
-    ClosedValInv Δ D ST v T := by
+    ClosedValInv Δ D ST v (unfoldRefineSpine T) := by
   suffices hmain : ∀ {tvars ΓK ΓR Γ e U},
       HasType Δ D ST tvars ΓK ΓR Γ e U →
-      isVal e = true → tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] → ClosedValInv Δ D ST e U from
+      isVal e = true → tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] → ClosedValInv Δ D ST e (unfoldRefineSpine U) from
     hmain ht hv rfl rfl rfl rfl
   intro tvars ΓK ΓR Γ e U h
   have hrec := @HasType.rec Δ D ST
     (fun tvars ΓK ΓR Γ e U _ =>
-      isVal e = true → tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] → ClosedValInv Δ D ST e U)
+      isVal e = true → tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] → ClosedValInv Δ D ST e (unfoldRefineSpine U))
     (fun _ _ _ _ _ _ _ => True)
     (fun _ _ _ _ _ _ _ => True)
     (fun _ _ _ _ _ _ _ => True)
@@ -7854,7 +8056,7 @@ theorem val_typing_inv {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {T : Ty}
     intro _ _ _ _ _ _ _ _ _ _ _ _ hlen hsig hsepS hfS hsepR hfR happ hbodies _ _ htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
     simp only [List.append_nil] at hbodies
-    exact .cvi_recLam hlen hsig hsepS hfS hsepR hfR happ hbodies (.sep_refl hsepR)
+    exact .cvi_recLam hlen hsig hsepS hfS hsepR hfR happ hbodies (sepSub_to_unfoldRefineSpine hsepR)
   case t_methVal =>
     intro _ _ _ _ _ _ _ hsepS hvalS hfS hcall hbody _ _ htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
@@ -7963,11 +8165,14 @@ theorem val_typing_inv {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {T : Ty}
     | some id =>
       exact .cvi_adtCtor hval hadt hvar hlen hsepA hfA hnmA hargs
         (.sep_refl (hasType_sepTy (HasType.t_adtCtor (alloc := some id) hadt hvar hlen hsepA hfA hnmA hargs) rfl rfl))
+  case t_refine_val =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ ih hval htv hgk hgr hg
+    exact ih hval htv hgk hgr hg
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ _ hsub ih hval htv hgk hgr hg
     have hcvi := ih hval htv hgk hgr hg
     subst hgk; subst hgr
-    exact hcvi.sub hsub
+    exact hcvi.sub (sepSub_unfoldRefineSpine hsub)
   case nil => intros; trivial
   case cons => intros; trivial
   case nil => intros; trivial
@@ -8830,15 +9035,16 @@ private theorem nonMethVal_not_sub_meth {Δ : Adts} {D : Defs} {ST : StoreTy} {f
     (hnmv : ∀ s b, fv ≠ .methVal s b)
     (hft : HasType Δ D ST 0 [] [] [] fv ft0)
     (hsub : SepSub [] [] ft0 (.meth selfTy fnTy)) : False := by
+  have hsub' : SepSub [] [] (unfoldRefineSpine ft0) (.meth selfTy fnTy) := sepSub_unfoldRefineSpine hsub
   cases val_typing_inv hv hft with
   | cvi_meth _ _ _ _ _ => exact hnmv _ _ rfl
   | cvi_recLam _ _ _ _ _ _ happ _ hs =>
-    exact recLam_resTy_not_nonFn happ (.sep_trans hs hsub) rfl
+    exact recLam_resTy_not_nonFn happ (.sep_trans hs hsub') rfl
   | cvi_num hs | cvi_str hs | cvi_bool hs | cvi_nothing hs | cvi_lam _ _ _ hs
   | cvi_tyLam _ _ hs | cvi_keyLam _ _ _ hs | cvi_rowLam _ _ _ hs | cvi_fold _ _ _ _ hs
   | cvi_tuple _ _ hs | cvi_record _ _ _ hs | cvi_rowLit _ _ _ _ hs | cvi_tableLit _ _ _ _ _ _ _ hs
   | cvi_refVal _ _ _ _ hs | cvi_arrVal _ _ _ _ hs | cvi_adtCtor _ _ _ _ _ _ _ _ hs =>
-    cases sub_to_subHead (sepSub_to_sub (.sep_trans hs hsub))
+    cases sub_to_subHead (sepSub_to_sub (.sep_trans hs hsub'))
 
 inductive WellTypedCell (Δ : Adts) (D : Defs) (ST : StoreTy) : CellTy → StoreCell → Prop where
   | wt_ref_none {t} :
@@ -8920,7 +9126,7 @@ private theorem subHead_mu_noMuSpine_implies_record_sub {b : Ty} {fts0 : List (P
   | .tvar _, h, _, _ | .arrow _ _, h, _, _ | .meth _ _, h, _, _ | .forall_ _, h, _, _
   | .forallKey _ _, h, _, _ | .forallRow _ _, h, _, _ | .tuple _, h, _, _ | .ref _, h, _, _
   | .rawArray _, h, _, _ | .record _, h, _, _ | .openRec _, h, _, _ | .table _, h, _, _
-  | .row _, h, _, _ | .data _ _, h, _, _ => by cases h
+  | .row _, h, _, _ | .data _ _, h, _, _ | .refine _ _ _ _, h, _, _ => by cases h
 
 theorem bindMethodSelf_typed_of_validSelf {Δ : Adts} {D : Defs} {ST : StoreTy}
     {mSelf : Ty} {mBody : Expr} {mFnTy : Ty}
@@ -8946,7 +9152,7 @@ theorem bindMethodSelf_typed_of_validSelf {Δ : Adts} {D : Defs} {ST : StoreTy}
     | mu b => cases sub_to_subHead (sepSub_to_sub hrecM)
     | num | str | singStr _ | bool | nothing | top | bot | tvar _ | arrow _ _ | meth _ _
     | forall_ _ | forallKey _ _ | forallRow _ _ | tuple _ | record _ | openRec _ | table _
-    | row _ | ref _ | rawArray _ | data _ _ | union _ _ =>
+    | row _ | ref _ | rawArray _ | data _ _ | refine _ _ _ _ | union _ _ =>
       exact hsubstSelf (.t_subsumption hrec0 hfS hrecM)
   · have hmuM : SepSub [] [] (.mu muBody) mSelf := .sep_trans hmu hselfSub
     cases mSelf with
@@ -8958,7 +9164,7 @@ theorem bindMethodSelf_typed_of_validSelf {Δ : Adts} {D : Defs} {ST : StoreTy}
       exact hsubstSelf (.t_fold hsepS hfS (.t_subsumption hrec0 hfUnf hunf))
     | num | str | singStr _ | bool | nothing | top | bot | tvar _ | arrow _ _ | meth _ _
     | forall_ _ | forallKey _ _ | forallRow _ _ | tuple _ | record _ | openRec _ | table _
-    | row _ | ref _ | rawArray _ | data _ _ | union _ _ =>
+    | row _ | ref _ | rawArray _ | data _ _ | refine _ _ _ _ | union _ _ =>
       have hnoMu : noMuOrTvarOnUnionSpine _ = true := hvalS
       have hrecM : SepSub [] [] (.record fts0) _ :=
         subHead_mu_noMuSpine_implies_record_sub hsepRec0 (sub_to_subHead (sepSub_to_sub hmuM)) hsepS hnoMu
@@ -9019,7 +9225,9 @@ theorem getField_noMeth_not_methVal {Δ : Adts} {D : Defs} {ST : StoreTy}
     rw [hlk_vfs] at hlkv0; cases hlkv0
     cases val_typing_inv rfl hft0 with
     | cvi_meth _ _ _ _ hm_ft0 =>
-      exact subHead_meth_not_noSurfaceMeth (sub_to_subHead (sepSub_to_sub (.sep_trans hm_ft0 hsub0))) hnm_t
+      exact subHead_meth_not_noSurfaceMeth
+        (sub_to_subHead (sepSub_to_sub (.sep_trans hm_ft0 (sepSub_unfoldRefineSpine hsub0))))
+        (by rwa [noSurfaceMeth_unfoldRefineSpine])
 
 theorem getField_methRule_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {id : Nat} {vfs : List (PString × Expr)} {fts : List (PString × Ty)} {k : PString}
@@ -9049,7 +9257,7 @@ theorem getField_methRule_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     cases val_typing_inv rfl hft0 with
     | cvi_meth hvalConj hfS _ hbody hm_ft0 =>
       obtain ⟨hsepS, hvalS⟩ := hvalConj
-      obtain ⟨hselfSub, hfnSub⟩ := sepSub_meth_inv (.sep_trans hm_ft0 hsub0)
+      obtain ⟨hselfSub, hfnSub⟩ := sepSub_meth_inv (.sep_trans hm_ft0 (sepSub_unfoldRefineSpine hsub0))
       have hvself0 := validSelfSep_sub_left hsub hvself
       have hbind := bindMethodSelf_typed_of_validSelf hwfAdts hsepS hvalS hfS hbody hrec0 hselfSub hvself0
       exact .t_subsumption hbind hfFn hfnSub
@@ -9152,8 +9360,9 @@ theorem getField_open_meth_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
       obtain ⟨hsepS, hvalS⟩ := hvalConj
       rcases hcase with hsub0 | ⟨selfTy, fnTy, hmeth, hvself, hfn⟩
       · exact False.elim (subHead_meth_not_noSurfaceMeth
-          (sub_to_subHead (sepSub_to_sub (.sep_trans hm_ft0 (.sep_trans hsub0 hsFt)))) hnm_t)
-      · obtain ⟨hselfSub, hfnSub⟩ := sepSub_meth_inv (.sep_trans hm_ft0 hmeth)
+          (sub_to_subHead (sepSub_to_sub (.sep_trans hm_ft0 (sepSub_unfoldRefineSpine (.sep_trans hsub0 hsFt)))))
+          (by rwa [noSurfaceMeth_unfoldRefineSpine]))
+      · obtain ⟨hselfSub, hfnSub⟩ := sepSub_meth_inv (.sep_trans hm_ft0 (sepSub_unfoldRefineSpine hmeth))
         have hvself0 := validSelfSep_sub_left hsubFull hvself
         have hbind := bindMethodSelf_typed_of_validSelf hwfAdts hsepS hvalS hfS hbody hrec0 hselfSub hvself0
         exact .t_subsumption hbind hfT (.sep_trans hfnSub (.sep_trans hfn hsFt))
@@ -9191,7 +9400,9 @@ theorem getFieldDirect_not_meth {Δ : Adts} {D : Defs} {ST : StoreTy}
     rw [hlk_vfs] at hlkv0; cases hlkv0
     cases val_typing_inv rfl hft0 with
     | cvi_meth _ _ _ _ hm_ft0 =>
-      exact subHead_meth_not_nonMethFieldTy (sub_to_subHead (sepSub_to_sub (.sep_trans hm_ft0 hsub0))) hnm_t
+      exact subHead_meth_not_nonMethFieldTy
+        (sub_to_subHead (sepSub_to_sub (.sep_trans hm_ft0 (sepSub_unfoldRefineSpine hsub0))))
+        (by rwa [nonMethFieldTy_unfoldRefineSpine])
 
 private theorem lookupFieldExpr_mem_fst :
     ∀ {fs : List (PString × Expr)} {k : PString} {v : Expr},
@@ -10098,7 +10309,8 @@ private theorem applyInstFieldVal_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
       intro s b heq; subst heq
       cases val_typing_inv hv hfv with
       | cvi_meth _ _ _ _ hs =>
-        exact subHead_meth_not_noSurfaceMeth (sub_to_subHead (sepSub_to_sub hs)) hnmF
+        exact subHead_meth_not_noSurfaceMeth (sub_to_subHead (sepSub_to_sub hs))
+          (by rwa [noSurfaceMeth_unfoldRefineSpine])
     have hdef : applyInstFieldVal Δ pArgs ps fv =
         .lam ps (.app (wrapPolyApps (rename Δ (fun i => i + ps.length) fv) pArgs)
           ((List.range ps.length).map Expr.bvar)) := by
@@ -10794,7 +11006,7 @@ private theorem rowLit_val_inv {Δ : Adts} {D : Defs} {ST : StoreTy}
       distinctStrings (vfs.map Prod.fst) = true ∧
       noSurfaceMethFields fts0 = true ∧
       HasTypeFields Δ D ST 0 [] [] [] vfs fts0 ∧
-      SepSub [] [] (.row (.mk (fts0.map (fun (k, t) => (.lit k, t))) .closed false)) T := by
+      SepSub [] [] (.row (.mk (fts0.map (fun (k, t) => (.lit k, t))) .closed false)) (unfoldRefineSpine T) := by
   have hv : isVal (.rowLit (some id) vfs) = true := by simp [isVal, forall_to_isValFields hvs]
   cases val_typing_inv hv ht with
   | cvi_rowLit _ hdist hnm hfs hsub => exact ⟨_, hdist, hnm, hfs, hsub⟩
@@ -10810,7 +11022,7 @@ private theorem tableLit_val_inv {Δ : Adts} {D : Defs} {ST : StoreTy}
       freeFromList 0 0 0 colTys = true ∧
       noSurfaceMethList colTys = true ∧
       HasTypeRows Δ D ST 0 [] [] [] rows colTys ∧
-      SepSub [] [] (.table (.mk ((cols.zip colTys).map (fun (c, t) => (.lit c, t))) .closed true)) T := by
+      SepSub [] [] (.table (.mk ((cols.zip colTys).map (fun (c, t) => (.lit c, t))) .closed true)) (unfoldRefineSpine T) := by
   have hv : isVal (.tableLit (some id) cols hintTys rows) = true := by simp [isVal, forall_to_isValRows hrowsV]
   cases val_typing_inv hv ht with
   | cvi_tableLit _ hdist hlen hsC hfC hnC hrows hsub =>
@@ -12939,6 +13151,60 @@ private theorem step_err_store_eq {Δ : Adts} {D : Defs} {σ σ' : Store} {alloc
   induction hs <;> intro _ _ hout <;> cases hout <;> try rfl
   all_goals (rename_i ih; exact ih rfl)
 
+private theorem not_isValList_of_false {e : Expr} (he : isVal e = false) :
+    ∀ (vs rest : List Expr), isValList (vs ++ e :: rest) = false
+  | [], _ => by simp [isValList, he]
+  | _ :: vs, rest => by simp [isValList, not_isValList_of_false he vs rest]
+
+private theorem not_isValFields_of_false {k : PString} {e : Expr} (he : isVal e = false) :
+    ∀ (vfs rest : List (PString × Expr)), isValFields (vfs ++ (k, e) :: rest) = false
+  | [], _ => by simp [isValFields, he]
+  | (_, _) :: vfs, rest => by simp [isValFields, not_isValFields_of_false he vfs rest]
+
+private theorem not_isValRows_of_false {e : Expr} (he : isVal e = false) :
+    ∀ (vrows : List (List Expr)) (vs restCells : List Expr) (restRows : List (List Expr)),
+      isValRows (vrows ++ (vs ++ e :: restCells) :: restRows) = false
+  | [], vs, restCells, _ => by simp [isValRows, not_isValList_of_false he vs restCells]
+  | _ :: vrows, vs, restCells, restRows => by
+    simp [isValRows, not_isValRows_of_false he vrows vs restCells restRows]
+
+private theorem isVal_tuple_false {optId : Option Nat} {es : List Expr}
+    (h : isValList es = false) : isVal (.tuple optId es) = false := by
+  cases optId <;> simp [isVal, h]
+
+private theorem isVal_record_false {optId : Option Nat} {fs : List (PString × Expr)}
+    (h : isValFields fs = false) : isVal (.record optId fs) = false := by
+  cases optId <;> simp [isVal, h]
+
+private theorem isVal_rowLit_false {optId : Option Nat} {fs : List (PString × Expr)}
+    (h : isValFields fs = false) : isVal (.rowLit optId fs) = false := by
+  cases optId <;> simp [isVal, h]
+
+private theorem isVal_tableLit_false {optId : Option Nat} {cols : List PString} {tys : List Ty}
+    {rows : List (List Expr)}
+    (h : isValRows rows = false) : isVal (.tableLit optId cols tys rows) = false := by
+  cases optId <;> simp [isVal, h]
+
+private theorem isVal_adtCtor_false {a v : Nat} {ts : List Ty} {optId : Option Nat} {es : List Expr}
+    (h : isValList es = false) : isVal (.adtCtor a v ts optId es) = false := by
+  cases optId <;> simp [isVal, h]
+
+theorem step_not_val {Δ : Adts} {D : Defs} {σ σ' : Store} {alloc alloc' : Nat}
+    {e : Expr} {out : StepOutcome} (hs : Step Δ D σ alloc e σ' alloc' out) : isVal e = false := by
+  induction hs with
+  | s_fold_step _ ih | s_fold_err _ ih => exact ih
+  | s_tuple_elem_step _ _ ih | s_tuple_elem_err _ _ ih =>
+    exact isVal_tuple_false (not_isValList_of_false ih _ _)
+  | s_record_field_step _ _ ih | s_record_field_err _ _ ih =>
+    exact isVal_record_false (not_isValFields_of_false ih _ _)
+  | s_rowLit_field_step _ _ ih | s_rowLit_field_err _ _ ih =>
+    exact isVal_rowLit_false (not_isValFields_of_false ih _ _)
+  | s_tableLit_cell_step _ _ _ ih | s_tableLit_cell_err _ _ _ ih =>
+    exact isVal_tableLit_false (not_isValRows_of_false ih _ _ _ _)
+  | s_adtCtor_arg_step _ _ ih | s_adtCtor_arg_err _ _ ih =>
+    exact isVal_adtCtor_false (not_isValList_of_false ih _ _)
+  | _ => rfl
+
 set_option maxHeartbeats 2000000 in
 private theorem step_err_some_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     {σ σ' : Store} {alloc alloc' : Nat} {e : Expr} {T : Ty} {err : DynErr} {v : Expr}
@@ -13409,16 +13675,19 @@ private theorem step_err_some_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     | s_raise_err hse => exact ihe rfl rfl rfl rfl hse
     | s_raise_val hv => exact ⟨hv, he⟩
   case t_refineCast =>
-    intro _ _ _ _ _ _ _ _ _ _ _ _ ihVal _ htv hgk hgr hg _ _ _ _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihVal _ htv hgk hgr hg _ _ _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_refineCast_err hsv => exact ihVal rfl rfl rfl rfl hsv
   case t_refineCheck =>
-    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihCond htv hgk hgr hg _ _ _ _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihCond htv hgk hgr hg _ _ _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_refineCheck_err _ hsc => exact ihCond rfl rfl rfl rfl hsc
     | s_refineCheck_false _ => exact ⟨rfl, .t_subsumption .t_lit_str rfl (.sep_top rfl rfl)⟩
+  case t_refine_val =>
+    intro _ _ _ _ _ _ _ _ _ hv _ _ _ _ htv hgk hgr hg _ _ _ _ _ _ hs0
+    rw [step_not_val hs0] at hv; cases hv
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ _ _ ih htv hgk hgr hg _ _ _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
@@ -13822,6 +14091,9 @@ private theorem fold_typing_inv {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ _ _ _ he _ _ _ heq htv hgk hgr hg
     cases heq; subst htv; subst hgk; subst hgr; subst hg
     exact ⟨_, he⟩
+  case t_refine_val =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ ih m i heq htv hgk hgr hg
+    exact ih m i heq htv hgk hgr hg
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ _ _ ih m i heq htv hgk hgr hg
     exact ih m i heq htv hgk hgr hg
@@ -16149,7 +16421,7 @@ theorem preservation_step_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Sto
       obtain ⟨ST', hExt, hwt', he'⟩ := ih rfl rfl rfl rfl hse
       exact ⟨ST', hExt, hwt', .t_raise he'⟩
   case t_refineCast =>
-    intro _ _ _ _ ty lbl _ _ hsepT hfT hval hcond ihVal _ htv hgk hgr hg _ _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ _ _ hsepT hfT hval hcond ihVal _ htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_refineCast_step hsv =>
@@ -16159,14 +16431,17 @@ theorem preservation_step_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Sto
       exact ⟨ST, storeTyExt_refl ST, hwt,
         .t_refineCheck hv hsepT hfT hval (typing_substList hwfAdts rfl (.cons hval .nil) hcond)⟩
   case t_refineCheck =>
-    intro _ _ _ _ ty lbl _ _ hv hsepT hfT hval _ _ ihCond htv hgk hgr hg _ _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ _ _ hv hsepT hfT hval _ _ ihCond htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_refineCheck_step _ hsc =>
       obtain ⟨ST', hExt, hwt', hcond'⟩ := ihCond rfl rfl rfl rfl hsc
       exact ⟨ST', hExt, hwt', .t_refineCheck hv hsepT hfT (hasType_storeExt hExt hval) hcond'⟩
     | s_refineCheck_true _ =>
-      exact ⟨ST, storeTyExt_refl ST, hwt, hval⟩
+      exact ⟨ST, storeTyExt_refl ST, hwt, .t_refine_val hv hsepT hfT hval⟩
+  case t_refine_val =>
+    intro _ _ _ _ _ _ _ _ _ hv _ _ _ _ htv hgk hgr hg _ _ _ _ hs0
+    rw [step_not_val hs0] at hv; cases hv
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ hfT hsub ih htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
@@ -17485,16 +17760,18 @@ theorem progress_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : 
       | step e' => exact Or.inr ⟨σ', alloc', .step (.raise e'), .s_raise_step hsE⟩
       | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_raise_err hsE⟩
   case t_refineCast =>
-    intro _ _ _ _ ty lbl val cond _ _ _ _ ihVal _ htv hgk hgr hg
+    intro _ _ _ _ rId args valArgs unfolded lbl val cond _ _ _ _ ihVal _ htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
+    let ty := Ty.refine rId args valArgs unfolded
     rcases ihVal rfl rfl rfl rfl with hvV | ⟨σ', alloc', outV, hsV⟩
     · exact Or.inr ⟨σ, alloc, .step (.refineCheck ty lbl val (substList Δ [val] cond)), .s_refineCast_val hvV⟩
     · cases outV with
       | step v' => exact Or.inr ⟨σ', alloc', .step (.refineCast ty lbl v' cond), .s_refineCast_step hsV⟩
       | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_refineCast_err hsV⟩
   case t_refineCheck =>
-    intro _ _ _ _ ty lbl v cond hvV _ _ _ hcond _ ihCond htv hgk hgr hg
+    intro _ _ _ _ rId args valArgs unfolded lbl v cond hvV _ _ _ hcond _ ihCond htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
+    let ty := Ty.refine rId args valArgs unfolded
     rcases ihCond rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
     · obtain ⟨b, rfl⟩ := canonical_bool hvC hcond
       cases b with
@@ -17505,6 +17782,9 @@ theorem progress_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : 
     · cases outC with
       | step c' => exact Or.inr ⟨σ', alloc', .step (.refineCheck ty lbl v c'), .s_refineCheck_step hvV hsC⟩
       | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_refineCheck_err hvV hsC⟩
+  case t_refine_val =>
+    intro _ _ _ _ _ _ _ _ _ hv _ _ _ _ _ _ _ _
+    exact Or.inl hv
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ _ _ ih htv hgk hgr hg
     exact ih htv hgk hgr hg

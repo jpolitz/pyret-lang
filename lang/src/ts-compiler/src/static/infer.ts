@@ -193,10 +193,12 @@ function inferProgramWithSessionAttempt(
   st.currentUnitHasCheckLog = false;
   const leafUri = st.opts?.uri ?? 'interactions';
   let leafBuildKey: string | undefined = undefined;
+  const hasVerifiedVcsOpt = serializeVerifiedVcsKey(st.opts?.verifiedVcs).length > 0;
   if (
     st.activeStore &&
     !st.opts?.replTurn &&
     !st.opts?.queryTailType &&
+    !hasVerifiedVcsOpt &&
     typeof st.opts?.vcSolver !== 'function' &&
     typeof st.opts?.rawSource === 'string'
   ) {
@@ -318,6 +320,7 @@ function inferProgramWithSessionAttempt(
   const rawLeafUnit = finalizeModuleUnit(st, 
     leafUri,
     leafBaseAdts,
+    leafBaseRefines,
     leafBaseDefs,
     rawMainIExpr,
     mainITy,
@@ -326,7 +329,20 @@ function inferProgramWithSessionAttempt(
   );
   const depUnits = st.session.modules.map((cm) => cm.unit);
   const leafUnit = finalizeAndApplyLeanVcs(st, depUnits, rawLeafUnit);
-  if (st.activeStore && leafBuildKey !== undefined && typeof st.opts?.vcSolver !== 'function') {
+  const unelidedDag: CoreModuleDAG | undefined =
+    leafUnit !== rawLeafUnit
+      ? {
+          modules: depUnits,
+          leaf: rawLeafUnit,
+        }
+      : undefined;
+  if (
+    st.activeStore &&
+    leafBuildKey !== undefined &&
+    !hasVerifiedVcsOpt &&
+    typeof st.opts?.vcSolver !== 'function' &&
+    unelidedDag === undefined
+  ) {
     saveLeafToStore(
       st.activeStore,
       st.session,
@@ -349,7 +365,7 @@ function inferProgramWithSessionAttempt(
   let queriedTy: Ty | undefined = undefined;
   if (st.queryState.scheme !== undefined) {
     const { cBinders, innerStacks } = pushBindersToZonkStacks(st.queryState.scheme.binders, EMPTY_ZONK_STACKS);
-    let qBody = zonkTy(st.queryState.scheme.bodyTy, innerStacks);
+    let qBody = zonkTy(st.queryState.scheme.bodyTy, innerStacks, st);
     if (cBinders.length === 0 && qBody.tag === 'sing-str' && qBody.key.tag === 'lit') {
       qBody = tyStr;
     }
@@ -357,6 +373,9 @@ function inferProgramWithSessionAttempt(
   }
   const allAdts: AdtDecl[] | undefined = st.opts?.queryTailType
     ? st.adts.map((am) => ({ name: am.name, variances: am.variances, variants: am.variants }))
+    : undefined;
+  const allRefines = st.opts?.queryTailType
+    ? st.refines.map((rm) => ({ name: rm.name, ...(rm.isInlinePred ? { isInlinePred: true } : {}) }))
     : undefined;
   const combinedEndTypes = new Map<string, TypeBinding>([...rootScope.types, ...mainLocalDefs.types]);
   st.activeFormatTypesMap = combinedEndTypes;
@@ -420,8 +439,10 @@ function inferProgramWithSessionAttempt(
     const replModUnit: CoreModuleUnit = {
       name: leafUnit.name,
       baseAdts: leafUnit.baseAdts,
+      baseRefines: leafUnit.baseRefines,
       baseDefs: leafUnit.baseDefs,
       adts: leafUnit.adts,
+      refines: leafUnit.refines,
       decls: leafUnit.decls,
       ...(leafUnit.jsAdtHooks ? { jsAdtHooks: leafUnit.jsAdtHooks } : {}),
     };
@@ -484,7 +505,7 @@ function inferProgramWithSessionAttempt(
         rawTy = vRef.kind === 'topref' && sig.closedTy.tag === 'ref' ? sig.closedTy.ty : sig.closedTy;
       } else {
         const { cBinders, innerStacks } = pushBindersToZonkStacks(vScheme.binders, EMPTY_ZONK_STACKS);
-        rawTy = wrapPolyBinders(cBinders, zonkTy(vScheme.bodyTy, innerStacks));
+        rawTy = wrapPolyBinders(cBinders, zonkTy(vScheme.bodyTy, innerStacks, st));
       }
       const hasRefInScheme = ityContainsRefine(vScheme.bodyTy);
       const refFmtText = hasRefInScheme ? formatPolySchemeForUser(st, vScheme) : undefined;
@@ -531,12 +552,14 @@ function inferProgramWithSessionAttempt(
     st.session.modules.some((m) => Boolean(m.hasCheckLog));
   return {
     dag,
+    unelidedDag,
     session: st.session,
     program: compatIr,
     hasCheckLog: anyHasCheckLog,
     queriedTy,
     queriedTypeDef: st.queryState.typeDef,
     allAdts,
+    allRefines,
     unionAliases,
     replNextScope,
     replTurnExports,

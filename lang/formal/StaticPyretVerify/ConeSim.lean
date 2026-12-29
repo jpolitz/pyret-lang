@@ -395,6 +395,7 @@ private theorem coneTyAdtsIn_congr (nA : Nat) {k1 k2 : Nat → Bool}
   | .record fs => coneTyFieldsAdtsIn_congr nA hk fs
   | .openRec s | .table s | .row s => coneSchemaAdtsIn_congr nA hk s
   | .data adtId args => by simp [coneTyAdtsIn, hk adtId, coneTyVarsAdtsIn_congr nA hk args]
+  | .refine _ args _ u => by simp [coneTyAdtsIn, coneTyVarsAdtsIn_congr nA hk args, coneTyAdtsIn_congr nA hk u]
   | .union a b => by simp [coneTyAdtsIn, coneTyAdtsIn_congr nA hk a, coneTyAdtsIn_congr nA hk b]
 
 private theorem coneRowTailAdtsIn_congr (nA : Nat) {k1 k2 : Nat → Bool}
@@ -596,6 +597,7 @@ private theorem coneTyAdtsIn_full (nA : Nat) :
     have ha : (decide (adtId ≥ nA) || decide (adtId < nA)) = true := by
       rcases Nat.lt_or_ge adtId nA with h | h <;> simp [h]
     simp [coneTyAdtsIn, ha, coneTyVarsAdtsIn_full nA args]
+  | .refine _ args _ u => by simp [coneTyAdtsIn, coneTyVarsAdtsIn_full nA args, coneTyAdtsIn_full nA u]
   | .union a b => by simp [coneTyAdtsIn, coneTyAdtsIn_full nA a, coneTyAdtsIn_full nA b]
 
 private theorem coneRowTailAdtsIn_full (nA : Nat) :
@@ -1515,6 +1517,12 @@ theorem remapConeTy_inj {cone : ReachableCone}
     | data a2 args2 =>
       simp only [remapConeTy, Ty.data.injEq] at h
       rw [hAdt a1 a2 h.1, remapConeTyVars_inj hAdt args1 args2 h.2]
+    | _ => cases h
+  | .refine r1 args1 vas1 u1 => fun t2 h => by
+    cases t2 with
+    | refine r2 args2 vas2 u2 =>
+      simp only [remapConeTy, Ty.refine.injEq] at h
+      rw [h.1, remapConeTyVars_inj hAdt args1 args2 h.2.1, h.2.2.1, remapConeTy_inj hAdt u1 u2 h.2.2.2]
     | _ => cases h
   | .union a1 b1 => fun t2 h => by
     cases t2 with
@@ -2813,6 +2821,9 @@ theorem remapConeTy_renameAll (cone : ReachableCone) :
     simp [remapConeTy, renameAll, remapConeTy_renameAll cone ρT ρK ρR x]
   | ρT, ρK, ρR, .data _ args => by
     simp [remapConeTy, renameAll, remapConeTyVars_renameAll cone ρT ρK ρR args]
+  | ρT, ρK, ρR, .refine _ args _ u => by
+    simp [remapConeTy, renameAll, remapConeTyVars_renameAll cone ρT ρK ρR args,
+      remapConeTy_renameAll cone ρT ρK ρR u]
   | ρT, ρK, ρR, .union a b => by
     simp [remapConeTy, renameAll, remapConeTy_renameAll cone ρT ρK ρR a,
       remapConeTy_renameAll cone ρT ρK ρR b]
@@ -3124,6 +3135,9 @@ theorem remapConeTy_substAll (cone : ReachableCone) :
     simp [remapConeTy, substAll, remapConeTy_substAll cone σK h x]
   | _, _, σK, _, _, h, .data _ args => by
     simp [remapConeTy, substAll, remapConeTyVars_substAll cone σK h args]
+  | _, _, σK, _, _, h, .refine _ args _ u => by
+    simp [remapConeTy, substAll, remapConeTyVars_substAll cone σK h args,
+      remapConeTy_substAll cone σK h u]
   | _, _, σK, _, _, h, .union a b => by
     simp [remapConeTy, substAll, remapConeTy_substAll cone σK h a, remapConeTy_substAll cone σK h b]
 
@@ -3518,6 +3532,9 @@ theorem vcInstTy_remapConeTy (cone : ReachableCone) (τs : List Ty) :
     simp [remapConeTy, vcInstTy, vcInstSchema_remapConeSchema cone τs d s]
   | d, .data _ args => by
     simp [remapConeTy, vcInstTy, vcInstTyVars_remapConeTyVars cone τs d args]
+  | d, .refine _ args _ u => by
+    simp [remapConeTy, vcInstTy, vcInstTyVars_remapConeTyVars cone τs d args,
+      vcInstTy_remapConeTy cone τs d u]
   | d, .union a b => by
     simp [remapConeTy, vcInstTy, vcInstTy_remapConeTy cone τs d a, vcInstTy_remapConeTy cone τs d b]
 

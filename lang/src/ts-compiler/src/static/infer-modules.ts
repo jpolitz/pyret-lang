@@ -1608,7 +1608,7 @@ export function compileUserModule(st: InferContext,
       throw new Error(`Interleaved module compilation inside user module '${uri}'`);
     }
 
-    const unit = finalizeModuleUnit(st, uri, modBaseAdts, modBaseDefs, modBodyIr, modBodyTy, false, modProg.l);
+    const unit = finalizeModuleUnit(st, uri, modBaseAdts, modBaseRefines, modBaseDefs, modBodyIr, modBodyTy, false, modProg.l);
     const newCm: SessionCachedModule = {
       key: sessionKey,
       contentHash: curHash,
@@ -2394,6 +2394,7 @@ export function compileJsFileModule(st: InferContext,
     const baseUnit = finalizeModuleUnit(st, 
       uri,
       modBaseAdts,
+      modBaseRefines,
       modBaseDefs,
       { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: errLoc },
       ityNothing,
@@ -2579,6 +2580,7 @@ export function compileTroveModule(st: InferContext, modName: string, errLoc: Lo
     const unit = finalizeModuleUnit(st, 
       `builtin://${modName}`,
       modBaseAdts,
+      modBaseRefines,
       modBaseDefs,
       modBodyIr,
       modBodyTy,

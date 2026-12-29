@@ -62,10 +62,12 @@ import {
   PrimName,
   RecordFieldExpr,
   RecordFieldTy,
+  RefineDecl,
   Schema,
   SchemaEntry,
   TopDecl,
   Ty,
+  ValIndex,
   colKeyLit,
   colKeyVar,
   tyArrow,
@@ -109,6 +111,8 @@ import {
   buildTransformColValsFn,
 } from './table-lower';
 import {
+  closeArrowTy,
+  exitValBindersInTy,
   formatTy,
   isSubtype,
   keyApart,
@@ -117,17 +121,80 @@ import {
   lookupSchemaEntry,
   noEqualsHook,
   noSurfaceMeth,
+  openArrowTy,
   shiftAll,
+  shiftValTy,
+  substArrowParamsInTy,
+  substArrowParamsInTyList,
   substKey0,
   substRow0,
   substTy0,
   substTyList,
   tyEq,
   unfoldMu,
+  unfoldRefineHead,
   validMethSelfTy,
   validSelfCheck,
   wrapPolyBinders,
 } from './types';
+
+function pushValSyms(stacks: ZonkStacks, syms: readonly (number | undefined)[]): ZonkStacks {
+  if (syms.length === 0) return stacks;
+  return {
+    ...stacks,
+    valSyms: [...syms, ...(stacks.valSyms ?? [])],
+  };
+}
+
+function peelCoreValArgExpr(e0: Expr): Expr {
+  let cur = e0;
+  for (;;) {
+    if (cur.tag === 'sub' || cur.tag === 'ty-app' || cur.tag === 'key-app' || cur.tag === 'row-app') {
+      cur = cur.expr;
+    } else {
+      return cur;
+    }
+  }
+}
+
+function extractCoreArgValIdx(e: Expr): ValIndex | undefined {
+  const peeled = peelCoreValArgExpr(e);
+  if (peeled.tag === 'bvar') {
+    return { kind: 'local', idx: peeled.idx };
+  }
+  if (peeled.tag === 'gvar') {
+    return { kind: 'global', defIdx: peeled.idx, derefTopRef: false };
+  }
+  if (peeled.tag === 'deref') {
+    const inner = peelCoreValArgExpr(peeled.refExpr);
+    if (inner.tag === 'gvar') {
+      return { kind: 'global', defIdx: inner.idx, derefTopRef: true };
+    }
+  }
+  return undefined;
+}
+
+function buildAllRefineDeclsForZonk(st: InferContext): RefineDecl[] {
+  return st.refines.map((rm): RefineDecl => {
+    if (rm.coreDecl !== undefined) {
+      return rm.coreDecl;
+    }
+    const declStacks: ZonkStacks = {
+      ...EMPTY_ZONK_STACKS,
+      ty: rm.binders.map((b) => b.id).reverse(),
+    };
+    const decl: RefineDecl = {
+      name: rm.name,
+      ...(rm.isInlinePred ? { isInlinePred: true } : {}),
+      variances: rm.variances,
+      valParamTys: rm.valParams.map((vp) => rawZonkTy(vp.ty, declStacks, st)),
+      baseTy: rawZonkTy(rm.baseTy, declStacks, st),
+      ...(rm.hasPredicate && rm.predDefIdx >= 0 ? { predDefIdx: rm.predDefIdx } : {}),
+    };
+    rm.coreDecl = decl;
+    return decl;
+  });
+}
 
 function buildAllAdtDeclsForZonk(st: InferContext, modBaseAdts: number, fallbackLoc: Loc): AdtDecl[] {
   let ownEqIds: { readonly eqStepAdtId: number; readonly eqResAdtId: number; readonly eqModeAdtId: number } | undefined =
@@ -190,6 +257,7 @@ const WITHIN3_PRIM_TO_DRIVER: ReadonlyMap<PrimName, string> = new Map<PrimName, 
 export function finalizeModuleUnit(st: InferContext, 
   unitName: string,
   modBaseAdts: number,
+  modBaseRefines: number,
   modBaseDefs: number,
   endBodyIr: IExpr,
   endBodyTy: ITy,
@@ -210,6 +278,12 @@ export function finalizeModuleUnit(st: InferContext,
 
   const allAdtsForZonk = buildAllAdtDeclsForZonk(st, modBaseAdts, fallbackLoc);
   const unitAdts: AdtDecl[] = allAdtsForZonk.slice(modBaseAdts);
+  const allRefinesForZonk = buildAllRefineDeclsForZonk(st);
+  const unitRefines: RefineDecl[] = allRefinesForZonk.slice(modBaseRefines);
+  const rootStacks: ZonkStacks = {
+    ...EMPTY_ZONK_STACKS,
+    coreRefines: allRefinesForZonk,
+  };
   (st as any).__activeAllAdtDecls = allAdtsForZonk;
   try {
 
@@ -220,17 +294,17 @@ export function finalizeModuleUnit(st: InferContext,
       if (slot.kind.tag === 'exact-ir') {
         slot.closedTy = slot.kind.ty;
       } else {
-        const { cBinders, innerStacks } = pushBindersToZonkStacks(slot.binders, EMPTY_ZONK_STACKS);
-        slot.closedTy = wrapPolyBinders(
-          cBinders,
-          tyArrow(
-            slot.kind.paramTys.map((p) => zonkTy(p, innerStacks)),
-            zonkTy(slot.kind.retTy, innerStacks)
-          )
-        );
+        const { cBinders, innerStacks } = pushBindersToZonkStacks(slot.binders, rootStacks);
+        const m = slot.kind.paramTys.length;
+        const pbs = slot.kind.paramBinders;
+        const paramSyms = Array.from({ length: m }, (_, pi) => (pbs && pi < pbs.length ? pbs[pi].symId : undefined));
+        const bodyStacks = pushValSyms(innerStacks, paramSyms);
+        const cParams = slot.kind.paramTys.map((p) => closeArrowTy(m, 0, zonkTy(p, bodyStacks)));
+        const cRet = closeArrowTy(m, 0, zonkTy(slot.kind.retTy, bodyStacks));
+        slot.closedTy = wrapPolyBinders(cBinders, tyArrow(cParams, cRet));
       }
     } else if (slot.slotKind === 'val') {
-      slot.closedTy = zonkTy(slot.ty, EMPTY_ZONK_STACKS);
+      slot.closedTy = zonkTy(slot.ty, rootStacks);
     }
   }
 
@@ -250,20 +324,23 @@ export function finalizeModuleUnit(st: InferContext,
       if (slot.kind.tag === 'exact-ir') {
         entry = { name: slot.name, ty: slot.kind.ty, body: slot.kind.body };
       } else {
-        const { cBinders, innerStacks } = pushBindersToZonkStacks(slot.binders, EMPTY_ZONK_STACKS);
-        const cParams = slot.kind.paramTys.map((p) => zonkTy(p, innerStacks));
-        const cRet = zonkTy(slot.kind.retTy, innerStacks);
+        const { cBinders, innerStacks } = pushBindersToZonkStacks(slot.binders, rootStacks);
+        const m = slot.kind.paramTys.length;
+        const pbs = slot.kind.paramBinders;
+        const paramSyms = Array.from({ length: m }, (_, pi) => (pbs && pi < pbs.length ? pbs[pi].symId : undefined));
+        const bodyStacks = pushValSyms(innerStacks, paramSyms);
+        const cParams = slot.kind.paramTys.map((p) => closeArrowTy(m, 0, zonkTy(p, bodyStacks)));
+        const cRetOpen = zonkTy(slot.kind.retTy, bodyStacks);
         const cBody = zonkCheck(st, 
           slot.kind.body!,
-          cRet,
-          innerStacks,
+          cRetOpen,
+          bodyStacks,
           cParams.length,
           0,
           slot.kind.bodyLoc ?? slot.loc
         );
         const lamExpr: Expr = { tag: 'lam', params: cParams, body: cBody, loc: slot.loc };
         if (isLeaf && st.hasCandidateRefineCasts) {
-          const pbs = slot.kind.paramBinders;
           st.coreExprVcHints.set(lamExpr, {
             kind: 'lam-bind',
             params: slot.kind.paramTys.map((pt, pi) => ({
@@ -271,7 +348,7 @@ export function finalizeModuleUnit(st: InferContext,
               symId: pbs && pi < pbs.length ? pbs[pi].symId : undefined,
               ty: pt,
             })),
-            stacks: innerStacks,
+            stacks: bodyStacks,
           });
         }
         let fnExpr: Expr = lamExpr;
@@ -291,7 +368,7 @@ export function finalizeModuleUnit(st: InferContext,
     } else if (slot.slotKind === 'val') {
       flushGroup();
       const cTy = slot.closedTy!;
-      const cInit = zonkCheck(st, slot.val, cTy, EMPTY_ZONK_STACKS, 0, 0, slot.loc);
+      const cInit = zonkCheck(st, slot.val, cTy, rootStacks, 0, 0, slot.loc);
       unitDecls.push({ tag: 'val-decl', name: slot.name, ty: cTy, init: cInit });
     } else if (slot.slotKind === 'exact-val') {
       flushGroup();
@@ -337,13 +414,15 @@ export function finalizeModuleUnit(st: InferContext,
   };
 
   if (isLeaf) {
-    const mainTy = zonkTy(endBodyTy, EMPTY_ZONK_STACKS);
-    const main = zonkCheck(st, endBodyIr, mainTy, EMPTY_ZONK_STACKS, 0, 0, fallbackLoc);
+    const mainTy = zonkTy(endBodyTy, rootStacks);
+    const main = zonkCheck(st, endBodyIr, mainTy, rootStacks, 0, 0, fallbackLoc);
     return {
       name: unitName,
       baseAdts: modBaseAdts,
+      baseRefines: modBaseRefines,
       baseDefs: modBaseDefs,
       adts: unitAdts,
+      refines: unitRefines,
       decls: unitDecls,
       main,
       mainTy,
@@ -353,8 +432,10 @@ export function finalizeModuleUnit(st: InferContext,
   return {
     name: unitName,
     baseAdts: modBaseAdts,
+    baseRefines: modBaseRefines,
     baseDefs: modBaseDefs,
     adts: unitAdts,
+    refines: unitRefines,
     decls: unitDecls,
     ...hookFields,
   };
@@ -414,6 +495,25 @@ export function matchClosedTyVars(pat: Ty, actual: Ty, depth: number, solved: (T
   }
   if (pat.tag === 'forall' && actual.tag === 'forall') {
     matchClosedTyVars(pat.body, actual.body, depth + 1, solved);
+    return;
+  }
+  if (
+    pat.tag === 'refine' &&
+    actual.tag === 'refine' &&
+    pat.refineId === actual.refineId &&
+    pat.args.length === actual.args.length
+  ) {
+    for (let i = 0; i < pat.args.length; i++) {
+      matchClosedTyVars(pat.args[i].ty, actual.args[i].ty, depth, solved);
+    }
+    return;
+  }
+  if (pat.tag === 'refine') {
+    matchClosedTyVars(pat.unfolded, actual, depth, solved);
+    return;
+  }
+  if (actual.tag === 'refine') {
+    matchClosedTyVars(pat, actual.unfolded, depth, solved);
   }
 }
 
@@ -423,15 +523,16 @@ export function tryInstPolyRecordFields(
   expected: Ty,
   loc?: Loc
 ): Expr | undefined {
+  const uExpected = unfoldRefineHead(expected);
   let targetFields: { name: string; ty: Ty }[];
-  if (expected.tag === 'record') {
-    targetFields = expected.fields.map((f) => ({ name: f.name, ty: f.ty }));
+  if (uExpected.tag === 'record') {
+    targetFields = uExpected.fields.map((f) => ({ name: f.name, ty: f.ty }));
   } else if (
-    expected.tag === 'open-rec' &&
-    expected.schema.tail.tag === 'closed' &&
-    expected.schema.entries.every((e) => e.key.tag === 'lit')
+    uExpected.tag === 'open-rec' &&
+    uExpected.schema.tail.tag === 'closed' &&
+    uExpected.schema.entries.every((e) => e.key.tag === 'lit')
   ) {
-    targetFields = expected.schema.entries.map((e) => ({
+    targetFields = uExpected.schema.entries.map((e) => ({
       name: (e.key as Extract<ColKey, { tag: 'lit' }>).name,
       ty: e.ty,
     }));
@@ -645,18 +746,26 @@ export function zonkExpr(st: InferContext,
           if (def.binders.length > 0) {
             refreshBindersAvoidsInPlace(st, def.binders);
           }
-          const { cBinders, innerStacks } = pushBindersToZonkStacks(def.binders, EMPTY_ZONK_STACKS);
+          const baseDefStacks: ZonkStacks = {
+            ...EMPTY_ZONK_STACKS,
+            coreRefines: stacks.coreRefines,
+          };
+          const { cBinders, innerStacks } = pushBindersToZonkStacks(def.binders, baseDefStacks);
+          const m = def.kind.paramTys.length;
+          const pbs = def.kind.paramBinders;
+          const paramSyms = Array.from({ length: m }, (_, pi) => (pbs && pi < pbs.length ? pbs[pi].symId : undefined));
+          const bodyStacks = pushValSyms(innerStacks, paramSyms);
           closedDefTy = wrapPolyBinders(
             cBinders,
             tyArrow(
-              def.kind.paramTys.map((p) => zonkTy(p, innerStacks)),
-              zonkTy(def.kind.retTy, innerStacks)
+              def.kind.paramTys.map((p) => closeArrowTy(m, 0, zonkTy(p, bodyStacks))),
+              closeArrowTy(m, 0, zonkTy(def.kind.retTy, bodyStacks))
             )
           );
         }
         def.closedTy = closedDefTy;
       } else if (def.slotKind === 'val') {
-        closedDefTy = zonkTy(def.ty, EMPTY_ZONK_STACKS);
+        closedDefTy = zonkTy(def.ty, { ...EMPTY_ZONK_STACKS, coreRefines: stacks.coreRefines });
         def.closedTy = closedDefTy;
       } else {
         closedDefTy = tyRef(tyTop);
@@ -675,12 +784,16 @@ export function zonkExpr(st: InferContext,
         ty: ie.lit.tag === 'str' ? tySingStr(colKeyLit(ie.lit.val)) : ie.ty,
       };
     case 'ilam': {
-      const cParams = ie.params.map((p) => zonkTy(p, stacks));
-      const cRet = zonkTy(ie.retTy, stacks);
-      const cBody = zonkCheck(st, ie.body, cRet, stacks, valDepth + cParams.length, activeTopLetCount, ie.loc);
+      const m = ie.params.length;
+      const pbs = ie.paramBinders;
+      const paramSyms = Array.from({ length: m }, (_, pi) => (pbs && pi < pbs.length ? pbs[pi].symId : undefined));
+      const bodyStacks = pushValSyms(stacks, paramSyms);
+      const cParams = ie.params.map((p) => closeArrowTy(m, 0, zonkTy(p, bodyStacks)));
+      const cRetOpen = zonkTy(ie.retTy, bodyStacks);
+      const cRet = closeArrowTy(m, 0, cRetOpen);
+      const cBody = zonkCheck(st, ie.body, cRetOpen, bodyStacks, valDepth + m, activeTopLetCount, ie.loc);
       const lamExpr: Expr = { tag: 'lam', params: cParams, body: cBody, loc: ie.loc };
       if (st.hasCandidateRefineCasts) {
-        const pbs = ie.paramBinders;
         st.coreExprVcHints.set(lamExpr, {
           kind: 'lam-bind',
           params: ie.params.map((pt, pi) => ({
@@ -688,7 +801,7 @@ export function zonkExpr(st: InferContext,
             symId: pbs && pi < pbs.length ? pbs[pi].symId : undefined,
             ty: pt,
           })),
-          stacks,
+          stacks: bodyStacks,
         });
       }
       return {
@@ -702,7 +815,8 @@ export function zonkExpr(st: InferContext,
         throw new StaticTypeError("Invalid method 'self' type", ie.loc ?? dummyLoc);
       }
       const cFnTy = zonkTy(ie.fnTy, stacks);
-      const cFnBody = zonkCheck(st, ie.fnBody, cFnTy, stacks, valDepth + 1, activeTopLetCount, ie.loc);
+      const selfStacks = pushValSyms(stacks, [undefined]);
+      const cFnBody = zonkCheck(st, ie.fnBody, shiftValTy(1, cFnTy), selfStacks, valDepth + 1, activeTopLetCount, ie.loc);
       return {
         expr: { tag: 'meth-val', selfTy: cSelf, fnBody: cFnBody, loc: ie.loc },
         ty: tyMeth(cSelf, cFnTy),
@@ -717,7 +831,8 @@ export function zonkExpr(st: InferContext,
       };
     }
     case 'ityapp': {
-      const { expr: cBase, ty: cBaseTy } = zonkExpr(st, ie.expr, stacks, valDepth, activeTopLetCount);
+      const { expr: cBase, ty: cBaseTy0 } = zonkExpr(st, ie.expr, stacks, valDepth, activeTopLetCount);
+      const cBaseTy = unfoldRefineHead(cBaseTy0);
       const cArg = zonkTy(ie.argTy, stacks);
       if (!noSurfaceMeth(cArg)) {
         throw new StaticTypeError('Bare method types cannot instantiate type parameters', ie.loc ?? dummyLoc);
@@ -746,7 +861,8 @@ export function zonkExpr(st: InferContext,
       };
     }
     case 'ikeyapp': {
-      const { expr: cBase, ty: cBaseTy } = zonkExpr(st, ie.expr, stacks, valDepth, activeTopLetCount);
+      const { expr: cBase, ty: cBaseTy0 } = zonkExpr(st, ie.expr, stacks, valDepth, activeTopLetCount);
+      const cBaseTy = unfoldRefineHead(cBaseTy0);
       const cKey = zonkColKey(ie.argKey, stacks.key);
       if (cBaseTy.tag !== 'forall-key') {
         throw new StaticTypeError('Internal key application on non-forall-key type', ie.loc ?? dummyLoc);
@@ -781,7 +897,8 @@ export function zonkExpr(st: InferContext,
       };
     }
     case 'irowapp': {
-      const { expr: cBase, ty: cBaseTy } = zonkExpr(st, ie.expr, stacks, valDepth, activeTopLetCount);
+      const { expr: cBase, ty: cBaseTy0 } = zonkExpr(st, ie.expr, stacks, valDepth, activeTopLetCount);
+      const cBaseTy = unfoldRefineHead(cBaseTy0);
       const cSchema: Schema = { ...zonkSchema(ie.argSchema, stacks), ordered: false };
       if (cBaseTy.tag !== 'forall-row') {
         throw new StaticTypeError('Internal row application on non-forall-row type', ie.loc ?? dummyLoc);
@@ -848,7 +965,7 @@ export function zonkExpr(st: InferContext,
       };
     }
     case 'ituple_get': {
-      const cTupExpected = zonkTy(ie.tupTy, stacks);
+      const cTupExpected = unfoldRefineHead(zonkTy(ie.tupTy, stacks));
       const cTup = zonkCheck(st, ie.tup, cTupExpected, stacks, valDepth, activeTopLetCount, ie.loc);
       if (cTupExpected.tag !== 'tuple' || ie.idx < 0 || ie.idx >= cTupExpected.elems.length) {
         throw new StaticTypeError('Invalid tuple projection', ie.loc ?? dummyLoc);
@@ -872,7 +989,7 @@ export function zonkExpr(st: InferContext,
       };
     }
     case 'irec_extend': {
-      const cBaseExpected = zonkTy(ie.baseTy, stacks);
+      const cBaseExpected = unfoldRefineHead(zonkTy(ie.baseTy, stacks));
       const cBase = zonkCheck(st, ie.base, cBaseExpected, stacks, valDepth, activeTopLetCount, ie.loc);
       const cUpdates: RecordFieldExpr[] = [];
       const cUpdateMap = new Map<string, Ty>();
@@ -951,10 +1068,11 @@ export function zonkExpr(st: InferContext,
     }
     case 'iget_field': {
       let { expr: rawRec, ty: rawRecTy } = zonkExpr(st, ie.expr, stacks, valDepth, activeTopLetCount);
+      rawRecTy = unfoldRefineHead(rawRecTy);
       const cResTy = zonkTy(ie.resTy, stacks);
       if (rawRecTy.tag === 'mu') {
         rawRec = { tag: 'unfold', expr: rawRec, loc: ie.loc };
-        rawRecTy = unfoldMu(rawRecTy);
+        rawRecTy = unfoldRefineHead(unfoldMu(rawRecTy));
       }
       if (rawRecTy.tag === 'record') {
         const fTy = lookupRecordField(rawRecTy.fields, ie.field);
@@ -1067,10 +1185,11 @@ export function zonkExpr(st: InferContext,
       };
     }
     case 'irow_get_opt': {
-      const cRowExpected = zonkTy(ie.rowTy, stacks);
+      const cRowExpected = unfoldRefineHead(zonkTy(ie.rowTy, stacks));
       const cRow = zonkCheck(st, ie.row, cRowExpected, stacks, valDepth, activeTopLetCount, ie.loc);
-      const cColSlotTy = ie.knownColTy !== undefined ? zonkTy(ie.knownColTy, stacks) : tyStr;
-      const cColInR0 = zonkCheck(st, shiftIExprBvars(st, ie.col, 1, 0), cColSlotTy, stacks, valDepth + 1, activeTopLetCount, ie.loc);
+      const r0Stacks = pushValSyms(stacks, [undefined]);
+      const cColSlotTy = ie.knownColTy !== undefined ? zonkTy(ie.knownColTy, r0Stacks) : tyStr;
+      const cColInR0 = zonkCheck(st, shiftIExprBvars(st, ie.col, 1, 0), cColSlotTy, r0Stacks, valDepth + 1, activeTopLetCount, ie.loc);
       const cJoin = zonkTy(ie.elemJoinTy, stacks);
       const optMeta = st.adts[ie.optAdtId];
       const noneVarIdx = optMeta.variants.findIndex((v) => v.name === 'none');
@@ -1149,7 +1268,7 @@ export function zonkExpr(st: InferContext,
       };
     }
     case 'itable_row': {
-      const cTblExpected = zonkTy(ie.tblTy, stacks);
+      const cTblExpected = unfoldRefineHead(zonkTy(ie.tblTy, stacks));
       if (
         cTblExpected.tag !== 'table' ||
         !cTblExpected.schema.ordered ||
@@ -1179,7 +1298,7 @@ export function zonkExpr(st: InferContext,
       };
     }
     case 'itable_empty': {
-      const cTblExpected = zonkTy(ie.tblTy, stacks);
+      const cTblExpected = unfoldRefineHead(zonkTy(ie.tblTy, stacks));
       const cTbl = zonkCheck(st, ie.tbl, cTblExpected, stacks, valDepth, activeTopLetCount, ie.loc);
       return {
         expr: { tag: 'table-empty', tbl: cTbl, loc: ie.loc },
@@ -1187,19 +1306,19 @@ export function zonkExpr(st: InferContext,
       };
     }
     case 'itable_empty_from_row': {
-      const cRowExpected = zonkTy(ie.rowTy, stacks);
+      const cRowExpected = unfoldRefineHead(zonkTy(ie.rowTy, stacks));
       const cRow = zonkCheck(st, ie.row, cRowExpected, stacks, valDepth, activeTopLetCount, ie.loc);
       const resTy =
         cRowExpected.tag === 'row'
           ? tyTable({ ...cRowExpected.schema, ordered: false })
-          : zonkTy(ie.resTy, stacks);
+          : unfoldRefineHead(zonkTy(ie.resTy, stacks));
       return {
         expr: { tag: 'table-empty-from-row', row: cRow, loc: ie.loc },
         ty: resTy,
       };
     }
     case 'itable_len': {
-      const cTblExpected = zonkTy(ie.tblTy, stacks);
+      const cTblExpected = unfoldRefineHead(zonkTy(ie.tblTy, stacks));
       const cTbl = zonkCheck(st, ie.tbl, cTblExpected, stacks, valDepth, activeTopLetCount, ie.loc);
       return {
         expr: { tag: 'table-len', tbl: cTbl, loc: ie.loc },
@@ -1207,21 +1326,21 @@ export function zonkExpr(st: InferContext,
       };
     }
     case 'itable_row_n': {
-      const cTblExpected = zonkTy(ie.tblTy, stacks);
+      const cTblExpected = unfoldRefineHead(zonkTy(ie.tblTy, stacks));
       const cTbl = zonkCheck(st, ie.tbl, cTblExpected, stacks, valDepth, activeTopLetCount, ie.loc);
       const cIdx = zonkCheck(st, ie.idx, tyNum, stacks, valDepth, activeTopLetCount, ie.loc);
       const resTy =
         cTblExpected.tag === 'table'
           ? tyRow({ ...cTblExpected.schema, ordered: false })
-          : zonkTy(ie.resTy, stacks);
+          : unfoldRefineHead(zonkTy(ie.resTy, stacks));
       return {
         expr: { tag: 'table-row-n', tbl: cTbl, idx: cIdx, loc: ie.loc },
         ty: resTy,
       };
     }
     case 'itable_add_row': {
-      const cTblExpected = zonkTy(ie.tblTy, stacks);
-      const cRowExpected = zonkTy(ie.expectedRowTy, stacks);
+      const cTblExpected = unfoldRefineHead(zonkTy(ie.tblTy, stacks));
+      const cRowExpected = unfoldRefineHead(zonkTy(ie.expectedRowTy, stacks));
       const cTbl = zonkCheck(st, ie.tbl, cTblExpected, stacks, valDepth, activeTopLetCount, ie.loc);
       const cRow = zonkCheck(st, ie.row, cRowExpected, stacks, valDepth, activeTopLetCount, ie.loc);
       return {
@@ -1230,7 +1349,7 @@ export function zonkExpr(st: InferContext,
       };
     }
     case 'itable_stack': {
-      const cT1Init = zonkTy(ie.t1Ty, stacks);
+      const cT1Init = unfoldRefineHead(zonkTy(ie.t1Ty, stacks));
       let effTblTy = cT1Init;
       if (cT1Init.tag === 'table' && cT1Init.schema.ordered) {
         const { ty: t2RawTy } = zonkExpr(st, ie.t2, stacks, valDepth, activeTopLetCount);
@@ -1249,7 +1368,7 @@ export function zonkExpr(st: InferContext,
       if (ie.slushJoinTy !== undefined) {
         const cJoin = zonkTy(ie.slushJoinTy, stacks);
         const slushTblTy = tyTable({ entries: [], tail: { tag: 'slush', ty: cJoin }, ordered: false });
-        const cT1Ty = ie.slushKeepEntries ? zonkTy(ie.resTy, stacks) : slushTblTy;
+        const cT1Ty = ie.slushKeepEntries ? unfoldRefineHead(zonkTy(ie.resTy, stacks)) : slushTblTy;
         const cT1 = zonkCheck(st, ie.t1, cT1Ty, stacks, valDepth, activeTopLetCount, ie.loc);
         const cT2 = zonkCheck(st, ie.t2, slushTblTy, stacks, valDepth, activeTopLetCount, ie.loc);
         return {
@@ -1257,9 +1376,9 @@ export function zonkExpr(st: InferContext,
           ty: cT1Ty,
         };
       }
-      const cT1Expected = zonkTy(ie.t1Ty, stacks);
-      const cT2Expected = zonkTy(ie.t2Ty, stacks);
-      const cResTy = zonkTy(ie.resTy, stacks);
+      const cT1Expected = unfoldRefineHead(zonkTy(ie.t1Ty, stacks));
+      const cT2Expected = unfoldRefineHead(zonkTy(ie.t2Ty, stacks));
+      const cResTy = unfoldRefineHead(zonkTy(ie.resTy, stacks));
       if (cT1Expected.tag === 'table' && cT2Expected.tag === 'table') {
         for (const e2 of cT2Expected.schema.entries) {
           if (!keyApartFromSchema(e2.key, cT1Expected.schema, stacks.keyAvoids, stacks.rowAvoids)) {
@@ -1290,10 +1409,10 @@ export function zonkExpr(st: InferContext,
           ty: slushTblTy,
         };
       }
-      const cTblExpected = zonkTy(ie.tblTy, stacks);
-      const cColExpected = zonkTy(ie.colTy, stacks);
-      const cValsExpected = zonkTy(ie.valsTblTy, stacks);
-      const cResTy = zonkTy(ie.resTy, stacks);
+      const cTblExpected = unfoldRefineHead(zonkTy(ie.tblTy, stacks));
+      const cColExpected = unfoldRefineHead(zonkTy(ie.colTy, stacks));
+      const cValsExpected = unfoldRefineHead(zonkTy(ie.valsTblTy, stacks));
+      const cResTy = unfoldRefineHead(zonkTy(ie.resTy, stacks));
       const cTbl = zonkCheck(st, ie.tbl, cTblExpected, stacks, valDepth, activeTopLetCount, ie.loc);
       const cCol = zonkCheck(st, ie.col, cColExpected, stacks, valDepth, activeTopLetCount, ie.loc);
       const cVals = zonkCheck(st, ie.valsTbl, cValsExpected, stacks, valDepth, activeTopLetCount, ie.loc);
@@ -1313,9 +1432,9 @@ export function zonkExpr(st: InferContext,
           ty: slushTblTy,
         };
       }
-      const cTblExpected = zonkTy(ie.tblTy, stacks);
-      const cColExpected = zonkTy(ie.colTy, stacks);
-      const cResTy = zonkTy(ie.resTy, stacks);
+      const cTblExpected = unfoldRefineHead(zonkTy(ie.tblTy, stacks));
+      const cColExpected = unfoldRefineHead(zonkTy(ie.colTy, stacks));
+      const cResTy = unfoldRefineHead(zonkTy(ie.resTy, stacks));
       const cTbl = zonkCheck(st, ie.tbl, cTblExpected, stacks, valDepth, activeTopLetCount, ie.loc);
       const cCol = zonkCheck(st, ie.col, cColExpected, stacks, valDepth, activeTopLetCount, ie.loc);
       return {
@@ -1335,10 +1454,10 @@ export function zonkExpr(st: InferContext,
           ty: slushTblTy,
         };
       }
-      const cTblExpected = zonkTy(ie.tblTy, stacks);
-      const cOldExpected = zonkTy(ie.oldColTy, stacks);
-      const cNewExpected = zonkTy(ie.newColTy, stacks);
-      const cResTy = zonkTy(ie.resTy, stacks);
+      const cTblExpected = unfoldRefineHead(zonkTy(ie.tblTy, stacks));
+      const cOldExpected = unfoldRefineHead(zonkTy(ie.oldColTy, stacks));
+      const cNewExpected = unfoldRefineHead(zonkTy(ie.newColTy, stacks));
+      const cResTy = unfoldRefineHead(zonkTy(ie.resTy, stacks));
       if (cTblExpected.tag === 'table' && cNewExpected.tag === 'sing-str') {
         if (!keyApartFromSchema(cNewExpected.key, cTblExpected.schema, stacks.keyAvoids, stacks.rowAvoids)) {
           throw new StaticTypeError(
@@ -1357,9 +1476,9 @@ export function zonkExpr(st: InferContext,
       };
     }
     case 'itable_select': {
-      const cTblExpected = zonkTy(ie.tblTy, stacks);
-      const cColExpected = ie.colTys.map((t) => zonkTy(t, stacks));
-      const cResTy = zonkTy(ie.resTy, stacks);
+      const cTblExpected = unfoldRefineHead(zonkTy(ie.tblTy, stacks));
+      const cColExpected = ie.colTys.map((t) => unfoldRefineHead(zonkTy(t, stacks)));
+      const cResTy = unfoldRefineHead(zonkTy(ie.resTy, stacks));
       for (let i = 0; i < cColExpected.length; i++) {
         const ci = cColExpected[i];
         if (ci.tag === 'sing-str') {
@@ -1386,10 +1505,10 @@ export function zonkExpr(st: InferContext,
     }
     case 'itable_helper': {
       const op = ie.op;
-      const cResTy = zonkTy(ie.resTy, stacks);
+      const cResTy = unfoldRefineHead(zonkTy(ie.resTy, stacks));
       switch (op.kind) {
         case 'row-col-names': {
-          const cRowTy = zonkTy(op.rowTy, stacks);
+          const cRowTy = unfoldRefineHead(zonkTy(op.rowTy, stacks));
           const cRow = zonkCheck(st, op.row, cRowTy, stacks, valDepth, activeTopLetCount, ie.loc);
           const fn = buildRowColNamesFn(cRowTy, op.listAdtId, ie.loc);
           return {
@@ -1398,7 +1517,7 @@ export function zonkExpr(st: InferContext,
           };
         }
         case 'tbl-col-names': {
-          const cTblTy = zonkTy(op.tblTy, stacks);
+          const cTblTy = unfoldRefineHead(zonkTy(op.tblTy, stacks));
           const cTbl = zonkCheck(st, op.tbl, cTblTy, stacks, valDepth, activeTopLetCount, ie.loc);
           const fn = buildTableColNamesFn(cTblTy, op.listAdtId, ie.loc);
           return {
@@ -1407,8 +1526,8 @@ export function zonkExpr(st: InferContext,
           };
         }
         case 'tbl-all-rows': {
-          const cTblTy = zonkTy(op.tblTy, stacks);
-          const cRowTy = zonkTy(op.rowTy, stacks);
+          const cTblTy = unfoldRefineHead(zonkTy(op.tblTy, stacks));
+          const cRowTy = unfoldRefineHead(zonkTy(op.rowTy, stacks));
           const cTbl = zonkCheck(st, op.tbl, cTblTy, stacks, valDepth, activeTopLetCount, ie.loc);
           const fn = buildTableAllRowsFn(cTblTy, cRowTy, op.listAdtId, ie.loc);
           return {
@@ -1417,8 +1536,8 @@ export function zonkExpr(st: InferContext,
           };
         }
         case 'tbl-extract-col': {
-          const cTblTy = zonkTy(op.tblTy, stacks);
-          const cColArgTy = zonkTy(op.colArgTy, stacks);
+          const cTblTy = unfoldRefineHead(zonkTy(op.tblTy, stacks));
+          const cColArgTy = unfoldRefineHead(zonkTy(op.colArgTy, stacks));
           const cElemTy = zonkTy(op.elemTy, stacks);
           const cTbl = zonkCheck(st, op.tbl, cTblTy, stacks, valDepth, activeTopLetCount, ie.loc);
           const cCol = zonkCheck(st, op.col, cColArgTy, stacks, valDepth, activeTopLetCount, ie.loc);
@@ -1450,8 +1569,8 @@ export function zonkExpr(st: InferContext,
           };
         }
         case 'tbl-filter': {
-          const cTblTy = zonkTy(op.tblTy, stacks);
-          const cRowTy = zonkTy(op.rowTy, stacks);
+          const cTblTy = unfoldRefineHead(zonkTy(op.tblTy, stacks));
+          const cRowTy = unfoldRefineHead(zonkTy(op.rowTy, stacks));
           const unorderedRowTy =
             cTblTy.tag === 'table'
               ? tyRow({ ...cTblTy.schema, ordered: false })
@@ -1465,8 +1584,8 @@ export function zonkExpr(st: InferContext,
           };
         }
         case 'tbl-filter-by': {
-          const cTblTy = zonkTy(op.tblTy, stacks);
-          const cColArgTy = zonkTy(op.colArgTy, stacks);
+          const cTblTy = unfoldRefineHead(zonkTy(op.tblTy, stacks));
+          const cColArgTy = unfoldRefineHead(zonkTy(op.colArgTy, stacks));
           const cCellTy = zonkTy(op.cellTy, stacks);
           const cellTblTy =
             cColArgTy.tag === 'sing-str'
@@ -1486,14 +1605,14 @@ export function zonkExpr(st: InferContext,
           };
         }
         case 'build-col-vals': {
-          const cTblTy = zonkTy(op.tblTy, stacks);
-          const cRowTy = zonkTy(op.rowTy, stacks);
-          const cColArgTy = zonkTy(op.colArgTy, stacks);
+          const cTblTy = unfoldRefineHead(zonkTy(op.tblTy, stacks));
+          const cRowTy = unfoldRefineHead(zonkTy(op.rowTy, stacks));
+          const cColArgTy = unfoldRefineHead(zonkTy(op.colArgTy, stacks));
           const cValTy = zonkTy(op.valTy, stacks);
           if (!noSurfaceMeth(cValTy)) {
             throw new StaticTypeError('Bare method values cannot be stored in table columns', ie.loc ?? dummyLoc);
           }
-          const cOneColTblTy = zonkTy(op.oneColTblTy, stacks);
+          const cOneColTblTy = unfoldRefineHead(zonkTy(op.oneColTblTy, stacks));
           const oneColUnorderedRowTy =
             cOneColTblTy.tag === 'table'
               ? tyRow({ ...cOneColTblTy.schema, ordered: false })
@@ -1508,14 +1627,14 @@ export function zonkExpr(st: InferContext,
           };
         }
         case 'transform-col-vals': {
-          const cTblTy = zonkTy(op.tblTy, stacks);
-          const cColArgTy = zonkTy(op.colArgTy, stacks);
+          const cTblTy = unfoldRefineHead(zonkTy(op.tblTy, stacks));
+          const cColArgTy = unfoldRefineHead(zonkTy(op.colArgTy, stacks));
           const cOldTy = zonkTy(op.oldTy, stacks);
           const cNewTy = zonkTy(op.newTy, stacks);
           if (!noSurfaceMeth(cNewTy)) {
             throw new StaticTypeError('Bare method values cannot be stored in table columns', ie.loc ?? dummyLoc);
           }
-          const cOneColTblTy = zonkTy(op.oneColTblTy, stacks);
+          const cOneColTblTy = unfoldRefineHead(zonkTy(op.oneColTblTy, stacks));
           const oneColUnorderedRowTy =
             cOneColTblTy.tag === 'table'
               ? tyRow({ ...cOneColTblTy.schema, ordered: false })
@@ -1530,12 +1649,12 @@ export function zonkExpr(st: InferContext,
           };
         }
         case 'one-col-from-list': {
-          const cColArgTy = zonkTy(op.colArgTy, stacks);
+          const cColArgTy = unfoldRefineHead(zonkTy(op.colArgTy, stacks));
           const cValTy = zonkTy(op.valTy, stacks);
           if (!noSurfaceMeth(cValTy)) {
             throw new StaticTypeError('Bare method values cannot be stored in table columns', ie.loc ?? dummyLoc);
           }
-          const cOneColTblTy = zonkTy(op.oneColTblTy, stacks);
+          const cOneColTblTy = unfoldRefineHead(zonkTy(op.oneColTblTy, stacks));
           const oneColUnorderedRowTy =
             cOneColTblTy.tag === 'table'
               ? tyRow({ ...cOneColTblTy.schema, ordered: false })
@@ -1550,16 +1669,16 @@ export function zonkExpr(st: InferContext,
           };
         }
         case 'reducer-vals': {
-          const cTblTy = zonkTy(op.tblTy, stacks);
-          const cSrcColArgTy = zonkTy(op.srcColArgTy, stacks);
-          const cOutColArgTy = zonkTy(op.outColArgTy, stacks);
+          const cTblTy = unfoldRefineHead(zonkTy(op.tblTy, stacks));
+          const cSrcColArgTy = unfoldRefineHead(zonkTy(op.srcColArgTy, stacks));
+          const cOutColArgTy = unfoldRefineHead(zonkTy(op.outColArgTy, stacks));
           const cInTy = zonkTy(op.inTy, stacks);
           const cAccTy = zonkTy(op.accTy, stacks);
           const cOutTy = zonkTy(op.outTy, stacks);
           if (!noSurfaceMeth(cOutTy)) {
             throw new StaticTypeError('Bare method values cannot be stored in table columns', ie.loc ?? dummyLoc);
           }
-          const cOneColTblTy = zonkTy(op.oneColTblTy, stacks);
+          const cOneColTblTy = unfoldRefineHead(zonkTy(op.oneColTblTy, stacks));
           const oneColUnorderedRowTy =
             cOneColTblTy.tag === 'table'
               ? tyRow({ ...cOneColTblTy.schema, ordered: false })
@@ -1587,8 +1706,8 @@ export function zonkExpr(st: InferContext,
           };
         }
         case 'tbl-reduce': {
-          const cTblTy = zonkTy(op.tblTy, stacks);
-          const cColArgTy = zonkTy(op.colArgTy, stacks);
+          const cTblTy = unfoldRefineHead(zonkTy(op.tblTy, stacks));
+          const cColArgTy = unfoldRefineHead(zonkTy(op.colArgTy, stacks));
           const cInTy = zonkTy(op.inTy, stacks);
           const cAccTy = zonkTy(op.accTy, stacks);
           const cOutTy = zonkTy(op.outTy, stacks);
@@ -1604,7 +1723,7 @@ export function zonkExpr(st: InferContext,
           };
         }
         case 'tbl-merge-sort': {
-          const cTblTy = zonkTy(op.tblTy, stacks);
+          const cTblTy = unfoldRefineHead(zonkTy(op.tblTy, stacks));
           const unorderedRowTy =
             cTblTy.tag === 'table'
               ? tyRow({ ...cTblTy.schema, ordered: false })
@@ -1635,7 +1754,7 @@ export function zonkExpr(st: InferContext,
           if (!noSurfaceMeth(cColTy)) {
             throw new StaticTypeError('Bare method values cannot be stored in table columns', ie.loc ?? dummyLoc);
           }
-          const cOneColTblTy = zonkTy(op.oneColTblTy, stacks);
+          const cOneColTblTy = unfoldRefineHead(zonkTy(op.oneColTblTy, stacks));
           const oneColUnorderedRowTy =
             cOneColTblTy.tag === 'table'
               ? tyRow({ ...cOneColTblTy.schema, ordered: false })
@@ -1706,9 +1825,12 @@ export function zonkExpr(st: InferContext,
       const cRet = zonkTy(ie.retTy, stacks);
       const cBranches: CasesBranchExpr[] = ie.branches.map((br) => {
         const fCount = st.adts[ie.adtId].variants[br.varIdx].fields.length;
+        const fbs = br.fieldBinders;
+        const fieldSyms = Array.from({ length: fCount }, (_, fi) => (fbs && fi < fbs.length ? fbs[fi].symId : undefined));
+        const brStacks = pushValSyms(stacks, fieldSyms);
         return {
           varIdx: br.varIdx,
-          body: zonkCheck(st, br.body, cRet, stacks, valDepth + fCount, activeTopLetCount, ie.loc),
+          body: zonkCheck(st, br.body, shiftValTy(fCount, cRet), brStacks, valDepth + fCount, activeTopLetCount, ie.loc),
         };
       });
       const cElse = ie.elseBranch
@@ -1777,40 +1899,54 @@ export function zonkExpr(st: InferContext,
           refreshBindersAvoidsInPlace(st, s.binders, stacks.key);
         }
       }
-      const sigZonkInfos = ie.sigs.map((s) => pushBindersToZonkStacks(s.binders, stacks));
+      const recSyms: (number | undefined)[] = ie.sigs.map((s) => s.symId);
+      const recStacks = pushValSyms(stacks, recSyms);
+      const outerSigZonkInfos = ie.sigs.map((s) => pushBindersToZonkStacks(s.binders, stacks));
+      const recSigZonkInfos = ie.sigs.map((s) => pushBindersToZonkStacks(s.binders, recStacks));
       const cSigs: FixSig[] = ie.sigs.map((s, j) => {
-        const { cBinders, innerStacks } = sigZonkInfos[j];
+        const { cBinders, innerStacks: outerInnerStacks } = outerSigZonkInfos[j];
+        const m = s.params.length;
+        const pbs = s.paramBinders;
+        const paramSyms = Array.from({ length: m }, (_, pi) => (pbs && pi < pbs.length ? pbs[pi].symId : undefined));
+        const outerBodyStacks = pushValSyms(outerInnerStacks, paramSyms);
         const allTyOnly = cBinders.every((cb) => cb.tag === 'ty');
         return {
           name: s.name,
           tyArity: allTyOnly && cBinders.length > 0 ? cBinders.length : undefined,
           binders: !allTyOnly && cBinders.length > 0 ? cBinders : undefined,
-          params: s.params.map((p) => zonkTy(p, innerStacks)),
-          ret: zonkTy(s.ret, innerStacks),
+          params: s.params.map((p) => closeArrowTy(m, 0, zonkTy(p, outerBodyStacks))),
+          ret: closeArrowTy(m, 0, zonkTy(s.ret, outerBodyStacks)),
         };
       });
+      const recBodyStacksList: ZonkStacks[] = [];
       const cBodies: Expr[] = ie.bodies.map((b, j) => {
         const s = ie.sigs[j];
-        const { innerStacks } = sigZonkInfos[j];
+        const m = s.params.length;
+        const pbs = s.paramBinders;
+        const paramSyms = Array.from({ length: m }, (_, pi) => (pbs && pi < pbs.length ? pbs[pi].symId : undefined));
+        const bodyStacks = pushValSyms(recSigZonkInfos[j].innerStacks, paramSyms);
+        recBodyStacksList.push(bodyStacks);
+        const cRetForBody = openArrowTy(m, 0, shiftValTy(k, cSigs[j].ret));
         return zonkCheck(st, 
           b,
-          cSigs[j].ret,
-          innerStacks,
-          valDepth + k + s.params.length,
+          cRetForBody,
+          bodyStacks,
+          valDepth + k + m,
           activeTopLetCount,
           ie.loc
         );
       });
-      const { expr: cBody, ty: cBodyTy } = zonkExpr(st, ie.body, stacks, valDepth + k, activeTopLetCount);
+      const { expr: cBody, ty: cBodyTy } = zonkExpr(st, ie.body, recStacks, valDepth + k, activeTopLetCount);
       const letrecExpr: Expr = { tag: 'letrec', sigs: cSigs, bodies: cBodies, body: cBody, loc: ie.loc };
       if (st.hasCandidateRefineCasts) {
         st.coreExprVcHints.set(letrecExpr, {
           kind: 'letrec-bind',
           fnNames: ie.sigs.map((s) => s.name ?? null),
+          fnSymIds: recSyms,
           paramLists: ie.sigs.map((s, j) => {
             const pbs = s.paramBinders;
             return {
-              innerStacks: sigZonkInfos[j].innerStacks,
+              innerStacks: recBodyStacksList[j],
               params: s.params.map((pt, pi) => ({
                 name: pbs && pi < pbs.length ? pbs[pi].name : null,
                 symId: pbs && pi < pbs.length ? pbs[pi].symId : undefined,
@@ -1822,10 +1958,28 @@ export function zonkExpr(st: InferContext,
       }
       return {
         expr: letrecExpr,
-        ty: cBodyTy,
+        ty: exitValBindersInTy(k, 'cov', cBodyTy),
       };
     }
     case 'iapp': {
+      if (ie.rawFnTy !== undefined) {
+        const cRawFn = unfoldRefineHead(zonkTy(ie.rawFnTy, stacks));
+        if (cRawFn.tag === 'arrow' && cRawFn.params.length === ie.args.length) {
+          const cFn = zonkCheck(st, ie.fn, cRawFn, stacks, valDepth, activeTopLetCount, ie.loc);
+          const preParams = ie.fnParamTys.map((p) => zonkTy(p, stacks));
+          const preArgs = ie.args.map((a, i) => ({
+            expr: zonkCheck(st, a, preParams[i], stacks, valDepth, activeTopLetCount, ie.loc),
+            ty: preParams[i],
+          }));
+          const actuals = preArgs.map((pa) => extractCoreArgValIdx(pa.expr));
+          const instParams = substArrowParamsInTyList(actuals, 0, 'contra', cRawFn.params);
+          const cArgs = preArgs.map((pa, i) => zonkCoerce(st, pa.expr, pa.ty, instParams[i], ie.loc));
+          return {
+            expr: { tag: 'app', fn: cFn, args: cArgs, loc: ie.loc },
+            ty: substArrowParamsInTy(actuals, 0, 'cov', cRawFn.ret),
+          };
+        }
+      }
       const cParams = ie.fnParamTys.map((p) => zonkTy(p, stacks));
       const cRet = zonkTy(ie.fnRetTy, stacks);
       const expectedFnTy = tyArrow(cParams, cRet);
@@ -1833,9 +1987,10 @@ export function zonkExpr(st: InferContext,
       const cArgs = ie.args.map((a, i) =>
         zonkCheck(st, a, cParams[i], stacks, valDepth, activeTopLetCount, ie.loc)
       );
+      const actuals = cArgs.map(extractCoreArgValIdx);
       return {
         expr: { tag: 'app', fn: cFn, args: cArgs, loc: ie.loc },
-        ty: cRet,
+        ty: substArrowParamsInTy(actuals, 0, 'cov', cRet),
       };
     }
     case 'ieq_step': {
@@ -1868,29 +2023,35 @@ export function zonkExpr(st: InferContext,
         const z1 = zonkExpr(st, ie.args[1], stacks, valDepth, activeTopLetCount);
         const t0 = z0.ty;
         const t1 = z1.ty;
+        const u0 = unfoldRefineHead(t0);
+        const u1 = unfoldRefineHead(t1);
         if (ie.prim === 'equal-always' || ie.prim === 'not-equal-always') {
           const negate = ie.prim === 'not-equal-always';
-          if (t0.tag === 'num' && t1.tag === 'num') {
-            const eqE: Expr = { tag: 'prim', prim: 'num-equal', args: [z0.expr, z1.expr], loc: ie.loc };
+          if (u0.tag === 'num' && u1.tag === 'num') {
+            const n0: Expr = t0.tag === 'num' ? z0.expr : zonkCoerce(st, z0.expr, t0, tyNum, ie.loc);
+            const n1: Expr = t1.tag === 'num' ? z1.expr : zonkCoerce(st, z1.expr, t1, tyNum, ie.loc);
+            const eqE: Expr = { tag: 'prim', prim: 'num-equal', args: [n0, n1], loc: ie.loc };
             return {
               expr: negate ? { tag: 'prim', prim: 'bool-not', args: [eqE], loc: ie.loc } : eqE,
               ty: tyBool,
             };
           }
-          if ((t0.tag === 'str' || t0.tag === 'sing-str') && (t1.tag === 'str' || t1.tag === 'sing-str')) {
-            const s0: Expr = t0.tag === 'str' ? z0.expr : { tag: 'sub', expr: z0.expr, ty: tyStr, loc: ie.loc };
-            const s1: Expr = t1.tag === 'str' ? z1.expr : { tag: 'sub', expr: z1.expr, ty: tyStr, loc: ie.loc };
+          if ((u0.tag === 'str' || u0.tag === 'sing-str') && (u1.tag === 'str' || u1.tag === 'sing-str')) {
+            const s0: Expr = t0.tag === 'str' ? z0.expr : zonkCoerce(st, z0.expr, t0, tyStr, ie.loc);
+            const s1: Expr = t1.tag === 'str' ? z1.expr : zonkCoerce(st, z1.expr, t1, tyStr, ie.loc);
             const eqE: Expr = { tag: 'prim', prim: 'str-equal', args: [s0, s1], loc: ie.loc };
             return {
               expr: negate ? { tag: 'prim', prim: 'bool-not', args: [eqE], loc: ie.loc } : eqE,
               ty: tyBool,
             };
           }
-          if (t0.tag === 'bool' && t1.tag === 'bool') {
+          if (u0.tag === 'bool' && u1.tag === 'bool') {
+            const b0: Expr = t0.tag === 'bool' ? z0.expr : zonkCoerce(st, z0.expr, t0, tyBool, ie.loc);
+            const b1Stacks = pushValSyms(stacks, [undefined]);
             const cRSh = zonkCheck(st, 
               shiftIExprBvars(st, ie.args[1], 1, 0),
               tyBool,
-              stacks,
+              b1Stacks,
               valDepth + 1,
               activeTopLetCount,
               ie.loc
@@ -1905,14 +2066,14 @@ export function zonkExpr(st: InferContext,
               expr: {
                 tag: 'let',
                 ty: tyBool,
-                val: z0.expr,
+                val: b0,
                 body: { tag: 'let', ty: tyBool, val: cRSh, body: cmp, loc: ie.loc },
                 loc: ie.loc,
               },
               ty: tyBool,
             };
           }
-          if (t0.tag === 'nothing' && t1.tag === 'nothing') {
+          if (u0.tag === 'nothing' && u1.tag === 'nothing') {
             const ans: Expr = { tag: 'lit', lit: { tag: 'bool', val: !negate }, loc: ie.loc };
             return {
               expr: {
@@ -2049,54 +2210,83 @@ export function zonkExpr(st: InferContext,
         ty: shiftAll(stacks.ty.length, stacks.key.length, stacks.row.length, ie.retTy),
       };
     }
-    case 'ilet': {
-      const frames: {
-        ty: Ty;
-        ity: ITy;
-        val: Expr;
-        loc?: Loc;
-        binderMeta?: LetBinderHint;
-      }[] = [];
+    case 'ilet':
+    case 'iseq': {
+      const frames: (
+        | {
+            kind: 'let';
+            ty: Ty;
+            ity: ITy;
+            val: Expr;
+            loc?: Loc;
+            binderMeta?: LetBinderHint;
+            bodyStacks: ZonkStacks;
+          }
+        | {
+            kind: 'seq';
+            first: Expr;
+            loc?: Loc;
+          }
+      )[] = [];
       let cur: IExpr = ie;
       let curValDepth = valDepth;
-      while (cur.tag === 'ilet') {
-        const cTy = zonkTy(cur.ty, stacks);
-        const cVal = zonkCheck(st, cur.val, cTy, stacks, curValDepth, activeTopLetCount, cur.loc);
-        frames.push({
-          ty: cTy,
-          ity: cur.ty,
-          val: cVal,
-          loc: cur.loc,
-          binderMeta: cur.binderMeta,
-        });
-        cur = cur.body;
-        curValDepth++;
+      let curStacks = stacks;
+      while (cur.tag === 'ilet' || cur.tag === 'iseq') {
+        if (cur.tag === 'ilet') {
+          const cTy = zonkTy(cur.ty, curStacks);
+          const cVal = zonkCheck(st, cur.val, cTy, curStacks, curValDepth, activeTopLetCount, cur.loc);
+          const nextStacks = pushValSyms(curStacks, [cur.binderMeta?.symId]);
+          frames.push({
+            kind: 'let',
+            ty: cTy,
+            ity: cur.ty,
+            val: cVal,
+            loc: cur.loc,
+            binderMeta: cur.binderMeta,
+            bodyStacks: nextStacks,
+          });
+          cur = cur.body;
+          curValDepth++;
+          curStacks = nextStacks;
+        } else {
+          const { expr: cFirst } = zonkExpr(st, cur.first, curStacks, curValDepth, activeTopLetCount);
+          frames.push({ kind: 'seq', first: cFirst, loc: cur.loc });
+          cur = cur.second;
+        }
       }
-      const { expr: cTail, ty: cTailTy } = zonkExpr(st, cur, stacks, curValDepth, activeTopLetCount);
+      const { expr: cTail, ty: cTailTy } = zonkExpr(st, cur, curStacks, curValDepth, activeTopLetCount);
       let acc = cTail;
+      let accTy = cTailTy;
       for (let i = frames.length - 1; i >= 0; i--) {
         const f = frames[i];
-        const letExpr: Expr = {
-          tag: 'let',
-          ty: f.ty,
-          val: f.val,
-          body: acc,
-          loc: f.loc,
-        };
-        if (st.hasCandidateRefineCasts && f.binderMeta !== undefined) {
-          st.coreExprVcHints.set(letExpr, { kind: 'let-bind', meta: f.binderMeta, ty: f.ity, stacks });
+        if (f.kind === 'let') {
+          const letExpr: Expr = {
+            tag: 'let',
+            ty: f.ty,
+            val: f.val,
+            body: acc,
+            loc: f.loc,
+          };
+          if (st.hasCandidateRefineCasts && f.binderMeta !== undefined) {
+            st.coreExprVcHints.set(letExpr, { kind: 'let-bind', meta: f.binderMeta, ty: f.ity, stacks: f.bodyStacks });
+          }
+          acc = letExpr;
+          accTy = exitValBindersInTy(1, 'cov', accTy);
+        } else {
+          acc = { tag: 'seq', first: f.first, second: acc, loc: f.loc };
         }
-        acc = letExpr;
       }
-      return { expr: acc, ty: cTailTy };
+      return { expr: acc, ty: accTy };
     }
     case 'irefine_cast': {
-      const cBaseTy = zonkTy(ie.baseTy, stacks);
+      const cTargetTy = zonkTy(ie.targetTy, stacks);
+      const cBaseTy = cTargetTy.tag === 'refine' ? cTargetTy.unfolded : zonkTy(ie.baseTy, stacks);
       const cVal = zonkCheck(st, ie.val, cBaseTy, stacks, valDepth, activeTopLetCount, ie.loc);
-      const cCond = zonkCheck(st, ie.cond, tyBool, stacks, valDepth + 1, activeTopLetCount, ie.loc);
+      const condStacks = pushValSyms(stacks, [undefined]);
+      const cCond = zonkCheck(st, ie.cond, tyBool, condStacks, valDepth + 1, activeTopLetCount, ie.loc);
       const castExpr: Expr = {
         tag: 'refine-cast',
-        ty: cBaseTy,
+        ty: cTargetTy,
         label: ie.label,
         val: cVal,
         cond: cCond,
@@ -2105,7 +2295,7 @@ export function zonkExpr(st: InferContext,
       if (st.hasCandidateRefineCasts && ie.castMeta !== undefined) {
         st.coreExprVcHints.set(castExpr, { kind: 'cast', meta: ie.castMeta, stacks });
       }
-      return { expr: castExpr, ty: cBaseTy };
+      return { expr: castExpr, ty: cTargetTy };
     }
     case 'iif': {
       const frames: {
@@ -2147,21 +2337,6 @@ export function zonkExpr(st: InferContext,
         }
       }
       return { expr: acc, ty: outerJoin! };
-    }
-    case 'iseq': {
-      const firsts: { expr: Expr; loc?: Loc }[] = [];
-      let cur: IExpr = ie;
-      while (cur.tag === 'iseq') {
-        const { expr: cFirst } = zonkExpr(st, cur.first, stacks, valDepth, activeTopLetCount);
-        firsts.push({ expr: cFirst, loc: cur.loc });
-        cur = cur.second;
-      }
-      const { expr: cTail, ty: cTailTy } = zonkExpr(st, cur, stacks, valDepth, activeTopLetCount);
-      let acc = cTail;
-      for (let i = firsts.length - 1; i >= 0; i--) {
-        acc = { tag: 'seq', first: firsts[i].expr, second: acc, loc: firsts[i].loc };
-      }
-      return { expr: acc, ty: cTailTy };
     }
     case 'itry_catch': {
       const cRes = zonkTy(ie.resTy, stacks);

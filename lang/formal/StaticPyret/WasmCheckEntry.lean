@@ -6,16 +6,17 @@ import StaticPyret.ModuleCheck
 namespace StaticPyret
 
 structure VerifiedModEntry where
-  unit    : ModuleUnit
-  adtsOut : Adts
-  defsOut : Defs
+  unit       : ModuleUnit
+  adtsOut    : Adts
+  refinesOut : Refines
+  defsOut    : Defs
 
 initialize gModRegistry : IO.Ref (List VerifiedModEntry) ← IO.mkRef []
 initialize gVcDepRegistry : IO.Ref (List ModuleUnit) ← IO.mkRef []
 
-def currentRegistryEnv : List VerifiedModEntry → Adts × Defs
-  | [] => ([], [])
-  | [e] => (e.adtsOut, e.defsOut)
+def currentRegistryEnv : List VerifiedModEntry → Adts × Refines × Defs
+  | [] => ([], [], [])
+  | [e] => (e.adtsOut, e.refinesOut, e.defsOut)
   | _ :: rest => currentRegistryEnv rest
 
 def handleCheckSExp : SExp → String
@@ -36,9 +37,10 @@ def handleCheckSExp : SExp → String
   | .list [.atom "gen-vcs-dag", .list modSExps, leafSExp, hintsSExp, verHashesSExp] =>
     match decodeModuleUnits modSExps, decodeModuleUnit leafSExp, decodePathHints hintsSExp, decodeVerifiedHashList verHashesSExp with
     | some mods, some leaf, some hints, some verHashes =>
-      let out := runVcGenAndElide mods leaf hints verHashes
-      match checkDAG mods out.elidedUnit with
-      | .ok () => encodeVcGenOutput out
+      match checkDAG mods leaf with
+      | .ok () =>
+        let out := runVcGenAndElide mods leaf hints verHashes
+        encodeVcGenOutput out
       | .error msg => "(err " ++ escapeWireString ("vc-elision check failed: " ++ msg) ++ ")"
     | _, _, _, _ => "(err \"invalid gen-vcs-dag request\")"
   | _ => "(parse-err \"unknown request\")"
@@ -65,24 +67,24 @@ def handleCheckSExpIO : SExp → IO String
     | none => return "(err \"invalid module\")"
     | some mod =>
       let reg ← gModRegistry.get
-      let (curAdts, curDefs) := currentRegistryEnv reg
-      match checkModuleInEnv curAdts curDefs mod with
-      | .ok (adts', defs') =>
+      let (curAdts, curRefines, curDefs) := currentRegistryEnv reg
+      match checkModuleInEnv curAdts curRefines curDefs mod with
+      | .ok (adts', refines', defs') =>
         let idx := reg.length
-        gModRegistry.set (reg ++ [{ unit := mod, adtsOut := adts', defsOut := defs' }])
+        gModRegistry.set (reg ++ [{ unit := mod, adtsOut := adts', refinesOut := refines', defsOut := defs' }])
         return "(ok " ++ toString idx ++ ")"
       | .error msg => return "(err " ++ escapeWireString msg ++ ")"
   | .list [.atom "register-module-sig", sigSExp] => do
     match decodeModuleSig sigSExp with
     | none => return "(err \"invalid module signature\")"
-    | some (nm, baseAdts, baseDefs, adts, slotTys) =>
+    | some (nm, baseAdts, baseRefines, baseDefs, adts, refines, slotTys) =>
       let reg ← gModRegistry.get
-      let (curAdts, curDefs) := currentRegistryEnv reg
-      match checkModuleSigInEnv curAdts curDefs baseAdts baseDefs adts slotTys with
-      | .ok (adts', defs') =>
+      let (curAdts, curRefines, curDefs) := currentRegistryEnv reg
+      match checkModuleSigInEnv curAdts curRefines curDefs baseAdts baseRefines baseDefs adts refines slotTys with
+      | .ok (adts', refines', defs') =>
         let idx := reg.length
-        let stubUnit : ModuleUnit := { name := nm, baseAdts, baseDefs, adts, decls := [], main := none }
-        gModRegistry.set (reg ++ [{ unit := stubUnit, adtsOut := adts', defsOut := defs' }])
+        let stubUnit : ModuleUnit := { name := nm, baseAdts, baseRefines, baseDefs, adts, refines, decls := [], main := none }
+        gModRegistry.set (reg ++ [{ unit := stubUnit, adtsOut := adts', refinesOut := refines', defsOut := defs' }])
         return "(ok " ++ toString idx ++ ")"
       | .error msg => return "(err " ++ escapeWireString msg ++ ")"
   | .list [.atom "check-leaf", modSExp] => do
@@ -90,8 +92,8 @@ def handleCheckSExpIO : SExp → IO String
     | none => return "(err \"invalid module\")"
     | some leaf =>
       let reg ← gModRegistry.get
-      let (curAdts, curDefs) := currentRegistryEnv reg
-      match checkModuleInEnv curAdts curDefs leaf with
+      let (curAdts, curRefines, curDefs) := currentRegistryEnv reg
+      match checkModuleInEnv curAdts curRefines curDefs leaf with
       | .ok _ => return "(ok)"
       | .error msg => return "(err " ++ escapeWireString msg ++ ")"
   | .list [.atom "check-dag", .list modSExps, leafSExp] => do
@@ -122,14 +124,20 @@ def handleCheckSExpIO : SExp → IO String
     match decodeModuleUnit leafSExp, decodePathHints hintsSExp, decodeVerifiedHashList verHashesSExp with
     | some leaf, some hints, some verHashes =>
       let deps ← gVcDepRegistry.get
-      let out := runVcGenAndElide deps leaf hints verHashes
-      return encodeVcGenOutput out
+      match checkDAG deps leaf with
+      | .ok () =>
+        let out := runVcGenAndElide deps leaf hints verHashes
+        return encodeVcGenOutput out
+      | .error msg => return "(err " ++ escapeWireString ("vc-elision check failed: " ++ msg) ++ ")"
     | _, _, _ => return "(err \"invalid gen-vcs-leaf request\")"
   | .list [.atom "gen-vcs-dag", .list modSExps, leafSExp, hintsSExp, verHashesSExp] => do
     match decodeModuleUnits modSExps, decodeModuleUnit leafSExp, decodePathHints hintsSExp, decodeVerifiedHashList verHashesSExp with
     | some mods, some leaf, some hints, some verHashes =>
-      let out := runVcGenAndElide mods leaf hints verHashes
-      return encodeVcGenOutput out
+      match checkDAG mods leaf with
+      | .ok () =>
+        let out := runVcGenAndElide mods leaf hints verHashes
+        return encodeVcGenOutput out
+      | .error msg => return "(err " ++ escapeWireString ("vc-elision check failed: " ++ msg) ++ ")"
     | _, _, _, _ => return "(err \"invalid gen-vcs-dag request\")"
   | _ => return "(parse-err \"unknown request\")"
 

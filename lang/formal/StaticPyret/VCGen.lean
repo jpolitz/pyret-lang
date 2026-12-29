@@ -537,6 +537,9 @@ def valPredOfCoreTy (Δ : Adts) : Ty → ValPredSpec
     else
       .record allFields
   | .openRec s => valPredOfCoreOpenRecSchema Δ s
+  | .refine _ args _ u =>
+    let _ := valPredOfCoreTyVarArgs Δ args
+    valPredOfCoreTy Δ u
   | .top | .bot | .tvar _ | .arrow _ _ | .meth _ _ | .forall_ _ | .forallKey _ _ | .forallRow _ _
   | .mu _ | .tuple _ | .table _ | .row _ | .ref _ | .rawArray _ | .union _ _ => .anyVal
 
@@ -871,6 +874,7 @@ def coneTyAdtsIn (numAdts : Nat) (keepAdt : Nat → Bool) : Ty → Bool
   | .openRec s | .table s | .row s => coneSchemaAdtsIn numAdts keepAdt s
   | .data adtId args =>
     (decide (adtId ≥ numAdts) || keepAdt adtId) && coneTyVarsAdtsIn numAdts keepAdt args
+  | .refine _ args _ u => coneTyVarsAdtsIn numAdts keepAdt args && coneTyAdtsIn numAdts keepAdt u
   | .union a b => coneTyAdtsIn numAdts keepAdt a && coneTyAdtsIn numAdts keepAdt b
 
 def coneRowTailAdtsIn (numAdts : Nat) (keepAdt : Nat → Bool) : RowTail → Bool
@@ -1109,6 +1113,9 @@ private def scanConeTy (t : Ty) (sa : Array Bool) (aq : Array Nat) : Array Bool 
   | .data adtId args =>
     let (sa1, aq1) := markConeAdt adtId sa aq
     scanConeTyVars args sa1 aq1
+  | .refine _ args _ u =>
+    let (sa1, aq1) := scanConeTyVars args sa aq
+    scanConeTy u sa1 aq1
   | .union a b =>
     let (sa1, aq1) := scanConeTy a sa aq
     scanConeTy b sa1 aq1
@@ -1512,6 +1519,7 @@ def remapConeTy (cone : ReachableCone) : Ty → Ty
   | .ref x => .ref (remapConeTy cone x)
   | .rawArray x => .rawArray (remapConeTy cone x)
   | .data adtId args => .data (coneRemapAdt cone adtId) (remapConeTyVars cone args)
+  | .refine rId args vas u => .refine rId (remapConeTyVars cone args) vas (remapConeTy cone u)
   | .union a b => .union (remapConeTy cone a) (remapConeTy cone b)
 
 def remapConeRowTail (cone : ReachableCone) : RowTail → RowTail
@@ -1706,6 +1714,12 @@ private def printConeColKey : ColKey → String
   | .lit s => "(ColKey.lit " ++ leanPStr s ++ ")"
   | .kvar idx => "(ColKey.kvar " ++ toString idx ++ ")"
 
+private def printConeValIndex : ValIndex → String
+  | .global defIdx isRef => "(ValIndex.global " ++ toString defIdx ++ " " ++ (if isRef then "true" else "false") ++ ")"
+  | .local idx => "(ValIndex.local " ++ toString idx ++ ")"
+  | .param ad p => "(ValIndex.param " ++ toString ad ++ " " ++ toString p ++ ")"
+  | .unres => "ValIndex.unres"
+
 mutual
 def printConeRowTail (cone : ReachableCone) (tyParamNames : Array String) (tl : RowTail) (tyDepth : Nat) : String :=
   match tl with
@@ -1788,6 +1802,11 @@ def printConeTy (cone : ReachableCone) (tyParamNames : Array String) (t : Ty) (t
   | .data adtId args =>
     "(Ty.data " ++ toString (coneRemapAdt cone adtId) ++ " [" ++
       String.intercalate ", " (printConeTyVars cone tyParamNames args tyDepth) ++ "])"
+  | .refine rId args vas u =>
+    "(Ty.refine " ++ toString rId ++ " [" ++
+      String.intercalate ", " (printConeTyVars cone tyParamNames args tyDepth) ++ "] [" ++
+      String.intercalate ", " (vas.map printConeValIndex) ++ "] " ++
+      printConeTy cone tyParamNames u tyDepth ++ ")"
   | .union a b =>
     "(Ty.union " ++ printConeTy cone tyParamNames a tyDepth ++ " " ++ printConeTy cone tyParamNames b tyDepth ++ ")"
 end
@@ -3287,6 +3306,12 @@ def encodeWireVariance : Variance → String
   | .inv => "inv"
   | .bivar => "bivar"
 
+def encodeWireValIndex : ValIndex → String
+  | .global defIdx isRef => "(vg " ++ toString defIdx ++ " " ++ (if isRef then "true" else "false") ++ ")"
+  | .local idx => "(vl " ++ toString idx ++ ")"
+  | .param ad p => "(vp " ++ toString ad ++ " " ++ toString p ++ ")"
+  | .unres => "vunres"
+
 mutual
 partial def encodeWireRowTail : RowTail → String
   | .closed => "rclosed"
@@ -3324,6 +3349,10 @@ partial def encodeWireTy : Ty → String
   | .data id args =>
     "(data " ++ toString id ++ " (" ++
       String.intercalate " " (args.map (fun (v, t) => "(" ++ encodeWireVariance v ++ " " ++ encodeWireTy t ++ ")")) ++ "))"
+  | .refine id args vas u =>
+    "(refine " ++ toString id ++ " (" ++
+      String.intercalate " " (args.map (fun (v, t) => "(" ++ encodeWireVariance v ++ " " ++ encodeWireTy t ++ ")")) ++ ") (" ++
+      String.intercalate " " (vas.map encodeWireValIndex) ++ ") " ++ encodeWireTy u ++ ")"
   | .union a b => "(union " ++ encodeWireTy a ++ " " ++ encodeWireTy b ++ ")"
 end
 

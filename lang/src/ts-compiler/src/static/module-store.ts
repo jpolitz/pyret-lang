@@ -46,11 +46,13 @@ import {
   PolyBinder,
   RecordFieldExpr,
   RecordFieldTy,
+  RefineDecl,
   RowTail,
   Schema,
   SchemaEntry,
   TopDecl,
   Ty,
+  ValIndex,
   VariantDecl,
 } from './ir';
 
@@ -530,6 +532,7 @@ interface StoredIfaceFile {
   readonly refineMetas?: readonly RelRefineMeta[];
   readonly slotSigs: readonly RelSlotSig[];
   readonly adts: readonly any[];
+  readonly refines?: readonly any[];
   readonly jsFfi?: StoredJsFfiPayload;
   readonly jsAdtHooks?: readonly JsAdtHookEntry[];
   readonly usedExternalDefs: readonly (readonly [string, string])[];
@@ -598,15 +601,15 @@ function findAdtOwner(session: StaticModuleSession, selfCm: SessionCachedModule,
 }
 
 function findRefineOwner(session: StaticModuleSession, selfCm: SessionCachedModule, refineId: number): SessionCachedModule {
-  const selfBase = selfCm.baseRefines ?? 0;
-  const selfNum = selfCm.refineMetas?.length ?? 0;
+  const selfBase = selfCm.baseRefines ?? selfCm.unit.baseRefines ?? 0;
+  const selfNum = selfCm.refineMetas?.length ?? selfCm.unit.refines?.length ?? 0;
   if (refineId >= selfBase && refineId < selfBase + selfNum) {
     return selfCm;
   }
   for (let i = session.modules.length - 1; i >= 0; i--) {
     const cm = session.modules[i];
-    const base = cm.baseRefines ?? 0;
-    const n = cm.refineMetas?.length ?? 0;
+    const base = cm.baseRefines ?? cm.unit.baseRefines ?? 0;
+    const n = cm.refineMetas?.length ?? cm.unit.refines?.length ?? 0;
     if (refineId >= base && refineId < base + n) {
       return cm;
     }
@@ -1193,6 +1196,19 @@ class RelEncoder {
     };
   }
 
+  encodeCoreValIndex(vi: ValIndex): any {
+    switch (vi.kind) {
+      case 'global':
+        return { k: 'g', d: this.encodeDefRef(vi.defIdx), dr: vi.derefTopRef };
+      case 'local':
+        return { k: 'l', i: vi.idx };
+      case 'param':
+        return { k: 'p', ad: vi.arrowDepth, i: vi.paramIdx };
+      case 'unres':
+        return { k: 'u' };
+    }
+  }
+
   encodeCoreTy(ty: Ty): any {
     switch (ty.tag) {
       case 'num':
@@ -1238,6 +1254,14 @@ class RelEncoder {
           adtRef: this.encodeAdtRef(ty.adtId),
           args: ty.args.map((a) => ({ variance: a.variance, ty: this.encodeCoreTy(a.ty) })),
         };
+      case 'refine':
+        return {
+          tag: 'refine',
+          refineRef: this.encodeRefineRef(ty.refineId),
+          args: ty.args.map((a) => ({ variance: a.variance, ty: this.encodeCoreTy(a.ty) })),
+          valArgs: ty.valArgs.map((va) => this.encodeCoreValIndex(va)),
+          unfolded: this.encodeCoreTy(ty.unfolded),
+        };
       case 'union':
         return { tag: 'union', left: this.encodeCoreTy(ty.left), right: this.encodeCoreTy(ty.right) };
     }
@@ -1269,6 +1293,17 @@ class RelEncoder {
             },
           }
         : {}),
+    };
+  }
+
+  encodeRefineDecl(r: RefineDecl): any {
+    return {
+      name: r.name,
+      ...(r.isInlinePred ? { isInlinePred: true } : {}),
+      variances: r.variances,
+      valParamTys: r.valParamTys.map((t) => this.encodeCoreTy(t)),
+      baseTy: this.encodeCoreTy(r.baseTy),
+      ...(r.predDefIdx !== undefined ? { predDef: this.encodeDefRef(r.predDefIdx) } : {}),
     };
   }
 
@@ -1647,7 +1682,28 @@ class RelEncoder {
         });
       case 'raw-array-len':
         return withLoc({ tag: 'raw-array-len', arr: this.encodeExpr(e.arr, ownUri, usedExtDefs) });
-      case 'adt-ctor':
+      case 'adt-ctor': {
+        if (e.args.length === 2 && e.args[1].tag === 'adt-ctor') {
+          const frames: any[] = [];
+          let cur: Expr = e;
+          while (cur.tag === 'adt-ctor' && cur.args.length === 2) {
+            const cLoc = this.encodeLoc(cur.loc, ownUri);
+            frames.push({
+              adtRef: this.encodeAdtRef(cur.adtId),
+              varIdx: cur.varIdx,
+              tyArgs: cur.tyArgs.map((t) => this.encodeCoreTy(t)),
+              ...(cur.allocId !== undefined ? { allocId: cur.allocId } : {}),
+              headArg: this.encodeExpr(cur.args[0], ownUri, usedExtDefs),
+              ...(cLoc !== undefined ? { loc: cLoc } : {}),
+            });
+            cur = cur.args[1];
+          }
+          return {
+            tag: 'adt-spine',
+            frames,
+            tail: this.encodeExpr(cur, ownUri, usedExtDefs),
+          };
+        }
         return withLoc({
           tag: 'adt-ctor',
           adtRef: this.encodeAdtRef(e.adtId),
@@ -1656,6 +1712,7 @@ class RelEncoder {
           ...(e.allocId !== undefined ? { allocId: e.allocId } : {}),
           args: e.args.map((a) => this.encodeExpr(a, ownUri, usedExtDefs)),
         });
+      }
       case 'cases':
         return withLoc({
           tag: 'cases',
@@ -1699,24 +1756,22 @@ class RelEncoder {
         });
       case 'prim': {
         if (e.args.length === 2 && e.args[0].tag === 'prim') {
-          const frames: Extract<Expr, { tag: 'prim' }>[] = [];
+          const frames: any[] = [];
           let cur: Expr = e;
           while (cur.tag === 'prim' && cur.args.length === 2) {
-            frames.push(cur);
+            const fLoc = this.encodeLoc(cur.loc, ownUri);
+            frames.push({
+              prim: cur.prim,
+              rightArg: this.encodeExpr(cur.args[1], ownUri, usedExtDefs),
+              ...(fLoc !== undefined ? { loc: fLoc } : {}),
+            });
             cur = cur.args[0];
           }
-          let acc = this.encodeExpr(cur, ownUri, usedExtDefs);
-          for (let i = frames.length - 1; i >= 0; i--) {
-            const f = frames[i];
-            const fLoc = this.encodeLoc(f.loc, ownUri);
-            const obj = {
-              tag: 'prim',
-              prim: f.prim,
-              args: [acc, this.encodeExpr(f.args[1], ownUri, usedExtDefs)],
-            };
-            acc = fLoc !== undefined ? { ...obj, loc: fLoc } : obj;
-          }
-          return acc;
+          return {
+            tag: 'prim-spine',
+            head: this.encodeExpr(cur, ownUri, usedExtDefs),
+            frames,
+          };
         }
         return withLoc({
           tag: 'prim',
@@ -1732,61 +1787,87 @@ class RelEncoder {
           eqModeAdt: this.encodeAdtRef(e.eqModeAdtId),
           args: e.args.map((a) => this.encodeExpr(a, ownUri, usedExtDefs)),
         });
-      case 'let': {
-        const frames: { ty: any; val: any; loc: any }[] = [];
-        let cur: Expr = e;
-        while (cur.tag === 'let') {
-          frames.push({
-            ty: this.encodeCoreTy(cur.ty),
-            val: this.encodeExpr(cur.val, ownUri, usedExtDefs),
-            loc: this.encodeLoc(cur.loc, ownUri),
+      case 'let':
+      case 'seq': {
+        const nextChild = e.tag === 'let' ? e.body : e.second;
+        if (nextChild.tag !== 'let' && nextChild.tag !== 'seq') {
+          if (e.tag === 'let') {
+            return withLoc({
+              tag: 'let',
+              ty: this.encodeCoreTy(e.ty),
+              val: this.encodeExpr(e.val, ownUri, usedExtDefs),
+              body: this.encodeExpr(e.body, ownUri, usedExtDefs),
+            });
+          }
+          return withLoc({
+            tag: 'seq',
+            first: this.encodeExpr(e.first, ownUri, usedExtDefs),
+            second: this.encodeExpr(e.second, ownUri, usedExtDefs),
           });
-          cur = cur.body;
         }
-        let acc = this.encodeExpr(cur, ownUri, usedExtDefs);
-        for (let i = frames.length - 1; i >= 0; i--) {
-          const f = frames[i];
-          const obj = { tag: 'let', ty: f.ty, val: f.val, body: acc };
-          acc = f.loc !== undefined ? { ...obj, loc: f.loc } : obj;
+        const frames: any[] = [];
+        let cur: Expr = e;
+        while (cur.tag === 'let' || cur.tag === 'seq') {
+          const fLoc = this.encodeLoc(cur.loc, ownUri);
+          if (cur.tag === 'let') {
+            frames.push({
+              k: 'let',
+              ty: this.encodeCoreTy(cur.ty),
+              val: this.encodeExpr(cur.val, ownUri, usedExtDefs),
+              ...(fLoc !== undefined ? { loc: fLoc } : {}),
+            });
+            cur = cur.body;
+          } else {
+            frames.push({
+              k: 'seq',
+              first: this.encodeExpr(cur.first, ownUri, usedExtDefs),
+              ...(fLoc !== undefined ? { loc: fLoc } : {}),
+            });
+            cur = cur.second;
+          }
         }
-        return acc;
+        return {
+          tag: 'let-seq-spine',
+          frames,
+          tail: this.encodeExpr(cur, ownUri, usedExtDefs),
+        };
       }
       case 'if': {
-        const frames: { cond: any; thenBranch: any; loc: any }[] = [];
+        if (e.thenBranch.tag !== 'if' && e.elseBranch.tag !== 'if') {
+          return withLoc({
+            tag: 'if',
+            cond: this.encodeExpr(e.cond, ownUri, usedExtDefs),
+            thenBranch: this.encodeExpr(e.thenBranch, ownUri, usedExtDefs),
+            elseBranch: this.encodeExpr(e.elseBranch, ownUri, usedExtDefs),
+          });
+        }
+        const frames: any[] = [];
         let cur: Expr = e;
         while (cur.tag === 'if') {
-          frames.push({
-            cond: this.encodeExpr(cur.cond, ownUri, usedExtDefs),
-            thenBranch: this.encodeExpr(cur.thenBranch, ownUri, usedExtDefs),
-            loc: this.encodeLoc(cur.loc, ownUri),
-          });
-          cur = cur.elseBranch;
+          const fLoc = this.encodeLoc(cur.loc, ownUri);
+          if (cur.thenBranch.tag === 'if' && cur.elseBranch.tag !== 'if') {
+            frames.push({
+              dir: 't',
+              cond: this.encodeExpr(cur.cond, ownUri, usedExtDefs),
+              fixed: this.encodeExpr(cur.elseBranch, ownUri, usedExtDefs),
+              ...(fLoc !== undefined ? { loc: fLoc } : {}),
+            });
+            cur = cur.thenBranch;
+          } else {
+            frames.push({
+              dir: 'e',
+              cond: this.encodeExpr(cur.cond, ownUri, usedExtDefs),
+              fixed: this.encodeExpr(cur.thenBranch, ownUri, usedExtDefs),
+              ...(fLoc !== undefined ? { loc: fLoc } : {}),
+            });
+            cur = cur.elseBranch;
+          }
         }
-        let acc = this.encodeExpr(cur, ownUri, usedExtDefs);
-        for (let i = frames.length - 1; i >= 0; i--) {
-          const f = frames[i];
-          const obj = { tag: 'if', cond: f.cond, thenBranch: f.thenBranch, elseBranch: acc };
-          acc = f.loc !== undefined ? { ...obj, loc: f.loc } : obj;
-        }
-        return acc;
-      }
-      case 'seq': {
-        const frames: { first: any; loc: any }[] = [];
-        let cur: Expr = e;
-        while (cur.tag === 'seq') {
-          frames.push({
-            first: this.encodeExpr(cur.first, ownUri, usedExtDefs),
-            loc: this.encodeLoc(cur.loc, ownUri),
-          });
-          cur = cur.second;
-        }
-        let acc = this.encodeExpr(cur, ownUri, usedExtDefs);
-        for (let i = frames.length - 1; i >= 0; i--) {
-          const f = frames[i];
-          const obj = { tag: 'seq', first: f.first, second: acc };
-          acc = f.loc !== undefined ? { ...obj, loc: f.loc } : obj;
-        }
-        return acc;
+        return {
+          tag: 'if-spine',
+          frames,
+          tail: this.encodeExpr(cur, ownUri, usedExtDefs),
+        };
       }
       case 'try-catch':
         return withLoc({
@@ -2199,6 +2280,21 @@ class RelDecoder {
     return { values, types, adts, modules };
   }
 
+  decodeCoreValIndex(rvi: any): ValIndex {
+    switch (rvi.k) {
+      case 'g':
+        return { kind: 'global', defIdx: this.decodeDefRef(rvi.d), derefTopRef: Boolean(rvi.dr) };
+      case 'l':
+        return { kind: 'local', idx: rvi.i };
+      case 'p':
+        return { kind: 'param', arrowDepth: rvi.ad, paramIdx: rvi.i };
+      case 'u':
+        return { kind: 'unres' };
+      default:
+        throw new Error(`Module store: unknown ValIndex kind '${rvi.k}'`);
+    }
+  }
+
   decodeCoreTy(rt: any): Ty {
     switch (rt.tag) {
       case 'num':
@@ -2244,6 +2340,14 @@ class RelDecoder {
           adtId: this.decodeAdtRef(rt.adtRef),
           args: rt.args.map((a: any): DataTypeArg => ({ variance: a.variance, ty: this.decodeCoreTy(a.ty) })),
         };
+      case 'refine':
+        return {
+          tag: 'refine',
+          refineId: this.decodeRefineRef(rt.refineRef),
+          args: rt.args.map((a: any): DataTypeArg => ({ variance: a.variance, ty: this.decodeCoreTy(a.ty) })),
+          valArgs: rt.valArgs.map((va: any): ValIndex => this.decodeCoreValIndex(va)),
+          unfolded: this.decodeCoreTy(rt.unfolded),
+        };
       case 'union':
         return { tag: 'union', left: this.decodeCoreTy(rt.left), right: this.decodeCoreTy(rt.right) };
       default:
@@ -2281,6 +2385,17 @@ class RelDecoder {
             },
           }
         : {}),
+    };
+  }
+
+  decodeRefineDecl(rr: any): RefineDecl {
+    return {
+      name: rr.name,
+      ...(rr.isInlinePred ? { isInlinePred: true } : {}),
+      variances: rr.variances,
+      valParamTys: rr.valParamTys.map((t: any): Ty => this.decodeCoreTy(t)),
+      baseTy: this.decodeCoreTy(rr.baseTy),
+      ...(rr.predDef !== undefined ? { predDefIdx: this.decodeDefRef(rr.predDef) } : {}),
     };
   }
 
@@ -2658,6 +2773,23 @@ class RelDecoder {
         });
       case 'raw-array-len':
         return withLoc({ tag: 'raw-array-len' as const, arr: this.decodeExpr(re.arr, targetUri) });
+      case 'adt-spine': {
+        let acc: Expr = this.decodeExpr(re.tail, targetUri);
+        for (let i = re.frames.length - 1; i >= 0; i--) {
+          const f = re.frames[i];
+          const fLoc = this.decodeLoc(f.loc, targetUri);
+          const obj: Expr = {
+            tag: 'adt-ctor',
+            adtId: this.decodeAdtRef(f.adtRef),
+            varIdx: f.varIdx,
+            tyArgs: f.tyArgs.map((t: any) => this.decodeCoreTy(t)),
+            ...(f.allocId !== undefined ? { allocId: f.allocId } : {}),
+            args: [this.decodeExpr(f.headArg, targetUri), acc],
+          };
+          acc = fLoc !== undefined ? { ...obj, loc: fLoc } : obj;
+        }
+        return acc;
+      }
       case 'adt-ctor':
         return withLoc({
           tag: 'adt-ctor' as const,
@@ -2710,6 +2842,20 @@ class RelDecoder {
           fn: this.decodeExpr(re.fn, targetUri),
           args: re.args.map((a: any) => this.decodeExpr(a, targetUri)),
         });
+      case 'prim-spine': {
+        let acc: Expr = this.decodeExpr(re.head, targetUri);
+        for (let i = re.frames.length - 1; i >= 0; i--) {
+          const f = re.frames[i];
+          const fLoc = this.decodeLoc(f.loc, targetUri);
+          const obj: Expr = {
+            tag: 'prim',
+            prim: f.prim,
+            args: [acc, this.decodeExpr(f.rightArg, targetUri)],
+          };
+          acc = fLoc !== undefined ? { ...obj, loc: fLoc } : obj;
+        }
+        return acc;
+      }
       case 'prim': {
         if (Array.isArray(re.args) && re.args.length === 2 && re.args[0] && re.args[0].tag === 'prim') {
           const frames: any[] = [];
@@ -2745,6 +2891,34 @@ class RelDecoder {
           eqModeAdtId: this.decodeAdtRef(re.eqModeAdt),
           args: re.args.map((a: any) => this.decodeExpr(a, targetUri)),
         });
+      case 'let-seq-spine': {
+        let acc: Expr = this.decodeExpr(re.tail, targetUri);
+        for (let i = re.frames.length - 1; i >= 0; i--) {
+          const f = re.frames[i];
+          const fLoc = this.decodeLoc(f.loc, targetUri);
+          const obj: Expr =
+            f.k === 'let'
+              ? { tag: 'let', ty: this.decodeCoreTy(f.ty), val: this.decodeExpr(f.val, targetUri), body: acc }
+              : { tag: 'seq', first: this.decodeExpr(f.first, targetUri), second: acc };
+          acc = fLoc !== undefined ? { ...obj, loc: fLoc } : obj;
+        }
+        return acc;
+      }
+      case 'if-spine': {
+        let acc: Expr = this.decodeExpr(re.tail, targetUri);
+        for (let i = re.frames.length - 1; i >= 0; i--) {
+          const f = re.frames[i];
+          const fLoc = this.decodeLoc(f.loc, targetUri);
+          const cond = this.decodeExpr(f.cond, targetUri);
+          const fixed = this.decodeExpr(f.fixed, targetUri);
+          const obj: Expr =
+            f.dir === 't'
+              ? { tag: 'if', cond, thenBranch: acc, elseBranch: fixed }
+              : { tag: 'if', cond, thenBranch: fixed, elseBranch: acc };
+          acc = fLoc !== undefined ? { ...obj, loc: fLoc } : obj;
+        }
+        return acc;
+      }
       case 'let': {
         const frames: { ty: Ty; val: Expr; loc: Expr['loc'] }[] = [];
         let cur: any = re;
@@ -3227,6 +3401,7 @@ export function saveModuleToStore(
   const relRefineMetas = (cm.refineMetas ?? []).map((rm) => metaEnc.encodeRefineMeta(rm));
   const relSlotSigs = cm.slotSigs.map((sig) => metaEnc.encodeSlotSig(sig));
   const relAdts = cm.unit.adts.map((a) => metaEnc.encodeAdtDecl(a));
+  const relRefines = (cm.unit.refines ?? []).map((r) => metaEnc.encodeRefineDecl(r));
   let relJsFfi: StoredJsFfiPayload | undefined = undefined;
   if (cm.unit.jsFfi !== undefined) {
     relJsFfi = {
@@ -3279,6 +3454,7 @@ export function saveModuleToStore(
     refineMetas: relRefineMetas,
     slotSigs: relSlotSigs,
     adts: relAdts,
+    refines: relRefines,
     ...(relJsFfi !== undefined ? { jsFfi: relJsFfi } : {}),
     ...(cm.unit.jsAdtHooks !== undefined ? { jsAdtHooks: cm.unit.jsAdtHooks } : {}),
     usedExternalDefs: sortedExtDefs,
@@ -3393,6 +3569,10 @@ export function tryLoadModuleFromStore(
     const refineMetas = (iface.refineMetas ?? []).map((rrm, idx) => metaDec.decodeRefineMeta(rrm, idx));
     const slotSigs = iface.slotSigs.map((rsig) => metaDec.decodeSlotSig(rsig));
     const adts = iface.adts.map((ra) => metaDec.decodeAdtDecl(ra));
+    const refines = (iface.refines ?? []).map((rr) => metaDec.decodeRefineDecl(rr));
+    for (let ri = 0; ri < refineMetas.length && ri < refines.length; ri++) {
+      refineMetas[ri].coreDecl = refines[ri];
+    }
     const jsFfi =
       iface.jsFfi !== undefined
         ? {
@@ -3420,7 +3600,8 @@ export function tryLoadModuleFromStore(
         baseDefs,
         baseAdts,
         baseSkolemId,
-        iface.freeSkolemOrderedSyms
+        iface.freeSkolemOrderedSyms,
+        baseRefines
       );
       irDec.nextSkolemId = Math.max(irDec.nextSkolemId, metaDec.nextSkolemId);
       return parsedIr.decls.map((rd) => irDec.decodeTopDecl(rd, targetUri));
@@ -3429,8 +3610,10 @@ export function tryLoadModuleFromStore(
     const unit: CoreModuleUnit = {
       name: targetUri,
       baseAdts,
+      baseRefines,
       baseDefs,
       adts,
+      refines,
       decls: eagerIr !== undefined ? decodeDeclsFromIr(eagerIr) : [],
       ...(jsFfi !== undefined ? { jsFfi } : {}),
       ...(iface.jsAdtHooks !== undefined ? { jsAdtHooks: iface.jsAdtHooks } : {}),
@@ -3615,7 +3798,15 @@ export function tryLoadModuleJsFromStore(
       if (stats) stats.jsMisses++;
       return false;
     }
-    const dec = new RelDecoder(session, metaFile.origins, cm.unit.baseDefs, cm.unit.baseAdts, 1, []);
+    const dec = new RelDecoder(
+      session,
+      metaFile.origins,
+      cm.unit.baseDefs,
+      cm.unit.baseAdts,
+      1,
+      [],
+      cm.baseRefines ?? cm.unit.baseRefines ?? 0
+    );
     const importGvars = metaFile.importGvars.map((r) => dec.decodeDefRef(r));
     const importAdts = metaFile.importAdts.map((r) => dec.decodeAdtRef(r));
     const linkMeta: JsUnitLinkMeta = {
@@ -3689,6 +3880,7 @@ interface StoredLeafIrFile {
   readonly leafKey: string;
   readonly origins: readonly string[];
   readonly adts: readonly any[];
+  readonly refines?: readonly any[];
   readonly decls: readonly any[];
   readonly main: any;
   readonly mainTy: any;
@@ -3716,6 +3908,7 @@ function makeDummySelfModuleForLeaf(leafUri: string, unit: CoreModuleUnit): Sess
     unit,
     exports: { values: new Map(), types: new Map(), adts: new Map(), modules: new Map() },
     adtMetas: [],
+    baseRefines: unit.baseRefines ?? 0,
     slotSigs: [],
     maxSkolemId: 0,
     depKeys: [],
@@ -3739,6 +3932,7 @@ export function saveLeafToStore(
   const enc = new RelEncoder(session, dummySelf, EMPTY_OWN_SYMBOLS, false);
   const usedExtDefs = new Map<string, [string, string]>();
   const adts = leafUnit.adts.map((a) => enc.encodeAdtDecl(a));
+  const refines = (leafUnit.refines ?? []).map((r) => enc.encodeRefineDecl(r));
   const decls = leafUnit.decls.map((d) => enc.encodeTopDecl(d, leafUnit.name, usedExtDefs));
   const main = enc.encodeExpr(leafUnit.main!, leafUnit.name, usedExtDefs);
   const mainTy = enc.encodeCoreTy(leafUnit.mainTy!);
@@ -3750,6 +3944,7 @@ export function saveLeafToStore(
     leafKey,
     origins: enc.origins,
     adts,
+    refines,
     decls,
     main,
     mainTy,
@@ -3780,12 +3975,23 @@ export function tryLoadLeafFromStore(
     for (let i = 1; i < parsed.origins.length; i++) {
       if (!session.get(parsed.origins[i])) return undefined;
     }
-    const dec = new RelDecoder(session, parsed.origins, baseDefs, baseAdts, 1, []);
+    const baseRefines =
+      session.modules.length > 0
+        ? (session.modules[session.modules.length - 1].baseRefines ??
+            session.modules[session.modules.length - 1].unit.baseRefines ??
+            0) +
+          (session.modules[session.modules.length - 1].refineMetas?.length ??
+            session.modules[session.modules.length - 1].unit.refines?.length ??
+            0)
+        : 0;
+    const dec = new RelDecoder(session, parsed.origins, baseDefs, baseAdts, 1, [], baseRefines);
     const unit: CoreModuleUnit = {
       name: leafUri,
       baseAdts,
+      baseRefines,
       baseDefs,
       adts: parsed.adts.map((ra) => dec.decodeAdtDecl(ra)),
+      refines: (parsed.refines ?? []).map((rr) => dec.decodeRefineDecl(rr)),
       decls: parsed.decls.map((rd) => dec.decodeTopDecl(rd, leafUri)),
       main: dec.decodeExpr(parsed.main, leafUri),
       mainTy: dec.decodeCoreTy(parsed.mainTy),
@@ -3843,7 +4049,15 @@ export function tryLoadLeafJsFromStore(
     if (metaFile.version !== MODULE_STORE_FORMAT || metaFile.jsKey !== jsKey || metaFile.noGas !== noGas) {
       return undefined;
     }
-    const dec = new RelDecoder(session, metaFile.origins, leafUnit.baseDefs, leafUnit.baseAdts, 1, []);
+    const dec = new RelDecoder(
+      session,
+      metaFile.origins,
+      leafUnit.baseDefs,
+      leafUnit.baseAdts,
+      1,
+      [],
+      leafUnit.baseRefines ?? 0
+    );
     const meta: JsUnitLinkMeta = {
       defaultUri: leafUnit.name,
       baseDefs: leafUnit.baseDefs,

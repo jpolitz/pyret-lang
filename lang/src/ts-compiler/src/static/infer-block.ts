@@ -9,6 +9,7 @@ import {
   describeTypeBinding,
   elaborateSDataGroup,
   ityMentionsDisallowedSkolem,
+  openExpectedArrowRet,
   planDestructuringFromSlot,
   resolveAnn,
   resolvePatternType,
@@ -59,6 +60,7 @@ import {
   SkolemSubstMaps,
   TypeBinding,
   TypeParamBinding,
+  abstractLocalSymsToArrowParams,
   computeRefineVariances,
   deref,
   derefKey,
@@ -66,6 +68,7 @@ import {
   isPolySafeIExpr,
   ityArrow,
   ityBool,
+  ityContainsRefine,
   ityNothing,
   ityRef,
   ityStr,
@@ -574,11 +577,20 @@ export function inferBlock(st: InferContext,
       const ownParamIdSet = new Set(paramIds);
       const predLevel = level + 1;
       const vpCallable = buildCallableParams(st, stmt.valParams, rfScope, predLevel, curCtx);
+      const vpSymToIdx = new Map<number, number>();
+      for (let i = 0; i < vpCallable.baseParamEntries.length; i++) {
+        const pe = vpCallable.baseParamEntries[i];
+        if (pe.symId !== undefined) vpSymToIdx.set(pe.symId, i);
+      }
       const valParams: RefineValParam[] = stmt.valParams.map((vp, i) => {
         if (!A.isSBind(vp) || A.isSUnderscore(vp.id)) {
           throw new StaticCompileError('well-formed', 'Refinement value parameters must be named bindings', vp.l);
         }
-        return { name: vp.id.toname(), ty: vpCallable.paramTys[i] };
+        const absVpTy =
+          vpSymToIdx.size > 0
+            ? abstractLocalSymsToArrowParams(vpCallable.paramTys[i], vpSymToIdx, 0)
+            : vpCallable.paramTys[i];
+        return { name: vp.id.toname(), ty: absVpTy };
       });
       const baseTy = resolveAnn(
         st,
@@ -598,23 +610,39 @@ export function inferBlock(st: InferContext,
         );
       }
       checkRefineBaseDeeplyImmutable(st, baseTy, ownParamIdSet, A.annLoc(stmt.baseAnn));
+      const absBaseTy =
+        vpSymToIdx.size > 0 ? abstractLocalSymsToArrowParams(baseTy, vpSymToIdx, 0) : baseTy;
       const variances = computeRefineVariances(
         rawBinders,
-        baseTy,
+        absBaseTy,
         valParams.map((vp) => vp.ty)
       );
       const binders = finalizeBindersAvoids(st, rawBinders);
       const hasPredicate = stmt.body !== undefined && stmt.valBind !== undefined;
+      const vBindName =
+        hasPredicate && A.isSBind(stmt.valBind!) && !A.isSUnderscore(stmt.valBind!.id)
+          ? stmt.valBind!.id.toname()
+          : null;
+      const vBindSymId = vBindName !== null ? freshSkolemId(st) : undefined;
       let predDefIdx = -1;
       const fullPredParamTys = [...vpCallable.paramTys, baseTy];
-      const predArrowTy = ityArrow(fullPredParamTys, ityBool);
+      const predParamBinders = [
+        ...vpCallable.baseParamEntries.map((pe) => ({ name: pe.name, symId: pe.symId })),
+        { name: vBindName, symId: vBindSymId },
+      ];
+      const predArrowTy = ityArrow([...valParams.map((vp) => vp.ty), absBaseTy], ityBool);
       if (hasPredicate) {
         predDefIdx = st.pendingDefs.length;
         st.pendingDefs.push({
           slotKind: 'def',
           name: `$refine_pred_${rfName}`,
           binders,
-          kind: { tag: 'fun', paramTys: fullPredParamTys, retTy: ityBool },
+          kind: {
+            tag: 'fun',
+            paramTys: fullPredParamTys,
+            paramBinders: predParamBinders,
+            retTy: ityBool,
+          },
           scheme: { binders, bodyTy: predArrowTy },
           loc: stmt.l,
         });
@@ -627,7 +655,7 @@ export function inferBlock(st: InferContext,
         binders,
         variances,
         valParams,
-        baseTy,
+        baseTy: absBaseTy,
         hasPredicate,
         predDefIdx,
       };
@@ -671,7 +699,7 @@ export function inferBlock(st: InferContext,
           allEntries.push({
             name: vNm,
             scheme: { binders: [], bodyTy: baseTy },
-            symId: vNm !== null ? freshSkolemId(st) : undefined,
+            symId: vBindSymId,
             bindLevel: predLevel,
             shadowedInFrame: false,
           });
@@ -1285,11 +1313,13 @@ export function inferBlock(st: InferContext,
                 f.body
               );
               const blankUnconstrainedRet = A.isABlank(f.ann) && expRet === undefined;
+              const openedExpRet =
+                expRet !== undefined ? openExpectedArrowRet(expRet, baseParamEntries, groupLevel) : undefined;
               const retTy = A.isABlank(f.ann)
-                ? (expRet ?? freshUVar(st, groupLevel))
+                ? (openedExpRet ?? freshUVar(st, groupLevel))
                 : resolveAnn(st, f.ann, finalFnScope, groupLevel, baseParamEntries, false, true);
-              if (expRet !== undefined) {
-                constrainSub(st, retTy, expRet, f.l);
+              if (openedExpRet !== undefined) {
+                constrainSub(st, retTy, openedExpRet, f.l);
               }
               finalBinders = finalizeBindersAvoids(st, finalBinders);
               const ownSkolemIds = new Set(finalBinders.map((b) => b.id));
@@ -1529,11 +1559,13 @@ export function inferBlock(st: InferContext,
               f.body
             );
             const blankUnconstrainedRet = A.isABlank(f.ann) && expRet === undefined;
+            const openedExpRet =
+              expRet !== undefined ? openExpectedArrowRet(expRet, baseParamEntries, groupLevel) : undefined;
             const retTy = A.isABlank(f.ann)
-              ? (expRet ?? freshUVar(st, groupLevel))
+              ? (openedExpRet ?? freshUVar(st, groupLevel))
               : resolveAnn(st, f.ann, fnScope, groupLevel, [...baseParamEntries, ...sccCtx], false, true);
-            if (expRet !== undefined) {
-              constrainSub(st, retTy, expRet, f.l);
+            if (openedExpRet !== undefined) {
+              constrainSub(st, retTy, openedExpRet, f.l);
             }
             finalBinders = finalizeBindersAvoids(st, finalBinders);
             const ownSkolemIds = new Set(finalBinders.map((b) => b.id));
@@ -1557,9 +1589,11 @@ export function inferBlock(st: InferContext,
               ? { binders: [] as IPolyBinder[], bodyTy: s.arrowTy }
               : undefined
           );
+          const recSymIds: number[] = specs.map(() => freshSkolemId(st));
           const recEntries: LocalEntry[] = specs.map((s, rIdx) => ({
             name: s.f.name,
             scheme: { binders: s.explicitBinders, bodyTy: s.arrowTy },
+            symId: recSymIds[rIdx],
             recSelfSig: recSelfSigs[rIdx],
             shadowedInFrame: false,
           }));
@@ -1626,6 +1660,7 @@ export function inferBlock(st: InferContext,
             const allBinders = finalizeBindersAvoids(st, [...s.explicitBinders, ...extraBinders]);
             sigs.push({
               name: s.f.name,
+              symId: recSymIds[rIdx],
               binders: allBinders,
               params: s.paramTys,
               paramBinders: s.baseParamEntries.map((pe) => ({ name: pe.name, symId: pe.symId })),
@@ -1634,6 +1669,7 @@ export function inferBlock(st: InferContext,
             postRecEntries.push({
               name: s.f.name,
               scheme: { binders: allBinders, bodyTy: s.arrowTy },
+              symId: recSymIds[rIdx],
               shadowedInFrame: false,
             });
           }
@@ -1990,7 +2026,7 @@ export function inferBlock(st: InferContext,
             }
           }
           const directLit = extractDirectLit(rawValIr);
-          if (directLit !== undefined && allGenBinders.length === 0) {
+          if (directLit !== undefined && allGenBinders.length === 0 && !ityContainsRefine(boundTy)) {
             const cTy = zonkTy(boundTy, EMPTY_ZONK_STACKS);
             const defIdx = addExactDef(st, 
               nm,

@@ -48,8 +48,8 @@ def handleRequestIO (req : String) : IO String := do
     match parseNatDec? fuelStr, decodeModuleUnit modSExp with
     | some fuel, some leaf =>
       let reg ← gModRegistry.get
-      let (curAdts, curDefs) := currentRegistryEnv reg
-      match checkModuleInEnv curAdts curDefs leaf with
+      let (curAdts, curRefines, curDefs) := currentRegistryEnv reg
+      match checkModuleInEnv curAdts curRefines curDefs leaf with
       | .error msg => return "(check-err " ++ escapeWireString msg ++ ")"
       | .ok _ => return encodeEvalResult (evalDAG fuel (reg.map (·.unit)) leaf)
     | _, _ => return "(parse-err \"invalid eval-leaf request\")"

@@ -1,6 +1,7 @@
 import {
   AdtDecl,
   ColKey,
+  DataTypeArg,
   PolyArg,
   PolyBinder,
   RecordFieldTy,
@@ -8,6 +9,7 @@ import {
   Schema,
   SchemaEntry,
   Ty,
+  ValIndex,
   Variance,
   colKeyLit,
   colKeyVar,
@@ -22,6 +24,7 @@ import {
   tyRawArray,
   tyRecord,
   tyRef,
+  tyRefine,
   tyRow,
   tySingStr,
   tyTable,
@@ -145,6 +148,13 @@ export function renameAll(
       return tyData(
         t.adtId,
         t.args.map((a) => ({ variance: a.variance, ty: renameAll(rhoT, rhoK, rhoR, a.ty) }))
+      );
+    case 'refine':
+      return tyRefine(
+        t.refineId,
+        t.args.map((a) => ({ variance: a.variance, ty: renameAll(rhoT, rhoK, rhoR, a.ty) })),
+        t.valArgs,
+        renameAll(rhoT, rhoK, rhoR, t.unfolded)
       );
     case 'union':
       return tyUnion(renameAll(rhoT, rhoK, rhoR, t.left), renameAll(rhoT, rhoK, rhoR, t.right));
@@ -313,6 +323,13 @@ export function substAll(
         t.adtId,
         t.args.map((a) => ({ variance: a.variance, ty: substAll(sigT, sigK, sigR, a.ty) }))
       );
+    case 'refine':
+      return tyRefine(
+        t.refineId,
+        t.args.map((a) => ({ variance: a.variance, ty: substAll(sigT, sigK, sigR, a.ty) })),
+        t.valArgs,
+        substAll(sigT, sigK, sigR, t.unfolded)
+      );
     case 'union':
       return tyUnion(substAll(sigT, sigK, sigR, t.left), substAll(sigT, sigK, sigR, t.right));
   }
@@ -406,6 +423,401 @@ export function applyPolyArgs(args: readonly PolyArg[], t: Ty): Ty | undefined {
 export function unfoldMu(t: Ty): Ty {
   if (t.tag !== 'mu') return t;
   return substTy0(t, t.body);
+}
+
+export function unfoldRefineHead(t: Ty): Ty {
+  let cur = t;
+  while (cur.tag === 'refine') {
+    cur = cur.unfolded;
+  }
+  return cur;
+}
+
+export function valIndexEq(a: ValIndex, b: ValIndex): boolean {
+  if (a.kind !== b.kind) return false;
+  switch (a.kind) {
+    case 'global': {
+      const bg = b as Extract<ValIndex, { kind: 'global' }>;
+      return a.defIdx === bg.defIdx && a.derefTopRef === bg.derefTopRef;
+    }
+    case 'local':
+      return a.idx === (b as Extract<ValIndex, { kind: 'local' }>).idx;
+    case 'param': {
+      const bp = b as Extract<ValIndex, { kind: 'param' }>;
+      return a.arrowDepth === bp.arrowDepth && a.paramIdx === bp.paramIdx;
+    }
+    case 'unres':
+      return true;
+  }
+}
+
+export function valIndexListEq(a: readonly ValIndex[], b: readonly ValIndex[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (!valIndexEq(a[i], b[i])) return false;
+  }
+  return true;
+}
+
+export type EscapePol = 'cov' | 'contra' | 'inv';
+
+export function flipEscapePol(pol: EscapePol): EscapePol {
+  switch (pol) {
+    case 'cov':
+      return 'contra';
+    case 'contra':
+      return 'cov';
+    case 'inv':
+      return 'inv';
+  }
+}
+
+export function combineEscapePol(pol: EscapePol, v: Variance): EscapePol {
+  switch (v) {
+    case 'cov':
+      return pol;
+    case 'contra':
+      return flipEscapePol(pol);
+    case 'inv':
+    case 'bivar':
+      return 'inv';
+  }
+}
+
+function distinctRecordNames(fields: readonly RecordFieldTy[]): boolean {
+  for (let i = 0; i < fields.length; i++) {
+    for (let j = i + 1; j < fields.length; j++) {
+      if (fields[i].name === fields[j].name) return false;
+    }
+  }
+  return true;
+}
+
+function mapValIdxInSchema(f: (d: number, vi: ValIndex) => ValIndex, d: number, s: Schema): Schema {
+  return {
+    entries: s.entries.map((e) => ({ key: e.key, ty: mapValIdxInTy(f, d, e.ty) })),
+    tail: s.tail.tag === 'slush' ? { tag: 'slush', ty: mapValIdxInTy(f, d, s.tail.ty) } : s.tail,
+    ordered: s.ordered,
+  };
+}
+
+export function mapValIdxInTy(f: (d: number, vi: ValIndex) => ValIndex, d: number, t: Ty): Ty {
+  switch (t.tag) {
+    case 'num':
+    case 'str':
+    case 'sing-str':
+    case 'bool':
+    case 'nothing':
+    case 'top':
+    case 'bot':
+    case 'tvar':
+    case 'mu':
+      return t;
+    case 'arrow':
+      return tyArrow(
+        t.params.map((p) => mapValIdxInTy(f, d + 1, p)),
+        mapValIdxInTy(f, d + 1, t.ret)
+      );
+    case 'meth':
+      return tyMeth(mapValIdxInTy(f, d, t.selfTy), mapValIdxInTy(f, d, t.fnTy));
+    case 'forall':
+      return tyForall(mapValIdxInTy(f, d, t.body));
+    case 'forall-key':
+      return tyForallKey(t.avoid, mapValIdxInTy(f, d, t.body));
+    case 'forall-row':
+      return tyForallRow(t.avoid, mapValIdxInTy(f, d, t.body));
+    case 'tuple':
+      return tyTuple(t.elems.map((e) => mapValIdxInTy(f, d, e)));
+    case 'record':
+      return distinctRecordNames(t.fields)
+        ? tyRecord(t.fields.map((fl) => ({ name: fl.name, ty: mapValIdxInTy(f, d, fl.ty) })))
+        : t;
+    case 'open-rec':
+      return !t.schema.ordered && t.schema.tail.tag !== 'slush'
+        ? tyOpenRec(mapValIdxInSchema(f, d, t.schema))
+        : t;
+    case 'table':
+      return tyTable(mapValIdxInSchema(f, d, t.schema));
+    case 'row':
+      return tyRow(mapValIdxInSchema(f, d, t.schema));
+    case 'ref':
+      return tyRef(mapValIdxInTy(f, d, t.ty));
+    case 'raw-array':
+      return tyRawArray(mapValIdxInTy(f, d, t.ty));
+    case 'data':
+      return tyData(
+        t.adtId,
+        t.args.map((a) => ({ variance: a.variance, ty: mapValIdxInTy(f, d, a.ty) }))
+      );
+    case 'refine':
+      return tyRefine(
+        t.refineId,
+        t.args.map((a) => ({ variance: a.variance, ty: mapValIdxInTy(f, d, a.ty) })),
+        t.valArgs.map((vi) => f(d, vi)),
+        mapValIdxInTy(f, d, t.unfolded)
+      );
+    case 'union':
+      return tyUnion(mapValIdxInTy(f, d, t.left), mapValIdxInTy(f, d, t.right));
+  }
+}
+
+export function shiftValTy(n: number, t: Ty): Ty {
+  if (n === 0) return t;
+  return mapValIdxInTy((_d, vi) => (vi.kind === 'local' ? { kind: 'local', idx: vi.idx + n } : vi), 0, t);
+}
+
+export function openArrowTy(m: number, targetDepth: number, t: Ty): Ty {
+  return mapValIdxInTy(
+    (curDepth, vi) => {
+      if (vi.kind === 'local') return { kind: 'local', idx: m + vi.idx };
+      if (vi.kind === 'param') {
+        const eff = targetDepth + curDepth;
+        if (vi.arrowDepth < eff) return vi;
+        if (vi.arrowDepth === eff) return { kind: 'local', idx: vi.paramIdx };
+        return { kind: 'param', arrowDepth: vi.arrowDepth - 1, paramIdx: vi.paramIdx };
+      }
+      return vi;
+    },
+    0,
+    t
+  );
+}
+
+export function closeArrowTy(m: number, targetDepth: number, t: Ty): Ty {
+  return mapValIdxInTy(
+    (curDepth, vi) => {
+      const eff = targetDepth + curDepth;
+      if (vi.kind === 'local') {
+        if (vi.idx < m) return { kind: 'param', arrowDepth: eff, paramIdx: vi.idx };
+        return { kind: 'local', idx: vi.idx - m };
+      }
+      if (vi.kind === 'param') {
+        if (vi.arrowDepth < eff) return vi;
+        return { kind: 'param', arrowDepth: vi.arrowDepth + 1, paramIdx: vi.paramIdx };
+      }
+      return vi;
+    },
+    0,
+    t
+  );
+}
+
+export function substRefineDeclValParams(valArgs: readonly ValIndex[], t: Ty): Ty {
+  return mapValIdxInTy(
+    (curDepth, vi) => {
+      if (vi.kind !== 'param') return vi;
+      if (vi.arrowDepth < curDepth) return vi;
+      if (vi.arrowDepth === curDepth) {
+        const repl = vi.paramIdx < valArgs.length ? valArgs[vi.paramIdx] : undefined;
+        if (repl === undefined) return { kind: 'unres' };
+        if (repl.kind === 'param') {
+          return { kind: 'param', arrowDepth: repl.arrowDepth + curDepth, paramIdx: repl.paramIdx };
+        }
+        return repl;
+      }
+      return { kind: 'param', arrowDepth: vi.arrowDepth - 1, paramIdx: vi.paramIdx };
+    },
+    0,
+    t
+  );
+}
+
+function exitValBindersInSchema(k: number, pol: EscapePol, s: Schema): Schema {
+  return {
+    entries: s.entries.map((e) => ({ key: e.key, ty: exitValBindersInTy(k, pol, e.ty) })),
+    tail: s.tail.tag === 'slush' ? { tag: 'slush', ty: exitValBindersInTy(k, pol, s.tail.ty) } : s.tail,
+    ordered: s.ordered,
+  };
+}
+
+export function exitValBindersInTy(k: number, pol: EscapePol, t: Ty): Ty {
+  switch (t.tag) {
+    case 'num':
+    case 'str':
+    case 'sing-str':
+    case 'bool':
+    case 'nothing':
+    case 'top':
+    case 'bot':
+    case 'tvar':
+    case 'mu':
+      return t;
+    case 'arrow':
+      return tyArrow(
+        t.params.map((p) => exitValBindersInTy(k, flipEscapePol(pol), p)),
+        exitValBindersInTy(k, pol, t.ret)
+      );
+    case 'meth':
+      return tyMeth(exitValBindersInTy(k, flipEscapePol(pol), t.selfTy), exitValBindersInTy(k, pol, t.fnTy));
+    case 'forall':
+      return tyForall(exitValBindersInTy(k, pol, t.body));
+    case 'forall-key':
+      return tyForallKey(t.avoid, exitValBindersInTy(k, pol, t.body));
+    case 'forall-row':
+      return tyForallRow(t.avoid, exitValBindersInTy(k, pol, t.body));
+    case 'tuple':
+      return tyTuple(t.elems.map((e) => exitValBindersInTy(k, pol, e)));
+    case 'record':
+      return distinctRecordNames(t.fields)
+        ? tyRecord(t.fields.map((fl) => ({ name: fl.name, ty: exitValBindersInTy(k, pol, fl.ty) })))
+        : t;
+    case 'open-rec':
+      return !t.schema.ordered && t.schema.tail.tag !== 'slush'
+        ? tyOpenRec(exitValBindersInSchema(k, 'inv', t.schema))
+        : t;
+    case 'table':
+      return tyTable(exitValBindersInSchema(k, pol, t.schema));
+    case 'row':
+      return tyRow(exitValBindersInSchema(k, pol, t.schema));
+    case 'ref':
+      return tyRef(exitValBindersInTy(k, 'inv', t.ty));
+    case 'raw-array':
+      return tyRawArray(exitValBindersInTy(k, 'inv', t.ty));
+    case 'data':
+      return tyData(
+        t.adtId,
+        t.args.map((a) => ({ variance: a.variance, ty: exitValBindersInTy(k, combineEscapePol(pol, a.variance), a.ty) }))
+      );
+    case 'refine': {
+      const uPrime = exitValBindersInTy(k, pol, t.unfolded);
+      const escapes = t.valArgs.some((vi) => vi.kind === 'local' && vi.idx < k);
+      if (escapes && pol === 'cov') return uPrime;
+      const vasPrime: ValIndex[] = t.valArgs.map((vi) => {
+        if (vi.kind !== 'local') return vi;
+        if (vi.idx < k) return { kind: 'unres' };
+        return { kind: 'local', idx: vi.idx - k };
+      });
+      return tyRefine(
+        t.refineId,
+        t.args.map((a) => ({ variance: a.variance, ty: exitValBindersInTy(k, combineEscapePol(pol, a.variance), a.ty) })),
+        vasPrime,
+        uPrime
+      );
+    }
+    case 'union':
+      return tyUnion(exitValBindersInTy(k, pol, t.left), exitValBindersInTy(k, pol, t.right));
+  }
+}
+
+function substArrowParamsInSchema(
+  actuals: readonly (ValIndex | undefined)[],
+  targetDepth: number,
+  pol: EscapePol,
+  s: Schema
+): Schema {
+  return {
+    entries: s.entries.map((e) => ({ key: e.key, ty: substArrowParamsInTy(actuals, targetDepth, pol, e.ty) })),
+    tail: s.tail.tag === 'slush' ? { tag: 'slush', ty: substArrowParamsInTy(actuals, targetDepth, pol, s.tail.ty) } : s.tail,
+    ordered: s.ordered,
+  };
+}
+
+export function substArrowParamsInTy(
+  actuals: readonly (ValIndex | undefined)[],
+  targetDepth: number,
+  pol: EscapePol,
+  t: Ty
+): Ty {
+  switch (t.tag) {
+    case 'num':
+    case 'str':
+    case 'sing-str':
+    case 'bool':
+    case 'nothing':
+    case 'top':
+    case 'bot':
+    case 'tvar':
+    case 'mu':
+      return t;
+    case 'arrow':
+      return tyArrow(
+        t.params.map((p) => substArrowParamsInTy(actuals, targetDepth + 1, flipEscapePol(pol), p)),
+        substArrowParamsInTy(actuals, targetDepth + 1, pol, t.ret)
+      );
+    case 'meth':
+      return tyMeth(
+        substArrowParamsInTy(actuals, targetDepth, flipEscapePol(pol), t.selfTy),
+        substArrowParamsInTy(actuals, targetDepth, pol, t.fnTy)
+      );
+    case 'forall':
+      return tyForall(substArrowParamsInTy(actuals, targetDepth, pol, t.body));
+    case 'forall-key':
+      return tyForallKey(t.avoid, substArrowParamsInTy(actuals, targetDepth, pol, t.body));
+    case 'forall-row':
+      return tyForallRow(t.avoid, substArrowParamsInTy(actuals, targetDepth, pol, t.body));
+    case 'tuple':
+      return tyTuple(t.elems.map((e) => substArrowParamsInTy(actuals, targetDepth, pol, e)));
+    case 'record':
+      return distinctRecordNames(t.fields)
+        ? tyRecord(t.fields.map((fl) => ({ name: fl.name, ty: substArrowParamsInTy(actuals, targetDepth, pol, fl.ty) })))
+        : t;
+    case 'open-rec':
+      return !t.schema.ordered && t.schema.tail.tag !== 'slush'
+        ? tyOpenRec(substArrowParamsInSchema(actuals, targetDepth, 'inv', t.schema))
+        : t;
+    case 'table':
+      return tyTable(substArrowParamsInSchema(actuals, targetDepth, pol, t.schema));
+    case 'row':
+      return tyRow(substArrowParamsInSchema(actuals, targetDepth, pol, t.schema));
+    case 'ref':
+      return tyRef(substArrowParamsInTy(actuals, targetDepth, 'inv', t.ty));
+    case 'raw-array':
+      return tyRawArray(substArrowParamsInTy(actuals, targetDepth, 'inv', t.ty));
+    case 'data':
+      return tyData(
+        t.adtId,
+        t.args.map((a) => ({
+          variance: a.variance,
+          ty: substArrowParamsInTy(actuals, targetDepth, combineEscapePol(pol, a.variance), a.ty),
+        }))
+      );
+    case 'refine': {
+      const uPrime = substArrowParamsInTy(actuals, targetDepth, pol, t.unfolded);
+      const hasMissing = t.valArgs.some(
+        (vi) =>
+          vi.kind === 'param' &&
+          vi.arrowDepth === targetDepth &&
+          (vi.paramIdx >= actuals.length || actuals[vi.paramIdx] === undefined)
+      );
+      if (hasMissing && pol === 'cov') return uPrime;
+      const vasPrime: ValIndex[] = t.valArgs.map((vi) => {
+        if (vi.kind !== 'param') return vi;
+        if (vi.arrowDepth < targetDepth) return vi;
+        if (vi.arrowDepth === targetDepth) {
+          const repl = vi.paramIdx < actuals.length ? actuals[vi.paramIdx] : undefined;
+          if (repl === undefined) return { kind: 'unres' };
+          if (repl.kind === 'param') {
+            return { kind: 'param', arrowDepth: repl.arrowDepth + targetDepth, paramIdx: repl.paramIdx };
+          }
+          return repl;
+        }
+        return { kind: 'param', arrowDepth: vi.arrowDepth - 1, paramIdx: vi.paramIdx };
+      });
+      return tyRefine(
+        t.refineId,
+        t.args.map((a) => ({
+          variance: a.variance,
+          ty: substArrowParamsInTy(actuals, targetDepth, combineEscapePol(pol, a.variance), a.ty),
+        })),
+        vasPrime,
+        uPrime
+      );
+    }
+    case 'union':
+      return tyUnion(
+        substArrowParamsInTy(actuals, targetDepth, pol, t.left),
+        substArrowParamsInTy(actuals, targetDepth, pol, t.right)
+      );
+  }
+}
+
+export function substArrowParamsInTyList(
+  actuals: readonly (ValIndex | undefined)[],
+  targetDepth: number,
+  pol: EscapePol,
+  ts: readonly Ty[]
+): Ty[] {
+  return ts.map((t) => substArrowParamsInTy(actuals, targetDepth, pol, t));
 }
 
 export function colKeyEq(a: ColKey, b: ColKey): boolean {
@@ -517,6 +929,18 @@ export function tyEq(a: Ty, b: Ty): boolean {
       }
       return true;
     }
+    case 'refine': {
+      const br = b as Extract<Ty, { tag: 'refine' }>;
+      if (a.refineId !== br.refineId || !valIndexListEq(a.valArgs, br.valArgs) || a.args.length !== br.args.length) {
+        return false;
+      }
+      for (let i = 0; i < a.args.length; i++) {
+        if (a.args[i].variance !== br.args[i].variance || !tyEq(a.args[i].ty, br.args[i].ty)) {
+          return false;
+        }
+      }
+      return tyEq(a.unfolded, br.unfolded);
+    }
     case 'union': {
       const bu = b as Extract<Ty, { tag: 'union' }>;
       return tyEq(a.left, bu.left) && tyEq(a.right, bu.right);
@@ -580,6 +1004,7 @@ export function keyApartFromSchema(
 
 export function noSurfaceMeth(t: Ty): boolean {
   if (t.tag === 'meth') return false;
+  if (t.tag === 'refine') return noSurfaceMeth(t.unfolded);
   if (t.tag === 'union') return noSurfaceMeth(t.left) && noSurfaceMeth(t.right);
   return true;
 }
@@ -594,6 +1019,8 @@ export function nonMethFieldTy(t: Ty): boolean {
     case 'forall-key':
     case 'forall-row':
       return false;
+    case 'refine':
+      return nonMethFieldTy(t.unfolded);
     case 'union':
       return nonMethFieldTy(t.left) && nonMethFieldTy(t.right);
     default:
@@ -844,17 +1271,59 @@ export function recordFieldsToSchema(fields: readonly RecordFieldTy[]): Schema {
   };
 }
 
+function scDataArgs(
+  as1: readonly DataTypeArg[],
+  as2: readonly DataTypeArg[],
+  nextFuel: number
+): boolean {
+  if (as1.length !== as2.length) return false;
+  for (let i = 0; i < as1.length; i++) {
+    const sa = as1[i];
+    const ta = as2[i];
+    if (sa.variance !== ta.variance) return false;
+    switch (sa.variance) {
+      case 'cov':
+        if (!isSubtype(sa.ty, ta.ty, nextFuel)) return false;
+        break;
+      case 'contra':
+        if (!isSubtype(ta.ty, sa.ty, nextFuel)) return false;
+        break;
+      case 'inv':
+        if (!isSubtype(sa.ty, ta.ty, nextFuel) || !isSubtype(ta.ty, sa.ty, nextFuel)) return false;
+        break;
+      case 'bivar':
+        break;
+    }
+  }
+  return true;
+}
+
 export function isSubtype(s: Ty, t: Ty, fuel: number = SUBTYPE_CHECK_FUEL): boolean {
   if (fuel <= 0) return false;
   const nextFuel = fuel - 1;
-  if (tyEq(s, t)) return true;
   if (s.tag === 'bot') return true;
   if (s.tag === 'union') {
     return isSubtype(s.left, t, nextFuel) && isSubtype(s.right, t, nextFuel);
   }
+  if (tyEq(s, t)) return true;
   if (t.tag === 'top') return noSurfaceMeth(s);
   if (t.tag === 'union') {
-    return isSubtype(s, t.left, nextFuel) || isSubtype(s, t.right, nextFuel);
+    if (isSubtype(s, t.left, nextFuel) || isSubtype(s, t.right, nextFuel)) return true;
+    return s.tag === 'refine' ? isSubtype(s.unfolded, t, nextFuel) : false;
+  }
+  if (s.tag === 'refine' && t.tag === 'refine') {
+    if (
+      s.refineId === t.refineId &&
+      valIndexListEq(s.valArgs, t.valArgs) &&
+      scDataArgs(s.args, t.args, nextFuel) &&
+      isSubtype(s.unfolded, t.unfolded, nextFuel)
+    ) {
+      return true;
+    }
+    return isSubtype(s.unfolded, t, nextFuel);
+  }
+  if (s.tag === 'refine') {
+    return isSubtype(s.unfolded, t, nextFuel);
   }
   if (s.tag === 'sing-str') {
     if (t.tag === 'str') return true;
@@ -944,26 +1413,7 @@ export function isSubtype(s: Ty, t: Ty, fuel: number = SUBTYPE_CHECK_FUEL): bool
     return isSubtype(s.ty, t.ty, nextFuel) && isSubtype(t.ty, s.ty, nextFuel);
   }
   if (s.tag === 'data' && t.tag === 'data') {
-    if (s.adtId !== t.adtId || s.args.length !== t.args.length) return false;
-    for (let i = 0; i < s.args.length; i++) {
-      const sa = s.args[i];
-      const ta = t.args[i];
-      if (sa.variance !== ta.variance) return false;
-      switch (sa.variance) {
-        case 'cov':
-          if (!isSubtype(sa.ty, ta.ty, nextFuel)) return false;
-          break;
-        case 'contra':
-          if (!isSubtype(ta.ty, sa.ty, nextFuel)) return false;
-          break;
-        case 'inv':
-          if (!isSubtype(sa.ty, ta.ty, nextFuel) || !isSubtype(ta.ty, sa.ty, nextFuel)) return false;
-          break;
-        case 'bivar':
-          break;
-      }
-    }
-    return true;
+    return s.adtId === t.adtId && scDataArgs(s.args, t.args, nextFuel);
   }
   return false;
 }
@@ -978,6 +1428,7 @@ export interface FormatSurfaceTyOptions {
   readonly maxWidth?: number;
   readonly botAsWildcard?: boolean;
   readonly unionAliases?: readonly SurfaceUnionAlias[];
+  readonly refines?: readonly { readonly name: string; readonly isInlinePred?: boolean }[];
 }
 
 interface TyFormatStacks {
@@ -1036,6 +1487,8 @@ function tyMentionsTVarAt(t: Ty, targetIdx: number): boolean {
       return tyMentionsTVarAt(t.ty, targetIdx);
     case 'data':
       return t.args.some((a) => tyMentionsTVarAt(a.ty, targetIdx));
+    case 'refine':
+      return t.args.some((a) => tyMentionsTVarAt(a.ty, targetIdx)) || tyMentionsTVarAt(t.unfolded, targetIdx);
     case 'union':
       return tyMentionsTVarAt(t.left, targetIdx) || tyMentionsTVarAt(t.right, targetIdx);
   }
@@ -1244,6 +1697,15 @@ export function formatSurfaceTy(
         if (t.args.length === 0) return name;
         return `${name}<${t.args.map((a) => fmt(a.ty, stacks, indent, false)).join(', ')}>`;
       }
+      case 'refine': {
+        const rInfo = opts?.refines && opts.refines[t.refineId];
+        if (!rInfo) return fmt(t.unfolded, stacks, indent, inRecordField);
+        if (rInfo.isInlinePred) {
+          return `${fmt(t.unfolded, stacks, indent, false)}%(${rInfo.name})`;
+        }
+        if (t.args.length === 0) return rInfo.name;
+        return `${rInfo.name}<${t.args.map((a) => fmt(a.ty, stacks, indent, false)).join(', ')}>`;
+      }
       case 'union': {
         const leaves: Ty[] = [];
         collectUnionBranches(t, leaves);
@@ -1372,6 +1834,21 @@ export function checkVariance(pos: boolean, v: Variance, idx: number, t: Ty): bo
             return true;
         }
       });
+    case 'refine':
+      return (
+        t.args.every((a) => {
+          switch (a.variance) {
+            case 'cov':
+              return checkVariance(pos, v, idx, a.ty);
+            case 'contra':
+              return checkVariance(!pos, v, idx, a.ty);
+            case 'inv':
+              return checkVariance(true, v, idx, a.ty) && checkVariance(false, v, idx, a.ty);
+            case 'bivar':
+              return true;
+          }
+        }) && checkVariance(pos, v, idx, t.unfolded)
+      );
   }
 }
 
@@ -1449,6 +1926,13 @@ export function computeAdtVariances(
           }))
         );
       }
+      case 'refine':
+        return tyRefine(
+          t.refineId,
+          t.args.map((a) => ({ variance: a.variance, ty: patchSelfVariances(a.ty) })),
+          t.valArgs,
+          patchSelfVariances(t.unfolded)
+        );
     }
   }
 
@@ -1550,6 +2034,8 @@ function noEqualsHookPoly(
         vd.fields.every((fl) => noEqualsHookPoly(adts, isNow, nVars, nextSeen, f1, fl.ty))
       );
     }
+    case 'refine':
+      return noEqualsHookPoly(adts, isNow, allowTVars, seenAdts, f1, t.unfolded);
     case 'union':
       return (
         noEqualsHookPoly(adts, isNow, allowTVars, seenAdts, f1, t.left) &&

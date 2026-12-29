@@ -1037,6 +1037,7 @@ def vcInstTy (τs : List Ty) (tyDepth : Nat) : Ty → Ty
   | .ref x => .ref (vcInstTy τs tyDepth x)
   | .rawArray x => .rawArray (vcInstTy τs tyDepth x)
   | .data adtId args => .data adtId (vcInstTyVars τs tyDepth args)
+  | .refine rId args vas u => .refine rId (vcInstTyVars τs tyDepth args) vas (vcInstTy τs tyDepth u)
   | .union a b => .union (vcInstTy τs tyDepth a) (vcInstTy τs tyDepth b)
 
 def vcInstRowTail (τs : List Ty) (tyDepth : Nat) : RowTail → RowTail
@@ -1391,6 +1392,9 @@ private theorem vcInstTy_eq_substAll_aux {τs : List Ty}
     simp [vcInstTy, substAll, vcInstTy_eq_substAll_aux hClosed hm x]
   | _, _, _, _, hm, .data adtId args => by
     simp [vcInstTy, substAll, vcInstTyVars_eq_substAll_aux hClosed hm args]
+  | _, _, _, _, hm, .refine rId args vas u => by
+    simp [vcInstTy, substAll, vcInstTyVars_eq_substAll_aux hClosed hm args,
+      vcInstTy_eq_substAll_aux hClosed hm u]
   | _, _, _, _, hm, .union a b => by
     simp [vcInstTy, substAll, vcInstTy_eq_substAll_aux hClosed hm a,
       vcInstTy_eq_substAll_aux hClosed hm b]

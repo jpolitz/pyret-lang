@@ -294,8 +294,10 @@ export function verifyDagWithSessionAndLean(
         const reg = registerModuleSigWasm(
           cm.unit.name,
           cm.unit.baseAdts,
+          cm.baseRefines ?? cm.unit.baseRefines ?? 0,
           cm.unit.baseDefs,
           cm.unit.adts,
+          cm.unit.refines ?? [],
           slotTys,
           wasmInst
         );
@@ -341,7 +343,7 @@ export function queryStaticType(src: string, opts?: CompileStaticOptions): Query
     queryTailType: true,
     emitTopLevelOutputs: false,
   });
-  verifyDagWithSessionAndLean(meta.session, meta.dag, opts?.skipLeanCheck);
+  verifyDagWithSessionAndLean(meta.session, meta.unelidedDag ?? meta.dag, opts?.skipLeanCheck);
   const allAdts = meta.allAdts ?? [];
   if (meta.queriedTypeDef !== undefined) {
     return {
@@ -356,8 +358,13 @@ export function queryStaticType(src: string, opts?: CompileStaticOptions): Query
     kind: 'value',
     ty,
     adts: allAdts,
-    formatted: formatSurfaceTy(ty, allAdts, { multiline: false, botAsWildcard: true }),
-    multilineFormatted: formatSurfaceTy(ty, allAdts, { multiline: true, maxWidth: 76, botAsWildcard: true }),
+    formatted: formatSurfaceTy(ty, allAdts, { multiline: false, botAsWildcard: true, refines: meta.allRefines }),
+    multilineFormatted: formatSurfaceTy(ty, allAdts, {
+      multiline: true,
+      maxWidth: 76,
+      botAsWildcard: true,
+      refines: meta.allRefines,
+    }),
   };
 }
 
@@ -378,7 +385,7 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
   });
 
   const { dag, session, program: ir } = meta;
-  verifyDagWithSessionAndLean(session, dag, opts?.skipLeanCheck, opts?.verifyAllModules);
+  verifyDagWithSessionAndLean(session, meta.unelidedDag ?? dag, opts?.skipLeanCheck, opts?.verifyAllModules);
 
   const accAdts: AdtDecl[] = [];
   const accFlatGvars = new Map<number, number>();

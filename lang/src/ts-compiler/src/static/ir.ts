@@ -2,7 +2,7 @@ import { Loc } from '../srcloc';
 
 export type { Loc };
 
-export const MODULE_STORE_FORMAT = 'sp-modstore-v17';
+export const MODULE_STORE_FORMAT = 'sp-modstore-v18';
 
 export type Variance = 'cov' | 'contra' | 'inv' | 'bivar';
 
@@ -49,6 +49,12 @@ export type PolyArg =
   | { readonly tag: 'key'; readonly key: ColKey }
   | { readonly tag: 'row'; readonly schema: Schema };
 
+export type ValIndex =
+  | { readonly kind: 'global'; readonly defIdx: number; readonly derefTopRef: boolean }
+  | { readonly kind: 'local'; readonly idx: number }
+  | { readonly kind: 'param'; readonly arrowDepth: number; readonly paramIdx: number }
+  | { readonly kind: 'unres' };
+
 export type Ty =
   | { readonly tag: 'num' }
   | { readonly tag: 'str' }
@@ -72,6 +78,13 @@ export type Ty =
   | { readonly tag: 'ref'; readonly ty: Ty }
   | { readonly tag: 'raw-array'; readonly ty: Ty }
   | { readonly tag: 'data'; readonly adtId: number; readonly args: readonly DataTypeArg[] }
+  | {
+      readonly tag: 'refine';
+      readonly refineId: number;
+      readonly args: readonly DataTypeArg[];
+      readonly valArgs: readonly ValIndex[];
+      readonly unfolded: Ty;
+    }
   | { readonly tag: 'union'; readonly left: Ty; readonly right: Ty };
 
 export const tyNum: Ty = { tag: 'num' };
@@ -96,6 +109,12 @@ export const tyRow = (schema: Schema): Ty => ({ tag: 'row', schema });
 export const tyRef = (ty: Ty): Ty => ({ tag: 'ref', ty });
 export const tyRawArray = (ty: Ty): Ty => ({ tag: 'raw-array', ty });
 export const tyData = (adtId: number, args: readonly DataTypeArg[]): Ty => ({ tag: 'data', adtId, args });
+export const tyRefine = (
+  refineId: number,
+  args: readonly DataTypeArg[],
+  valArgs: readonly ValIndex[],
+  unfolded: Ty
+): Ty => ({ tag: 'refine', refineId, args, valArgs, unfolded });
 export const tyUnion = (left: Ty, right: Ty): Ty => ({ tag: 'union', left, right });
 
 export type NumVal =
@@ -192,6 +211,15 @@ export interface AdtDecl {
   readonly variances: readonly Variance[];
   readonly variants: readonly VariantDecl[];
   readonly equalsHook?: AdtEqualsHook;
+}
+
+export interface RefineDecl {
+  readonly name: string;
+  readonly isInlinePred?: boolean;
+  readonly variances: readonly Variance[];
+  readonly valParamTys: readonly Ty[];
+  readonly baseTy: Ty;
+  readonly predDefIdx?: number;
 }
 
 export type Expr =
@@ -345,8 +373,10 @@ export interface JsAdtHookEntry {
 export interface CoreModuleUnit {
   readonly name: string;
   readonly baseAdts: number;
+  readonly baseRefines?: number;
   readonly baseDefs: number;
   readonly adts: readonly AdtDecl[];
+  readonly refines?: readonly RefineDecl[];
   readonly decls: readonly TopDecl[];
   readonly main?: Expr;
   readonly mainTy?: Ty;
@@ -361,6 +391,7 @@ export interface CoreModuleDAG {
 
 export interface CoreProgram {
   readonly adts: readonly AdtDecl[];
+  readonly refines?: readonly RefineDecl[];
   readonly defs: readonly DefEntry[];
   readonly main: Expr;
   readonly mainTy: Ty;

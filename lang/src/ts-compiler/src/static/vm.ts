@@ -1451,6 +1451,10 @@ export function compileVmModuleUnit(
         code.push({ op: 'raise', locSpan: internLocSpan(e.loc) });
         return;
       case 'refine-cast':
+        if (e.cond.tag === 'lit' && e.cond.lit.tag === 'bool' && e.cond.lit.val === true) {
+          emitExpr(e.val, code, inTailPos);
+          return;
+        }
         emitExpr(e.val, code, false);
         code.push({ op: 'push_let' });
         emitExpr(e.cond, code, false);

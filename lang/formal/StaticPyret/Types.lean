@@ -106,6 +106,20 @@ inductive ColKey where
   | kvar : Nat → ColKey
   deriving Repr, DecidableEq, BEq, Inhabited
 
+inductive ValIndex where
+  | global : Nat → Bool → ValIndex
+  | local  : Nat → ValIndex
+  | param  : Nat → Nat → ValIndex
+  | unres  : ValIndex
+  deriving Repr, DecidableEq, Inhabited
+
+instance : BEq ValIndex where
+  beq a b := decide (a = b)
+
+instance : LawfulBEq ValIndex where
+  eq_of_beq h := of_decide_eq_true h
+  rfl := decide_eq_true rfl
+
 mutual
 inductive RowTail where
   | closed : RowTail
@@ -140,6 +154,7 @@ inductive Ty where
   | ref       : Ty → Ty
   | rawArray  : Ty → Ty
   | data      : Nat → List (Variance × Ty) → Ty
+  | refine    : Nat → List (Variance × Ty) → List ValIndex → Ty → Ty
   | union     : Ty → Ty → Ty
   deriving Repr, BEq, Inhabited
 end
@@ -212,6 +227,7 @@ def renameAll (ρT ρK ρR : Nat → Nat) : Ty → Ty
   | .ref t => .ref (renameAll ρT ρK ρR t)
   | .rawArray t => .rawArray (renameAll ρT ρK ρR t)
   | .data id args => .data id (renameAllVarList ρT ρK ρR args)
+  | .refine id args vas u => .refine id (renameAllVarList ρT ρK ρR args) vas (renameAll ρT ρK ρR u)
   | .union a b => .union (renameAll ρT ρK ρR a) (renameAll ρT ρK ρR b)
 
 def renameAllRowTail (ρT ρK ρR : Nat → Nat) : RowTail → RowTail
@@ -314,6 +330,7 @@ def substAll (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) : 
   | .ref t => .ref (substAll σT σK σR t)
   | .rawArray t => .rawArray (substAll σT σK σR t)
   | .data id args => .data id (substAllVarList σT σK σR args)
+  | .refine id args vas u => .refine id (substAllVarList σT σK σR args) vas (substAll σT σK σR u)
   | .union a b => .union (substAll σT σK σR a) (substAll σT σK σR b)
 
 def substAllSchema (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) : Schema → Schema
@@ -398,5 +415,299 @@ def wrapPolyBinders : List PolyBinder → Ty → Ty
 
 def wrapForall (n : Nat) (t : Ty) : Ty :=
   wrapPolyBinders (List.replicate n .ty) t
+
+def distinctStrings : List PString → Bool
+  | [] => true
+  | s :: ss => !(ss.contains s) && distinctStrings ss
+
+def isSlushTail : RowTail → Bool
+  | .slush _ => true
+  | _ => false
+
+inductive EscapePol where
+  | cov
+  | contra
+  | inv
+  deriving Repr, DecidableEq, BEq, Inhabited
+
+def flipEscapePol : EscapePol → EscapePol
+  | .cov => .contra
+  | .contra => .cov
+  | .inv => .inv
+
+def combineEscapePol (outer : EscapePol) (v : Variance) : EscapePol :=
+  match outer with
+  | .inv => .inv
+  | _ =>
+    match v with
+    | .bivar | .cov => outer
+    | .contra => flipEscapePol outer
+    | .inv => .inv
+
+mutual
+def mapValIdxInTy (f : Nat → ValIndex → ValIndex) (d : Nat) : Ty → Ty
+  | .num => .num
+  | .str => .str
+  | .singStr k => .singStr k
+  | .bool => .bool
+  | .nothing => .nothing
+  | .top => .top
+  | .bot => .bot
+  | .tvar i => .tvar i
+  | .arrow ps r => .arrow (mapValIdxInTyList f (d + 1) ps) (mapValIdxInTy f (d + 1) r)
+  | .meth s fn => .meth (mapValIdxInTy f d s) (mapValIdxInTy f d fn)
+  | .forall_ b => .forall_ (mapValIdxInTy f d b)
+  | .forallKey av b => .forallKey av (mapValIdxInTy f d b)
+  | .forallRow av b => .forallRow av (mapValIdxInTy f d b)
+  | .mu b => .mu b
+  | .tuple ts => .tuple (mapValIdxInTyList f d ts)
+  | .record fs =>
+    if distinctStrings (fs.map Prod.fst) then .record (mapValIdxInFields f d fs)
+    else .record fs
+  | .openRec s =>
+    if !s.ordered && !isSlushTail s.tail then .openRec (mapValIdxInSchema f d s)
+    else .openRec s
+  | .table s => .table (mapValIdxInSchema f d s)
+  | .row s => .row (mapValIdxInSchema f d s)
+  | .ref t => .ref (mapValIdxInTy f d t)
+  | .rawArray t => .rawArray (mapValIdxInTy f d t)
+  | .data id args => .data id (mapValIdxInVarList f d args)
+  | .refine id args vas u =>
+    .refine id (mapValIdxInVarList f d args) (vas.map (f d)) (mapValIdxInTy f d u)
+  | .union a b => .union (mapValIdxInTy f d a) (mapValIdxInTy f d b)
+
+def mapValIdxInRowTail (f : Nat → ValIndex → ValIndex) (d : Nat) : RowTail → RowTail
+  | .closed => .closed
+  | .slush t => .slush (mapValIdxInTy f d t)
+  | .rvar i => .rvar i
+
+def mapValIdxInSchema (f : Nat → ValIndex → ValIndex) (d : Nat) : Schema → Schema
+  | .mk es tl ord => .mk (mapValIdxInKeyFields f d es) (mapValIdxInRowTail f d tl) ord
+
+def mapValIdxInKeyFields (f : Nat → ValIndex → ValIndex) (d : Nat) : List (ColKey × Ty) → List (ColKey × Ty)
+  | [] => []
+  | (k, t) :: fs => (k, mapValIdxInTy f d t) :: mapValIdxInKeyFields f d fs
+
+def mapValIdxInTyList (f : Nat → ValIndex → ValIndex) (d : Nat) : List Ty → List Ty
+  | [] => []
+  | t :: ts => mapValIdxInTy f d t :: mapValIdxInTyList f d ts
+
+def mapValIdxInFields (f : Nat → ValIndex → ValIndex) (d : Nat) : List (PString × Ty) → List (PString × Ty)
+  | [] => []
+  | (k, t) :: fs => (k, mapValIdxInTy f d t) :: mapValIdxInFields f d fs
+
+def mapValIdxInVarList (f : Nat → ValIndex → ValIndex) (d : Nat) : List (Variance × Ty) → List (Variance × Ty)
+  | [] => []
+  | (v, t) :: vs => (v, mapValIdxInTy f d t) :: mapValIdxInVarList f d vs
+end
+
+def shiftValIdx (n : Nat) : ValIndex → ValIndex
+  | .local i => .local (i + n)
+  | vi => vi
+
+def shiftValTy (n : Nat) (t : Ty) : Ty :=
+  if n == 0 then t else mapValIdxInTy (fun _ => shiftValIdx n) 0 t
+
+def openArrowValIdx (m targetDepth curDepth : Nat) : ValIndex → ValIndex
+  | .local k => .local (m + k)
+  | .param ad p =>
+    if ad < targetDepth + curDepth then .param ad p
+    else if ad == targetDepth + curDepth then .local p
+    else .param (ad - 1) p
+  | vi => vi
+
+def openArrowTy (m targetDepth : Nat) (t : Ty) : Ty :=
+  mapValIdxInTy (openArrowValIdx m targetDepth) 0 t
+
+def closeArrowValIdx (m targetDepth curDepth : Nat) : ValIndex → ValIndex
+  | .local i =>
+    if i < m then .param (targetDepth + curDepth) i
+    else .local (i - m)
+  | .param ad p =>
+    if ad < targetDepth + curDepth then .param ad p
+    else .param (ad + 1) p
+  | vi => vi
+
+def closeArrowTy (m targetDepth : Nat) (t : Ty) : Ty :=
+  mapValIdxInTy (closeArrowValIdx m targetDepth) 0 t
+
+def substRefineDeclValIdx (valArgs : List ValIndex) (curDepth : Nat) : ValIndex → ValIndex
+  | .param ad p =>
+    if ad < curDepth then .param ad p
+    else if ad == curDepth then
+      match valArgs[p]? with
+      | some (.param outerAd outerP) => .param (outerAd + curDepth) outerP
+      | some repl => repl
+      | none => .unres
+    else .param (ad - 1) p
+  | vi => vi
+
+def substRefineDeclValParams (valArgs : List ValIndex) (t : Ty) : Ty :=
+  mapValIdxInTy (substRefineDeclValIdx valArgs) 0 t
+
+mutual
+def exitValBindersInTy (k : Nat) (pol : EscapePol) : Ty → Ty
+  | .num => .num
+  | .str => .str
+  | .singStr ck => .singStr ck
+  | .bool => .bool
+  | .nothing => .nothing
+  | .top => .top
+  | .bot => .bot
+  | .tvar i => .tvar i
+  | .arrow ps r =>
+    .arrow (exitValBindersInTyList k (flipEscapePol pol) ps) (exitValBindersInTy k pol r)
+  | .meth s fn =>
+    .meth (exitValBindersInTy k (flipEscapePol pol) s) (exitValBindersInTy k pol fn)
+  | .forall_ b => .forall_ (exitValBindersInTy k pol b)
+  | .forallKey av b => .forallKey av (exitValBindersInTy k pol b)
+  | .forallRow av b => .forallRow av (exitValBindersInTy k pol b)
+  | .mu b => .mu b
+  | .tuple ts => .tuple (exitValBindersInTyList k pol ts)
+  | .record fs =>
+    if distinctStrings (fs.map Prod.fst) then .record (exitValBindersInFields k pol fs)
+    else .record fs
+  | .openRec s =>
+    if !s.ordered && !isSlushTail s.tail then .openRec (exitValBindersInSchema k .inv s)
+    else .openRec s
+  | .table s => .table (exitValBindersInSchema k pol s)
+  | .row s => .row (exitValBindersInSchema k pol s)
+  | .ref t => .ref (exitValBindersInTy k .inv t)
+  | .rawArray t => .rawArray (exitValBindersInTy k .inv t)
+  | .data id args => .data id (exitValBindersInVarList k pol args)
+  | .refine id args vas u =>
+    let u' := exitValBindersInTy k pol u
+    let escapes := vas.any (fun | .local i => i < k | _ => false)
+    if escapes && pol == .cov then u'
+    else
+      let vas' := vas.map (fun
+        | .local i => if i < k then .unres else .local (i - k)
+        | vi => vi)
+      .refine id (exitValBindersInVarList k pol args) vas' u'
+  | .union a b => .union (exitValBindersInTy k pol a) (exitValBindersInTy k pol b)
+
+def exitValBindersInRowTail (k : Nat) (pol : EscapePol) : RowTail → RowTail
+  | .closed => .closed
+  | .slush t => .slush (exitValBindersInTy k pol t)
+  | .rvar i => .rvar i
+
+def exitValBindersInSchema (k : Nat) (pol : EscapePol) : Schema → Schema
+  | .mk es tl ord => .mk (exitValBindersInKeyFields k pol es) (exitValBindersInRowTail k pol tl) ord
+
+def exitValBindersInKeyFields (k : Nat) (pol : EscapePol) : List (ColKey × Ty) → List (ColKey × Ty)
+  | [] => []
+  | (ck, t) :: fs => (ck, exitValBindersInTy k pol t) :: exitValBindersInKeyFields k pol fs
+
+def exitValBindersInTyList (k : Nat) (pol : EscapePol) : List Ty → List Ty
+  | [] => []
+  | t :: ts => exitValBindersInTy k pol t :: exitValBindersInTyList k pol ts
+
+def exitValBindersInFields (k : Nat) (pol : EscapePol) : List (PString × Ty) → List (PString × Ty)
+  | [] => []
+  | (nm, t) :: fs => (nm, exitValBindersInTy k pol t) :: exitValBindersInFields k pol fs
+
+def exitValBindersInVarList (k : Nat) (pol : EscapePol) : List (Variance × Ty) → List (Variance × Ty)
+  | [] => []
+  | (v, t) :: vs =>
+    (v, exitValBindersInTy k (combineEscapePol pol v) t) :: exitValBindersInVarList k pol vs
+end
+
+mutual
+def substArrowParamsInTy (actuals : List (Option ValIndex)) (targetDepth : Nat) (pol : EscapePol) : Ty → Ty
+  | .num => .num
+  | .str => .str
+  | .singStr ck => .singStr ck
+  | .bool => .bool
+  | .nothing => .nothing
+  | .top => .top
+  | .bot => .bot
+  | .tvar i => .tvar i
+  | .arrow ps r =>
+    .arrow (substArrowParamsInTyList actuals (targetDepth + 1) (flipEscapePol pol) ps)
+      (substArrowParamsInTy actuals (targetDepth + 1) pol r)
+  | .meth s fn =>
+    .meth (substArrowParamsInTy actuals targetDepth (flipEscapePol pol) s)
+      (substArrowParamsInTy actuals targetDepth pol fn)
+  | .forall_ b => .forall_ (substArrowParamsInTy actuals targetDepth pol b)
+  | .forallKey av b => .forallKey av (substArrowParamsInTy actuals targetDepth pol b)
+  | .forallRow av b => .forallRow av (substArrowParamsInTy actuals targetDepth pol b)
+  | .mu b => .mu b
+  | .tuple ts => .tuple (substArrowParamsInTyList actuals targetDepth pol ts)
+  | .record fs =>
+    if distinctStrings (fs.map Prod.fst) then .record (substArrowParamsInFields actuals targetDepth pol fs)
+    else .record fs
+  | .openRec s =>
+    if !s.ordered && !isSlushTail s.tail then .openRec (substArrowParamsInSchema actuals targetDepth .inv s)
+    else .openRec s
+  | .table s => .table (substArrowParamsInSchema actuals targetDepth pol s)
+  | .row s => .row (substArrowParamsInSchema actuals targetDepth pol s)
+  | .ref t => .ref (substArrowParamsInTy actuals targetDepth .inv t)
+  | .rawArray t => .rawArray (substArrowParamsInTy actuals targetDepth .inv t)
+  | .data id args => .data id (substArrowParamsInVarList actuals targetDepth pol args)
+  | .refine id args vas u =>
+    let u' := substArrowParamsInTy actuals targetDepth pol u
+    let hasMissing := vas.any (fun
+      | .param ad p =>
+        if ad == targetDepth then
+          match actuals[p]? with
+          | some (some _) => false
+          | _ => true
+        else false
+      | _ => false)
+    if hasMissing && pol == .cov then u'
+    else
+      let vas' := vas.map (fun
+        | .param ad p =>
+          if ad < targetDepth then .param ad p
+          else if ad == targetDepth then
+            match actuals[p]? with
+            | some (some (.param outerAd outerP)) => .param (outerAd + targetDepth) outerP
+            | some (some repl) => repl
+            | _ => .unres
+          else .param (ad - 1) p
+        | vi => vi)
+      .refine id (substArrowParamsInVarList actuals targetDepth pol args) vas' u'
+  | .union a b =>
+    .union (substArrowParamsInTy actuals targetDepth pol a)
+      (substArrowParamsInTy actuals targetDepth pol b)
+
+def substArrowParamsInRowTail (actuals : List (Option ValIndex)) (targetDepth : Nat) (pol : EscapePol) : RowTail → RowTail
+  | .closed => .closed
+  | .slush t => .slush (substArrowParamsInTy actuals targetDepth pol t)
+  | .rvar i => .rvar i
+
+def substArrowParamsInSchema (actuals : List (Option ValIndex)) (targetDepth : Nat) (pol : EscapePol) : Schema → Schema
+  | .mk es tl ord =>
+    .mk (substArrowParamsInKeyFields actuals targetDepth pol es)
+      (substArrowParamsInRowTail actuals targetDepth pol tl) ord
+
+def substArrowParamsInKeyFields (actuals : List (Option ValIndex)) (targetDepth : Nat) (pol : EscapePol) :
+    List (ColKey × Ty) → List (ColKey × Ty)
+  | [] => []
+  | (ck, t) :: fs =>
+    (ck, substArrowParamsInTy actuals targetDepth pol t) ::
+      substArrowParamsInKeyFields actuals targetDepth pol fs
+
+def substArrowParamsInTyList (actuals : List (Option ValIndex)) (targetDepth : Nat) (pol : EscapePol) :
+    List Ty → List Ty
+  | [] => []
+  | t :: ts =>
+    substArrowParamsInTy actuals targetDepth pol t ::
+      substArrowParamsInTyList actuals targetDepth pol ts
+
+def substArrowParamsInFields (actuals : List (Option ValIndex)) (targetDepth : Nat) (pol : EscapePol) :
+    List (PString × Ty) → List (PString × Ty)
+  | [] => []
+  | (nm, t) :: fs =>
+    (nm, substArrowParamsInTy actuals targetDepth pol t) ::
+      substArrowParamsInFields actuals targetDepth pol fs
+
+def substArrowParamsInVarList (actuals : List (Option ValIndex)) (targetDepth : Nat) (pol : EscapePol) :
+    List (Variance × Ty) → List (Variance × Ty)
+  | [] => []
+  | (v, t) :: vs =>
+    (v, substArrowParamsInTy actuals targetDepth (combineEscapePol pol v) t) ::
+      substArrowParamsInVarList actuals targetDepth pol vs
+end
 
 end StaticPyret

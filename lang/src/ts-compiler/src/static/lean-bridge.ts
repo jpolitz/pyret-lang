@@ -5,6 +5,7 @@ import {
   CoreModuleDAG,
   CoreModuleUnit,
   CoreProgram,
+  RefineDecl,
   Ty,
 } from './ir';
 import {
@@ -47,8 +48,10 @@ type ShadowModuleEntry =
       kind: 'sig';
       name: string;
       baseAdts: number;
+      baseRefines: number;
       baseDefs: number;
       adts: readonly AdtDecl[];
+      refines: readonly RefineDecl[];
       slotTys: readonly Ty[];
     };
 
@@ -209,8 +212,10 @@ function syncEvalModuleRegistry(evalInst: WasmCheckerInstance): void {
             encodeRegisterModuleSigRequest(
               entry.name,
               entry.baseAdts,
+              entry.baseRefines,
               entry.baseDefs,
               entry.adts,
+              entry.refines,
               entry.slotTys
             ),
             evalInst
@@ -262,17 +267,22 @@ export function registerModuleWasm(
 export function registerModuleSigWasm(
   name: string,
   baseAdts: number,
+  baseRefines: number,
   baseDefs: number,
   adts: readonly AdtDecl[],
+  refines: readonly RefineDecl[],
   slotTys: readonly Ty[],
   inst?: WasmCheckerInstance
 ): { ok: true; index: number } | { ok: false; error: string } {
   wasmModuleMutationEpoch++;
   const res = decodeRegisterModuleResponse(
-    callLeanWasmRaw(encodeRegisterModuleSigRequest(name, baseAdts, baseDefs, adts, slotTys), inst)
+    callLeanWasmRaw(
+      encodeRegisterModuleSigRequest(name, baseAdts, baseRefines, baseDefs, adts, refines, slotTys),
+      inst
+    )
   );
   if (res.ok && isDefaultCheckerInstance(inst)) {
-    shadowRegisteredModules.push({ kind: 'sig', name, baseAdts, baseDefs, adts, slotTys });
+    shadowRegisteredModules.push({ kind: 'sig', name, baseAdts, baseRefines, baseDefs, adts, refines, slotTys });
     evalRegistryDirty = true;
   }
   return res;

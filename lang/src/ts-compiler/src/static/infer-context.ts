@@ -30,6 +30,7 @@ import {
   ityData,
   ityRefine,
   normalizeISchema,
+  substArrowParamsInITy,
   substSkolemsAll,
 } from './infer-types';
 import { Expr, Ty } from './ir';
@@ -417,10 +418,13 @@ export function makeRefineITy(
       tyMap.set(b.id, argTys[i]);
     }
   }
-  const unfolded =
+  let unfolded =
     tyMap.size > 0
       ? substSkolemsAll({ ty: tyMap, key: new Map(), row: new Map() }, meta.baseTy)
       : meta.baseTy;
+  if (valArgs.length > 0) {
+    unfolded = substArrowParamsInITy(unfolded, valArgs, 0);
+  }
   return ityRefine(
     refineId,
     argTys.map((t, i) => ({ variance: meta.variances[i] ?? 'inv', ty: t })),
