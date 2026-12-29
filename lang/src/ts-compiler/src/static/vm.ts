@@ -72,6 +72,7 @@ type VmInstr =
   | { readonly op: 'tail_call'; readonly arity: number; readonly locSpan: number }
   | { readonly op: 'try_catch'; readonly bodyProto: VmProto; readonly handlerProto: VmProto }
   | { readonly op: 'raise'; readonly locSpan: number }
+  | { readonly op: 'refine_check'; readonly label: string; readonly locSpan: number }
   | { readonly op: 'ret' };
 
 export interface VmProto {
@@ -856,6 +857,18 @@ function enterVmFrame(frame: VmFrame): any {
             rt.raiseUser(val);
             break;
           }
+          case 'refine_check': {
+            const condVal = stack.pop();
+            const checkedVal = frame.env[0];
+            frame.env = frame.envStack.pop()!;
+            if (!condVal) {
+              activeSpan = ins.locSpan;
+              if (ins.locSpan >= 0) rt.curLoc = mod.baseLoc + ins.locSpan;
+              rt.raisePredicateFailure(ins.label, checkedVal);
+            }
+            stack.push(checkedVal);
+            break;
+          }
           case 'ret': {
             const ans = stack.pop();
             if (tracer) {
@@ -1436,6 +1449,12 @@ export function compileVmModuleUnit(
       case 'raise':
         emitExpr(e.expr, code, false);
         code.push({ op: 'raise', locSpan: internLocSpan(e.loc) });
+        return;
+      case 'refine-cast':
+        emitExpr(e.val, code, false);
+        code.push({ op: 'push_let' });
+        emitExpr(e.cond, code, false);
+        code.push({ op: 'refine_check', label: e.label, locSpan: internLocSpan(e.loc) });
         return;
     }
   }

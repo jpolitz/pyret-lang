@@ -392,6 +392,9 @@ function referencesGvarFrom(root: Expr, minIdx: number): boolean {
       case 'try-catch':
         stack.push(e.body, e.handler);
         break;
+      case 'refine-cast':
+        stack.push(e.val, e.cond);
+        break;
       case 'app':
         stack.push(e.fn);
         for (const a of e.args) stack.push(a);
@@ -583,6 +586,9 @@ function collectFreeBvars(root: Expr, initDepth: number, adts: readonly AdtDecl[
         break;
       case 'let':
         stack.push({ e: e.val, depth }, { e: e.body, depth: depth + 1 });
+        break;
+      case 'refine-cast':
+        stack.push({ e: e.val, depth }, { e: e.cond, depth: depth + 1 });
         break;
       case 'lam':
         stack.push({ e: e.body, depth: depth + e.params.length });
@@ -820,6 +826,9 @@ function classifyLocalRef(body: Expr, adts: readonly AdtDecl[]): 'unboxed' | 'in
         break;
       case 'let':
         stack.push({ e: e.val, depth }, { e: e.body, depth: depth + 1 });
+        break;
+      case 'refine-cast':
+        stack.push({ e: e.val, depth }, { e: e.cond, depth: depth + 1 });
         break;
     }
   }
@@ -2721,6 +2730,21 @@ function createCodegenContext(
           const valAtom = lowerInto(e.expr, env, buf, false);
           push({ tag: 'raise', valAtom, raiseLoc: internLoc(e.loc) });
           return '$NOTHING';
+        }
+        case 'refine-cast': {
+          const curFlats = env.map((x) => x.flatArity);
+          const aliasFlat = inferExprFlatLamArity(e.val, curFlats, knownFlatGvars);
+          const valAtom = lowerInto(e.val, env, buf, false);
+          const slot = allocLocal();
+          push({ tag: 'assign', lhs: slot, rhs: valAtom, pure: true });
+          const castEnv: EnvSlot[] = [{ sym: slot, flatArity: aliasFlat }, ...env];
+          const condAtom = lowerInto(e.cond, castEnv, buf, false);
+          const failStmts: Stmt[] = [];
+          const cLoc = internLoc(e.loc);
+          if (cLoc) failStmts.push({ tag: 'expr', code: `$rt.curLoc = ${cLoc};` });
+          failStmts.push({ tag: 'expr', code: `$rt.raisePredicateFailure(${escapeJsString(e.label)}, ${slot});` });
+          push({ tag: 'inline-if', cond: `!${wrapInlineRhs(condAtom)}`, thenStmts: failStmts, elseStmts: [] });
+          return slot;
         }
       }
     }

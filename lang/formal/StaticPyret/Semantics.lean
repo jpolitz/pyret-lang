@@ -149,6 +149,10 @@ def renameAllExpr (ρT ρK ρR : Nat → Nat) : Expr → Expr
   | .sub e ty => .sub (renameAllExpr ρT ρK ρR e) (renameAll ρT ρK ρR ty)
   | .tryCatch b h => .tryCatch (renameAllExpr ρT ρK ρR b) (renameAllExpr ρT ρK ρR h)
   | .raise e => .raise (renameAllExpr ρT ρK ρR e)
+  | .refineCast ty lbl val cond =>
+    .refineCast (renameAll ρT ρK ρR ty) lbl (renameAllExpr ρT ρK ρR val) (renameAllExpr ρT ρK ρR cond)
+  | .refineCheck ty lbl val cond =>
+    .refineCheck (renameAll ρT ρK ρR ty) lbl (renameAllExpr ρT ρK ρR val) (renameAllExpr ρT ρK ρR cond)
 
 def renameAllExprList (ρT ρK ρR : Nat → Nat) : List Expr → List Expr
   | [] => []
@@ -332,6 +336,10 @@ def substAllExpr (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema
   | .sub e ty => .sub (substAllExpr σT σK σR e) (substAll σT σK σR ty)
   | .tryCatch b h => .tryCatch (substAllExpr σT σK σR b) (substAllExpr σT σK σR h)
   | .raise e => .raise (substAllExpr σT σK σR e)
+  | .refineCast ty lbl val cond =>
+    .refineCast (substAll σT σK σR ty) lbl (substAllExpr σT σK σR val) (substAllExpr σT σK σR cond)
+  | .refineCheck ty lbl val cond =>
+    .refineCheck (substAll σT σK σR ty) lbl (substAllExpr σT σK σR val) (substAllExpr σT σK σR cond)
 
 def substAllExprList (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) : List Expr → List Expr
   | [] => []
@@ -483,6 +491,8 @@ def rename (Δ : Adts) (ρ : Nat → Nat) : Expr → Expr
   | .sub e ty => .sub (rename Δ ρ e) ty
   | .tryCatch b h => .tryCatch (rename Δ ρ b) (rename Δ ρ h)
   | .raise e => .raise (rename Δ ρ e)
+  | .refineCast ty lbl val cond => .refineCast ty lbl (rename Δ ρ val) (rename Δ (liftRen 1 ρ) cond)
+  | .refineCheck ty lbl val cond => .refineCheck ty lbl (rename Δ ρ val) (rename Δ ρ cond)
 
 def renameExprs (Δ : Adts) (ρ : Nat → Nat) : List Expr → List Expr
   | [] => []
@@ -608,6 +618,8 @@ def subst (Δ : Adts) (σ : Nat → Expr) : Expr → Expr
   | .sub e ty => .sub (subst Δ σ e) ty
   | .tryCatch b h => .tryCatch (subst Δ σ b) (subst Δ σ h)
   | .raise e => .raise (subst Δ σ e)
+  | .refineCast ty lbl val cond => .refineCast ty lbl (subst Δ σ val) (subst Δ (liftN Δ 1 σ) cond)
+  | .refineCheck ty lbl val cond => .refineCheck ty lbl (subst Δ σ val) (subst Δ σ cond)
 
 def substExprs (Δ : Adts) (σ : Nat → Expr) : List Expr → List Expr
   | [] => []
@@ -2178,5 +2190,29 @@ inductive Step (Δ : Adts) (D : Defs) : Store → Nat → Expr → Store → Nat
   | s_raise_val {σ alloc v} :
       isVal v = true →
       Step Δ D σ alloc (.raise v) σ alloc (.err .userRaise (some v))
+  | s_refineCast_step {σ σ' alloc alloc' ty lbl val val' cond} :
+      Step Δ D σ alloc val σ' alloc' (.step val') →
+      Step Δ D σ alloc (.refineCast ty lbl val cond) σ' alloc' (.step (.refineCast ty lbl val' cond))
+  | s_refineCast_err {σ σ' alloc alloc' ty lbl val cond err optV} :
+      Step Δ D σ alloc val σ' alloc' (.err err optV) →
+      Step Δ D σ alloc (.refineCast ty lbl val cond) σ' alloc' (.err err optV)
+  | s_refineCast_val {σ alloc ty lbl v cond} :
+      isVal v = true →
+      Step Δ D σ alloc (.refineCast ty lbl v cond) σ alloc (.step (.refineCheck ty lbl v (substList Δ [v] cond)))
+  | s_refineCheck_step {σ σ' alloc alloc' ty lbl v cond cond'} :
+      isVal v = true →
+      Step Δ D σ alloc cond σ' alloc' (.step cond') →
+      Step Δ D σ alloc (.refineCheck ty lbl v cond) σ' alloc' (.step (.refineCheck ty lbl v cond'))
+  | s_refineCheck_err {σ σ' alloc alloc' ty lbl v cond err optV} :
+      isVal v = true →
+      Step Δ D σ alloc cond σ' alloc' (.err err optV) →
+      Step Δ D σ alloc (.refineCheck ty lbl v cond) σ' alloc' (.err err optV)
+  | s_refineCheck_true {σ alloc ty lbl v} :
+      isVal v = true →
+      Step Δ D σ alloc (.refineCheck ty lbl v (.lit (.bool true))) σ alloc (.step v)
+  | s_refineCheck_false {σ alloc ty lbl v} :
+      isVal v = true →
+      Step Δ D σ alloc (.refineCheck ty lbl v (.lit (.bool false))) σ alloc
+        (.err .predicateFailure (some (.lit (.str (predicateFailureMsg lbl)))))
 
 end StaticPyret

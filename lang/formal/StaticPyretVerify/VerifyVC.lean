@@ -1178,6 +1178,10 @@ def vcInstExpr (τs : List Ty) (tyDepth : Nat) : Expr → Expr
   | .sub x t => .sub (vcInstExpr τs tyDepth x) (vcInstTy τs tyDepth t)
   | .tryCatch b h => .tryCatch (vcInstExpr τs tyDepth b) (vcInstExpr τs tyDepth h)
   | .raise x => .raise (vcInstExpr τs tyDepth x)
+  | .refineCast t lbl val cond =>
+    .refineCast (vcInstTy τs tyDepth t) lbl (vcInstExpr τs tyDepth val) (vcInstExpr τs tyDepth cond)
+  | .refineCheck t lbl val cond =>
+    .refineCheck (vcInstTy τs tyDepth t) lbl (vcInstExpr τs tyDepth val) (vcInstExpr τs tyDepth cond)
 
 def vcInstExprList (τs : List Ty) (tyDepth : Nat) : List Expr → List Expr
   | [] => []
@@ -1685,6 +1689,12 @@ private theorem vcInstExpr_eq_substAllExpr_aux {τs : List Ty}
       vcInstExpr_eq_substAllExpr_aux hClosed hm h]
   | _, _, _, _, hm, .raise x => by
     simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm x]
+  | _, _, _, _, hm, .refineCast t lbl val cond => by
+    simp [vcInstExpr, substAllExpr, vcInstTy_eq_substAll_aux hClosed hm t,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm val, vcInstExpr_eq_substAllExpr_aux hClosed hm cond]
+  | _, _, _, _, hm, .refineCheck t lbl val cond => by
+    simp [vcInstExpr, substAllExpr, vcInstTy_eq_substAll_aux hClosed hm t,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm val, vcInstExpr_eq_substAllExpr_aux hClosed hm cond]
 
 private theorem vcInstExprList_eq_substAllExprList_aux {τs : List Ty}
     (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ) :
@@ -1872,6 +1882,8 @@ def directSubstBvars (σ : Nat → Expr) : Expr → Expr
   | .sub e ty => .sub (directSubstBvars σ e) ty
   | .tryCatch b h => .tryCatch (directSubstBvars σ b) (directSubstBvars σ h)
   | .raise e => .raise (directSubstBvars σ e)
+  | .refineCast ty lbl val cond => .refineCast ty lbl (directSubstBvars σ val) (directSubstBvars σ cond)
+  | .refineCheck ty lbl val cond => .refineCheck ty lbl (directSubstBvars σ val) (directSubstBvars σ cond)
 
 def directSubstBvarsList (σ : Nat → Expr) : List Expr → List Expr
   | [] => []
@@ -1891,7 +1903,7 @@ theorem directSubstBvars_eq_subst_of_not_hasInnerValBinder (Δ : Adts) (σ : Nat
     ∀ {e : Expr}, hasInnerValBinder e = false → directSubstBvars σ e = subst Δ σ e
   | .bvar _, _ | .gvar _, _ | .lit _, _ | .refVal _, _ | .arrVal _, _ | .allocUninit _, _ => rfl
   | .lam _ _, h | .recLam _ _ _ _, h | .letrec _ _ _, h | .methVal _ _, h
-  | .cases_ _ _ _ _ _ _, h | .let_ _ _ _, h
+  | .cases_ _ _ _ _ _ _, h | .let_ _ _ _, h | .refineCast _ _ _ _, h
   | .tyLam _, h | .keyLam _ _, h | .rowLam _ _, h => by simp [hasInnerValBinder] at h
   | .tyApp x _, h => by
     simp [hasInnerValBinder] at h
@@ -2112,6 +2124,11 @@ theorem directSubstBvars_eq_subst_of_not_hasInnerValBinder (Δ : Adts) (σ : Nat
     simp [hasInnerValBinder] at h
     simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
   | .tryCatch a b, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .refineCheck _ _ a b, h => by
     simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
     simp [directSubstBvars, subst,
       directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
@@ -2496,7 +2513,7 @@ theorem hasInnerValBinder_remapConeExpr (cone : ReachableCone) :
     ∀ (e : Expr), hasInnerValBinder (remapConeExpr cone e) = hasInnerValBinder e
   | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => rfl
   | .lam _ _ | .recLam _ _ _ _ | .letrec _ _ _ | .methVal _ _
-  | .cases_ _ _ _ _ _ _ | .let_ _ _ _
+  | .cases_ _ _ _ _ _ _ | .let_ _ _ _ | .refineCast _ _ _ _
   | .tyLam _ | .keyLam _ _ | .rowLam _ _ => rfl
   | .fold _ x | .unfold x | .getField x _ | .getFieldDirect x _ | .instFields x _
   | .tyApp x _ | .keyApp x _ | .rowApp x _ | .isAdt _ x | .isVariant _ _ x
@@ -2512,7 +2529,7 @@ theorem hasInnerValBinder_remapConeExpr (cone : ReachableCone) :
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b => by
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => by
     simp [remapConeExpr, hasInnerValBinder, hasInnerValBinder_remapConeExpr cone a,
       hasInnerValBinder_remapConeExpr cone b]
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c
@@ -2553,7 +2570,7 @@ theorem hasInnerValBinder_vcInstExpr (τs : List Ty) (tyDepth : Nat) :
     ∀ (e : Expr), hasInnerValBinder (vcInstExpr τs tyDepth e) = hasInnerValBinder e
   | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => rfl
   | .lam _ _ | .recLam _ _ _ _ | .letrec _ _ _ | .methVal _ _
-  | .cases_ _ _ _ _ _ _ | .let_ _ _ _
+  | .cases_ _ _ _ _ _ _ | .let_ _ _ _ | .refineCast _ _ _ _
   | .tyLam _ | .keyLam _ _ | .rowLam _ _ => rfl
   | .fold _ x | .unfold x | .getField x _ | .getFieldDirect x _ | .instFields x _
   | .tyApp x _ | .keyApp x _ | .rowApp x _ | .isAdt _ x | .isVariant _ _ x
@@ -2569,7 +2586,7 @@ theorem hasInnerValBinder_vcInstExpr (τs : List Ty) (tyDepth : Nat) :
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b => by
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => by
     simp [vcInstExpr, hasInnerValBinder, hasInnerValBinder_vcInstExpr τs tyDepth a,
       hasInnerValBinder_vcInstExpr τs tyDepth b]
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c

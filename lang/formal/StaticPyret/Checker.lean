@@ -101,6 +101,8 @@ def checkInputAllocs (Δ : Adts) : Expr → Bool
   | .sub e _ => checkInputAllocs Δ e
   | .tryCatch b h => checkInputAllocs Δ b && checkInputAllocs Δ h
   | .raise e => checkInputAllocs Δ e
+  | .refineCast _ _ val cond => checkInputAllocs Δ val && checkInputAllocs Δ cond
+  | .refineCheck _ _ _ _ => false
 
 def checkInputAllocsList (Δ : Adts) : List Expr → Bool
   | [] => true
@@ -800,6 +802,16 @@ def synthExpr (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)
     let eTy ← synthExpr Δ D tvars ΓK ΓR Γ e
     if noSurfaceMeth eTy then .ok .bot
     else .error "raise on bare method"
+  | .refineCast ty _ val cond =>
+    if WfTy Δ tvars ΓK ΓR ty then do
+      let valTy ← synthExpr Δ D tvars ΓK ΓR Γ val
+      if subCheck subCheckFuel valTy ty then do
+        let condTy ← synthExpr Δ D tvars ΓK ΓR (ty :: Γ) cond
+        if subCheck subCheckFuel condTy .bool then .ok ty
+        else .error "refine-cast predicate must return bool"
+      else .error "refine-cast value type mismatch"
+    else .error "ill-formed refine-cast target type"
+  | .refineCheck _ _ _ _ => .error "forged refine-check in surface syntax"
 
 def synthTupleList (Δ : Adts) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) :
     List Expr → Except String (List Ty)
@@ -3488,6 +3500,31 @@ theorem synthExpr_sound {Δ : Adts} {D : Defs} :
       obtain ⟨htE, hsepE⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
       exact ⟨.t_raise (hasType_to_top hsepE hnmE htE), rfl⟩
     · cases hret
+  | _, _, _, _, .refineCast ty lbl val cond, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+    unfold synthExpr at h
+    split at h
+    · rename_i hwfT
+      obtain ⟨valTy, hval, hrest⟩ := bind_ok_inv h
+      obtain ⟨htVal, hsepVal⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hval
+      split at hrest
+      · rename_i hsubV
+        have hsepT := wfTy_to_sepTy hwfT
+        have hfT := wfTy_to_freeFrom hwfT
+        obtain ⟨condTy, hcond, hrest2⟩ := bind_ok_inv hrest
+        obtain ⟨htCond, hsepCond⟩ := synthExpr_sound hwfΔ hwfK
+          (by simp [SepTyList, hsepT, hsepΓ])
+          (by simp [freeFromList, hfT, hfΓ])
+          hcond
+        split at hrest2
+        · rename_i hsubC
+          cases hrest2
+          exact ⟨.t_refineCast hsepT hfT
+            (hasType_subCheck hwfK hsepVal hsepT hfT htVal hsubV)
+            (hasType_subCheck hwfK hsepCond rfl rfl htCond hsubC), hsepT⟩
+        · cases hrest2
+      · cases hrest
+    · cases h
+  | _, _, _, _, .refineCheck _ _ _ _, _, _, _, _, _, h => by simp [synthExpr] at h
 
 theorem synthTupleList_sound {Δ : Adts} {D : Defs} :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {es : List Expr} {ts : List Ty},

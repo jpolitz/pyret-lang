@@ -130,6 +130,11 @@ theorem vcRenameExpr_eq_rename (Δ : Adts) (ρ : Nat → Nat) :
   | .tryCatch b h => by
     simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ b, vcRenameExpr_eq_rename Δ ρ h]
   | .raise e => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ e]
+  | .refineCast _ _ val cond => by
+    simp [vcRenameExpr, rename, vcLiftRen_eq_liftRen,
+      vcRenameExpr_eq_rename Δ ρ val, vcRenameExpr_eq_rename Δ _ cond]
+  | .refineCheck _ _ val cond => by
+    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ val, vcRenameExpr_eq_rename Δ ρ cond]
 
 theorem vcRenameExprs_eq_renameExprs (Δ : Adts) (ρ : Nat → Nat) :
     (es : List Expr) → vcRenameExprs Δ ρ es = renameExprs Δ ρ es
@@ -253,6 +258,8 @@ theorem rename_id (Δ : Adts) : (e : Expr) → rename Δ (fun i => i) e = e
   | .sub a _ => by simp [rename, rename_id Δ a]
   | .tryCatch a b => by simp [rename, rename_id Δ a, rename_id Δ b]
   | .raise a => by simp [rename, rename_id Δ a]
+  | .refineCast _ _ a b => by simp [rename, liftRen_id, rename_id Δ a, rename_id Δ b]
+  | .refineCheck _ _ a b => by simp [rename, rename_id Δ a, rename_id Δ b]
 
 theorem renameExprs_id (Δ : Adts) : (es : List Expr) → renameExprs Δ (fun i => i) es = es
   | [] => rfl
@@ -340,9 +347,9 @@ theorem vcInstExpr_rename (τs : List Ty) (Δ : Adts) :
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b => fun d ρ => by
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => fun d ρ => by
     simp [rename, vcInstExpr, vcInstExpr_rename τs Δ a d ρ, vcInstExpr_rename τs Δ b d ρ]
-  | .let_ _ a b => fun d ρ => by
+  | .let_ _ a b | .refineCast _ _ a b => fun d ρ => by
     simp [rename, vcInstExpr, vcInstExpr_rename τs Δ a d ρ, vcInstExpr_rename τs Δ b d (liftRen 1 ρ)]
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c
   | .tableRename a b c | .rawArraySet a b c | .if_ a b c => fun d ρ => by
@@ -464,9 +471,9 @@ theorem subst_rename (Δ : Adts) :
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b => fun σ ρ => by
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => fun σ ρ => by
     simp [rename, subst, subst_rename Δ a σ ρ, subst_rename Δ b σ ρ]
-  | .let_ _ a b => fun σ ρ => by
+  | .let_ _ a b | .refineCast _ _ a b => fun σ ρ => by
     simp [rename, subst, subst_rename Δ a σ ρ, subst_rename Δ b (liftN Δ 1 σ) (liftRen 1 ρ), liftN_comp_liftRen]
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c
   | .tableRename a b c | .rawArraySet a b c | .if_ a b c => fun σ ρ => by
@@ -574,8 +581,8 @@ theorem subst_bvar_id (Δ : Adts) : ∀ (e : Expr), subst Δ Expr.bvar e = e
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b => by simp [subst, subst_bvar_id Δ a, subst_bvar_id Δ b]
-  | .let_ _ a b => by simp [subst, liftN_bvar, subst_bvar_id Δ a, subst_bvar_id Δ b]
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => by simp [subst, subst_bvar_id Δ a, subst_bvar_id Δ b]
+  | .let_ _ a b | .refineCast _ _ a b => by simp [subst, liftN_bvar, subst_bvar_id Δ a, subst_bvar_id Δ b]
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c
   | .tableRename a b c | .rawArraySet a b c | .if_ a b c => by
     simp [subst, subst_bvar_id Δ a, subst_bvar_id Δ b, subst_bvar_id Δ c]
@@ -655,9 +662,9 @@ private theorem rename_comp (Δ : Adts) :
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b => fun ρ1 ρ2 => by
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => fun ρ1 ρ2 => by
     simp [rename, rename_comp Δ a ρ1 ρ2, rename_comp Δ b ρ1 ρ2]
-  | .let_ _ a b => fun ρ1 ρ2 => by
+  | .let_ _ a b | .refineCast _ _ a b => fun ρ1 ρ2 => by
     simp [rename, rename_comp Δ a ρ1 ρ2, rename_comp Δ b (liftRen 1 ρ1) (liftRen 1 ρ2), liftRen_comp]
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c
   | .tableRename a b c | .rawArraySet a b c | .if_ a b c => fun ρ1 ρ2 => by
@@ -769,10 +776,10 @@ private theorem rename_renameAllExpr (Δ : Adts) :
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b => fun ρ ρT ρK ρR => by
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => fun ρ ρT ρK ρR => by
     simp [rename, renameAllExpr, rename_renameAllExpr Δ a ρ ρT ρK ρR,
       rename_renameAllExpr Δ b ρ ρT ρK ρR]
-  | .let_ _ a b => fun ρ ρT ρK ρR => by
+  | .let_ _ a b | .refineCast _ _ a b => fun ρ ρT ρK ρR => by
     simp [rename, renameAllExpr, rename_renameAllExpr Δ a ρ ρT ρK ρR,
       rename_renameAllExpr Δ b (liftRen 1 ρ) ρT ρK ρR]
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c
@@ -913,9 +920,9 @@ private theorem rename_subst (Δ : Adts) :
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b => fun ρ σ => by
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => fun ρ σ => by
     simp [subst, rename, rename_subst Δ a ρ σ, rename_subst Δ b ρ σ]
-  | .let_ _ a b => fun ρ σ => by
+  | .let_ _ a b | .refineCast _ _ a b => fun ρ σ => by
     simp [subst, rename, rename_subst Δ a ρ σ, rename_subst Δ b (liftRen 1 ρ) (liftN Δ 1 σ), rename_liftN]
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c
   | .tableRename a b c | .rawArraySet a b c | .if_ a b c => fun ρ σ => by
@@ -1071,9 +1078,9 @@ private theorem subst_comp_tyClosed (Δ : Adts) :
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b => fun τ σ hτ hσ hτσ => by
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => fun τ σ hτ hσ hτσ => by
     simp [subst, subst_comp_tyClosed Δ a τ σ hτ hσ hτσ, subst_comp_tyClosed Δ b τ σ hτ hσ hτσ]
-  | .let_ _ a b => fun τ σ hτ hσ hτσ => by
+  | .let_ _ a b | .refineCast _ _ a b => fun τ σ hτ hσ hτσ => by
     have hc := subst_comp_tyClosed Δ b (liftN Δ 1 τ) (liftN Δ 1 σ)
       (tyClosedSubst_liftN Δ 1 hτ) (tyClosedSubst_liftN Δ 1 hσ)
       (by rw [subst_liftN_comp]; exact tyClosedSubst_liftN Δ 1 hτσ)
@@ -1252,7 +1259,7 @@ theorem collectFreeBvars_vcInstExpr (Δ : Adts) (τs : List Ty) :
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b => fun d cutoff acc => by
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => fun d cutoff acc => by
     simp [vcInstExpr, collectFreeBvars,
       collectFreeBvars_vcInstExpr Δ τs a d cutoff acc,
       collectFreeBvars_vcInstExpr Δ τs b d cutoff]
@@ -1279,7 +1286,7 @@ theorem collectFreeBvars_vcInstExpr (Δ : Adts) (τs : List Ty) :
         collectFreeBvars_vcInstExpr Δ τs scrut d cutoff acc,
         collectFreeBvarsBranches_vcInstExprBranches Δ τs adtId branches d cutoff,
         collectFreeBvars_vcInstExpr Δ τs eb d cutoff]
-  | .let_ _ val body => fun d cutoff acc => by
+  | .let_ _ val body | .refineCast _ _ val body => fun d cutoff acc => by
     simp [vcInstExpr, collectFreeBvars,
       collectFreeBvars_vcInstExpr Δ τs val d cutoff acc,
       collectFreeBvars_vcInstExpr Δ τs body d (cutoff + 1)]
@@ -1385,7 +1392,7 @@ private theorem mem_collectFreeBvars_acc (Δ : Adts) {x : Nat} :
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b => fun cutoff acc hx =>
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => fun cutoff acc hx =>
     mem_collectFreeBvars_acc Δ b cutoff _ (mem_collectFreeBvars_acc Δ a cutoff acc hx)
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c
   | .tableRename a b c | .rawArraySet a b c | .if_ a b c => fun cutoff acc hx =>
@@ -1401,7 +1408,7 @@ private theorem mem_collectFreeBvars_acc (Δ : Adts) {x : Nat} :
     cases elseBr with
     | none => exact h2
     | some eb => exact mem_collectFreeBvars_acc Δ eb cutoff _ h2
-  | .let_ _ val body => fun cutoff acc hx =>
+  | .let_ _ val body | .refineCast _ _ val body => fun cutoff acc hx =>
     mem_collectFreeBvars_acc Δ body (cutoff + 1) _ (mem_collectFreeBvars_acc Δ val cutoff acc hx)
 
 private theorem mem_collectFreeBvarsList_acc (Δ : Adts) {x : Nat} :
@@ -1548,13 +1555,13 @@ theorem subst_congr_of_collectFreeBvars (Δ : Adts) (P : Nat → Prop) :
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b => fun cutoff acc σ1 σ2 hB hEnv => by
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => fun cutoff acc σ1 σ2 hB hEnv => by
     have hA : ∀ x ∈ collectFreeBvars Δ cutoff a acc, P x :=
       fun x hx => hB x (mem_collectFreeBvars_acc Δ b cutoff _ hx)
     simp [subst,
       subst_congr_of_collectFreeBvars Δ P a cutoff acc σ1 σ2 hA hEnv,
       subst_congr_of_collectFreeBvars Δ P b cutoff _ σ1 σ2 hB hEnv]
-  | .let_ _ val body => fun cutoff acc σ1 σ2 hB hEnv => by
+  | .let_ _ val body | .refineCast _ _ val body => fun cutoff acc σ1 σ2 hB hEnv => by
     have hVal : ∀ x ∈ collectFreeBvars Δ cutoff val acc, P x :=
       fun x hx => hB x (mem_collectFreeBvars_acc Δ body (cutoff + 1) _ hx)
     simp [subst,

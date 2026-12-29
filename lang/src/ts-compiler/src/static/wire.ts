@@ -370,6 +370,8 @@ export function encodeExpr(e: Expr): string {
       return `(try-catch ${encodeExpr(e.body)} ${encodeExpr(e.handler)})`;
     case 'raise':
       return `(raise ${encodeExpr(e.expr)})`;
+    case 'refine-cast':
+      return `(refine-cast ${encodeTy(e.ty)} ${escapeWireString(e.label)} ${encodeExpr(e.val)} ${encodeExpr(e.cond)})`;
   }
 }
 
@@ -1559,6 +1561,14 @@ export function decodeExprFromSExp(s: WireSExp): Expr {
       return { tag: 'try-catch', body: decodeExprFromSExp(items[1]), handler: decodeExprFromSExp(items[2]) };
     case 'raise':
       return { tag: 'raise', expr: decodeExprFromSExp(items[1]) };
+    case 'refine-cast':
+      return {
+        tag: 'refine-cast',
+        ty: decodeTyFromSExp(items[1]),
+        label: expectStr(items[2]),
+        val: decodeExprFromSExp(items[3]),
+        cond: decodeExprFromSExp(items[4]),
+      };
     default:
       throw new Error(`Unknown wire Expr tag ${tag}`);
   }

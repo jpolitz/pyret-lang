@@ -304,7 +304,8 @@ export type Expr =
   | { readonly tag: 'seq'; readonly first: Expr; readonly second: Expr; readonly loc?: Loc }
   | { readonly tag: 'sub'; readonly expr: Expr; readonly ty: Ty; readonly loc?: Loc }
   | { readonly tag: 'try-catch'; readonly body: Expr; readonly handler: Expr; readonly loc?: Loc }
-  | { readonly tag: 'raise'; readonly expr: Expr; readonly loc?: Loc };
+  | { readonly tag: 'raise'; readonly expr: Expr; readonly loc?: Loc }
+  | { readonly tag: 'refine-cast'; readonly ty: Ty; readonly label: string; readonly val: Expr; readonly cond: Expr; readonly loc?: Loc };
 
 export interface DefEntry {
   readonly name?: string;
@@ -381,6 +382,7 @@ export const DYN_ERR_TAGS = [
   'host-io',
   'unmodeled-host',
   'user-raise',
+  'predicate-failure',
 ] as const;
 
 export type DynErrTag = (typeof DYN_ERR_TAGS)[number];

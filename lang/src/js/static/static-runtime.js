@@ -20,8 +20,9 @@
       super(message);
       this.name = 'StaticPyretError';
       this.tag = tag;
-      this.value = tag === 'user-raise' && value === undefined ? String(message || '') : value;
-      this.payload = tag === 'user-raise' ? this.value : tag;
+      const hasCustomPayload = tag === 'user-raise' || tag === 'predicate-failure';
+      this.value = hasCustomPayload && value === undefined ? String(message || '') : value;
+      this.payload = hasCustomPayload ? this.value : tag;
       this.$turnId = globalTurnId;
     }
   }
@@ -3627,7 +3628,7 @@
     }
 
     function caughtErrorPayload(err) {
-      return err.tag === 'user-raise'
+      return (err.tag === 'user-raise' || err.tag === 'predicate-failure')
         ? (err.value !== undefined ? err.value : String(err.message || ''))
         : err.tag;
     }
@@ -4092,6 +4093,11 @@
           throw err;
         }
         throw new StaticPyretError('user-raise', formatValueSync(val, false, [], false), val);
+      },
+      raisePredicateFailure: function(label, val) {
+        const shortMsg = 'Predicate failure for ' + String(label);
+        const fullMsg = shortMsg + ': ' + formatValueSync(val, true, [], false);
+        throw new StaticPyretError('predicate-failure', fullMsg, shortMsg);
       },
       breakAll: function() {
         rt.breakRequested = true;

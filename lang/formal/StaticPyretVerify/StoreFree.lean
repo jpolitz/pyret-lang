@@ -1381,7 +1381,7 @@ def exprStoreFreeParam (allowLocVals : Bool) (defPure : Nat → Bool) : Expr →
     exprStoreFreeParam allowLocVals defPure base && exprFieldsStoreFreeParam allowLocVals defPure updates
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
-  | .tableDrop a b | .asTag _ a b | .let_ _ a b | .seq a b =>
+  | .tableDrop a b | .asTag _ a b | .let_ _ a b | .seq a b | .refineCast _ _ a b | .refineCheck _ _ a b =>
     exprStoreFreeParam allowLocVals defPure a && exprStoreFreeParam allowLocVals defPure b
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c | .if_ a b c =>
     exprStoreFreeParam allowLocVals defPure a &&
@@ -1445,7 +1445,7 @@ theorem exprStoreFreeParam_false_eq (defPure : Nat → Bool) :
       exprStoreFreeParam_false_eq defPure base, exprFieldsStoreFreeParam_false_eq defPure updates]
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
-  | .tableDrop a b | .asTag _ a b | .let_ _ a b | .seq a b => by
+  | .tableDrop a b | .asTag _ a b | .let_ _ a b | .seq a b | .refineCast _ _ a b | .refineCheck _ _ a b => by
     simp [exprStoreFreeParam, exprStoreFreeGiven,
       exprStoreFreeParam_false_eq defPure a, exprStoreFreeParam_false_eq defPure b]
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c | .if_ a b c => by
@@ -1527,7 +1527,8 @@ private theorem exprStoreFreeGiven_implies_param_aux (allowLocVals : Bool) (defP
       exprFieldsStoreFreeGiven_implies_param_aux allowLocVals defPure updates h.2]
   | .rowLit1 a b, h | .rowGet a b, h | .rowHas a b, h | .rowColNameN a b, h
   | .tableColNameN a b, h | .tableRowN a b, h | .tableAddRow a b, h | .tableStack a b, h | .tableHConcat a b, h
-  | .tableDrop a b, h | .asTag _ a b, h | .let_ _ a b, h | .seq a b, h => by
+  | .tableDrop a b, h | .asTag _ a b, h | .let_ _ a b, h | .seq a b, h
+  | .refineCast _ _ a b, h | .refineCheck _ _ a b, h => by
     simp only [exprStoreFreeGiven, Bool.and_eq_true] at h
     simp [exprStoreFreeParam, exprStoreFreeGiven_implies_param_aux allowLocVals defPure a h.1,
       exprStoreFreeGiven_implies_param_aux allowLocVals defPure b h.2]
@@ -1628,11 +1629,11 @@ theorem exprStoreFreeParam_rename (allowLocVals : Bool) (defPure : Nat → Bool)
       exprFieldsStoreFreeParam_rename allowLocVals defPure Δ ρ updates]
   | ρ, .rowLit1 a b | ρ, .rowGet a b | ρ, .rowHas a b | ρ, .rowColNameN a b
   | ρ, .tableColNameN a b | ρ, .tableRowN a b | ρ, .tableAddRow a b | ρ, .tableStack a b | ρ, .tableHConcat a b
-  | ρ, .tableDrop a b | ρ, .asTag _ a b | ρ, .seq a b => by
+  | ρ, .tableDrop a b | ρ, .asTag _ a b | ρ, .seq a b | ρ, .refineCheck _ _ a b => by
     simp [rename, exprStoreFreeParam,
       exprStoreFreeParam_rename allowLocVals defPure Δ ρ a,
       exprStoreFreeParam_rename allowLocVals defPure Δ ρ b]
-  | ρ, .let_ _ a b => by
+  | ρ, .let_ _ a b | ρ, .refineCast _ _ a b => by
     simp [rename, exprStoreFreeParam,
       exprStoreFreeParam_rename allowLocVals defPure Δ ρ a,
       exprStoreFreeParam_rename allowLocVals defPure Δ _ b]
@@ -1751,7 +1752,8 @@ theorem exprStoreFreeParam_renameAllExpr (allowLocVals : Bool) (defPure : Nat �
       exprFieldsStoreFreeParam_renameAllExpr allowLocVals defPure ρT ρK ρR updates]
   | ρT, ρK, ρR, .rowLit1 a b | ρT, ρK, ρR, .rowGet a b | ρT, ρK, ρR, .rowHas a b | ρT, ρK, ρR, .rowColNameN a b
   | ρT, ρK, ρR, .tableColNameN a b | ρT, ρK, ρR, .tableRowN a b | ρT, ρK, ρR, .tableAddRow a b | ρT, ρK, ρR, .tableStack a b | ρT, ρK, ρR, .tableHConcat a b
-  | ρT, ρK, ρR, .tableDrop a b | ρT, ρK, ρR, .asTag _ a b | ρT, ρK, ρR, .let_ _ a b | ρT, ρK, ρR, .seq a b => by
+  | ρT, ρK, ρR, .tableDrop a b | ρT, ρK, ρR, .asTag _ a b | ρT, ρK, ρR, .let_ _ a b | ρT, ρK, ρR, .seq a b
+  | ρT, ρK, ρR, .refineCast _ _ a b | ρT, ρK, ρR, .refineCheck _ _ a b => by
     simp [renameAllExpr, exprStoreFreeParam,
       exprStoreFreeParam_renameAllExpr allowLocVals defPure ρT ρK ρR a,
       exprStoreFreeParam_renameAllExpr allowLocVals defPure ρT ρK ρR b]
@@ -1877,7 +1879,8 @@ theorem exprStoreFreeParam_substAllExpr (allowLocVals : Bool) (defPure : Nat →
       exprStoreFreeParam_substAllExpr allowLocVals defPure σT σK σR a,
       exprStoreFreeParam_substAllExpr allowLocVals defPure σT σK σR b]
   | σT, σK, σR, .tableColNameN a b | σT, σK, σR, .tableRowN a b | σT, σK, σR, .tableAddRow a b | σT, σK, σR, .tableStack a b | σT, σK, σR, .tableHConcat a b
-  | σT, σK, σR, .tableDrop a b | σT, σK, σR, .asTag _ a b | σT, σK, σR, .let_ _ a b | σT, σK, σR, .seq a b => by
+  | σT, σK, σR, .tableDrop a b | σT, σK, σR, .asTag _ a b | σT, σK, σR, .let_ _ a b | σT, σK, σR, .seq a b
+  | σT, σK, σR, .refineCast _ _ a b | σT, σK, σR, .refineCheck _ _ a b => by
     simp [substAllExpr, exprStoreFreeParam,
       exprStoreFreeParam_substAllExpr allowLocVals defPure σT σK σR a,
       exprStoreFreeParam_substAllExpr allowLocVals defPure σT σK σR b]
@@ -2071,12 +2074,13 @@ private theorem exprStoreFreeParam_subst_aux (allowLocVals : Bool) (defPure : Na
       exprFieldsStoreFreeParam_subst_aux allowLocVals defPure Δ updates env henv h.2]
   | .rowLit1 a b, env, henv, h | .rowGet a b, env, henv, h | .rowHas a b, env, henv, h | .rowColNameN a b, env, henv, h
   | .tableColNameN a b, env, henv, h | .tableRowN a b, env, henv, h | .tableAddRow a b, env, henv, h | .tableStack a b, env, henv, h | .tableHConcat a b, env, henv, h
-  | .tableDrop a b, env, henv, h | .asTag _ a b, env, henv, h | .seq a b, env, henv, h => by
+  | .tableDrop a b, env, henv, h | .asTag _ a b, env, henv, h | .seq a b, env, henv, h
+  | .refineCheck _ _ a b, env, henv, h => by
     simp only [exprStoreFreeParam, Bool.and_eq_true] at h
     simp [subst, exprStoreFreeParam,
       exprStoreFreeParam_subst_aux allowLocVals defPure Δ a env henv h.1,
       exprStoreFreeParam_subst_aux allowLocVals defPure Δ b env henv h.2]
-  | .let_ _ a b, env, henv, h => by
+  | .let_ _ a b, env, henv, h | .refineCast _ _ a b, env, henv, h => by
     simp only [exprStoreFreeParam, Bool.and_eq_true] at h
     simp [subst, exprStoreFreeParam,
       exprStoreFreeParam_subst_aux allowLocVals defPure Δ a env henv h.1,
@@ -2353,7 +2357,8 @@ private theorem peelFold_storeFreeParam {allowLocVals : Bool} {defPure : Nat →
   | .rawArrayGet _ _, h | .rawArraySet _ _ _, h | .rawArrayLen _, h | .adtCtor _ _ _ _ _, h
   | .cases_ _ _ _ _ _ _, h | .isAdt _ _, h | .isVariant _ _ _, h | .asTag _ _ _, h
   | .app _ _, h | .primApp _ _, h | .eqStep _ _ _ _, h | .let_ _ _ _, h | .if_ _ _ _, h
-  | .seq _ _, h | .sub _ _, h | .tryCatch _ _, h | .raise _, h => h
+  | .seq _ _, h | .sub _ _, h | .tryCatch _ _, h | .raise _, h
+  | .refineCast _ _ _ _, h | .refineCheck _ _ _ _, h => h
 
 private theorem extractGroundVal_storeFreeParam {allowLocVals : Bool} {defPure : Nat → Bool}
     {tag : GroundTag} {s w : Expr}
@@ -4379,6 +4384,53 @@ theorem exprStoreFreeParam_stepFn_pure
         cases out <;> dsimp only
         · exact ⟨by simp, fun _ heq => by cases heq; dsimp only [exprStoreFreeParam]; exact hout _ rfl, fun σ => by simp [hσ σ]⟩
         · exact ⟨by simp, (fun _ heq => nomatch heq), fun σ => by simp [hσ σ]⟩
+  | .refineCast ty lbl val cond, h => by
+    simp only [exprStoreFreeParam, Bool.and_eq_true] at h
+    unfold stepFn
+    by_cases hv : isVal val = true
+    · simp only [hv, ↓reduceIte]
+      refine ⟨by simp, fun _ heq => ?_, fun _ => by simp⟩
+      cases heq
+      simp only [exprStoreFreeParam, Bool.and_eq_true]
+      exact ⟨h.1, exprStoreFreeParam_substList allowLocVals defPure Δ (by simp [exprListStoreFreeParam, h.1]) h.2⟩
+    · simp only [hv, Bool.false_eq_true, ↓reduceIte]
+      have ih := exprStoreFreeParam_stepFn_pure allowLocVals Δ hDefs σ₀ a₀ val h.1
+      cases hs : stepFn Δ D σ₀ a₀ val with
+      | none => rw [hs] at ih; dsimp only; intro σ; simp [ih σ]
+      | some res =>
+        rcases res with ⟨σ₁, a₁, out⟩
+        rw [hs] at ih; rcases ih with ⟨rfl, hout, hσ⟩
+        cases out <;> dsimp only
+        · exact ⟨by simp, fun _ heq => by cases heq; simp [exprStoreFreeParam, hout _ rfl, h.2], fun σ => by simp [hσ σ]⟩
+        · exact ⟨by simp, (fun _ heq => nomatch heq), fun σ => by simp [hσ σ]⟩
+  | .refineCheck ty lbl v cond, h => by
+    simp only [exprStoreFreeParam, Bool.and_eq_true] at h
+    unfold stepFn
+    by_cases hvv : isVal v = true
+    · simp only [hvv, ↓reduceIte]
+      by_cases hvc : isVal cond = true
+      · simp only [hvc, ↓reduceIte]
+        cases cond with
+        | lit l =>
+          cases l with
+          | bool b =>
+            cases b
+            · exact ⟨by simp, (fun _ heq => nomatch heq), fun _ => by simp⟩
+            · exact ⟨by simp, fun _ heq => by cases heq; exact h.1, fun _ => by simp⟩
+          | _ => exact fun _ => by simp
+        | _ => exact fun _ => by simp
+      · simp only [hvc, Bool.false_eq_true, ↓reduceIte]
+        have ih := exprStoreFreeParam_stepFn_pure allowLocVals Δ hDefs σ₀ a₀ cond h.2
+        cases hs : stepFn Δ D σ₀ a₀ cond with
+        | none => rw [hs] at ih; dsimp only; intro σ; simp [ih σ]
+        | some res =>
+          rcases res with ⟨σ₁, a₁, out⟩
+          rw [hs] at ih; rcases ih with ⟨rfl, hout, hσ⟩
+          cases out <;> dsimp only
+          · exact ⟨by simp, fun _ heq => by cases heq; simp [exprStoreFreeParam, h.1, hout _ rfl], fun σ => by simp [hσ σ]⟩
+          · exact ⟨by simp, (fun _ heq => nomatch heq), fun σ => by simp [hσ σ]⟩
+    · simp only [hvv, Bool.false_eq_true, ↓reduceIte]
+      exact fun _ => by simp
 
 theorem exprListStoreFreeParam_stepArgList_pure
     (allowLocVals : Bool) (Δ : Adts) {D : Defs} {defPure : Nat → Bool}

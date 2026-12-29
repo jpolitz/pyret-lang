@@ -177,7 +177,7 @@ function collectPathHintsInModule(
 
   const walkExpr = (e: Expr, path: readonly number[], symIds: readonly (number | undefined)[]): void => {
     const hint = st.coreExprVcHints.get(e);
-    if (e.tag === 'let' && hint?.kind === 'cast') {
+    if (e.tag === 'refine-cast' && hint?.kind === 'cast') {
       const actualPred = ityToValPredSpec(st, hint.meta.actualTy, hint.stacks, symIds);
       hints.push({
         kind: 'cast',
@@ -420,6 +420,10 @@ function collectPathHintsInModule(
         walkExpr(e.body, [...path, 0], symIds);
         walkExpr(e.handler, [...path, 1], symIds);
         return;
+      case 'refine-cast':
+        walkExpr(e.val, [...path, 0], symIds);
+        walkExpr(e.cond, [...path, 1], [undefined, ...symIds]);
+        return;
       case 'table-cell':
         walkExpr(e.tbl, [...path, 0], symIds);
         walkExpr(e.rowIdx, [...path, 1], symIds);
@@ -608,6 +612,8 @@ function transformExprAtPaths(
       return { ...e, first: go(0, e.first), second: go(1, e.second) };
     case 'try-catch':
       return { ...e, body: go(0, e.body), handler: go(1, e.handler) };
+    case 'refine-cast':
+      return { ...e, val: go(0, e.val), cond: go(1, e.cond) };
     case 'table-cell':
       return { ...e, tbl: go(0, e.tbl), rowIdx: go(1, e.rowIdx), col: go(2, e.col) };
     case 'table-cell-index':
@@ -743,25 +749,8 @@ function callLeanVcGen(
 export function buildCanonicalVcSolverContext(
   depUnits: readonly CoreModuleUnit[],
   leafUnit: CoreModuleUnit,
-  castPaths: readonly AstPath[] = []
+  _castPaths: readonly AstPath[] = []
 ): VcSolverContext {
-  const canonLeaf =
-    castPaths.length === 0
-      ? leafUnit
-      : transformModuleAtPaths(leafUnit, castPaths, (node, goChild) => {
-          if (node.tag === 'let' && node.body.tag === 'if') {
-            return {
-              ...node,
-              val: goChild(0, node.val),
-              body: goChild(1, {
-                ...node.body,
-                elseBranch: { tag: 'raise', expr: { tag: 'lit', lit: { tag: 'nothing' } } },
-              }),
-            };
-          }
-          return node;
-        });
-
   const adts: AdtDecl[] = [];
   const defs: DefEntry[] = [];
   const appendUnit = (u: CoreModuleUnit): void => {
@@ -775,7 +764,7 @@ export function buildCanonicalVcSolverContext(
     }
   };
   for (const u of depUnits) appendUnit(u);
-  appendUnit(canonLeaf);
+  appendUnit(leafUnit);
   return { adts, defs, leafUri: leafUnit.name };
 }
 
@@ -910,7 +899,7 @@ export function finalizeAndApplyLeanVcs(
   }
 
   return transformModuleAtPaths(leafUnit, vcOut.elidedCastPaths, (node, goChild) => {
-    if (node.tag === 'let') {
+    if (node.tag === 'refine-cast') {
       const innerVal = goChild(0, node.val);
       return innerVal.loc !== undefined || node.loc === undefined ? innerVal : { ...innerVal, loc: node.loc };
     }

@@ -126,6 +126,14 @@ fun runtime-error-from-catch(tag :: String, payload :: Any) -> RuntimeError:
     column-not-found(false, to-string(payload))
   else if tag == "div-by-zero":
     numeric-binop-error(0, 0, "/", tag)
+  else if tag == "predicate-failure":
+    s = to-string(payload)
+    nm = if string-starts-with(s, "Predicate failure for "):
+      string-substring(s, 22, string-length(s))
+    else:
+      s
+    end
+    predicate-failure(false, false, nm)
   else:
     message-exception(to-string(payload))
   end

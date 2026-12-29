@@ -1,6 +1,5 @@
 import StaticPyretVerify.VerifyVC
 import StaticPyretVerify.StoreFree
-import StaticPyretVerify.CanonLift
 import StaticPyretVerify.ConeSim
 import StaticPyretVerify.PruneSound
 import StaticPyretVerify.ElisionSound

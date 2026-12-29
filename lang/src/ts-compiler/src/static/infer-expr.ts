@@ -1518,95 +1518,6 @@ function findRefineAncestor(
   return undefined;
 }
 
-function buildPredicateFailureRaiseIExpr(
-  st: InferContext,
-  valBvar: IExpr,
-  displayName: string,
-  level: number,
-  loc: Loc
-): IExpr {
-  const errMod =
-    st.compiledTroveModules.get('error') ??
-    (!st.compilingTroveSet.has('error') && !st.compilingTroveSet.has('srcloc')
-      ? compileTroveModule(st, 'error', loc)
-      : undefined);
-  const slMod =
-    st.compiledTroveModules.get('srcloc') ??
-    (!st.compilingTroveSet.has('srcloc') ? compileTroveModule(st, 'srcloc', loc) : undefined);
-  const predFailRef = errMod?.values.get('predicate-failure');
-  const raiseRtRef = errMod?.values.get('raise-runtime-error');
-  const slRef = slMod?.values.get('srcloc');
-  if (predFailRef && raiseRtRef && slRef) {
-    const mkNum = (n: number): IExpr => ({
-      tag: 'ilit',
-      lit: { tag: 'num', val: { tag: 'exact', num: BigInt(Math.max(0, Math.floor(n))), den: 1n } },
-      ty: tyNum,
-      loc,
-    });
-    const { iexpr: slFn, ty: slFnTy } = inferGlobalRefExpr(st, slRef, level, loc);
-    const dSl = deref(slFnTy) as Extract<ITy, { tag: 'arrow' }>;
-    const la = loc as any;
-    const slVal: IExpr = {
-      tag: 'iapp',
-      fn: slFn,
-      fnParamTys: dSl.params,
-      fnRetTy: dSl.ret,
-      args: [
-        mkStrLitAsStr(typeof la.source === 'string' ? la.source : '', loc),
-        mkNum(typeof la.startLine === 'number' ? la.startLine : 1),
-        mkNum(typeof la.startColumn === 'number' ? la.startColumn : 0),
-        mkNum(typeof la.startChar === 'number' ? la.startChar : 0),
-        mkNum(typeof la.endLine === 'number' ? la.endLine : 1),
-        mkNum(typeof la.endColumn === 'number' ? la.endColumn : 0),
-        mkNum(typeof la.endChar === 'number' ? la.endChar : 0),
-      ],
-      loc,
-    };
-    const { iexpr: pfFn, ty: pfFnTy } = inferGlobalRefExpr(st, predFailRef, level, loc);
-    const dPf = deref(pfFnTy) as Extract<ITy, { tag: 'arrow' }>;
-    const exnVal: IExpr = {
-      tag: 'iapp',
-      fn: pfFn,
-      fnParamTys: dPf.params,
-      fnRetTy: dPf.ret,
-      args: [
-        { tag: 'iascribe', expr: slVal, targetTy: ityTop, loc },
-        { tag: 'iascribe', expr: valBvar, targetTy: ityTop, loc },
-        mkStrLitAsStr(displayName, loc),
-      ],
-      loc,
-    };
-    const { iexpr: raiseRtFn, ty: raiseRtFnTy } = inferGlobalRefExpr(st, raiseRtRef, level, loc);
-    const dRaiseRt = deref(raiseRtFnTy) as Extract<ITy, { tag: 'arrow' }>;
-    return {
-      tag: 'iapp',
-      fn: raiseRtFn,
-      fnParamTys: dRaiseRt.params,
-      fnRetTy: dRaiseRt.ret,
-      args: [exnVal],
-      loc,
-    };
-  }
-  return {
-    tag: 'iraise',
-    expr: mkStrConcat(
-      [
-        mkStrLitAsStr(`Predicate failure for ${displayName}: `, loc),
-        {
-          tag: 'iprim',
-          prim: 'to-repr',
-          paramTys: [tyTop],
-          retTy: tyStr,
-          args: [{ tag: 'iascribe', expr: valBvar, targetTy: ityTop, loc }],
-          loc,
-        },
-      ],
-      loc
-    ),
-    loc,
-  };
-}
-
 function buildRefineCheckIExpr(
   st: InferContext,
   rTy: Extract<ITy, { tag: 'refine' }>,
@@ -1703,22 +1614,15 @@ function buildRefineCheckIExpr(
     loc,
   };
   const displayName = formatITyForUser(st, rTy);
-  const failIr = buildPredicateFailureRaiseIExpr(st, bvarV, displayName, level, loc);
-  const ifIr: IExpr = {
-    tag: 'iif',
-    cond: condIr,
-    thenBranch: bvarV,
-    elseBranch: failIr,
-    joinTy: baseITy,
-    loc,
-  };
   if (castRecordMeta !== undefined) {
     st.hasCandidateRefineCasts = true;
     return {
-      tag: 'ilet',
-      ty: baseITy,
+      tag: 'irefine_cast',
+      baseTy: baseITy,
+      targetTy: rTy,
+      label: displayName,
       val: valAscribed,
-      body: ifIr,
+      cond: condIr,
       loc,
       castMeta: {
         siteId: st.nextRefineCastSiteId++,
@@ -1729,10 +1633,12 @@ function buildRefineCheckIExpr(
     };
   }
   return {
-    tag: 'ilet',
-    ty: baseITy,
+    tag: 'irefine_cast',
+    baseTy: baseITy,
+    targetTy: rTy,
+    label: displayName,
     val: valAscribed,
-    body: ifIr,
+    cond: condIr,
     loc,
   };
 }

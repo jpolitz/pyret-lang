@@ -16,6 +16,7 @@ inductive DynErr where
   | hostIO
   | unmodeledHost
   | userRaise
+  | predicateFailure
   deriving Repr, DecidableEq, BEq, Inhabited
 
 inductive Prim where
@@ -312,6 +313,7 @@ def DynErr.toWireName : DynErr → String
   | .hostIO => "host-io"
   | .unmodeledHost => "unmodeled-host"
   | .userRaise => "user-raise"
+  | .predicateFailure => "predicate-failure"
 
 def DynErr.isUncatchable : DynErr → Bool
   | .hostIO | .unmodeledHost => true

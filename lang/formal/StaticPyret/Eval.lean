@@ -954,6 +954,28 @@ def stepFn (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : Expr → Option (
       | some (σ', alloc', .step e') => some (σ', alloc', .step (.raise e'))
       | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
       | none => none
+  | .refineCast ty lbl val cond =>
+    if isVal val then
+      some (σ, alloc, .step (.refineCheck ty lbl val (substList Δ [val] cond)))
+    else
+      match stepFn Δ D σ alloc val with
+      | some (σ', alloc', .step val') => some (σ', alloc', .step (.refineCast ty lbl val' cond))
+      | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
+      | none => none
+  | .refineCheck ty lbl v cond =>
+    if isVal v then
+      if isVal cond then
+        match cond with
+        | .lit (.bool true) => some (σ, alloc, .step v)
+        | .lit (.bool false) =>
+          some (σ, alloc, .err .predicateFailure (some (.lit (.str (predicateFailureMsg lbl)))))
+        | _ => none
+      else
+        match stepFn Δ D σ alloc cond with
+        | some (σ', alloc', .step cond') => some (σ', alloc', .step (.refineCheck ty lbl v cond'))
+        | some (σ', alloc', .err err optV) => some (σ', alloc', .err err optV)
+        | none => none
+    else none
 
 def stepArgList (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) : List Expr → ArgStepResult
   | [] => .allVals
@@ -2853,6 +2875,49 @@ theorem stepFn_sound_main {Δ : Adts} {D : Defs} :
         | err err _ =>
           simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
           exact .s_raise_err (stepFn_sound_main hs)
+  | σ, alloc, .refineCast ty lbl val cond, _, _, _, h => by
+    unfold stepFn at h
+    split at h
+    · rename_i hv
+      cases h
+      exact .s_refineCast_val hv
+    · cases hs : stepFn Δ D σ alloc val with
+      | none => simp [hs] at h
+      | some pair =>
+        rcases pair with ⟨σ1, a1, outV⟩
+        cases outV with
+        | step val' =>
+          simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
+          exact .s_refineCast_step (stepFn_sound_main hs)
+        | err err _ =>
+          simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
+          exact .s_refineCast_err (stepFn_sound_main hs)
+  | σ, alloc, .refineCheck ty lbl v cond, _, _, _, h => by
+    unfold stepFn at h
+    split at h
+    · rename_i hvV
+      split at h
+      · cases cond with
+        | lit l =>
+          cases l with
+          | bool b =>
+            cases b with
+            | true => cases h; exact .s_refineCheck_true hvV
+            | false => cases h; exact .s_refineCheck_false hvV
+          | _ => cases h
+        | _ => cases h
+      · cases hs : stepFn Δ D σ alloc cond with
+        | none => simp [hs] at h
+        | some pair =>
+          rcases pair with ⟨σ1, a1, outC⟩
+          cases outC with
+          | step cond' =>
+            simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
+            exact .s_refineCheck_step hvV (stepFn_sound_main hs)
+          | err err _ =>
+            simp [hs] at h; obtain ⟨rfl, rfl, rfl⟩ := h
+            exact .s_refineCheck_err hvV (stepFn_sound_main hs)
+    · cases h
 
 theorem stepArgList_spec (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) :
     ∀ (es : List Expr), ArgStepSpec Δ D σ alloc es (stepArgList Δ D σ alloc es)

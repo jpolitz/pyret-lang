@@ -818,6 +818,11 @@ partial def decodeExpr : SExp → Option Expr
   | .list [.atom "raise", e] => do
     let ev ← decodeExpr e
     pure (.raise ev)
+  | .list [.atom "refine-cast", t, .str lbl, valS, condS] => do
+    let ty ← decodeTy t
+    let valE ← decodeExpr valS
+    let condE ← decodeExpr condS
+    pure (.refineCast ty lbl valE condE)
   | _ => none
 
 def decodeVariantDecl : SExp → Option VariantDecl

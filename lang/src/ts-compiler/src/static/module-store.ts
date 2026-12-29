@@ -1794,6 +1794,14 @@ class RelEncoder {
           body: this.encodeExpr(e.body, ownUri, usedExtDefs),
           handler: this.encodeExpr(e.handler, ownUri, usedExtDefs),
         });
+      case 'refine-cast':
+        return withLoc({
+          tag: 'refine-cast',
+          ty: this.encodeCoreTy(e.ty),
+          label: e.label,
+          val: this.encodeExpr(e.val, ownUri, usedExtDefs),
+          cond: this.encodeExpr(e.cond, ownUri, usedExtDefs),
+        });
     }
   }
 
@@ -2798,6 +2806,14 @@ class RelDecoder {
           tag: 'try-catch' as const,
           body: this.decodeExpr(re.body, targetUri),
           handler: this.decodeExpr(re.handler, targetUri),
+        });
+      case 'refine-cast':
+        return withLoc({
+          tag: 'refine-cast' as const,
+          ty: this.decodeCoreTy(re.ty),
+          label: String(re.label),
+          val: this.decodeExpr(re.val, targetUri),
+          cond: this.decodeExpr(re.cond, targetUri),
         });
       default:
         throw new Error(`Module store: unknown Expr tag '${re.tag}'`);

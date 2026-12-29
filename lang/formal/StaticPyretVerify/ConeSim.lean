@@ -45,7 +45,8 @@ theorem exprStoreFreeParam_mono (allowLocVals : Bool) {d1 d2 : Nat → Bool}
   | .rowLit1 a b, h | .rowGet a b, h | .rowHas a b, h | .rowColNameN a b, h
   | .tableColNameN a b, h | .tableRowN a b, h | .tableAddRow a b, h
   | .tableStack a b, h | .tableHConcat a b, h
-  | .tableDrop a b, h | .asTag _ a b, h | .let_ _ a b, h | .seq a b, h => by
+  | .tableDrop a b, h | .asTag _ a b, h | .let_ _ a b, h | .seq a b, h
+  | .refineCast _ _ a b, h | .refineCheck _ _ a b, h => by
     simp only [exprStoreFreeParam, Bool.and_eq_true] at h ⊢
     exact ⟨exprStoreFreeParam_mono allowLocVals hd a h.1,
       exprStoreFreeParam_mono allowLocVals hd b h.2⟩
@@ -175,7 +176,7 @@ theorem exprStoreFreeParam_remapConeExpr (allowLocVals : Bool) (cone : Reachable
       exprFieldsStoreFreeParam_remapConeExprFields allowLocVals cone vcDefPure updates]
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
-  | .tableDrop a b | .asTag _ a b | .let_ _ a b | .seq a b => by
+  | .tableDrop a b | .asTag _ a b | .let_ _ a b | .seq a b | .refineCast _ _ a b | .refineCheck _ _ a b => by
     simp [remapConeExpr, exprStoreFreeParam,
       exprStoreFreeParam_remapConeExpr allowLocVals cone vcDefPure a,
       exprStoreFreeParam_remapConeExpr allowLocVals cone vcDefPure b]
@@ -532,7 +533,7 @@ private theorem coneExprRefsIn_congr (nA nD : Nat) {ka1 ka2 kd1 kd2 : Nat → Bo
       coneExprRefsIn_congr nA nD hka hkd a, coneExprRefsIn_congr nA nD hka hkd b]
   | .eqStep sId rId mId args => by
     simp [coneExprRefsIn, hka sId, hka rId, hka mId, coneExprListRefsIn_congr nA nD hka hkd args]
-  | .let_ t a b => by
+  | .let_ t a b | .refineCast t _ a b | .refineCheck t _ a b => by
     simp [coneExprRefsIn, coneTyAdtsIn_congr nA hka t,
       coneExprRefsIn_congr nA nD hka hkd a, coneExprRefsIn_congr nA nD hka hkd b]
 
@@ -728,7 +729,7 @@ private theorem coneExprRefsIn_full (nA nD : Nat) :
     have hm : (decide (mId ≥ nA) || decide (mId < nA)) = true := by
       rcases Nat.lt_or_ge mId nA with h | h <;> simp [h]
     simp [coneExprRefsIn, hs, hr, hm, coneExprListRefsIn_full nA nD args]
-  | .let_ t a b => by
+  | .let_ t a b | .refineCast t _ a b | .refineCheck t _ a b => by
     simp [coneExprRefsIn, coneTyAdtsIn_full nA t, coneExprRefsIn_full nA nD a, coneExprRefsIn_full nA nD b]
 
 private theorem coneExprListRefsIn_full (nA nD : Nat) :
@@ -1225,7 +1226,8 @@ theorem isVal_remapConeExpr (cone : ReachableCone) :
   | .rawArrayLit _ _ | .rawArrayOf _ _ _ | .rawArrayGet _ _ | .rawArraySet _ _ _ | .rawArrayLen _
   | .cases_ _ _ _ _ _ _ | .isAdt _ _ | .isVariant _ _ _ | .asTag _ _ _
   | .app _ _ | .primApp _ _ | .eqStep _ _ _ _ | .let_ _ _ _ | .if_ _ _ _
-  | .seq _ _ | .sub _ _ | .tryCatch _ _ | .raise _ => rfl
+  | .seq _ _ | .sub _ _ | .tryCatch _ _ | .raise _
+  | .refineCast _ _ _ _ | .refineCheck _ _ _ _ => rfl
 
 theorem isValList_remapConeExprList (cone : ReachableCone) :
     ∀ (es : List Expr), isValList (remapConeExprList cone es) = isValList es
@@ -1264,7 +1266,8 @@ theorem wrapperDepth_remapConeExpr (cone : ReachableCone) :
   | .rawArrayLit _ _ | .rawArrayOf _ _ _ | .rawArrayGet _ _ | .rawArraySet _ _ _ | .rawArrayLen _
   | .adtCtor _ _ _ _ _ | .cases_ _ _ _ _ _ _ | .isAdt _ _ | .isVariant _ _ _ | .asTag _ _ _
   | .app _ _ | .primApp _ _ | .eqStep _ _ _ _ | .let_ _ _ _ | .if_ _ _ _
-  | .seq _ _ | .sub _ _ | .tryCatch _ _ | .raise _ => rfl
+  | .seq _ _ | .sub _ _ | .tryCatch _ _ | .raise _
+  | .refineCast _ _ _ _ | .refineCheck _ _ _ _ => rfl
 
 private theorem peelWrappers_remapConeExpr_aux (cone : ReachableCone) :
     ∀ (n : Nat) (e : Expr),
@@ -1350,7 +1353,8 @@ theorem valDepth_remapConeExpr (cone : ReachableCone) :
   | .rawArrayLit _ _ | .rawArrayOf _ _ _ | .rawArrayGet _ _ | .rawArraySet _ _ _ | .rawArrayLen _
   | .cases_ _ _ _ _ _ _ | .isAdt _ _ | .isVariant _ _ _ | .asTag _ _ _
   | .app _ _ | .primApp _ _ | .eqStep _ _ _ _ | .let_ _ _ _ | .if_ _ _ _
-  | .seq _ _ | .sub _ _ | .tryCatch _ _ | .raise _ => rfl
+  | .seq _ _ | .sub _ _ | .tryCatch _ _ | .raise _
+  | .refineCast _ _ _ _ | .refineCheck _ _ _ _ => rfl
 
 theorem valDepthList_remapConeExprList (cone : ReachableCone) :
     ∀ (es : List Expr), valDepthList (remapConeExprList cone es) = valDepthList es
@@ -2031,6 +2035,20 @@ theorem remapConeExpr_inj {cone : ReachableCone}
     | _ => cases h
   | .raise x1 => fun e2 h => by
     cases e2 with | raise x2 => simp [remapConeExpr] at h; rw [remapConeExpr_inj hAdt hDef x1 x2 h] | _ => cases h
+  | .refineCast t1 l1 a1 b1 => fun e2 h => by
+    cases e2 with
+    | refineCast t2 l2 a2 b2 =>
+      simp only [remapConeExpr, Expr.refineCast.injEq] at h
+      rw [remapConeTy_inj hAdt t1 t2 h.1, h.2.1,
+        remapConeExpr_inj hAdt hDef a1 a2 h.2.2.1, remapConeExpr_inj hAdt hDef b1 b2 h.2.2.2]
+    | _ => cases h
+  | .refineCheck t1 l1 a1 b1 => fun e2 h => by
+    cases e2 with
+    | refineCheck t2 l2 a2 b2 =>
+      simp only [remapConeExpr, Expr.refineCheck.injEq] at h
+      rw [remapConeTy_inj hAdt t1 t2 h.1, h.2.1,
+        remapConeExpr_inj hAdt hDef a1 a2 h.2.2.1, remapConeExpr_inj hAdt hDef b1 b2 h.2.2.2]
+    | _ => cases h
 
 theorem remapConeExprList_inj {cone : ReachableCone}
     (hAdt : ∀ a b, coneRemapAdt cone a = coneRemapAdt cone b → a = b)
@@ -2121,7 +2139,7 @@ def coneSimRefs (numAdts numDefs : Nat) (cone : ReachableCone) : Expr → Bool
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .let_ _ a b | .seq a b | .tryCatch a b =>
+  | .asTag _ a b | .let_ _ a b | .seq a b | .tryCatch a b | .refineCast _ _ a b | .refineCheck _ _ a b =>
     coneSimRefs numAdts numDefs cone a && coneSimRefs numAdts numDefs cone b
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c
   | .rawArraySet a b c | .if_ a b c =>
@@ -2205,7 +2223,7 @@ theorem coneExprRefsIn_implies_coneSimRefs (nA nD : Nat) (cone : ReachableCone) 
     simp only [coneExprRefsIn, Bool.and_eq_true] at h
     simp [coneSimRefs, coneExprRefsIn_implies_coneSimRefs nA nD cone a h.1,
       coneExprRefsIn_implies_coneSimRefs nA nD cone b h.2]
-  | .rawArrayOf _ a b, h | .asTag _ a b, h | .let_ _ a b, h => by
+  | .rawArrayOf _ a b, h | .asTag _ a b, h | .let_ _ a b, h | .refineCast _ _ a b, h | .refineCheck _ _ a b, h => by
     simp only [coneExprRefsIn, Bool.and_eq_true] at h
     simp [coneSimRefs, coneExprRefsIn_implies_coneSimRefs nA nD cone a h.1.2,
       coneExprRefsIn_implies_coneSimRefs nA nD cone b h.2]
@@ -2370,10 +2388,10 @@ theorem coneSimRefs_rename (nA nD : Nat) (cone : ReachableCone) (Δ : Adts) :
   | ρ, .tableColNameN a b | ρ, .tableRowN a b | ρ, .tableAddRow a b
   | ρ, .tableStack a b | ρ, .tableHConcat a b
   | ρ, .tableDrop a b | ρ, .setRef a b | ρ, .rawArrayOf _ a b | ρ, .rawArrayGet a b
-  | ρ, .asTag _ a b | ρ, .seq a b | ρ, .tryCatch a b => by
+  | ρ, .asTag _ a b | ρ, .seq a b | ρ, .tryCatch a b | ρ, .refineCheck _ _ a b => by
     simp [rename, coneSimRefs, coneSimRefs_rename nA nD cone Δ ρ a,
       coneSimRefs_rename nA nD cone Δ ρ b]
-  | ρ, .let_ _ a b => by
+  | ρ, .let_ _ a b | ρ, .refineCast _ _ a b => by
     simp [rename, coneSimRefs, coneSimRefs_rename nA nD cone Δ ρ a,
       coneSimRefs_rename nA nD cone Δ (liftRen 1 ρ) b]
   | ρ, .tableCell a b c | ρ, .tableCellIndex a b c | ρ, .tableReplaceCol a b c
@@ -2473,7 +2491,8 @@ theorem coneSimRefs_renameAllExpr (nA nD : Nat) (cone : ReachableCone) :
   | ρT, ρK, ρR, .tableAddRow a b | ρT, ρK, ρR, .tableStack a b | ρT, ρK, ρR, .tableHConcat a b
   | ρT, ρK, ρR, .tableDrop a b | ρT, ρK, ρR, .setRef a b | ρT, ρK, ρR, .rawArrayOf _ a b
   | ρT, ρK, ρR, .rawArrayGet a b | ρT, ρK, ρR, .asTag _ a b | ρT, ρK, ρR, .let_ _ a b
-  | ρT, ρK, ρR, .seq a b | ρT, ρK, ρR, .tryCatch a b => by
+  | ρT, ρK, ρR, .seq a b | ρT, ρK, ρR, .tryCatch a b
+  | ρT, ρK, ρR, .refineCast _ _ a b | ρT, ρK, ρR, .refineCheck _ _ a b => by
     simp [renameAllExpr, coneSimRefs, coneSimRefs_renameAllExpr nA nD cone ρT ρK ρR a,
       coneSimRefs_renameAllExpr nA nD cone ρT ρK ρR b]
   | ρT, ρK, ρR, .tableCell a b c | ρT, ρK, ρR, .tableCellIndex a b c
@@ -2577,7 +2596,8 @@ theorem coneSimRefs_substAllExpr (nA nD : Nat) (cone : ReachableCone) :
   | σT, σK, σR, .tableAddRow a b | σT, σK, σR, .tableStack a b | σT, σK, σR, .tableHConcat a b
   | σT, σK, σR, .tableDrop a b | σT, σK, σR, .setRef a b | σT, σK, σR, .rawArrayOf _ a b
   | σT, σK, σR, .rawArrayGet a b | σT, σK, σR, .asTag _ a b | σT, σK, σR, .let_ _ a b
-  | σT, σK, σR, .seq a b | σT, σK, σR, .tryCatch a b => by
+  | σT, σK, σR, .seq a b | σT, σK, σR, .tryCatch a b
+  | σT, σK, σR, .refineCast _ _ a b | σT, σK, σR, .refineCheck _ _ a b => by
     simp [substAllExpr, coneSimRefs, coneSimRefs_substAllExpr nA nD cone σT σK σR a,
       coneSimRefs_substAllExpr nA nD cone σT σK σR b]
   | σT, σK, σR, .tableCell a b c | σT, σK, σR, .tableCellIndex a b c
@@ -2698,7 +2718,8 @@ theorem coneSimRefs_vcInstExpr (nA nD : Nat) (cone : ReachableCone) (τs : List 
   | d, .tableColNameN a b | d, .tableRowN a b | d, .tableAddRow a b
   | d, .tableStack a b | d, .tableHConcat a b
   | d, .tableDrop a b | d, .setRef a b | d, .rawArrayOf _ a b | d, .rawArrayGet a b
-  | d, .asTag _ a b | d, .let_ _ a b | d, .seq a b | d, .tryCatch a b => by
+  | d, .asTag _ a b | d, .let_ _ a b | d, .seq a b | d, .tryCatch a b
+  | d, .refineCast _ _ a b | d, .refineCheck _ _ a b => by
     simp [vcInstExpr, coneSimRefs, coneSimRefs_vcInstExpr nA nD cone τs d a,
       coneSimRefs_vcInstExpr nA nD cone τs d b]
   | d, .tableCell a b c | d, .tableCellIndex a b c | d, .tableReplaceCol a b c
@@ -2947,7 +2968,8 @@ theorem remapConeExpr_renameAllExpr (cone : ReachableCone) :
   | ρT, ρK, ρR, .asTag _ a b | ρT, ρK, ρR, .seq a b | ρT, ρK, ρR, .tryCatch a b => by
     simp [remapConeExpr, renameAllExpr, remapConeExpr_renameAllExpr cone ρT ρK ρR a,
       remapConeExpr_renameAllExpr cone ρT ρK ρR b]
-  | ρT, ρK, ρR, .let_ t a b | ρT, ρK, ρR, .rawArrayOf t a b => by
+  | ρT, ρK, ρR, .let_ t a b | ρT, ρK, ρR, .rawArrayOf t a b
+  | ρT, ρK, ρR, .refineCast t _ a b | ρT, ρK, ρR, .refineCheck t _ a b => by
     simp [remapConeExpr, renameAllExpr, remapConeTy_renameAll cone ρT ρK ρR t,
       remapConeExpr_renameAllExpr cone ρT ρK ρR a, remapConeExpr_renameAllExpr cone ρT ρK ρR b]
   | ρT, ρK, ρR, .tableCell a b c | ρT, ρK, ρR, .tableCellIndex a b c
@@ -3291,7 +3313,8 @@ theorem remapConeExpr_substAllExpr (cone : ReachableCone) :
   | _, _, σK, _, _, h, .asTag _ a b | _, _, σK, _, _, h, .seq a b | _, _, σK, _, _, h, .tryCatch a b => by
     simp [remapConeExpr, substAllExpr, remapConeExpr_substAllExpr cone σK h a,
       remapConeExpr_substAllExpr cone σK h b]
-  | _, _, σK, _, _, h, .let_ t a b | _, _, σK, _, _, h, .rawArrayOf t a b => by
+  | _, _, σK, _, _, h, .let_ t a b | _, _, σK, _, _, h, .rawArrayOf t a b
+  | _, _, σK, _, _, h, .refineCast t _ a b | _, _, σK, _, _, h, .refineCheck t _ a b => by
     simp [remapConeExpr, substAllExpr, remapConeTy_substAll cone σK h t,
       remapConeExpr_substAllExpr cone σK h a, remapConeExpr_substAllExpr cone σK h b]
   | _, _, σK, _, _, h, .tableCell a b c | _, _, σK, _, _, h, .tableCellIndex a b c
@@ -3643,7 +3666,7 @@ theorem vcInstExpr_remapConeExpr (cone : ReachableCone) (τs : List Ty) :
   | d, .setRef a b | d, .rawArrayGet a b | d, .asTag _ a b | d, .seq a b | d, .tryCatch a b => by
     simp [remapConeExpr, vcInstExpr, vcInstExpr_remapConeExpr cone τs d a,
       vcInstExpr_remapConeExpr cone τs d b]
-  | d, .let_ t a b | d, .rawArrayOf t a b => by
+  | d, .let_ t a b | d, .rawArrayOf t a b | d, .refineCast t _ a b | d, .refineCheck t _ a b => by
     simp [remapConeExpr, vcInstExpr, vcInstTy_remapConeTy cone τs d t,
       vcInstExpr_remapConeExpr cone τs d a, vcInstExpr_remapConeExpr cone τs d b]
   | d, .tableCell a b c | d, .tableCellIndex a b c | d, .tableReplaceCol a b c
@@ -3761,11 +3784,11 @@ theorem remapConeExpr_rename {allAdts : Adts} {canonDefs : Defs} {cone : Reachab
   | ρ, .tableColNameN a b, h | ρ, .tableRowN a b, h | ρ, .tableAddRow a b, h
   | ρ, .tableStack a b, h | ρ, .tableHConcat a b, h
   | ρ, .tableDrop a b, h | ρ, .setRef a b, h | ρ, .rawArrayOf _ a b, h | ρ, .rawArrayGet a b, h
-  | ρ, .asTag _ a b, h | ρ, .seq a b, h | ρ, .tryCatch a b, h => by
+  | ρ, .asTag _ a b, h | ρ, .seq a b, h | ρ, .tryCatch a b, h | ρ, .refineCheck _ _ a b, h => by
     simp only [coneSimRefs, Bool.and_eq_true] at h
     simp [remapConeExpr, rename, remapConeExpr_rename hCone ρ a h.1,
       remapConeExpr_rename hCone ρ b h.2]
-  | ρ, .let_ _ a b, h => by
+  | ρ, .let_ _ a b, h | ρ, .refineCast _ _ a b, h => by
     simp only [coneSimRefs, Bool.and_eq_true] at h
     simp [remapConeExpr, rename, remapConeExpr_rename hCone ρ a h.1,
       remapConeExpr_rename hCone (liftRen 1 ρ) b h.2]
@@ -3966,12 +3989,12 @@ theorem remapConeExpr_subst_and_refs {allAdts : Adts} {canonDefs : Defs} {cone :
   | _, _, hσ, .tableAddRow a b, he | _, _, hσ, .tableStack a b, he | _, _, hσ, .tableHConcat a b, he
   | _, _, hσ, .tableDrop a b, he | _, _, hσ, .setRef a b, he | _, _, hσ, .rawArrayOf _ a b, he
   | _, _, hσ, .rawArrayGet a b, he | _, _, hσ, .asTag _ a b, he | _, _, hσ, .seq a b, he
-  | _, _, hσ, .tryCatch a b, he => by
+  | _, _, hσ, .tryCatch a b, he | _, _, hσ, .refineCheck _ _ a b, he => by
     simp only [coneSimRefs, Bool.and_eq_true] at he
     have ⟨heq1, hr1⟩ := remapConeExpr_subst_and_refs hCone hσ a he.1
     have ⟨heq2, hr2⟩ := remapConeExpr_subst_and_refs hCone hσ b he.2
     exact ⟨by simp [remapConeExpr, subst, heq1, heq2], by simp [subst, coneSimRefs, hr1, hr2]⟩
-  | _, _, hσ, .let_ _ a b, he => by
+  | _, _, hσ, .let_ _ a b, he | _, _, hσ, .refineCast _ _ a b, he => by
     simp only [coneSimRefs, Bool.and_eq_true] at he
     have ⟨heq1, hr1⟩ := remapConeExpr_subst_and_refs hCone hσ a he.1
     have ⟨heq2, hr2⟩ := remapConeExpr_subst_and_refs hCone (coneValSubstRel_liftN hCone 1 hσ) b he.2
@@ -6793,6 +6816,60 @@ private theorem coneStep_raise {allAdts : Adts} {canonDefs : Defs} {defPure : Na
   · simp only [hv, Bool.false_eq_true, ↓reduceIte]
     exact lift_coneStep_ctx Expr.raise Expr.raise (fun _ => rfl) (fun _ h => h) (ih_x hsf href)
 
+private theorem coneStep_refineCast {allAdts : Adts} {canonDefs : Defs} {defPure : Nat → Bool} {cone : ReachableCone}
+    (hCone : ValidClosedCone allAdts canonDefs cone)
+    (σ : Store) (a0 : Nat) (ty : Ty) (lbl : PString) (val cond : Expr)
+    (ih_val : ConeStepSpec allAdts canonDefs defPure cone σ a0 val) :
+    ConeStepSpec allAdts canonDefs defPure cone σ a0 (.refineCast ty lbl val cond) := by
+  intro hsf href
+  simp only [exprStoreFreeParam, coneSimRefs, Bool.and_eq_true] at hsf href
+  dsimp only [remapConeExpr]
+  unfold stepFn
+  rw [isVal_remapConeExpr]
+  by_cases hv : isVal val = true
+  · simp only [hv, ↓reduceIte]; dsimp only [mapConeStepOut, remapConeExpr]
+    have ⟨hsub, hsubr⟩ := remapConeExpr_substList_and_refs (vs := [val]) (e := cond) hCone
+      (by simp [coneSimRefsList, href.1]) href.2
+    dsimp only [remapConeExprList] at hsub
+    rw [hsub]
+    exact ⟨rfl, fun _ _ _ hs => by cases hs; simp [coneSimRefs, href.1, hsubr]⟩
+  · simp only [hv, Bool.false_eq_true, ↓reduceIte]
+    exact lift_coneStep_ctx
+      (fun u => .refineCast (remapConeTy cone ty) lbl u (remapConeExpr cone cond))
+      (fun u => .refineCast ty lbl u cond) (fun _ => rfl)
+      (fun _ h => by simp [coneSimRefs, h, href.2]) (ih_val hsf.1 href.1)
+
+private theorem coneStep_refineCheck {allAdts : Adts} {canonDefs : Defs} {defPure : Nat → Bool} {cone : ReachableCone}
+    (σ : Store) (a0 : Nat) (ty : Ty) (lbl : PString) (v cond : Expr)
+    (ih_cond : ConeStepSpec allAdts canonDefs defPure cone σ a0 cond) :
+    ConeStepSpec allAdts canonDefs defPure cone σ a0 (.refineCheck ty lbl v cond) := by
+  intro hsf href
+  simp only [exprStoreFreeParam, coneSimRefs, Bool.and_eq_true] at hsf href
+  dsimp only [remapConeExpr]
+  unfold stepFn
+  rw [isVal_remapConeExpr]
+  by_cases hvv : isVal v = true
+  · simp only [hvv, ↓reduceIte]
+    rw [isVal_remapConeExpr]
+    by_cases hvc : isVal cond = true
+    · simp only [hvc, ↓reduceIte]
+      cases cond with
+      | lit l =>
+        cases l with
+        | bool b =>
+          cases b
+          · exact ⟨rfl, fun _ _ _ hs => by cases hs⟩
+          · exact ⟨rfl, fun _ _ _ hs => by cases hs; exact href.1⟩
+        | _ => exact ⟨rfl, fun _ _ _ hs => by cases hs⟩
+      | _ => exact ⟨rfl, fun _ _ _ hs => by cases hs⟩
+    · simp only [hvc, Bool.false_eq_true, ↓reduceIte]
+      exact lift_coneStep_ctx
+        (fun u => .refineCheck (remapConeTy cone ty) lbl (remapConeExpr cone v) u)
+        (fun u => .refineCheck ty lbl v u) (fun _ => rfl)
+        (fun _ h => by simp [coneSimRefs, href.1, h]) (ih_cond hsf.2 href.2)
+  · simp only [hvv, Bool.false_eq_true, ↓reduceIte]
+    exact ⟨rfl, fun _ _ _ hs => by cases hs⟩
+
 mutual
 theorem stepFn_remapConeExpr_and_refs
     {allAdts : Adts} {canonDefs : Defs} (defPure : Nat → Bool) {cone : ReachableCone}
@@ -6870,6 +6947,8 @@ theorem stepFn_remapConeExpr_and_refs
   | .seq a b => coneStep_seq σ a0 a b (stepFn_remapConeExpr_and_refs defPure hCone σ a0 a)
   | .sub x T => coneStep_sub σ a0 x T (stepFn_remapConeExpr_and_refs defPure hCone σ a0 x)
   | .raise x => coneStep_raise σ a0 x (stepFn_remapConeExpr_and_refs defPure hCone σ a0 x)
+  | .refineCast t l v c => coneStep_refineCast hCone σ a0 t l v c (stepFn_remapConeExpr_and_refs defPure hCone σ a0 v)
+  | .refineCheck t l v c => coneStep_refineCheck σ a0 t l v c (stepFn_remapConeExpr_and_refs defPure hCone σ a0 c)
 
 theorem stepArgList_remapConeExpr_and_refs
     {allAdts : Adts} {canonDefs : Defs} (defPure : Nat → Bool) {cone : ReachableCone}
@@ -7196,7 +7275,8 @@ private theorem exprStoreFreeParam_vcInstExpr (allowLocVals : Bool) (defPure : N
   | d, .rowLit1 a b | d, .rowGet a b | d, .rowHas a b | d, .rowColNameN a b
   | d, .tableColNameN a b | d, .tableRowN a b | d, .tableAddRow a b
   | d, .tableStack a b | d, .tableHConcat a b
-  | d, .tableDrop a b | d, .asTag _ a b | d, .let_ _ a b | d, .seq a b => by
+  | d, .tableDrop a b | d, .asTag _ a b | d, .let_ _ a b | d, .seq a b
+  | d, .refineCast _ _ a b | d, .refineCheck _ _ a b => by
     simp [vcInstExpr, exprStoreFreeParam,
       exprStoreFreeParam_vcInstExpr allowLocVals defPure τs d a,
       exprStoreFreeParam_vcInstExpr allowLocVals defPure τs d b]

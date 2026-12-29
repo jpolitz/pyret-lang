@@ -2509,7 +2509,8 @@ export type IExpr =
   | { readonly tag: 'iapp'; readonly fn: IExpr; readonly fnParamTys: readonly ITy[]; readonly fnRetTy: ITy; readonly args: readonly IExpr[]; readonly loc?: Loc }
   | { readonly tag: 'iprim'; readonly prim: PrimName; readonly paramTys: readonly Ty[]; readonly retTy: Ty; readonly args: readonly IExpr[]; readonly loc?: Loc }
   | { readonly tag: 'ieq_step'; readonly eqStepAdtId: number; readonly eqResAdtId: number; readonly eqModeAdtId: number; readonly args: readonly IExpr[]; readonly loc?: Loc }
-  | { readonly tag: 'ilet'; readonly ty: ITy; readonly val: IExpr; readonly body: IExpr; readonly loc?: Loc; readonly binderMeta?: LetBinderHint; readonly castMeta?: CastSiteHintMeta }
+  | { readonly tag: 'ilet'; readonly ty: ITy; readonly val: IExpr; readonly body: IExpr; readonly loc?: Loc; readonly binderMeta?: LetBinderHint }
+  | { readonly tag: 'irefine_cast'; readonly baseTy: ITy; readonly targetTy: ITy; readonly label: string; readonly val: IExpr; readonly cond: IExpr; readonly loc?: Loc; readonly castMeta?: CastSiteHintMeta }
   | { readonly tag: 'iif'; readonly cond: IExpr; readonly thenBranch: IExpr; readonly elseBranch: IExpr; readonly joinTy: ITy; readonly loc?: Loc }
   | { readonly tag: 'iseq'; readonly first: IExpr; readonly second: IExpr; readonly loc?: Loc }
   | { readonly tag: 'itry_catch'; readonly body: IExpr; readonly handler: IExpr; readonly resTy: ITy; readonly loc?: Loc }
@@ -3199,6 +3200,8 @@ export function shiftIExprBvars(st: InferContext, ie: IExpr, delta: number, cuto
       }
       case 'itry_catch':
         return { ...e, body: sh(e.body, cut), handler: sh(e.handler, cut) };
+      case 'irefine_cast':
+        return { ...e, val: sh(e.val, cut), cond: sh(e.cond, cut + 1) };
       case 'ideferred_dot':
         return { ...e, expr: sh(e.expr, cut) };
       case 'ideferred_extend':

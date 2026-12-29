@@ -1,4 +1,3 @@
-import StaticPyretVerify.CanonLift
 import StaticPyretVerify.ConeSim
 import StaticPyretVerify.PruneSound
 
@@ -62,92 +61,120 @@ theorem PureRed.let_inv_val {Δ : Adts} {D : Defs} {a0 a2 : Nat} {ty : Ty} {val 
     ∃ a1 v, isVal v = true ∧ PureRed Δ D a0 val a1 v ∧ PureRed Δ D a1 (substList Δ [v] cond) a2 u :=
   let_inv_val_aux h rfl hu
 
-theorem substList_if_bvar0 (Δ : Adts) (v cond errExpr : Expr) :
-    substList Δ [v] (.if_ cond (.bvar 0) errExpr) =
-      .if_ (substList Δ [v] cond) v (substList Δ [v] errExpr) := rfl
+theorem PureRed.congr_refineCast_val {Δ : Adts} {D : Defs}
+    {a0 a1 : Nat} {ty : Ty} {lbl : PString} {v v' cond : Expr}
+    (h : PureRed Δ D a0 v a1 v') :
+    PureRed Δ D a0 (.refineCast ty lbl v cond) a1 (.refineCast ty lbl v' cond) := by
+  induction h with
+  | refl => exact .refl _ _
+  | head hnv hstep _ ih =>
+    refine .head rfl (fun σ => ?_) ih
+    simp [stepFn, hnv, hstep σ]
+
+theorem PureRed.congr_refineCheck_cond {Δ : Adts} {D : Defs}
+    {a0 a1 : Nat} {ty : Ty} {lbl : PString} {v c c' : Expr}
+    (hv : isVal v = true)
+    (h : PureRed Δ D a0 c a1 c') :
+    PureRed Δ D a0 (.refineCheck ty lbl v c) a1 (.refineCheck ty lbl v c') := by
+  induction h with
+  | refl => exact .refl _ _
+  | head hnv hstep _ ih =>
+    refine .head rfl (fun σ => ?_) ih
+    simp [stepFn, hv, hnv, hstep σ]
+
+theorem PureRed.refineCast_true {Δ : Adts} {D : Defs}
+    {a0 a1 a2 : Nat} {ty : Ty} {lbl : PString} {val v cond : Expr}
+    (hval : PureRed Δ D a0 val a1 v)
+    (hv : isVal v = true)
+    (hcond : PureRed Δ D a1 (substList Δ [v] cond) a2 (.lit (.bool true))) :
+    PureRed Δ D a0 (.refineCast ty lbl val cond) a2 v := by
+  have hCheck : PureRed Δ D a1 (.refineCheck ty lbl v (substList Δ [v] cond)) a2 v :=
+    (PureRed.congr_refineCheck_cond hv hcond).trans
+      (PureRed.single rfl (fun σ => by simp [stepFn, hv, isVal]))
+  refine (PureRed.congr_refineCast_val hval).trans ?_
+  exact .head rfl (fun σ => by simp [stepFn, hv]) hCheck
 
 theorem cast_elide_evalPureTrue_sound {Δ : Adts} {D : Defs}
-    {ty : Ty} {val cond : Expr} (errExpr : Expr)
+    {ty : Ty} (lbl : PString) {val cond : Expr}
     (hvc : EvalPureTrue Δ D (.let_ ty val cond)) (a0 : Nat) :
     ∃ a1 a2 v,
       isVal v = true ∧
       PureRed Δ D a0 val a1 v ∧
-      PureRed Δ D a0 (.let_ ty val (.if_ cond (.bvar 0) errExpr)) a2 v := by
+      PureRed Δ D a0 (.refineCast ty lbl val cond) a2 v := by
   obtain ⟨a2, hlet⟩ := hvc a0
   obtain ⟨a1, v, hv, hval, hcond⟩ := PureRed.let_inv_val hlet rfl
-  refine ⟨a1, a2, v, hv, hval, ?_⟩
-  refine PureRed.let_val hval hv ?_
-  rw [substList_if_bvar0]
-  exact PureRed.if_true hcond (.refl a2 v)
+  exact ⟨a1, a2, v, hv, hval, PureRed.refineCast_true hval hv hcond⟩
 
 theorem cast_elide_evalSteps_sound {Δ : Adts} {D : Defs}
-    {ty : Ty} {val cond : Expr} (errExpr : Expr)
+    {ty : Ty} (lbl : PString) {val cond : Expr}
     (hvc : EvalPureTrue Δ D (.let_ ty val cond)) (a0 : Nat) :
     ∃ (v : Expr) (fuelElided fuelCast : Nat),
       isVal v = true ∧
       (∀ σ : Store, evalSteps fuelElided Δ D σ a0 val = .val σ v) ∧
-      (∀ σ : Store, evalSteps fuelCast Δ D σ a0 (.let_ ty val (.if_ cond (.bvar 0) errExpr)) = .val σ v) := by
-  obtain ⟨a1, a2, v, hv, hval, hcast⟩ := cast_elide_evalPureTrue_sound errExpr hvc a0
+      (∀ σ : Store, evalSteps fuelCast Δ D σ a0 (.refineCast ty lbl val cond) = .val σ v) := by
+  obtain ⟨a1, a2, v, hv, hval, hcast⟩ := cast_elide_evalPureTrue_sound lbl hvc a0
   obtain ⟨f1, hf1⟩ := PureRed.to_evalSteps hval hv
   obtain ⟨f2, hf2⟩ := PureRed.to_evalSteps hcast hv
   exact ⟨v, f1, f2, hv, hf1, hf2⟩
 
-theorem StepFnStar.congr_let_val {Δ : Adts} {D : Defs}
-    {σ σ' : Store} {a0 a1 : Nat} {ty : Ty} {v v' body : Expr}
+theorem StepFnStar.congr_refineCast_val {Δ : Adts} {D : Defs}
+    {σ σ' : Store} {a0 a1 : Nat} {ty : Ty} {lbl : PString} {v v' cond : Expr}
     (h : StepFnStar Δ D σ a0 v σ' a1 v') :
-    StepFnStar Δ D σ a0 (.let_ ty v body) σ' a1 (.let_ ty v' body) := by
+    StepFnStar Δ D σ a0 (.refineCast ty lbl v cond) σ' a1 (.refineCast ty lbl v' cond) := by
   induction h with
   | refl => exact .refl _ _ _
   | head hnv hstep _ ih =>
     refine .head rfl ?_ ih
     simp [stepFn, hnv, hstep]
 
-theorem StepFnStar.congr_if_cond {Δ : Adts} {D : Defs}
-    {σ σ' : Store} {a0 a1 : Nat} {c c' t e : Expr}
-    (h : StepFnStar Δ D σ a0 c σ' a1 c') :
-    StepFnStar Δ D σ a0 (.if_ c t e) σ' a1 (.if_ c' t e) := by
-  induction h with
-  | refl => exact .refl _ _ _
-  | head hnv hstep _ ih =>
-    refine .head rfl ?_ ih
-    simp [stepFn, hnv, hstep]
-
-theorem StepFnStar.let_val_step {Δ : Adts} {D : Defs}
-    {σ σ' : Store} {a1 a2 : Nat} {ty : Ty} {v body res : Expr}
+theorem StepFnStar.congr_refineCheck_cond {Δ : Adts} {D : Defs}
+    {σ σ' : Store} {a0 a1 : Nat} {ty : Ty} {lbl : PString} {v c c' : Expr}
     (hv : isVal v = true)
-    (hrest : StepFnStar Δ D σ a1 (substList Δ [v] body) σ' a2 res) :
-    StepFnStar Δ D σ a1 (.let_ ty v body) σ' a2 res := by
-  have hs : stepFn Δ D σ a1 (.let_ ty v body) = some (σ, a1, .step (substList Δ [v] body)) := by
+    (h : StepFnStar Δ D σ a0 c σ' a1 c') :
+    StepFnStar Δ D σ a0 (.refineCheck ty lbl v c) σ' a1 (.refineCheck ty lbl v c') := by
+  induction h with
+  | refl => exact .refl _ _ _
+  | head hnv hstep _ ih =>
+    refine .head rfl ?_ ih
+    simp [stepFn, hv, hnv, hstep]
+
+theorem StepFnStar.refineCast_val_step {Δ : Adts} {D : Defs}
+    {σ σ' : Store} {a1 a2 : Nat} {ty : Ty} {lbl : PString} {v cond res : Expr}
+    (hv : isVal v = true)
+    (hrest : StepFnStar Δ D σ a1 (.refineCheck ty lbl v (substList Δ [v] cond)) σ' a2 res) :
+    StepFnStar Δ D σ a1 (.refineCast ty lbl v cond) σ' a2 res := by
+  have hs : stepFn Δ D σ a1 (.refineCast ty lbl v cond) =
+      some (σ, a1, .step (.refineCheck ty lbl v (substList Δ [v] cond))) := by
     simp [stepFn, hv]
   exact .head rfl hs hrest
 
-theorem StepFnStar.if_true_step {Δ : Adts} {D : Defs}
-    {σ σ' : Store} {a1 a2 : Nat} {t e res : Expr}
-    (hrest : StepFnStar Δ D σ a1 t σ' a2 res) :
-    StepFnStar Δ D σ a1 (.if_ (.lit (.bool true)) t e) σ' a2 res := by
-  have hs : stepFn Δ D σ a1 (.if_ (.lit (.bool true)) t e) = some (σ, a1, .step t) := by
-    simp [stepFn, isVal]
+theorem StepFnStar.refineCheck_true_step {Δ : Adts} {D : Defs}
+    {σ σ' : Store} {a1 a2 : Nat} {ty : Ty} {lbl : PString} {v res : Expr}
+    (hv : isVal v = true)
+    (hrest : StepFnStar Δ D σ a1 v σ' a2 res) :
+    StepFnStar Δ D σ a1 (.refineCheck ty lbl v (.lit (.bool true))) σ' a2 res := by
+  have hs : stepFn Δ D σ a1 (.refineCheck ty lbl v (.lit (.bool true))) = some (σ, a1, .step v) := by
+    simp [stepFn, hv, isVal]
   exact .head rfl hs hrest
 
 theorem impure_cast_elide_sound {Δ : Adts} {D : Defs}
-    {P : Expr → Prop} {ty : Ty} {val cond : Expr} (errExpr : Expr)
+    {P : Expr → Prop} {ty : Ty} (lbl : PString) {val cond : Expr}
     {σ σ' : Store} {a0 a1 : Nat} {v : Expr}
     (hval : StepFnStar Δ D σ a0 val σ' a1 v)
     (hv : isVal v = true)
     (hPv : P v)
     (hvc : ∀ w, P w → EvalPureTrue Δ D (substList Δ [w] cond)) :
     ∃ a2 : Nat,
-      StepFnStar Δ D σ a0 (.let_ ty val (.if_ cond (.bvar 0) errExpr)) σ' a2 v := by
+      StepFnStar Δ D σ a0 (.refineCast ty lbl val cond) σ' a2 v := by
   obtain ⟨a2, hcondPure⟩ := hvc v hPv a1
   refine ⟨a2, ?_⟩
-  refine (StepFnStar.congr_let_val hval).trans ?_
-  refine StepFnStar.let_val_step hv ?_
-  rw [substList_if_bvar0]
-  refine (StepFnStar.congr_if_cond (hcondPure.to_stepFnStar σ')).trans ?_
-  exact StepFnStar.if_true_step (.refl σ' a2 v)
+  refine (StepFnStar.congr_refineCast_val hval).trans ?_
+  refine StepFnStar.refineCast_val_step hv ?_
+  refine (StepFnStar.congr_refineCheck_cond hv (hcondPure.to_stepFnStar σ')).trans ?_
+  exact StepFnStar.refineCheck_true_step hv (.refl σ' a2 v)
 
 theorem impure_cast_elide_evalSteps_sound {Δ : Adts} {D : Defs}
-    {P : Expr → Prop} {ty : Ty} {val cond : Expr} (errExpr : Expr)
+    {P : Expr → Prop} {ty : Ty} (lbl : PString) {val cond : Expr}
     {σ σ' : Store} {a0 a1 : Nat} {v : Expr}
     (hval : StepFnStar Δ D σ a0 val σ' a1 v)
     (hv : isVal v = true)
@@ -155,17 +182,17 @@ theorem impure_cast_elide_evalSteps_sound {Δ : Adts} {D : Defs}
     (hvc : ∀ w, P w → EvalPureTrue Δ D (substList Δ [w] cond)) :
     ∃ fuelElided fuelCast : Nat,
       evalSteps fuelElided Δ D σ a0 val = .val σ' v ∧
-      evalSteps fuelCast Δ D σ a0 (.let_ ty val (.if_ cond (.bvar 0) errExpr)) = .val σ' v := by
-  obtain ⟨a2, hcast⟩ := impure_cast_elide_sound errExpr hval hv hPv hvc
+      evalSteps fuelCast Δ D σ a0 (.refineCast ty lbl val cond) = .val σ' v := by
+  obtain ⟨a2, hcast⟩ := impure_cast_elide_sound lbl hval hv hPv hvc
   obtain ⟨f1, hf1⟩ := hval.to_evalSteps hv
   obtain ⟨f2, hf2⟩ := hcast.to_evalSteps hv
   exact ⟨f1, f2, hf1, hf2⟩
 
 structure WfVcEnvVal
-    (allAdts : Adts) (canonDefs : Defs) (defPure : Nat → Bool) (cone : ReachableCone) (v : Expr) : Prop where
+    (allAdts : Adts) (allDefs : Defs) (defPure : Nat → Bool) (cone : ReachableCone) (v : Expr) : Prop where
   is_val : isVal v = true
   store_free : rtStoreFree defPure v = true
-  cone_refs : coneSimRefs allAdts.length canonDefs.length cone v = true
+  cone_refs : coneSimRefs allAdts.length allDefs.length cone v = true
   val_closed : rename allAdts (fun j => j + 1) v = v
   ty_closed : ∀ dt dk dr, shiftAllExpr dt dk dr v = v
 
@@ -191,7 +218,8 @@ def noCodeRefs : Expr → Bool
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .let_ _ a b | .seq a b | .tryCatch a b =>
+  | .asTag _ a b | .let_ _ a b | .seq a b | .tryCatch a b
+  | .refineCast _ _ a b | .refineCheck _ _ a b =>
     noCodeRefs a && noCodeRefs b
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c
   | .rawArraySet a b c | .if_ a b c =>
@@ -243,7 +271,8 @@ theorem noCodeRefs_implies_coneSimRefs (nA nD : Nat) (cone : ReachableCone) :
   | .rowLit1 a b, h | .rowGet a b, h | .rowHas a b, h | .rowColNameN a b, h
   | .tableColNameN a b, h | .tableRowN a b, h | .tableAddRow a b, h | .tableStack a b, h | .tableHConcat a b, h
   | .tableDrop a b, h | .setRef a b, h | .rawArrayOf _ a b, h | .rawArrayGet a b, h
-  | .asTag _ a b, h | .let_ _ a b, h | .seq a b, h | .tryCatch a b, h => by
+  | .asTag _ a b, h | .let_ _ a b, h | .seq a b, h | .tryCatch a b, h
+  | .refineCast _ _ a b, h | .refineCheck _ _ a b, h => by
     simp only [noCodeRefs, Bool.and_eq_true] at h
     simp [coneSimRefs, noCodeRefs_implies_coneSimRefs nA nD cone a h.1,
       noCodeRefs_implies_coneSimRefs nA nD cone b h.2]
@@ -293,11 +322,11 @@ structure WfClosedPureVal (allAdts : Adts) (defPure : Nat → Bool) (v : Expr) :
 
 theorem WfClosedPureVal.toWfVcEnvVal
     {allAdts : Adts} {defPure : Nat → Bool} {v : Expr}
-    (h : WfClosedPureVal allAdts defPure v) (canonDefs : Defs) (cone : ReachableCone) :
-    WfVcEnvVal allAdts canonDefs defPure cone v :=
+    (h : WfClosedPureVal allAdts defPure v) (allDefs : Defs) (cone : ReachableCone) :
+    WfVcEnvVal allAdts allDefs defPure cone v :=
   { is_val := h.is_val
     store_free := h.store_free
-    cone_refs := noCodeRefs_implies_coneSimRefs allAdts.length canonDefs.length cone v h.no_code_refs
+    cone_refs := noCodeRefs_implies_coneSimRefs allAdts.length allDefs.length cone v h.no_code_refs
     val_closed := h.val_closed
     ty_closed := h.ty_closed }
 
@@ -310,9 +339,9 @@ theorem wfClosedPureVal_lit (allAdts : Adts) (defPure : Nat → Bool) (l : Lit) 
     ty_closed := fun _ _ _ => rfl }
 
 private theorem wfVcEnvVal_list_storeFree
-    {allAdts : Adts} {canonDefs : Defs} {defPure : Nat → Bool} {cone : ReachableCone} :
+    {allAdts : Adts} {allDefs : Defs} {defPure : Nat → Bool} {cone : ReachableCone} :
     ∀ {vs : List Expr},
-      (∀ v ∈ vs, WfVcEnvVal allAdts canonDefs defPure cone v) →
+      (∀ v ∈ vs, WfVcEnvVal allAdts allDefs defPure cone v) →
       exprListStoreFreeParam true defPure vs = true
   | [], _ => rfl
   | v :: vs, h => by
@@ -322,10 +351,10 @@ private theorem wfVcEnvVal_list_storeFree
       wfVcEnvVal_list_storeFree (fun u hu => h u (List.mem_cons_of_mem _ hu))⟩
 
 private theorem wfVcEnvVal_list_coneSimRefs
-    {allAdts : Adts} {canonDefs : Defs} {defPure : Nat → Bool} {cone : ReachableCone} :
+    {allAdts : Adts} {allDefs : Defs} {defPure : Nat → Bool} {cone : ReachableCone} :
     ∀ {vs : List Expr},
-      (∀ v ∈ vs, WfVcEnvVal allAdts canonDefs defPure cone v) →
-      coneSimRefsList allAdts.length canonDefs.length cone vs = true
+      (∀ v ∈ vs, WfVcEnvVal allAdts allDefs defPure cone v) →
+      coneSimRefsList allAdts.length allDefs.length cone vs = true
   | [], _ => rfl
   | v :: vs, h => by
     dsimp only [coneSimRefsList]
@@ -334,19 +363,15 @@ private theorem wfVcEnvVal_list_coneSimRefs
       wfVcEnvVal_list_coneSimRefs (fun u hu => h u (List.mem_cons_of_mem _ hu))⟩
 
 private theorem wfVcEnvVal_cone_closed
-    {allAdts : Adts} {canonDefs : Defs} {defPure : Nat → Bool} {cone : ReachableCone}
-    (hCone : ValidClosedCone allAdts canonDefs cone)
+    {allAdts : Adts} {allDefs : Defs} {defPure : Nat → Bool} {cone : ReachableCone}
+    (hCone : ValidClosedCone allAdts allDefs cone)
     {vs : List Expr}
-    (hWf : ∀ v ∈ vs, WfVcEnvVal allAdts canonDefs defPure cone v) :
+    (hWf : ∀ v ∈ vs, WfVcEnvVal allAdts allDefs defPure cone v) :
     ∀ vc ∈ vs.map (remapConeExpr cone), rename (coneVcAdts cone) (fun j => j + 1) vc = vc := by
   intro vc hvc
   rcases List.mem_map.mp hvc with ⟨v, hvMem, rfl⟩
   have hw := hWf v hvMem
   rw [remapConeExpr_rename hCone (fun j => j + 1) v hw.cone_refs, hw.val_closed]
-
-private theorem canonRelList_refl : ∀ (vs : List Expr), CanonRelList vs vs
-  | [] => .nil
-  | v :: vs => .cons (CanonRel.refl v) (canonRelList_refl vs)
 
 private theorem ite_lift_prop {α : Type} {c : Prop} [Decidable c] {a b : α} {P : α → Prop}
     (ha : P a) (hb : P b) : P (if c then a else b) := by
@@ -355,24 +380,24 @@ private theorem ite_lift_prop {α : Type} {c : Prop} [Decidable c] {a b : α} {P
   | isTrue _ => exact ha
 
 theorem buildGeneratedVcItem_eq
-    (Δ : Adts) (allAdts : Array AdtDecl) (canonDefs : Array DefEntry) (defPure : Nat → Bool)
+    (Δ : Adts) (allAdts : Array AdtDecl) (allDefs : Array DefEntry) (defPure : Nat → Bool)
     (siteId tyVarCount : Nat) (rawEnv : List VcBinderEntry) (rawPathFacts : List VcPathFact)
-    (baseTy : Ty) (canonVal canonCond : Expr) (rawPred : ValPredSpec) :
+    (baseTy : Ty) (valExpr condExpr : Expr) (rawPred : ValPredSpec) :
     let p := pruneDeadAnonBinders Δ (filterEnvPureRhs defPure rawEnv) (filterPurePathFacts defPure rawPathFacts)
-      (exprStoreFreeGiven defPure canonVal) canonVal canonCond rawPred
-    let s := collectVcConeSeeds (exprStoreFreeGiven defPure canonVal) baseTy p.2.2.1 p.2.2.2.1 p.1 p.2.2.2.2 p.2.1
+      (exprStoreFreeGiven defPure valExpr) valExpr condExpr rawPred
+    let s := collectVcConeSeeds (exprStoreFreeGiven defPure valExpr) baseTy p.2.2.1 p.2.2.2.1 p.1 p.2.2.2.2 p.2.1
     ∃ vcHash leanModuleName leanVcSource,
-      buildGeneratedVcItem Δ allAdts canonDefs defPure siteId tyVarCount rawEnv rawPathFacts baseTy canonVal canonCond rawPred =
+      buildGeneratedVcItem Δ allAdts allDefs defPure siteId tyVarCount rawEnv rawPathFacts baseTy valExpr condExpr rawPred =
       { siteId := siteId
         vcHash := vcHash
         leanModuleName := leanModuleName
         leanVcSource := leanVcSource
-        isPredicateStoreFree := exprStoreFreeGiven defPure canonCond
-        isValStoreFree := exprStoreFreeGiven defPure canonVal
+        isPredicateStoreFree := exprStoreFreeGiven defPure condExpr
+        isValStoreFree := exprStoreFreeGiven defPure valExpr
         tyVarCount := tyVarCount
         baseTy := baseTy
         actualPred := p.2.2.2.2
-        cone := collectReachableCone allAdts canonDefs s.1 s.2.1 s.2.2.1 s.2.2.2
+        cone := collectReachableCone allAdts allDefs s.1 s.2.1 s.2.2.1 s.2.2.2
         binders := p.1
         pathFacts := p.2.1
         valExpr := p.2.2.1
@@ -384,17 +409,17 @@ theorem buildGeneratedVcItem_eq
             vcHash := vcHash
             leanModuleName := leanModuleName
             leanVcSource := leanVcSource
-            isPredicateStoreFree := exprStoreFreeGiven defPure canonCond
-            isValStoreFree := exprStoreFreeGiven defPure canonVal
+            isPredicateStoreFree := exprStoreFreeGiven defPure condExpr
+            isValStoreFree := exprStoreFreeGiven defPure valExpr
             tyVarCount := tyVarCount
             baseTy := baseTy
             actualPred := p.2.2.2.2
-            cone := collectReachableCone allAdts canonDefs s.1 s.2.1 s.2.2.1 s.2.2.2
+            cone := collectReachableCone allAdts allDefs s.1 s.2.1 s.2.2.1 s.2.2.2
             binders := p.1
             pathFacts := p.2.1
             valExpr := p.2.2.1
             condOnBvar0Expr := p.2.2.2.1 }
-  change P (buildGeneratedVcItem Δ allAdts canonDefs defPure siteId tyVarCount rawEnv rawPathFacts baseTy canonVal canonCond rawPred)
+  change P (buildGeneratedVcItem Δ allAdts allDefs defPure siteId tyVarCount rawEnv rawPathFacts baseTy valExpr condExpr rawPred)
   unfold buildGeneratedVcItem Id.run
   refine ite_lift_prop ?_ ?_ <;>
     refine ite_lift_prop ?_ ?_ <;>
@@ -403,48 +428,48 @@ theorem buildGeneratedVcItem_eq
     | exact ⟨_, _, _, rfl⟩
     | (refine ite_lift_prop ?_ ?_ <;> exact ⟨_, _, _, rfl⟩)
 
-theorem vcGen_denote_implies_evalPureTrue_canon
+theorem vcGen_denote_implies_evalPureTrue_fullOpen
     {allAdts : Adts} {allAdtsArr : Array AdtDecl}
-    {canonDefs : Defs} {canonDefsArr : Array DefEntry}
+    {allDefs : Defs} {allDefsArr : Array DefEntry}
     {defPure : Nat → Bool}
     {siteId tyVarCount : Nat}
     {rawEnv : List VcBinderEntry} {rawPathFacts : List VcPathFact}
-    {baseTy : Ty} {canonValExpr canonCondExpr : Expr}
+    {baseTy : Ty} {origValExpr origCondExpr : Expr}
     {rawActualPred : ValPredSpec}
     {τs : List Ty} {rawVs : List Expr}
     (hAdts : allAdts = allAdtsArr.toList)
-    (hCanonDefs : canonDefs = canonDefsArr.toList)
-    (hDefsPure : DefsStoreFreeOn canonDefs defPure)
+    (hDefs : allDefs = allDefsArr.toList)
+    (hDefsPure : DefsStoreFreeOn allDefs defPure)
     (hPredPure :
-      (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-        rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).isPredicateStoreFree = true)
+      (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+        rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).isPredicateStoreFree = true)
     (hValPure :
-      (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-        rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).isValStoreFree = true)
+      (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+        rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).isValStoreFree = true)
     (hDenote :
-      (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-        rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).Denote)
+      (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+        rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).Denote)
     (hτsLen : τs.length = tyVarCount)
     (hVsLen : rawVs.length = rawEnv.length)
     (hVsWf : ∀ v ∈ rawVs,
-      WfVcEnvVal allAdts canonDefs defPure
-        (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-          rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).cone v)
-    (hBinders : FullBindersHold allAdts canonDefs τs rawEnv rawVs rawEnv rawVs)
-    (hPathFacts : FullPathFactsHold allAdts canonDefs τs rawVs rawPathFacts) :
-    EvalPureTrue allAdts canonDefs (fullOpenExpr allAdts τs rawVs (.let_ baseTy canonValExpr canonCondExpr)) := by
-  let vc := buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-    rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred
+      WfVcEnvVal allAdts allDefs defPure
+        (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+          rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).cone v)
+    (hBinders : FullBindersHold allAdts allDefs τs rawEnv rawVs rawEnv rawVs)
+    (hPathFacts : FullPathFactsHold allAdts allDefs τs rawVs rawPathFacts) :
+    EvalPureTrue allAdts allDefs (fullOpenExpr allAdts τs rawVs (.let_ baseTy origValExpr origCondExpr)) := by
+  let vc := buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+    rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred
   let p := pruneDeadAnonBinders allAdts (filterEnvPureRhs defPure rawEnv) (filterPurePathFacts defPure rawPathFacts)
-    (exprStoreFreeGiven defPure canonValExpr) canonValExpr canonCondExpr rawActualPred
-  let s := collectVcConeSeeds (exprStoreFreeGiven defPure canonValExpr) baseTy p.2.2.1 p.2.2.2.1 p.1 p.2.2.2.2 p.2.1
-  obtain ⟨_, _, _, hVcEq⟩ := buildGeneratedVcItem_eq allAdts allAdtsArr canonDefsArr defPure
-    siteId tyVarCount rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred
-  have hCondPure0 : exprStoreFreeGiven defPure canonCondExpr = true := by
+    (exprStoreFreeGiven defPure origValExpr) origValExpr origCondExpr rawActualPred
+  let s := collectVcConeSeeds (exprStoreFreeGiven defPure origValExpr) baseTy p.2.2.1 p.2.2.2.1 p.1 p.2.2.2.2 p.2.1
+  obtain ⟨_, _, _, hVcEq⟩ := buildGeneratedVcItem_eq allAdts allAdtsArr allDefsArr defPure
+    siteId tyVarCount rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred
+  have hCondPure0 : exprStoreFreeGiven defPure origCondExpr = true := by
     have h := hPredPure; rw [hVcEq] at h; exact h
-  have hValPure0 : exprStoreFreeGiven defPure canonValExpr = true := by
+  have hValPure0 : exprStoreFreeGiven defPure origValExpr = true := by
     have h := hValPure; rw [hVcEq] at h; exact h
-  have hConeEq : vc.cone = collectReachableCone allAdtsArr canonDefsArr s.1 s.2.1 s.2.2.1 s.2.2.2 := by
+  have hConeEq : vc.cone = collectReachableCone allAdtsArr allDefsArr s.1 s.2.1 s.2.2.1 s.2.2.2 := by
     dsimp only [vc]; rw [hVcEq]
   have hBindersEq : vc.binders = p.1 := by dsimp only [vc]; rw [hVcEq]
   have hPathFactsEq : vc.pathFacts = p.2.1 := by dsimp only [vc]; rw [hVcEq]
@@ -453,29 +478,29 @@ theorem vcGen_denote_implies_evalPureTrue_canon
   have hBaseTyEq : vc.baseTy = baseTy := by dsimp only [vc]; rw [hVcEq]
   have hTyVarEq : vc.tyVarCount = tyVarCount := by dsimp only [vc]; rw [hVcEq]
   obtain ⟨hFiltBinders, hFiltRhsSf, _⟩ :=
-    filterEnvPureRhs_sound allAdts canonDefs defPure τs rawEnv rawVs hBinders
+    filterEnvPureRhs_sound allAdts allDefs defPure τs rawEnv rawVs hBinders
   obtain ⟨hFiltFacts, hFiltIfSf, hFiltCasesSf⟩ :=
-    filterPurePathFacts_sound allAdts canonDefs defPure τs rawVs rawPathFacts hPathFacts
+    filterPurePathFacts_sound allAdts allDefs defPure τs rawVs rawPathFacts hPathFacts
   have hVsFiltLen : rawVs.length = (filterEnvPureRhs defPure rawEnv).length := by
     rw [filterEnvPureRhs_length]; exact hVsLen
   obtain ⟨subVs, hSubLen, hSubMem, hPruneBinders, hPruneFacts,
       hPruneRhsSf, hPruneIfSf, hPruneCasesSf, hPruneValSf, hPruneCondSf, hPruneLetEq, _, _⟩ :=
-    pruneDeadAnonBinders_sound allAdts canonDefs defPure τs
+    pruneDeadAnonBinders_sound allAdts allDefs defPure τs
       (filterEnvPureRhs defPure rawEnv) (filterPurePathFacts defPure rawPathFacts)
-      (exprStoreFreeGiven defPure canonValExpr) baseTy canonValExpr canonCondExpr rawActualPred
+      (exprStoreFreeGiven defPure origValExpr) baseTy origValExpr origCondExpr rawActualPred
       hVsFiltLen hFiltBinders hFiltFacts
-  have hSubWf : ∀ v ∈ subVs, WfVcEnvVal allAdts canonDefs defPure vc.cone v :=
+  have hSubWf : ∀ v ∈ subVs, WfVcEnvVal allAdts allDefs defPure vc.cone v :=
     fun v hv => hVsWf v (hSubMem v hv)
   obtain ⟨hCone0, hSeedsRefs0⟩ :=
-    collectReachableCone_valid_closed allAdtsArr canonDefsArr s.1 s.2.1 s.2.2.1 s.2.2.2
-  rw [← hAdts, ← hCanonDefs, ← hConeEq] at hCone0 hSeedsRefs0
-  have hSeedSim : ∀ e ∈ s.2.2.2, coneSimRefs allAdts.length canonDefs.length vc.cone e = true :=
-    fun e he => coneExprRefsIn_implies_coneSimRefs allAdts.length canonDefs.length vc.cone e (hSeedsRefs0 e he)
+    collectReachableCone_valid_closed allAdtsArr allDefsArr s.1 s.2.1 s.2.2.1 s.2.2.2
+  rw [← hAdts, ← hDefs, ← hConeEq] at hCone0 hSeedsRefs0
+  have hSeedSim : ∀ e ∈ s.2.2.2, coneSimRefs allAdts.length allDefs.length vc.cone e = true :=
+    fun e he => coneExprRefsIn_implies_coneSimRefs allAdts.length allDefs.length vc.cone e (hSeedsRefs0 e he)
   obtain ⟨hCondSeed, hValSeed, hRhsSeed, hIfSeed, hCasesSeed⟩ :=
-    collectVcConeSeeds_exprs_mem (exprStoreFreeGiven defPure canonValExpr) baseTy
+    collectVcConeSeeds_exprs_mem (exprStoreFreeGiven defPure origValExpr) baseTy
       p.2.2.1 p.2.2.2.1 p.1 p.2.2.2.2 p.2.1
   have hSubSf : exprListStoreFreeParam true defPure subVs = true := wfVcEnvVal_list_storeFree hSubWf
-  have hSubRefs : coneSimRefsList allAdts.length canonDefs.length vc.cone subVs = true :=
+  have hSubRefs : coneSimRefsList allAdts.length allDefs.length vc.cone subVs = true :=
     wfVcEnvVal_list_coneSimRefs hSubWf
   have hConeBinders := fullBinders_to_coneBinders hCone0 hDefsPure τs p.1 hSubSf hSubRefs
     (fun v hv => ⟨(hSubWf v hv).store_free, (hSubWf v hv).cone_refs⟩)
@@ -504,7 +529,7 @@ theorem vcGen_denote_implies_evalPureTrue_canon
   rw [hBaseTyEq, hValExprEq, hCondExprEq] at hGoalCone
   rw [vcPureGoalExpr_eq_vcOpenExpr (coneVcAdts vc.cone) vc.cone τsCone
     (wfVcEnvVal_cone_closed hCone0 hSubWf) baseTy p.2.2.1 p.2.2.2.1] at hGoalCone
-  have hLetRef : coneSimRefs allAdts.length canonDefs.length vc.cone (.let_ baseTy p.2.2.1 p.2.2.2.1) = true := by
+  have hLetRef : coneSimRefs allAdts.length allDefs.length vc.cone (.let_ baseTy p.2.2.1 p.2.2.2.1) = true := by
     dsimp only [coneSimRefs]
     rw [Bool.and_eq_true]
     exact ⟨hSeedSim p.2.2.1 (hValSeed hValPure0), hSeedSim p.2.2.2.1 hCondSeed⟩
@@ -518,7 +543,7 @@ theorem vcGen_denote_implies_evalPureTrue_canon
   have hOpenSf := fullOpenExpr_rtStoreFree allAdts τs hSubSf hLetSf
   dsimp only [τsCone, vsCone] at hGoalCone
   rw [hOpenEq] at hGoalCone
-  have hGoalFullPruned : EvalPureTrue allAdts canonDefs
+  have hGoalFullPruned : EvalPureTrue allAdts allDefs
       (fullOpenExpr allAdts τs subVs (.let_ baseTy p.2.2.1 p.2.2.2.1)) :=
     (cone_evalPureTrue_iff hCone0 hDefsPure hOpenSf hOpenRef).mp hGoalCone
   rw [hPruneLetEq hValPure0] at hGoalFullPruned
@@ -526,170 +551,140 @@ theorem vcGen_denote_implies_evalPureTrue_canon
 
 theorem vcGen_denote_implies_evalPureTrue
     {allAdts : Adts} {allAdtsArr : Array AdtDecl}
-    {canonDefs origDefs : Defs} {canonDefsArr : Array DefEntry}
+    {allDefs : Defs} {allDefsArr : Array DefEntry}
     {defPure : Nat → Bool}
     {siteId tyVarCount : Nat}
     {rawEnv : List VcBinderEntry} {rawPathFacts : List VcPathFact}
     {baseTy : Ty}
-    {canonValExpr origValExpr canonCondExpr origCondExpr : Expr}
+    {origValExpr origCondExpr : Expr}
     {rawActualPred : ValPredSpec}
     {τs : List Ty} {rawVs : List Expr}
     (hAdts : allAdts = allAdtsArr.toList)
-    (hCanonDefs : canonDefs = canonDefsArr.toList)
-    (hDefsPure : DefsStoreFreeOn canonDefs defPure)
-    (hDefsRel : CanonDefsRel canonDefs origDefs)
-    (hValRel : CanonRel canonValExpr origValExpr)
-    (hCondRel : CanonRel canonCondExpr origCondExpr)
+    (hDefs : allDefs = allDefsArr.toList)
+    (hDefsPure : DefsStoreFreeOn allDefs defPure)
     (hPredPure :
-      (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-        rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).isPredicateStoreFree = true)
+      (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+        rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).isPredicateStoreFree = true)
     (hValPure :
-      (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-        rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).isValStoreFree = true)
+      (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+        rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).isValStoreFree = true)
     (hDenote :
-      (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-        rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).Denote)
+      (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+        rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).Denote)
     (hτsLen : τs.length = tyVarCount)
     (hτsClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ)
     (hVsLen : rawVs.length = rawEnv.length)
     (hVsWf : ∀ v ∈ rawVs,
-      WfVcEnvVal allAdts canonDefs defPure
-        (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-          rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).cone v)
-    (hBinders : FullBindersHold allAdts canonDefs τs rawEnv rawVs rawEnv rawVs)
-    (hPathFacts : FullPathFactsHold allAdts canonDefs τs rawVs rawPathFacts) :
-    EvalPureTrue allAdts origDefs
+      WfVcEnvVal allAdts allDefs defPure
+        (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+          rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).cone v)
+    (hBinders : FullBindersHold allAdts allDefs τs rawEnv rawVs rawEnv rawVs)
+    (hPathFacts : FullPathFactsHold allAdts allDefs τs rawVs rawPathFacts) :
+    EvalPureTrue allAdts allDefs
       (.let_ (substTyList τs baseTy)
         (substList allAdts rawVs (substTyListExpr τs origValExpr))
         (subst allAdts (liftN allAdts 1 (substEnv rawVs)) (substTyListExpr τs origCondExpr))) := by
-  have hCanonEval := vcGen_denote_implies_evalPureTrue_canon
-    hAdts hCanonDefs hDefsPure hPredPure hValPure hDenote hτsLen hVsLen hVsWf hBinders hPathFacts
-  obtain ⟨_, _, _, hVcEq⟩ := buildGeneratedVcItem_eq allAdts allAdtsArr canonDefsArr defPure
-    siteId tyVarCount rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred
-  have hCondPure0 : exprStoreFreeGiven defPure canonCondExpr = true := by
-    have h := hPredPure; rw [hVcEq] at h; exact h
-  have hValPure0 : exprStoreFreeGiven defPure canonValExpr = true := by
-    have h := hValPure; rw [hVcEq] at h; exact h
-  have hLetCanonSf : rtStoreFree defPure (.let_ baseTy canonValExpr canonCondExpr) = true := by
-    unfold rtStoreFree
-    dsimp only [exprStoreFreeParam]
-    rw [Bool.and_eq_true]
-    exact ⟨exprStoreFreeGiven_implies_param true defPure hValPure0,
-      exprStoreFreeGiven_implies_param true defPure hCondPure0⟩
-  have hOpenCanonSf : rtStoreFree defPure
-      (fullOpenExpr allAdts τs rawVs (.let_ baseTy canonValExpr canonCondExpr)) = true :=
-    fullOpenExpr_rtStoreFree allAdts τs (wfVcEnvVal_list_storeFree hVsWf) hLetCanonSf
-  rw [fullOpenExpr_eq_substTyListExpr allAdts hτsClosed] at hCanonEval hOpenCanonSf
-  have hRelOpen : CanonRel
-      (substList allAdts rawVs (substTyListExpr τs (.let_ baseTy canonValExpr canonCondExpr)))
-      (substList allAdts rawVs (substTyListExpr τs (.let_ baseTy origValExpr origCondExpr))) :=
-    ((CanonRel.c_let baseTy hValRel hCondRel).substTyListExpr τs).substList allAdts (canonRelList_refl rawVs)
-  exact canonRel_evalPureTrue_lift hDefsPure hDefsRel hOpenCanonSf hRelOpen hCanonEval
+  have hEval := vcGen_denote_implies_evalPureTrue_fullOpen
+    hAdts hDefs hDefsPure hPredPure hValPure hDenote hτsLen hVsLen hVsWf hBinders hPathFacts
+  rw [fullOpenExpr_eq_substTyListExpr allAdts hτsClosed] at hEval
+  exact hEval
 
 theorem vcGen_denote_cast_elide_sound
     {allAdts : Adts} {allAdtsArr : Array AdtDecl}
-    {canonDefs origDefs : Defs} {canonDefsArr : Array DefEntry}
+    {allDefs : Defs} {allDefsArr : Array DefEntry}
     {defPure : Nat → Bool}
     {siteId tyVarCount : Nat}
     {rawEnv : List VcBinderEntry} {rawPathFacts : List VcPathFact}
     {baseTy : Ty}
-    {canonValExpr origValExpr canonCondExpr origCondExpr : Expr}
+    {origValExpr origCondExpr : Expr}
     {rawActualPred : ValPredSpec}
     {τs : List Ty} {rawVs : List Expr}
-    (origErrExpr : Expr)
+    (origLbl : PString)
     (a0 : Nat)
     (hAdts : allAdts = allAdtsArr.toList)
-    (hCanonDefs : canonDefs = canonDefsArr.toList)
-    (hDefsPure : DefsStoreFreeOn canonDefs defPure)
-    (hDefsRel : CanonDefsRel canonDefs origDefs)
-    (hValRel : CanonRel canonValExpr origValExpr)
-    (hCondRel : CanonRel canonCondExpr origCondExpr)
+    (hDefs : allDefs = allDefsArr.toList)
+    (hDefsPure : DefsStoreFreeOn allDefs defPure)
     (hPredPure :
-      (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-        rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).isPredicateStoreFree = true)
+      (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+        rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).isPredicateStoreFree = true)
     (hValPure :
-      (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-        rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).isValStoreFree = true)
+      (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+        rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).isValStoreFree = true)
     (hDenote :
-      (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-        rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).Denote)
+      (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+        rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).Denote)
     (hτsLen : τs.length = tyVarCount)
     (hτsClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ)
     (hVsLen : rawVs.length = rawEnv.length)
     (hVsWf : ∀ v ∈ rawVs,
-      WfVcEnvVal allAdts canonDefs defPure
-        (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-          rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).cone v)
-    (hBinders : FullBindersHold allAdts canonDefs τs rawEnv rawVs rawEnv rawVs)
-    (hPathFacts : FullPathFactsHold allAdts canonDefs τs rawVs rawPathFacts) :
+      WfVcEnvVal allAdts allDefs defPure
+        (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+          rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).cone v)
+    (hBinders : FullBindersHold allAdts allDefs τs rawEnv rawVs rawEnv rawVs)
+    (hPathFacts : FullPathFactsHold allAdts allDefs τs rawVs rawPathFacts) :
     ∃ (v : Expr) (fuelElided fuelCast : Nat),
       isVal v = true ∧
       (∀ σ : Store,
-        evalSteps fuelElided allAdts origDefs σ a0
+        evalSteps fuelElided allAdts allDefs σ a0
           (substList allAdts rawVs (substTyListExpr τs origValExpr)) = .val σ v) ∧
       (∀ σ : Store,
-        evalSteps fuelCast allAdts origDefs σ a0
+        evalSteps fuelCast allAdts allDefs σ a0
           (substList allAdts rawVs
-            (substTyListExpr τs (.let_ baseTy origValExpr (.if_ origCondExpr (.bvar 0) origErrExpr)))) = .val σ v) := by
+            (substTyListExpr τs (.refineCast baseTy origLbl origValExpr origCondExpr))) = .val σ v) := by
   have hEval := vcGen_denote_implies_evalPureTrue
-    hAdts hCanonDefs hDefsPure hDefsRel hValRel hCondRel
-    hPredPure hValPure hDenote hτsLen hτsClosed hVsLen hVsWf hBinders hPathFacts
-  exact cast_elide_evalSteps_sound
-    (subst allAdts (liftN allAdts 1 (substEnv rawVs)) (substTyListExpr τs origErrExpr))
-    hEval a0
+    hAdts hDefs hDefsPure hPredPure hValPure hDenote hτsLen hτsClosed hVsLen hVsWf hBinders hPathFacts
+  exact cast_elide_evalSteps_sound origLbl hEval a0
 
 theorem vcGen_denote_implies_cond_evalPureTrue
     {allAdts : Adts} {allAdtsArr : Array AdtDecl}
-    {canonDefs origDefs : Defs} {canonDefsArr : Array DefEntry}
+    {allDefs : Defs} {allDefsArr : Array DefEntry}
     {defPure : Nat → Bool}
     {siteId tyVarCount : Nat}
     {rawEnv : List VcBinderEntry} {rawPathFacts : List VcPathFact}
     {baseTy : Ty}
-    {canonValExpr canonCondExpr origCondExpr : Expr}
+    {origValExpr origCondExpr : Expr}
     {rawActualPred : ValPredSpec}
     {τs : List Ty} {rawVs : List Expr} {w : Expr}
     (hAdts : allAdts = allAdtsArr.toList)
-    (hCanonDefs : canonDefs = canonDefsArr.toList)
-    (hDefsPure : DefsStoreFreeOn canonDefs defPure)
-    (hDefsRel : CanonDefsRel canonDefs origDefs)
-    (hCondRel : CanonRel canonCondExpr origCondExpr)
+    (hDefs : allDefs = allDefsArr.toList)
+    (hDefsPure : DefsStoreFreeOn allDefs defPure)
     (hPredPure :
-      (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-        rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).isPredicateStoreFree = true)
+      (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+        rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).isPredicateStoreFree = true)
     (hValImpure :
-      (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-        rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).isValStoreFree = false)
+      (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+        rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).isValStoreFree = false)
     (hDenote :
-      (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-        rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).Denote)
+      (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+        rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).Denote)
     (hτsLen : τs.length = tyVarCount)
     (hτsClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ)
     (hVsLen : rawVs.length = rawEnv.length)
     (hVsWf : ∀ v ∈ rawVs,
-      WfVcEnvVal allAdts canonDefs defPure
-        (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-          rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).cone v)
-    (hBinders : FullBindersHold allAdts canonDefs τs rawEnv rawVs rawEnv rawVs)
-    (hPathFacts : FullPathFactsHold allAdts canonDefs τs rawVs rawPathFacts)
-    (hwWf : WfVcEnvVal allAdts canonDefs defPure
-      (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-        rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).cone w)
-    (hwPred : FullValPredHolds allAdts canonDefs τs rawEnv rawVs rawActualPred w) :
-    EvalPureTrue allAdts origDefs
+      WfVcEnvVal allAdts allDefs defPure
+        (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+          rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).cone v)
+    (hBinders : FullBindersHold allAdts allDefs τs rawEnv rawVs rawEnv rawVs)
+    (hPathFacts : FullPathFactsHold allAdts allDefs τs rawVs rawPathFacts)
+    (hwWf : WfVcEnvVal allAdts allDefs defPure
+      (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+        rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).cone w)
+    (hwPred : FullValPredHolds allAdts allDefs τs rawEnv rawVs rawActualPred w) :
+    EvalPureTrue allAdts allDefs
       (substList allAdts [w]
         (subst allAdts (liftN allAdts 1 (substEnv rawVs)) (substTyListExpr τs origCondExpr))) := by
-  let vc := buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-    rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred
+  let vc := buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+    rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred
   let p := pruneDeadAnonBinders allAdts (filterEnvPureRhs defPure rawEnv) (filterPurePathFacts defPure rawPathFacts)
-    (exprStoreFreeGiven defPure canonValExpr) canonValExpr canonCondExpr rawActualPred
-  let s := collectVcConeSeeds (exprStoreFreeGiven defPure canonValExpr) baseTy p.2.2.1 p.2.2.2.1 p.1 p.2.2.2.2 p.2.1
-  obtain ⟨_, _, _, hVcEq⟩ := buildGeneratedVcItem_eq allAdts allAdtsArr canonDefsArr defPure
-    siteId tyVarCount rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred
-  have hCondPure0 : exprStoreFreeGiven defPure canonCondExpr = true := by
+    (exprStoreFreeGiven defPure origValExpr) origValExpr origCondExpr rawActualPred
+  let s := collectVcConeSeeds (exprStoreFreeGiven defPure origValExpr) baseTy p.2.2.1 p.2.2.2.1 p.1 p.2.2.2.2 p.2.1
+  obtain ⟨_, _, _, hVcEq⟩ := buildGeneratedVcItem_eq allAdts allAdtsArr allDefsArr defPure
+    siteId tyVarCount rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred
+  have hCondPure0 : exprStoreFreeGiven defPure origCondExpr = true := by
     have h := hPredPure; rw [hVcEq] at h; exact h
-  have hValFalse0 : exprStoreFreeGiven defPure canonValExpr = false := by
+  have hValFalse0 : exprStoreFreeGiven defPure origValExpr = false := by
     have h := hValImpure; rw [hVcEq] at h; exact h
-  have hConeEq : vc.cone = collectReachableCone allAdtsArr canonDefsArr s.1 s.2.1 s.2.2.1 s.2.2.2 := by
+  have hConeEq : vc.cone = collectReachableCone allAdtsArr allDefsArr s.1 s.2.1 s.2.2.1 s.2.2.2 := by
     dsimp only [vc]; rw [hVcEq]
   have hBindersEq : vc.binders = p.1 := by dsimp only [vc]; rw [hVcEq]
   have hPathFactsEq : vc.pathFacts = p.2.1 := by dsimp only [vc]; rw [hVcEq]
@@ -697,29 +692,29 @@ theorem vcGen_denote_implies_cond_evalPureTrue
   have hActualPredEq : vc.actualPred = p.2.2.2.2 := by dsimp only [vc]; rw [hVcEq]
   have hTyVarEq : vc.tyVarCount = tyVarCount := by dsimp only [vc]; rw [hVcEq]
   obtain ⟨hFiltBinders, hFiltRhsSf, hFiltPredTransfer⟩ :=
-    filterEnvPureRhs_sound allAdts canonDefs defPure τs rawEnv rawVs hBinders
+    filterEnvPureRhs_sound allAdts allDefs defPure τs rawEnv rawVs hBinders
   obtain ⟨hFiltFacts, hFiltIfSf, hFiltCasesSf⟩ :=
-    filterPurePathFacts_sound allAdts canonDefs defPure τs rawVs rawPathFacts hPathFacts
+    filterPurePathFacts_sound allAdts allDefs defPure τs rawVs rawPathFacts hPathFacts
   have hVsFiltLen : rawVs.length = (filterEnvPureRhs defPure rawEnv).length := by
     rw [filterEnvPureRhs_length]; exact hVsLen
   obtain ⟨subVs, hSubLen, hSubMem, hPruneBinders, hPruneFacts,
       hPruneRhsSf, hPruneIfSf, hPruneCasesSf, _, hPruneCondSf, _, hPrunePredTransfer, hPruneConsEq⟩ :=
-    pruneDeadAnonBinders_sound allAdts canonDefs defPure τs
+    pruneDeadAnonBinders_sound allAdts allDefs defPure τs
       (filterEnvPureRhs defPure rawEnv) (filterPurePathFacts defPure rawPathFacts)
-      (exprStoreFreeGiven defPure canonValExpr) baseTy canonValExpr canonCondExpr rawActualPred
+      (exprStoreFreeGiven defPure origValExpr) baseTy origValExpr origCondExpr rawActualPred
       hVsFiltLen hFiltBinders hFiltFacts
-  have hSubWf : ∀ v ∈ subVs, WfVcEnvVal allAdts canonDefs defPure vc.cone v :=
+  have hSubWf : ∀ v ∈ subVs, WfVcEnvVal allAdts allDefs defPure vc.cone v :=
     fun v hv => hVsWf v (hSubMem v hv)
   obtain ⟨hCone0, hSeedsRefs0⟩ :=
-    collectReachableCone_valid_closed allAdtsArr canonDefsArr s.1 s.2.1 s.2.2.1 s.2.2.2
-  rw [← hAdts, ← hCanonDefs, ← hConeEq] at hCone0 hSeedsRefs0
-  have hSeedSim : ∀ e ∈ s.2.2.2, coneSimRefs allAdts.length canonDefs.length vc.cone e = true :=
-    fun e he => coneExprRefsIn_implies_coneSimRefs allAdts.length canonDefs.length vc.cone e (hSeedsRefs0 e he)
+    collectReachableCone_valid_closed allAdtsArr allDefsArr s.1 s.2.1 s.2.2.1 s.2.2.2
+  rw [← hAdts, ← hDefs, ← hConeEq] at hCone0 hSeedsRefs0
+  have hSeedSim : ∀ e ∈ s.2.2.2, coneSimRefs allAdts.length allDefs.length vc.cone e = true :=
+    fun e he => coneExprRefsIn_implies_coneSimRefs allAdts.length allDefs.length vc.cone e (hSeedsRefs0 e he)
   obtain ⟨hCondSeed, _, hRhsSeed, hIfSeed, hCasesSeed⟩ :=
-    collectVcConeSeeds_exprs_mem (exprStoreFreeGiven defPure canonValExpr) baseTy
+    collectVcConeSeeds_exprs_mem (exprStoreFreeGiven defPure origValExpr) baseTy
       p.2.2.1 p.2.2.2.1 p.1 p.2.2.2.2 p.2.1
   have hSubSf : exprListStoreFreeParam true defPure subVs = true := wfVcEnvVal_list_storeFree hSubWf
-  have hSubRefs : coneSimRefsList allAdts.length canonDefs.length vc.cone subVs = true :=
+  have hSubRefs : coneSimRefsList allAdts.length allDefs.length vc.cone subVs = true :=
     wfVcEnvVal_list_coneSimRefs hSubWf
   have hConeBinders := fullBinders_to_coneBinders hCone0 hDefsPure τs p.1 hSubSf hSubRefs
     (fun v hv => ⟨(hSubWf v hv).store_free, (hSubWf v hv).cone_refs⟩)
@@ -746,12 +741,12 @@ theorem vcGen_denote_implies_cond_evalPureTrue
   simp only [Bool.false_eq_true, ↓reduceIte] at hDenoteAt
   have hForallTarget := hDenoteAt hConeBinders hConeFacts
   rw [hActualPredEq, hCondExprEq] at hForallTarget
-  have hPruneW : FullValPredHolds allAdts canonDefs τs p.1 subVs p.2.2.2.2 w :=
+  have hPruneW : FullValPredHolds allAdts allDefs τs p.1 subVs p.2.2.2.2 w :=
     hPrunePredTransfer hValFalse0 w (hFiltPredTransfer rawActualPred w hwPred)
   have hConeW := fullValPred_to_coneValPred hCone0 hDefsPure τs p.1 hSubSf hSubRefs
     p.2.2.2.2 hwWf.store_free hwWf.cone_refs hPruneW
   have hCondCone := hForallTarget (remapConeExpr vc.cone w) hConeW
-  have hwSubRefs : coneSimRefsList allAdts.length canonDefs.length vc.cone (w :: subVs) = true := by
+  have hwSubRefs : coneSimRefsList allAdts.length allDefs.length vc.cone (w :: subVs) = true := by
     dsimp only [coneSimRefsList]
     rw [Bool.and_eq_true]
     exact ⟨hwWf.cone_refs, hSubRefs⟩
@@ -760,231 +755,90 @@ theorem vcGen_denote_implies_cond_evalPureTrue
     rw [Bool.and_eq_true]
     exact ⟨hwWf.store_free, hSubSf⟩
   have ⟨hOpenEq, hOpenRef⟩ := vcOpenExpr_eq_remap_fullOpenExpr hCone0 τs hwSubRefs (hSeedSim p.2.2.2.1 hCondSeed)
-  have hCondPureParam : rtStoreFree defPure canonCondExpr = true :=
+  have hCondPureParam : rtStoreFree defPure origCondExpr = true :=
     exprStoreFreeGiven_implies_param true defPure hCondPure0
   have hOpenSf := fullOpenExpr_rtStoreFree allAdts τs hwSubSf (hPruneCondSf hCondPureParam)
   have hConsMap : remapConeExpr vc.cone w :: vsCone = (w :: subVs).map (remapConeExpr vc.cone) := rfl
   rw [hConsMap] at hCondCone
   dsimp only [τsCone] at hCondCone
   rw [hOpenEq] at hCondCone
-  have hCondFullPruned : EvalPureTrue allAdts canonDefs (fullOpenExpr allAdts τs (w :: subVs) p.2.2.2.1) :=
+  have hCondFullPruned : EvalPureTrue allAdts allDefs (fullOpenExpr allAdts τs (w :: subVs) p.2.2.2.1) :=
     (cone_evalPureTrue_iff hCone0 hDefsPure hOpenSf hOpenRef).mp hCondCone
   rw [hPruneConsEq w] at hCondFullPruned
-  have hwRawSf : exprListStoreFreeParam true defPure (w :: rawVs) = true := by
-    dsimp only [exprListStoreFreeParam]
-    rw [Bool.and_eq_true]
-    exact ⟨hwWf.store_free, wfVcEnvVal_list_storeFree hVsWf⟩
-  have hOpenCanonSf : rtStoreFree defPure (fullOpenExpr allAdts τs (w :: rawVs) canonCondExpr) = true :=
-    fullOpenExpr_rtStoreFree allAdts τs hwRawSf hCondPureParam
-  rw [fullOpenExpr_eq_substTyListExpr allAdts hτsClosed] at hCondFullPruned hOpenCanonSf
-  have hRelCond : CanonRel
-      (substList allAdts (w :: rawVs) (substTyListExpr τs canonCondExpr))
-      (substList allAdts (w :: rawVs) (substTyListExpr τs origCondExpr)) :=
-    (hCondRel.substTyListExpr τs).substList allAdts (canonRelList_refl (w :: rawVs))
-  have hCondOrig := canonRel_evalPureTrue_lift hDefsPure hDefsRel hOpenCanonSf hRelCond hCondFullPruned
+  rw [fullOpenExpr_eq_substTyListExpr allAdts hτsClosed] at hCondFullPruned
   rw [← substList_singleton_liftN_substEnv allAdts hwWf.ty_closed
-    (fun u hu => (hVsWf u hu).ty_closed) (substTyListExpr τs origCondExpr)] at hCondOrig
-  exact hCondOrig
+    (fun u hu => (hVsWf u hu).ty_closed) (substTyListExpr τs origCondExpr)] at hCondFullPruned
+  exact hCondFullPruned
 
 theorem vcGen_denote_impure_cast_elide_sound
     {allAdts : Adts} {allAdtsArr : Array AdtDecl}
-    {canonDefs origDefs : Defs} {canonDefsArr : Array DefEntry}
+    {allDefs : Defs} {allDefsArr : Array DefEntry}
     {defPure : Nat → Bool}
     {siteId tyVarCount : Nat}
     {rawEnv : List VcBinderEntry} {rawPathFacts : List VcPathFact}
     {baseTy : Ty}
-    {canonValExpr origValExpr canonCondExpr origCondExpr : Expr}
+    {origValExpr origCondExpr : Expr}
     {rawActualPred : ValPredSpec}
     {τs : List Ty} {rawVs : List Expr}
-    (origErrExpr : Expr)
+    (origLbl : PString)
     {σ σ' : Store} {a0 a1 : Nat} {v : Expr}
     (hAdts : allAdts = allAdtsArr.toList)
-    (hCanonDefs : canonDefs = canonDefsArr.toList)
-    (hDefsPure : DefsStoreFreeOn canonDefs defPure)
-    (hDefsRel : CanonDefsRel canonDefs origDefs)
-    (hCondRel : CanonRel canonCondExpr origCondExpr)
+    (hDefs : allDefs = allDefsArr.toList)
+    (hDefsPure : DefsStoreFreeOn allDefs defPure)
     (hPredPure :
-      (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-        rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).isPredicateStoreFree = true)
+      (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+        rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).isPredicateStoreFree = true)
     (hValImpure :
-      (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-        rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).isValStoreFree = false)
+      (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+        rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).isValStoreFree = false)
     (hDenote :
-      (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-        rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).Denote)
+      (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+        rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).Denote)
     (hτsLen : τs.length = tyVarCount)
     (hτsClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ)
     (hVsLen : rawVs.length = rawEnv.length)
     (hVsWf : ∀ u ∈ rawVs,
-      WfVcEnvVal allAdts canonDefs defPure
-        (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-          rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).cone u)
-    (hBinders : FullBindersHold allAdts canonDefs τs rawEnv rawVs rawEnv rawVs)
-    (hPathFacts : FullPathFactsHold allAdts canonDefs τs rawVs rawPathFacts)
-    (hValEval : StepFnStar allAdts origDefs σ a0
+      WfVcEnvVal allAdts allDefs defPure
+        (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+          rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).cone u)
+    (hBinders : FullBindersHold allAdts allDefs τs rawEnv rawVs rawEnv rawVs)
+    (hPathFacts : FullPathFactsHold allAdts allDefs τs rawVs rawPathFacts)
+    (hValEval : StepFnStar allAdts allDefs σ a0
       (substList allAdts rawVs (substTyListExpr τs origValExpr)) σ' a1 v)
-    (hvWf : WfVcEnvVal allAdts canonDefs defPure
-      (buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-        rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred).cone v)
-    (hvPred : FullValPredHolds allAdts canonDefs τs rawEnv rawVs rawActualPred v) :
+    (hvWf : WfVcEnvVal allAdts allDefs defPure
+      (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+        rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).cone v)
+    (hvPred : FullValPredHolds allAdts allDefs τs rawEnv rawVs rawActualPred v) :
     ∃ fuelElided fuelCast : Nat,
-      evalSteps fuelElided allAdts origDefs σ a0
+      evalSteps fuelElided allAdts allDefs σ a0
         (substList allAdts rawVs (substTyListExpr τs origValExpr)) = .val σ' v ∧
-      evalSteps fuelCast allAdts origDefs σ a0
+      evalSteps fuelCast allAdts allDefs σ a0
         (substList allAdts rawVs
-          (substTyListExpr τs (.let_ baseTy origValExpr (.if_ origCondExpr (.bvar 0) origErrExpr)))) = .val σ' v := by
-  let vc := buildGeneratedVcItem allAdts allAdtsArr canonDefsArr defPure siteId tyVarCount
-    rawEnv rawPathFacts baseTy canonValExpr canonCondExpr rawActualPred
+          (substTyListExpr τs (.refineCast baseTy origLbl origValExpr origCondExpr))) = .val σ' v := by
+  let vc := buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId tyVarCount
+    rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred
   let P : Expr → Prop := fun w =>
-    WfVcEnvVal allAdts canonDefs defPure vc.cone w ∧
-    FullValPredHolds allAdts canonDefs τs rawEnv rawVs rawActualPred w
+    WfVcEnvVal allAdts allDefs defPure vc.cone w ∧
+    FullValPredHolds allAdts allDefs τs rawEnv rawVs rawActualPred w
   exact impure_cast_elide_evalSteps_sound
     (P := P)
     (ty := substTyList τs baseTy)
+    origLbl
     (val := substList allAdts rawVs (substTyListExpr τs origValExpr))
     (cond := subst allAdts (liftN allAdts 1 (substEnv rawVs)) (substTyListExpr τs origCondExpr))
-    (subst allAdts (liftN allAdts 1 (substEnv rawVs)) (substTyListExpr τs origErrExpr))
     hValEval
     hvWf.is_val
     ⟨hvWf, hvPred⟩
     (fun _ ⟨hwWf, hwPred⟩ => vcGen_denote_implies_cond_evalPureTrue
-      hAdts hCanonDefs hDefsPure hDefsRel hCondRel hPredPure hValImpure hDenote
+      hAdts hDefs hDefsPure hPredPure hValImpure hDenote
       hτsLen hτsClosed hVsLen hVsWf hBinders hPathFacts hwWf hwPred)
-
-theorem vcGen_module_cast_elide_sound
-    {allAdts : Adts} {origDefs : Defs}
-    {siteId tyVarCount : Nat}
-    {rawEnv : List VcBinderEntry} {rawPathFacts : List VcPathFact}
-    {baseTy : Ty}
-    {valCastPaths condCastPaths : List AstPath}
-    {origValExpr origCondExpr : Expr}
-    {rawActualPred : ValPredSpec}
-    {canonDefs : Defs}
-    {τs : List Ty} {rawVs : List Expr}
-    (origErrExpr : Expr)
-    (a0 : Nat)
-    (hDefsRel : CanonDefsRel canonDefs origDefs)
-    (hPredPure :
-      (buildGeneratedVcItem allAdts allAdts.toArray canonDefs.toArray (storeFreeDefPred canonDefs)
-        siteId tyVarCount rawEnv rawPathFacts baseTy
-        (canonicalizeSubExprWithCastPaths valCastPaths origValExpr)
-        (canonicalizeSubExprWithCastPaths condCastPaths origCondExpr)
-        rawActualPred).isPredicateStoreFree = true)
-    (hValPure :
-      (buildGeneratedVcItem allAdts allAdts.toArray canonDefs.toArray (storeFreeDefPred canonDefs)
-        siteId tyVarCount rawEnv rawPathFacts baseTy
-        (canonicalizeSubExprWithCastPaths valCastPaths origValExpr)
-        (canonicalizeSubExprWithCastPaths condCastPaths origCondExpr)
-        rawActualPred).isValStoreFree = true)
-    (hDenote :
-      (buildGeneratedVcItem allAdts allAdts.toArray canonDefs.toArray (storeFreeDefPred canonDefs)
-        siteId tyVarCount rawEnv rawPathFacts baseTy
-        (canonicalizeSubExprWithCastPaths valCastPaths origValExpr)
-        (canonicalizeSubExprWithCastPaths condCastPaths origCondExpr)
-        rawActualPred).Denote)
-    (hτsLen : τs.length = tyVarCount)
-    (hτsClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ)
-    (hVsLen : rawVs.length = rawEnv.length)
-    (hVsWf : ∀ v ∈ rawVs,
-      WfVcEnvVal allAdts canonDefs (storeFreeDefPred canonDefs)
-        (buildGeneratedVcItem allAdts allAdts.toArray canonDefs.toArray (storeFreeDefPred canonDefs)
-          siteId tyVarCount rawEnv rawPathFacts baseTy
-          (canonicalizeSubExprWithCastPaths valCastPaths origValExpr)
-          (canonicalizeSubExprWithCastPaths condCastPaths origCondExpr)
-          rawActualPred).cone v)
-    (hBinders : FullBindersHold allAdts canonDefs τs rawEnv rawVs rawEnv rawVs)
-    (hPathFacts : FullPathFactsHold allAdts canonDefs τs rawVs rawPathFacts) :
-    ∃ (v : Expr) (fuelElided fuelCast : Nat),
-      isVal v = true ∧
-      (∀ σ : Store,
-        evalSteps fuelElided allAdts origDefs σ a0
-          (substList allAdts rawVs (substTyListExpr τs origValExpr)) = .val σ v) ∧
-      (∀ σ : Store,
-        evalSteps fuelCast allAdts origDefs σ a0
-          (substList allAdts rawVs
-            (substTyListExpr τs (.let_ baseTy origValExpr (.if_ origCondExpr (.bvar 0) origErrExpr)))) = .val σ v) :=
-  vcGen_denote_cast_elide_sound origErrExpr a0
-    (by simp)
-    (by simp)
-    (storeFreeDefPred_sound canonDefs)
-    hDefsRel
-    (canonicalizeSubExprWithCastPaths_canonRel valCastPaths origValExpr)
-    (canonicalizeSubExprWithCastPaths_canonRel condCastPaths origCondExpr)
-    hPredPure hValPure hDenote hτsLen hτsClosed hVsLen hVsWf hBinders hPathFacts
-
-theorem vcGen_module_impure_cast_elide_sound
-    {allAdts : Adts} {origDefs : Defs}
-    {siteId tyVarCount : Nat}
-    {rawEnv : List VcBinderEntry} {rawPathFacts : List VcPathFact}
-    {baseTy : Ty}
-    {valCastPaths condCastPaths : List AstPath}
-    {origValExpr origCondExpr : Expr}
-    {rawActualPred : ValPredSpec}
-    {canonDefs : Defs}
-    {τs : List Ty} {rawVs : List Expr}
-    (origErrExpr : Expr)
-    {σ σ' : Store} {a0 a1 : Nat} {v : Expr}
-    (hDefsRel : CanonDefsRel canonDefs origDefs)
-    (hPredPure :
-      (buildGeneratedVcItem allAdts allAdts.toArray canonDefs.toArray (storeFreeDefPred canonDefs)
-        siteId tyVarCount rawEnv rawPathFacts baseTy
-        (canonicalizeSubExprWithCastPaths valCastPaths origValExpr)
-        (canonicalizeSubExprWithCastPaths condCastPaths origCondExpr)
-        rawActualPred).isPredicateStoreFree = true)
-    (hValImpure :
-      (buildGeneratedVcItem allAdts allAdts.toArray canonDefs.toArray (storeFreeDefPred canonDefs)
-        siteId tyVarCount rawEnv rawPathFacts baseTy
-        (canonicalizeSubExprWithCastPaths valCastPaths origValExpr)
-        (canonicalizeSubExprWithCastPaths condCastPaths origCondExpr)
-        rawActualPred).isValStoreFree = false)
-    (hDenote :
-      (buildGeneratedVcItem allAdts allAdts.toArray canonDefs.toArray (storeFreeDefPred canonDefs)
-        siteId tyVarCount rawEnv rawPathFacts baseTy
-        (canonicalizeSubExprWithCastPaths valCastPaths origValExpr)
-        (canonicalizeSubExprWithCastPaths condCastPaths origCondExpr)
-        rawActualPred).Denote)
-    (hτsLen : τs.length = tyVarCount)
-    (hτsClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ)
-    (hVsLen : rawVs.length = rawEnv.length)
-    (hVsWf : ∀ u ∈ rawVs,
-      WfVcEnvVal allAdts canonDefs (storeFreeDefPred canonDefs)
-        (buildGeneratedVcItem allAdts allAdts.toArray canonDefs.toArray (storeFreeDefPred canonDefs)
-          siteId tyVarCount rawEnv rawPathFacts baseTy
-          (canonicalizeSubExprWithCastPaths valCastPaths origValExpr)
-          (canonicalizeSubExprWithCastPaths condCastPaths origCondExpr)
-          rawActualPred).cone u)
-    (hBinders : FullBindersHold allAdts canonDefs τs rawEnv rawVs rawEnv rawVs)
-    (hPathFacts : FullPathFactsHold allAdts canonDefs τs rawVs rawPathFacts)
-    (hValEval : StepFnStar allAdts origDefs σ a0
-      (substList allAdts rawVs (substTyListExpr τs origValExpr)) σ' a1 v)
-    (hvWf : WfVcEnvVal allAdts canonDefs (storeFreeDefPred canonDefs)
-      (buildGeneratedVcItem allAdts allAdts.toArray canonDefs.toArray (storeFreeDefPred canonDefs)
-        siteId tyVarCount rawEnv rawPathFacts baseTy
-        (canonicalizeSubExprWithCastPaths valCastPaths origValExpr)
-        (canonicalizeSubExprWithCastPaths condCastPaths origCondExpr)
-        rawActualPred).cone v)
-    (hvPred : FullValPredHolds allAdts canonDefs τs rawEnv rawVs rawActualPred v) :
-    ∃ fuelElided fuelCast : Nat,
-      evalSteps fuelElided allAdts origDefs σ a0
-        (substList allAdts rawVs (substTyListExpr τs origValExpr)) = .val σ' v ∧
-      evalSteps fuelCast allAdts origDefs σ a0
-        (substList allAdts rawVs
-          (substTyListExpr τs (.let_ baseTy origValExpr (.if_ origCondExpr (.bvar 0) origErrExpr)))) = .val σ' v :=
-  vcGen_denote_impure_cast_elide_sound origErrExpr
-    (by simp)
-    (by simp)
-    (storeFreeDefPred_sound canonDefs)
-    hDefsRel
-    (canonicalizeSubExprWithCastPaths_canonRel condCastPaths origCondExpr)
-    hPredPure hValImpure hDenote hτsLen hτsClosed hVsLen hVsWf hBinders hPathFacts
-    hValEval hvWf hvPred
 
 def directChildren : Expr → List Expr
   | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => []
   | .lam _ body => [body]
   | .methVal _ fnBody => [fnBody]
   | .tyLam body => [body]
-  | .let_ _ val body => [val, body]
+  | .let_ _ val body | .refineCast _ _ val body => [val, body]
   | .if_ c t eb => [c, t, eb]
   | .cases_ _ _ _ scrut branches elseBr =>
     scrut :: (branches.map Prod.snd ++ match elseBr with | some eb => [eb] | none => [])
@@ -997,7 +851,7 @@ def directChildren : Expr → List Expr
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b => [a, b]
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => [a, b]
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c | .rawArraySet a b c =>
     [a, b, c]
   | .tuple _ es | .rawArrayLit _ es | .adtCtor _ _ _ _ es | .primApp _ es | .eqStep _ _ _ es => es
@@ -1017,18 +871,6 @@ def InLeafModule (u : ModuleUnit) (target : Expr) : Prop :=
   (∃ fds, TopDecl.funGroup fds ∈ u.decls ∧ ∃ fd ∈ fds, IsSubExprOf target fd.body) ∨
   (∃ ty init, TopDecl.valDecl ty init ∈ u.decls ∧ IsSubExprOf target init) ∨
   (∃ mainExpr mainTy, u.main = some (mainExpr, mainTy) ∧ IsSubExprOf target mainExpr)
-
-private theorem asCastLetExpr?_eq_some {e : Expr} {t : Ty} {v c err : Expr}
-    (h : asCastLetExpr? e = some (t, v, c, err)) :
-    e = .let_ t v (.if_ c (.bvar 0) err) := by
-  cases e <;> try cases h
-  case let_ bt ve body =>
-    cases body <;> try cases h
-    case if_ ce tb eb =>
-      cases tb <;> try cases h
-      case bvar idx =>
-        cases idx <;> cases h
-        rfl
 
 private theorem foldl_inv {α β : Type} (P : β → Prop) (f : β → α → β) :
     ∀ (xs : List α) (init : β),
@@ -1076,33 +918,29 @@ private theorem mem_foldr_append {α : Type} :
   | _ :: _, _, _, .tail _ hxs, hx => List.mem_append_right _ (mem_foldr_append hxs hx)
 
 private def VcItemOriginIn
-    (Δ : Adts) (allAdts : Array AdtDecl) (canonDefs : Array DefEntry) (defPure : Nat → Bool)
+    (Δ : Adts) (allAdts : Array AdtDecl) (allDefs : Array DefEntry) (defPure : Nat → Bool)
     (inRoot : Expr → Prop) (vc : GeneratedVcItem) : Prop :=
   ∃ (siteId tyDepth : Nat)
     (rawEnv : List VcBinderEntry)
     (rawPathFacts : List VcPathFact)
     (baseTy : Ty)
-    (valCastPaths condCastPaths : List AstPath)
-    (origValExpr origCondExpr origErrExpr : Expr)
+    (origLbl : PString)
+    (origValExpr origCondExpr : Expr)
     (rawActualPred : ValPredSpec),
-    inRoot (.let_ baseTy origValExpr (.if_ origCondExpr (.bvar 0) origErrExpr)) ∧
-    vc = buildGeneratedVcItem Δ allAdts canonDefs defPure
-      siteId tyDepth rawEnv rawPathFacts baseTy
-      (canonicalizeSubExprWithCastPaths valCastPaths origValExpr)
-      (canonicalizeSubExprWithCastPaths condCastPaths origCondExpr)
-      rawActualPred
+    inRoot (.refineCast baseTy origLbl origValExpr origCondExpr) ∧
+    vc = buildGeneratedVcItem Δ allAdts allDefs defPure
+      siteId tyDepth rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred
 
 private def VcListOriginIn
-    (Δ : Adts) (allAdts : Array AdtDecl) (canonDefs : Array DefEntry) (defPure : Nat → Bool)
+    (Δ : Adts) (allAdts : Array AdtDecl) (allDefs : Array DefEntry) (defPure : Nat → Bool)
     (inRoot : Expr → Prop) (items : List (GeneratedVcItem × AstPath)) : Prop :=
-  ∀ item ∈ items, VcItemOriginIn Δ allAdts canonDefs defPure inRoot item.1
+  ∀ item ∈ items, VcItemOriginIn Δ allAdts allDefs defPure inRoot item.1
 
 private theorem collectVcsInExprFuel_origin
-    (Δ : Adts) (allAdts : Array AdtDecl) (canonDefs : Array DefEntry) (defPure : Nat → Bool)
+    (Δ : Adts) (allAdts : Array AdtDecl) (allDefs : Array DefEntry) (defPure : Nat → Bool)
     (inRoot : Expr → Prop) :
     ∀ (fuel : Nat)
       (subHints : List PathHint)
-      (subCastPaths : List AstPath)
       (tyDepth : Nat)
       (env : List VcBinderEntry)
       (pathFacts : List VcPathFact)
@@ -1110,170 +948,155 @@ private theorem collectVcsInExprFuel_origin
       (acc : List (GeneratedVcItem × AstPath))
       (curAbsPath : AstPath),
       (∀ t, IsSubExprOf t e → inRoot t) →
-      VcListOriginIn Δ allAdts canonDefs defPure inRoot acc →
-      VcListOriginIn Δ allAdts canonDefs defPure inRoot
-        (collectVcsInExprFuel fuel Δ allAdts canonDefs defPure
-          subHints subCastPaths tyDepth env pathFacts e acc curAbsPath)
-  | 0, _, _, _, _, _, _, _, _, _, hacc => hacc
-  | fuel + 1, subHints, subCastPaths, tyDepth, env, pathFacts, e, acc, curAbsPath, hin, hacc => by
-    let P := VcListOriginIn Δ allAdts canonDefs defPure inRoot
+      VcListOriginIn Δ allAdts allDefs defPure inRoot acc →
+      VcListOriginIn Δ allAdts allDefs defPure inRoot
+        (collectVcsInExprFuel fuel Δ allAdts allDefs defPure
+          subHints tyDepth env pathFacts e acc curAbsPath)
+  | 0, _, _, _, _, _, _, _, _, hacc => hacc
+  | fuel + 1, subHints, tyDepth, env, pathFacts, e, acc, curAbsPath, hin, hacc => by
+    let P := VcListOriginIn Δ allAdts allDefs defPure inRoot
     unfold collectVcsInExprFuel
     refine ite_inv P (!hasAnyCastHint subHints) hacc ?_
     dsimp only
     have hChild :
-        ∀ (sh : List PathHint) (scp : List AstPath) (tD : Nat)
+        ∀ (sh : List PathHint) (tD : Nat)
           (ev : List VcBinderEntry) (pfs : List VcPathFact) (ce : Expr)
           (st : List (GeneratedVcItem × AstPath)) (cap : AstPath),
           ce ∈ directChildren e →
           P st →
-          P (collectVcsInExprFuel fuel Δ allAdts canonDefs defPure sh scp tD ev pfs ce st cap) :=
-      fun sh scp tD ev pfs ce st cap hce hst =>
-        collectVcsInExprFuel_origin Δ allAdts canonDefs defPure inRoot fuel sh scp tD ev pfs ce st cap
+          P (collectVcsInExprFuel fuel Δ allAdts allDefs defPure sh tD ev pfs ce st cap) :=
+      fun sh tD ev pfs ce st cap hce hst =>
+        collectVcsInExprFuel_origin Δ allAdts allDefs defPure inRoot fuel sh tD ev pfs ce st cap
           (fun t ht => hin t (.step hce ht)) hst
     have hGo0 :
         ∀ (ce : Expr),
           ce ∈ directChildren e →
-          P (collectVcsInExprFuel fuel Δ allAdts canonDefs defPure
-              (stepHints 0 subHints) (stepAstPaths 0 subCastPaths)
-              tyDepth env pathFacts ce acc (curAbsPath ++ [0])) :=
-      fun ce hce => hChild _ _ _ _ _ ce acc _ hce hacc
-    by_cases hBoth : (∃ sp, findHereCastHint? subHints = some sp) ∧ (∃ quad, asCastLetExpr? e = some quad)
-    · rcases hBoth with ⟨⟨⟨siteId, actualPred⟩, hCast⟩, ⟨⟨baseTy, valExpr, condExpr, errExpr⟩, hAs⟩⟩
-      rw [hCast, hAs]
-      have heEq := asCastLetExpr?_eq_some hAs
-      have hValMem : valExpr ∈ directChildren e := by
-        rw [heEq]; exact .head _
-      refine hChild _ _ _ _ _ valExpr _ _ hValMem ?_
-      intro item hitem
-      rcases List.mem_cons.mp hitem with rfl | htl
-      · exact ⟨siteId, tyDepth, env, pathFacts, baseTy,
-          stepAstPaths 0 subCastPaths,
-          stepAstPaths 0 (stepAstPaths 1 subCastPaths),
-          valExpr, condExpr, errExpr, actualPred,
-          by rw [← heEq]; exact hin e .refl, rfl⟩
-      · exact hacc item htl
-    · have hNone :
-          findHereCastHint? subHints = none ∨
-          ∃ sid ap, findHereCastHint? subHints = some (sid, ap) ∧ asCastLetExpr? e = none := by
-        cases hc : findHereCastHint? subHints with
-        | none => exact Or.inl rfl
-        | some sp =>
-          rcases sp with ⟨sid, ap⟩
-          cases ha : asCastLetExpr? e with
-          | none => exact Or.inr ⟨sid, ap, rfl, rfl⟩
-          | some quad => exact False.elim (hBoth ⟨⟨(sid, ap), hc⟩, ⟨quad, ha⟩⟩)
-      clear hBoth
-      (rcases hNone with h1 | ⟨_, _, h1, h2⟩) <;> (rw [h1]; try rw [h2]) <;>
-      · cases e
-        case bvar _ | gvar _ | lit _ | refVal _ | arrVal _ | allocUninit _ =>
-          exact hacc
-        case lam ps body =>
-          exact ite_inv P _ hacc (hChild _ _ _ _ _ body acc _ (.head _) hacc)
-        case methVal selfTy fnBody =>
-          exact ite_inv P _ hacc (hChild _ _ _ _ _ fnBody acc _ (.head _) hacc)
-        case tyLam body =>
-          exact ite_inv P _ hacc (hChild _ _ _ _ _ body acc _ (.head _) hacc)
-        case let_ ty val body =>
-          exact ite_inv P _ (hGo0 val (.head _))
-            (hChild _ _ _ _ _ body _ _ (.tail _ (.head _)) (hGo0 val (.head _)))
-        case if_ c t eb =>
-          exact hChild _ _ _ _ _ eb _ _ (.tail _ (.tail _ (.head _)))
-            (hChild _ _ _ _ _ t _ _ (.tail _ (.head _)) (hGo0 c (.head _)))
-        case cases_ adtId tyArgs retTy scrut branches elseBr =>
-          cases elseBr with
-          | none =>
-            exact foldl_inv P _ (enumList branches) _ (hGo0 scrut (.head _)) (fun st p hp hst =>
-              ite_inv P _ hst (hChild _ _ _ _ _ p.2.2 st _
-                (.tail _ (List.mem_append_left _ (List.mem_map_of_mem (f := Prod.snd) (mem_of_mem_enumList hp)))) hst))
-          | some eb =>
-            exact hChild _ _ _ _ _ eb _ _ (.tail _ (List.mem_append_right _ (.head _)))
-              (foldl_inv P _ (enumList branches) _ (hGo0 scrut (.head _)) (fun st p hp hst =>
-                ite_inv P _ hst (hChild _ _ _ _ _ p.2.2 st _
-                  (.tail _ (List.mem_append_left _ (List.mem_map_of_mem (f := Prod.snd) (mem_of_mem_enumList hp)))) hst)))
-        case letrec sigs bodies body =>
-          refine ite_inv P _ ?_ (hChild _ _ _ _ _ body _ _ (.head _) ?_) <;>
-            exact foldl_inv P _ (enumList bodies) _ hacc (fun st p hp hst =>
-              ite_inv P _ hst (hChild _ _ _ _ _ p.2 st _ (.tail _ (mem_of_mem_enumList hp)) hst))
-        case recLam sigs bodies idx pArgs =>
-          exact foldl_inv P _ (enumList bodies) _ hacc (fun st p hp hst =>
-            ite_inv P _ hst (hChild _ _ _ _ _ p.2 st _ (mem_of_mem_enumList hp) hst))
-        case record alloc fs =>
-          exact foldl_inv P _ (enumList fs) _ hacc (fun st p hp hst =>
-            hChild _ _ _ _ _ p.2.2 st _ (List.mem_map_of_mem (f := Prod.snd) (mem_of_mem_enumList hp)) hst)
-        case rowLit alloc fs =>
-          exact foldl_inv P _ (enumList fs) _ hacc (fun st p hp hst =>
-            hChild _ _ _ _ _ p.2.2 st _ (List.mem_map_of_mem (f := Prod.snd) (mem_of_mem_enumList hp)) hst)
-        case recExtend base updates =>
-          exact foldl_inv P _ (enumList updates) _ (hGo0 base (.head _)) (fun st p hp hst =>
-            hChild _ _ _ _ _ p.2.2 st _ (.tail _ (List.mem_map_of_mem (f := Prod.snd) (mem_of_mem_enumList hp))) hst)
-        case tableRow tbl args =>
-          exact foldl_inv P _ (enumList args) _ (hGo0 tbl (.head _)) (fun st p hp hst =>
-            hChild _ _ _ _ _ p.2 st _ (.tail _ (mem_of_mem_enumList hp)) hst)
-        case tableSelect tbl args =>
-          exact foldl_inv P _ (enumList args) _ (hGo0 tbl (.head _)) (fun st p hp hst =>
-            hChild _ _ _ _ _ p.2 st _ (.tail _ (mem_of_mem_enumList hp)) hst)
-        case app tbl args =>
-          exact foldl_inv P _ (enumList args) _ (hGo0 tbl (.head _)) (fun st p hp hst =>
-            hChild _ _ _ _ _ p.2 st _ (.tail _ (mem_of_mem_enumList hp)) hst)
-        case tableLit alloc cols tys rows =>
-          exact foldl_inv P _ (enumList rows) _ hacc (fun stR pR hpR hstR =>
-            foldl_inv P _ (enumList pR.2) _ hstR (fun stC pC hpC hstC =>
-              hChild _ _ _ _ _ pC.2 stC _
-                (mem_foldr_append (mem_of_mem_enumList hpR) (mem_of_mem_enumList hpC)) hstC))
-        case tuple alloc es =>
-          exact foldl_inv P _ (enumList es) _ hacc (fun st p hp hst =>
-            hChild _ _ _ _ _ p.2 st _ (mem_of_mem_enumList hp) hst)
-        case rawArrayLit ty es =>
-          exact foldl_inv P _ (enumList es) _ hacc (fun st p hp hst =>
-            hChild _ _ _ _ _ p.2 st _ (mem_of_mem_enumList hp) hst)
-        case adtCtor adtId varIdx tys alloc es =>
-          exact foldl_inv P _ (enumList es) _ hacc (fun st p hp hst =>
-            hChild _ _ _ _ _ p.2 st _ (mem_of_mem_enumList hp) hst)
-        case primApp prim es =>
-          exact foldl_inv P _ (enumList es) _ hacc (fun st p hp hst =>
-            hChild _ _ _ _ _ p.2 st _ (mem_of_mem_enumList hp) hst)
-        case eqStep sId rId mId es =>
-          exact foldl_inv P _ (enumList es) _ hacc (fun st p hp hst =>
-            hChild _ _ _ _ _ p.2 st _ (mem_of_mem_enumList hp) hst)
-        case tyApp x _ | keyLam _ x | keyApp x _ | rowLam _ x | rowApp x _ | fold _ x | unfold x
-          | tupleGet x _ | instFields x _ | getField x _ | getFieldDirect x _
-          | rowColCount x | tableEmpty1 x _ | tableEmptyFromRow x | tableLen x | tableColCount x | tableEmpty x
-          | allocRef _ x | deref x | rawArrayLen x | isAdt _ x | isVariant _ _ x | sub x _ | raise x =>
-          exact hGo0 x (.head _)
-        case rowLit1 a b | rowGet a b | rowHas a b | rowColNameN a b
-          | tableColNameN a b | tableRowN a b | tableAddRow a b | tableStack a b | tableHConcat a b
-          | tableDrop a b | setRef a b | rawArrayOf _ a b | rawArrayGet a b
-          | asTag _ a b | seq a b | tryCatch a b =>
-          exact hChild _ _ _ _ _ b _ _ (.tail _ (.head _)) (hGo0 a (.head _))
-        case tableCell a b c | tableCellIndex a b c | tableReplaceCol a b c | tableRename a b c | rawArraySet a b c =>
-          exact hChild _ _ _ _ _ c _ _ (.tail _ (.tail _ (.head _)))
-            (hChild _ _ _ _ _ b _ _ (.tail _ (.head _)) (hGo0 a (.head _)))
+          P (collectVcsInExprFuel fuel Δ allAdts allDefs defPure
+              (stepHints 0 subHints) tyDepth env pathFacts ce acc (curAbsPath ++ [0])) :=
+      fun ce hce => hChild _ _ _ _ ce acc _ hce hacc
+    cases e
+    case refineCast baseTy origLbl valExpr condExpr =>
+      cases hc : findHereCastHint? subHints with
+      | none =>
+        exact ite_inv P _ (hGo0 valExpr (.head _))
+          (hChild _ _ _ _ condExpr _ _ (.tail _ (.head _)) (hGo0 valExpr (.head _)))
+      | some sp =>
+        rcases sp with ⟨siteId, actualPred⟩
+        refine hChild _ _ _ _ valExpr _ _ (.head _) ?_
+        intro item hitem
+        rcases List.mem_cons.mp hitem with rfl | htl
+        · exact ⟨siteId, tyDepth, env, pathFacts, baseTy, origLbl, valExpr, condExpr, actualPred,
+            hin _ .refl, rfl⟩
+        · exact hacc item htl
+    case bvar _ | gvar _ | lit _ | refVal _ | arrVal _ | allocUninit _ =>
+      exact hacc
+    case lam ps body =>
+      exact ite_inv P _ hacc (hChild _ _ _ _ body acc _ (.head _) hacc)
+    case methVal selfTy fnBody =>
+      exact ite_inv P _ hacc (hChild _ _ _ _ fnBody acc _ (.head _) hacc)
+    case tyLam body =>
+      exact ite_inv P _ hacc (hChild _ _ _ _ body acc _ (.head _) hacc)
+    case let_ ty val body =>
+      exact ite_inv P _ (hGo0 val (.head _))
+        (hChild _ _ _ _ body _ _ (.tail _ (.head _)) (hGo0 val (.head _)))
+    case if_ c t eb =>
+      exact hChild _ _ _ _ eb _ _ (.tail _ (.tail _ (.head _)))
+        (hChild _ _ _ _ t _ _ (.tail _ (.head _)) (hGo0 c (.head _)))
+    case cases_ adtId tyArgs retTy scrut branches elseBr =>
+      cases elseBr with
+      | none =>
+        exact foldl_inv P _ (enumList branches) _ (hGo0 scrut (.head _)) (fun st p hp hst =>
+          ite_inv P _ hst (hChild _ _ _ _ p.2.2 st _
+            (.tail _ (List.mem_append_left _ (List.mem_map_of_mem (f := Prod.snd) (mem_of_mem_enumList hp)))) hst))
+      | some eb =>
+        exact hChild _ _ _ _ eb _ _ (.tail _ (List.mem_append_right _ (.head _)))
+          (foldl_inv P _ (enumList branches) _ (hGo0 scrut (.head _)) (fun st p hp hst =>
+            ite_inv P _ hst (hChild _ _ _ _ p.2.2 st _
+              (.tail _ (List.mem_append_left _ (List.mem_map_of_mem (f := Prod.snd) (mem_of_mem_enumList hp)))) hst)))
+    case letrec sigs bodies body =>
+      refine ite_inv P _ ?_ (hChild _ _ _ _ body _ _ (.head _) ?_) <;>
+        exact foldl_inv P _ (enumList bodies) _ hacc (fun st p hp hst =>
+          ite_inv P _ hst (hChild _ _ _ _ p.2 st _ (.tail _ (mem_of_mem_enumList hp)) hst))
+    case recLam sigs bodies idx pArgs =>
+      exact foldl_inv P _ (enumList bodies) _ hacc (fun st p hp hst =>
+        ite_inv P _ hst (hChild _ _ _ _ p.2 st _ (mem_of_mem_enumList hp) hst))
+    case record alloc fs =>
+      exact foldl_inv P _ (enumList fs) _ hacc (fun st p hp hst =>
+        hChild _ _ _ _ p.2.2 st _ (List.mem_map_of_mem (f := Prod.snd) (mem_of_mem_enumList hp)) hst)
+    case rowLit alloc fs =>
+      exact foldl_inv P _ (enumList fs) _ hacc (fun st p hp hst =>
+        hChild _ _ _ _ p.2.2 st _ (List.mem_map_of_mem (f := Prod.snd) (mem_of_mem_enumList hp)) hst)
+    case recExtend base updates =>
+      exact foldl_inv P _ (enumList updates) _ (hGo0 base (.head _)) (fun st p hp hst =>
+        hChild _ _ _ _ p.2.2 st _ (.tail _ (List.mem_map_of_mem (f := Prod.snd) (mem_of_mem_enumList hp))) hst)
+    case tableRow tbl args =>
+      exact foldl_inv P _ (enumList args) _ (hGo0 tbl (.head _)) (fun st p hp hst =>
+        hChild _ _ _ _ p.2 st _ (.tail _ (mem_of_mem_enumList hp)) hst)
+    case tableSelect tbl args =>
+      exact foldl_inv P _ (enumList args) _ (hGo0 tbl (.head _)) (fun st p hp hst =>
+        hChild _ _ _ _ p.2 st _ (.tail _ (mem_of_mem_enumList hp)) hst)
+    case app tbl args =>
+      exact foldl_inv P _ (enumList args) _ (hGo0 tbl (.head _)) (fun st p hp hst =>
+        hChild _ _ _ _ p.2 st _ (.tail _ (mem_of_mem_enumList hp)) hst)
+    case tableLit alloc cols tys rows =>
+      exact foldl_inv P _ (enumList rows) _ hacc (fun stR pR hpR hstR =>
+        foldl_inv P _ (enumList pR.2) _ hstR (fun stC pC hpC hstC =>
+          hChild _ _ _ _ pC.2 stC _
+            (mem_foldr_append (mem_of_mem_enumList hpR) (mem_of_mem_enumList hpC)) hstC))
+    case tuple alloc es =>
+      exact foldl_inv P _ (enumList es) _ hacc (fun st p hp hst =>
+        hChild _ _ _ _ p.2 st _ (mem_of_mem_enumList hp) hst)
+    case rawArrayLit ty es =>
+      exact foldl_inv P _ (enumList es) _ hacc (fun st p hp hst =>
+        hChild _ _ _ _ p.2 st _ (mem_of_mem_enumList hp) hst)
+    case adtCtor adtId varIdx tys alloc es =>
+      exact foldl_inv P _ (enumList es) _ hacc (fun st p hp hst =>
+        hChild _ _ _ _ p.2 st _ (mem_of_mem_enumList hp) hst)
+    case primApp prim es =>
+      exact foldl_inv P _ (enumList es) _ hacc (fun st p hp hst =>
+        hChild _ _ _ _ p.2 st _ (mem_of_mem_enumList hp) hst)
+    case eqStep sId rId mId es =>
+      exact foldl_inv P _ (enumList es) _ hacc (fun st p hp hst =>
+        hChild _ _ _ _ p.2 st _ (mem_of_mem_enumList hp) hst)
+    case tyApp x _ | keyLam _ x | keyApp x _ | rowLam _ x | rowApp x _ | fold _ x | unfold x
+      | tupleGet x _ | instFields x _ | getField x _ | getFieldDirect x _
+      | rowColCount x | tableEmpty1 x _ | tableEmptyFromRow x | tableLen x | tableColCount x | tableEmpty x
+      | allocRef _ x | deref x | rawArrayLen x | isAdt _ x | isVariant _ _ x | sub x _ | raise x =>
+      exact hGo0 x (.head _)
+    case rowLit1 a b | rowGet a b | rowHas a b | rowColNameN a b
+      | tableColNameN a b | tableRowN a b | tableAddRow a b | tableStack a b | tableHConcat a b
+      | tableDrop a b | setRef a b | rawArrayOf _ a b | rawArrayGet a b
+      | asTag _ a b | seq a b | tryCatch a b | refineCheck _ _ a b =>
+      exact hChild _ _ _ _ b _ _ (.tail _ (.head _)) (hGo0 a (.head _))
+    case tableCell a b c | tableCellIndex a b c | tableReplaceCol a b c | tableRename a b c | rawArraySet a b c =>
+      exact hChild _ _ _ _ c _ _ (.tail _ (.tail _ (.head _)))
+        (hChild _ _ _ _ b _ _ (.tail _ (.head _)) (hGo0 a (.head _)))
 
 private theorem collectVcsInTopDecl_origin
-    (Δ : Adts) (allAdts : Array AdtDecl) (canonDefs : Array DefEntry) (defPure : Nat → Bool)
+    (Δ : Adts) (allAdts : Array AdtDecl) (allDefs : Array DefEntry) (defPure : Nat → Bool)
     (leafUnit : ModuleUnit)
-    (hints : List PathHint) (castPaths : List AstPath)
+    (hints : List PathHint)
     (acc : List (GeneratedVcItem × AstPath))
     (dIdx : Nat) (decl : TopDecl)
     (hDeclMem : decl ∈ leafUnit.decls)
-    (hacc : VcListOriginIn Δ allAdts canonDefs defPure (InLeafModule leafUnit) acc) :
-    VcListOriginIn Δ allAdts canonDefs defPure (InLeafModule leafUnit)
-      (collectVcsInTopDecl Δ allAdts canonDefs defPure hints castPaths acc dIdx decl) := by
-  let P := VcListOriginIn Δ allAdts canonDefs defPure (InLeafModule leafUnit)
+    (hacc : VcListOriginIn Δ allAdts allDefs defPure (InLeafModule leafUnit) acc) :
+    VcListOriginIn Δ allAdts allDefs defPure (InLeafModule leafUnit)
+      (collectVcsInTopDecl Δ allAdts allDefs defPure hints acc dIdx decl) := by
+  let P := VcListOriginIn Δ allAdts allDefs defPure (InLeafModule leafUnit)
   unfold collectVcsInTopDecl
   cases decl with
   | funGroup fds =>
     refine ite_inv P _ ?_ hacc
     exact foldl_inv P _ (enumList fds) _ hacc (fun st p hp hst =>
       ite_inv P _
-        (collectVcsInExprFuel_origin Δ allAdts canonDefs defPure (InLeafModule leafUnit)
-          _ _ _ _ _ _ p.2.body st _
+        (collectVcsInExprFuel_origin Δ allAdts allDefs defPure (InLeafModule leafUnit)
+          _ _ _ _ _ p.2.body st _
           (fun t ht => Or.inl ⟨fds, hDeclMem, p.2, mem_of_mem_enumList hp, ht⟩) hst)
         hst)
   | valDecl ty init =>
     exact ite_inv P _
-      (collectVcsInExprFuel_origin Δ allAdts canonDefs defPure (InLeafModule leafUnit)
-        _ _ _ _ _ _ init acc _
+      (collectVcsInExprFuel_origin Δ allAdts allDefs defPure (InLeafModule leafUnit)
+        _ _ _ _ _ init acc _
         (fun t ht => Or.inr (Or.inl ⟨ty, init, hDeclMem, ht⟩)) hacc)
       hacc
 
@@ -1285,57 +1108,54 @@ private theorem runVcGenAndElide_raw_origin
     {vc : GeneratedVcItem}
     (hMem : vc ∈ (runVcGenAndElide depUnits leafUnit hints verifiedHashes).vcs) :
     let depAcc := depUnits.foldl (fun (a, d) u => appendModuleAdtsAndDefs u a d) ([], [])
-    let castPaths := hints.filterMap (fun | .castSite p _ _ => some p | _ => none)
-    let canonMod := appendModuleAdtsAndDefs (canonicalizeModuleForVc castPaths leafUnit) depAcc.1 depAcc.2
-    VcItemOriginIn canonMod.1 canonMod.1.toArray canonMod.2.toArray (storeFreeDefPred canonMod.2)
+    let fullMod := appendModuleAdtsAndDefs leafUnit depAcc.1 depAcc.2
+    VcItemOriginIn fullMod.1 fullMod.1.toArray fullMod.2.toArray (storeFreeDefPred fullMod.2)
       (InLeafModule leafUnit) vc := by
   unfold runVcGenAndElide at hMem
   dsimp only at hMem
   split at hMem
   · cases hMem
   · let depAcc := depUnits.foldl (fun (a, d) u => appendModuleAdtsAndDefs u a d) ([], [])
-    let castPaths := hints.filterMap (fun | .castSite p _ _ => some p | _ => none)
-    let canonMod := appendModuleAdtsAndDefs (canonicalizeModuleForVc castPaths leafUnit) depAcc.1 depAcc.2
-    let P := VcListOriginIn canonMod.1 canonMod.1.toArray canonMod.2.toArray
-      (storeFreeDefPred canonMod.2) (InLeafModule leafUnit)
+    let fullMod := appendModuleAdtsAndDefs leafUnit depAcc.1 depAcc.2
+    let P := VcListOriginIn fullMod.1 fullMod.1.toArray fullMod.2.toArray
+      (storeFreeDefPred fullMod.2) (InLeafModule leafUnit)
     have hNil : P [] := fun _ h => by cases h
     have hDecls : P ((enumList leafUnit.decls).foldl
         (fun acc (dIdx, decl) =>
-          collectVcsInTopDecl canonMod.1 canonMod.1.toArray canonMod.2.toArray
-            (storeFreeDefPred canonMod.2) hints castPaths acc dIdx decl) []) :=
+          collectVcsInTopDecl fullMod.1 fullMod.1.toArray fullMod.2.toArray
+            (storeFreeDefPred fullMod.2) hints acc dIdx decl) []) :=
       foldl_inv P _ (enumList leafUnit.decls) _ hNil (fun st p hp hst =>
-        collectVcsInTopDecl_origin canonMod.1 canonMod.1.toArray canonMod.2.toArray
-          (storeFreeDefPred canonMod.2) leafUnit hints castPaths st p.1 p.2
+        collectVcsInTopDecl_origin fullMod.1 fullMod.1.toArray fullMod.2.toArray
+          (storeFreeDefPred fullMod.2) leafUnit hints st p.1 p.2
           (mem_of_mem_enumList hp) hst)
     have hRev : P (match leafUnit.main with
         | some (mainExpr, _) =>
           let mHints := stepHints 2 hints
-          let mCps := stepAstPaths 2 castPaths
           if hasAnyCastHint mHints then
-            collectVcsInExpr canonMod.1 canonMod.1.toArray canonMod.2.toArray
-              (storeFreeDefPred canonMod.2) mHints mCps 0 [] [] mainExpr
+            collectVcsInExpr fullMod.1 fullMod.1.toArray fullMod.2.toArray
+              (storeFreeDefPred fullMod.2) mHints 0 [] [] mainExpr
               ((enumList leafUnit.decls).foldl
                 (fun acc (dIdx, decl) =>
-                  collectVcsInTopDecl canonMod.1 canonMod.1.toArray canonMod.2.toArray
-                    (storeFreeDefPred canonMod.2) hints castPaths acc dIdx decl) []) [2]
+                  collectVcsInTopDecl fullMod.1 fullMod.1.toArray fullMod.2.toArray
+                    (storeFreeDefPred fullMod.2) hints acc dIdx decl) []) [2]
           else
             (enumList leafUnit.decls).foldl
               (fun acc (dIdx, decl) =>
-                collectVcsInTopDecl canonMod.1 canonMod.1.toArray canonMod.2.toArray
-                  (storeFreeDefPred canonMod.2) hints castPaths acc dIdx decl) []
+                collectVcsInTopDecl fullMod.1 fullMod.1.toArray fullMod.2.toArray
+                  (storeFreeDefPred fullMod.2) hints acc dIdx decl) []
         | none =>
           (enumList leafUnit.decls).foldl
             (fun acc (dIdx, decl) =>
-              collectVcsInTopDecl canonMod.1 canonMod.1.toArray canonMod.2.toArray
-                (storeFreeDefPred canonMod.2) hints castPaths acc dIdx decl) []) := by
+              collectVcsInTopDecl fullMod.1 fullMod.1.toArray fullMod.2.toArray
+                (storeFreeDefPred fullMod.2) hints acc dIdx decl) []) := by
       cases hMain : leafUnit.main with
       | none => exact hDecls
       | some mt =>
         rcases mt with ⟨mainExpr, mainTy⟩
         exact ite_inv P _
-          (collectVcsInExprFuel_origin canonMod.1 canonMod.1.toArray canonMod.2.toArray
-            (storeFreeDefPred canonMod.2) (InLeafModule leafUnit)
-            _ _ _ _ _ _ mainExpr _ _
+          (collectVcsInExprFuel_origin fullMod.1 fullMod.1.toArray fullMod.2.toArray
+            (storeFreeDefPred fullMod.2) (InLeafModule leafUnit)
+            _ _ _ _ _ mainExpr _ _
             (fun t ht => Or.inr (Or.inr ⟨mainExpr, mainTy, hMain, ht⟩)) hDecls)
           hDecls
     rw [ite_vcs_eq] at hMem
@@ -1350,43 +1170,31 @@ theorem runVcGenAndElide_vc_origin
     {vc : GeneratedVcItem}
     (hMem : vc ∈ (runVcGenAndElide depUnits leafUnit hints verifiedHashes).vcs) :
     let depAcc := depUnits.foldl (fun (a, d) u => appendModuleAdtsAndDefs u a d) ([], [])
-    let depAdts := depAcc.1
-    let depDefs := depAcc.2
-    let allAdts := (appendModuleAdtsAndDefs leafUnit depAdts depDefs).1
-    let castPaths := hints.filterMap (fun | .castSite p _ _ => some p | _ => none)
-    let canonDefs := (appendModuleAdtsAndDefs (canonicalizeModuleForVc castPaths leafUnit) depAdts depDefs).2
+    let fullMod := appendModuleAdtsAndDefs leafUnit depAcc.1 depAcc.2
+    let allAdts := fullMod.1
+    let allDefs := fullMod.2
     ∃ (siteId : Nat)
       (rawEnv : List VcBinderEntry)
       (rawPathFacts : List VcPathFact)
-      (valCastPaths condCastPaths : List AstPath)
-      (origValExpr origCondExpr origErrExpr : Expr)
+      (origLbl : PString)
+      (origValExpr origCondExpr : Expr)
       (rawActualPred : ValPredSpec),
-      InLeafModule leafUnit (.let_ vc.baseTy origValExpr (.if_ origCondExpr (.bvar 0) origErrExpr)) ∧
-      vc = buildGeneratedVcItem allAdts allAdts.toArray canonDefs.toArray (storeFreeDefPred canonDefs)
-        siteId vc.tyVarCount rawEnv rawPathFacts vc.baseTy
-        (canonicalizeSubExprWithCastPaths valCastPaths origValExpr)
-        (canonicalizeSubExprWithCastPaths condCastPaths origCondExpr)
-        rawActualPred := by
-  intro depAcc depAdts depDefs allAdts castPaths canonDefs
-  obtain ⟨siteId, tyDepth, rawEnv, rawPathFacts, baseTy, valCastPaths, condCastPaths,
-      origValExpr, origCondExpr, origErrExpr, rawActualPred, hInLeaf, hVcBuild⟩ :=
+      InLeafModule leafUnit (.refineCast vc.baseTy origLbl origValExpr origCondExpr) ∧
+      vc = buildGeneratedVcItem allAdts allAdts.toArray allDefs.toArray (storeFreeDefPred allDefs)
+        siteId vc.tyVarCount rawEnv rawPathFacts vc.baseTy origValExpr origCondExpr rawActualPred := by
+  intro depAcc fullMod allAdts allDefs
+  obtain ⟨siteId, tyDepth, rawEnv, rawPathFacts, baseTy, origLbl,
+      origValExpr, origCondExpr, rawActualPred, hInLeaf, hVcBuild⟩ :=
     runVcGenAndElide_raw_origin hMem
-  have hAdtsEq :
-      (appendModuleAdtsAndDefs (canonicalizeModuleForVc castPaths leafUnit) depAdts depDefs).1 = allAdts :=
-    (canonicalizeModuleForVc_append_canonDefsRel castPaths leafUnit depAdts (CanonDefsRel.refl depDefs)).1
-  rw [hAdtsEq] at hVcBuild
   obtain ⟨_, _, _, hEqFields⟩ := buildGeneratedVcItem_eq
-    allAdts allAdts.toArray canonDefs.toArray (storeFreeDefPred canonDefs)
-    siteId tyDepth rawEnv rawPathFacts baseTy
-    (canonicalizeSubExprWithCastPaths valCastPaths origValExpr)
-    (canonicalizeSubExprWithCastPaths condCastPaths origCondExpr)
-    rawActualPred
+    allAdts allAdts.toArray allDefs.toArray (storeFreeDefPred allDefs)
+    siteId tyDepth rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred
   have hBaseTy : baseTy = vc.baseTy := by rw [hVcBuild, hEqFields]
   have hTyVar : tyDepth = vc.tyVarCount := by rw [hVcBuild, hEqFields]
   subst hBaseTy
   subst hTyVar
-  exact ⟨siteId, rawEnv, rawPathFacts, valCastPaths, condCastPaths,
-    origValExpr, origCondExpr, origErrExpr, rawActualPred, hInLeaf, hVcBuild⟩
+  exact ⟨siteId, rawEnv, rawPathFacts, origLbl,
+    origValExpr, origCondExpr, rawActualPred, hInLeaf, hVcBuild⟩
 
 theorem runVcGenAndElide_vc_sound
     {depUnits : List ModuleUnit}
@@ -1398,27 +1206,24 @@ theorem runVcGenAndElide_vc_sound
     (hPredPure : vc.isPredicateStoreFree = true)
     (hDenote : vc.Denote) :
     let depAcc := depUnits.foldl (fun (a, d) u => appendModuleAdtsAndDefs u a d) ([], [])
-    let depAdts := depAcc.1
-    let depDefs := depAcc.2
-    let origMod := appendModuleAdtsAndDefs leafUnit depAdts depDefs
-    let allAdts := origMod.1
-    let origDefs := origMod.2
-    let castPaths := hints.filterMap (fun | .castSite p _ _ => some p | _ => none)
-    let canonDefs := (appendModuleAdtsAndDefs (canonicalizeModuleForVc castPaths leafUnit) depAdts depDefs).2
+    let fullMod := appendModuleAdtsAndDefs leafUnit depAcc.1 depAcc.2
+    let allAdts := fullMod.1
+    let allDefs := fullMod.2
     ∃ (rawEnv : List VcBinderEntry)
       (rawPathFacts : List VcPathFact)
-      (origValExpr origCondExpr origErrExpr : Expr)
+      (origLbl : PString)
+      (origValExpr origCondExpr : Expr)
       (rawActualPred : ValPredSpec),
-      InLeafModule leafUnit (.let_ vc.baseTy origValExpr (.if_ origCondExpr (.bvar 0) origErrExpr)) ∧
+      InLeafModule leafUnit (.refineCast vc.baseTy origLbl origValExpr origCondExpr) ∧
       (vc.isValStoreFree = true →
         ∀ (τs : List Ty) (rawVs : List Expr),
           τs.length = vc.tyVarCount →
           (∀ τ ∈ τs, ClosedTy 0 0 0 τ) →
           rawVs.length = rawEnv.length →
-          (∀ v ∈ rawVs, WfVcEnvVal allAdts canonDefs (storeFreeDefPred canonDefs) vc.cone v) →
-          FullBindersHold allAdts canonDefs τs rawEnv rawVs rawEnv rawVs →
-          FullPathFactsHold allAdts canonDefs τs rawVs rawPathFacts →
-          EvalPureTrue allAdts origDefs
+          (∀ v ∈ rawVs, WfVcEnvVal allAdts allDefs (storeFreeDefPred allDefs) vc.cone v) →
+          FullBindersHold allAdts allDefs τs rawEnv rawVs rawEnv rawVs →
+          FullPathFactsHold allAdts allDefs τs rawVs rawPathFacts →
+          EvalPureTrue allAdts allDefs
             (.let_ (substTyList τs vc.baseTy)
               (substList allAdts rawVs (substTyListExpr τs origValExpr))
               (subst allAdts (liftN allAdts 1 (substEnv rawVs)) (substTyListExpr τs origCondExpr))) ∧
@@ -1426,106 +1231,97 @@ theorem runVcGenAndElide_vc_sound
             ∃ (v : Expr) (fuelElided fuelCast : Nat),
               isVal v = true ∧
               (∀ σ : Store,
-                evalSteps fuelElided allAdts origDefs σ a0
+                evalSteps fuelElided allAdts allDefs σ a0
                   (substList allAdts rawVs (substTyListExpr τs origValExpr)) = .val σ v) ∧
               (∀ σ : Store,
-                evalSteps fuelCast allAdts origDefs σ a0
+                evalSteps fuelCast allAdts allDefs σ a0
                   (substList allAdts rawVs
                     (substTyListExpr τs
-                      (.let_ vc.baseTy origValExpr (.if_ origCondExpr (.bvar 0) origErrExpr)))) = .val σ v)) ∧
+                      (.refineCast vc.baseTy origLbl origValExpr origCondExpr))) = .val σ v)) ∧
       (vc.isValStoreFree = false →
         ∀ (τs : List Ty) (rawVs : List Expr),
           τs.length = vc.tyVarCount →
           (∀ τ ∈ τs, ClosedTy 0 0 0 τ) →
           rawVs.length = rawEnv.length →
-          (∀ u ∈ rawVs, WfVcEnvVal allAdts canonDefs (storeFreeDefPred canonDefs) vc.cone u) →
-          FullBindersHold allAdts canonDefs τs rawEnv rawVs rawEnv rawVs →
-          FullPathFactsHold allAdts canonDefs τs rawVs rawPathFacts →
+          (∀ u ∈ rawVs, WfVcEnvVal allAdts allDefs (storeFreeDefPred allDefs) vc.cone u) →
+          FullBindersHold allAdts allDefs τs rawEnv rawVs rawEnv rawVs →
+          FullPathFactsHold allAdts allDefs τs rawVs rawPathFacts →
           (∀ w : Expr,
-            WfVcEnvVal allAdts canonDefs (storeFreeDefPred canonDefs) vc.cone w →
-            FullValPredHolds allAdts canonDefs τs rawEnv rawVs rawActualPred w →
-            EvalPureTrue allAdts origDefs
+            WfVcEnvVal allAdts allDefs (storeFreeDefPred allDefs) vc.cone w →
+            FullValPredHolds allAdts allDefs τs rawEnv rawVs rawActualPred w →
+            EvalPureTrue allAdts allDefs
               (substList allAdts [w]
                 (subst allAdts (liftN allAdts 1 (substEnv rawVs)) (substTyListExpr τs origCondExpr)))) ∧
           ∀ (σ σ' : Store) (a0 a1 : Nat) (v : Expr),
-            StepFnStar allAdts origDefs σ a0
+            StepFnStar allAdts allDefs σ a0
               (substList allAdts rawVs (substTyListExpr τs origValExpr)) σ' a1 v →
-            WfVcEnvVal allAdts canonDefs (storeFreeDefPred canonDefs) vc.cone v →
-            FullValPredHolds allAdts canonDefs τs rawEnv rawVs rawActualPred v →
+            WfVcEnvVal allAdts allDefs (storeFreeDefPred allDefs) vc.cone v →
+            FullValPredHolds allAdts allDefs τs rawEnv rawVs rawActualPred v →
             ∃ fuelElided fuelCast : Nat,
-              evalSteps fuelElided allAdts origDefs σ a0
+              evalSteps fuelElided allAdts allDefs σ a0
                 (substList allAdts rawVs (substTyListExpr τs origValExpr)) = .val σ' v ∧
-              evalSteps fuelCast allAdts origDefs σ a0
+              evalSteps fuelCast allAdts allDefs σ a0
                 (substList allAdts rawVs
                   (substTyListExpr τs
-                    (.let_ vc.baseTy origValExpr (.if_ origCondExpr (.bvar 0) origErrExpr)))) = .val σ' v) := by
-  intro depAcc depAdts depDefs origMod allAdts origDefs castPaths canonDefs
-  obtain ⟨siteId, rawEnv, rawPathFacts, valCastPaths, condCastPaths,
-      origValExpr, origCondExpr, origErrExpr, rawActualPred, hInLeaf, hVcEq⟩ :=
+                    (.refineCast vc.baseTy origLbl origValExpr origCondExpr))) = .val σ' v) := by
+  intro depAcc fullMod allAdts allDefs
+  obtain ⟨siteId, rawEnv, rawPathFacts, origLbl,
+      origValExpr, origCondExpr, rawActualPred, hInLeaf, hVcEq⟩ :=
     runVcGenAndElide_vc_origin hMem
-  have hDefsRel : CanonDefsRel canonDefs origDefs :=
-    (canonicalizeModuleForVc_append_canonDefsRel castPaths leafUnit depAdts (CanonDefsRel.refl depDefs)).2
   have hPredPure' := hPredPure
   rw [hVcEq] at hPredPure'
   have hDenote' := hDenote
   rw [hVcEq] at hDenote'
-  refine ⟨rawEnv, rawPathFacts, origValExpr, origCondExpr, origErrExpr, rawActualPred, hInLeaf, ?_, ?_⟩
+  refine ⟨rawEnv, rawPathFacts, origLbl, origValExpr, origCondExpr, rawActualPred, hInLeaf, ?_, ?_⟩
   · intro hValPure τs rawVs hτsLen hτsClosed hVsLen hVsWf hBinders hPathFacts
     have hValPure' := hValPure
     rw [hVcEq] at hValPure'
     have hVsWf' : ∀ v ∈ rawVs,
-        WfVcEnvVal allAdts canonDefs (storeFreeDefPred canonDefs)
-          (buildGeneratedVcItem allAdts allAdts.toArray canonDefs.toArray (storeFreeDefPred canonDefs)
-            siteId vc.tyVarCount rawEnv rawPathFacts vc.baseTy
-            (canonicalizeSubExprWithCastPaths valCastPaths origValExpr)
-            (canonicalizeSubExprWithCastPaths condCastPaths origCondExpr)
+        WfVcEnvVal allAdts allDefs (storeFreeDefPred allDefs)
+          (buildGeneratedVcItem allAdts allAdts.toArray allDefs.toArray (storeFreeDefPred allDefs)
+            siteId vc.tyVarCount rawEnv rawPathFacts vc.baseTy origValExpr origCondExpr
             rawActualPred).cone v := by
       rw [← hVcEq]; exact hVsWf
     refine ⟨?_, fun a0 => ?_⟩
     · exact vcGen_denote_implies_evalPureTrue
         (@List.toList_toArray _ allAdts).symm
-        (@List.toList_toArray _ canonDefs).symm
-        (storeFreeDefPred_sound canonDefs)
-        hDefsRel
-        (canonicalizeSubExprWithCastPaths_canonRel valCastPaths origValExpr)
-        (canonicalizeSubExprWithCastPaths_canonRel condCastPaths origCondExpr)
+        (@List.toList_toArray _ allDefs).symm
+        (storeFreeDefPred_sound allDefs)
         hPredPure' hValPure' hDenote' hτsLen hτsClosed hVsLen hVsWf' hBinders hPathFacts
-    · exact vcGen_module_cast_elide_sound origErrExpr a0 hDefsRel
+    · exact vcGen_denote_cast_elide_sound origLbl a0
+        (@List.toList_toArray _ allAdts).symm
+        (@List.toList_toArray _ allDefs).symm
+        (storeFreeDefPred_sound allDefs)
         hPredPure' hValPure' hDenote' hτsLen hτsClosed hVsLen hVsWf' hBinders hPathFacts
   · intro hValImpure τs rawVs hτsLen hτsClosed hVsLen hVsWf hBinders hPathFacts
     have hValImpure' := hValImpure
     rw [hVcEq] at hValImpure'
     have hVsWf' : ∀ u ∈ rawVs,
-        WfVcEnvVal allAdts canonDefs (storeFreeDefPred canonDefs)
-          (buildGeneratedVcItem allAdts allAdts.toArray canonDefs.toArray (storeFreeDefPred canonDefs)
-            siteId vc.tyVarCount rawEnv rawPathFacts vc.baseTy
-            (canonicalizeSubExprWithCastPaths valCastPaths origValExpr)
-            (canonicalizeSubExprWithCastPaths condCastPaths origCondExpr)
+        WfVcEnvVal allAdts allDefs (storeFreeDefPred allDefs)
+          (buildGeneratedVcItem allAdts allAdts.toArray allDefs.toArray (storeFreeDefPred allDefs)
+            siteId vc.tyVarCount rawEnv rawPathFacts vc.baseTy origValExpr origCondExpr
             rawActualPred).cone u := by
       rw [← hVcEq]; exact hVsWf
     refine ⟨fun w hwWf hwPred => ?_, fun σ σ' a0 a1 v hValEval hvWf hvPred => ?_⟩
-    · have hwWf' : WfVcEnvVal allAdts canonDefs (storeFreeDefPred canonDefs)
-          (buildGeneratedVcItem allAdts allAdts.toArray canonDefs.toArray (storeFreeDefPred canonDefs)
-            siteId vc.tyVarCount rawEnv rawPathFacts vc.baseTy
-            (canonicalizeSubExprWithCastPaths valCastPaths origValExpr)
-            (canonicalizeSubExprWithCastPaths condCastPaths origCondExpr)
+    · have hwWf' : WfVcEnvVal allAdts allDefs (storeFreeDefPred allDefs)
+          (buildGeneratedVcItem allAdts allAdts.toArray allDefs.toArray (storeFreeDefPred allDefs)
+            siteId vc.tyVarCount rawEnv rawPathFacts vc.baseTy origValExpr origCondExpr
             rawActualPred).cone w := by
         rw [← hVcEq]; exact hwWf
       exact vcGen_denote_implies_cond_evalPureTrue
         (@List.toList_toArray _ allAdts).symm
-        (@List.toList_toArray _ canonDefs).symm
-        (storeFreeDefPred_sound canonDefs)
-        hDefsRel
-        (canonicalizeSubExprWithCastPaths_canonRel condCastPaths origCondExpr)
+        (@List.toList_toArray _ allDefs).symm
+        (storeFreeDefPred_sound allDefs)
         hPredPure' hValImpure' hDenote' hτsLen hτsClosed hVsLen hVsWf' hBinders hPathFacts hwWf' hwPred
-    · have hvWf' : WfVcEnvVal allAdts canonDefs (storeFreeDefPred canonDefs)
-          (buildGeneratedVcItem allAdts allAdts.toArray canonDefs.toArray (storeFreeDefPred canonDefs)
-            siteId vc.tyVarCount rawEnv rawPathFacts vc.baseTy
-            (canonicalizeSubExprWithCastPaths valCastPaths origValExpr)
-            (canonicalizeSubExprWithCastPaths condCastPaths origCondExpr)
+    · have hvWf' : WfVcEnvVal allAdts allDefs (storeFreeDefPred allDefs)
+          (buildGeneratedVcItem allAdts allAdts.toArray allDefs.toArray (storeFreeDefPred allDefs)
+            siteId vc.tyVarCount rawEnv rawPathFacts vc.baseTy origValExpr origCondExpr
             rawActualPred).cone v := by
         rw [← hVcEq]; exact hvWf
-      exact vcGen_module_impure_cast_elide_sound origErrExpr hDefsRel
+      exact vcGen_denote_impure_cast_elide_sound origLbl
+        (@List.toList_toArray _ allAdts).symm
+        (@List.toList_toArray _ allDefs).symm
+        (storeFreeDefPred_sound allDefs)
         hPredPure' hValImpure' hDenote' hτsLen hτsClosed hVsLen hVsWf' hBinders hPathFacts
         hValEval hvWf' hvPred
 

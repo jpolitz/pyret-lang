@@ -279,6 +279,8 @@ def vcRenameExpr (Δ : Adts) (ρ : Nat → Nat) : Expr → Expr
   | .sub e ty => .sub (vcRenameExpr Δ ρ e) ty
   | .tryCatch b h => .tryCatch (vcRenameExpr Δ ρ b) (vcRenameExpr Δ ρ h)
   | .raise e => .raise (vcRenameExpr Δ ρ e)
+  | .refineCast ty lbl val cond => .refineCast ty lbl (vcRenameExpr Δ ρ val) (vcRenameExpr Δ (vcLiftRen 1 ρ) cond)
+  | .refineCheck ty lbl val cond => .refineCheck ty lbl (vcRenameExpr Δ ρ val) (vcRenameExpr Δ ρ cond)
 
 def vcRenameExprs (Δ : Adts) (ρ : Nat → Nat) : List Expr → List Expr
   | [] => []
@@ -413,6 +415,10 @@ def vcRenameTyExpr (ρT : Nat → Nat) : Expr → Expr
   | .sub e ty => .sub (vcRenameTyExpr ρT e) (renameTy ρT ty)
   | .tryCatch b h => .tryCatch (vcRenameTyExpr ρT b) (vcRenameTyExpr ρT h)
   | .raise e => .raise (vcRenameTyExpr ρT e)
+  | .refineCast ty lbl val cond =>
+    .refineCast (renameTy ρT ty) lbl (vcRenameTyExpr ρT val) (vcRenameTyExpr ρT cond)
+  | .refineCheck ty lbl val cond =>
+    .refineCheck (renameTy ρT ty) lbl (vcRenameTyExpr ρT val) (vcRenameTyExpr ρT cond)
 
 def vcRenameTyExprs (ρT : Nat → Nat) : List Expr → List Expr
   | [] => []
@@ -621,7 +627,7 @@ def exprStoreFreeGiven (defPure : Nat → Bool) : Expr → Bool
     exprStoreFreeGiven defPure base && exprFieldsStoreFreeGiven defPure updates
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
-  | .tableDrop a b | .asTag _ a b | .let_ _ a b | .seq a b =>
+  | .tableDrop a b | .asTag _ a b | .let_ _ a b | .seq a b | .refineCast _ _ a b | .refineCheck _ _ a b =>
     exprStoreFreeGiven defPure a && exprStoreFreeGiven defPure b
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c | .if_ a b c =>
     exprStoreFreeGiven defPure a && exprStoreFreeGiven defPure b && exprStoreFreeGiven defPure c
@@ -773,6 +779,8 @@ def transformExprAtPathsFuel
         | .if_ a b c => .if_ (goChild 0 a) (goChild 1 b) (goChild 2 c)
         | .seq a b => .seq (goChild 0 a) (goChild 1 b)
         | .tryCatch a b => .tryCatch (goChild 0 a) (goChild 1 b)
+        | .refineCast t lbl a b => .refineCast t lbl (goChild 0 a) (goChild 1 b)
+        | .refineCheck t lbl a b => .refineCheck t lbl (goChild 0 a) (goChild 1 b)
         | .recLam s bs idx pas =>
           .recLam s ((enumList bs).map (fun (i, b) => goChild i b)) idx pas
         | .letrec s bs b =>
@@ -842,23 +850,11 @@ def transformModuleAtPaths
         else some (transformExprAtPaths onMatch mPaths me, mt)
     { m with decls := decls', main := main' }
 
-def canonicalizeOnMatch (node : Expr) (goChild : Nat → Expr → Expr) : Expr :=
-  match node with
-  | .let_ ty val (.if_ cond thenBr _) =>
-    .let_ ty (goChild 0 val) (goChild 1 (.if_ cond thenBr (.raise (.lit .nothing))))
-  | _ => node
-
-def canonicalizeModuleForVc (castPaths : List AstPath) (m : ModuleUnit) : ModuleUnit :=
-  transformModuleAtPaths canonicalizeOnMatch castPaths m
-
-def canonicalizeSubExprWithCastPaths (castPaths : List AstPath) (e : Expr) : Expr :=
-  transformExprAtPaths canonicalizeOnMatch castPaths e
-
 def elideApprovedCastsInModule (approvedPaths : List AstPath) (m : ModuleUnit) : ModuleUnit :=
   transformModuleAtPaths
     (fun e goChild =>
       match e with
-      | .let_ _ val _ => goChild 0 val
+      | .refineCast _ _ val _ => goChild 0 val
       | _ => e)
     approvedPaths
     m
@@ -999,7 +995,7 @@ def coneExprRefsIn (numAdts numDefs : Nat) (keepAdt keepDef : Nat → Bool) : Ex
     (decide (rId ≥ numAdts) || keepAdt rId) &&
     (decide (mId ≥ numAdts) || keepAdt mId) &&
     coneExprListRefsIn numAdts numDefs keepAdt keepDef args
-  | .let_ t a b =>
+  | .let_ t a b | .refineCast t _ a b | .refineCheck t _ a b =>
     coneTyAdtsIn numAdts keepAdt t &&
     coneExprRefsIn numAdts numDefs keepAdt keepDef a &&
     coneExprRefsIn numAdts numDefs keepAdt keepDef b
@@ -1274,7 +1270,7 @@ private def scanConeExpr
     let (sa2, aq2) := markConeAdt rId sa1 aq1
     let (sa3, aq3) := markConeAdt mId sa2 aq2
     scanConeExprList args sa3 aq3 sd dq
-  | .let_ t a b =>
+  | .let_ t a b | .refineCast t _ a b | .refineCheck t _ a b =>
     let (sa1, aq1) := scanConeTy t sa aq
     let (sa2, aq2, sd2, dq2) := scanConeExpr a sa1 aq1 sd dq
     scanConeExpr b sa2 aq2 sd2 dq2
@@ -1433,7 +1429,7 @@ private def primToLean (p : Prim) : String := Id.run do
 mutual
 def hasInnerValBinder : Expr → Bool
   | .lam _ _ | .recLam _ _ _ _ | .letrec _ _ _ | .methVal _ _ | .cases_ _ _ _ _ _ _ | .let_ _ _ _
-  | .tyLam _ | .keyLam _ _ | .rowLam _ _ => true
+  | .refineCast _ _ _ _ | .tyLam _ | .keyLam _ _ | .rowLam _ _ => true
   | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => false
   | .fold _ x | .unfold x
   | .getField x _ | .getFieldDirect x _ | .instFields x _
@@ -1448,7 +1444,7 @@ def hasInnerValBinder : Expr → Bool
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b =>
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b =>
     hasInnerValBinder a || hasInnerValBinder b
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c
   | .rawArraySet a b c | .if_ a b c =>
@@ -1657,6 +1653,10 @@ def remapConeExpr (cone : ReachableCone) : Expr → Expr
   | .sub x t => .sub (remapConeExpr cone x) (remapConeTy cone t)
   | .tryCatch b h => .tryCatch (remapConeExpr cone b) (remapConeExpr cone h)
   | .raise x => .raise (remapConeExpr cone x)
+  | .refineCast t lbl val cond =>
+    .refineCast (remapConeTy cone t) lbl (remapConeExpr cone val) (remapConeExpr cone cond)
+  | .refineCheck t lbl val cond =>
+    .refineCheck (remapConeTy cone t) lbl (remapConeExpr cone val) (remapConeExpr cone cond)
 
 def remapConeExprList (cone : ReachableCone) : List Expr → List Expr
   | [] => []
@@ -2048,6 +2048,14 @@ def printConeRawExpr
     "(Expr.tryCatch " ++ printConeRawExpr cone tyParamNames b tyDepth directBvarNames ++ " " ++
       printConeRawExpr cone tyParamNames h tyDepth directBvarNames ++ ")"
   | .raise x => "(Expr.raise " ++ printConeRawExpr cone tyParamNames x tyDepth directBvarNames ++ ")"
+  | .refineCast t lbl val cond =>
+    "(Expr.refineCast " ++ printConeTy cone tyParamNames t tyDepth ++ " " ++ leanPStr lbl ++ " " ++
+      printConeRawExpr cone tyParamNames val tyDepth directBvarNames ++ " " ++
+      printConeRawExpr cone tyParamNames cond tyDepth none ++ ")"
+  | .refineCheck t lbl val cond =>
+    "(Expr.refineCheck " ++ printConeTy cone tyParamNames t tyDepth ++ " " ++ leanPStr lbl ++ " " ++
+      printConeRawExpr cone tyParamNames val tyDepth directBvarNames ++ " " ++
+      printConeRawExpr cone tyParamNames cond tyDepth directBvarNames ++ ")"
 
 def printConeRawExprList
     (cone : ReachableCone)
@@ -2305,7 +2313,7 @@ def collectFreeBvars (Δ : Adts) (cutoff : Nat) (e : Expr) (acc : List Nat) : Li
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b =>
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b =>
     collectFreeBvars Δ cutoff b (collectFreeBvars Δ cutoff a acc)
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c
   | .rawArraySet a b c | .if_ a b c =>
@@ -2319,7 +2327,7 @@ def collectFreeBvars (Δ : Adts) (cutoff : Nat) (e : Expr) (acc : List Nat) : Li
     match elseBr with
     | none => acc2
     | some eb => collectFreeBvars Δ cutoff eb acc2
-  | .let_ _ val body =>
+  | .let_ _ val body | .refineCast _ _ val body =>
     collectFreeBvars Δ (cutoff + 1) body (collectFreeBvars Δ cutoff val acc)
 
 def collectFreeBvarsList (Δ : Adts) (cutoff : Nat) : List Expr → List Nat → List Nat
@@ -2815,25 +2823,13 @@ def shiftTyPathFact (dt : Nat) : VcPathFact → VcPathFact
   | .casesMatch s aid vi ts fIdxs =>
     .casesMatch (vcShiftTyExpr dt s) aid vi (ts.map (shiftTy dt)) fIdxs
 
-def asCastLetExpr? (e : Expr) : Option (Ty × Expr × Expr × Expr) :=
-  match e with
-  | .let_ baseTy valExpr body =>
-    match body with
-    | .if_ condExpr thenBr errExpr =>
-      match thenBr with
-      | .bvar 0 => some (baseTy, valExpr, condExpr, errExpr)
-      | _ => none
-    | _ => none
-  | _ => none
-
 def collectVcsInExprFuel
     (fuel : Nat)
     (Δ : Adts)
     (allAdts : Array AdtDecl)
-    (canonicalDefs : Array DefEntry)
+    (origDefs : Array DefEntry)
     (defPure : Nat → Bool)
     (subHints : List PathHint)
-    (subCastPaths : List AstPath)
     (tyDepth : Nat)
     (env : List VcBinderEntry)
     (pathFacts : List VcPathFact)
@@ -2847,33 +2843,156 @@ def collectVcsInExprFuel
     else
       let goChild (idx : Nat) (tD : Nat) (ev : List VcBinderEntry) (pfs : List VcPathFact) (ce : Expr)
           (st : List (GeneratedVcItem × AstPath)) :=
-        collectVcsInExprFuel fuel' Δ allAdts canonicalDefs defPure
-          (stepHints idx subHints) (stepAstPaths idx subCastPaths)
+        collectVcsInExprFuel fuel' Δ allAdts origDefs defPure
+          (stepHints idx subHints)
           tD ev pfs ce st (curAbsPath ++ [idx])
       let goChild2 (r c : Nat) (ce : Expr) (st : List (GeneratedVcItem × AstPath)) :=
-        collectVcsInExprFuel fuel' Δ allAdts canonicalDefs defPure
-          (stepHints2 r c subHints) (stepAstPaths2 r c subCastPaths)
+        collectVcsInExprFuel fuel' Δ allAdts origDefs defPure
+          (stepHints2 r c subHints)
           tyDepth env pathFacts ce st (curAbsPath ++ [r, c])
-      match findHereCastHint? subHints, asCastLetExpr? e with
-      | some (siteId, actualPred), some (baseTy, valExpr, condExpr, _) =>
-        let canonVal := canonicalizeSubExprWithCastPaths (stepAstPaths 0 subCastPaths) valExpr
-        let canonCond := canonicalizeSubExprWithCastPaths (stepAstPaths 0 (stepAstPaths 1 subCastPaths)) condExpr
-        let vcItem := buildGeneratedVcItem Δ allAdts canonicalDefs defPure
-          siteId tyDepth env pathFacts baseTy canonVal canonCond actualPred
-        let acc1 := (vcItem, curAbsPath) :: acc
-        goChild 0 tyDepth env pathFacts valExpr acc1
-      | _, _ =>
-        match e with
-        | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => acc
-        | .lam ps body =>
-          let bHints := stepHints 0 subHints
-          if !hasAnyCastHint bHints then acc
+      match e with
+      | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => acc
+      | .lam ps body =>
+        let bHints := stepHints 0 subHints
+        if !hasAnyCastHint bHints then acc
+        else
+          let m := ps.length
+          let env' := env.map (shiftBinderEntry Δ m)
+          let pfs' := pathFacts.map (shiftPathFact Δ m)
+          let paramEntries : List VcBinderEntry :=
+            match findHereLamHint? subHints with
+            | some pSpecs =>
+              if pSpecs.length == m then
+                pSpecs.map (fun (nm, ipr, pred) =>
+                  { isUserBinder := true, rawName := nm, isPolyOrRef := ipr, predSpec := pred, letRhs? := none })
+              else
+                ps.map (fun pt =>
+                  { isUserBinder := true, rawName := none, isPolyOrRef := false, predSpec := valPredOfCoreTy Δ pt, letRhs? := none })
+            | none =>
+              ps.map (fun pt =>
+                { isUserBinder := true, rawName := none, isPolyOrRef := false, predSpec := valPredOfCoreTy Δ pt, letRhs? := none })
+          goChild 0 tyDepth (paramEntries ++ env') pfs' body acc
+      | .methVal selfTy fnBody =>
+        let bHints := stepHints 0 subHints
+        if !hasAnyCastHint bHints then acc
+        else
+          let env' := env.map (shiftBinderEntry Δ 1)
+          let pfs' := pathFacts.map (shiftPathFact Δ 1)
+          let selfEnt : VcBinderEntry :=
+            { isUserBinder := true, rawName := some (PString.ofString "self"), isPolyOrRef := false, predSpec := valPredOfCoreTy Δ selfTy, letRhs? := none }
+          goChild 0 tyDepth (selfEnt :: env') pfs' fnBody acc
+      | .tyLam body =>
+        let bHints := stepHints 0 subHints
+        if !hasAnyCastHint bHints then acc
+        else
+          let env' := env.map (shiftTyBinderEntry 1)
+          let pfs' := pathFacts.map (shiftTyPathFact 1)
+          goChild 0 (tyDepth + 1) env' pfs' body acc
+      | .let_ ty val body =>
+        let st1 := goChild 0 tyDepth env pathFacts val acc
+        let bHints := stepHints 1 subHints
+        if !hasAnyCastHint bHints then st1
+        else
+          let shiftedVal := vcShiftExpr Δ 1 val
+          let env' := env.map (shiftBinderEntry Δ 1)
+          let pfs' := pathFacts.map (shiftPathFact Δ 1)
+          let headEnt : VcBinderEntry :=
+            match findHereLetHint? subHints with
+            | some (nm, ipr, pred) =>
+              { isUserBinder := true
+                rawName := nm
+                isPolyOrRef := ipr
+                predSpec := pred
+                letRhs? := if ipr then none else some shiftedVal }
+            | none =>
+              { isUserBinder := false
+                rawName := none
+                isPolyOrRef := false
+                predSpec := valPredOfCoreTy Δ ty
+                letRhs? := some shiftedVal }
+          goChild 1 tyDepth (headEnt :: env') pfs' body st1
+      | .refineCast baseTy _ valExpr condExpr =>
+        match findHereCastHint? subHints with
+        | some (siteId, actualPred) =>
+          let vcItem := buildGeneratedVcItem Δ allAdts origDefs defPure
+            siteId tyDepth env pathFacts baseTy valExpr condExpr actualPred
+          let acc1 := (vcItem, curAbsPath) :: acc
+          goChild 0 tyDepth env pathFacts valExpr acc1
+        | none =>
+          let st1 := goChild 0 tyDepth env pathFacts valExpr acc
+          let bHints := stepHints 1 subHints
+          if !hasAnyCastHint bHints then st1
           else
-            let m := ps.length
+            let shiftedVal := vcShiftExpr Δ 1 valExpr
+            let env' := env.map (shiftBinderEntry Δ 1)
+            let pfs' := pathFacts.map (shiftPathFact Δ 1)
+            let headEnt : VcBinderEntry :=
+              { isUserBinder := false
+                rawName := none
+                isPolyOrRef := false
+                predSpec := valPredOfCoreTy Δ baseTy
+                letRhs? := some shiftedVal }
+            goChild 1 tyDepth (headEnt :: env') pfs' condExpr st1
+      | .if_ c t eb =>
+        let st1 := goChild 0 tyDepth env pathFacts c acc
+        let st2 := goChild 1 tyDepth env (pathFacts ++ [.ifCond true c]) t st1
+        goChild 2 tyDepth env (pathFacts ++ [.ifCond false c]) eb st2
+      | .cases_ adtId tyArgs _ scrut branches elseBr =>
+        let st0 := goChild 0 tyDepth env pathFacts scrut acc
+        let brHintsMap := findHereCasesHint? subHints
+        let stBrs := (enumList branches).foldl (fun stCur (bi, (varIdx, brBody)) =>
+          let bHints := stepHints (bi + 1) subHints
+          if !hasAnyCastHint bHints then stCur
+          else
+            let vdecl? := Δ[adtId]?.bind (fun d => d.variants[varIdx]?)
+            let m := match vdecl? with | some vd => vd.fields.length | none => 0
+            let hasMutField := match vdecl? with
+              | some vd => vd.fields.any (fun (_, ft) => match ft with | .ref _ => true | _ => false)
+              | none => false
             let env' := env.map (shiftBinderEntry Δ m)
-            let pfs' := pathFacts.map (shiftPathFact Δ m)
+            let pfsShift := pathFacts.map (shiftPathFact Δ m)
+            let pfs' :=
+              if hasMutField then pfsShift
+              else pfsShift ++ [.casesMatch (vcShiftExpr Δ m scrut) adtId varIdx tyArgs (List.range m)]
+            let hintedFields? := brHintsMap.bind (fun pairs =>
+              match pairs.find? (fun (vi, _) => vi == varIdx) with
+              | some (_, fs) => if fs.length == m then some fs else none
+              | none => none)
+            let fieldEntries : List VcBinderEntry :=
+              match hintedFields?, vdecl? with
+              | some fs, _ =>
+                fs.map (fun (nm, pred) =>
+                  { isUserBinder := true, rawName := nm, isPolyOrRef := hasMutField, predSpec := pred, letRhs? := none })
+              | none, some vd =>
+                vd.fields.map (fun (_, ft) =>
+                  let instFt := substTyList tyArgs ft
+                  { isUserBinder := true, rawName := none, isPolyOrRef := hasMutField, predSpec := valPredOfCoreTy Δ instFt, letRhs? := none })
+              | none, none =>
+                (List.range m).map (fun _ =>
+                  { isUserBinder := true, rawName := none, isPolyOrRef := false, predSpec := .anyVal, letRhs? := none })
+            goChild (bi + 1) tyDepth (fieldEntries ++ env') pfs' brBody stCur) st0
+        match elseBr with
+        | none => stBrs
+        | some eb => goChild (branches.length + 1) tyDepth env pathFacts eb stBrs
+      | .letrec sigs bodies body =>
+        let k := sigs.length
+        let lrHint? := findHereLetrecHint? subHints
+        let recEntries : List VcBinderEntry := (enumList sigs).map (fun (ri, (pbs, _, _)) =>
+          let nm := match lrHint? with
+            | some (fns, _) => fns[ri]?.join
+            | none => none
+          { isUserBinder := true, rawName := nm, isPolyOrRef := !pbs.isEmpty, predSpec := .anyVal, letRhs? := none })
+        let stBodies := (enumList bodies).foldl (fun stCur (bi, bExpr) =>
+          let bHints := stepHints bi subHints
+          if !hasAnyCastHint bHints then stCur
+          else
+            let (pbs, ps, _) := sigs[bi]?.getD ([], [], .top)
+            let (nt, _, _) := countPolyBinders pbs
+            let m := ps.length
+            let envShift := env.map (fun ent => shiftTyBinderEntry nt (shiftBinderEntry Δ (m + k) ent))
+            let pfsShift := pathFacts.map (fun pf => shiftTyPathFact nt (shiftPathFact Δ (m + k) pf))
             let paramEntries : List VcBinderEntry :=
-              match findHereLamHint? subHints with
+              match lrHint?.bind (fun (_, pss) => pss[bi]?) with
               | some pSpecs =>
                 if pSpecs.length == m then
                   pSpecs.map (fun (nm, ipr, pred) =>
@@ -2884,191 +3003,77 @@ def collectVcsInExprFuel
               | none =>
                 ps.map (fun pt =>
                   { isUserBinder := true, rawName := none, isPolyOrRef := false, predSpec := valPredOfCoreTy Δ pt, letRhs? := none })
-            goChild 0 tyDepth (paramEntries ++ env') pfs' body acc
-        | .methVal selfTy fnBody =>
-          let bHints := stepHints 0 subHints
-          if !hasAnyCastHint bHints then acc
+            goChild bi (tyDepth + nt) (paramEntries ++ recEntries ++ envShift) pfsShift bExpr stCur) acc
+        let mainHints := stepHints bodies.length subHints
+        if !hasAnyCastHint mainHints then stBodies
+        else
+          let envShift := env.map (shiftBinderEntry Δ k)
+          let pfsShift := pathFacts.map (shiftPathFact Δ k)
+          goChild bodies.length tyDepth (recEntries ++ envShift) pfsShift body stBodies
+      | .recLam sigs bodies _ _ =>
+        let k := sigs.length
+        let lrHint? := findHereLetrecHint? subHints
+        let recEntries : List VcBinderEntry := (enumList sigs).map (fun (ri, (pbs, _, _)) =>
+          let nm := match lrHint? with
+            | some (fns, _) => fns[ri]?.join
+            | none => none
+          { isUserBinder := true, rawName := nm, isPolyOrRef := !pbs.isEmpty, predSpec := .anyVal, letRhs? := none })
+        (enumList bodies).foldl (fun stCur (bi, bExpr) =>
+          let bHints := stepHints bi subHints
+          if !hasAnyCastHint bHints then stCur
           else
-            let env' := env.map (shiftBinderEntry Δ 1)
-            let pfs' := pathFacts.map (shiftPathFact Δ 1)
-            let selfEnt : VcBinderEntry :=
-              { isUserBinder := true, rawName := some (PString.ofString "self"), isPolyOrRef := false, predSpec := valPredOfCoreTy Δ selfTy, letRhs? := none }
-            goChild 0 tyDepth (selfEnt :: env') pfs' fnBody acc
-        | .tyLam body =>
-          let bHints := stepHints 0 subHints
-          if !hasAnyCastHint bHints then acc
-          else
-            let env' := env.map (shiftTyBinderEntry 1)
-            let pfs' := pathFacts.map (shiftTyPathFact 1)
-            goChild 0 (tyDepth + 1) env' pfs' body acc
-        | .let_ ty val body =>
-          let st1 := goChild 0 tyDepth env pathFacts val acc
-          let bHints := stepHints 1 subHints
-          if !hasAnyCastHint bHints then st1
-          else
-            let canonVal := canonicalizeSubExprWithCastPaths (stepAstPaths 0 subCastPaths) val
-            let shiftedVal := vcShiftExpr Δ 1 canonVal
-            let env' := env.map (shiftBinderEntry Δ 1)
-            let pfs' := pathFacts.map (shiftPathFact Δ 1)
-            let headEnt : VcBinderEntry :=
-              match findHereLetHint? subHints with
-              | some (nm, ipr, pred) =>
-                { isUserBinder := true
-                  rawName := nm
-                  isPolyOrRef := ipr
-                  predSpec := pred
-                  letRhs? := if ipr then none else some shiftedVal }
-              | none =>
-                { isUserBinder := false
-                  rawName := none
-                  isPolyOrRef := false
-                  predSpec := valPredOfCoreTy Δ ty
-                  letRhs? := some shiftedVal }
-            goChild 1 tyDepth (headEnt :: env') pfs' body st1
-        | .if_ c t eb =>
-          let st1 := goChild 0 tyDepth env pathFacts c acc
-          let canonC := canonicalizeSubExprWithCastPaths (stepAstPaths 0 subCastPaths) c
-          let st2 := goChild 1 tyDepth env (pathFacts ++ [.ifCond true canonC]) t st1
-          goChild 2 tyDepth env (pathFacts ++ [.ifCond false canonC]) eb st2
-        | .cases_ adtId tyArgs _ scrut branches elseBr =>
-          let st0 := goChild 0 tyDepth env pathFacts scrut acc
-          let canonScrut := canonicalizeSubExprWithCastPaths (stepAstPaths 0 subCastPaths) scrut
-          let brHintsMap := findHereCasesHint? subHints
-          let stBrs := (enumList branches).foldl (fun stCur (bi, (varIdx, brBody)) =>
-            let bHints := stepHints (bi + 1) subHints
-            if !hasAnyCastHint bHints then stCur
-            else
-              let vdecl? := Δ[adtId]?.bind (fun d => d.variants[varIdx]?)
-              let m := match vdecl? with | some vd => vd.fields.length | none => 0
-              let hasMutField := match vdecl? with
-                | some vd => vd.fields.any (fun (_, ft) => match ft with | .ref _ => true | _ => false)
-                | none => false
-              let env' := env.map (shiftBinderEntry Δ m)
-              let pfsShift := pathFacts.map (shiftPathFact Δ m)
-              let pfs' :=
-                if hasMutField then pfsShift
-                else pfsShift ++ [.casesMatch (vcShiftExpr Δ m canonScrut) adtId varIdx tyArgs (List.range m)]
-              let hintedFields? := brHintsMap.bind (fun pairs =>
-                match pairs.find? (fun (vi, _) => vi == varIdx) with
-                | some (_, fs) => if fs.length == m then some fs else none
-                | none => none)
-              let fieldEntries : List VcBinderEntry :=
-                match hintedFields?, vdecl? with
-                | some fs, _ =>
-                  fs.map (fun (nm, pred) =>
-                    { isUserBinder := true, rawName := nm, isPolyOrRef := hasMutField, predSpec := pred, letRhs? := none })
-                | none, some vd =>
-                  vd.fields.map (fun (_, ft) =>
-                    let instFt := substTyList tyArgs ft
-                    { isUserBinder := true, rawName := none, isPolyOrRef := hasMutField, predSpec := valPredOfCoreTy Δ instFt, letRhs? := none })
-                | none, none =>
-                  (List.range m).map (fun _ =>
-                    { isUserBinder := true, rawName := none, isPolyOrRef := false, predSpec := .anyVal, letRhs? := none })
-              goChild (bi + 1) tyDepth (fieldEntries ++ env') pfs' brBody stCur) st0
-          match elseBr with
-          | none => stBrs
-          | some eb => goChild (branches.length + 1) tyDepth env pathFacts eb stBrs
-        | .letrec sigs bodies body =>
-          let k := sigs.length
-          let lrHint? := findHereLetrecHint? subHints
-          let recEntries : List VcBinderEntry := (enumList sigs).map (fun (ri, (pbs, _, _)) =>
-            let nm := match lrHint? with
-              | some (fns, _) => fns[ri]?.join
-              | none => none
-            { isUserBinder := true, rawName := nm, isPolyOrRef := !pbs.isEmpty, predSpec := .anyVal, letRhs? := none })
-          let stBodies := (enumList bodies).foldl (fun stCur (bi, bExpr) =>
-            let bHints := stepHints bi subHints
-            if !hasAnyCastHint bHints then stCur
-            else
-              let (pbs, ps, _) := sigs[bi]?.getD ([], [], .top)
-              let (nt, _, _) := countPolyBinders pbs
-              let m := ps.length
-              let envShift := env.map (fun ent => shiftTyBinderEntry nt (shiftBinderEntry Δ (m + k) ent))
-              let pfsShift := pathFacts.map (fun pf => shiftTyPathFact nt (shiftPathFact Δ (m + k) pf))
-              let paramEntries : List VcBinderEntry :=
-                match lrHint?.bind (fun (_, pss) => pss[bi]?) with
-                | some pSpecs =>
-                  if pSpecs.length == m then
-                    pSpecs.map (fun (nm, ipr, pred) =>
-                      { isUserBinder := true, rawName := nm, isPolyOrRef := ipr, predSpec := pred, letRhs? := none })
-                  else
-                    ps.map (fun pt =>
-                      { isUserBinder := true, rawName := none, isPolyOrRef := false, predSpec := valPredOfCoreTy Δ pt, letRhs? := none })
-                | none =>
-                  ps.map (fun pt =>
-                    { isUserBinder := true, rawName := none, isPolyOrRef := false, predSpec := valPredOfCoreTy Δ pt, letRhs? := none })
-              goChild bi (tyDepth + nt) (paramEntries ++ recEntries ++ envShift) pfsShift bExpr stCur) acc
-          let mainHints := stepHints bodies.length subHints
-          if !hasAnyCastHint mainHints then stBodies
-          else
-            let envShift := env.map (shiftBinderEntry Δ k)
-            let pfsShift := pathFacts.map (shiftPathFact Δ k)
-            goChild bodies.length tyDepth (recEntries ++ envShift) pfsShift body stBodies
-        | .recLam sigs bodies _ _ =>
-          let k := sigs.length
-          let lrHint? := findHereLetrecHint? subHints
-          let recEntries : List VcBinderEntry := (enumList sigs).map (fun (ri, (pbs, _, _)) =>
-            let nm := match lrHint? with
-              | some (fns, _) => fns[ri]?.join
-              | none => none
-            { isUserBinder := true, rawName := nm, isPolyOrRef := !pbs.isEmpty, predSpec := .anyVal, letRhs? := none })
-          (enumList bodies).foldl (fun stCur (bi, bExpr) =>
-            let bHints := stepHints bi subHints
-            if !hasAnyCastHint bHints then stCur
-            else
-              let (pbs, ps, _) := sigs[bi]?.getD ([], [], .top)
-              let (nt, _, _) := countPolyBinders pbs
-              let m := ps.length
-              let envShift := env.map (fun ent => shiftTyBinderEntry nt (shiftBinderEntry Δ (m + k) ent))
-              let pfsShift := pathFacts.map (fun pf => shiftTyPathFact nt (shiftPathFact Δ (m + k) pf))
-              let paramEntries : List VcBinderEntry :=
-                ps.map (fun pt =>
-                  { isUserBinder := true, rawName := none, isPolyOrRef := false, predSpec := valPredOfCoreTy Δ pt, letRhs? := none })
-              goChild bi (tyDepth + nt) (paramEntries ++ recEntries ++ envShift) pfsShift bExpr stCur) acc
-        | .tyApp x _ | .keyLam _ x | .keyApp x _ | .rowLam _ x | .rowApp x _ | .fold _ x | .unfold x
-        | .tupleGet x _ | .instFields x _ | .getField x _ | .getFieldDirect x _
-        | .rowColCount x | .tableEmpty1 x _ | .tableEmptyFromRow x | .tableLen x | .tableColCount x | .tableEmpty x
-        | .allocRef _ x | .deref x | .rawArrayLen x | .isAdt _ x | .isVariant _ _ x | .sub x _ | .raise x =>
-          goChild 0 tyDepth env pathFacts x acc
-        | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
-        | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
-        | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-        | .asTag _ a b | .seq a b | .tryCatch a b =>
-          let st1 := goChild 0 tyDepth env pathFacts a acc
-          goChild 1 tyDepth env pathFacts b st1
-        | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c | .rawArraySet a b c =>
-          let st1 := goChild 0 tyDepth env pathFacts a acc
-          let st2 := goChild 1 tyDepth env pathFacts b st1
-          goChild 2 tyDepth env pathFacts c st2
-        | .tuple _ es | .rawArrayLit _ es | .adtCtor _ _ _ _ es | .primApp _ es | .eqStep _ _ _ es =>
-          (enumList es).foldl (fun st (i, x) => goChild i tyDepth env pathFacts x st) acc
-        | .record _ fs | .rowLit _ fs =>
-          (enumList fs).foldl (fun st (i, (_, x)) => goChild i tyDepth env pathFacts x st) acc
-        | .recExtend base updates =>
-          let st1 := goChild 0 tyDepth env pathFacts base acc
-          (enumList updates).foldl (fun st (i, (_, x)) => goChild (i + 1) tyDepth env pathFacts x st) st1
-        | .tableRow tbl args | .tableSelect tbl args | .app tbl args =>
-          let st1 := goChild 0 tyDepth env pathFacts tbl acc
-          (enumList args).foldl (fun st (i, x) => goChild (i + 1) tyDepth env pathFacts x st) st1
-        | .tableLit _ _ _ rows =>
-          (enumList rows).foldl (fun stR (r, row) =>
-            (enumList row).foldl (fun stC (c, cell) => goChild2 r c cell stC) stR) acc
+            let (pbs, ps, _) := sigs[bi]?.getD ([], [], .top)
+            let (nt, _, _) := countPolyBinders pbs
+            let m := ps.length
+            let envShift := env.map (fun ent => shiftTyBinderEntry nt (shiftBinderEntry Δ (m + k) ent))
+            let pfsShift := pathFacts.map (fun pf => shiftTyPathFact nt (shiftPathFact Δ (m + k) pf))
+            let paramEntries : List VcBinderEntry :=
+              ps.map (fun pt =>
+                { isUserBinder := true, rawName := none, isPolyOrRef := false, predSpec := valPredOfCoreTy Δ pt, letRhs? := none })
+            goChild bi (tyDepth + nt) (paramEntries ++ recEntries ++ envShift) pfsShift bExpr stCur) acc
+      | .tyApp x _ | .keyLam _ x | .keyApp x _ | .rowLam _ x | .rowApp x _ | .fold _ x | .unfold x
+      | .tupleGet x _ | .instFields x _ | .getField x _ | .getFieldDirect x _
+      | .rowColCount x | .tableEmpty1 x _ | .tableEmptyFromRow x | .tableLen x | .tableColCount x | .tableEmpty x
+      | .allocRef _ x | .deref x | .rawArrayLen x | .isAdt _ x | .isVariant _ _ x | .sub x _ | .raise x =>
+        goChild 0 tyDepth env pathFacts x acc
+      | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
+      | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
+      | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
+      | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b =>
+        let st1 := goChild 0 tyDepth env pathFacts a acc
+        goChild 1 tyDepth env pathFacts b st1
+      | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c | .rawArraySet a b c =>
+        let st1 := goChild 0 tyDepth env pathFacts a acc
+        let st2 := goChild 1 tyDepth env pathFacts b st1
+        goChild 2 tyDepth env pathFacts c st2
+      | .tuple _ es | .rawArrayLit _ es | .adtCtor _ _ _ _ es | .primApp _ es | .eqStep _ _ _ es =>
+        (enumList es).foldl (fun st (i, x) => goChild i tyDepth env pathFacts x st) acc
+      | .record _ fs | .rowLit _ fs =>
+        (enumList fs).foldl (fun st (i, (_, x)) => goChild i tyDepth env pathFacts x st) acc
+      | .recExtend base updates =>
+        let st1 := goChild 0 tyDepth env pathFacts base acc
+        (enumList updates).foldl (fun st (i, (_, x)) => goChild (i + 1) tyDepth env pathFacts x st) st1
+      | .tableRow tbl args | .tableSelect tbl args | .app tbl args =>
+        let st1 := goChild 0 tyDepth env pathFacts tbl acc
+        (enumList args).foldl (fun st (i, x) => goChild (i + 1) tyDepth env pathFacts x st) st1
+      | .tableLit _ _ _ rows =>
+        (enumList rows).foldl (fun stR (r, row) =>
+          (enumList row).foldl (fun stC (c, cell) => goChild2 r c cell stC) stR) acc
 
 def collectVcsInExpr
     (Δ : Adts)
     (allAdts : Array AdtDecl)
-    (canonicalDefs : Array DefEntry)
+    (origDefs : Array DefEntry)
     (defPure : Nat → Bool)
     (subHints : List PathHint)
-    (subCastPaths : List AstPath)
     (tyDepth : Nat)
     (env : List VcBinderEntry)
     (pathFacts : List VcPathFact)
     (e : Expr)
     (acc : List (GeneratedVcItem × AstPath))
     (curAbsPath : AstPath) : List (GeneratedVcItem × AstPath) :=
-  collectVcsInExprFuel (maxHintPathLen subHints + 2) Δ allAdts canonicalDefs defPure
-    subHints subCastPaths tyDepth env pathFacts e acc curAbsPath
+  collectVcsInExprFuel (maxHintPathLen subHints + 2) Δ allAdts origDefs defPure
+    subHints tyDepth env pathFacts e acc curAbsPath
 
 def appendModuleAdtsAndDefs (u : ModuleUnit) (adts : List AdtDecl) (defs : List DefEntry) :
     List AdtDecl × List DefEntry :=
@@ -3082,30 +3087,26 @@ def appendModuleAdtsAndDefs (u : ModuleUnit) (adts : List AdtDecl) (defs : List 
 def collectVcsInTopDecl
     (Δ : Adts)
     (allAdts : Array AdtDecl)
-    (canonicalDefs : Array DefEntry)
+    (origDefs : Array DefEntry)
     (defPure : Nat → Bool)
     (hints : List PathHint)
-    (castPaths : List AstPath)
     (acc : List (GeneratedVcItem × AstPath))
     (dIdx : Nat)
     (decl : TopDecl) : List (GeneratedVcItem × AstPath) :=
   match decl with
   | .funGroup fds =>
     let sub0 := stepHints dIdx (stepHints 0 hints)
-    let cp0 := stepAstPaths dIdx (stepAstPaths 0 castPaths)
     if hasAnyCastHint sub0 then
       (enumList fds).foldl (fun st (fIdx, fd) =>
         let fHints := stepHints fIdx sub0
-        let fCps := stepAstPaths fIdx cp0
         if hasAnyCastHint fHints then
-          collectVcsInExpr Δ allAdts canonicalDefs defPure fHints fCps 0 [] [] fd.body st [0, dIdx, fIdx]
+          collectVcsInExpr Δ allAdts origDefs defPure fHints 0 [] [] fd.body st [0, dIdx, fIdx]
         else st) acc
     else acc
   | .valDecl _ init =>
     let vHints := stepHints dIdx (stepHints 1 hints)
-    let vCps := stepAstPaths dIdx (stepAstPaths 1 castPaths)
     if hasAnyCastHint vHints then
-      collectVcsInExpr Δ allAdts canonicalDefs defPure vHints vCps 0 [] [] init acc [1, dIdx]
+      collectVcsInExpr Δ allAdts origDefs defPure vHints 0 [] [] init acc [1, dIdx]
     else acc
 
 def runVcGenAndElide
@@ -3113,34 +3114,29 @@ def runVcGenAndElide
     (leafUnit : ModuleUnit)
     (hints : List PathHint)
     (verifiedHashes : List String) : VcGenOutput :=
-  let castPaths : List AstPath := hints.filterMap (fun
-    | .castSite p _ _ => some p
-    | _ => none)
-  if castPaths.isEmpty then
+  if !hasAnyCastHint hints then
     { vcs := []
       elidedUnit := leafUnit
       elidedSiteIds := []
       elidedCastPaths := [] }
   else
     let depAcc := depUnits.foldl (fun (a, d) u => appendModuleAdtsAndDefs u a d) ([], [])
-    let canonLeaf := canonicalizeModuleForVc castPaths leafUnit
-    let canonMod := appendModuleAdtsAndDefs canonLeaf depAcc.1 depAcc.2
-    let allAdtsList := canonMod.1
-    let canonAllDefsList := canonMod.2
+    let fullMod := appendModuleAdtsAndDefs leafUnit depAcc.1 depAcc.2
+    let allAdtsList := fullMod.1
+    let allDefsList := fullMod.2
     let allAdtsArr := allAdtsList.toArray
-    let canonDefsArr := canonAllDefsList.toArray
-    let defPure := storeFreeDefPred canonAllDefsList
+    let allDefsArr := allDefsList.toArray
+    let defPure := storeFreeDefPred allDefsList
     let collectedRevDecls := (enumList leafUnit.decls).foldl
       (fun acc (dIdx, decl) =>
-        collectVcsInTopDecl allAdtsList allAdtsArr canonDefsArr defPure hints castPaths acc dIdx decl)
+        collectVcsInTopDecl allAdtsList allAdtsArr allDefsArr defPure hints acc dIdx decl)
       []
     let collectedRev :=
       match leafUnit.main with
       | some (mainExpr, _) =>
         let mHints := stepHints 2 hints
-        let mCps := stepAstPaths 2 castPaths
         if hasAnyCastHint mHints then
-          collectVcsInExpr allAdtsList allAdtsArr canonDefsArr defPure mHints mCps 0 [] [] mainExpr collectedRevDecls [2]
+          collectVcsInExpr allAdtsList allAdtsArr allDefsArr defPure mHints 0 [] [] mainExpr collectedRevDecls [2]
         else collectedRevDecls
       | none => collectedRevDecls
     let collected := collectedRev.reverse
@@ -3462,6 +3458,12 @@ partial def encodeWireExpr : Expr → String
   | .sub e t => "(sub " ++ encodeWireExpr e ++ " " ++ encodeWireTy t ++ ")"
   | .tryCatch a b => "(try-catch " ++ encodeWireExpr a ++ " " ++ encodeWireExpr b ++ ")"
   | .raise e => "(raise " ++ encodeWireExpr e ++ ")"
+  | .refineCast t lbl a b =>
+    "(refine-cast " ++ encodeWireTy t ++ " " ++ escapeWirePString lbl ++ " " ++
+      encodeWireExpr a ++ " " ++ encodeWireExpr b ++ ")"
+  | .refineCheck t lbl a b =>
+    "(refine-cast " ++ encodeWireTy t ++ " " ++ escapeWirePString lbl ++ " " ++
+      encodeWireExpr a ++ " " ++ encodeWireExpr b ++ ")"
 
 private def encodeWireOptPString : Option PString → String
   | none => "none"

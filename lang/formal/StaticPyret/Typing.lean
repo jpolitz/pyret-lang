@@ -1457,6 +1457,19 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
   | t_raise {tvars ΓK ΓR Γ e} :
       HasType Δ D ST tvars ΓK ΓR Γ e .top →
       HasType Δ D ST tvars ΓK ΓR Γ (.raise e) .bot
+  | t_refineCast {tvars ΓK ΓR Γ ty lbl val cond} :
+      SepTy ΓK ΓR ty = true →
+      freeFrom tvars ΓK.length ΓR.length ty = true →
+      HasType Δ D ST tvars ΓK ΓR Γ val ty →
+      HasType Δ D ST tvars ΓK ΓR (ty :: Γ) cond .bool →
+      HasType Δ D ST tvars ΓK ΓR Γ (.refineCast ty lbl val cond) ty
+  | t_refineCheck {tvars ΓK ΓR Γ ty lbl v cond} :
+      isVal v = true →
+      SepTy ΓK ΓR ty = true →
+      freeFrom tvars ΓK.length ΓR.length ty = true →
+      HasType Δ D ST tvars ΓK ΓR Γ v ty →
+      HasType Δ D ST tvars ΓK ΓR Γ cond .bool →
+      HasType Δ D ST tvars ΓK ΓR Γ (.refineCheck ty lbl v cond) ty
   | t_subsumption {tvars ΓK ΓR Γ e S T} :
       HasType Δ D ST tvars ΓK ΓR Γ e S →
       freeFrom tvars ΓK.length ΓR.length T = true →
@@ -2700,6 +2713,8 @@ theorem hasType_freeFrom {Δ : Adts} {D : Defs} {ST : StoreTy} :
     (fun _ hft _ _ _ => hft)
     (fun _ _ ihb _ hfΓ => ihb hfΓ)
     (fun _ _ _ => rfl)
+    (fun _ hft _ _ _ _ _ => hft)
+    (fun _ _ hft _ _ _ _ _ => hft)
     (fun _ hft _ _ _ => hft)
     (fun _ => rfl)
     (fun _ _ ihe ihts hfΓ => by simp [freeFromList, ihe hfΓ, ihts hfΓ])
@@ -2826,6 +2841,8 @@ theorem hasType_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
   case t_sub => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_sub ih h1 h2
   case t_tryCatch => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tryCatch ih1 ih2
   case t_raise => intro _ _ _ _ _ _ ih; exact .t_raise ih
+  case t_refineCast => intro _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_refineCast h1 h2 ih1 ih2
+  case t_refineCheck => intro _ _ _ _ _ _ _ _ hv h1 h2 _ _ ih1 ih2; exact .t_refineCheck hv h1 h2 ih1 ih2
   case t_subsumption => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_subsumption ih h1 h2
   case nil => intros; exact .nil
   case cons => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .cons ih1 ih2

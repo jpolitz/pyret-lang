@@ -2056,7 +2056,6 @@ export function zonkExpr(st: InferContext,
         val: Expr;
         loc?: Loc;
         binderMeta?: LetBinderHint;
-        castMeta?: CastSiteHintMeta;
       }[] = [];
       let cur: IExpr = ie;
       let curValDepth = valDepth;
@@ -2069,7 +2068,6 @@ export function zonkExpr(st: InferContext,
           val: cVal,
           loc: cur.loc,
           binderMeta: cur.binderMeta,
-          castMeta: cur.castMeta,
         });
         cur = cur.body;
         curValDepth++;
@@ -2085,16 +2083,29 @@ export function zonkExpr(st: InferContext,
           body: acc,
           loc: f.loc,
         };
-        if (st.hasCandidateRefineCasts) {
-          if (f.castMeta !== undefined) {
-            st.coreExprVcHints.set(letExpr, { kind: 'cast', meta: f.castMeta, stacks });
-          } else if (f.binderMeta !== undefined) {
-            st.coreExprVcHints.set(letExpr, { kind: 'let-bind', meta: f.binderMeta, ty: f.ity, stacks });
-          }
+        if (st.hasCandidateRefineCasts && f.binderMeta !== undefined) {
+          st.coreExprVcHints.set(letExpr, { kind: 'let-bind', meta: f.binderMeta, ty: f.ity, stacks });
         }
         acc = letExpr;
       }
       return { expr: acc, ty: cTailTy };
+    }
+    case 'irefine_cast': {
+      const cBaseTy = zonkTy(ie.baseTy, stacks);
+      const cVal = zonkCheck(st, ie.val, cBaseTy, stacks, valDepth, activeTopLetCount, ie.loc);
+      const cCond = zonkCheck(st, ie.cond, tyBool, stacks, valDepth + 1, activeTopLetCount, ie.loc);
+      const castExpr: Expr = {
+        tag: 'refine-cast',
+        ty: cBaseTy,
+        label: ie.label,
+        val: cVal,
+        cond: cCond,
+        loc: ie.loc,
+      };
+      if (st.hasCandidateRefineCasts && ie.castMeta !== undefined) {
+        st.coreExprVcHints.set(castExpr, { kind: 'cast', meta: ie.castMeta, stacks });
+      }
+      return { expr: castExpr, ty: cBaseTy };
     }
     case 'iif': {
       const frames: {

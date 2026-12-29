@@ -182,7 +182,8 @@ theorem isPolySafe_renameAllExpr :
   | _, _, _, .rawArraySet _ _ _ | _, _, _, .rawArrayLen _
   | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _ | _, _, _, .isVariant _ _ _ | _, _, _, .asTag _ _ _
   | _, _, _, .app _ _ | _, _, _, .primApp _ _ | _, _, _, .eqStep _ _ _ _ | _, _, _, .let_ _ _ _
-  | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => rfl
+  | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _
+  | _, _, _, .refineCast _ _ _ _ | _, _, _, .refineCheck _ _ _ _ => rfl
 
 theorem isPolySafe_substAllExpr :
     ∀ (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) (e : Expr),
@@ -215,7 +216,8 @@ theorem isPolySafe_substAllExpr :
   | _, _, _, .rawArraySet _ _ _ | _, _, _, .rawArrayLen _
   | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _ | _, _, _, .isVariant _ _ _ | _, _, _, .asTag _ _ _
   | _, _, _, .app _ _ | _, _, _, .primApp _ _ | _, _, _, .eqStep _ _ _ _ | _, _, _, .let_ _ _ _
-  | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => rfl
+  | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _
+  | _, _, _, .refineCast _ _ _ _ | _, _, _, .refineCheck _ _ _ _ => rfl
 
 theorem wfAdts_variant_field_props {Δ : Adts} {adt : AdtDecl} {vdecl : VariantDecl} {fnm : PString} {ft : Ty}
     (hwf : WfAdts Δ) (hadt : adt ∈ Δ) (hvar : vdecl ∈ adt.variants) (hf : (fnm, ft) ∈ vdecl.fields) :
@@ -647,6 +649,8 @@ theorem hasType_sepTy {Δ : Adts} {D : Defs} {ST : StoreTy} :
     exact (sepSub_sepTy hsub).2
   case t_tryCatch => intro _ _ _ _ _ _ _ _ _ ihb _ hwfK hsΓ; exact ihb hwfK hsΓ
   case t_raise => intros; rfl
+  case t_refineCast => intro _ _ _ _ _ _ _ _ hsepT _ _ _ _ _ _ _; exact hsepT
+  case t_refineCheck => intro _ _ _ _ _ _ _ _ _ hsepT _ _ _ _ _ _ _; exact hsepT
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ _ hsub _ _ _
     exact (sepSub_sepTy hsub).2
@@ -1283,7 +1287,8 @@ private theorem isVal_renameAllExpr (ρT ρK ρR : Nat → Nat) :
   | .rawArrayLit _ _, h | .rawArrayOf _ _ _, h | .rawArrayGet _ _, h | .rawArraySet _ _ _, h
   | .rawArrayLen _, h | .adtCtor _ _ _ none _, h | .cases_ _ _ _ _ _ _, h | .isAdt _ _, h
   | .isVariant _ _ _, h | .asTag _ _ _, h | .app _ _, h | .primApp _ _, h | .eqStep _ _ _ _, h | .let_ _ _ _, h
-  | .if_ _ _ _, h | .seq _ _, h | .sub _ _, h | .tryCatch _ _, h | .raise _, h => by simp [isVal] at h
+  | .if_ _ _ _, h | .seq _ _, h | .sub _ _, h | .tryCatch _ _, h | .raise _, h
+  | .refineCast _ _ _ _, h | .refineCheck _ _ _ _, h => by simp [isVal] at h
 
 private theorem isValList_renameAllExprList (ρT ρK ρR : Nat → Nat) :
     ∀ {es : List Expr}, isValList es = true → isValList (renameAllExprList ρT ρK ρR es) = true
@@ -1341,7 +1346,8 @@ private theorem isVal_substAllExpr (σT : Nat → Ty) (σK : Nat → ColKey) (σ
   | .rawArrayLit _ _, h | .rawArrayOf _ _ _, h | .rawArrayGet _ _, h | .rawArraySet _ _ _, h
   | .rawArrayLen _, h | .adtCtor _ _ _ none _, h | .cases_ _ _ _ _ _ _, h | .isAdt _ _, h
   | .isVariant _ _ _, h | .asTag _ _ _, h | .app _ _, h | .primApp _ _, h | .eqStep _ _ _ _, h | .let_ _ _ _, h
-  | .if_ _ _ _, h | .seq _ _, h | .sub _ _, h | .tryCatch _ _, h | .raise _, h => by simp [isVal] at h
+  | .if_ _ _ _, h | .seq _ _, h | .sub _ _, h | .tryCatch _ _, h | .raise _, h
+  | .refineCast _ _ _ _, h | .refineCheck _ _ _ _, h => by simp [isVal] at h
 
 private theorem isValList_substAllExprList (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
     ∀ {es : List Expr}, isValList es = true → isValList (substAllExprList σT σK σR es) = true
@@ -1390,7 +1396,8 @@ private theorem noWrapperBVar_renameAllExpr :
   | _, _, _, .adtCtor _ _ _ _ _ | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _
   | _, _, _, .isVariant _ _ _ | _, _, _, .asTag _ _ _ | _, _, _, .app _ _ | _, _, _, .primApp _ _
   | _, _, _, .eqStep _ _ _ _ | _, _, _, .let_ _ _ _ | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _
-  | _, _, _, .sub _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => rfl
+  | _, _, _, .sub _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _
+  | _, _, _, .refineCast _ _ _ _ | _, _, _, .refineCheck _ _ _ _ => rfl
 
 private theorem noWrapperBVarFields_renameAllExprFields (ρT ρK ρR : Nat → Nat) :
     ∀ (fs : List (PString × Expr)), noWrapperBVarFields (renameAllExprFields ρT ρK ρR fs) = noWrapperBVarFields fs
@@ -1425,7 +1432,8 @@ private theorem isFuncOrMeth_renameAllExpr :
   | _, _, _, .adtCtor _ _ _ _ _ | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _
   | _, _, _, .isVariant _ _ _ | _, _, _, .asTag _ _ _ | _, _, _, .app _ _ | _, _, _, .primApp _ _
   | _, _, _, .eqStep _ _ _ _ | _, _, _, .let_ _ _ _ | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _
-  | _, _, _, .sub _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => ⟨rfl, rfl⟩
+  | _, _, _, .sub _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _
+  | _, _, _, .refineCast _ _ _ _ | _, _, _, .refineCheck _ _ _ _ => ⟨rfl, rfl⟩
 
 private theorem filterTypedRecordVals_renameAllExprFields (ρT ρK ρR : Nat → Nat) :
     ∀ (fs : List (PString × Expr)),
@@ -1466,7 +1474,8 @@ private theorem noWrapperBVar_substAllExpr :
   | _, _, _, .adtCtor _ _ _ _ _ | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _
   | _, _, _, .isVariant _ _ _ | _, _, _, .asTag _ _ _ | _, _, _, .app _ _ | _, _, _, .primApp _ _
   | _, _, _, .eqStep _ _ _ _ | _, _, _, .let_ _ _ _ | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _
-  | _, _, _, .sub _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => rfl
+  | _, _, _, .sub _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _
+  | _, _, _, .refineCast _ _ _ _ | _, _, _, .refineCheck _ _ _ _ => rfl
 
 private theorem noWrapperBVarFields_substAllExprFields (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
     ∀ (fs : List (PString × Expr)), noWrapperBVarFields (substAllExprFields σT σK σR fs) = noWrapperBVarFields fs
@@ -1504,7 +1513,8 @@ private theorem isFuncOrMeth_substAllExpr :
   | _, _, _, .adtCtor _ _ _ _ _ | _, _, _, .cases_ _ _ _ _ _ _ | _, _, _, .isAdt _ _
   | _, _, _, .isVariant _ _ _ | _, _, _, .asTag _ _ _ | _, _, _, .app _ _ | _, _, _, .primApp _ _
   | _, _, _, .eqStep _ _ _ _ | _, _, _, .let_ _ _ _ | _, _, _, .if_ _ _ _ | _, _, _, .seq _ _
-  | _, _, _, .sub _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _ => ⟨rfl, rfl⟩
+  | _, _, _, .sub _ _ | _, _, _, .tryCatch _ _ | _, _, _, .raise _
+  | _, _, _, .refineCast _ _ _ _ | _, _, _, .refineCheck _ _ _ _ => ⟨rfl, rfl⟩
 
 private theorem filterTypedRecordVals_substAllExprFields (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
     ∀ (fs : List (PString × Expr)),
@@ -2122,6 +2132,14 @@ theorem typing_renameAll {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_raise =>
     intro _ _ _ _ _ _ ih _ _ _ _ _ _ hv
     exact .t_raise (ih hv)
+  case t_refineCast =>
+    intro _ _ _ _ _ _ _ _ hsepT hfT _ _ ihVal ihCond _ _ _ _ _ _ hv
+    exact .t_refineCast (sepTy_renameAll hv.allRen hsepT)
+      (freeFrom_renameAll hfT hv.tyRen hv.keyRen hv.rowRen) (ihVal hv) (ihCond hv)
+  case t_refineCheck =>
+    intro _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ ihVal ihCond _ _ _ ρT ρK ρR hv
+    exact .t_refineCheck (isVal_renameAllExpr ρT ρK ρR hv0) (sepTy_renameAll hv.allRen hsepT)
+      (freeFrom_renameAll hfT hv.tyRen hv.keyRen hv.rowRen) (ihVal hv) (ihCond hv)
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ hfT hsub ih _ _ _ ρT ρK ρR hv
     exact .t_subsumption (ih hv) (freeFrom_renameAll hfT hv.tyRen hv.keyRen hv.rowRen)
@@ -3606,6 +3624,15 @@ theorem typing_substAll {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_raise =>
     intro _ _ _ _ _ _ ih hfΓ _ _ _ _ _ _ hv
     exact .t_raise (ih hfΓ hv)
+  case t_refineCast =>
+    intro _ _ _ _ _ _ _ _ hsepT hfT _ _ ihVal ihCond hfΓ _ _ _ _ _ _ hv
+    exact .t_refineCast (sepTy_substAll hv.allSubst hsepT)
+      (freeFrom_substAll hfT hv.tyFree hv.keyFree hv.rowFree)
+      (ihVal hfΓ hv) (ihCond (by simp [freeFromList, hfT, hfΓ]) hv)
+  case t_refineCheck =>
+    intro _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ ihVal ihCond hfΓ _ _ _ σT σK σR hv
+    exact .t_refineCheck (isVal_substAllExpr σT σK σR hv0) (sepTy_substAll hv.allSubst hsepT)
+      (freeFrom_substAll hfT hv.tyFree hv.keyFree hv.rowFree) (ihVal hfΓ hv) (ihCond hfΓ hv)
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ hfT hsub ih hfΓ _ _ _ σT σK σR hv
     exact .t_subsumption (ih hfΓ hv) (freeFrom_substAll hfT hv.tyFree hv.keyFree hv.rowFree)
@@ -4029,7 +4056,8 @@ theorem isPolySafe_rename (Δ : Adts) : ∀ (ρ : Nat → Nat) (e : Expr), isPol
   | _, .arrVal _ | _, .rawArrayLit _ _ | _, .rawArrayOf _ _ _ | _, .rawArrayGet _ _
   | _, .rawArraySet _ _ _ | _, .rawArrayLen _
   | _, .cases_ _ _ _ _ _ _ | _, .isAdt _ _ | _, .isVariant _ _ _ | _, .asTag _ _ _
-  | _, .app _ _ | _, .primApp _ _ | _, .eqStep _ _ _ _ | _, .let_ _ _ _ | _, .if_ _ _ _ | _, .seq _ _ | _, .tryCatch _ _ | _, .raise _ => rfl
+  | _, .app _ _ | _, .primApp _ _ | _, .eqStep _ _ _ _ | _, .let_ _ _ _ | _, .if_ _ _ _ | _, .seq _ _ | _, .tryCatch _ _ | _, .raise _
+  | _, .refineCast _ _ _ _ | _, .refineCheck _ _ _ _ => rfl
 
 theorem isPolySafe_subst (Δ : Adts) :
     ∀ (σ : Nat → Expr) {e : Expr}, isPolySafe e = true → isPolySafe (subst Δ σ e) = true
@@ -4056,7 +4084,8 @@ theorem isPolySafe_subst (Δ : Adts) :
   | _, .arrVal _, h | _, .rawArrayLit _ _, h | _, .rawArrayOf _ _ _, h | _, .rawArrayGet _ _, h
   | _, .rawArraySet _ _ _ , h | _, .rawArrayLen _, h
   | _, .cases_ _ _ _ _ _ _, h | _, .isAdt _ _, h | _, .isVariant _ _ _, h | _, .asTag _ _ _, h
-  | _, .app _ _, h | _, .primApp _ _, h | _, .eqStep _ _ _ _, h | _, .let_ _ _ _, h | _, .if_ _ _ _, h | _, .seq _ _, h | _, .tryCatch _ _, h | _, .raise _, h => by
+  | _, .app _ _, h | _, .primApp _ _, h | _, .eqStep _ _ _ _, h | _, .let_ _ _ _, h | _, .if_ _ _ _, h | _, .seq _ _, h | _, .tryCatch _ _, h | _, .raise _, h
+  | _, .refineCast _ _ _ _, h | _, .refineCheck _ _ _ _, h => by
     simp [isPolySafe] at h
 
 theorem renameFields_fst (Δ : Adts) (ρ : Nat → Nat) :
@@ -4167,7 +4196,8 @@ private theorem isVal_rename (Δ : Adts) (ρ : Nat → Nat) :
   | .rawArrayLit _ _, h | .rawArrayOf _ _ _, h | .rawArrayGet _ _, h | .rawArraySet _ _ _, h
   | .rawArrayLen _, h | .adtCtor _ _ _ none _, h | .cases_ _ _ _ _ _ _, h | .isAdt _ _, h
   | .isVariant _ _ _, h | .asTag _ _ _, h | .app _ _, h | .primApp _ _, h | .eqStep _ _ _ _, h | .let_ _ _ _, h
-  | .if_ _ _ _, h | .seq _ _, h | .sub _ _, h | .tryCatch _ _, h | .raise _, h => by simp [isVal] at h
+  | .if_ _ _ _, h | .seq _ _, h | .sub _ _, h | .tryCatch _ _, h | .raise _, h
+  | .refineCast _ _ _ _, h | .refineCheck _ _ _ _, h => by simp [isVal] at h
 
 private theorem isValList_renameExprs (Δ : Adts) (ρ : Nat → Nat) :
     ∀ {es : List Expr}, isValList es = true → isValList (renameExprs Δ ρ es) = true
@@ -4210,7 +4240,7 @@ private theorem noWrapperBVar_rename (Δ : Adts) (ρ : Nat → Nat) :
   | .arrVal _ | .rawArrayLit _ _ | .rawArrayOf _ _ _ | .rawArrayGet _ _ | .rawArraySet _ _ _ | .rawArrayLen _
   | .adtCtor _ _ _ _ _ | .cases_ _ _ _ _ _ _ | .isAdt _ _ | .isVariant _ _ _ | .asTag _ _ _
   | .app _ _ | .primApp _ _ | .eqStep _ _ _ _ | .let_ _ _ _ | .if_ _ _ _ | .seq _ _
-  | .sub _ _ | .tryCatch _ _ | .raise _ => rfl
+  | .sub _ _ | .tryCatch _ _ | .raise _ | .refineCast _ _ _ _ | .refineCheck _ _ _ _ => rfl
 
 private theorem noWrapperBVarFields_renameFields (Δ : Adts) (ρ : Nat → Nat) :
     ∀ (fs : List (PString × Expr)), noWrapperBVarFields (renameFields Δ ρ fs) = noWrapperBVarFields fs
@@ -4237,7 +4267,7 @@ private theorem isFuncOrMeth_rename (Δ : Adts) (ρ : Nat → Nat) :
   | .arrVal _ | .rawArrayLit _ _ | .rawArrayOf _ _ _ | .rawArrayGet _ _ | .rawArraySet _ _ _ | .rawArrayLen _
   | .adtCtor _ _ _ _ _ | .cases_ _ _ _ _ _ _ | .isAdt _ _ | .isVariant _ _ _ | .asTag _ _ _
   | .app _ _ | .primApp _ _ | .eqStep _ _ _ _ | .let_ _ _ _ | .if_ _ _ _ | .seq _ _
-  | .sub _ _ | .tryCatch _ _ | .raise _ => ⟨rfl, rfl⟩
+  | .sub _ _ | .tryCatch _ _ | .raise _ | .refineCast _ _ _ _ | .refineCheck _ _ _ _ => ⟨rfl, rfl⟩
 
 private theorem filterTypedRecordVals_renameFields (Δ : Adts) (ρ : Nat → Nat) :
     ∀ (fs : List (PString × Expr)),
@@ -4564,6 +4594,12 @@ theorem typing_rename {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_raise =>
     intro _ _ _ _ _ _ ih _ _ hρ
     exact .t_raise (ih hρ)
+  case t_refineCast =>
+    intro _ _ _ _ ty _ _ _ hsepT hfT _ _ ihVal ihCond _ _ hρ
+    exact .t_refineCast hsepT hfT (ihVal hρ) (ihCond (renValid_liftRen [ty] hρ))
+  case t_refineCheck =>
+    intro _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ ihVal ihCond _ ρ hρ
+    exact .t_refineCheck (isVal_rename Δ ρ hv0) hsepT hfT (ihVal hρ) (ihCond hρ)
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ hfT hsub ih _ _ hρ
     exact .t_subsumption (ih hρ) hfT hsub
@@ -4771,7 +4807,8 @@ private theorem isVal_subst (Δ : Adts) (σ : Nat → Expr) :
   | .rawArrayLit _ _, h | .rawArrayOf _ _ _, h | .rawArrayGet _ _, h | .rawArraySet _ _ _, h
   | .rawArrayLen _, h | .adtCtor _ _ _ none _, h | .cases_ _ _ _ _ _ _, h | .isAdt _ _, h
   | .isVariant _ _ _, h | .asTag _ _ _, h | .app _ _, h | .primApp _ _, h | .eqStep _ _ _ _, h | .let_ _ _ _, h
-  | .if_ _ _ _, h | .seq _ _, h | .sub _ _, h | .tryCatch _ _, h | .raise _, h => by simp [isVal] at h
+  | .if_ _ _ _, h | .seq _ _, h | .sub _ _, h | .tryCatch _ _, h | .raise _, h
+  | .refineCast _ _ _ _, h | .refineCheck _ _ _ _, h => by simp [isVal] at h
 
 private theorem isValList_substExprs (Δ : Adts) (σ : Nat → Expr) :
     ∀ {es : List Expr}, isValList es = true → isValList (substExprs Δ σ es) = true
@@ -4814,7 +4851,8 @@ private theorem noWrapperBVar_subst (Δ : Adts) :
   | _, .arrVal _, _ | _, .rawArrayLit _ _, _ | _, .rawArrayOf _ _ _, _ | _, .rawArrayGet _ _, _ | _, .rawArraySet _ _ _, _ | _, .rawArrayLen _, _
   | _, .adtCtor _ _ _ _ _, _ | _, .cases_ _ _ _ _ _ _, _ | _, .isAdt _ _, _ | _, .isVariant _ _ _, _ | _, .asTag _ _ _, _
   | _, .app _ _, _ | _, .primApp _ _, _ | _, .eqStep _ _ _ _, _ | _, .let_ _ _ _, _ | _, .if_ _ _ _, _ | _, .seq _ _, _
-  | _, .sub _ _, _ | _, .tryCatch _ _, _ | _, .raise _, _ => rfl
+  | _, .sub _ _, _ | _, .tryCatch _ _, _ | _, .raise _, _
+  | _, .refineCast _ _ _ _, _ | _, .refineCheck _ _ _ _, _ => rfl
 
 private theorem noWrapperBVarFields_substFields (Δ : Adts) (σ : Nat → Expr) :
     ∀ {fs : List (PString × Expr)}, noWrapperBVarFields fs = true → noWrapperBVarFields (substFields Δ σ fs) = true
@@ -4843,7 +4881,8 @@ private theorem isFuncOrMeth_subst (Δ : Adts) :
   | _, .arrVal _, _ | _, .rawArrayLit _ _, _ | _, .rawArrayOf _ _ _, _ | _, .rawArrayGet _ _, _ | _, .rawArraySet _ _ _, _ | _, .rawArrayLen _, _
   | _, .adtCtor _ _ _ _ _, _ | _, .cases_ _ _ _ _ _ _, _ | _, .isAdt _ _, _ | _, .isVariant _ _ _, _ | _, .asTag _ _ _, _
   | _, .app _ _, _ | _, .primApp _ _, _ | _, .eqStep _ _ _ _, _ | _, .let_ _ _ _, _ | _, .if_ _ _ _, _ | _, .seq _ _, _
-  | _, .sub _ _, _ | _, .tryCatch _ _, _ | _, .raise _, _ => ⟨rfl, rfl⟩
+  | _, .sub _ _, _ | _, .tryCatch _ _, _ | _, .raise _, _
+  | _, .refineCast _ _ _ _, _ | _, .refineCheck _ _ _ _, _ => ⟨rfl, rfl⟩
 
 private theorem filterTypedRecordVals_substFields (Δ : Adts) (σ : Nat → Expr) :
     ∀ {fs : List (PString × Expr)}, noWrapperBVarFields fs = true →
@@ -5193,6 +5232,12 @@ theorem typing_subst {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_raise =>
     intro _ _ _ _ _ _ ih hwfK _ _ hσ
     exact .t_raise (ih hwfK hσ)
+  case t_refineCast =>
+    intro _ _ _ _ ty _ _ _ hsepT hfT _ _ ihVal ihCond hwfK _ _ hσ
+    exact .t_refineCast hsepT hfT (ihVal hwfK hσ) (ihCond hwfK (substValid_liftN [ty] hσ))
+  case t_refineCheck =>
+    intro _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ ihVal ihCond hwfK _ σ hσ
+    exact .t_refineCheck (isVal_subst Δ σ hv0) hsepT hfT (ihVal hwfK hσ) (ihCond hwfK hσ)
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ hfT hsub ih hwfK _ _ hσ
     exact .t_subsumption (ih hwfK hσ) hfT hsub
@@ -13363,6 +13408,17 @@ private theorem step_err_some_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     cases hs0 with
     | s_raise_err hse => exact ihe rfl rfl rfl rfl hse
     | s_raise_val hv => exact ⟨hv, he⟩
+  case t_refineCast =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ ihVal _ htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_refineCast_err hsv => exact ihVal rfl rfl rfl rfl hsv
+  case t_refineCheck =>
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihCond htv hgk hgr hg _ _ _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_refineCheck_err _ hsc => exact ihCond rfl rfl rfl rfl hsc
+    | s_refineCheck_false _ => exact ⟨rfl, .t_subsumption .t_lit_str rfl (.sep_top rfl rfl)⟩
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ _ _ ih htv hgk hgr hg _ _ _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
@@ -13888,7 +13944,8 @@ private theorem peelValFuel_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
   | _ + 1, .isVariant _ _ _, T, hvp, ht | _ + 1, .asTag _ _ _, T, hvp, ht
   | _ + 1, .app _ _, T, hvp, ht | _ + 1, .primApp _ _, T, hvp, ht | _ + 1, .eqStep _ _ _ _, T, hvp, ht
   | _ + 1, .let_ _ _ _, T, hvp, ht | _ + 1, .if_ _ _ _, T, hvp, ht | _ + 1, .seq _ _, T, hvp, ht
-  | _ + 1, .sub _ _, T, hvp, ht | _ + 1, .tryCatch _ _, T, hvp, ht | _ + 1, .raise _, T, hvp, ht =>
+  | _ + 1, .sub _ _, T, hvp, ht | _ + 1, .tryCatch _ _, T, hvp, ht | _ + 1, .raise _, T, hvp, ht
+  | _ + 1, .refineCast _ _ _ _, T, hvp, ht | _ + 1, .refineCheck _ _ _ _, T, hvp, ht =>
     ⟨hvp, T, ht⟩
 
 private theorem peelValToClosed_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {T : Ty}
@@ -16091,6 +16148,25 @@ theorem preservation_step_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Sto
     | s_raise_step hse =>
       obtain ⟨ST', hExt, hwt', he'⟩ := ih rfl rfl rfl rfl hse
       exact ⟨ST', hExt, hwt', .t_raise he'⟩
+  case t_refineCast =>
+    intro _ _ _ _ ty lbl _ _ hsepT hfT hval hcond ihVal _ htv hgk hgr hg _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_refineCast_step hsv =>
+      obtain ⟨ST', hExt, hwt', hval'⟩ := ihVal rfl rfl rfl rfl hsv
+      exact ⟨ST', hExt, hwt', .t_refineCast hsepT hfT hval' (hasType_storeExt hExt hcond)⟩
+    | s_refineCast_val hv =>
+      exact ⟨ST, storeTyExt_refl ST, hwt,
+        .t_refineCheck hv hsepT hfT hval (typing_substList hwfAdts rfl (.cons hval .nil) hcond)⟩
+  case t_refineCheck =>
+    intro _ _ _ _ ty lbl _ _ hv hsepT hfT hval _ _ ihCond htv hgk hgr hg _ _ _ _ hs0
+    subst htv; subst hgk; subst hgr; subst hg
+    cases hs0 with
+    | s_refineCheck_step _ hsc =>
+      obtain ⟨ST', hExt, hwt', hcond'⟩ := ihCond rfl rfl rfl rfl hsc
+      exact ⟨ST', hExt, hwt', .t_refineCheck hv hsepT hfT (hasType_storeExt hExt hval) hcond'⟩
+    | s_refineCheck_true _ =>
+      exact ⟨ST, storeTyExt_refl ST, hwt, hval⟩
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ hfT hsub ih htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
@@ -17408,6 +17484,27 @@ theorem progress_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : 
     · cases outE with
       | step e' => exact Or.inr ⟨σ', alloc', .step (.raise e'), .s_raise_step hsE⟩
       | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_raise_err hsE⟩
+  case t_refineCast =>
+    intro _ _ _ _ ty lbl val cond _ _ _ _ ihVal _ htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases ihVal rfl rfl rfl rfl with hvV | ⟨σ', alloc', outV, hsV⟩
+    · exact Or.inr ⟨σ, alloc, .step (.refineCheck ty lbl val (substList Δ [val] cond)), .s_refineCast_val hvV⟩
+    · cases outV with
+      | step v' => exact Or.inr ⟨σ', alloc', .step (.refineCast ty lbl v' cond), .s_refineCast_step hsV⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_refineCast_err hsV⟩
+  case t_refineCheck =>
+    intro _ _ _ _ ty lbl v cond hvV _ _ _ hcond _ ihCond htv hgk hgr hg
+    subst htv; subst hgk; subst hgr; subst hg
+    rcases ihCond rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
+    · obtain ⟨b, rfl⟩ := canonical_bool hvC hcond
+      cases b with
+      | true => exact Or.inr ⟨σ, alloc, .step v, .s_refineCheck_true hvV⟩
+      | false =>
+        exact Or.inr ⟨σ, alloc, .err .predicateFailure (some (.lit (.str (predicateFailureMsg lbl)))),
+          .s_refineCheck_false hvV⟩
+    · cases outC with
+      | step c' => exact Or.inr ⟨σ', alloc', .step (.refineCheck ty lbl v c'), .s_refineCheck_step hvV hsC⟩
+      | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_refineCheck_err hvV hsC⟩
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ _ _ ih htv hgk hgr hg
     exact ih htv hgk hgr hg

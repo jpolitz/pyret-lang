@@ -147,7 +147,12 @@ inductive Expr where
   | sub               : Expr → Ty → Expr
   | tryCatch          : Expr → Expr → Expr
   | raise             : Expr → Expr
+  | refineCast        : Ty → PString → Expr → Expr → Expr
+  | refineCheck       : Ty → PString → Expr → Expr → Expr
   deriving Repr, BEq, Inhabited
+
+def predicateFailureMsg (lbl : PString) : PString :=
+  "Predicate failure for " ++ lbl
 
 mutual
 def isVal : Expr → Bool

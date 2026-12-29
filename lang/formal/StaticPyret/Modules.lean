@@ -413,6 +413,8 @@ theorem hasType_envExt {Δ Δ' : Adts} {D D' : Defs} {ST : StoreTy} :
   case t_sub => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_sub ih h1 h2
   case t_tryCatch => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tryCatch ih1 ih2
   case t_raise => intro _ _ _ _ _ _ ih; exact .t_raise ih
+  case t_refineCast => intro _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_refineCast h1 h2 ih1 ih2
+  case t_refineCheck => intro _ _ _ _ _ _ _ _ hv h1 h2 _ _ ih1 ih2; exact .t_refineCheck hv h1 h2 ih1 ih2
   case t_subsumption => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_subsumption ih h1 h2
   case nil => intros; exact .nil
   case cons => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .cons ih1 ih2
@@ -576,6 +578,8 @@ theorem hasType_sameDefTys {Δ : Adts} {D1 D2 : Defs} {ST : StoreTy}
   case t_sub => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_sub ih h1 h2
   case t_tryCatch => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tryCatch ih1 ih2
   case t_raise => intro _ _ _ _ _ _ ih; exact .t_raise ih
+  case t_refineCast => intro _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_refineCast h1 h2 ih1 ih2
+  case t_refineCheck => intro _ _ _ _ _ _ _ _ hv h1 h2 _ _ ih1 ih2; exact .t_refineCheck hv h1 h2 ih1 ih2
   case t_subsumption => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_subsumption ih h1 h2
   case nil => intros; exact .nil
   case cons => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .cons ih1 ih2
@@ -1336,6 +1340,10 @@ theorem stepFn_complete {Δ : Adts} {D : Defs} {σ σ' : Store} {alloc alloc' : 
   | s_tryCatch_catch hunc hs ih => simp [stepFn, step_not_val hs, ih, hunc] <;> rfl
   | s_raise_step hs ih | s_raise_err hs ih => simp [stepFn, step_not_val hs, ih]
   | s_raise_val hv => simp [stepFn, hv]
+  | s_refineCast_step hs ih | s_refineCast_err hs ih => simp [stepFn, step_not_val hs, ih]
+  | s_refineCast_val hv => simp [stepFn, hv]
+  | s_refineCheck_step hv hs ih | s_refineCheck_err hv hs ih => simp [stepFn, hv, step_not_val hs, ih]
+  | s_refineCheck_true hv | s_refineCheck_false hv => simp [stepFn, hv, isVal]
 
 theorem evalStepsRem_fst (fuel : Nat) (Δ : Adts) (D : Defs) (σ : Store) (alloc : Nat) (e : Expr) :
     (evalStepsRem fuel Δ D σ alloc e).1 = evalSteps fuel Δ D σ alloc e := by
