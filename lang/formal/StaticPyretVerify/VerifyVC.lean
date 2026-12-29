@@ -997,4 +997,1666 @@ theorem PureRed.app_vals_lam {Δ : Adts} {D : Defs} {a0 a1 a2 : Nat}
   refine .head rfl (fun σ => ?_) hbody
   simp [stepFn, isVal, stepArgList_allVals Δ D σ a1 hvs, hlen]
 
+abbrev ClosedTy (nt nk nr : Nat) (t : Ty) : Prop :=
+  freeFrom nt nk nr t = true
+
+def substTyListEnv (τs : List Ty) (i : Nat) : Ty :=
+  match τs[i]? with
+  | some u => u
+  | none => .tvar (i - τs.length)
+
+def substTyListExpr (τs : List Ty) (e : Expr) : Expr :=
+  substAllExpr (substTyListEnv τs) ColKey.kvar idRowSubst e
+
+mutual
+def vcInstTy (τs : List Ty) (tyDepth : Nat) : Ty → Ty
+  | .num => .num
+  | .str => .str
+  | .singStr k => .singStr k
+  | .bool => .bool
+  | .nothing => .nothing
+  | .top => .top
+  | .bot => .bot
+  | .tvar idx =>
+    if idx < tyDepth then .tvar idx
+    else
+      match τs[idx - tyDepth]? with
+      | some τ => τ
+      | none => .tvar (idx - τs.length)
+  | .arrow ps r => .arrow (vcInstTyList τs tyDepth ps) (vcInstTy τs tyDepth r)
+  | .meth s fn => .meth (vcInstTy τs tyDepth s) (vcInstTy τs tyDepth fn)
+  | .forall_ b => .forall_ (vcInstTy τs (tyDepth + 1) b)
+  | .forallKey av b => .forallKey av (vcInstTy τs tyDepth b)
+  | .forallRow av b => .forallRow av (vcInstTy τs tyDepth b)
+  | .mu b => .mu (vcInstTy τs (tyDepth + 1) b)
+  | .tuple ts => .tuple (vcInstTyList τs tyDepth ts)
+  | .record fs => .record (vcInstTyFields τs tyDepth fs)
+  | .openRec s => .openRec (vcInstSchema τs tyDepth s)
+  | .table s => .table (vcInstSchema τs tyDepth s)
+  | .row s => .row (vcInstSchema τs tyDepth s)
+  | .ref x => .ref (vcInstTy τs tyDepth x)
+  | .rawArray x => .rawArray (vcInstTy τs tyDepth x)
+  | .data adtId args => .data adtId (vcInstTyVars τs tyDepth args)
+  | .union a b => .union (vcInstTy τs tyDepth a) (vcInstTy τs tyDepth b)
+
+def vcInstRowTail (τs : List Ty) (tyDepth : Nat) : RowTail → RowTail
+  | .closed => .closed
+  | .rvar idx => .rvar idx
+  | .slush t => .slush (vcInstTy τs tyDepth t)
+
+def vcInstSchema (τs : List Ty) (tyDepth : Nat) : Schema → Schema
+  | .mk entries tl ord =>
+    .mk (vcInstKeyFields τs tyDepth entries) (vcInstRowTail τs tyDepth tl) ord
+
+def vcInstKeyFields (τs : List Ty) (tyDepth : Nat) : List (ColKey × Ty) → List (ColKey × Ty)
+  | [] => []
+  | (k, t) :: rest => (k, vcInstTy τs tyDepth t) :: vcInstKeyFields τs tyDepth rest
+
+def vcInstTyList (τs : List Ty) (tyDepth : Nat) : List Ty → List Ty
+  | [] => []
+  | t :: rest => vcInstTy τs tyDepth t :: vcInstTyList τs tyDepth rest
+
+def vcInstTyFields (τs : List Ty) (tyDepth : Nat) : List (PString × Ty) → List (PString × Ty)
+  | [] => []
+  | (k, t) :: rest => (k, vcInstTy τs tyDepth t) :: vcInstTyFields τs tyDepth rest
+
+def vcInstTyVars (τs : List Ty) (tyDepth : Nat) : List (Variance × Ty) → List (Variance × Ty)
+  | [] => []
+  | (v, t) :: rest => (v, vcInstTy τs tyDepth t) :: vcInstTyVars τs tyDepth rest
+end
+
+def vcInstPolyArg (τs : List Ty) (tyDepth : Nat) : PolyArg → PolyArg
+  | .ty t => .ty (vcInstTy τs tyDepth t)
+  | .key k => .key k
+  | .row s => .row (vcInstSchema τs tyDepth s)
+
+def vcInstPolyArgs (τs : List Ty) (tyDepth : Nat) : List PolyArg → List PolyArg
+  | [] => []
+  | a :: rest => vcInstPolyArg τs tyDepth a :: vcInstPolyArgs τs tyDepth rest
+
+def vcInstFieldInsts (τs : List Ty) (tyDepth : Nat) : List FieldPolyInst → List FieldPolyInst
+  | [] => []
+  | (nm, pas, ps) :: rest =>
+    (nm, vcInstPolyArgs τs tyDepth pas, vcInstTyList τs tyDepth ps) :: vcInstFieldInsts τs tyDepth rest
+
+def vcInstRecSig (τs : List Ty) (tyDepth : Nat) : RecSig → RecSig
+  | (pbs, ps, rt) =>
+    let innerTyD := tyDepth + (countPolyBinders pbs).1
+    (pbs, vcInstTyList τs innerTyD ps, vcInstTy τs innerTyD rt)
+
+def vcInstRecSigs (τs : List Ty) (tyDepth : Nat) : List RecSig → List RecSig
+  | [] => []
+  | s :: rest => vcInstRecSig τs tyDepth s :: vcInstRecSigs τs tyDepth rest
+
+mutual
+def vcInstExpr (τs : List Ty) (tyDepth : Nat) : Expr → Expr
+  | .bvar i => .bvar i
+  | .gvar i => .gvar i
+  | .lit l => .lit l
+  | .lam ps body => .lam (vcInstTyList τs tyDepth ps) (vcInstExpr τs tyDepth body)
+  | .recLam sigs bodies idx pArgs =>
+    .recLam (vcInstRecSigs τs tyDepth sigs) (vcInstRecBodies τs tyDepth sigs bodies) idx
+      (vcInstPolyArgs τs tyDepth pArgs)
+  | .letrec sigs bodies body =>
+    .letrec (vcInstRecSigs τs tyDepth sigs) (vcInstRecBodies τs tyDepth sigs bodies)
+      (vcInstExpr τs tyDepth body)
+  | .methVal selfTy fnBody =>
+    .methVal (vcInstTy τs tyDepth selfTy) (vcInstExpr τs tyDepth fnBody)
+  | .tyLam body => .tyLam (vcInstExpr τs (tyDepth + 1) body)
+  | .tyApp x t => .tyApp (vcInstExpr τs tyDepth x) (vcInstTy τs tyDepth t)
+  | .keyLam av body => .keyLam av (vcInstExpr τs tyDepth body)
+  | .keyApp x k => .keyApp (vcInstExpr τs tyDepth x) k
+  | .rowLam av body => .rowLam av (vcInstExpr τs tyDepth body)
+  | .rowApp x s => .rowApp (vcInstExpr τs tyDepth x) (vcInstSchema τs tyDepth s)
+  | .fold t x => .fold (vcInstTy τs tyDepth t) (vcInstExpr τs tyDepth x)
+  | .unfold x => .unfold (vcInstExpr τs tyDepth x)
+  | .tuple al es => .tuple al (vcInstExprList τs tyDepth es)
+  | .tupleGet x idx => .tupleGet (vcInstExpr τs tyDepth x) idx
+  | .record al fs => .record al (vcInstExprFields τs tyDepth fs)
+  | .recExtend base updates =>
+    .recExtend (vcInstExpr τs tyDepth base) (vcInstExprFields τs tyDepth updates)
+  | .instFields x insts =>
+    .instFields (vcInstExpr τs tyDepth x) (vcInstFieldInsts τs tyDepth insts)
+  | .getField x k => .getField (vcInstExpr τs tyDepth x) k
+  | .getFieldDirect x k => .getFieldDirect (vcInstExpr τs tyDepth x) k
+  | .rowLit al fs => .rowLit al (vcInstExprFields τs tyDepth fs)
+  | .rowLit1 a b => .rowLit1 (vcInstExpr τs tyDepth a) (vcInstExpr τs tyDepth b)
+  | .rowGet a b => .rowGet (vcInstExpr τs tyDepth a) (vcInstExpr τs tyDepth b)
+  | .rowHas a b => .rowHas (vcInstExpr τs tyDepth a) (vcInstExpr τs tyDepth b)
+  | .rowColCount a => .rowColCount (vcInstExpr τs tyDepth a)
+  | .rowColNameN a b => .rowColNameN (vcInstExpr τs tyDepth a) (vcInstExpr τs tyDepth b)
+  | .tableLit al cs ts rows =>
+    .tableLit al cs (vcInstTyList τs tyDepth ts) (vcInstExprRows τs tyDepth rows)
+  | .tableEmpty1 c vt => .tableEmpty1 (vcInstExpr τs tyDepth c) (vcInstTy τs tyDepth vt)
+  | .tableEmptyFromRow r => .tableEmptyFromRow (vcInstExpr τs tyDepth r)
+  | .tableLen t => .tableLen (vcInstExpr τs tyDepth t)
+  | .tableColCount t => .tableColCount (vcInstExpr τs tyDepth t)
+  | .tableColNameN t i => .tableColNameN (vcInstExpr τs tyDepth t) (vcInstExpr τs tyDepth i)
+  | .tableRowN t i => .tableRowN (vcInstExpr τs tyDepth t) (vcInstExpr τs tyDepth i)
+  | .tableCell t i c =>
+    .tableCell (vcInstExpr τs tyDepth t) (vcInstExpr τs tyDepth i) (vcInstExpr τs tyDepth c)
+  | .tableCellIndex t i j =>
+    .tableCellIndex (vcInstExpr τs tyDepth t) (vcInstExpr τs tyDepth i) (vcInstExpr τs tyDepth j)
+  | .tableRow t as_ => .tableRow (vcInstExpr τs tyDepth t) (vcInstExprList τs tyDepth as_)
+  | .tableEmpty t => .tableEmpty (vcInstExpr τs tyDepth t)
+  | .tableAddRow t r => .tableAddRow (vcInstExpr τs tyDepth t) (vcInstExpr τs tyDepth r)
+  | .tableStack t1 t2 => .tableStack (vcInstExpr τs tyDepth t1) (vcInstExpr τs tyDepth t2)
+  | .tableHConcat t1 t2 => .tableHConcat (vcInstExpr τs tyDepth t1) (vcInstExpr τs tyDepth t2)
+  | .tableReplaceCol t c vt =>
+    .tableReplaceCol (vcInstExpr τs tyDepth t) (vcInstExpr τs tyDepth c) (vcInstExpr τs tyDepth vt)
+  | .tableDrop t c => .tableDrop (vcInstExpr τs tyDepth t) (vcInstExpr τs tyDepth c)
+  | .tableRename t o n =>
+    .tableRename (vcInstExpr τs tyDepth t) (vcInstExpr τs tyDepth o) (vcInstExpr τs tyDepth n)
+  | .tableSelect t cs => .tableSelect (vcInstExpr τs tyDepth t) (vcInstExprList τs tyDepth cs)
+  | .refVal loc => .refVal loc
+  | .allocRef t x => .allocRef (vcInstTy τs tyDepth t) (vcInstExpr τs tyDepth x)
+  | .allocUninit t => .allocUninit (vcInstTy τs tyDepth t)
+  | .deref x => .deref (vcInstExpr τs tyDepth x)
+  | .setRef r v => .setRef (vcInstExpr τs tyDepth r) (vcInstExpr τs tyDepth v)
+  | .arrVal loc => .arrVal loc
+  | .rawArrayLit t es => .rawArrayLit (vcInstTy τs tyDepth t) (vcInstExprList τs tyDepth es)
+  | .rawArrayOf t i c =>
+    .rawArrayOf (vcInstTy τs tyDepth t) (vcInstExpr τs tyDepth i) (vcInstExpr τs tyDepth c)
+  | .rawArrayGet a i => .rawArrayGet (vcInstExpr τs tyDepth a) (vcInstExpr τs tyDepth i)
+  | .rawArraySet a i v =>
+    .rawArraySet (vcInstExpr τs tyDepth a) (vcInstExpr τs tyDepth i) (vcInstExpr τs tyDepth v)
+  | .rawArrayLen a => .rawArrayLen (vcInstExpr τs tyDepth a)
+  | .adtCtor adtId varIdx ts al args =>
+    .adtCtor adtId varIdx (vcInstTyList τs tyDepth ts) al (vcInstExprList τs tyDepth args)
+  | .cases_ adtId ts rt scrut brs elseBr =>
+    .cases_ adtId (vcInstTyList τs tyDepth ts) (vcInstTy τs tyDepth rt)
+      (vcInstExpr τs tyDepth scrut) (vcInstExprBranches τs tyDepth brs) (vcInstExprOpt τs tyDepth elseBr)
+  | .isAdt adtId x => .isAdt adtId (vcInstExpr τs tyDepth x)
+  | .isVariant adtId varIdx x => .isVariant adtId varIdx (vcInstExpr τs tyDepth x)
+  | .asTag tag s eb => .asTag tag (vcInstExpr τs tyDepth s) (vcInstExpr τs tyDepth eb)
+  | .app fn args => .app (vcInstExpr τs tyDepth fn) (vcInstExprList τs tyDepth args)
+  | .primApp p args => .primApp p (vcInstExprList τs tyDepth args)
+  | .eqStep s r m args => .eqStep s r m (vcInstExprList τs tyDepth args)
+  | .let_ t val body => .let_ (vcInstTy τs tyDepth t) (vcInstExpr τs tyDepth val) (vcInstExpr τs tyDepth body)
+  | .if_ c t eb => .if_ (vcInstExpr τs tyDepth c) (vcInstExpr τs tyDepth t) (vcInstExpr τs tyDepth eb)
+  | .seq a b => .seq (vcInstExpr τs tyDepth a) (vcInstExpr τs tyDepth b)
+  | .sub x t => .sub (vcInstExpr τs tyDepth x) (vcInstTy τs tyDepth t)
+  | .tryCatch b h => .tryCatch (vcInstExpr τs tyDepth b) (vcInstExpr τs tyDepth h)
+  | .raise x => .raise (vcInstExpr τs tyDepth x)
+
+def vcInstExprList (τs : List Ty) (tyDepth : Nat) : List Expr → List Expr
+  | [] => []
+  | x :: xs => vcInstExpr τs tyDepth x :: vcInstExprList τs tyDepth xs
+
+def vcInstExprFields (τs : List Ty) (tyDepth : Nat) : List (PString × Expr) → List (PString × Expr)
+  | [] => []
+  | (k, x) :: xs => (k, vcInstExpr τs tyDepth x) :: vcInstExprFields τs tyDepth xs
+
+def vcInstExprRows (τs : List Ty) (tyDepth : Nat) : List (List Expr) → List (List Expr)
+  | [] => []
+  | r :: rs => vcInstExprList τs tyDepth r :: vcInstExprRows τs tyDepth rs
+
+def vcInstExprBranches (τs : List Ty) (tyDepth : Nat) : List (Nat × Expr) → List (Nat × Expr)
+  | [] => []
+  | (vi, b) :: bs => (vi, vcInstExpr τs tyDepth b) :: vcInstExprBranches τs tyDepth bs
+
+def vcInstExprOpt (τs : List Ty) (tyDepth : Nat) : Option Expr → Option Expr
+  | none => none
+  | some e => some (vcInstExpr τs tyDepth e)
+
+def vcInstRecBodies (τs : List Ty) (tyDepth : Nat) : List RecSig → List Expr → List Expr
+  | _, [] => []
+  | [], b :: bs => vcInstExpr τs tyDepth b :: vcInstRecBodies τs tyDepth [] bs
+  | (pbs, _, _) :: ss, b :: bs =>
+    vcInstExpr τs (tyDepth + (countPolyBinders pbs).1) b :: vcInstRecBodies τs tyDepth ss bs
+end
+
+private def VcInstSubstMatch
+    (τs : List Ty) (tyDepth : Nat)
+    (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) : Prop :=
+  (∀ idx, σT idx =
+    if idx < tyDepth then .tvar idx
+    else match τs[idx - tyDepth]? with | some τ => τ | none => .tvar (idx - τs.length)) ∧
+  (∀ i, σK i = .kvar i) ∧
+  (∀ i, σR i = idRowSubst i)
+
+private theorem vcInstSubstMatch_zero (τs : List Ty) :
+    VcInstSubstMatch τs 0 (substTyListEnv τs) ColKey.kvar idRowSubst := by
+  refine ⟨fun idx => ?_, fun _ => rfl, fun _ => rfl⟩
+  simp [substTyListEnv]
+
+private theorem vcInstSubstMatch_lift_ty {τs : List Ty} {tyDepth : Nat}
+    {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ)
+    (hm : VcInstSubstMatch τs tyDepth σT σK σR) :
+    VcInstSubstMatch τs (tyDepth + 1) (liftTySubstAll 1 0 0 σT) σK (liftRowSubstAll 1 0 0 σR) := by
+  rcases hm with ⟨hT, hK, hR⟩
+  refine ⟨fun idx => ?_, hK, fun i => ?_⟩
+  · cases idx with
+    | zero =>
+      simp [liftTySubstAll]
+    | succ j =>
+      have hnl : ¬ (j + 1 < 1) := by omega
+      simp only [liftTySubstAll, hnl, ↓reduceIte, Nat.add_sub_cancel, hT j]
+      by_cases hj : j < tyDepth
+      · have hj1 : j + 1 < tyDepth + 1 := by omega
+        simp [hj, hj1, shiftAll, renameAll]
+      · have hj1 : ¬ (j + 1 < tyDepth + 1) := by omega
+        have hsub : (j + 1) - (tyDepth + 1) = j - tyDepth := by omega
+        simp only [hj, hj1, ↓reduceIte, hsub]
+        cases hget : τs[j - tyDepth]? with
+        | some τ =>
+          have hmem : τ ∈ τs := List.mem_of_getElem? hget
+          exact renameAll_closed (hClosed τ hmem) _ _ _
+        | none =>
+          have hge : τs.length ≤ j - tyDepth := List.getElem?_eq_none_iff.mp hget
+          have hge2 : τs.length ≤ j := by omega
+          simp only [shiftAll, renameAll]
+          exact congrArg Ty.tvar (by omega)
+  · simp [liftRowSubstAll, hR, idRowSubst, shiftSchemaAll, renameAllSchema,
+      renameAllKeyFields, renameAllRowTail]
+
+private theorem vcInstSubstMatch_lift_key {τs : List Ty} {tyDepth : Nat}
+    {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ)
+    (hm : VcInstSubstMatch τs tyDepth σT σK σR) :
+    VcInstSubstMatch τs tyDepth (liftTySubstAll 0 1 0 σT) (liftKeySubstAll 1 σK) (liftRowSubstAll 0 1 0 σR) := by
+  rcases hm with ⟨hT, hK, hR⟩
+  refine ⟨fun idx => ?_, fun i => ?_, fun i => ?_⟩
+  · simp only [liftTySubstAll, Nat.not_lt_zero, ↓reduceIte, Nat.sub_zero, hT idx]
+    split
+    · rfl
+    · cases hget : τs[idx - tyDepth]? with
+      | some τ => exact renameAll_closed (hClosed τ (List.mem_of_getElem? hget)) _ _ _
+      | none => rfl
+  · cases i with
+    | zero => rfl
+    | succ j => simp [liftKeySubstAll, hK, shiftKey, renameColKey]
+  · simp [liftRowSubstAll, hR, idRowSubst, shiftSchemaAll, renameAllSchema,
+      renameAllKeyFields, renameAllRowTail]
+
+private theorem vcInstSubstMatch_lift_row {τs : List Ty} {tyDepth : Nat}
+    {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ)
+    (hm : VcInstSubstMatch τs tyDepth σT σK σR) :
+    VcInstSubstMatch τs tyDepth (liftTySubstAll 0 0 1 σT) σK (liftRowSubstAll 0 0 1 σR) := by
+  rcases hm with ⟨hT, hK, hR⟩
+  refine ⟨fun idx => ?_, hK, fun i => ?_⟩
+  · simp only [liftTySubstAll, Nat.not_lt_zero, ↓reduceIte, Nat.sub_zero, hT idx]
+    split
+    · rfl
+    · cases hget : τs[idx - tyDepth]? with
+      | some τ => exact renameAll_closed (hClosed τ (List.mem_of_getElem? hget)) _ _ _
+      | none => rfl
+  · cases i with
+    | zero => rfl
+    | succ j =>
+      simp [liftRowSubstAll, hR, idRowSubst, shiftSchemaAll, renameAllSchema,
+        renameAllKeyFields, renameAllRowTail]
+
+private theorem vcInstSubstMatch_lift_pbs {τs : List Ty}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ) :
+    ∀ (pbs : List PolyBinder) {tyDepth : Nat}
+      {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      VcInstSubstMatch τs tyDepth σT σK σR →
+      VcInstSubstMatch τs (tyDepth + (countPolyBinders pbs).1)
+        (liftAllSubstBinders σT σK σR pbs).1
+        (liftAllSubstBinders σT σK σR pbs).2.1
+        (liftAllSubstBinders σT σK σR pbs).2.2
+  | [], _, _, _, _, hm => by
+    simpa [liftAllSubstBinders, countPolyBinders] using hm
+  | .ty :: bs, tyDepth, σT, σK, σR, hm => by
+    have ih := vcInstSubstMatch_lift_pbs hClosed bs (vcInstSubstMatch_lift_ty hClosed hm)
+    have hcnt : (countPolyBinders (.ty :: bs)).1 = (countPolyBinders bs).1 + 1 := by
+      simp [countPolyBinders]
+    have heq : tyDepth + 1 + (countPolyBinders bs).1 = tyDepth + (countPolyBinders (.ty :: bs)).1 := by
+      omega
+    dsimp only [liftAllSubstBinders]
+    rwa [← heq]
+  | .key av :: bs, tyDepth, σT, σK, σR, hm => by
+    have ih := vcInstSubstMatch_lift_pbs hClosed bs (vcInstSubstMatch_lift_key hClosed hm)
+    have hcnt : (countPolyBinders (.key av :: bs)).1 = (countPolyBinders bs).1 := by
+      simp [countPolyBinders]
+    dsimp only [liftAllSubstBinders]
+    rwa [hcnt]
+  | .row av :: bs, tyDepth, σT, σK, σR, hm => by
+    have ih := vcInstSubstMatch_lift_pbs hClosed bs (vcInstSubstMatch_lift_row hClosed hm)
+    have hcnt : (countPolyBinders (.row av :: bs)).1 = (countPolyBinders bs).1 := by
+      simp [countPolyBinders]
+    dsimp only [liftAllSubstBinders]
+    rwa [hcnt]
+
+private theorem substColKey_of_id {σK : Nat → ColKey} (hK : ∀ i, σK i = .kvar i) :
+    ∀ k, substColKey σK k = k
+  | .lit _ => rfl
+  | .kvar i => hK i
+
+private theorem substColKeyList_of_id {σK : Nat → ColKey} (hK : ∀ i, σK i = .kvar i) :
+    ∀ ks, substColKeyList σK ks = ks
+  | [] => rfl
+  | k :: ks => by simp [substColKeyList, substColKey_of_id hK k, substColKeyList_of_id hK ks]
+
+private theorem substPolyBinders_of_id :
+    ∀ (pbs : List PolyBinder) {σK : Nat → ColKey},
+      (∀ i, σK i = .kvar i) → substPolyBinders σK pbs = pbs
+  | [], _, _ => rfl
+  | .ty :: bs, _, hK => congrArg (PolyBinder.ty :: ·) (substPolyBinders_of_id bs hK)
+  | .key av :: bs, σK, hK => by
+    have hK1 : ∀ i, liftKeySubstAll 1 σK i = .kvar i := by
+      intro i; cases i <;> simp [liftKeySubstAll, hK, shiftKey, renameColKey]
+    simp [substPolyBinders, substColKeyList_of_id hK av, substPolyBinders_of_id bs hK1]
+  | .row av :: bs, _, hK => by
+    simp [substPolyBinders, substColKeyList_of_id hK av, substPolyBinders_of_id bs hK]
+
+mutual
+private theorem vcInstTy_eq_substAll_aux {τs : List Ty}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ) :
+    ∀ {tyDepth : Nat} {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      VcInstSubstMatch τs tyDepth σT σK σR →
+      ∀ (t : Ty), vcInstTy τs tyDepth t = substAll σT σK σR t
+  | _, _, _, _, _, .num | _, _, _, _, _, .str | _, _, _, _, _, .bool
+  | _, _, _, _, _, .nothing | _, _, _, _, _, .top | _, _, _, _, _, .bot => rfl
+  | _, _, _, _, hm, .singStr k => by
+    simp [vcInstTy, substAll, substColKey_of_id hm.2.1 k]
+  | _, _, _, _, hm, .tvar idx => by
+    simp [vcInstTy, substAll, hm.1 idx]
+  | _, _, _, _, hm, .arrow ps r => by
+    simp [vcInstTy, substAll, vcInstTyList_eq_substAll_aux hClosed hm ps,
+      vcInstTy_eq_substAll_aux hClosed hm r]
+  | _, _, _, _, hm, .meth s fn => by
+    simp [vcInstTy, substAll, vcInstTy_eq_substAll_aux hClosed hm s,
+      vcInstTy_eq_substAll_aux hClosed hm fn]
+  | _, _, _, _, hm, .forall_ b => by
+    simp [vcInstTy, substAll, vcInstTy_eq_substAll_aux hClosed (vcInstSubstMatch_lift_ty hClosed hm) b]
+  | _, _, _, _, hm, .forallKey av b => by
+    simp [vcInstTy, substAll, substColKeyList_of_id hm.2.1 av,
+      vcInstTy_eq_substAll_aux hClosed (vcInstSubstMatch_lift_key hClosed hm) b]
+  | _, _, _, _, hm, .forallRow av b => by
+    simp [vcInstTy, substAll, substColKeyList_of_id hm.2.1 av,
+      vcInstTy_eq_substAll_aux hClosed (vcInstSubstMatch_lift_row hClosed hm) b]
+  | _, _, _, _, hm, .mu b => by
+    simp [vcInstTy, substAll, vcInstTy_eq_substAll_aux hClosed (vcInstSubstMatch_lift_ty hClosed hm) b]
+  | _, _, _, _, hm, .tuple ts => by
+    simp [vcInstTy, substAll, vcInstTyList_eq_substAll_aux hClosed hm ts]
+  | _, _, _, _, hm, .record fs => by
+    simp [vcInstTy, substAll, vcInstTyFields_eq_substAll_aux hClosed hm fs]
+  | _, _, _, _, hm, .openRec s => by
+    simp [vcInstTy, substAll, vcInstSchema_eq_substAll_aux hClosed hm s]
+  | _, _, _, _, hm, .table s => by
+    simp [vcInstTy, substAll, vcInstSchema_eq_substAll_aux hClosed hm s]
+  | _, _, _, _, hm, .row s => by
+    simp [vcInstTy, substAll, vcInstSchema_eq_substAll_aux hClosed hm s]
+  | _, _, _, _, hm, .ref x => by
+    simp [vcInstTy, substAll, vcInstTy_eq_substAll_aux hClosed hm x]
+  | _, _, _, _, hm, .rawArray x => by
+    simp [vcInstTy, substAll, vcInstTy_eq_substAll_aux hClosed hm x]
+  | _, _, _, _, hm, .data adtId args => by
+    simp [vcInstTy, substAll, vcInstTyVars_eq_substAll_aux hClosed hm args]
+  | _, _, _, _, hm, .union a b => by
+    simp [vcInstTy, substAll, vcInstTy_eq_substAll_aux hClosed hm a,
+      vcInstTy_eq_substAll_aux hClosed hm b]
+
+private theorem vcInstSchema_eq_substAll_aux {τs : List Ty}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ) :
+    ∀ {tyDepth : Nat} {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      VcInstSubstMatch τs tyDepth σT σK σR →
+      ∀ (s : Schema), vcInstSchema τs tyDepth s = substAllSchema σT σK σR s
+  | _, _, _, _, hm, .mk es .closed ord => by
+    simp [vcInstSchema, vcInstRowTail, substAllSchema, vcInstKeyFields_eq_substAll_aux hClosed hm es]
+  | _, _, _, _, hm, .mk es (.slush t) ord => by
+    simp [vcInstSchema, vcInstRowTail, substAllSchema,
+      vcInstKeyFields_eq_substAll_aux hClosed hm es, vcInstTy_eq_substAll_aux hClosed hm t]
+  | _, _, _, _, hm, .mk es (.rvar i) ord => by
+    simp [vcInstSchema, vcInstRowTail, substAllSchema, hm.2.2 i, idRowSubst,
+      vcInstKeyFields_eq_substAll_aux hClosed hm es]
+
+private theorem vcInstKeyFields_eq_substAll_aux {τs : List Ty}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ) :
+    ∀ {tyDepth : Nat} {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      VcInstSubstMatch τs tyDepth σT σK σR →
+      ∀ (es : List (ColKey × Ty)), vcInstKeyFields τs tyDepth es = substAllKeyFields σT σK σR es
+  | _, _, _, _, _, [] => rfl
+  | _, _, _, _, hm, (k, t) :: rest => by
+    simp [vcInstKeyFields, substAllKeyFields, substColKey_of_id hm.2.1 k,
+      vcInstTy_eq_substAll_aux hClosed hm t, vcInstKeyFields_eq_substAll_aux hClosed hm rest]
+
+private theorem vcInstTyList_eq_substAll_aux {τs : List Ty}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ) :
+    ∀ {tyDepth : Nat} {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      VcInstSubstMatch τs tyDepth σT σK σR →
+      ∀ (ts : List Ty), vcInstTyList τs tyDepth ts = substAllList σT σK σR ts
+  | _, _, _, _, _, [] => rfl
+  | _, _, _, _, hm, t :: rest => by
+    simp [vcInstTyList, substAllList, vcInstTy_eq_substAll_aux hClosed hm t,
+      vcInstTyList_eq_substAll_aux hClosed hm rest]
+
+private theorem vcInstTyFields_eq_substAll_aux {τs : List Ty}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ) :
+    ∀ {tyDepth : Nat} {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      VcInstSubstMatch τs tyDepth σT σK σR →
+      ∀ (fs : List (PString × Ty)), vcInstTyFields τs tyDepth fs = substAllFields σT σK σR fs
+  | _, _, _, _, _, [] => rfl
+  | _, _, _, _, hm, (_, t) :: rest => by
+    simp [vcInstTyFields, substAllFields, vcInstTy_eq_substAll_aux hClosed hm t,
+      vcInstTyFields_eq_substAll_aux hClosed hm rest]
+
+private theorem vcInstTyVars_eq_substAll_aux {τs : List Ty}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ) :
+    ∀ {tyDepth : Nat} {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      VcInstSubstMatch τs tyDepth σT σK σR →
+      ∀ (vs : List (Variance × Ty)), vcInstTyVars τs tyDepth vs = substAllVarList σT σK σR vs
+  | _, _, _, _, _, [] => rfl
+  | _, _, _, _, hm, (_, t) :: rest => by
+    simp [vcInstTyVars, substAllVarList, vcInstTy_eq_substAll_aux hClosed hm t,
+      vcInstTyVars_eq_substAll_aux hClosed hm rest]
+end
+
+theorem vcInstTy_eq_substTyList {τs : List Ty}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ) (t : Ty) :
+    vcInstTy τs 0 t = substTyList τs t :=
+  vcInstTy_eq_substAll_aux hClosed (vcInstSubstMatch_zero τs) t
+
+private theorem vcInstPolyArgs_eq_substPolyArgs {τs : List Ty}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ)
+    {tyDepth : Nat} {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema}
+    (hm : VcInstSubstMatch τs tyDepth σT σK σR) :
+    ∀ (pas : List PolyArg), vcInstPolyArgs τs tyDepth pas = substPolyArgs σT σK σR pas
+  | [] => rfl
+  | .ty t :: rest => by
+    simp [vcInstPolyArgs, vcInstPolyArg, substPolyArgs,
+      vcInstTy_eq_substAll_aux hClosed hm t, vcInstPolyArgs_eq_substPolyArgs hClosed hm rest]
+  | .key k :: rest => by
+    simp [vcInstPolyArgs, vcInstPolyArg, substPolyArgs,
+      substColKey_of_id hm.2.1 k, vcInstPolyArgs_eq_substPolyArgs hClosed hm rest]
+  | .row s :: rest => by
+    simp [vcInstPolyArgs, vcInstPolyArg, substPolyArgs,
+      vcInstSchema_eq_substAll_aux hClosed hm s, vcInstPolyArgs_eq_substPolyArgs hClosed hm rest]
+
+private theorem vcInstFieldInsts_eq_substFieldInsts {τs : List Ty}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ)
+    {tyDepth : Nat} {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema}
+    (hm : VcInstSubstMatch τs tyDepth σT σK σR) :
+    ∀ (is_ : List FieldPolyInst), vcInstFieldInsts τs tyDepth is_ = substFieldInsts σT σK σR is_
+  | [] => rfl
+  | (_, pas, ps) :: rest => by
+    simp [vcInstFieldInsts, substFieldInsts,
+      vcInstPolyArgs_eq_substPolyArgs hClosed hm pas,
+      vcInstTyList_eq_substAll_aux hClosed hm ps,
+      vcInstFieldInsts_eq_substFieldInsts hClosed hm rest]
+
+private theorem vcInstRecSigs_eq_substAllSig {τs : List Ty}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ)
+    {tyDepth : Nat} {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema}
+    (hm : VcInstSubstMatch τs tyDepth σT σK σR) :
+    ∀ (sigs : List RecSig), vcInstRecSigs τs tyDepth sigs = substAllSig σT σK σR sigs
+  | [] => rfl
+  | (pbs, ps, rt) :: rest => by
+    have hm' := vcInstSubstMatch_lift_pbs hClosed pbs hm
+    rcases hlift : liftAllSubstBinders σT σK σR pbs with ⟨σT', σK', σR'⟩
+    rw [hlift] at hm'
+    simp [vcInstRecSigs, vcInstRecSig, substAllSig, hlift,
+      substPolyBinders_of_id pbs hm.2.1,
+      vcInstTyList_eq_substAll_aux hClosed hm' ps,
+      vcInstTy_eq_substAll_aux hClosed hm' rt,
+      vcInstRecSigs_eq_substAllSig hClosed hm rest]
+
+mutual
+private theorem vcInstExpr_eq_substAllExpr_aux {τs : List Ty}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ) :
+    ∀ {tyDepth : Nat} {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      VcInstSubstMatch τs tyDepth σT σK σR →
+      ∀ (e : Expr), vcInstExpr τs tyDepth e = substAllExpr σT σK σR e
+  | _, _, _, _, _, .bvar _ | _, _, _, _, _, .gvar _ | _, _, _, _, _, .lit _
+  | _, _, _, _, _, .refVal _ | _, _, _, _, _, .arrVal _ => rfl
+  | _, _, _, _, hm, .lam ps body => by
+    simp [vcInstExpr, substAllExpr, vcInstTyList_eq_substAll_aux hClosed hm ps,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm body]
+  | _, _, _, _, hm, .recLam sigs bodies idx pArgs => by
+    simp [vcInstExpr, substAllExpr, vcInstRecSigs_eq_substAllSig hClosed hm sigs,
+      vcInstRecBodies_eq_substAllBodies_aux hClosed hm sigs bodies,
+      vcInstPolyArgs_eq_substPolyArgs hClosed hm pArgs]
+  | _, _, _, _, hm, .letrec sigs bodies body => by
+    simp [vcInstExpr, substAllExpr, vcInstRecSigs_eq_substAllSig hClosed hm sigs,
+      vcInstRecBodies_eq_substAllBodies_aux hClosed hm sigs bodies,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm body]
+  | _, _, _, _, hm, .methVal selfTy fnBody => by
+    simp [vcInstExpr, substAllExpr, vcInstTy_eq_substAll_aux hClosed hm selfTy,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm fnBody]
+  | _, _, _, _, hm, .tyLam body => by
+    simp [vcInstExpr, substAllExpr,
+      vcInstExpr_eq_substAllExpr_aux hClosed (vcInstSubstMatch_lift_ty hClosed hm) body]
+  | _, _, _, _, hm, .tyApp x t => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm x,
+      vcInstTy_eq_substAll_aux hClosed hm t]
+  | _, _, _, _, hm, .keyLam av body => by
+    simp [vcInstExpr, substAllExpr, substColKeyList_of_id hm.2.1 av,
+      vcInstExpr_eq_substAllExpr_aux hClosed (vcInstSubstMatch_lift_key hClosed hm) body]
+  | _, _, _, _, hm, .keyApp x k => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm x,
+      substColKey_of_id hm.2.1 k]
+  | _, _, _, _, hm, .rowLam av body => by
+    simp [vcInstExpr, substAllExpr, substColKeyList_of_id hm.2.1 av,
+      vcInstExpr_eq_substAllExpr_aux hClosed (vcInstSubstMatch_lift_row hClosed hm) body]
+  | _, _, _, _, hm, .rowApp x s => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm x,
+      vcInstSchema_eq_substAll_aux hClosed hm s]
+  | _, _, _, _, hm, .fold t x => by
+    simp [vcInstExpr, substAllExpr, vcInstTy_eq_substAll_aux hClosed hm t,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm x]
+  | _, _, _, _, hm, .unfold x => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm x]
+  | _, _, _, _, hm, .tuple al es => by
+    simp [vcInstExpr, substAllExpr, vcInstExprList_eq_substAllExprList_aux hClosed hm es]
+  | _, _, _, _, hm, .tupleGet x idx => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm x]
+  | _, _, _, _, hm, .record al fs => by
+    simp [vcInstExpr, substAllExpr, vcInstExprFields_eq_substAllExprFields_aux hClosed hm fs]
+  | _, _, _, _, hm, .recExtend base updates => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm base,
+      vcInstExprFields_eq_substAllExprFields_aux hClosed hm updates]
+  | _, _, _, _, hm, .instFields x insts => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm x,
+      vcInstFieldInsts_eq_substFieldInsts hClosed hm insts]
+  | _, _, _, _, hm, .getField x k => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm x]
+  | _, _, _, _, hm, .getFieldDirect x k => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm x]
+  | _, _, _, _, hm, .rowLit al fs => by
+    simp [vcInstExpr, substAllExpr, vcInstExprFields_eq_substAllExprFields_aux hClosed hm fs]
+  | _, _, _, _, hm, .rowLit1 a b => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm a,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm b]
+  | _, _, _, _, hm, .rowGet a b => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm a,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm b]
+  | _, _, _, _, hm, .rowHas a b => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm a,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm b]
+  | _, _, _, _, hm, .rowColCount a => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm a]
+  | _, _, _, _, hm, .rowColNameN a b => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm a,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm b]
+  | _, _, _, _, hm, .tableLit al cs ts rows => by
+    simp [vcInstExpr, substAllExpr, vcInstTyList_eq_substAll_aux hClosed hm ts,
+      vcInstExprRows_eq_substAllExprRows_aux hClosed hm rows]
+  | _, _, _, _, hm, .tableEmpty1 c vt => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm c,
+      vcInstTy_eq_substAll_aux hClosed hm vt]
+  | _, _, _, _, hm, .tableEmptyFromRow r => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm r]
+  | _, _, _, _, hm, .tableLen t => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm t]
+  | _, _, _, _, hm, .tableColCount t => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm t]
+  | _, _, _, _, hm, .tableColNameN t i => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm t,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm i]
+  | _, _, _, _, hm, .tableRowN t i => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm t,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm i]
+  | _, _, _, _, hm, .tableCell t i c => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm t,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm i, vcInstExpr_eq_substAllExpr_aux hClosed hm c]
+  | _, _, _, _, hm, .tableCellIndex t i j => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm t,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm i, vcInstExpr_eq_substAllExpr_aux hClosed hm j]
+  | _, _, _, _, hm, .tableRow t as_ => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm t,
+      vcInstExprList_eq_substAllExprList_aux hClosed hm as_]
+  | _, _, _, _, hm, .tableEmpty t => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm t]
+  | _, _, _, _, hm, .tableAddRow t r => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm t,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm r]
+  | _, _, _, _, hm, .tableStack t1 t2 => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm t1,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm t2]
+  | _, _, _, _, hm, .tableHConcat t1 t2 => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm t1,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm t2]
+  | _, _, _, _, hm, .tableReplaceCol t c vt => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm t,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm c, vcInstExpr_eq_substAllExpr_aux hClosed hm vt]
+  | _, _, _, _, hm, .tableDrop t c => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm t,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm c]
+  | _, _, _, _, hm, .tableRename t o n => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm t,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm o, vcInstExpr_eq_substAllExpr_aux hClosed hm n]
+  | _, _, _, _, hm, .tableSelect t cs => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm t,
+      vcInstExprList_eq_substAllExprList_aux hClosed hm cs]
+  | _, _, _, _, hm, .allocRef t x => by
+    simp [vcInstExpr, substAllExpr, vcInstTy_eq_substAll_aux hClosed hm t,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm x]
+  | _, _, _, _, hm, .allocUninit t => by
+    simp [vcInstExpr, substAllExpr, vcInstTy_eq_substAll_aux hClosed hm t]
+  | _, _, _, _, hm, .deref x => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm x]
+  | _, _, _, _, hm, .setRef r v => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm r,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm v]
+  | _, _, _, _, hm, .rawArrayLit t es => by
+    simp [vcInstExpr, substAllExpr, vcInstTy_eq_substAll_aux hClosed hm t,
+      vcInstExprList_eq_substAllExprList_aux hClosed hm es]
+  | _, _, _, _, hm, .rawArrayOf t i c => by
+    simp [vcInstExpr, substAllExpr, vcInstTy_eq_substAll_aux hClosed hm t,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm i, vcInstExpr_eq_substAllExpr_aux hClosed hm c]
+  | _, _, _, _, hm, .rawArrayGet a i => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm a,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm i]
+  | _, _, _, _, hm, .rawArraySet a i v => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm a,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm i, vcInstExpr_eq_substAllExpr_aux hClosed hm v]
+  | _, _, _, _, hm, .rawArrayLen a => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm a]
+  | _, _, _, _, hm, .adtCtor adtId varIdx ts al args => by
+    simp [vcInstExpr, substAllExpr, vcInstTyList_eq_substAll_aux hClosed hm ts,
+      vcInstExprList_eq_substAllExprList_aux hClosed hm args]
+  | _, _, _, _, hm, .cases_ adtId ts rt scrut brs elseBr => by
+    simp [vcInstExpr, substAllExpr, vcInstTyList_eq_substAll_aux hClosed hm ts,
+      vcInstTy_eq_substAll_aux hClosed hm rt, vcInstExpr_eq_substAllExpr_aux hClosed hm scrut,
+      vcInstExprBranches_eq_substAllExprBranches_aux hClosed hm brs,
+      vcInstExprOpt_eq_substAllExprOpt_aux hClosed hm elseBr]
+  | _, _, _, _, hm, .isAdt adtId x => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm x]
+  | _, _, _, _, hm, .isVariant adtId varIdx x => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm x]
+  | _, _, _, _, hm, .asTag tag s eb => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm s,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm eb]
+  | _, _, _, _, hm, .app fn args => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm fn,
+      vcInstExprList_eq_substAllExprList_aux hClosed hm args]
+  | _, _, _, _, hm, .primApp p args => by
+    simp [vcInstExpr, substAllExpr, vcInstExprList_eq_substAllExprList_aux hClosed hm args]
+  | _, _, _, _, hm, .eqStep s r m args => by
+    simp [vcInstExpr, substAllExpr, vcInstExprList_eq_substAllExprList_aux hClosed hm args]
+  | _, _, _, _, hm, .let_ t val body => by
+    simp [vcInstExpr, substAllExpr, vcInstTy_eq_substAll_aux hClosed hm t,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm val, vcInstExpr_eq_substAllExpr_aux hClosed hm body]
+  | _, _, _, _, hm, .if_ c t eb => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm c,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm t, vcInstExpr_eq_substAllExpr_aux hClosed hm eb]
+  | _, _, _, _, hm, .seq a b => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm a,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm b]
+  | _, _, _, _, hm, .sub x t => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm x,
+      vcInstTy_eq_substAll_aux hClosed hm t]
+  | _, _, _, _, hm, .tryCatch b h => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm b,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm h]
+  | _, _, _, _, hm, .raise x => by
+    simp [vcInstExpr, substAllExpr, vcInstExpr_eq_substAllExpr_aux hClosed hm x]
+
+private theorem vcInstExprList_eq_substAllExprList_aux {τs : List Ty}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ) :
+    ∀ {tyDepth : Nat} {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      VcInstSubstMatch τs tyDepth σT σK σR →
+      ∀ (es : List Expr), vcInstExprList τs tyDepth es = substAllExprList σT σK σR es
+  | _, _, _, _, _, [] => rfl
+  | _, _, _, _, hm, x :: xs => by
+    simp [vcInstExprList, substAllExprList, vcInstExpr_eq_substAllExpr_aux hClosed hm x,
+      vcInstExprList_eq_substAllExprList_aux hClosed hm xs]
+
+private theorem vcInstExprFields_eq_substAllExprFields_aux {τs : List Ty}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ) :
+    ∀ {tyDepth : Nat} {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      VcInstSubstMatch τs tyDepth σT σK σR →
+      ∀ (fs : List (PString × Expr)), vcInstExprFields τs tyDepth fs = substAllExprFields σT σK σR fs
+  | _, _, _, _, _, [] => rfl
+  | _, _, _, _, hm, (_, x) :: xs => by
+    simp [vcInstExprFields, substAllExprFields, vcInstExpr_eq_substAllExpr_aux hClosed hm x,
+      vcInstExprFields_eq_substAllExprFields_aux hClosed hm xs]
+
+private theorem vcInstExprRows_eq_substAllExprRows_aux {τs : List Ty}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ) :
+    ∀ {tyDepth : Nat} {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      VcInstSubstMatch τs tyDepth σT σK σR →
+      ∀ (rs : List (List Expr)), vcInstExprRows τs tyDepth rs = substAllExprRows σT σK σR rs
+  | _, _, _, _, _, [] => rfl
+  | _, _, _, _, hm, r :: rs => by
+    simp [vcInstExprRows, substAllExprRows, vcInstExprList_eq_substAllExprList_aux hClosed hm r,
+      vcInstExprRows_eq_substAllExprRows_aux hClosed hm rs]
+
+private theorem vcInstExprBranches_eq_substAllExprBranches_aux {τs : List Ty}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ) :
+    ∀ {tyDepth : Nat} {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      VcInstSubstMatch τs tyDepth σT σK σR →
+      ∀ (bs : List (Nat × Expr)), vcInstExprBranches τs tyDepth bs = substAllExprBranches σT σK σR bs
+  | _, _, _, _, _, [] => rfl
+  | _, _, _, _, hm, (_, b) :: bs => by
+    simp [vcInstExprBranches, substAllExprBranches, vcInstExpr_eq_substAllExpr_aux hClosed hm b,
+      vcInstExprBranches_eq_substAllExprBranches_aux hClosed hm bs]
+
+private theorem vcInstExprOpt_eq_substAllExprOpt_aux {τs : List Ty}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ) :
+    ∀ {tyDepth : Nat} {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      VcInstSubstMatch τs tyDepth σT σK σR →
+      ∀ (opt : Option Expr), vcInstExprOpt τs tyDepth opt = substAllExprOpt σT σK σR opt
+  | _, _, _, _, _, none => rfl
+  | _, _, _, _, hm, some e => by
+    simp [vcInstExprOpt, substAllExprOpt, vcInstExpr_eq_substAllExpr_aux hClosed hm e]
+
+private theorem vcInstRecBodies_eq_substAllBodies_aux {τs : List Ty}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ) :
+    ∀ {tyDepth : Nat} {σT : Nat → Ty} {σK : Nat → ColKey} {σR : Nat → Schema},
+      VcInstSubstMatch τs tyDepth σT σK σR →
+      ∀ (sigs : List RecSig) (bs : List Expr),
+        vcInstRecBodies τs tyDepth sigs bs = substAllBodies sigs σT σK σR bs
+  | _, _, _, _, _, _, [] => rfl
+  | _, _, _, _, hm, [], b :: bs => by
+    simp [vcInstRecBodies, substAllBodies, vcInstExpr_eq_substAllExpr_aux hClosed hm b,
+      vcInstRecBodies_eq_substAllBodies_aux hClosed hm [] bs]
+  | _, σT, σK, σR, hm, (pbs, _, _) :: ss, b :: bs => by
+    have hm' := vcInstSubstMatch_lift_pbs hClosed pbs hm
+    rcases hlift : liftAllSubstBinders σT σK σR pbs with ⟨σT', σK', σR'⟩
+    rw [hlift] at hm'
+    simp [vcInstRecBodies, substAllBodies, hlift,
+      vcInstExpr_eq_substAllExpr_aux hClosed hm' b,
+      vcInstRecBodies_eq_substAllBodies_aux hClosed hm ss bs]
+end
+
+theorem vcInstExpr_eq_substTyListExpr {τs : List Ty}
+    (hClosed : ∀ τ ∈ τs, ClosedTy 0 0 0 τ) (e : Expr) :
+    vcInstExpr τs 0 e = substTyListExpr τs e :=
+  vcInstExpr_eq_substAllExpr_aux hClosed (vcInstSubstMatch_zero τs) e
+
+def vcDirectEnv (keep : Nat) (vs : List Expr) (idx : Nat) : Expr :=
+  if idx < keep then .bvar idx
+  else if h : idx - keep < vs.length then vs[idx - keep]
+  else .bvar (idx - vs.length)
+
+theorem vcDirectEnv_zero_eq_substEnv (vs : List Expr) :
+    vcDirectEnv 0 vs = substEnv vs := by
+  funext idx
+  simp [vcDirectEnv, substEnv]
+
+theorem vcDirectEnv_one_eq_liftN (Δ : Adts) {vs : List Expr}
+    (hClosed : ∀ v ∈ vs, rename Δ (fun j => j + 1) v = v) :
+    vcDirectEnv 1 vs = liftN Δ 1 (substEnv vs) := by
+  funext idx
+  cases idx with
+  | zero => rfl
+  | succ j =>
+    have hnl : ¬ (j + 1 < 1) := by omega
+    simp only [vcDirectEnv, liftN, substEnv, hnl, ↓reduceIte, Nat.add_sub_cancel]
+    split
+    · rename_i hj
+      exact (hClosed vs[j] (List.getElem_mem hj)).symm
+    · dsimp only [rename]
+      exact congrArg Expr.bvar (by omega)
+
+def vcOpenExpr (vcAdts : Adts) (cone : ReachableCone) (τs : List Ty) (vs : List Expr) (e : Expr) : Expr :=
+  substList vcAdts vs (vcInstExpr τs 0 (remapConeExpr cone e))
+
+mutual
+def directSubstBvars (σ : Nat → Expr) : Expr → Expr
+  | .bvar i => σ i
+  | .gvar i => .gvar i
+  | .lit l => .lit l
+  | .lam ps body => .lam ps (directSubstBvars σ body)
+  | .recLam sig bodies idx pArgs => .recLam sig (directSubstBvarsList σ bodies) idx pArgs
+  | .letrec sig bodies body =>
+    .letrec sig (directSubstBvarsList σ bodies) (directSubstBvars σ body)
+  | .methVal selfTy fnBody => .methVal selfTy (directSubstBvars σ fnBody)
+  | .tyLam body => .tyLam (directSubstBvars σ body)
+  | .tyApp e argTy => .tyApp (directSubstBvars σ e) argTy
+  | .keyLam avoid body => .keyLam avoid (directSubstBvars σ body)
+  | .keyApp e k => .keyApp (directSubstBvars σ e) k
+  | .rowLam avoid body => .rowLam avoid (directSubstBvars σ body)
+  | .rowApp e sch => .rowApp (directSubstBvars σ e) sch
+  | .fold muTy e => .fold muTy (directSubstBvars σ e)
+  | .unfold e => .unfold (directSubstBvars σ e)
+  | .tuple alloc es => .tuple alloc (directSubstBvarsList σ es)
+  | .tupleGet e idx => .tupleGet (directSubstBvars σ e) idx
+  | .record alloc fs => .record alloc (directSubstBvarsFields σ fs)
+  | .recExtend base updates =>
+    .recExtend (directSubstBvars σ base) (directSubstBvarsFields σ updates)
+  | .instFields e insts => .instFields (directSubstBvars σ e) insts
+  | .getField e k => .getField (directSubstBvars σ e) k
+  | .getFieldDirect e k => .getFieldDirect (directSubstBvars σ e) k
+  | .rowLit alloc fs => .rowLit alloc (directSubstBvarsFields σ fs)
+  | .rowLit1 col val => .rowLit1 (directSubstBvars σ col) (directSubstBvars σ val)
+  | .rowGet row col => .rowGet (directSubstBvars σ row) (directSubstBvars σ col)
+  | .rowHas row col => .rowHas (directSubstBvars σ row) (directSubstBvars σ col)
+  | .rowColCount row => .rowColCount (directSubstBvars σ row)
+  | .rowColNameN row idx => .rowColNameN (directSubstBvars σ row) (directSubstBvars σ idx)
+  | .tableLit alloc cols hintTys rows =>
+    .tableLit alloc cols hintTys (directSubstBvarsRows σ rows)
+  | .tableEmpty1 col valTy => .tableEmpty1 (directSubstBvars σ col) valTy
+  | .tableEmptyFromRow row => .tableEmptyFromRow (directSubstBvars σ row)
+  | .tableLen tbl => .tableLen (directSubstBvars σ tbl)
+  | .tableColCount tbl => .tableColCount (directSubstBvars σ tbl)
+  | .tableColNameN tbl idx => .tableColNameN (directSubstBvars σ tbl) (directSubstBvars σ idx)
+  | .tableRowN tbl idx => .tableRowN (directSubstBvars σ tbl) (directSubstBvars σ idx)
+  | .tableCell tbl rowIdx col =>
+    .tableCell (directSubstBvars σ tbl) (directSubstBvars σ rowIdx) (directSubstBvars σ col)
+  | .tableCellIndex tbl rowIdx colIdx =>
+    .tableCellIndex (directSubstBvars σ tbl) (directSubstBvars σ rowIdx) (directSubstBvars σ colIdx)
+  | .tableRow tbl args => .tableRow (directSubstBvars σ tbl) (directSubstBvarsList σ args)
+  | .tableEmpty tbl => .tableEmpty (directSubstBvars σ tbl)
+  | .tableAddRow tbl row => .tableAddRow (directSubstBvars σ tbl) (directSubstBvars σ row)
+  | .tableStack t1 t2 => .tableStack (directSubstBvars σ t1) (directSubstBvars σ t2)
+  | .tableHConcat t1 t2 => .tableHConcat (directSubstBvars σ t1) (directSubstBvars σ t2)
+  | .tableReplaceCol tbl col valsTbl =>
+    .tableReplaceCol (directSubstBvars σ tbl) (directSubstBvars σ col) (directSubstBvars σ valsTbl)
+  | .tableDrop tbl col => .tableDrop (directSubstBvars σ tbl) (directSubstBvars σ col)
+  | .tableRename tbl oldCol newCol =>
+    .tableRename (directSubstBvars σ tbl) (directSubstBvars σ oldCol) (directSubstBvars σ newCol)
+  | .tableSelect tbl colsExprs =>
+    .tableSelect (directSubstBvars σ tbl) (directSubstBvarsList σ colsExprs)
+  | .refVal loc => .refVal loc
+  | .allocRef ty init => .allocRef ty (directSubstBvars σ init)
+  | .allocUninit ty => .allocUninit ty
+  | .deref e => .deref (directSubstBvars σ e)
+  | .setRef r v => .setRef (directSubstBvars σ r) (directSubstBvars σ v)
+  | .arrVal loc => .arrVal loc
+  | .rawArrayLit elemTy elems => .rawArrayLit elemTy (directSubstBvarsList σ elems)
+  | .rawArrayOf elemTy init count =>
+    .rawArrayOf elemTy (directSubstBvars σ init) (directSubstBvars σ count)
+  | .rawArrayGet arr idx => .rawArrayGet (directSubstBvars σ arr) (directSubstBvars σ idx)
+  | .rawArraySet arr idx val =>
+    .rawArraySet (directSubstBvars σ arr) (directSubstBvars σ idx) (directSubstBvars σ val)
+  | .rawArrayLen arr => .rawArrayLen (directSubstBvars σ arr)
+  | .adtCtor adtId varIdx tyArgs alloc args =>
+    .adtCtor adtId varIdx tyArgs alloc (directSubstBvarsList σ args)
+  | .cases_ adtId tyArgs retTy scrut branches elseBr =>
+    .cases_ adtId tyArgs retTy (directSubstBvars σ scrut) branches elseBr
+  | .isAdt adtId e => .isAdt adtId (directSubstBvars σ e)
+  | .isVariant adtId varIdx e => .isVariant adtId varIdx (directSubstBvars σ e)
+  | .asTag tag s e => .asTag tag (directSubstBvars σ s) (directSubstBvars σ e)
+  | .app fn args => .app (directSubstBvars σ fn) (directSubstBvarsList σ args)
+  | .primApp p args => .primApp p (directSubstBvarsList σ args)
+  | .eqStep sId rId mId args => .eqStep sId rId mId (directSubstBvarsList σ args)
+  | .let_ ty val body => .let_ ty (directSubstBvars σ val) (directSubstBvars σ body)
+  | .if_ c t e => .if_ (directSubstBvars σ c) (directSubstBvars σ t) (directSubstBvars σ e)
+  | .seq e1 e2 => .seq (directSubstBvars σ e1) (directSubstBvars σ e2)
+  | .sub e ty => .sub (directSubstBvars σ e) ty
+  | .tryCatch b h => .tryCatch (directSubstBvars σ b) (directSubstBvars σ h)
+  | .raise e => .raise (directSubstBvars σ e)
+
+def directSubstBvarsList (σ : Nat → Expr) : List Expr → List Expr
+  | [] => []
+  | e :: es => directSubstBvars σ e :: directSubstBvarsList σ es
+
+def directSubstBvarsFields (σ : Nat → Expr) : List (PString × Expr) → List (PString × Expr)
+  | [] => []
+  | (k, e) :: fs => (k, directSubstBvars σ e) :: directSubstBvarsFields σ fs
+
+def directSubstBvarsRows (σ : Nat → Expr) : List (List Expr) → List (List Expr)
+  | [] => []
+  | r :: rs => directSubstBvarsList σ r :: directSubstBvarsRows σ rs
+end
+
+mutual
+theorem directSubstBvars_eq_subst_of_not_hasInnerValBinder (Δ : Adts) (σ : Nat → Expr) :
+    ∀ {e : Expr}, hasInnerValBinder e = false → directSubstBvars σ e = subst Δ σ e
+  | .bvar _, _ | .gvar _, _ | .lit _, _ | .refVal _, _ | .arrVal _, _ | .allocUninit _, _ => rfl
+  | .lam _ _, h | .recLam _ _ _ _, h | .letrec _ _ _, h | .methVal _ _, h
+  | .cases_ _ _ _ _ _ _, h | .let_ _ _ _, h
+  | .tyLam _, h | .keyLam _ _, h | .rowLam _ _, h => by simp [hasInnerValBinder] at h
+  | .tyApp x _, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .keyApp x _, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .rowApp x _, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .fold _ x, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .unfold x, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .tuple _ es, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvarsList_eq_substExprs_of_not_hasInnerValBinder Δ σ h]
+  | .tupleGet x _, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .record _ fs, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvarsFields_eq_substFields_of_not_hasInnerValBinder Δ σ h]
+  | .recExtend base updates, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvarsFields_eq_substFields_of_not_hasInnerValBinder Δ σ h.2]
+  | .instFields x _, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .getField x _, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .getFieldDirect x _, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .rowLit _ fs, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvarsFields_eq_substFields_of_not_hasInnerValBinder Δ σ h]
+  | .rowLit1 a b, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .rowGet a b, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .rowHas a b, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .rowColCount x, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .rowColNameN a b, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .tableLit _ _ _ rows, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvarsRows_eq_substRows_of_not_hasInnerValBinder Δ σ h]
+  | .tableEmpty1 x _, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .tableEmptyFromRow x, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .tableLen x, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .tableColCount x, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .tableColNameN a b, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .tableRowN a b, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .tableCell a b c, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1.2,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .tableCellIndex a b c, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1.2,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .tableRow tbl args, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvarsList_eq_substExprs_of_not_hasInnerValBinder Δ σ h.2]
+  | .tableEmpty x, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .tableAddRow a b, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .tableStack a b, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .tableHConcat a b, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .tableReplaceCol a b c, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1.2,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .tableDrop a b, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .tableRename a b c, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1.2,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .tableSelect tbl args, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvarsList_eq_substExprs_of_not_hasInnerValBinder Δ σ h.2]
+  | .allocRef _ x, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .deref x, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .setRef a b, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .rawArrayLit _ es, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvarsList_eq_substExprs_of_not_hasInnerValBinder Δ σ h]
+  | .rawArrayOf _ a b, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .rawArrayGet a b, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .rawArraySet a b c, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1.2,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .rawArrayLen x, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .adtCtor _ _ _ _ es, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvarsList_eq_substExprs_of_not_hasInnerValBinder Δ σ h]
+  | .isAdt _ x, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .isVariant _ _ x, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .asTag _ a b, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .app tbl args, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvarsList_eq_substExprs_of_not_hasInnerValBinder Δ σ h.2]
+  | .primApp _ es, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvarsList_eq_substExprs_of_not_hasInnerValBinder Δ σ h]
+  | .eqStep _ _ _ es, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvarsList_eq_substExprs_of_not_hasInnerValBinder Δ σ h]
+  | .if_ a b c, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1.2,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .seq a b, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .sub x _, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+  | .tryCatch a b, h => by
+    simp only [hasInnerValBinder, Bool.or_eq_false_iff] at h
+    simp [directSubstBvars, subst,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.2]
+  | .raise x, h => by
+    simp [hasInnerValBinder] at h
+    simp [directSubstBvars, subst, directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h]
+
+theorem directSubstBvarsList_eq_substExprs_of_not_hasInnerValBinder (Δ : Adts) (σ : Nat → Expr) :
+    ∀ {es : List Expr}, hasInnerValBinderList es = false → directSubstBvarsList σ es = substExprs Δ σ es
+  | [], _ => rfl
+  | x :: xs, h => by
+    simp only [hasInnerValBinderList, Bool.or_eq_false_iff] at h
+    simp [directSubstBvarsList, substExprs,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvarsList_eq_substExprs_of_not_hasInnerValBinder Δ σ h.2]
+
+theorem directSubstBvarsFields_eq_substFields_of_not_hasInnerValBinder (Δ : Adts) (σ : Nat → Expr) :
+    ∀ {fs : List (PString × Expr)}, hasInnerValBinderFields fs = false →
+      directSubstBvarsFields σ fs = substFields Δ σ fs
+  | [], _ => rfl
+  | (_, x) :: xs, h => by
+    simp only [hasInnerValBinderFields, Bool.or_eq_false_iff] at h
+    simp [directSubstBvarsFields, substFields,
+      directSubstBvars_eq_subst_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvarsFields_eq_substFields_of_not_hasInnerValBinder Δ σ h.2]
+
+theorem directSubstBvarsRows_eq_substRows_of_not_hasInnerValBinder (Δ : Adts) (σ : Nat → Expr) :
+    ∀ {rs : List (List Expr)}, hasInnerValBinderRows rs = false →
+      directSubstBvarsRows σ rs = substRows Δ σ rs
+  | [], _ => rfl
+  | r :: rs, h => by
+    simp only [hasInnerValBinderRows, Bool.or_eq_false_iff] at h
+    simp [directSubstBvarsRows, substRows,
+      directSubstBvarsList_eq_substExprs_of_not_hasInnerValBinder Δ σ h.1,
+      directSubstBvarsRows_eq_substRows_of_not_hasInnerValBinder Δ σ h.2]
+end
+
+def resolveValPredArgs
+    (cone : ReachableCone)
+    (vcDefPure : Nat → Bool)
+    (binders : List VcBinderEntry)
+    (vs : List Expr) : List ValPredArg → Option (List Expr)
+  | [] => some []
+  | .localBvar idx :: rest =>
+    match binders[idx]?, vs[idx]? with
+    | some ent, some v =>
+      if ent.isPolyOrRef then none
+      else
+        match resolveValPredArgs cone vcDefPure binders vs rest with
+        | some tail => some (v :: tail)
+        | none => none
+    | _, _ => none
+  | .globalDef defIdx :: rest =>
+    if !coneHasDef cone defIdx || !vcDefPure (coneRemapDef cone defIdx) then none
+    else
+      match resolveValPredArgs cone vcDefPure binders vs rest with
+      | some tail => some (.gvar (coneRemapDef cone defIdx) :: tail)
+      | none => none
+  | .unresolvable :: _ => none
+
+mutual
+def denoteValPred
+    (vcAdts : Adts)
+    (vcDefs : Defs)
+    (vcDefPure : Nat → Bool)
+    (cone : ReachableCone)
+    (τs : List Ty)
+    (binders : List VcBinderEntry)
+    (vs : List Expr) : ValPredSpec → Expr → Prop
+  | .num, v => ValNum v
+  | .str, v => ValStr v
+  | .bool, v => ValBool v
+  | .nothing, v => ValNothing v
+  | .anyVal, v => isVal v = true
+  | .adtOther _ _ _, v => isVal v = true
+  | .recordSeedOnly _, v => isVal v = true
+  | .list adtId elemTy elemPred, v =>
+    ValList (coneRemapAdt cone adtId)
+      (vcInstTy τs 0 (remapConeTy cone elemTy))
+      (denoteValPred vcAdts vcDefs vcDefPure cone τs binders vs elemPred)
+      v
+  | .record [], v => isVal v = true
+  | .record (f :: fs), r =>
+    isVal r = true ∧
+    denoteValPredRecordFields vcAdts vcDefs vcDefPure cone τs binders vs (f :: fs) r
+  | .refine base predIdx? tyArgs valArgs, x =>
+    match predIdx? with
+    | none => denoteValPred vcAdts vcDefs vcDefPure cone τs binders vs base x
+    | some predDefIdx =>
+      if !coneHasDef cone predDefIdx || !vcDefPure (coneRemapDef cone predDefIdx) then
+        denoteValPred vcAdts vcDefs vcDefPure cone τs binders vs base x
+      else
+        match resolveValPredArgs cone vcDefPure binders vs valArgs with
+        | none => denoteValPred vcAdts vcDefs vcDefPure cone τs binders vs base x
+        | some argExprs =>
+          let fnExpr := tyArgs.foldl
+            (fun acc ta => Expr.tyApp acc (vcInstTy τs 0 (remapConeTy cone ta)))
+            (.gvar (coneRemapDef cone predDefIdx))
+          denoteValPred vcAdts vcDefs vcDefPure cone τs binders vs base x ∧
+          EvalPureTrue vcAdts vcDefs (.app fnExpr (argExprs ++ [x]))
+
+def denoteValPredRecordFields
+    (vcAdts : Adts)
+    (vcDefs : Defs)
+    (vcDefPure : Nat → Bool)
+    (cone : ReachableCone)
+    (τs : List Ty)
+    (binders : List VcBinderEntry)
+    (vs : List Expr) : List (PString × ValPredSpec) → Expr → Prop
+  | [], _ => True
+  | [(fnm, fp)], r =>
+    HasDirectField fnm (denoteValPred vcAdts vcDefs vcDefPure cone τs binders vs fp) r
+  | (fnm, fp) :: f2 :: rest, r =>
+    HasDirectField fnm (denoteValPred vcAdts vcDefs vcDefPure cone τs binders vs fp) r ∧
+    denoteValPredRecordFields vcAdts vcDefs vcDefPure cone τs binders vs (f2 :: rest) r
+end
+
+def denoteVcBinderAt
+    (vcAdts : Adts) (vcDefs : Defs) (vcDefPure : Nat → Bool)
+    (cone : ReachableCone) (τs : List Ty)
+    (allBinders : List VcBinderEntry) (allVs : List Expr)
+    (ent : VcBinderEntry) (v : Expr) : Prop :=
+  if ent.isPolyOrRef then
+    isVal v = true
+  else
+    let pProp := denoteValPred vcAdts vcDefs vcDefPure cone τs allBinders allVs ent.predSpec v
+    match ent.letRhs? with
+    | some rhs => pProp ∧ EvalPureEq vcAdts vcDefs (vcOpenExpr vcAdts cone τs allVs rhs) v
+    | none => pProp
+
+def ConeBindersHold
+    (vcAdts : Adts) (vcDefs : Defs) (vcDefPure : Nat → Bool)
+    (cone : ReachableCone) (τs : List Ty)
+    (allBinders : List VcBinderEntry) (allVs : List Expr) :
+    List VcBinderEntry → List Expr → Prop
+  | [], [] => True
+  | ent :: bRest, v :: vRest =>
+    denoteVcBinderAt vcAdts vcDefs vcDefPure cone τs allBinders allVs ent v ∧
+    ConeBindersHold vcAdts vcDefs vcDefPure cone τs allBinders allVs bRest vRest
+  | _, _ => False
+
+def denoteVcPathFactAt
+    (vcAdts : Adts) (vcDefs : Defs)
+    (cone : ReachableCone) (τs : List Ty) (allVs : List Expr)
+    (pf : VcPathFact) (aid : Nat) : Prop :=
+  match pf with
+  | .ifCond true c => EvalPureTrue vcAdts vcDefs (vcOpenExpr vcAdts cone τs allVs c)
+  | .ifCond false c => EvalPureFalse vcAdts vcDefs (vcOpenExpr vcAdts cone τs allVs c)
+  | .casesMatch s adtId vi ts fIdxs =>
+    let scrut := vcOpenExpr vcAdts cone τs allVs s
+    let fieldVals := fIdxs.map (fun idx => if h : idx < allVs.length then allVs[idx] else .lit .nothing)
+    let tyArgs := ts.map (fun t => vcInstTy τs 0 (remapConeTy cone t))
+    let ctor := Expr.adtCtor (coneRemapAdt cone adtId) vi tyArgs (some aid) fieldVals
+    match s with
+    | .bvar bIdx =>
+      if bIdx < allVs.length then
+        scrut = ctor
+      else
+        ∀ a0 : Nat, ∃ a1 : Nat, PureRed vcAdts vcDefs a0 scrut a1 ctor
+    | _ =>
+      ∀ a0 : Nat, ∃ a1 : Nat, PureRed vcAdts vcDefs a0 scrut a1 ctor
+
+def ConePathFactsHold
+    (vcAdts : Adts) (vcDefs : Defs)
+    (cone : ReachableCone) (τs : List Ty) (allVs : List Expr) :
+    List VcPathFact → Prop
+  | [] => True
+  | .ifCond pol c :: rest =>
+    denoteVcPathFactAt vcAdts vcDefs cone τs allVs (.ifCond pol c) 0 ∧
+    ConePathFactsHold vcAdts vcDefs cone τs allVs rest
+  | .casesMatch s adtId vi ts fIdxs :: rest =>
+    (∃ aid : Nat, denoteVcPathFactAt vcAdts vcDefs cone τs allVs (.casesMatch s adtId vi ts fIdxs) aid) ∧
+    ConePathFactsHold vcAdts vcDefs cone τs allVs rest
+
+def vcPureGoalExpr
+    (vcAdts : Adts) (cone : ReachableCone) (τs : List Ty) (vs : List Expr)
+    (baseTy : Ty) (valExpr condExpr : Expr) : Expr :=
+  if !hasInnerValBinder valExpr && !hasInnerValBinder condExpr then
+    .let_ (vcInstTy τs 0 (remapConeTy cone baseTy))
+      (directSubstBvars (vcDirectEnv 0 vs) (vcInstExpr τs 0 (remapConeExpr cone valExpr)))
+      (directSubstBvars (vcDirectEnv 1 vs) (vcInstExpr τs 0 (remapConeExpr cone condExpr)))
+  else
+    vcOpenExpr vcAdts cone τs vs (.let_ baseTy valExpr condExpr)
+
+def quantifyVcTys : Nat → List Ty → (List Ty → Prop) → Prop
+  | 0, accRev, k => k accRev.reverse
+  | n + 1, accRev, k => ∀ ty : Ty, quantifyVcTys n (ty :: accRev) k
+
+def quantifyVcVals : Nat → List Expr → (List Expr → Prop) → Prop
+  | 0, accRev, k => k accRev.reverse
+  | n + 1, accRev, k => ∀ v : Expr, quantifyVcVals n (v :: accRev) k
+
+def countCasesMatchFacts : List VcPathFact → Nat
+  | [] => 0
+  | .casesMatch _ _ _ _ _ :: rest => 1 + countCasesMatchFacts rest
+  | .ifCond _ _ :: rest => countCasesMatchFacts rest
+
+def quantifyVcAids : Nat → List Nat → (List Nat → Prop) → Prop
+  | 0, accRev, k => k accRev.reverse
+  | n + 1, accRev, k => ∀ aid : Nat, quantifyVcAids n (aid :: accRev) k
+
+def denoteVcBindersChain
+    (vcAdts : Adts) (vcDefs : Defs) (vcDefPure : Nat → Bool)
+    (cone : ReachableCone) (τs : List Ty)
+    (allBinders : List VcBinderEntry) (allVs : List Expr) :
+    List VcBinderEntry → List Expr → Prop → Prop
+  | [], _, cont => cont
+  | _, [], cont => cont
+  | ent :: bRest, v :: vRest, cont =>
+    let restProp := denoteVcBindersChain vcAdts vcDefs vcDefPure cone τs allBinders allVs bRest vRest cont
+    if ent.isPolyOrRef then
+      (isVal v = true) → restProp
+    else
+      let pProp := denoteValPred vcAdts vcDefs vcDefPure cone τs allBinders allVs ent.predSpec v
+      match ent.letRhs? with
+      | some rhs =>
+        pProp →
+        EvalPureEq vcAdts vcDefs (vcOpenExpr vcAdts cone τs allVs rhs) v →
+        restProp
+      | none =>
+        pProp → restProp
+
+def denoteVcPathFactsChain
+    (vcAdts : Adts) (vcDefs : Defs)
+    (cone : ReachableCone) (τs : List Ty) (allVs : List Expr) :
+    List VcPathFact → List Nat → Prop → Prop
+  | [], _, cont => cont
+  | .ifCond pol c :: rest, aids, cont =>
+    denoteVcPathFactAt vcAdts vcDefs cone τs allVs (.ifCond pol c) 0 →
+    denoteVcPathFactsChain vcAdts vcDefs cone τs allVs rest aids cont
+  | .casesMatch s adtId vi ts fIdxs :: rest, aid :: aidsRest, cont =>
+    denoteVcPathFactAt vcAdts vcDefs cone τs allVs (.casesMatch s adtId vi ts fIdxs) aid →
+    denoteVcPathFactsChain vcAdts vcDefs cone τs allVs rest aidsRest cont
+  | .casesMatch s adtId vi ts fIdxs :: rest, [], cont =>
+    denoteVcPathFactAt vcAdts vcDefs cone τs allVs (.casesMatch s adtId vi ts fIdxs) 0 →
+    denoteVcPathFactsChain vcAdts vcDefs cone τs allVs rest [] cont
+
+def _root_.StaticPyret.GeneratedVcItem.DenoteAt
+    (vc : GeneratedVcItem) (τs : List Ty) (vs : List Expr) : Prop :=
+  let vcAdts := coneVcAdts vc.cone
+  let vcDefs := coneVcDefs vc.cone
+  let vcDefPure := storeFreeDefPred vcDefs
+  ConeBindersHold vcAdts vcDefs vcDefPure vc.cone τs vc.binders vs vc.binders vs →
+  ConePathFactsHold vcAdts vcDefs vc.cone τs vs vc.pathFacts →
+  if vc.isValStoreFree then
+    EvalPureTrue vcAdts vcDefs
+      (vcPureGoalExpr vcAdts vc.cone τs vs vc.baseTy vc.valExpr vc.condOnBvar0Expr)
+  else
+    ∀ v_target : Expr,
+      denoteValPred vcAdts vcDefs vcDefPure vc.cone τs vc.binders vs vc.actualPred v_target →
+      EvalPureTrue vcAdts vcDefs (vcOpenExpr vcAdts vc.cone τs (v_target :: vs) vc.condOnBvar0Expr)
+
+def _root_.StaticPyret.GeneratedVcItem.Denote (vc : GeneratedVcItem) : Prop :=
+  let vcAdts := coneVcAdts vc.cone
+  let vcDefs := coneVcDefs vc.cone
+  let vcDefPure := storeFreeDefPred vcDefs
+  quantifyVcTys vc.tyVarCount [] (fun τs =>
+    quantifyVcVals vc.binders.length [] (fun vs =>
+      quantifyVcAids (countCasesMatchFacts vc.pathFacts) [] (fun aids =>
+        if vc.isValStoreFree then
+          denoteVcBindersChain vcAdts vcDefs vcDefPure vc.cone τs vc.binders vs vc.binders vs
+            (denoteVcPathFactsChain vcAdts vcDefs vc.cone τs vs vc.pathFacts aids
+              (EvalPureTrue vcAdts vcDefs
+                (vcPureGoalExpr vcAdts vc.cone τs vs vc.baseTy vc.valExpr vc.condOnBvar0Expr)))
+        else
+          ∀ v_target : Expr,
+            denoteVcBindersChain vcAdts vcDefs vcDefPure vc.cone τs vc.binders vs vc.binders vs
+              (denoteVcPathFactsChain vcAdts vcDefs vc.cone τs vs vc.pathFacts aids
+                (denoteValPred vcAdts vcDefs vcDefPure vc.cone τs vc.binders vs vc.actualPred v_target →
+                  EvalPureTrue vcAdts vcDefs
+                    (vcOpenExpr vcAdts vc.cone τs (v_target :: vs) vc.condOnBvar0Expr))))))
+
+private theorem instantiate_quantifyVcTys {k : List Ty → Prop} :
+    ∀ (τs accRev : List Ty),
+      quantifyVcTys τs.length accRev k →
+      k (accRev.reverse ++ τs)
+  | [], accRev, h => by
+    simp [quantifyVcTys] at h ⊢
+    exact h
+  | τ :: rest, accRev, h => by
+    have ih := instantiate_quantifyVcTys rest (τ :: accRev) (h τ)
+    simpa [List.reverse_cons, List.append_assoc] using ih
+
+private theorem instantiate_quantifyVcVals {k : List Expr → Prop} :
+    ∀ (vs accRev : List Expr),
+      quantifyVcVals vs.length accRev k →
+      k (accRev.reverse ++ vs)
+  | [], accRev, h => by
+    simp [quantifyVcVals] at h ⊢
+    exact h
+  | v :: rest, accRev, h => by
+    have ih := instantiate_quantifyVcVals rest (v :: accRev) (h v)
+    simpa [List.reverse_cons, List.append_assoc] using ih
+
+private theorem instantiate_quantifyVcAids {k : List Nat → Prop} :
+    ∀ (aids accRev : List Nat),
+      quantifyVcAids aids.length accRev k →
+      k (accRev.reverse ++ aids)
+  | [], accRev, h => by
+    simp [quantifyVcAids] at h ⊢
+    exact h
+  | a :: rest, accRev, h => by
+    have ih := instantiate_quantifyVcAids rest (a :: accRev) (h a)
+    simpa [List.reverse_cons, List.append_assoc] using ih
+
+private theorem apply_denoteVcBindersChain
+    {vcAdts : Adts} {vcDefs : Defs} {vcDefPure : Nat → Bool}
+    {cone : ReachableCone} {τs : List Ty}
+    {allBinders : List VcBinderEntry} {allVs : List Expr} {cont : Prop} :
+    ∀ {bs : List VcBinderEntry} {vs : List Expr},
+      denoteVcBindersChain vcAdts vcDefs vcDefPure cone τs allBinders allVs bs vs cont →
+      ConeBindersHold vcAdts vcDefs vcDefPure cone τs allBinders allVs bs vs →
+      cont
+  | [], [], hChain, _ => hChain
+  | [], _ :: _, _, hHold => False.elim hHold
+  | _ :: _, [], _, hHold => False.elim hHold
+  | ent :: bRest, v :: vRest, hChain, hHold => by
+    rcases hHold with ⟨hHead, hTail⟩
+    simp only [denoteVcBindersChain, denoteVcBinderAt] at hChain hHead
+    by_cases hipr : ent.isPolyOrRef
+    · simp only [hipr, ↓reduceIte] at hChain hHead
+      exact apply_denoteVcBindersChain (hChain hHead) hTail
+    · simp only [hipr, Bool.false_eq_true, ↓reduceIte] at hChain hHead
+      cases hRhs : ent.letRhs? with
+      | none =>
+        simp only [hRhs] at hChain hHead
+        exact apply_denoteVcBindersChain (hChain hHead) hTail
+      | some rhs =>
+        simp only [hRhs] at hChain hHead
+        exact apply_denoteVcBindersChain (hChain hHead.1 hHead.2) hTail
+
+private theorem extract_aids_of_conePathFactsHold
+    {vcAdts : Adts} {vcDefs : Defs}
+    {cone : ReachableCone} {τs : List Ty} {allVs : List Expr} :
+    ∀ (pfs : List VcPathFact),
+      ConePathFactsHold vcAdts vcDefs cone τs allVs pfs →
+      ∃ aids : List Nat,
+        aids.length = countCasesMatchFacts pfs ∧
+        ∀ {cont : Prop},
+          denoteVcPathFactsChain vcAdts vcDefs cone τs allVs pfs aids cont →
+          cont
+  | [], _ => ⟨[], rfl, fun h => h⟩
+  | .ifCond pol c :: rest, hHold => by
+    rcases hHold with ⟨hHead, hTail⟩
+    obtain ⟨aids, hLen, hApp⟩ := extract_aids_of_conePathFactsHold rest hTail
+    exact ⟨aids, hLen, fun hChain => hApp (hChain hHead)⟩
+  | .casesMatch s adtId vi ts fIdxs :: rest, hHold => by
+    rcases hHold with ⟨⟨aid, hAid⟩, hTail⟩
+    obtain ⟨aids, hLen, hApp⟩ := extract_aids_of_conePathFactsHold rest hTail
+    refine ⟨aid :: aids, ?_, fun hChain => hApp (hChain hAid)⟩
+    simp [countCasesMatchFacts, hLen, Nat.add_comm]
+
+theorem GeneratedVcItem.Denote_implies_DenoteAt
+    {vc : GeneratedVcItem} {τs : List Ty} {vs : List Expr}
+    (hDenote : vc.Denote)
+    (hτs : τs.length = vc.tyVarCount)
+    (hvs : vs.length = vc.binders.length) :
+    vc.DenoteAt τs vs := by
+  dsimp only [GeneratedVcItem.Denote] at hDenote
+  dsimp only [GeneratedVcItem.DenoteAt]
+  rw [← hτs] at hDenote
+  have h1 := instantiate_quantifyVcTys τs [] hDenote
+  simp only [List.reverse_nil, List.nil_append] at h1
+  rw [← hvs] at h1
+  have h2 := instantiate_quantifyVcVals vs [] h1
+  simp only [List.reverse_nil, List.nil_append] at h2
+  intro hBinders hPathFacts
+  obtain ⟨aids, hAidsLen, hApplyFacts⟩ := extract_aids_of_conePathFactsHold vc.pathFacts hPathFacts
+  rw [← hAidsLen] at h2
+  have h3 := instantiate_quantifyVcAids aids [] h2
+  simp only [List.reverse_nil, List.nil_append] at h3
+  by_cases hValPure : vc.isValStoreFree
+  · simp only [hValPure, ↓reduceIte] at h3 ⊢
+    exact hApplyFacts (apply_denoteVcBindersChain h3 hBinders)
+  · simp only [hValPure, Bool.false_eq_true, ↓reduceIte] at h3 ⊢
+    intro v_target hTarget
+    exact hApplyFacts (apply_denoteVcBindersChain (h3 v_target) hBinders) hTarget
+
+mutual
+theorem hasInnerValBinder_remapConeExpr (cone : ReachableCone) :
+    ∀ (e : Expr), hasInnerValBinder (remapConeExpr cone e) = hasInnerValBinder e
+  | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => rfl
+  | .lam _ _ | .recLam _ _ _ _ | .letrec _ _ _ | .methVal _ _
+  | .cases_ _ _ _ _ _ _ | .let_ _ _ _
+  | .tyLam _ | .keyLam _ _ | .rowLam _ _ => rfl
+  | .fold _ x | .unfold x | .getField x _ | .getFieldDirect x _ | .instFields x _
+  | .tyApp x _ | .keyApp x _ | .rowApp x _ | .isAdt _ x | .isVariant _ _ x
+  | .sub x _ | .raise x | .rowColCount x | .tableEmpty1 x _ | .tableEmptyFromRow x
+  | .tableLen x | .tableColCount x | .tableEmpty x | .deref x | .rawArrayLen x
+  | .tupleGet x _ | .allocRef _ x => hasInnerValBinder_remapConeExpr cone x
+  | .tuple _ es | .rawArrayLit _ es | .adtCtor _ _ _ _ es | .primApp _ es | .eqStep _ _ _ es =>
+    hasInnerValBinderList_remapConeExprList cone es
+  | .record _ fs | .rowLit _ fs => hasInnerValBinderFields_remapConeExprFields cone fs
+  | .recExtend base updates => by
+    simp [remapConeExpr, hasInnerValBinder, hasInnerValBinder_remapConeExpr cone base,
+      hasInnerValBinderFields_remapConeExprFields cone updates]
+  | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
+  | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
+  | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
+  | .asTag _ a b | .seq a b | .tryCatch a b => by
+    simp [remapConeExpr, hasInnerValBinder, hasInnerValBinder_remapConeExpr cone a,
+      hasInnerValBinder_remapConeExpr cone b]
+  | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c
+  | .rawArraySet a b c | .if_ a b c => by
+    simp [remapConeExpr, hasInnerValBinder, hasInnerValBinder_remapConeExpr cone a,
+      hasInnerValBinder_remapConeExpr cone b, hasInnerValBinder_remapConeExpr cone c]
+  | .tableRow tbl args | .tableSelect tbl args | .app tbl args => by
+    simp [remapConeExpr, hasInnerValBinder, hasInnerValBinder_remapConeExpr cone tbl,
+      hasInnerValBinderList_remapConeExprList cone args]
+  | .tableLit _ _ _ rows => hasInnerValBinderRows_remapConeExprRows cone rows
+
+theorem hasInnerValBinderList_remapConeExprList (cone : ReachableCone) :
+    ∀ (es : List Expr), hasInnerValBinderList (remapConeExprList cone es) = hasInnerValBinderList es
+  | [] => rfl
+  | x :: xs => by
+    simp [remapConeExprList, hasInnerValBinderList, hasInnerValBinder_remapConeExpr cone x,
+      hasInnerValBinderList_remapConeExprList cone xs]
+
+theorem hasInnerValBinderFields_remapConeExprFields (cone : ReachableCone) :
+    ∀ (fs : List (PString × Expr)),
+      hasInnerValBinderFields (remapConeExprFields cone fs) = hasInnerValBinderFields fs
+  | [] => rfl
+  | (_, x) :: xs => by
+    simp [remapConeExprFields, hasInnerValBinderFields, hasInnerValBinder_remapConeExpr cone x,
+      hasInnerValBinderFields_remapConeExprFields cone xs]
+
+theorem hasInnerValBinderRows_remapConeExprRows (cone : ReachableCone) :
+    ∀ (rs : List (List Expr)),
+      hasInnerValBinderRows (remapConeExprRows cone rs) = hasInnerValBinderRows rs
+  | [] => rfl
+  | r :: rs => by
+    simp [remapConeExprRows, hasInnerValBinderRows, hasInnerValBinderList_remapConeExprList cone r,
+      hasInnerValBinderRows_remapConeExprRows cone rs]
+end
+
+mutual
+theorem hasInnerValBinder_vcInstExpr (τs : List Ty) (tyDepth : Nat) :
+    ∀ (e : Expr), hasInnerValBinder (vcInstExpr τs tyDepth e) = hasInnerValBinder e
+  | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => rfl
+  | .lam _ _ | .recLam _ _ _ _ | .letrec _ _ _ | .methVal _ _
+  | .cases_ _ _ _ _ _ _ | .let_ _ _ _
+  | .tyLam _ | .keyLam _ _ | .rowLam _ _ => rfl
+  | .fold _ x | .unfold x | .getField x _ | .getFieldDirect x _ | .instFields x _
+  | .tyApp x _ | .keyApp x _ | .rowApp x _ | .isAdt _ x | .isVariant _ _ x
+  | .sub x _ | .raise x | .rowColCount x | .tableEmpty1 x _ | .tableEmptyFromRow x
+  | .tableLen x | .tableColCount x | .tableEmpty x | .deref x | .rawArrayLen x
+  | .tupleGet x _ | .allocRef _ x => hasInnerValBinder_vcInstExpr τs tyDepth x
+  | .tuple _ es | .rawArrayLit _ es | .adtCtor _ _ _ _ es | .primApp _ es | .eqStep _ _ _ es =>
+    hasInnerValBinderList_vcInstExprList τs tyDepth es
+  | .record _ fs | .rowLit _ fs => hasInnerValBinderFields_vcInstExprFields τs tyDepth fs
+  | .recExtend base updates => by
+    simp [vcInstExpr, hasInnerValBinder, hasInnerValBinder_vcInstExpr τs tyDepth base,
+      hasInnerValBinderFields_vcInstExprFields τs tyDepth updates]
+  | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
+  | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
+  | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
+  | .asTag _ a b | .seq a b | .tryCatch a b => by
+    simp [vcInstExpr, hasInnerValBinder, hasInnerValBinder_vcInstExpr τs tyDepth a,
+      hasInnerValBinder_vcInstExpr τs tyDepth b]
+  | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c
+  | .rawArraySet a b c | .if_ a b c => by
+    simp [vcInstExpr, hasInnerValBinder, hasInnerValBinder_vcInstExpr τs tyDepth a,
+      hasInnerValBinder_vcInstExpr τs tyDepth b, hasInnerValBinder_vcInstExpr τs tyDepth c]
+  | .tableRow tbl args | .tableSelect tbl args | .app tbl args => by
+    simp [vcInstExpr, hasInnerValBinder, hasInnerValBinder_vcInstExpr τs tyDepth tbl,
+      hasInnerValBinderList_vcInstExprList τs tyDepth args]
+  | .tableLit _ _ _ rows => hasInnerValBinderRows_vcInstExprRows τs tyDepth rows
+
+theorem hasInnerValBinderList_vcInstExprList (τs : List Ty) (tyDepth : Nat) :
+    ∀ (es : List Expr), hasInnerValBinderList (vcInstExprList τs tyDepth es) = hasInnerValBinderList es
+  | [] => rfl
+  | x :: xs => by
+    simp [vcInstExprList, hasInnerValBinderList, hasInnerValBinder_vcInstExpr τs tyDepth x,
+      hasInnerValBinderList_vcInstExprList τs tyDepth xs]
+
+theorem hasInnerValBinderFields_vcInstExprFields (τs : List Ty) (tyDepth : Nat) :
+    ∀ (fs : List (PString × Expr)),
+      hasInnerValBinderFields (vcInstExprFields τs tyDepth fs) = hasInnerValBinderFields fs
+  | [] => rfl
+  | (_, x) :: xs => by
+    simp [vcInstExprFields, hasInnerValBinderFields, hasInnerValBinder_vcInstExpr τs tyDepth x,
+      hasInnerValBinderFields_vcInstExprFields τs tyDepth xs]
+
+theorem hasInnerValBinderRows_vcInstExprRows (τs : List Ty) (tyDepth : Nat) :
+    ∀ (rs : List (List Expr)),
+      hasInnerValBinderRows (vcInstExprRows τs tyDepth rs) = hasInnerValBinderRows rs
+  | [] => rfl
+  | r :: rs => by
+    simp [vcInstExprRows, hasInnerValBinderRows, hasInnerValBinderList_vcInstExprList τs tyDepth r,
+      hasInnerValBinderRows_vcInstExprRows τs tyDepth rs]
+end
+
+theorem vcPureGoalExpr_eq_vcOpenExpr
+    (vcAdts : Adts) (cone : ReachableCone) (τs : List Ty) {vs : List Expr}
+    (hClosed : ∀ v ∈ vs, rename vcAdts (fun j => j + 1) v = v)
+    (baseTy : Ty) (valExpr condExpr : Expr) :
+    vcPureGoalExpr vcAdts cone τs vs baseTy valExpr condExpr =
+      vcOpenExpr vcAdts cone τs vs (.let_ baseTy valExpr condExpr) := by
+  unfold vcPureGoalExpr
+  by_cases hnb : !hasInnerValBinder valExpr && !hasInnerValBinder condExpr
+  · simp only [hnb, ↓reduceIte]
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hnb
+    have hnbVal : hasInnerValBinder (vcInstExpr τs 0 (remapConeExpr cone valExpr)) = false := by
+      rw [hasInnerValBinder_vcInstExpr, hasInnerValBinder_remapConeExpr]; exact hnb.1
+    have hnbCond : hasInnerValBinder (vcInstExpr τs 0 (remapConeExpr cone condExpr)) = false := by
+      rw [hasInnerValBinder_vcInstExpr, hasInnerValBinder_remapConeExpr]; exact hnb.2
+    rw [directSubstBvars_eq_subst_of_not_hasInnerValBinder vcAdts _ hnbVal,
+        directSubstBvars_eq_subst_of_not_hasInnerValBinder vcAdts _ hnbCond,
+        vcDirectEnv_zero_eq_substEnv,
+        vcDirectEnv_one_eq_liftN vcAdts hClosed]
+    rfl
+  · simp [hnb]
+
+private def samplePosDef : DefEntry :=
+  { ty := .arrow [.num] .bool
+    body := .lam [.num] (.primApp .numGt [.bvar 0, .lit (.num (.exact 0 1))]) }
+
+private def sampleExplicit42Vc : GeneratedVcItem :=
+  buildGeneratedVcItem [] #[] #[samplePosDef] (fun i => i == 0) 0 0 [] [] .num
+    (.lit (.num (.exact 42 1)))
+    (.app (.gvar 0) [.bvar 0])
+    .num
+
+theorem sampleExplicit42Vc_denote_defeq :
+    sampleExplicit42Vc.Denote =
+      EvalPureTrue [] [samplePosDef]
+        (.let_ .num (.lit (.num (.exact 42 1))) (.app (.gvar 0) [.bvar 0])) :=
+  rfl
+
+private def sampleGuardPosThenVc : GeneratedVcItem :=
+  buildGeneratedVcItem [] #[] #[samplePosDef] (fun i => i == 0) 1 0
+    [{ isUserBinder := true, rawName := some (PString.ofString "x"), isPolyOrRef := false, predSpec := .num, letRhs? := none }]
+    [.ifCond true (.primApp .numGt [.bvar 0, .lit (.num (.exact 0 1))])]
+    .num
+    (.bvar 0)
+    (.app (.gvar 0) [.bvar 0])
+    .num
+
+theorem sampleGuardPosThenVc_denote_defeq :
+    sampleGuardPosThenVc.Denote =
+      (∀ v0_x : Expr,
+        ValNum v0_x →
+        EvalPureTrue [] [samplePosDef] (.primApp .numGt [v0_x, .lit (.num (.exact 0 1))]) →
+        EvalPureTrue [] [samplePosDef] (.let_ .num v0_x (.app (.gvar 0) [.bvar 0]))) :=
+  rfl
+
 end StaticPyretVerify

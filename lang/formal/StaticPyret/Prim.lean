@@ -1543,14 +1543,14 @@ inductive EqAns where
   | eqUnknown
   deriving Repr, DecidableEq, BEq, Inhabited
 
-private def combineEq : EqAns → EqAns → EqAns
+def combineEq : EqAns → EqAns → EqAns
   | .eqFalse, _ => .eqFalse
   | _, .eqFalse => .eqFalse
   | .eqTrue, x => x
   | .eqUnknown, .eqTrue => .eqUnknown
   | .eqUnknown, .eqUnknown => .eqUnknown
 
-private def eqAnsToBool : EqAns → Except DynErr Bool
+def eqAnsToBool : EqAns → Except DynErr Bool
   | .eqTrue => .ok true
   | .eqFalse => .ok false
   | .eqUnknown => .error .equalityFailure
@@ -1564,7 +1564,7 @@ def sameRecordKeySet (fs1 fs2 : List (PString × Expr)) : Bool :=
   fs1.all (fun (k, _) => (lookupExprField fs2 k).isSome) &&
   fs2.all (fun (k, _) => (lookupExprField fs1 k).isSome)
 
-private def eqValLoop (numLeaf : NumVal → NumVal → Except DynErr EqAns) :
+def eqValLoop (numLeaf : NumVal → NumVal → Except DynErr EqAns) :
     Nat → Expr → Expr → Except DynErr EqAns
   | 0, _, _ => .ok .eqFalse
   | fuel + 1, v1, v2 =>
@@ -1729,7 +1729,7 @@ def equalAlwaysLeaf : NumVal → NumVal → Except DynErr EqAns
   | .exact n1 d1, .exact n2 d2 => .ok (if mkExact n1 d1 == mkExact n2 d2 then .eqTrue else .eqFalse)
 
 mutual
-private def valDepth : Expr → Nat
+def valDepth : Expr → Nat
   | .fold _ e => valDepth e + 1
   | .tyLam e => valDepth e + 1
   | .keyLam _ e => valDepth e + 1
@@ -1741,15 +1741,15 @@ private def valDepth : Expr → Nat
   | .adtCtor _ _ _ _ es => valDepthList es + 1
   | _ => 1
 
-private def valDepthList : List Expr → Nat
+def valDepthList : List Expr → Nat
   | [] => 1
   | e :: es => Nat.max (valDepth e) (valDepthList es)
 
-private def valDepthFields : List (PString × Expr) → Nat
+def valDepthFields : List (PString × Expr) → Nat
   | [] => 1
   | (_, e) :: fs => Nat.max (valDepth e) (valDepthFields fs)
 
-private def valDepthRows : List (List Expr) → Nat
+def valDepthRows : List (List Expr) → Nat
   | [] => 1
   | r :: rs => Nat.max (valDepthList r) (valDepthRows rs)
 end
@@ -1766,11 +1766,11 @@ private def maxStoreDepth : Store → Nat
 private def nowEqFuel (σ : Store) (v1 v2 : Expr) : Nat :=
   (σ.length + 2) * (σ.length + 2) * (maxStoreDepth σ + valDepth v1 + valDepth v2 + 4)
 
-private def equalAlwaysFn (v1 v2 : Expr) : Except DynErr Bool := do
+def equalAlwaysFn (v1 v2 : Expr) : Except DynErr Bool := do
   let ans ← eqValLoop equalAlwaysLeaf (valDepth v1 + valDepth v2 + 2) v1 v2
   eqAnsToBool ans
 
-private def valOrderCmpLoop : Nat → Expr → Expr → Except DynErr Ordering
+def valOrderCmpLoop : Nat → Expr → Expr → Except DynErr Ordering
   | 0, _, _ => .error .domainError
   | fuel + 1, v1, v2 =>
     match peelWrappers v1, peelWrappers v2 with
@@ -1788,11 +1788,11 @@ private def valOrderCmpLoop : Nat → Expr → Expr → Except DynErr Ordering
           pure (if acc == .eq then r else acc)) .eq
     | _, _ => .error .domainError
 
-private def valLtFn (v1 v2 : Expr) : Except DynErr Bool := do
+def valLtFn (v1 v2 : Expr) : Except DynErr Bool := do
   let ord ← valOrderCmpLoop (valDepth v1 + valDepth v2 + 2) v1 v2
   pure (ord == .lt)
 
-private def valGtFn (v1 v2 : Expr) : Except DynErr Bool := do
+def valGtFn (v1 v2 : Expr) : Except DynErr Bool := do
   let ord ← valOrderCmpLoop (valDepth v1 + valDepth v2 + 2) v1 v2
   pure (ord == .gt)
 
@@ -1800,7 +1800,7 @@ private def equalNowFn (σ : Store) (v1 v2 : Expr) : Except DynErr Bool := do
   let ans ← eqValNowLoop σ equalAlwaysLeaf (nowEqFuel σ v1 v2) [] v1 v2
   eqAnsToBool ans
 
-private def withinAlwaysValWith (numCmp : NumVal → NumVal → NumVal → Except DynErr Bool)
+def withinAlwaysValWith (numCmp : NumVal → NumVal → NumVal → Except DynErr Bool)
     (tol : NumVal) (v1 v2 : Expr) : Except DynErr Bool := do
   if numIsNeg tol then .error .domainError
   else
@@ -1911,108 +1911,108 @@ private def fmtValLoop (Δ : Adts) (σ : Store) :
 def fmtVal (Δ : Adts) (σ : Store) (isRepr : Bool) (v : Expr) : PString :=
   (fmtValLoop Δ σ ((σ.length + 2) * (maxStoreDepth σ + valDepth v + 4)) isRepr false [] {} v).1
 
-private def wrapNum (r : Except DynErr NumVal) : Except DynErr Expr :=
+def wrapNum (r : Except DynErr NumVal) : Except DynErr Expr :=
   r.map (fun v => .lit (.num v))
 
-private def wrapStr (r : Except DynErr PString) : Except DynErr Expr :=
+def wrapStr (r : Except DynErr PString) : Except DynErr Expr :=
   r.map (fun v => .lit (.str v))
 
-private def wrapBool (r : Except DynErr Bool) : Except DynErr Expr :=
+def wrapBool (r : Except DynErr Bool) : Except DynErr Expr :=
   r.map (fun v => .lit (.bool v))
 
-private def unaryNumNum (f : NumVal → Except DynErr NumVal) : List Expr → Option (Except DynErr Expr)
+def unaryNumNum (f : NumVal → Except DynErr NumVal) : List Expr → Option (Except DynErr Expr)
   | [.lit (.num a)] => some (wrapNum (f a))
   | _ => none
 
-private def binNumNum (f : NumVal → NumVal → Except DynErr NumVal) : List Expr → Option (Except DynErr Expr)
+def binNumNum (f : NumVal → NumVal → Except DynErr NumVal) : List Expr → Option (Except DynErr Expr)
   | [.lit (.num a), .lit (.num b)] => some (wrapNum (f a b))
   | _ => none
 
-private def unaryNumBool (f : NumVal → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
+def unaryNumBool (f : NumVal → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
   | [.lit (.num a)] => some (wrapBool (f a))
   | _ => none
 
-private def binNumBool (f : NumVal → NumVal → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
+def binNumBool (f : NumVal → NumVal → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
   | [.lit (.num a), .lit (.num b)] => some (wrapBool (f a b))
   | _ => none
 
-private def triNumBool (f : NumVal → NumVal → NumVal → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
+def triNumBool (f : NumVal → NumVal → NumVal → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
   | [.lit (.num a), .lit (.num b), .lit (.num c)] => some (wrapBool (f a b c))
   | _ => none
 
-private def unaryNumStr (f : NumVal → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
+def unaryNumStr (f : NumVal → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
   | [.lit (.num a)] => some (wrapStr (f a))
   | _ => none
 
-private def binNumStr (f : NumVal → NumVal → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
+def binNumStr (f : NumVal → NumVal → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
   | [.lit (.num a), .lit (.num b)] => some (wrapStr (f a b))
   | _ => none
 
-private def unaryStrStr (f : PString → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
+def unaryStrStr (f : PString → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
   | [.lit (.str s)] => some (wrapStr (f s))
   | _ => none
 
-private def binStrStr (f : PString → PString → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
+def binStrStr (f : PString → PString → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
   | [.lit (.str a), .lit (.str b)] => some (wrapStr (f a b))
   | _ => none
 
-private def triStrStr (f : PString → PString → PString → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
+def triStrStr (f : PString → PString → PString → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
   | [.lit (.str a), .lit (.str b), .lit (.str c)] => some (wrapStr (f a b c))
   | _ => none
 
-private def unaryStrNum (f : PString → Except DynErr NumVal) : List Expr → Option (Except DynErr Expr)
+def unaryStrNum (f : PString → Except DynErr NumVal) : List Expr → Option (Except DynErr Expr)
   | [.lit (.str s)] => some (wrapNum (f s))
   | _ => none
 
-private def binStrNum (f : PString → PString → Except DynErr NumVal) : List Expr → Option (Except DynErr Expr)
+def binStrNum (f : PString → PString → Except DynErr NumVal) : List Expr → Option (Except DynErr Expr)
   | [.lit (.str a), .lit (.str b)] => some (wrapNum (f a b))
   | _ => none
 
-private def unaryStrBool (f : PString → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
+def unaryStrBool (f : PString → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
   | [.lit (.str s)] => some (wrapBool (f s))
   | _ => none
 
-private def binStrBool (f : PString → PString → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
+def binStrBool (f : PString → PString → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
   | [.lit (.str a), .lit (.str b)] => some (wrapBool (f a b))
   | _ => none
 
-private def strNumStr (f : PString → NumVal → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
+def strNumStr (f : PString → NumVal → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
   | [.lit (.str s), .lit (.num n)] => some (wrapStr (f s n))
   | _ => none
 
-private def strNumNumStr (f : PString → NumVal → NumVal → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
+def strNumNumStr (f : PString → NumVal → NumVal → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
   | [.lit (.str s), .lit (.num a), .lit (.num b)] => some (wrapStr (f s a b))
   | _ => none
 
-private def unaryBoolBool (f : Bool → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
+def unaryBoolBool (f : Bool → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
   | [.lit (.bool b)] => some (wrapBool (f b))
   | _ => none
 
-private def unaryTopStr (f : Expr → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
+def unaryTopStr (f : Expr → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
   | [v] => if isVal v then some (wrapStr (f v)) else none
   | _ => none
 
-private def unaryTopBool (f : Expr → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
+def unaryTopBool (f : Expr → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
   | [v] => if isVal v then some (wrapBool (f v)) else none
   | _ => none
 
-private def unaryTopNothing : List Expr → Option (Except DynErr Expr)
+def unaryTopNothing : List Expr → Option (Except DynErr Expr)
   | [v] => if isVal v then some (.ok (.lit .nothing)) else none
   | _ => none
 
-private def strTopNothing : List Expr → Option (Except DynErr Expr)
+def strTopNothing : List Expr → Option (Except DynErr Expr)
   | [.lit (.str _), v] => if isVal v then some (.ok (.lit .nothing)) else none
   | _ => none
 
-private def binTopBool (f : Expr → Expr → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
+def binTopBool (f : Expr → Expr → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
   | [v1, v2] => if isVal v1 && isVal v2 then some (wrapBool (f v1 v2)) else none
   | _ => none
 
-private def numTopTopBool (f : NumVal → Expr → Expr → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
+def numTopTopBool (f : NumVal → Expr → Expr → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
   | [.lit (.num n), v1, v2] => if isVal v1 && isVal v2 then some (wrapBool (f n v1 v2)) else none
   | _ => none
 
-private def recStrBool (f : List (PString × Expr) → PString → Except DynErr Bool) :
+def recStrBool (f : List (PString × Expr) → PString → Except DynErr Bool) :
     List Expr → Option (Except DynErr Expr)
   | [v, .lit (.str k)] =>
     match peelWrappers v with
@@ -2020,18 +2020,18 @@ private def recStrBool (f : List (PString × Expr) → PString → Except DynErr
     | _ => none
   | _ => none
 
-private def hostPrimStep (arity : Nat) (args : List Expr) : Option (Except DynErr Expr) :=
+def hostPrimStep (arity : Nat) (args : List Expr) : Option (Except DynErr Expr) :=
   if args.length == arity && isValList args then some (.error .hostIO) else none
 
-private def raiseFieldNotFoundStep : List Expr → Option (Except DynErr Expr)
+def raiseFieldNotFoundStep : List Expr → Option (Except DynErr Expr)
   | [.lit (.str _)] => some (.error .fieldNotFound)
   | _ => none
 
-private def raiseEqualityFailureStep : List Expr → Option (Except DynErr Expr)
+def raiseEqualityFailureStep : List Expr → Option (Except DynErr Expr)
   | [.lit (.str _)] => some (.error .equalityFailure)
   | _ => none
 
-private def unmodeledHostPrimStep (arity : Nat) (args : List Expr) : Option (Except DynErr Expr) :=
+def unmodeledHostPrimStep (arity : Nat) (args : List Expr) : Option (Except DynErr Expr) :=
   if args.length == arity && isValList args then some (.error .unmodeledHost) else none
 
 def δ_step (Δ : Adts) (σ : Store) : Prim → List Expr → Option (Except DynErr Expr)
