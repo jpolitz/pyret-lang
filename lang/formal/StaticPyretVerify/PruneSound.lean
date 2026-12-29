@@ -1989,7 +1989,7 @@ private theorem FullValPredHolds_prune_iff
     · intro h
       induction h with
       | empty aid => exact .empty aid
-      | @link aid hd tl hhd _ iht =>
+      | @link aid _ hd tl hhd _ iht =>
         exact .link aid
           ((FullValPredHolds_prune_iff allAdts canonDefs τs n nextIdx ρ live env newEnv rawVs subVs
             hEnvLen hNewEnvLen hRawLen hSubLen hRhoIn hRhoOut elemPred acc hd hB).mp hhd)
@@ -1997,7 +1997,7 @@ private theorem FullValPredHolds_prune_iff
     · intro h
       induction h with
       | empty aid => exact .empty aid
-      | @link aid hd tl hhd _ iht =>
+      | @link aid _ hd tl hhd _ iht =>
         exact .link aid
           ((FullValPredHolds_prune_iff allAdts canonDefs τs n nextIdx ρ live env newEnv rawVs subVs
             hEnvLen hNewEnvLen hRawLen hSubLen hRhoIn hRhoOut elemPred acc hd hB).mpr hhd)
@@ -2131,7 +2131,7 @@ theorem FullPathFactsHold_iff_forall_mem
     (allAdts : Adts) (canonDefs : Defs) (τs : List Ty) (allVs : List Expr) :
     ∀ (pfs : List VcPathFact),
       FullPathFactsHold allAdts canonDefs τs allVs pfs ↔
-      ∀ pf ∈ pfs, ∃ aid, FullPathFactAt allAdts canonDefs τs allVs pf aid
+      ∀ pf ∈ pfs, ∃ cm, FullPathFactAt allAdts canonDefs τs allVs pf cm
   | [] => ⟨fun _ _ hm => (nomatch hm), fun _ => trivial⟩
   | .ifCond pol c :: rest => by
     dsimp only [FullPathFactsHold]
@@ -2139,7 +2139,7 @@ theorem FullPathFactsHold_iff_forall_mem
     constructor
     · rintro ⟨h0, hTail⟩ pf hm
       rcases List.mem_cons.mp hm with rfl | hmem
-      · exact ⟨0, h0⟩
+      · exact ⟨(0, []), h0⟩
       · exact hTail pf hmem
     · intro hall
       obtain ⟨_, h0⟩ := hall (.ifCond pol c) List.mem_cons_self
@@ -2631,11 +2631,11 @@ private theorem FullValPredHolds_filterEnvPureRhs
     constructor
     · intro h; induction h with
       | empty aid => exact .empty aid
-      | @link aid hd tl hhd _ iht =>
+      | @link aid _ hd tl hhd _ iht =>
         exact .link aid ((FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure τs rawEnv rawVs ep hd).mp hhd) iht
     · intro h; induction h with
       | empty aid => exact .empty aid
-      | @link aid hd tl hhd _ iht =>
+      | @link aid _ hd tl hhd _ iht =>
         exact .link aid ((FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure τs rawEnv rawVs ep hd).mpr hhd) iht
   | .record [] => fun _ => Iff.rfl
   | .record (f :: fs) => fun r =>

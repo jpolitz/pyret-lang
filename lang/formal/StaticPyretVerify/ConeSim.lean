@@ -7511,15 +7511,14 @@ def FullBindersHold
 
 def FullPathFactAt
     (allAdts : Adts) (canonDefs : Defs) (τs : List Ty) (allVs : List Expr)
-    (pf : VcPathFact) (aid : Nat) : Prop :=
+    (pf : VcPathFact) (cm : Nat × List Ty) : Prop :=
   match pf with
   | .ifCond true c => EvalPureTrue allAdts canonDefs (fullOpenExpr allAdts τs allVs c)
   | .ifCond false c => EvalPureFalse allAdts canonDefs (fullOpenExpr allAdts τs allVs c)
-  | .casesMatch s adtId vi ts fIdxs =>
+  | .casesMatch s adtId vi _ fIdxs =>
     let scrut := fullOpenExpr allAdts τs allVs s
     let fieldVals := fIdxs.map (fun idx => if h : idx < allVs.length then allVs[idx] else .lit .nothing)
-    let tyArgs := ts.map (vcInstTy τs 0)
-    let ctor := Expr.adtCtor adtId vi tyArgs (some aid) fieldVals
+    let ctor := Expr.adtCtor adtId vi cm.2 (some cm.1) fieldVals
     match s with
     | .bvar bIdx =>
       if bIdx < allVs.length then
@@ -7534,10 +7533,10 @@ def FullPathFactsHold
     List VcPathFact → Prop
   | [] => True
   | .ifCond pol c :: rest =>
-    FullPathFactAt allAdts canonDefs τs allVs (.ifCond pol c) 0 ∧
+    FullPathFactAt allAdts canonDefs τs allVs (.ifCond pol c) (0, []) ∧
     FullPathFactsHold allAdts canonDefs τs allVs rest
   | .casesMatch s adtId vi ts fIdxs :: rest =>
-    (∃ aid : Nat, FullPathFactAt allAdts canonDefs τs allVs (.casesMatch s adtId vi ts fIdxs) aid) ∧
+    (∃ cm : Nat × List Ty, FullPathFactAt allAdts canonDefs τs allVs (.casesMatch s adtId vi ts fIdxs) cm) ∧
     FullPathFactsHold allAdts canonDefs τs allVs rest
 
 private theorem lookupFieldExpr_mem_fields {k : PString} {fv : Expr} :
@@ -7721,13 +7720,11 @@ theorem fullValPred_to_coneValPred
     induction h with
     | empty aid =>
       dsimp only [remapConeExpr, remapConeTyList, remapConeExprList]
-      rw [← vcInstTy_remapConeTy]
       exact .empty aid
-    | @link aid hd tl hhd _ iht =>
+    | @link aid _ hd tl hhd _ iht =>
       simp only [exprStoreFreeParam, exprListStoreFreeParam, coneSimRefs, coneSimRefsList,
         Bool.and_true, Bool.and_eq_true] at hvSf hvRef
       dsimp only [remapConeExpr, remapConeTyList, remapConeExprList]
-      rw [← vcInstTy_remapConeTy]
       exact .link aid
         (fullValPred_to_coneValPred hCone hDefs τs binders hvsSf hvsRef elemPred hvSf.1 hvRef.1 hhd)
         (iht hvSf.2 hvRef.2)
@@ -8056,17 +8053,17 @@ theorem fullPathFacts_to_conePathFacts
       rw [hOpenEq]
       exact (cone_evalPureTrue_iff hCone hDefs hOpenSf hOpenRef).mpr hHead
   | .casesMatch s adtId vi ts fIdxs :: rest, hIf, hCases, hHold => by
-    rcases hHold with ⟨⟨aid, hHead⟩, hTail⟩
+    rcases hHold with ⟨⟨⟨aid, ctys⟩, hHead⟩, hTail⟩
     obtain ⟨hsSf, hsRef⟩ := hCases s adtId vi ts fIdxs List.mem_cons_self
     have ⟨hOpenEq, hOpenRef⟩ := vcOpenExpr_eq_remap_fullOpenExpr hCone τs hvsRef hsRef
     have hOpenSf := fullOpenExpr_rtStoreFree allAdts τs hvsSf hsSf
-    refine ⟨⟨aid, ?_⟩, fullPathFacts_to_conePathFacts hCone hDefs τs hvsSf hvsRef
+    refine ⟨⟨(aid, remapConeTyList cone ctys), ?_⟩, fullPathFacts_to_conePathFacts hCone hDefs τs hvsSf hvsRef
       (fun p' c' hm => hIf p' c' (List.mem_cons_of_mem _ hm))
       (fun s' a' v' t' f' hm => hCases s' a' v' t' f' (List.mem_cons_of_mem _ hm)) hTail⟩
     unfold FullPathFactAt at hHead
     unfold denoteVcPathFactAt
     dsimp only at hHead ⊢
-    rw [hOpenEq, map_casesFields_remapCone, map_casesTyArgs_remapCone, List.length_map]
+    rw [hOpenEq, map_casesFields_remapCone, List.length_map]
     cases s with
     | bvar bIdx =>
       by_cases hb : bIdx < allVs.length

@@ -4,17 +4,11 @@ import { InferContext } from './infer-context';
 import {
   CastSiteHintMeta,
   ExtractedCoreVc,
-  ITy,
   RecordedAsCast,
   StaticModuleSession,
   VcSolverContext,
   VcSolverDecision,
-  ZonkStacks,
-  deref,
-  derefKey,
-  normalizeISchema,
 } from './infer-types';
-import { zonkTy as rawZonkTy } from './infer-unify';
 import { AdtDecl, CoreModuleUnit, DefEntry, Expr, TopDecl } from './ir';
 import {
   WasmCheckerInstance,
@@ -27,10 +21,6 @@ import {
 } from './lean-bridge';
 import {
   AstPath,
-  WireParamHintTriple,
-  WirePathHint,
-  WireValPredArg,
-  WireValPredSpec,
   WireVcGenOutput,
 } from './wire';
 
@@ -50,289 +40,53 @@ export function serializeVerifiedVcsKey(
   return Array.from(s).sort().join(',');
 }
 
-function isListLikeAdtMeta(adt: AdtDecl | undefined, adtId: number): boolean {
-  if (!adt || adt.variances.length !== 1 || adt.variants.length !== 2) return false;
-  const v0 = adt.variants[0];
-  const v1 = adt.variants[1];
-  if (v0.fields.length !== 0 || v1.fields.length !== 2) return false;
-  const f0 = v1.fields[0].ty;
-  const f1 = v1.fields[1].ty;
-  return (
-    f0.tag === 'tvar' &&
-    f0.idx === 0 &&
-    f1.tag === 'data' &&
-    f1.adtId === adtId &&
-    f1.args.length === 1 &&
-    f1.args[0].ty.tag === 'tvar' &&
-    f1.args[0].ty.idx === 0
-  );
-}
-
-function ityToValPredSpec(
-  st: InferContext,
-  rawTy: ITy,
-  stacks: ZonkStacks,
-  symIdStack: readonly (number | undefined)[]
-): WireValPredSpec {
-  const t = deref(rawTy);
-  switch (t.tag) {
-    case 'num':
-      return { kind: 'num' };
-    case 'str':
-    case 'sing_str':
-      return { kind: 'str' };
-    case 'bool':
-      return { kind: 'bool' };
-    case 'nothing':
-      return { kind: 'nothing' };
-    case 'data': {
-      const am = st.adts[t.adtId];
-      if (t.args.length === 1 && isListLikeAdtMeta(am, t.adtId)) {
-        return {
-          kind: 'list',
-          adtId: t.adtId,
-          elemTy: rawZonkTy(t.args[0].ty, stacks, st),
-          elemPred: ityToValPredSpec(st, t.args[0].ty, stacks, symIdStack),
-        };
-      }
-      return {
-        kind: 'adtOther',
-        adtId: t.adtId,
-        erasedTy: rawZonkTy(t, stacks, st),
-        argPreds: t.args.map((a) => ityToValPredSpec(st, a.ty, stacks, symIdStack)),
-      };
-    }
-    case 'record': {
-      if (t.fields.length === 0) return { kind: 'anyVal' };
-      if (t.fields.some((f) => deref(f.ty).tag === 'meth')) {
-        const preds = t.fields
-          .filter((f) => deref(f.ty).tag !== 'meth')
-          .map((f) => ityToValPredSpec(st, f.ty, stacks, symIdStack));
-        return preds.length === 0 ? { kind: 'anyVal' } : { kind: 'recordSeedOnly', preds };
-      }
-      return {
-        kind: 'record',
-        fields: t.fields.map((f) => ({
-          name: f.name,
-          pred: ityToValPredSpec(st, f.ty, stacks, symIdStack),
-        })),
-      };
-    }
-    case 'open_rec': {
-      const s = normalizeISchema(t.schema);
-      if (s.entries.length === 0) return { kind: 'anyVal' };
-      if (s.entries.some((e) => derefKey(e.key).tag !== 'klit' || deref(e.ty).tag === 'meth')) {
-        const preds = s.entries
-          .filter((e) => deref(e.ty).tag !== 'meth')
-          .map((e) => ityToValPredSpec(st, e.ty, stacks, symIdStack));
-        return preds.length === 0 ? { kind: 'anyVal' } : { kind: 'recordSeedOnly', preds };
-      }
-      return {
-        kind: 'record',
-        fields: s.entries.map((e) => ({
-          name: (derefKey(e.key) as { readonly tag: 'klit'; readonly name: string }).name,
-          pred: ityToValPredSpec(st, e.ty, stacks, symIdStack),
-        })),
-      };
-    }
-    case 'refine': {
-      const base = ityToValPredSpec(st, t.unfolded, stacks, symIdStack);
-      const rm = st.refines[t.refineId];
-      const predDefIdx = rm && rm.hasPredicate && rm.predDefIdx >= 0 ? rm.predDefIdx : undefined;
-      const tyArgs = t.args.map((a) => rawZonkTy(a.ty, stacks, st));
-      const valArgs: WireValPredArg[] = t.valArgs.map((va): WireValPredArg => {
-        if (va.kind === 'local') {
-          const idx = symIdStack.indexOf(va.symId);
-          return idx >= 0 ? { kind: 'local', idx } : { kind: 'unres' };
-        }
-        if (va.kind === 'global' && !va.derefTopRef) {
-          return { kind: 'global', defIdx: va.defIdx };
-        }
-        return { kind: 'unres' };
-      });
-      return {
-        kind: 'refine',
-        base,
-        ...(predDefIdx !== undefined ? { predDefIdx } : {}),
-        tyArgs,
-        valArgs,
-      };
-    }
-    default:
-      return { kind: 'anyVal' };
+function getExprAtAstPath(m: CoreModuleUnit, path: AstPath): Expr | undefined {
+  let cur: Expr | undefined;
+  let offset = 0;
+  if (path.length >= 3 && path[0] === 0) {
+    const decl = m.decls[path[1]];
+    if (!decl || decl.tag !== 'fun-group') return undefined;
+    cur = decl.defs[path[2]]?.body;
+    offset = 3;
+  } else if (path.length >= 2 && path[0] === 1) {
+    const decl = m.decls[path[1]];
+    if (!decl || decl.tag !== 'val-decl') return undefined;
+    cur = decl.init;
+    offset = 2;
+  } else if (path.length >= 1 && path[0] === 2) {
+    cur = m.main;
+    offset = 1;
+  } else {
+    return undefined;
   }
-}
 
-function collectPathHintsInModule(
-  st: InferContext,
-  leafUnit: CoreModuleUnit
-): {
-  readonly hints: readonly WirePathHint[];
-  readonly castPaths: readonly AstPath[];
-  readonly castMetaBySiteId: ReadonlyMap<number, CastSiteHintMeta>;
-} {
-  const hints: WirePathHint[] = [];
-  const castPaths: AstPath[] = [];
-  const castMetaBySiteId = new Map<number, CastSiteHintMeta>();
-
-  const walkExpr = (e: Expr, path: readonly number[], symIds: readonly (number | undefined)[]): void => {
-    const hint = st.coreExprVcHints.get(e);
-    if (e.tag === 'refine-cast' && hint?.kind === 'cast') {
-      const actualPred = ityToValPredSpec(st, hint.meta.actualTy, hint.stacks, symIds);
-      hints.push({
-        kind: 'cast',
-        path,
-        siteId: hint.meta.siteId,
-        actualPred,
-      });
-      castPaths.push(path);
-      castMetaBySiteId.set(hint.meta.siteId, hint.meta);
-      walkExpr(e.val, [...path, 0], symIds);
-      return;
+  while (cur !== undefined && offset < path.length) {
+    const idx = path[offset];
+    if (cur.tag === 'table-lit') {
+      if (offset + 1 >= path.length) return undefined;
+      const c = path[offset + 1];
+      cur = cur.rows[idx]?.[c];
+      offset += 2;
+      continue;
     }
-
-    switch (e.tag) {
+    offset += 1;
+    switch (cur.tag) {
       case 'bvar':
       case 'gvar':
       case 'lit':
       case 'ref-val':
       case 'arr-val':
       case 'alloc-uninit':
-        return;
-      case 'lam': {
-        let nextSymIds: (number | undefined)[];
-        if (hint?.kind === 'lam-bind' && hint.params.length === e.params.length) {
-          nextSymIds = [...hint.params.map((p) => p.symId), ...symIds];
-          const params: WireParamHintTriple[] = hint.params.map((p) => ({
-            name: p.name,
-            isPolyOrRef: false,
-            pred: ityToValPredSpec(st, p.ty, hint.stacks, nextSymIds),
-          }));
-          hints.push({ kind: 'lam-bind', path, params });
-        } else {
-          nextSymIds = [...new Array(e.params.length).fill(undefined), ...symIds];
-        }
-        walkExpr(e.body, [...path, 0], nextSymIds);
-        return;
-      }
-      case 'meth-val':
-        walkExpr(e.fnBody, [...path, 0], [undefined, ...symIds]);
-        return;
-      case 'let': {
-        walkExpr(e.val, [...path, 0], symIds);
-        const nextSymIds = [hint?.kind === 'let-bind' ? hint.meta.symId : undefined, ...symIds];
-        if (hint?.kind === 'let-bind') {
-          const isPolyOrRef = Boolean(hint.meta.isPolyOrRef);
-          const pred = isPolyOrRef
-            ? ({ kind: 'anyVal' } as const)
-            : ityToValPredSpec(st, hint.ty, hint.stacks, nextSymIds);
-          hints.push({
-            kind: 'let-bind',
-            path,
-            name: hint.meta.name,
-            isPolyOrRef,
-            pred,
-          });
-        }
-        walkExpr(e.body, [...path, 1], nextSymIds);
-        return;
-      }
-      case 'cases': {
-        walkExpr(e.scrut, [...path, 0], symIds);
-        const adt = st.adts[e.adtId];
-        const branchHints: {
-          varIdx: number;
-          fields: { name: string | null; pred: WireValPredSpec }[];
-        }[] = [];
-        for (let bi = 0; bi < e.branches.length; bi++) {
-          const br = e.branches[bi];
-          const arity = adt && adt.variants[br.varIdx] ? adt.variants[br.varIdx].fields.length : 0;
-          const matchedHint =
-            hint?.kind === 'cases-bind'
-              ? hint.branches.find((hb) => hb.varIdx === br.varIdx && hb.fields.length === arity)
-              : undefined;
-          let nextSymIds: (number | undefined)[];
-          if (matchedHint && hint?.kind === 'cases-bind') {
-            nextSymIds = [...matchedHint.fields.map((f) => f.symId), ...symIds];
-            branchHints.push({
-              varIdx: br.varIdx,
-              fields: matchedHint.fields.map((f) => ({
-                name: f.name,
-                pred: ityToValPredSpec(st, f.ty, hint.stacks, nextSymIds),
-              })),
-            });
-          } else {
-            nextSymIds = [...new Array(arity).fill(undefined), ...symIds];
-          }
-          walkExpr(br.body, [...path, bi + 1], nextSymIds);
-        }
-        if (branchHints.length > 0) {
-          hints.push({ kind: 'cases-bind', path, branches: branchHints });
-        }
-        if (e.elseBranch) {
-          walkExpr(e.elseBranch, [...path, e.branches.length + 1], symIds);
-        }
-        return;
-      }
-      case 'letrec': {
-        const k = e.sigs.length;
-        const recSymIds: (number | undefined)[] =
-          hint?.kind === 'letrec-bind' && hint.fnSymIds && hint.fnSymIds.length === k
-            ? [...hint.fnSymIds]
-            : new Array(k).fill(undefined);
-        if (hint?.kind === 'letrec-bind' && hint.paramLists.length === k) {
-          const paramLists: WireParamHintTriple[][] = [];
-          for (let bi = 0; bi < e.bodies.length; bi++) {
-            const pl = hint.paramLists[bi];
-            const m = e.sigs[bi]?.params.length ?? 0;
-            if (pl && pl.params.length === m) {
-              const bodySymIds = [...pl.params.map((p) => p.symId), ...recSymIds, ...symIds];
-              paramLists.push(
-                pl.params.map((p) => ({
-                  name: p.name,
-                  isPolyOrRef: false,
-                  pred: ityToValPredSpec(st, p.ty, pl.innerStacks, bodySymIds),
-                }))
-              );
-              walkExpr(e.bodies[bi], [...path, bi], bodySymIds);
-            } else {
-              const bodySymIds = [...new Array(m).fill(undefined), ...recSymIds, ...symIds];
-              paramLists.push([]);
-              walkExpr(e.bodies[bi], [...path, bi], bodySymIds);
-            }
-          }
-          hints.push({
-            kind: 'letrec-bind',
-            path,
-            fnNames: hint.fnNames,
-            paramLists,
-          });
-        } else {
-          for (let bi = 0; bi < e.bodies.length; bi++) {
-            const m = e.sigs[bi]?.params.length ?? 0;
-            walkExpr(e.bodies[bi], [...path, bi], [...new Array(m).fill(undefined), ...recSymIds, ...symIds]);
-          }
-        }
-        walkExpr(e.body, [...path, e.bodies.length], [...recSymIds, ...symIds]);
-        return;
-      }
-      case 'rec-lam': {
-        const k = e.sigs.length;
-        const recSymIds: (number | undefined)[] =
-          hint?.kind === 'letrec-bind' && hint.fnSymIds && hint.fnSymIds.length === k
-            ? [...hint.fnSymIds]
-            : new Array(k).fill(undefined);
-        for (let bi = 0; bi < e.bodies.length; bi++) {
-          const m = e.sigs[bi]?.params.length ?? 0;
-          walkExpr(e.bodies[bi], [...path, bi], [...new Array(m).fill(undefined), ...recSymIds, ...symIds]);
-        }
-        return;
-      }
+        return undefined;
+      case 'lam':
       case 'ty-lam':
       case 'key-lam':
       case 'row-lam':
-        walkExpr(e.body, [...path, 0], symIds);
-        return;
+        cur = idx === 0 ? cur.body : undefined;
+        break;
+      case 'meth-val':
+        cur = idx === 0 ? cur.fnBody : undefined;
+        break;
       case 'ty-app':
       case 'key-app':
       case 'row-app':
@@ -345,175 +99,142 @@ function collectPathHintsInModule(
       case 'is-variant':
       case 'sub':
       case 'raise':
-        walkExpr(e.expr, [...path, 0], symIds);
-        return;
+        cur = idx === 0 ? cur.expr : undefined;
+        break;
       case 'tuple-get':
-        walkExpr(e.tup, [...path, 0], symIds);
-        return;
+        cur = idx === 0 ? cur.tup : undefined;
+        break;
       case 'row-col-count':
       case 'table-empty-from-row':
-        walkExpr(e.row, [...path, 0], symIds);
-        return;
+        cur = idx === 0 ? cur.row : undefined;
+        break;
       case 'table-empty1':
-        walkExpr(e.col, [...path, 0], symIds);
-        return;
+        cur = idx === 0 ? cur.col : undefined;
+        break;
       case 'table-len':
       case 'table-col-count':
       case 'table-empty':
-        walkExpr(e.tbl, [...path, 0], symIds);
-        return;
+        cur = idx === 0 ? cur.tbl : undefined;
+        break;
       case 'alloc-ref':
-        walkExpr(e.init, [...path, 0], symIds);
-        return;
+        cur = idx === 0 ? cur.init : undefined;
+        break;
       case 'deref':
-        walkExpr(e.refExpr, [...path, 0], symIds);
-        return;
+        cur = idx === 0 ? cur.refExpr : undefined;
+        break;
       case 'raw-array-len':
-        walkExpr(e.arr, [...path, 0], symIds);
-        return;
+        cur = idx === 0 ? cur.arr : undefined;
+        break;
       case 'row-lit1':
-        walkExpr(e.col, [...path, 0], symIds);
-        walkExpr(e.val, [...path, 1], symIds);
-        return;
+        cur = idx === 0 ? cur.col : idx === 1 ? cur.val : undefined;
+        break;
       case 'row-get':
       case 'row-has':
-        walkExpr(e.row, [...path, 0], symIds);
-        walkExpr(e.col, [...path, 1], symIds);
-        return;
+        cur = idx === 0 ? cur.row : idx === 1 ? cur.col : undefined;
+        break;
       case 'row-col-name-n':
-        walkExpr(e.row, [...path, 0], symIds);
-        walkExpr(e.idx, [...path, 1], symIds);
-        return;
+        cur = idx === 0 ? cur.row : idx === 1 ? cur.idx : undefined;
+        break;
       case 'table-col-name-n':
       case 'table-row-n':
-        walkExpr(e.tbl, [...path, 0], symIds);
-        walkExpr(e.idx, [...path, 1], symIds);
-        return;
+        cur = idx === 0 ? cur.tbl : idx === 1 ? cur.idx : undefined;
+        break;
       case 'table-add-row':
-        walkExpr(e.tbl, [...path, 0], symIds);
-        walkExpr(e.row, [...path, 1], symIds);
-        return;
+        cur = idx === 0 ? cur.tbl : idx === 1 ? cur.row : undefined;
+        break;
       case 'table-stack':
       case 'table-hconcat':
-        walkExpr(e.t1, [...path, 0], symIds);
-        walkExpr(e.t2, [...path, 1], symIds);
-        return;
+        cur = idx === 0 ? cur.t1 : idx === 1 ? cur.t2 : undefined;
+        break;
       case 'table-drop':
-        walkExpr(e.tbl, [...path, 0], symIds);
-        walkExpr(e.col, [...path, 1], symIds);
-        return;
+        cur = idx === 0 ? cur.tbl : idx === 1 ? cur.col : undefined;
+        break;
       case 'set-ref':
-        walkExpr(e.refExpr, [...path, 0], symIds);
-        walkExpr(e.val, [...path, 1], symIds);
-        return;
+        cur = idx === 0 ? cur.refExpr : idx === 1 ? cur.val : undefined;
+        break;
       case 'raw-array-of':
-        walkExpr(e.init, [...path, 0], symIds);
-        walkExpr(e.count, [...path, 1], symIds);
-        return;
+        cur = idx === 0 ? cur.init : idx === 1 ? cur.count : undefined;
+        break;
       case 'raw-array-get':
-        walkExpr(e.arr, [...path, 0], symIds);
-        walkExpr(e.idx, [...path, 1], symIds);
-        return;
+        cur = idx === 0 ? cur.arr : idx === 1 ? cur.idx : undefined;
+        break;
       case 'as-tag':
-        walkExpr(e.scrut, [...path, 0], symIds);
-        walkExpr(e.elseBranch, [...path, 1], symIds);
-        return;
+        cur = idx === 0 ? cur.scrut : idx === 1 ? cur.elseBranch : undefined;
+        break;
+      case 'let':
+        cur = idx === 0 ? cur.val : idx === 1 ? cur.body : undefined;
+        break;
       case 'seq':
-        walkExpr(e.first, [...path, 0], symIds);
-        walkExpr(e.second, [...path, 1], symIds);
-        return;
+        cur = idx === 0 ? cur.first : idx === 1 ? cur.second : undefined;
+        break;
       case 'try-catch':
-        walkExpr(e.body, [...path, 0], symIds);
-        walkExpr(e.handler, [...path, 1], symIds);
-        return;
+        cur = idx === 0 ? cur.body : idx === 1 ? cur.handler : undefined;
+        break;
       case 'refine-cast':
-        walkExpr(e.val, [...path, 0], symIds);
-        walkExpr(e.cond, [...path, 1], [undefined, ...symIds]);
-        return;
+        cur = idx === 0 ? cur.val : idx === 1 ? cur.cond : undefined;
+        break;
       case 'table-cell':
-        walkExpr(e.tbl, [...path, 0], symIds);
-        walkExpr(e.rowIdx, [...path, 1], symIds);
-        walkExpr(e.col, [...path, 2], symIds);
-        return;
+        cur = idx === 0 ? cur.tbl : idx === 1 ? cur.rowIdx : idx === 2 ? cur.col : undefined;
+        break;
       case 'table-cell-index':
-        walkExpr(e.tbl, [...path, 0], symIds);
-        walkExpr(e.rowIdx, [...path, 1], symIds);
-        walkExpr(e.colIdx, [...path, 2], symIds);
-        return;
+        cur = idx === 0 ? cur.tbl : idx === 1 ? cur.rowIdx : idx === 2 ? cur.colIdx : undefined;
+        break;
       case 'table-replace-col':
-        walkExpr(e.tbl, [...path, 0], symIds);
-        walkExpr(e.col, [...path, 1], symIds);
-        walkExpr(e.valsTbl, [...path, 2], symIds);
-        return;
+        cur = idx === 0 ? cur.tbl : idx === 1 ? cur.col : idx === 2 ? cur.valsTbl : undefined;
+        break;
       case 'table-rename':
-        walkExpr(e.tbl, [...path, 0], symIds);
-        walkExpr(e.oldCol, [...path, 1], symIds);
-        walkExpr(e.newCol, [...path, 2], symIds);
-        return;
+        cur = idx === 0 ? cur.tbl : idx === 1 ? cur.oldCol : idx === 2 ? cur.newCol : undefined;
+        break;
       case 'raw-array-set':
-        walkExpr(e.arr, [...path, 0], symIds);
-        walkExpr(e.idx, [...path, 1], symIds);
-        walkExpr(e.val, [...path, 2], symIds);
-        return;
+        cur = idx === 0 ? cur.arr : idx === 1 ? cur.idx : idx === 2 ? cur.val : undefined;
+        break;
       case 'if':
-        walkExpr(e.cond, [...path, 0], symIds);
-        walkExpr(e.thenBranch, [...path, 1], symIds);
-        walkExpr(e.elseBranch, [...path, 2], symIds);
-        return;
+        cur = idx === 0 ? cur.cond : idx === 1 ? cur.thenBranch : idx === 2 ? cur.elseBranch : undefined;
+        break;
+      case 'rec-lam':
+        cur = cur.bodies[idx];
+        break;
+      case 'letrec':
+        cur = idx < cur.bodies.length ? cur.bodies[idx] : idx === cur.bodies.length ? cur.body : undefined;
+        break;
       case 'tuple':
       case 'raw-array-lit':
-        for (let i = 0; i < e.elems.length; i++) walkExpr(e.elems[i], [...path, i], symIds);
-        return;
+        cur = cur.elems[idx];
+        break;
       case 'adt-ctor':
       case 'prim':
       case 'eq-step':
-        for (let i = 0; i < e.args.length; i++) walkExpr(e.args[i], [...path, i], symIds);
-        return;
+        cur = cur.args[idx];
+        break;
       case 'record':
       case 'row-lit':
-        for (let i = 0; i < e.fields.length; i++) walkExpr(e.fields[i].expr, [...path, i], symIds);
-        return;
+        cur = cur.fields[idx]?.expr;
+        break;
       case 'rec-extend':
-        walkExpr(e.base, [...path, 0], symIds);
-        for (let i = 0; i < e.updates.length; i++) walkExpr(e.updates[i].expr, [...path, i + 1], symIds);
-        return;
+        cur = idx === 0 ? cur.base : cur.updates[idx - 1]?.expr;
+        break;
       case 'table-row':
-        walkExpr(e.tbl, [...path, 0], symIds);
-        for (let i = 0; i < e.args.length; i++) walkExpr(e.args[i], [...path, i + 1], symIds);
-        return;
+        cur = idx === 0 ? cur.tbl : cur.args[idx - 1];
+        break;
       case 'table-select':
-        walkExpr(e.tbl, [...path, 0], symIds);
-        for (let i = 0; i < e.cols.length; i++) walkExpr(e.cols[i], [...path, i + 1], symIds);
-        return;
+        cur = idx === 0 ? cur.tbl : cur.cols[idx - 1];
+        break;
       case 'app':
-        walkExpr(e.fn, [...path, 0], symIds);
-        for (let i = 0; i < e.args.length; i++) walkExpr(e.args[i], [...path, i + 1], symIds);
-        return;
-      case 'table-lit':
-        for (let r = 0; r < e.rows.length; r++) {
-          for (let c = 0; c < e.rows[r].length; c++) {
-            walkExpr(e.rows[r][c], [...path, r, c], symIds);
-          }
-        }
-        return;
-    }
-  };
-
-  for (let dIdx = 0; dIdx < leafUnit.decls.length; dIdx++) {
-    const decl = leafUnit.decls[dIdx];
-    if (decl.tag === 'fun-group') {
-      for (let fIdx = 0; fIdx < decl.defs.length; fIdx++) {
-        walkExpr(decl.defs[fIdx].body, [0, dIdx, fIdx], []);
-      }
-    } else {
-      walkExpr(decl.init, [1, dIdx], []);
+        cur = idx === 0 ? cur.fn : cur.args[idx - 1];
+        break;
+      case 'cases':
+        cur =
+          idx === 0
+            ? cur.scrut
+            : idx - 1 < cur.branches.length
+              ? cur.branches[idx - 1].body
+              : idx === cur.branches.length + 1
+                ? cur.elseBranch
+                : undefined;
+        break;
     }
   }
-  if (leafUnit.main) {
-    walkExpr(leafUnit.main, [2], []);
-  }
-
-  return { hints, castPaths, castMetaBySiteId };
+  return cur;
 }
 
 function stepPaths(stepIdx: number, paths: readonly AstPath[]): AstPath[] {
@@ -733,19 +454,18 @@ function callLeanVcGen(
   st: InferContext,
   depUnits: readonly CoreModuleUnit[],
   leafUnit: CoreModuleUnit,
-  hints: readonly WirePathHint[],
   verifiedHashes: readonly string[]
 ): WireVcGenOutput {
   const wasm = getLoadedLeanWasm();
   if (wasm) {
     syncVcDepsToWasm(st.session, depUnits, wasm);
-    const res = genVcsLeafWasm(leafUnit, hints, verifiedHashes, wasm);
+    const res = genVcsLeafWasm(leafUnit, verifiedHashes, wasm);
     if (!res.ok) {
       throw new Error(`Lean VCGen failed: ${res.error}`);
     }
     return res.output;
   }
-  const res = genVcsDagCli(depUnits, leafUnit, hints, verifiedHashes);
+  const res = genVcsDagCli(depUnits, leafUnit, verifiedHashes);
   if (!res.ok) {
     throw new Error(`Lean CLI VCGen failed: ${res.error}`);
   }
@@ -794,15 +514,23 @@ export function finalizeAndApplyLeanVcs(
     return leafUnit;
   }
 
-  const { hints, castPaths, castMetaBySiteId } = collectPathHintsInModule(st, leafUnit);
-  if (castPaths.length === 0) {
+  const baseVerifiedSet = normalizeVerifiedVcsSet(st.opts?.verifiedVcs);
+  let vcOut = callLeanVcGen(st, depUnits, leafUnit, Array.from(baseVerifiedSet));
+  if (vcOut.vcs.length === 0) {
     return leafUnit;
   }
 
-  const baseVerifiedSet = normalizeVerifiedVcsSet(st.opts?.verifiedVcs);
-  let vcOut = callLeanVcGen(st, depUnits, leafUnit, hints, Array.from(baseVerifiedSet));
+  const castMetaBySiteId = new Map<number, CastSiteHintMeta>();
+  for (const vcItem of vcOut.vcs) {
+    const expr = getExprAtAstPath(leafUnit, vcItem.castPath);
+    const meta = expr ? st.coreExprCastMeta.get(expr) : undefined;
+    if (meta) {
+      castMetaBySiteId.set(vcItem.siteId, meta);
+    }
+  }
 
   if (typeof st.opts?.vcSolver === 'function') {
+    const castPaths = vcOut.vcs.map((v) => v.castPath);
     const solverCtx = buildCanonicalVcSolverContext(depUnits, leafUnit, castPaths);
     const extractedVcs: ExtractedCoreVc[] = [];
     for (const vcItem of vcOut.vcs) {
@@ -853,7 +581,7 @@ export function finalizeAndApplyLeanVcs(
       if (newlyProved.length > 0) {
         const combinedSet = new Set<string>(baseVerifiedSet);
         for (const h of newlyProved) combinedSet.add(h);
-        vcOut = callLeanVcGen(st, depUnits, leafUnit, hints, Array.from(combinedSet));
+        vcOut = callLeanVcGen(st, depUnits, leafUnit, Array.from(combinedSet));
       }
     }
   }

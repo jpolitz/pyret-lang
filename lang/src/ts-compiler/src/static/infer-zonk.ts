@@ -4,14 +4,12 @@ import { InferContext, addValSlot } from './infer-context';
 import { lookupEqualityDriverDefIdx, resolveEqualityCoreAdtIds } from './infer-expr';
 import { lookupISchemaEntry } from './infer-tables';
 import {
-  CastSiteHintMeta,
   EMPTY_ZONK_STACKS,
   ICasesBranch,
   IExpr,
   IPolyBinder,
   ISchemaEntry,
   ITy,
-  LetBinderHint,
   SessionSlotSig,
   ZonkStacks,
   deref,
@@ -340,17 +338,6 @@ export function finalizeModuleUnit(st: InferContext,
           slot.kind.bodyLoc ?? slot.loc
         );
         const lamExpr: Expr = { tag: 'lam', params: cParams, body: cBody, loc: slot.loc };
-        if (isLeaf && st.hasCandidateRefineCasts) {
-          st.coreExprVcHints.set(lamExpr, {
-            kind: 'lam-bind',
-            params: slot.kind.paramTys.map((pt, pi) => ({
-              name: pbs && pi < pbs.length ? pbs[pi].name : null,
-              symId: pbs && pi < pbs.length ? pbs[pi].symId : undefined,
-              ty: pt,
-            })),
-            stacks: bodyStacks,
-          });
-        }
         let fnExpr: Expr = lamExpr;
         for (let i = cBinders.length - 1; i >= 0; i--) {
           const cb = cBinders[i];
@@ -793,17 +780,6 @@ export function zonkExpr(st: InferContext,
       const cRet = closeArrowTy(m, 0, cRetOpen);
       const cBody = zonkCheck(st, ie.body, cRetOpen, bodyStacks, valDepth + m, activeTopLetCount, ie.loc);
       const lamExpr: Expr = { tag: 'lam', params: cParams, body: cBody, loc: ie.loc };
-      if (st.hasCandidateRefineCasts) {
-        st.coreExprVcHints.set(lamExpr, {
-          kind: 'lam-bind',
-          params: ie.params.map((pt, pi) => ({
-            name: pbs && pi < pbs.length ? pbs[pi].name : null,
-            symId: pbs && pi < pbs.length ? pbs[pi].symId : undefined,
-            ty: pt,
-          })),
-          stacks: bodyStacks,
-        });
-      }
       return {
         expr: lamExpr,
         ty: tyArrow(cParams, cRet),
@@ -1846,15 +1822,6 @@ export function zonkExpr(st: InferContext,
         elseBranch: cElse,
         loc: ie.loc,
       };
-      if (st.hasCandidateRefineCasts && ie.branches.some((b) => b.fieldBinders !== undefined)) {
-        st.coreExprVcHints.set(casesExpr, {
-          kind: 'cases-bind',
-          branches: ie.branches
-            .filter((b) => b.fieldBinders !== undefined)
-            .map((b) => ({ varIdx: b.varIdx, fields: b.fieldBinders! })),
-          stacks,
-        });
-      }
       return {
         expr: casesExpr,
         ty: cRet,
@@ -1918,14 +1885,12 @@ export function zonkExpr(st: InferContext,
           ret: closeArrowTy(m, 0, zonkTy(s.ret, outerBodyStacks)),
         };
       });
-      const recBodyStacksList: ZonkStacks[] = [];
       const cBodies: Expr[] = ie.bodies.map((b, j) => {
         const s = ie.sigs[j];
         const m = s.params.length;
         const pbs = s.paramBinders;
         const paramSyms = Array.from({ length: m }, (_, pi) => (pbs && pi < pbs.length ? pbs[pi].symId : undefined));
         const bodyStacks = pushValSyms(recSigZonkInfos[j].innerStacks, paramSyms);
-        recBodyStacksList.push(bodyStacks);
         const cRetForBody = openArrowTy(m, 0, shiftValTy(k, cSigs[j].ret));
         return zonkCheck(st, 
           b,
@@ -1938,24 +1903,6 @@ export function zonkExpr(st: InferContext,
       });
       const { expr: cBody, ty: cBodyTy } = zonkExpr(st, ie.body, recStacks, valDepth + k, activeTopLetCount);
       const letrecExpr: Expr = { tag: 'letrec', sigs: cSigs, bodies: cBodies, body: cBody, loc: ie.loc };
-      if (st.hasCandidateRefineCasts) {
-        st.coreExprVcHints.set(letrecExpr, {
-          kind: 'letrec-bind',
-          fnNames: ie.sigs.map((s) => s.name ?? null),
-          fnSymIds: recSyms,
-          paramLists: ie.sigs.map((s, j) => {
-            const pbs = s.paramBinders;
-            return {
-              innerStacks: recBodyStacksList[j],
-              params: s.params.map((pt, pi) => ({
-                name: pbs && pi < pbs.length ? pbs[pi].name : null,
-                symId: pbs && pi < pbs.length ? pbs[pi].symId : undefined,
-                ty: pt,
-              })),
-            };
-          }),
-        });
-      }
       return {
         expr: letrecExpr,
         ty: exitValBindersInTy(k, 'cov', cBodyTy),
@@ -2216,11 +2163,8 @@ export function zonkExpr(st: InferContext,
         | {
             kind: 'let';
             ty: Ty;
-            ity: ITy;
             val: Expr;
             loc?: Loc;
-            binderMeta?: LetBinderHint;
-            bodyStacks: ZonkStacks;
           }
         | {
             kind: 'seq';
@@ -2239,11 +2183,8 @@ export function zonkExpr(st: InferContext,
           frames.push({
             kind: 'let',
             ty: cTy,
-            ity: cur.ty,
             val: cVal,
             loc: cur.loc,
-            binderMeta: cur.binderMeta,
-            bodyStacks: nextStacks,
           });
           cur = cur.body;
           curValDepth++;
@@ -2260,17 +2201,13 @@ export function zonkExpr(st: InferContext,
       for (let i = frames.length - 1; i >= 0; i--) {
         const f = frames[i];
         if (f.kind === 'let') {
-          const letExpr: Expr = {
+          acc = {
             tag: 'let',
             ty: f.ty,
             val: f.val,
             body: acc,
             loc: f.loc,
           };
-          if (st.hasCandidateRefineCasts && f.binderMeta !== undefined) {
-            st.coreExprVcHints.set(letExpr, { kind: 'let-bind', meta: f.binderMeta, ty: f.ity, stacks: f.bodyStacks });
-          }
-          acc = letExpr;
           accTy = exitValBindersInTy(1, 'cov', accTy);
         } else {
           acc = { tag: 'seq', first: f.first, second: acc, loc: f.loc };
@@ -2293,7 +2230,7 @@ export function zonkExpr(st: InferContext,
         loc: ie.loc,
       };
       if (st.hasCandidateRefineCasts && ie.castMeta !== undefined) {
-        st.coreExprVcHints.set(castExpr, { kind: 'cast', meta: ie.castMeta, stacks });
+        st.coreExprCastMeta.set(castExpr, ie.castMeta);
       }
       return { expr: castExpr, ty: cTargetTy };
     }

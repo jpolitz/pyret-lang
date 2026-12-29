@@ -274,10 +274,8 @@ export interface LetBinderHint {
 }
 
 export interface CastSiteHintMeta {
-  readonly siteId: number;
   readonly castRecordIdx: number;
   readonly stepCountForCast: number;
-  readonly actualTy: ITy;
 }
 
 export interface CasesFieldBinderHint {
@@ -285,38 +283,6 @@ export interface CasesFieldBinderHint {
   readonly symId?: number;
   readonly ty: ITy;
 }
-
-export type CoreExprVcHint =
-  | {
-      readonly kind: 'cast';
-      readonly meta: CastSiteHintMeta;
-      readonly stacks: ZonkStacks;
-    }
-  | {
-      readonly kind: 'let-bind';
-      readonly meta: LetBinderHint;
-      readonly ty: ITy;
-      readonly stacks: ZonkStacks;
-    }
-  | {
-      readonly kind: 'lam-bind';
-      readonly params: readonly { readonly name: string | null; readonly symId?: number; readonly ty: ITy }[];
-      readonly stacks: ZonkStacks;
-    }
-  | {
-      readonly kind: 'cases-bind';
-      readonly branches: readonly { readonly varIdx: number; readonly fields: readonly CasesFieldBinderHint[] }[];
-      readonly stacks: ZonkStacks;
-    }
-  | {
-      readonly kind: 'letrec-bind';
-      readonly fnNames: readonly (string | null)[];
-      readonly fnSymIds?: readonly (number | undefined)[];
-      readonly paramLists: readonly {
-        readonly innerStacks: ZonkStacks;
-        readonly params: readonly { readonly name: string | null; readonly symId?: number; readonly ty: ITy }[];
-      }[];
-    };
 
 export interface IMuObjNode {
   readonly tag: 'imu_obj';

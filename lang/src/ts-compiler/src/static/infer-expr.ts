@@ -1641,10 +1641,8 @@ function buildRefineCheckIExpr(
       cond: condIr,
       loc,
       castMeta: {
-        siteId: st.nextRefineCastSiteId++,
         castRecordIdx: castRecordMeta.castRecordIdx,
         stepCountForCast: castRecordMeta.stepCountForCast,
-        actualTy,
       },
     };
   }

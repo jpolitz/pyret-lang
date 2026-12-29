@@ -107,12 +107,12 @@ inductive ValNothing : Expr → Prop where
   | mk : ValNothing (.lit .nothing)
 
 inductive ValList (adtId : Nat) (elemTy : Ty) (P : Expr → Prop) : Expr → Prop where
-  | empty (aid : Nat) :
-      ValList adtId elemTy P (.adtCtor adtId 0 [elemTy] (some aid) [])
-  | link (aid : Nat) {h t : Expr} :
+  | empty (aid : Nat) {cTy : Ty} :
+      ValList adtId elemTy P (.adtCtor adtId 0 [cTy] (some aid) [])
+  | link (aid : Nat) {cTy : Ty} {h t : Expr} :
       P h →
       ValList adtId elemTy P t →
-      ValList adtId elemTy P (.adtCtor adtId 1 [elemTy] (some aid) [h, t])
+      ValList adtId elemTy P (.adtCtor adtId 1 [cTy] (some aid) [h, t])
 
 theorem ValNum.isVal {v : Expr} (h : ValNum v) : isVal v = true := by
   cases h; rfl
@@ -2278,15 +2278,14 @@ def ConeBindersHold
 def denoteVcPathFactAt
     (vcAdts : Adts) (vcDefs : Defs)
     (cone : ReachableCone) (τs : List Ty) (allVs : List Expr)
-    (pf : VcPathFact) (aid : Nat) : Prop :=
+    (pf : VcPathFact) (cm : Nat × List Ty) : Prop :=
   match pf with
   | .ifCond true c => EvalPureTrue vcAdts vcDefs (vcOpenExpr vcAdts cone τs allVs c)
   | .ifCond false c => EvalPureFalse vcAdts vcDefs (vcOpenExpr vcAdts cone τs allVs c)
-  | .casesMatch s adtId vi ts fIdxs =>
+  | .casesMatch s adtId vi _ fIdxs =>
     let scrut := vcOpenExpr vcAdts cone τs allVs s
     let fieldVals := fIdxs.map (fun idx => if h : idx < allVs.length then allVs[idx] else .lit .nothing)
-    let tyArgs := ts.map (fun t => vcInstTy τs 0 (remapConeTy cone t))
-    let ctor := Expr.adtCtor (coneRemapAdt cone adtId) vi tyArgs (some aid) fieldVals
+    let ctor := Expr.adtCtor (coneRemapAdt cone adtId) vi cm.2 (some cm.1) fieldVals
     match s with
     | .bvar bIdx =>
       if bIdx < allVs.length then
@@ -2302,10 +2301,10 @@ def ConePathFactsHold
     List VcPathFact → Prop
   | [] => True
   | .ifCond pol c :: rest =>
-    denoteVcPathFactAt vcAdts vcDefs cone τs allVs (.ifCond pol c) 0 ∧
+    denoteVcPathFactAt vcAdts vcDefs cone τs allVs (.ifCond pol c) (0, []) ∧
     ConePathFactsHold vcAdts vcDefs cone τs allVs rest
   | .casesMatch s adtId vi ts fIdxs :: rest =>
-    (∃ aid : Nat, denoteVcPathFactAt vcAdts vcDefs cone τs allVs (.casesMatch s adtId vi ts fIdxs) aid) ∧
+    (∃ cm : Nat × List Ty, denoteVcPathFactAt vcAdts vcDefs cone τs allVs (.casesMatch s adtId vi ts fIdxs) cm) ∧
     ConePathFactsHold vcAdts vcDefs cone τs allVs rest
 
 def vcPureGoalExpr
@@ -2331,9 +2330,9 @@ def countCasesMatchFacts : List VcPathFact → Nat
   | .casesMatch _ _ _ _ _ :: rest => 1 + countCasesMatchFacts rest
   | .ifCond _ _ :: rest => countCasesMatchFacts rest
 
-def quantifyVcAids : Nat → List Nat → (List Nat → Prop) → Prop
+def quantifyVcCasesMeta : Nat → List (Nat × List Ty) → (List (Nat × List Ty) → Prop) → Prop
   | 0, accRev, k => k accRev.reverse
-  | n + 1, accRev, k => ∀ aid : Nat, quantifyVcAids n (aid :: accRev) k
+  | n + 1, accRev, k => ∀ (aid : Nat) (ctys : List Ty), quantifyVcCasesMeta n ((aid, ctys) :: accRev) k
 
 def denoteVcBindersChain
     (vcAdts : Adts) (vcDefs : Defs) (vcDefPure : Nat → Bool)
@@ -2359,16 +2358,16 @@ def denoteVcBindersChain
 def denoteVcPathFactsChain
     (vcAdts : Adts) (vcDefs : Defs)
     (cone : ReachableCone) (τs : List Ty) (allVs : List Expr) :
-    List VcPathFact → List Nat → Prop → Prop
+    List VcPathFact → List (Nat × List Ty) → Prop → Prop
   | [], _, cont => cont
-  | .ifCond pol c :: rest, aids, cont =>
-    denoteVcPathFactAt vcAdts vcDefs cone τs allVs (.ifCond pol c) 0 →
-    denoteVcPathFactsChain vcAdts vcDefs cone τs allVs rest aids cont
-  | .casesMatch s adtId vi ts fIdxs :: rest, aid :: aidsRest, cont =>
-    denoteVcPathFactAt vcAdts vcDefs cone τs allVs (.casesMatch s adtId vi ts fIdxs) aid →
-    denoteVcPathFactsChain vcAdts vcDefs cone τs allVs rest aidsRest cont
+  | .ifCond pol c :: rest, metas, cont =>
+    denoteVcPathFactAt vcAdts vcDefs cone τs allVs (.ifCond pol c) (0, []) →
+    denoteVcPathFactsChain vcAdts vcDefs cone τs allVs rest metas cont
+  | .casesMatch s adtId vi ts fIdxs :: rest, cm :: metasRest, cont =>
+    denoteVcPathFactAt vcAdts vcDefs cone τs allVs (.casesMatch s adtId vi ts fIdxs) cm →
+    denoteVcPathFactsChain vcAdts vcDefs cone τs allVs rest metasRest cont
   | .casesMatch s adtId vi ts fIdxs :: rest, [], cont =>
-    denoteVcPathFactAt vcAdts vcDefs cone τs allVs (.casesMatch s adtId vi ts fIdxs) 0 →
+    denoteVcPathFactAt vcAdts vcDefs cone τs allVs (.casesMatch s adtId vi ts fIdxs) (0, []) →
     denoteVcPathFactsChain vcAdts vcDefs cone τs allVs rest [] cont
 
 def _root_.StaticPyret.GeneratedVcItem.DenoteAt
@@ -2392,16 +2391,16 @@ def _root_.StaticPyret.GeneratedVcItem.Denote (vc : GeneratedVcItem) : Prop :=
   let vcDefPure := storeFreeDefPred vcDefs
   quantifyVcTys vc.tyVarCount [] (fun τs =>
     quantifyVcVals vc.binders.length [] (fun vs =>
-      quantifyVcAids (countCasesMatchFacts vc.pathFacts) [] (fun aids =>
+      quantifyVcCasesMeta (countCasesMatchFacts vc.pathFacts) [] (fun metas =>
         if vc.isValStoreFree then
           denoteVcBindersChain vcAdts vcDefs vcDefPure vc.cone τs vc.binders vs vc.binders vs
-            (denoteVcPathFactsChain vcAdts vcDefs vc.cone τs vs vc.pathFacts aids
+            (denoteVcPathFactsChain vcAdts vcDefs vc.cone τs vs vc.pathFacts metas
               (EvalPureTrue vcAdts vcDefs
                 (vcPureGoalExpr vcAdts vc.cone τs vs vc.baseTy vc.valExpr vc.condOnBvar0Expr)))
         else
           ∀ v_target : Expr,
             denoteVcBindersChain vcAdts vcDefs vcDefPure vc.cone τs vc.binders vs vc.binders vs
-              (denoteVcPathFactsChain vcAdts vcDefs vc.cone τs vs vc.pathFacts aids
+              (denoteVcPathFactsChain vcAdts vcDefs vc.cone τs vs vc.pathFacts metas
                 (denoteValPred vcAdts vcDefs vcDefPure vc.cone τs vc.binders vs vc.actualPred v_target →
                   EvalPureTrue vcAdts vcDefs
                     (vcOpenExpr vcAdts vc.cone τs (v_target :: vs) vc.condOnBvar0Expr))))))
@@ -2428,15 +2427,15 @@ private theorem instantiate_quantifyVcVals {k : List Expr → Prop} :
     have ih := instantiate_quantifyVcVals rest (v :: accRev) (h v)
     simpa [List.reverse_cons, List.append_assoc] using ih
 
-private theorem instantiate_quantifyVcAids {k : List Nat → Prop} :
-    ∀ (aids accRev : List Nat),
-      quantifyVcAids aids.length accRev k →
-      k (accRev.reverse ++ aids)
+private theorem instantiate_quantifyVcCasesMeta {k : List (Nat × List Ty) → Prop} :
+    ∀ (metas accRev : List (Nat × List Ty)),
+      quantifyVcCasesMeta metas.length accRev k →
+      k (accRev.reverse ++ metas)
   | [], accRev, h => by
-    simp [quantifyVcAids] at h ⊢
+    simp [quantifyVcCasesMeta] at h ⊢
     exact h
-  | a :: rest, accRev, h => by
-    have ih := instantiate_quantifyVcAids rest (a :: accRev) (h a)
+  | (a, ctys) :: rest, accRev, h => by
+    have ih := instantiate_quantifyVcCasesMeta rest ((a, ctys) :: accRev) (h a ctys)
     simpa [List.reverse_cons, List.append_assoc] using ih
 
 private theorem apply_denoteVcBindersChain
@@ -2465,25 +2464,25 @@ private theorem apply_denoteVcBindersChain
         simp only [hRhs] at hChain hHead
         exact apply_denoteVcBindersChain (hChain hHead.1 hHead.2) hTail
 
-private theorem extract_aids_of_conePathFactsHold
+private theorem extract_metas_of_conePathFactsHold
     {vcAdts : Adts} {vcDefs : Defs}
     {cone : ReachableCone} {τs : List Ty} {allVs : List Expr} :
     ∀ (pfs : List VcPathFact),
       ConePathFactsHold vcAdts vcDefs cone τs allVs pfs →
-      ∃ aids : List Nat,
-        aids.length = countCasesMatchFacts pfs ∧
+      ∃ metas : List (Nat × List Ty),
+        metas.length = countCasesMatchFacts pfs ∧
         ∀ {cont : Prop},
-          denoteVcPathFactsChain vcAdts vcDefs cone τs allVs pfs aids cont →
+          denoteVcPathFactsChain vcAdts vcDefs cone τs allVs pfs metas cont →
           cont
   | [], _ => ⟨[], rfl, fun h => h⟩
   | .ifCond pol c :: rest, hHold => by
     rcases hHold with ⟨hHead, hTail⟩
-    obtain ⟨aids, hLen, hApp⟩ := extract_aids_of_conePathFactsHold rest hTail
-    exact ⟨aids, hLen, fun hChain => hApp (hChain hHead)⟩
+    obtain ⟨metas, hLen, hApp⟩ := extract_metas_of_conePathFactsHold rest hTail
+    exact ⟨metas, hLen, fun hChain => hApp (hChain hHead)⟩
   | .casesMatch s adtId vi ts fIdxs :: rest, hHold => by
-    rcases hHold with ⟨⟨aid, hAid⟩, hTail⟩
-    obtain ⟨aids, hLen, hApp⟩ := extract_aids_of_conePathFactsHold rest hTail
-    refine ⟨aid :: aids, ?_, fun hChain => hApp (hChain hAid)⟩
+    rcases hHold with ⟨⟨cm, hMeta⟩, hTail⟩
+    obtain ⟨metas, hLen, hApp⟩ := extract_metas_of_conePathFactsHold rest hTail
+    refine ⟨cm :: metas, ?_, fun hChain => hApp (hChain hMeta)⟩
     simp [countCasesMatchFacts, hLen, Nat.add_comm]
 
 theorem GeneratedVcItem.Denote_implies_DenoteAt
@@ -2501,9 +2500,9 @@ theorem GeneratedVcItem.Denote_implies_DenoteAt
   have h2 := instantiate_quantifyVcVals vs [] h1
   simp only [List.reverse_nil, List.nil_append] at h2
   intro hBinders hPathFacts
-  obtain ⟨aids, hAidsLen, hApplyFacts⟩ := extract_aids_of_conePathFactsHold vc.pathFacts hPathFacts
-  rw [← hAidsLen] at h2
-  have h3 := instantiate_quantifyVcAids aids [] h2
+  obtain ⟨metas, hMetasLen, hApplyFacts⟩ := extract_metas_of_conePathFactsHold vc.pathFacts hPathFacts
+  rw [← hMetasLen] at h2
+  have h3 := instantiate_quantifyVcCasesMeta metas [] h2
   simp only [List.reverse_nil, List.nil_append] at h3
   by_cases hValPure : vc.isValStoreFree
   · simp only [hValPure, ↓reduceIte] at h3 ⊢
@@ -2652,7 +2651,7 @@ private def samplePosDef : DefEntry :=
     body := .lam [.num] (.primApp .numGt [.bvar 0, .lit (.num (.exact 0 1))]) }
 
 private def sampleExplicit42Vc : GeneratedVcItem :=
-  buildGeneratedVcItem [] #[] #[samplePosDef] (fun i => i == 0) 0 0 [] [] .num
+  buildGeneratedVcItem [] #[] #[samplePosDef] (fun i => i == 0) 0 [] 0 [] [] .num
     (.lit (.num (.exact 42 1)))
     (.app (.gvar 0) [.bvar 0])
     .num
@@ -2664,7 +2663,7 @@ theorem sampleExplicit42Vc_denote_defeq :
   rfl
 
 private def sampleGuardPosThenVc : GeneratedVcItem :=
-  buildGeneratedVcItem [] #[] #[samplePosDef] (fun i => i == 0) 1 0
+  buildGeneratedVcItem [] #[] #[samplePosDef] (fun i => i == 0) 1 [] 0
     [{ isUserBinder := true, rawName := some (PString.ofString "x"), isPolyOrRef := false, predSpec := .num, letRhs? := none }]
     [.ifCond true (.primApp .numGt [.bvar 0, .lit (.num (.exact 0 1))])]
     .num

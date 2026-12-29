@@ -9,7 +9,6 @@ import {
   Ty,
 } from './ir';
 import {
-  WirePathHint,
   WireVcGenOutput,
   bitsToFloat,
   decodeCheckResponse,
@@ -309,20 +308,18 @@ export function vcRegisterDepWasm(
 
 export function genVcsLeafWasm(
   leaf: CoreModuleUnit,
-  hints: readonly WirePathHint[],
   verifiedHashes: readonly string[],
   inst?: WasmCheckerInstance
 ): { readonly ok: true; readonly output: WireVcGenOutput } | { readonly ok: false; readonly error: string } {
-  return decodeVcGenResponse(callLeanWasmRaw(encodeGenVcsLeafRequest(leaf, hints, verifiedHashes), inst));
+  return decodeVcGenResponse(callLeanWasmRaw(encodeGenVcsLeafRequest(leaf, verifiedHashes), inst));
 }
 
 export function genVcsDagCli(
   deps: readonly CoreModuleUnit[],
   leaf: CoreModuleUnit,
-  hints: readonly WirePathHint[],
   verifiedHashes: readonly string[]
 ): { readonly ok: true; readonly output: WireVcGenOutput } | { readonly ok: false; readonly error: string } {
-  return decodeVcGenResponse(callSpCliRaw(encodeGenVcsDagRequest(deps, leaf, hints, verifiedHashes)));
+  return decodeVcGenResponse(callSpCliRaw(encodeGenVcsDagRequest(deps, leaf, verifiedHashes)));
 }
 
 export function evalLeafWasm(

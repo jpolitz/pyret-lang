@@ -34,15 +34,15 @@ def handleCheckSExp : SExp → String
       | .ok () => "(ok)"
       | .error msg => "(err " ++ escapeWireString msg ++ ")"
     | _, _ => "(err \"invalid module\")"
-  | .list [.atom "gen-vcs-dag", .list modSExps, leafSExp, hintsSExp, verHashesSExp] =>
-    match decodeModuleUnits modSExps, decodeModuleUnit leafSExp, decodePathHints hintsSExp, decodeVerifiedHashList verHashesSExp with
-    | some mods, some leaf, some hints, some verHashes =>
+  | .list [.atom "gen-vcs-dag", .list modSExps, leafSExp, verHashesSExp] =>
+    match decodeModuleUnits modSExps, decodeModuleUnit leafSExp, decodeVerifiedHashList verHashesSExp with
+    | some mods, some leaf, some verHashes =>
       match checkDAG mods leaf with
       | .ok () =>
-        let out := runVcGenAndElide mods leaf hints verHashes
+        let out := runVcGenAndElide mods leaf verHashes
         encodeVcGenOutput out
       | .error msg => "(err " ++ escapeWireString ("vc-elision check failed: " ++ msg) ++ ")"
-    | _, _, _, _ => "(err \"invalid gen-vcs-dag request\")"
+    | _, _, _ => "(err \"invalid gen-vcs-dag request\")"
   | _ => "(parse-err \"unknown request\")"
 
 def handleCheckSExpIO : SExp → IO String
@@ -120,25 +120,25 @@ def handleCheckSExpIO : SExp → IO String
       let idx := deps.length
       gVcDepRegistry.set (deps ++ [mod])
       return "(ok " ++ toString idx ++ ")"
-  | .list [.atom "gen-vcs-leaf", leafSExp, hintsSExp, verHashesSExp] => do
-    match decodeModuleUnit leafSExp, decodePathHints hintsSExp, decodeVerifiedHashList verHashesSExp with
-    | some leaf, some hints, some verHashes =>
+  | .list [.atom "gen-vcs-leaf", leafSExp, verHashesSExp] => do
+    match decodeModuleUnit leafSExp, decodeVerifiedHashList verHashesSExp with
+    | some leaf, some verHashes =>
       let deps ← gVcDepRegistry.get
       match checkDAG deps leaf with
       | .ok () =>
-        let out := runVcGenAndElide deps leaf hints verHashes
+        let out := runVcGenAndElide deps leaf verHashes
         return encodeVcGenOutput out
       | .error msg => return "(err " ++ escapeWireString ("vc-elision check failed: " ++ msg) ++ ")"
-    | _, _, _ => return "(err \"invalid gen-vcs-leaf request\")"
-  | .list [.atom "gen-vcs-dag", .list modSExps, leafSExp, hintsSExp, verHashesSExp] => do
-    match decodeModuleUnits modSExps, decodeModuleUnit leafSExp, decodePathHints hintsSExp, decodeVerifiedHashList verHashesSExp with
-    | some mods, some leaf, some hints, some verHashes =>
+    | _, _ => return "(err \"invalid gen-vcs-leaf request\")"
+  | .list [.atom "gen-vcs-dag", .list modSExps, leafSExp, verHashesSExp] => do
+    match decodeModuleUnits modSExps, decodeModuleUnit leafSExp, decodeVerifiedHashList verHashesSExp with
+    | some mods, some leaf, some verHashes =>
       match checkDAG mods leaf with
       | .ok () =>
-        let out := runVcGenAndElide mods leaf hints verHashes
+        let out := runVcGenAndElide mods leaf verHashes
         return encodeVcGenOutput out
       | .error msg => return "(err " ++ escapeWireString ("vc-elision check failed: " ++ msg) ++ ")"
-    | _, _, _, _ => return "(err \"invalid gen-vcs-dag request\")"
+    | _, _, _ => return "(err \"invalid gen-vcs-dag request\")"
   | _ => return "(parse-err \"unknown request\")"
 
 @[export sp_handle_request]

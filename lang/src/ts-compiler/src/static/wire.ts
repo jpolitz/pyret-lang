@@ -750,46 +750,6 @@ export type WireValPredSpec =
       readonly valArgs: readonly WireValPredArg[];
     };
 
-export interface WireParamHintTriple {
-  readonly name: string | null;
-  readonly isPolyOrRef: boolean;
-  readonly pred: WireValPredSpec;
-}
-
-export type WirePathHint =
-  | {
-      readonly kind: 'cast';
-      readonly path: AstPath;
-      readonly siteId: number;
-      readonly actualPred: WireValPredSpec;
-    }
-  | {
-      readonly kind: 'let-bind';
-      readonly path: AstPath;
-      readonly name: string | null;
-      readonly isPolyOrRef: boolean;
-      readonly pred: WireValPredSpec;
-    }
-  | {
-      readonly kind: 'lam-bind';
-      readonly path: AstPath;
-      readonly params: readonly WireParamHintTriple[];
-    }
-  | {
-      readonly kind: 'cases-bind';
-      readonly path: AstPath;
-      readonly branches: readonly {
-        readonly varIdx: number;
-        readonly fields: readonly { readonly name: string | null; readonly pred: WireValPredSpec }[];
-      }[];
-    }
-  | {
-      readonly kind: 'letrec-bind';
-      readonly path: AstPath;
-      readonly fnNames: readonly (string | null)[];
-      readonly paramLists: readonly (readonly WireParamHintTriple[])[];
-    };
-
 export interface WireVcBinderEntry {
   readonly rawName: string | null;
   readonly isPolyOrRef: boolean;
@@ -810,6 +770,7 @@ export type WireVcPathFact =
 
 export interface WireGeneratedVcItem {
   readonly siteId: number;
+  readonly castPath: AstPath;
   readonly vcHash: string;
   readonly leanModuleName: string;
   readonly leanVcSource: string;
@@ -824,14 +785,6 @@ export interface WireVcGenOutput {
   readonly vcs: readonly WireGeneratedVcItem[];
   readonly elidedSiteIds: readonly number[];
   readonly elidedCastPaths: readonly AstPath[];
-}
-
-function encodeAstPath(p: AstPath): string {
-  return `(${p.join(' ')})`;
-}
-
-function encodeOptWireStr(s: string | null): string {
-  return s === null ? 'none' : `(some ${escapeWireString(s)})`;
 }
 
 function encodeValPredArg(a: WireValPredArg): string {
@@ -872,35 +825,6 @@ export function encodeValPredSpec(p: WireValPredSpec): string {
   }
 }
 
-function encodeParamHintTriple(t: WireParamHintTriple): string {
-  return `(${encodeOptWireStr(t.name)} ${t.isPolyOrRef ? 'true' : 'false'} ${encodeValPredSpec(t.pred)})`;
-}
-
-export function encodePathHint(h: WirePathHint): string {
-  switch (h.kind) {
-    case 'cast':
-      return `(cast ${encodeAstPath(h.path)} ${h.siteId} ${encodeValPredSpec(h.actualPred)})`;
-    case 'let-bind':
-      return `(let-bind ${encodeAstPath(h.path)} ${encodeOptWireStr(h.name)} ${h.isPolyOrRef ? 'true' : 'false'} ${encodeValPredSpec(h.pred)})`;
-    case 'lam-bind':
-      return `(lam-bind ${encodeAstPath(h.path)} (${h.params.map(encodeParamHintTriple).join(' ')}))`;
-    case 'cases-bind': {
-      const brs = h.branches
-        .map(
-          (b) =>
-            `(${b.varIdx} (${b.fields.map((f) => `(${encodeOptWireStr(f.name)} ${encodeValPredSpec(f.pred)})`).join(' ')}))`
-        )
-        .join(' ');
-      return `(cases-bind ${encodeAstPath(h.path)} (${brs}))`;
-    }
-    case 'letrec-bind': {
-      const fns = h.fnNames.map(encodeOptWireStr).join(' ');
-      const pss = h.paramLists.map((ps) => `(${ps.map(encodeParamHintTriple).join(' ')})`).join(' ');
-      return `(letrec-bind ${encodeAstPath(h.path)} (${fns}) (${pss}))`;
-    }
-  }
-}
-
 export function encodeVcResetDepsRequest(): string {
   return '(vc-reset-deps)';
 }
@@ -915,19 +839,17 @@ export function encodeVcRegisterDepRequest(m: CoreModuleUnit): string {
 
 export function encodeGenVcsLeafRequest(
   leaf: CoreModuleUnit,
-  hints: readonly WirePathHint[],
   verifiedHashes: readonly string[]
 ): string {
-  return `(gen-vcs-leaf ${encodeModuleUnit(leaf)} (${hints.map(encodePathHint).join(' ')}) (${verifiedHashes.map(escapeWireString).join(' ')}))`;
+  return `(gen-vcs-leaf ${encodeModuleUnit(leaf)} (${verifiedHashes.map(escapeWireString).join(' ')}))`;
 }
 
 export function encodeGenVcsDagRequest(
   deps: readonly CoreModuleUnit[],
   leaf: CoreModuleUnit,
-  hints: readonly WirePathHint[],
   verifiedHashes: readonly string[]
 ): string {
-  return `(gen-vcs-dag (${deps.map(encodeModuleUnit).join(' ')}) ${encodeModuleUnit(leaf)} (${hints.map(encodePathHint).join(' ')}) (${verifiedHashes.map(escapeWireString).join(' ')}))`;
+  return `(gen-vcs-dag (${deps.map(encodeModuleUnit).join(' ')}) ${encodeModuleUnit(leaf)} (${verifiedHashes.map(escapeWireString).join(' ')}))`;
 }
 
 function expectAtom(s: WireSExp): string {
@@ -1746,19 +1668,20 @@ function decodeAstPathFromSExp(s: WireSExp): AstPath {
 
 function decodeVcItemFromSExp(s: WireSExp): WireGeneratedVcItem {
   const items = expectList(s);
-  if (items.length !== 10 || expectAtom(items[0]) !== 'vc-item') {
+  if (items.length !== 11 || expectAtom(items[0]) !== 'vc-item') {
     throw new Error('Malformed vc-item');
   }
   return {
     siteId: expectNat(items[1]),
-    vcHash: expectStr(items[2]),
-    leanModuleName: expectStr(items[3]),
-    leanVcSource: expectStr(items[4]),
-    isPredicateStoreFree: expectBool(items[5]),
-    binders: expectList(items[6]).map(decodeVcBinderFromSExp),
-    pathFacts: expectList(items[7]).map(decodeVcPathFactFromSExp),
-    valExpr: decodeExprFromSExp(items[8]),
-    condOnBvar0Expr: decodeExprFromSExp(items[9]),
+    castPath: decodeAstPathFromSExp(items[2]),
+    vcHash: expectStr(items[3]),
+    leanModuleName: expectStr(items[4]),
+    leanVcSource: expectStr(items[5]),
+    isPredicateStoreFree: expectBool(items[6]),
+    binders: expectList(items[7]).map(decodeVcBinderFromSExp),
+    pathFacts: expectList(items[8]).map(decodeVcPathFactFromSExp),
+    valExpr: decodeExprFromSExp(items[9]),
+    condOnBvar0Expr: decodeExprFromSExp(items[10]),
   };
 }
 

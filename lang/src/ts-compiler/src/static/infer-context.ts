@@ -5,7 +5,7 @@ import { StaticCompileError } from './errors';
 import { enforceProgramWellFormed } from './infer-prepass';
 import {
   AdtMeta,
-  CoreExprVcHint,
+  CastSiteHintMeta,
   GlobalSlot,
   IColKey,
   IExpr,
@@ -63,9 +63,8 @@ export class InferContext {
   readonly refines: RefineMeta[];
   readonly inlinePredRefineMap: Map<string, number>;
   readonly recordedAsCasts: RecordedAsCast[];
-  nextRefineCastSiteId: number;
   hasCandidateRefineCasts: boolean;
-  readonly coreExprVcHints: WeakMap<Expr, CoreExprVcHint>;
+  readonly coreExprCastMeta: WeakMap<Expr, CastSiteHintMeta>;
   readonly pendingDefs: GlobalSlot[];
   readonly compiledTroveModules: Map<string, ModuleExports>;
   readonly compilingTroveSet: Set<string>;
@@ -166,9 +165,8 @@ export class InferContext {
     this.refines = [];
     this.inlinePredRefineMap = new Map();
     this.recordedAsCasts = [];
-    this.nextRefineCastSiteId = 0;
     this.hasCandidateRefineCasts = false;
-    this.coreExprVcHints = new WeakMap();
+    this.coreExprCastMeta = new WeakMap();
     this.pendingDefs = [];
     this.compiledTroveModules = new Map<string, ModuleExports>();
     this.compilingTroveSet = new Set<string>();
