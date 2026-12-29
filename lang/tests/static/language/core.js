@@ -50,6 +50,21 @@ const accepts = [
   ['top-level-recursion-fact', 'use static prelude\nfun fact(n :: Number) -> Number:\n  if n <= 1: 1 else: n * fact(n - 1) end\nend\nfact(10)'],
   ['top-level-mutual-even-odd', 'use static prelude\nfun is-ev(n :: Number) -> Boolean:\n  if n == 0: true else: is-od(n - 1) end\nend\nfun is-od(n :: Number) -> Boolean:\n  if n == 0: false else: is-ev(n - 1) end\nend\nis-ev(18) and is-od(17)'],
   ['local-mutual-closure', 'block:\n  offset = 100\n  fun ping(n :: Number) -> Number:\n    if n <= 0: offset else: pong(n - 1) + 1 end\n  end\n  fun pong(n :: Number) -> Number:\n    if n <= 0: offset else: ping(n - 1) + 2 end\n  end\n  ping(5)\nend'],
+  [
+    'rec-shadow-top-level-fun',
+    'fun a(): 1 end\nrec shadow a = lam(): 2 end\ncheck: a() is 2 end',
+    { value: true },
+  ],
+  [
+    'rec-shadow-local-fun',
+    'result = block:\n  fun a(): 1 end\n  rec shadow a = lam(): 2 end\n  a()\nend\ncheck: result is 2 end',
+    { value: true },
+  ],
+  [
+    'rec-shadow-singleton',
+    'data A: | a end\nrec shadow a = 2\ncheck: is-A(a) is false end',
+    { value: true },
+  ],
   ['explicit-letrec', 'letrec f = lam(n :: Number) -> Number: if n == 0: 1 else: g(n - 1) * 2 end end, g = lam(n :: Number) -> Number: if n == 0: 3 else: f(n - 1) + 1 end end: f(4) end'],
   ['letrec-non-function-rhs-default-context', 'letrec x = 1 + 2: x end'],
   ['letrec-non-function-rhs-empty-context', 'use static empty-context\nletrec x = 1: x end'],
