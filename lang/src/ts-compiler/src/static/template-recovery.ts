@@ -9,7 +9,7 @@ import {
   getDefaultModuleSession,
   inferProgramWithMeta,
 } from './infer';
-import { isSSection, staticSurfaceParse } from './parse';
+import { isSRefine, isSSection, staticSurfaceParse } from './parse';
 
 export interface TemplateSubstitutionSite {
   readonly loc: Loc;
@@ -93,6 +93,7 @@ function isDeclarationStmt(x: any): boolean {
   return (
     A.isSFun(x) ||
     A.isSData(x) ||
+    isSRefine(x) ||
     A.isSType(x) ||
     A.isSNewtype(x) ||
     A.isSContract(x) ||
@@ -172,7 +173,7 @@ function makeTemplateReplacementForExpr(node: A.Expr): CandidatePatch | undefine
       label: 'binding value',
     };
   }
-  if (A.isSData(node) || A.isSType(node) || A.isSNewtype(node) || A.isSContract(node)) {
+  if (A.isSData(node) || isSRefine(node) || A.isSType(node) || A.isSNewtype(node) || A.isSContract(node)) {
     return undefined;
   }
   if (A.isSCheck(node)) {

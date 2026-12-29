@@ -9,7 +9,7 @@ import {
 } from './builtins';
 import { StaticCompileError } from './errors';
 import { FfiTypeDesc, isFfiTypeDesc } from './ffi';
-import { instantiateTypeAlias, resolveAnn } from './infer-ann';
+import { instantiateTypeAlias, resolveAnn, resolveTypeTarget } from './infer-ann';
 import { inferBlock } from './infer-block';
 import {
   InferContext,
@@ -18,6 +18,7 @@ import {
   freshSkolemId,
   hydrateLoadedModuleIntoElaborator,
   makeAdtITy,
+  makeRefineITy,
   markSessionVisited,
   recordDepEdge,
   recordDepStep,
@@ -1086,6 +1087,11 @@ export function computeUserModuleExports(st: InferContext,
     for (const [k, a] of localDefs.adts) out.adts.set(k, a);
   } else if (A.isSProvideTypes(modProg.providedTypes)) {
     for (const af of modProg.providedTypes.ann) {
+      const directTb = resolveTypeTarget(af.ann, fullScope);
+      if (directTb && typeof directTb === 'object' && directTb.kind === 'refine') {
+        out.types.set(af.name, directTb);
+        continue;
+      }
       const resolved = resolveAnn(st, af.ann, fullScope, 0, [], false, false);
       out.types.set(af.name, { kind: 'alias', binders: [], body: resolved });
     }
@@ -1302,7 +1308,7 @@ export function scanAndWarmAstPredeps(st: InferContext, prog: A.Program, runChec
     } else if ((tag === 's-name' || tag === 's-global') && typeof node.s === 'string' && EQ_WARM_IDENT_NAMES.has(node.s)) {
       needsEquality = true;
     }
-    if (tag === 's-template') {
+    if (tag === 's-template' || tag === 's-refine' || tag === 's-as' || tag === 'a-pred') {
       needsSrcloc = true;
       needsError = true;
     } else if (tag === 's-letrec') {
@@ -1550,6 +1556,7 @@ export function compileUserModule(st: InferContext,
 
     const startSessionCount = st.session.modules.length;
     const modBaseAdts = st.adts.length;
+    const modBaseRefines = st.refines.length;
     const modBaseDefs = st.pendingDefs.length;
 
     if (st.currentModuleRunChecks && hasChecks) {
@@ -1608,6 +1615,8 @@ export function compileUserModule(st: InferContext,
       unit,
       exports: finalExports,
       adtMetas: st.adts.slice(modBaseAdts),
+      baseRefines: modBaseRefines,
+      refineMetas: st.refines.slice(modBaseRefines),
       slotSigs: extractSessionSlotSigs(st, modBaseDefs),
       maxSkolemId: st.nextSkolemId,
       depKeys: Array.from(myDeps),
@@ -1808,6 +1817,7 @@ export function compileJsFileModule(st: InferContext,
 
     const startSessionCount = st.session.modules.length;
     const modBaseAdts = st.adts.length;
+    const modBaseRefines = st.refines.length;
     const modBaseDefs = st.pendingDefs.length;
 
     finalExports = {
@@ -1847,6 +1857,24 @@ export function compileJsFileModule(st: InferContext,
     ): ITy => {
       if (tb.kind === 'alias') {
         return instantiateTypeAlias(st, tb, argTys.length > 0 ? argTys : undefined, false, 0, errLoc);
+      }
+      if (tb.kind === 'refine') {
+        const rMeta = st.refines[tb.refineId];
+        if (argTys.length !== rMeta.binders.length) {
+          throw new StaticCompileError(
+            'module-load-error',
+            `FFI type '${tName}' expects ${rMeta.binders.length} type argument(s), got ${argTys.length}`,
+            errLoc
+          );
+        }
+        if (rMeta.valParams.length > 0) {
+          throw new StaticCompileError(
+            'module-load-error',
+            `FFI type '${tName}' requires ${rMeta.valParams.length} value argument(s)`,
+            errLoc
+          );
+        }
+        return makeRefineITy(st, tb.refineId, argTys);
       }
       const meta = st.adts[tb.adtId];
       if (argTys.length !== meta.paramIds.length) {
@@ -2387,6 +2415,8 @@ export function compileJsFileModule(st: InferContext,
       unit,
       exports: finalExports,
       adtMetas: st.adts.slice(modBaseAdts),
+      baseRefines: modBaseRefines,
+      refineMetas: st.refines.slice(modBaseRefines),
       slotSigs: extractSessionSlotSigs(st, modBaseDefs),
       maxSkolemId: st.nextSkolemId,
       depKeys: Array.from(myDeps),
@@ -2519,6 +2549,7 @@ export function compileTroveModule(st: InferContext, modName: string, errLoc: Lo
 
     const startSessionCount = st.session.modules.length;
     const modBaseAdts = st.adts.length;
+    const modBaseRefines = st.refines.length;
     const modBaseDefs = st.pendingDefs.length;
     const uvStart = st.allUVars.length;
     const kuvStart = st.allKUVars.length;
@@ -2560,6 +2591,8 @@ export function compileTroveModule(st: InferContext, modName: string, errLoc: Lo
       unit,
       exports: modExports,
       adtMetas: st.adts.slice(modBaseAdts),
+      baseRefines: modBaseRefines,
+      refineMetas: st.refines.slice(modBaseRefines),
       slotSigs: extractSessionSlotSigs(st, modBaseDefs),
       maxSkolemId: st.nextSkolemId,
       depKeys: Array.from(myDeps),

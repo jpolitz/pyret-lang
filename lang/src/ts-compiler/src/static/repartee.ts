@@ -10,9 +10,11 @@ import {
   elaborateSourceWithMeta,
   GlobalValRef,
   ModuleExports,
+  RecordedAsCast,
   ReplScopeState,
   SessionCachedModule,
   StaticModuleSession,
+  VcSolverFn,
 } from './infer';
 import { AdtDecl, isDynErrTag } from './ir';
 import {
@@ -36,6 +38,7 @@ import {
   verifyDagWithSessionAndLean,
 } from './runner';
 import { formatSurfaceTy } from './types';
+import { serializeVerifiedVcsKey } from './lean-vc';
 import {
   TemplateRecoveryDiagnostic,
   TemplateRecoveryResult,
@@ -109,6 +112,7 @@ export type StaticReparteeEntry =
       readonly stdout: string;
       readonly isUserBreak: boolean;
       readonly callTrace?: CallTraceResult;
+      readonly recordedAsCasts?: readonly RecordedAsCast[];
     }
   | {
       readonly tag: 'run-success';
@@ -128,6 +132,7 @@ export type StaticReparteeEntry =
       readonly stdout: string;
       readonly templateRecovery?: StaticReparteeTemplateRecoveryInfo;
       readonly callTrace?: CallTraceResult;
+      readonly recordedAsCasts?: readonly RecordedAsCast[];
     };
 
 export interface StaticReparteeStep {
@@ -234,6 +239,8 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
   let rt: any = undefined;
   let running = false;
   let lastBackend: 'js' | 'vm' = 'js';
+  let lastVerifiedVcsKey = '';
+  let lastVcSolver: VcSolverFn | undefined = undefined;
 
   let activeStdout: (s: string) => void = () => {};
   let activeTopOutput: ((v: any) => any) | undefined = undefined;
@@ -302,9 +309,16 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
     }
 
     let startIndex = Math.max(0, Math.min(requestedStartIndex, roster.length));
-    if (lastBackend !== activeBackend) {
+    const activeVerifiedVcsKey = serializeVerifiedVcsKey(effOpts.verifiedVcs);
+    if (
+      lastBackend !== activeBackend ||
+      lastVerifiedVcsKey !== activeVerifiedVcsKey ||
+      lastVcSolver !== effOpts.vcSolver
+    ) {
       startIndex = 0;
       lastBackend = activeBackend;
+      lastVerifiedVcsKey = activeVerifiedVcsKey;
+      lastVcSolver = effOpts.vcSolver;
     }
     while (startIndex > 0 && !endStates.has(roster[startIndex - 1].id)) {
       startIndex--;
@@ -600,6 +614,8 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
           emitTopLevelOutputs: isDefs ? effOpts.emitTopLevelOutputs !== false : false,
           requireContextHeader: false,
           session,
+          verifiedVcs: effOpts.verifiedVcs,
+          vcSolver: effOpts.vcSolver,
           replTurn: {
             turnKey: chunk.id,
             priorScope: replScope,
@@ -828,6 +844,7 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
               stdout: capturedStdout,
               isUserBreak: isBreak,
               ...(errCallTrace !== undefined ? { callTrace: errCallTrace } : {}),
+              ...(meta.recordedAsCasts !== undefined ? { recordedAsCasts: meta.recordedAsCasts } : {}),
             },
           };
           continue;
@@ -880,6 +897,11 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
               for (const c of am.variantCtorDefIdxs) adtHelperDefs.add(c);
               for (const p of am.variantPredDefIdxs) adtHelperDefs.add(p);
               for (const m of am.methods.values()) adtHelperDefs.add(m.defIdx);
+            }
+            if (meta.replCacheEntry.refineMetas) {
+              for (const rm of meta.replCacheEntry.refineMetas) {
+                if (rm.predDefIdx >= 0) adtHelperDefs.add(rm.predDefIdx);
+              }
             }
           }
           const lookupPlacedSlot = (defIdx: number): { found: boolean; val: any } => {
@@ -972,6 +994,7 @@ export function createStaticReparteeRunner(baseOpts?: StaticReparteeRunOptions):
             hasCheckLog: chunkHasCheckLog,
             stdout: capturedStdout,
             ...(chunkCallTrace !== undefined ? { callTrace: chunkCallTrace } : {}),
+            ...(meta.recordedAsCasts !== undefined ? { recordedAsCasts: meta.recordedAsCasts } : {}),
             ...(activeRecovery !== undefined
               ? {
                   templateRecovery: {

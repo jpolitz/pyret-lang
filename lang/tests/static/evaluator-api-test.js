@@ -395,6 +395,175 @@ async function main() {
     passed++;
   }
 
+  {
+    const pyret = await SP.createPyret();
+    const res = await pyret.run([
+      'use static context starter2024',
+      'refine Pos from Number(n): n > 0 end',
+      'fun clamp-pos(n :: Number) -> Pos:',
+      '  if n > 0: n else: 1 end',
+      'end',
+      'fun tail-pos(n :: Number) -> Pos:',
+      '  if n <= 1: 1 else: tail-pos(n - 1) end',
+      'end',
+      'explicit-p = 42 as Pos',
+      'elided-p = explicit-p as Pos',
+      'big = tail-pos(50000)',
+      'clamp-pos(7) + elided-p + big',
+    ].join('\n'));
+    assert.equal(res.ok, true, res.errorMessage);
+    assert.equal(pyret.ffi.toFloat(res.answer), 50);
+    assert.equal(Array.isArray(res.recordedAsCasts), true);
+    const kinds = new Set(res.recordedAsCasts.map((c) => c.kind));
+    assert.equal(kinds.has('inferred'), true);
+    assert.equal(kinds.has('explicit'), true);
+    assert.equal(kinds.has('elided'), true);
+    assert.equal(res.definedTypes.some((dt) => dt.name === 'Pos' && dt.defText.includes('refine Pos')), true);
+    const qVal = await pyret.interact(':: explicit-p');
+    assert.equal(qVal.ok, true, qVal.errorMessage);
+    assert.equal(qVal.tag, 'type-query');
+    const qTy = await pyret.interact(':: Pos');
+    assert.equal(qTy.ok, true, qTy.errorMessage);
+    assert.equal(qTy.tag, 'type-query');
+    const interCast = await pyret.interact('clamp-pos(3) + (9 as Pos)');
+    assert.equal(interCast.ok, true, interCast.errorMessage);
+    assert.equal(pyret.ffi.toFloat(interCast.answer), 12);
+    passed++;
+  }
+
+  {
+    const pyret = await SP.createPyret();
+    const srcA = [
+      'use static context starter2024',
+      'refine Pos from Number(n): n > 0 end',
+      'fun guard-pos(x :: Number) -> Pos:',
+      '  if x > 0: x else: 1 end',
+      'end',
+      'p = 42 as Pos',
+      'guard-pos(7) + p',
+    ].join('\n');
+    const srcB = '\n\n\n' + srcA;
+
+    const rA = await pyret.run(srcA);
+    const rB = await pyret.run(srcB);
+    assert.equal(rA.ok, true, rA.errorMessage);
+    assert.equal(rB.ok, true, rB.errorMessage);
+    assert.equal(rA.recordedAsCasts.length, 3);
+    assert.deepEqual(
+      rA.recordedAsCasts.map((c) => c.vcHash),
+      rB.recordedAsCasts.map((c) => c.vcHash),
+    );
+    for (const c of rA.recordedAsCasts) {
+      assert.equal(typeof c.vcHash, 'string');
+      assert.equal(c.vcHash.length, 16);
+      assert.equal(c.leanModuleName, `VC_${c.vcHash}`);
+      assert.equal(c.isPredicateStoreFree, true);
+      assert.equal(c.leanVcSource.includes('import StaticPyretVerify'), true);
+      assert.equal(c.leanVcSource.includes('abbrev Statement : Prop :='), true);
+    }
+
+    const allHashes = rA.recordedAsCasts.map((c) => c.vcHash);
+    for (const backend of ['js', 'vm']) {
+      const rVer = await pyret.run(srcA, { backend, verifiedVcs: allHashes });
+      assert.equal(rVer.ok, true, rVer.errorMessage);
+      assert.equal(pyret.ffi.toFloat(rVer.answer), 49);
+      assert.equal(rVer.recordedAsCasts.every((c) => c.kind === 'verified'), true);
+      assert.equal(rVer.recordedAsCasts.some((c) => c.origKind === 'inferred'), true);
+      assert.equal(rVer.recordedAsCasts.some((c) => c.origKind === 'explicit'), true);
+    }
+
+    const impureSrc = [
+      'use static context starter2024',
+      'var ticks :: Number = 0',
+      'refine CountedPos from Number(n):',
+      '  block:',
+      '    ticks := ticks + 1',
+      '    n > 0',
+      '  end',
+      'end',
+      'v = 5 as CountedPos',
+      'ticks',
+    ].join('\n');
+    const rImp0 = await pyret.run(impureSrc);
+    assert.equal(rImp0.ok, true, rImp0.errorMessage);
+    assert.equal(rImp0.recordedAsCasts.length, 1);
+    assert.equal(rImp0.recordedAsCasts[0].isPredicateStoreFree, false);
+    const rImp1 = await pyret.run(impureSrc, {
+      verifiedVcs: [rImp0.recordedAsCasts[0].vcHash],
+    });
+    assert.equal(rImp1.ok, true, rImp1.errorMessage);
+    assert.equal(rImp1.recordedAsCasts[0].kind, 'explicit');
+    assert.equal(pyret.ffi.toFloat(rImp1.answer), 1);
+    passed++;
+  }
+
+  {
+    const pyret = await SP.createPyret();
+    const solverSrc = [
+      'use static context starter2024',
+      'refine Pos from Number(n): n > 0 end',
+      'fun id-pos(x :: Number) -> Pos:',
+      '  if x > 0: x else: 1 end',
+      'end',
+      'id-pos(11) + (5 as Pos)',
+    ].join('\n');
+
+    const extracted = SP.extractCoreVcs(solverSrc);
+    assert.equal(extracted.vcs.length, 3);
+    assert.equal(extracted.recordedAsCasts.length, 3);
+    assert.equal(Array.isArray(extracted.context.adts), true);
+    assert.equal(Array.isArray(extracted.context.defs), true);
+    for (const vc of extracted.vcs) {
+      assert.equal(typeof vc.vcHash, 'string');
+      assert.equal(vc.vcHash.length, 16);
+      assert.equal(vc.isPredicateStoreFree, true);
+      assert.equal(typeof vc.valExpr.tag, 'string');
+      assert.equal(typeof vc.condOnBvar0Expr.tag, 'string');
+    }
+
+    const rProved = await pyret.run(solverSrc, {
+      vcSolver: (vcs, ctx) => {
+        assert.equal(vcs.length, 3);
+        assert.equal(ctx.defs.length > 0, true);
+        const out = new Map();
+        for (const vc of vcs) out.set(vc.vcHash, 'proved');
+        return out;
+      },
+    });
+    assert.equal(rProved.ok, true, rProved.errorMessage);
+    assert.equal(pyret.ffi.toFloat(rProved.answer), 16);
+    assert.equal(rProved.recordedAsCasts.every((c) => c.kind === 'verified'), true);
+
+    const badSrc = [
+      'use static context starter2024',
+      'refine Pos from Number(n): n > 0 end',
+      'fun buggy(n :: Number) -> Pos:',
+      '  n',
+      'end',
+      'buggy(-3)',
+    ].join('\n');
+
+    const rCex = await pyret.run(badSrc, {
+      vcSolver: (vcs) => ({
+        [vcs[0].vcHash]: { status: 'counterexample', message: 'n = -3' },
+      }),
+    });
+    assert.equal(rCex.ok, false);
+    assert.equal(rCex.tag, 'compile-error');
+    assert.match(rCex.errorMessage, /Pos/);
+    assert.match(rCex.errorMessage, /n = -3/);
+
+    const rUnknown = await pyret.run(badSrc, {
+      vcSolver: (vcs) => ({
+        [vcs[0].vcHash]: 'unknown',
+      }),
+    });
+    assert.equal(rUnknown.ok, false);
+    assert.equal(rUnknown.tag, 'run-error');
+    assert.match(rUnknown.errorMessage, /Predicate failure for Pos/);
+    passed++;
+  }
+
   console.log(`EVALUATOR_API_OK: ${passed}/${passed} passed`);
 }
 

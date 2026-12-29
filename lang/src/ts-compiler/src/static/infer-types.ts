@@ -8,6 +8,7 @@ import {
   ColKey,
   CoreModuleDAG,
   CoreModuleUnit,
+  DefEntry,
   Expr,
   GroundTag,
   Lit,
@@ -28,6 +29,7 @@ import { staticSurfaceParse } from './parse';
 import { UrlFileMode } from './resource-loader';
 import { getStaticTroveSource } from './stdlib';
 import { SurfaceUnionAlias, shiftKey } from './types';
+import type { WireVcBinderEntry, WireVcPathFact } from './wire';
 
 export function parseStaticSurface(src: string, uri: string = 'interactions'): A.Program {
   return staticSurfaceParse(src, uri);
@@ -167,6 +169,153 @@ export interface IDataArg {
   readonly ty: ITy;
 }
 
+export type IValIndex =
+  | {
+      readonly kind: 'global';
+      readonly defIdx: number;
+      readonly derefTopRef: boolean;
+      readonly label: string;
+    }
+  | {
+      readonly kind: 'local';
+      readonly symId: number;
+      readonly level: number;
+      readonly label: string;
+    }
+  | {
+      readonly kind: 'param';
+      readonly arrowDepth: number;
+      readonly paramIdx: number;
+      readonly label: string;
+    };
+
+export interface RefineValParam {
+  readonly name: string;
+  readonly ty: ITy;
+}
+
+export interface RefineMeta {
+  readonly refineId: number;
+  readonly name: string;
+  readonly isInlinePred: boolean;
+  readonly inlinePredKey?: string;
+  readonly binders: readonly IPolyBinder[];
+  variances: Variance[];
+  readonly valParams: readonly RefineValParam[];
+  readonly baseTy: ITy;
+  readonly hasPredicate: boolean;
+  predDefIdx: number;
+}
+
+export interface RecordedAsCast {
+  readonly loc: Loc;
+  readonly kind: 'inferred' | 'explicit' | 'elided' | 'verified';
+  readonly origKind?: 'inferred' | 'explicit';
+  readonly refineName: string;
+  readonly fromTypeText: string;
+  readonly toTypeText: string;
+  readonly vcHash?: string;
+  readonly leanModuleName?: string;
+  readonly leanVcSource?: string;
+  readonly isPredicateStoreFree?: boolean;
+}
+
+export interface ExtractedCoreVc {
+  readonly siteId: number;
+  readonly loc: Loc;
+  readonly castKind: 'inferred' | 'explicit';
+  readonly refineName: string;
+  readonly fromTypeText: string;
+  readonly toTypeText: string;
+  readonly vcHash: string;
+  readonly leanModuleName: string;
+  readonly leanVcSource: string;
+  readonly isPredicateStoreFree: boolean;
+  readonly binders: readonly WireVcBinderEntry[];
+  readonly pathFacts: readonly WireVcPathFact[];
+  readonly valExpr: Expr;
+  readonly condOnBvar0Expr: Expr;
+}
+
+export interface VcSolverContext {
+  readonly adts: readonly AdtDecl[];
+  readonly defs: readonly DefEntry[];
+  readonly leafUri: string;
+}
+
+export type VcSolverDecision =
+  | 'proved'
+  | 'unknown'
+  | { readonly status: 'proved' }
+  | { readonly status: 'unknown' }
+  | { readonly status: 'counterexample'; readonly message?: string };
+
+export type VcSolverFn = (
+  vcs: readonly ExtractedCoreVc[],
+  context: VcSolverContext
+) => ReadonlyMap<string, VcSolverDecision> | Readonly<Record<string, VcSolverDecision>> | undefined | void;
+
+export interface ExtractedCoreVcsResult {
+  readonly vcs: readonly ExtractedCoreVc[];
+  readonly context: VcSolverContext;
+  readonly recordedAsCasts: readonly RecordedAsCast[];
+}
+
+export interface ParamBinderHint {
+  readonly name: string | null;
+  readonly symId?: number;
+}
+
+export interface LetBinderHint {
+  readonly name: string | null;
+  readonly symId?: number;
+  readonly isPolyOrRef?: boolean;
+}
+
+export interface CastSiteHintMeta {
+  readonly siteId: number;
+  readonly castRecordIdx: number;
+  readonly stepCountForCast: number;
+  readonly actualTy: ITy;
+}
+
+export interface CasesFieldBinderHint {
+  readonly name: string | null;
+  readonly symId?: number;
+  readonly ty: ITy;
+}
+
+export type CoreExprVcHint =
+  | {
+      readonly kind: 'cast';
+      readonly meta: CastSiteHintMeta;
+      readonly stacks: ZonkStacks;
+    }
+  | {
+      readonly kind: 'let-bind';
+      readonly meta: LetBinderHint;
+      readonly ty: ITy;
+      readonly stacks: ZonkStacks;
+    }
+  | {
+      readonly kind: 'lam-bind';
+      readonly params: readonly { readonly name: string | null; readonly symId?: number; readonly ty: ITy }[];
+      readonly stacks: ZonkStacks;
+    }
+  | {
+      readonly kind: 'cases-bind';
+      readonly branches: readonly { readonly varIdx: number; readonly fields: readonly CasesFieldBinderHint[] }[];
+      readonly stacks: ZonkStacks;
+    }
+  | {
+      readonly kind: 'letrec-bind';
+      readonly fnNames: readonly (string | null)[];
+      readonly paramLists: readonly {
+        readonly innerStacks: ZonkStacks;
+        readonly params: readonly { readonly name: string | null; readonly symId?: number; readonly ty: ITy }[];
+      }[];
+    };
+
 export interface IMuObjNode {
   readonly tag: 'imu_obj';
   readonly paramId: number;
@@ -201,6 +350,13 @@ export type ITy =
   | { readonly tag: 'ref'; readonly ty: ITy }
   | { readonly tag: 'raw_array'; readonly ty: ITy }
   | { readonly tag: 'data'; readonly adtId: number; readonly args: readonly IDataArg[] }
+  | {
+      readonly tag: 'refine';
+      readonly refineId: number;
+      readonly args: readonly IDataArg[];
+      readonly valArgs: readonly IValIndex[];
+      readonly unfolded: ITy;
+    }
   | { readonly tag: 'union'; readonly left: ITy; readonly right: ITy }
   | UVarNode;
 
@@ -247,6 +403,749 @@ export const ityRef = (ty: ITy): ITy => ({ tag: 'ref', ty });
 export const ityRawArray = (ty: ITy): ITy => ({ tag: 'raw_array', ty });
 
 export const ityData = (adtId: number, args: readonly IDataArg[]): ITy => ({ tag: 'data', adtId, args });
+
+export const ityRefine = (
+  refineId: number,
+  args: readonly IDataArg[],
+  valArgs: readonly IValIndex[],
+  unfolded: ITy
+): ITy => ({
+  tag: 'refine',
+  refineId,
+  args,
+  valArgs,
+  unfolded,
+});
+
+export function unfoldRefineOnce(t: ITy): ITy {
+  const d = deref(t);
+  return d.tag === 'refine' ? d.unfolded : d;
+}
+
+export function unfoldRefineAll(t: ITy): ITy {
+  let cur = deref(t);
+  while (cur.tag === 'refine') {
+    cur = deref(cur.unfolded);
+  }
+  return cur;
+}
+
+export function sameValIndex(a: IValIndex, b: IValIndex): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'global' && b.kind === 'global') return a.defIdx === b.defIdx;
+  if (a.kind === 'local' && b.kind === 'local') return a.symId === b.symId;
+  if (a.kind === 'param' && b.kind === 'param') {
+    return a.arrowDepth === b.arrowDepth && a.paramIdx === b.paramIdx;
+  }
+  return false;
+}
+
+export function ityContainsRefine(t0: ITy, seenMu?: Set<number>): boolean {
+  const d = deref(t0);
+  switch (d.tag) {
+    case 'refine':
+      return true;
+    case 'arrow':
+      return d.params.some((p) => ityContainsRefine(p, seenMu)) || ityContainsRefine(d.ret, seenMu);
+    case 'meth':
+      return ityContainsRefine(d.selfTy, seenMu) || ityContainsRefine(d.fnTy, seenMu);
+    case 'forall_skolem':
+    case 'forall_db':
+    case 'forall_key_skolem':
+    case 'forall_key_db':
+    case 'forall_row_skolem':
+    case 'forall_row_db':
+    case 'mu_db':
+      return ityContainsRefine(d.body, seenMu);
+    case 'imu_obj': {
+      const s = seenMu ?? new Set<number>();
+      if (s.has(d.paramId)) return false;
+      s.add(d.paramId);
+      return d.fields.some((f) => ityContainsRefine(f.ty, s));
+    }
+    case 'tuple':
+      return d.elems.some((e) => ityContainsRefine(e, seenMu));
+    case 'record':
+      return d.fields.some((f) => ityContainsRefine(f.ty, seenMu));
+    case 'open_rec':
+    case 'table':
+    case 'row': {
+      const s = normalizeISchema(d.schema);
+      if (s.entries.some((e) => ityContainsRefine(e.ty, seenMu))) return true;
+      return s.tail.tag === 'slush' && ityContainsRefine(s.tail.ty, seenMu);
+    }
+    case 'ref':
+    case 'raw_array':
+      return ityContainsRefine(d.ty, seenMu);
+    case 'data':
+      return d.args.some((a) => ityContainsRefine(a.ty, seenMu));
+    case 'union':
+      return ityContainsRefine(d.left, seenMu) || ityContainsRefine(d.right, seenMu);
+    default:
+      return false;
+  }
+}
+
+export function ityContainsParamValIndex(t0: ITy, targetDepth?: number, seenMu?: Set<number>): boolean {
+  const d = deref(t0);
+  switch (d.tag) {
+    case 'refine':
+      if (
+        d.valArgs.some(
+          (v) => v.kind === 'param' && (targetDepth === undefined || v.arrowDepth === targetDepth)
+        )
+      ) {
+        return true;
+      }
+      return d.args.some((a) => ityContainsParamValIndex(a.ty, targetDepth, seenMu));
+    case 'arrow': {
+      const nextDepth = targetDepth !== undefined ? targetDepth + 1 : undefined;
+      return (
+        d.params.some((p) => ityContainsParamValIndex(p, nextDepth, seenMu)) ||
+        ityContainsParamValIndex(d.ret, nextDepth, seenMu)
+      );
+    }
+    case 'meth':
+      return (
+        ityContainsParamValIndex(d.selfTy, targetDepth, seenMu) ||
+        ityContainsParamValIndex(d.fnTy, targetDepth, seenMu)
+      );
+    case 'forall_skolem':
+    case 'forall_db':
+    case 'forall_key_skolem':
+    case 'forall_key_db':
+    case 'forall_row_skolem':
+    case 'forall_row_db':
+    case 'mu_db':
+      return ityContainsParamValIndex(d.body, targetDepth, seenMu);
+    case 'imu_obj': {
+      const s = seenMu ?? new Set<number>();
+      if (s.has(d.paramId)) return false;
+      s.add(d.paramId);
+      return d.fields.some((f) => ityContainsParamValIndex(f.ty, targetDepth, s));
+    }
+    case 'tuple':
+      return d.elems.some((e) => ityContainsParamValIndex(e, targetDepth, seenMu));
+    case 'record':
+      return d.fields.some((f) => ityContainsParamValIndex(f.ty, targetDepth, seenMu));
+    case 'open_rec':
+    case 'table':
+    case 'row': {
+      const s = normalizeISchema(d.schema);
+      if (s.entries.some((e) => ityContainsParamValIndex(e.ty, targetDepth, seenMu))) return true;
+      return s.tail.tag === 'slush' && ityContainsParamValIndex(s.tail.ty, targetDepth, seenMu);
+    }
+    case 'ref':
+    case 'raw_array':
+      return ityContainsParamValIndex(d.ty, targetDepth, seenMu);
+    case 'data':
+      return d.args.some((a) => ityContainsParamValIndex(a.ty, targetDepth, seenMu));
+    case 'union':
+      return (
+        ityContainsParamValIndex(d.left, targetDepth, seenMu) ||
+        ityContainsParamValIndex(d.right, targetDepth, seenMu)
+      );
+    default:
+      return false;
+  }
+}
+
+export function abstractLocalSymsToArrowParams(
+  t0: ITy,
+  paramSymToIdx: ReadonlyMap<number, number>,
+  arrowDepth: number = 0,
+  seenMu?: Map<number, IMuObjNode>
+): ITy {
+  if (paramSymToIdx.size === 0) return t0;
+  const d = deref(t0);
+  switch (d.tag) {
+    case 'refine': {
+      const nextValArgs: IValIndex[] = d.valArgs.map((va) => {
+        if (va.kind === 'local') {
+          const pIdx = paramSymToIdx.get(va.symId);
+          if (pIdx !== undefined) {
+            return { kind: 'param', arrowDepth, paramIdx: pIdx, label: va.label };
+          }
+        }
+        return va;
+      });
+      return ityRefine(
+        d.refineId,
+        d.args.map((a) => ({
+          variance: a.variance,
+          ty: abstractLocalSymsToArrowParams(a.ty, paramSymToIdx, arrowDepth, seenMu),
+        })),
+        nextValArgs,
+        abstractLocalSymsToArrowParams(d.unfolded, paramSymToIdx, arrowDepth, seenMu)
+      );
+    }
+    case 'arrow':
+      return ityArrow(
+        d.params.map((p) => abstractLocalSymsToArrowParams(p, paramSymToIdx, arrowDepth + 1, seenMu)),
+        abstractLocalSymsToArrowParams(d.ret, paramSymToIdx, arrowDepth + 1, seenMu)
+      );
+    case 'meth':
+      return ityMeth(
+        abstractLocalSymsToArrowParams(d.selfTy, paramSymToIdx, arrowDepth, seenMu),
+        abstractLocalSymsToArrowParams(d.fnTy, paramSymToIdx, arrowDepth, seenMu)
+      );
+    case 'forall_skolem':
+      return {
+        ...d,
+        body: abstractLocalSymsToArrowParams(d.body, paramSymToIdx, arrowDepth, seenMu),
+      };
+    case 'forall_db':
+      return { tag: 'forall_db', body: abstractLocalSymsToArrowParams(d.body, paramSymToIdx, arrowDepth, seenMu) };
+    case 'forall_key_skolem':
+      return {
+        ...d,
+        body: abstractLocalSymsToArrowParams(d.body, paramSymToIdx, arrowDepth, seenMu),
+      };
+    case 'forall_key_db':
+      return {
+        ...d,
+        body: abstractLocalSymsToArrowParams(d.body, paramSymToIdx, arrowDepth, seenMu),
+      };
+    case 'forall_row_skolem':
+      return {
+        ...d,
+        body: abstractLocalSymsToArrowParams(d.body, paramSymToIdx, arrowDepth, seenMu),
+      };
+    case 'forall_row_db':
+      return {
+        ...d,
+        body: abstractLocalSymsToArrowParams(d.body, paramSymToIdx, arrowDepth, seenMu),
+      };
+    case 'mu_db':
+      return { tag: 'mu_db', body: abstractLocalSymsToArrowParams(d.body, paramSymToIdx, arrowDepth, seenMu) };
+    case 'imu_obj': {
+      const muMap = seenMu ?? new Map<number, IMuObjNode>();
+      const existing = muMap.get(d.paramId);
+      if (existing !== undefined) return existing;
+      const cloned: IMuObjNode = { tag: 'imu_obj', paramId: freshClonedMuParamId(), fields: [] };
+      muMap.set(d.paramId, cloned);
+      cloned.fields = d.fields.map((f) => ({
+        name: f.name,
+        ty: abstractLocalSymsToArrowParams(f.ty, paramSymToIdx, arrowDepth, muMap),
+      }));
+      return cloned;
+    }
+    case 'tuple':
+      return ityTuple(d.elems.map((e) => abstractLocalSymsToArrowParams(e, paramSymToIdx, arrowDepth, seenMu)));
+    case 'record':
+      return ityRecord(
+        d.fields.map((f) => ({
+          name: f.name,
+          ty: abstractLocalSymsToArrowParams(f.ty, paramSymToIdx, arrowDepth, seenMu),
+        }))
+      );
+    case 'open_rec':
+    case 'table':
+    case 'row': {
+      const s = normalizeISchema(d.schema);
+      const entries = s.entries.map((e) => ({
+        key: e.key,
+        ty: abstractLocalSymsToArrowParams(e.ty, paramSymToIdx, arrowDepth, seenMu),
+      }));
+      const tail: IRowTail =
+        s.tail.tag === 'slush'
+          ? { tag: 'slush', ty: abstractLocalSymsToArrowParams(s.tail.ty, paramSymToIdx, arrowDepth, seenMu) }
+          : s.tail;
+      const ns: ISchema = { entries, tail, ordered: s.ordered };
+      return d.tag === 'open_rec' ? ityOpenRec(ns) : d.tag === 'table' ? ityTable(ns) : ityRow(ns);
+    }
+    case 'ref':
+      return ityRef(abstractLocalSymsToArrowParams(d.ty, paramSymToIdx, arrowDepth, seenMu));
+    case 'raw_array':
+      return ityRawArray(abstractLocalSymsToArrowParams(d.ty, paramSymToIdx, arrowDepth, seenMu));
+    case 'data':
+      return ityData(
+        d.adtId,
+        d.args.map((a) => ({
+          variance: a.variance,
+          ty: abstractLocalSymsToArrowParams(a.ty, paramSymToIdx, arrowDepth, seenMu),
+        }))
+      );
+    case 'union':
+      return ityUnion(
+        abstractLocalSymsToArrowParams(d.left, paramSymToIdx, arrowDepth, seenMu),
+        abstractLocalSymsToArrowParams(d.right, paramSymToIdx, arrowDepth, seenMu)
+      );
+    default:
+      return d;
+  }
+}
+
+export function substArrowParamsInITy(
+  t0: ITy,
+  actuals: readonly (IValIndex | null)[],
+  targetDepth: number = 0,
+  seenMu?: Map<number, IMuObjNode>
+): ITy {
+  const d = deref(t0);
+  switch (d.tag) {
+    case 'refine': {
+      let dropRefine = false;
+      const nextValArgs: IValIndex[] = [];
+      for (const va of d.valArgs) {
+        if (va.kind === 'param') {
+          if (va.arrowDepth === targetDepth) {
+            const repl = va.paramIdx >= 0 && va.paramIdx < actuals.length ? actuals[va.paramIdx] : null;
+            if (repl === null || repl === undefined) {
+              dropRefine = true;
+            } else {
+              nextValArgs.push(repl);
+            }
+          } else if (va.arrowDepth > targetDepth) {
+            nextValArgs.push({ ...va, arrowDepth: va.arrowDepth - 1 });
+          } else {
+            nextValArgs.push(va);
+          }
+        } else {
+          nextValArgs.push(va);
+        }
+      }
+      const nextUnfolded = substArrowParamsInITy(d.unfolded, actuals, targetDepth, seenMu);
+      if (dropRefine) {
+        return nextUnfolded;
+      }
+      return ityRefine(
+        d.refineId,
+        d.args.map((a) => ({
+          variance: a.variance,
+          ty: substArrowParamsInITy(a.ty, actuals, targetDepth, seenMu),
+        })),
+        nextValArgs,
+        nextUnfolded
+      );
+    }
+    case 'arrow':
+      return ityArrow(
+        d.params.map((p) => substArrowParamsInITy(p, actuals, targetDepth + 1, seenMu)),
+        substArrowParamsInITy(d.ret, actuals, targetDepth + 1, seenMu)
+      );
+    case 'meth':
+      return ityMeth(
+        substArrowParamsInITy(d.selfTy, actuals, targetDepth, seenMu),
+        substArrowParamsInITy(d.fnTy, actuals, targetDepth, seenMu)
+      );
+    case 'forall_skolem':
+      return { ...d, body: substArrowParamsInITy(d.body, actuals, targetDepth, seenMu) };
+    case 'forall_db':
+      return { tag: 'forall_db', body: substArrowParamsInITy(d.body, actuals, targetDepth, seenMu) };
+    case 'forall_key_skolem':
+    case 'forall_key_db':
+    case 'forall_row_skolem':
+    case 'forall_row_db':
+      return { ...d, body: substArrowParamsInITy(d.body, actuals, targetDepth, seenMu) };
+    case 'mu_db':
+      return { tag: 'mu_db', body: substArrowParamsInITy(d.body, actuals, targetDepth, seenMu) };
+    case 'imu_obj': {
+      const muMap = seenMu ?? new Map<number, IMuObjNode>();
+      const existing = muMap.get(d.paramId);
+      if (existing !== undefined) return existing;
+      const cloned: IMuObjNode = { tag: 'imu_obj', paramId: freshClonedMuParamId(), fields: [] };
+      muMap.set(d.paramId, cloned);
+      cloned.fields = d.fields.map((f) => ({
+        name: f.name,
+        ty: substArrowParamsInITy(f.ty, actuals, targetDepth, muMap),
+      }));
+      return cloned;
+    }
+    case 'tuple':
+      return ityTuple(d.elems.map((e) => substArrowParamsInITy(e, actuals, targetDepth, seenMu)));
+    case 'record':
+      return ityRecord(
+        d.fields.map((f) => ({ name: f.name, ty: substArrowParamsInITy(f.ty, actuals, targetDepth, seenMu) }))
+      );
+    case 'open_rec':
+    case 'table':
+    case 'row': {
+      const s = normalizeISchema(d.schema);
+      const entries = s.entries.map((e) => ({
+        key: e.key,
+        ty: substArrowParamsInITy(e.ty, actuals, targetDepth, seenMu),
+      }));
+      const tail: IRowTail =
+        s.tail.tag === 'slush'
+          ? { tag: 'slush', ty: substArrowParamsInITy(s.tail.ty, actuals, targetDepth, seenMu) }
+          : s.tail;
+      const ns: ISchema = { entries, tail, ordered: s.ordered };
+      return d.tag === 'open_rec' ? ityOpenRec(ns) : d.tag === 'table' ? ityTable(ns) : ityRow(ns);
+    }
+    case 'ref':
+      return ityRef(substArrowParamsInITy(d.ty, actuals, targetDepth, seenMu));
+    case 'raw_array':
+      return ityRawArray(substArrowParamsInITy(d.ty, actuals, targetDepth, seenMu));
+    case 'data':
+      return ityData(
+        d.adtId,
+        d.args.map((a) => ({ variance: a.variance, ty: substArrowParamsInITy(a.ty, actuals, targetDepth, seenMu) }))
+      );
+    case 'union':
+      return ityUnion(
+        substArrowParamsInITy(d.left, actuals, targetDepth, seenMu),
+        substArrowParamsInITy(d.right, actuals, targetDepth, seenMu)
+      );
+    default:
+      return d;
+  }
+}
+
+type RefinementEscapePolarity = 'cov' | 'contra' | 'inv';
+
+function flipEscapePolarity(p: RefinementEscapePolarity): RefinementEscapePolarity {
+  return p === 'cov' ? 'contra' : p === 'contra' ? 'cov' : 'inv';
+}
+
+function combineEscapePolarity(
+  outer: RefinementEscapePolarity,
+  v: Variance
+): RefinementEscapePolarity {
+  if (outer === 'inv') return 'inv';
+  if (v === 'bivar' || v === 'cov') return outer;
+  if (v === 'contra') return flipEscapePolarity(outer);
+  return 'inv';
+}
+
+export function collectReferencedParamIndicesAtDepth0(
+  t0: ITy,
+  out: Set<number>,
+  targetDepth: number = 0,
+  seenMu?: Set<number>
+): void {
+  const d = deref(t0);
+  switch (d.tag) {
+    case 'refine':
+      for (const va of d.valArgs) {
+        if (va.kind === 'param' && va.arrowDepth === targetDepth) {
+          out.add(va.paramIdx);
+        }
+      }
+      for (const a of d.args) collectReferencedParamIndicesAtDepth0(a.ty, out, targetDepth, seenMu);
+      return;
+    case 'arrow':
+      for (const p of d.params) collectReferencedParamIndicesAtDepth0(p, out, targetDepth + 1, seenMu);
+      collectReferencedParamIndicesAtDepth0(d.ret, out, targetDepth + 1, seenMu);
+      return;
+    case 'meth':
+      collectReferencedParamIndicesAtDepth0(d.selfTy, out, targetDepth, seenMu);
+      collectReferencedParamIndicesAtDepth0(d.fnTy, out, targetDepth, seenMu);
+      return;
+    case 'forall_skolem':
+    case 'forall_db':
+    case 'forall_key_skolem':
+    case 'forall_key_db':
+    case 'forall_row_skolem':
+    case 'forall_row_db':
+    case 'mu_db':
+      collectReferencedParamIndicesAtDepth0(d.body, out, targetDepth, seenMu);
+      return;
+    case 'imu_obj': {
+      const s = seenMu ?? new Set<number>();
+      if (s.has(d.paramId)) return;
+      s.add(d.paramId);
+      for (const f of d.fields) collectReferencedParamIndicesAtDepth0(f.ty, out, targetDepth, s);
+      return;
+    }
+    case 'tuple':
+      for (const e of d.elems) collectReferencedParamIndicesAtDepth0(e, out, targetDepth, seenMu);
+      return;
+    case 'record':
+      for (const f of d.fields) collectReferencedParamIndicesAtDepth0(f.ty, out, targetDepth, seenMu);
+      return;
+    case 'open_rec':
+    case 'table':
+    case 'row': {
+      const s = normalizeISchema(d.schema);
+      for (const e of s.entries) collectReferencedParamIndicesAtDepth0(e.ty, out, targetDepth, seenMu);
+      if (s.tail.tag === 'slush') collectReferencedParamIndicesAtDepth0(s.tail.ty, out, targetDepth, seenMu);
+      return;
+    }
+    case 'ref':
+    case 'raw_array':
+      collectReferencedParamIndicesAtDepth0(d.ty, out, targetDepth, seenMu);
+      return;
+    case 'data':
+      for (const a of d.args) collectReferencedParamIndicesAtDepth0(a.ty, out, targetDepth, seenMu);
+      return;
+    case 'union':
+      collectReferencedParamIndicesAtDepth0(d.left, out, targetDepth, seenMu);
+      collectReferencedParamIndicesAtDepth0(d.right, out, targetDepth, seenMu);
+      return;
+    default:
+      return;
+  }
+}
+
+export function stripEscapingLocalValIndices(
+  t0: ITy,
+  maxAllowedLevel: number,
+  disallowedSymIds?: ReadonlySet<number>,
+  polarity: RefinementEscapePolarity = 'cov',
+  seenMu?: Map<number, IMuObjNode>
+): ITy {
+  const d = deref(t0);
+  switch (d.tag) {
+    case 'refine': {
+      const escapes = d.valArgs.some(
+        (va) =>
+          va.kind === 'local' &&
+          (va.level > maxAllowedLevel || (disallowedSymIds !== undefined && disallowedSymIds.has(va.symId)))
+      );
+      const nextUnfolded = stripEscapingLocalValIndices(
+        d.unfolded,
+        maxAllowedLevel,
+        disallowedSymIds,
+        polarity,
+        seenMu
+      );
+      if (escapes && polarity === 'cov') {
+        return nextUnfolded;
+      }
+      return ityRefine(
+        d.refineId,
+        d.args.map((a) => ({
+          variance: a.variance,
+          ty: stripEscapingLocalValIndices(
+            a.ty,
+            maxAllowedLevel,
+            disallowedSymIds,
+            combineEscapePolarity(polarity, a.variance),
+            seenMu
+          ),
+        })),
+        d.valArgs,
+        nextUnfolded
+      );
+    }
+    case 'arrow': {
+      const domPol = flipEscapePolarity(polarity);
+      return ityArrow(
+        d.params.map((p) => stripEscapingLocalValIndices(p, maxAllowedLevel, disallowedSymIds, domPol, seenMu)),
+        stripEscapingLocalValIndices(d.ret, maxAllowedLevel, disallowedSymIds, polarity, seenMu)
+      );
+    }
+    case 'meth': {
+      const selfPol = flipEscapePolarity(polarity);
+      return ityMeth(
+        stripEscapingLocalValIndices(d.selfTy, maxAllowedLevel, disallowedSymIds, selfPol, seenMu),
+        stripEscapingLocalValIndices(d.fnTy, maxAllowedLevel, disallowedSymIds, polarity, seenMu)
+      );
+    }
+    case 'forall_skolem':
+    case 'forall_db':
+    case 'forall_key_skolem':
+    case 'forall_key_db':
+    case 'forall_row_skolem':
+    case 'forall_row_db':
+      return { ...d, body: stripEscapingLocalValIndices(d.body, maxAllowedLevel, disallowedSymIds, polarity, seenMu) };
+    case 'mu_db':
+      return { ...d, body: stripEscapingLocalValIndices(d.body, maxAllowedLevel, disallowedSymIds, 'inv', seenMu) };
+    case 'imu_obj': {
+      const muMap = seenMu ?? new Map<number, IMuObjNode>();
+      const existing = muMap.get(d.paramId);
+      if (existing !== undefined) return existing;
+      const cloned: IMuObjNode = { tag: 'imu_obj', paramId: freshClonedMuParamId(), fields: [] };
+      muMap.set(d.paramId, cloned);
+      cloned.fields = d.fields.map((f) => ({
+        name: f.name,
+        ty: stripEscapingLocalValIndices(f.ty, maxAllowedLevel, disallowedSymIds, 'inv', muMap),
+      }));
+      return cloned;
+    }
+    case 'tuple':
+      return ityTuple(
+        d.elems.map((e) => stripEscapingLocalValIndices(e, maxAllowedLevel, disallowedSymIds, polarity, seenMu))
+      );
+    case 'record':
+      return ityRecord(
+        d.fields.map((f) => ({
+          name: f.name,
+          ty: stripEscapingLocalValIndices(f.ty, maxAllowedLevel, disallowedSymIds, 'inv', seenMu),
+        }))
+      );
+    case 'open_rec':
+    case 'table':
+    case 'row': {
+      const s = normalizeISchema(d.schema);
+      const entries = s.entries.map((e) => ({
+        key: e.key,
+        ty: stripEscapingLocalValIndices(e.ty, maxAllowedLevel, disallowedSymIds, 'inv', seenMu),
+      }));
+      const tail: IRowTail =
+        s.tail.tag === 'slush'
+          ? { tag: 'slush', ty: stripEscapingLocalValIndices(s.tail.ty, maxAllowedLevel, disallowedSymIds, 'inv', seenMu) }
+          : s.tail;
+      const ns: ISchema = { entries, tail, ordered: s.ordered };
+      return d.tag === 'open_rec' ? ityOpenRec(ns) : d.tag === 'table' ? ityTable(ns) : ityRow(ns);
+    }
+    case 'ref':
+      return ityRef(stripEscapingLocalValIndices(d.ty, maxAllowedLevel, disallowedSymIds, 'inv', seenMu));
+    case 'raw_array':
+      return ityRawArray(stripEscapingLocalValIndices(d.ty, maxAllowedLevel, disallowedSymIds, 'inv', seenMu));
+    case 'data':
+      return ityData(
+        d.adtId,
+        d.args.map((a) => ({
+          variance: a.variance,
+          ty: stripEscapingLocalValIndices(
+            a.ty,
+            maxAllowedLevel,
+            disallowedSymIds,
+            combineEscapePolarity(polarity, a.variance),
+            seenMu
+          ),
+        }))
+      );
+    case 'union':
+      return ityUnion(
+        stripEscapingLocalValIndices(d.left, maxAllowedLevel, disallowedSymIds, polarity, seenMu),
+        stripEscapingLocalValIndices(d.right, maxAllowedLevel, disallowedSymIds, polarity, seenMu)
+      );
+    default:
+      return d;
+  }
+}
+
+function collectSkolemPolarity(
+  t0: ITy,
+  pol: 1 | -1 | 0,
+  cov: Set<number>,
+  contra: Set<number>,
+  seenMu?: Set<number>
+): void {
+  const d = deref(t0);
+  switch (d.tag) {
+    case 'skolem':
+      if (pol === 1) cov.add(d.id);
+      else if (pol === -1) contra.add(d.id);
+      else {
+        cov.add(d.id);
+        contra.add(d.id);
+      }
+      return;
+    case 'sing_str': {
+      const k = derefKey(d.key);
+      if (k.tag === 'kskolem') {
+        cov.add(k.id);
+        contra.add(k.id);
+      }
+      return;
+    }
+    case 'arrow': {
+      const domPol: 1 | -1 | 0 = pol === 0 ? 0 : pol === 1 ? -1 : 1;
+      for (const p of d.params) collectSkolemPolarity(p, domPol, cov, contra, seenMu);
+      collectSkolemPolarity(d.ret, pol, cov, contra, seenMu);
+      return;
+    }
+    case 'meth': {
+      const domPol: 1 | -1 | 0 = pol === 0 ? 0 : pol === 1 ? -1 : 1;
+      collectSkolemPolarity(d.selfTy, domPol, cov, contra, seenMu);
+      collectSkolemPolarity(d.fnTy, pol, cov, contra, seenMu);
+      return;
+    }
+    case 'forall_skolem':
+    case 'forall_db':
+    case 'forall_key_skolem':
+    case 'forall_key_db':
+    case 'forall_row_skolem':
+    case 'forall_row_db':
+      collectSkolemPolarity(d.body, pol, cov, contra, seenMu);
+      return;
+    case 'mu_db':
+      collectSkolemPolarity(d.body, 0, cov, contra, seenMu);
+      return;
+    case 'imu_obj': {
+      const s = seenMu ?? new Set<number>();
+      if (s.has(d.paramId)) return;
+      s.add(d.paramId);
+      for (const f of d.fields) collectSkolemPolarity(f.ty, 0, cov, contra, s);
+      return;
+    }
+    case 'ref':
+    case 'raw_array':
+      collectSkolemPolarity(d.ty, 0, cov, contra, seenMu);
+      return;
+    case 'tuple':
+      for (const e of d.elems) collectSkolemPolarity(e, pol, cov, contra, seenMu);
+      return;
+    case 'record':
+      for (const f of d.fields) collectSkolemPolarity(f.ty, pol, cov, contra, seenMu);
+      return;
+    case 'open_rec': {
+      const s = normalizeISchema(d.schema);
+      for (const e of s.entries) collectSkolemPolarity(e.ty, 0, cov, contra, seenMu);
+      if (s.tail.tag === 'slush') collectSkolemPolarity(s.tail.ty, 0, cov, contra, seenMu);
+      else if (s.tail.tag === 'rskolem') {
+        cov.add(s.tail.id);
+        contra.add(s.tail.id);
+      }
+      return;
+    }
+    case 'table':
+    case 'row': {
+      const s = normalizeISchema(d.schema);
+      for (const e of s.entries) {
+        const k = derefKey(e.key);
+        if (k.tag === 'kskolem') {
+          cov.add(k.id);
+          contra.add(k.id);
+        }
+        collectSkolemPolarity(e.ty, pol, cov, contra, seenMu);
+      }
+      if (s.tail.tag === 'slush') collectSkolemPolarity(s.tail.ty, pol, cov, contra, seenMu);
+      else if (s.tail.tag === 'rskolem') {
+        cov.add(s.tail.id);
+        contra.add(s.tail.id);
+      }
+      return;
+    }
+    case 'data':
+    case 'refine':
+      for (const a of d.args) {
+        if (a.variance === 'bivar') continue;
+        const childPol: 1 | -1 | 0 =
+          pol === 0 || a.variance === 'inv'
+            ? 0
+            : a.variance === 'cov'
+            ? pol
+            : pol === 1
+            ? -1
+            : 1;
+        collectSkolemPolarity(a.ty, childPol, cov, contra, seenMu);
+      }
+      return;
+    case 'union':
+      collectSkolemPolarity(d.left, pol, cov, contra, seenMu);
+      collectSkolemPolarity(d.right, pol, cov, contra, seenMu);
+      return;
+    default:
+      return;
+  }
+}
+
+export function computeRefineVariances(
+  binders: readonly IPolyBinder[],
+  baseTy: ITy,
+  valParamTys: readonly ITy[]
+): Variance[] {
+  const cov = new Set<number>();
+  const contra = new Set<number>();
+  collectSkolemPolarity(baseTy, 1, cov, contra);
+  for (const vp of valParamTys) {
+    collectSkolemPolarity(vp, 0, cov, contra);
+  }
+  return binders.map((b): Variance => {
+    if (b.kind !== 'ty') return 'inv';
+    const inCov = cov.has(b.id);
+    const inContra = contra.has(b.id);
+    if (inCov && inContra) return 'inv';
+    if (inCov) return 'cov';
+    if (inContra) return 'contra';
+    return 'bivar';
+  });
+}
 
 export const ityUnion = (left: ITy, right: ITy): ITy => ({ tag: 'union', left, right });
 
@@ -589,6 +1488,13 @@ export function substSkolemsAll(maps: SkolemSubstMaps, t: ITy, seenMu?: Map<numb
         d.adtId,
         d.args.map((a) => ({ variance: a.variance, ty: substSkolemsAll(maps, a.ty, seenMu) }))
       );
+    case 'refine':
+      return ityRefine(
+        d.refineId,
+        d.args.map((a) => ({ variance: a.variance, ty: substSkolemsAll(maps, a.ty, seenMu) })),
+        d.valArgs,
+        substSkolemsAll(maps, d.unfolded, seenMu)
+      );
     case 'union':
       return ityUnion(substSkolemsAll(maps, d.left, seenMu), substSkolemsAll(maps, d.right, seenMu));
   }
@@ -734,6 +1640,13 @@ export function shiftITyAllDb(
         d.adtId,
         d.args.map((a) => ({ variance: a.variance, ty: shiftITyAllDb(dt, dk, dr, a.ty, ct, ck, cr, seenMu) }))
       );
+    case 'refine':
+      return ityRefine(
+        d.refineId,
+        d.args.map((a) => ({ variance: a.variance, ty: shiftITyAllDb(dt, dk, dr, a.ty, ct, ck, cr, seenMu) })),
+        d.valArgs,
+        shiftITyAllDb(dt, dk, dr, d.unfolded, ct, ck, cr, seenMu)
+      );
     case 'union':
       return ityUnion(
         shiftITyAllDb(dt, dk, dr, d.left, ct, ck, cr, seenMu),
@@ -867,6 +1780,13 @@ export function substITyDb0(
         d.adtId,
         d.args.map((a) => ({ variance: a.variance, ty: substITyDb0(replacement, a.ty, depth, dk, dr, seenMu) }))
       );
+    case 'refine':
+      return ityRefine(
+        d.refineId,
+        d.args.map((a) => ({ variance: a.variance, ty: substITyDb0(replacement, a.ty, depth, dk, dr, seenMu) })),
+        d.valArgs,
+        substITyDb0(replacement, d.unfolded, depth, dk, dr, seenMu)
+      );
     case 'union':
       return ityUnion(
         substITyDb0(replacement, d.left, depth, dk, dr, seenMu),
@@ -973,6 +1893,13 @@ export function substIKeyDb0(repl: IColKey, body: ITy, dk: number = 0, seenMu?: 
     }
     case 'data':
       return ityData(d.adtId, d.args.map((a) => ({ variance: a.variance, ty: substIKeyDb0(repl, a.ty, dk, seenMu) })));
+    case 'refine':
+      return ityRefine(
+        d.refineId,
+        d.args.map((a) => ({ variance: a.variance, ty: substIKeyDb0(repl, a.ty, dk, seenMu) })),
+        d.valArgs,
+        substIKeyDb0(repl, d.unfolded, dk, seenMu)
+      );
     case 'ref':
       return ityRef(substIKeyDb0(repl, d.ty, dk, seenMu));
     case 'raw_array':
@@ -1086,6 +2013,13 @@ export function substIRowDb0(
         d.adtId,
         d.args.map((a) => ({ variance: a.variance, ty: substIRowDb0(repl, a.ty, dt, dk, dr, seenMu) }))
       );
+    case 'refine':
+      return ityRefine(
+        d.refineId,
+        d.args.map((a) => ({ variance: a.variance, ty: substIRowDb0(repl, a.ty, dt, dk, dr, seenMu) })),
+        d.valArgs,
+        substIRowDb0(repl, d.unfolded, dt, dk, dr, seenMu)
+      );
     case 'ref':
       return ityRef(substIRowDb0(repl, d.ty, dt, dk, dr, seenMu));
     case 'raw_array':
@@ -1149,6 +2083,8 @@ export function hasActiveUVar(t: ITy, seenMu?: Set<number>): boolean {
       return hasActiveUVar(d.ty, seenMu);
     case 'data':
       return d.args.some((a) => hasActiveUVar(a.ty, seenMu));
+    case 'refine':
+      return d.args.some((a) => hasActiveUVar(a.ty, seenMu)) || hasActiveUVar(d.unfolded, seenMu);
     case 'union':
       return hasActiveUVar(d.left, seenMu) || hasActiveUVar(d.right, seenMu);
     default:
@@ -1257,6 +2193,14 @@ export function occursInAndAdjustLevel(uvarId: number, maxLevel: number, t: ITy,
       }
       return hit;
     }
+    case 'refine': {
+      let hit = false;
+      for (const a of d.args) {
+        if (occursInAndAdjustLevel(uvarId, maxLevel, a.ty, seenMu)) hit = true;
+      }
+      if (occursInAndAdjustLevel(uvarId, maxLevel, d.unfolded, seenMu)) hit = true;
+      return hit;
+    }
     case 'union': {
       const l = occursInAndAdjustLevel(uvarId, maxLevel, d.left, seenMu);
       const r = occursInAndAdjustLevel(uvarId, maxLevel, d.right, seenMu);
@@ -1358,6 +2302,10 @@ export function collectActiveVarsAll(t: ITy, buckets: ActiveVarBuckets, seenMu?:
     case 'data':
       for (const a of d.args) collectActiveVarsAll(a.ty, buckets, seenMu);
       return;
+    case 'refine':
+      for (const a of d.args) collectActiveVarsAll(a.ty, buckets, seenMu);
+      collectActiveVarsAll(d.unfolded, buckets, seenMu);
+      return;
     case 'union':
       collectActiveVarsAll(d.left, buckets, seenMu);
       collectActiveVarsAll(d.right, buckets, seenMu);
@@ -1447,6 +2395,7 @@ export function collectUVarVariance(
       return;
     }
     case 'data':
+    case 'refine':
       for (const a of d.args) {
         if (a.variance === 'bivar') continue;
         const childPol: 1 | -1 | 0 =
@@ -1473,6 +2422,7 @@ export interface IFixSig {
   readonly name?: string;
   readonly binders: readonly IPolyBinder[];
   readonly params: readonly ITy[];
+  readonly paramBinders?: readonly ParamBinderHint[];
   readonly ret: ITy;
 }
 
@@ -1484,6 +2434,7 @@ export interface IRecordFieldExpr {
 export interface ICasesBranch {
   readonly varIdx: number;
   readonly body: IExpr;
+  readonly fieldBinders?: readonly CasesFieldBinderHint[];
 }
 
 export type ITableHelperOp =
@@ -1508,7 +2459,7 @@ export type IExpr =
   | { readonly tag: 'ibvar'; readonly idx: number; readonly ty: ITy; readonly recSelfSig?: { binders: IPolyBinder[]; bodyTy: ITy }; readonly loc?: Loc }
   | { readonly tag: 'igvar'; readonly idx: number; readonly ty: ITy; readonly capturedArity: number; readonly loc?: Loc }
   | { readonly tag: 'ilit'; readonly lit: Lit; readonly ty: Ty; readonly loc?: Loc }
-  | { readonly tag: 'ilam'; readonly params: readonly ITy[]; readonly body: IExpr; readonly retTy: ITy; readonly loc?: Loc }
+  | { readonly tag: 'ilam'; readonly params: readonly ITy[]; readonly paramBinders?: readonly ParamBinderHint[]; readonly body: IExpr; readonly retTy: ITy; readonly loc?: Loc }
   | { readonly tag: 'imeth'; readonly selfTy: ITy; readonly fnBody: IExpr; readonly fnTy: ITy; readonly loc?: Loc }
   | { readonly tag: 'itylam'; readonly paramId: number; readonly body: IExpr; readonly loc?: Loc }
   | { readonly tag: 'ityapp'; readonly expr: IExpr; readonly argTy: ITy; readonly resTy: ITy; readonly loc?: Loc }
@@ -1558,7 +2509,7 @@ export type IExpr =
   | { readonly tag: 'iapp'; readonly fn: IExpr; readonly fnParamTys: readonly ITy[]; readonly fnRetTy: ITy; readonly args: readonly IExpr[]; readonly loc?: Loc }
   | { readonly tag: 'iprim'; readonly prim: PrimName; readonly paramTys: readonly Ty[]; readonly retTy: Ty; readonly args: readonly IExpr[]; readonly loc?: Loc }
   | { readonly tag: 'ieq_step'; readonly eqStepAdtId: number; readonly eqResAdtId: number; readonly eqModeAdtId: number; readonly args: readonly IExpr[]; readonly loc?: Loc }
-  | { readonly tag: 'ilet'; readonly ty: ITy; readonly val: IExpr; readonly body: IExpr; readonly loc?: Loc }
+  | { readonly tag: 'ilet'; readonly ty: ITy; readonly val: IExpr; readonly body: IExpr; readonly loc?: Loc; readonly binderMeta?: LetBinderHint; readonly castMeta?: CastSiteHintMeta }
   | { readonly tag: 'iif'; readonly cond: IExpr; readonly thenBranch: IExpr; readonly elseBranch: IExpr; readonly joinTy: ITy; readonly loc?: Loc }
   | { readonly tag: 'iseq'; readonly first: IExpr; readonly second: IExpr; readonly loc?: Loc }
   | { readonly tag: 'itry_catch'; readonly body: IExpr; readonly handler: IExpr; readonly resTy: ITy; readonly loc?: Loc }
@@ -1628,6 +2579,8 @@ export interface LocalEntry {
   readonly recSelfSig?: { binders: IPolyBinder[]; bodyTy: ITy };
   readonly ctorOrigin?: { readonly modName: string; readonly exportName: string };
   readonly refKind?: 'var' | 'forward';
+  symId?: number;
+  bindLevel?: number;
   shadowedInFrame: boolean;
 }
 
@@ -1680,7 +2633,8 @@ export type TypeParamBinding =
 
 export type TypeBinding =
   | { readonly kind: 'alias'; readonly binders: readonly IPolyBinder[]; readonly body: ITy }
-  | { readonly kind: 'adt'; readonly adtId: number };
+  | { readonly kind: 'adt'; readonly adtId: number }
+  | { readonly kind: 'refine'; readonly refineId: number };
 
 export interface ModuleExports {
   readonly values: Map<string, GlobalValRef>;
@@ -1701,7 +2655,7 @@ export interface PendingDef {
   readonly name: string;
   binders: readonly IPolyBinder[];
   kind:
-    | { readonly tag: 'fun'; readonly paramTys: readonly ITy[]; readonly retTy: ITy; body?: IExpr; bodyLoc?: Loc }
+    | { readonly tag: 'fun'; readonly paramTys: readonly ITy[]; readonly paramBinders?: readonly ParamBinderHint[]; readonly retTy: ITy; body?: IExpr; bodyLoc?: Loc }
     | { readonly tag: 'exact-ir'; readonly ty: Ty; readonly body: Expr };
   scheme: PolyScheme;
   closedTy?: Ty;
@@ -1750,6 +2704,8 @@ export interface SessionCachedModule {
   readonly unit: CoreModuleUnit;
   readonly exports: ModuleExports;
   readonly adtMetas: readonly AdtMeta[];
+  readonly baseRefines?: number;
+  readonly refineMetas?: readonly RefineMeta[];
   readonly slotSigs: readonly SessionSlotSig[];
   readonly maxSkolemId: number;
   readonly depKeys: readonly string[];
@@ -1885,6 +2841,8 @@ export interface InferOptions {
   readonly queryTailType?: boolean;
   readonly session?: StaticModuleSession | null;
   readonly replTurn?: ReplTurnOptions;
+  readonly verifiedVcs?: ReadonlySet<string> | readonly string[];
+  readonly vcSolver?: VcSolverFn;
   readonly onResolvedLocalPath?: (absPath: string) => void;
   readonly onResolvedRemoteUrl?: (url: string, contentHash: string) => void;
 }
@@ -1919,6 +2877,7 @@ export interface InferResultMeta {
     readonly name: string;
     readonly defText: string;
   }[];
+  readonly recordedAsCasts?: readonly RecordedAsCast[];
 }
 
 export interface ZonkStacks {

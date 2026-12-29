@@ -268,6 +268,9 @@ function isSignedNumberAsStmt(stmt: ParseNode): boolean {
   if (node.name !== 'stmt') return false; node = node.kids[0];
   if (node.name !== 'check-test') return false; node = node.kids[0];
   if (node.name !== 'binop-expr') return false; node = node.kids[0];
+  while (node.name === 'as-or-expr' || node.name === 'as-expr') {
+    node = node.kids[0];
+  }
   if (node.name !== 'expr') return false; node = node.kids[0];
   if (node.name !== 'prim-expr') return false; node = node.kids[0];
   if (node.name !== 'num-expr') return false; node = node.kids[0];

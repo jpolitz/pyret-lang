@@ -4,6 +4,14 @@ import {
   RuntimeFFI,
   t,
 } from './ffi';
+import {
+  ExtractedCoreVc,
+  ExtractedCoreVcsResult,
+  RecordedAsCast,
+  VcSolverContext,
+  VcSolverDecision,
+  VcSolverFn,
+} from './infer';
 import { initLeanWasm } from './lean-bridge';
 import {
   hermeticModuleLoader,
@@ -88,6 +96,8 @@ export type {
   CallTraceNode,
   CallTraceResult,
   CheckSummary,
+  ExtractedCoreVc,
+  ExtractedCoreVcsResult,
   HttpModuleLoaderOptions,
   JsModuleLoadRequest,
   JsModuleLoadResult,
@@ -97,6 +107,7 @@ export type {
   PyretFfiModuleSpec,
   PyretModuleLoader,
   QueryStaticTypeResult,
+  RecordedAsCast,
   RuntimeFFI,
   SectionInputChunk,
   StaticReparteeChunk,
@@ -107,6 +118,9 @@ export type {
   StaticReparteeStep,
   StaticReparteeTemplateRecoveryInfo,
   UnsafeJsModuleLoader,
+  VcSolverContext,
+  VcSolverDecision,
+  VcSolverFn,
   VmCallTraceOptions,
 };
 
@@ -189,6 +203,8 @@ export interface CreatePyretOptions extends PyretRuntimeHooks {
   readonly imageUrls?: RuntimeOptions['imageUrls'];
   readonly reactorEvents?: readonly any[];
   readonly wasmFactory?: () => Promise<any>;
+  readonly verifiedVcs?: ReadonlySet<string> | readonly string[];
+  readonly vcSolver?: VcSolverFn;
 }
 
 export interface PyretRunOptions extends PyretRuntimeHooks {
@@ -204,6 +220,8 @@ export interface PyretRunOptions extends PyretRuntimeHooks {
   readonly allowShadow?: boolean;
   readonly backend?: 'js' | 'vm';
   readonly trace?: boolean | VmCallTraceOptions;
+  readonly verifiedVcs?: ReadonlySet<string> | readonly string[];
+  readonly vcSolver?: VcSolverFn;
   readonly onTopOutput?: (val: unknown) => void | Promise<void>;
   readonly onDisplay?: (val: unknown) => void | Promise<void>;
   readonly onSpy?: (msg: string, items: any[]) => void | Promise<void>;
@@ -230,6 +248,7 @@ export interface PyretChunkOutcome {
   readonly isUserBreak?: boolean;
   readonly templateRecovery?: StaticReparteeTemplateRecoveryInfo;
   readonly callTrace?: CallTraceResult;
+  readonly recordedAsCasts?: readonly RecordedAsCast[];
   readonly rawEntry: StaticReparteeEntry;
 }
 
@@ -430,6 +449,7 @@ function entryToChunkOutcome(
       errorMessage: entry.message,
       isUserBreak: entry.isUserBreak,
       callTrace: entry.callTrace,
+      recordedAsCasts: entry.recordedAsCasts,
       rawEntry: entry,
     };
   }
@@ -468,6 +488,7 @@ function entryToChunkOutcome(
     stdout: entry.stdout,
     templateRecovery: entry.templateRecovery,
     callTrace: entry.callTrace,
+    recordedAsCasts: entry.recordedAsCasts,
     rawEntry: entry,
   };
 }
@@ -506,6 +527,8 @@ export async function createPyret(options?: CreatePyretOptions): Promise<PyretEv
       recoverWithTemplates: runOpts?.recoverWithTemplates ?? false,
       backend: runOpts?.backend ?? options?.backend ?? 'js',
       trace: runOpts?.trace,
+      verifiedVcs: runOpts?.verifiedVcs ?? options?.verifiedVcs,
+      vcSolver: runOpts?.vcSolver ?? options?.vcSolver,
       maxDepth: options?.maxDepth,
       initialGas: options?.initialGas,
       imageUrls: options?.imageUrls,

@@ -1,24 +1,31 @@
 import * as A from '../ast';
 import { Loc, dummyLoc } from '../srcloc';
-import { lookupBuiltinType } from './builtins';
+import { lookupBuiltin, lookupBuiltinType } from './builtins';
 import { StaticCompileError, StaticTypeError } from './errors';
 import {
   InferContext,
   addExactDef,
+  addValSlot,
+  checkRefineBaseDeeplyImmutable,
   freshRUVar,
   freshSkolemId,
   freshUVar,
   getLoadedTroveWithDep,
+  isUnshadowedBuiltin,
+  lookupLocal,
   makeAdtITy,
+  makeRefineITy,
 } from './infer-context';
-import { inferExpr } from './infer-expr';
+import { elaborateBuiltinValueInContext, inferExpr, tryResolveModuleExprChain } from './infer-expr';
 import { compileTroveModule } from './infer-modules';
 import {
   exprCallsListOnlyMethodOnId,
   exprHasLiteralRowLookupAndNoDynamic,
   exprUsesAsTableOnId,
   inferTypeParamKinds,
+  unwrapParens,
 } from './infer-prepass';
+import { inferGlobalRefExpr } from './infer-tables';
 import {
   AdtMeta,
   DestructOp,
@@ -32,25 +39,32 @@ import {
   ISchema,
   ISchemaEntry,
   ITy,
+  IValIndex,
   LocalEntry,
   ModuleExports,
   PendingDef,
+  RefineMeta,
+  RefineValParam,
   ScopeEnv,
   TypeBinding,
   TypeParamBinding,
   ZonkStacks,
+  abstractLocalSymsToArrowParams,
   checkValidIMethSelfTy,
+  computeRefineVariances,
   deref,
   derefKey,
   iklit,
   ityArrow,
   ityBool,
+  ityContainsRefine,
   ityData,
   ityMeth,
   ityOpenRec,
   ityRawArray,
   ityRecord,
   ityRef,
+  ityRefine,
   ityRow,
   itySingStr,
   ityStr,
@@ -61,7 +75,10 @@ import {
   mkRaiseFieldNotFoundIExpr,
   normalizeISchema,
   pushBindersToZonkStacks,
+  stripEscapingLocalValIndices,
+  substSkolemsAll,
   tyToITy,
+  unfoldRefineAll,
   wrapPolyBindersITy,
 } from './infer-types';
 import {
@@ -69,6 +86,7 @@ import {
   defaultDirectionalAndGeneralize,
   finalizeBindersAvoids,
   flushDeferredPolyDots,
+  formatITyForUser,
   instantiateScheme,
   requireKeyApart,
   unify,
@@ -103,7 +121,7 @@ import {
   tyUnion,
   tyVar,
 } from './ir';
-import { isARecordRow, isASingStr } from './parse';
+import { isARecordRow, isASingStr, isAValApp } from './parse';
 import {
   computeAdtVariances,
   formatSurfaceTy,
@@ -223,6 +241,645 @@ export function resolveTypeParamRef(tp: TypeParamBinding, loc: Loc): ITy {
   );
 }
 
+function resolveValArgToIndex(
+  st: InferContext,
+  valAst0: A.Expr,
+  ctx: readonly LocalEntry[],
+  scope: ScopeEnv,
+  level: number,
+  expectedTy: ITy
+): IValIndex {
+  const valAst = unwrapParens(valAst0);
+  if (A.isSId(valAst) && !A.isSUnderscore(valAst.id)) {
+    const nm = valAst.id.toname();
+    const locHit = lookupLocal(nm, ctx);
+    if (locHit !== undefined) {
+      if (locHit.refKind === 'var') {
+        throw new StaticCompileError(
+          'bad-type-annotation',
+          `Refinement value argument '${nm}' cannot be a mutable 'var' binding`,
+          valAst.l
+        );
+      }
+      if (locHit.refKind === 'forward') {
+        throw new StaticCompileError(
+          'bad-type-annotation',
+          `Refinement value argument '${nm}' cannot be a forward 'rec' binding`,
+          valAst.l
+        );
+      }
+      const entry = ctx[locHit.idx];
+      if (entry.symId === undefined) {
+        entry.symId = freshSkolemId(st);
+      }
+      const { ty: actualTy } = instantiateScheme(st, locHit.scheme, level, undefined, valAst.l);
+      constrainSub(st, actualTy, expectedTy, valAst.l);
+      return {
+        kind: 'local',
+        symId: entry.symId,
+        level: entry.bindLevel ?? level,
+        label: nm,
+      };
+    }
+    const gRef = scope.values.get(nm);
+    if (gRef !== undefined) {
+      if (gRef.kind === 'internal-prim') {
+        throw new StaticCompileError(
+          'bad-type-annotation',
+          `Internal primitive '${nm}' cannot be used as a refinement value argument`,
+          valAst.l
+        );
+      }
+      if (gRef.kind === 'topref' && gRef.mutable) {
+        throw new StaticCompileError(
+          'bad-type-annotation',
+          `Refinement value argument '${nm}' cannot be a mutable 'var' binding`,
+          valAst.l
+        );
+      }
+      const { ty: actualTy } = inferGlobalRefExpr(st, gRef, level, valAst.l);
+      constrainSub(st, actualTy, expectedTy, valAst.l);
+      return {
+        kind: 'global',
+        defIdx: gRef.defIdx,
+        derefTopRef: gRef.kind === 'topref',
+        label: nm,
+      };
+    }
+    const bEntry = lookupBuiltin(nm, st.contextName);
+    if (bEntry !== undefined) {
+      const elab = elaborateBuiltinValueInContext(st, bEntry, valAst.l);
+      constrainSub(st, elab.ty, expectedTy, valAst.l);
+      const slotIdx = addValSlot(st, `$refine_bval_${nm}_${st.pendingDefs.length}`, elab.ty, elab.iexpr, valAst.l);
+      return {
+        kind: 'global',
+        defIdx: slotIdx,
+        derefTopRef: false,
+        label: nm,
+      };
+    }
+    throw new StaticTypeError(`Unbound identifier '${nm}' in refinement type argument`, valAst.l);
+  }
+  if (A.isSDot(valAst)) {
+    const modChain = tryResolveModuleExprChain(valAst.obj, ctx, scope);
+    if (modChain !== undefined) {
+      const gRef = modChain.mod.values.get(valAst.field);
+      if (!gRef) {
+        throw new StaticTypeError(
+          `Module '${modChain.modName}' does not provide value '${valAst.field}'`,
+          valAst.l
+        );
+      }
+      if (gRef.kind === 'internal-prim') {
+        throw new StaticCompileError(
+          'bad-type-annotation',
+          `Internal primitive '${valAst.field}' cannot be used as a refinement value argument`,
+          valAst.l
+        );
+      }
+      if (gRef.kind === 'topref' && gRef.mutable) {
+        throw new StaticCompileError(
+          'bad-type-annotation',
+          `Refinement value argument '${modChain.modName}.${valAst.field}' cannot be a mutable 'var' binding`,
+          valAst.l
+        );
+      }
+      const { ty: actualTy } = inferGlobalRefExpr(st, gRef, level, valAst.l);
+      constrainSub(st, actualTy, expectedTy, valAst.l);
+      return {
+        kind: 'global',
+        defIdx: gRef.defIdx,
+        derefTopRef: gRef.kind === 'topref',
+        label: `${modChain.modName}.${valAst.field}`,
+      };
+    }
+  }
+  throw new StaticCompileError(
+    'bad-type-annotation',
+    'Refinement value argument must be an immutable variable or module-qualified identifier',
+    valAst.l
+  );
+}
+
+function instantiateRefineType(
+  st: InferContext,
+  refineId: number,
+  explicitTyArgs: readonly ITy[] | undefined,
+  explicitValAsts: readonly A.Expr[] | undefined,
+  allowWildcards: boolean,
+  scope: ScopeEnv,
+  level: number,
+  ctxForPred: readonly LocalEntry[],
+  loc: Loc
+): ITy {
+  const rm = st.refines[refineId];
+  if (rm.valParams.length > 0 && explicitValAsts === undefined) {
+    throw new StaticCompileError(
+      'bad-type-annotation',
+      `Refinement type '${rm.name}' expects ${rm.valParams.length} value argument(s), e.g. ${rm.name}(${rm.valParams.map((p) => p.name).join(', ')})`,
+      loc
+    );
+  }
+  if (rm.valParams.length === 0 && explicitValAsts !== undefined) {
+    throw new StaticCompileError(
+      'bad-type-annotation',
+      `Type '${rm.name}' does not take value arguments`,
+      loc
+    );
+  }
+  if (explicitValAsts !== undefined && explicitValAsts.length !== rm.valParams.length) {
+    throw new StaticCompileError(
+      'bad-type-annotation',
+      `Refinement type '${rm.name}' expects ${rm.valParams.length} value argument(s), got ${explicitValAsts.length}`,
+      loc
+    );
+  }
+  let argTys: readonly ITy[];
+  if (explicitTyArgs !== undefined) {
+    if (explicitTyArgs.length !== rm.binders.length) {
+      throw new StaticCompileError(
+        'bad-type-annotation',
+        `Type '${rm.name}' expects ${rm.binders.length} type argument(s), got ${explicitTyArgs.length}`,
+        loc
+      );
+    }
+    argTys = explicitTyArgs;
+  } else if (rm.binders.length === 0) {
+    argTys = [];
+  } else if (rm.valParams.length > 0 || allowWildcards) {
+    argTys = rm.binders.map(() => freshUVar(st, level));
+  } else {
+    throw new StaticCompileError(
+      'bad-type-annotation',
+      `Type '${rm.name}' expects ${rm.binders.length} type argument(s)`,
+      loc
+    );
+  }
+
+  const tyMap = new Map<number, ITy>();
+  for (let i = 0; i < rm.binders.length; i++) {
+    if (rm.binders[i].kind === 'ty') {
+      tyMap.set(rm.binders[i].id, argTys[i]);
+    }
+  }
+  const substMaps = { ty: tyMap, key: new Map(), row: new Map() };
+  const valArgs: IValIndex[] = [];
+  if (explicitValAsts !== undefined) {
+    for (let j = 0; j < explicitValAsts.length; j++) {
+      const expVpTy = tyMap.size > 0 ? substSkolemsAll(substMaps, rm.valParams[j].ty) : rm.valParams[j].ty;
+      valArgs.push(resolveValArgToIndex(st, explicitValAsts[j], ctxForPred, scope, level, expVpTy));
+    }
+  }
+  if (!allowWildcards && explicitTyArgs === undefined && argTys.some((a) => deref(a).tag === 'uvar')) {
+    throw new StaticCompileError(
+      'bad-type-annotation',
+      `Type '${rm.name}' expects ${rm.binders.length} explicit type argument(s) in this position`,
+      loc
+    );
+  }
+  return makeRefineITy(st, refineId, argTys, valArgs);
+}
+
+function serializeCanonITyKey(
+  t0: ITy,
+  skolemPos: ReadonlyMap<number, number>,
+  uvarPos: ReadonlyMap<number, number>,
+  seenMu = new Set<number>()
+): string {
+  const d = deref(t0);
+  switch (d.tag) {
+    case 'num':
+    case 'str':
+    case 'bool':
+    case 'nothing':
+    case 'top':
+    case 'bot':
+      return d.tag;
+    case 'sing_str': {
+      const k = derefKey(d.key);
+      return k.tag === 'klit' ? `s:${JSON.stringify(k.name)}` : `ks:${k.tag}`;
+    }
+    case 'skolem': {
+      const p = skolemPos.get(d.id);
+      return p !== undefined ? `$P${p}` : `sk:${d.id}`;
+    }
+    case 'uvar': {
+      const p = uvarPos.get(d.id);
+      return p !== undefined ? `$P${p}` : `uv:${d.id}`;
+    }
+    case 'dbvar':
+      return `db:${d.idx}`;
+    case 'arrow':
+      return `(${d.params.map((p) => serializeCanonITyKey(p, skolemPos, uvarPos, seenMu)).join(',')}->${serializeCanonITyKey(d.ret, skolemPos, uvarPos, seenMu)})`;
+    case 'meth':
+      return `meth(${serializeCanonITyKey(d.selfTy, skolemPos, uvarPos, seenMu)},${serializeCanonITyKey(d.fnTy, skolemPos, uvarPos, seenMu)})`;
+    case 'forall_skolem':
+    case 'forall_db':
+    case 'forall_key_skolem':
+    case 'forall_key_db':
+    case 'forall_row_skolem':
+    case 'forall_row_db':
+    case 'mu_db':
+      return `${d.tag}(${serializeCanonITyKey(d.body, skolemPos, uvarPos, seenMu)})`;
+    case 'imu_obj':
+      if (seenMu.has(d.paramId)) return `mu_ref:${d.paramId}`;
+      seenMu.add(d.paramId);
+      return `imu(${d.fields.map((f) => `${f.name}:${serializeCanonITyKey(f.ty, skolemPos, uvarPos, seenMu)}`).join(',')})`;
+    case 'tuple':
+      return `tup(${d.elems.map((e) => serializeCanonITyKey(e, skolemPos, uvarPos, seenMu)).join(';')})`;
+    case 'record':
+      return `rec(${d.fields.map((f) => `${f.name}:${serializeCanonITyKey(f.ty, skolemPos, uvarPos, seenMu)}`).join(',')})`;
+    case 'open_rec':
+    case 'table':
+    case 'row': {
+      const s = normalizeISchema(d.schema);
+      const ents = s.entries
+        .map((e) => {
+          const k = derefKey(e.key);
+          const ks = k.tag === 'klit' ? k.name : `${k.tag}`;
+          return `${ks}:${serializeCanonITyKey(e.ty, skolemPos, uvarPos, seenMu)}`;
+        })
+        .sort()
+        .join(',');
+      const tl =
+        s.tail.tag === 'closed'
+          ? 'closed'
+          : s.tail.tag === 'slush'
+            ? `slush:${serializeCanonITyKey(s.tail.ty, skolemPos, uvarPos, seenMu)}`
+            : s.tail.tag;
+      return `${d.tag}[${s.ordered ? 'ord' : 'unord'}](${ents}|${tl})`;
+    }
+    case 'ref':
+    case 'raw_array':
+      return `${d.tag}(${serializeCanonITyKey(d.ty, skolemPos, uvarPos, seenMu)})`;
+    case 'data':
+      return `adt:${d.adtId}<${d.args.map((a) => serializeCanonITyKey(a.ty, skolemPos, uvarPos, seenMu)).join(',')}>`;
+    case 'refine': {
+      const vaKey = d.valArgs
+        .map((va) =>
+          va.kind === 'global'
+            ? `g:${va.defIdx}:${va.derefTopRef ? 1 : 0}`
+            : va.kind === 'local'
+              ? `l:${va.symId}`
+              : `p:${va.arrowDepth}:${va.paramIdx}`
+        )
+        .join(',');
+      return `rf:${d.refineId}<${d.args.map((a) => serializeCanonITyKey(a.ty, skolemPos, uvarPos, seenMu)).join(',')}>(${vaKey})`;
+    }
+    case 'union':
+      return `union(${serializeCanonITyKey(d.left, skolemPos, uvarPos, seenMu)},${serializeCanonITyKey(d.right, skolemPos, uvarPos, seenMu)})`;
+  }
+}
+
+function internInlinePredAnn(
+  st: InferContext,
+  base: ITy,
+  predExp: A.Expr,
+  scope: ScopeEnv,
+  level: number,
+  ctxForPred: readonly LocalEntry[],
+  loc: Loc
+): ITy {
+  const { ty: predTy } = inferExpr(st, predExp, ctxForPred, scope, level, ityArrow([base], ityBool));
+  constrainSub(st, predTy, ityArrow([base], ityBool), loc);
+
+  const inScopeTyIds = new Set<number>();
+  for (const tp of scope.typeParams.values()) {
+    if (tp.kind === 'ty') inScopeTyIds.add(tp.id);
+  }
+
+  const skolemPos = new Map<number, number>();
+  const uvarPos = new Map<number, number>();
+  const extractedArgs: ITy[] = [];
+  const extractedNames: string[] = [];
+
+  const collectFreePoly = (t0: ITy, seenMu = new Set<number>()): void => {
+    const d = deref(t0);
+    switch (d.tag) {
+      case 'skolem':
+        if (inScopeTyIds.has(d.id) && !skolemPos.has(d.id)) {
+          skolemPos.set(d.id, extractedArgs.length);
+          extractedArgs.push(d);
+          extractedNames.push(d.name);
+        }
+        return;
+      case 'uvar':
+        if (d.generalizedParamId === undefined && !uvarPos.has(d.id)) {
+          uvarPos.set(d.id, extractedArgs.length);
+          extractedArgs.push(d);
+          extractedNames.push(`T${extractedArgs.length}`);
+        }
+        return;
+      case 'arrow':
+        for (const p of d.params) collectFreePoly(p, seenMu);
+        collectFreePoly(d.ret, seenMu);
+        return;
+      case 'meth':
+        collectFreePoly(d.selfTy, seenMu);
+        collectFreePoly(d.fnTy, seenMu);
+        return;
+      case 'forall_skolem':
+      case 'forall_db':
+      case 'forall_key_skolem':
+      case 'forall_key_db':
+      case 'forall_row_skolem':
+      case 'forall_row_db':
+      case 'mu_db':
+        collectFreePoly(d.body, seenMu);
+        return;
+      case 'imu_obj':
+        if (seenMu.has(d.paramId)) return;
+        seenMu.add(d.paramId);
+        for (const f of d.fields) collectFreePoly(f.ty, seenMu);
+        return;
+      case 'tuple':
+        for (const e of d.elems) collectFreePoly(e, seenMu);
+        return;
+      case 'record':
+        for (const f of d.fields) collectFreePoly(f.ty, seenMu);
+        return;
+      case 'open_rec':
+      case 'table':
+      case 'row': {
+        const s = normalizeISchema(d.schema);
+        for (const e of s.entries) collectFreePoly(e.ty, seenMu);
+        if (s.tail.tag === 'slush') collectFreePoly(s.tail.ty, seenMu);
+        return;
+      }
+      case 'ref':
+      case 'raw_array':
+        collectFreePoly(d.ty, seenMu);
+        return;
+      case 'data':
+      case 'refine':
+        for (const a of d.args) collectFreePoly(a.ty, seenMu);
+        return;
+      case 'union':
+        collectFreePoly(d.left, seenMu);
+        collectFreePoly(d.right, seenMu);
+        return;
+      default:
+        return;
+    }
+  };
+  collectFreePoly(base);
+
+  const replaceWithCanonSkolems = (
+    t0: ITy,
+    canonSkolems: readonly ITy[],
+    seenMu = new Map<number, Extract<ITy, { tag: 'imu_obj' }>>()
+  ): ITy => {
+    const d = deref(t0);
+    switch (d.tag) {
+      case 'skolem': {
+        const p = skolemPos.get(d.id);
+        return p !== undefined ? canonSkolems[p] : d;
+      }
+      case 'uvar': {
+        const p = uvarPos.get(d.id);
+        return p !== undefined ? canonSkolems[p] : d;
+      }
+      case 'arrow':
+        return ityArrow(
+          d.params.map((p) => replaceWithCanonSkolems(p, canonSkolems, seenMu)),
+          replaceWithCanonSkolems(d.ret, canonSkolems, seenMu)
+        );
+      case 'meth':
+        return ityMeth(
+          replaceWithCanonSkolems(d.selfTy, canonSkolems, seenMu),
+          replaceWithCanonSkolems(d.fnTy, canonSkolems, seenMu)
+        );
+      case 'tuple':
+        return ityTuple(d.elems.map((e) => replaceWithCanonSkolems(e, canonSkolems, seenMu)));
+      case 'record':
+        return ityRecord(
+          d.fields.map((f) => ({ name: f.name, ty: replaceWithCanonSkolems(f.ty, canonSkolems, seenMu) }))
+        );
+      case 'open_rec':
+      case 'table':
+      case 'row': {
+        const s = normalizeISchema(d.schema);
+        const entries = s.entries.map((e) => ({
+          key: e.key,
+          ty: replaceWithCanonSkolems(e.ty, canonSkolems, seenMu),
+        }));
+        const tail: IRowTail =
+          s.tail.tag === 'slush'
+            ? { tag: 'slush', ty: replaceWithCanonSkolems(s.tail.ty, canonSkolems, seenMu) }
+            : s.tail;
+        const ns: ISchema = { entries, tail, ordered: s.ordered };
+        return d.tag === 'open_rec' ? ityOpenRec(ns) : d.tag === 'table' ? ityTable(ns) : ityRow(ns);
+      }
+      case 'ref':
+        return ityRef(replaceWithCanonSkolems(d.ty, canonSkolems, seenMu));
+      case 'raw_array':
+        return ityRawArray(replaceWithCanonSkolems(d.ty, canonSkolems, seenMu));
+      case 'data':
+        return ityData(
+          d.adtId,
+          d.args.map((a) => ({ variance: a.variance, ty: replaceWithCanonSkolems(a.ty, canonSkolems, seenMu) }))
+        );
+      case 'refine':
+        return ityRefine(
+          d.refineId,
+          d.args.map((a) => ({ variance: a.variance, ty: replaceWithCanonSkolems(a.ty, canonSkolems, seenMu) })),
+          d.valArgs,
+          replaceWithCanonSkolems(d.unfolded, canonSkolems, seenMu)
+        );
+      case 'union':
+        return ityUnion(
+          replaceWithCanonSkolems(d.left, canonSkolems, seenMu),
+          replaceWithCanonSkolems(d.right, canonSkolems, seenMu)
+        );
+      default:
+        return d;
+    }
+  };
+
+  checkRefineBaseDeeplyImmutable(st, base, inScopeTyIds, loc);
+
+  const uExp = unwrapParens(predExp);
+  let predKey: string;
+  let predLabel: string;
+  let localValArg: IValIndex | undefined = undefined;
+  let globalPredRef: GlobalValRef | undefined = undefined;
+  let builtinPredName: string | undefined = undefined;
+
+  if (A.isSId(uExp) && !A.isSUnderscore(uExp.id)) {
+    const nm = uExp.id.toname();
+    predLabel = nm;
+    const locHit = lookupLocal(nm, ctxForPred);
+    if (locHit !== undefined) {
+      if (locHit.refKind !== undefined) {
+        throw new StaticCompileError(
+          'bad-type-annotation',
+          `Refinement predicate '${nm}' cannot be a mutable 'var' or forward 'rec' binding`,
+          predExp.l
+        );
+      }
+      const entry = ctxForPred[locHit.idx];
+      if (entry.symId === undefined) {
+        entry.symId = freshSkolemId(st);
+      }
+      predKey = 'local-fn';
+      localValArg = {
+        kind: 'local',
+        symId: entry.symId,
+        level: entry.bindLevel ?? level,
+        label: nm,
+      };
+    } else {
+      const gRef = scope.values.get(nm);
+      if (gRef !== undefined) {
+        if (gRef.kind === 'internal-prim') {
+          throw new StaticCompileError(
+            'bad-type-annotation',
+            `Internal primitive '${nm}' cannot be used in %(...)`,
+            predExp.l
+          );
+        }
+        if (gRef.kind === 'topref' && gRef.mutable) {
+          throw new StaticCompileError(
+            'bad-type-annotation',
+            `Refinement predicate '${nm}' cannot be a mutable 'var' binding`,
+            predExp.l
+          );
+        }
+        predKey = `gdef:${gRef.defIdx}:${gRef.kind === 'topref' ? 1 : 0}`;
+        globalPredRef = gRef;
+      } else {
+        const bHit = isUnshadowedBuiltin(st, nm, ctxForPred, scope);
+        if (bHit === undefined) {
+          throw new StaticCompileError('bad-type-annotation', `Unbound predicate '${nm}'`, predExp.l);
+        }
+        predKey = `builtin:${nm}`;
+        builtinPredName = nm;
+      }
+    }
+  } else if (A.isSDot(uExp)) {
+    const modChain = tryResolveModuleExprChain(uExp.obj, ctxForPred, scope);
+    const gRef = modChain?.mod.values.get(uExp.field);
+    if (!modChain || !gRef) {
+      throw new StaticCompileError(
+        'bad-type-annotation',
+        'Inline %(...) predicate must be an immutable function or module-qualified identifier',
+        predExp.l
+      );
+    }
+    if (gRef.kind === 'internal-prim' || (gRef.kind === 'topref' && gRef.mutable)) {
+      throw new StaticCompileError(
+        'bad-type-annotation',
+        `Refinement predicate '${modChain.modName}.${uExp.field}' must be an immutable function`,
+        predExp.l
+      );
+    }
+    predLabel = `${modChain.modName}.${uExp.field}`;
+    predKey = `gdef:${gRef.defIdx}:${gRef.kind === 'topref' ? 1 : 0}`;
+    globalPredRef = gRef;
+  } else {
+    throw new StaticCompileError(
+      'bad-type-annotation',
+      'Inline %(...) predicate must be an immutable function identifier',
+      predExp.l
+    );
+  }
+
+  const baseKey = serializeCanonITyKey(base, skolemPos, uvarPos);
+  const inlineKey = `${baseKey}|%(${predKey})`;
+  const existingRid = st.inlinePredRefineMap.get(inlineKey);
+  if (existingRid !== undefined) {
+    return makeRefineITy(st, existingRid, extractedArgs, localValArg ? [localValArg] : []);
+  }
+
+  const canonParamIds = extractedArgs.map(() => freshSkolemId(st));
+  const canonBinders: IPolyBinder[] = canonParamIds.map((id, i) => ({
+    kind: 'ty' as const,
+    id,
+    name: extractedNames[i],
+  }));
+  const canonSkolems: ITy[] = canonParamIds.map((id, i) => ({
+    tag: 'skolem' as const,
+    id,
+    name: extractedNames[i],
+  }));
+  const canonBaseTy = extractedArgs.length > 0 ? replaceWithCanonSkolems(base, canonSkolems) : base;
+  const valParams: RefineValParam[] = localValArg
+    ? [{ name: predLabel, ty: ityArrow([canonBaseTy], ityBool) }]
+    : [];
+  const variances = computeRefineVariances(
+    canonBinders,
+    canonBaseTy,
+    valParams.map((vp) => vp.ty)
+  );
+
+  const predFnParamTys: ITy[] = localValArg ? [valParams[0].ty, canonBaseTy] : [canonBaseTy];
+  const predArrowTy = ityArrow(predFnParamTys, ityBool);
+  let predBodyIr: IExpr;
+  if (localValArg !== undefined) {
+    const fnParamTy = valParams[0].ty;
+    predBodyIr = {
+      tag: 'iapp',
+      fn: { tag: 'ibvar', idx: 0, ty: fnParamTy, loc },
+      fnParamTys: [canonBaseTy],
+      fnRetTy: ityBool,
+      args: [{ tag: 'ibvar', idx: 1, ty: canonBaseTy, loc }],
+      loc,
+    };
+  } else if (globalPredRef !== undefined) {
+    const { iexpr: gIr, ty: gTy } = inferGlobalRefExpr(st, globalPredRef, level + 1, loc);
+    const expectedPredFnTy = ityArrow([canonBaseTy], ityBool);
+    constrainSub(st, gTy, expectedPredFnTy, loc);
+    predBodyIr = {
+      tag: 'iapp',
+      fn: { tag: 'iascribe', expr: gIr, targetTy: expectedPredFnTy, loc },
+      fnParamTys: [canonBaseTy],
+      fnRetTy: ityBool,
+      args: [{ tag: 'ibvar', idx: 0, ty: canonBaseTy, loc }],
+      loc,
+    };
+  } else {
+    const bEntry = lookupBuiltin(builtinPredName!, st.contextName)!;
+    const elab = elaborateBuiltinValueInContext(st, bEntry, loc);
+    const expectedPredFnTy = ityArrow([canonBaseTy], ityBool);
+    constrainSub(st, elab.ty, expectedPredFnTy, loc);
+    predBodyIr = {
+      tag: 'iapp',
+      fn: { tag: 'iascribe', expr: elab.iexpr, targetTy: expectedPredFnTy, loc },
+      fnParamTys: [canonBaseTy],
+      fnRetTy: ityBool,
+      args: [{ tag: 'ibvar', idx: 0, ty: canonBaseTy, loc }],
+      loc,
+    };
+  }
+
+  const predDefIdx = st.pendingDefs.length;
+  st.pendingDefs.push({
+    slotKind: 'def',
+    name: `$inline_pred_${predDefIdx}`,
+    binders: canonBinders,
+    kind: { tag: 'fun', paramTys: predFnParamTys, retTy: ityBool, body: predBodyIr, bodyLoc: loc },
+    scheme: { binders: canonBinders, bodyTy: predArrowTy },
+    loc,
+  });
+
+  const refineId = st.refines.length;
+  const rMeta: RefineMeta = {
+    refineId,
+    name: predLabel,
+    isInlinePred: true,
+    inlinePredKey: inlineKey,
+    binders: canonBinders,
+    variances,
+    valParams,
+    baseTy: canonBaseTy,
+    hasPredicate: true,
+    predDefIdx,
+  };
+  st.refines.push(rMeta);
+  st.inlinePredRefineMap.set(inlineKey, refineId);
+  return makeRefineITy(st, refineId, extractedArgs, localValArg ? [localValArg] : []);
+}
+
 export function instantiateTypeAlias(st: InferContext, 
   tb: Extract<TypeBinding, { kind: 'alias' }>,
   explicitArgs: readonly ITy[] | undefined,
@@ -300,6 +957,19 @@ export function resolveAnn(st: InferContext,
       if (tb.kind === 'alias') {
         return instantiateTypeAlias(st, tb, undefined, allowBareAdtWildcards, level, ann.l);
       }
+      if (tb.kind === 'refine') {
+        return instantiateRefineType(
+          st,
+          tb.refineId,
+          undefined,
+          undefined,
+          allowBareAdtWildcards,
+          scope,
+          level,
+          ctxForPred,
+          ann.l
+        );
+      }
       const meta = st.adts[tb.adtId];
       if (meta.paramIds.length > 0) {
         if (allowBareAdtWildcards) {
@@ -341,6 +1011,19 @@ export function resolveAnn(st: InferContext,
     }
     if (tb.kind === 'alias') {
       return instantiateTypeAlias(st, tb, undefined, allowBareAdtWildcards, level, ann.l);
+    }
+    if (tb.kind === 'refine') {
+      return instantiateRefineType(
+        st,
+        tb.refineId,
+        undefined,
+        undefined,
+        allowBareAdtWildcards,
+        scope,
+        level,
+        ctxForPred,
+        ann.l
+      );
     }
     const meta = st.adts[tb.adtId];
     if (meta.paramIds.length > 0) {
@@ -422,6 +1105,19 @@ export function resolveAnn(st: InferContext,
       if (target.kind === 'alias') {
         return instantiateTypeAlias(st, target, resolvedArgs, false, level, ann.l);
       }
+      if (target.kind === 'refine') {
+        return instantiateRefineType(
+          st,
+          target.refineId,
+          resolvedArgs,
+          undefined,
+          allowBareAdtWildcards,
+          scope,
+          level,
+          ctxForPred,
+          ann.l
+        );
+      }
       const meta = st.adts[target.adtId];
       if (ann.args.length !== meta.paramIds.length) {
         throw new StaticCompileError(
@@ -491,11 +1187,38 @@ export function resolveAnn(st: InferContext,
     }
     return ityRecord(fields);
   }
+  if (isAValApp(uAnn)) {
+    let baseTypeAnn = uAnn.ann;
+    let explicitTyArgs: readonly ITy[] | undefined = undefined;
+    if (A.isAApp(baseTypeAnn)) {
+      explicitTyArgs = baseTypeAnn.args.map((a) =>
+        resolveAnn(st, a, scope, level, ctxForPred, false, allowBareAdtWildcards)
+      );
+      baseTypeAnn = baseTypeAnn.ann;
+    }
+    const target = resolveTypeTarget(baseTypeAnn, scope);
+    if (!target || typeof target !== 'object' || target.kind !== 'refine') {
+      throw new StaticCompileError(
+        'bad-type-annotation',
+        'Value arguments (...) in type annotations require a value-parameterized refine type',
+        uAnn.l
+      );
+    }
+    return instantiateRefineType(
+      st,
+      target.refineId,
+      explicitTyArgs,
+      uAnn.valArgs,
+      allowBareAdtWildcards,
+      scope,
+      level,
+      ctxForPred,
+      uAnn.l
+    );
+  }
   if (A.isAPred(ann)) {
     const base = resolveAnn(st, ann.ann, scope, level, ctxForPred, allowBlank, allowBareAdtWildcards, wildcardTopTableRow);
-    const { ty: predTy } = inferExpr(st, ann.exp, ctxForPred, scope, level, ityArrow([base], ityBool));
-    constrainSub(st, predTy, ityArrow([base], ityBool), ann.l);
-    return base;
+    return internInlinePredAnn(st, base, ann.exp, scope, level, ctxForPred, ann.l);
   }
   if (A.isAChecked(ann)) {
     return resolveAnn(st, ann.residual, scope, level, ctxForPred, allowBlank, allowBareAdtWildcards, wildcardTopTableRow);
@@ -563,9 +1286,10 @@ export function resolvePatternType(st: InferContext,
     }
     return annTy;
   }
+  const expUnf = expected !== undefined ? unfoldRefineAll(expected) : undefined;
   const expElems =
-    expected !== undefined && deref(expected).tag === 'tuple' && (deref(expected) as Extract<ITy, { tag: 'tuple' }>).elems.length === b.fields.length
-      ? (deref(expected) as Extract<ITy, { tag: 'tuple' }>).elems
+    expUnf !== undefined && expUnf.tag === 'tuple' && expUnf.elems.length === b.fields.length
+      ? expUnf.elems
       : undefined;
   const elemTys = b.fields.map((fb, idx) =>
     resolvePatternType(st, fb, scope, level, ctx, expElems ? expElems[idx] : undefined, wildcardBareTableRow)
@@ -625,7 +1349,7 @@ export function planDestructuringFromSlot(
       });
     }
   }
-  const dTup = deref(sourceTy);
+  const dTup = unfoldRefineAll(sourceTy);
   const elemTys =
     dTup.tag === 'tuple' && dTup.elems.length === b.fields.length
       ? dTup.elems
@@ -700,7 +1424,14 @@ export function applyDestructOps(
   const { iexpr: bodyIr, ty: bodyTy } = inferInner(curCtx);
   let acc = bodyIr;
   for (let i = ops.length - 1; i >= 0; i--) {
-    acc = { tag: 'ilet', ty: ops[i].slotTy, val: valIrs[i], body: acc, loc: ops[i].loc };
+    acc = {
+      tag: 'ilet',
+      ty: ops[i].slotTy,
+      val: valIrs[i],
+      body: acc,
+      loc: ops[i].loc,
+      binderMeta: { name: ops[i].slotName, isPolyOrRef: ops[i].slotScheme.binders.length > 0 },
+    };
   }
   return { iexpr: acc, ty: bodyTy };
 }
@@ -763,6 +1494,8 @@ export function buildCallableParams(st: InferContext,
       baseParamEntries.push({
         name: nm,
         scheme: { binders: [], bodyTy: pTy },
+        symId: nm !== null ? freshSkolemId(st) : undefined,
+        bindLevel: level,
         shadowedInFrame: false,
       });
     } else {
@@ -782,6 +1515,103 @@ export function buildCallableParams(st: InferContext,
     }
   }
   return { paramTys, baseParamEntries, destructOps };
+}
+
+export function buildCallableArrowITy(
+  baseParamEntries: readonly LocalEntry[],
+  paramTys: readonly ITy[],
+  retTy: ITy,
+  outerCtx?: readonly LocalEntry[]
+): ITy {
+  const paramSymToIdx = new Map<number, number>();
+  for (let i = 0; i < baseParamEntries.length; i++) {
+    const e = baseParamEntries[i];
+    if (e.symId !== undefined && e.refKind === undefined) {
+      paramSymToIdx.set(e.symId, i);
+    }
+  }
+  let out: ITy =
+    paramSymToIdx.size > 0
+      ? ityArrow(
+          paramTys.map((p) => abstractLocalSymsToArrowParams(p, paramSymToIdx, 0)),
+          abstractLocalSymsToArrowParams(retTy, paramSymToIdx, 0)
+        )
+      : ityArrow(paramTys, retTy);
+  if (outerCtx !== undefined && ityContainsRefine(out)) {
+    const outerSymSet = new Set<number>();
+    for (const oe of outerCtx) {
+      if (oe.symId !== undefined) outerSymSet.add(oe.symId);
+    }
+    const disallowed = new Set<number>();
+    const collectLocalSyms = (t0: ITy, seenMu = new Set<number>()): void => {
+      const d = deref(t0);
+      switch (d.tag) {
+        case 'refine':
+          for (const va of d.valArgs) {
+            if (va.kind === 'local' && !outerSymSet.has(va.symId)) {
+              disallowed.add(va.symId);
+            }
+          }
+          for (const a of d.args) collectLocalSyms(a.ty, seenMu);
+          collectLocalSyms(d.unfolded, seenMu);
+          return;
+        case 'arrow':
+          for (const p of d.params) collectLocalSyms(p, seenMu);
+          collectLocalSyms(d.ret, seenMu);
+          return;
+        case 'meth':
+          collectLocalSyms(d.selfTy, seenMu);
+          collectLocalSyms(d.fnTy, seenMu);
+          return;
+        case 'forall_skolem':
+        case 'forall_db':
+        case 'forall_key_skolem':
+        case 'forall_key_db':
+        case 'forall_row_skolem':
+        case 'forall_row_db':
+        case 'mu_db':
+          collectLocalSyms(d.body, seenMu);
+          return;
+        case 'imu_obj':
+          if (seenMu.has(d.paramId)) return;
+          seenMu.add(d.paramId);
+          for (const f of d.fields) collectLocalSyms(f.ty, seenMu);
+          return;
+        case 'tuple':
+          for (const e of d.elems) collectLocalSyms(e, seenMu);
+          return;
+        case 'record':
+          for (const f of d.fields) collectLocalSyms(f.ty, seenMu);
+          return;
+        case 'open_rec':
+        case 'table':
+        case 'row': {
+          const s = normalizeISchema(d.schema);
+          for (const e of s.entries) collectLocalSyms(e.ty, seenMu);
+          if (s.tail.tag === 'slush') collectLocalSyms(s.tail.ty, seenMu);
+          return;
+        }
+        case 'ref':
+        case 'raw_array':
+          collectLocalSyms(d.ty, seenMu);
+          return;
+        case 'data':
+          for (const a of d.args) collectLocalSyms(a.ty, seenMu);
+          return;
+        case 'union':
+          collectLocalSyms(d.left, seenMu);
+          collectLocalSyms(d.right, seenMu);
+          return;
+        default:
+          return;
+      }
+    };
+    collectLocalSyms(out);
+    if (disallowed.size > 0) {
+      out = stripEscapingLocalValIndices(out, Infinity, disallowed, 'cov');
+    }
+  }
+  return out;
 }
 
 export function ityMentionsBinderIds(
@@ -884,6 +1714,12 @@ export function ityMentionsBinderIds(
         if (h !== undefined) return h;
       }
       return undefined;
+    case 'refine':
+      for (const a of d.args) {
+        const h = ityMentionsBinderIds(a.ty, tyIds, keyIds, rowIds, seenMu);
+        if (h !== undefined) return h;
+      }
+      return ityMentionsBinderIds(d.unfolded, tyIds, keyIds, rowIds, seenMu);
     case 'union':
       return (
         ityMentionsBinderIds(d.left, tyIds, keyIds, rowIds, seenMu) ??
@@ -980,6 +1816,12 @@ export function ityMentionsDisallowedSkolem(t: ITy, allowedTyIds: ReadonlySet<nu
         if (h !== undefined) return h;
       }
       return undefined;
+    case 'refine':
+      for (const a of d.args) {
+        const h = ityMentionsDisallowedSkolem(a.ty, allowedTyIds, seenMu);
+        if (h !== undefined) return h;
+      }
+      return ityMentionsDisallowedSkolem(d.unfolded, allowedTyIds, seenMu);
     case 'union':
       return (
         ityMentionsDisallowedSkolem(d.left, allowedTyIds, seenMu) ??
@@ -997,7 +1839,8 @@ export function buildMethodExprAndTy(
   bodyIr: IExpr,
   retTy: ITy,
   loc: Loc,
-  selfLoc: Loc
+  selfLoc: Loc,
+  paramBinders?: readonly { readonly name: string | null; readonly symId?: number }[]
 ): { methIr: IExpr; methTy: ITy } {
   if (!checkValidIMethSelfTy(selfTy)) {
     throw new StaticTypeError("Invalid method 'self' type", selfLoc);
@@ -1021,7 +1864,18 @@ export function buildMethodExprAndTy(
     }
   }
   const fnTy = wrapPolyBindersITy(binders, ityArrow(paramTys, retTy));
-  const fnBody = wrapIPolyLams(binders, { tag: 'ilam', params: paramTys, body: bodyIr, retTy, loc }, loc);
+  const fnBody = wrapIPolyLams(
+    binders,
+    {
+      tag: 'ilam',
+      params: paramTys,
+      ...(paramBinders ? { paramBinders } : {}),
+      body: bodyIr,
+      retTy,
+      loc,
+    },
+    loc
+  );
   return {
     methIr: { tag: 'imeth', selfTy, fnBody, fnTy, loc },
     methTy: ityMeth(selfTy, fnTy),
@@ -1346,6 +2200,13 @@ export function elaborateSDataGroup(st: InferContext,
         return ityRawArray(refreshGroupVariancesInITy(d.ty));
       case 'union':
         return ityUnion(refreshGroupVariancesInITy(d.left), refreshGroupVariancesInITy(d.right));
+      case 'refine':
+        return ityRefine(
+          d.refineId,
+          d.args.map((a) => ({ variance: a.variance, ty: refreshGroupVariancesInITy(a.ty) })),
+          d.valArgs,
+          refreshGroupVariancesInITy(d.unfolded)
+        );
       default:
         return d;
     }
@@ -1597,7 +2458,14 @@ export function elaborateSDataGroup(st: InferContext,
         slotKind: 'def',
         name: `${stmt.name}.${mName}`,
         binders: allBinders,
-        kind: { tag: 'fun', paramTys: fullParamTys, retTy },
+        kind: {
+          tag: 'fun',
+          paramTys: fullParamTys,
+          paramBinders: rep.args.map((b) => ({
+            name: A.isSBind(b) && !A.isSUnderscore(b.id) ? b.id.toname() : null,
+          })),
+          retTy,
+        },
         scheme: { binders: allBinders, bodyTy: arrowITy },
         loc: rep.l,
       });
@@ -1970,6 +2838,19 @@ export function describeTypeBinding(st: InferContext, label: string, tb: TypeBin
     const zTy = wrapPolyBinders(cBinders, zonkTy(tb.body, innerStacks));
     const fmtStr = formatSurfaceTy(zTy, st.adts, { multiline: true, maxWidth: 72 });
     return `type ${label} = ${fmtStr}`;
+  }
+  if (tb.kind === 'refine') {
+    const rm = st.refines[tb.refineId];
+    if (!rm) return `refine ${label}`;
+    const tpPart =
+      rm.binders.length > 0
+        ? `<${rm.binders.map((b, idx) => b.name ?? `T${idx + 1}`).join(', ')}>`
+        : '';
+    const vpPart =
+      rm.valParams.length > 0
+        ? `(${rm.valParams.map((vp) => `${vp.name} :: ${formatITyForUser(st, vp.ty)}`).join(', ')})`
+        : '';
+    return `refine ${rm.name}${tpPart}${vpPart} from ${formatITyForUser(st, rm.baseTy)}`;
   }
   const meta = st.adts[tb.adtId];
   if (!meta) return `type ${label}`;

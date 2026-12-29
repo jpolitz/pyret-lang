@@ -12,17 +12,20 @@ import {
 import { StaticCompileError, StaticTypeError } from './errors';
 import {
   applyDestructOps,
+  buildCallableArrowITy,
   buildCallableParams,
   buildMethodExprAndTy,
   planDestructuringFromSlot,
   resolveAnn,
   resolvePatternType,
+  resolveTypeTarget,
   withPolyTypeParams,
 } from './infer-ann';
 import { inferBlock } from './infer-block';
 import { formatCheckLocFull, inferCheckBlockExpr, inferCheckTestExpr } from './infer-check';
 import {
   InferContext,
+  currentDiagContextSuffix,
   freshKUVar,
   freshRUVar,
   freshSkolemId,
@@ -68,6 +71,7 @@ import {
 } from './infer-tables';
 import {
   DestructOp,
+  GlobalValRef,
   ICasesBranch,
   IColKey,
   IExpr,
@@ -79,9 +83,11 @@ import {
   ISchema,
   ISchemaEntry,
   ITy,
+  IValIndex,
   LocalEntry,
   ModuleExports,
   ScopeEnv,
+  collectReferencedParamIndicesAtDepth0,
   deref,
   derefKey,
   hasActiveUVar,
@@ -91,6 +97,8 @@ import {
   ityArrow,
   ityBool,
   ityBot,
+  ityContainsParamValIndex,
+  ityContainsRefine,
   ityMeth,
   ityNothing,
   ityNum,
@@ -106,15 +114,20 @@ import {
   ityTop,
   ityTuple,
   mkExactNumVal,
+  mkStrConcat,
   mkStrLitAsStr,
   normalizeISchema,
+  sameValIndex,
   shiftIExprBvars,
+  stripEscapingLocalValIndices,
+  substArrowParamsInITy,
   substIKeyDb0,
   substIRowDb0,
   substITyDb0,
   substSkolemsAll,
   substSkolemsITy,
   tyToITy,
+  unfoldRefineAll,
   wrapPolyBindersITy,
 } from './infer-types';
 import {
@@ -154,6 +167,7 @@ import {
   tyStr,
   tyTop,
 } from './ir';
+import { isAValApp, isSAs } from './parse';
 import { isSubtype } from './types';
 import { floatToBits } from './wire';
 
@@ -259,7 +273,7 @@ export function inferDotAccess(st: InferContext,
 
   const { iexpr: rawObjIr, ty: rawObjTy } = inferExpr(st, objAst, ctx, scope, level);
   const { ir: objIr, ty: objTy } = unwrapMuExpr(rawObjIr, rawObjTy, loc);
-  let dObj = deref(objTy);
+  let dObj = unfoldRefineAll(objTy);
 
   if (dObj.tag === 'uvar' && dObj.generalizedParamId === undefined) {
     if (
@@ -838,7 +852,230 @@ export function inferCallArgsWithDeferredLams(st: InferContext,
   return out;
 }
 
-export function finishAppOnInferredFn(st: InferContext, 
+function tryExtractImmutableValIndex(
+  st: InferContext,
+  argAst0: A.Expr,
+  ctx: readonly LocalEntry[],
+  scope: ScopeEnv,
+  level: number
+): IValIndex | undefined {
+  const u = unwrapParens(argAst0);
+  if (A.isSId(u) && !A.isSUnderscore(u.id)) {
+    const nm = u.id.toname();
+    const locHit = lookupLocal(nm, ctx);
+    if (locHit !== undefined) {
+      if (locHit.refKind !== undefined) return undefined;
+      const entry = ctx[locHit.idx];
+      if (entry.symId === undefined) {
+        entry.symId = freshSkolemId(st);
+      }
+      return {
+        kind: 'local',
+        symId: entry.symId,
+        level: entry.bindLevel ?? level,
+        label: nm,
+      };
+    }
+    const gRef = scope.values.get(nm);
+    if (
+      gRef !== undefined &&
+      gRef.kind !== 'internal-prim' &&
+      !(gRef.kind === 'topref' && gRef.mutable)
+    ) {
+      return {
+        kind: 'global',
+        defIdx: gRef.defIdx,
+        derefTopRef: gRef.kind === 'topref',
+        label: nm,
+      };
+    }
+    return undefined;
+  }
+  if (A.isSDot(u)) {
+    const modChain = tryResolveModuleExprChain(u.obj, ctx, scope);
+    if (modChain !== undefined) {
+      const gRef = modChain.mod.values.get(u.field);
+      if (
+        gRef !== undefined &&
+        gRef.kind !== 'internal-prim' &&
+        !(gRef.kind === 'topref' && gRef.mutable)
+      ) {
+        return {
+          kind: 'global',
+          defIdx: gRef.defIdx,
+          derefTopRef: gRef.kind === 'topref',
+          label: `${modChain.modName}.${u.field}`,
+        };
+      }
+    }
+  }
+  return undefined;
+}
+
+function inferDependentTelescopeCall(
+  st: InferContext,
+  loc: Loc,
+  fnIr: IExpr,
+  dFn: Extract<ITy, { tag: 'arrow' }>,
+  args: readonly A.Expr[],
+  ctx: readonly LocalEntry[],
+  scope: ScopeEnv,
+  level: number,
+  calleeName?: string
+): { iexpr: IExpr; ty: ITy } {
+  const n = args.length;
+  const referencedByLaterParam = new Set<number>();
+  for (let j = 1; j < n; j++) {
+    const s = new Set<number>();
+    collectReferencedParamIndicesAtDepth0(dFn.params[j], s, 0);
+    for (const idx of s) {
+      if (idx >= 0 && idx < j) referencedByLaterParam.add(idx);
+    }
+  }
+  let lastNeededAnfArg = -1;
+  for (let i = 0; i < n; i++) {
+    if (
+      referencedByLaterParam.has(i) &&
+      tryExtractImmutableValIndex(st, args[i], ctx, scope, level) === undefined
+    ) {
+      lastNeededAnfArg = i;
+    }
+  }
+
+  let curCtx: LocalEntry[] = [...ctx];
+  const letBindings: { ty: ITy; valIr: IExpr; loc: Loc; symId?: number }[] = [];
+  let fnLetIdx = -1;
+  if (lastNeededAnfArg >= 0 && !isPolySafeIExpr(fnIr)) {
+    fnLetIdx = letBindings.length;
+    letBindings.push({ ty: dFn, valIr: fnIr, loc });
+    curCtx = [{ name: null, scheme: { binders: [], bodyTy: dFn }, shadowedInFrame: false }, ...curCtx];
+  }
+
+  const actuals: (IValIndex | null)[] = new Array(n).fill(null);
+  const tempSymIds = new Set<number>();
+  const instParamTys: ITy[] = new Array(n);
+  const argLetIdx: number[] = new Array(n).fill(-1);
+  const nonAnfArgIrs: (IExpr | undefined)[] = new Array(n);
+  const letCountAtArg: number[] = new Array(n).fill(0);
+
+  for (let i = 0; i < n; i++) {
+    const pTy = i === 0 ? dFn.params[0] : substArrowParamsInITy(dFn.params[i], actuals, 0);
+    instParamTys[i] = pTy;
+    const pDeref = deref(pTy);
+    const pIsForall =
+      pDeref.tag === 'forall_skolem' ||
+      pDeref.tag === 'forall_db' ||
+      pDeref.tag === 'forall_key_skolem' ||
+      pDeref.tag === 'forall_key_db' ||
+      pDeref.tag === 'forall_row_skolem' ||
+      pDeref.tag === 'forall_row_db';
+    let { iexpr: aIr, ty: aTy } = inferExpr(st, args[i], curCtx, scope, level, pTy);
+    if (!pIsForall) {
+      const inst = instantiateFieldForallIfNeeded(st, aIr, aTy, '<arg>', undefined, level, args[i].l);
+      aIr = inst.ir;
+      aTy = inst.ty;
+    }
+    const argCtxLabel = calleeName
+      ? `in argument ${i + 1} of '${calleeName}'`
+      : `in argument ${i + 1}`;
+    withDiagContext(st, argCtxLabel, () => {
+      constrainSub(st, aTy, pTy, args[i].l);
+    });
+
+    const immIdx = tryExtractImmutableValIndex(st, args[i], curCtx, scope, level);
+    if (immIdx !== undefined) {
+      actuals[i] = immIdx;
+      if (i <= lastNeededAnfArg && !isPolySafeIExpr(aIr)) {
+        argLetIdx[i] = letBindings.length;
+        letBindings.push({ ty: pTy, valIr: aIr, loc: args[i].l });
+        curCtx = [
+          {
+            name: null,
+            scheme: { binders: [], bodyTy: pTy },
+            shadowedInFrame: false,
+          },
+          ...curCtx,
+        ];
+      } else {
+        letCountAtArg[i] = letBindings.length;
+        nonAnfArgIrs[i] = aIr;
+      }
+    } else if (i <= lastNeededAnfArg) {
+      const tSym = freshSkolemId(st);
+      tempSymIds.add(tSym);
+      argLetIdx[i] = letBindings.length;
+      letBindings.push({ ty: pTy, valIr: aIr, loc: args[i].l, symId: tSym });
+      curCtx = [
+        {
+          name: null,
+          scheme: { binders: [], bodyTy: pTy },
+          symId: tSym,
+          bindLevel: level,
+          shadowedInFrame: false,
+        },
+        ...curCtx,
+      ];
+      actuals[i] = { kind: 'local', symId: tSym, level, label: `<arg${i + 1}>` };
+    } else {
+      const tSym = freshSkolemId(st);
+      tempSymIds.add(tSym);
+      actuals[i] = { kind: 'local', symId: tSym, level, label: `<arg${i + 1}>` };
+      letCountAtArg[i] = letBindings.length;
+      nonAnfArgIrs[i] = aIr;
+    }
+  }
+
+  const totalLets = letBindings.length;
+  const finalFnIr: IExpr =
+    fnLetIdx >= 0
+      ? { tag: 'ibvar', idx: totalLets - 1 - fnLetIdx, ty: dFn, loc }
+      : totalLets > 0
+        ? shiftIExprBvars(st, fnIr, totalLets, 0)
+        : fnIr;
+
+  const finalArgIrs: IExpr[] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    if (argLetIdx[i] >= 0) {
+      finalArgIrs[i] = {
+        tag: 'ibvar',
+        idx: totalLets - 1 - argLetIdx[i],
+        ty: instParamTys[i],
+        loc: args[i].l,
+      };
+    } else {
+      const shiftBy = totalLets - letCountAtArg[i];
+      finalArgIrs[i] = shiftBy > 0 ? shiftIExprBvars(st, nonAnfArgIrs[i]!, shiftBy, 0) : nonAnfArgIrs[i]!;
+    }
+  }
+
+  let callRetTy = substArrowParamsInITy(dFn.ret, actuals, 0);
+  if (tempSymIds.size > 0) {
+    callRetTy = stripEscapingLocalValIndices(callRetTy, Infinity, tempSymIds, 'cov');
+  }
+
+  let outIr: IExpr = {
+    tag: 'iapp',
+    fn: finalFnIr,
+    fnParamTys: instParamTys,
+    fnRetTy: callRetTy,
+    args: finalArgIrs,
+    loc,
+  };
+  for (let k = totalLets - 1; k >= 0; k--) {
+    outIr = {
+      tag: 'ilet',
+      ty: letBindings[k].ty,
+      val: letBindings[k].valIr,
+      body: outIr,
+      loc: letBindings[k].loc,
+      binderMeta: { name: null, symId: letBindings[k].symId },
+    };
+  }
+  return { iexpr: outIr, ty: callRetTy };
+}
+
+export function finishAppOnInferredFn(
+  st: InferContext,
   loc: Loc,
   fnIr0: IExpr,
   fnTy0: ITy,
@@ -883,7 +1120,7 @@ export function finishAppOnInferredFn(st: InferContext,
       break;
     }
   }
-  const dFn = deref(fnTy);
+  const dFn = unfoldRefineAll(fnTy);
   if (dFn.tag === 'arrow') {
     if (dFn.params.length !== args.length) {
       const fnLabel = calleeName ? `Function '${calleeName}'` : 'Function';
@@ -893,6 +1130,9 @@ export function finishAppOnInferredFn(st: InferContext,
         loc
       );
     }
+    if (dFn.params.some((p) => ityContainsParamValIndex(p, 0)) || ityContainsParamValIndex(dFn.ret, 0)) {
+      return inferDependentTelescopeCall(st, loc, fnIr, dFn, args, ctx, scope, level, calleeName);
+    }
     const argIrs = inferCallArgsWithDeferredLams(st, 
       args,
       dFn.params,
@@ -901,7 +1141,23 @@ export function finishAppOnInferredFn(st: InferContext,
       level,
       () => {
         if (expectedTy !== undefined && hasActiveUVar(dFn.ret)) {
-          constrainSub(st, dFn.ret, expectedTy, loc);
+          const dExp = deref(expectedTy);
+          if (dExp.tag === 'refine') {
+            const dRet = deref(dFn.ret);
+            if (dRet.tag === 'refine') {
+              let curExp: ITy = dExp;
+              while (curExp.tag === 'refine' && curExp.refineId !== dRet.refineId) {
+                curExp = deref(curExp.unfolded);
+              }
+              if (curExp.tag === 'refine') {
+                constrainSub(st, dFn.ret, curExp, loc);
+              }
+            } else if (dRet.tag !== 'uvar') {
+              constrainSub(st, dFn.ret, unfoldRefineAll(dExp), loc);
+            }
+          } else {
+            constrainSub(st, dFn.ret, expectedTy, loc);
+          }
         }
       },
       calleeName
@@ -1250,7 +1506,364 @@ export function buildUsingRowLambda(st: InferContext,
   };
 }
 
-export function inferExpr(st: InferContext, 
+function findRefineAncestor(
+  t0: ITy,
+  targetRefineId: number
+): Extract<ITy, { tag: 'refine' }> | undefined {
+  let cur = deref(t0);
+  while (cur.tag === 'refine') {
+    if (cur.refineId === targetRefineId) return cur;
+    cur = deref(cur.unfolded);
+  }
+  return undefined;
+}
+
+function buildPredicateFailureRaiseIExpr(
+  st: InferContext,
+  valBvar: IExpr,
+  displayName: string,
+  level: number,
+  loc: Loc
+): IExpr {
+  const errMod =
+    st.compiledTroveModules.get('error') ??
+    (!st.compilingTroveSet.has('error') && !st.compilingTroveSet.has('srcloc')
+      ? compileTroveModule(st, 'error', loc)
+      : undefined);
+  const slMod =
+    st.compiledTroveModules.get('srcloc') ??
+    (!st.compilingTroveSet.has('srcloc') ? compileTroveModule(st, 'srcloc', loc) : undefined);
+  const predFailRef = errMod?.values.get('predicate-failure');
+  const raiseRtRef = errMod?.values.get('raise-runtime-error');
+  const slRef = slMod?.values.get('srcloc');
+  if (predFailRef && raiseRtRef && slRef) {
+    const mkNum = (n: number): IExpr => ({
+      tag: 'ilit',
+      lit: { tag: 'num', val: { tag: 'exact', num: BigInt(Math.max(0, Math.floor(n))), den: 1n } },
+      ty: tyNum,
+      loc,
+    });
+    const { iexpr: slFn, ty: slFnTy } = inferGlobalRefExpr(st, slRef, level, loc);
+    const dSl = deref(slFnTy) as Extract<ITy, { tag: 'arrow' }>;
+    const la = loc as any;
+    const slVal: IExpr = {
+      tag: 'iapp',
+      fn: slFn,
+      fnParamTys: dSl.params,
+      fnRetTy: dSl.ret,
+      args: [
+        mkStrLitAsStr(typeof la.source === 'string' ? la.source : '', loc),
+        mkNum(typeof la.startLine === 'number' ? la.startLine : 1),
+        mkNum(typeof la.startColumn === 'number' ? la.startColumn : 0),
+        mkNum(typeof la.startChar === 'number' ? la.startChar : 0),
+        mkNum(typeof la.endLine === 'number' ? la.endLine : 1),
+        mkNum(typeof la.endColumn === 'number' ? la.endColumn : 0),
+        mkNum(typeof la.endChar === 'number' ? la.endChar : 0),
+      ],
+      loc,
+    };
+    const { iexpr: pfFn, ty: pfFnTy } = inferGlobalRefExpr(st, predFailRef, level, loc);
+    const dPf = deref(pfFnTy) as Extract<ITy, { tag: 'arrow' }>;
+    const exnVal: IExpr = {
+      tag: 'iapp',
+      fn: pfFn,
+      fnParamTys: dPf.params,
+      fnRetTy: dPf.ret,
+      args: [
+        { tag: 'iascribe', expr: slVal, targetTy: ityTop, loc },
+        { tag: 'iascribe', expr: valBvar, targetTy: ityTop, loc },
+        mkStrLitAsStr(displayName, loc),
+      ],
+      loc,
+    };
+    const { iexpr: raiseRtFn, ty: raiseRtFnTy } = inferGlobalRefExpr(st, raiseRtRef, level, loc);
+    const dRaiseRt = deref(raiseRtFnTy) as Extract<ITy, { tag: 'arrow' }>;
+    return {
+      tag: 'iapp',
+      fn: raiseRtFn,
+      fnParamTys: dRaiseRt.params,
+      fnRetTy: dRaiseRt.ret,
+      args: [exnVal],
+      loc,
+    };
+  }
+  return {
+    tag: 'iraise',
+    expr: mkStrConcat(
+      [
+        mkStrLitAsStr(`Predicate failure for ${displayName}: `, loc),
+        {
+          tag: 'iprim',
+          prim: 'to-repr',
+          paramTys: [tyTop],
+          retTy: tyStr,
+          args: [{ tag: 'iascribe', expr: valBvar, targetTy: ityTop, loc }],
+          loc,
+        },
+      ],
+      loc
+    ),
+    loc,
+  };
+}
+
+function buildRefineCheckIExpr(
+  st: InferContext,
+  rTy: Extract<ITy, { tag: 'refine' }>,
+  actualTy: ITy,
+  valIr: IExpr,
+  ctx: readonly LocalEntry[],
+  level: number,
+  loc: Loc,
+  castRecordMeta?: { readonly castRecordIdx: number; readonly stepCountForCast: number }
+): IExpr {
+  const rm = st.refines[rTy.refineId];
+  if (!rm || !rm.hasPredicate || rm.predDefIdx < 0) {
+    return valIr;
+  }
+  const predSlot = st.pendingDefs[rm.predDefIdx];
+  const predRef: GlobalValRef = { kind: 'def', defIdx: rm.predDefIdx, scheme: predSlot.scheme };
+  const explicitTyArgs = rTy.args.map((a) => a.ty);
+  const { iexpr: predFnIr, ty: predFnTy } = inferGlobalRefExpr(
+    st,
+    predRef,
+    level,
+    loc,
+    explicitTyArgs.length > 0 ? explicitTyArgs : undefined
+  );
+  const dPredArrow = deref(predFnTy) as Extract<ITy, { tag: 'arrow' }>;
+  const valArgIrsUnderLet: IExpr[] = [];
+
+  for (let j = 0; j < rTy.valArgs.length; j++) {
+    const va = rTy.valArgs[j];
+    const expectedVpTy = dPredArrow.params[j];
+    if (va.kind === 'local') {
+      let foundIdx = -1;
+      for (let ci = 0; ci < ctx.length; ci++) {
+        if (ctx[ci].symId === va.symId) {
+          foundIdx = ci;
+          break;
+        }
+      }
+      if (foundIdx < 0) {
+        throw new StaticTypeError(
+          `Cannot synthesize runtime check for '${formatITyForUser(st, rTy)}' because value parameter '${va.label}' is not in scope here`,
+          loc
+        );
+      }
+      const entry = ctx[foundIdx];
+      const fullTy = wrapPolyBindersITy(entry.scheme.binders, entry.scheme.bodyTy);
+      const baseBvar: IExpr = {
+        tag: 'ibvar',
+        idx: foundIdx + 1,
+        ty: fullTy,
+        recSelfSig: entry.recSelfSig,
+        loc,
+      };
+      const { ty: instTy, polyArgs } = instantiateScheme(st, entry.scheme, level, undefined, loc);
+      const instIr = applyIPolyApps(baseBvar, polyArgs, instTy, loc);
+      constrainSub(st, instTy, expectedVpTy, loc);
+      valArgIrsUnderLet.push({ tag: 'iascribe', expr: instIr, targetTy: expectedVpTy, loc });
+    } else if (va.kind === 'global') {
+      const slot = st.pendingDefs[va.defIdx];
+      if (va.derefTopRef) {
+        const dSlot = deref(slot.scheme.bodyTy);
+        const elemTy = dSlot.tag === 'ref' ? dSlot.ty : expectedVpTy;
+        const derefIr: IExpr = {
+          tag: 'ideref',
+          ref: { tag: 'igvar', idx: va.defIdx, ty: ityRef(elemTy), capturedArity: 0, loc },
+          elemTy,
+          loc,
+        };
+        constrainSub(st, elemTy, expectedVpTy, loc);
+        valArgIrsUnderLet.push({ tag: 'iascribe', expr: derefIr, targetTy: expectedVpTy, loc });
+      } else {
+        const gRef: GlobalValRef = { kind: 'def', defIdx: va.defIdx, scheme: slot.scheme };
+        const { iexpr: gIr, ty: gTy } = inferGlobalRefExpr(st, gRef, level, loc);
+        constrainSub(st, gTy, expectedVpTy, loc);
+        valArgIrsUnderLet.push({ tag: 'iascribe', expr: gIr, targetTy: expectedVpTy, loc });
+      }
+    } else {
+      throw new StaticTypeError(
+        `Uninstantiated dependent parameter '${va.label}' in refinement check`,
+        loc
+      );
+    }
+  }
+
+  const baseITy = rTy.unfolded;
+  const valAscribed: IExpr = { tag: 'iascribe', expr: valIr, targetTy: baseITy, loc };
+  const bvarV: IExpr = { tag: 'ibvar', idx: 0, ty: baseITy, loc };
+  const condIr: IExpr = {
+    tag: 'iapp',
+    fn: predFnIr,
+    fnParamTys: dPredArrow.params,
+    fnRetTy: ityBool,
+    args: [...valArgIrsUnderLet, bvarV],
+    loc,
+  };
+  const displayName = formatITyForUser(st, rTy);
+  const failIr = buildPredicateFailureRaiseIExpr(st, bvarV, displayName, level, loc);
+  const ifIr: IExpr = {
+    tag: 'iif',
+    cond: condIr,
+    thenBranch: bvarV,
+    elseBranch: failIr,
+    joinTy: baseITy,
+    loc,
+  };
+  if (castRecordMeta !== undefined) {
+    st.hasCandidateRefineCasts = true;
+    return {
+      tag: 'ilet',
+      ty: baseITy,
+      val: valAscribed,
+      body: ifIr,
+      loc,
+      castMeta: {
+        siteId: st.nextRefineCastSiteId++,
+        castRecordIdx: castRecordMeta.castRecordIdx,
+        stepCountForCast: castRecordMeta.stepCountForCast,
+        actualTy,
+      },
+    };
+  }
+  return {
+    tag: 'ilet',
+    ty: baseITy,
+    val: valAscribed,
+    body: ifIr,
+    loc,
+  };
+}
+
+function collectRefineChainTopDown(
+  targetTy: Extract<ITy, { tag: 'refine' }>
+): { chain: Extract<ITy, { tag: 'refine' }>[]; rootBase: ITy } {
+  const chain: Extract<ITy, { tag: 'refine' }>[] = [];
+  let cur: ITy = targetTy;
+  while (cur.tag === 'refine') {
+    chain.push(cur);
+    cur = deref(cur.unfolded);
+  }
+  return { chain, rootBase: cur };
+}
+
+function maybeCoerceToExpectedRefine(
+  st: InferContext,
+  res: { iexpr: IExpr; ty: ITy },
+  expectedTy: ITy,
+  ctx: readonly LocalEntry[],
+  level: number,
+  loc: Loc
+): { iexpr: IExpr; ty: ITy } {
+  const targetTy = deref(expectedTy);
+  if (targetTy.tag !== 'refine') return res;
+
+  let curIr = res.iexpr;
+  let actualTy = deref(res.ty);
+
+  if (actualTy.tag === 'bot') {
+    return res;
+  }
+  if (actualTy.tag === 'uvar' && actualTy.generalizedParamId === undefined) {
+    unify(st, actualTy, targetTy, loc);
+    return { iexpr: curIr, ty: targetTy };
+  }
+  if (
+    actualTy.tag === 'forall_skolem' ||
+    actualTy.tag === 'forall_db' ||
+    actualTy.tag === 'forall_key_skolem' ||
+    actualTy.tag === 'forall_key_db' ||
+    actualTy.tag === 'forall_row_skolem' ||
+    actualTy.tag === 'forall_row_db'
+  ) {
+    const inst = instantiateFieldForallIfNeeded(st, curIr, actualTy, '<expr>', undefined, level, loc);
+    curIr = inst.ir;
+    actualTy = deref(inst.ty);
+  }
+
+  if (findRefineAncestor(actualTy, targetTy.refineId) !== undefined) {
+    constrainSub(st, actualTy, targetTy, loc);
+    return { iexpr: curIr, ty: targetTy };
+  }
+
+  const { chain, rootBase } = collectRefineChainTopDown(targetTy);
+  let stepsBottomUp: Extract<ITy, { tag: 'refine' }>[];
+  let startBaseTy: ITy;
+
+  if (actualTy.tag === 'refine') {
+    let matchIdx = -1;
+    for (let i = 1; i < chain.length; i++) {
+      if (chain[i].refineId === actualTy.refineId) {
+        matchIdx = i;
+        break;
+      }
+    }
+    if (matchIdx < 0) {
+      constrainSub(st, actualTy, targetTy, loc);
+      return res;
+    }
+    constrainSub(st, actualTy, chain[matchIdx], loc);
+    startBaseTy = chain[matchIdx];
+    stepsBottomUp = chain.slice(0, matchIdx).reverse();
+  } else {
+    startBaseTy = rootBase;
+    stepsBottomUp = chain.slice().reverse();
+  }
+
+  for (const stepR of stepsBottomUp) {
+    const rm = st.refines[stepR.refineId];
+    if (!rm.hasPredicate) {
+      throw new StaticTypeError(
+        `Type mismatch${currentDiagContextSuffix(st)}: expected ${formatITyForUser(st, targetTy)}, got ${formatITyForUser(st, actualTy)} (use explicit '... as ${rm.name}' to construct '${rm.name}')`,
+        loc
+      );
+    }
+  }
+
+  constrainSub(st, actualTy, startBaseTy, loc);
+
+  let prevTy: ITy = actualTy;
+  for (const stepR of stepsBottomUp) {
+    const castRecordIdx = st.recordedAsCasts.length;
+    st.recordedAsCasts.push({
+      loc,
+      kind: 'inferred',
+      refineName: formatITyForUser(st, stepR),
+      fromTypeText: formatITyForUser(st, prevTy),
+      toTypeText: formatITyForUser(st, stepR),
+    });
+    curIr = buildRefineCheckIExpr(st, stepR, prevTy, curIr, ctx, level, loc, {
+      castRecordIdx,
+      stepCountForCast: 1,
+    });
+    prevTy = stepR;
+  }
+  return { iexpr: curIr, ty: targetTy };
+}
+
+function isTransparentControlFlowExpr(expr: A.Expr): boolean {
+  return (
+    A.isSParen(expr) ||
+    A.isSHintExp(expr) ||
+    A.isSUserBlock(expr) ||
+    A.isSBlock(expr) ||
+    A.isSLetExpr(expr) ||
+    A.isSTypeLetExpr(expr) ||
+    A.isSLetrec(expr) ||
+    A.isSIf(expr) ||
+    A.isSIfElse(expr) ||
+    A.isSIfPipe(expr) ||
+    A.isSIfPipeElse(expr) ||
+    A.isSCases(expr) ||
+    A.isSCasesElse(expr) ||
+    A.isSFor(expr)
+  );
+}
+
+export function inferExpr(
+  st: InferContext,
   expr: A.Expr,
   ctx: readonly LocalEntry[],
   scope: ScopeEnv,
@@ -1263,6 +1876,25 @@ export function inferExpr(st: InferContext,
   if (A.isSHintExp(expr)) {
     return inferExpr(st, expr.exp, ctx, scope, level, expectedTy);
   }
+  const res = inferExprCore(st, expr, ctx, scope, level, expectedTy);
+  if (
+    expectedTy !== undefined &&
+    deref(expectedTy).tag === 'refine' &&
+    !isTransparentControlFlowExpr(expr)
+  ) {
+    return maybeCoerceToExpectedRefine(st, res, expectedTy, ctx, level, expr.l);
+  }
+  return res;
+}
+
+function inferExprCore(
+  st: InferContext,
+  expr: A.Expr,
+  ctx: readonly LocalEntry[],
+  scope: ScopeEnv,
+  level: number,
+  expectedTy?: ITy
+): { iexpr: IExpr; ty: ITy } {
   if (A.isSApp(expr)) {
     let fnU = unwrapParens(expr._fun);
     if (A.isSInstantiate(fnU)) {
@@ -1359,7 +1991,7 @@ export function inferExpr(st: InferContext,
       ty: tySingStr(colKeyLit(expr.s)),
       loc: expr.l,
     };
-    if (expectedTy !== undefined && deref(expectedTy).tag === 'sing_str') {
+    if (expectedTy !== undefined && unfoldRefineAll(expectedTy).tag === 'sing_str') {
       return {
         iexpr: rawLit,
         ty: itySingStr(iklit(expr.s)),
@@ -1481,7 +2113,7 @@ export function inferExpr(st: InferContext,
   if (A.isSGetBang(expr)) {
     const { iexpr: rawObjIr, ty: rawObjTy } = inferExpr(st, expr.obj, ctx, scope, level);
     const { ir: objIr, ty: objTy } = unwrapMuExpr(rawObjIr, rawObjTy, expr.l);
-    let dObj = deref(objTy);
+    let dObj = unfoldRefineAll(objTy);
     if (dObj.tag === 'uvar' && dObj.generalizedParamId === undefined) {
       const elemTy = freshUVar(st, dObj.level);
       const rTail = freshRUVar(st, dObj.level, [iklit(expr.field)]);
@@ -1531,7 +2163,7 @@ export function inferExpr(st: InferContext,
       if (matchingBranches.length === 0 || joinedFieldTy === undefined) {
         throw new StaticTypeError(`Type '${meta.name}' has no field '${expr.field}'`, expr.l);
       }
-      if (expectedTy !== undefined) {
+      if (expectedTy !== undefined && deref(expectedTy).tag !== 'refine') {
         constrainSub(st, joinedFieldTy, expectedTy, expr.l);
       }
       const allCovered = matchingBranches.length === meta.variants.length;
@@ -1554,9 +2186,9 @@ export function inferExpr(st: InferContext,
       };
     }
     const dotRes = inferDotAccess(st, expr.l, expr.obj, expr.field, undefined, undefined, ctx, scope, level);
-    const dDot = deref(dotRes.ty);
+    const dDot = unfoldRefineAll(dotRes.ty);
     if (dDot.tag === 'ref') {
-      if (expectedTy !== undefined) {
+      if (expectedTy !== undefined && deref(expectedTy).tag !== 'refine') {
         constrainSub(st, dDot.ty, expectedTy, expr.l);
       }
       return {
@@ -1595,7 +2227,7 @@ export function inferExpr(st: InferContext,
     }
     const { iexpr: rawSupeIr, ty: rawSupeTy } = inferExpr(st, expr.supe, ctx, scope, level);
     const { ir: supeIr, ty: unwSupeTy } = unwrapMuExpr(rawSupeIr, rawSupeTy, expr.l);
-    let dSupe = deref(unwSupeTy);
+    let dSupe = unfoldRefineAll(unwSupeTy);
     if (dSupe.tag === 'uvar' && dSupe.generalizedParamId === undefined) {
       const uLvl = dSupe.level;
       const rTail = freshRUVar(st, 
@@ -1880,7 +2512,7 @@ export function inferExpr(st: InferContext,
     let elemExpected: ITy | undefined = undefined;
     const isTopExpected = expectedTy !== undefined && deref(expectedTy).tag === 'top';
     if (expectedTy !== undefined) {
-      const de = deref(expectedTy);
+      const de = unfoldRefineAll(expectedTy);
       if (de.tag === 'raw_array') {
         elemExpected = de.ty;
       }
@@ -2031,7 +2663,7 @@ export function inferExpr(st: InferContext,
     }
     let expWTy: ITy | undefined = undefined;
     if (expectedTy !== undefined) {
-      const de = deref(expectedTy);
+      const de = unfoldRefineAll(expectedTy);
       if (de.tag === 'data' && de.adtId === reactorAdtId && de.args.length === 1) {
         expWTy = de.args[0].ty;
       }
@@ -2348,7 +2980,7 @@ export function inferExpr(st: InferContext,
   }
   if (A.isSBracket(expr)) {
     const { iexpr: objIr, ty: objTy } = inferExpr(st, expr.obj, ctx, scope, level);
-    let dObj = deref(objTy);
+    let dObj = unfoldRefineAll(objTy);
     if (dObj.tag === 'uvar' && dObj.generalizedParamId === undefined) {
       const rTail = freshRUVar(st, dObj.level);
       const rowGuess = ityRow({ entries: [], tail: rTail, ordered: false });
@@ -2362,9 +2994,10 @@ export function inferExpr(st: InferContext,
   }
   if (A.isSTuple(expr)) {
     const isTopExpected = expectedTy !== undefined && deref(expectedTy).tag === 'top';
+    const expUnf = expectedTy !== undefined ? unfoldRefineAll(expectedTy) : undefined;
     const expElems =
-      expectedTy !== undefined && deref(expectedTy).tag === 'tuple' && (deref(expectedTy) as Extract<ITy, { tag: 'tuple' }>).elems.length === expr.fields.length
-        ? (deref(expectedTy) as Extract<ITy, { tag: 'tuple' }>).elems
+      expUnf !== undefined && expUnf.tag === 'tuple' && expUnf.elems.length === expr.fields.length
+        ? expUnf.elems
         : undefined;
     const elemIrs: IExpr[] = [];
     const elemTys: ITy[] = [];
@@ -2386,7 +3019,7 @@ export function inferExpr(st: InferContext,
   }
   if (A.isSTupleGet(expr)) {
     const { iexpr: tupIr, ty: tupTy } = inferExpr(st, expr.tup, ctx, scope, level);
-    const dTup = deref(tupTy);
+    const dTup = unfoldRefineAll(tupTy);
     if (dTup.tag === 'tuple') {
       if (expr.index < 0 || expr.index >= dTup.elems.length) {
         throw new StaticTypeError(
@@ -2418,7 +3051,7 @@ export function inferExpr(st: InferContext,
     let expParams: readonly ITy[] | undefined = undefined;
     let expRet: ITy | undefined = undefined;
     if (expectedTy !== undefined && rawBinders.length === 0) {
-      const de = deref(expectedTy);
+      const de = unfoldRefineAll(expectedTy);
       if (de.tag === 'meth') {
         const dfn = deref(de.fnTy);
         if (dfn.tag === 'arrow' && dfn.params.length === expr.args.length - 1) {
@@ -2472,7 +3105,8 @@ export function inferExpr(st: InferContext,
       bodyIr,
       declaredRet,
       expr.l,
-      selfBind.l
+      selfBind.l,
+      baseParamEntries.map((pe) => ({ name: pe.name, symId: pe.symId }))
     );
     if (expr._check !== undefined && binders.length === 0) {
       const chkIr = inferCheckBlockExpr(st, expr._checkLoc ?? expr.l, 'method-where', expr._check, ctx, scope, level);
@@ -2503,7 +3137,7 @@ export function inferExpr(st: InferContext,
     const { iexpr: rawBaseIr, ty: rawBaseTy } = inferExpr(st, expr.supe, ctx, scope, level);
     const dRawBase = deref(rawBaseTy);
     let { ir: unwBaseIr, ty: unwBaseTy } = unwrapMuExpr(rawBaseIr, rawBaseTy, expr.l);
-    let dBase = deref(unwBaseTy);
+    let dBase = unfoldRefineAll(unwBaseTy);
 
     let preInferredPlainUpdates:
       | { name: string; expr: IExpr; ty: ITy; fieldLoc: Loc; valLoc: Loc }[]
@@ -3248,7 +3882,7 @@ export function inferExpr(st: InferContext,
     const isTopExpected = expectedTy !== undefined && deref(expectedTy).tag === 'top';
     let expRecFields: readonly IRecordField[] | undefined = undefined;
     if (expectedTy !== undefined) {
-      const dExp = deref(expectedTy);
+      const dExp = unfoldRefineAll(expectedTy);
       if (dExp.tag === 'record') {
         expRecFields = dExp.fields;
       } else if (dExp.tag === 'open_rec') {
@@ -3533,7 +4167,8 @@ export function inferExpr(st: InferContext,
           bodyIr,
           pm.retTy,
           f.l,
-          pm.selfBind.l
+          pm.selfBind.l,
+          pm.baseParamEntries.map((pe) => ({ name: pe.name, symId: pe.symId }))
         );
         if (binders.length > 0) {
           const rfIdx = recFieldTys.findIndex((rf) => rf.name === f.name);
@@ -3611,7 +4246,7 @@ export function inferExpr(st: InferContext,
       throw new StaticTypeError('select requires at least one column', expr.l, 'empty-select');
     }
     const { iexpr: tblIr, ty: rawTblTy } = inferExpr(st, expr.table, ctx, scope, level);
-    let dTbl = deref(rawTblTy);
+    let dTbl = unfoldRefineAll(rawTblTy);
     if (dTbl.tag === 'uvar' && dTbl.generalizedParamId === undefined) {
       const rTail = freshRUVar(st, dTbl.level);
       unify(st, dTbl, ityTable({ entries: [], tail: rTail, ordered: false }), expr.table.l);
@@ -3670,7 +4305,7 @@ export function inferExpr(st: InferContext,
   }
   if (A.isSTableFilter(expr)) {
     const { iexpr: tblIr, ty: rawTblTy } = inferExpr(st, expr.columnBinds.table, ctx, scope, level);
-    let dTbl = deref(rawTblTy);
+    let dTbl = unfoldRefineAll(rawTblTy);
     if (dTbl.tag === 'uvar' && dTbl.generalizedParamId === undefined) {
       const rTail = freshRUVar(st, dTbl.level);
       unify(st, dTbl, ityTable({ entries: [], tail: rTail, ordered: false }), expr.columnBinds.table.l);
@@ -3701,7 +4336,7 @@ export function inferExpr(st: InferContext,
   }
   if (A.isSTableOrder(expr)) {
     const { iexpr: tblIr, ty: rawTblTy } = inferExpr(st, expr.table, ctx, scope, level);
-    let dTbl = deref(rawTblTy);
+    let dTbl = unfoldRefineAll(rawTblTy);
     if (dTbl.tag === 'uvar' && dTbl.generalizedParamId === undefined) {
       const rTail = freshRUVar(st, dTbl.level);
       unify(st, dTbl, ityTable({ entries: [], tail: rTail, ordered: false }), expr.table.l);
@@ -3757,7 +4392,7 @@ export function inferExpr(st: InferContext,
   }
   if (A.isSTableExtract(expr)) {
     const { iexpr: tblIr, ty: rawTblTy } = inferExpr(st, expr.table, ctx, scope, level);
-    let dTbl = deref(rawTblTy);
+    let dTbl = unfoldRefineAll(rawTblTy);
     if (dTbl.tag === 'uvar' && dTbl.generalizedParamId === undefined) {
       const rTail = freshRUVar(st, dTbl.level);
       unify(st, dTbl, ityTable({ entries: [], tail: rTail, ordered: false }), expr.table.l);
@@ -3797,7 +4432,7 @@ export function inferExpr(st: InferContext,
   }
   if (A.isSTableUpdate(expr)) {
     const { iexpr: tblIr, ty: rawTblTy } = inferExpr(st, expr.columnBinds.table, ctx, scope, level);
-    let dTbl = deref(rawTblTy);
+    let dTbl = unfoldRefineAll(rawTblTy);
     if (dTbl.tag === 'uvar' && dTbl.generalizedParamId === undefined) {
       const rTail = freshRUVar(st, dTbl.level);
       unify(st, dTbl, ityTable({ entries: [], tail: rTail, ordered: false }), expr.columnBinds.table.l);
@@ -3937,7 +4572,7 @@ export function inferExpr(st: InferContext,
   }
   if (A.isSTableExtend(expr)) {
     const { iexpr: tblIr, ty: rawTblTy } = inferExpr(st, expr.columnBinds.table, ctx, scope, level);
-    let dTbl = deref(rawTblTy);
+    let dTbl = unfoldRefineAll(rawTblTy);
     if (dTbl.tag === 'uvar' && dTbl.generalizedParamId === undefined) {
       const rTail = freshRUVar(st, dTbl.level);
       unify(st, dTbl, ityTable({ entries: [], tail: rTail, ordered: false }), expr.columnBinds.table.l);
@@ -4513,16 +5148,19 @@ export function inferExpr(st: InferContext,
     const targetAdtTy = resolveAnn(st, expr.typ, scope, level, ctx, false, true);
     const { iexpr: scrutIr, ty: scrutTy } = inferExpr(st, expr.val, ctx, scope, level, targetAdtTy);
     constrainSub(st, scrutTy, targetAdtTy, expr.val.l);
-    const dTarget = deref(targetAdtTy);
+    const dTarget = unfoldRefineAll(targetAdtTy);
     if (dTarget.tag !== 'data') {
       throw new StaticCompileError('bad-type-annotation', 'cases type annotation must be a data type', A.annLoc(expr.typ));
     }
     const meta = st.adts[dTarget.adtId];
     let baseCasesAnn: A.Ann = expr.typ;
-    while (A.isAApp(baseCasesAnn)) {
+    while (A.isAApp(baseCasesAnn) || isAValApp(baseCasesAnn)) {
       baseCasesAnn = baseCasesAnn.ann;
     }
-    if (A.isADot(baseCasesAnn)) {
+    const baseCasesTarget = resolveTypeTarget(baseCasesAnn, scope);
+    const isRefineCasesAnn =
+      baseCasesTarget !== undefined && typeof baseCasesTarget === 'object' && baseCasesTarget.kind === 'refine';
+    if (A.isADot(baseCasesAnn) && !isRefineCasesAnn) {
       const cMod = scope.modules.get(baseCasesAnn.obj.toname());
       if (!cMod || cMod.adts.get(baseCasesAnn.field) !== dTarget.adtId) {
         throw new StaticCompileError(
@@ -4539,7 +5177,12 @@ export function inferExpr(st: InferContext,
           );
         }
       }
-    } else if (A.isAName(baseCasesAnn)) {
+    } else if (A.isAName(baseCasesAnn) || isRefineCasesAnn) {
+      const casesTypeLabel = A.isAName(baseCasesAnn)
+        ? baseCasesAnn.id.toname()
+        : A.isADot(baseCasesAnn)
+          ? `${baseCasesAnn.obj.toname()}.${baseCasesAnn.field}`
+          : meta.name;
       const hasAdtInScope = Array.from(scope.types.values()).some(
         (tb) => tb.kind === 'adt' && tb.adtId === dTarget.adtId
       );
@@ -4554,7 +5197,7 @@ export function inferExpr(st: InferContext,
         if (!visibleMod) {
           throw new StaticCompileError(
             'bad-type-annotation',
-            `Type '${baseCasesAnn.id.toname()}' is abstract and cannot be deconstructed with cases`,
+            `Type '${casesTypeLabel}' is abstract and cannot be deconstructed with cases`,
             A.annLoc(expr.typ)
           );
         }
@@ -4596,9 +5239,9 @@ export function inferExpr(st: InferContext,
         if (!A.isSSingletonCasesBranch(br)) {
           throw new StaticTypeError(`Singleton variant '${br.name}' cannot have pattern arguments`, br.patLoc);
         }
-        const { iexpr: bIr, ty: bTy } = inferExpr(st, br.body, ctx, scope, level, expectedTy);
-        outBranches.push({ varIdx, body: bIr });
-        branchTys.push({ ty: bTy, loc: br.l });
+        const res = inferExpr(st, br.body, ctx, scope, level, expectedTy);
+        outBranches.push({ varIdx, body: res.iexpr, fieldBinders: [] });
+        branchTys.push({ ty: res.ty, loc: br.l });
       } else {
         if (!A.isSCasesBranch(br)) {
           throw new StaticTypeError(
@@ -4708,6 +5351,8 @@ export function inferExpr(st: InferContext,
               baseEntries.push({
                 name: nm,
                 scheme: { binders: [], bodyTy: instFTy },
+                symId: nm !== null ? freshSkolemId(st) : undefined,
+                bindLevel: level,
                 shadowedInFrame: false,
               });
             } else {
@@ -4731,7 +5376,15 @@ export function inferExpr(st: InferContext,
         const { iexpr: bIr, ty: bTy } = applyDestructOps(branchBaseCtx, destructOps, (innerCtx) =>
           inferExpr(st, br.body, innerCtx, scope, level, expectedTy)
         );
-        outBranches.push({ varIdx, body: bIr });
+        outBranches.push({
+          varIdx,
+          body: bIr,
+          fieldBinders: baseEntries.map((be) => ({
+            name: be.name,
+            symId: be.symId,
+            ty: be.scheme.bodyTy,
+          })),
+        });
         branchTys.push({ ty: bTy, loc: bodyReturnLoc(br.body) });
       }
     }
@@ -4844,7 +5497,7 @@ export function inferExpr(st: InferContext,
 
       let elemExpected: ITy | undefined = undefined;
       if (expectedTy !== undefined) {
-        const de = deref(expectedTy);
+        const de = unfoldRefineAll(expectedTy);
         if (de.tag === 'data' && de.adtId === listAdtId && de.args.length === 1) {
           elemExpected = de.args[0].ty;
         }
@@ -4907,9 +5560,10 @@ export function inferExpr(st: InferContext,
         const seenKeys = new Set<string>();
         const fieldExprs: IRecordFieldExpr[] = [];
         const fieldTys: IRecordField[] = [];
+        const expUnfRow = expectedTy !== undefined ? unfoldRefineAll(expectedTy) : undefined;
         const expRowSchema =
-          expectedTy !== undefined && deref(expectedTy).tag === 'row'
-            ? normalizeISchema((deref(expectedTy) as Extract<ITy, { tag: 'row' }>).schema)
+          expUnfRow !== undefined && expUnfRow.tag === 'row'
+            ? normalizeISchema(expUnfRow.schema)
             : undefined;
         for (const lp of litPairs) {
           if (seenKeys.has(lp.key)) {
@@ -5278,7 +5932,7 @@ export function inferExpr(st: InferContext,
     let expParams: readonly ITy[] | undefined = undefined;
     let expRet: ITy | undefined = undefined;
     if (expectedTy !== undefined && rawBinders.length === 0) {
-      const de = deref(expectedTy);
+      const de = unfoldRefineAll(expectedTy);
       if (de.tag === 'arrow' && de.params.length === expr.args.length) {
         expParams = de.params;
         expRet = de.ret;
@@ -5303,10 +5957,20 @@ export function inferExpr(st: InferContext,
     const binders = finalizeBindersAvoids(st, rawBinders);
     const outIr = wrapIPolyLams(
       binders,
-      { tag: 'ilam', params: paramTys, body: bodyIr, retTy: declaredRet, loc: expr.l },
+      {
+        tag: 'ilam',
+        params: paramTys,
+        paramBinders: baseParamEntries.map((pe) => ({ name: pe.name, symId: pe.symId })),
+        body: bodyIr,
+        retTy: declaredRet,
+        loc: expr.l,
+      },
       expr.l
     );
-    const outTy = wrapPolyBindersITy(binders, ityArrow(paramTys, declaredRet));
+    const outTy = wrapPolyBindersITy(
+      binders,
+      buildCallableArrowITy(baseParamEntries, paramTys, declaredRet, ctx)
+    );
     if (expr._check !== undefined && binders.length === 0) {
       const chkIr = inferCheckBlockExpr(st, expr._checkLoc ?? expr.l, expr.name || 'lam-where', expr._check, ctx, scope, level);
       return {
@@ -5376,6 +6040,8 @@ export function inferExpr(st: InferContext,
             name: nm,
             scheme: { binders: genBinders, bodyTy: boundTy },
             ctorOrigin: detectCtorOrigin(st, b.value, curCtx, scope),
+            symId: nm !== null ? freshSkolemId(st) : undefined,
+            bindLevel: level,
             shadowedInFrame: false,
           },
           ...curCtx,
@@ -5562,7 +6228,7 @@ export function inferExpr(st: InferContext,
         constrainSub(st, retTy, expectedRetTy, rhs.l);
       }
       const finalizedExplicit = finalizeBindersAvoids(st, explicitBinders);
-      const arrowTy = ityArrow(paramTys, retTy);
+      const arrowTy = buildCallableArrowITy(baseParamEntries, paramTys, retTy);
       funSpecs.push({
         name: nm,
         lam: rhs,
@@ -5601,13 +6267,20 @@ export function inferExpr(st: InferContext,
     const postRecEntries: LocalEntry[] = [];
     for (let i = 0; i < funSpecs.length; i++) {
       const s = funSpecs[i];
+      s.arrowTy = buildCallableArrowITy(s.baseParamEntries, s.paramTys, s.retTy, ctx);
       const canGenImplicit = funSpecs.length === 1 && s.explicitBinders.length === 0;
       const extraBinders = defaultDirectionalAndGeneralize(st, [s.arrowTy], level, ctx, canGenImplicit);
       const allBinders = finalizeBindersAvoids(st, [...s.explicitBinders, ...extraBinders]);
       if (recSelfSigs[i] !== undefined && allBinders.length > 0) {
         recSelfSigs[i]!.binders = allBinders;
       }
-      finalSigs.push({ name: s.name ?? undefined, binders: allBinders, params: s.paramTys, ret: s.retTy });
+      finalSigs.push({
+        name: s.name ?? undefined,
+        binders: allBinders,
+        params: s.paramTys,
+        paramBinders: s.baseParamEntries.map((pe) => ({ name: pe.name, symId: pe.symId })),
+        ret: s.retTy,
+      });
       postRecEntries.push({
         name: s.name,
         scheme: { binders: allBinders, bodyTy: s.arrowTy },
@@ -5808,8 +6481,8 @@ export function inferExpr(st: InferContext,
       const negate = op === 'op<>';
       const { iexpr: lIr, ty: lTy } = inferExpr(st, expr.left, ctx, scope, level);
       const { iexpr: rIr, ty: rTy } = inferExpr(st, expr.right, ctx, scope, level);
-      const dl = deref(lTy);
-      const dr = deref(rTy);
+      const dl = unfoldRefineAll(lTy);
+      const dr = unfoldRefineAll(rTy);
       if ((dl.tag === 'str' || dl.tag === 'sing_str') && (dr.tag === 'str' || dr.tag === 'sing_str')) {
         const eqIr: IExpr = {
           tag: 'iprim',
@@ -6123,6 +6796,104 @@ export function inferExpr(st: InferContext,
       }
     }
     return finishAppOnInferredFn(st, expr.l, fnIr, fnTy, expr.args, ctx, scope, level, expectedTy, directCalleeName);
+  }
+
+  const uExprAs: unknown = expr;
+  if (isSAs(uExprAs)) {
+    const expr = uExprAs;
+    const rawTarget = resolveAnn(st, expr.ann, scope, level, ctx, false, true);
+    const targetTy = deref(rawTarget);
+    if (targetTy.tag === 'skolem') {
+      throw new StaticTypeError(
+        `Cannot cast with 'as' to type parameter '${targetTy.name}'; 'as' requires a 'refine' type`,
+        expr.l
+      );
+    }
+    if (targetTy.tag !== 'refine') {
+      if (ityContainsRefine(targetTy)) {
+        throw new StaticTypeError(
+          `'as' only checks a top-level 'refine' type, not container type ${formatITyForUser(st, targetTy)} (cast individual elements instead)`,
+          expr.l
+        );
+      }
+      throw new StaticTypeError(
+        `'as' requires a 'refine' type, got ${formatITyForUser(st, targetTy)} (use ':: ${formatITyForUser(st, targetTy)}' for static type annotations)`,
+        expr.l
+      );
+    }
+    const { chain, rootBase } = collectRefineChainTopDown(targetTy);
+    const inner = inferExpr(st, expr.expr, ctx, scope, level, rootBase);
+    let curIr = inner.iexpr;
+    let innerTy = deref(inner.ty);
+    if (
+      innerTy.tag === 'forall_skolem' ||
+      innerTy.tag === 'forall_db' ||
+      innerTy.tag === 'forall_key_skolem' ||
+      innerTy.tag === 'forall_key_db' ||
+      innerTy.tag === 'forall_row_skolem' ||
+      innerTy.tag === 'forall_row_db'
+    ) {
+      const inst = instantiateFieldForallIfNeeded(st, curIr, innerTy, '<expr>', undefined, level, expr.expr.l);
+      curIr = inst.ir;
+      innerTy = deref(inst.ty);
+    }
+    if (innerTy.tag === 'bot') {
+      return { iexpr: curIr, ty: targetTy };
+    }
+    const matchedAnc = findRefineAncestor(innerTy, targetTy.refineId);
+    if (
+      matchedAnc !== undefined &&
+      matchedAnc.valArgs.length === targetTy.valArgs.length &&
+      matchedAnc.valArgs.every((va, j) => sameValIndex(va, targetTy.valArgs[j]))
+    ) {
+      constrainSub(st, innerTy, targetTy, expr.l);
+      st.recordedAsCasts.push({
+        loc: expr.l,
+        kind: 'elided',
+        refineName: formatITyForUser(st, targetTy),
+        fromTypeText: formatITyForUser(st, innerTy),
+        toTypeText: formatITyForUser(st, targetTy),
+      });
+      return { iexpr: curIr, ty: targetTy };
+    }
+
+    let stepsBottomUp = chain.slice().reverse();
+    let startBaseTy = rootBase;
+    if (innerTy.tag === 'refine') {
+      for (let i = 1; i < chain.length; i++) {
+        const anc = findRefineAncestor(innerTy, chain[i].refineId);
+        if (
+          anc !== undefined &&
+          chain[i].valArgs.length === anc.valArgs.length &&
+          chain[i].valArgs.every((va, j) => sameValIndex(va, anc.valArgs[j]))
+        ) {
+          constrainSub(st, innerTy, chain[i], expr.expr.l);
+          startBaseTy = chain[i];
+          stepsBottomUp = chain.slice(0, i).reverse();
+          break;
+        }
+      }
+    }
+    if (startBaseTy === rootBase) {
+      constrainSub(st, innerTy, rootBase, expr.expr.l);
+    }
+    let prevStepTy: ITy = innerTy;
+    for (const stepR of stepsBottomUp) {
+      const castRecordIdx = st.recordedAsCasts.length;
+      st.recordedAsCasts.push({
+        loc: expr.l,
+        kind: 'explicit',
+        refineName: formatITyForUser(st, stepR),
+        fromTypeText: formatITyForUser(st, prevStepTy),
+        toTypeText: formatITyForUser(st, stepR),
+      });
+      curIr = buildRefineCheckIExpr(st, stepR, prevStepTy, curIr, ctx, level, expr.l, {
+        castRecordIdx,
+        stepCountForCast: 1,
+      });
+      prevStepTy = stepR;
+    }
+    return { iexpr: curIr, ty: targetTy };
   }
 
   if (A.isSNewtype(expr)) {
@@ -6885,6 +7656,7 @@ export function inferBranchesWithIElse(st: InferContext,
         val: buildPureNarrowedIr(narrow.kind, narrow.locIdx, narrow.origTy, br.l),
         body: innerBodyIr,
         loc: br.l,
+        binderMeta: { name: narrow.varName },
       };
       elabBranches.push({ condIr, bodyIr: wrappedBodyIr, bodyTy, bodyLoc: bodyReturnLoc(br.body), loc: br.l });
     } else {

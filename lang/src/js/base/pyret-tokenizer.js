@@ -158,6 +158,7 @@ define("pyret-base/js/pyret-tokenizer", ["jglr/jglr"], function(E) {
     {name: "REACTOR", val: "reactor"},
     {name: "REC", val: "rec"},
     {name: "REF", val: "ref"},
+    {name: "REFINE", val: "refine"},
     {name: "SANITIZE", val: "sanitize"},
     {name: "SATISFIES", val: "satisfies", parenIsForExp: true},
     {name: "TABLE-SELECT", val: "select"},
@@ -434,7 +435,12 @@ define("pyret-base/js/pyret-tokenizer", ["jglr/jglr"], function(E) {
             break;
           }
         }
-        return this.makeToken("NAME", this.str.slice(pos, this.pos),
+        var nameStr = this.str.slice(pos, this.pos);
+        var tokType = "NAME";
+        if (nameStr === "resource" && this.useHeaderStep === 0 && /^[ \t]+[_a-zA-Z][_a-zA-Z0-9]*(?:-+[_a-zA-Z0-9]+)*\(/.test(this.str.slice(this.pos))) {
+          tokType = "RESOURCE";
+        }
+        return this.makeToken(tokType, nameStr,
                               SrcLoc.make(line, col, pos, this.curLine, this.curCol, this.pos),
                               tok_spec);
       }},

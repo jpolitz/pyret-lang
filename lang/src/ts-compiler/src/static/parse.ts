@@ -54,10 +54,98 @@ export class SSection extends A.ExprBase {
   tosource(): any { return PP.str('@section: ' + JSON.stringify(this.text)); }
 }
 
+export class SRefine extends A.ExprBase {
+  get $name(): 's-refine' { return 's-refine'; }
+  constructor(
+    public l: Loc,
+    public name: A.Name,
+    public params: A.Name[],
+    public valParams: A.Bind[],
+    public baseAnn: A.Ann,
+    public valBind: A.Bind | undefined,
+    public doc: string,
+    public body: A.Expr | undefined,
+    public _checkLoc: Loc | undefined,
+    public _check: A.Expr | undefined,
+    public blocky: boolean
+  ) {
+    super();
+  }
+  visit(visitor: any): any {
+    return typeof visitor.sRefine === 'function' ? visitor.sRefine(this) : this;
+  }
+  label(): string { return 's-refine'; }
+  tosource(): any {
+    let head = PP.str('refine ').append(this.name.tosource());
+    if (this.params.length > 0) {
+      head = head
+        .append(PP.langle)
+        .append(PP.separate(PP.commabreak, this.params.map((p) => p.tosource())))
+        .append(PP.rangle);
+    }
+    if (this.valParams.length > 0) {
+      head = head
+        .append(PP.lparen)
+        .append(PP.separate(PP.commabreak, this.valParams.map((vp) => vp.tosource())))
+        .append(PP.rparen);
+    }
+    head = head.append(PP.str(' from ')).append(this.baseAnn.tosource());
+    if (this.valBind === undefined || this.body === undefined) {
+      return head;
+    }
+    const header = head
+      .append(PP.lparen)
+      .append(this.valBind.tosource())
+      .append(PP.rparen)
+      .append(this.blocky ? PP.str(' block:') : PP.str(':'));
+    const docPart =
+      this.doc && this.doc.length > 0
+        ? A.strDoc.append(PP.str(JSON.stringify(this.doc))).append(PP.hardline)
+        : PP.mtDoc;
+    const footer =
+      this._check === undefined
+        ? A.strEnd
+        : PP.surround(A.INDENT, 1, A.strWhere, this._check.tosource(), A.strEnd);
+    return PP.surround(A.INDENT, 1, header, docPart.append(this.body.tosource()), footer);
+  }
+}
+
+export class SAs extends A.ExprBase {
+  get $name(): 's-as' { return 's-as'; }
+  constructor(public l: Loc, public expr: A.Expr, public ann: A.Ann) { super(); }
+  visit(visitor: any): any {
+    return typeof visitor.sAs === 'function' ? visitor.sAs(this) : this;
+  }
+  label(): string { return 's-as'; }
+  tosource(): any {
+    return this.expr.tosource().append(PP.str(' as ')).append(this.ann.tosource());
+  }
+}
+
+export class AValApp extends A.AnnBase {
+  get $name(): 'a-val-app' { return 'a-val-app'; }
+  constructor(public l: Loc, public ann: A.Ann, public valArgs: A.Expr[]) { super(); }
+  visit(visitor: any): any {
+    return typeof visitor.aValApp === 'function' ? visitor.aValApp(this) : this;
+  }
+  label(): string { return 'a-val-app'; }
+  tosource(): any {
+    const inner = this.valArgs.map((a) => a.tosource());
+    let argsDoc = inner.length > 0 ? inner[0] : PP.str('');
+    for (let i = 1; i < inner.length; i++) {
+      argsDoc = argsDoc.append(PP.str(', ')).append(inner[i]);
+    }
+    return this.ann.tosource().append(PP.str('(')).append(argsDoc).append(PP.str(')'));
+  }
+}
+
 export function isASingStr(x: any): x is ASingStr { return x instanceof ASingStr; }
 export function isAKeyField(x: any): x is AKeyField { return x instanceof AKeyField; }
 export function isARecordRow(x: any): x is ARecordRow { return x instanceof ARecordRow; }
 export function isSSection(x: any): x is SSection { return x instanceof SSection; }
+export function isSRefine(x: any): x is SRefine { return x instanceof SRefine; }
+export function isSAs(x: any): x is SAs { return x instanceof SAs; }
+export function isAValApp(x: any): x is AValApp { return x instanceof AValApp; }
 
 let staticParserConfigured = false;
 let staticParserMod: any = undefined;
@@ -330,6 +418,74 @@ export function maybeStaticSurfaceParse(code: string, uri: string): Either<Parse
       throw new StaticCompileError('malformed-resource', `Unknown resource kind '${kind}' (supported: csv-url, csv-file)`, loc);
     },
     'section-expr': (node: ParseNode) => new SSection(pos(node.pos), string(node.kids[1])) as unknown as A.Expr,
+    'refine-val-params': (node: ParseNode) => {
+      const out: A.Bind[] = [];
+      for (let i = 1; i < node.kids.length - 1; i += 2) {
+        out.push(tr(node.kids[i]));
+      }
+      return out;
+    },
+    'refine-expr': (node: ParseNode) => {
+      const rName = name(node.kids[1]);
+      const tyParams: A.Name[] = tr(node.kids[2]);
+      let valParams: A.Bind[] = [];
+      let fromIdx = 3;
+      if (node.kids[3].name === 'refine-val-params') {
+        valParams = tr(node.kids[3]);
+        fromIdx = 4;
+      }
+      const baseAnn: A.Ann = tr(node.kids[fromIdx + 1]);
+      if (node.kids.length === fromIdx + 2) {
+        return new SRefine(
+          pos(node.pos),
+          rName,
+          tyParams,
+          valParams,
+          baseAnn,
+          undefined,
+          '',
+          undefined,
+          undefined,
+          undefined,
+          false
+        ) as unknown as A.Expr;
+      }
+      const valBind: A.Bind = tr(node.kids[fromIdx + 3]);
+      const blocky = node.kids[fromIdx + 5].name === 'BLOCK';
+      const doc: string = tr(node.kids[fromIdx + 6]);
+      const body: A.Expr = tr(node.kids[fromIdx + 7]);
+      const checkRes = tr(node.kids[fromIdx + 8]);
+      return new SRefine(
+        pos(node.pos),
+        rName,
+        tyParams,
+        valParams,
+        baseAnn,
+        valBind,
+        doc,
+        body,
+        checkRes[0],
+        checkRes[1],
+        blocky
+      ) as unknown as A.Expr;
+    },
+    'as-or-expr': (node: ParseNode) => tr(node.kids[0]),
+    'as-expr': (node: ParseNode) => new SAs(pos(node.pos), tr(node.kids[0]), tr(node.kids[2])) as unknown as A.Expr,
+    'val-ann-arg': (node: ParseNode) => {
+      let cur: A.Expr = new A.SId(pos(node.kids[0].pos), name(node.kids[0]));
+      for (let i = 2; i < node.kids.length; i += 2) {
+        cur = new A.SDot(pos(node.pos), cur, symbol(node.kids[i]));
+      }
+      return cur;
+    },
+    'comma-val-ann-args': (node: ParseNode) => {
+      const out: A.Expr[] = [];
+      for (let i = 0; i < node.kids.length; i += 2) {
+        out.push(tr(node.kids[i]));
+      }
+      return out;
+    },
+    'val-app-ann': (node: ParseNode) => new AValApp(pos(node.pos), tr(node.kids[0]), tr(node.kids[2])) as unknown as A.Ann,
   }),
   lezerParse);
 }

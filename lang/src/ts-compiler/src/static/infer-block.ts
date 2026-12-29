@@ -4,9 +4,11 @@ import { BUILTIN_TYPE_CTOR_NAMES, lookupBuiltin } from './builtins';
 import { StaticCompileError } from './errors';
 import {
   applyDestructOps,
+  buildCallableArrowITy,
   buildCallableParams,
   describeTypeBinding,
   elaborateSDataGroup,
+  ityMentionsDisallowedSkolem,
   planDestructuringFromSlot,
   resolveAnn,
   resolvePatternType,
@@ -17,6 +19,8 @@ import {
   InferContext,
   addExactDef,
   addValSlot,
+  checkRefineBaseDeeplyImmutable,
+  freshSkolemId,
   freshUVar,
   lookupLocal,
   withDiagContext,
@@ -49,15 +53,19 @@ import {
   ModuleExports,
   PendingDef,
   PolyScheme,
+  RefineMeta,
+  RefineValParam,
   ScopeEnv,
   SkolemSubstMaps,
   TypeBinding,
   TypeParamBinding,
+  computeRefineVariances,
   deref,
   derefKey,
   hasActiveUVar,
   isPolySafeIExpr,
   ityArrow,
+  ityBool,
   ityNothing,
   ityRef,
   ityStr,
@@ -67,6 +75,7 @@ import {
   normalizeISchema,
   substSkolemsAll,
   substSkolemsColKey,
+  unfoldRefineAll,
   wrapPolyBindersITy,
 } from './infer-types';
 import {
@@ -83,7 +92,7 @@ import {
   zonkTy,
 } from './infer-unify';
 import { Lit, tyNothing } from './ir';
-import { isSSection } from './parse';
+import { isSRefine, isSSection } from './parse';
 
 export function inferBlock(st: InferContext, 
   blockLoc: Loc,
@@ -115,8 +124,11 @@ export function inferBlock(st: InferContext,
       boundCounts.set(nm, (boundCounts.get(nm) ?? 0) + 1);
     };
     for (const stmtItem of stmts) {
+      const uStmtItem: unknown = stmtItem;
       if (A.isSType(stmtItem)) {
         bump(stmtItem.name.toname());
+      } else if (isSRefine(uStmtItem)) {
+        bump(uStmtItem.name.toname());
       } else if (A.isSData(stmtItem)) {
         bump(stmtItem.name);
         bump(A.makeCheckerName(stmtItem.name));
@@ -214,6 +226,7 @@ export function inferBlock(st: InferContext,
     A.isSRec(s) ||
     A.isSFun(s) ||
     A.isSData(s) ||
+    isSRefine(s) ||
     A.isSType(s) ||
     A.isSContract(s) ||
     A.isSCheck(s);
@@ -240,8 +253,10 @@ export function inferBlock(st: InferContext,
         const late: A.Expr[] = [];
         for (let k = si; k < sj; k++) {
           const cur = stmts[k];
+          const uCur: unknown = cur;
           if (
             A.isSType(cur) ||
+            (isSRefine(uCur) && uCur.body === undefined && uCur._check === undefined) ||
             (A.isSData(cur) &&
               cur.sharedMembers.length === 0 &&
               cur._check === undefined &&
@@ -490,6 +505,7 @@ export function inferBlock(st: InferContext,
               val: { tag: 'ialloc_uninit', elemTy: fwd.elemTy, name: fwd.name, loc: fwd.loc },
               body: wrappedIr,
               loc: fwd.loc,
+              binderMeta: { name: fwd.name, isPolyOrRef: true },
             };
           }
           return { iexpr: wrappedIr, ty: segRes.ty };
@@ -530,6 +546,283 @@ export function inferBlock(st: InferContext,
       return { done: false, nextIdx: idx + 1, nextCtx: curCtx, nextScope };
     }
 
+    const uStmt: unknown = stmt;
+    if (isSRefine(uStmt)) {
+      const stmt = uStmt;
+      if (!isTopLevel) {
+        throw new StaticCompileError('well-formed', 'Non-top-level refine declaration is not allowed', stmt.l);
+      }
+      const rfName = stmt.name.toname();
+      const nextTypes = new Map(curScope.types);
+      const nextScope: ScopeEnv = {
+        values: new Map(curScope.values),
+        types: nextTypes,
+        typeParams: curScope.typeParams,
+        modules: curScope.modules,
+      };
+      const rfKinds = inferTypeParamKinds(stmt.params, [stmt.baseAnn], stmt.valParams, stmt.body);
+      for (let ki = 0; ki < rfKinds.length; ki++) {
+        if (rfKinds[ki] !== 'ty') {
+          throw new StaticCompileError(
+            'bad-type-annotation',
+            `Type parameter '${stmt.params[ki].toname()}' in 'refine ${rfName}' must be a value type, not a table column key or row variable`,
+            stmt.l
+          );
+        }
+      }
+      const { nextScope: rfScope, binders: rawBinders, paramIds } = withPolyTypeParams(st, stmt.params, nextScope);
+      const ownParamIdSet = new Set(paramIds);
+      const predLevel = level + 1;
+      const vpCallable = buildCallableParams(st, stmt.valParams, rfScope, predLevel, curCtx);
+      const valParams: RefineValParam[] = stmt.valParams.map((vp, i) => {
+        if (!A.isSBind(vp) || A.isSUnderscore(vp.id)) {
+          throw new StaticCompileError('well-formed', 'Refinement value parameters must be named bindings', vp.l);
+        }
+        return { name: vp.id.toname(), ty: vpCallable.paramTys[i] };
+      });
+      const baseTy = resolveAnn(
+        st,
+        stmt.baseAnn,
+        rfScope,
+        predLevel,
+        [...vpCallable.baseParamEntries, ...curCtx],
+        false,
+        false
+      );
+      const badCapture = ityMentionsDisallowedSkolem(baseTy, ownParamIdSet);
+      if (badCapture !== undefined) {
+        throw new StaticCompileError(
+          'bad-type-annotation',
+          `Refinement '${rfName}' cannot capture outer type parameter '${badCapture}'`,
+          stmt.l
+        );
+      }
+      checkRefineBaseDeeplyImmutable(st, baseTy, ownParamIdSet, A.annLoc(stmt.baseAnn));
+      const variances = computeRefineVariances(
+        rawBinders,
+        baseTy,
+        valParams.map((vp) => vp.ty)
+      );
+      const binders = finalizeBindersAvoids(st, rawBinders);
+      const hasPredicate = stmt.body !== undefined && stmt.valBind !== undefined;
+      let predDefIdx = -1;
+      const fullPredParamTys = [...vpCallable.paramTys, baseTy];
+      const predArrowTy = ityArrow(fullPredParamTys, ityBool);
+      if (hasPredicate) {
+        predDefIdx = st.pendingDefs.length;
+        st.pendingDefs.push({
+          slotKind: 'def',
+          name: `$refine_pred_${rfName}`,
+          binders,
+          kind: { tag: 'fun', paramTys: fullPredParamTys, retTy: ityBool },
+          scheme: { binders, bodyTy: predArrowTy },
+          loc: stmt.l,
+        });
+      }
+      const refineId = st.refines.length;
+      const rMeta: RefineMeta = {
+        refineId,
+        name: rfName,
+        isInlinePred: false,
+        binders,
+        variances,
+        valParams,
+        baseTy,
+        hasPredicate,
+        predDefIdx,
+      };
+      st.refines.push(rMeta);
+      const tb: TypeBinding = { kind: 'refine', refineId };
+      nextTypes.set(rfName, tb);
+      if (moduleExports) {
+        moduleExports.types.set(rfName, tb);
+      }
+
+      const elaboratePredBody = (extraValues?: ReadonlyMap<string, GlobalValRef>): readonly ITy[] => {
+        if (!hasPredicate) return [];
+        const vBind = stmt.valBind!;
+        const vBindTy = resolvePatternType(
+          st,
+          vBind,
+          rfScope,
+          predLevel,
+          [...vpCallable.baseParamEntries, ...curCtx],
+          baseTy
+        );
+        constrainSub(st, baseTy, vBindTy, vBind.l);
+        const allEntries: LocalEntry[] = vpCallable.baseParamEntries.map((e) => ({ ...e }));
+        const allDestructOps: DestructOp[] = [...vpCallable.destructOps];
+        if (A.isSBind(vBind)) {
+          const vNm = A.isSUnderscore(vBind.id) ? null : vBind.id.toname();
+          if (vNm !== null) {
+            for (let j = 0; j < allEntries.length; j++) {
+              if (allEntries[j].name === vNm && !allEntries[j].shadowedInFrame) {
+                if (!vBind.shadows) {
+                  throw new StaticCompileError(
+                    'duplicate-binding',
+                    `Duplicate parameter '${vNm}' in 'refine ${rfName}' without shadow`,
+                    vBind.l
+                  );
+                }
+                allEntries[j].shadowedInFrame = true;
+              }
+            }
+          }
+          allEntries.push({
+            name: vNm,
+            scheme: { binders: [], bodyTy: baseTy },
+            symId: vNm !== null ? freshSkolemId(st) : undefined,
+            bindLevel: predLevel,
+            shadowedInFrame: false,
+          });
+        } else {
+          allEntries.push({
+            name: null,
+            scheme: { binders: [], bodyTy: baseTy },
+            shadowedInFrame: false,
+          });
+          const frameNames = new Map<string, boolean>();
+          for (const e of allEntries) {
+            if (e.name !== null && !e.shadowedInFrame) frameNames.set(e.name, true);
+          }
+          const slotIdx = vpCallable.baseParamEntries.length;
+          planDestructuringFromSlot(vBind, (added) => added + slotIdx, baseTy, allDestructOps, frameNames);
+        }
+        const bodyScope: ScopeEnv = {
+          values: (extraValues as Map<string, GlobalValRef> | undefined) ?? nextScope.values,
+          types: nextScope.types,
+          typeParams: rfScope.typeParams,
+          modules: nextScope.modules,
+        };
+        const baseCtx = [...allEntries, ...curCtx];
+        const { iexpr: bIr, ty: bTy } = applyDestructOps(baseCtx, allDestructOps, (innerCtx) =>
+          inferExpr(st, stmt.body!, innerCtx, bodyScope, predLevel, ityBool)
+        );
+        withDiagContext(st, `in predicate of 'refine ${rfName}'`, () => {
+          constrainSub(st, bTy, ityBool, bodyReturnLoc(stmt.body!));
+        });
+        const def = st.pendingDefs[predDefIdx] as PendingDef;
+        if (def.kind.tag === 'fun') {
+          def.kind.body = bIr;
+          def.kind.bodyLoc = bodyReturnLoc(stmt.body!);
+        }
+        return [predArrowTy];
+      };
+
+      const upcomingFunNames = new Set<string>();
+      if (isTopLevel && curCtx.length === 0 && hasPredicate) {
+        let probe = idx + 1;
+        while (
+          probe < stmts.length &&
+          (isSRefine(stmts[probe]) || A.isSType(stmts[probe]) || A.isSData(stmts[probe]))
+        ) {
+          probe++;
+        }
+        while (probe < stmts.length && (A.isSContract(stmts[probe]) || A.isSFun(stmts[probe]))) {
+          const stProbe = stmts[probe];
+          if (A.isSFun(stProbe)) upcomingFunNames.add(stProbe.name);
+          probe++;
+        }
+      }
+      const bodyFunRefs = new Set<string>();
+      if (hasPredicate && upcomingFunNames.size > 0) {
+        const boundSh = new Set<string>();
+        for (const vp of stmt.valParams) {
+          if (A.isSBind(vp) && !A.isSUnderscore(vp.id)) boundSh.add(vp.id.toname());
+        }
+        if (stmt.valBind && A.isSBind(stmt.valBind) && !A.isSUnderscore(stmt.valBind.id)) {
+          boundSh.add(stmt.valBind.id.toname());
+        }
+        collectFreeTargetRefsInExpr(stmt.body!, upcomingFunNames, boundSh, bodyFunRefs);
+      }
+
+      if (
+        isTopLevel &&
+        curCtx.length === 0 &&
+        hasPredicate &&
+        upcomingFunNames.size > 0 &&
+        (bodyFunRefs.size > 0 || pendingTopDataMethods.length > 0)
+      ) {
+        pendingTopDataMethods.push({
+          run: (extraVals, skipDefault) => {
+            const outTys = elaboratePredBody(extraVals);
+            flushDeferredPolyDots(st, false);
+            if (!skipDefault && outTys.length > 0) {
+              defaultDirectionalAndGeneralize(st, outTys, level, [], false);
+            }
+            return outTys;
+          },
+          funRefs: bodyFunRefs,
+          methodNames: new Set(),
+        });
+        if (stmt._check === undefined) {
+          return { done: false, nextIdx: idx + 1, nextCtx: curCtx, nextScope };
+        }
+        return {
+          done: false,
+          nextIdx: idx + 1,
+          nextCtx: curCtx,
+          nextScope,
+          wrap: (contRes) => {
+            const chkIr = inferCheckBlockExpr(
+              st,
+              stmt._checkLoc ?? stmt.l,
+              rfName,
+              stmt._check!,
+              curCtx,
+              nextScope,
+              level
+            );
+            if (moduleExports) {
+              addValSlot(st, `$refine_where_${st.pendingDefs.length}`, ityNothing, chkIr, stmt.l);
+              return contRes;
+            }
+            return { iexpr: { tag: 'iseq', first: chkIr, second: contRes.iexpr, loc: stmt.l }, ty: contRes.ty };
+          },
+        };
+      }
+
+      if (hasPredicate) {
+        st.funOrMethodNesting++;
+        try {
+          const outTys = elaboratePredBody();
+          flushDeferredPolyDots(st, false);
+          if (outTys.length > 0) {
+            defaultDirectionalAndGeneralize(st, outTys, level, [], false);
+          }
+        } finally {
+          st.funOrMethodNesting--;
+        }
+      }
+
+      if (stmt._check !== undefined) {
+        const chkIr = inferCheckBlockExpr(
+          st,
+          stmt._checkLoc ?? stmt.l,
+          rfName,
+          stmt._check,
+          curCtx,
+          nextScope,
+          level
+        );
+        if (moduleExports && curCtx.length === 0) {
+          addValSlot(st, `$refine_where_${st.pendingDefs.length}`, ityNothing, chkIr, stmt.l);
+          return { done: false, nextIdx: idx + 1, nextCtx: curCtx, nextScope };
+        }
+        return {
+          done: false,
+          nextIdx: idx + 1,
+          nextCtx: curCtx,
+          nextScope,
+          wrap: (restRes) => ({
+            iexpr: { tag: 'iseq', first: chkIr, second: restRes.iexpr, loc: stmt.l },
+            ty: restRes.ty,
+          }),
+        };
+      }
+      return { done: false, nextIdx: idx + 1, nextCtx: curCtx, nextScope };
+    }
+
     if (A.isSData(stmt)) {
       let scan = idx;
       const groupDatas: A.SData[] = [];
@@ -556,7 +849,7 @@ export function inferBlock(st: InferContext,
         let probe = scan;
         while (
           probe < stmts.length &&
-          (A.isSType(stmts[probe]) || A.isSData(stmts[probe]))
+          (isSRefine(stmts[probe]) || A.isSType(stmts[probe]) || A.isSData(stmts[probe]))
         ) {
           probe++;
         }
@@ -898,6 +1191,11 @@ export function inferBlock(st: InferContext,
             return itMentionsForeignSccSkolem(d.ty, ownIds, allIds, seenMu);
           case 'data':
             return d.args.some((a) => itMentionsForeignSccSkolem(a.ty, ownIds, allIds, seenMu));
+          case 'refine':
+            return (
+              d.args.some((a) => itMentionsForeignSccSkolem(a.ty, ownIds, allIds, seenMu)) ||
+              itMentionsForeignSccSkolem(d.unfolded, ownIds, allIds, seenMu)
+            );
           case 'union':
             return (
               itMentionsForeignSccSkolem(d.left, ownIds, allIds, seenMu) ||
@@ -995,14 +1293,19 @@ export function inferBlock(st: InferContext,
               }
               finalBinders = finalizeBindersAvoids(st, finalBinders);
               const ownSkolemIds = new Set(finalBinders.map((b) => b.id));
-              const arrowTy = ityArrow(paramTys, retTy);
+              const arrowTy = buildCallableArrowITy(baseParamEntries, paramTys, retTy);
               const defIdx = st.pendingDefs.length;
               const scheme: PolyScheme = { binders: finalBinders, bodyTy: arrowTy };
               st.pendingDefs.push({
                 slotKind: 'def',
                 name: f.name,
                 binders: finalBinders,
-                kind: { tag: 'fun', paramTys, retTy },
+                kind: {
+                  tag: 'fun',
+                  paramTys,
+                  paramBinders: baseParamEntries.map((pe) => ({ name: pe.name, symId: pe.symId })),
+                  retTy,
+                },
                 scheme,
                 loc: f.l,
               });
@@ -1057,7 +1360,7 @@ export function inferBlock(st: InferContext,
                 const gs = groupSpecs[gi];
                 if (gs.blankUnconstrainedRet && itMentionsForeignSccSkolem(gs.retTy, gs.ownSkolemIds, allSccIds)) {
                   gs.retTy = freshUVar(st, groupLevel);
-                  gs.arrowTy = ityArrow(gs.paramTys, gs.retTy);
+                  gs.arrowTy = buildCallableArrowITy(gs.baseParamEntries, gs.paramTys, gs.retTy);
                   const d = st.pendingDefs[gs.defIdx] as PendingDef;
                   if (d.kind.tag === 'fun') {
                     d.kind = { ...d.kind, retTy: gs.retTy };
@@ -1089,6 +1392,18 @@ export function inferBlock(st: InferContext,
                 deferredDataBodyTys.push(...ent.run(nextScope.values, true));
               }
               flushDeferredPolyDots(st, false);
+            }
+
+            for (const gs of groupSpecs) {
+              const refreshedArrow = buildCallableArrowITy(gs.baseParamEntries, gs.paramTys, gs.retTy, []);
+              if (refreshedArrow !== gs.arrowTy) {
+                gs.arrowTy = refreshedArrow;
+                const d = st.pendingDefs[gs.defIdx] as PendingDef;
+                d.scheme = { binders: d.binders, bodyTy: gs.arrowTy };
+                const updatedRef: GlobalValRef = { kind: 'def', defIdx: gs.defIdx, scheme: d.scheme };
+                nextScope.values.set(gs.f.name, updatedRef);
+                if (moduleExports) moduleExports.values.set(gs.f.name, updatedRef);
+              }
             }
 
             if (!topScc.includeData && groupSpecs.length === 1 && groupSpecs[0].explicitBinders.length === 0) {
@@ -1222,7 +1537,7 @@ export function inferBlock(st: InferContext,
             }
             finalBinders = finalizeBindersAvoids(st, finalBinders);
             const ownSkolemIds = new Set(finalBinders.map((b) => b.id));
-            const arrowTy = ityArrow(paramTys, retTy);
+            const arrowTy = buildCallableArrowITy(baseParamEntries, paramTys, retTy);
             specs.push({
               f,
               fnScope,
@@ -1279,7 +1594,7 @@ export function inferBlock(st: InferContext,
               const s = specs[si];
               if (s.blankUnconstrainedRet && itMentionsForeignSccSkolem(s.retTy, s.ownSkolemIds, allSccIds)) {
                 s.retTy = freshUVar(st, groupLevel);
-                s.arrowTy = ityArrow(s.paramTys, s.retTy);
+                s.arrowTy = buildCallableArrowITy(s.baseParamEntries, s.paramTys, s.retTy);
                 anyChanged = true;
               }
               if (s.explicitBinders.length > 0) {
@@ -1302,13 +1617,20 @@ export function inferBlock(st: InferContext,
           const postRecEntries: LocalEntry[] = [];
           for (let rIdx = 0; rIdx < specs.length; rIdx++) {
             const s = specs[rIdx];
+            s.arrowTy = buildCallableArrowITy(s.baseParamEntries, s.paramTys, s.retTy, sccCtx);
             const canGen = specs.length === 1 && s.explicitBinders.length === 0;
             const extraBinders = defaultDirectionalAndGeneralize(st, [s.arrowTy], level, sccCtx, canGen);
             if (recSelfSigs[rIdx] !== undefined && extraBinders.length > 0) {
               recSelfSigs[rIdx]!.binders = extraBinders;
             }
             const allBinders = finalizeBindersAvoids(st, [...s.explicitBinders, ...extraBinders]);
-            sigs.push({ name: s.f.name, binders: allBinders, params: s.paramTys, ret: s.retTy });
+            sigs.push({
+              name: s.f.name,
+              binders: allBinders,
+              params: s.paramTys,
+              paramBinders: s.baseParamEntries.map((pe) => ({ name: pe.name, symId: pe.symId })),
+              ret: s.retTy,
+            });
             postRecEntries.push({
               name: s.f.name,
               scheme: { binders: allBinders, bodyTy: s.arrowTy },
@@ -1459,6 +1781,7 @@ export function inferBlock(st: InferContext,
             val: { tag: 'ialloc_ref', elemTy, init: initIr, loc: stmt.l },
             body: restIr,
             loc: stmt.l,
+            binderMeta: { name: nm, isPolyOrRef: true },
           },
           ty: restTy,
         }),
@@ -1584,6 +1907,7 @@ export function inferBlock(st: InferContext,
             val: { tag: 'ialloc_ref', elemTy: slotElemTy, init: valIr, loc: stmt.l },
             body: restIr,
             loc: stmt.l,
+            binderMeta: { name: nm, isPolyOrRef: true },
           },
           ty: restTy,
         }),
@@ -1710,11 +2034,14 @@ export function inferBlock(st: InferContext,
 
         const valIr = wrapIPolyLams(allGenBinders, rawValIr, stmt.l);
         const slotTy = wrapPolyBindersITy(allGenBinders, boundTy);
+        const letSymId = nm !== null ? freshSkolemId(st) : undefined;
         const nextCtx = [
           {
             name: nm,
             scheme: { binders: allGenBinders, bodyTy: boundTy },
             ctorOrigin: detectCtorOrigin(st, stmt.value, curCtx, curScope),
+            symId: letSymId,
+            bindLevel: level,
             shadowedInFrame: false,
           },
           ...curCtx,
@@ -1725,7 +2052,14 @@ export function inferBlock(st: InferContext,
           nextCtx,
           nextScope: curScope,
           wrap: ({ iexpr: restIr, ty: restTy }) => ({
-            iexpr: { tag: 'ilet', ty: slotTy, val: valIr, body: restIr, loc: stmt.l },
+            iexpr: {
+              tag: 'ilet',
+              ty: slotTy,
+              val: valIr,
+              body: restIr,
+              loc: stmt.l,
+              binderMeta: { name: nm, symId: letSymId, isPolyOrRef: allGenBinders.length > 0 },
+            },
             ty: restTy,
           }),
         };
@@ -1771,7 +2105,7 @@ export function inferBlock(st: InferContext,
                 nextValues.set(asNm, ref);
                 moduleExports.values.set(asNm, ref);
               }
-              const dSrc = deref(srcTy);
+              const dSrc = unfoldRefineAll(srcTy);
               const elemTys: ITy[] =
                 dSrc.tag === 'tuple' && dSrc.elems.length === pat.fields.length
                   ? [...dSrc.elems]
@@ -1837,7 +2171,14 @@ export function inferBlock(st: InferContext,
           wrap: (innerRes) => {
             let acc = innerRes.iexpr;
             for (let i = ops.length - 1; i >= 0; i--) {
-              acc = { tag: 'ilet', ty: ops[i].slotTy, val: destructValIrs[i], body: acc, loc: ops[i].loc };
+              acc = {
+                tag: 'ilet',
+                ty: ops[i].slotTy,
+                val: destructValIrs[i],
+                body: acc,
+                loc: ops[i].loc,
+                binderMeta: { name: ops[i].slotName, isPolyOrRef: ops[i].slotScheme.binders.length > 0 },
+              };
             }
             return { iexpr: { tag: 'ilet', ty: patTy, val: valIr, body: acc, loc: stmt.l }, ty: innerRes.ty };
           },

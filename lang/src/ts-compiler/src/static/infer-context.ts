@@ -5,24 +5,32 @@ import { StaticCompileError } from './errors';
 import { enforceProgramWellFormed } from './infer-prepass';
 import {
   AdtMeta,
+  CoreExprVcHint,
   GlobalSlot,
   IColKey,
   IExpr,
   IPolyBinder,
   ITy,
+  IValIndex,
   InferOptions,
   KUVarNode,
   LocalEntry,
   ModuleExports,
   PolyScheme,
   RUVarNode,
+  RecordedAsCast,
+  RefineMeta,
   ScopeEnv,
   SessionCachedModule,
   StaticModuleSession,
   TypeBinding,
   UVarNode,
+  deref,
   fastContentHash,
   ityData,
+  ityRefine,
+  normalizeISchema,
+  substSkolemsAll,
 } from './infer-types';
 import { Expr, Ty } from './ir';
 import { checkStaticModeGate } from './module-loader';
@@ -51,6 +59,12 @@ export class InferContext {
   readonly pendingBlankAdtUVars: UVarNode[];
   readonly pendingBlankAdtFinalizers: (() => void)[];
   readonly adts: AdtMeta[];
+  readonly refines: RefineMeta[];
+  readonly inlinePredRefineMap: Map<string, number>;
+  readonly recordedAsCasts: RecordedAsCast[];
+  nextRefineCastSiteId: number;
+  hasCandidateRefineCasts: boolean;
+  readonly coreExprVcHints: WeakMap<Expr, CoreExprVcHint>;
   readonly pendingDefs: GlobalSlot[];
   readonly compiledTroveModules: Map<string, ModuleExports>;
   readonly compilingTroveSet: Set<string>;
@@ -148,6 +162,12 @@ export class InferContext {
     this.pendingBlankAdtUVars = [];
     this.pendingBlankAdtFinalizers = [];
     this.adts = [];
+    this.refines = [];
+    this.inlinePredRefineMap = new Map();
+    this.recordedAsCasts = [];
+    this.nextRefineCastSiteId = 0;
+    this.hasCandidateRefineCasts = false;
+    this.coreExprVcHints = new WeakMap();
     this.pendingDefs = [];
     this.compiledTroveModules = new Map<string, ModuleExports>();
     this.compilingTroveSet = new Set<string>();
@@ -170,6 +190,16 @@ export class InferContext {
       }
       for (const am of cm.adtMetas) {
         this.adts.push(am);
+      }
+      if (cm.refineMetas) {
+        for (const rm of cm.refineMetas) {
+          const rid = this.refines.length;
+          const hydrated: RefineMeta = { ...rm, refineId: rid };
+          this.refines.push(hydrated);
+          if (hydrated.inlinePredKey) {
+            this.inlinePredRefineMap.set(hydrated.inlinePredKey, rid);
+          }
+        }
       }
       for (const sig of cm.slotSigs) {
         this.pendingDefs.push({
@@ -262,6 +292,16 @@ export function hydrateLoadedModuleIntoElaborator(st: InferContext, loadedCm: Se
   }
   for (const am of loadedCm.adtMetas) {
     st.adts.push(am);
+  }
+  if (loadedCm.refineMetas) {
+    for (const rm of loadedCm.refineMetas) {
+      const rid = st.refines.length;
+      const hydrated: RefineMeta = { ...rm, refineId: rid };
+      st.refines.push(hydrated);
+      if (hydrated.inlinePredKey) {
+        st.inlinePredRefineMap.set(hydrated.inlinePredKey, rid);
+      }
+    }
   }
   for (const sig of loadedCm.slotSigs) {
     st.pendingDefs.push({
@@ -363,6 +403,178 @@ export function makeAdtITy(st: InferContext, adtId: number, argTys: readonly ITy
   );
 }
 
+export function makeRefineITy(
+  st: InferContext,
+  refineId: number,
+  argTys: readonly ITy[],
+  valArgs: readonly IValIndex[] = []
+): ITy {
+  const meta = st.refines[refineId];
+  const tyMap = new Map<number, ITy>();
+  for (let i = 0; i < meta.binders.length; i++) {
+    const b = meta.binders[i];
+    if (b.kind === 'ty' && i < argTys.length) {
+      tyMap.set(b.id, argTys[i]);
+    }
+  }
+  const unfolded =
+    tyMap.size > 0
+      ? substSkolemsAll({ ty: tyMap, key: new Map(), row: new Map() }, meta.baseTy)
+      : meta.baseTy;
+  return ityRefine(
+    refineId,
+    argTys.map((t, i) => ({ variance: meta.variances[i] ?? 'inv', ty: t })),
+    valArgs,
+    unfolded
+  );
+}
+
+export function checkRefineBaseDeeplyImmutable(
+  st: InferContext,
+  t0: ITy,
+  ownTypeParamIds: ReadonlySet<number>,
+  loc: Loc,
+  visitedAdts = new Set<number>()
+): void {
+  const d = deref(t0);
+  switch (d.tag) {
+    case 'num':
+    case 'str':
+    case 'sing_str':
+    case 'bool':
+    case 'nothing':
+    case 'bot':
+      return;
+    case 'skolem':
+      if (ownTypeParamIds.has(d.id)) return;
+      throw new StaticCompileError(
+        'bad-type-annotation',
+        `Refinement base type cannot depend on outer abstract type parameter '${d.name}'`,
+        loc
+      );
+    case 'top':
+      throw new StaticCompileError(
+        'bad-type-annotation',
+        "Cannot refine 'Any' because mutable values can widen to 'Any'",
+        loc
+      );
+    case 'ref':
+      throw new StaticCompileError(
+        'bad-type-annotation',
+        "Cannot refine mutable 'Ref<...>' type (refine the inner element type 'Ref<Refined>' instead)",
+        loc
+      );
+    case 'raw_array':
+      throw new StaticCompileError(
+        'bad-type-annotation',
+        "Cannot refine mutable 'RawArray<...>' type (refine the inner element type 'RawArray<Refined>' instead)",
+        loc
+      );
+    case 'meth':
+      throw new StaticCompileError('bad-type-annotation', 'Cannot refine bare method type', loc);
+    case 'imu_obj':
+    case 'mu_db':
+      throw new StaticCompileError(
+        'bad-type-annotation',
+        'Cannot refine recursive object type with methods (methods can close over hidden mutable fields)',
+        loc
+      );
+    case 'arrow':
+    case 'forall_skolem':
+    case 'forall_db':
+    case 'forall_key_skolem':
+    case 'forall_key_db':
+    case 'forall_row_skolem':
+    case 'forall_row_db':
+      throw new StaticCompileError(
+        'bad-type-annotation',
+        'Cannot refine function type (closures can capture mutable state)',
+        loc
+      );
+    case 'tuple':
+      for (const e of d.elems) checkRefineBaseDeeplyImmutable(st, e, ownTypeParamIds, loc, visitedAdts);
+      return;
+    case 'record':
+      for (const f of d.fields) {
+        const df = deref(f.ty);
+        if (df.tag === 'meth') {
+          throw new StaticCompileError(
+            'bad-type-annotation',
+            'Cannot refine object type containing methods',
+            loc
+          );
+        }
+        checkRefineBaseDeeplyImmutable(st, df, ownTypeParamIds, loc, visitedAdts);
+      }
+      return;
+    case 'open_rec': {
+      const s = normalizeISchema(d.schema);
+      if (s.tail.tag !== 'closed') {
+        throw new StaticCompileError(
+          'bad-type-annotation',
+          'Cannot refine open record schema with row tail (hidden fields could be mutable)',
+          loc
+        );
+      }
+      for (const e of s.entries) {
+        const de = deref(e.ty);
+        if (de.tag === 'arrow' || de.tag === 'meth' || de.tag.startsWith('forall')) {
+          throw new StaticCompileError(
+            'bad-type-annotation',
+            'Cannot refine record type with function/method fields (could close over hidden mutable state)',
+            loc
+          );
+        }
+        checkRefineBaseDeeplyImmutable(st, de, ownTypeParamIds, loc, visitedAdts);
+      }
+      return;
+    }
+    case 'table':
+    case 'row': {
+      const s = normalizeISchema(d.schema);
+      for (const e of s.entries) checkRefineBaseDeeplyImmutable(st, e.ty, ownTypeParamIds, loc, visitedAdts);
+      if (s.tail.tag === 'slush') checkRefineBaseDeeplyImmutable(st, s.tail.ty, ownTypeParamIds, loc, visitedAdts);
+      return;
+    }
+    case 'data': {
+      const meta = st.adts[d.adtId];
+      if (!meta) return;
+      for (let v = 0; v < meta.variantFieldMutable.length; v++) {
+        if (meta.variantFieldMutable[v].some(Boolean)) {
+          throw new StaticCompileError(
+            'bad-type-annotation',
+            `Cannot refine data type '${meta.name}' because it contains mutable 'ref' fields`,
+            loc
+          );
+        }
+      }
+      for (const a of d.args) checkRefineBaseDeeplyImmutable(st, a.ty, ownTypeParamIds, loc, visitedAdts);
+      if (!visitedAdts.has(d.adtId)) {
+        const nextVis = new Set(visitedAdts);
+        nextVis.add(d.adtId);
+        const adtParamSet = new Set([...ownTypeParamIds, ...meta.paramIds]);
+        for (const vfs of meta.variantFieldITys) {
+          for (const vf of vfs) {
+            checkRefineBaseDeeplyImmutable(st, vf.ty, adtParamSet, loc, nextVis);
+          }
+        }
+      }
+      return;
+    }
+    case 'refine':
+      for (const a of d.args) checkRefineBaseDeeplyImmutable(st, a.ty, ownTypeParamIds, loc, visitedAdts);
+      checkRefineBaseDeeplyImmutable(st, d.unfolded, ownTypeParamIds, loc, visitedAdts);
+      return;
+    case 'union':
+      checkRefineBaseDeeplyImmutable(st, d.left, ownTypeParamIds, loc, visitedAdts);
+      checkRefineBaseDeeplyImmutable(st, d.right, ownTypeParamIds, loc, visitedAdts);
+      return;
+    case 'uvar':
+    case 'dbvar':
+      return;
+  }
+}
+
 export function lookupLocal(
   name: string,
   ctx: readonly LocalEntry[]
@@ -372,6 +584,8 @@ export function lookupLocal(
   recSelfSig?: { binders: IPolyBinder[]; bodyTy: ITy };
   ctorOrigin?: { readonly modName: string; readonly exportName: string };
   refKind?: 'var' | 'forward';
+  symId?: number;
+  bindLevel?: number;
 } | undefined {
   for (let i = 0; i < ctx.length; i++) {
     if (!ctx[i].shadowedInFrame && ctx[i].name === name) {
@@ -381,6 +595,8 @@ export function lookupLocal(
         recSelfSig: ctx[i].recSelfSig,
         ctorOrigin: ctx[i].ctorOrigin,
         refKind: ctx[i].refKind,
+        symId: ctx[i].symId,
+        bindLevel: ctx[i].bindLevel,
       };
     }
   }

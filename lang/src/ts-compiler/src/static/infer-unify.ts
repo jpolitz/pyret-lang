@@ -49,12 +49,14 @@ import {
   iklit,
   ityArrow,
   ityBot,
+  ityContainsRefine,
   ityData,
   ityNum,
   ityOpenRec,
   ityRawArray,
   ityRecord,
   ityRef,
+  ityRefine,
   ityRow,
   ityStr,
   ityTable,
@@ -69,11 +71,14 @@ import {
   pushKeyToStacks,
   pushRowToStacks,
   pushTyToStacks,
+  sameValIndex,
   shiftIExprBvars,
+  stripEscapingLocalValIndices,
   substITyDb0,
   substSkolemsAll,
   substSkolemsColKey,
   substSkolemsITy,
+  unfoldRefineAll,
 } from './infer-types';
 import {
   ColKey,
@@ -744,6 +749,8 @@ export function zonkTy(t: ITy, stacks: ZonkStacks, st?: InferContext): Ty {
         d.adtId,
         d.args.map((a) => ({ variance: a.variance, ty: zonkTy(a.ty, stacks, st) }))
       );
+    case 'refine':
+      return zonkTy(d.unfolded, stacks, st);
     case 'union':
       return tyUnion(zonkTy(d.left, stacks, st), zonkTy(d.right, stacks, st));
   }
@@ -775,7 +782,7 @@ export function applyDeferredDotFieldsToResolvedTy(st: InferContext,
   targetTy: ITy,
   fields: ReadonlyMap<string, { ty: ITy; loc: Loc }>
 ): void {
-  let dt = deref(targetTy);
+  let dt = unfoldRefineAll(targetTy);
   if (dt.tag === 'imu_obj') {
     dt = unfoldImuObjITy(dt);
   } else if (dt.tag === 'mu_db') {
@@ -1024,7 +1031,7 @@ export function applyDeferredExtendsToResolvedTy(st: InferContext,
   targetTy: ITy,
   exts: readonly DeferredExtendInfo[]
 ): void {
-  let dt = deref(targetTy);
+  let dt = unfoldRefineAll(targetTy);
   if (dt.tag === 'data') {
     for (const ext of exts) {
       checkAdtFunctionalUpdateTypes(st, dt, ext.updates, ext.loc);
@@ -1159,20 +1166,21 @@ export function unify(st: InferContext, a: ITy, b: ITy, loc: Loc): void {
     if (da.noSurfaceMethLoc !== undefined && !noISurfaceMeth(db)) {
       throw new StaticTypeError('Bare method values cannot be widened to Any', loc);
     }
+    const boundDb = ityContainsRefine(db) ? stripEscapingLocalValIndices(db, da.level) : db;
     const ubs = da.upperBounds.slice();
     const dFields = da.deferredDotFields;
     const dExts = da.deferredExtends;
     da.deferredDotFields = undefined;
     da.deferredExtends = undefined;
-    da.link = db;
+    da.link = boundDb;
     if (dFields !== undefined) {
-      applyDeferredDotFieldsToResolvedTy(st, db, dFields);
+      applyDeferredDotFieldsToResolvedTy(st, boundDb, dFields);
     }
     if (dExts !== undefined) {
-      applyDeferredExtendsToResolvedTy(st, db, dExts);
+      applyDeferredExtendsToResolvedTy(st, boundDb, dExts);
     }
     for (const ub of ubs) {
-      constrainSub(st, db, ub, loc);
+      constrainSub(st, boundDb, ub, loc);
     }
     return;
   }
@@ -1189,20 +1197,21 @@ export function unify(st: InferContext, a: ITy, b: ITy, loc: Loc): void {
     if (db.noSurfaceMethLoc !== undefined && !noISurfaceMeth(da)) {
       throw new StaticTypeError('Bare method values cannot be widened to Any', loc);
     }
+    const boundDa = ityContainsRefine(da) ? stripEscapingLocalValIndices(da, db.level) : da;
     const ubs = db.upperBounds.slice();
     const dFields = db.deferredDotFields;
     const dExts = db.deferredExtends;
     db.deferredDotFields = undefined;
     db.deferredExtends = undefined;
-    db.link = da;
+    db.link = boundDa;
     if (dFields !== undefined) {
-      applyDeferredDotFieldsToResolvedTy(st, da, dFields);
+      applyDeferredDotFieldsToResolvedTy(st, boundDa, dFields);
     }
     if (dExts !== undefined) {
-      applyDeferredExtendsToResolvedTy(st, da, dExts);
+      applyDeferredExtendsToResolvedTy(st, boundDa, dExts);
     }
     for (const ub of ubs) {
-      constrainSub(st, da, ub, loc);
+      constrainSub(st, boundDa, ub, loc);
     }
     return;
   }
@@ -1313,6 +1322,19 @@ export function unify(st: InferContext, a: ITy, b: ITy, loc: Loc): void {
     }
     return;
   }
+  if (
+    da.tag === 'refine' &&
+    db.tag === 'refine' &&
+    da.refineId === db.refineId &&
+    da.args.length === db.args.length &&
+    da.valArgs.length === db.valArgs.length &&
+    da.valArgs.every((va, idx) => sameValIndex(va, db.valArgs[idx]))
+  ) {
+    for (let i = 0; i < da.args.length; i++) {
+      unify(st, da.args[i].ty, db.args[i].ty, loc);
+    }
+    return;
+  }
   if (da.tag === 'union' && db.tag === 'union') {
     unify(st, da.left, db.left, loc);
     unify(st, da.right, db.right, loc);
@@ -1341,8 +1363,9 @@ export function unify(st: InferContext, a: ITy, b: ITy, loc: Loc): void {
   }
   const dispA = db.tag !== 'sing_str' && da.tag === 'sing_str' ? ityStr : da;
   const dispB = da.tag !== 'sing_str' && db.tag === 'sing_str' ? ityStr : db;
-  const ca = toConcreteIfGround(dispA);
-  const cb = toConcreteIfGround(dispB);
+  const hasRef = ityContainsRefine(dispA) || ityContainsRefine(dispB);
+  const ca = hasRef ? undefined : toConcreteIfGround(dispA);
+  const cb = hasRef ? undefined : toConcreteIfGround(dispB);
   const ctxSuffix = currentDiagContextSuffix(st);
   if (ca && cb) {
     throw new StaticTypeError(
@@ -1372,7 +1395,7 @@ export function formatISchemaForUser(st: InferContext, s: ISchema, depth: number
 export function formatITyForUser(st: InferContext, ty: ITy, depth: number = 0): string {
   if (depth > 4) return '...';
   const d = deref(ty);
-  const c = toConcreteIfGround(d);
+  const c = ityContainsRefine(d) ? undefined : toConcreteIfGround(d);
   if (c && !formatTy(c, st.adts).includes('$__sp_k')) {
     return formatTy(c, st.adts);
   }
@@ -1438,11 +1461,38 @@ export function formatITyForUser(st: InferContext, ty: ITy, depth: number = 0): 
       if (d.args.length === 0) return nm;
       return `${nm}<${d.args.map((a) => formatITyForUser(st, a.ty, depth + 1)).join(', ')}>`;
     }
+    case 'refine': {
+      const rm = st.refines[d.refineId];
+      if (rm?.isInlinePred) {
+        return `${formatITyForUser(st, d.unfolded, depth + 1)}%(${rm.name})`;
+      }
+      const nm = rm?.name ?? `Refine#${d.refineId}`;
+      const tyPart = d.args.length > 0 ? `<${d.args.map((a) => formatITyForUser(st, a.ty, depth + 1)).join(', ')}>` : '';
+      const valPart = d.valArgs.length > 0 ? `(${d.valArgs.map((v) => v.label).join(', ')})` : '';
+      return `${nm}${tyPart}${valPart}`;
+    }
     case 'union':
       return `${formatITyForUser(st, d.left, depth + 1)} | ${formatITyForUser(st, d.right, depth + 1)}`;
     default:
       return '_';
   }
+}
+
+export function formatPolySchemeForUser(st: InferContext, scheme: PolyScheme): string {
+  const bNames = scheme.binders.map((b, idx) => b.name ?? String.fromCharCode(65 + (idx % 26)));
+  const prefix = bNames.length > 0 ? `<${bNames.join(', ')}>` : '';
+  let cur = deref(scheme.bodyTy);
+  while (
+    cur.tag === 'forall_skolem' ||
+    cur.tag === 'forall_db' ||
+    cur.tag === 'forall_key_skolem' ||
+    cur.tag === 'forall_key_db' ||
+    cur.tag === 'forall_row_skolem' ||
+    cur.tag === 'forall_row_db'
+  ) {
+    cur = deref(cur.body);
+  }
+  return `${prefix}${formatITyForUser(st, cur)}`;
 }
 
 export function formatAvailableColsSuffix(ns: ISchema, targetKey?: IColKey): string {
@@ -1929,6 +1979,51 @@ export function constrainSub(st: InferContext, s: ITy, t: ITy, loc: Loc): void {
     }
     return;
   }
+  if (ds.tag === 'refine' && dt.tag === 'refine' && ds.refineId === dt.refineId && ds.args.length === dt.args.length) {
+    if (
+      ds.valArgs.length !== dt.valArgs.length ||
+      !ds.valArgs.every((va, idx) => sameValIndex(va, dt.valArgs[idx]))
+    ) {
+      throw new StaticTypeError(
+        `Type mismatch${currentDiagContextSuffix(st)}: expected ${formatITyForUser(st, dt)}, got ${formatITyForUser(st, ds)}`,
+        loc
+      );
+    }
+    for (let i = 0; i < ds.args.length; i++) {
+      const v = ds.args[i].variance;
+      if (v === 'bivar') continue;
+      if (v === 'cov') constrainSub(st, ds.args[i].ty, dt.args[i].ty, loc);
+      else if (v === 'contra') constrainSub(st, dt.args[i].ty, ds.args[i].ty, loc);
+      else if (hasActiveUVar(ds.args[i].ty) || hasActiveUVar(dt.args[i].ty)) {
+        unify(st, ds.args[i].ty, dt.args[i].ty, loc);
+      } else {
+        constrainSub(st, ds.args[i].ty, dt.args[i].ty, loc);
+        constrainSub(st, dt.args[i].ty, ds.args[i].ty, loc);
+      }
+    }
+    return;
+  }
+  if (ds.tag === 'refine' && !(dt.tag === 'uvar' && dt.generalizedParamId === undefined)) {
+    if (dt.tag === 'refine') {
+      let probe = deref(ds.unfolded);
+      let foundAncestor = false;
+      while (probe.tag === 'refine') {
+        if (probe.refineId === dt.refineId) {
+          foundAncestor = true;
+          break;
+        }
+        probe = deref(probe.unfolded);
+      }
+      if (!foundAncestor) {
+        throw new StaticTypeError(
+          `Type mismatch${currentDiagContextSuffix(st)}: expected ${formatITyForUser(st, dt)}, got ${formatITyForUser(st, ds)}`,
+          loc
+        );
+      }
+    }
+    constrainSub(st, ds.unfolded, dt, loc);
+    return;
+  }
   if (ds.tag === 'ref' && dt.tag === 'ref') {
     if (hasActiveUVar(ds.ty) || hasActiveUVar(dt.ty)) {
       unify(st, ds.ty, dt.ty, loc);
@@ -2231,10 +2326,44 @@ export function constrainSub(st: InferContext, s: ITy, t: ITy, loc: Loc): void {
     unify(st, ds, dt, loc);
     return;
   }
+  if (dt.tag === 'refine') {
+    throw new StaticTypeError(
+      `Type mismatch${currentDiagContextSuffix(st)}: expected ${formatITyForUser(st, dt)}, got ${formatITyForUser(st, ds)}`,
+      loc
+    );
+  }
+  if (dt.tag === 'union' && (ityContainsRefine(ds) || ityContainsRefine(dt))) {
+    let ok = false;
+    try {
+      constrainSub(st, ds, dt.left, loc);
+      ok = true;
+    } catch (e) {
+      if (!(e instanceof StaticTypeError)) throw e;
+    }
+    if (!ok) {
+      try {
+        constrainSub(st, ds, dt.right, loc);
+        ok = true;
+      } catch (e) {
+        if (!(e instanceof StaticTypeError)) throw e;
+      }
+    }
+    if (ok) return;
+    throw new StaticTypeError(
+      `Type mismatch${currentDiagContextSuffix(st)}: expected ${formatITyForUser(st, dt)}, got ${formatITyForUser(st, ds)}`,
+      loc
+    );
+  }
   const allStacks = makeAllSkolemsZonkStacks(st);
   const cs = zonkTy(ds, allStacks);
   const ct = zonkTy(dt, allStacks);
   if (!isSubtype(cs, ct)) {
+    if (ityContainsRefine(ds) || ityContainsRefine(dt)) {
+      throw new StaticTypeError(
+        `Type mismatch${currentDiagContextSuffix(st)}: expected ${formatITyForUser(st, dt)}, got ${formatITyForUser(st, ds)}`,
+        loc
+      );
+    }
     throw new StaticTypeError(formatTypeMismatchMsg(st, ct, cs), loc);
   }
 }
@@ -2717,6 +2846,55 @@ function joinTypeListWithPolicy(
         break;
       }
       if (!hasActiveUVar(da) && !hasActiveUVar(dn)) {
+        if (ityContainsRefine(da) || ityContainsRefine(dn)) {
+          const canSubITy = (sub: ITy, sup: ITy): boolean => {
+            try {
+              constrainSub(st, sub, sup, item.loc);
+              return true;
+            } catch (e) {
+              if (e instanceof StaticTypeError) return false;
+              throw e;
+            }
+          };
+          if (canSubITy(dn, da)) {
+            merged = true;
+            break;
+          }
+          if (canSubITy(da, dn)) {
+            alts[ai] = { ity: dn, loc: item.loc };
+            for (let rj = alts.length - 1; rj >= 0; rj--) {
+              if (rj === ai) continue;
+              const dr = deref(alts[rj].ity);
+              if (!hasActiveUVar(dr) && canSubITy(dr, dn)) {
+                alts.splice(rj, 1);
+                if (rj < ai) ai--;
+              }
+            }
+            merged = true;
+            break;
+          }
+          if (da.tag === 'refine' || dn.tag === 'refine') {
+            let probe: ITy = da.tag === 'refine' ? deref(da.unfolded) : deref((dn as Extract<ITy, { tag: 'refine' }>).unfolded);
+            let common: ITy | undefined = undefined;
+            while (true) {
+              if (canSubITy(da, probe) && canSubITy(dn, probe)) {
+                common = probe;
+                break;
+              }
+              if (probe.tag === 'refine') {
+                probe = deref(probe.unfolded);
+              } else {
+                break;
+              }
+            }
+            if (common !== undefined) {
+              alts[ai] = { ity: common, loc: item.loc };
+              merged = true;
+              break;
+            }
+          }
+          continue;
+        }
         const ca = zonkTy(da, allStacks);
         const cn = zonkTy(dn, allStacks);
         if (isSubtype(cn, ca) || (ca.tag === 'mu' && isSubtype(cn, unfoldMu(ca)))) {
@@ -2769,7 +2947,7 @@ function joinTypeListWithPolicy(
   const closedAlts = alts.map((a) => zonkTy(deref(a.ity), allStacks));
   const uClosed = closedAlts.reduce((acc, cur) => tyUnion(acc, cur));
 
-  if (policy.expectedTy !== undefined && !hasActiveUVar(policy.expectedTy)) {
+  if (policy.expectedTy !== undefined && !hasActiveUVar(policy.expectedTy) && !ityContainsRefine(policy.expectedTy)) {
     const ce = zonkTy(deref(policy.expectedTy), allStacks);
     if (isSubtype(uClosed, ce)) {
       return deref(policy.expectedTy);
@@ -3000,7 +3178,7 @@ export function collectUnionRecordField(st: InferContext,
   fieldName: string,
   loc: Loc
 ): ITy | undefined {
-  const d = deref(t);
+  const d = unfoldRefineAll(t);
   if (d.tag === 'record') {
     const f = d.fields.find((x) => x.name === fieldName);
     if (!f) return undefined;
@@ -3062,7 +3240,7 @@ export function resolveOneDeferredPolyDot(st: InferContext,
     return false;
   }
   const { ir: objIr, ty: unwObjTy } = unwrapMuExpr(dpd.expr, rawObjTy, dpd.loc);
-  const dObj = deref(unwObjTy);
+  const dObj = unfoldRefineAll(unwObjTy);
   let projIr: IExpr;
   let curTy: ITy;
   if (dObj.tag === 'record') {

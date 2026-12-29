@@ -817,7 +817,7 @@ pause-schedule-clean:
 STATIC_FORMAL    = formal
 STATIC_SP_CLI    = $(STATIC_FORMAL)/.lake/build/bin/sp-cli
 STATIC_WASM      = $(STATIC_FORMAL)/wasm/dist/checker.js
-STATIC_LEAN_SRC  = $(wildcard $(STATIC_FORMAL)/*.lean) $(wildcard $(STATIC_FORMAL)/StaticPyret/*.lean) $(STATIC_FORMAL)/lean-toolchain $(STATIC_FORMAL)/lake-manifest.json
+STATIC_LEAN_SRC  = $(wildcard $(STATIC_FORMAL)/*.lean) $(wildcard $(STATIC_FORMAL)/StaticPyret/*.lean) $(wildcard $(STATIC_FORMAL)/StaticPyretVerify/*.lean) $(STATIC_FORMAL)/lean-toolchain $(STATIC_FORMAL)/lake-manifest.json
 STATIC_WASM_SRC  = $(STATIC_FORMAL)/wasm/entry.c $(STATIC_FORMAL)/wasm/build-wasm.sh $(STATIC_FORMAL)/wasm/build-lean-runtime.sh
 STATIC_PRECOMP   = build/precompiled-trove/.stamp
 STATIC_BROWSER   = build/static-browser/static-pyret-browser.js
@@ -845,7 +845,8 @@ static-checker: $(STATIC_SP_CLI)
 
 .PHONY : static-proofs
 static-proofs: $(STATIC_SP_CLI)
-	@if grep -nE '\bsorry\b|\badmit\b|^axiom\b|native_decide' $(STATIC_FORMAL)/*.lean $(STATIC_FORMAL)/StaticPyret/*.lean; then exit 1; fi
+	cd $(STATIC_FORMAL) && lake build StaticPyretVerify
+	@if grep -nE '\bsorry\b|\badmit\b|^axiom\b|native_decide' $(STATIC_FORMAL)/*.lean $(STATIC_FORMAL)/StaticPyret/*.lean $(STATIC_FORMAL)/StaticPyretVerify/*.lean; then exit 1; fi
 
 .PHONY : static-wasm
 static-wasm: $(STATIC_WASM)

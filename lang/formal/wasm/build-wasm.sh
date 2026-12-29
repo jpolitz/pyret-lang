@@ -26,6 +26,7 @@ CHECK_MODS=(
   PrimId
   Syntax
   Wire
+  VCGen
   Subtyping
   PrimSig
   Typing

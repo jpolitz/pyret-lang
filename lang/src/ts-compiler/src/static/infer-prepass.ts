@@ -5,7 +5,7 @@ import { Loc } from '../srcloc';
 import { checkWellFormed } from '../well-formed';
 import { StaticCompileError } from './errors';
 import { ValueOriginInfo } from './infer-types';
-import { isARecordRow, isASingStr } from './parse';
+import { SAs, SRefine, isARecordRow, isASingStr, isAValApp, isSAs, isSRefine } from './parse';
 
 export function unwrapParens(e: A.Expr): A.Expr {
   let cur = e;
@@ -19,6 +19,13 @@ export function checkNoMixedBinops(parentLoc: Loc, _opL: Loc, op: string, child:
   const stack: A.Expr[] = [child];
   while (stack.length > 0) {
     const cur = stack.pop()!;
+    if (isSAs(cur)) {
+      throw new StaticCompileError(
+        'well-formed',
+        `Cannot mix binary operator '${op.substring(2)}' and 'as' without parentheses`,
+        parentLoc
+      );
+    }
     if (A.isSOp(cur)) {
       if (cur.op !== op) {
         throw new StaticCompileError(
@@ -55,6 +62,11 @@ export function analyzeSelfUsageInExpr(
   }
   if (A.isSHintExp(expr)) {
     analyzeSelfUsageInExpr(selfName, methodNames, expr.exp, shadowed, res);
+    return;
+  }
+  const uSelfExpr: unknown = expr;
+  if (isSAs(uSelfExpr)) {
+    analyzeSelfUsageInExpr(selfName, methodNames, uSelfExpr.expr, shadowed, res);
     return;
   }
   if (A.isSId(expr) || A.isSIdLetrec(expr)) {
@@ -343,6 +355,12 @@ export function collectFreeTargetRefsInAnn(
   if (isASingStr(ann)) {
     return;
   }
+  const uFreeAnn: unknown = ann;
+  if (isAValApp(uFreeAnn)) {
+    collectFreeTargetRefsInAnn(uFreeAnn.ann, targets, shadowed, out);
+    for (const va of uFreeAnn.valArgs) collectFreeTargetRefsInExpr(va, targets, shadowed, out);
+    return;
+  }
   if (A.isAPred(ann)) {
     collectFreeTargetRefsInAnn(ann.ann, targets, shadowed, out);
     collectFreeTargetRefsInExpr(ann.exp, targets, shadowed, out);
@@ -421,6 +439,26 @@ export function collectFreeTargetRefsInExpr(
     collectFreeTargetRefsInExpr(expr.exp, targets, shadowed, out);
     return;
   }
+  const uFreeExpr: unknown = expr;
+  if (isSAs(uFreeExpr)) {
+    collectFreeTargetRefsInAnn(uFreeExpr.ann, targets, shadowed, out);
+    collectFreeTargetRefsInExpr(uFreeExpr.expr, targets, shadowed, out);
+    return;
+  }
+  if (isSRefine(uFreeExpr)) {
+    const rfSh = new Set(shadowed);
+    for (const vp of uFreeExpr.valParams) {
+      collectFreeTargetRefsInBind(vp, targets, rfSh, out);
+      bindNamesInPat(vp, rfSh);
+    }
+    collectFreeTargetRefsInAnn(uFreeExpr.baseAnn, targets, rfSh, out);
+    if (uFreeExpr.valBind) {
+      collectFreeTargetRefsInBind(uFreeExpr.valBind, targets, rfSh, out);
+      bindNamesInPat(uFreeExpr.valBind, rfSh);
+    }
+    if (uFreeExpr.body) collectFreeTargetRefsInExpr(uFreeExpr.body, targets, rfSh, out);
+    return;
+  }
   if (A.isSId(expr) || A.isSIdLetrec(expr)) {
     if (!A.isSUnderscore(expr.id)) {
       const nm = expr.id.toname();
@@ -472,7 +510,7 @@ export function collectFreeTargetRefsInExpr(
           } else if (A.isSFun(cur)) {
             const fnSh = new Set(curSh);
             for (const a of cur.args) {
-              collectFreeTargetRefsInBind(a, targets, curSh, out);
+              collectFreeTargetRefsInBind(a, targets, fnSh, out);
               bindNamesInPat(a, fnSh);
             }
             collectFreeTargetRefsInAnn(cur.ann, targets, fnSh, out);
@@ -506,7 +544,7 @@ export function collectFreeTargetRefsInExpr(
   if (A.isSLam(expr) || A.isSMethod(expr)) {
     const fnSh = new Set(shadowed);
     for (const a of expr.args) {
-      collectFreeTargetRefsInBind(a, targets, shadowed, out);
+      collectFreeTargetRefsInBind(a, targets, fnSh, out);
       bindNamesInPat(a, fnSh);
     }
     collectFreeTargetRefsInAnn(expr.ann, targets, fnSh, out);
@@ -964,6 +1002,22 @@ export function curryUnderscoreExpr(expr: A.Expr): A.SLam | undefined {
       false
     );
   }
+  const uCurryExpr: unknown = expr;
+  if (isSAs(uCurryExpr) && isUnderscoreExpr(uCurryExpr.expr)) {
+    const p = mkCurryParam(uCurryExpr.expr.l);
+    return new A.SLam(
+      uCurryExpr.l,
+      '',
+      [],
+      [p.bind],
+      new A.ABlank(),
+      '',
+      new SAs(uCurryExpr.l, p.ref, uCurryExpr.ann) as unknown as A.Expr,
+      undefined,
+      undefined,
+      false
+    );
+  }
   return undefined;
 }
 
@@ -1076,6 +1130,11 @@ export function scanAnnForParamKinds(
   }
   if (A.isAPred(ann)) {
     scanAnnForParamKinds(ann.ann, paramSet, kinds);
+    return;
+  }
+  const uKindAnn: unknown = ann;
+  if (isAValApp(uKindAnn)) {
+    scanAnnForParamKinds(uKindAnn.ann, paramSet, kinds);
     return;
   }
   if (A.isAChecked(ann)) {
@@ -1271,6 +1330,21 @@ export function scanExprForKeyParamUsages(
         } else if (A.isSType(st)) {
           const innerParams = withoutShadowedTypeParams(curParams, st.params);
           scanAnnForParamKinds(st.ann, innerParams, kinds);
+        } else if (isSRefine(st as unknown)) {
+          const rfSt = st as unknown as SRefine;
+          const innerParams = withoutShadowedTypeParams(curParams, rfSt.params);
+          const rfEnv = new Map(blkEnv);
+          for (const vp of rfSt.valParams) {
+            pruneBindNamesFromKeyEnv(vp, rfEnv);
+            scanBindForParamKinds(vp, innerParams, kinds, rfEnv);
+          }
+          scanAnnForParamKinds(rfSt.baseAnn, innerParams, kinds);
+          if (rfSt.valBind) {
+            pruneBindNamesFromKeyEnv(rfSt.valBind, rfEnv);
+            scanBindForParamKinds(rfSt.valBind, innerParams, kinds, rfEnv);
+          }
+          if (rfSt.body) scanNode(rfSt.body, innerParams, rfEnv);
+          if (rfSt._check) scanNode(rfSt._check, innerParams, blkEnv);
         } else if (A.isSData(st)) {
           blkEnv.delete(A.makeCheckerName(st.name));
           const innerParams = withoutShadowedTypeParams(curParams, st.params);
@@ -1596,7 +1670,7 @@ export function stratifyFunAndDataSCCs(
     const refs = new Set<string>();
     const fnSh = new Set<string>();
     for (const a of f.args) {
-      collectFreeTargetRefsInBind(a, targetNames, new Set(), refs);
+      collectFreeTargetRefsInBind(a, targetNames, fnSh, refs);
       bindNamesInPat(a, fnSh);
     }
     collectFreeTargetRefsInAnn(f.ann, targetNames, fnSh, refs);
@@ -1679,7 +1753,7 @@ export function stratifyFunGroupSCCs(funs: readonly A.SFun[]): A.SFun[][] {
     const refs = new Set<string>();
     const fnSh = new Set<string>();
     for (const a of f.args) {
-      collectFreeTargetRefsInBind(a, targetNames, new Set(), refs);
+      collectFreeTargetRefsInBind(a, targetNames, fnSh, refs);
       bindNamesInPat(a, fnSh);
     }
     collectFreeTargetRefsInAnn(f.ann, targetNames, fnSh, refs);
@@ -2033,7 +2107,8 @@ export function checkUserLexicalShadowing(
       A.isSContract(st) ||
       A.isSData(st) ||
       A.isSRec(st) ||
-      A.isSType(st)
+      A.isSType(st) ||
+      isSRefine(st)
     );
   }
 
@@ -2082,6 +2157,17 @@ export function checkUserLexicalShadowing(
             if (cur._check) walkExpr(cur._check, env);
           } else if (A.isSRec(cur)) {
             walkExpr(cur.value, env);
+          } else if (isSRefine(cur as unknown)) {
+            const rfCur = cur as unknown as SRefine;
+            const rfEnv = new Map(env);
+            for (const vp of rfCur.valParams) {
+              bindPattern(rfEnv, vp);
+            }
+            if (rfCur.valBind) {
+              bindPattern(rfEnv, rfCur.valBind);
+            }
+            if (rfCur.body) walkExpr(rfCur.body, rfEnv);
+            if (rfCur._check) walkExpr(rfCur._check, env);
           }
         }
         i = j;

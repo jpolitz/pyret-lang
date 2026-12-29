@@ -18,6 +18,7 @@ import {
   elaborateSourceWithMeta,
   InferOptions,
   LegacyCompatIr,
+  RecordedAsCast,
   ReplScopeState,
   SessionCachedModule,
   StaticModuleSession,
@@ -243,6 +244,7 @@ export interface CompileStaticResult {
   readonly leafFactory: (rt: any) => any;
   readonly mainTy: Ty;
   readonly hasCheckLog?: boolean;
+  readonly recordedAsCasts?: readonly RecordedAsCast[];
 }
 
 let syncedWasmSession: StaticModuleSession | undefined = undefined;
@@ -493,6 +495,7 @@ export function compileStatic(src: string, opts?: CompileStaticOptions): Compile
     leafFactory,
     mainTy: ir.mainTy,
     hasCheckLog: meta.hasCheckLog,
+    recordedAsCasts: meta.recordedAsCasts,
   };
 }
 

@@ -3,6 +3,7 @@ import StaticPyret.PrimId
 import StaticPyret.PrimSig
 import StaticPyret.Syntax
 import StaticPyret.Wire
+import StaticPyret.VCGen
 import StaticPyret.Subtyping
 import StaticPyret.Prim
 import StaticPyret.Typing

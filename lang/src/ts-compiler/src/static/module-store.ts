@@ -17,9 +17,13 @@ import {
   ISchema,
   ISchemaEntry,
   ITy,
+  IValIndex,
+  ityRefine,
   ModuleExports,
   normalizeISchema,
   PolyScheme,
+  RefineMeta,
+  RefineValParam,
   SessionCachedModule,
   SessionSlotSig,
   StaticModuleSession,
@@ -347,6 +351,8 @@ export interface ModuleOwnSymbols {
   readonly defSymToOffset: ReadonlyMap<string, number>;
   readonly adtOffsetToSym: ReadonlyMap<number, string>;
   readonly adtSymToOffset: ReadonlyMap<string, number>;
+  readonly refineOffsetToSym: ReadonlyMap<number, string>;
+  readonly refineSymToOffset: ReadonlyMap<string, number>;
   readonly freeSkolemIdToSym: ReadonlyMap<number, string>;
   readonly freeSkolemSymToId: ReadonlyMap<string, number>;
   readonly freeSkolemOrderedSyms: readonly string[];
@@ -380,6 +386,10 @@ type RelIPolyBinder =
   | { readonly k: 'key'; readonly b: number; readonly n?: string; readonly s?: number; readonly av: readonly RelIColKey[] }
   | { readonly k: 'row'; readonly b: number; readonly n?: string; readonly s?: number; readonly av: readonly RelIColKey[] };
 
+type RelIValIndex =
+  | { readonly k: 'g'; readonly d: RelSymRef; readonly dr: boolean; readonly l: string }
+  | { readonly k: 'p'; readonly ad: number; readonly i: number; readonly l: string };
+
 type RelITy =
   | { readonly t: 'num' | 'str' | 'bool' | 'nothing' | 'top' | 'bot' }
   | { readonly t: 'sing_str'; readonly k: RelIColKey }
@@ -402,6 +412,13 @@ type RelITy =
   | { readonly t: 'orec' | 'tbl' | 'row'; readonly sc: RelISchema }
   | { readonly t: 'ref' | 'arr'; readonly ty: RelITy }
   | { readonly t: 'data'; readonly a: RelSymRef; readonly args: readonly { readonly v: AdtDecl['variances'][number]; readonly ty: RelITy }[] }
+  | {
+      readonly t: 'refine';
+      readonly rf: RelSymRef;
+      readonly args: readonly { readonly v: AdtDecl['variances'][number]; readonly ty: RelITy }[];
+      readonly vargs: readonly RelIValIndex[];
+      readonly unf: RelITy;
+    }
   | { readonly t: 'union'; readonly l: RelITy; readonly r: RelITy };
 
 interface RelPolyScheme {
@@ -433,7 +450,8 @@ type RelGlobalValRef =
 
 type RelTypeBinding =
   | { readonly kind: 'alias'; readonly binders: readonly RelIPolyBinder[]; readonly body: RelITy }
-  | { readonly kind: 'adt'; readonly adt: RelSymRef };
+  | { readonly kind: 'adt'; readonly adt: RelSymRef }
+  | { readonly kind: 'refine'; readonly rf: RelSymRef };
 
 interface RelModuleExports {
   readonly values: readonly (readonly [string, RelGlobalValRef])[];
@@ -465,6 +483,18 @@ interface RelAdtMeta {
   readonly variantPredDefs: readonly RelSymRef[];
 }
 
+interface RelRefineMeta {
+  readonly name: string;
+  readonly isInlinePred: boolean;
+  readonly inlinePredKey?: string;
+  readonly binders: readonly RelIPolyBinder[];
+  readonly variances: AdtDecl['variances'][number][];
+  readonly valParams: readonly { readonly n: string; readonly ty: RelITy }[];
+  readonly baseTy: RelITy;
+  readonly hasPredicate: boolean;
+  readonly predDef: RelSymRef | null;
+}
+
 interface RelSlotSig {
   readonly name: string;
   readonly binders: readonly RelIPolyBinder[];
@@ -494,8 +524,10 @@ interface StoredIfaceFile {
   readonly freeSkolemOrderedSyms: readonly string[];
   readonly ownDefSyms: readonly (readonly [string, number])[];
   readonly ownAdtSyms: readonly (readonly [string, number])[];
+  readonly ownRefineSyms?: readonly (readonly [string, number])[];
   readonly exports: RelModuleExports;
   readonly adtMetas: readonly RelAdtMeta[];
+  readonly refineMetas?: readonly RelRefineMeta[];
   readonly slotSigs: readonly RelSlotSig[];
   readonly adts: readonly any[];
   readonly jsFfi?: StoredJsFfiPayload;
@@ -565,6 +597,23 @@ function findAdtOwner(session: StaticModuleSession, selfCm: SessionCachedModule,
   throw new Error(`Module store: unowned adtId ${adtId} while serializing ${selfCm.key}`);
 }
 
+function findRefineOwner(session: StaticModuleSession, selfCm: SessionCachedModule, refineId: number): SessionCachedModule {
+  const selfBase = selfCm.baseRefines ?? 0;
+  const selfNum = selfCm.refineMetas?.length ?? 0;
+  if (refineId >= selfBase && refineId < selfBase + selfNum) {
+    return selfCm;
+  }
+  for (let i = session.modules.length - 1; i >= 0; i--) {
+    const cm = session.modules[i];
+    const base = cm.baseRefines ?? 0;
+    const n = cm.refineMetas?.length ?? 0;
+    if (refineId >= base && refineId < base + n) {
+      return cm;
+    }
+  }
+  throw new Error(`Module store: unowned refineId ${refineId} while serializing ${selfCm.key}`);
+}
+
 function findFreeSkolemOwner(
   session: StaticModuleSession,
   selfCm: SessionCachedModule,
@@ -587,7 +636,8 @@ function collectITyOwnRefs(
   numAdts: number,
   onOwnAdt: (offset: number) => void,
   onOwnFreeSkolem: (id: number) => void,
-  seenMu?: Set<number>
+  seenMu?: Set<number>,
+  ownRefineInfo?: { readonly baseRefines: number; readonly numRefines: number; readonly onOwnRefine: (offset: number) => void }
 ): void {
   const t = deref(t0);
   switch (t.tag) {
@@ -611,17 +661,17 @@ function collectITyOwnRefs(
       }
       return;
     case 'arrow':
-      for (const p of t.params) collectITyOwnRefs(p, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
-      collectITyOwnRefs(t.ret, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
+      for (const p of t.params) collectITyOwnRefs(p, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu, ownRefineInfo);
+      collectITyOwnRefs(t.ret, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu, ownRefineInfo);
       return;
     case 'meth':
-      collectITyOwnRefs(t.selfTy, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
-      collectITyOwnRefs(t.fnTy, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
+      collectITyOwnRefs(t.selfTy, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu, ownRefineInfo);
+      collectITyOwnRefs(t.fnTy, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu, ownRefineInfo);
       return;
     case 'forall_skolem': {
       const next = new Set(boundIds);
       next.add(t.paramId);
-      collectITyOwnRefs(t.body, next, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
+      collectITyOwnRefs(t.body, next, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu, ownRefineInfo);
       return;
     }
     case 'forall_key_skolem':
@@ -629,30 +679,30 @@ function collectITyOwnRefs(
       for (const av of t.avoid) collectIColKeyOwnRefs(av, boundIds, onOwnFreeSkolem);
       const next = new Set(boundIds);
       next.add(t.paramId);
-      collectITyOwnRefs(t.body, next, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
+      collectITyOwnRefs(t.body, next, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu, ownRefineInfo);
       return;
     }
     case 'forall_db':
     case 'mu_db':
-      collectITyOwnRefs(t.body, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
+      collectITyOwnRefs(t.body, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu, ownRefineInfo);
       return;
     case 'forall_key_db':
     case 'forall_row_db':
       for (const av of t.avoid) collectIColKeyOwnRefs(av, boundIds, onOwnFreeSkolem);
-      collectITyOwnRefs(t.body, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
+      collectITyOwnRefs(t.body, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu, ownRefineInfo);
       return;
     case 'imu_obj': {
       const s = seenMu ?? new Set<number>();
       if (s.has(t.paramId)) return;
       s.add(t.paramId);
-      for (const f of t.fields) collectITyOwnRefs(f.ty, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, s);
+      for (const f of t.fields) collectITyOwnRefs(f.ty, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, s, ownRefineInfo);
       return;
     }
     case 'tuple':
-      for (const e of t.elems) collectITyOwnRefs(e, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
+      for (const e of t.elems) collectITyOwnRefs(e, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu, ownRefineInfo);
       return;
     case 'record':
-      for (const f of t.fields) collectITyOwnRefs(f.ty, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
+      for (const f of t.fields) collectITyOwnRefs(f.ty, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu, ownRefineInfo);
       return;
     case 'open_rec':
     case 'table':
@@ -660,10 +710,10 @@ function collectITyOwnRefs(
       const sc = normalizeISchema(t.schema);
       for (const e of sc.entries) {
         collectIColKeyOwnRefs(e.key, boundIds, onOwnFreeSkolem);
-        collectITyOwnRefs(e.ty, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
+        collectITyOwnRefs(e.ty, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu, ownRefineInfo);
       }
       if (sc.tail.tag === 'slush') {
-        collectITyOwnRefs(sc.tail.ty, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
+        collectITyOwnRefs(sc.tail.ty, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu, ownRefineInfo);
       } else if (sc.tail.tag === 'rskolem' && !boundIds.has(sc.tail.id)) {
         onOwnFreeSkolem(sc.tail.id);
       } else if (
@@ -677,17 +727,28 @@ function collectITyOwnRefs(
     }
     case 'ref':
     case 'raw_array':
-      collectITyOwnRefs(t.ty, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
+      collectITyOwnRefs(t.ty, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu, ownRefineInfo);
       return;
     case 'data':
       if (t.adtId >= baseAdts && t.adtId < baseAdts + numAdts) {
         onOwnAdt(t.adtId - baseAdts);
       }
-      for (const a of t.args) collectITyOwnRefs(a.ty, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
+      for (const a of t.args) collectITyOwnRefs(a.ty, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu, ownRefineInfo);
+      return;
+    case 'refine':
+      if (
+        ownRefineInfo !== undefined &&
+        t.refineId >= ownRefineInfo.baseRefines &&
+        t.refineId < ownRefineInfo.baseRefines + ownRefineInfo.numRefines
+      ) {
+        ownRefineInfo.onOwnRefine(t.refineId - ownRefineInfo.baseRefines);
+      }
+      for (const a of t.args) collectITyOwnRefs(a.ty, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu, ownRefineInfo);
+      collectITyOwnRefs(t.unfolded, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu, ownRefineInfo);
       return;
     case 'union':
-      collectITyOwnRefs(t.left, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
-      collectITyOwnRefs(t.right, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu);
+      collectITyOwnRefs(t.left, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu, ownRefineInfo);
+      collectITyOwnRefs(t.right, boundIds, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, seenMu, ownRefineInfo);
       return;
   }
 }
@@ -706,7 +767,8 @@ function collectSchemeOwnRefs(
   baseAdts: number,
   numAdts: number,
   onOwnAdt: (offset: number) => void,
-  onOwnFreeSkolem: (id: number) => void
+  onOwnFreeSkolem: (id: number) => void,
+  ownRefineInfo?: { readonly baseRefines: number; readonly numRefines: number; readonly onOwnRefine: (offset: number) => void }
 ): void {
   const bound = new Set<number>();
   for (const b of scheme.binders) {
@@ -715,7 +777,7 @@ function collectSchemeOwnRefs(
     }
     bound.add(b.id);
   }
-  collectITyOwnRefs(scheme.bodyTy, bound, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem);
+  collectITyOwnRefs(scheme.bodyTy, bound, baseAdts, numAdts, onOwnAdt, onOwnFreeSkolem, undefined, ownRefineInfo);
 }
 
 class RelEncoder {
@@ -772,6 +834,32 @@ class RelEncoder {
     }
     const oIdx = owner === this.selfCm ? 0 : this.originIdx(owner);
     return oIdx === 0 && !this.symbolicSelfForHash ? [0, localOffset] : [oIdx === 0 ? -1 : oIdx, sym] as any;
+  }
+
+  encodeRefineRef(refineId: number): RelSymRef {
+    const owner = findRefineOwner(this.session, this.selfCm, refineId);
+    const localOffset = refineId - (owner.baseRefines ?? 0);
+    if (owner === this.selfCm && !this.symbolicSelfForHash) {
+      return [0, localOffset];
+    }
+    const tbl = owner === this.selfCm ? this.selfSymbols : ensureModuleSymbolsAndHash(this.session, owner).symbols;
+    const sym = tbl.refineOffsetToSym.get(localOffset);
+    if (sym === undefined) {
+      if (owner === this.selfCm) return [0, localOffset];
+      throw new Error(`Module store: external refineId ${refineId} (offset ${localOffset}) has no export symbol in ${owner.key}`);
+    }
+    const oIdx = owner === this.selfCm ? 0 : this.originIdx(owner);
+    return oIdx === 0 && !this.symbolicSelfForHash ? [0, localOffset] : [oIdx === 0 ? -1 : oIdx, sym] as any;
+  }
+
+  encodeValIndex(vi: IValIndex): RelIValIndex {
+    if (vi.kind === 'global') {
+      return { k: 'g', d: this.encodeDefRef(vi.defIdx), dr: vi.derefTopRef, l: vi.label };
+    }
+    if (vi.kind === 'param') {
+      return { k: 'p', ad: vi.arrowDepth, i: vi.paramIdx, l: vi.label };
+    }
+    throw new Error(`Module store: local value index '${vi.label}' cannot escape into module exports`);
   }
 
   encodeFreeSkolemRef(skolemId: number): RelSymRef {
@@ -1027,6 +1115,14 @@ class RelEncoder {
           a: this.encodeAdtRef(t.adtId),
           args: t.args.map((a) => ({ v: a.variance, ty: this.encodeITyInner(a.ty, seenMu) })),
         };
+      case 'refine':
+        return {
+          t: 'refine',
+          rf: this.encodeRefineRef(t.refineId),
+          args: t.args.map((a) => ({ v: a.variance, ty: this.encodeITyInner(a.ty, seenMu) })),
+          vargs: t.valArgs.map((va) => this.encodeValIndex(va)),
+          unf: this.encodeITyInner(t.unfolded, seenMu),
+        };
       case 'union':
         return { t: 'union', l: this.encodeITyInner(t.left, seenMu), r: this.encodeITyInner(t.right, seenMu) };
     }
@@ -1073,6 +1169,9 @@ class RelEncoder {
   encodeTypeBinding(tb: TypeBinding): RelTypeBinding {
     if (tb.kind === 'adt') {
       return { kind: 'adt', adt: this.encodeAdtRef(tb.adtId) };
+    }
+    if (tb.kind === 'refine') {
+      return { kind: 'refine', rf: this.encodeRefineRef(tb.refineId) };
     }
     return this.withFreshBinderScope(() => {
       const binders = this.encodeBinders(tb.binders);
@@ -1233,6 +1332,25 @@ class RelEncoder {
       closedTy,
       scheme,
     };
+  }
+
+  encodeRefineMeta(rm: RefineMeta): RelRefineMeta {
+    return this.withFreshBinderScope(() => {
+      const binders = this.encodeBinders(rm.binders);
+      const valParams = rm.valParams.map((vp) => ({ n: vp.name, ty: this.encodeITy(vp.ty) }));
+      const baseTy = this.encodeITy(rm.baseTy);
+      return {
+        name: rm.name,
+        isInlinePred: rm.isInlinePred,
+        ...(rm.inlinePredKey !== undefined ? { inlinePredKey: rm.inlinePredKey } : {}),
+        binders,
+        variances: rm.variances.slice(),
+        valParams,
+        baseTy,
+        hasPredicate: rm.hasPredicate,
+        predDef: rm.predDefIdx >= 0 ? this.encodeDefRef(rm.predDefIdx) : null,
+      };
+    });
   }
 
   encodeLoc(loc: Loc | undefined, ownUri: string): RelLoc | undefined {
@@ -1710,7 +1828,8 @@ class RelDecoder {
     private readonly baseDefs: number,
     private readonly baseAdts: number,
     baseSkolemId: number,
-    freeSkolemOrderedSyms: readonly string[]
+    freeSkolemOrderedSyms: readonly string[],
+    private readonly baseRefines: number = 0
   ) {
     this.nextSkolemId = baseSkolemId;
     for (let i = 0; i < freeSkolemOrderedSyms.length; i++) {
@@ -1770,6 +1889,30 @@ class RelDecoder {
       throw new Error(`Module store: missing adt symbol '${ref[1]}' in '${originKey}'`);
     }
     return depCm.unit.baseAdts + offset;
+  }
+
+  decodeRefineRef(ref: RelSymRef): number {
+    if (ref[0] === 0) {
+      return this.baseRefines + (ref[1] as number);
+    }
+    const originKey = this.origins[ref[0]];
+    const depCm = this.session.get(originKey);
+    if (!depCm) {
+      throw new Error(`Module store: missing dependency '${originKey}' while rebasing refineRef`);
+    }
+    const tbl = ensureModuleSymbolsAndHash(this.session, depCm).symbols;
+    const offset = tbl.refineSymToOffset.get(String(ref[1]));
+    if (offset === undefined) {
+      throw new Error(`Module store: missing refine symbol '${ref[1]}' in '${originKey}'`);
+    }
+    return (depCm.baseRefines ?? 0) + offset;
+  }
+
+  decodeValIndex(rvi: RelIValIndex): IValIndex {
+    if (rvi.k === 'g') {
+      return { kind: 'global', defIdx: this.decodeDefRef(rvi.d), derefTopRef: rvi.dr, label: rvi.l };
+    }
+    return { kind: 'param', arrowDepth: rvi.ad, paramIdx: rvi.i, label: rvi.l };
   }
 
   decodeFreeSkolemRef(ref: RelSymRef): number {
@@ -1975,6 +2118,13 @@ class RelDecoder {
           adtId: this.decodeAdtRef(rt.a),
           args: rt.args.map((a): IDataArg => ({ variance: a.v, ty: this.decodeITyInner(a.ty, muMap) })),
         };
+      case 'refine':
+        return ityRefine(
+          this.decodeRefineRef(rt.rf),
+          rt.args.map((a): IDataArg => ({ variance: a.v, ty: this.decodeITyInner(a.ty, muMap) })),
+          rt.vargs.map((va) => this.decodeValIndex(va)),
+          this.decodeITyInner(rt.unf, muMap)
+        );
       case 'union':
         return { tag: 'union', left: this.decodeITyInner(rt.l, muMap), right: this.decodeITyInner(rt.r, muMap) };
     }
@@ -2018,6 +2168,9 @@ class RelDecoder {
   decodeTypeBinding(rtb: RelTypeBinding): TypeBinding {
     if (rtb.kind === 'adt') {
       return { kind: 'adt', adtId: this.decodeAdtRef(rtb.adt) };
+    }
+    if (rtb.kind === 'refine') {
+      return { kind: 'refine', refineId: this.decodeRefineRef(rtb.rf) };
     }
     return this.withFreshBinderScope(() => {
       const binders = this.decodeBinders(rtb.binders);
@@ -2183,6 +2336,29 @@ class RelDecoder {
         binders,
         closedTy,
         scheme: { binders, bodyTy },
+      };
+    });
+  }
+
+  decodeRefineMeta(rrm: RelRefineMeta, localRefineIdx: number): RefineMeta {
+    return this.withFreshBinderScope(() => {
+      const binders = this.decodeBinders(rrm.binders);
+      const valParams: RefineValParam[] = rrm.valParams.map((vp) => ({
+        name: vp.n,
+        ty: this.decodeITy(vp.ty),
+      }));
+      const baseTy = this.decodeITy(rrm.baseTy);
+      return {
+        refineId: this.baseRefines + localRefineIdx,
+        name: rrm.name,
+        isInlinePred: Boolean(rrm.isInlinePred),
+        ...(rrm.inlinePredKey !== undefined ? { inlinePredKey: rrm.inlinePredKey } : {}),
+        binders,
+        variances: rrm.variances.slice(),
+        valParams,
+        baseTy,
+        hasPredicate: Boolean(rrm.hasPredicate),
+        predDefIdx: rrm.predDef !== null ? this.decodeDefRef(rrm.predDef) : -1,
       };
     });
   }
@@ -2663,11 +2839,16 @@ export function ensureModuleSymbolsAndHash(
   const numDefs = countUnitOwnDefs(cm.unit);
   const baseAdts = cm.unit.baseAdts;
   const numAdts = cm.unit.adts.length;
+  const baseRefines = cm.baseRefines ?? 0;
+  const ownRefineMetas = cm.refineMetas ?? [];
+  const numRefines = ownRefineMetas.length;
 
   const defOffsetToSym = new Map<number, string>();
   const defSymToOffset = new Map<string, number>();
   const adtOffsetToSym = new Map<number, string>();
   const adtSymToOffset = new Map<string, number>();
+  const refineOffsetToSym = new Map<number, string>();
+  const refineSymToOffset = new Map<string, number>();
   const freeSkolemIdToSym = new Map<number, string>();
   const freeSkolemSymToId = new Map<string, number>();
   const freeSkolemOrderedSyms: string[] = [];
@@ -2676,6 +2857,13 @@ export function ensureModuleSymbolsAndHash(
     if (!adtOffsetToSym.has(offset) && !adtSymToOffset.has(sym)) {
       adtOffsetToSym.set(offset, sym);
       adtSymToOffset.set(sym, offset);
+    }
+  };
+
+  const registerOwnRefine = (offset: number, sym: string): void => {
+    if (!refineOffsetToSym.has(offset) && !refineSymToOffset.has(sym)) {
+      refineOffsetToSym.set(offset, sym);
+      refineSymToOffset.set(sym, offset);
     }
   };
 
@@ -2713,7 +2901,23 @@ export function ensureModuleSymbolsAndHash(
     }
   };
 
+  let escRefineSeq = 0;
+  const refineWorkQueue: number[] = [];
+  const queuedRefines = new Set<number>();
+  const enqueueOwnRefine = (offset: number, symHint: string): void => {
+    registerOwnRefine(offset, symHint);
+    if (!queuedRefines.has(offset)) {
+      queuedRefines.add(offset);
+      refineWorkQueue.push(offset);
+    }
+  };
+
   const walkExports = (exp: ModuleExports, prefix: string): void => {
+    const mkRefInfo = (tagPrefix: string) => ({
+      baseRefines,
+      numRefines,
+      onOwnRefine: (rOff: number) => enqueueOwnRefine(rOff, `${tagPrefix}#rf${escRefineSeq++}`),
+    });
     for (const k of Array.from(exp.adts.keys()).sort()) {
       const adtId = exp.adts.get(k)!;
       if (adtId >= baseAdts && adtId < baseAdts + numAdts) {
@@ -2725,6 +2929,10 @@ export function ensureModuleSymbolsAndHash(
       if (tb.kind === 'adt') {
         if (tb.adtId >= baseAdts && tb.adtId < baseAdts + numAdts) {
           enqueueOwnAdt(tb.adtId - baseAdts, `${prefix}adt:${k}`);
+        }
+      } else if (tb.kind === 'refine') {
+        if (tb.refineId >= baseRefines && tb.refineId < baseRefines + numRefines) {
+          enqueueOwnRefine(tb.refineId - baseRefines, `${prefix}refine:${k}`);
         }
       } else {
         const bound = new Set<number>();
@@ -2740,7 +2948,9 @@ export function ensureModuleSymbolsAndHash(
           baseAdts,
           numAdts,
           (off) => enqueueOwnAdt(off, `${prefix}type:${k}#${escAdtSeq++}`),
-          registerFreeSkolem
+          registerFreeSkolem,
+          undefined,
+          mkRefInfo(`${prefix}type:${k}`)
         );
       }
     }
@@ -2755,7 +2965,8 @@ export function ensureModuleSymbolsAndHash(
           baseAdts,
           numAdts,
           (off) => enqueueOwnAdt(off, `${prefix}val:${k}#${escAdtSeq++}`),
-          registerFreeSkolem
+          registerFreeSkolem,
+          mkRefInfo(`${prefix}val:${k}`)
         );
       } else if (v.kind === 'val') {
         collectITyOwnRefs(
@@ -2764,7 +2975,9 @@ export function ensureModuleSymbolsAndHash(
           baseAdts,
           numAdts,
           (off) => enqueueOwnAdt(off, `${prefix}val:${k}#${escAdtSeq++}`),
-          registerFreeSkolem
+          registerFreeSkolem,
+          undefined,
+          mkRefInfo(`${prefix}val:${k}`)
         );
         if (v.scheme) {
           collectSchemeOwnRefs(
@@ -2772,7 +2985,8 @@ export function ensureModuleSymbolsAndHash(
             baseAdts,
             numAdts,
             (off) => enqueueOwnAdt(off, `${prefix}val:${k}#${escAdtSeq++}`),
-            registerFreeSkolem
+            registerFreeSkolem,
+            mkRefInfo(`${prefix}val:${k}`)
           );
         }
       } else {
@@ -2782,7 +2996,9 @@ export function ensureModuleSymbolsAndHash(
           baseAdts,
           numAdts,
           (off) => enqueueOwnAdt(off, `${prefix}val:${k}#${escAdtSeq++}`),
-          registerFreeSkolem
+          registerFreeSkolem,
+          undefined,
+          mkRefInfo(`${prefix}val:${k}`)
         );
       }
     }
@@ -2793,7 +3009,47 @@ export function ensureModuleSymbolsAndHash(
 
   walkExports(cm.exports, '');
 
-  while (adtWorkQueue.length > 0) {
+  while (adtWorkQueue.length > 0 || refineWorkQueue.length > 0) {
+    while (refineWorkQueue.length > 0) {
+      const rOff = refineWorkQueue.shift()!;
+      const rm = ownRefineMetas[rOff];
+      const rfSym = refineOffsetToSym.get(rOff)!;
+      const bSet = new Set<number>();
+      for (const b of rm.binders) {
+        if (b.kind === 'key' || b.kind === 'row') {
+          for (const av of b.avoid) collectIColKeyOwnRefs(av, bSet, registerFreeSkolem);
+        }
+        bSet.add(b.id);
+      }
+      const rfInfo = {
+        baseRefines,
+        numRefines,
+        onOwnRefine: (cOff: number) => enqueueOwnRefine(cOff, `${rfSym}:base#rf${escRefineSeq++}`),
+      };
+      for (const vp of rm.valParams) {
+        collectITyOwnRefs(
+          vp.ty,
+          bSet,
+          baseAdts,
+          numAdts,
+          (cOff) => enqueueOwnAdt(cOff, `${rfSym}:vp:${vp.name}#${escAdtSeq++}`),
+          registerFreeSkolem,
+          undefined,
+          rfInfo
+        );
+      }
+      collectITyOwnRefs(
+        rm.baseTy,
+        bSet,
+        baseAdts,
+        numAdts,
+        (cOff) => enqueueOwnAdt(cOff, `${rfSym}:base#${escAdtSeq++}`),
+        registerFreeSkolem,
+        undefined,
+        rfInfo
+      );
+    }
+    if (adtWorkQueue.length === 0) break;
     const off = adtWorkQueue.shift()!;
     const am = cm.adtMetas[off];
     const adtSym = adtOffsetToSym.get(off)!;
@@ -2858,6 +3114,17 @@ export function ensureModuleSymbolsAndHash(
     }
   }
 
+  const exportedRefineOffsets = Array.from(refineOffsetToSym.keys()).sort((a, b) =>
+    refineOffsetToSym.get(a)!.localeCompare(refineOffsetToSym.get(b)!)
+  );
+  for (const rOff of exportedRefineOffsets) {
+    const rm = ownRefineMetas[rOff];
+    const sym = refineOffsetToSym.get(rOff)!;
+    if (rm.predDefIdx >= 0) {
+      registerOwnDef(rm.predDefIdx, `${sym}:pred`);
+    }
+  }
+
   const assignExportValDefs = (exp: ModuleExports, prefix: string): void => {
     for (const k of Array.from(exp.values.keys()).sort()) {
       const v = exp.values.get(k)!;
@@ -2877,6 +3144,8 @@ export function ensureModuleSymbolsAndHash(
     defSymToOffset,
     adtOffsetToSym,
     adtSymToOffset,
+    refineOffsetToSym,
+    refineSymToOffset,
     freeSkolemIdToSym,
     freeSkolemSymToId,
     freeSkolemOrderedSyms,
@@ -2886,6 +3155,10 @@ export function ensureModuleSymbolsAndHash(
   const hashEnc = new RelEncoder(session, cm, symbols, true);
   const hashExports = hashEnc.encodeModuleExports(cm.exports);
   const hashAdts = exportedAdtOffsets.map((off) => [adtOffsetToSym.get(off)!, hashEnc.encodeAdtMeta(cm.adtMetas[off])]);
+  const hashRefines = exportedRefineOffsets.map((off) => [
+    refineOffsetToSym.get(off)!,
+    hashEnc.encodeRefineMeta(ownRefineMetas[off]),
+  ]);
   const exportedDefOffsets = Array.from(defOffsetToSym.keys()).sort((a, b) =>
     defOffsetToSym.get(a)!.localeCompare(defOffsetToSym.get(b)!)
   );
@@ -2900,6 +3173,7 @@ export function ensureModuleSymbolsAndHash(
       freeSkolems: freeSkolemOrderedSyms.length,
       exports: hashExports,
       adts: hashAdts,
+      refines: hashRefines,
       closedTys: hashDefClosedTys,
     })
   ).slice(0, 32);
@@ -2927,9 +3201,14 @@ export function saveModuleToStore(
   for (const [sym, off] of symbols.adtSymToOffset) ownAdtSyms.push([sym, off]);
   ownAdtSyms.sort((a, b) => a[0].localeCompare(b[0]));
 
+  const ownRefineSyms: [string, number][] = [];
+  for (const [sym, off] of symbols.refineSymToOffset) ownRefineSyms.push([sym, off]);
+  ownRefineSyms.sort((a, b) => a[0].localeCompare(b[0]));
+
   const metaEnc = new RelEncoder(session, cm, symbols, false);
   const usedExtDefs = new Map<string, [string, string]>();
   const relAdtMetas = cm.adtMetas.map((am) => metaEnc.encodeAdtMeta(am));
+  const relRefineMetas = (cm.refineMetas ?? []).map((rm) => metaEnc.encodeRefineMeta(rm));
   const relSlotSigs = cm.slotSigs.map((sig) => metaEnc.encodeSlotSig(sig));
   const relAdts = cm.unit.adts.map((a) => metaEnc.encodeAdtDecl(a));
   let relJsFfi: StoredJsFfiPayload | undefined = undefined;
@@ -2978,8 +3257,10 @@ export function saveModuleToStore(
     freeSkolemOrderedSyms: symbols.freeSkolemOrderedSyms,
     ownDefSyms,
     ownAdtSyms,
+    ownRefineSyms,
     exports: relExports,
     adtMetas: relAdtMetas,
+    refineMetas: relRefineMetas,
     slotSigs: relSlotSigs,
     adts: relAdts,
     ...(relJsFfi !== undefined ? { jsFfi: relJsFfi } : {}),
@@ -3065,13 +3346,19 @@ export function tryLoadModuleFromStore(
       }
     }
 
+    const baseRefines =
+      session.modules.length > 0
+        ? (session.modules[session.modules.length - 1].baseRefines ?? 0) +
+          (session.modules[session.modules.length - 1].refineMetas?.length ?? 0)
+        : 0;
     const ifaceDec = new RelDecoder(
       session,
       iface.origins,
       baseDefs,
       baseAdts,
       baseSkolemId,
-      iface.freeSkolemOrderedSyms
+      iface.freeSkolemOrderedSyms,
+      baseRefines
     );
     const decodedExports = ifaceDec.decodeModuleExports(iface.exports);
 
@@ -3081,11 +3368,13 @@ export function tryLoadModuleFromStore(
       baseDefs,
       baseAdts,
       baseSkolemId,
-      iface.freeSkolemOrderedSyms
+      iface.freeSkolemOrderedSyms,
+      baseRefines
     );
     metaDec.nextSkolemId = Math.max(metaDec.nextSkolemId, ifaceDec.nextSkolemId);
 
     const adtMetas = iface.adtMetas.map((ram, idx) => metaDec.decodeAdtMeta(ram, idx));
+    const refineMetas = (iface.refineMetas ?? []).map((rrm, idx) => metaDec.decodeRefineMeta(rrm, idx));
     const slotSigs = iface.slotSigs.map((rsig) => metaDec.decodeSlotSig(rsig));
     const adts = iface.adts.map((ra) => metaDec.decodeAdtDecl(ra));
     const jsFfi =
@@ -3165,6 +3454,12 @@ export function tryLoadModuleFromStore(
       adtSymToOffset.set(sym, off);
       adtOffsetToSym.set(off, sym);
     }
+    const refineOffsetToSym = new Map<number, string>();
+    const refineSymToOffset = new Map<string, number>();
+    for (const [sym, off] of iface.ownRefineSyms ?? []) {
+      refineSymToOffset.set(sym, off);
+      refineOffsetToSym.set(off, sym);
+    }
     const freeSkolemIdToSym = new Map<number, string>();
     const freeSkolemSymToId = new Map<string, number>();
     for (let i = 0; i < iface.freeSkolemOrderedSyms.length; i++) {
@@ -3189,6 +3484,8 @@ export function tryLoadModuleFromStore(
       unit,
       exports: decodedExports,
       adtMetas,
+      baseRefines,
+      refineMetas,
       slotSigs,
       maxSkolemId,
       depKeys: Array.from(depKeySet),
@@ -3205,6 +3502,8 @@ export function tryLoadModuleFromStore(
       defSymToOffset,
       adtOffsetToSym,
       adtSymToOffset,
+      refineOffsetToSym,
+      refineSymToOffset,
       freeSkolemIdToSym,
       freeSkolemSymToId,
       freeSkolemOrderedSyms: iface.freeSkolemOrderedSyms,
@@ -3387,6 +3686,8 @@ const EMPTY_OWN_SYMBOLS: ModuleOwnSymbols = {
   defSymToOffset: new Map(),
   adtOffsetToSym: new Map(),
   adtSymToOffset: new Map(),
+  refineOffsetToSym: new Map(),
+  refineSymToOffset: new Map(),
   freeSkolemIdToSym: new Map(),
   freeSkolemSymToId: new Map(),
   freeSkolemOrderedSyms: [],

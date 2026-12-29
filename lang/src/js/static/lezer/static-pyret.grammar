@@ -9,10 +9,10 @@
   inst @left
 }
 
-Prelude { (Use_stmt)? (Provide_stmt | Import_stmt)* ~res }
+Prelude { (Use_stmt)? (Provide_stmt | Import_stmt)* }
 Use_stmt { USE NAME (USE_CONTEXT)? Import_source }
-Import_stmt { INCLUDE Import_source | INCLUDE FROM Module_ref COLON (Include_spec (COMMA Include_spec)* (COMMA)?)? END | IMPORT Import_source AS NAME | IMPORT Comma_names FROM Import_source | ~res Resource_stmt }
-Resource_stmt { NAME NAME PARENNOSPACE Binop_expr (COMMA Binop_expr)* RPAREN AS NAME }
+Import_stmt { INCLUDE Import_source | INCLUDE FROM Module_ref COLON (Include_spec (COMMA Include_spec)* (COMMA)?)? END | IMPORT Import_source AS NAME | IMPORT Comma_names FROM Import_source | Resource_stmt }
+Resource_stmt { RESOURCE NAME PARENNOSPACE Binop_expr (COMMA Binop_expr)* RPAREN AS NAME }
 Import_source { Import_special | Import_name }
 Import_special { NAME PARENNOSPACE STRING (COMMA STRING)* RPAREN }
 Import_name { NAME }
@@ -36,13 +36,15 @@ Hiding_spec { HIDING (PARENSPACE | PARENNOSPACE) ((NAME COMMA)* NAME)? RPAREN }
 Module_ref { (NAME DOT)* NAME }
 Comma_names { NAME (COMMA NAME)* }
 Block { Stmt* }
-Stmt { Type_expr | Newtype_expr | Spy_stmt | Let_expr | Fun_expr | Data_expr | When_expr | Var_expr | Rec_expr | Assign_expr | Check_test | Check_expr | Contract_stmt | Section_expr }
+Stmt { Type_expr | Newtype_expr | Refine_expr | Spy_stmt | Let_expr | Fun_expr | Data_expr | When_expr | Var_expr | Rec_expr | Assign_expr | Check_test | Check_expr | Contract_stmt | Section_expr }
 Section_expr { SECTIONCOLON STRING }
 Spy_stmt { SPY (Binop_expr)? COLON (Spy_contents)? END }
 Spy_contents { Spy_field (COMMA Spy_field)* }
 Spy_field { Id_expr | NAME COLON Binop_expr }
 Type_expr { TYPE NAME Ty_params EQUALS Ann }
 Newtype_expr { NEWTYPE NAME AS NAME }
+Refine_expr { REFINE NAME Ty_params (Refine_val_params)? FROM Ann ~refbase PARENNOSPACE Binding RPAREN (BLOCK | COLON) Doc_string Block Where_clause END | REFINE NAME Ty_params (Refine_val_params)? FROM Ann ~refbase }
+Refine_val_params { PARENNOSPACE Binding (COMMA Binding)* RPAREN }
 Let_expr { Toplevel_binding EQUALS Binop_expr }
 Binding { Name_binding | Tuple_binding }
 Tuple_binding { LBRACE (Binding SEMI)* Binding (SEMI)? RBRACE (AS Name_binding)? }
@@ -89,7 +91,9 @@ When_expr { WHEN Binop_expr (BLOCK | COLON) Block END }
 // bracket-index as a RIGHT Binop operand (`1 + o[0]`) stays ambiguous with the
 // statement-split instead of being force-reduced; and the loop carries NO precedence
 // marker, so the bracket shift is not overridden by a Binop reduce.
-Binop_expr { Expr ~spaceapp (Binop Expr ~spaceapp)* }
+Binop_expr { As_or_expr ~spaceapp (Binop As_or_expr ~spaceapp)* }
+As_or_expr { Expr | As_expr }
+As_expr { As_or_expr AS Ann }
 Binop { PLUS | DASH | TIMES | SLASH | LEQ | GEQ | EQUALEQUAL | SPACESHIP | EQUALTILDE | NEQ | LT | GT | AND | OR | CARET }
 Check_op { IS | ISEQUALEQUAL | ISEQUALTILDE | ISSPACESHIP | ISROUGHLY | ISNOTROUGHLY | ISNOT | ISNOTEQUALEQUAL | ISNOTEQUALTILDE | ISNOTSPACESHIP | RAISES | RAISESOTHER | SATISFIES | SATISFIESNOT | RAISESSATISFIES | RAISESVIOLATES }
 Check_op_postfix { RAISESNOT }
@@ -165,7 +169,7 @@ Load_table_expr { LOAD_TABLE COLON Table_headers (Load_table_specs)? END }
 Load_table_specs { Load_table_spec* Load_table_spec }
 Load_table_spec { SOURCECOLON Expr | SANITIZE (NAME | STRING) USING Expr }
 User_block_expr { BLOCK Block END }
-Ann { Name_ann | String_ann | Record_ann | Arrow_ann | App_ann | Pred_ann | Dot_ann | Tuple_ann }
+Ann { Name_ann | String_ann | Record_ann | Arrow_ann | App_ann | Val_app_ann | Pred_ann | Dot_ann | Tuple_ann }
 Name_ann { NAME }
 String_ann { STRING }
 Comma_ann_field { Ann_field (COMMA Ann_field)* }
@@ -183,6 +187,9 @@ App_ann { (Name_ann | Dot_ann) LANGLE Comma_anns (RANGLE | GT) }
 Comma_anns { Ann (COMMA Ann)* }
 Pred_ann { Ann PERCENT (PARENSPACE | PARENNOSPACE) Id_expr RPAREN }
 Dot_ann { NAME DOT NAME }
+Val_app_ann { (Name_ann | Dot_ann | App_ann) ~refbase PARENNOSPACE Comma_val_ann_args RPAREN }
+Comma_val_ann_args { Val_ann_arg (COMMA Val_ann_arg)* }
+Val_ann_arg { (NAME DOT)* NAME }
 
 @skip { Space }
 
@@ -277,6 +284,8 @@ Dot_ann { NAME DOT NAME }
   REACTOR,
   REC,
   REF,
+  REFINE,
+  RESOURCE,
   ROUGHRATIONAL,
   ROW,
   RPAREN,

@@ -8,6 +8,9 @@ package «static-pyret» where
 lean_lib «StaticPyret» where
   roots := #[`StaticPyret]
 
+lean_lib «StaticPyretVerify» where
+  roots := #[`StaticPyretVerify]
+
 @[default_target]
 lean_exe «sp-cli» where
   root := `Main

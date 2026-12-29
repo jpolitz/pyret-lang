@@ -9,7 +9,7 @@ import-stmt: INCLUDE FROM module-ref COLON [include-spec (COMMA include-spec)* [
 import-stmt: IMPORT import-source AS NAME
 import-stmt: IMPORT comma-names FROM import-source
 import-stmt: resource-stmt
-resource-stmt: NAME NAME PARENNOSPACE binop-expr (COMMA binop-expr)* RPAREN AS NAME
+resource-stmt: RESOURCE NAME PARENNOSPACE binop-expr (COMMA binop-expr)* RPAREN AS NAME
 import-source: import-special | import-name
 import-special: NAME PARENNOSPACE STRING (COMMA STRING)* RPAREN
 import-name: NAME
@@ -53,7 +53,7 @@ comma-names: NAME (COMMA NAME)*
 
 block: stmt*
 
-stmt: type-expr | newtype-expr | spy-stmt
+stmt: type-expr | newtype-expr | refine-expr | spy-stmt
     | let-expr | fun-expr | data-expr | when-expr
     | var-expr | rec-expr | assign-expr | check-test | check-expr
     | contract-stmt | section-expr
@@ -66,6 +66,9 @@ spy-field: id-expr | NAME COLON binop-expr
 
 type-expr: TYPE NAME ty-params EQUALS ann
 newtype-expr: NEWTYPE NAME AS NAME
+refine-expr: REFINE NAME ty-params [refine-val-params] FROM ann PARENNOSPACE binding RPAREN (BLOCK|COLON) doc-string block where-clause END
+           | REFINE NAME ty-params [refine-val-params] FROM ann
+refine-val-params: PARENNOSPACE binding (COMMA binding)* RPAREN
 let-expr: toplevel-binding EQUALS binop-expr
 binding: name-binding | tuple-binding
 
@@ -115,7 +118,9 @@ assign-expr: NAME COLONEQUALS binop-expr
 
 when-expr: WHEN binop-expr (BLOCK|COLON) block END
 
-binop-expr: expr (binop expr)*
+binop-expr: as-or-expr (binop as-or-expr)*
+as-or-expr: expr | as-expr
+as-expr: as-or-expr AS ann
 
 binop: PLUS | DASH | TIMES | SLASH | LEQ | GEQ | EQUALEQUAL | SPACESHIP | EQUALTILDE
      | NEQ  | LT  | GT | AND | OR | CARET
@@ -260,7 +265,7 @@ load-table-spec: SOURCECOLON expr
 
 user-block-expr: BLOCK block END
 
-ann: name-ann | string-ann | record-ann | arrow-ann | app-ann | pred-ann | dot-ann | tuple-ann
+ann: name-ann | string-ann | record-ann | arrow-ann | app-ann | val-app-ann | pred-ann | dot-ann | tuple-ann
 
 name-ann: NAME
 string-ann: STRING
@@ -283,3 +288,6 @@ comma-anns: ann (COMMA ann)*
 pred-ann: ann PERCENT (PARENSPACE|PARENNOSPACE) id-expr RPAREN
 
 dot-ann : NAME DOT NAME
+val-app-ann: (name-ann|dot-ann|app-ann) PARENNOSPACE comma-val-ann-args RPAREN
+comma-val-ann-args: val-ann-arg (COMMA val-ann-arg)*
+val-ann-arg: (NAME DOT)* NAME

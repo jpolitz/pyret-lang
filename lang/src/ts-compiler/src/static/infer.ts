@@ -16,6 +16,8 @@ import { checkUserLexicalShadowing } from './infer-prepass';
 import { astCacheKey } from './module-loader';
 import {
   EMPTY_ZONK_STACKS,
+  ExtractedCoreVc,
+  ExtractedCoreVcsResult,
   GlobalValRef,
   InferOptions,
   InferResultMeta,
@@ -29,18 +31,26 @@ import {
   StaticModuleSession,
   TypeBinding,
   ValueOriginInfo,
+  VcSolverContext,
   fastContentHash,
   getDefaultModuleSession,
+  ityContainsRefine,
   parseStaticSurface,
   pushBindersToZonkStacks,
 } from './infer-types';
 import {
   buildFormatUnionAliasesForTypes,
   closeModuleInternalUVars,
+  formatPolySchemeForUser,
   resolveModuleDeferredDotsAndBlankAdts,
   zonkTy,
 } from './infer-unify';
 import { extractSessionSlotSigs, finalizeModuleUnit } from './infer-zonk';
+import {
+  buildCanonicalVcSolverContext,
+  finalizeAndApplyLeanVcs,
+  serializeVerifiedVcsKey,
+} from './lean-vc';
 import {
   AdtDecl,
   CoreModuleDAG,
@@ -74,6 +84,8 @@ export {
 export {
   AdtMeta,
   AdtMethodInfo,
+  ExtractedCoreVc,
+  ExtractedCoreVcsResult,
   GlobalValRef,
   IColKey,
   IDataArg,
@@ -84,11 +96,15 @@ export {
   ISchema,
   ISchemaEntry,
   ITy,
+  IValIndex,
   InferOptions,
   InferResultMeta,
   LegacyCompatIr,
   ModuleExports,
   PolyScheme,
+  RecordedAsCast,
+  RefineMeta,
+  RefineValParam,
   ReplScopeState,
   ReplTurnOptions,
   SessionCachedModule,
@@ -96,6 +112,9 @@ export {
   StaticModuleSession,
   TypeBinding,
   ValueOriginInfo,
+  VcSolverContext,
+  VcSolverDecision,
+  VcSolverFn,
   deref,
   derefKey,
   freshClonedMuParamId,
@@ -105,6 +124,7 @@ export {
   normalizeISchema,
   parseStaticSurface,
   resetDefaultModuleSession,
+  ityRefine,
 } from './infer-types';
 
 export function inferProgram(program: A.Program, opts?: InferOptions): LegacyCompatIr {
@@ -168,11 +188,18 @@ function inferProgramWithSessionAttempt(
   }
   const leafStartSessionCount = st.session.modules.length;
   const leafBaseAdts = st.adts.length;
+  const leafBaseRefines = st.refines.length;
   const leafBaseDefs = st.pendingDefs.length;
   st.currentUnitHasCheckLog = false;
   const leafUri = st.opts?.uri ?? 'interactions';
   let leafBuildKey: string | undefined = undefined;
-  if (st.activeStore && !st.opts?.replTurn && !st.opts?.queryTailType && typeof st.opts?.rawSource === 'string') {
+  if (
+    st.activeStore &&
+    !st.opts?.replTurn &&
+    !st.opts?.queryTailType &&
+    typeof st.opts?.vcSolver !== 'function' &&
+    typeof st.opts?.rawSource === 'string'
+  ) {
     const leafNormOpts = JSON.stringify({
       kind: 'leaf',
       uri: leafUri,
@@ -182,6 +209,7 @@ function inferProgramWithSessionAttempt(
       noPrelude: Boolean(st.opts?.noPrelude),
       emitTopLevelOutputs: Boolean(st.opts?.emitTopLevelOutputs),
       urlFileMode: st.opts?.urlFileMode ?? 'local-if-present',
+      verifiedVcs: serializeVerifiedVcsKey(st.opts?.verifiedVcs),
     });
     const leafSrcKey = computeModuleSourceKey(st.activeStore, 'leaf', st.opts.rawSource, leafNormOpts);
     const leafDepPairs: [string, string][] = st.session.modules.map((cm) => [
@@ -287,7 +315,7 @@ function inferProgramWithSessionAttempt(
   if (st.session.modules.length !== leafStartSessionCount) {
     throw new Error('Interleaved module compilation during leaf elaboration');
   }
-  const leafUnit = finalizeModuleUnit(st, 
+  const rawLeafUnit = finalizeModuleUnit(st, 
     leafUri,
     leafBaseAdts,
     leafBaseDefs,
@@ -296,7 +324,9 @@ function inferProgramWithSessionAttempt(
     true,
     st.program.l
   );
-  if (st.activeStore && leafBuildKey !== undefined) {
+  const depUnits = st.session.modules.map((cm) => cm.unit);
+  const leafUnit = finalizeAndApplyLeanVcs(st, depUnits, rawLeafUnit);
+  if (st.activeStore && leafBuildKey !== undefined && typeof st.opts?.vcSolver !== 'function') {
     saveLeafToStore(
       st.activeStore,
       st.session,
@@ -307,7 +337,7 @@ function inferProgramWithSessionAttempt(
     );
   }
   const dag: CoreModuleDAG = {
-    modules: st.session.modules.map((cm) => cm.unit),
+    modules: depUnits,
     leaf: leafUnit,
   };
   const compatIr: LegacyCompatIr = {
@@ -401,6 +431,8 @@ function inferProgramWithSessionAttempt(
       unit: replModUnit,
       exports: turnExports,
       adtMetas: st.adts.slice(leafBaseAdts),
+      baseRefines: leafBaseRefines,
+      refineMetas: st.refines.slice(leafBaseRefines),
       slotSigs: extractSessionSlotSigs(st, leafBaseDefs),
       maxSkolemId: st.nextSkolemId,
       depKeys: [],
@@ -419,6 +451,11 @@ function inferProgramWithSessionAttempt(
       for (const p of am.variantPredDefIdxs) adtHelperDefs.add(p);
       for (const m of am.methods.values()) adtHelperDefs.add(m.defIdx);
     }
+    if (replCacheEntry.refineMetas) {
+      for (const rm of replCacheEntry.refineMetas) {
+        if (rm.predDefIdx >= 0) adtHelperDefs.add(rm.predDefIdx);
+      }
+    }
     const allAdtsForFmt: AdtDecl[] = st.adts.map((am) => ({
       name: am.name,
       variances: am.variances,
@@ -431,32 +468,42 @@ function inferProgramWithSessionAttempt(
       if (bName.startsWith('$') || bName.startsWith('__')) continue;
       if (adtHelperDefs.has(vRef.defIdx)) continue;
       const localSlotIdx = vRef.defIdx - leafBaseDefs;
+      const vScheme: PolyScheme =
+        localSlotIdx >= 0 && localSlotIdx < replCacheEntry.slotSigs.length
+          ? (vRef.kind === 'topref'
+              ? { binders: [], bodyTy: vRef.elemTy }
+              : replCacheEntry.slotSigs[localSlotIdx].scheme)
+          : vRef.kind === 'def'
+            ? vRef.scheme
+            : vRef.kind === 'val'
+              ? vRef.scheme ?? { binders: [], bodyTy: vRef.ty }
+              : { binders: [], bodyTy: vRef.elemTy };
       let rawTy: Ty;
       if (localSlotIdx >= 0 && localSlotIdx < replCacheEntry.slotSigs.length) {
         const sig = replCacheEntry.slotSigs[localSlotIdx];
         rawTy = vRef.kind === 'topref' && sig.closedTy.tag === 'ref' ? sig.closedTy.ty : sig.closedTy;
       } else {
-        const vScheme: PolyScheme =
-          vRef.kind === 'def'
-            ? vRef.scheme
-            : vRef.kind === 'val'
-            ? vRef.scheme ?? { binders: [], bodyTy: vRef.ty }
-            : { binders: [], bodyTy: vRef.elemTy };
         const { cBinders, innerStacks } = pushBindersToZonkStacks(vScheme.binders, EMPTY_ZONK_STACKS);
         rawTy = wrapPolyBinders(cBinders, zonkTy(vScheme.bodyTy, innerStacks));
       }
+      const hasRefInScheme = ityContainsRefine(vScheme.bodyTy);
+      const refFmtText = hasRefInScheme ? formatPolySchemeForUser(st, vScheme) : undefined;
       const fmt = {
-        typeText: formatSurfaceTy(rawTy, allAdtsForFmt, {
-          multiline: false,
-          botAsWildcard: true,
-          unionAliases,
-        }),
-        multilineTypeText: formatSurfaceTy(rawTy, allAdtsForFmt, {
-          multiline: true,
-          maxWidth: 72,
-          botAsWildcard: true,
-          unionAliases,
-        }),
+        typeText:
+          refFmtText ??
+          formatSurfaceTy(rawTy, allAdtsForFmt, {
+            multiline: false,
+            botAsWildcard: true,
+            unionAliases,
+          }),
+        multilineTypeText:
+          refFmtText ??
+          formatSurfaceTy(rawTy, allAdtsForFmt, {
+            multiline: true,
+            maxWidth: 72,
+            botAsWildcard: true,
+            unionAliases,
+          }),
       };
       replDefinedBindingTypes.set(bName, fmt);
       let innerTy = rawTy;
@@ -497,6 +544,7 @@ function inferProgramWithSessionAttempt(
     replDefinedFunctions,
     replDefinedBindingTypes,
     replDefinedTypes,
+    recordedAsCasts: st.recordedAsCasts,
   };
 }
 
@@ -509,4 +557,22 @@ export function elaborateSourceWithMeta(src: string, opts?: InferOptions): Infer
 
 export function elaborateSource(src: string, opts?: InferOptions): LegacyCompatIr {
   return elaborateSourceWithMeta(src, opts).program;
+}
+
+export function extractCoreVcs(src: string, opts?: InferOptions): ExtractedCoreVcsResult {
+  let capturedVcs: readonly ExtractedCoreVc[] = [];
+  let capturedCtx: VcSolverContext | undefined = undefined;
+  const meta = elaborateSourceWithMeta(src, {
+    ...opts,
+    vcSolver: (vcs, ctx) => {
+      capturedVcs = vcs;
+      capturedCtx = ctx;
+      return undefined;
+    },
+  });
+  return {
+    vcs: capturedVcs,
+    context: capturedCtx ?? buildCanonicalVcSolverContext(meta.dag.modules, meta.dag.leaf),
+    recordedAsCasts: meta.recordedAsCasts ?? [],
+  };
 }

@@ -520,6 +520,16 @@ class WellFormedVisitor extends DefaultIterVisitor {
     addError(new C.NonToplevel('section declaration', node.l, parentBlockLoc ?? node.l));
     return true;
   }
+  sRefine(node: { l: Loc }): boolean {
+    addError(new C.NonToplevel('refine declaration', node.l, parentBlockLoc ?? node.l));
+    return true;
+  }
+  sAs(node: { l: Loc; expr: A.Expr; ann: A.Ann }): boolean {
+    return node.expr.visit(this) && node.ann.visit(this);
+  }
+  aValApp(node: { l: Loc; ann: A.Ann; valArgs: A.Expr[] }): boolean {
+    return node.ann.visit(this) && node.valArgs.every((a) => a.visit(this));
+  }
   sLetrecBind(node: A.SLetrecBind): boolean {
     const oldPbl = parentBlockLoc;
     parentBlockLoc = node.l;
@@ -1117,6 +1127,40 @@ class TopLevelVisitor extends DefaultIterVisitor {
   }
   sSection(_node: { l: Loc }): boolean {
     return true;
+  }
+  sRefine(node: any): boolean {
+    const oldPbl = parentBlockLoc;
+    parentBlockLoc = node._checkLoc === undefined
+      ? node.l
+      : (node.l as SL.Srcloc).uptoEnd(node._checkLoc as SL.Srcloc);
+    if (reservedNames.has(node.name.toname())) {
+      reservedName(node.l, node.name.toname());
+    }
+    if (node.body !== undefined && !node.blocky) {
+      wfBlockyBlocks(node.l, [asVariant(node.body, A.SBlock)]);
+    }
+    if (node.valParams && node.valParams.length > 0) {
+      ensureUniqueIds(node.valParams);
+    }
+    let ans = node.params.every((p: A.Name) => p.visit(wellFormedVisitor))
+      && node.valParams.every((vp: A.Bind) => vp.visit(wellFormedVisitor))
+      && node.baseAnn.visit(wellFormedVisitor);
+    if (node.valBind !== undefined) {
+      ans = ans && node.valBind.visit(wellFormedVisitor);
+    }
+    if (node.body !== undefined) {
+      ans = ans && node.body.visit(wellFormedVisitor);
+    }
+    if (node._checkLoc !== undefined) {
+      parentBlockLoc = (node._checkLoc as SL.Srcloc).uptoEnd(node.l as SL.Srcloc);
+    }
+    wrapRejectStandalonesInCheck(node._check);
+    ans = ans && wrapVisitCheck(wellFormedVisitor, node._check);
+    parentBlockLoc = oldPbl;
+    return ans;
+  }
+  sAs(node: { l: Loc; expr: A.Expr; ann: A.Ann }): boolean {
+    return wellFormedVisitor.sAs(node);
   }
   sTypeLetExpr(node: A.STypeLetExpr): boolean {
     if (!node.blocky) {

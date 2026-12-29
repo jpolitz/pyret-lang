@@ -41,6 +41,7 @@ data RuntimeError:
   | template-not-finished(loc :: Any)
   | no-cases-matched(loc :: Any, val :: Any)
   | no-branches-matched(loc :: Any, expression :: String)
+  | predicate-failure(loc :: Any, val :: Any, name :: String)
   | internal-error(message :: Any, info-args :: Any)
 sharing:
   method render-reason(self) -> String:
@@ -65,6 +66,8 @@ sharing:
           string-append(", got ", to-string(act)))
       | template-not-finished(loc) =>
         string-append(to-string(loc), ": Evaluating unfinished template expression (...): Template expressions cannot be evaluated.")
+      | predicate-failure(_, val, nm) =>
+        string-append(string-append("Predicate failure for ", nm), string-append(": ", to-repr(val)))
       | else => to-repr(self)
     end
   end,

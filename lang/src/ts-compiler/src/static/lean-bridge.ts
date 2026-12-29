@@ -8,20 +8,28 @@ import {
   Ty,
 } from './ir';
 import {
+  WirePathHint,
+  WireVcGenOutput,
   bitsToFloat,
   decodeCheckResponse,
   decodeEvalResponse,
   decodeRegisterModuleResponse,
+  decodeVcGenResponse,
   encodeCheckDagRequest,
   encodeCheckLeafRequest,
   encodeCheckRequest,
   encodeEvalDagRequest,
   encodeEvalLeafRequest,
   encodeEvalRequest,
+  encodeGenVcsDagRequest,
+  encodeGenVcsLeafRequest,
   encodeRegisterModuleRequest,
   encodeRegisterModuleSigRequest,
   encodeResetModulesRequest,
   encodeTruncateModulesRequest,
+  encodeVcRegisterDepRequest,
+  encodeVcResetDepsRequest,
+  encodeVcTruncateDepsRequest,
 } from './wire';
 
 export interface WasmCheckerInstance {
@@ -272,6 +280,39 @@ export function registerModuleSigWasm(
 
 export function checkLeafWasm(leaf: CoreModuleUnit, inst?: WasmCheckerInstance): { ok: true } | { ok: false; error: string } {
   return decodeCheckResponse(callLeanWasmRaw(encodeCheckLeafRequest(leaf), inst));
+}
+
+export function vcResetDepsWasm(inst?: WasmCheckerInstance): { ok: true } | { ok: false; error: string } {
+  return decodeCheckResponse(callLeanWasmRaw(encodeVcResetDepsRequest(), inst));
+}
+
+export function vcTruncateDepsWasm(count: number, inst?: WasmCheckerInstance): { ok: true } | { ok: false; error: string } {
+  return decodeCheckResponse(callLeanWasmRaw(encodeVcTruncateDepsRequest(count), inst));
+}
+
+export function vcRegisterDepWasm(
+  mod: CoreModuleUnit,
+  inst?: WasmCheckerInstance
+): { ok: true; index: number } | { ok: false; error: string } {
+  return decodeRegisterModuleResponse(callLeanWasmRaw(encodeVcRegisterDepRequest(mod), inst));
+}
+
+export function genVcsLeafWasm(
+  leaf: CoreModuleUnit,
+  hints: readonly WirePathHint[],
+  verifiedHashes: readonly string[],
+  inst?: WasmCheckerInstance
+): { readonly ok: true; readonly output: WireVcGenOutput } | { readonly ok: false; readonly error: string } {
+  return decodeVcGenResponse(callLeanWasmRaw(encodeGenVcsLeafRequest(leaf, hints, verifiedHashes), inst));
+}
+
+export function genVcsDagCli(
+  deps: readonly CoreModuleUnit[],
+  leaf: CoreModuleUnit,
+  hints: readonly WirePathHint[],
+  verifiedHashes: readonly string[]
+): { readonly ok: true; readonly output: WireVcGenOutput } | { readonly ok: false; readonly error: string } {
+  return decodeVcGenResponse(callSpCliRaw(encodeGenVcsDagRequest(deps, leaf, hints, verifiedHashes)));
 }
 
 export function evalLeafWasm(
