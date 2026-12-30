@@ -328,31 +328,50 @@ def checkOpenOverrides (fuel : Nat) (sObj : Schema) : List (PString × Ty) → B
          | _ => false) &&
     checkOpenOverrides fuel sObj rest
 
+@[inline] private def applyLetExitExcept : Nat → Except String Ty → Except String Ty
+  | 0, x => x
+  | _ + 1, .error err => .error err
+  | k + 1, .ok t => .ok (exitValBindersInTy (k + 1) .cov t)
+
 mutual
-def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) :
-    Expr → Except String Ty
-  | .bvar i =>
+def synthExprTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty)
+    (letExit : Nat) : Expr → Except String Ty
+  | .let_ ty val body =>
+    if WfTy Δ tvars ΓK ΓR ty && WfRefineTy R D Γ.length [] true ty then
+      match synthExprTR Δ R D tvars ΓK ΓR Γ 0 val with
+      | .error err => .error err
+      | .ok valTy =>
+        if strictSubCheck subCheckFuel valTy ty then
+          let Γ_inner := shiftValTy 1 ty :: Γ.map (shiftValTy 1)
+          synthExprTR Δ R D tvars ΓK ΓR Γ_inner (letExit + 1) body
+        else .error "let binding type mismatch"
+    else .error "ill-formed let annotation"
+  | .seq e1 e2 =>
+    match synthExprTR Δ R D tvars ΓK ΓR Γ 0 e1 with
+    | .error err => .error err
+    | .ok _ => synthExprTR Δ R D tvars ΓK ΓR Γ letExit e2
+  | .bvar i => applyLetExitExcept letExit (
     match Γ[i]? with
     | some t => .ok t
-    | none => .error "unbound bvar"
-  | .gvar i =>
+    | none => .error "unbound bvar")
+  | .gvar i => applyLetExitExcept letExit (
     match D[i]? with
     | some d =>
       if freeFrom 0 0 0 d.ty && SepTy [] [] d.ty then .ok d.ty
       else .error "open def type"
-    | none => .error "unbound gvar"
-  | .lit (.num _) => .ok .num
-  | .lit (.str s) => .ok (.singStr (.lit s))
-  | .lit (.bool _) => .ok .bool
-  | .lit .nothing => .ok .nothing
-  | .lam paramTys body =>
+    | none => .error "unbound gvar")
+  | .lit (.num _) => applyLetExitExcept letExit (.ok .num)
+  | .lit (.str s) => applyLetExitExcept letExit (.ok (.singStr (.lit s)))
+  | .lit (.bool _) => applyLetExitExcept letExit (.ok .bool)
+  | .lit .nothing => applyLetExitExcept letExit (.ok .nothing)
+  | .lam paramTys body => applyLetExitExcept letExit (
     if WfTyList Δ tvars ΓK ΓR paramTys && WfRefineTyList R D Γ.length [paramTys.length] true paramTys then do
       let m := paramTys.length
       let Γ_inner := paramTys.map (openArrowTy m 0) ++ Γ.map (shiftValTy m)
-      let retTyInner ← synthExpr Δ R D tvars ΓK ΓR Γ_inner body
+      let retTyInner ← synthExprTR Δ R D tvars ΓK ΓR Γ_inner 0 body
       .ok (.arrow paramTys (closeArrowTy m 0 retTyInner))
-    else .error "ill-formed lam parameter types"
-  | .recLam sig bodies idx pArgs =>
+    else .error "ill-formed lam parameter types")
+  | .recLam sig bodies idx pArgs => applyLetExitExcept letExit (
     if sig.length == bodies.length && checkSigWf Δ tvars ΓK ΓR sig &&
        WfRefineSig R D Γ.length sig && WfRefinePolyArgs R D Γ.length [] true pArgs then
       match sig[idx]? with
@@ -365,103 +384,103 @@ def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List
           .ok resTy
         | none => .error "rec-lam poly argument mismatch"
       | none => .error "rec-lam index out of bounds"
-    else .error "rec-lam signature/body mismatch"
-  | .letrec sig bodies body =>
+    else .error "rec-lam signature/body mismatch")
+  | .letrec sig bodies body => applyLetExitExcept letExit (
     if sig.length == bodies.length && checkSigWf Δ tvars ΓK ΓR sig &&
        WfRefineSig R D Γ.length sig then do
       let k := sig.length
       let Γ_rec := (sigRecTys sig).map (shiftValTy k) ++ Γ.map (shiftValTy k)
       checkRecBodies Δ R D k tvars ΓK ΓR Γ_rec sig bodies
-      let bodyTyInner ← synthExpr Δ R D tvars ΓK ΓR Γ_rec body
+      let bodyTyInner ← synthExprTR Δ R D tvars ΓK ΓR Γ_rec 0 body
       .ok (exitValBindersInTy k .cov bodyTyInner)
-    else .error "letrec signature/body mismatch"
-  | .methVal selfTy fnBody =>
+    else .error "letrec signature/body mismatch")
+  | .methVal selfTy fnBody => applyLetExitExcept letExit (
     if WfTy Δ tvars ΓK ΓR selfTy && WfRefineTy R D Γ.length [] true selfTy && validMethSelfTy selfTy then do
       let Γ_inner := shiftValTy 1 selfTy :: Γ.map (shiftValTy 1)
-      let fnTyInner ← synthExpr Δ R D tvars ΓK ΓR Γ_inner fnBody
+      let fnTyInner ← synthExprTR Δ R D tvars ΓK ΓR Γ_inner 0 fnBody
       let fnTy := exitValBindersInTy 1 .cov fnTyInner
       if isCallableMethFnTy fnTy then
         .ok (.meth selfTy fnTy)
       else .error "ill-formed method body type"
-    else .error "ill-formed method types"
-  | .tyLam body =>
+    else .error "ill-formed method types")
+  | .tyLam body => applyLetExitExcept letExit (
     if isPolySafe body then do
-      let bodyTy ← synthExpr Δ R D (tvars + 1) ΓK ΓR (Γ.map (shiftAll 1 0 0)) body
+      let bodyTy ← synthExprTR Δ R D (tvars + 1) ΓK ΓR (Γ.map (shiftAll 1 0 0)) 0 body
       .ok (.forall_ bodyTy)
-    else .error "ty-lam body is not value-safe"
-  | .tyApp e argTy =>
+    else .error "ty-lam body is not value-safe")
+  | .tyApp e argTy => applyLetExitExcept letExit (
     if WfTy Δ tvars ΓK ΓR argTy && WfRefineTy R D Γ.length [] true argTy && noSurfaceMeth argTy then do
-      let fnTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ e
+      let fnTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
       match unfoldRefineHead fnTy0 with
       | .forall_ bodyTy => .ok (substTy0 argTy bodyTy)
       | _ => .error "ty-app on non-forall type"
-    else .error "ill-formed ty-app argument type"
-  | .keyLam avoid body =>
+    else .error "ill-formed ty-app argument type")
+  | .keyLam avoid body => applyLetExitExcept letExit (
     if isPolySafe body && WfColKeyList ΓK.length avoid then do
-      let bodyTy ← synthExpr Δ R D tvars
+      let bodyTy ← synthExprTR Δ R D tvars
         ((shiftKeyList 1 avoid) :: ΓK.map (shiftKeyList 1))
         (ΓR.map (shiftKeyList 1))
-        (Γ.map (shiftAll 0 1 0)) body
+        (Γ.map (shiftAll 0 1 0)) 0 body
       .ok (.forallKey avoid bodyTy)
-    else .error "invalid key-lam"
-  | .keyApp e k =>
+    else .error "invalid key-lam")
+  | .keyApp e k => applyLetExitExcept letExit (
     if WfColKey ΓK.length k then do
-      let fnTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ e
+      let fnTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
       match unfoldRefineHead fnTy0 with
       | .forallKey avoid bodyTy =>
         if avoid.all (KeyApart ΓK k) then .ok (substKey0 k bodyTy)
         else .error "key-app apartness violation"
       | _ => .error "key-app on non-forall-key type"
-    else .error "ill-formed key-app argument"
-  | .rowLam avoid body =>
+    else .error "ill-formed key-app argument")
+  | .rowLam avoid body => applyLetExitExcept letExit (
     if isPolySafe body && WfColKeyList ΓK.length avoid then do
-      let bodyTy ← synthExpr Δ R D tvars ΓK (avoid :: ΓR) (Γ.map (shiftAll 0 0 1)) body
+      let bodyTy ← synthExprTR Δ R D tvars ΓK (avoid :: ΓR) (Γ.map (shiftAll 0 0 1)) 0 body
       .ok (.forallRow avoid bodyTy)
-    else .error "invalid row-lam"
-  | .rowApp e sch =>
+    else .error "invalid row-lam")
+  | .rowApp e sch => applyLetExitExcept letExit (
     if WfSchema Δ tvars ΓK ΓR sch && WfRefineSchema R D Γ.length [] true sch && !sch.ordered then do
-      let fnTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ e
+      let fnTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
       match unfoldRefineHead fnTy0 with
       | .forallRow avoid bodyTy =>
         if avoid.all (fun ak => KeyApartFromSchema ΓK ΓR ak sch) then
           .ok (substRow0 sch bodyTy)
         else .error "row-app apartness violation"
       | _ => .error "row-app on non-forall-row type"
-    else .error "ill-formed row-app argument"
-  | .fold muTy e =>
+    else .error "ill-formed row-app argument")
+  | .fold muTy e => applyLetExitExcept letExit (
     match muTy with
     | .mu body =>
       if WfTy Δ tvars ΓK ΓR (.mu body) && WfRefineTy R D Γ.length [] true (.mu body) then do
-        let eTy ← synthExpr Δ R D tvars ΓK ΓR Γ e
+        let eTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
         if strictSubCheck subCheckFuel eTy (substTy0 (.mu body) body) then
           .ok (.mu body)
         else .error "fold body type mismatch"
       else .error "ill-formed mu type in fold"
-    | _ => .error "fold target must be mu type"
-  | .unfold e => do
-    let eTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ e
+    | _ => .error "fold target must be mu type")
+  | .unfold e => applyLetExitExcept letExit (do
+    let eTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
     match unfoldRefineHead eTy0 with
     | .mu body => .ok (substTy0 (.mu body) body)
-    | _ => .error "unfold on non-mu type"
-  | .tuple _ es => do
+    | _ => .error "unfold on non-mu type")
+  | .tuple _ es => applyLetExitExcept letExit (do
     let ts ← synthTupleList Δ R D tvars ΓK ΓR Γ es
-    .ok (.tuple ts)
-  | .tupleGet e idx => do
-    let eTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ e
+    .ok (.tuple ts))
+  | .tupleGet e idx => applyLetExitExcept letExit (do
+    let eTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
     match unfoldRefineHead eTy0 with
     | .tuple ts =>
       match ts[idx]? with
       | some t => .ok t
       | none => .error "tuple index out of bounds"
-    | _ => .error "tuple-get on non-tuple type"
-  | .record _ fs =>
+    | _ => .error "tuple-get on non-tuple type")
+  | .record _ fs => applyLetExitExcept letExit (
     if distinctStrings (fs.map Prod.fst) then do
       let fts ← synthFieldList Δ R D tvars ΓK ΓR Γ fs
       .ok (.record fts)
-    else .error "duplicate field in record literal"
-  | .recExtend base updates =>
+    else .error "duplicate field in record literal")
+  | .recExtend base updates => applyLetExitExcept letExit (
     if distinctStrings (updates.map Prod.fst) then do
-      let baseTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ base
+      let baseTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 base
       let updTys ← synthFieldList Δ R D tvars ΓK ΓR Γ updates
       match unfoldRefineHead baseTy0 with
       | .record baseFs =>
@@ -471,12 +490,12 @@ def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List
           .ok (.openRec (s.withOrdered false))
         else .error "invalid rec-extend on open record"
       | _ => .error "rec-extend on non-record type"
-    else .error "duplicate field in rec-extend"
-  | .instFields e insts =>
+    else .error "duplicate field in rec-extend")
+  | .instFields e insts => applyLetExitExcept letExit (
     if distinctStrings (insts.map Prod.fst) &&
        checkFieldInstsWf Δ tvars ΓK ΓR insts &&
        WfRefineFieldInsts R D Γ.length [] true insts then do
-      let eTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ e
+      let eTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
       match unfoldRefineHead eTy0 with
       | .record fts =>
         if distinctStrings (fts.map Prod.fst) && checkInstTargetsInRecord fts insts then
@@ -485,9 +504,9 @@ def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List
           | none => .error "invalid inst-fields instantiation"
         else .error "unknown inst-fields target"
       | _ => .error "inst-fields on non-record"
-    else .error "duplicate or ill-formed field in inst-fields"
-  | .getField e k => do
-    let eTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ e
+    else .error "duplicate or ill-formed field in inst-fields")
+  | .getField e k => applyLetExitExcept letExit (do
+    let eTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
     match unfoldRefineHead eTy0 with
     | .record fts =>
       match lookupField fts k with
@@ -507,9 +526,9 @@ def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List
         if noSurfaceMeth t then .ok t
         else .error "surface method in open record"
       | none => .error "missing open-record field"
-    | _ => .error "get-field on non-record type"
-  | .getFieldDirect e k => do
-    let eTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ e
+    | _ => .error "get-field on non-record type")
+  | .getFieldDirect e k => applyLetExitExcept letExit (do
+    let eTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
     match unfoldRefineHead eTy0 with
     | .record fts =>
       match lookupField fts k with
@@ -523,17 +542,17 @@ def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List
         if nonMethFieldTy t then .ok t
         else .error "get-field-direct requires non-method field type"
       | none => .error "missing open-record field"
-    | _ => .error "get-field-direct on non-record type"
-  | .rowLit _ fs =>
+    | _ => .error "get-field-direct on non-record type")
+  | .rowLit _ fs => applyLetExitExcept letExit (
     if distinctStrings (fs.map Prod.fst) then do
       let fts ← synthFieldList Δ R D tvars ΓK ΓR Γ fs
       if noSurfaceMethFields fts then
         .ok (.row (.mk (fts.map (fun (k, t) => (.lit k, t))) .closed false))
       else .error "method in row literal"
-    else .error "duplicate column in row literal"
-  | .rowLit1 col val => do
-    let colTy ← synthExpr Δ R D tvars ΓK ΓR Γ col
-    let valTy ← synthExpr Δ R D tvars ΓK ΓR Γ val
+    else .error "duplicate column in row literal")
+  | .rowLit1 col val => applyLetExitExcept letExit (do
+    let colTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 col
+    let valTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 val
     if noSurfaceMeth valTy then
       match colTy with
       | .singStr k => .ok (.row (.mk [(k, valTy)] .closed false))
@@ -541,10 +560,10 @@ def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List
         if strictSubCheck subCheckFuel colTy .str then
           .ok (.row (.mk [] (.slush valTy) false))
         else .error "row-lit-1 column must be string"
-    else .error "method in row-lit-1"
-  | .rowGet row col => do
-    let rowTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ row
-    let colTy ← synthExpr Δ R D tvars ΓK ΓR Γ col
+    else .error "method in row-lit-1")
+  | .rowGet row col => applyLetExitExcept letExit (do
+    let rowTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 row
+    let colTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 col
     match unfoldRefineHead rowTy0 with
     | .row s =>
       match (match colTy with | .singStr k => lookupColKey s.entries k | _ => none) with
@@ -558,80 +577,80 @@ def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List
             | .slush u => .ok (schemaSlushRetTy s u)
             | _ => .error "row-get dynamic lookup requires slush row"
           else .error "row-get column must be string"
-    | _ => .error "row-get on non-row"
-  | .rowHas row col => do
-    let rowTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ row
-    let colTy ← synthExpr Δ R D tvars ΓK ΓR Γ col
+    | _ => .error "row-get on non-row")
+  | .rowHas row col => applyLetExitExcept letExit (do
+    let rowTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 row
+    let colTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 col
     match unfoldRefineHead rowTy0 with
     | .row _ =>
       if strictSubCheck subCheckFuel colTy .str then .ok .bool
       else .error "row-has column must be string"
-    | _ => .error "row-has on non-row"
-  | .rowColCount row => do
-    let rowTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ row
+    | _ => .error "row-has on non-row")
+  | .rowColCount row => applyLetExitExcept letExit (do
+    let rowTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 row
     match unfoldRefineHead rowTy0 with
     | .row _ => .ok .num
-    | _ => .error "row-col-count on non-row"
-  | .rowColNameN row idx => do
-    let rowTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ row
-    let idxTy ← synthExpr Δ R D tvars ΓK ΓR Γ idx
+    | _ => .error "row-col-count on non-row")
+  | .rowColNameN row idx => applyLetExitExcept letExit (do
+    let rowTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 row
+    let idxTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 idx
     match unfoldRefineHead rowTy0 with
     | .row _ =>
       if strictSubCheck subCheckFuel idxTy .num then .ok .str
       else .error "row-col-name-n index must be num"
-    | _ => .error "row-col-name-n on non-row"
-  | .tableLit _ cols hintTys rows =>
+    | _ => .error "row-col-name-n on non-row")
+  | .tableLit _ cols hintTys rows => applyLetExitExcept letExit (
     if distinctStrings cols && cols.length == hintTys.length &&
        WfTyList Δ tvars ΓK ΓR hintTys && WfRefineTyList R D Γ.length [] true hintTys &&
        noSurfaceMethList hintTys then do
       checkTableRows Δ R D tvars ΓK ΓR Γ rows hintTys
       .ok (.table (.mk ((cols.zip hintTys).map (fun (c, t) => (.lit c, t))) .closed true))
-    else .error "ill-formed table literal"
-  | .tableEmpty1 col valTy =>
+    else .error "ill-formed table literal")
+  | .tableEmpty1 col valTy => applyLetExitExcept letExit (
     if WfTy Δ tvars ΓK ΓR valTy && WfRefineTy R D Γ.length [] true valTy && noSurfaceMeth valTy then do
-      let colTy ← synthExpr Δ R D tvars ΓK ΓR Γ col
+      let colTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 col
       match colTy with
       | .singStr k => .ok (.table (.mk [(k, valTy)] .closed true))
       | _ =>
         if strictSubCheck subCheckFuel colTy .str then
           .ok (.table (.mk [] (.slush valTy) false))
         else .error "table-empty-1 column must be string"
-    else .error "ill-formed table-empty-1 value type"
-  | .tableEmptyFromRow row => do
-    let rowTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ row
+    else .error "ill-formed table-empty-1 value type")
+  | .tableEmptyFromRow row => applyLetExitExcept letExit (do
+    let rowTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 row
     match unfoldRefineHead rowTy0 with
     | .row s => .ok (.table (s.withOrdered false))
-    | _ => .error "table-empty-from-row on non-row"
-  | .tableLen tbl => do
-    let tblTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ tbl
+    | _ => .error "table-empty-from-row on non-row")
+  | .tableLen tbl => applyLetExitExcept letExit (do
+    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
     match unfoldRefineHead tblTy0 with
     | .table _ => .ok .num
-    | _ => .error "table-len on non-table"
-  | .tableColCount tbl => do
-    let tblTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ tbl
+    | _ => .error "table-len on non-table")
+  | .tableColCount tbl => applyLetExitExcept letExit (do
+    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
     match unfoldRefineHead tblTy0 with
     | .table _ => .ok .num
-    | _ => .error "table-col-count on non-table"
-  | .tableColNameN tbl idx => do
-    let tblTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ tbl
-    let idxTy ← synthExpr Δ R D tvars ΓK ΓR Γ idx
+    | _ => .error "table-col-count on non-table")
+  | .tableColNameN tbl idx => applyLetExitExcept letExit (do
+    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
+    let idxTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 idx
     match unfoldRefineHead tblTy0 with
     | .table _ =>
       if strictSubCheck subCheckFuel idxTy .num then .ok .str
       else .error "table-col-name-n index must be num"
-    | _ => .error "table-col-name-n on non-table"
-  | .tableRowN tbl idx => do
-    let tblTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ tbl
-    let idxTy ← synthExpr Δ R D tvars ΓK ΓR Γ idx
+    | _ => .error "table-col-name-n on non-table")
+  | .tableRowN tbl idx => applyLetExitExcept letExit (do
+    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
+    let idxTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 idx
     match unfoldRefineHead tblTy0 with
     | .table s =>
       if strictSubCheck subCheckFuel idxTy .num then .ok (.row (s.withOrdered false))
       else .error "table-row-n index must be num"
-    | _ => .error "table-row-n on non-table"
-  | .tableCell tbl rowIdx col => do
-    let tblTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ tbl
-    let rowIdxTy ← synthExpr Δ R D tvars ΓK ΓR Γ rowIdx
-    let colTy ← synthExpr Δ R D tvars ΓK ΓR Γ col
+    | _ => .error "table-row-n on non-table")
+  | .tableCell tbl rowIdx col => applyLetExitExcept letExit (do
+    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
+    let rowIdxTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 rowIdx
+    let colTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 col
     match unfoldRefineHead tblTy0 with
     | .table s =>
       if strictSubCheck subCheckFuel rowIdxTy .num then
@@ -647,41 +666,41 @@ def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List
               | _ => .error "table-cell dynamic lookup requires slush table"
             else .error "table-cell column must be string"
       else .error "table-cell row index must be num"
-    | _ => .error "table-cell on non-table"
-  | .tableCellIndex tbl rowIdx colIdx => do
-    let tblTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ tbl
-    let rowIdxTy ← synthExpr Δ R D tvars ΓK ΓR Γ rowIdx
-    let colIdxTy ← synthExpr Δ R D tvars ΓK ΓR Γ colIdx
+    | _ => .error "table-cell on non-table")
+  | .tableCellIndex tbl rowIdx colIdx => applyLetExitExcept letExit (do
+    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
+    let rowIdxTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 rowIdx
+    let colIdxTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 colIdx
     match unfoldRefineHead tblTy0 with
     | .table s =>
       if strictSubCheck subCheckFuel rowIdxTy .num && strictSubCheck subCheckFuel colIdxTy .num then
         .ok (schemaAllColsTy s)
       else .error "table-cell-index indices must be num"
-    | _ => .error "table-cell-index on non-table"
-  | .tableRow tbl args => do
-    let tblTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ tbl
+    | _ => .error "table-cell-index on non-table")
+  | .tableRow tbl args => applyLetExitExcept letExit (do
+    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
     match unfoldRefineHead tblTy0 with
     | .table (.mk es .closed true) =>
       checkArgList Δ R D tvars ΓK ΓR Γ args (es.map Prod.snd)
       .ok (.row (.mk es .closed false))
-    | _ => .error "table-row requires ordered closed table"
-  | .tableEmpty tbl => do
-    let tblTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ tbl
+    | _ => .error "table-row requires ordered closed table")
+  | .tableEmpty tbl => applyLetExitExcept letExit (do
+    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
     match unfoldRefineHead tblTy0 with
     | .table s => .ok (.table s)
-    | _ => .error "table-empty on non-table"
-  | .tableAddRow tbl row => do
-    let tblTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ tbl
-    let rowTy ← synthExpr Δ R D tvars ΓK ΓR Γ row
+    | _ => .error "table-empty on non-table")
+  | .tableAddRow tbl row => applyLetExitExcept letExit (do
+    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
+    let rowTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 row
     match unfoldRefineHead tblTy0 with
     | .table s =>
       if strictSubCheck subCheckFuel rowTy (.row (s.withOrdered false)) then
         .ok (.table s)
       else .error "table-add-row schema mismatch"
-    | _ => .error "table-add-row on non-table"
-  | .tableStack t1 t2 => do
-    let ty1_0 ← synthExpr Δ R D tvars ΓK ΓR Γ t1
-    let ty2_0 ← synthExpr Δ R D tvars ΓK ΓR Γ t2
+    | _ => .error "table-add-row on non-table")
+  | .tableStack t1 t2 => applyLetExitExcept letExit (do
+    let ty1_0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 t1
+    let ty2_0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 t2
     match unfoldRefineHead ty1_0, unfoldRefineHead ty2_0 with
     | .table s1, .table s2 =>
       if strictSubCheck subCheckFuel (.table s2) (.table s1) then
@@ -689,10 +708,10 @@ def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List
       else if strictSubCheck subCheckFuel (.table (s2.withOrdered false)) (.table (s1.withOrdered false)) then
         .ok (.table (s1.withOrdered false))
       else .error "table-stack schema mismatch"
-    | _, _ => .error "table-stack on non-table"
-  | .tableHConcat t1 t2 => do
-    let ty1_0 ← synthExpr Δ R D tvars ΓK ΓR Γ t1
-    let ty2_0 ← synthExpr Δ R D tvars ΓK ΓR Γ t2
+    | _, _ => .error "table-stack on non-table")
+  | .tableHConcat t1 t2 => applyLetExitExcept letExit (do
+    let ty1_0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 t1
+    let ty2_0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 t2
     match unfoldRefineHead ty1_0, unfoldRefineHead ty2_0 with
     | .table s1, .table s2 =>
       match s2 with
@@ -708,11 +727,11 @@ def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List
           let slushTy := joinTyList [schemaTailColsTy s1, schemaAllColsTy s2']
           .ok (.table (.mk s1.entries (.slush slushTy) false))
         else .error "table-hconcat requires closed right table or slush"
-    | _, _ => .error "table-hconcat on non-table"
-  | .tableReplaceCol tbl col valsTbl => do
-    let tblTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ tbl
-    let colTy ← synthExpr Δ R D tvars ΓK ΓR Γ col
-    let valsTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ valsTbl
+    | _, _ => .error "table-hconcat on non-table")
+  | .tableReplaceCol tbl col valsTbl => applyLetExitExcept letExit (do
+    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
+    let colTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 col
+    let valsTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 valsTbl
     match unfoldRefineHead tblTy0, unfoldRefineHead valsTy0 with
     | .table s, .table sv =>
       match colTy, sv with
@@ -733,10 +752,10 @@ def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List
             .ok (.table (.mk [] (.slush slushTy) false))
           | _ => .error "table-replace-col dynamic requires slush table"
         else .error "table-replace-col invalid column or vals table"
-    | _, _ => .error "table-replace-col on non-table"
-  | .tableDrop tbl col => do
-    let tblTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ tbl
-    let colTy ← synthExpr Δ R D tvars ΓK ΓR Γ col
+    | _, _ => .error "table-replace-col on non-table")
+  | .tableDrop tbl col => applyLetExitExcept letExit (do
+    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
+    let colTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 col
     match unfoldRefineHead tblTy0 with
     | .table s =>
       match colTy with
@@ -753,11 +772,11 @@ def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List
           | .slush u => .ok (.table (.mk [] (.slush (schemaSlushRetTy s u)) false))
           | _ => .error "table-drop dynamic requires slush table"
         else .error "table-drop column must be string"
-    | _ => .error "table-drop on non-table"
-  | .tableRename tbl oldCol newCol => do
-    let tblTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ tbl
-    let oldTy ← synthExpr Δ R D tvars ΓK ΓR Γ oldCol
-    let newTy ← synthExpr Δ R D tvars ΓK ΓR Γ newCol
+    | _ => .error "table-drop on non-table")
+  | .tableRename tbl oldCol newCol => applyLetExitExcept letExit (do
+    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
+    let oldTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 oldCol
+    let newTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 newCol
     match unfoldRefineHead tblTy0 with
     | .table s =>
       match oldTy, newTy with
@@ -774,10 +793,10 @@ def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List
           | .slush u => .ok (.table (.mk [] (.slush (schemaSlushRetTy s u)) false))
           | _ => .error "table-rename dynamic requires slush table"
         else .error "table-rename columns must be string"
-    | _ => .error "table-rename on non-table"
-  | .tableSelect tbl colsExprs =>
+    | _ => .error "table-rename on non-table")
+  | .tableSelect tbl colsExprs => applyLetExitExcept letExit (
     if !colsExprs.isEmpty then do
-      let tblTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ tbl
+      let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
       let colTys ← synthTupleList Δ R D tvars ΓK ΓR Γ colsExprs
       match unfoldRefineHead tblTy0 with
       | .table s =>
@@ -799,68 +818,68 @@ def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List
             | _ => .error "table-select dynamic requires slush table"
           else .error "table-select columns must be string"
       | _ => .error "table-select on non-table"
-    else .error "table-select requires non-empty column list"
-  | .refVal _ => .error "forged ref-val in surface syntax"
-  | .allocRef ty init =>
+    else .error "table-select requires non-empty column list")
+  | .refVal _ => applyLetExitExcept letExit (.error "forged ref-val in surface syntax")
+  | .allocRef ty init => applyLetExitExcept letExit (
     if WfTy Δ tvars ΓK ΓR ty && WfRefineTy R D Γ.length [] true ty && noSurfaceMeth ty then do
-      let initTy ← synthExpr Δ R D tvars ΓK ΓR Γ init
+      let initTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 init
       if strictSubCheck subCheckFuel initTy ty then .ok (.ref ty)
       else .error "alloc-ref initial value type mismatch"
-    else .error "ill-formed alloc-ref type"
-  | .allocUninit ty =>
+    else .error "ill-formed alloc-ref type")
+  | .allocUninit ty => applyLetExitExcept letExit (
     if WfTy Δ tvars ΓK ΓR ty && WfRefineTy R D Γ.length [] true ty && noSurfaceMeth ty then .ok (.ref ty)
-    else .error "ill-formed alloc-uninit type"
-  | .deref e => do
-    let eTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ e
+    else .error "ill-formed alloc-uninit type")
+  | .deref e => applyLetExitExcept letExit (do
+    let eTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
     match unfoldRefineHead eTy0 with
     | .ref ty => .ok ty
-    | _ => .error "deref on non-ref type"
-  | .setRef r v => do
-    let rTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ r
-    let vTy ← synthExpr Δ R D tvars ΓK ΓR Γ v
+    | _ => .error "deref on non-ref type")
+  | .setRef r v => applyLetExitExcept letExit (do
+    let rTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 r
+    let vTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 v
     match unfoldRefineHead rTy0 with
     | .ref ty =>
       if strictSubCheck subCheckFuel vTy ty then .ok .nothing
       else .error "set-ref value type mismatch"
-    | _ => .error "set-ref on non-ref type"
-  | .arrVal _ => .error "forged arr-val in surface syntax"
-  | .rawArrayLit elemTy elems =>
+    | _ => .error "set-ref on non-ref type")
+  | .arrVal _ => applyLetExitExcept letExit (.error "forged arr-val in surface syntax")
+  | .rawArrayLit elemTy elems => applyLetExitExcept letExit (
     if WfTy Δ tvars ΓK ΓR elemTy && WfRefineTy R D Γ.length [] true elemTy && noSurfaceMeth elemTy then do
       checkArgList Δ R D tvars ΓK ΓR Γ elems (List.replicate elems.length elemTy)
       .ok (.rawArray elemTy)
-    else .error "ill-formed raw-array-lit element type"
-  | .rawArrayOf elemTy init count =>
+    else .error "ill-formed raw-array-lit element type")
+  | .rawArrayOf elemTy init count => applyLetExitExcept letExit (
     if WfTy Δ tvars ΓK ΓR elemTy && WfRefineTy R D Γ.length [] true elemTy && noSurfaceMeth elemTy then do
-      let initTy ← synthExpr Δ R D tvars ΓK ΓR Γ init
-      let countTy ← synthExpr Δ R D tvars ΓK ΓR Γ count
+      let initTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 init
+      let countTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 count
       if strictSubCheck subCheckFuel initTy elemTy && strictSubCheck subCheckFuel countTy .num then
         .ok (.rawArray elemTy)
       else .error "raw-array-of argument type mismatch"
-    else .error "ill-formed raw-array-of element type"
-  | .rawArrayGet arr idx => do
-    let arrTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ arr
-    let idxTy ← synthExpr Δ R D tvars ΓK ΓR Γ idx
+    else .error "ill-formed raw-array-of element type")
+  | .rawArrayGet arr idx => applyLetExitExcept letExit (do
+    let arrTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 arr
+    let idxTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 idx
     match unfoldRefineHead arrTy0 with
     | .rawArray elemTy =>
       if strictSubCheck subCheckFuel idxTy .num then .ok elemTy
       else .error "raw-array-get index must be num"
-    | _ => .error "raw-array-get on non-raw-array"
-  | .rawArraySet arr idx val => do
-    let arrTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ arr
-    let idxTy ← synthExpr Δ R D tvars ΓK ΓR Γ idx
-    let valTy ← synthExpr Δ R D tvars ΓK ΓR Γ val
+    | _ => .error "raw-array-get on non-raw-array")
+  | .rawArraySet arr idx val => applyLetExitExcept letExit (do
+    let arrTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 arr
+    let idxTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 idx
+    let valTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 val
     match unfoldRefineHead arrTy0 with
     | .rawArray elemTy =>
       if strictSubCheck subCheckFuel idxTy .num && strictSubCheck subCheckFuel valTy elemTy then
         .ok (.rawArray elemTy)
       else .error "raw-array-set argument type mismatch"
-    | _ => .error "raw-array-set on non-raw-array"
-  | .rawArrayLen arr => do
-    let arrTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ arr
+    | _ => .error "raw-array-set on non-raw-array")
+  | .rawArrayLen arr => applyLetExitExcept letExit (do
+    let arrTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 arr
     match unfoldRefineHead arrTy0 with
     | .rawArray _ => .ok .num
-    | _ => .error "raw-array-len on non-raw-array"
-  | .adtCtor adtId varIdx tyArgs _ args =>
+    | _ => .error "raw-array-len on non-raw-array")
+  | .adtCtor adtId varIdx tyArgs _ args => applyLetExitExcept letExit (
     match Δ[adtId]? with
     | some adt =>
       match adt.variants[varIdx]? with
@@ -873,15 +892,15 @@ def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List
           else .error "ill-formed adt-ctor type arguments"
         else .error "adt-ctor type argument arity mismatch"
       | none => .error "adt-ctor variant index out of bounds"
-    | none => .error "adt-ctor unknown adt id"
-  | .cases_ adtId tyArgs retTy scrut branches elseBr =>
+    | none => .error "adt-ctor unknown adt id")
+  | .cases_ adtId tyArgs retTy scrut branches elseBr => applyLetExitExcept letExit (
     match Δ[adtId]? with
     | some adt =>
       if tyArgs.length == adt.variances.length then
         if WfTyList Δ tvars ΓK ΓR tyArgs && WfRefineTyList R D Γ.length [] true tyArgs &&
            noSurfaceMethList tyArgs && WfTy Δ tvars ΓK ΓR retTy &&
            WfRefineTy R D Γ.length [] true retTy then do
-          let sTy ← synthExpr Δ R D tvars ΓK ΓR Γ scrut
+          let sTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 scrut
           if strictSubCheck subCheckFuel sTy (.data adtId (adt.variances.zip tyArgs)) then do
             checkCasesBranches Δ R D tvars ΓK ΓR Γ adt tyArgs retTy branches
             checkCasesElse Δ R D tvars ΓK ΓR Γ adt.variants.length branches retTy elseBr
@@ -889,46 +908,46 @@ def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List
           else .error "cases scrutinee type mismatch"
         else .error "ill-formed cases types"
       else .error "cases type argument arity mismatch"
-    | none => .error "cases unknown adt id"
-  | .isAdt adtId e =>
+    | none => .error "cases unknown adt id")
+  | .isAdt adtId e => applyLetExitExcept letExit (
     if adtId < Δ.length then do
-      let eTy ← synthExpr Δ R D tvars ΓK ΓR Γ e
+      let eTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
       if noSurfaceMeth eTy then .ok .bool
       else .error "is-adt on bare method"
-    else .error "is-adt unknown adt id"
-  | .isVariant adtId varIdx e =>
+    else .error "is-adt unknown adt id")
+  | .isVariant adtId varIdx e => applyLetExitExcept letExit (
     match Δ[adtId]? with
     | some adt =>
       if varIdx < adt.variants.length then do
-        let eTy ← synthExpr Δ R D tvars ΓK ΓR Γ e
+        let eTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
         if noSurfaceMeth eTy then .ok .bool
         else .error "is-variant on bare method"
       else .error "is-variant unknown variant index"
-    | none => .error "is-variant unknown adt id"
-  | .asTag tag s e =>
+    | none => .error "is-variant unknown adt id")
+  | .asTag tag s e => applyLetExitExcept letExit (
     if validGroundTag Δ tag then do
-      let sTy ← synthExpr Δ R D tvars ΓK ΓR Γ s
-      let eTy ← synthExpr Δ R D tvars ΓK ΓR Γ e
+      let sTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 s
+      let eTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
       if noSurfaceMeth sTy && strictSubCheck subCheckFuel eTy tag.toTy then
         .ok tag.toTy
       else .error "as-tag fallback type mismatch"
-    else .error "as-tag invalid ground tag"
-  | .app fn args => do
-    let fnTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ fn
+    else .error "as-tag invalid ground tag")
+  | .app fn args => applyLetExitExcept letExit (do
+    let fnTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 fn
     match unfoldRefineHead fnTy0 with
     | .arrow paramTys retTy => do
       let actuals := args.map extractArgValIdx
       let instParamTys := substArrowParamsInTyList actuals 0 .contra paramTys
       checkArgList Δ R D tvars ΓK ΓR Γ args instParamTys
       .ok (substArrowParamsInTy actuals 0 .cov retTy)
-    | _ => .error "application of non-arrow type"
-  | .primApp p args =>
+    | _ => .error "application of non-arrow type")
+  | .primApp p args => applyLetExitExcept letExit (
     match isStructEq2Prim p with
     | some isNow =>
       match args with
       | [e1, e2] => do
-        let t1 ← synthExpr Δ R D tvars ΓK ΓR Γ e1
-        let t2 ← synthExpr Δ R D tvars ΓK ΓR Γ e2
+        let t1 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e1
+        let t2 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e2
         if (noEqualsHook Δ isNow t1 || noEqualsHook Δ isNow t2) && noSurfaceMeth t1 && noSurfaceMeth t2 then
           .ok .bool
         else .error "structural equality prim requires unhooked non-method operand"
@@ -938,9 +957,9 @@ def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List
       | some isNow =>
         match args with
         | [tol, e1, e2] => do
-          let tolTy ← synthExpr Δ R D tvars ΓK ΓR Γ tol
-          let t1 ← synthExpr Δ R D tvars ΓK ΓR Γ e1
-          let t2 ← synthExpr Δ R D tvars ΓK ΓR Γ e2
+          let tolTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tol
+          let t1 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e1
+          let t2 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e2
           if strictSubCheck subCheckFuel tolTy .num &&
              (noEqualsHook Δ isNow t1 || noEqualsHook Δ isNow t2) &&
              noSurfaceMeth t1 && noSurfaceMeth t2 then
@@ -950,42 +969,30 @@ def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List
       | none => do
         let dp := δ_ty p
         checkArgList Δ R D tvars ΓK ΓR Γ args dp.1
-        .ok dp.2
-  | .eqStep sId rId mId args =>
+        .ok dp.2)
+  | .eqStep sId rId mId args => applyLetExitExcept letExit (
     if isEqStepAdt Δ sId rId mId then do
       checkArgList Δ R D tvars ΓK ΓR Γ args [.top, .top, .bool, .num, .num]
       .ok (.data sId [])
-    else .error "invalid eq-step protocol adts"
-  | .let_ ty val body =>
-    if WfTy Δ tvars ΓK ΓR ty && WfRefineTy R D Γ.length [] true ty then do
-      let valTy ← synthExpr Δ R D tvars ΓK ΓR Γ val
-      if strictSubCheck subCheckFuel valTy ty then do
-        let Γ_inner := shiftValTy 1 ty :: Γ.map (shiftValTy 1)
-        let bodyTyInner ← synthExpr Δ R D tvars ΓK ΓR Γ_inner body
-        .ok (exitValBindersInTy 1 .cov bodyTyInner)
-      else .error "let binding type mismatch"
-    else .error "ill-formed let annotation"
-  | .if_ cond tBr eBr => do
-    let cTy ← synthExpr Δ R D tvars ΓK ΓR Γ cond
+    else .error "invalid eq-step protocol adts")
+  | .if_ cond tBr eBr => applyLetExitExcept letExit (do
+    let cTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 cond
     if strictSubCheck subCheckFuel cTy .bool then
-      let tTy ← synthExpr Δ R D tvars ΓK ΓR Γ tBr
-      let eTy ← synthExpr Δ R D tvars ΓK ΓR Γ eBr
+      let tTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tBr
+      let eTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 eBr
       if strictSubCheck subCheckFuel tTy eTy then .ok eTy
       else if strictSubCheck subCheckFuel eTy tTy then .ok tTy
       else .ok (.union tTy eTy)
-    else .error "if condition must be bool"
-  | .seq e1 e2 => do
-    let _ ← synthExpr Δ R D tvars ΓK ΓR Γ e1
-    synthExpr Δ R D tvars ΓK ΓR Γ e2
-  | .sub e T =>
+    else .error "if condition must be bool")
+  | .sub e T => applyLetExitExcept letExit (
     if WfTy Δ tvars ΓK ΓR T && WfRefineTy R D Γ.length [] true T then do
-      let S ← synthExpr Δ R D tvars ΓK ΓR Γ e
+      let S ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
       if strictSubCheck subCheckFuel S T then .ok T
       else .error "invalid subtype coercion"
-    else .error "ill-formed target type in sub"
-  | .tryCatch body handler => do
-    let bTy ← synthExpr Δ R D tvars ΓK ΓR Γ body
-    let hTy0 ← synthExpr Δ R D tvars ΓK ΓR Γ handler
+    else .error "ill-formed target type in sub")
+  | .tryCatch body handler => applyLetExitExcept letExit (do
+    let bTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 body
+    let hTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 handler
     match unfoldRefineHead hTy0 with
     | .arrow [p1, p2] rTy =>
       if strictSubCheck subCheckFuel .str p1 && strictSubCheck subCheckFuel .top p2 then
@@ -993,36 +1000,36 @@ def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List
         else if strictSubCheck subCheckFuel rTy bTy then .ok bTy
         else .ok (.union bTy rTy)
       else .error "try-catch handler parameter type mismatch"
-    | _ => .error "try-catch handler must be 2-arg arrow"
-  | .raise e => do
-    let eTy ← synthExpr Δ R D tvars ΓK ΓR Γ e
+    | _ => .error "try-catch handler must be 2-arg arrow")
+  | .raise e => applyLetExitExcept letExit (do
+    let eTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
     if noSurfaceMeth eTy then .ok .bot
-    else .error "raise on bare method"
-  | .refineCast ty _ val cond =>
+    else .error "raise on bare method")
+  | .refineCast ty _ val cond => applyLetExitExcept letExit (
     match ty with
     | .refine rId args valArgs unfolded =>
       if WfTy Δ tvars ΓK ΓR ty && WfRefineTy R D Γ.length [] false ty then
         match R[rId]? with
         | some rd =>
           if checkRefineCastCond rd (args.map Prod.snd) valArgs cond then do
-            let valTy ← synthExpr Δ R D tvars ΓK ΓR Γ val
+            let valTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 val
             if strictSubCheck subCheckFuel valTy unfolded then do
               let Γ_cond := shiftValTy 1 unfolded :: Γ.map (shiftValTy 1)
-              let condTy ← synthExpr Δ R D tvars ΓK ΓR Γ_cond cond
+              let condTy ← synthExprTR Δ R D tvars ΓK ΓR Γ_cond 0 cond
               if strictSubCheck subCheckFuel condTy .bool then .ok ty
               else .error "refine-cast predicate must return bool"
             else .error "refine-cast value type mismatch"
           else .error "refine-cast predicate expression mismatch"
         | none => .error "refine-cast unknown refine id"
       else .error "ill-formed refine-cast target type"
-    | _ => .error "refine-cast target must be a refine type"
-  | .refineCheck _ _ _ _ => .error "forged refine-check in surface syntax"
+    | _ => .error "refine-cast target must be a refine type")
+  | .refineCheck _ _ _ _ => applyLetExitExcept letExit (.error "forged refine-check in surface syntax")
 
 def synthTupleList (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) :
     List Expr → Except String (List Ty)
   | [] => .ok []
   | e :: es => do
-    let t ← synthExpr Δ R D tvars ΓK ΓR Γ e
+    let t ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
     let ts ← synthTupleList Δ R D tvars ΓK ΓR Γ es
     .ok (t :: ts)
 
@@ -1030,7 +1037,7 @@ def synthFieldList (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR :
     List (PString × Expr) → Except String (List (PString × Ty))
   | [] => .ok []
   | (k, e) :: fs => do
-    let t ← synthExpr Δ R D tvars ΓK ΓR Γ e
+    let t ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
     let fts ← synthFieldList Δ R D tvars ΓK ΓR Γ fs
     .ok ((k, t) :: fts)
 
@@ -1038,7 +1045,7 @@ def checkArgList (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : L
     List Expr → List Ty → Except String Unit
   | [], [] => .ok ()
   | e :: es, t :: ts => do
-    let eTy ← synthExpr Δ R D tvars ΓK ΓR Γ e
+    let eTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
     if strictSubCheck subCheckFuel eTy t then
       checkArgList Δ R D tvars ΓK ΓR Γ es ts
     else .error "argument type mismatch"
@@ -1066,7 +1073,7 @@ def checkRecBodies (Δ : Adts) (R : Refines) (D : Defs) (k : Nat) (tvars : Nat) 
       let ps_inner := (ps.map (shiftValTy k)).map (openArrowTy m 0)
       let rt_inner := openArrowTy m 0 (shiftValTy k rt)
       let Γ_body := ps_inner ++ Γ_rec'.map (shiftValTy m)
-      let bTy ← synthExpr Δ R D tvars' ΓK' ΓR' Γ_body b
+      let bTy ← synthExprTR Δ R D tvars' ΓK' ΓR' Γ_body 0 b
       if strictSubCheck subCheckFuel bTy rt_inner then
         checkRecBodies Δ R D k tvars ΓK ΓR Γ_rec restS bs
       else .error "recursive function body type mismatch"
@@ -1080,7 +1087,7 @@ def checkCasesBranches (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK �
       let inst := instantiateVariantFields vdecl tyArgs
       let m := inst.length
       let Γ_br := inst.map (shiftValTy m) ++ Γ.map (shiftValTy m)
-      let bTy ← synthExpr Δ R D tvars ΓK ΓR Γ_br body
+      let bTy ← synthExprTR Δ R D tvars ΓK ΓR Γ_br 0 body
       if strictSubCheck subCheckFuel bTy (shiftValTy m retTy) then
         checkCasesBranches Δ R D tvars ΓK ΓR Γ adt tyArgs retTy rest
       else .error "cases branch return type mismatch"
@@ -1092,21 +1099,14 @@ def checkCasesElse (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR :
     if branchesCoverAll numVars branches then .ok ()
     else .error "non-exhaustive cases without else branch"
   | some elseE => do
-    let eTy ← synthExpr Δ R D tvars ΓK ΓR Γ elseE
+    let eTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 elseE
     if strictSubCheck subCheckFuel eTy retTy then .ok ()
     else .error "cases else branch type mismatch"
 end
 
-@[inline] private def applyLetExit (k : Nat) (t : Ty) : Ty :=
-  if k == 0 then t else exitValBindersInTy k .cov t
-
-@[inline] private def applyLetExitExcept (k : Nat) : Except String Ty → Except String Ty
-  | .error err => .error err
-  | .ok t => .ok (applyLetExit k t)
-
-private theorem applyLetExitExcept_zero (x : Except String Ty) :
-    applyLetExitExcept 0 x = x := by
-  cases x <;> rfl
+@[inline] def synthExpr (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat)
+    (ΓK ΓR : List (List ColKey)) (Γ : List Ty) (e : Expr) : Except String Ty :=
+  synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
 
 private theorem exitValBindersInFields_fst (k : Nat) (pol : EscapePol) :
     ∀ (fs : List (PString × Ty)), (exitValBindersInFields k pol fs).map Prod.fst = fs.map Prod.fst
@@ -1315,1185 +1315,82 @@ private theorem exitValBindersInVarList_add (k1 k2 : Nat) :
       exitValBindersInVarList_add k1 k2 pol rest]
 end
 
-private theorem applyLetExit_succ (k : Nat) (t : Ty) :
-    applyLetExit k (exitValBindersInTy 1 .cov t) = applyLetExit (k + 1) t := by
-  cases k with
-  | zero => rfl
-  | succ k' =>
-    simp only [applyLetExit, Nat.succ_ne_zero, beq_iff_eq, ↓reduceIte]
-    exact exitValBindersInTy_add (k' + 1) 1 .cov t
 
-mutual
-def synthExprTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty)
-    (letExit : Nat) : Expr → Except String Ty
-  | .let_ ty val body =>
-    if WfTy Δ tvars ΓK ΓR ty && WfRefineTy R D Γ.length [] true ty then
-      match synthExprTR Δ R D tvars ΓK ΓR Γ 0 val with
-      | .error err => .error err
-      | .ok valTy =>
-        if strictSubCheck subCheckFuel valTy ty then
-          let Γ_inner := shiftValTy 1 ty :: Γ.map (shiftValTy 1)
-          synthExprTR Δ R D tvars ΓK ΓR Γ_inner (letExit + 1) body
-        else .error "let binding type mismatch"
-    else .error "ill-formed let annotation"
-  | .seq e1 e2 =>
-    match synthExprTR Δ R D tvars ΓK ΓR Γ 0 e1 with
-    | .error err => .error err
-    | .ok _ => synthExprTR Δ R D tvars ΓK ΓR Γ letExit e2
-  | .bvar i => applyLetExitExcept letExit (
-    match Γ[i]? with
-    | some t => .ok t
-    | none => .error "unbound bvar")
-  | .gvar i => applyLetExitExcept letExit (
-    match D[i]? with
-    | some d =>
-      if freeFrom 0 0 0 d.ty && SepTy [] [] d.ty then .ok d.ty
-      else .error "open def type"
-    | none => .error "unbound gvar")
-  | .lit (.num _) => applyLetExitExcept letExit (.ok .num)
-  | .lit (.str s) => applyLetExitExcept letExit (.ok (.singStr (.lit s)))
-  | .lit (.bool _) => applyLetExitExcept letExit (.ok .bool)
-  | .lit .nothing => applyLetExitExcept letExit (.ok .nothing)
-  | .lam paramTys body => applyLetExitExcept letExit (
-    if WfTyList Δ tvars ΓK ΓR paramTys && WfRefineTyList R D Γ.length [paramTys.length] true paramTys then do
-      let m := paramTys.length
-      let Γ_inner := paramTys.map (openArrowTy m 0) ++ Γ.map (shiftValTy m)
-      let retTyInner ← synthExprTR Δ R D tvars ΓK ΓR Γ_inner 0 body
-      .ok (.arrow paramTys (closeArrowTy m 0 retTyInner))
-    else .error "ill-formed lam parameter types")
-  | .recLam sig bodies idx pArgs => applyLetExitExcept letExit (
-    if sig.length == bodies.length && checkSigWf Δ tvars ΓK ΓR sig &&
-       WfRefineSig R D Γ.length sig && WfRefinePolyArgs R D Γ.length [] true pArgs then
-      match sig[idx]? with
-      | some (pbs, ps, rt) =>
-        match applyPolyArgs Δ tvars ΓK ΓR pArgs (wrapPolyBinders pbs (.arrow ps rt)) with
-        | some resTy => do
-          let k := sig.length
-          let Γ_rec := (sigRecTys sig).map (shiftValTy k) ++ Γ.map (shiftValTy k)
-          checkRecBodiesTR Δ R D k tvars ΓK ΓR Γ_rec sig bodies
-          .ok resTy
-        | none => .error "rec-lam poly argument mismatch"
-      | none => .error "rec-lam index out of bounds"
-    else .error "rec-lam signature/body mismatch")
-  | .letrec sig bodies body => applyLetExitExcept letExit (
-    if sig.length == bodies.length && checkSigWf Δ tvars ΓK ΓR sig &&
-       WfRefineSig R D Γ.length sig then do
-      let k := sig.length
-      let Γ_rec := (sigRecTys sig).map (shiftValTy k) ++ Γ.map (shiftValTy k)
-      checkRecBodiesTR Δ R D k tvars ΓK ΓR Γ_rec sig bodies
-      let bodyTyInner ← synthExprTR Δ R D tvars ΓK ΓR Γ_rec 0 body
-      .ok (exitValBindersInTy k .cov bodyTyInner)
-    else .error "letrec signature/body mismatch")
-  | .methVal selfTy fnBody => applyLetExitExcept letExit (
-    if WfTy Δ tvars ΓK ΓR selfTy && WfRefineTy R D Γ.length [] true selfTy && validMethSelfTy selfTy then do
-      let Γ_inner := shiftValTy 1 selfTy :: Γ.map (shiftValTy 1)
-      let fnTyInner ← synthExprTR Δ R D tvars ΓK ΓR Γ_inner 0 fnBody
-      let fnTy := exitValBindersInTy 1 .cov fnTyInner
-      if isCallableMethFnTy fnTy then
-        .ok (.meth selfTy fnTy)
-      else .error "ill-formed method body type"
-    else .error "ill-formed method types")
-  | .tyLam body => applyLetExitExcept letExit (
-    if isPolySafe body then do
-      let bodyTy ← synthExprTR Δ R D (tvars + 1) ΓK ΓR (Γ.map (shiftAll 1 0 0)) 0 body
-      .ok (.forall_ bodyTy)
-    else .error "ty-lam body is not value-safe")
-  | .tyApp e argTy => applyLetExitExcept letExit (
-    if WfTy Δ tvars ΓK ΓR argTy && WfRefineTy R D Γ.length [] true argTy && noSurfaceMeth argTy then do
-      let fnTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
-      match unfoldRefineHead fnTy0 with
-      | .forall_ bodyTy => .ok (substTy0 argTy bodyTy)
-      | _ => .error "ty-app on non-forall type"
-    else .error "ill-formed ty-app argument type")
-  | .keyLam avoid body => applyLetExitExcept letExit (
-    if isPolySafe body && WfColKeyList ΓK.length avoid then do
-      let bodyTy ← synthExprTR Δ R D tvars
-        ((shiftKeyList 1 avoid) :: ΓK.map (shiftKeyList 1))
-        (ΓR.map (shiftKeyList 1))
-        (Γ.map (shiftAll 0 1 0)) 0 body
-      .ok (.forallKey avoid bodyTy)
-    else .error "invalid key-lam")
-  | .keyApp e k => applyLetExitExcept letExit (
-    if WfColKey ΓK.length k then do
-      let fnTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
-      match unfoldRefineHead fnTy0 with
-      | .forallKey avoid bodyTy =>
-        if avoid.all (KeyApart ΓK k) then .ok (substKey0 k bodyTy)
-        else .error "key-app apartness violation"
-      | _ => .error "key-app on non-forall-key type"
-    else .error "ill-formed key-app argument")
-  | .rowLam avoid body => applyLetExitExcept letExit (
-    if isPolySafe body && WfColKeyList ΓK.length avoid then do
-      let bodyTy ← synthExprTR Δ R D tvars ΓK (avoid :: ΓR) (Γ.map (shiftAll 0 0 1)) 0 body
-      .ok (.forallRow avoid bodyTy)
-    else .error "invalid row-lam")
-  | .rowApp e sch => applyLetExitExcept letExit (
-    if WfSchema Δ tvars ΓK ΓR sch && WfRefineSchema R D Γ.length [] true sch && !sch.ordered then do
-      let fnTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
-      match unfoldRefineHead fnTy0 with
-      | .forallRow avoid bodyTy =>
-        if avoid.all (fun ak => KeyApartFromSchema ΓK ΓR ak sch) then
-          .ok (substRow0 sch bodyTy)
-        else .error "row-app apartness violation"
-      | _ => .error "row-app on non-forall-row type"
-    else .error "ill-formed row-app argument")
-  | .fold muTy e => applyLetExitExcept letExit (
-    match muTy with
-    | .mu body =>
-      if WfTy Δ tvars ΓK ΓR (.mu body) && WfRefineTy R D Γ.length [] true (.mu body) then do
-        let eTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
-        if strictSubCheck subCheckFuel eTy (substTy0 (.mu body) body) then
-          .ok (.mu body)
-        else .error "fold body type mismatch"
-      else .error "ill-formed mu type in fold"
-    | _ => .error "fold target must be mu type")
-  | .unfold e => applyLetExitExcept letExit (do
-    let eTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
-    match unfoldRefineHead eTy0 with
-    | .mu body => .ok (substTy0 (.mu body) body)
-    | _ => .error "unfold on non-mu type")
-  | .tuple _ es => applyLetExitExcept letExit (do
-    let ts ← synthTupleListTR Δ R D tvars ΓK ΓR Γ es
-    .ok (.tuple ts))
-  | .tupleGet e idx => applyLetExitExcept letExit (do
-    let eTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
-    match unfoldRefineHead eTy0 with
-    | .tuple ts =>
-      match ts[idx]? with
-      | some t => .ok t
-      | none => .error "tuple index out of bounds"
-    | _ => .error "tuple-get on non-tuple type")
-  | .record _ fs => applyLetExitExcept letExit (
-    if distinctStrings (fs.map Prod.fst) then do
-      let fts ← synthFieldListTR Δ R D tvars ΓK ΓR Γ fs
-      .ok (.record fts)
-    else .error "duplicate field in record literal")
-  | .recExtend base updates => applyLetExitExcept letExit (
-    if distinctStrings (updates.map Prod.fst) then do
-      let baseTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 base
-      let updTys ← synthFieldListTR Δ R D tvars ΓK ΓR Γ updates
-      match unfoldRefineHead baseTy0 with
-      | .record baseFs =>
-        .ok (.record (recExtendFields baseFs updTys))
-      | .openRec s =>
-        if !isSlushTail s.tail && checkOpenOverrides subCheckFuel (s.withOrdered false) updTys then
-          .ok (.openRec (s.withOrdered false))
-        else .error "invalid rec-extend on open record"
-      | _ => .error "rec-extend on non-record type"
-    else .error "duplicate field in rec-extend")
-  | .instFields e insts => applyLetExitExcept letExit (
-    if distinctStrings (insts.map Prod.fst) &&
-       checkFieldInstsWf Δ tvars ΓK ΓR insts &&
-       WfRefineFieldInsts R D Γ.length [] true insts then do
-      let eTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
-      match unfoldRefineHead eTy0 with
-      | .record fts =>
-        if distinctStrings (fts.map Prod.fst) && checkInstTargetsInRecord fts insts then
-          match applyInstFieldTys Δ tvars ΓK ΓR insts fts with
-          | some outFts => .ok (.record outFts)
-          | none => .error "invalid inst-fields instantiation"
-        else .error "unknown inst-fields target"
-      | _ => .error "inst-fields on non-record"
-    else .error "duplicate or ill-formed field in inst-fields")
-  | .getField e k => applyLetExitExcept letExit (do
-    let eTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
-    match unfoldRefineHead eTy0 with
-    | .record fts =>
-      match lookupField fts k with
-      | some t =>
-        if noSurfaceMeth t then .ok t
-        else
-          match t with
-          | .meth selfTy fnTy =>
-            if strictValidSelfCheck subCheckFuel (.record fts) selfTy then
-              .ok fnTy
-            else .error "invalid self type in method projection"
-          | _ => .error "cannot project method union without coercion"
-      | none => .error "missing record field"
-    | .openRec s =>
-      match lookupColKey s.entries (.lit k) with
-      | some t =>
-        if noSurfaceMeth t then .ok t
-        else .error "surface method in open record"
-      | none => .error "missing open-record field"
-    | _ => .error "get-field on non-record type")
-  | .getFieldDirect e k => applyLetExitExcept letExit (do
-    let eTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
-    match unfoldRefineHead eTy0 with
-    | .record fts =>
-      match lookupField fts k with
-      | some t =>
-        if nonMethFieldTy t then .ok t
-        else .error "get-field-direct requires non-method field type"
-      | none => .error "missing record field"
-    | .openRec s =>
-      match lookupColKey s.entries (.lit k) with
-      | some t =>
-        if nonMethFieldTy t then .ok t
-        else .error "get-field-direct requires non-method field type"
-      | none => .error "missing open-record field"
-    | _ => .error "get-field-direct on non-record type")
-  | .rowLit _ fs => applyLetExitExcept letExit (
-    if distinctStrings (fs.map Prod.fst) then do
-      let fts ← synthFieldListTR Δ R D tvars ΓK ΓR Γ fs
-      if noSurfaceMethFields fts then
-        .ok (.row (.mk (fts.map (fun (k, t) => (.lit k, t))) .closed false))
-      else .error "method in row literal"
-    else .error "duplicate column in row literal")
-  | .rowLit1 col val => applyLetExitExcept letExit (do
-    let colTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 col
-    let valTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 val
-    if noSurfaceMeth valTy then
-      match colTy with
-      | .singStr k => .ok (.row (.mk [(k, valTy)] .closed false))
-      | _ =>
-        if strictSubCheck subCheckFuel colTy .str then
-          .ok (.row (.mk [] (.slush valTy) false))
-        else .error "row-lit-1 column must be string"
-    else .error "method in row-lit-1")
-  | .rowGet row col => applyLetExitExcept letExit (do
-    let rowTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 row
-    let colTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 col
-    match unfoldRefineHead rowTy0 with
-    | .row s =>
-      match (match colTy with | .singStr k => lookupColKey s.entries k | _ => none) with
-      | some t => .ok t
-      | none =>
-        match slushApartTy ΓK ΓR colTy s with
-        | some u => .ok u
-        | none =>
-          if strictSubCheck subCheckFuel colTy .str then
-            match s.tail with
-            | .slush u => .ok (schemaSlushRetTy s u)
-            | _ => .error "row-get dynamic lookup requires slush row"
-          else .error "row-get column must be string"
-    | _ => .error "row-get on non-row")
-  | .rowHas row col => applyLetExitExcept letExit (do
-    let rowTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 row
-    let colTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 col
-    match unfoldRefineHead rowTy0 with
-    | .row _ =>
-      if strictSubCheck subCheckFuel colTy .str then .ok .bool
-      else .error "row-has column must be string"
-    | _ => .error "row-has on non-row")
-  | .rowColCount row => applyLetExitExcept letExit (do
-    let rowTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 row
-    match unfoldRefineHead rowTy0 with
-    | .row _ => .ok .num
-    | _ => .error "row-col-count on non-row")
-  | .rowColNameN row idx => applyLetExitExcept letExit (do
-    let rowTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 row
-    let idxTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 idx
-    match unfoldRefineHead rowTy0 with
-    | .row _ =>
-      if strictSubCheck subCheckFuel idxTy .num then .ok .str
-      else .error "row-col-name-n index must be num"
-    | _ => .error "row-col-name-n on non-row")
-  | .tableLit _ cols hintTys rows => applyLetExitExcept letExit (
-    if distinctStrings cols && cols.length == hintTys.length &&
-       WfTyList Δ tvars ΓK ΓR hintTys && WfRefineTyList R D Γ.length [] true hintTys &&
-       noSurfaceMethList hintTys then do
-      checkTableRowsTR Δ R D tvars ΓK ΓR Γ rows hintTys
-      .ok (.table (.mk ((cols.zip hintTys).map (fun (c, t) => (.lit c, t))) .closed true))
-    else .error "ill-formed table literal")
-  | .tableEmpty1 col valTy => applyLetExitExcept letExit (
-    if WfTy Δ tvars ΓK ΓR valTy && WfRefineTy R D Γ.length [] true valTy && noSurfaceMeth valTy then do
-      let colTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 col
-      match colTy with
-      | .singStr k => .ok (.table (.mk [(k, valTy)] .closed true))
-      | _ =>
-        if strictSubCheck subCheckFuel colTy .str then
-          .ok (.table (.mk [] (.slush valTy) false))
-        else .error "table-empty-1 column must be string"
-    else .error "ill-formed table-empty-1 value type")
-  | .tableEmptyFromRow row => applyLetExitExcept letExit (do
-    let rowTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 row
-    match unfoldRefineHead rowTy0 with
-    | .row s => .ok (.table (s.withOrdered false))
-    | _ => .error "table-empty-from-row on non-row")
-  | .tableLen tbl => applyLetExitExcept letExit (do
-    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
-    match unfoldRefineHead tblTy0 with
-    | .table _ => .ok .num
-    | _ => .error "table-len on non-table")
-  | .tableColCount tbl => applyLetExitExcept letExit (do
-    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
-    match unfoldRefineHead tblTy0 with
-    | .table _ => .ok .num
-    | _ => .error "table-col-count on non-table")
-  | .tableColNameN tbl idx => applyLetExitExcept letExit (do
-    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
-    let idxTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 idx
-    match unfoldRefineHead tblTy0 with
-    | .table _ =>
-      if strictSubCheck subCheckFuel idxTy .num then .ok .str
-      else .error "table-col-name-n index must be num"
-    | _ => .error "table-col-name-n on non-table")
-  | .tableRowN tbl idx => applyLetExitExcept letExit (do
-    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
-    let idxTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 idx
-    match unfoldRefineHead tblTy0 with
-    | .table s =>
-      if strictSubCheck subCheckFuel idxTy .num then .ok (.row (s.withOrdered false))
-      else .error "table-row-n index must be num"
-    | _ => .error "table-row-n on non-table")
-  | .tableCell tbl rowIdx col => applyLetExitExcept letExit (do
-    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
-    let rowIdxTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 rowIdx
-    let colTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 col
-    match unfoldRefineHead tblTy0 with
-    | .table s =>
-      if strictSubCheck subCheckFuel rowIdxTy .num then
-        match (match colTy with | .singStr k => lookupColKey s.entries k | _ => none) with
-        | some t => .ok t
-        | none =>
-          match slushApartTy ΓK ΓR colTy s with
-          | some u => .ok u
-          | none =>
-            if strictSubCheck subCheckFuel colTy .str then
-              match s.tail with
-              | .slush u => .ok (schemaSlushRetTy s u)
-              | _ => .error "table-cell dynamic lookup requires slush table"
-            else .error "table-cell column must be string"
-      else .error "table-cell row index must be num"
-    | _ => .error "table-cell on non-table")
-  | .tableCellIndex tbl rowIdx colIdx => applyLetExitExcept letExit (do
-    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
-    let rowIdxTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 rowIdx
-    let colIdxTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 colIdx
-    match unfoldRefineHead tblTy0 with
-    | .table s =>
-      if strictSubCheck subCheckFuel rowIdxTy .num && strictSubCheck subCheckFuel colIdxTy .num then
-        .ok (schemaAllColsTy s)
-      else .error "table-cell-index indices must be num"
-    | _ => .error "table-cell-index on non-table")
-  | .tableRow tbl args => applyLetExitExcept letExit (do
-    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
-    match unfoldRefineHead tblTy0 with
-    | .table (.mk es .closed true) =>
-      checkArgListTR Δ R D tvars ΓK ΓR Γ args (es.map Prod.snd)
-      .ok (.row (.mk es .closed false))
-    | _ => .error "table-row requires ordered closed table")
-  | .tableEmpty tbl => applyLetExitExcept letExit (do
-    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
-    match unfoldRefineHead tblTy0 with
-    | .table s => .ok (.table s)
-    | _ => .error "table-empty on non-table")
-  | .tableAddRow tbl row => applyLetExitExcept letExit (do
-    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
-    let rowTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 row
-    match unfoldRefineHead tblTy0 with
-    | .table s =>
-      if strictSubCheck subCheckFuel rowTy (.row (s.withOrdered false)) then
-        .ok (.table s)
-      else .error "table-add-row schema mismatch"
-    | _ => .error "table-add-row on non-table")
-  | .tableStack t1 t2 => applyLetExitExcept letExit (do
-    let ty1_0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 t1
-    let ty2_0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 t2
-    match unfoldRefineHead ty1_0, unfoldRefineHead ty2_0 with
-    | .table s1, .table s2 =>
-      if strictSubCheck subCheckFuel (.table s2) (.table s1) then
-        .ok (.table s1)
-      else if strictSubCheck subCheckFuel (.table (s2.withOrdered false)) (.table (s1.withOrdered false)) then
-        .ok (.table (s1.withOrdered false))
-      else .error "table-stack schema mismatch"
-    | _, _ => .error "table-stack on non-table")
-  | .tableHConcat t1 t2 => applyLetExitExcept letExit (do
-    let ty1_0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 t1
-    let ty2_0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 t2
-    match unfoldRefineHead ty1_0, unfoldRefineHead ty2_0 with
-    | .table s1, .table s2 =>
-      match s2 with
-      | .mk es2 .closed ord2 =>
-        if !isSlushTail s1.tail && es2.all (fun (k2, _) => KeyApartFromSchema ΓK ΓR k2 s1) then
-          .ok (.table (.mk (s1.entries ++ es2) s1.tail (s1.ordered && ord2)))
-        else if isSlushTail s1.tail then
-          let slushTy := joinTyList [schemaTailColsTy s1, schemaAllColsTy (.mk es2 .closed ord2)]
-          .ok (.table (.mk s1.entries (.slush slushTy) false))
-        else .error "table-hconcat schema apartness mismatch"
-      | s2' =>
-        if isSlushTail s1.tail || isSlushTail s2'.tail then
-          let slushTy := joinTyList [schemaTailColsTy s1, schemaAllColsTy s2']
-          .ok (.table (.mk s1.entries (.slush slushTy) false))
-        else .error "table-hconcat requires closed right table or slush"
-    | _, _ => .error "table-hconcat on non-table")
-  | .tableReplaceCol tbl col valsTbl => applyLetExitExcept letExit (do
-    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
-    let colTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 col
-    let valsTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 valsTbl
-    match unfoldRefineHead tblTy0, unfoldRefineHead valsTy0 with
-    | .table s, .table sv =>
-      match colTy, sv with
-      | .singStr k, .mk [(kv, vTy)] .closed _ =>
-        if (lookupColKey s.entries k).isSome then
-          .ok (.table (.mk (replaceColEntries k vTy s.entries) s.tail s.ordered))
-        else
-          match s.tail with
-          | .slush u =>
-            let slushTy := joinTyList [u, schemaAllColsTy s, schemaAllColsTy (.mk [(kv, vTy)] .closed false)]
-            .ok (.table (.mk [] (.slush slushTy) false))
-          | _ => .error "table-replace-col unknown column"
-      | _, _ =>
-        if strictSubCheck subCheckFuel colTy .str then
-          match s.tail with
-          | .slush u =>
-            let slushTy := joinTyList [u, schemaAllColsTy s, schemaAllColsTy sv]
-            .ok (.table (.mk [] (.slush slushTy) false))
-          | _ => .error "table-replace-col dynamic requires slush table"
-        else .error "table-replace-col invalid column or vals table"
-    | _, _ => .error "table-replace-col on non-table")
-  | .tableDrop tbl col => applyLetExitExcept letExit (do
-    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
-    let colTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 col
-    match unfoldRefineHead tblTy0 with
-    | .table s =>
-      match colTy with
-      | .singStr k =>
-        if (lookupColKey s.entries k).isSome then
-          .ok (.table (.mk (dropColEntries k s.entries) s.tail s.ordered))
-        else
-          match s.tail with
-          | .slush u => .ok (.table (.mk [] (.slush (schemaSlushRetTy s u)) false))
-          | _ => .error "table-drop unknown column"
-      | _ =>
-        if strictSubCheck subCheckFuel colTy .str then
-          match s.tail with
-          | .slush u => .ok (.table (.mk [] (.slush (schemaSlushRetTy s u)) false))
-          | _ => .error "table-drop dynamic requires slush table"
-        else .error "table-drop column must be string"
-    | _ => .error "table-drop on non-table")
-  | .tableRename tbl oldCol newCol => applyLetExitExcept letExit (do
-    let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
-    let oldTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 oldCol
-    let newTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 newCol
-    match unfoldRefineHead tblTy0 with
-    | .table s =>
-      match oldTy, newTy with
-      | .singStr kOld, .singStr kNew =>
-        if (lookupColKey s.entries kOld).isSome && KeyApartFromSchema ΓK ΓR kNew s then
-          .ok (.table (.mk (renameColEntries kOld kNew s.entries) s.tail s.ordered))
-        else
-          match s.tail with
-          | .slush u => .ok (.table (.mk [] (.slush (schemaSlushRetTy s u)) false))
-          | _ => .error "table-rename invalid columns"
-      | _, _ =>
-        if strictSubCheck subCheckFuel oldTy .str && strictSubCheck subCheckFuel newTy .str then
-          match s.tail with
-          | .slush u => .ok (.table (.mk [] (.slush (schemaSlushRetTy s u)) false))
-          | _ => .error "table-rename dynamic requires slush table"
-        else .error "table-rename columns must be string"
-    | _ => .error "table-rename on non-table")
-  | .tableSelect tbl colsExprs => applyLetExitExcept letExit (
-    if !colsExprs.isEmpty then do
-      let tblTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tbl
-      let colTys ← synthTupleListTR Δ R D tvars ΓK ΓR Γ colsExprs
-      match unfoldRefineHead tblTy0 with
-      | .table s =>
-        match extractSingKeys colTys with
-        | some ks =>
-          match selectLookupCols s.entries ks with
-          | some outEs =>
-            if pairwiseKeyApart ΓK ks then
-              .ok (.table (.mk outEs .closed true))
-            else .error "table-select duplicate columns"
-          | none =>
-            match s.tail with
-            | .slush u => .ok (.table (.mk [] (.slush (schemaSlushRetTy s u)) false))
-            | _ => .error "table-select unknown column"
-        | none =>
-          if allSubStr colTys then
-            match s.tail with
-            | .slush u => .ok (.table (.mk [] (.slush (schemaSlushRetTy s u)) false))
-            | _ => .error "table-select dynamic requires slush table"
-          else .error "table-select columns must be string"
-      | _ => .error "table-select on non-table"
-    else .error "table-select requires non-empty column list")
-  | .refVal _ => applyLetExitExcept letExit (.error "forged ref-val in surface syntax")
-  | .allocRef ty init => applyLetExitExcept letExit (
-    if WfTy Δ tvars ΓK ΓR ty && WfRefineTy R D Γ.length [] true ty && noSurfaceMeth ty then do
-      let initTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 init
-      if strictSubCheck subCheckFuel initTy ty then .ok (.ref ty)
-      else .error "alloc-ref initial value type mismatch"
-    else .error "ill-formed alloc-ref type")
-  | .allocUninit ty => applyLetExitExcept letExit (
-    if WfTy Δ tvars ΓK ΓR ty && WfRefineTy R D Γ.length [] true ty && noSurfaceMeth ty then .ok (.ref ty)
-    else .error "ill-formed alloc-uninit type")
-  | .deref e => applyLetExitExcept letExit (do
-    let eTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
-    match unfoldRefineHead eTy0 with
-    | .ref ty => .ok ty
-    | _ => .error "deref on non-ref type")
-  | .setRef r v => applyLetExitExcept letExit (do
-    let rTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 r
-    let vTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 v
-    match unfoldRefineHead rTy0 with
-    | .ref ty =>
-      if strictSubCheck subCheckFuel vTy ty then .ok .nothing
-      else .error "set-ref value type mismatch"
-    | _ => .error "set-ref on non-ref type")
-  | .arrVal _ => applyLetExitExcept letExit (.error "forged arr-val in surface syntax")
-  | .rawArrayLit elemTy elems => applyLetExitExcept letExit (
-    if WfTy Δ tvars ΓK ΓR elemTy && WfRefineTy R D Γ.length [] true elemTy && noSurfaceMeth elemTy then do
-      checkArgListTR Δ R D tvars ΓK ΓR Γ elems (List.replicate elems.length elemTy)
-      .ok (.rawArray elemTy)
-    else .error "ill-formed raw-array-lit element type")
-  | .rawArrayOf elemTy init count => applyLetExitExcept letExit (
-    if WfTy Δ tvars ΓK ΓR elemTy && WfRefineTy R D Γ.length [] true elemTy && noSurfaceMeth elemTy then do
-      let initTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 init
-      let countTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 count
-      if strictSubCheck subCheckFuel initTy elemTy && strictSubCheck subCheckFuel countTy .num then
-        .ok (.rawArray elemTy)
-      else .error "raw-array-of argument type mismatch"
-    else .error "ill-formed raw-array-of element type")
-  | .rawArrayGet arr idx => applyLetExitExcept letExit (do
-    let arrTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 arr
-    let idxTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 idx
-    match unfoldRefineHead arrTy0 with
-    | .rawArray elemTy =>
-      if strictSubCheck subCheckFuel idxTy .num then .ok elemTy
-      else .error "raw-array-get index must be num"
-    | _ => .error "raw-array-get on non-raw-array")
-  | .rawArraySet arr idx val => applyLetExitExcept letExit (do
-    let arrTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 arr
-    let idxTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 idx
-    let valTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 val
-    match unfoldRefineHead arrTy0 with
-    | .rawArray elemTy =>
-      if strictSubCheck subCheckFuel idxTy .num && strictSubCheck subCheckFuel valTy elemTy then
-        .ok (.rawArray elemTy)
-      else .error "raw-array-set argument type mismatch"
-    | _ => .error "raw-array-set on non-raw-array")
-  | .rawArrayLen arr => applyLetExitExcept letExit (do
-    let arrTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 arr
-    match unfoldRefineHead arrTy0 with
-    | .rawArray _ => .ok .num
-    | _ => .error "raw-array-len on non-raw-array")
-  | .adtCtor adtId varIdx tyArgs _ args => applyLetExitExcept letExit (
-    match Δ[adtId]? with
-    | some adt =>
-      match adt.variants[varIdx]? with
-      | some vdecl =>
-        if tyArgs.length == adt.variances.length then
-          if WfTyList Δ tvars ΓK ΓR tyArgs && WfRefineTyList R D Γ.length [] true tyArgs &&
-             noSurfaceMethList tyArgs then do
-            checkArgListTR Δ R D tvars ΓK ΓR Γ args (instantiateVariantFields vdecl tyArgs)
-            .ok (.data adtId (adt.variances.zip tyArgs))
-          else .error "ill-formed adt-ctor type arguments"
-        else .error "adt-ctor type argument arity mismatch"
-      | none => .error "adt-ctor variant index out of bounds"
-    | none => .error "adt-ctor unknown adt id")
-  | .cases_ adtId tyArgs retTy scrut branches elseBr => applyLetExitExcept letExit (
-    match Δ[adtId]? with
-    | some adt =>
-      if tyArgs.length == adt.variances.length then
-        if WfTyList Δ tvars ΓK ΓR tyArgs && WfRefineTyList R D Γ.length [] true tyArgs &&
-           noSurfaceMethList tyArgs && WfTy Δ tvars ΓK ΓR retTy &&
-           WfRefineTy R D Γ.length [] true retTy then do
-          let sTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 scrut
-          if strictSubCheck subCheckFuel sTy (.data adtId (adt.variances.zip tyArgs)) then do
-            checkCasesBranchesTR Δ R D tvars ΓK ΓR Γ adt tyArgs retTy branches
-            checkCasesElseTR Δ R D tvars ΓK ΓR Γ adt.variants.length branches retTy elseBr
-            .ok retTy
-          else .error "cases scrutinee type mismatch"
-        else .error "ill-formed cases types"
-      else .error "cases type argument arity mismatch"
-    | none => .error "cases unknown adt id")
-  | .isAdt adtId e => applyLetExitExcept letExit (
-    if adtId < Δ.length then do
-      let eTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
-      if noSurfaceMeth eTy then .ok .bool
-      else .error "is-adt on bare method"
-    else .error "is-adt unknown adt id")
-  | .isVariant adtId varIdx e => applyLetExitExcept letExit (
-    match Δ[adtId]? with
-    | some adt =>
-      if varIdx < adt.variants.length then do
-        let eTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
-        if noSurfaceMeth eTy then .ok .bool
-        else .error "is-variant on bare method"
-      else .error "is-variant unknown variant index"
-    | none => .error "is-variant unknown adt id")
-  | .asTag tag s e => applyLetExitExcept letExit (
-    if validGroundTag Δ tag then do
-      let sTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 s
-      let eTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
-      if noSurfaceMeth sTy && strictSubCheck subCheckFuel eTy tag.toTy then
-        .ok tag.toTy
-      else .error "as-tag fallback type mismatch"
-    else .error "as-tag invalid ground tag")
-  | .app fn args => applyLetExitExcept letExit (do
-    let fnTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 fn
-    match unfoldRefineHead fnTy0 with
-    | .arrow paramTys retTy => do
-      let actuals := args.map extractArgValIdx
-      let instParamTys := substArrowParamsInTyList actuals 0 .contra paramTys
-      checkArgListTR Δ R D tvars ΓK ΓR Γ args instParamTys
-      .ok (substArrowParamsInTy actuals 0 .cov retTy)
-    | _ => .error "application of non-arrow type")
-  | .primApp p args => applyLetExitExcept letExit (
-    match isStructEq2Prim p with
-    | some isNow =>
-      match args with
-      | [e1, e2] => do
-        let t1 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e1
-        let t2 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e2
-        if (noEqualsHook Δ isNow t1 || noEqualsHook Δ isNow t2) && noSurfaceMeth t1 && noSurfaceMeth t2 then
-          .ok .bool
-        else .error "structural equality prim requires unhooked non-method operand"
-      | _ => .error "structural equality prim arity mismatch"
-    | none =>
-      match isStructWithin3Prim p with
-      | some isNow =>
-        match args with
-        | [tol, e1, e2] => do
-          let tolTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tol
-          let t1 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e1
-          let t2 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e2
-          if strictSubCheck subCheckFuel tolTy .num &&
-             (noEqualsHook Δ isNow t1 || noEqualsHook Δ isNow t2) &&
-             noSurfaceMeth t1 && noSurfaceMeth t2 then
-            .ok .bool
-          else .error "structural within prim requires num tolerance and unhooked non-method operand"
-        | _ => .error "structural within prim arity mismatch"
-      | none => do
-        let dp := δ_ty p
-        checkArgListTR Δ R D tvars ΓK ΓR Γ args dp.1
-        .ok dp.2)
-  | .eqStep sId rId mId args => applyLetExitExcept letExit (
-    if isEqStepAdt Δ sId rId mId then do
-      checkArgListTR Δ R D tvars ΓK ΓR Γ args [.top, .top, .bool, .num, .num]
-      .ok (.data sId [])
-    else .error "invalid eq-step protocol adts")
-  | .if_ cond tBr eBr => applyLetExitExcept letExit (do
-    let cTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 cond
-    if strictSubCheck subCheckFuel cTy .bool then
-      let tTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 tBr
-      let eTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 eBr
-      if strictSubCheck subCheckFuel tTy eTy then .ok eTy
-      else if strictSubCheck subCheckFuel eTy tTy then .ok tTy
-      else .ok (.union tTy eTy)
-    else .error "if condition must be bool")
-  | .sub e T => applyLetExitExcept letExit (
-    if WfTy Δ tvars ΓK ΓR T && WfRefineTy R D Γ.length [] true T then do
-      let S ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
-      if strictSubCheck subCheckFuel S T then .ok T
-      else .error "invalid subtype coercion"
-    else .error "ill-formed target type in sub")
-  | .tryCatch body handler => applyLetExitExcept letExit (do
-    let bTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 body
-    let hTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 handler
-    match unfoldRefineHead hTy0 with
-    | .arrow [p1, p2] rTy =>
-      if strictSubCheck subCheckFuel .str p1 && strictSubCheck subCheckFuel .top p2 then
-        if strictSubCheck subCheckFuel bTy rTy then .ok rTy
-        else if strictSubCheck subCheckFuel rTy bTy then .ok bTy
-        else .ok (.union bTy rTy)
-      else .error "try-catch handler parameter type mismatch"
-    | _ => .error "try-catch handler must be 2-arg arrow")
-  | .raise e => applyLetExitExcept letExit (do
-    let eTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
-    if noSurfaceMeth eTy then .ok .bot
-    else .error "raise on bare method")
-  | .refineCast ty _ val cond => applyLetExitExcept letExit (
-    match ty with
-    | .refine rId args valArgs unfolded =>
-      if WfTy Δ tvars ΓK ΓR ty && WfRefineTy R D Γ.length [] false ty then
-        match R[rId]? with
-        | some rd =>
-          if checkRefineCastCond rd (args.map Prod.snd) valArgs cond then do
-            let valTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 val
-            if strictSubCheck subCheckFuel valTy unfolded then do
-              let Γ_cond := shiftValTy 1 unfolded :: Γ.map (shiftValTy 1)
-              let condTy ← synthExprTR Δ R D tvars ΓK ΓR Γ_cond 0 cond
-              if strictSubCheck subCheckFuel condTy .bool then .ok ty
-              else .error "refine-cast predicate must return bool"
-            else .error "refine-cast value type mismatch"
-          else .error "refine-cast predicate expression mismatch"
-        | none => .error "refine-cast unknown refine id"
-      else .error "ill-formed refine-cast target type"
-    | _ => .error "refine-cast target must be a refine type")
-  | .refineCheck _ _ _ _ => applyLetExitExcept letExit (.error "forged refine-check in surface syntax")
+private theorem applyLetExitExcept_succ (k : Nat) (x : Except String Ty) :
+    applyLetExitExcept k (applyLetExitExcept 1 x) = applyLetExitExcept (k + 1) x := by
+  cases x with
+  | error _ => cases k <;> rfl
+  | ok t =>
+    cases k with
+    | zero => rfl
+    | succ k' =>
+      dsimp only [applyLetExitExcept]
+      exact congrArg Except.ok (exitValBindersInTy_add (k' + 1) 1 .cov t)
 
-def synthTupleListTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) :
-    List Expr → Except String (List Ty)
-  | [] => .ok []
-  | e :: es => do
-    let t ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
-    let ts ← synthTupleListTR Δ R D tvars ΓK ΓR Γ es
-    .ok (t :: ts)
-
-def synthFieldListTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) :
-    List (PString × Expr) → Except String (List (PString × Ty))
-  | [] => .ok []
-  | (k, e) :: fs => do
-    let t ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
-    let fts ← synthFieldListTR Δ R D tvars ΓK ΓR Γ fs
-    .ok ((k, t) :: fts)
-
-def checkArgListTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) :
-    List Expr → List Ty → Except String Unit
-  | [], [] => .ok ()
-  | e :: es, t :: ts => do
-    let eTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
-    if strictSubCheck subCheckFuel eTy t then
-      checkArgListTR Δ R D tvars ΓK ΓR Γ es ts
-    else .error "argument type mismatch"
-  | _, _ => .error "argument arity mismatch"
-
-def checkTableRowsTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) :
-    List (List Expr) → List Ty → Except String Unit
-  | [], _ => .ok ()
-  | r :: rs, colTys => do
-    checkArgListTR Δ R D tvars ΓK ΓR Γ r colTys
-    checkTableRowsTR Δ R D tvars ΓK ΓR Γ rs colTys
-
-def checkRecBodiesTR (Δ : Adts) (R : Refines) (D : Defs) (k : Nat) (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ_rec : List Ty)
-    (ss : List RecSig) : List Expr → Except String Unit
-  | [] =>
-    match ss with
-    | [] => .ok ()
-    | _ :: _ => .error "recursive signature/body arity mismatch"
-  | b :: bs =>
-    match ss with
-    | [] => .error "recursive signature/body arity mismatch"
-    | (pbs, ps, rt) :: restS => do
-      let (tvars', ΓK', ΓR', Γ_rec') := enterPolyBinders tvars ΓK ΓR Γ_rec pbs
-      let m := ps.length
-      let ps_inner := (ps.map (shiftValTy k)).map (openArrowTy m 0)
-      let rt_inner := openArrowTy m 0 (shiftValTy k rt)
-      let Γ_body := ps_inner ++ Γ_rec'.map (shiftValTy m)
-      let bTy ← synthExprTR Δ R D tvars' ΓK' ΓR' Γ_body 0 b
-      if strictSubCheck subCheckFuel bTy rt_inner then
-        checkRecBodiesTR Δ R D k tvars ΓK ΓR Γ_rec restS bs
-      else .error "recursive function body type mismatch"
-
-def checkCasesBranchesTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty)
-    (adt : AdtDecl) (tyArgs : List Ty) (retTy : Ty) : List (Nat × Expr) → Except String Unit
-  | [] => .ok ()
-  | (vIdx, body) :: rest =>
-    match adt.variants[vIdx]? with
-    | some vdecl => do
-      let inst := instantiateVariantFields vdecl tyArgs
-      let m := inst.length
-      let Γ_br := inst.map (shiftValTy m) ++ Γ.map (shiftValTy m)
-      let bTy ← synthExprTR Δ R D tvars ΓK ΓR Γ_br 0 body
-      if strictSubCheck subCheckFuel bTy (shiftValTy m retTy) then
-        checkCasesBranchesTR Δ R D tvars ΓK ΓR Γ adt tyArgs retTy rest
-      else .error "cases branch return type mismatch"
-    | none => .error "cases branch variant index out of bounds"
-
-def checkCasesElseTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty)
-    (numVars : Nat) (branches : List (Nat × Expr)) (retTy : Ty) : Option Expr → Except String Unit
-  | none =>
-    if branchesCoverAll numVars branches then .ok ()
-    else .error "non-exhaustive cases without else branch"
-  | some elseE => do
-    let eTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 elseE
-    if strictSubCheck subCheckFuel eTy retTy then .ok ()
-    else .error "cases else branch type mismatch"
-end
-
-mutual
-private theorem synthExprTR_eq (Δ : Adts) (R : Refines) (D : Defs) :
-    ∀ (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) (letExit : Nat) (e : Expr),
-      synthExprTR Δ R D tvars ΓK ΓR Γ letExit e =
-        applyLetExitExcept letExit (synthExpr Δ R D tvars ΓK ΓR Γ e)
-  | tvars, ΓK, ΓR, Γ, letExit, .let_ ty val body => by
-    have ihVal := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 val).trans (applyLetExitExcept_zero _)
-    have ihBody := synthExprTR_eq Δ R D tvars ΓK ΓR (shiftValTy 1 ty :: Γ.map (shiftValTy 1)) (letExit + 1) body
-    dsimp only [synthExprTR, synthExpr]
-    rw [ihVal, ihBody]
+private theorem synthExprTR_letExit (Δ : Adts) (R : Refines) (D : Defs)
+    (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) (k : Nat) (e : Expr) :
+    synthExprTR Δ R D tvars ΓK ΓR Γ k e =
+      applyLetExitExcept k (synthExprTR Δ R D tvars ΓK ΓR Γ 0 e) := by
+  cases e with
+  | let_ ty val body =>
+    have ihK := synthExprTR_letExit Δ R D tvars ΓK ΓR (shiftValTy 1 ty :: Γ.map (shiftValTy 1)) (k + 1) body
+    have ih1 := synthExprTR_letExit Δ R D tvars ΓK ΓR (shiftValTy 1 ty :: Γ.map (shiftValTy 1)) 1 body
+    unfold synthExprTR
     by_cases hwf : (WfTy Δ tvars ΓK ΓR ty && WfRefineTy R D Γ.length [] true ty) = true
     · simp only [hwf, ↓reduceIte]
-      cases synthExpr Δ R D tvars ΓK ΓR Γ val with
-      | error _ => rfl
+      cases synthExprTR Δ R D tvars ΓK ΓR Γ 0 val with
+      | error _ => cases k <;> rfl
       | ok valTy =>
-        dsimp only [Bind.bind, Except.bind]
+        dsimp only
         by_cases hsub : strictSubCheck subCheckFuel valTy ty = true
         · simp only [hsub, ↓reduceIte]
-          cases synthExpr Δ R D tvars ΓK ΓR (shiftValTy 1 ty :: Γ.map (shiftValTy 1)) body with
-          | error _ => rfl
-          | ok bodyTy =>
-            dsimp only [Bind.bind, Except.bind, applyLetExitExcept]
-            rw [applyLetExit_succ]
-        · simp only [hsub, Bool.false_eq_true, ↓reduceIte]; rfl
-    · simp only [hwf, Bool.false_eq_true, ↓reduceIte]; rfl
-  | tvars, ΓK, ΓR, Γ, letExit, .seq e1 e2 => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e1).trans (applyLetExitExcept_zero _)
-    have ih2 := synthExprTR_eq Δ R D tvars ΓK ΓR Γ letExit e2
-    dsimp only [synthExprTR, synthExpr]
-    rw [ih1, ih2]
-    cases synthExpr Δ R D tvars ΓK ΓR Γ e1 <;> rfl
-  | _, _, _, _, _, .bvar _ | _, _, _, _, _, .gvar _ | _, _, _, _, _, .refVal _
-  | _, _, _, _, _, .arrVal _ | _, _, _, _, _, .allocUninit _ | _, _, _, _, _, .refineCheck _ _ _ _ => rfl
-  | _, _, _, _, _, .lit l => by cases l <;> rfl
-  | tvars, ΓK, ΓR, Γ, _, .lam paramTys body => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR
-      (paramTys.map (openArrowTy paramTys.length 0) ++ Γ.map (shiftValTy paramTys.length)) 0 body).trans
-      (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .recLam sig bodies _ _ => by
-    have ih := checkRecBodiesTR_eq Δ R D sig.length tvars ΓK ΓR
-      ((sigRecTys sig).map (shiftValTy sig.length) ++ Γ.map (shiftValTy sig.length)) sig bodies
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .letrec sig bodies body => by
-    have ih1 := checkRecBodiesTR_eq Δ R D sig.length tvars ΓK ΓR
-      ((sigRecTys sig).map (shiftValTy sig.length) ++ Γ.map (shiftValTy sig.length)) sig bodies
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR
-      ((sigRecTys sig).map (shiftValTy sig.length) ++ Γ.map (shiftValTy sig.length)) 0 body).trans
-      (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .methVal selfTy fnBody => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR (shiftValTy 1 selfTy :: Γ.map (shiftValTy 1)) 0 fnBody).trans
-      (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .tyLam body => by
-    have ih := (synthExprTR_eq Δ R D (tvars + 1) ΓK ΓR (Γ.map (shiftAll 1 0 0)) 0 body).trans
-      (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .tyApp e _ => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .keyLam avoid body => by
-    have ih := (synthExprTR_eq Δ R D tvars
-      ((shiftKeyList 1 avoid) :: ΓK.map (shiftKeyList 1)) (ΓR.map (shiftKeyList 1))
-      (Γ.map (shiftAll 0 1 0)) 0 body).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .keyApp e _ => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .rowLam avoid body => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK (avoid :: ΓR) (Γ.map (shiftAll 0 0 1)) 0 body).trans
-      (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .rowApp e _ => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .fold _ e => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .unfold e => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .tuple _ es => by
-    have ih := synthTupleListTR_eq Δ R D tvars ΓK ΓR Γ es
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .tupleGet e _ => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .record _ fs => by
-    have ih := synthFieldListTR_eq Δ R D tvars ΓK ΓR Γ fs
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .recExtend base updates => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 base).trans (applyLetExitExcept_zero _)
-    have ih2 := synthFieldListTR_eq Δ R D tvars ΓK ΓR Γ updates
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .instFields e _ => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .getField e _ => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .getFieldDirect e _ => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .rowLit _ fs => by
-    have ih := synthFieldListTR_eq Δ R D tvars ΓK ΓR Γ fs
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .rowLit1 col val => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 col).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 val).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .rowGet row col => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 row).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 col).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .rowHas row col => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 row).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 col).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .rowColCount row => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 row).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .rowColNameN row idx => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 row).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 idx).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .tableLit _ _ hintTys rows => by
-    have ih := checkTableRowsTR_eq Δ R D tvars ΓK ΓR Γ rows hintTys
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .tableEmpty1 col _ => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 col).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .tableEmptyFromRow row => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 row).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .tableLen tbl => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 tbl).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .tableColCount tbl => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 tbl).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .tableColNameN tbl idx => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 tbl).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 idx).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .tableRowN tbl idx => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 tbl).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 idx).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .tableCell tbl rowIdx col => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 tbl).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 rowIdx).trans (applyLetExitExcept_zero _)
-    have ih3 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 col).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2, ih3]
-  | tvars, ΓK, ΓR, Γ, _, .tableCellIndex tbl rowIdx colIdx => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 tbl).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 rowIdx).trans (applyLetExitExcept_zero _)
-    have ih3 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 colIdx).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2, ih3]
-  | tvars, ΓK, ΓR, Γ, _, .tableRow tbl args => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 tbl).trans (applyLetExitExcept_zero _)
-    have ih2 := fun ts => checkArgListTR_eq Δ R D tvars ΓK ΓR Γ args ts
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .tableEmpty tbl => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 tbl).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .tableAddRow tbl row => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 tbl).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 row).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .tableStack t1 t2 => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 t1).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 t2).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .tableHConcat t1 t2 => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 t1).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 t2).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .tableReplaceCol tbl col valsTbl => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 tbl).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 col).trans (applyLetExitExcept_zero _)
-    have ih3 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 valsTbl).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2, ih3]
-  | tvars, ΓK, ΓR, Γ, _, .tableDrop tbl col => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 tbl).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 col).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .tableRename tbl oldCol newCol => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 tbl).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 oldCol).trans (applyLetExitExcept_zero _)
-    have ih3 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 newCol).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2, ih3]
-  | tvars, ΓK, ΓR, Γ, _, .tableSelect tbl colsExprs => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 tbl).trans (applyLetExitExcept_zero _)
-    have ih2 := synthTupleListTR_eq Δ R D tvars ΓK ΓR Γ colsExprs
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .allocRef _ init => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 init).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .deref e => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .setRef r v => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 r).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 v).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .rawArrayLit elemTy elems => by
-    have ih := checkArgListTR_eq Δ R D tvars ΓK ΓR Γ elems (List.replicate elems.length elemTy)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .rawArrayOf _ init count => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 init).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 count).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .rawArrayGet arr idx => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 arr).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 idx).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .rawArraySet arr idx val => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 arr).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 idx).trans (applyLetExitExcept_zero _)
-    have ih3 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 val).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2, ih3]
-  | tvars, ΓK, ΓR, Γ, _, .rawArrayLen arr => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 arr).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .adtCtor _ _ _ _ args => by
-    have ih := fun ts => checkArgListTR_eq Δ R D tvars ΓK ΓR Γ args ts
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .cases_ _ tyArgs retTy scrut branches elseBr => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 scrut).trans (applyLetExitExcept_zero _)
-    have ih2 := fun adt => checkCasesBranchesTR_eq Δ R D tvars ΓK ΓR Γ adt tyArgs retTy branches
-    have ih3 := fun n => checkCasesElseTR_eq Δ R D tvars ΓK ΓR Γ n branches retTy elseBr
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2, ih3]
-  | tvars, ΓK, ΓR, Γ, _, .isAdt _ e => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .isVariant _ _ e => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .asTag _ s e => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 s).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .app fn args => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 fn).trans (applyLetExitExcept_zero _)
-    have ih2 := fun ts => checkArgListTR_eq Δ R D tvars ΓK ΓR Γ args ts
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .primApp p args => by
-    cases h2 : isStructEq2Prim p with
-    | some isNow =>
-      cases args with
-      | nil => simp [synthExprTR, synthExpr, h2]
-      | cons e1 rest =>
-        cases rest with
-        | nil => simp [synthExprTR, synthExpr, h2]
-        | cons e2 rest2 =>
-          cases rest2 with
-          | nil =>
-            have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e1).trans (applyLetExitExcept_zero _)
-            have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e2).trans (applyLetExitExcept_zero _)
-            simp only [synthExprTR, synthExpr, h2, ih1, ih2]
-          | cons _ _ => simp [synthExprTR, synthExpr, h2]
-    | none =>
-      cases h3 : isStructWithin3Prim p with
-      | some isNow =>
-        cases args with
-        | nil => simp [synthExprTR, synthExpr, h2, h3]
-        | cons tol rest1 =>
-          cases rest1 with
-          | nil => simp [synthExprTR, synthExpr, h2, h3]
-          | cons e1 rest2 =>
-            cases rest2 with
-            | nil => simp [synthExprTR, synthExpr, h2, h3]
-            | cons e2 rest3 =>
-              cases rest3 with
-              | nil =>
-                have ih0 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 tol).trans (applyLetExitExcept_zero _)
-                have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e1).trans (applyLetExitExcept_zero _)
-                have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e2).trans (applyLetExitExcept_zero _)
-                simp only [synthExprTR, synthExpr, h2, h3, ih0, ih1, ih2]
-              | cons _ _ => simp [synthExprTR, synthExpr, h2, h3]
-      | none =>
-        have ih := checkArgListTR_eq Δ R D tvars ΓK ΓR Γ args (δ_ty p).1
-        simp only [synthExprTR, synthExpr, h2, h3, ih]
-  | tvars, ΓK, ΓR, Γ, _, .eqStep _ _ _ args => by
-    have ih := checkArgListTR_eq Δ R D tvars ΓK ΓR Γ args [.top, .top, .bool, .num, .num]
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .if_ cond tBr eBr => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 cond).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 tBr).trans (applyLetExitExcept_zero _)
-    have ih3 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 eBr).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2, ih3]
-  | tvars, ΓK, ΓR, Γ, _, .sub e _ => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .tryCatch body handler => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 body).trans (applyLetExitExcept_zero _)
-    have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 handler).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-  | tvars, ΓK, ΓR, Γ, _, .raise e => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e).trans (applyLetExitExcept_zero _)
-    dsimp only [synthExprTR, synthExpr]; simp only [ih]
-  | tvars, ΓK, ΓR, Γ, _, .refineCast ty _ val cond => by
-    cases ty with
-    | refine rId args valArgs unfolded =>
-      have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 val).trans (applyLetExitExcept_zero _)
-      have ih2 := (synthExprTR_eq Δ R D tvars ΓK ΓR (shiftValTy 1 unfolded :: Γ.map (shiftValTy 1)) 0 cond).trans
-        (applyLetExitExcept_zero _)
-      dsimp only [synthExprTR, synthExpr]; simp only [ih1, ih2]
-    | _ => rfl
+          rw [ihK, ih1, applyLetExitExcept_succ]
+        · simp only [hsub, Bool.false_eq_true, ↓reduceIte]; cases k <;> rfl
+    · simp only [hwf, Bool.false_eq_true, ↓reduceIte]; cases k <;> rfl
+  | seq e1 e2 =>
+    have ih := synthExprTR_letExit Δ R D tvars ΓK ΓR Γ k e2
+    unfold synthExprTR
+    cases synthExprTR Δ R D tvars ΓK ΓR Γ 0 e1 with
+    | error _ => cases k <;> rfl
+    | ok _ => exact ih
+  | lit l => cases l <;> (unfold synthExprTR; rfl)
+  | _ => unfold synthExprTR; rfl
 
-private theorem synthTupleListTR_eq (Δ : Adts) (R : Refines) (D : Defs) :
-    ∀ (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) (es : List Expr),
-      synthTupleListTR Δ R D tvars ΓK ΓR Γ es = synthTupleList Δ R D tvars ΓK ΓR Γ es
-  | _, _, _, _, [] => rfl
-  | tvars, ΓK, ΓR, Γ, e :: es => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e).trans (applyLetExitExcept_zero _)
-    have ih2 := synthTupleListTR_eq Δ R D tvars ΓK ΓR Γ es
-    dsimp only [synthTupleListTR, synthTupleList]; simp only [ih1, ih2]
+private theorem synthExpr_let_eq (Δ : Adts) (R : Refines) (D : Defs)
+    (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) (ty : Ty) (val body : Expr) :
+    synthExpr Δ R D tvars ΓK ΓR Γ (.let_ ty val body) =
+      (if WfTy Δ tvars ΓK ΓR ty && WfRefineTy R D Γ.length [] true ty then do
+        let valTy ← synthExpr Δ R D tvars ΓK ΓR Γ val
+        if strictSubCheck subCheckFuel valTy ty then do
+          let Γ_inner := shiftValTy 1 ty :: Γ.map (shiftValTy 1)
+          let bodyTyInner ← synthExpr Δ R D tvars ΓK ΓR Γ_inner body
+          .ok (exitValBindersInTy 1 .cov bodyTyInner)
+        else .error "let binding type mismatch"
+      else .error "ill-formed let annotation") := by
+  conv => lhs; unfold synthExpr synthExprTR
+  rw [synthExprTR_letExit Δ R D tvars ΓK ΓR (shiftValTy 1 ty :: Γ.map (shiftValTy 1)) 1 body]
+  dsimp only [synthExpr]
+  by_cases hwf : (WfTy Δ tvars ΓK ΓR ty && WfRefineTy R D Γ.length [] true ty) = true
+  · simp only [hwf, ↓reduceIte]
+    cases synthExprTR Δ R D tvars ΓK ΓR Γ 0 val with
+    | error _ => rfl
+    | ok valTy =>
+      dsimp only [Bind.bind, Except.bind]
+      by_cases hsub : strictSubCheck subCheckFuel valTy ty = true
+      · simp only [hsub, ↓reduceIte]
+        cases synthExprTR Δ R D tvars ΓK ΓR (shiftValTy 1 ty :: Γ.map (shiftValTy 1)) 0 body <;> rfl
+      · simp only [hsub, Bool.false_eq_true, ↓reduceIte]
+  · simp only [hwf, Bool.false_eq_true, ↓reduceIte]
 
-private theorem synthFieldListTR_eq (Δ : Adts) (R : Refines) (D : Defs) :
-    ∀ (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) (fs : List (PString × Expr)),
-      synthFieldListTR Δ R D tvars ΓK ΓR Γ fs = synthFieldList Δ R D tvars ΓK ΓR Γ fs
-  | _, _, _, _, [] => rfl
-  | tvars, ΓK, ΓR, Γ, (_, e) :: fs => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e).trans (applyLetExitExcept_zero _)
-    have ih2 := synthFieldListTR_eq Δ R D tvars ΓK ΓR Γ fs
-    dsimp only [synthFieldListTR, synthFieldList]; simp only [ih1, ih2]
-
-private theorem checkArgListTR_eq (Δ : Adts) (R : Refines) (D : Defs) :
-    ∀ (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) (es : List Expr) (ts : List Ty),
-      checkArgListTR Δ R D tvars ΓK ΓR Γ es ts = checkArgList Δ R D tvars ΓK ΓR Γ es ts
-  | _, _, _, _, [], [] => rfl
-  | _, _, _, _, [], _ :: _ => rfl
-  | _, _, _, _, _ :: _, [] => rfl
-  | tvars, ΓK, ΓR, Γ, e :: es, t :: ts => by
-    have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e).trans (applyLetExitExcept_zero _)
-    have ih2 := checkArgListTR_eq Δ R D tvars ΓK ΓR Γ es ts
-    dsimp only [checkArgListTR, checkArgList]; simp only [ih1, ih2]
-
-private theorem checkTableRowsTR_eq (Δ : Adts) (R : Refines) (D : Defs) :
-    ∀ (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) (rows : List (List Expr)) (colTys : List Ty),
-      checkTableRowsTR Δ R D tvars ΓK ΓR Γ rows colTys = checkTableRows Δ R D tvars ΓK ΓR Γ rows colTys
-  | _, _, _, _, [], _ => rfl
-  | tvars, ΓK, ΓR, Γ, r :: rs, colTys => by
-    have ih1 := checkArgListTR_eq Δ R D tvars ΓK ΓR Γ r colTys
-    have ih2 := checkTableRowsTR_eq Δ R D tvars ΓK ΓR Γ rs colTys
-    dsimp only [checkTableRowsTR, checkTableRows]; simp only [ih1, ih2]
-
-private theorem checkRecBodiesTR_eq (Δ : Adts) (R : Refines) (D : Defs) :
-    ∀ (k tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ_rec : List Ty) (ss : List RecSig) (bs : List Expr),
-      checkRecBodiesTR Δ R D k tvars ΓK ΓR Γ_rec ss bs = checkRecBodies Δ R D k tvars ΓK ΓR Γ_rec ss bs
-  | _, _, _, _, _, ss, [] => by cases ss <;> rfl
-  | _, _, _, _, _, [], _ :: _ => rfl
-  | k, tvars, ΓK, ΓR, Γ_rec, (pbs, ps, rt) :: restS, b :: bs => by
-    have ih1 := (synthExprTR_eq Δ R D
-      (enterPolyBinders tvars ΓK ΓR Γ_rec pbs).1
-      (enterPolyBinders tvars ΓK ΓR Γ_rec pbs).2.1
-      (enterPolyBinders tvars ΓK ΓR Γ_rec pbs).2.2.1
-      ((ps.map (shiftValTy k)).map (openArrowTy ps.length 0) ++
-        (enterPolyBinders tvars ΓK ΓR Γ_rec pbs).2.2.2.map (shiftValTy ps.length)) 0 b).trans
-      (applyLetExitExcept_zero _)
-    have ih2 := checkRecBodiesTR_eq Δ R D k tvars ΓK ΓR Γ_rec restS bs
-    dsimp only [checkRecBodiesTR, checkRecBodies]; simp only [ih1, ih2]
-
-private theorem checkCasesBranchesTR_eq (Δ : Adts) (R : Refines) (D : Defs) :
-    ∀ (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) (adt : AdtDecl) (tyArgs : List Ty)
-      (retTy : Ty) (brs : List (Nat × Expr)),
-      checkCasesBranchesTR Δ R D tvars ΓK ΓR Γ adt tyArgs retTy brs =
-        checkCasesBranches Δ R D tvars ΓK ΓR Γ adt tyArgs retTy brs
-  | _, _, _, _, _, _, _, [] => rfl
-  | tvars, ΓK, ΓR, Γ, adt, tyArgs, retTy, (vIdx, body) :: rest => by
-    cases hv : adt.variants[vIdx]? with
-    | none => simp [checkCasesBranchesTR, checkCasesBranches, hv]
-    | some vdecl =>
-      have ih1 := (synthExprTR_eq Δ R D tvars ΓK ΓR
-        ((instantiateVariantFields vdecl tyArgs).map (shiftValTy (instantiateVariantFields vdecl tyArgs).length) ++
-          Γ.map (shiftValTy (instantiateVariantFields vdecl tyArgs).length)) 0 body).trans
-        (applyLetExitExcept_zero _)
-      have ih2 := checkCasesBranchesTR_eq Δ R D tvars ΓK ΓR Γ adt tyArgs retTy rest
-      dsimp only [checkCasesBranchesTR, checkCasesBranches]; simp only [hv, ih1, ih2]
-
-private theorem checkCasesElseTR_eq (Δ : Adts) (R : Refines) (D : Defs) :
-    ∀ (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) (numVars : Nat)
-      (brs : List (Nat × Expr)) (retTy : Ty) (eb : Option Expr),
-      checkCasesElseTR Δ R D tvars ΓK ΓR Γ numVars brs retTy eb =
-        checkCasesElse Δ R D tvars ΓK ΓR Γ numVars brs retTy eb
-  | _, _, _, _, _, _, _, none => rfl
-  | tvars, ΓK, ΓR, Γ, _, _, _, some elseE => by
-    have ih := (synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 elseE).trans (applyLetExitExcept_zero _)
-    dsimp only [checkCasesElseTR, checkCasesElse]; simp only [ih]
-end
-
-def synthExprFast (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat)
-    (ΓK ΓR : List (List ColKey)) (Γ : List Ty) (e : Expr) : Except String Ty :=
-  synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
-
-@[csimp] theorem synthExpr_csimp : @synthExpr = @synthExprFast := by
-  funext Δ R D tvars ΓK ΓR Γ e
-  exact ((synthExprTR_eq Δ R D tvars ΓK ΓR Γ 0 e).trans (applyLetExitExcept_zero _)).symm
+private theorem synthExpr_seq_eq (Δ : Adts) (R : Refines) (D : Defs)
+    (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) (e1 e2 : Expr) :
+    synthExpr Δ R D tvars ΓK ΓR Γ (.seq e1 e2) =
+      (do
+        let _ ← synthExpr Δ R D tvars ΓK ΓR Γ e1
+        synthExpr Δ R D tvars ΓK ΓR Γ e2) := by
+  conv => lhs; unfold synthExpr synthExprTR
+  dsimp only [synthExpr]
+  cases synthExprTR Δ R D tvars ΓK ΓR Γ 0 e1 <;> rfl
 
 def checkDefList (Δ : Adts) (R : Refines) (D : Defs) : List DefEntry → Except String Unit
   | [] => .ok ()
@@ -5142,14 +4039,14 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       synthExpr Δ R D tvars ΓK ΓR Γ e = .ok T →
       HasType Δ D [] tvars ΓK ΓR Γ e T ∧ SepTy ΓK ΓR T = true
   | _, _, _, Γ, .bvar i, _, _, _, hsepΓ, _, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     cases hget : Γ[i]? with
     | none => simp [hget] at h
     | some t =>
       simp [hget] at h; cases h
       exact ⟨.t_bvar hget, sepTy_of_getElem hsepΓ hget⟩
   | _, _, _, _, .gvar i, _, _, _, _, _, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     cases hget : D[i]? with
     | none => simp [hget] at h
     | some d =>
@@ -5161,13 +4058,13 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
         exact ⟨.t_gvar hget hc.1 hc.2, sepTy_from_empty hc.2⟩
       · cases h
   | _, _, _, _, .lit l, _, _, _, _, _, h => by
-    cases l <;> unfold synthExpr at h <;> cases h
+    cases l <;> unfold synthExpr synthExprTR at h <;> dsimp only [applyLetExitExcept] at h <;> cases h
     · exact ⟨.t_lit_num, rfl⟩
     · exact ⟨.t_lit_str, rfl⟩
     · exact ⟨.t_lit_bool, rfl⟩
     · exact ⟨.t_lit_nothing, rfl⟩
   | _, _, _, Γ, .lam paramTys body, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hwfP0
       simp only [Bool.and_eq_true] at hwfP0
@@ -5188,7 +4085,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       exact ⟨.t_lam hsepP hfP htBu, by simp [SepTy, hsepP, hsepRC]⟩
     · cases h
   | tvars, ΓK, ΓR, Γ, .recLam sig bodies idx pArgs, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hsb0
       simp only [Bool.and_eq_true, beq_iff_eq] at hsb0
@@ -5221,7 +4118,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
           exact ⟨.t_recLam hlenSB hidx hsepSig hfSig hsepRes hfRes hrel htB, hsepRes⟩
     · cases h
   | _, _, _, Γ, .letrec sig bodies body, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hsb0
       simp only [Bool.and_eq_true, beq_iff_eq] at hsb0
@@ -5246,13 +4143,12 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       exact ⟨.t_letrec hlenSB hsepSig hfSig htBs htBU, hsepTE⟩
     · cases h
   | tvars, ΓK, ΓR, Γ, .methVal selfTy fnBody, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hwf0
       simp only [Bool.and_eq_true] at hwf0
       rcases hwf0 with ⟨⟨hwfS, _⟩, hvself⟩
       obtain ⟨fnTyInner, hbody, hret⟩ := bind_ok_inv h
-      dsimp only at hret
       split at hret
       · rename_i hcall
         cases hret
@@ -5273,7 +4169,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       · cases hret
     · cases h
   | _, _, _, _, .tyLam body, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hps
       obtain ⟨bodyTy, hbody, hret⟩ := bind_ok_inv h
@@ -5285,7 +4181,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       exact ⟨.t_tyLam hps htB, hsepB⟩
     · cases h
   | _, _, _, _, .tyApp e argTy, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hwf0
       simp only [Bool.and_eq_true] at hwf0
@@ -5303,7 +4199,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       | _ => cases hrest
     · cases h
   | tvars, ΓK, ΓR, Γ, .keyLam avoid body, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
@@ -5317,7 +4213,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       exact ⟨.t_keyLam hc.1 hc.2 htB, hsepB⟩
     · cases h
   | _, ΓK, _, _, .keyApp e k, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hwk
       obtain ⟨fnTy0, he, hrest⟩ := bind_ok_inv h
@@ -5336,7 +4232,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       | _ => cases hrest
     · cases h
   | tvars, ΓK, ΓR, Γ, .rowLam avoid body, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
@@ -5349,7 +4245,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       exact ⟨.t_rowLam hc.1 hc.2 htB, hsepB⟩
     · cases h
   | _, _, _, _, .rowApp e sch, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hsch0
       simp only [Bool.and_eq_true, Bool.not_eq_true'] at hsch0
@@ -5371,7 +4267,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       | _ => cases hrest
     · cases h
   | _, _, _, _, .fold muTy e, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     cases muTy with
     | mu body =>
       simp only at h
@@ -5393,7 +4289,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       · cases h
     | _ => cases h
   | _, _, _, _, .unfold e, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨eTy0, he, hrest⟩ := bind_ok_inv h
     obtain ⟨htE0, hsepE0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
     obtain ⟨htE, hsepE⟩ := hasType_unfoldRefineHead hsepE0 hfΓ htE0
@@ -5404,13 +4300,13 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       exact ⟨.t_unfold htE, sepTy_substTy0 (b := body) hwfK hsepE rfl hsepE⟩
     | _ => cases hrest
   | _, _, _, _, .tuple _ es, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨ts, hes, hret⟩ := bind_ok_inv h
     cases hret
     obtain ⟨htEs, hsepTs⟩ := synthTupleList_sound hwfΔ hwfK hsepΓ hfΓ hes
     exact ⟨.t_tuple htEs, hsepTs⟩
   | _, _, _, _, .tupleGet e idx, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨eTy0, he, hrest⟩ := bind_ok_inv h
     obtain ⟨htE0, hsepE0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
     obtain ⟨htE, hsepE⟩ := hasType_unfoldRefineHead hsepE0 hfΓ htE0
@@ -5424,7 +4320,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
         exact ⟨.t_tupleGet htE hget, sepTy_of_getElem hsepE hget⟩
     | _ => cases hrest
   | _, _, _, _, .record _ fs, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hdist
       obtain ⟨fts, hfs, hret⟩ := bind_ok_inv h
@@ -5433,7 +4329,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       exact ⟨.t_record hdist htFs, hsepFts⟩
     · cases h
   | _, ΓK, ΓR, _, .recExtend base updates, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hdist
       obtain ⟨baseTy0, hbase, hrest⟩ := bind_ok_inv h
@@ -5462,7 +4358,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       | _ => cases hrest2
     · cases h
   | tvars, ΓK, ΓR, _, .instFields e insts, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hdist0
       simp only [Bool.and_eq_true] at hdist0
@@ -5489,7 +4385,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       | _ => cases hrest
     · cases h
   | _, ΓK, ΓR, _, .getField e k, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨eTy0, he, hrest⟩ := bind_ok_inv h
     obtain ⟨htE0, hsepE0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
     obtain ⟨htE, hsepE⟩ := hasType_unfoldRefineHead hsepE0 hfΓ htE0
@@ -5530,7 +4426,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
         · cases hrest
     | _ => cases hrest
   | tvars, ΓK, ΓR, _, .getFieldDirect e k, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨eTy0, he, hrest⟩ := bind_ok_inv h
     obtain ⟨htE0, hsepE0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
     obtain ⟨htE, hsepE⟩ := hasType_unfoldRefineHead hsepE0 hfΓ htE0
@@ -5564,7 +4460,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
         · cases hrest
     | _ => cases hrest
   | _, ΓK, ΓR, _, .rowLit _ fs, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hdist
       obtain ⟨fts, hfs, hrest⟩ := bind_ok_inv h
@@ -5597,7 +4493,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       · cases hrest
     · cases h
   | _, _, _, _, .rowLit1 col val, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨colTy, hcol, hrest⟩ := bind_ok_inv h
     obtain ⟨valTy, hval, hrest2⟩ := bind_ok_inv hrest
     obtain ⟨htCol, hsepCol⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hcol
@@ -5619,7 +4515,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
         · cases hrest2
     · cases hrest2
   | tvars, ΓK, ΓR, Γ, .rowGet row col, T, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨rowTy0, hrow, hrest⟩ := bind_ok_inv h
     obtain ⟨colTy, hcol, hrest2⟩ := bind_ok_inv hrest
     obtain ⟨htRow0, hsepRow0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hrow
@@ -5694,7 +4590,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       | _ => exact hapart_case hrest2
     | _ => cases hrest2
   | _, _, _, _, .rowHas row col, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨rowTy0, hrow, hrest⟩ := bind_ok_inv h
     obtain ⟨colTy, hcol, hrest2⟩ := bind_ok_inv hrest
     obtain ⟨htRow0, hsepRow0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hrow
@@ -5711,7 +4607,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       · cases hrest2
     | _ => cases hrest2
   | _, _, _, _, .rowColCount row, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨rowTy0, hrow, hrest⟩ := bind_ok_inv h
     obtain ⟨htRow0, hsepRow0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hrow
     obtain ⟨htRow, _⟩ := hasType_unfoldRefineHead hsepRow0 hfΓ htRow0
@@ -5720,7 +4616,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
     | row s => cases hrest; exact ⟨.t_rowColCount htRow, rfl⟩
     | _ => cases hrest
   | _, _, _, _, .rowColNameN row idx, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨rowTy0, hrow, hrest⟩ := bind_ok_inv h
     obtain ⟨idxTy, hidx, hrest2⟩ := bind_ok_inv hrest
     obtain ⟨htRow0, hsepRow0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hrow
@@ -5737,7 +4633,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       · cases hrest2
     | _ => cases hrest2
   | _, ΓK, ΓR, _, .tableLit _ cols hintTys rows, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hc0
       simp only [Bool.and_eq_true, beq_iff_eq] at hc0
@@ -5782,7 +4678,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
         exact ⟨⟨⟨⟨hpw, hnmZ hnmH⟩, hkfZ hsepH⟩, trivial⟩, trivial⟩⟩
     · cases h
   | _, _, _, _, .tableEmpty1 col valTy, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hwfV0
       simp only [Bool.and_eq_true] at hwfV0
@@ -5806,7 +4702,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
         · cases hrest
     · cases h
   | _, _, _, _, .tableEmptyFromRow row, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨rowTy0, hrow, hrest⟩ := bind_ok_inv h
     obtain ⟨htRow0, hsepRow0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hrow
     obtain ⟨htRow, hsepRow⟩ := hasType_unfoldRefineHead hsepRow0 hfΓ htRow0
@@ -5815,7 +4711,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
     | row s => cases hrest; exact ⟨.t_tableEmptyFromRow htRow, sepSchema_withOrdered hsepRow⟩
     | _ => cases hrest
   | _, _, _, _, .tableLen tbl, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨tblTy0, htbl, hrest⟩ := bind_ok_inv h
     obtain ⟨htTbl0, hsepTbl0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ htbl
     obtain ⟨htTbl, _⟩ := hasType_unfoldRefineHead hsepTbl0 hfΓ htTbl0
@@ -5824,7 +4720,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
     | table _ => cases hrest; exact ⟨.t_tableLen htTbl, rfl⟩
     | _ => cases hrest
   | _, _, _, _, .tableColCount tbl, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨tblTy0, htbl, hrest⟩ := bind_ok_inv h
     obtain ⟨htTbl0, hsepTbl0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ htbl
     obtain ⟨htTbl, _⟩ := hasType_unfoldRefineHead hsepTbl0 hfΓ htTbl0
@@ -5833,7 +4729,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
     | table _ => cases hrest; exact ⟨.t_tableColCount htTbl, rfl⟩
     | _ => cases hrest
   | _, _, _, _, .tableColNameN tbl idx, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨tblTy0, htbl, hrest⟩ := bind_ok_inv h
     obtain ⟨idxTy, hidx, hrest2⟩ := bind_ok_inv hrest
     obtain ⟨htTbl0, hsepTbl0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ htbl
@@ -5850,7 +4746,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       · cases hrest2
     | _ => cases hrest2
   | _, _, _, _, .tableRowN tbl idx, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨tblTy0, htbl, hrest⟩ := bind_ok_inv h
     obtain ⟨idxTy, hidx, hrest2⟩ := bind_ok_inv hrest
     obtain ⟨htTbl0, hsepTbl0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ htbl
@@ -5868,7 +4764,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       · cases hrest2
     | _ => cases hrest2
   | tvars, ΓK, ΓR, Γ, .tableCell tbl rowIdx col, T, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨tblTy0, htbl, hrest⟩ := bind_ok_inv h
     obtain ⟨rowIdxTy, hridx, hrest2⟩ := bind_ok_inv hrest
     obtain ⟨colTy, hcol, hrest3⟩ := bind_ok_inv hrest2
@@ -5942,7 +4838,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       · cases hrest3
     | _ => cases hrest3
   | tvars, ΓK, ΓR, Γ, .tableCellIndex tbl rowIdx colIdx, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨tblTy0, htbl, hrest⟩ := bind_ok_inv h
     obtain ⟨rowIdxTy, hridx, hrest2⟩ := bind_ok_inv hrest
     obtain ⟨colIdxTy, hcidx, hrest3⟩ := bind_ok_inv hrest2
@@ -5970,7 +4866,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       · cases hrest3
     | _ => cases hrest3
   | tvars, ΓK, ΓR, Γ, .tableRow tbl args, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨tblTy0, htbl, hrest⟩ := bind_ok_inv h
     obtain ⟨htTbl0, hsepTbl0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ htbl
     obtain ⟨htTbl, hsepTbl⟩ := hasType_unfoldRefineHead hsepTbl0 hfΓ htTbl0
@@ -5991,7 +4887,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       exact ⟨.t_tableRow htTbl htArgs, sepSchema_withOrdered hsepTbl⟩
     | _ => cases hrest
   | _, _, _, _, .tableEmpty tbl, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨tblTy0, htbl, hrest⟩ := bind_ok_inv h
     obtain ⟨htTbl0, hsepTbl0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ htbl
     obtain ⟨htTbl, hsepTbl⟩ := hasType_unfoldRefineHead hsepTbl0 hfΓ htTbl0
@@ -6000,7 +4896,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
     | table s => cases hrest; exact ⟨.t_tableEmpty htTbl, hsepTbl⟩
     | _ => cases hrest
   | tvars, ΓK, ΓR, Γ, .tableAddRow tbl row, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨tblTy0, htbl, hrest⟩ := bind_ok_inv h
     obtain ⟨rowTy, hrow, hrest2⟩ := bind_ok_inv hrest
     obtain ⟨htTbl0, hsepTbl0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ htbl
@@ -6022,7 +4918,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       · cases hrest2
     | _ => cases hrest2
   | tvars, ΓK, ΓR, Γ, .tableStack t1 t2, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨ty1_0, ht1, hrest⟩ := bind_ok_inv h
     obtain ⟨ty2_0, ht2, hrest2⟩ := bind_ok_inv hrest
     obtain ⟨h1_0, hsep1_0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ ht1
@@ -6057,7 +4953,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       | _ => cases hrest2
     | _ => cases hrest2
   | tvars, ΓK, ΓR, Γ, .tableHConcat t1 t2, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨ty1_0, ht1, hrest⟩ := bind_ok_inv h
     obtain ⟨ty2_0, ht2, hrest2⟩ := bind_ok_inv hrest
     obtain ⟨h1_0, hsep1_0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ ht1
@@ -6130,7 +5026,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       | _ => cases hrest2
     | _ => cases hrest2
   | tvars, ΓK, ΓR, Γ, .tableReplaceCol tbl col valsTbl, T, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨tblTy0, htbl, hrest⟩ := bind_ok_inv h
     obtain ⟨colTy, hcol, hrest2⟩ := bind_ok_inv hrest
     obtain ⟨valsTy0, hvals, hrest3⟩ := bind_ok_inv hrest2
@@ -6245,7 +5141,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       | _ => cases hrest3
     | _ => cases hrest3
   | tvars, ΓK, ΓR, Γ, .tableDrop tbl col, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨tblTy0, htbl, hrest⟩ := bind_ok_inv h
     obtain ⟨colTy, hcol, hrest2⟩ := bind_ok_inv hrest
     obtain ⟨htTbl0, hsepTbl0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ htbl
@@ -6294,7 +5190,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
         · cases hrest2
     | _ => cases hrest2
   | tvars, ΓK, ΓR, Γ, .tableRename tbl oldCol newCol, T, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨tblTy0, htbl, hrest⟩ := bind_ok_inv h
     obtain ⟨oldTy, hold, hrest2⟩ := bind_ok_inv hrest
     obtain ⟨newTy, hnew, hrest3⟩ := bind_ok_inv hrest2
@@ -6361,7 +5257,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       | _ => exact hdyn hrest3
     | _ => cases hrest3
   | tvars, ΓK, ΓR, Γ, .tableSelect tbl colsExprs, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hneB
       have hne : colsExprs ≠ [] := by cases colsExprs <;> simp at hneB ⊢
@@ -6434,9 +5330,9 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
           · cases hrest2
       | _ => cases hrest2
     · cases h
-  | _, _, _, _, .refVal _, _, _, _, _, _, h => by simp [synthExpr] at h
+  | _, _, _, _, .refVal _, _, _, _, _, _, h => by simp [synthExpr, synthExprTR, applyLetExitExcept] at h
   | _, ΓK, ΓR, _, .allocRef ty init, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hwf0
       simp only [Bool.and_eq_true] at hwf0
@@ -6452,7 +5348,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       · cases hrest
     · cases h
   | _, _, _, _, .allocUninit ty, _, _, _, _, _, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hwf0
       simp only [Bool.and_eq_true] at hwf0
@@ -6463,7 +5359,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       exact ⟨.t_allocUninit hsepT hfT hnmT, hsepT⟩
     · cases h
   | _, _, _, _, .deref e, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨eTy0, he, hrest⟩ := bind_ok_inv h
     obtain ⟨htE0, hsepE0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
     obtain ⟨htE, hsepE⟩ := hasType_unfoldRefineHead hsepE0 hfΓ htE0
@@ -6472,7 +5368,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
     | ref ty => cases hrest; exact ⟨.t_deref htE, hsepE⟩
     | _ => cases hrest
   | tvars, ΓK, ΓR, _, .setRef r v, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨rTy0, hr, hrest⟩ := bind_ok_inv h
     obtain ⟨vTy, hv, hrest2⟩ := bind_ok_inv hrest
     obtain ⟨htR0, hsepR0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hr
@@ -6490,9 +5386,9 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
         exact ⟨.t_setRef htR (hasType_subCheck hwfK hsepV hsepR hfT htV hsub), rfl⟩
       · cases hrest2
     | _ => cases hrest2
-  | _, _, _, _, .arrVal _, _, _, _, _, _, h => by simp [synthExpr] at h
+  | _, _, _, _, .arrVal _, _, _, _, _, _, h => by simp [synthExpr, synthExprTR, applyLetExitExcept] at h
   | tvars, ΓK, ΓR, _, .rawArrayLit elemTy elems, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hwf0
       simp only [Bool.and_eq_true] at hwf0
@@ -6513,7 +5409,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
         (checkArgList_sound hwfΔ hwfK hsepΓ hfΓ (hsepRep elems.length) (hfRep elems.length) hargs), hsepT⟩
     · cases h
   | _, ΓK, ΓR, _, .rawArrayOf elemTy init count, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hwf0
       simp only [Bool.and_eq_true] at hwf0
@@ -6534,7 +5430,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       · cases hrest2
     · cases h
   | _, _, _, _, .rawArrayGet arr idx, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨arrTy0, ha, hrest⟩ := bind_ok_inv h
     obtain ⟨idxTy, hi, hrest2⟩ := bind_ok_inv hrest
     obtain ⟨htA0, hsepA0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ ha
@@ -6551,7 +5447,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       · cases hrest2
     | _ => cases hrest2
   | tvars, ΓK, ΓR, _, .rawArraySet arr idx val, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨arrTy0, ha, hrest⟩ := bind_ok_inv h
     obtain ⟨idxTy, hi, hrest2⟩ := bind_ok_inv hrest
     obtain ⟨valTy, hv, hrest3⟩ := bind_ok_inv hrest2
@@ -6575,7 +5471,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       · cases hrest3
     | _ => cases hrest3
   | _, _, _, _, .rawArrayLen arr, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨arrTy0, ha, hrest⟩ := bind_ok_inv h
     obtain ⟨htA0, hsepA0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ ha
     obtain ⟨htA, _⟩ := hasType_unfoldRefineHead hsepA0 hfΓ htA0
@@ -6584,7 +5480,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
     | rawArray _ => cases hrest; exact ⟨.t_rawArrayLen htA, rfl⟩
     | _ => cases hrest
   | _, ΓK, ΓR, _, .adtCtor adtId varIdx tyArgs _ args, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     cases hadt : Δ[adtId]? with
     | none => simp [hadt] at h
     | some adt =>
@@ -6631,7 +5527,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
           · cases h
         · cases h
   | tvars, ΓK, ΓR, Γ, .cases_ adtId tyArgs retTy scrut branches elseBr, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     cases hadt : Δ[adtId]? with
     | none => simp [hadt] at h
     | some adt =>
@@ -6672,7 +5568,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
         · cases h
       · cases h
   | _, _, _, _, .isAdt adtId e, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hlt
       obtain ⟨eTy, he, hret⟩ := bind_ok_inv h
@@ -6684,7 +5580,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       · cases hret
     · cases h
   | _, _, _, _, .isVariant adtId varIdx e, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     cases hadt : Δ[adtId]? with
     | none => simp [hadt] at h
     | some adt =>
@@ -6700,7 +5596,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
         · cases hret
       · cases h
   | tvars, ΓK, ΓR, _, .asTag tag s e, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hvalid
       obtain ⟨sTy, hs, hrest⟩ := bind_ok_inv h
@@ -6718,7 +5614,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       · cases hrest2
     · cases h
   | _, _, _, _, .app fn args, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨fnTy0, hfn, hrest⟩ := bind_ok_inv h
     obtain ⟨htFn0, hsepFn0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hfn
     obtain ⟨htFn, hsepFn⟩ := hasType_unfoldRefineHead hsepFn0 hfΓ htFn0
@@ -6739,7 +5635,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       exact ⟨.t_subsumption (.t_app htFn htArgs) hfRet hsubRet, hsepRet⟩
     | _ => cases hrest
   | tvars, ΓK, ΓR, _, .primApp p args, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     cases heq2 : isStructEq2Prim p with
     | some isNow =>
       rw [heq2] at h
@@ -6810,7 +5706,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
         have hsepR : SepTy ΓK ΓR (δ_ty p).2 = true := by cases p <;> rfl
         exact ⟨.t_primApp hnotEq hdp (checkArgList_sound hwfΔ hwfK hsepΓ hfΓ hsepP hfP hargs), hsepR⟩
   | tvars, ΓK, ΓR, _, .eqStep sId rId mId args, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hprot
       obtain ⟨_, hargs, hret⟩ := bind_ok_inv h
@@ -6818,7 +5714,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       exact ⟨.t_eqStep hprot (checkArgList_sound hwfΔ hwfK hsepΓ hfΓ rfl rfl hargs), rfl⟩
     · cases h
   | tvars, ΓK, ΓR, Γ, .let_ ty val body, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    rw [synthExpr_let_eq] at h
     split at h
     · rename_i hwfT0
       simp only [Bool.and_eq_true] at hwfT0
@@ -6847,7 +5743,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       · cases hrest
     · cases h
   | tvars, ΓK, ΓR, _, .if_ cond tBr eBr, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨cTy, hc, hrest⟩ := bind_ok_inv h
     obtain ⟨htC, hsepC⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hc
     split at hrest
@@ -6875,13 +5771,13 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
             by simp [SepTy, hsepT, hsepE]⟩
     · cases hrest
   | _, _, _, _, .seq e1 e2, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    rw [synthExpr_seq_eq] at h
     obtain ⟨_, he1, he2⟩ := bind_ok_inv h
     obtain ⟨ht1, _⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he1
     obtain ⟨ht2, hsep2⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he2
     exact ⟨.t_seq ht1 ht2, hsep2⟩
   | _, _, _, _, .sub e U, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hwfU0
       simp only [Bool.and_eq_true] at hwfU0
@@ -6897,7 +5793,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       · cases hrest
     · cases h
   | tvars, ΓK, ΓR, _, .tryCatch body handler, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨bTy, hbody, hrest1⟩ := bind_ok_inv h
     obtain ⟨hTy0, hhdl, hrest2⟩ := bind_ok_inv hrest1
     obtain ⟨htB, hsepB⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hbody
@@ -6957,7 +5853,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
     | forall_ _ | forallKey _ _ | forallRow _ _ | mu _ | tuple _ | record _
     | openRec _ | table _ | row _ | ref _ | rawArray _ | data _ _ | refine _ _ _ _ | union _ _ => cases hrest2
   | _, _, _, _, .raise e, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     obtain ⟨eTy, he, hret⟩ := bind_ok_inv h
     split at hret
     · rename_i hnmE
@@ -6966,7 +5862,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       exact ⟨.t_raise (hasType_to_top hsepE hnmE htE), rfl⟩
     · cases hret
   | tvars, ΓK, ΓR, Γ, .refineCast ty lbl val cond, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
-    unfold synthExpr at h
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     cases ty with
     | refine rId args valArgs unfolded =>
       simp only at h
@@ -7017,7 +5913,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
           · cases h
       · cases h
     | _ => cases h
-  | _, _, _, _, .refineCheck _ _ _ _, _, _, _, _, _, h => by simp [synthExpr] at h
+  | _, _, _, _, .refineCheck _ _ _ _, _, _, _, _, _, h => by simp [synthExpr, synthExprTR, applyLetExitExcept] at h
 
 theorem synthTupleList_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R] :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {es : List Expr} {ts : List Ty},
