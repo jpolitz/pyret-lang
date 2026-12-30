@@ -3,3 +3,6 @@ import StaticPyretVerify.StoreFree
 import StaticPyretVerify.ConeSim
 import StaticPyretVerify.PruneSound
 import StaticPyretVerify.ElisionSound
+import StaticPyretVerify.EraseSim
+import StaticPyretVerify.PureDefsBridge
+import StaticPyretVerify.RefineSound

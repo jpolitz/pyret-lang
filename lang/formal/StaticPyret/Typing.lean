@@ -1088,8 +1088,25 @@ theorem storeTyExt_empty (ST : StoreTy) : StoreTyExt [] ST := by
   intro _ _ h
   simp at h
 
+class RefineTypeInv : Type 1 where
+  castCond : Adts → Nat → Expr → Prop
+  checkCond : Adts → Nat → Expr → Expr → Prop
+  valWitness : Adts → Nat → Expr → Prop
+  cast_adtsExt : ∀ {Δ Δ' rId cond}, castCond Δ rId cond → castCond (Δ ++ Δ') rId cond
+  check_adtsExt : ∀ {Δ Δ' rId v cond}, checkCond Δ rId v cond → checkCond (Δ ++ Δ') rId v cond
+  val_adtsExt : ∀ {Δ Δ' rId v}, valWitness Δ rId v → valWitness (Δ ++ Δ') rId v
+
+@[instance_reducible]
+def trivialRefineInv : RefineTypeInv where
+  castCond _ _ _ := True
+  checkCond _ _ _ _ := True
+  valWitness _ _ _ := True
+  cast_adtsExt _ := trivial
+  check_adtsExt _ := trivial
+  val_adtsExt _ := trivial
+
 mutual
-inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
+inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) [RI : RefineTypeInv] :
     Nat → List (List ColKey) → List (List ColKey) → List Ty → Expr → Ty → Prop where
   | t_bvar {tvars ΓK ΓR Γ i t} :
       Γ[i]? = some t →
@@ -1596,6 +1613,7 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
       freeFrom tvars ΓK.length ΓR.length (.refine rId args valArgs unfolded) = true →
       HasType Δ D ST tvars ΓK ΓR Γ val unfolded →
       HasType Δ D ST tvars ΓK ΓR (unfolded :: Γ) cond .bool →
+      RI.castCond Δ rId cond →
       HasType Δ D ST tvars ΓK ΓR Γ (.refineCast (.refine rId args valArgs unfolded) lbl val cond)
         (.refine rId args valArgs unfolded)
   | t_refineCheck {tvars ΓK ΓR Γ rId args valArgs unfolded lbl v cond} :
@@ -1604,6 +1622,7 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
       freeFrom tvars ΓK.length ΓR.length (.refine rId args valArgs unfolded) = true →
       HasType Δ D ST tvars ΓK ΓR Γ v unfolded →
       HasType Δ D ST tvars ΓK ΓR Γ cond .bool →
+      RI.checkCond Δ rId v cond →
       HasType Δ D ST tvars ΓK ΓR Γ (.refineCheck (.refine rId args valArgs unfolded) lbl v cond)
         (.refine rId args valArgs unfolded)
   | t_refine_val {tvars ΓK ΓR Γ rId args valArgs unfolded v} :
@@ -1611,6 +1630,7 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
       SepTy ΓK ΓR (.refine rId args valArgs unfolded) = true →
       freeFrom tvars ΓK.length ΓR.length (.refine rId args valArgs unfolded) = true →
       HasType Δ D ST tvars ΓK ΓR Γ v unfolded →
+      RI.valWitness Δ rId v →
       HasType Δ D ST tvars ΓK ΓR Γ v (.refine rId args valArgs unfolded)
   | t_subsumption {tvars ΓK ΓR Γ e S T} :
       HasType Δ D ST tvars ΓK ΓR Γ e S →
@@ -1618,7 +1638,7 @@ inductive HasType (Δ : Adts) (D : Defs) (ST : StoreTy) :
       ContextualSub ΓK ΓR S T →
       HasType Δ D ST tvars ΓK ΓR Γ e T
 
-inductive HasTypeArgs (Δ : Adts) (D : Defs) (ST : StoreTy) :
+inductive HasTypeArgs (Δ : Adts) (D : Defs) (ST : StoreTy) [RI : RefineTypeInv] :
     Nat → List (List ColKey) → List (List ColKey) → List Ty → List Expr → List Ty → Prop where
   | nil {tvars ΓK ΓR Γ} : HasTypeArgs Δ D ST tvars ΓK ΓR Γ [] []
   | cons {tvars ΓK ΓR Γ e es t ts} :
@@ -1626,7 +1646,7 @@ inductive HasTypeArgs (Δ : Adts) (D : Defs) (ST : StoreTy) :
       HasTypeArgs Δ D ST tvars ΓK ΓR Γ es ts →
       HasTypeArgs Δ D ST tvars ΓK ΓR Γ (e :: es) (t :: ts)
 
-inductive HasTypeFields (Δ : Adts) (D : Defs) (ST : StoreTy) :
+inductive HasTypeFields (Δ : Adts) (D : Defs) (ST : StoreTy) [RI : RefineTypeInv] :
     Nat → List (List ColKey) → List (List ColKey) → List Ty →
     List (PString × Expr) → List (PString × Ty) → Prop where
   | nil {tvars ΓK ΓR Γ} : HasTypeFields Δ D ST tvars ΓK ΓR Γ [] []
@@ -1635,7 +1655,7 @@ inductive HasTypeFields (Δ : Adts) (D : Defs) (ST : StoreTy) :
       HasTypeFields Δ D ST tvars ΓK ΓR Γ fs fts →
       HasTypeFields Δ D ST tvars ΓK ΓR Γ ((k, e) :: fs) ((k, t) :: fts)
 
-inductive HasTypeRows (Δ : Adts) (D : Defs) (ST : StoreTy) :
+inductive HasTypeRows (Δ : Adts) (D : Defs) (ST : StoreTy) [RI : RefineTypeInv] :
     Nat → List (List ColKey) → List (List ColKey) → List Ty →
     List (List Expr) → List Ty → Prop where
   | nil {tvars ΓK ΓR Γ colTys} : HasTypeRows Δ D ST tvars ΓK ΓR Γ [] colTys
@@ -1644,7 +1664,7 @@ inductive HasTypeRows (Δ : Adts) (D : Defs) (ST : StoreTy) :
       HasTypeRows Δ D ST tvars ΓK ΓR Γ rs colTys →
       HasTypeRows Δ D ST tvars ΓK ΓR Γ (r :: rs) colTys
 
-inductive HasTypeSelectCols (Δ : Adts) (D : Defs) (ST : StoreTy) :
+inductive HasTypeSelectCols (Δ : Adts) (D : Defs) (ST : StoreTy) [RI : RefineTypeInv] :
     Nat → List (List ColKey) → List (List ColKey) → List Ty →
     List Expr → List ColKey → Prop where
   | nil {tvars ΓK ΓR Γ} : HasTypeSelectCols Δ D ST tvars ΓK ΓR Γ [] []
@@ -1653,7 +1673,7 @@ inductive HasTypeSelectCols (Δ : Adts) (D : Defs) (ST : StoreTy) :
       HasTypeSelectCols Δ D ST tvars ΓK ΓR Γ es ks →
       HasTypeSelectCols Δ D ST tvars ΓK ΓR Γ (e :: es) (k :: ks)
 
-inductive HasTypeBodies (Δ : Adts) (D : Defs) (ST : StoreTy) :
+inductive HasTypeBodies (Δ : Adts) (D : Defs) (ST : StoreTy) [RI : RefineTypeInv] :
     Nat → List (List ColKey) → List (List ColKey) → List Ty →
     List RecSig → List Expr → Prop where
   | nil {tvars ΓK ΓR Γ_rec} : HasTypeBodies Δ D ST tvars ΓK ΓR Γ_rec [] []
@@ -1667,7 +1687,7 @@ inductive HasTypeBodies (Δ : Adts) (D : Defs) (ST : StoreTy) :
       HasTypeBodies Δ D ST tvars ΓK ΓR Γ_rec ss bs →
       HasTypeBodies Δ D ST tvars ΓK ΓR Γ_rec ((pbs, ps, rt) :: ss) (b :: bs)
 
-inductive HasTypeBranches (Δ : Adts) (D : Defs) (ST : StoreTy) :
+inductive HasTypeBranches (Δ : Adts) (D : Defs) (ST : StoreTy) [RI : RefineTypeInv] :
     Nat → List (List ColKey) → List (List ColKey) → List Ty →
     AdtDecl → List Ty → Ty → List (Nat × Expr) → Prop where
   | nil {tvars ΓK ΓR Γ adt tyArgs retTy} :
@@ -1678,6 +1698,10 @@ inductive HasTypeBranches (Δ : Adts) (D : Defs) (ST : StoreTy) :
       HasTypeBranches Δ D ST tvars ΓK ΓR Γ adt tyArgs retTy rest →
       HasTypeBranches Δ D ST tvars ΓK ΓR Γ adt tyArgs retTy ((vIdx, body) :: rest)
 end
+
+section
+set_option linter.unusedSectionVars false
+variable [RI : RefineTypeInv]
 
 theorem validSelfCheckGen_sepSub {strict : Bool} {fuel : Nat} {ΓK ΓR : List (List ColKey)} {recTy selfTy : Ty}
     (hwfK : WfKeyCtx ΓK = true)
@@ -2877,9 +2901,9 @@ theorem hasType_freeFrom {Δ : Adts} {D : Defs} {ST : StoreTy} :
     (fun _ hft _ _ _ => hft)
     (fun _ _ ihb _ hfΓ => ihb hfΓ)
     (fun _ _ _ => rfl)
-    (fun _ hft _ _ _ _ _ => hft)
-    (fun _ _ hft _ _ _ _ _ => hft)
-    (fun _ _ hft _ _ _ => hft)
+    (fun _ hft _ _ _ _ _ _ => hft)
+    (fun _ _ hft _ _ _ _ _ _ => hft)
+    (fun _ _ hft _ _ _ _ => hft)
     (fun _ hft _ _ _ => hft)
     (fun _ => rfl)
     (fun _ _ ihe ihts hfΓ => by simp [freeFromList, ihe hfΓ, ihts hfΓ])
@@ -2905,7 +2929,7 @@ theorem hasType_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
       HasType Δ D ST tvars ΓK ΓR Γ e T →
       HasType Δ D ST' tvars ΓK ΓR Γ e T := by
   intro tvars ΓK ΓR Γ e T h
-  have hrec := @HasType.rec Δ D ST
+  have hrec := @HasType.rec Δ D ST RI
     (fun tvars ΓK ΓR Γ e T _ => HasType Δ D ST' tvars ΓK ΓR Γ e T)
     (fun tvars ΓK ΓR Γ es ts _ => HasTypeArgs Δ D ST' tvars ΓK ΓR Γ es ts)
     (fun tvars ΓK ΓR Γ fs fts _ => HasTypeFields Δ D ST' tvars ΓK ΓR Γ fs fts)
@@ -3006,9 +3030,9 @@ theorem hasType_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
   case t_sub => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_sub ih h1 h2
   case t_tryCatch => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tryCatch ih1 ih2
   case t_raise => intro _ _ _ _ _ _ ih; exact .t_raise ih
-  case t_refineCast => intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_refineCast h1 h2 ih1 ih2
-  case t_refineCheck => intro _ _ _ _ _ _ _ _ _ _ _ hv h1 h2 _ _ ih1 ih2; exact .t_refineCheck hv h1 h2 ih1 ih2
-  case t_refine_val => intro _ _ _ _ _ _ _ _ _ hv h1 h2 _ ih; exact .t_refine_val hv h1 h2 ih
+  case t_refineCast => intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ hri ih1 ih2; exact .t_refineCast h1 h2 ih1 ih2 hri
+  case t_refineCheck => intro _ _ _ _ _ _ _ _ _ _ _ hv h1 h2 _ _ hri ih1 ih2; exact .t_refineCheck hv h1 h2 ih1 ih2 hri
+  case t_refine_val => intro _ _ _ _ _ _ _ _ _ hv h1 h2 _ hri ih; exact .t_refine_val hv h1 h2 ih hri
   case t_subsumption => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_subsumption ih h1 h2
   case nil => intros; exact .nil
   case cons => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .cons ih1 ih2
@@ -3047,7 +3071,10 @@ theorem wfDefsAt_storeExt {Δ : Adts} {D : Defs} {ST ST' : StoreTy}
     let hd' := h d hd
     ⟨hd'.1, hd'.2.1, hd'.2.2.1, hasType_storeExt hext hd'.2.2.2⟩
 
+end
+
 def WfProgram (p : Program) : Prop :=
+  let _ : RefineTypeInv := trivialRefineInv
   WfAdts p.adts ∧
   WfRefines p.adts p.refines ∧
   WfHooksAt p.adts p.defs ∧

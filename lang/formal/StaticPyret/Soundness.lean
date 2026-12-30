@@ -10,6 +10,75 @@ import StaticPyret.Eval
 
 namespace StaticPyret
 
+class RefineSubstInv [RI : RefineTypeInv] : Prop where
+  cast_renameAll : ∀ {Δ rId cond} (ρT ρK ρR : Nat → Nat),
+    RI.castCond Δ rId cond → RI.castCond Δ rId (renameAllExpr ρT ρK ρR cond)
+  cast_substAll : ∀ {Δ rId cond} (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema),
+    RI.castCond Δ rId cond → RI.castCond Δ rId (substAllExpr σT σK σR cond)
+  cast_rename : ∀ {Δ rId cond} (ρ : Nat → Nat),
+    RI.castCond Δ rId cond → RI.castCond Δ rId (rename Δ (liftRen 1 ρ) cond)
+  cast_subst : ∀ {Δ rId cond} (σ : Nat → Expr),
+    RI.castCond Δ rId cond → RI.castCond Δ rId (subst Δ (liftN Δ 1 σ) cond)
+  check_renameAll : ∀ {Δ rId v cond} (ρT ρK ρR : Nat → Nat),
+    RI.checkCond Δ rId v cond → RI.checkCond Δ rId (renameAllExpr ρT ρK ρR v) (renameAllExpr ρT ρK ρR cond)
+  check_substAll : ∀ {Δ rId v cond} (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema),
+    RI.checkCond Δ rId v cond → RI.checkCond Δ rId (substAllExpr σT σK σR v) (substAllExpr σT σK σR cond)
+  check_rename : ∀ {Δ rId v cond} (ρ : Nat → Nat),
+    RI.checkCond Δ rId v cond → RI.checkCond Δ rId (rename Δ ρ v) (rename Δ ρ cond)
+  check_subst : ∀ {Δ rId v cond} (σ : Nat → Expr),
+    RI.checkCond Δ rId v cond → RI.checkCond Δ rId (subst Δ σ v) (subst Δ σ cond)
+  val_renameAll : ∀ {Δ rId v} (ρT ρK ρR : Nat → Nat),
+    RI.valWitness Δ rId v → RI.valWitness Δ rId (renameAllExpr ρT ρK ρR v)
+  val_substAll : ∀ {Δ rId v} (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema),
+    RI.valWitness Δ rId v → RI.valWitness Δ rId (substAllExpr σT σK σR v)
+  val_rename : ∀ {Δ rId v} (ρ : Nat → Nat),
+    RI.valWitness Δ rId v → RI.valWitness Δ rId (rename Δ ρ v)
+  val_subst : ∀ {Δ rId v} (σ : Nat → Expr),
+    RI.valWitness Δ rId v → RI.valWitness Δ rId (subst Δ σ v)
+
+theorem trivialRefineSubstInv : @RefineSubstInv trivialRefineInv :=
+  let _ : RefineTypeInv := trivialRefineInv
+  { cast_renameAll := fun _ _ _ _ => trivial
+    cast_substAll := fun _ _ _ _ => trivial
+    cast_rename := fun _ _ => trivial
+    cast_subst := fun _ _ => trivial
+    check_renameAll := fun _ _ _ _ => trivial
+    check_substAll := fun _ _ _ _ => trivial
+    check_rename := fun _ _ => trivial
+    check_subst := fun _ _ => trivial
+    val_renameAll := fun _ _ _ _ => trivial
+    val_substAll := fun _ _ _ _ => trivial
+    val_rename := fun _ _ => trivial
+    val_subst := fun _ _ => trivial }
+
+class ValidStepRefineInv (Δ : Adts) (D : Defs) [RI : RefineTypeInv] : Prop where
+  cast_to_check : ∀ {ST rId unfolded v cond},
+    isVal v = true →
+    HasType Δ D ST 0 [] [] [] v unfolded →
+    HasType Δ D ST 0 [] [] [unfolded] cond .bool →
+    RI.castCond Δ rId cond →
+    RI.checkCond Δ rId v (substList Δ [v] cond)
+  check_step : ∀ {ST ST' σ σ' alloc alloc' rId v cond cond'},
+    isVal v = true →
+    HasType Δ D ST 0 [] [] [] cond .bool →
+    RI.checkCond Δ rId v cond →
+    Step Δ D σ alloc cond σ' alloc' (.step cond') →
+    HasType Δ D ST' 0 [] [] [] cond' .bool →
+    RI.checkCond Δ rId v cond'
+  check_true : ∀ {rId v},
+    isVal v = true →
+    RI.checkCond Δ rId v (.lit (.bool true)) →
+    RI.valWitness Δ rId v
+
+theorem trivialValidStepRefineInv (Δ : Adts) (D : Defs) : @ValidStepRefineInv Δ D trivialRefineInv :=
+  let _ : RefineTypeInv := trivialRefineInv
+  { cast_to_check := fun _ _ _ _ => trivial
+    check_step := fun _ _ _ _ _ => trivial
+    check_true := fun _ _ => trivial }
+
+set_option linter.unusedSectionVars false
+variable [RI : RefineTypeInv] [RSI : RefineSubstInv]
+
 theorem noSurfaceMethList_renameAll (ρT ρK ρR : Nat → Nat) :
     ∀ {ts : List Ty}, noSurfaceMethList ts = true → noSurfaceMethList (renameAllList ρT ρK ρR ts) = true
   | [], _ => rfl
@@ -374,7 +443,7 @@ theorem hasType_sepTy {Δ : Adts} {D : Defs} {ST : StoreTy} :
       SepTyList ΓK ΓR Γ = true →
       SepTy ΓK ΓR T = true := by
   intro tvars ΓK ΓR Γ e T ht
-  have hrec := @HasType.rec Δ D ST
+  have hrec := @HasType.rec Δ D ST RI
     (fun _ ΓK ΓR Γ _ T _ => WfKeyCtx ΓK = true → SepTyList ΓK ΓR Γ = true → SepTy ΓK ΓR T = true)
     (fun _ ΓK ΓR Γ _ ts _ => WfKeyCtx ΓK = true → SepTyList ΓK ΓR Γ = true → SepTyList ΓK ΓR ts = true)
     (fun _ ΓK ΓR Γ _ fts _ => WfKeyCtx ΓK = true → SepTyList ΓK ΓR Γ = true → SepTyFields ΓK ΓR fts = true)
@@ -649,9 +718,9 @@ theorem hasType_sepTy {Δ : Adts} {D : Defs} {ST : StoreTy} :
     exact (sepSub_sepTy hsub).2
   case t_tryCatch => intro _ _ _ _ _ _ _ _ _ ihb _ hwfK hsΓ; exact ihb hwfK hsΓ
   case t_raise => intros; rfl
-  case t_refineCast => intro _ _ _ _ _ _ _ _ _ _ _ hsepT _ _ _ _ _ _ _; exact hsepT
-  case t_refineCheck => intro _ _ _ _ _ _ _ _ _ _ _ _ hsepT _ _ _ _ _ _ _; exact hsepT
-  case t_refine_val => intro _ _ _ _ _ _ _ _ _ _ hsepT _ _ _ _ _; exact hsepT
+  case t_refineCast => intro _ _ _ _ _ _ _ _ _ _ _ hsepT _ _ _ _ _ _ _ _; exact hsepT
+  case t_refineCheck => intro _ _ _ _ _ _ _ _ _ _ _ _ hsepT _ _ _ _ _ _ _ _; exact hsepT
+  case t_refine_val => intro _ _ _ _ _ _ _ _ _ _ hsepT _ _ _ _ _ _; exact hsepT
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ _ hsub _ _ _
     exact (sepSub_sepTy hsub).2
@@ -1537,7 +1606,7 @@ theorem typing_renameAll {Δ : Adts} {D : Defs} {ST : StoreTy}
     HasType Δ D ST tvars' ΓK' ΓR' (Γ.map (renameAll ρT ρK ρR))
       (renameAllExpr ρT ρK ρR e) (renameAll ρT ρK ρR T) := by
   revert tvars' ΓK' ΓR' ρT ρK ρR
-  have hrec := @HasType.rec Δ D ST
+  have hrec := @HasType.rec Δ D ST RI
     (fun tvars ΓK ΓR Γ e T _ =>
       ∀ {tvars' : Nat} {ΓK' ΓR' : List (List ColKey)} {ρT ρK ρR : Nat → Nat},
         FullRenValid tvars tvars' ΓK ΓR ΓK' ΓR' ρT ρK ρR →
@@ -2135,17 +2204,20 @@ theorem typing_renameAll {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ _ ih _ _ _ _ _ _ hv
     exact .t_raise (ih hv)
   case t_refineCast =>
-    intro _ _ _ _ _ _ _ _ _ _ _ hsepT hfT _ _ ihVal ihCond _ _ _ _ _ _ hv
+    intro _ _ _ _ _ _ _ _ _ _ _ hsepT hfT _ _ hri ihVal ihCond _ _ _ ρT ρK ρR hv
     exact .t_refineCast (sepTy_renameAll hv.allRen hsepT)
       (freeFrom_renameAll hfT hv.tyRen hv.keyRen hv.rowRen) (ihVal hv) (ihCond hv)
+      (RefineSubstInv.cast_renameAll ρT ρK ρR hri)
   case t_refineCheck =>
-    intro _ _ _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ ihVal ihCond _ _ _ ρT ρK ρR hv
+    intro _ _ _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ hri ihVal ihCond _ _ _ ρT ρK ρR hv
     exact .t_refineCheck (isVal_renameAllExpr ρT ρK ρR hv0) (sepTy_renameAll hv.allRen hsepT)
       (freeFrom_renameAll hfT hv.tyRen hv.keyRen hv.rowRen) (ihVal hv) (ihCond hv)
+      (RefineSubstInv.check_renameAll ρT ρK ρR hri)
   case t_refine_val =>
-    intro _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ ihVal _ _ _ ρT ρK ρR hv
+    intro _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ hri ihVal _ _ _ ρT ρK ρR hv
     exact .t_refine_val (isVal_renameAllExpr ρT ρK ρR hv0) (sepTy_renameAll hv.allRen hsepT)
       (freeFrom_renameAll hfT hv.tyRen hv.keyRen hv.rowRen) (ihVal hv)
+      (RefineSubstInv.val_renameAll ρT ρK ρR hri)
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ hfT hsub ih _ _ _ ρT ρK ρR hv
     exact .t_subsumption (ih hv) (freeFrom_renameAll hfT hv.tyRen hv.keyRen hv.rowRen)
@@ -2966,7 +3038,7 @@ theorem typing_substAll {Δ : Adts} {D : Defs} {ST : StoreTy}
         FullSubstValid tvars tvars' ΓK ΓR ΓK' ΓR' σT σK σR →
         HasType Δ D ST tvars' ΓK' ΓR' (Γ.map (substAll σT σK σR))
           (substAllExpr σT σK σR e) (substAll σT σK σR T) from hmain hfΓ hv
-  have hrec := @HasType.rec Δ D ST
+  have hrec := @HasType.rec Δ D ST RI
     (fun tvars ΓK ΓR Γ e T _ =>
       freeFromList tvars ΓK.length ΓR.length Γ = true →
       ∀ {tvars' : Nat} {ΓK' ΓR' : List (List ColKey)}
@@ -3631,18 +3703,21 @@ theorem typing_substAll {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ _ ih hfΓ _ _ _ _ _ _ hv
     exact .t_raise (ih hfΓ hv)
   case t_refineCast =>
-    intro _ _ _ _ _ _ _ _ _ _ _ hsepT hfT _ _ ihVal ihCond hfΓ _ _ _ _ _ _ hv
+    intro _ _ _ _ _ _ _ _ _ _ _ hsepT hfT _ _ hri ihVal ihCond hfΓ _ _ _ σT σK σR hv
     exact .t_refineCast (sepTy_substAll hv.allSubst hsepT)
       (freeFrom_substAll hfT hv.tyFree hv.keyFree hv.rowFree)
       (ihVal hfΓ hv) (ihCond (by simp only [freeFrom, Bool.and_eq_true] at hfT; simp [freeFromList, hfT.2, hfΓ]) hv)
+      (RefineSubstInv.cast_substAll σT σK σR hri)
   case t_refineCheck =>
-    intro _ _ _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ ihVal ihCond hfΓ _ _ _ σT σK σR hv
+    intro _ _ _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ hri ihVal ihCond hfΓ _ _ _ σT σK σR hv
     exact .t_refineCheck (isVal_substAllExpr σT σK σR hv0) (sepTy_substAll hv.allSubst hsepT)
       (freeFrom_substAll hfT hv.tyFree hv.keyFree hv.rowFree) (ihVal hfΓ hv) (ihCond hfΓ hv)
+      (RefineSubstInv.check_substAll σT σK σR hri)
   case t_refine_val =>
-    intro _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ ihVal hfΓ _ _ _ σT σK σR hv
+    intro _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ hri ihVal hfΓ _ _ _ σT σK σR hv
     exact .t_refine_val (isVal_substAllExpr σT σK σR hv0) (sepTy_substAll hv.allSubst hsepT)
       (freeFrom_substAll hfT hv.tyFree hv.keyFree hv.rowFree) (ihVal hfΓ hv)
+      (RefineSubstInv.val_substAll σT σK σR hri)
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ hfT hsub ih hfΓ _ _ _ σT σK σR hv
     exact .t_subsumption (ih hfΓ hv) (freeFrom_substAll hfT hv.tyFree hv.keyFree hv.rowFree)
@@ -4294,7 +4369,7 @@ theorem typing_rename {Δ : Adts} {D : Defs} {ST : StoreTy}
     (ht : HasType Δ D ST tvars ΓK ΓR Γ e T) (hρ : RenValid Γ Γ' ρ) :
     HasType Δ D ST tvars ΓK ΓR Γ' (rename Δ ρ e) T := by
   revert Γ' ρ
-  have hrec := @HasType.rec Δ D ST
+  have hrec := @HasType.rec Δ D ST RI
     (fun tvars ΓK ΓR Γ e T _ =>
       ∀ {Γ' : List Ty} {ρ : Nat → Nat}, RenValid Γ Γ' ρ → HasType Δ D ST tvars ΓK ΓR Γ' (rename Δ ρ e) T)
     (fun tvars ΓK ΓR Γ es ts _ =>
@@ -4605,14 +4680,17 @@ theorem typing_rename {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ _ ih _ _ hρ
     exact .t_raise (ih hρ)
   case t_refineCast =>
-    intro _ _ _ _ _ _ _ unfolded _ _ _ hsepT hfT _ _ ihVal ihCond _ _ hρ
+    intro _ _ _ _ _ _ _ unfolded _ _ _ hsepT hfT _ _ hri ihVal ihCond _ ρ hρ
     exact .t_refineCast hsepT hfT (ihVal hρ) (ihCond (renValid_liftRen [unfolded] hρ))
+      (RefineSubstInv.cast_rename ρ hri)
   case t_refineCheck =>
-    intro _ _ _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ ihVal ihCond _ ρ hρ
+    intro _ _ _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ hri ihVal ihCond _ ρ hρ
     exact .t_refineCheck (isVal_rename Δ ρ hv0) hsepT hfT (ihVal hρ) (ihCond hρ)
+      (RefineSubstInv.check_rename ρ hri)
   case t_refine_val =>
-    intro _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ ihVal _ ρ hρ
+    intro _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ hri ihVal _ ρ hρ
     exact .t_refine_val (isVal_rename Δ ρ hv0) hsepT hfT (ihVal hρ)
+      (RefineSubstInv.val_rename ρ hri)
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ hfT hsub ih _ _ hρ
     exact .t_subsumption (ih hρ) hfT hsub
@@ -4918,7 +4996,7 @@ theorem typing_subst {Δ : Adts} {D : Defs} {ST : StoreTy}
   suffices hmain : WfKeyCtx ΓK = true →
       ∀ {Γ' : List Ty} {σ : Nat → Expr}, SubstValid Δ D ST tvars ΓK ΓR Γ Γ' σ →
         HasType Δ D ST tvars ΓK ΓR Γ' (subst Δ σ e) T from hmain hwfK hσ
-  have hrec := @HasType.rec Δ D ST
+  have hrec := @HasType.rec Δ D ST RI
     (fun tvars ΓK ΓR Γ e T _ =>
       WfKeyCtx ΓK = true →
       ∀ {Γ' : List Ty} {σ : Nat → Expr}, SubstValid Δ D ST tvars ΓK ΓR Γ Γ' σ →
@@ -5246,14 +5324,17 @@ theorem typing_subst {Δ : Adts} {D : Defs} {ST : StoreTy}
     intro _ _ _ _ _ _ ih hwfK _ _ hσ
     exact .t_raise (ih hwfK hσ)
   case t_refineCast =>
-    intro _ _ _ _ _ _ _ unfolded _ _ _ hsepT hfT _ _ ihVal ihCond hwfK _ _ hσ
+    intro _ _ _ _ _ _ _ unfolded _ _ _ hsepT hfT _ _ hri ihVal ihCond hwfK _ σ hσ
     exact .t_refineCast hsepT hfT (ihVal hwfK hσ) (ihCond hwfK (substValid_liftN [unfolded] hσ))
+      (RefineSubstInv.cast_subst σ hri)
   case t_refineCheck =>
-    intro _ _ _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ ihVal ihCond hwfK _ σ hσ
+    intro _ _ _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ _ hri ihVal ihCond hwfK _ σ hσ
     exact .t_refineCheck (isVal_subst Δ σ hv0) hsepT hfT (ihVal hwfK hσ) (ihCond hwfK hσ)
+      (RefineSubstInv.check_subst σ hri)
   case t_refine_val =>
-    intro _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ ihVal hwfK _ σ hσ
+    intro _ _ _ _ _ _ _ _ _ hv0 hsepT hfT _ hri ihVal hwfK _ σ hσ
     exact .t_refine_val (isVal_subst Δ σ hv0) hsepT hfT (ihVal hwfK hσ)
+      (RefineSubstInv.val_subst σ hri)
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ hfT hsub ih hwfK _ _ hσ
     exact .t_subsumption (ih hwfK hσ) hfT hsub
@@ -7618,7 +7699,7 @@ theorem hasType_noWrapperBVar {Δ : Adts} {D : Defs} {ST : StoreTy}
   suffices hmain : ∀ {tv gk gr g e0 U}, HasType Δ D ST tv gk gr g e0 U → g = [] → noWrapperBVar e0 = true from
     hmain ht rfl
   intro tv gk gr g e0 U h
-  have hrec := @HasType.rec Δ D ST
+  have hrec := @HasType.rec Δ D ST RI
     (fun _ _ _ g e0 _ _ => g = [] → noWrapperBVar e0 = true)
     (fun _ _ _ _ _ _ _ => True)
     (fun _ _ _ _ _ _ _ => True)
@@ -7632,7 +7713,7 @@ theorem hasType_noWrapperBVar {Δ : Adts} {D : Defs} {ST : StoreTy}
   case t_keyLam => intro _ _ _ _ _ _ _ _ _ _ ih hg; exact ih (by simp [hg])
   case t_rowLam => intro _ _ _ _ _ _ _ _ _ _ ih hg; exact ih (by simp [hg])
   case t_fold => intro _ _ _ _ _ _ _ _ _ ih hg; exact ih hg
-  case t_refine_val => intro _ _ _ _ _ _ _ _ _ _ _ _ _ ih hg; exact ih hg
+  case t_refine_val => intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih hg; exact ih hg
   case t_subsumption => intro _ _ _ _ _ _ _ _ _ _ ih hg; exact ih hg
   case nil => intros; trivial
   case cons => intros; trivial
@@ -7661,7 +7742,7 @@ theorem hasType_val_nonFuncMeth_top {Δ : Adts} {D : Defs} {ST : StoreTy} {v : E
       HasType Δ D ST 0 [] [] [] e .top from
     hmain ht hv hnfm rfl rfl rfl rfl
   intro tvars ΓK ΓR Γ e U h
-  have hrec := @HasType.rec Δ D ST
+  have hrec := @HasType.rec Δ D ST RI
     (fun tvars ΓK ΓR Γ e _ _ =>
       isVal e = true → (isFuncVal e || isMethVal e) = false →
       tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
@@ -7738,7 +7819,7 @@ theorem hasType_val_nonFuncMeth_top {Δ : Adts} {D : Defs} {ST : StoreTy} {v : E
     have ht0 := HasType.t_adtCtor (alloc := alloc) hadt hvar hlen hsepA hfA hnmA hargs
     exact .t_subsumption ht0 rfl (.sep_top (hasType_sepTy ht0 rfl rfl) rfl)
   case t_refine_val =>
-    intro _ _ _ _ _ _ _ _ _ _ _ _ _ ih hval hn htv hgk hgr hg
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih hval hn htv hgk hgr hg
     exact ih hval hn htv hgk hgr hg
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ _ _ ih hval hn htv hgk hgr hg
@@ -8032,7 +8113,7 @@ theorem val_typing_inv {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {T : Ty}
       isVal e = true → tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] → ClosedValInv Δ D ST e (unfoldRefineSpine U) from
     hmain ht hv rfl rfl rfl rfl
   intro tvars ΓK ΓR Γ e U h
-  have hrec := @HasType.rec Δ D ST
+  have hrec := @HasType.rec Δ D ST RI
     (fun tvars ΓK ΓR Γ e U _ =>
       isVal e = true → tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] → ClosedValInv Δ D ST e (unfoldRefineSpine U))
     (fun _ _ _ _ _ _ _ => True)
@@ -8166,7 +8247,7 @@ theorem val_typing_inv {Δ : Adts} {D : Defs} {ST : StoreTy} {v : Expr} {T : Ty}
       exact .cvi_adtCtor hval hadt hvar hlen hsepA hfA hnmA hargs
         (.sep_refl (hasType_sepTy (HasType.t_adtCtor (alloc := some id) hadt hvar hlen hsepA hfA hnmA hargs) rfl rfl))
   case t_refine_val =>
-    intro _ _ _ _ _ _ _ _ _ _ _ _ _ ih hval htv hgk hgr hg
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih hval htv hgk hgr hg
     exact ih hval htv hgk hgr hg
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ _ hsub ih hval htv hgk hgr hg
@@ -13218,7 +13299,7 @@ private theorem step_err_some_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
         isVal v0 = true ∧ HasType Δ D ST 0 [] [] [] v0 .top from
     hmain ht rfl rfl rfl rfl hs
   intro tvars ΓK ΓR Γ e0 U h
-  have hrec := @HasType.rec Δ D ST
+  have hrec := @HasType.rec Δ D ST RI
     (fun tvars ΓK ΓR Γ e0 _ _ =>
       tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
       ∀ {σ1 σ2 a1 a2 err0 v0}, Step Δ D σ1 a1 e0 σ2 a2 (.err err0 (some v0)) →
@@ -13675,18 +13756,18 @@ private theorem step_err_some_typed {Δ : Adts} {D : Defs} {ST : StoreTy}
     | s_raise_err hse => exact ihe rfl rfl rfl rfl hse
     | s_raise_val hv => exact ⟨hv, he⟩
   case t_refineCast =>
-    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihVal _ htv hgk hgr hg _ _ _ _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihVal _ htv hgk hgr hg _ _ _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_refineCast_err hsv => exact ihVal rfl rfl rfl rfl hsv
   case t_refineCheck =>
-    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihCond htv hgk hgr hg _ _ _ _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihCond htv hgk hgr hg _ _ _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_refineCheck_err _ hsc => exact ihCond rfl rfl rfl rfl hsc
     | s_refineCheck_false _ => exact ⟨rfl, .t_subsumption .t_lit_str rfl (.sep_top rfl rfl)⟩
   case t_refine_val =>
-    intro _ _ _ _ _ _ _ _ _ hv _ _ _ _ htv hgk hgr hg _ _ _ _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ hv _ _ _ _ _ htv hgk hgr hg _ _ _ _ _ _ hs0
     rw [step_not_val hs0] at hv; cases hv
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ _ _ ih htv hgk hgr hg _ _ _ _ _ _ hs0
@@ -14076,7 +14157,7 @@ private theorem fold_typing_inv {Δ : Adts} {D : Defs} {ST : StoreTy}
         ∃ U, HasType Δ D ST 0 [] [] [] i U from
     hmain ht muTy inner rfl rfl rfl rfl rfl
   intro tv gk gr g e0 W h
-  have hrec := @HasType.rec Δ D ST
+  have hrec := @HasType.rec Δ D ST RI
     (fun tv gk gr g e0 _ _ =>
       ∀ m i, e0 = .fold m i → tv = 0 → gk = [] → gr = [] → g = [] →
         ∃ U, HasType Δ D ST 0 [] [] [] i U)
@@ -14092,7 +14173,7 @@ private theorem fold_typing_inv {Δ : Adts} {D : Defs} {ST : StoreTy}
     cases heq; subst htv; subst hgk; subst hgr; subst hg
     exact ⟨_, he⟩
   case t_refine_val =>
-    intro _ _ _ _ _ _ _ _ _ _ _ _ _ ih m i heq htv hgk hgr hg
+    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih m i heq htv hgk hgr hg
     exact ih m i heq htv hgk hgr hg
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ _ _ ih m i heq htv hgk hgr hg
@@ -15346,7 +15427,8 @@ private theorem evalEqStep_ok_typed {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ
                                                           exact hchildFallback hcore
 
 set_option maxHeartbeats 2000000 in
-theorem preservation_step_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {alloc alloc' : Nat} {e e' : Expr} {T : Ty}
+theorem preservation_step_at {Δ : Adts} {D : Defs} {ST : StoreTy} [ValidStepRefineInv Δ D]
+    {σ σ' : Store} {alloc alloc' : Nat} {e e' : Expr} {T : Ty}
     (hwfAdts : WfAdts Δ) (hwfHooks : WfHooksAt Δ D) (hwfDefs : WfDefsAt Δ D ST)
     (hwt : WellTypedStore Δ D ST σ)
     (ht : HasType Δ D ST 0 [] [] [] e T)
@@ -15359,7 +15441,7 @@ theorem preservation_step_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Sto
         ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σ2 ∧ HasType Δ D ST' 0 [] [] [] e1 U from
     hmain ht rfl rfl rfl rfl hs
   intro tvars ΓK ΓR Γ e0 U h
-  have hrec := @HasType.rec Δ D ST
+  have hrec := @HasType.rec Δ D ST RI
     (fun tvars ΓK ΓR Γ e0 U _ =>
       tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
       ∀ {σ2 a1 a2 e1}, Step Δ D σ a1 e0 σ2 a2 (.step e1) →
@@ -16421,26 +16503,29 @@ theorem preservation_step_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Sto
       obtain ⟨ST', hExt, hwt', he'⟩ := ih rfl rfl rfl rfl hse
       exact ⟨ST', hExt, hwt', .t_raise he'⟩
   case t_refineCast =>
-    intro _ _ _ _ _ _ _ _ _ _ _ hsepT hfT hval hcond ihVal _ htv hgk hgr hg _ _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ _ _ hsepT hfT hval hcond hri ihVal _ htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_refineCast_step hsv =>
       obtain ⟨ST', hExt, hwt', hval'⟩ := ihVal rfl rfl rfl rfl hsv
-      exact ⟨ST', hExt, hwt', .t_refineCast hsepT hfT hval' (hasType_storeExt hExt hcond)⟩
+      exact ⟨ST', hExt, hwt', .t_refineCast hsepT hfT hval' (hasType_storeExt hExt hcond) hri⟩
     | s_refineCast_val hv =>
       exact ⟨ST, storeTyExt_refl ST, hwt,
-        .t_refineCheck hv hsepT hfT hval (typing_substList hwfAdts rfl (.cons hval .nil) hcond)⟩
+        .t_refineCheck hv hsepT hfT hval (typing_substList hwfAdts rfl (.cons hval .nil) hcond)
+          (ValidStepRefineInv.cast_to_check hv hval hcond hri)⟩
   case t_refineCheck =>
-    intro _ _ _ _ _ _ _ _ _ _ _ hv hsepT hfT hval _ _ ihCond htv hgk hgr hg _ _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ _ _ hv hsepT hfT hval hcond hri _ ihCond htv hgk hgr hg _ _ _ _ hs0
     subst htv; subst hgk; subst hgr; subst hg
     cases hs0 with
     | s_refineCheck_step _ hsc =>
       obtain ⟨ST', hExt, hwt', hcond'⟩ := ihCond rfl rfl rfl rfl hsc
-      exact ⟨ST', hExt, hwt', .t_refineCheck hv hsepT hfT (hasType_storeExt hExt hval) hcond'⟩
+      exact ⟨ST', hExt, hwt', .t_refineCheck hv hsepT hfT (hasType_storeExt hExt hval) hcond'
+        (ValidStepRefineInv.check_step hv hcond hri hsc hcond')⟩
     | s_refineCheck_true _ =>
-      exact ⟨ST, storeTyExt_refl ST, hwt, .t_refine_val hv hsepT hfT hval⟩
+      exact ⟨ST, storeTyExt_refl ST, hwt, .t_refine_val hv hsepT hfT hval
+        (ValidStepRefineInv.check_true (D := D) hv hri)⟩
   case t_refine_val =>
-    intro _ _ _ _ _ _ _ _ _ hv _ _ _ _ htv hgk hgr hg _ _ _ _ hs0
+    intro _ _ _ _ _ _ _ _ _ hv _ _ _ _ _ htv hgk hgr hg _ _ _ _ hs0
     rw [step_not_val hs0] at hv; cases hv
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ hfT hsub ih htv hgk hgr hg _ _ _ _ hs0
@@ -16513,7 +16598,8 @@ theorem preservation_step_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Sto
   case cons => intros; trivial
   exact h
 
-theorem preservation_step {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {alloc alloc' : Nat} {e e' : Expr} {T : Ty}
+theorem preservation_step {Δ : Adts} {D : Defs} {ST : StoreTy} [ValidStepRefineInv Δ D]
+    {σ σ' : Store} {alloc alloc' : Nat} {e e' : Expr} {T : Ty}
     (hwfAdts : WfAdts Δ) (hwfHooks : WfHooksAt Δ D) (hwfDefs : WfDefs Δ D)
     (hwt : WellTypedStore Δ D ST σ)
     (ht : HasType Δ D ST 0 [] [] [] e T)
@@ -16521,7 +16607,8 @@ theorem preservation_step {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store}
     ∃ ST', StoreTyExt ST ST' ∧ WellTypedStore Δ D ST' σ' ∧ HasType Δ D ST' 0 [] [] [] e' T :=
   preservation_step_at hwfAdts hwfHooks (wfDefsAt_storeExt (storeTyExt_empty ST) hwfDefs) hwt ht hs
 
-theorem preservation_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {alloc alloc' : Nat}
+theorem preservation_at {Δ : Adts} {D : Defs} {ST : StoreTy} [ValidStepRefineInv Δ D]
+    {σ σ' : Store} {alloc alloc' : Nat}
     {e : Expr} {out : StepOutcome} {T : Ty}
     (hwfAdts : WfAdts Δ) (hwfHooks : WfHooksAt Δ D) (hwfDefs : WfDefsAt Δ D ST)
     (hwt : WellTypedStore Δ D ST σ)
@@ -16540,7 +16627,8 @@ theorem preservation_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {
     obtain ⟨ST', hExt, hwt', hpay⟩ := preservation_err hwt ht hs
     exact ⟨ST', hExt, hwt', by cases optV <;> exact hpay⟩
 
-theorem preservation {Δ : Adts} {D : Defs} {ST : StoreTy} {σ σ' : Store} {alloc alloc' : Nat}
+theorem preservation {Δ : Adts} {D : Defs} {ST : StoreTy} [ValidStepRefineInv Δ D]
+    {σ σ' : Store} {alloc alloc' : Nat}
     {e : Expr} {out : StepOutcome} {T : Ty}
     (hwfAdts : WfAdts Δ) (hwfHooks : WfHooksAt Δ D) (hwfDefs : WfDefs Δ D)
     (hwt : WellTypedStore Δ D ST σ)
@@ -16569,7 +16657,7 @@ theorem progress_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : 
       isVal e0 = true ∨ ∃ σ' alloc' out, Step Δ D σ alloc e0 σ' alloc' out from
     hmain ht rfl rfl rfl rfl
   intro tvars ΓK ΓR Γ e0 U h
-  have hrec := @HasType.rec Δ D ST
+  have hrec := @HasType.rec Δ D ST RI
     (fun tvars ΓK ΓR Γ e0 _ _ =>
       tvars = 0 → ΓK = [] → ΓR = [] → Γ = [] →
       isVal e0 = true ∨ ∃ σ' alloc' out, Step Δ D σ alloc e0 σ' alloc' out)
@@ -17760,7 +17848,7 @@ theorem progress_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : 
       | step e' => exact Or.inr ⟨σ', alloc', .step (.raise e'), .s_raise_step hsE⟩
       | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_raise_err hsE⟩
   case t_refineCast =>
-    intro _ _ _ _ rId args valArgs unfolded lbl val cond _ _ _ _ ihVal _ htv hgk hgr hg
+    intro _ _ _ _ rId args valArgs unfolded lbl val cond _ _ _ _ _ ihVal _ htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
     let ty := Ty.refine rId args valArgs unfolded
     rcases ihVal rfl rfl rfl rfl with hvV | ⟨σ', alloc', outV, hsV⟩
@@ -17769,7 +17857,7 @@ theorem progress_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : 
       | step v' => exact Or.inr ⟨σ', alloc', .step (.refineCast ty lbl v' cond), .s_refineCast_step hsV⟩
       | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_refineCast_err hsV⟩
   case t_refineCheck =>
-    intro _ _ _ _ rId args valArgs unfolded lbl v cond hvV _ _ _ hcond _ ihCond htv hgk hgr hg
+    intro _ _ _ _ rId args valArgs unfolded lbl v cond hvV _ _ _ hcond _ _ ihCond htv hgk hgr hg
     subst htv; subst hgk; subst hgr; subst hg
     let ty := Ty.refine rId args valArgs unfolded
     rcases ihCond rfl rfl rfl rfl with hvC | ⟨σ', alloc', outC, hsC⟩
@@ -17783,7 +17871,7 @@ theorem progress_at {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store} (alloc : 
       | step c' => exact Or.inr ⟨σ', alloc', .step (.refineCheck ty lbl v c'), .s_refineCheck_step hvV hsC⟩
       | err err optV => exact Or.inr ⟨σ', alloc', .err err optV, .s_refineCheck_err hvV hsC⟩
   case t_refine_val =>
-    intro _ _ _ _ _ _ _ _ _ hv _ _ _ _ _ _ _ _
+    intro _ _ _ _ _ _ _ _ _ hv _ _ _ _ _ _ _ _ _
     exact Or.inl hv
   case t_subsumption =>
     intro _ _ _ _ _ _ _ _ _ _ ih htv hgk hgr hg

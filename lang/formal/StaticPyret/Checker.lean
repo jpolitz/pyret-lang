@@ -2518,6 +2518,23 @@ def checkProgram (p : Program) : Except String Unit :=
     else .error "main expression type mismatch"
   else .error "ill-formed program declarations or annotations"
 
+class CheckerRefineInv (R : Refines) [RI : RefineTypeInv] : Prop where
+  cast_ok : ∀ {Δ : Adts} {rId : Nat} {rd : RefineDecl} {args : List (Variance × Ty)}
+    {valArgs : List ValIndex} {cond : Expr},
+    R[rId]? = some rd →
+    args.length = rd.variances.length →
+    valArgs.length = rd.valParamTys.length →
+    checkRefineCastCond rd (args.map Prod.snd) valArgs cond = true →
+    RI.castCond Δ rId cond
+
+theorem trivialCheckerRefineInv (R : Refines) : @CheckerRefineInv R trivialRefineInv :=
+  let _ : RefineTypeInv := trivialRefineInv
+  { cast_ok := fun _ _ _ _ => trivial }
+
+section
+set_option linter.unusedSectionVars false
+variable [RI : RefineTypeInv]
+
 private theorem bind_ok_inv {ε α β : Type} {m : Except ε α} {f : α → Except ε β} {b : β}
     (h : (m >>= f) = .ok b) : ∃ a, m = .ok a ∧ f a = .ok b := by
   cases m with
@@ -4908,7 +4925,7 @@ private theorem hasType_ctx_sub {Δ : Adts} {D : Defs} {ST : StoreTy} (hwfΔ : W
       SepCovList ΓK ΓR Γ1 Γ2 →
       HasType Δ D ST tvars ΓK ΓR Γ1 e T := by
   intro tvars ΓK ΓR Γ1 Γ2 e T h hwfK hfΓ2 hcov
-  have hrec := @HasType.rec Δ D ST
+  have hrec := @HasType.rec Δ D ST RI
     (fun tvars ΓK ΓR Γ2 e T _ =>
       WfKeyCtx ΓK = true →
       freeFromList tvars ΓK.length ΓR.length Γ2 = true →
@@ -5066,15 +5083,15 @@ private theorem hasType_ctx_sub {Δ : Adts} {D : Defs} {ST : StoreTy} (hwfΔ : W
   · intro _ _ _ _ _ _ _ _ h1 h2 ih wk hf2 _ hc; exact .t_sub (ih wk hf2 hc) h1 h2
   · intro _ _ _ _ _ _ _ _ _ ih1 ih2 wk hf2 _ hc; exact .t_tryCatch (ih1 wk hf2 hc) (ih2 wk hf2 hc)
   · intro _ _ _ _ _ _ ih wk hf2 _ hc; exact .t_raise (ih wk hf2 hc)
-  · intro tv0 ΓK0 ΓR0 _ _ _ _ u _ _ _ hsepT hfT _ _ ih1 ih2 wk hf2 _ hc
+  · intro tv0 ΓK0 ΓR0 _ _ _ _ u _ _ _ hsepT hfT _ _ hri ih1 ih2 wk hf2 _ hc
     have hsepU : SepTy ΓK0 ΓR0 u = true := by simp [SepTy] at hsepT; exact hsepT.2
     have hfU : freeFrom tv0 ΓK0.length ΓR0.length u = true := by simp [freeFrom] at hfT; exact hfT.2
     exact .t_refineCast hsepT hfT (ih1 wk hf2 hc)
-      (ih2 wk (by simp [freeFromList, hfU, hf2]) (.cons (.sep_refl hsepU) hc))
-  · intro _ _ _ _ _ _ _ _ _ _ _ hv h1 h2 _ _ ih1 ih2 wk hf2 _ hc
-    exact .t_refineCheck hv h1 h2 (ih1 wk hf2 hc) (ih2 wk hf2 hc)
-  · intro _ _ _ _ _ _ _ _ _ hv h1 h2 _ ih wk hf2 _ hc
-    exact .t_refine_val hv h1 h2 (ih wk hf2 hc)
+      (ih2 wk (by simp [freeFromList, hfU, hf2]) (.cons (.sep_refl hsepU) hc)) hri
+  · intro _ _ _ _ _ _ _ _ _ _ _ hv h1 h2 _ _ hri ih1 ih2 wk hf2 _ hc
+    exact .t_refineCheck hv h1 h2 (ih1 wk hf2 hc) (ih2 wk hf2 hc) hri
+  · intro _ _ _ _ _ _ _ _ _ hv h1 h2 _ hri ih wk hf2 _ hc
+    exact .t_refine_val hv h1 h2 (ih wk hf2 hc) hri
   · intro _ _ _ _ _ _ _ _ h1 h2 ih wk hf2 _ hc; exact .t_subsumption (ih wk hf2 hc) h1 h2
   · intros; exact .nil
   · intro _ _ _ _ _ _ _ _ _ _ ih1 ih2 wk hf2 _ hc; exact .cons (ih1 wk hf2 hc) (ih2 wk hf2 hc)
@@ -5116,7 +5133,7 @@ private theorem hasType_ctx_sub {Δ : Adts} {D : Defs} {ST : StoreTy} (hwfΔ : W
       (ih2 wk ⟨adtId, hadt⟩ hlen hsepA hfA hnmA hf2 hc)
 
 mutual
-theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} :
+theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R] :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {e : Expr} {T : Ty},
       WfAdts Δ →
       WfKeyCtx ΓK = true →
@@ -6956,13 +6973,20 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} :
       split at h
       · rename_i hwfT0
         simp only [Bool.and_eq_true] at hwfT0
-        rcases hwfT0 with ⟨hwfT, _⟩
+        rcases hwfT0 with ⟨hwfT, hwfRefT⟩
         cases hrd : R[rId]? with
         | none => simp [hrd] at h
         | some rd =>
           simp only [hrd] at h
           split at h
-          · obtain ⟨valTy, hval, hrest⟩ := bind_ok_inv h
+          · rename_i hchkCond
+            have hwfRef0 := hwfRefT
+            simp only [WfRefineTy, hrd, Bool.and_eq_true, beq_iff_eq] at hwfRef0
+            have hargsLen : args.length = rd.variances.length := by
+              have hl := congrArg List.length hwfRef0.1.1.1.1.1
+              simpa using hl
+            have hvalArgsLen : valArgs.length = rd.valParamTys.length := hwfRef0.1.1.1.1.2
+            obtain ⟨valTy, hval, hrest⟩ := bind_ok_inv h
             obtain ⟨htVal, hsepVal⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hval
             split at hrest
             · rename_i hsubV
@@ -6986,7 +7010,8 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} :
                 have htCondU := hasType_ctx_sub hwfΔ htCondB hwfK hfCondCtx (.cons hsubUS hcovΓS)
                 exact ⟨.t_refineCast hsepT hfT
                   (hasType_subCheck hwfK hsepVal hsepU hfU htVal hsubV)
-                  htCondU, hsepT⟩
+                  htCondU
+                  (CheckerRefineInv.cast_ok hrd hargsLen hvalArgsLen hchkCond), hsepT⟩
               · cases hrest2
             · cases hrest
           · cases h
@@ -6994,7 +7019,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} :
     | _ => cases h
   | _, _, _, _, .refineCheck _ _ _ _, _, _, _, _, _, h => by simp [synthExpr] at h
 
-theorem synthTupleList_sound {Δ : Adts} {R : Refines} {D : Defs} :
+theorem synthTupleList_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R] :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {es : List Expr} {ts : List Ty},
       WfAdts Δ →
       WfKeyCtx ΓK = true →
@@ -7012,7 +7037,7 @@ theorem synthTupleList_sound {Δ : Adts} {R : Refines} {D : Defs} :
     obtain ⟨htEs, hsepTs⟩ := synthTupleList_sound hwfΔ hwfK hsepΓ hfΓ hes
     exact ⟨.cons htE htEs, by simp [SepTyList, hsepT, hsepTs]⟩
 
-theorem synthFieldList_sound {Δ : Adts} {R : Refines} {D : Defs} :
+theorem synthFieldList_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R] :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
       {fs : List (PString × Expr)} {fts : List (PString × Ty)},
       WfAdts Δ →
@@ -7031,7 +7056,7 @@ theorem synthFieldList_sound {Δ : Adts} {R : Refines} {D : Defs} :
     obtain ⟨htFs, hsepFts⟩ := synthFieldList_sound hwfΔ hwfK hsepΓ hfΓ hfs
     exact ⟨.cons htE htFs, by simp [SepTyFields, hsepT, hsepFts]⟩
 
-theorem checkArgList_sound {Δ : Adts} {R : Refines} {D : Defs} :
+theorem checkArgList_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R] :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {es : List Expr} {ts : List Ty},
       WfAdts Δ →
       WfKeyCtx ΓK = true →
@@ -7056,7 +7081,7 @@ theorem checkArgList_sound {Δ : Adts} {R : Refines} {D : Defs} :
         (checkArgList_sound hwfΔ hwfK hsepΓ hfΓ hsepTs.2 hfTs.2 hrest)
     · cases hrest
 
-theorem checkTableRows_sound {Δ : Adts} {R : Refines} {D : Defs} :
+theorem checkTableRows_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R] :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {rows : List (List Expr)} {colTys : List Ty},
       WfAdts Δ →
       WfKeyCtx ΓK = true →
@@ -7073,7 +7098,7 @@ theorem checkTableRows_sound {Δ : Adts} {R : Refines} {D : Defs} :
     exact .cons (checkArgList_sound hwfΔ hwfK hsepΓ hfΓ hsepC hfC hr)
       (checkTableRows_sound hwfΔ hwfK hsepΓ hfΓ hsepC hfC hrs)
 
-theorem checkRecBodies_sound {Δ : Adts} {R : Refines} {D : Defs} :
+theorem checkRecBodies_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R] :
     ∀ {k tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ_rec0 Γ_rec : List Ty} {ss : List RecSig} {bs : List Expr},
       WfAdts Δ →
       WfKeyCtx ΓK = true →
@@ -7129,7 +7154,7 @@ theorem checkRecBodies_sound {Δ : Adts} {R : Refines} {D : Defs} :
           (checkRecBodies_sound hwfΔ hwfK hsepΓ hfΓ hcovRec hsig.2 hrest)
       · cases hrest
 
-theorem checkCasesBranches_sound {Δ : Adts} {R : Refines} {D : Defs} :
+theorem checkCasesBranches_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R] :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
       {adtId : Nat} {adt : AdtDecl} {tyArgs : List Ty} {retTy : Ty} {branches : List (Nat × Expr)},
       WfAdts Δ →
@@ -7184,7 +7209,7 @@ theorem checkCasesBranches_sound {Δ : Adts} {R : Refines} {D : Defs} :
           (checkCasesBranches_sound hwfΔ hwfK hsepΓ hfΓ hadt hlen hsepA hfA hnmA hsepR hfR hrest)
       · cases hrest
 
-theorem checkCasesElse_sound {Δ : Adts} {R : Refines} {D : Defs} :
+theorem checkCasesElse_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R] :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
       {adtId : Nat} {adt : AdtDecl} {tyArgs : List Ty} {retTy : Ty}
       {scrut : Expr} {branches : List (Nat × Expr)} {elseBr : Option Expr},
@@ -7220,7 +7245,7 @@ theorem checkCasesElse_sound {Δ : Adts} {R : Refines} {D : Defs} :
     · cases hrest
 end
 
-theorem checkDefList_sound {Δ : Adts} {R : Refines} {D : Defs} (hwfΔ : WfAdts Δ) :
+theorem checkDefList_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R] (hwfΔ : WfAdts Δ) :
     ∀ {ds : List DefEntry}, checkDefList Δ R D ds = .ok () →
       ∀ d ∈ ds,
         isVal d.body = true ∧
@@ -7248,7 +7273,11 @@ theorem checkDefList_sound {Δ : Adts} {R : Refines} {D : Defs} (hwfΔ : WfAdts 
       · cases hrest
     · cases h
 
+end
+
 theorem checkProgram_sound {p : Program} (h : checkProgram p = .ok ()) : WfProgram p := by
+  let _ : RefineTypeInv := trivialRefineInv
+  have _ : CheckerRefineInv p.refines := trivialCheckerRefineInv p.refines
   unfold checkProgram at h
   split at h
   · rename_i hp0

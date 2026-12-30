@@ -12,6 +12,10 @@ import StaticPyret.Soundness
 
 namespace StaticPyret
 
+section
+set_option linter.unusedSectionVars false
+variable [RI : RefineTypeInv] [RSI : RefineSubstInv]
+
 private theorem getElem?_append_of_some {α : Type} {xs ys : List α} {i : Nat} {x : α}
     (h : xs[i]? = some x) : (xs ++ ys)[i]? = some x := by
   have hi : i < xs.length := by
@@ -285,7 +289,7 @@ theorem hasType_envExt {Δ Δ' : Adts} {D D' : Defs} {ST : StoreTy} :
       HasType Δ D ST tvars ΓK ΓR Γ e T →
       HasType (Δ ++ Δ') (D ++ D') ST tvars ΓK ΓR Γ e T := by
   intro tvars ΓK ΓR Γ e T h
-  have hrec := @HasType.rec Δ D ST
+  have hrec := @HasType.rec Δ D ST RI
     (fun tvars ΓK ΓR Γ e T _ => HasType (Δ ++ Δ') (D ++ D') ST tvars ΓK ΓR Γ e T)
     (fun tvars ΓK ΓR Γ es ts _ => HasTypeArgs (Δ ++ Δ') (D ++ D') ST tvars ΓK ΓR Γ es ts)
     (fun tvars ΓK ΓR Γ fs fts _ => HasTypeFields (Δ ++ Δ') (D ++ D') ST tvars ΓK ΓR Γ fs fts)
@@ -419,9 +423,15 @@ theorem hasType_envExt {Δ Δ' : Adts} {D D' : Defs} {ST : StoreTy} :
   case t_sub => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_sub ih h1 h2
   case t_tryCatch => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tryCatch ih1 ih2
   case t_raise => intro _ _ _ _ _ _ ih; exact .t_raise ih
-  case t_refineCast => intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_refineCast h1 h2 ih1 ih2
-  case t_refineCheck => intro _ _ _ _ _ _ _ _ _ _ _ hv h1 h2 _ _ ih1 ih2; exact .t_refineCheck hv h1 h2 ih1 ih2
-  case t_refine_val => intro _ _ _ _ _ _ _ _ _ hv h1 h2 _ ih; exact .t_refine_val hv h1 h2 ih
+  case t_refineCast =>
+    intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ hri ih1 ih2
+    exact .t_refineCast h1 h2 ih1 ih2 (RefineTypeInv.cast_adtsExt hri)
+  case t_refineCheck =>
+    intro _ _ _ _ _ _ _ _ _ _ _ hv h1 h2 _ _ hri ih1 ih2
+    exact .t_refineCheck hv h1 h2 ih1 ih2 (RefineTypeInv.check_adtsExt hri)
+  case t_refine_val =>
+    intro _ _ _ _ _ _ _ _ _ hv h1 h2 _ hri ih
+    exact .t_refine_val hv h1 h2 ih (RefineTypeInv.val_adtsExt hri)
   case t_subsumption => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_subsumption ih h1 h2
   case nil => intros; exact .nil
   case cons => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .cons ih1 ih2
@@ -479,7 +489,7 @@ theorem hasType_sameDefTys {Δ : Adts} {D1 D2 : Defs} {ST : StoreTy}
       HasType Δ D1 ST tvars ΓK ΓR Γ e T →
       HasType Δ D2 ST tvars ΓK ΓR Γ e T := by
   intro tvars ΓK ΓR Γ e T h
-  have hrec := @HasType.rec Δ D1 ST
+  have hrec := @HasType.rec Δ D1 ST RI
     (fun tvars ΓK ΓR Γ e T _ => HasType Δ D2 ST tvars ΓK ΓR Γ e T)
     (fun tvars ΓK ΓR Γ es ts _ => HasTypeArgs Δ D2 ST tvars ΓK ΓR Γ es ts)
     (fun tvars ΓK ΓR Γ fs fts _ => HasTypeFields Δ D2 ST tvars ΓK ΓR Γ fs fts)
@@ -585,9 +595,9 @@ theorem hasType_sameDefTys {Δ : Adts} {D1 D2 : Defs} {ST : StoreTy}
   case t_sub => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_sub ih h1 h2
   case t_tryCatch => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tryCatch ih1 ih2
   case t_raise => intro _ _ _ _ _ _ ih; exact .t_raise ih
-  case t_refineCast => intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ ih1 ih2; exact .t_refineCast h1 h2 ih1 ih2
-  case t_refineCheck => intro _ _ _ _ _ _ _ _ _ _ _ hv h1 h2 _ _ ih1 ih2; exact .t_refineCheck hv h1 h2 ih1 ih2
-  case t_refine_val => intro _ _ _ _ _ _ _ _ _ hv h1 h2 _ ih; exact .t_refine_val hv h1 h2 ih
+  case t_refineCast => intro _ _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ hri ih1 ih2; exact .t_refineCast h1 h2 ih1 ih2 hri
+  case t_refineCheck => intro _ _ _ _ _ _ _ _ _ _ _ hv h1 h2 _ _ hri ih1 ih2; exact .t_refineCheck hv h1 h2 ih1 ih2 hri
+  case t_refine_val => intro _ _ _ _ _ _ _ _ _ hv h1 h2 _ hri ih; exact .t_refine_val hv h1 h2 ih hri
   case t_subsumption => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_subsumption ih h1 h2
   case nil => intros; exact .nil
   case cons => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .cons ih1 ih2
@@ -660,6 +670,8 @@ theorem wfDefsAt_defsExt {Δ : Adts} {D D' : Defs} {ST : StoreTy}
   | inr hm =>
     exact hD' d hm
 
+end
+
 def evalStepsRem : Nat → Adts → Defs → Store → Nat → Expr → EvalResult × Nat × Nat
   | 0, _, _, σ, alloc, e =>
     if isVal e then (.val σ e, 0, alloc) else (.outOfFuel, 0, alloc)
@@ -692,6 +704,10 @@ def evalDAG (fuel : Nat) (mods : List ModuleUnit) (leaf : ModuleUnit) : EvalResu
     match leaf.main with
     | some (mainE, _) => evalSteps remFuel Δ_all D_rt σ' alloc' mainE
     | none => .val σ' (.lit .nothing)
+
+section
+set_option linter.unusedSectionVars false
+variable [RI : RefineTypeInv] [RSI : RefineSubstInv]
 
 inductive WfTopDecls (Δ : Adts) : Defs → List TopDecl → Defs → Prop where
   | nil {D_sig} :
@@ -749,7 +765,11 @@ private theorem bind_ok_inv {ε α β : Type} {m : Except ε α} {f : α → Exc
   | error _ => cases h
   | ok a => exact ⟨a, rfl, h⟩
 
-theorem checkTopDecls_sound {Δ : Adts} {R : Refines} (hwfΔ : WfAdts Δ) :
+theorem checkerRefineInv_of_prefix {R R_ext : Refines} [CheckerRefineInv (R ++ R_ext)] :
+    CheckerRefineInv R :=
+  { cast_ok := fun hrd => CheckerRefineInv.cast_ok (R := R ++ R_ext) (getElem?_append_of_some hrd) }
+
+theorem checkTopDecls_sound {Δ : Adts} {R : Refines} [CheckerRefineInv R] (hwfΔ : WfAdts Δ) :
     ∀ {D_sig : Defs} {decls : List TopDecl} {D_out : Defs},
       checkTopDecls Δ R D_sig decls = .ok D_out →
       WfTopDecls Δ D_sig decls D_out
@@ -804,7 +824,7 @@ theorem wfHooksAt_of_prefixTys {Δ : Adts} {D_sub D_full : Defs} {tail : List Ty
     exact hfullTy.symm.trans (hfull adtId adt hk df hadt hhook hdf)
 
 theorem checkModuleInEnv_sound {Δ : Adts} {R : Refines} {D_sig : Defs} {m : ModuleUnit}
-    {Δ_out : Adts} {R_out : Refines} {D_out : Defs}
+    {Δ_out : Adts} {R_out : Refines} {D_out : Defs} [hCRI : CheckerRefineInv R_out]
     (h : checkModuleInEnv Δ R D_sig m = .ok (Δ_out, R_out, D_out)) :
     m.baseAdts = Δ.length ∧
     m.baseRefines = R.length ∧
@@ -827,6 +847,20 @@ theorem checkModuleInEnv_sound {Δ : Adts} {R : Refines} {D_sig : Defs} {m : Mod
       simp only [Bool.and_eq_true] at hwfAR
       rcases hwfAR with ⟨hwfΔ', hwfR'⟩
       obtain ⟨D_top, htop, hhookB⟩ := bind_ok_inv h
+      have hRoutEq : R_out = R ++ m.refines := by
+        split at hhookB
+        · cases hm0 : m.main with
+          | none => rw [hm0] at hhookB; cases hhookB; rfl
+          | some p0 =>
+            rcases p0 with ⟨me0, mt0⟩
+            rw [hm0] at hhookB
+            dsimp only at hhookB
+            split at hhookB
+            · obtain ⟨_, _, hmsB0⟩ := bind_ok_inv hhookB
+              split at hmsB0 <;> cases hmsB0; rfl
+            · cases hhookB
+        · cases hhookB
+      have _ : CheckerRefineInv (R ++ m.refines) := hRoutEq ▸ hCRI
       have hwfTop := checkTopDecls_sound hwfΔ' htop
       split at hhookB
       · rename_i hpost
@@ -861,8 +895,8 @@ theorem checkModuleInEnv_sound {Δ : Adts} {R : Refines} {D_sig : Defs} {m : Mod
     · cases h
   · cases h
 
-private theorem checkModuleList_sound :
-    ∀ {ms : List ModuleUnit} {Δ Δ_out : Adts} {R R_out : Refines} {D_sig D_out : Defs} {accDecls : List TopDecl},
+private theorem checkModuleList_sound {R_out : Refines} [hCRIOut : CheckerRefineInv R_out] :
+    ∀ {ms : List ModuleUnit} {Δ Δ_out : Adts} {R : Refines} {D_sig D_out : Defs} {accDecls : List TopDecl},
       WfAdts Δ →
       WfRefines Δ R →
       WfHooksAt Δ D_sig →
@@ -876,13 +910,42 @@ private theorem checkModuleList_sound :
       WfHooksAt Δ_out D_out ∧
       WfRefinePredsAt R_out D_out ∧
       WfTopDecls Δ_out [] (ms.foldl (fun acc m => acc ++ m.decls) accDecls) D_out
-  | [], _, _, _, _, _, _, _, hwfΔ, hwfR, hwfH, hwfRP, hacc, h => by
+  | [], _, _, _, _, _, _, hwfΔ, hwfR, hwfH, hwfRP, hacc, h => by
     cases h
     exact ⟨rfl, rfl, hwfΔ, hwfR, hwfH, hwfRP, hacc⟩
-  | m :: ms, Δ, Δ_out, R, R_out, D_sig, D_out, accDecls, _, _, _, _, hacc, h => by
+  | m :: ms, Δ, Δ_out, R, D_sig, D_out, accDecls, _, _, _, _, hacc, h => by
     unfold checkModuleList at h
     obtain ⟨⟨Δ', R', D'⟩, hm, hrest⟩ := bind_ok_inv h
     dsimp only at hrest
+    have hRoutTail : ∃ tail, R' ++ tail = R_out := by
+      clear h hacc hm
+      induction ms generalizing Δ' R' D' with
+      | nil => cases hrest; exact ⟨[], List.append_nil _⟩
+      | cons m2 ms2 ih =>
+        unfold checkModuleList at hrest
+        obtain ⟨⟨Δ2, R2, D2⟩, hm2, hrest2⟩ := bind_ok_inv hrest
+        dsimp only at hrest2
+        have hR2 : R2 = R' ++ m2.refines := by
+          dsimp only [checkModuleInEnv] at hm2
+          split at hm2
+          · split at hm2
+            · obtain ⟨_, _, hb2⟩ := bind_ok_inv hm2
+              split at hb2
+              · cases hmn : m2.main with
+                | none => rw [hmn] at hb2; cases hb2; rfl
+                | some p2 =>
+                  rcases p2 with ⟨_, _⟩; rw [hmn] at hb2; dsimp only at hb2
+                  split at hb2
+                  · obtain ⟨_, _, hs2⟩ := bind_ok_inv hb2; split at hs2 <;> cases hs2; rfl
+                  · cases hb2
+              · cases hb2
+            · cases hm2
+          · cases hm2
+        obtain ⟨t2, ht2⟩ := ih Δ2 R2 D2 hrest2
+        exact ⟨m2.refines ++ t2, by rw [← List.append_assoc, ← hR2]; exact ht2⟩
+    obtain ⟨rTail, hrTail⟩ := hRoutTail
+    have _ : CheckerRefineInv (R' ++ rTail) := hrTail ▸ hCRIOut
+    have _ : CheckerRefineInv R' := checkerRefineInv_of_prefix (R := R') (R_ext := rTail)
     obtain ⟨_, _, _, rfl, rfl, hwfΔ', hwfR', hwfH', hwfRP', htopM, _⟩ := checkModuleInEnv_sound hm
     have hacc' : WfTopDecls (Δ ++ m.adts) [] (accDecls ++ m.decls) D' :=
       wfTopDecls_append (wfTopDecls_adtsExt hacc) htopM
@@ -900,6 +963,7 @@ private theorem checkModuleList_append :
     | ok triple => exact checkModuleList_append ms1 ms2 triple.1 triple.2.1 triple.2.2
 
 theorem checkDAG_sound {mods : List ModuleUnit} {leaf : ModuleUnit}
+    [hCRI : CheckerRefineInv ((mods ++ [leaf]).foldl (fun acc m => acc ++ m.refines) [])]
     (h : checkDAG mods leaf = .ok ()) :
     let allMods := mods ++ [leaf]
     let Δ_all := allMods.foldl (fun acc m => acc ++ m.adts) []
@@ -914,6 +978,16 @@ theorem checkDAG_sound {mods : List ModuleUnit} {leaf : ModuleUnit}
       WfModuleMain Δ_all D_all leaf.main := by
   unfold checkDAG at h
   obtain ⟨⟨Δ_out, R_out, D_out⟩, hlist, _⟩ := bind_ok_inv h
+  have hRoutEq : R_out = (mods ++ [leaf]).foldl (fun acc m => acc ++ m.refines) [] := by
+    let _ : RefineTypeInv := trivialRefineInv
+    have _ : RefineSubstInv := trivialRefineSubstInv
+    have _ : CheckerRefineInv R_out := trivialCheckerRefineInv R_out
+    exact (checkModuleList_sound (RI := trivialRefineInv)
+      (rfl : WfAdts []) (rfl : WfRefines [] [])
+      (fun _ _ _ _ hadt => by simp at hadt)
+      (fun _ _ _ _ hr => by simp at hr)
+      .nil hlist).2.1
+  have _ : CheckerRefineInv R_out := hRoutEq.symm ▸ hCRI
   have hwfEmpty : WfAdts [] := rfl
   have hwfRefEmpty : WfRefines [] [] := rfl
   have hwfHooksEmpty : WfHooksAt [] [] := fun _ _ _ _ hadt => by simp at hadt
@@ -1316,7 +1390,7 @@ theorem evalStepsRem_fst (fuel : Nat) (Δ : Adts) (D : Defs) (σ : Store) (alloc
         | step e' => exact ih σ' alloc' e'
         | err _ _ => rfl
 
-theorem evalStepsRem_sound {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store}
+theorem evalStepsRem_sound {Δ : Adts} {D : Defs} {ST : StoreTy} [ValidStepRefineInv Δ D] {σ : Store}
     (fuel alloc : Nat) {e : Expr} {T : Ty}
     (hwfAdts : WfAdts Δ)
     (hwfHooks : WfHooksAt Δ D)
@@ -1377,7 +1451,7 @@ theorem evalStepsRem_sound {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store}
             obtain ⟨hvv, ST2, hExt2, hwt2, ht2⟩ := hval σ'' v hres
             exact ⟨hvv, ST2, storeTyExt_trans hExt1 hExt2, hwt2, ht2⟩
 
-theorem evalSteps_sound {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store}
+theorem evalSteps_sound {Δ : Adts} {D : Defs} {ST : StoreTy} [ValidStepRefineInv Δ D] {σ : Store}
     (fuel alloc : Nat) {e : Expr} {T : Ty}
     (hwfAdts : WfAdts Δ)
     (hwfHooks : WfHooksAt Δ D)
@@ -1388,7 +1462,33 @@ theorem evalSteps_sound {Δ : Adts} {D : Defs} {ST : StoreTy} {σ : Store}
   rw [← evalStepsRem_fst]
   exact (evalStepsRem_sound fuel alloc hwfAdts hwfHooks hwfDefs hwt ht).1
 
-theorem evalTopDecls_sound {Δ : Adts} (hwfAdts : WfAdts Δ) :
+theorem evalTopDecls_prefix {Δ : Adts} :
+    ∀ {decls : List TopDecl} {D_rt D_out : Defs} {σ σ' : Store} {fuel remFuel alloc alloc' : Nat},
+      evalTopDecls fuel Δ D_rt σ alloc decls = .ok (D_out, σ', remFuel, alloc') →
+      ∃ tail, D_rt ++ tail = D_out
+  | [], _, _, _, _, _, _, _, _, h => by
+    cases h
+    exact ⟨[], List.append_nil _⟩
+  | .funGroup fg :: _, D_rt, _, _, _, _, _, _, _, h => by
+    unfold evalTopDecls at h
+    obtain ⟨tail, ht⟩ := evalTopDecls_prefix h
+    exact ⟨fg ++ tail, by rw [← List.append_assoc]; exact ht⟩
+  | .valDecl ty init :: _, D_rt, _, σ, _, fuel, _, alloc, _, h => by
+    unfold evalTopDecls at h
+    cases hres : evalStepsRem fuel Δ D_rt σ alloc (.sub init ty) with
+    | mk res pair =>
+      rcases pair with ⟨rf1, al1⟩
+      rw [hres] at h
+      cases res with
+      | val σ1 v =>
+        obtain ⟨tail, ht⟩ := evalTopDecls_prefix h
+        exact ⟨[{ ty := ty, body := v }] ++ tail, by rw [← List.append_assoc]; exact ht⟩
+      | dynErr _ => cases h
+      | outOfFuel => cases h
+      | stuck => cases h
+
+theorem evalTopDecls_sound {Δ : Adts} (hwfAdts : WfAdts Δ)
+    (hStepAll : ∀ D_cur, ValidStepRefineInv Δ D_cur) :
     ∀ {D_sig : Defs} {decls : List TopDecl} {D_out : Defs}
       {D_rt : Defs} {ST : StoreTy} {σ : Store} (fuel alloc : Nat),
       WfHooksAt Δ D_out →
@@ -1419,7 +1519,7 @@ theorem evalTopDecls_sound {Δ : Adts} (hwfAdts : WfAdts Δ) :
       exact ⟨h1, h2, h3, hasType_storeExt (storeTyExt_empty ST) h4_rt⟩
     have hwfRt' : WfDefsAt Δ (D_rt ++ fg) ST := wfDefsAt_defsExt hwfRt hfg'
     have hwt' : WellTypedStore Δ (D_rt ++ fg) ST σ := wellTypedStore_defsExt hwt
-    exact evalTopDecls_sound hwfAdts fuel alloc hwfHooksOut hrest hsame' hwfRt' hwt'
+    exact evalTopDecls_sound hwfAdts hStepAll fuel alloc hwfHooksOut hrest hsame' hwfRt' hwt'
   | D_sig, .valDecl ty init :: rest, D_out, D_rt, ST, σ, fuel, alloc,
     hwfHooksOut, .cons_valDecl hfTy hwfTy hinit hrest, hsame, hwfRt, hwt => by
     unfold evalTopDecls
@@ -1430,6 +1530,7 @@ theorem evalTopDecls_sound {Δ : Adts} (hwfAdts : WfAdts Δ) :
     obtain ⟨tail, hpreSig⟩ := wfTopDecls_prefixTys (WfTopDecls.cons_valDecl hfTy hwfTy hinit hrest)
     have hwfHooksRt : WfHooksAt Δ D_rt :=
       wfHooksAt_of_prefixTys hwfHooksOut (by rw [hsame]; exact hpreSig)
+    have _ : ValidStepRefineInv Δ D_rt := hStepAll D_rt
     have hstep := evalStepsRem_sound fuel alloc hwfAdts hwfHooksRt hwfRt hwt hsubExpr
     cases hres : evalStepsRem fuel Δ D_rt σ alloc (.sub init ty) with
     | mk res pair =>
@@ -1451,7 +1552,7 @@ theorem evalTopDecls_sound {Δ : Adts} (hwfAdts : WfAdts Δ) :
           exact ⟨hvv, hfTy, hwfTy, hasType_defsExt htv⟩
         have hwt' : WellTypedStore Δ (D_rt ++ [{ ty := ty, body := v }]) ST1 σ' :=
           wellTypedStore_defsExt hwt1
-        have hrec := evalTopDecls_sound hwfAdts remFuel alloc' hwfHooksOut hrest hsame' hwfRt' hwt'
+        have hrec := evalTopDecls_sound hwfAdts hStepAll remFuel alloc' hwfHooksOut hrest hsame' hwfRt' hwt'
         dsimp only
         cases hevRest : evalTopDecls remFuel Δ (D_rt ++ [{ ty := ty, body := v }]) σ' alloc' rest with
         | error r =>
@@ -1466,15 +1567,94 @@ theorem evalTopDecls_sound {Δ : Adts} (hwfAdts : WfAdts Δ) :
       | outOfFuel => exact hstep.1
       | stuck => exact hstep.1
 
+theorem evalTopDecls_ok_sound {Δ : Adts} (hwfAdts : WfAdts Δ) :
+    ∀ {D_sig : Defs} {decls : List TopDecl} {D_out : Defs}
+      {D_rt D_rt_final : Defs} {ST : StoreTy} {σ σ_final : Store}
+      {fuel remFuel alloc alloc_final : Nat},
+      (∀ D_cur, (∃ tail, D_cur ++ tail = D_rt_final) → ValidStepRefineInv Δ D_cur) →
+      WfHooksAt Δ D_out →
+      WfTopDecls Δ D_sig decls D_out →
+      D_rt.map (·.ty) = D_sig.map (·.ty) →
+      WfDefsAt Δ D_rt ST →
+      WellTypedStore Δ D_rt ST σ →
+      evalTopDecls fuel Δ D_rt σ alloc decls = .ok (D_rt_final, σ_final, remFuel, alloc_final) →
+      D_rt_final.map (·.ty) = D_out.map (·.ty) ∧
+      ∃ ST', StoreTyExt ST ST' ∧ WfDefsAt Δ D_rt_final ST' ∧ WellTypedStore Δ D_rt_final ST' σ_final
+  | _, [], _, _, _, ST, _, _, _, _, _, _, _, _, .nil, hsame, hwfRt, hwt, hev => by
+    cases hev
+    exact ⟨hsame, ST, storeTyExt_refl ST, hwfRt, hwt⟩
+  | D_sig, .funGroup fg :: rest, _, D_rt, _, ST, σ, _, fuel, _, alloc, _,
+    hStepPre, hwfHooksOut, .cons_funGroup hfg hrest, hsame, hwfRt, hwt, hev => by
+    unfold evalTopDecls at hev
+    have hsame' : (D_rt ++ fg).map (·.ty) = (D_sig ++ fg).map (·.ty) := by
+      simp [List.map_append, hsame]
+    have hfg' : ∀ d ∈ fg,
+        isVal d.body = true ∧
+        freeFrom 0 0 0 d.ty = true ∧
+        WfTy Δ 0 [] [] d.ty = true ∧
+        HasType Δ (D_rt ++ fg) ST 0 [] [] [] d.body d.ty := by
+      intro d hd
+      obtain ⟨h1, h2, h3, h4⟩ := hfg d hd
+      have h4_rt := hasType_sameDefTys hsame'.symm h4
+      exact ⟨h1, h2, h3, hasType_storeExt (storeTyExt_empty ST) h4_rt⟩
+    have hwfRt' : WfDefsAt Δ (D_rt ++ fg) ST := wfDefsAt_defsExt hwfRt hfg'
+    have hwt' : WellTypedStore Δ (D_rt ++ fg) ST σ := wellTypedStore_defsExt hwt
+    exact evalTopDecls_ok_sound hwfAdts hStepPre hwfHooksOut hrest hsame' hwfRt' hwt' hev
+  | D_sig, .valDecl ty init :: rest, _, D_rt, D_rt_final, ST, σ, _, fuel, _, alloc, _,
+    hStepPre, hwfHooksOut, .cons_valDecl hfTy hwfTy hinit hrest, hsame, hwfRt, hwt, hev => by
+    have hPre0 : ∃ tail, D_rt ++ tail = D_rt_final := evalTopDecls_prefix hev
+    have _ : ValidStepRefineInv Δ D_rt := hStepPre D_rt hPre0
+    unfold evalTopDecls at hev
+    have hinitRt : HasType Δ D_rt ST 0 [] [] [] init ty :=
+      hasType_storeExt (storeTyExt_empty ST) (hasType_sameDefTys hsame.symm hinit)
+    have hsubExpr : HasType Δ D_rt ST 0 [] [] [] (.sub init ty) ty :=
+      .t_sub hinitRt hfTy (.sep_refl (wfTy_to_sepTy hwfTy))
+    obtain ⟨tail, hpreSig⟩ := wfTopDecls_prefixTys (WfTopDecls.cons_valDecl hfTy hwfTy hinit hrest)
+    have hwfHooksRt : WfHooksAt Δ D_rt :=
+      wfHooksAt_of_prefixTys hwfHooksOut (by rw [hsame]; exact hpreSig)
+    have hstep := evalStepsRem_sound fuel alloc hwfAdts hwfHooksRt hwfRt hwt hsubExpr
+    cases hres : evalStepsRem fuel Δ D_rt σ alloc (.sub init ty) with
+    | mk res pair =>
+      rcases pair with ⟨rf1, al1⟩
+      rw [hres] at hev hstep
+      cases res with
+      | val σ' v =>
+        obtain ⟨hvv, ST1, hExt1, hwt1, htv⟩ := hstep.2 σ' v rfl
+        have hsame' :
+            (D_rt ++ [({ ty := ty, body := v } : DefEntry)]).map DefEntry.ty =
+              (D_sig ++ [({ ty := ty, body := .lit .nothing } : DefEntry)]).map DefEntry.ty := by
+          simp [List.map_append, hsame]
+        have hwfRt1 : WfDefsAt Δ D_rt ST1 := wfDefsAt_storeExt hExt1 hwfRt
+        have hwfRt' : WfDefsAt Δ (D_rt ++ [{ ty := ty, body := v }]) ST1 := by
+          refine wfDefsAt_defsExt hwfRt1 ?_
+          intro d hd
+          simp at hd
+          subst hd
+          exact ⟨hvv, hfTy, hwfTy, hasType_defsExt htv⟩
+        have hwt' : WellTypedStore Δ (D_rt ++ [{ ty := ty, body := v }]) ST1 σ' :=
+          wellTypedStore_defsExt hwt1
+        obtain ⟨hsame'', ST2, hExt2, hwfRt'', hwt''⟩ :=
+          evalTopDecls_ok_sound hwfAdts hStepPre hwfHooksOut hrest hsame' hwfRt' hwt' hev
+        exact ⟨hsame'', ST2, storeTyExt_trans hExt1 hExt2, hwfRt'', hwt''⟩
+      | dynErr _ => cases hev
+      | outOfFuel => cases hev
+      | stuck => cases hev
+
+end
+
 theorem evalDAG_sound {fuel : Nat} {mods : List ModuleUnit} {leaf : ModuleUnit}
     (h : checkDAG mods leaf = .ok ()) :
     evalDAG fuel mods leaf ≠ .stuck := by
+  let _ : RefineTypeInv := trivialRefineInv
+  have _ : RefineSubstInv := trivialRefineSubstInv
+  have _ : CheckerRefineInv ((mods ++ [leaf]).foldl (fun acc m => acc ++ m.refines) []) :=
+    trivialCheckerRefineInv _
   obtain ⟨D_all, hwfΔ, _, hwfHooksAll, _, htop, hmain⟩ := checkDAG_sound h
   dsimp only [evalDAG]
   let Δ_all := (mods ++ [leaf]).foldl (fun acc m => acc ++ m.adts) []
   have hwfRt0 : WfDefsAt Δ_all [] [] := fun _ hd => by cases hd
   have hwt0 : WellTypedStore Δ_all [] [] [] := wellTypedStore_empty
-  have hdecls := evalTopDecls_sound hwfΔ fuel 1 hwfHooksAll htop rfl hwfRt0 hwt0
+  have hdecls := evalTopDecls_sound hwfΔ (trivialValidStepRefineInv Δ_all) fuel 1 hwfHooksAll htop rfl hwfRt0 hwt0
   cases hev : evalTopDecls fuel Δ_all [] [] 1
       ((mods ++ [leaf]).foldl (fun acc m => acc ++ m.decls) []) with
   | error r =>
@@ -1495,6 +1675,7 @@ theorem evalDAG_sound {fuel : Nat} {mods : List ModuleUnit} {leaf : ModuleUnit}
         hasType_storeExt (storeTyExt_empty ST') (hasType_sameDefTys hsame.symm htMain)
       have hwfHooksRt : WfHooksAt Δ_all D_rt :=
         wfHooksAt_of_prefixTys (tail := []) hwfHooksAll (by simp [hsame])
+      have _ : ValidStepRefineInv Δ_all D_rt := trivialValidStepRefineInv Δ_all D_rt
       exact evalSteps_sound remFuel alloc' hwfΔ hwfHooksRt hwfRt' hwt' htMainRt
 
 end StaticPyret
