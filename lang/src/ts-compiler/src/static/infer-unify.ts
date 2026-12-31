@@ -1193,7 +1193,7 @@ export function unify(st: InferContext, a: ITy, b: ITy, loc: Loc): void {
     if (da.noSurfaceMethLoc !== undefined && !noISurfaceMeth(db)) {
       throw new StaticTypeError('Bare method values cannot be widened to Any', loc);
     }
-    const boundDb = ityContainsRefine(db) ? stripEscapingLocalValIndices(db, da.level) : db;
+    const boundDb = ityContainsRefine(db) ? stripEscapingLocalValIndices(db, da.level, undefined, 'cov', undefined, loc) : db;
     const ubs = da.upperBounds.slice();
     const dFields = da.deferredDotFields;
     const dExts = da.deferredExtends;
@@ -1224,7 +1224,7 @@ export function unify(st: InferContext, a: ITy, b: ITy, loc: Loc): void {
     if (db.noSurfaceMethLoc !== undefined && !noISurfaceMeth(da)) {
       throw new StaticTypeError('Bare method values cannot be widened to Any', loc);
     }
-    const boundDa = ityContainsRefine(da) ? stripEscapingLocalValIndices(da, db.level) : da;
+    const boundDa = ityContainsRefine(da) ? stripEscapingLocalValIndices(da, db.level, undefined, 'cov', undefined, loc) : da;
     const ubs = db.upperBounds.slice();
     const dFields = db.deferredDotFields;
     const dExts = db.deferredExtends;

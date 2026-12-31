@@ -1,6 +1,7 @@
 import StaticPyret.Types
 import StaticPyret.PrimId
 import StaticPyret.Syntax
+import StaticPyret.DynSyntax
 
 namespace StaticPyret
 
@@ -855,11 +856,16 @@ partial def decodeExpr : SExp → Option Expr
   | .list [.atom "raise", e] => do
     let ev ← decodeExpr e
     pure (.raise ev)
-  | .list [.atom "refine-cast", t, .str lbl, valS, condS] => do
+  | .list [.atom "unverified-cast", t, .str lbl, valS, condS] => do
     let ty ← decodeTy t
     let valE ← decodeExpr valS
     let condE ← decodeExpr condS
-    pure (.refineCast ty lbl valE condE)
+    pure (.unverifiedCast ty lbl valE condE)
+  | .list [.atom "verified-cast", t, .str lbl, valS, condS] => do
+    let ty ← decodeTy t
+    let valE ← decodeExpr valS
+    let condE ← decodeExpr condS
+    pure (.verifiedCast ty lbl valE condE)
   | _ => none
 
 def decodeVariantDecl : SExp → Option VariantDecl
@@ -1044,7 +1050,41 @@ partial def encodeValueSummaryWithStore (σ : Store) (seen : List Nat) : Expr �
     "(vadt " ++ toString adtId ++ " " ++ toString varIdx ++ " (" ++ String.intercalate " " (es.map (encodeValueSummaryWithStore σ seen)) ++ "))"
   | _ => "(vother)"
 
-def encodeValueSummary (e : Expr) : String :=
-  encodeValueSummaryWithStore [] [] e
+partial def encodeDynValueSummaryWithStore (σ : DynStore) (seen : List Nat) : DynExpr → String
+  | .lit (.num nv) => "(vnum " ++ encodeNumVal nv ++ ")"
+  | .lit (.str s) => "(vstr " ++ escapeWirePString s ++ ")"
+  | .lit (.bool true) => "(vbool true)"
+  | .lit (.bool false) => "(vbool false)"
+  | .lit .nothing => "(vnothing)"
+  | .lam _ _ => "(vfun)"
+  | .recLam _ _ _ => "(vfun)"
+  | .methVal _ => "(vmeth)"
+  | .refVal _ => "(vref)"
+  | .arrVal loc =>
+    if seen.contains loc then "(vcycle)"
+    else
+      match σ[loc]? with
+      | some (.arrCell es) =>
+        let seen' := loc :: seen
+        "(varr (" ++ String.intercalate " " (es.map (encodeDynValueSummaryWithStore σ seen')) ++ "))"
+      | _ => "(vother)"
+  | .tuple _ es =>
+    "(vtuple (" ++ String.intercalate " " (es.map (encodeDynValueSummaryWithStore σ seen)) ++ "))"
+  | .record _ fs =>
+    let pairs := sortEncodedFields (fs.map (fun (k, v) => (k, "(" ++ escapeWirePString k ++ " " ++ encodeDynValueSummaryWithStore σ seen v ++ ")")))
+    "(vrec (" ++ String.intercalate " " (pairs.map Prod.snd) ++ "))"
+  | .rowLit _ fs =>
+    let enc := fs.map (fun (k, v) => "(" ++ escapeWirePString k ++ " " ++ encodeDynValueSummaryWithStore σ seen v ++ ")")
+    "(vrow (" ++ String.intercalate " " enc ++ "))"
+  | .tableLit _ cols rows =>
+    let encCols := cols.map escapeWirePString
+    let encRows := rows.map (fun r => "(" ++ String.intercalate " " (r.map (encodeDynValueSummaryWithStore σ seen)) ++ ")")
+    "(vtbl (" ++ String.intercalate " " encCols ++ ") (" ++ String.intercalate " " encRows ++ "))"
+  | .adtCtor adtId varIdx _ es =>
+    "(vadt " ++ toString adtId ++ " " ++ toString varIdx ++ " (" ++ String.intercalate " " (es.map (encodeDynValueSummaryWithStore σ seen)) ++ "))"
+  | _ => "(vother)"
+
+def encodeDynValueSummary (e : DynExpr) : String :=
+  encodeDynValueSummaryWithStore [] [] e
 
 end StaticPyret

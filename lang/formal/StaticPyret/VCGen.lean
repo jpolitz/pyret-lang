@@ -1,6 +1,7 @@
 import StaticPyret.Types
 import StaticPyret.PrimId
 import StaticPyret.Syntax
+import StaticPyret.DynSyntax
 import StaticPyret.Wire
 import StaticPyret.Checker
 import StaticPyret.ModuleCheck
@@ -288,8 +289,10 @@ def vcRenameExpr (Δ : Adts) (ρ : Nat → Nat) : Expr → Expr
   | .sub e ty => .sub (vcRenameExpr Δ ρ e) ty
   | .tryCatch b h => .tryCatch (vcRenameExpr Δ ρ b) (vcRenameExpr Δ ρ h)
   | .raise e => .raise (vcRenameExpr Δ ρ e)
-  | .refineCast ty lbl val cond => .refineCast ty lbl (vcRenameExpr Δ ρ val) (vcRenameExpr Δ (vcLiftRen 1 ρ) cond)
-  | .refineCheck ty lbl val cond => .refineCheck ty lbl (vcRenameExpr Δ ρ val) (vcRenameExpr Δ ρ cond)
+  | .unverifiedCast ty lbl val cond =>
+    .unverifiedCast ty lbl (vcRenameExpr Δ ρ val) (vcRenameExpr Δ (vcLiftRen 1 ρ) cond)
+  | .verifiedCast ty lbl val cond =>
+    .verifiedCast ty lbl (vcRenameExpr Δ ρ val) (vcRenameExpr Δ (vcLiftRen 1 ρ) cond)
 
 def vcRenameExprs (Δ : Adts) (ρ : Nat → Nat) : List Expr → List Expr
   | [] => []
@@ -323,7 +326,7 @@ end
 def vcShiftExpr (Δ : Adts) (delta : Nat) (e : Expr) : Expr :=
   if delta == 0 then e else vcRenameExpr Δ (fun i => i + delta) e
 
-private def vcLiftTyRenBinders (ρT : Nat → Nat) : List PolyBinder → (Nat → Nat)
+def vcLiftTyRenBinders (ρT : Nat → Nat) : List PolyBinder → (Nat → Nat)
   | [] => ρT
   | .ty :: bs => vcLiftTyRenBinders (liftTyRen 1 ρT) bs
   | .key _ :: bs => vcLiftTyRenBinders ρT bs
@@ -340,7 +343,7 @@ private def vcRenameTyFieldInsts (ρT : Nat → Nat) : List FieldPolyInst → Li
   | (k, pArgs, ps) :: rest =>
     (k, vcRenameTyPolyArgs ρT pArgs, renameTyList ρT ps) :: vcRenameTyFieldInsts ρT rest
 
-private def vcRenameTySig (ρT : Nat → Nat) : List RecSig → List RecSig
+def vcRenameTySig (ρT : Nat → Nat) : List RecSig → List RecSig
   | [] => []
   | (pbs, ps, rt) :: ss =>
     let ρT' := vcLiftTyRenBinders ρT pbs
@@ -424,10 +427,10 @@ def vcRenameTyExpr (ρT : Nat → Nat) : Expr → Expr
   | .sub e ty => .sub (vcRenameTyExpr ρT e) (renameTy ρT ty)
   | .tryCatch b h => .tryCatch (vcRenameTyExpr ρT b) (vcRenameTyExpr ρT h)
   | .raise e => .raise (vcRenameTyExpr ρT e)
-  | .refineCast ty lbl val cond =>
-    .refineCast (renameTy ρT ty) lbl (vcRenameTyExpr ρT val) (vcRenameTyExpr ρT cond)
-  | .refineCheck ty lbl val cond =>
-    .refineCheck (renameTy ρT ty) lbl (vcRenameTyExpr ρT val) (vcRenameTyExpr ρT cond)
+  | .unverifiedCast ty lbl val cond =>
+    .unverifiedCast (renameTy ρT ty) lbl (vcRenameTyExpr ρT val) (vcRenameTyExpr ρT cond)
+  | .verifiedCast ty lbl val cond =>
+    .verifiedCast (renameTy ρT ty) lbl (vcRenameTyExpr ρT val) (vcRenameTyExpr ρT cond)
 
 def vcRenameTyExprs (ρT : Nat → Nat) : List Expr → List Expr
   | [] => []
@@ -543,13 +546,13 @@ def valPredOfCoreTy (Δ : Adts) (R : Refines) : Ty → ValPredSpec
     | _, _ =>
       .adtOther adtId (.data adtId args) argPreds
   | .record fs =>
-    let allFields := valPredOfCoreTyFields Δ R fs
+    let directFields := valPredOfCoreTyDirectFields Δ R fs
+    let allSeeds := valPredOfCoreTyAllFieldSeeds Δ R fs
     if fs.isEmpty then .anyVal
-    else if fs.any (fun (_, t) => match t with | .meth _ _ => true | _ => false) then
-      let nonMeth := valPredOfCoreTyNonMethFields Δ R fs
-      if nonMeth.isEmpty then .anyVal else .recordSeedOnly nonMeth
-    else
-      .record allFields
+    else if directFields.length == fs.length then .record directFields
+    else if directFields.isEmpty then
+      if allSeeds.isEmpty then .anyVal else .recordSeedOnly allSeeds
+    else .record directFields
   | .openRec s => valPredOfCoreOpenRecSchema Δ R s
   | .refine rId args valArgs u =>
     let _ := valPredOfCoreTyVarArgs Δ R args
@@ -572,52 +575,45 @@ def valPredOfCoreRowTail (Δ : Adts) (R : Refines) : RowTail → Unit
 def valPredOfCoreOpenRecSchema (Δ : Adts) (R : Refines) : Schema → ValPredSpec
   | .mk es tl _ =>
     let _ := valPredOfCoreRowTail Δ R tl
-    let nonMeth := valPredOfCoreTyNonMethKeyFields Δ R es
-    let litFields := valPredOfCoreTyLitKeyFields Δ R es
+    let allSeeds := valPredOfCoreTyAllKeyFieldSeeds Δ R es
+    let directLitFields := valPredOfCoreTyDirectLitKeyFields Δ R es
     match tl with
     | .closed =>
       if es.isEmpty || es.any (fun (k, _) => match k with | .lit _ => false | .kvar _ => true) then
         .anyVal
-      else if es.any (fun (_, t) => match t with | .meth _ _ => true | _ => false) then
-        if nonMeth.isEmpty then .anyVal else .recordSeedOnly nonMeth
+      else if directLitFields.isEmpty then
+        if allSeeds.isEmpty then .anyVal else .recordSeedOnly allSeeds
       else
-        .record litFields
+        .record directLitFields
     | .slush _ | .rvar _ => .anyVal
 
 def valPredOfCoreTyVarArgs (Δ : Adts) (R : Refines) : List (Variance × Ty) → List ValPredSpec
   | [] => []
   | (_, t) :: rest => valPredOfCoreTy Δ R t :: valPredOfCoreTyVarArgs Δ R rest
 
-def valPredOfCoreTyFields (Δ : Adts) (R : Refines) : List (PString × Ty) → List (PString × ValPredSpec)
-  | [] => []
-  | (k, t) :: rest => (k, valPredOfCoreTy Δ R t) :: valPredOfCoreTyFields Δ R rest
-
-def valPredOfCoreTyNonMethFields (Δ : Adts) (R : Refines) : List (PString × Ty) → List ValPredSpec
-  | [] => []
-  | (_, t) :: rest =>
-    let p := valPredOfCoreTy Δ R t
-    let ps := valPredOfCoreTyNonMethFields Δ R rest
-    match t with
-    | .meth _ _ => ps
-    | _ => p :: ps
-
-def valPredOfCoreTyLitKeyFields (Δ : Adts) (R : Refines) : List (ColKey × Ty) → List (PString × ValPredSpec)
+def valPredOfCoreTyDirectFields (Δ : Adts) (R : Refines) : List (PString × Ty) → List (PString × ValPredSpec)
   | [] => []
   | (k, t) :: rest =>
     let p := valPredOfCoreTy Δ R t
-    let ps := valPredOfCoreTyLitKeyFields Δ R rest
+    let ps := valPredOfCoreTyDirectFields Δ R rest
+    if nonMethFieldTy t then (k, p) :: ps else ps
+
+def valPredOfCoreTyAllFieldSeeds (Δ : Adts) (R : Refines) : List (PString × Ty) → List ValPredSpec
+  | [] => []
+  | (_, t) :: rest => valPredOfCoreTy Δ R t :: valPredOfCoreTyAllFieldSeeds Δ R rest
+
+def valPredOfCoreTyDirectLitKeyFields (Δ : Adts) (R : Refines) : List (ColKey × Ty) → List (PString × ValPredSpec)
+  | [] => []
+  | (k, t) :: rest =>
+    let p := valPredOfCoreTy Δ R t
+    let ps := valPredOfCoreTyDirectLitKeyFields Δ R rest
     match k with
-    | .lit nm => (nm, p) :: ps
+    | .lit nm => if nonMethFieldTy t then (nm, p) :: ps else ps
     | .kvar _ => ps
 
-def valPredOfCoreTyNonMethKeyFields (Δ : Adts) (R : Refines) : List (ColKey × Ty) → List ValPredSpec
+def valPredOfCoreTyAllKeyFieldSeeds (Δ : Adts) (R : Refines) : List (ColKey × Ty) → List ValPredSpec
   | [] => []
-  | (_, t) :: rest =>
-    let p := valPredOfCoreTy Δ R t
-    let ps := valPredOfCoreTyNonMethKeyFields Δ R rest
-    match t with
-    | .meth _ _ => ps
-    | _ => p :: ps
+  | (_, t) :: rest => valPredOfCoreTy Δ R t :: valPredOfCoreTyAllKeyFieldSeeds Δ R rest
 end
 
 def isEffectfulPrim : Prim → Bool
@@ -628,96 +624,106 @@ def isEffectfulPrim : Prim → Bool
   | _ => false
 
 mutual
-def exprStoreFreeGiven (defPure : Nat → Bool) : Expr → Bool
+def dynExprStoreFreeGiven (defPure : Nat → Bool) : DynExpr → Bool
   | .bvar _ | .lit _ => true
   | .gvar idx => defPure idx
-  | .refVal _ | .allocRef _ _ | .allocUninit _ | .deref _ | .setRef _ _
-  | .arrVal _ | .rawArrayLit _ _ | .rawArrayOf _ _ _ | .rawArrayGet _ _ | .rawArraySet _ _ _ | .rawArrayLen _
+  | .refVal _ | .allocRef _ | .allocUninit | .deref _ | .setRef _ _
+  | .arrVal _ | .rawArrayLit _ | .rawArrayOf _ _ | .rawArrayGet _ _ | .rawArraySet _ _ _ | .rawArrayLen _
   | .eqStep _ _ _ _ | .tryCatch _ _ => false
-  | .primApp p args => !isEffectfulPrim p && exprListStoreFreeGiven defPure args
-  | .lam _ b | .methVal _ b | .tyLam b | .keyLam _ b | .rowLam _ b =>
-    exprStoreFreeGiven defPure b
-  | .tyApp x _ | .keyApp x _ | .rowApp x _ | .fold _ x | .unfold x
-  | .tupleGet x _ | .instFields x _ | .getField x _ | .getFieldDirect x _
-  | .rowColCount x | .tableEmpty1 x _ | .tableEmptyFromRow x | .tableLen x | .tableColCount x | .tableEmpty x
-  | .isAdt _ x | .isVariant _ _ x | .sub x _ | .raise x =>
-    exprStoreFreeGiven defPure x
-  | .recLam _ bodies _ _ => exprListStoreFreeGiven defPure bodies
+  | .primApp p args => !isEffectfulPrim p && dynExprListStoreFreeGiven defPure args
+  | .lam _ b | .methVal b => dynExprStoreFreeGiven defPure b
+  | .tupleGet x _ | .getField x _ | .getFieldDirect x _
+  | .rowColCount x | .tableEmpty1 x | .tableEmptyFromRow x | .tableLen x | .tableColCount x | .tableEmpty x
+  | .isAdt _ x | .isVariant _ _ x | .raise x =>
+    dynExprStoreFreeGiven defPure x
+  | .recLam _ bodies _ => dynExprListStoreFreeGiven defPure bodies
   | .letrec _ bodies body =>
-    exprListStoreFreeGiven defPure bodies && exprStoreFreeGiven defPure body
-  | .tuple _ es | .adtCtor _ _ _ _ es => exprListStoreFreeGiven defPure es
-  | .record _ fs | .rowLit _ fs => exprFieldsStoreFreeGiven defPure fs
+    dynExprListStoreFreeGiven defPure bodies && dynExprStoreFreeGiven defPure body
+  | .tuple _ es | .adtCtor _ _ _ es => dynExprListStoreFreeGiven defPure es
+  | .record _ fs | .rowLit _ fs => dynExprFieldsStoreFreeGiven defPure fs
   | .recExtend base updates =>
-    exprStoreFreeGiven defPure base && exprFieldsStoreFreeGiven defPure updates
+    dynExprStoreFreeGiven defPure base && dynExprFieldsStoreFreeGiven defPure updates
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
-  | .tableDrop a b | .asTag _ a b | .let_ _ a b | .seq a b | .refineCast _ _ a b | .refineCheck _ _ a b =>
-    exprStoreFreeGiven defPure a && exprStoreFreeGiven defPure b
+  | .tableDrop a b | .asTag _ a b | .let_ a b | .seq a b | .refineCast _ a b | .refineCheck _ a b =>
+    dynExprStoreFreeGiven defPure a && dynExprStoreFreeGiven defPure b
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c | .if_ a b c =>
-    exprStoreFreeGiven defPure a && exprStoreFreeGiven defPure b && exprStoreFreeGiven defPure c
+    dynExprStoreFreeGiven defPure a && dynExprStoreFreeGiven defPure b && dynExprStoreFreeGiven defPure c
   | .tableRow tbl args | .tableSelect tbl args | .app tbl args =>
-    exprStoreFreeGiven defPure tbl && exprListStoreFreeGiven defPure args
-  | .tableLit _ _ _ rows => exprRowsStoreFreeGiven defPure rows
-  | .cases_ _ _ _ scrut branches elseBr =>
-    exprStoreFreeGiven defPure scrut &&
-    exprBranchesStoreFreeGiven defPure branches &&
-    exprOptStoreFreeGiven defPure elseBr
+    dynExprStoreFreeGiven defPure tbl && dynExprListStoreFreeGiven defPure args
+  | .tableLit _ _ rows => dynExprRowsStoreFreeGiven defPure rows
+  | .cases_ _ scrut branches elseBr =>
+    dynExprStoreFreeGiven defPure scrut &&
+    dynExprBranchesStoreFreeGiven defPure branches &&
+    dynExprOptStoreFreeGiven defPure elseBr
 
-def exprListStoreFreeGiven (defPure : Nat → Bool) : List Expr → Bool
+def dynExprListStoreFreeGiven (defPure : Nat → Bool) : List DynExpr → Bool
   | [] => true
-  | x :: xs => exprStoreFreeGiven defPure x && exprListStoreFreeGiven defPure xs
+  | x :: xs => dynExprStoreFreeGiven defPure x && dynExprListStoreFreeGiven defPure xs
 
-def exprFieldsStoreFreeGiven (defPure : Nat → Bool) : List (PString × Expr) → Bool
+def dynExprFieldsStoreFreeGiven (defPure : Nat → Bool) : List (PString × DynExpr) → Bool
   | [] => true
-  | (_, x) :: xs => exprStoreFreeGiven defPure x && exprFieldsStoreFreeGiven defPure xs
+  | (_, x) :: xs => dynExprStoreFreeGiven defPure x && dynExprFieldsStoreFreeGiven defPure xs
 
-def exprRowsStoreFreeGiven (defPure : Nat → Bool) : List (List Expr) → Bool
+def dynExprRowsStoreFreeGiven (defPure : Nat → Bool) : List (List DynExpr) → Bool
   | [] => true
-  | r :: rs => exprListStoreFreeGiven defPure r && exprRowsStoreFreeGiven defPure rs
+  | r :: rs => dynExprListStoreFreeGiven defPure r && dynExprRowsStoreFreeGiven defPure rs
 
-def exprBranchesStoreFreeGiven (defPure : Nat → Bool) : List (Nat × Expr) → Bool
+def dynExprBranchesStoreFreeGiven (defPure : Nat → Bool) : List (Nat × DynExpr) → Bool
   | [] => true
-  | (_, b) :: bs => exprStoreFreeGiven defPure b && exprBranchesStoreFreeGiven defPure bs
+  | (_, b) :: bs => dynExprStoreFreeGiven defPure b && dynExprBranchesStoreFreeGiven defPure bs
 
-def exprOptStoreFreeGiven (defPure : Nat → Bool) : Option Expr → Bool
+def dynExprOptStoreFreeGiven (defPure : Nat → Bool) : Option DynExpr → Bool
   | none => true
-  | some e => exprStoreFreeGiven defPure e
+  | some e => dynExprStoreFreeGiven defPure e
 end
 
-def isValidStoreFreeMask (allDefs : List DefEntry) (mask : Array Bool) : Bool :=
+def exprStoreFreeGiven (defPure : Nat → Bool) (e : Expr) : Bool :=
+  dynExprStoreFreeGiven defPure (eraseExpr e)
+
+def isValidDynStoreFreeMask (allDefs : DynDefs) (mask : Array Bool) : Bool :=
   mask.size == allDefs.length &&
   (List.range allDefs.length).all (fun i =>
     !(mask.getD i false) ||
     match allDefs[i]? with
-    | some d => exprStoreFreeGiven (fun j => mask.getD j false) d.body
+    | some body => dynExprStoreFreeGiven (fun j => mask.getD j false) body
     | none => false)
 
-private def stepStoreFreeMask (allDefs : Array DefEntry) (mask : Array Bool) : Bool × Array Bool := Id.run do
+private def stepDynStoreFreeMask (allDefs : Array DynExpr) (mask : Array Bool) : Bool × Array Bool := Id.run do
   let mut changed := false
   let mut next := mask
   for i in [0:allDefs.size] do
     if next.getD i false then
       if h : i < allDefs.size then
-        if !exprStoreFreeGiven (fun j => mask.getD j false) allDefs[i].body then
+        if !dynExprStoreFreeGiven (fun j => mask.getD j false) allDefs[i] then
           next := next.set! i false
           changed := true
   return (changed, next)
 
-private def computeStoreFreeMaskLoop (allDefs : Array DefEntry) : Nat → Array Bool → Array Bool
+private def computeDynStoreFreeMaskLoop (allDefs : Array DynExpr) : Nat → Array Bool → Array Bool
   | 0, mask => mask
   | fuel + 1, mask =>
-    let (changed, next) := stepStoreFreeMask allDefs mask
-    if !changed then next else computeStoreFreeMaskLoop allDefs fuel next
+    let (changed, next) := stepDynStoreFreeMask allDefs mask
+    if !changed then next else computeDynStoreFreeMaskLoop allDefs fuel next
 
-def computeStoreFreeMask (allDefs : Array DefEntry) : Array Bool :=
-  computeStoreFreeMaskLoop allDefs allDefs.size ((List.replicate allDefs.size true).toArray)
+def computeDynStoreFreeMask (allDefs : Array DynExpr) : Array Bool :=
+  computeDynStoreFreeMaskLoop allDefs allDefs.size ((List.replicate allDefs.size true).toArray)
 
-def storeFreeDefPred (allDefs : List DefEntry) : Nat → Bool :=
-  let mask := computeStoreFreeMask allDefs.toArray
-  if isValidStoreFreeMask allDefs mask then
+def dynStoreFreeDefPred (allDefs : DynDefs) : Nat → Bool :=
+  let mask := computeDynStoreFreeMask allDefs.toArray
+  if isValidDynStoreFreeMask allDefs mask then
     fun j => mask.getD j false
   else
     fun _ => false
+
+def isValidStoreFreeMask (allDefs : List DefEntry) (mask : Array Bool) : Bool :=
+  isValidDynStoreFreeMask (eraseDefs allDefs) mask
+
+def computeStoreFreeMask (allDefs : Array DefEntry) : Array Bool :=
+  computeDynStoreFreeMask (eraseDefs allDefs.toList).toArray
+
+def storeFreeDefPred (allDefs : List DefEntry) : Nat → Bool :=
+  dynStoreFreeDefPred (eraseDefs allDefs)
 
 def enumList {α : Type} (xs : List α) : List (Nat × α) :=
   (List.range xs.length).zip xs
@@ -803,8 +809,8 @@ def transformExprAtPathsFuel
         | .if_ a b c => .if_ (goChild 0 a) (goChild 1 b) (goChild 2 c)
         | .seq a b => .seq (goChild 0 a) (goChild 1 b)
         | .tryCatch a b => .tryCatch (goChild 0 a) (goChild 1 b)
-        | .refineCast t lbl a b => .refineCast t lbl (goChild 0 a) (goChild 1 b)
-        | .refineCheck t lbl a b => .refineCheck t lbl (goChild 0 a) (goChild 1 b)
+        | .unverifiedCast t lbl a b => .unverifiedCast t lbl (goChild 0 a) (goChild 1 b)
+        | .verifiedCast t lbl a b => .verifiedCast t lbl (goChild 0 a) (goChild 1 b)
         | .recLam s bs idx pas =>
           .recLam s ((enumList bs).map (fun (i, b) => goChild i b)) idx pas
         | .letrec s bs b =>
@@ -874,14 +880,16 @@ def transformModuleAtPaths
         else some (transformExprAtPaths onMatch mPaths me, mt)
     { m with decls := decls', main := main' }
 
-def elideApprovedCastsInModule (approvedPaths : List AstPath) (m : ModuleUnit) : ModuleUnit :=
+def upgradeApprovedCastsInModule (approvedPaths : List AstPath) (m : ModuleUnit) : ModuleUnit :=
   transformModuleAtPaths
     (fun e goChild =>
       match e with
-      | .refineCast _ _ val _ => goChild 0 val
+      | .unverifiedCast ty lbl val cond => .verifiedCast ty lbl (goChild 0 val) cond
       | _ => e)
     approvedPaths
     m
+
+abbrev elideApprovedCastsInModule := upgradeApprovedCastsInModule
 
 mutual
 def coneTyAdtsIn (numAdts : Nat) (keepAdt : Nat → Bool) : Ty → Bool
@@ -1020,7 +1028,7 @@ def coneExprRefsIn (numAdts numDefs : Nat) (keepAdt keepDef : Nat → Bool) : Ex
     (decide (rId ≥ numAdts) || keepAdt rId) &&
     (decide (mId ≥ numAdts) || keepAdt mId) &&
     coneExprListRefsIn numAdts numDefs keepAdt keepDef args
-  | .let_ t a b | .refineCast t _ a b | .refineCheck t _ a b =>
+  | .let_ t a b | .unverifiedCast t _ a b | .verifiedCast t _ a b =>
     coneTyAdtsIn numAdts keepAdt t &&
     coneExprRefsIn numAdts numDefs keepAdt keepDef a &&
     coneExprRefsIn numAdts numDefs keepAdt keepDef b
@@ -1298,7 +1306,7 @@ private def scanConeExpr
     let (sa2, aq2) := markConeAdt rId sa1 aq1
     let (sa3, aq3) := markConeAdt mId sa2 aq2
     scanConeExprList args sa3 aq3 sd dq
-  | .let_ t a b | .refineCast t _ a b | .refineCheck t _ a b =>
+  | .let_ t a b | .unverifiedCast t _ a b | .verifiedCast t _ a b =>
     let (sa1, aq1) := scanConeTy t sa aq
     let (sa2, aq2, sd2, dq2) := scanConeExpr a sa1 aq1 sd dq
     scanConeExpr b sa2 aq2 sd2 dq2
@@ -1455,43 +1463,41 @@ private def primToLean (p : Prim) : String := Id.run do
   return out
 
 mutual
-def hasInnerValBinder : Expr → Bool
-  | .lam _ _ | .recLam _ _ _ _ | .letrec _ _ _ | .methVal _ _ | .cases_ _ _ _ _ _ _ | .let_ _ _ _
-  | .refineCast _ _ _ _ | .tyLam _ | .keyLam _ _ | .rowLam _ _ => true
-  | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => false
-  | .fold _ x | .unfold x
-  | .getField x _ | .getFieldDirect x _ | .instFields x _
-  | .tyApp x _ | .keyApp x _ | .rowApp x _ | .isAdt _ x | .isVariant _ _ x
-  | .sub x _ | .raise x | .rowColCount x | .tableEmpty1 x _ | .tableEmptyFromRow x
+def hasInnerDynValBinder : DynExpr → Bool
+  | .lam _ _ | .recLam _ _ _ | .letrec _ _ _ | .methVal _ | .cases_ _ _ _ _ | .let_ _ _
+  | .refineCast _ _ _ => true
+  | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit => false
+  | .getField x _ | .getFieldDirect x _ | .isAdt _ x | .isVariant _ _ x
+  | .raise x | .rowColCount x | .tableEmpty1 x | .tableEmptyFromRow x
   | .tableLen x | .tableColCount x | .tableEmpty x | .deref x | .rawArrayLen x
-  | .tupleGet x _ | .allocRef _ x => hasInnerValBinder x
-  | .tuple _ es | .rawArrayLit _ es | .adtCtor _ _ _ _ es | .primApp _ es | .eqStep _ _ _ es =>
-    hasInnerValBinderList es
-  | .record _ fs | .rowLit _ fs => hasInnerValBinderFields fs
-  | .recExtend base updates => hasInnerValBinder base || hasInnerValBinderFields updates
+  | .tupleGet x _ | .allocRef x => hasInnerDynValBinder x
+  | .tuple _ es | .rawArrayLit es | .adtCtor _ _ _ es | .primApp _ es | .eqStep _ _ _ es =>
+    hasInnerDynValBinderList es
+  | .record _ fs | .rowLit _ fs => hasInnerDynValBinderFields fs
+  | .recExtend base updates => hasInnerDynValBinder base || hasInnerDynValBinderFields updates
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
-  | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b =>
-    hasInnerValBinder a || hasInnerValBinder b
+  | .tableDrop a b | .setRef a b | .rawArrayOf a b | .rawArrayGet a b
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ a b =>
+    hasInnerDynValBinder a || hasInnerDynValBinder b
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c
   | .rawArraySet a b c | .if_ a b c =>
-    hasInnerValBinder a || hasInnerValBinder b || hasInnerValBinder c
+    hasInnerDynValBinder a || hasInnerDynValBinder b || hasInnerDynValBinder c
   | .tableRow tbl args | .tableSelect tbl args | .app tbl args =>
-    hasInnerValBinder tbl || hasInnerValBinderList args
-  | .tableLit _ _ _ rows => hasInnerValBinderRows rows
+    hasInnerDynValBinder tbl || hasInnerDynValBinderList args
+  | .tableLit _ _ rows => hasInnerDynValBinderRows rows
 
-def hasInnerValBinderList : List Expr → Bool
+def hasInnerDynValBinderList : List DynExpr → Bool
   | [] => false
-  | x :: xs => hasInnerValBinder x || hasInnerValBinderList xs
+  | x :: xs => hasInnerDynValBinder x || hasInnerDynValBinderList xs
 
-def hasInnerValBinderFields : List (PString × Expr) → Bool
+def hasInnerDynValBinderFields : List (PString × DynExpr) → Bool
   | [] => false
-  | (_, x) :: xs => hasInnerValBinder x || hasInnerValBinderFields xs
+  | (_, x) :: xs => hasInnerDynValBinder x || hasInnerDynValBinderFields xs
 
-def hasInnerValBinderRows : List (List Expr) → Bool
+def hasInnerDynValBinderRows : List (List DynExpr) → Bool
   | [] => false
-  | r :: rs => hasInnerValBinderList r || hasInnerValBinderRows rs
+  | r :: rs => hasInnerDynValBinderList r || hasInnerDynValBinderRows rs
 end
 
 def coneRemapAdt (cone : ReachableCone) (id : Nat) : Nat :=
@@ -1568,27 +1574,6 @@ def remapConeTyVars (cone : ReachableCone) : List (Variance × Ty) → List (Var
   | (v, t) :: rest => (v, remapConeTy cone t) :: remapConeTyVars cone rest
 end
 
-def remapConePolyArg (cone : ReachableCone) : PolyArg → PolyArg
-  | .ty t => .ty (remapConeTy cone t)
-  | .key k => .key k
-  | .row s => .row (remapConeSchema cone s)
-
-def remapConePolyArgs (cone : ReachableCone) : List PolyArg → List PolyArg
-  | [] => []
-  | a :: rest => remapConePolyArg cone a :: remapConePolyArgs cone rest
-
-def remapConeFieldInsts (cone : ReachableCone) : List FieldPolyInst → List FieldPolyInst
-  | [] => []
-  | (k, pas, ps) :: rest =>
-    (k, remapConePolyArgs cone pas, remapConeTyList cone ps) :: remapConeFieldInsts cone rest
-
-def remapConeRecSig (cone : ReachableCone) : RecSig → RecSig
-  | (pbs, ps, rt) => (pbs, remapConeTyList cone ps, remapConeTy cone rt)
-
-def remapConeRecSigs (cone : ReachableCone) : List RecSig → List RecSig
-  | [] => []
-  | s :: rest => remapConeRecSig cone s :: remapConeRecSigs cone rest
-
 def remapConeGroundTag (cone : ReachableCone) : GroundTag → GroundTag
   | .num => .num
   | .str => .str
@@ -1597,116 +1582,104 @@ def remapConeGroundTag (cone : ReachableCone) : GroundTag → GroundTag
   | .adt0 adtId => .adt0 (coneRemapAdt cone adtId)
 
 mutual
-def remapConeExpr (cone : ReachableCone) : Expr → Expr
+def remapConeDynExpr (cone : ReachableCone) : DynExpr → DynExpr
   | .bvar i => .bvar i
   | .gvar i => .gvar (coneRemapDef cone i)
   | .lit l => .lit l
-  | .lam ps body => .lam (remapConeTyList cone ps) (remapConeExpr cone body)
-  | .recLam sigs bodies idx pArgs =>
-    .recLam (remapConeRecSigs cone sigs) (remapConeExprList cone bodies) idx (remapConePolyArgs cone pArgs)
-  | .letrec sigs bodies body =>
-    .letrec (remapConeRecSigs cone sigs) (remapConeExprList cone bodies) (remapConeExpr cone body)
-  | .methVal selfTy fnBody => .methVal (remapConeTy cone selfTy) (remapConeExpr cone fnBody)
-  | .tyLam body => .tyLam (remapConeExpr cone body)
-  | .tyApp x t => .tyApp (remapConeExpr cone x) (remapConeTy cone t)
-  | .keyLam av body => .keyLam av (remapConeExpr cone body)
-  | .keyApp x k => .keyApp (remapConeExpr cone x) k
-  | .rowLam av body => .rowLam av (remapConeExpr cone body)
-  | .rowApp x s => .rowApp (remapConeExpr cone x) (remapConeSchema cone s)
-  | .fold t x => .fold (remapConeTy cone t) (remapConeExpr cone x)
-  | .unfold x => .unfold (remapConeExpr cone x)
-  | .tuple al es => .tuple al (remapConeExprList cone es)
-  | .tupleGet x idx => .tupleGet (remapConeExpr cone x) idx
-  | .record al fs => .record al (remapConeExprFields cone fs)
-  | .recExtend base updates => .recExtend (remapConeExpr cone base) (remapConeExprFields cone updates)
-  | .instFields x insts => .instFields (remapConeExpr cone x) (remapConeFieldInsts cone insts)
-  | .getField x k => .getField (remapConeExpr cone x) k
-  | .getFieldDirect x k => .getFieldDirect (remapConeExpr cone x) k
-  | .rowLit al fs => .rowLit al (remapConeExprFields cone fs)
-  | .rowLit1 a b => .rowLit1 (remapConeExpr cone a) (remapConeExpr cone b)
-  | .rowGet a b => .rowGet (remapConeExpr cone a) (remapConeExpr cone b)
-  | .rowHas a b => .rowHas (remapConeExpr cone a) (remapConeExpr cone b)
-  | .rowColCount a => .rowColCount (remapConeExpr cone a)
-  | .rowColNameN a b => .rowColNameN (remapConeExpr cone a) (remapConeExpr cone b)
-  | .tableLit al cs ts rows =>
-    .tableLit al cs (remapConeTyList cone ts) (remapConeExprRows cone rows)
-  | .tableEmpty1 c vt => .tableEmpty1 (remapConeExpr cone c) (remapConeTy cone vt)
-  | .tableEmptyFromRow r => .tableEmptyFromRow (remapConeExpr cone r)
-  | .tableLen t => .tableLen (remapConeExpr cone t)
-  | .tableColCount t => .tableColCount (remapConeExpr cone t)
-  | .tableColNameN t i => .tableColNameN (remapConeExpr cone t) (remapConeExpr cone i)
-  | .tableRowN t i => .tableRowN (remapConeExpr cone t) (remapConeExpr cone i)
-  | .tableCell t i c => .tableCell (remapConeExpr cone t) (remapConeExpr cone i) (remapConeExpr cone c)
+  | .lam arity body => .lam arity (remapConeDynExpr cone body)
+  | .recLam arities bodies idx => .recLam arities (remapConeDynExprList cone bodies) idx
+  | .letrec arities bodies body =>
+    .letrec arities (remapConeDynExprList cone bodies) (remapConeDynExpr cone body)
+  | .methVal fnBody => .methVal (remapConeDynExpr cone fnBody)
+  | .tuple al es => .tuple al (remapConeDynExprList cone es)
+  | .tupleGet x idx => .tupleGet (remapConeDynExpr cone x) idx
+  | .record al fs => .record al (remapConeDynExprFields cone fs)
+  | .recExtend base updates => .recExtend (remapConeDynExpr cone base) (remapConeDynExprFields cone updates)
+  | .getField x k => .getField (remapConeDynExpr cone x) k
+  | .getFieldDirect x k => .getFieldDirect (remapConeDynExpr cone x) k
+  | .rowLit al fs => .rowLit al (remapConeDynExprFields cone fs)
+  | .rowLit1 a b => .rowLit1 (remapConeDynExpr cone a) (remapConeDynExpr cone b)
+  | .rowGet a b => .rowGet (remapConeDynExpr cone a) (remapConeDynExpr cone b)
+  | .rowHas a b => .rowHas (remapConeDynExpr cone a) (remapConeDynExpr cone b)
+  | .rowColCount a => .rowColCount (remapConeDynExpr cone a)
+  | .rowColNameN a b => .rowColNameN (remapConeDynExpr cone a) (remapConeDynExpr cone b)
+  | .tableLit al cs rows => .tableLit al cs (remapConeDynExprRows cone rows)
+  | .tableEmpty1 c => .tableEmpty1 (remapConeDynExpr cone c)
+  | .tableEmptyFromRow r => .tableEmptyFromRow (remapConeDynExpr cone r)
+  | .tableLen t => .tableLen (remapConeDynExpr cone t)
+  | .tableColCount t => .tableColCount (remapConeDynExpr cone t)
+  | .tableColNameN t i => .tableColNameN (remapConeDynExpr cone t) (remapConeDynExpr cone i)
+  | .tableRowN t i => .tableRowN (remapConeDynExpr cone t) (remapConeDynExpr cone i)
+  | .tableCell t i c =>
+    .tableCell (remapConeDynExpr cone t) (remapConeDynExpr cone i) (remapConeDynExpr cone c)
   | .tableCellIndex t i j =>
-    .tableCellIndex (remapConeExpr cone t) (remapConeExpr cone i) (remapConeExpr cone j)
-  | .tableRow t as_ => .tableRow (remapConeExpr cone t) (remapConeExprList cone as_)
-  | .tableEmpty t => .tableEmpty (remapConeExpr cone t)
-  | .tableAddRow t r => .tableAddRow (remapConeExpr cone t) (remapConeExpr cone r)
-  | .tableStack t1 t2 => .tableStack (remapConeExpr cone t1) (remapConeExpr cone t2)
-  | .tableHConcat t1 t2 => .tableHConcat (remapConeExpr cone t1) (remapConeExpr cone t2)
+    .tableCellIndex (remapConeDynExpr cone t) (remapConeDynExpr cone i) (remapConeDynExpr cone j)
+  | .tableRow t as_ => .tableRow (remapConeDynExpr cone t) (remapConeDynExprList cone as_)
+  | .tableEmpty t => .tableEmpty (remapConeDynExpr cone t)
+  | .tableAddRow t r => .tableAddRow (remapConeDynExpr cone t) (remapConeDynExpr cone r)
+  | .tableStack t1 t2 => .tableStack (remapConeDynExpr cone t1) (remapConeDynExpr cone t2)
+  | .tableHConcat t1 t2 => .tableHConcat (remapConeDynExpr cone t1) (remapConeDynExpr cone t2)
   | .tableReplaceCol t c vt =>
-    .tableReplaceCol (remapConeExpr cone t) (remapConeExpr cone c) (remapConeExpr cone vt)
-  | .tableDrop t c => .tableDrop (remapConeExpr cone t) (remapConeExpr cone c)
+    .tableReplaceCol (remapConeDynExpr cone t) (remapConeDynExpr cone c) (remapConeDynExpr cone vt)
+  | .tableDrop t c => .tableDrop (remapConeDynExpr cone t) (remapConeDynExpr cone c)
   | .tableRename t o n =>
-    .tableRename (remapConeExpr cone t) (remapConeExpr cone o) (remapConeExpr cone n)
-  | .tableSelect t cs => .tableSelect (remapConeExpr cone t) (remapConeExprList cone cs)
+    .tableRename (remapConeDynExpr cone t) (remapConeDynExpr cone o) (remapConeDynExpr cone n)
+  | .tableSelect t cs => .tableSelect (remapConeDynExpr cone t) (remapConeDynExprList cone cs)
   | .refVal loc => .refVal loc
-  | .allocRef t x => .allocRef (remapConeTy cone t) (remapConeExpr cone x)
-  | .allocUninit t => .allocUninit (remapConeTy cone t)
-  | .deref x => .deref (remapConeExpr cone x)
-  | .setRef r v => .setRef (remapConeExpr cone r) (remapConeExpr cone v)
+  | .allocRef x => .allocRef (remapConeDynExpr cone x)
+  | .allocUninit => .allocUninit
+  | .deref x => .deref (remapConeDynExpr cone x)
+  | .setRef r v => .setRef (remapConeDynExpr cone r) (remapConeDynExpr cone v)
   | .arrVal loc => .arrVal loc
-  | .rawArrayLit t es => .rawArrayLit (remapConeTy cone t) (remapConeExprList cone es)
-  | .rawArrayOf t i c =>
-    .rawArrayOf (remapConeTy cone t) (remapConeExpr cone i) (remapConeExpr cone c)
-  | .rawArrayGet a i => .rawArrayGet (remapConeExpr cone a) (remapConeExpr cone i)
+  | .rawArrayLit es => .rawArrayLit (remapConeDynExprList cone es)
+  | .rawArrayOf i c => .rawArrayOf (remapConeDynExpr cone i) (remapConeDynExpr cone c)
+  | .rawArrayGet a i => .rawArrayGet (remapConeDynExpr cone a) (remapConeDynExpr cone i)
   | .rawArraySet a i v =>
-    .rawArraySet (remapConeExpr cone a) (remapConeExpr cone i) (remapConeExpr cone v)
-  | .rawArrayLen a => .rawArrayLen (remapConeExpr cone a)
-  | .adtCtor adtId varIdx ts al args =>
-    .adtCtor (coneRemapAdt cone adtId) varIdx (remapConeTyList cone ts) al (remapConeExprList cone args)
-  | .cases_ adtId ts rt scrut brs elseBr =>
-    .cases_ (coneRemapAdt cone adtId) (remapConeTyList cone ts) (remapConeTy cone rt)
-      (remapConeExpr cone scrut) (remapConeExprBranches cone brs) (remapConeExprOpt cone elseBr)
-  | .isAdt adtId x => .isAdt (coneRemapAdt cone adtId) (remapConeExpr cone x)
-  | .isVariant adtId varIdx x => .isVariant (coneRemapAdt cone adtId) varIdx (remapConeExpr cone x)
-  | .asTag tag s eb => .asTag (remapConeGroundTag cone tag) (remapConeExpr cone s) (remapConeExpr cone eb)
-  | .app fn args => .app (remapConeExpr cone fn) (remapConeExprList cone args)
-  | .primApp p args => .primApp p (remapConeExprList cone args)
+    .rawArraySet (remapConeDynExpr cone a) (remapConeDynExpr cone i) (remapConeDynExpr cone v)
+  | .rawArrayLen a => .rawArrayLen (remapConeDynExpr cone a)
+  | .adtCtor adtId varIdx al args =>
+    .adtCtor (coneRemapAdt cone adtId) varIdx al (remapConeDynExprList cone args)
+  | .cases_ adtId scrut brs elseBr =>
+    .cases_ (coneRemapAdt cone adtId) (remapConeDynExpr cone scrut)
+      (remapConeDynExprBranches cone brs) (remapConeDynExprOpt cone elseBr)
+  | .isAdt adtId x => .isAdt (coneRemapAdt cone adtId) (remapConeDynExpr cone x)
+  | .isVariant adtId varIdx x => .isVariant (coneRemapAdt cone adtId) varIdx (remapConeDynExpr cone x)
+  | .asTag tag s eb => .asTag (remapConeGroundTag cone tag) (remapConeDynExpr cone s) (remapConeDynExpr cone eb)
+  | .app fn args => .app (remapConeDynExpr cone fn) (remapConeDynExprList cone args)
+  | .primApp p args => .primApp p (remapConeDynExprList cone args)
   | .eqStep s r m args =>
-    .eqStep (coneRemapAdt cone s) (coneRemapAdt cone r) (coneRemapAdt cone m) (remapConeExprList cone args)
-  | .let_ t val body =>
-    .let_ (remapConeTy cone t) (remapConeExpr cone val) (remapConeExpr cone body)
-  | .if_ c t eb => .if_ (remapConeExpr cone c) (remapConeExpr cone t) (remapConeExpr cone eb)
-  | .seq a b => .seq (remapConeExpr cone a) (remapConeExpr cone b)
-  | .sub x t => .sub (remapConeExpr cone x) (remapConeTy cone t)
-  | .tryCatch b h => .tryCatch (remapConeExpr cone b) (remapConeExpr cone h)
-  | .raise x => .raise (remapConeExpr cone x)
-  | .refineCast t lbl val cond =>
-    .refineCast (remapConeTy cone t) lbl (remapConeExpr cone val) (remapConeExpr cone cond)
-  | .refineCheck t lbl val cond =>
-    .refineCheck (remapConeTy cone t) lbl (remapConeExpr cone val) (remapConeExpr cone cond)
+    .eqStep (coneRemapAdt cone s) (coneRemapAdt cone r) (coneRemapAdt cone m) (remapConeDynExprList cone args)
+  | .let_ val body => .let_ (remapConeDynExpr cone val) (remapConeDynExpr cone body)
+  | .if_ c t eb => .if_ (remapConeDynExpr cone c) (remapConeDynExpr cone t) (remapConeDynExpr cone eb)
+  | .seq a b => .seq (remapConeDynExpr cone a) (remapConeDynExpr cone b)
+  | .tryCatch b h => .tryCatch (remapConeDynExpr cone b) (remapConeDynExpr cone h)
+  | .raise x => .raise (remapConeDynExpr cone x)
+  | .refineCast lbl val cond => .refineCast lbl (remapConeDynExpr cone val) (remapConeDynExpr cone cond)
+  | .refineCheck lbl val cond => .refineCheck lbl (remapConeDynExpr cone val) (remapConeDynExpr cone cond)
 
-def remapConeExprList (cone : ReachableCone) : List Expr → List Expr
+def remapConeDynExprList (cone : ReachableCone) : List DynExpr → List DynExpr
   | [] => []
-  | x :: xs => remapConeExpr cone x :: remapConeExprList cone xs
+  | x :: xs => remapConeDynExpr cone x :: remapConeDynExprList cone xs
 
-def remapConeExprFields (cone : ReachableCone) : List (PString × Expr) → List (PString × Expr)
+def remapConeDynExprFields (cone : ReachableCone) : List (PString × DynExpr) → List (PString × DynExpr)
   | [] => []
-  | (k, x) :: xs => (k, remapConeExpr cone x) :: remapConeExprFields cone xs
+  | (k, x) :: xs => (k, remapConeDynExpr cone x) :: remapConeDynExprFields cone xs
 
-def remapConeExprRows (cone : ReachableCone) : List (List Expr) → List (List Expr)
+def remapConeDynExprRows (cone : ReachableCone) : List (List DynExpr) → List (List DynExpr)
   | [] => []
-  | r :: rs => remapConeExprList cone r :: remapConeExprRows cone rs
+  | r :: rs => remapConeDynExprList cone r :: remapConeDynExprRows cone rs
 
-def remapConeExprBranches (cone : ReachableCone) : List (Nat × Expr) → List (Nat × Expr)
+def remapConeDynExprBranches (cone : ReachableCone) : List (Nat × DynExpr) → List (Nat × DynExpr)
   | [] => []
-  | (vi, b) :: bs => (vi, remapConeExpr cone b) :: remapConeExprBranches cone bs
+  | (vi, b) :: bs => (vi, remapConeDynExpr cone b) :: remapConeDynExprBranches cone bs
 
-def remapConeExprOpt (cone : ReachableCone) : Option Expr → Option Expr
+def remapConeDynExprOpt (cone : ReachableCone) : Option DynExpr → Option DynExpr
   | none => none
-  | some e => some (remapConeExpr cone e)
+  | some e => some (remapConeDynExpr cone e)
 end
+
+def coneDynExpr (cone : ReachableCone) (e : Expr) : DynExpr :=
+  remapConeDynExpr cone (eraseExpr e)
 
 def remapConeVariantDecl (cone : ReachableCone) (v : VariantDecl) : VariantDecl :=
   { v with fields := remapConeTyFields cone v.fields }
@@ -1721,15 +1694,11 @@ def remapConeAdtDecl (cone : ReachableCone) (a : AdtDecl) : AdtDecl :=
     variants := a.variants.map (remapConeVariantDecl cone)
     equalsHook := a.equalsHook.map (remapConeEqualsHook cone) }
 
-def remapConeDefEntry (cone : ReachableCone) (d : DefEntry) : DefEntry :=
-  { ty := remapConeTy cone d.ty
-    body := remapConeExpr cone d.body }
-
 def coneVcAdts (cone : ReachableCone) : Adts :=
   cone.adtList.map (remapConeAdtDecl cone)
 
-def coneVcDefs (cone : ReachableCone) : Defs :=
-  cone.defList.map (remapConeDefEntry cone)
+def coneVcDynDefs (cone : ReachableCone) : DynDefs :=
+  cone.defList.map (fun d => coneDynExpr cone d.body)
 
 private def printConeColKey : ColKey → String
   | .lit s => "(ColKey.lit " ++ leanPStr s ++ ")"
@@ -1853,314 +1822,205 @@ private def printConeLit : Lit → String
   | .bool b => "(Lit.bool " ++ (if b then "true" else "false") ++ ")"
   | .nothing => "Lit.nothing"
 
-private def printConeGroundTag (cone : ReachableCone) : GroundTag → String
+private def printGroundTag : GroundTag → String
   | .num => "GroundTag.num"
   | .str => "GroundTag.str"
   | .bool => "GroundTag.bool"
   | .nothing => "GroundTag.nothing"
-  | .adt0 adtId => "(GroundTag.adt0 " ++ toString (coneRemapAdt cone adtId) ++ ")"
-
-private def printConeRecSig (cone : ReachableCone) (tyParamNames : Array String) (s : RecSig) (tyDepth : Nat) : String :=
-  let (pbs, ps, rt) := s
-  let (nt, _, _) := countPolyBinders pbs
-  let innerTyD := tyDepth + nt
-  "([" ++ String.intercalate ", " (pbs.map printConePolyBinder) ++ "], [" ++
-    String.intercalate ", " (printConeTyList cone tyParamNames ps innerTyD) ++ "], " ++
-    printConeTy cone tyParamNames rt innerTyD ++ ")"
+  | .adt0 adtId => "(GroundTag.adt0 " ++ toString adtId ++ ")"
 
 mutual
-def printConeRawExpr
-    (cone : ReachableCone)
-    (tyParamNames : Array String)
-    (e : Expr)
-    (tyDepth : Nat)
+def printDynExpr
+    (e : DynExpr)
     (directBvarNames : Option (Nat × Array String)) : String :=
   match e with
   | .bvar idx =>
     match directBvarNames with
     | some (keep, names) =>
-      if idx < keep then "(Expr.bvar " ++ toString idx ++ ")"
+      if idx < keep then "(DynExpr.bvar " ++ toString idx ++ ")"
       else
         let rel := idx - keep
         if h : rel < names.size then names[rel]
-        else "(Expr.bvar " ++ toString (idx - names.size) ++ ")"
-    | none => "(Expr.bvar " ++ toString idx ++ ")"
-  | .gvar idx => "(Expr.gvar " ++ toString (coneRemapDef cone idx) ++ ")"
-  | .lit l => "(Expr.lit " ++ printConeLit l ++ ")"
-  | .lam ps body =>
-    "(Expr.lam [" ++ String.intercalate ", " (printConeTyList cone tyParamNames ps tyDepth) ++ "] " ++
-      printConeRawExpr cone tyParamNames body tyDepth none ++ ")"
-  | .recLam sigs bodies idx pArgs =>
-    let bodiesStr := String.intercalate ", " (printConeRecBodies cone tyParamNames sigs bodies tyDepth)
-    "(Expr.recLam [" ++ String.intercalate ", " (sigs.map (printConeRecSig cone tyParamNames · tyDepth)) ++ "] [" ++
-      bodiesStr ++ "] " ++ toString idx ++ " [" ++
-      String.intercalate ", " (pArgs.map (printConePolyArg cone tyParamNames · tyDepth)) ++ "])"
-  | .letrec sigs bodies body =>
-    let bodiesStr := String.intercalate ", " (printConeRecBodies cone tyParamNames sigs bodies tyDepth)
-    "(Expr.letrec [" ++ String.intercalate ", " (sigs.map (printConeRecSig cone tyParamNames · tyDepth)) ++ "] [" ++
-      bodiesStr ++ "] " ++ printConeRawExpr cone tyParamNames body tyDepth none ++ ")"
-  | .methVal selfTy fnBody =>
-    "(Expr.methVal " ++ printConeTy cone tyParamNames selfTy tyDepth ++ " " ++
-      printConeRawExpr cone tyParamNames fnBody tyDepth none ++ ")"
-  | .tyLam body => "(Expr.tyLam " ++ printConeRawExpr cone tyParamNames body (tyDepth + 1) none ++ ")"
-  | .tyApp x t =>
-    "(Expr.tyApp " ++ printConeRawExpr cone tyParamNames x tyDepth directBvarNames ++ " " ++
-      printConeTy cone tyParamNames t tyDepth ++ ")"
-  | .keyLam av body =>
-    "(Expr.keyLam [" ++ String.intercalate ", " (av.map printConeColKey) ++ "] " ++
-      printConeRawExpr cone tyParamNames body tyDepth none ++ ")"
-  | .keyApp x k =>
-    "(Expr.keyApp " ++ printConeRawExpr cone tyParamNames x tyDepth directBvarNames ++ " " ++ printConeColKey k ++ ")"
-  | .rowLam av body =>
-    "(Expr.rowLam [" ++ String.intercalate ", " (av.map printConeColKey) ++ "] " ++
-      printConeRawExpr cone tyParamNames body tyDepth none ++ ")"
-  | .rowApp x s =>
-    "(Expr.rowApp " ++ printConeRawExpr cone tyParamNames x tyDepth directBvarNames ++ " " ++
-      printConeSchema cone tyParamNames s tyDepth ++ ")"
-  | .fold t x =>
-    "(Expr.fold " ++ printConeTy cone tyParamNames t tyDepth ++ " " ++
-      printConeRawExpr cone tyParamNames x tyDepth directBvarNames ++ ")"
-  | .unfold x => "(Expr.unfold " ++ printConeRawExpr cone tyParamNames x tyDepth directBvarNames ++ ")"
+        else "(DynExpr.bvar " ++ toString (idx - names.size) ++ ")"
+    | none => "(DynExpr.bvar " ++ toString idx ++ ")"
+  | .gvar idx => "(DynExpr.gvar " ++ toString idx ++ ")"
+  | .lit l => "(DynExpr.lit " ++ printConeLit l ++ ")"
+  | .lam arity body =>
+    "(DynExpr.lam " ++ toString arity ++ " " ++ printDynExpr body none ++ ")"
+  | .recLam arities bodies idx =>
+    "(DynExpr.recLam [" ++ String.intercalate ", " (arities.map toString) ++ "] [" ++
+      String.intercalate ", " (printDynExprList bodies none) ++ "] " ++ toString idx ++ ")"
+  | .letrec arities bodies body =>
+    "(DynExpr.letrec [" ++ String.intercalate ", " (arities.map toString) ++ "] [" ++
+      String.intercalate ", " (printDynExprList bodies none) ++ "] " ++ printDynExpr body none ++ ")"
+  | .methVal fnBody =>
+    "(DynExpr.methVal " ++ printDynExpr fnBody none ++ ")"
   | .tuple al es =>
-    "(Expr.tuple " ++ leanOptNat al ++ " [" ++
-      String.intercalate ", " (printConeRawExprList cone tyParamNames es tyDepth directBvarNames) ++ "])"
+    "(DynExpr.tuple " ++ leanOptNat al ++ " [" ++
+      String.intercalate ", " (printDynExprList es directBvarNames) ++ "])"
   | .tupleGet x idx =>
-    "(Expr.tupleGet " ++ printConeRawExpr cone tyParamNames x tyDepth directBvarNames ++ " " ++ toString idx ++ ")"
+    "(DynExpr.tupleGet " ++ printDynExpr x directBvarNames ++ " " ++ toString idx ++ ")"
   | .record al fs =>
-    "(Expr.record " ++ leanOptNat al ++ " [" ++
-      String.intercalate ", " (printConeRawExprFields cone tyParamNames fs tyDepth directBvarNames) ++ "])"
+    "(DynExpr.record " ++ leanOptNat al ++ " [" ++
+      String.intercalate ", " (printDynExprFields fs directBvarNames) ++ "])"
   | .recExtend base updates =>
-    "(Expr.recExtend " ++ printConeRawExpr cone tyParamNames base tyDepth directBvarNames ++ " [" ++
-      String.intercalate ", " (printConeRawExprFields cone tyParamNames updates tyDepth directBvarNames) ++ "])"
-  | .instFields x insts =>
-    let isStr := String.intercalate ", " (insts.map (fun (nm, pas, ps) =>
-      "(" ++ leanPStr nm ++ ", [" ++
-        String.intercalate ", " (pas.map (printConePolyArg cone tyParamNames · tyDepth)) ++ "], [" ++
-        String.intercalate ", " (printConeTyList cone tyParamNames ps tyDepth) ++ "])"))
-    "(Expr.instFields " ++ printConeRawExpr cone tyParamNames x tyDepth directBvarNames ++ " [" ++ isStr ++ "])"
+    "(DynExpr.recExtend " ++ printDynExpr base directBvarNames ++ " [" ++
+      String.intercalate ", " (printDynExprFields updates directBvarNames) ++ "])"
   | .getField x k =>
-    "(Expr.getField " ++ printConeRawExpr cone tyParamNames x tyDepth directBvarNames ++ " " ++ leanPStr k ++ ")"
+    "(DynExpr.getField " ++ printDynExpr x directBvarNames ++ " " ++ leanPStr k ++ ")"
   | .getFieldDirect x k =>
-    "(Expr.getFieldDirect " ++ printConeRawExpr cone tyParamNames x tyDepth directBvarNames ++ " " ++ leanPStr k ++ ")"
+    "(DynExpr.getFieldDirect " ++ printDynExpr x directBvarNames ++ " " ++ leanPStr k ++ ")"
   | .rowLit al fs =>
-    "(Expr.rowLit " ++ leanOptNat al ++ " [" ++
-      String.intercalate ", " (printConeRawExprFields cone tyParamNames fs tyDepth directBvarNames) ++ "])"
+    "(DynExpr.rowLit " ++ leanOptNat al ++ " [" ++
+      String.intercalate ", " (printDynExprFields fs directBvarNames) ++ "])"
   | .rowLit1 a b =>
-    "(Expr.rowLit1 " ++ printConeRawExpr cone tyParamNames a tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames b tyDepth directBvarNames ++ ")"
+    "(DynExpr.rowLit1 " ++ printDynExpr a directBvarNames ++ " " ++ printDynExpr b directBvarNames ++ ")"
   | .rowGet a b =>
-    "(Expr.rowGet " ++ printConeRawExpr cone tyParamNames a tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames b tyDepth directBvarNames ++ ")"
+    "(DynExpr.rowGet " ++ printDynExpr a directBvarNames ++ " " ++ printDynExpr b directBvarNames ++ ")"
   | .rowHas a b =>
-    "(Expr.rowHas " ++ printConeRawExpr cone tyParamNames a tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames b tyDepth directBvarNames ++ ")"
+    "(DynExpr.rowHas " ++ printDynExpr a directBvarNames ++ " " ++ printDynExpr b directBvarNames ++ ")"
   | .rowColCount a =>
-    "(Expr.rowColCount " ++ printConeRawExpr cone tyParamNames a tyDepth directBvarNames ++ ")"
+    "(DynExpr.rowColCount " ++ printDynExpr a directBvarNames ++ ")"
   | .rowColNameN a b =>
-    "(Expr.rowColNameN " ++ printConeRawExpr cone tyParamNames a tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames b tyDepth directBvarNames ++ ")"
-  | .tableLit al cs ts rows =>
+    "(DynExpr.rowColNameN " ++ printDynExpr a directBvarNames ++ " " ++ printDynExpr b directBvarNames ++ ")"
+  | .tableLit al cs rows =>
     let csStr := String.intercalate ", " (cs.map leanPStr)
-    let tsStr := String.intercalate ", " (printConeTyList cone tyParamNames ts tyDepth)
-    let rsStr := String.intercalate ", " (printConeRawExprRows cone tyParamNames rows tyDepth directBvarNames)
-    "(Expr.tableLit " ++ leanOptNat al ++ " [" ++ csStr ++ "] [" ++ tsStr ++ "] [" ++ rsStr ++ "])"
-  | .tableEmpty1 c vt =>
-    "(Expr.tableEmpty1 " ++ printConeRawExpr cone tyParamNames c tyDepth directBvarNames ++ " " ++
-      printConeTy cone tyParamNames vt tyDepth ++ ")"
+    let rsStr := String.intercalate ", " (printDynExprRows rows directBvarNames)
+    "(DynExpr.tableLit " ++ leanOptNat al ++ " [" ++ csStr ++ "] [" ++ rsStr ++ "])"
+  | .tableEmpty1 c =>
+    "(DynExpr.tableEmpty1 " ++ printDynExpr c directBvarNames ++ ")"
   | .tableEmptyFromRow r =>
-    "(Expr.tableEmptyFromRow " ++ printConeRawExpr cone tyParamNames r tyDepth directBvarNames ++ ")"
-  | .tableLen t => "(Expr.tableLen " ++ printConeRawExpr cone tyParamNames t tyDepth directBvarNames ++ ")"
+    "(DynExpr.tableEmptyFromRow " ++ printDynExpr r directBvarNames ++ ")"
+  | .tableLen t => "(DynExpr.tableLen " ++ printDynExpr t directBvarNames ++ ")"
   | .tableColCount t =>
-    "(Expr.tableColCount " ++ printConeRawExpr cone tyParamNames t tyDepth directBvarNames ++ ")"
+    "(DynExpr.tableColCount " ++ printDynExpr t directBvarNames ++ ")"
   | .tableColNameN t i =>
-    "(Expr.tableColNameN " ++ printConeRawExpr cone tyParamNames t tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames i tyDepth directBvarNames ++ ")"
+    "(DynExpr.tableColNameN " ++ printDynExpr t directBvarNames ++ " " ++ printDynExpr i directBvarNames ++ ")"
   | .tableRowN t i =>
-    "(Expr.tableRowN " ++ printConeRawExpr cone tyParamNames t tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames i tyDepth directBvarNames ++ ")"
+    "(DynExpr.tableRowN " ++ printDynExpr t directBvarNames ++ " " ++ printDynExpr i directBvarNames ++ ")"
   | .tableCell t i c =>
-    "(Expr.tableCell " ++ printConeRawExpr cone tyParamNames t tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames i tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames c tyDepth directBvarNames ++ ")"
+    "(DynExpr.tableCell " ++ printDynExpr t directBvarNames ++ " " ++
+      printDynExpr i directBvarNames ++ " " ++ printDynExpr c directBvarNames ++ ")"
   | .tableCellIndex t i j =>
-    "(Expr.tableCellIndex " ++ printConeRawExpr cone tyParamNames t tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames i tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames j tyDepth directBvarNames ++ ")"
+    "(DynExpr.tableCellIndex " ++ printDynExpr t directBvarNames ++ " " ++
+      printDynExpr i directBvarNames ++ " " ++ printDynExpr j directBvarNames ++ ")"
   | .tableRow t as_ =>
-    "(Expr.tableRow " ++ printConeRawExpr cone tyParamNames t tyDepth directBvarNames ++ " [" ++
-      String.intercalate ", " (printConeRawExprList cone tyParamNames as_ tyDepth directBvarNames) ++ "])"
-  | .tableEmpty t => "(Expr.tableEmpty " ++ printConeRawExpr cone tyParamNames t tyDepth directBvarNames ++ ")"
+    "(DynExpr.tableRow " ++ printDynExpr t directBvarNames ++ " [" ++
+      String.intercalate ", " (printDynExprList as_ directBvarNames) ++ "])"
+  | .tableEmpty t => "(DynExpr.tableEmpty " ++ printDynExpr t directBvarNames ++ ")"
   | .tableAddRow t r =>
-    "(Expr.tableAddRow " ++ printConeRawExpr cone tyParamNames t tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames r tyDepth directBvarNames ++ ")"
+    "(DynExpr.tableAddRow " ++ printDynExpr t directBvarNames ++ " " ++ printDynExpr r directBvarNames ++ ")"
   | .tableStack t1 t2 =>
-    "(Expr.tableStack " ++ printConeRawExpr cone tyParamNames t1 tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames t2 tyDepth directBvarNames ++ ")"
+    "(DynExpr.tableStack " ++ printDynExpr t1 directBvarNames ++ " " ++ printDynExpr t2 directBvarNames ++ ")"
   | .tableHConcat t1 t2 =>
-    "(Expr.tableHConcat " ++ printConeRawExpr cone tyParamNames t1 tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames t2 tyDepth directBvarNames ++ ")"
+    "(DynExpr.tableHConcat " ++ printDynExpr t1 directBvarNames ++ " " ++ printDynExpr t2 directBvarNames ++ ")"
   | .tableReplaceCol t c vt =>
-    "(Expr.tableReplaceCol " ++ printConeRawExpr cone tyParamNames t tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames c tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames vt tyDepth directBvarNames ++ ")"
+    "(DynExpr.tableReplaceCol " ++ printDynExpr t directBvarNames ++ " " ++
+      printDynExpr c directBvarNames ++ " " ++ printDynExpr vt directBvarNames ++ ")"
   | .tableDrop t c =>
-    "(Expr.tableDrop " ++ printConeRawExpr cone tyParamNames t tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames c tyDepth directBvarNames ++ ")"
+    "(DynExpr.tableDrop " ++ printDynExpr t directBvarNames ++ " " ++ printDynExpr c directBvarNames ++ ")"
   | .tableRename t o n =>
-    "(Expr.tableRename " ++ printConeRawExpr cone tyParamNames t tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames o tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames n tyDepth directBvarNames ++ ")"
+    "(DynExpr.tableRename " ++ printDynExpr t directBvarNames ++ " " ++
+      printDynExpr o directBvarNames ++ " " ++ printDynExpr n directBvarNames ++ ")"
   | .tableSelect t cs =>
-    "(Expr.tableSelect " ++ printConeRawExpr cone tyParamNames t tyDepth directBvarNames ++ " [" ++
-      String.intercalate ", " (printConeRawExprList cone tyParamNames cs tyDepth directBvarNames) ++ "])"
-  | .refVal loc => "(Expr.refVal " ++ toString loc ++ ")"
-  | .allocRef t x =>
-    "(Expr.allocRef " ++ printConeTy cone tyParamNames t tyDepth ++ " " ++
-      printConeRawExpr cone tyParamNames x tyDepth directBvarNames ++ ")"
-  | .allocUninit t => "(Expr.allocUninit " ++ printConeTy cone tyParamNames t tyDepth ++ ")"
-  | .deref x => "(Expr.deref " ++ printConeRawExpr cone tyParamNames x tyDepth directBvarNames ++ ")"
+    "(DynExpr.tableSelect " ++ printDynExpr t directBvarNames ++ " [" ++
+      String.intercalate ", " (printDynExprList cs directBvarNames) ++ "])"
+  | .refVal loc => "(DynExpr.refVal " ++ toString loc ++ ")"
+  | .allocRef x => "(DynExpr.allocRef " ++ printDynExpr x directBvarNames ++ ")"
+  | .allocUninit => "DynExpr.allocUninit"
+  | .deref x => "(DynExpr.deref " ++ printDynExpr x directBvarNames ++ ")"
   | .setRef r v =>
-    "(Expr.setRef " ++ printConeRawExpr cone tyParamNames r tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames v tyDepth directBvarNames ++ ")"
-  | .arrVal loc => "(Expr.arrVal " ++ toString loc ++ ")"
-  | .rawArrayLit t es =>
-    "(Expr.rawArrayLit " ++ printConeTy cone tyParamNames t tyDepth ++ " [" ++
-      String.intercalate ", " (printConeRawExprList cone tyParamNames es tyDepth directBvarNames) ++ "])"
-  | .rawArrayOf t i c =>
-    "(Expr.rawArrayOf " ++ printConeTy cone tyParamNames t tyDepth ++ " " ++
-      printConeRawExpr cone tyParamNames i tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames c tyDepth directBvarNames ++ ")"
+    "(DynExpr.setRef " ++ printDynExpr r directBvarNames ++ " " ++ printDynExpr v directBvarNames ++ ")"
+  | .arrVal loc => "(DynExpr.arrVal " ++ toString loc ++ ")"
+  | .rawArrayLit es =>
+    "(DynExpr.rawArrayLit [" ++ String.intercalate ", " (printDynExprList es directBvarNames) ++ "])"
+  | .rawArrayOf i c =>
+    "(DynExpr.rawArrayOf " ++ printDynExpr i directBvarNames ++ " " ++ printDynExpr c directBvarNames ++ ")"
   | .rawArrayGet a i =>
-    "(Expr.rawArrayGet " ++ printConeRawExpr cone tyParamNames a tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames i tyDepth directBvarNames ++ ")"
+    "(DynExpr.rawArrayGet " ++ printDynExpr a directBvarNames ++ " " ++ printDynExpr i directBvarNames ++ ")"
   | .rawArraySet a i v =>
-    "(Expr.rawArraySet " ++ printConeRawExpr cone tyParamNames a tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames i tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames v tyDepth directBvarNames ++ ")"
-  | .rawArrayLen a => "(Expr.rawArrayLen " ++ printConeRawExpr cone tyParamNames a tyDepth directBvarNames ++ ")"
-  | .adtCtor adtId varIdx ts al args =>
-    "(Expr.adtCtor " ++ toString (coneRemapAdt cone adtId) ++ " " ++ toString varIdx ++ " [" ++
-      String.intercalate ", " (printConeTyList cone tyParamNames ts tyDepth) ++ "] " ++
-      leanOptNat al ++ " [" ++
-      String.intercalate ", " (printConeRawExprList cone tyParamNames args tyDepth directBvarNames) ++ "])"
-  | .cases_ adtId ts rt scrut brs elseBr =>
-    let brsStr := String.intercalate ", " (printConeRawExprBranches cone tyParamNames brs tyDepth)
-    let elseStr := printConeRawExprOpt cone tyParamNames elseBr tyDepth directBvarNames
-    "(Expr.cases_ " ++ toString (coneRemapAdt cone adtId) ++ " [" ++
-      String.intercalate ", " (printConeTyList cone tyParamNames ts tyDepth) ++ "] " ++
-      printConeTy cone tyParamNames rt tyDepth ++ " " ++
-      printConeRawExpr cone tyParamNames scrut tyDepth directBvarNames ++ " [" ++ brsStr ++ "] " ++ elseStr ++ ")"
+    "(DynExpr.rawArraySet " ++ printDynExpr a directBvarNames ++ " " ++
+      printDynExpr i directBvarNames ++ " " ++ printDynExpr v directBvarNames ++ ")"
+  | .rawArrayLen a => "(DynExpr.rawArrayLen " ++ printDynExpr a directBvarNames ++ ")"
+  | .adtCtor adtId varIdx al args =>
+    "(DynExpr.adtCtor " ++ toString adtId ++ " " ++ toString varIdx ++ " " ++
+      leanOptNat al ++ " [" ++ String.intercalate ", " (printDynExprList args directBvarNames) ++ "])"
+  | .cases_ adtId scrut brs elseBr =>
+    let brsStr := String.intercalate ", " (printDynExprBranches brs)
+    let elseStr := printDynExprOpt elseBr directBvarNames
+    "(DynExpr.cases_ " ++ toString adtId ++ " " ++
+      printDynExpr scrut directBvarNames ++ " [" ++ brsStr ++ "] " ++ elseStr ++ ")"
   | .isAdt adtId x =>
-    "(Expr.isAdt " ++ toString (coneRemapAdt cone adtId) ++ " " ++
-      printConeRawExpr cone tyParamNames x tyDepth directBvarNames ++ ")"
+    "(DynExpr.isAdt " ++ toString adtId ++ " " ++ printDynExpr x directBvarNames ++ ")"
   | .isVariant adtId varIdx x =>
-    "(Expr.isVariant " ++ toString (coneRemapAdt cone adtId) ++ " " ++ toString varIdx ++ " " ++
-      printConeRawExpr cone tyParamNames x tyDepth directBvarNames ++ ")"
+    "(DynExpr.isVariant " ++ toString adtId ++ " " ++ toString varIdx ++ " " ++
+      printDynExpr x directBvarNames ++ ")"
   | .asTag tag s eb =>
-    "(Expr.asTag " ++ printConeGroundTag cone tag ++ " " ++
-      printConeRawExpr cone tyParamNames s tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames eb tyDepth directBvarNames ++ ")"
+    "(DynExpr.asTag " ++ printGroundTag tag ++ " " ++
+      printDynExpr s directBvarNames ++ " " ++ printDynExpr eb directBvarNames ++ ")"
   | .app fn args =>
-    "(Expr.app " ++ printConeRawExpr cone tyParamNames fn tyDepth directBvarNames ++ " [" ++
-      String.intercalate ", " (printConeRawExprList cone tyParamNames args tyDepth directBvarNames) ++ "])"
+    "(DynExpr.app " ++ printDynExpr fn directBvarNames ++ " [" ++
+      String.intercalate ", " (printDynExprList args directBvarNames) ++ "])"
   | .primApp p args =>
-    "(Expr.primApp " ++ primToLean p ++ " [" ++
-      String.intercalate ", " (printConeRawExprList cone tyParamNames args tyDepth directBvarNames) ++ "])"
+    "(DynExpr.primApp " ++ primToLean p ++ " [" ++
+      String.intercalate ", " (printDynExprList args directBvarNames) ++ "])"
   | .eqStep s r m args =>
-    "(Expr.eqStep " ++ toString (coneRemapAdt cone s) ++ " " ++ toString (coneRemapAdt cone r) ++ " " ++
-      toString (coneRemapAdt cone m) ++ " [" ++
-      String.intercalate ", " (printConeRawExprList cone tyParamNames args tyDepth directBvarNames) ++ "])"
-  | .let_ t val body =>
-    "(Expr.let_ " ++ printConeTy cone tyParamNames t tyDepth ++ " " ++
-      printConeRawExpr cone tyParamNames val tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames body tyDepth none ++ ")"
+    "(DynExpr.eqStep " ++ toString s ++ " " ++ toString r ++ " " ++ toString m ++ " [" ++
+      String.intercalate ", " (printDynExprList args directBvarNames) ++ "])"
+  | .let_ val body =>
+    "(DynExpr.let_ " ++ printDynExpr val directBvarNames ++ " " ++ printDynExpr body none ++ ")"
   | .if_ c t eb =>
-    "(Expr.if_ " ++ printConeRawExpr cone tyParamNames c tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames t tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames eb tyDepth directBvarNames ++ ")"
+    "(DynExpr.if_ " ++ printDynExpr c directBvarNames ++ " " ++
+      printDynExpr t directBvarNames ++ " " ++ printDynExpr eb directBvarNames ++ ")"
   | .seq a b =>
-    "(Expr.seq " ++ printConeRawExpr cone tyParamNames a tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames b tyDepth directBvarNames ++ ")"
-  | .sub x t =>
-    "(Expr.sub " ++ printConeRawExpr cone tyParamNames x tyDepth directBvarNames ++ " " ++
-      printConeTy cone tyParamNames t tyDepth ++ ")"
+    "(DynExpr.seq " ++ printDynExpr a directBvarNames ++ " " ++ printDynExpr b directBvarNames ++ ")"
   | .tryCatch b h =>
-    "(Expr.tryCatch " ++ printConeRawExpr cone tyParamNames b tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames h tyDepth directBvarNames ++ ")"
-  | .raise x => "(Expr.raise " ++ printConeRawExpr cone tyParamNames x tyDepth directBvarNames ++ ")"
-  | .refineCast t lbl val cond =>
-    "(Expr.refineCast " ++ printConeTy cone tyParamNames t tyDepth ++ " " ++ leanPStr lbl ++ " " ++
-      printConeRawExpr cone tyParamNames val tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames cond tyDepth none ++ ")"
-  | .refineCheck t lbl val cond =>
-    "(Expr.refineCheck " ++ printConeTy cone tyParamNames t tyDepth ++ " " ++ leanPStr lbl ++ " " ++
-      printConeRawExpr cone tyParamNames val tyDepth directBvarNames ++ " " ++
-      printConeRawExpr cone tyParamNames cond tyDepth directBvarNames ++ ")"
+    "(DynExpr.tryCatch " ++ printDynExpr b directBvarNames ++ " " ++ printDynExpr h directBvarNames ++ ")"
+  | .raise x => "(DynExpr.raise " ++ printDynExpr x directBvarNames ++ ")"
+  | .refineCast lbl val cond =>
+    "(DynExpr.refineCast " ++ leanPStr lbl ++ " " ++
+      printDynExpr val directBvarNames ++ " " ++ printDynExpr cond none ++ ")"
+  | .refineCheck lbl val cond =>
+    "(DynExpr.refineCheck " ++ leanPStr lbl ++ " " ++
+      printDynExpr val directBvarNames ++ " " ++ printDynExpr cond directBvarNames ++ ")"
 
-def printConeRawExprList
-    (cone : ReachableCone)
-    (tyParamNames : Array String) :
-    List Expr → Nat → Option (Nat × Array String) → List String
-  | [], _, _ => []
-  | x :: xs, tyDepth, db =>
-    printConeRawExpr cone tyParamNames x tyDepth db :: printConeRawExprList cone tyParamNames xs tyDepth db
-
-def printConeRawExprFields
-    (cone : ReachableCone)
-    (tyParamNames : Array String) :
-    List (PString × Expr) → Nat → Option (Nat × Array String) → List String
-  | [], _, _ => []
-  | (k, x) :: xs, tyDepth, db =>
-    ("(" ++ leanPStr k ++ ", " ++ printConeRawExpr cone tyParamNames x tyDepth db ++ ")") ::
-      printConeRawExprFields cone tyParamNames xs tyDepth db
-
-def printConeRawExprRows
-    (cone : ReachableCone)
-    (tyParamNames : Array String) :
-    List (List Expr) → Nat → Option (Nat × Array String) → List String
-  | [], _, _ => []
-  | r :: rs, tyDepth, db =>
-    ("[" ++ String.intercalate ", " (printConeRawExprList cone tyParamNames r tyDepth db) ++ "]") ::
-      printConeRawExprRows cone tyParamNames rs tyDepth db
-
-def printConeRawExprBranches
-    (cone : ReachableCone)
-    (tyParamNames : Array String) :
-    List (Nat × Expr) → Nat → List String
+def printDynExprList :
+    List DynExpr → Option (Nat × Array String) → List String
   | [], _ => []
-  | (vi, b) :: rest, tyDepth =>
-    ("(" ++ toString vi ++ ", " ++ printConeRawExpr cone tyParamNames b tyDepth none ++ ")") ::
-      printConeRawExprBranches cone tyParamNames rest tyDepth
+  | x :: xs, db => printDynExpr x db :: printDynExprList xs db
 
-def printConeRawExprOpt
-    (cone : ReachableCone)
-    (tyParamNames : Array String) :
-    Option Expr → Nat → Option (Nat × Array String) → String
-  | none, _, _ => "none"
-  | some eb, tyDepth, db => "(some " ++ printConeRawExpr cone tyParamNames eb tyDepth db ++ ")"
+def printDynExprFields :
+    List (PString × DynExpr) → Option (Nat × Array String) → List String
+  | [], _ => []
+  | (k, x) :: xs, db =>
+    ("(" ++ leanPStr k ++ ", " ++ printDynExpr x db ++ ")") :: printDynExprFields xs db
 
-def printConeRecBodies
-    (cone : ReachableCone)
-    (tyParamNames : Array String) :
-    List RecSig → List Expr → Nat → List String
-  | _, [], _ => []
-  | [], b :: bs, tyDepth =>
-    printConeRawExpr cone tyParamNames b tyDepth none :: printConeRecBodies cone tyParamNames [] bs tyDepth
-  | (pbs, _, _) :: ss, b :: bs, tyDepth =>
-    printConeRawExpr cone tyParamNames b (tyDepth + (countPolyBinders pbs).1) none ::
-      printConeRecBodies cone tyParamNames ss bs tyDepth
+def printDynExprRows :
+    List (List DynExpr) → Option (Nat × Array String) → List String
+  | [], _ => []
+  | r :: rs, db =>
+    ("[" ++ String.intercalate ", " (printDynExprList r db) ++ "]") :: printDynExprRows rs db
+
+def printDynExprBranches :
+    List (Nat × DynExpr) → List String
+  | [] => []
+  | (vi, b) :: rest =>
+    ("(" ++ toString vi ++ ", " ++ printDynExpr b none ++ ")") :: printDynExprBranches rest
+
+def printDynExprOpt :
+    Option DynExpr → Option (Nat × Array String) → String
+  | none, _ => "none"
+  | some eb, db => "(some " ++ printDynExpr eb db ++ ")"
 end
 
-private def printOpenExprInEnv
-    (cone : ReachableCone)
-    (tyParamNames : Array String)
-    (e : Expr)
+private def printOpenDynExprInEnv
+    (d : DynExpr)
     (envVarNames : Array String) : String :=
-  if !hasInnerValBinder e then
-    printConeRawExpr cone tyParamNames e 0 (some (0, envVarNames))
+  if !hasInnerDynValBinder d then
+    printDynExpr d (some (0, envVarNames))
   else
-    "(substList vcAdts [" ++ String.intercalate ", " envVarNames.toList ++ "] " ++
-      printConeRawExpr cone tyParamNames e 0 none ++ ")"
+    "(dynSubstList vcAdts [" ++ String.intercalate ", " envVarNames.toList ++ "] " ++
+      printDynExpr d none ++ ")"
 
 private def printConeAdtDecl (cone : ReachableCone) (a : AdtDecl) : String :=
   let vars := String.intercalate ", " (a.variances.map leanVariance)
@@ -2178,9 +2038,8 @@ private def printConeAdtDecl (cone : ReachableCone) (a : AdtDecl) : String :=
   "{ name := " ++ leanPStr a.name ++ ", variances := [" ++ vars ++ "], variants := [\n    " ++
     variants ++ "\n  ], equalsHook := " ++ hook ++ " }"
 
-private def printConeDefEntry (cone : ReachableCone) (d : DefEntry) : String :=
-  "{ ty := " ++ printConeTy cone #[] d.ty 0 ++
-    ", body := " ++ printConeRawExpr cone #[] d.body 0 none ++ " }"
+private def printConeDynDefEntry (cone : ReachableCone) (d : DefEntry) : String :=
+  printDynExpr (coneDynExpr cone d.body) none
 
 private def sanitizeIdent (raw : Option PString) (fallbackIdx : Nat) : String :=
   match raw with
@@ -2243,6 +2102,15 @@ def collectSeedRefsFromValPredFields :
     collectSeedRefsFromValPredFields fs sa1 sd1 st1
 end
 
+def isPureValPredSpec : ValPredSpec → Bool
+  | .num | .str | .bool | .nothing => true
+  | .list _ _ elemPred => isPureValPredSpec elemPred
+  | .refine base _ _ _ => isPureValPredSpec base
+  | .anyVal | .adtOther _ _ _ | .record _ | .recordSeedOnly _ => false
+
+def isPureVcBinder (ent : VcBinderEntry) : Bool :=
+  !ent.isPolyOrRef && isPureValPredSpec ent.predSpec
+
 private def buildEmitValPredArgs
     (cone : ReachableCone)
     (vcDefPure : Nat → Bool)
@@ -2253,7 +2121,7 @@ private def buildEmitValPredArgs
   | .localBvar idx :: rest, acc =>
     if h1 : idx < envEntries.size then
       if h2 : idx < varNames.size then
-        if envEntries[idx].isPolyOrRef then none
+        if !isPureVcBinder envEntries[idx] then none
         else buildEmitValPredArgs cone vcDefPure envEntries varNames rest (varNames[idx] :: acc)
       else none
     else none
@@ -2261,14 +2129,13 @@ private def buildEmitValPredArgs
     if !coneHasDef cone defIdx || !vcDefPure (coneRemapDef cone defIdx) then none
     else
       buildEmitValPredArgs cone vcDefPure envEntries varNames rest
-        (("(Expr.gvar " ++ toString (coneRemapDef cone defIdx) ++ ")") :: acc)
+        (("(DynExpr.gvar " ++ toString (coneRemapDef cone defIdx) ++ ")") :: acc)
   | .unresolvable :: _, _ => none
 
 mutual
 def emitValPredLean
     (cone : ReachableCone)
     (vcDefPure : Nat → Bool)
-    (tyParamNames : Array String)
     (envEntries : Array VcBinderEntry)
     (varNames : Array String)
     (spec : ValPredSpec)
@@ -2278,125 +2145,122 @@ def emitValPredLean
   | .str => "ValStr"
   | .bool => "ValBool"
   | .nothing => "ValNothing"
-  | .anyVal | .adtOther _ _ _ | .recordSeedOnly _ => "(fun v => isVal v = true)"
-  | .list adtId elemTy elemPred =>
-    let elemTyStr := printConeTy cone tyParamNames elemTy 0
-    let epStr := emitValPredLean cone vcDefPure tyParamNames envEntries varNames elemPred (depth + 1)
-    "(ValList " ++ toString (coneRemapAdt cone adtId) ++ " " ++ elemTyStr ++ " " ++ epStr ++ ")"
+  | .anyVal | .adtOther _ _ _ | .recordSeedOnly _ => "(fun v => isDynVal v = true)"
+  | .list adtId _ elemPred =>
+    let epStr := emitValPredLean cone vcDefPure envEntries varNames elemPred (depth + 1)
+    "(ValList " ++ toString (coneRemapAdt cone adtId) ++ " " ++ epStr ++ ")"
   | .record fs =>
-    if fs.isEmpty then "(fun v => isVal v = true)"
+    if fs.isEmpty then "(fun v => isDynVal v = true)"
     else
       let binder := "r_" ++ toString depth
-      let clauses := ("isVal " ++ binder ++ " = true") ::
-        emitValPredRecordClauses cone vcDefPure tyParamNames envEntries varNames binder fs (depth + 1)
+      let clauses := ("isDynVal " ++ binder ++ " = true") ::
+        emitValPredRecordClauses cone vcDefPure envEntries varNames binder fs (depth + 1)
       "(fun " ++ binder ++ " => " ++ String.intercalate " ∧ " clauses ++ ")"
-  | .refine base predIdx? tyArgs valArgs =>
-    let baseStr := emitValPredLean cone vcDefPure tyParamNames envEntries varNames base (depth + 1)
+  | .refine base predIdx? _ valArgs =>
+    let baseStr := emitValPredLean cone vcDefPure envEntries varNames base (depth + 1)
     match predIdx? with
     | none => baseStr
     | some predDefIdx =>
-      if !coneHasDef cone predDefIdx || !vcDefPure (coneRemapDef cone predDefIdx) then baseStr
+      if !isPureValPredSpec base || !coneHasDef cone predDefIdx || !vcDefPure (coneRemapDef cone predDefIdx) then baseStr
       else
-        let fnLean := tyArgs.foldl
-          (fun acc ta => "(Expr.tyApp " ++ acc ++ " " ++ printConeTy cone tyParamNames ta 0 ++ ")")
-          ("(Expr.gvar " ++ toString (coneRemapDef cone predDefIdx) ++ ")")
+        let fnLean := "(DynExpr.gvar " ++ toString (coneRemapDef cone predDefIdx) ++ ")"
         match buildEmitValPredArgs cone vcDefPure envEntries varNames valArgs [] with
         | none => baseStr
         | some argTerms =>
           let binder := "x_" ++ toString depth
           let allArgs := argTerms ++ [binder]
           "(fun " ++ binder ++ " => " ++ baseStr ++ " " ++ binder ++
-            " ∧ EvalPureTrue vcAdts vcDefs (Expr.app " ++ fnLean ++ " [" ++
+            " ∧ EvalPureTrue vcAdts vcDefs (DynExpr.app " ++ fnLean ++ " [" ++
             String.intercalate ", " allArgs ++ "]))"
 
 def emitValPredRecordClauses
     (cone : ReachableCone)
     (vcDefPure : Nat → Bool)
-    (tyParamNames : Array String)
     (envEntries : Array VcBinderEntry)
     (varNames : Array String)
     (binder : String) :
     List (PString × ValPredSpec) → Nat → List String
   | [], _ => []
   | (fnm, fp) :: rest, depth =>
-    let fpStr := emitValPredLean cone vcDefPure tyParamNames envEntries varNames fp depth
+    let fpStr := emitValPredLean cone vcDefPure envEntries varNames fp depth
     ("HasDirectField " ++ leanPStr fnm ++ " " ++ fpStr ++ " " ++ binder) ::
-      emitValPredRecordClauses cone vcDefPure tyParamNames envEntries varNames binder rest depth
+      emitValPredRecordClauses cone vcDefPure envEntries varNames binder rest depth
 end
 
 mutual
-def collectFreeBvars (Δ : Adts) (cutoff : Nat) (e : Expr) (acc : List Nat) : List Nat :=
+def collectDynFreeBvars (Δ : Adts) (cutoff : Nat) (e : DynExpr) (acc : List Nat) : List Nat :=
   match e with
   | .bvar i =>
     if i ≥ cutoff then
       let idx := i - cutoff
       if acc.contains idx then acc else idx :: acc
     else acc
-  | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => acc
-  | .lam ps body => collectFreeBvars Δ (cutoff + ps.length) body acc
-  | .recLam sig bodies _ _ => collectFreeBvarsBodies Δ cutoff sig sig.length bodies acc
-  | .letrec sig bodies body =>
-    let acc1 := collectFreeBvarsBodies Δ cutoff sig sig.length bodies acc
-    collectFreeBvars Δ (cutoff + sig.length) body acc1
-  | .methVal _ fnBody => collectFreeBvars Δ (cutoff + 1) fnBody acc
-  | .tyLam x | .keyLam _ x | .rowLam _ x | .fold _ x | .unfold x
-  | .tyApp x _ | .keyApp x _ | .rowApp x _ | .tupleGet x _ | .instFields x _
-  | .getField x _ | .getFieldDirect x _ | .rowColCount x | .tableEmpty1 x _
-  | .tableEmptyFromRow x | .tableLen x | .tableColCount x | .tableEmpty x
-  | .allocRef _ x | .deref x | .rawArrayLen x | .isAdt _ x | .isVariant _ _ x
-  | .sub x _ | .raise x => collectFreeBvars Δ cutoff x acc
-  | .tuple _ es | .rawArrayLit _ es | .adtCtor _ _ _ _ es | .primApp _ es | .eqStep _ _ _ es =>
-    collectFreeBvarsList Δ cutoff es acc
-  | .record _ fs | .rowLit _ fs => collectFreeBvarsFields Δ cutoff fs acc
+  | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit => acc
+  | .lam arity body => collectDynFreeBvars Δ (cutoff + arity) body acc
+  | .recLam arities bodies _ => collectDynFreeBvarsBodies Δ cutoff arities arities.length bodies acc
+  | .letrec arities bodies body =>
+    let acc1 := collectDynFreeBvarsBodies Δ cutoff arities arities.length bodies acc
+    collectDynFreeBvars Δ (cutoff + arities.length) body acc1
+  | .methVal fnBody => collectDynFreeBvars Δ (cutoff + 1) fnBody acc
+  | .tupleGet x _ | .getField x _ | .getFieldDirect x _
+  | .rowColCount x | .tableEmpty1 x | .tableEmptyFromRow x | .tableLen x | .tableColCount x | .tableEmpty x
+  | .allocRef x | .deref x | .rawArrayLen x | .isAdt _ x | .isVariant _ _ x | .raise x =>
+    collectDynFreeBvars Δ cutoff x acc
+  | .tuple _ es | .rawArrayLit es | .adtCtor _ _ _ es | .primApp _ es | .eqStep _ _ _ es =>
+    collectDynFreeBvarsList Δ cutoff es acc
+  | .record _ fs | .rowLit _ fs => collectDynFreeBvarsFields Δ cutoff fs acc
   | .recExtend base updates =>
-    collectFreeBvarsFields Δ cutoff updates (collectFreeBvars Δ cutoff base acc)
+    collectDynFreeBvarsFields Δ cutoff updates (collectDynFreeBvars Δ cutoff base acc)
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
-  | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b =>
-    collectFreeBvars Δ cutoff b (collectFreeBvars Δ cutoff a acc)
+  | .tableDrop a b | .setRef a b | .rawArrayOf a b | .rawArrayGet a b
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ a b =>
+    collectDynFreeBvars Δ cutoff b (collectDynFreeBvars Δ cutoff a acc)
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c
   | .rawArraySet a b c | .if_ a b c =>
-    collectFreeBvars Δ cutoff c (collectFreeBvars Δ cutoff b (collectFreeBvars Δ cutoff a acc))
+    collectDynFreeBvars Δ cutoff c (collectDynFreeBvars Δ cutoff b (collectDynFreeBvars Δ cutoff a acc))
   | .tableRow tbl args | .tableSelect tbl args | .app tbl args =>
-    collectFreeBvarsList Δ cutoff args (collectFreeBvars Δ cutoff tbl acc)
-  | .tableLit _ _ _ rows => collectFreeBvarsRows Δ cutoff rows acc
-  | .cases_ adtId _ _ scrut branches elseBr =>
-    let acc1 := collectFreeBvars Δ cutoff scrut acc
-    let acc2 := collectFreeBvarsBranches Δ cutoff adtId branches acc1
+    collectDynFreeBvarsList Δ cutoff args (collectDynFreeBvars Δ cutoff tbl acc)
+  | .tableLit _ _ rows => collectDynFreeBvarsRows Δ cutoff rows acc
+  | .cases_ adtId scrut branches elseBr =>
+    let acc1 := collectDynFreeBvars Δ cutoff scrut acc
+    let acc2 := collectDynFreeBvarsBranches Δ cutoff adtId branches acc1
     match elseBr with
     | none => acc2
-    | some eb => collectFreeBvars Δ cutoff eb acc2
-  | .let_ _ val body | .refineCast _ _ val body =>
-    collectFreeBvars Δ (cutoff + 1) body (collectFreeBvars Δ cutoff val acc)
+    | some eb => collectDynFreeBvars Δ cutoff eb acc2
+  | .let_ val body | .refineCast _ val body =>
+    collectDynFreeBvars Δ (cutoff + 1) body (collectDynFreeBvars Δ cutoff val acc)
 
-def collectFreeBvarsList (Δ : Adts) (cutoff : Nat) : List Expr → List Nat → List Nat
+def collectDynFreeBvarsList (Δ : Adts) (cutoff : Nat) : List DynExpr → List Nat → List Nat
   | [], acc => acc
-  | x :: xs, acc => collectFreeBvarsList Δ cutoff xs (collectFreeBvars Δ cutoff x acc)
+  | x :: xs, acc => collectDynFreeBvarsList Δ cutoff xs (collectDynFreeBvars Δ cutoff x acc)
 
-def collectFreeBvarsFields (Δ : Adts) (cutoff : Nat) : List (PString × Expr) → List Nat → List Nat
+def collectDynFreeBvarsFields (Δ : Adts) (cutoff : Nat) : List (PString × DynExpr) → List Nat → List Nat
   | [], acc => acc
-  | (_, x) :: xs, acc => collectFreeBvarsFields Δ cutoff xs (collectFreeBvars Δ cutoff x acc)
+  | (_, x) :: xs, acc => collectDynFreeBvarsFields Δ cutoff xs (collectDynFreeBvars Δ cutoff x acc)
 
-def collectFreeBvarsRows (Δ : Adts) (cutoff : Nat) : List (List Expr) → List Nat → List Nat
+def collectDynFreeBvarsRows (Δ : Adts) (cutoff : Nat) : List (List DynExpr) → List Nat → List Nat
   | [], acc => acc
-  | r :: rs, acc => collectFreeBvarsRows Δ cutoff rs (collectFreeBvarsList Δ cutoff r acc)
+  | r :: rs, acc => collectDynFreeBvarsRows Δ cutoff rs (collectDynFreeBvarsList Δ cutoff r acc)
 
-def collectFreeBvarsBranches (Δ : Adts) (cutoff adtId : Nat) : List (Nat × Expr) → List Nat → List Nat
+def collectDynFreeBvarsBranches (Δ : Adts) (cutoff adtId : Nat) : List (Nat × DynExpr) → List Nat → List Nat
   | [], acc => acc
   | (vi, b) :: rest, acc =>
-    let acc1 := collectFreeBvars Δ (cutoff + vcBranchArity Δ adtId vi) b acc
-    collectFreeBvarsBranches Δ cutoff adtId rest acc1
+    let acc1 := collectDynFreeBvars Δ (cutoff + vcBranchArity Δ adtId vi) b acc
+    collectDynFreeBvarsBranches Δ cutoff adtId rest acc1
 
-def collectFreeBvarsBodies (Δ : Adts) (cutoff : Nat) (sig : List RecSig) (nRec : Nat) :
-    List Expr → List Nat → List Nat
+def collectDynFreeBvarsBodies (Δ : Adts) (cutoff : Nat) (arities : List Nat) (nRec : Nat) :
+    List DynExpr → List Nat → List Nat
   | [], acc => acc
   | b :: bs, acc =>
-    match sig with
-    | [] => collectFreeBvarsBodies Δ cutoff [] nRec bs (collectFreeBvars Δ (cutoff + nRec) b acc)
-    | (_, ps, _) :: ss =>
-      collectFreeBvarsBodies Δ cutoff ss nRec bs (collectFreeBvars Δ (cutoff + ps.length + nRec) b acc)
+    match arities with
+    | [] => collectDynFreeBvarsBodies Δ cutoff [] nRec bs (collectDynFreeBvars Δ (cutoff + nRec) b acc)
+    | m :: ms =>
+      collectDynFreeBvarsBodies Δ cutoff ms nRec bs (collectDynFreeBvars Δ (cutoff + m + nRec) b acc)
 end
+
+def collectFreeBvars (Δ : Adts) (cutoff : Nat) (e : Expr) (acc : List Nat) : List Nat :=
+  collectDynFreeBvars Δ cutoff (eraseExpr e) acc
 
 mutual
 def collectValPredBvars (p : ValPredSpec) (acc : List Nat) : List Nat :=
@@ -2586,23 +2450,40 @@ def pruneDeadAnonBinders
         let newActualPred := renameValPredSpec ρ actualPred
         (newEnv, newFacts, newVal, newCond, newActualPred)
 
-def filterEnvPureRhs (defPure : Nat → Bool) : List VcBinderEntry → List VcBinderEntry
+def isDynExprPureInVcEnv
+    (Δ : Adts) (env : List VcBinderEntry) (defPure : Nat → Bool) (cutoff : Nat) (d : DynExpr) : Bool :=
+  dynExprStoreFreeGiven defPure d &&
+  (collectDynFreeBvars Δ cutoff d []).all (fun j =>
+    match env[j]? with
+    | some ent => isPureVcBinder ent
+    | none => false)
+
+def isExprPureInVcEnv
+    (Δ : Adts) (env : List VcBinderEntry) (defPure : Nat → Bool) (cutoff : Nat) (e : Expr) : Bool :=
+  isDynExprPureInVcEnv Δ env defPure cutoff (eraseExpr e)
+
+def filterEnvPureRhsAux
+    (Δ : Adts) (allEnv : List VcBinderEntry) (defPure : Nat → Bool) : List VcBinderEntry → List VcBinderEntry
   | [] => []
   | ent :: rest =>
     let ent' :=
       match ent.letRhs? with
       | some rhs =>
         if ent.isPolyOrRef then { ent with letRhs? := none }
-        else { ent with letRhs? := if exprStoreFreeGiven defPure rhs then some rhs else none }
+        else { ent with letRhs? := if isExprPureInVcEnv Δ allEnv defPure 0 rhs then some rhs else none }
       | none => ent
-    ent' :: filterEnvPureRhs defPure rest
+    ent' :: filterEnvPureRhsAux Δ allEnv defPure rest
 
-def isPathFactStoreFree (defPure : Nat → Bool) : VcPathFact → Bool
-  | .ifCond _ c => exprStoreFreeGiven defPure c
-  | .casesMatch s _ _ _ _ => exprStoreFreeGiven defPure s
+def filterEnvPureRhs (Δ : Adts) (defPure : Nat → Bool) (env : List VcBinderEntry) : List VcBinderEntry :=
+  filterEnvPureRhsAux Δ env defPure env
 
-def filterPurePathFacts (defPure : Nat → Bool) (pfs : List VcPathFact) : List VcPathFact :=
-  pfs.filter (isPathFactStoreFree defPure)
+def isPathFactStoreFree (Δ : Adts) (env : List VcBinderEntry) (defPure : Nat → Bool) : VcPathFact → Bool
+  | .ifCond _ c => isExprPureInVcEnv Δ env defPure 0 c
+  | .casesMatch s _ _ _ _ => isExprPureInVcEnv Δ env defPure 0 s
+
+def filterPurePathFacts
+    (Δ : Adts) (env : List VcBinderEntry) (defPure : Nat → Bool) (pfs : List VcPathFact) : List VcPathFact :=
+  pfs.filter (isPathFactStoreFree Δ env defPure)
 
 def collectBinderConeSeeds :
     List VcBinderEntry → List Nat → List Nat → List Ty → List Expr →
@@ -2648,8 +2529,8 @@ def optimizeVc
     (raw : RawVc) : GeneratedVcItem := Id.run do
   let isPredPure := raw.isPredicateStoreFree
   let isValPure := raw.isValStoreFree
-  let envWithPureRhs := filterEnvPureRhs defPure raw.rawEnv
-  let pureFacts0 := filterPurePathFacts defPure raw.rawPathFacts
+  let envWithPureRhs := filterEnvPureRhs Δ defPure raw.rawEnv
+  let pureFacts0 := filterPurePathFacts Δ raw.rawEnv defPure raw.rawPathFacts
 
   let (env, purePathFacts, valExpr, condExpr, actualPred) :=
     pruneDeadAnonBinders Δ envWithPureRhs pureFacts0 isValPure raw.valExpr raw.condOnBvar0Expr raw.rawActualPred
@@ -2658,74 +2539,71 @@ def optimizeVc
     collectVcConeSeeds isValPure raw.baseTy valExpr condExpr env actualPred purePathFacts
 
   let cone := collectReachableCone allAdts canonicalDefs seedAdts seedDefs seedTys seedExprs
-  let vcDefPure := storeFreeDefPred (coneVcDefs cone)
-  let tyParamNames : Array String := ((List.range raw.tyVarCount).map (fun i => "ty_" ++ toString i)).toArray
+  let vcDefPure := dynStoreFreeDefPred (coneVcDynDefs cone)
   let envArr := env.toArray
   let varNames : Array String := ((enumList env).map (fun (idx, ent) => sanitizeIdent ent.rawName idx)).toArray
 
   let mut quantParts : List String := []
-  if tyParamNames.size > 0 then
-    quantParts := quantParts ++ ["(" ++ String.intercalate " " tyParamNames.toList ++ " : Ty)"]
   if varNames.size > 0 then
-    quantParts := quantParts ++ ["(" ++ String.intercalate " " varNames.toList ++ " : Expr)"]
+    quantParts := quantParts ++ ["(" ++ String.intercalate " " varNames.toList ++ " : DynExpr)"]
 
   let mut hyps : List String := []
   for i in [0:envArr.size] do
     let ent := envArr[i]!
     let vn := varNames[i]!
     if ent.isPolyOrRef then
-      hyps := hyps ++ ["isVal " ++ vn ++ " = true"]
+      hyps := hyps ++ ["isDynVal " ++ vn ++ " = true"]
     else
-      let predStr := emitValPredLean cone vcDefPure tyParamNames envArr varNames ent.predSpec 0
+      let predStr := emitValPredLean cone vcDefPure envArr varNames ent.predSpec 0
       hyps := hyps ++ [predStr ++ " " ++ vn]
       match ent.letRhs? with
       | some rhs =>
-        hyps := hyps ++ ["EvalPureEq vcAdts vcDefs " ++ printOpenExprInEnv cone tyParamNames rhs varNames ++ " " ++ vn]
+        hyps := hyps ++ ["EvalPureEq vcAdts vcDefs " ++ printOpenDynExprInEnv (coneDynExpr cone rhs) varNames ++ " " ++ vn]
       | none => pure ()
 
   let mut casesAidCounter := 0
   for pf in purePathFacts do
     match pf with
     | .ifCond pol c =>
-      let condLean := printOpenExprInEnv cone tyParamNames c varNames
+      let condLean := printOpenDynExprInEnv (coneDynExpr cone c) varNames
       let predName := if pol then "EvalPureTrue" else "EvalPureFalse"
       hyps := hyps ++ [predName ++ " vcAdts vcDefs " ++ condLean]
     | .casesMatch s aid vi _ fIdxs =>
-      let scrutLean := printOpenExprInEnv cone tyParamNames s varNames
+      let sDyn := coneDynExpr cone s
+      let scrutLean := printOpenDynExprInEnv sDyn varNames
       let aidName := "aid_" ++ toString casesAidCounter
-      let ctysName := "ctys_" ++ toString casesAidCounter
       casesAidCounter := casesAidCounter + 1
-      quantParts := quantParts ++ ["(" ++ aidName ++ " : Nat)", "(" ++ ctysName ++ " : List Ty)"]
+      quantParts := quantParts ++ ["(" ++ aidName ++ " : Nat)"]
       let fieldVars := fIdxs.map (fun idx =>
-        if h : idx < varNames.size then varNames[idx] else "(Expr.lit Lit.nothing)")
-      let ctorLean := "(Expr.adtCtor " ++ toString (coneRemapAdt cone aid) ++ " " ++ toString vi ++
-        " " ++ ctysName ++ " (some " ++ aidName ++ ") [" ++ String.intercalate ", " fieldVars ++ "])"
-      match s with
+        if h : idx < varNames.size then varNames[idx] else "(DynExpr.lit Lit.nothing)")
+      let ctorLean := "(DynExpr.adtCtor " ++ toString (coneRemapAdt cone aid) ++ " " ++ toString vi ++
+        " (some " ++ aidName ++ ") [" ++ String.intercalate ", " fieldVars ++ "])"
+      match sDyn with
       | .bvar bIdx =>
         if bIdx < varNames.size then
           hyps := hyps ++ [scrutLean ++ " = " ++ ctorLean]
         else
-          hyps := hyps ++ ["(∀ a0 : Nat, ∃ a1 : Nat, PureRed vcAdts vcDefs a0 " ++ scrutLean ++ " a1 " ++ ctorLean ++ ")"]
+          hyps := hyps ++ ["(∃ a0 a1 : Nat, PureRed vcAdts vcDefs a0 " ++ scrutLean ++ " a1 " ++ ctorLean ++ ")"]
       | _ =>
-        hyps := hyps ++ ["(∀ a0 : Nat, ∃ a1 : Nat, PureRed vcAdts vcDefs a0 " ++ scrutLean ++ " a1 " ++ ctorLean ++ ")"]
+        hyps := hyps ++ ["(∃ a0 a1 : Nat, PureRed vcAdts vcDefs a0 " ++ scrutLean ++ " a1 " ++ ctorLean ++ ")"]
 
   let mut goalStr := ""
   if isValPure then
-    if !hasInnerValBinder valExpr && !hasInnerValBinder condExpr then
-      let valLean := printConeRawExpr cone tyParamNames valExpr 0 (some (0, varNames))
-      let condLean := printConeRawExpr cone tyParamNames condExpr 0 (some (1, varNames))
-      goalStr := "EvalPureTrue vcAdts vcDefs (Expr.let_ " ++ printConeTy cone tyParamNames raw.baseTy 0 ++
-        " " ++ valLean ++ " " ++ condLean ++ ")"
+    let valDyn := coneDynExpr cone valExpr
+    let condDyn := coneDynExpr cone condExpr
+    if !hasInnerDynValBinder valDyn && !hasInnerDynValBinder condDyn then
+      let valLean := printDynExpr valDyn (some (0, varNames))
+      let condLean := printDynExpr condDyn (some (1, varNames))
+      goalStr := "EvalPureTrue vcAdts vcDefs (DynExpr.let_ " ++ valLean ++ " " ++ condLean ++ ")"
     else
-      let targetLet : Expr := .let_ raw.baseTy valExpr condExpr
-      goalStr := "EvalPureTrue vcAdts vcDefs " ++ printOpenExprInEnv cone tyParamNames targetLet varNames
+      goalStr := "EvalPureTrue vcAdts vcDefs " ++ printOpenDynExprInEnv (.let_ valDyn condDyn) varNames
   else
     let targetVar := "v_target"
-    quantParts := quantParts ++ ["(" ++ targetVar ++ " : Expr)"]
-    let actualPredStr := emitValPredLean cone vcDefPure tyParamNames envArr varNames actualPred 0
+    quantParts := quantParts ++ ["(" ++ targetVar ++ " : DynExpr)"]
+    let actualPredStr := emitValPredLean cone vcDefPure envArr varNames actualPred 0
     hyps := hyps ++ [actualPredStr ++ " " ++ targetVar]
     let condNames := (#[targetVar] ++ varNames)
-    let condLean := printOpenExprInEnv cone tyParamNames condExpr condNames
+    let condLean := printOpenDynExprInEnv (coneDynExpr cone condExpr) condNames
     goalStr := "EvalPureTrue vcAdts vcDefs " ++ condLean
 
   let adtsBlock :=
@@ -2734,9 +2612,9 @@ def optimizeVc
       String.intercalate ",\n  " (cone.adtList.map (printConeAdtDecl cone)) ++ "\n]"
 
   let defsBlock :=
-    if cone.defList.isEmpty then "def vcDefs : Defs := []"
-    else "def vcDefs : Defs := [\n  " ++
-      String.intercalate ",\n  " (cone.defList.map (printConeDefEntry cone)) ++ "\n]"
+    if cone.defList.isEmpty then "def vcDefs : DynDefs := []"
+    else "def vcDefs : DynDefs := [\n  " ++
+      String.intercalate ",\n  " (cone.defList.map (printConeDynDefEntry cone)) ++ "\n]"
 
   let quantHeader :=
     if quantParts.isEmpty then ""
@@ -2791,11 +2669,15 @@ def buildGeneratedVcItem
     (canonValExpr : Expr)
     (canonCondExpr : Expr)
     (rawActualPred : ValPredSpec) : GeneratedVcItem :=
+  let isValPure := isExprPureInVcEnv Δ rawEnv defPure 0 canonValExpr
+  let isPredPure :=
+    isExprPureInVcEnv Δ rawEnv defPure 1 canonCondExpr &&
+    (isValPure || isPureValPredSpec rawActualPred)
   optimizeVc Δ allAdts canonicalDefs defPure {
     siteId
     castPath
-    isPredicateStoreFree := exprStoreFreeGiven defPure canonCondExpr
-    isValStoreFree := exprStoreFreeGiven defPure canonValExpr
+    isPredicateStoreFree := isPredPure
+    isValStoreFree := isValPure
     tyVarCount
     rawEnv
     rawPathFacts
@@ -2832,7 +2714,8 @@ def shiftTyPathFact (dt : Nat) : VcPathFact → VcPathFact
 mutual
 def exprHasRefineCast : Expr → Bool
   | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => false
-  | .refineCast _ _ _ _ => true
+  | .unverifiedCast _ _ _ _ => true
+  | .verifiedCast _ _ x _
   | .lam _ x | .methVal _ x | .tyLam x | .keyLam _ x | .rowLam _ x
   | .tyApp x _ | .keyApp x _ | .rowApp x _ | .fold _ x | .unfold x
   | .tupleGet x _ | .instFields x _ | .getField x _ | .getFieldDirect x _
@@ -2848,7 +2731,7 @@ def exprHasRefineCast : Expr → Bool
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .let_ _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b =>
+  | .asTag _ a b | .let_ _ a b | .seq a b | .tryCatch a b =>
     exprHasRefineCast a || exprHasRefineCast b
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c
   | .rawArraySet a b c | .if_ a b c =>
@@ -2898,7 +2781,7 @@ def exprAstDepth : Expr → Nat
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .let_ _ a b | .seq a b | .tryCatch a b | .refineCast _ _ a b | .refineCheck _ _ a b =>
+  | .asTag _ a b | .let_ _ a b | .seq a b | .tryCatch a b | .unverifiedCast _ _ a b | .verifiedCast _ _ a b =>
     Nat.max (exprAstDepth a) (exprAstDepth b) + 1
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c
   | .rawArraySet a b c | .if_ a b c =>
@@ -3010,13 +2893,14 @@ def collectRawVcsInExprFuel
             predSpec := if ipr then .anyVal else valPredOfCoreTy Δ R pt
             letRhs? := if ipr then none else some shiftedVal }
         goChild 1 tvars ΓK ΓR Γ' (headEnt :: env') pfs' body st1
-      | .refineCast castTy _ valExpr condExpr =>
+      | .verifiedCast _ _ valExpr _ =>
+        goChild 0 tvars ΓK ΓR Γ env pathFacts valExpr st
+      | .unverifiedCast castTy _ valExpr condExpr =>
         match castTy with
         | .refine rId _ _ unfolded =>
           match (R[rId]?).bind (·.predDefIdx) with
           | some _ =>
-            let isPredPure := exprStoreFreeGiven defPure condExpr
-            let isValPure := exprStoreFreeGiven defPure valExpr
+            let isValPure := isExprPureInVcEnv Δ env defPure 0 valExpr
             let actualTy :=
               if isValPure then unfolded
               else
@@ -3024,6 +2908,10 @@ def collectRawVcsInExprFuel
                 match synthExpr Δ R D tvars ΓK ΓR Γ peeled with
                 | .ok t => t
                 | .error _ => unfolded
+            let actualPred := valPredOfCoreTy Δ R actualTy
+            let isPredPure :=
+              isExprPureInVcEnv Δ env defPure 1 condExpr &&
+              (isValPure || isPureValPredSpec actualPred)
             let rawItem : RawVc := {
               siteId := st.1
               castPath := curAbsPath
@@ -3035,7 +2923,7 @@ def collectRawVcsInExprFuel
               baseTy := unfolded
               valExpr
               condOnBvar0Expr := condExpr
-              rawActualPred := valPredOfCoreTy Δ R actualTy
+              rawActualPred := actualPred
             }
             goChild 0 tvars ΓK ΓR Γ env pathFacts valExpr (st.1 + 1, rawItem :: st.2)
           | none =>
@@ -3151,7 +3039,7 @@ def collectRawVcsInExprFuel
       | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
       | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
       | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-      | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b =>
+      | .asTag _ a b | .seq a b | .tryCatch a b =>
         let st1 := goChild 0 tvars ΓK ΓR Γ env pathFacts a st
         goChild 1 tvars ΓK ΓR Γ env pathFacts b st1
       | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c | .rawArraySet a b c =>
@@ -3208,7 +3096,7 @@ def exprAtAstPath : AstPath → Expr → Option Expr
         | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
         | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
         | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-        | .asTag _ a b | .let_ _ a b | .seq a b | .tryCatch a b | .refineCast _ _ a b | .refineCheck _ _ a b =>
+        | .asTag _ a b | .let_ _ a b | .seq a b | .tryCatch a b | .unverifiedCast _ _ a b | .verifiedCast _ _ a b =>
           if idx == 0 then some a else if idx == 1 then some b else none
         | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c
         | .rawArraySet a b c | .if_ a b c =>
@@ -3524,11 +3412,11 @@ partial def encodeWireExpr : Expr → String
   | .sub e t => "(sub " ++ encodeWireExpr e ++ " " ++ encodeWireTy t ++ ")"
   | .tryCatch a b => "(try-catch " ++ encodeWireExpr a ++ " " ++ encodeWireExpr b ++ ")"
   | .raise e => "(raise " ++ encodeWireExpr e ++ ")"
-  | .refineCast t lbl a b =>
-    "(refine-cast " ++ encodeWireTy t ++ " " ++ escapeWirePString lbl ++ " " ++
+  | .unverifiedCast t lbl a b =>
+    "(unverified-cast " ++ encodeWireTy t ++ " " ++ escapeWirePString lbl ++ " " ++
       encodeWireExpr a ++ " " ++ encodeWireExpr b ++ ")"
-  | .refineCheck t lbl a b =>
-    "(refine-cast " ++ encodeWireTy t ++ " " ++ escapeWirePString lbl ++ " " ++
+  | .verifiedCast t lbl a b =>
+    "(verified-cast " ++ encodeWireTy t ++ " " ++ escapeWirePString lbl ++ " " ++
       encodeWireExpr a ++ " " ++ encodeWireExpr b ++ ")"
 
 private def encodeWireOptPString : Option PString → String

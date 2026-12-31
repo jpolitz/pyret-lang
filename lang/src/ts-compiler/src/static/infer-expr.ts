@@ -120,6 +120,7 @@ import {
   normalizeISchema,
   sameValIndex,
   shiftIExprBvars,
+  exitToOuterCtxITy,
   stripEscapingLocalValIndices,
   substArrowParamsInITy,
   substIKeyDb0,
@@ -881,12 +882,12 @@ function tryExtractImmutableValIndex(
     if (
       gRef !== undefined &&
       gRef.kind !== 'internal-prim' &&
-      !(gRef.kind === 'topref' && gRef.mutable)
+      gRef.kind !== 'topref'
     ) {
       return {
         kind: 'global',
         defIdx: gRef.defIdx,
-        derefTopRef: gRef.kind === 'topref',
+        derefTopRef: false,
         label: nm,
       };
     }
@@ -899,12 +900,12 @@ function tryExtractImmutableValIndex(
       if (
         gRef !== undefined &&
         gRef.kind !== 'internal-prim' &&
-        !(gRef.kind === 'topref' && gRef.mutable)
+        gRef.kind !== 'topref'
       ) {
         return {
           kind: 'global',
           defIdx: gRef.defIdx,
-          derefTopRef: gRef.kind === 'topref',
+          derefTopRef: false,
           label: `${modChain.modName}.${u.field}`,
         };
       }
@@ -1051,7 +1052,7 @@ function inferDependentTelescopeCall(
 
   let callRetTy = substArrowParamsInITy(dFn.ret, actuals, 0);
   if (tempSymIds.size > 0) {
-    callRetTy = stripEscapingLocalValIndices(callRetTy, Infinity, tempSymIds, 'cov');
+    callRetTy = stripEscapingLocalValIndices(callRetTy, Infinity, tempSymIds, 'cov', undefined, loc);
   }
 
   let outIr: IExpr = {
@@ -5305,7 +5306,8 @@ function inferExprCore(
             ty: be.scheme.bodyTy,
           })),
         });
-        branchTys.push({ ty: bTy, loc: bodyReturnLoc(br.body) });
+        const brLoc = bodyReturnLoc(br.body);
+        branchTys.push({ ty: exitToOuterCtxITy(bTy, ctx, brLoc), loc: brLoc });
       }
     }
 
@@ -5904,7 +5906,7 @@ function inferExprCore(
   }
   if (A.isSLetExpr(expr)) {
     let curCtx = ctx;
-    const letWrappers: { slotTy: ITy; valIr: IExpr; loc: Loc }[] = [];
+    const letWrappers: { slotTy: ITy; valIr: IExpr; loc: Loc; symId?: number }[] = [];
     for (const b of expr.binds) {
       if (A.isSVarBind(b)) {
         if (!A.isSBind(b.b)) {
@@ -5956,13 +5958,14 @@ function inferExprCore(
         const genBinders = defaultDirectionalAndGeneralize(st, [boundTy], level, curCtx, canGen);
         const valIr = wrapIPolyLams(genBinders, rawValIr, b.l);
         const slotTy = wrapPolyBindersITy(genBinders, boundTy);
-        letWrappers.push({ slotTy, valIr, loc: b.l });
+        const letSymId = nm !== null ? freshSkolemId(st) : undefined;
+        letWrappers.push({ slotTy, valIr, loc: b.l, symId: letSymId });
         curCtx = [
           {
             name: nm,
             scheme: { binders: genBinders, bodyTy: boundTy },
             ctorOrigin: detectCtorOrigin(st, b.value, curCtx, scope),
-            symId: nm !== null ? freshSkolemId(st) : undefined,
+            symId: letSymId,
             bindLevel: level,
             shadowedInFrame: false,
           },
@@ -5993,9 +5996,18 @@ function inferExprCore(
     const { iexpr: bodyIr, ty: bodyTy } = inferExpr(st, expr.body, curCtx, scope, level, expectedTy);
     let acc = bodyIr;
     for (let i = letWrappers.length - 1; i >= 0; i--) {
-      acc = { tag: 'ilet', ty: letWrappers[i].slotTy, val: letWrappers[i].valIr, body: acc, loc: letWrappers[i].loc };
+      acc = {
+        tag: 'ilet',
+        ty: letWrappers[i].slotTy,
+        val: letWrappers[i].valIr,
+        body: acc,
+        loc: letWrappers[i].loc,
+        ...(letWrappers[i].symId !== undefined
+          ? { binderMeta: { name: null, symId: letWrappers[i].symId } }
+          : {}),
+      };
     }
-    return { iexpr: acc, ty: bodyTy };
+    return { iexpr: acc, ty: exitToOuterCtxITy(bodyTy, ctx, expr.l) };
   }
   if (A.isSTypeLetExpr(expr)) {
     const nextTypes = new Map(scope.types);
@@ -6217,7 +6229,7 @@ function inferExprCore(
     const { iexpr: mainBodyIr, ty: mainBodyTy } = inferExpr(st, expr.body, bodyCtx, scope, level, expectedTy);
     return {
       iexpr: { tag: 'iletrec', sigs: finalSigs, bodies, body: mainBodyIr, loc: expr.l },
-      ty: mainBodyTy,
+      ty: exitToOuterCtxITy(mainBodyTy, ctx, expr.l),
     };
   }
   if (A.isSTemplate(expr)) {

@@ -212,6 +212,10 @@ function unwrapErased(e0: Expr): Expr {
       cur = cur.body;
       continue;
     }
+    if (cur.tag === 'verified-cast') {
+      cur = cur.val;
+      continue;
+    }
     return cur;
   }
 }
@@ -392,8 +396,11 @@ function referencesGvarFrom(root: Expr, minIdx: number): boolean {
       case 'try-catch':
         stack.push(e.body, e.handler);
         break;
-      case 'refine-cast':
+      case 'unverified-cast':
         stack.push(e.val, e.cond);
+        break;
+      case 'verified-cast':
+        stack.push(e.val);
         break;
       case 'app':
         stack.push(e.fn);
@@ -587,8 +594,11 @@ function collectFreeBvars(root: Expr, initDepth: number, adts: readonly AdtDecl[
       case 'let':
         stack.push({ e: e.val, depth }, { e: e.body, depth: depth + 1 });
         break;
-      case 'refine-cast':
+      case 'unverified-cast':
         stack.push({ e: e.val, depth }, { e: e.cond, depth: depth + 1 });
+        break;
+      case 'verified-cast':
+        stack.push({ e: e.val, depth });
         break;
       case 'lam':
         stack.push({ e: e.body, depth: depth + e.params.length });
@@ -827,8 +837,11 @@ function classifyLocalRef(body: Expr, adts: readonly AdtDecl[]): 'unboxed' | 'in
       case 'let':
         stack.push({ e: e.val, depth }, { e: e.body, depth: depth + 1 });
         break;
-      case 'refine-cast':
+      case 'unverified-cast':
         stack.push({ e: e.val, depth }, { e: e.cond, depth: depth + 1 });
+        break;
+      case 'verified-cast':
+        stack.push({ e: e.val, depth });
         break;
     }
   }
@@ -1974,6 +1987,8 @@ function createCodegenContext(
         case 'key-lam':
         case 'row-lam':
           return lowerInto(e.body, env, buf, inTailPos);
+        case 'verified-cast':
+          return lowerInto(e.val, env, buf, inTailPos);
         case 'bvar':
           return env[e.idx].sym;
         case 'gvar':
@@ -2731,7 +2746,7 @@ function createCodegenContext(
           push({ tag: 'raise', valAtom, raiseLoc: internLoc(e.loc) });
           return '$NOTHING';
         }
-        case 'refine-cast': {
+        case 'unverified-cast': {
           if (e.cond.tag === 'lit' && e.cond.lit.tag === 'bool' && e.cond.lit.val === true) {
             return lowerInto(e.val, env, buf, inTailPos);
           }

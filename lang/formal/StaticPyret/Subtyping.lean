@@ -97,12 +97,14 @@ theorem lookupColKey_map_lit_kvar : ∀ (fs : List (PString × Ty)) (i : Nat),
 
 def noSurfaceMeth : Ty → Bool
   | .meth _ _ => false
+  | .forall_ b | .forallKey _ b | .forallRow _ b => noSurfaceMeth b
   | .refine _ _ _ u => noSurfaceMeth u
   | .union a b => noSurfaceMeth a && noSurfaceMeth b
   | _ => true
 
 def nonMethFieldTy : Ty → Bool
   | .top | .tvar _ | .arrow _ _ | .meth _ _ | .forall_ _ | .forallKey _ _ | .forallRow _ _ => false
+  | .mu b => nonMethFieldTy b
   | .refine _ _ _ u => nonMethFieldTy u
   | .union a b => nonMethFieldTy a && nonMethFieldTy b
   | _ => true
@@ -113,7 +115,10 @@ def isCallableMethFnTy : Ty → Bool
   | _ => false
 
 theorem isCallableMethFnTy_noSurfaceMeth : ∀ {t : Ty}, isCallableMethFnTy t = true → noSurfaceMeth t = true
-  | .arrow _ _, _ | .forall_ _, _ | .forallKey _ _, _ | .forallRow _ _, _ => rfl
+  | .arrow _ _, _ => rfl
+  | .forall_ b, h => isCallableMethFnTy_noSurfaceMeth (t := b) h
+  | .forallKey _ b, h => isCallableMethFnTy_noSurfaceMeth (t := b) h
+  | .forallRow _ b, h => isCallableMethFnTy_noSurfaceMeth (t := b) h
   | .num, h | .str, h | .singStr _, h | .bool, h | .nothing, h | .top, h | .bot, h
   | .tvar _, h | .meth _ _, h | .mu _, h | .tuple _, h | .record _, h
   | .openRec _, h | .table _, h | .row _, h | .ref _, h | .rawArray _, h
@@ -2260,20 +2265,23 @@ theorem lookupColKey_renameAllKeyFields {ρT ρK ρR : Nat → Nat} (hinj : ∀ 
 theorem noSurfaceMeth_renameAll (ρT ρK ρR : Nat → Nat) :
     ∀ (t : Ty), noSurfaceMeth (renameAll ρT ρK ρR t) = noSurfaceMeth t
   | .meth _ _ => rfl
+  | .forall_ b => noSurfaceMeth_renameAll (liftTyRen 1 ρT) ρK ρR b
+  | .forallKey _ b => noSurfaceMeth_renameAll ρT (liftTyRen 1 ρK) ρR b
+  | .forallRow _ b => noSurfaceMeth_renameAll ρT ρK (liftTyRen 1 ρR) b
   | .refine _ _ _ u => noSurfaceMeth_renameAll ρT ρK ρR u
   | .union a b => by
     simp [renameAll, noSurfaceMeth, noSurfaceMeth_renameAll ρT ρK ρR a, noSurfaceMeth_renameAll ρT ρK ρR b]
-  | .num | .str | .singStr _ | .bool | .nothing | .top | .bot | .tvar _
-  | .arrow _ _ | .forall_ _ | .forallKey _ _ | .forallRow _ _ | .mu _
+  | .num | .str | .singStr _ | .bool | .nothing | .top | .bot | .tvar _ | .arrow _ _ | .mu _
   | .tuple _ | .record _ | .openRec _ | .table _ | .row _ | .ref _ | .rawArray _ | .data _ _ => rfl
 
 theorem nonMethFieldTy_renameAll (ρT ρK ρR : Nat → Nat) :
     ∀ (t : Ty), nonMethFieldTy (renameAll ρT ρK ρR t) = nonMethFieldTy t
   | .top | .tvar _ | .arrow _ _ | .meth _ _ | .forall_ _ | .forallKey _ _ | .forallRow _ _ => rfl
+  | .mu b => nonMethFieldTy_renameAll (liftTyRen 1 ρT) ρK ρR b
   | .refine _ _ _ u => nonMethFieldTy_renameAll ρT ρK ρR u
   | .union a b => by
     simp [renameAll, nonMethFieldTy, nonMethFieldTy_renameAll ρT ρK ρR a, nonMethFieldTy_renameAll ρT ρK ρR b]
-  | .num | .str | .singStr _ | .bool | .nothing | .bot | .mu _
+  | .num | .str | .singStr _ | .bool | .nothing | .bot
   | .tuple _ | .record _ | .openRec _ | .table _ | .row _ | .ref _ | .rawArray _ | .data _ _ => rfl
 
 theorem isCallableMethFnTy_renameAll (ρT ρK ρR : Nat → Nat) :
@@ -2329,29 +2337,69 @@ theorem allNonMethKeyFields_renameAll (ρT ρK ρR : Nat → Nat) :
   | (_, t) :: rest => by
     simp [renameAllKeyFields, allNonMethKeyFields, nonMethFieldTy_renameAll, allNonMethKeyFields_renameAll ρT ρK ρR rest]
 
+private theorem noSurfaceMeth_liftTySubstAll (dt dk dr : Nat) {σT : Nat → Ty}
+    (hT : ∀ i, noSurfaceMeth (σT i) = true) (i : Nat) :
+    noSurfaceMeth (liftTySubstAll dt dk dr σT i) = true := by
+  unfold liftTySubstAll
+  split
+  · rfl
+  · unfold shiftAll
+    rw [noSurfaceMeth_renameAll]
+    exact hT _
+
+private theorem noSurfaceMeth_substAll_aux :
+    ∀ {t : Ty} {σT : Nat → Ty} (σK : Nat → ColKey) (σR : Nat → Schema),
+      (∀ i, noSurfaceMeth (σT i) = true) →
+      noSurfaceMeth t = true →
+      noSurfaceMeth (substAll σT σK σR t) = true
+  | .tvar i, _, _, _, hT, _ => hT i
+  | .meth _ _, _, _, _, _, h => by simp [noSurfaceMeth] at h
+  | .forall_ b, _, σK, σR, hT, h =>
+    noSurfaceMeth_substAll_aux (t := b) σK (liftRowSubstAll 1 0 0 σR)
+      (noSurfaceMeth_liftTySubstAll 1 0 0 hT) h
+  | .forallKey _ b, _, σK, σR, hT, h =>
+    noSurfaceMeth_substAll_aux (t := b) (liftKeySubstAll 1 σK) (liftRowSubstAll 0 1 0 σR)
+      (noSurfaceMeth_liftTySubstAll 0 1 0 hT) h
+  | .forallRow _ b, _, σK, σR, hT, h =>
+    noSurfaceMeth_substAll_aux (t := b) σK (liftRowSubstAll 0 0 1 σR)
+      (noSurfaceMeth_liftTySubstAll 0 0 1 hT) h
+  | .refine _ _ _ u, _, σK, σR, hT, h => noSurfaceMeth_substAll_aux (t := u) σK σR hT h
+  | .union a b, _, σK, σR, hT, h => by
+    simp [noSurfaceMeth] at h
+    simp [substAll, noSurfaceMeth,
+      noSurfaceMeth_substAll_aux σK σR hT h.1, noSurfaceMeth_substAll_aux σK σR hT h.2]
+  | .num, _, _, _, _, _ | .str, _, _, _, _, _ | .singStr _, _, _, _, _, _
+  | .bool, _, _, _, _, _ | .nothing, _, _, _, _, _ | .top, _, _, _, _, _ | .bot, _, _, _, _, _
+  | .arrow _ _, _, _, _, _, _ | .mu _, _, _, _, _, _ | .tuple _, _, _, _, _, _ | .record _, _, _, _, _, _
+  | .openRec _, _, _, _, _, _ | .table _, _, _, _, _, _ | .row _, _, _, _, _, _
+  | .ref _, _, _, _, _, _ | .rawArray _, _, _, _, _, _ | .data _ _, _, _, _, _, _ => rfl
+
 theorem noSurfaceMeth_substAll {σT : Nat → Ty} (σK : Nat → ColKey) (σR : Nat → Schema)
     (hT : ∀ i, noSurfaceMeth (σT i) = true) :
-    ∀ {t : Ty}, noSurfaceMeth t = true → noSurfaceMeth (substAll σT σK σR t) = true
-  | .tvar i, _ => hT i
-  | .meth _ _, h => by simp [noSurfaceMeth] at h
-  | .refine _ _ _ u, h => noSurfaceMeth_substAll (t := u) σK σR hT h
-  | .union a b, h => by
-    simp [noSurfaceMeth] at h
-    simp [substAll, noSurfaceMeth, noSurfaceMeth_substAll σK σR hT h.1, noSurfaceMeth_substAll σK σR hT h.2]
-  | .num, _ | .str, _ | .singStr _, _ | .bool, _ | .nothing, _ | .top, _ | .bot, _
-  | .arrow _ _, _ | .forall_ _, _ | .forallKey _ _, _ | .forallRow _ _, _ | .mu _, _
-  | .tuple _, _ | .record _, _ | .openRec _, _ | .table _, _ | .row _, _ | .ref _, _ | .rawArray _, _ | .data _ _, _ => rfl
+    ∀ {t : Ty}, noSurfaceMeth t = true → noSurfaceMeth (substAll σT σK σR t) = true :=
+  fun h => noSurfaceMeth_substAll_aux σK σR hT h
+
+private theorem nonMethFieldTy_substAll_aux :
+    ∀ {t : Ty} (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema),
+      nonMethFieldTy t = true → nonMethFieldTy (substAll σT σK σR t) = true
+  | .top, _, _, _, h | .tvar _, _, _, _, h | .arrow _ _, _, _, _, h | .meth _ _, _, _, _, h
+  | .forall_ _, _, _, _, h | .forallKey _ _, _, _, _, h | .forallRow _ _, _, _, _, h => by
+    simp [nonMethFieldTy] at h
+  | .mu b, σT, σK, σR, h =>
+    nonMethFieldTy_substAll_aux (t := b) (liftTySubstAll 1 0 0 σT) σK (liftRowSubstAll 1 0 0 σR) h
+  | .refine _ _ _ u, σT, σK, σR, h => nonMethFieldTy_substAll_aux (t := u) σT σK σR h
+  | .union a b, σT, σK, σR, h => by
+    simp [nonMethFieldTy] at h
+    simp [substAll, nonMethFieldTy,
+      nonMethFieldTy_substAll_aux σT σK σR h.1, nonMethFieldTy_substAll_aux σT σK σR h.2]
+  | .num, _, _, _, _ | .str, _, _, _, _ | .singStr _, _, _, _, _ | .bool, _, _, _, _
+  | .nothing, _, _, _, _ | .bot, _, _, _, _ | .tuple _, _, _, _, _ | .record _, _, _, _, _
+  | .openRec _, _, _, _, _ | .table _, _, _, _, _ | .row _, _, _, _, _
+  | .ref _, _, _, _, _ | .rawArray _, _, _, _, _ | .data _ _, _, _, _, _ => rfl
 
 theorem nonMethFieldTy_substAll (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema) :
-    ∀ {t : Ty}, nonMethFieldTy t = true → nonMethFieldTy (substAll σT σK σR t) = true
-  | .top, h | .tvar _, h | .arrow _ _, h | .meth _ _, h
-  | .forall_ _, h | .forallKey _ _, h | .forallRow _ _, h => by simp [nonMethFieldTy] at h
-  | .refine _ _ _ u, h => nonMethFieldTy_substAll (t := u) σT σK σR h
-  | .union a b, h => by
-    simp [nonMethFieldTy] at h
-    simp [substAll, nonMethFieldTy, nonMethFieldTy_substAll σT σK σR h.1, nonMethFieldTy_substAll σT σK σR h.2]
-  | .num, _ | .str, _ | .singStr _, _ | .bool, _ | .nothing, _ | .bot, _ | .mu _, _
-  | .tuple _, _ | .record _, _ | .openRec _, _ | .table _, _ | .row _, _ | .ref _, _ | .rawArray _, _ | .data _ _, _ => rfl
+    ∀ {t : Ty}, nonMethFieldTy t = true → nonMethFieldTy (substAll σT σK σR t) = true :=
+  fun h => nonMethFieldTy_substAll_aux σT σK σR h
 
 theorem isCallableMethFnTy_substAll :
     ∀ {t : Ty} (σT : Nat → Ty) (σK : Nat → ColKey) (σR : Nat → Schema),
@@ -3349,10 +3397,71 @@ private def unionSize : Ty → Nat
   | .refine _ _ _ u => 1 + unionSize u
   | _ => 0
 
+theorem sub_noSurfaceMeth_left {t u : Ty} (h : Sub t u) :
+    noSurfaceMeth u = true → noSurfaceMeth t = true := by
+  refine Sub.rec
+    (motive_1 := fun t u _ => noSurfaceMeth u = true → noSurfaceMeth t = true)
+    (motive_2 := fun _ _ _ => True)
+    (motive_3 := fun _ _ _ => True)
+    (motive_4 := fun _ _ _ => True)
+    (motive_5 := fun _ _ _ => True)
+    (motive_6 := fun _ _ _ => True)
+    (motive_7 := fun _ _ _ _ => True)
+    (motive_8 := fun _ _ _ => True)
+    (motive_9 := fun _ _ _ => True)
+    (motive_10 := fun _ _ _ => True)
+    (motive_11 := fun _ _ _ _ _ => True)
+    (motive_12 := fun _ _ _ => True)
+    (motive_13 := fun _ _ _ => True)
+    (fun h => h)
+    (fun _ => rfl)
+    (fun hnm _ => hnm)
+    (fun _ => rfl)
+    (fun _ _ _ _ _ => rfl)
+    (fun _ _ _ _ h => by simp [noSurfaceMeth] at h)
+    (fun _ ih hu => ih hu)
+    (fun _ ih hu => ih hu)
+    (fun _ ih hu => ih hu)
+    (fun _ _ _ => rfl)
+    (fun _ _ _ _ _ => rfl)
+    (fun _ _ _ _ _ => rfl)
+    (fun _ _ _ => rfl)
+    (fun _ ih hu => ih hu)
+    (fun _ _ _ ihu hu => ihu hu)
+    (fun _ _ _ => rfl)
+    (fun _ _ _ => rfl)
+    (fun _ _ _ => rfl)
+    (fun _ _ _ => rfl)
+    (fun _ _ _ _ _ _ => rfl)
+    (fun _ _ _ _ _ => rfl)
+    (fun _ _ _ _ _ => rfl)
+    (fun _ _ _ _ => rfl)
+    (fun _ _ _ _ _ => rfl)
+    (fun _ ih hu => by simp [noSurfaceMeth] at hu; exact ih hu.1)
+    (fun _ ih hu => by simp [noSurfaceMeth] at hu; exact ih hu.2)
+    (fun _ _ ih1 ih2 hu => by simp [noSurfaceMeth, ih1 hu, ih2 hu])
+    (fun _ _ ih1 ih2 hu => ih1 (ih2 hu))
+    trivial (fun _ _ _ _ => trivial)
+    trivial (fun _ _ _ _ => trivial)
+    trivial (fun _ _ _ _ => trivial) (fun _ _ _ _ => trivial) (fun _ _ _ _ _ _ => trivial) (fun _ _ => trivial)
+    trivial (fun _ _ _ _ => trivial)
+    trivial (fun _ _ _ _ _ => trivial)
+    trivial (fun _ _ _ _ _ => trivial) (fun _ _ _ _ _ _ _ _ _ => trivial) (fun _ _ _ _ _ _ _ _ _ _ _ => trivial)
+    trivial (fun _ _ _ _ _ => trivial)
+    trivial (fun _ _ _ _ _ => trivial)
+    trivial (fun _ _ _ _ _ _ _ => trivial)
+    trivial (fun _ _ _ => trivial) (fun _ _ _ _ _ _ => trivial)
+    trivial (fun _ _ => trivial) (fun _ _ => trivial)
+    trivial (fun _ _ _ => trivial) (fun _ _ _ => trivial) (fun _ _ _ => trivial) (fun _ _ _ _ _ _ => trivial)
+    h
+
 theorem subHead_noSurfaceMeth_left :
     ∀ {t u : Ty}, SubHead t u → noSurfaceMeth u = true → noSurfaceMeth t = true
   | _, .top, .sh_top hnm, _ => hnm
   | .meth _ _, .meth _ _, .sh_meth _ _, hnm => by simp [noSurfaceMeth] at hnm
+  | .forall_ b1, .forall_ b2, .sh_forall hb, hnm => sub_noSurfaceMeth_left (t := b1) (u := b2) hb hnm
+  | .forallKey _ b1, .forallKey _ b2, .sh_forallKey hb, hnm => sub_noSurfaceMeth_left (t := b1) (u := b2) hb hnm
+  | .forallRow _ b1, .forallRow _ b2, .sh_forallRow hb, hnm => sub_noSurfaceMeth_left (t := b1) (u := b2) hb hnm
   | .refine _ _ _ u, v, .sh_refine_unfold hu, hnm => subHead_noSurfaceMeth_left (t := u) (u := v) hu hnm
   | .refine _ _ _ u1, .refine _ _ _ u2, .sh_refine_same _ _ hsh, hnm => subHead_noSurfaceMeth_left (t := u1) (u := u2) hsh hnm
   | _, .union _ _, .sh_union_l hl, hnm => by
@@ -3364,8 +3473,7 @@ theorem subHead_noSurfaceMeth_left :
   | .union _ _, _, .sh_union_elim ha hb, hnm => by
     simp [noSurfaceMeth, subHead_noSurfaceMeth_left ha hnm, subHead_noSurfaceMeth_left hb hnm]
   | .bot, _, _, _ | .num, _, _, _ | .str, _, _, _ | .singStr _, _, _, _ | .bool, _, _, _
-  | .nothing, _, _, _ | .top, _, _, _ | .tvar _, _, _, _ | .arrow _ _, _, _, _
-  | .forall_ _, _, _, _ | .forallKey _ _, _, _, _ | .forallRow _ _, _, _, _ | .mu _, _, _, _
+  | .nothing, _, _, _ | .top, _, _, _ | .tvar _, _, _, _ | .arrow _ _, _, _, _ | .mu _, _, _, _
   | .tuple _, _, _, _ | .ref _, _, _, _ | .rawArray _, _, _, _ | .data _ _, _, _, _
   | .record _, _, _, _ | .table _, _, _, _ | .row _, _, _, _ | .openRec _, _, _, _ => rfl
 

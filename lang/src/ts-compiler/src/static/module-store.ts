@@ -1875,9 +1875,10 @@ class RelEncoder {
           body: this.encodeExpr(e.body, ownUri, usedExtDefs),
           handler: this.encodeExpr(e.handler, ownUri, usedExtDefs),
         });
-      case 'refine-cast':
+      case 'unverified-cast':
+      case 'verified-cast':
         return withLoc({
-          tag: 'refine-cast',
+          tag: e.tag,
           ty: this.encodeCoreTy(e.ty),
           label: e.label,
           val: this.encodeExpr(e.val, ownUri, usedExtDefs),
@@ -2981,9 +2982,17 @@ class RelDecoder {
           body: this.decodeExpr(re.body, targetUri),
           handler: this.decodeExpr(re.handler, targetUri),
         });
-      case 'refine-cast':
+      case 'unverified-cast':
         return withLoc({
-          tag: 'refine-cast' as const,
+          tag: 'unverified-cast' as const,
+          ty: this.decodeCoreTy(re.ty),
+          label: String(re.label),
+          val: this.decodeExpr(re.val, targetUri),
+          cond: this.decodeExpr(re.cond, targetUri),
+        });
+      case 'verified-cast':
+        return withLoc({
+          tag: 'verified-cast' as const,
           ty: this.decodeCoreTy(re.ty),
           label: String(re.label),
           val: this.decodeExpr(re.val, targetUri),

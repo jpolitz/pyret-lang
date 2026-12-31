@@ -2,6 +2,7 @@ import StaticPyret.Types
 import StaticPyret.PrimId
 import StaticPyret.PrimSig
 import StaticPyret.Syntax
+import StaticPyret.DynSyntax
 import StaticPyret.Wire
 import StaticPyret.Subtyping
 
@@ -1512,12 +1513,10 @@ private def strParseNumFn (s : PString) : Except DynErr NumVal :=
   | some res => res
   | none => .error .domainError
 
-private def identicalFn (Δ : Adts) (v1 v2 : Expr) : Except DynErr Bool :=
-  let u1 := peelWrappers v1
-  let u2 := peelWrappers v2
-  if isFuncVal u1 && isFuncVal u2 then .error .equalityFailure
-  else if isMethVal u1 && isMethVal u2 then .error .equalityFailure
-  else match u1, u2 with
+def identicalFn (Δ : Adts) (v1 v2 : DynExpr) : Except DynErr Bool :=
+  if isDynFuncVal v1 && isDynFuncVal v2 then .error .equalityFailure
+  else if isDynMethVal v1 && isDynMethVal v2 then .error .equalityFailure
+  else match v1, v2 with
     | .lit (.num (.rough _)), .lit (.num (.rough _)) => .error .equalityFailure
     | .lit (.num (.rough _)), .lit (.num (.exact _ _)) => .ok false
     | .lit (.num (.exact _ _)), .lit (.num (.rough _)) => .ok false
@@ -1528,10 +1527,10 @@ private def identicalFn (Δ : Adts) (v1 v2 : Expr) : Except DynErr Bool :=
     | .tuple (some id1) _, .tuple (some id2) _ => .ok (id1 == id2)
     | .record (some id1) _, .record (some id2) _ => .ok (id1 == id2)
     | .rowLit (some id1) _, .rowLit (some id2) _ => .ok (id1 == id2)
-    | .tableLit (some id1) _ _ _, .tableLit (some id2) _ _ _ => .ok (id1 == id2)
+    | .tableLit (some id1) _ _, .tableLit (some id2) _ _ => .ok (id1 == id2)
     | .refVal l1, .refVal l2 => .ok (l1 == l2)
     | .arrVal l1, .arrVal l2 => .ok (l1 == l2)
-    | .adtCtor a1 c1 _ (some id1) _, .adtCtor a2 c2 _ (some id2) _ =>
+    | .adtCtor a1 c1 (some id1) _, .adtCtor a2 c2 (some id2) _ =>
       if a1 != a2 || c1 != c2 then .ok false
       else if ((Δ[a1]?.bind (fun d => d.variants[c1]?)).map (·.isSingleton)) == some true then .ok true
       else .ok (id1 == id2)
@@ -1555,23 +1554,21 @@ def eqAnsToBool : EqAns → Except DynErr Bool
   | .eqFalse => .ok false
   | .eqUnknown => .error .equalityFailure
 
-def lookupExprField : List (PString × Expr) → PString → Option Expr
+def lookupExprField : List (PString × DynExpr) → PString → Option DynExpr
   | [], _ => none
   | (k', v) :: rest, k => if k' == k then some v else lookupExprField rest k
 
-def sameRecordKeySet (fs1 fs2 : List (PString × Expr)) : Bool :=
+def sameRecordKeySet (fs1 fs2 : List (PString × DynExpr)) : Bool :=
   fs1.length == fs2.length &&
   fs1.all (fun (k, _) => (lookupExprField fs2 k).isSome) &&
   fs2.all (fun (k, _) => (lookupExprField fs1 k).isSome)
 
 def eqValLoop (numLeaf : NumVal → NumVal → Except DynErr EqAns) :
-    Nat → Expr → Expr → Except DynErr EqAns
+    Nat → DynExpr → DynExpr → Except DynErr EqAns
   | 0, _, _ => .ok .eqFalse
-  | fuel + 1, v1, v2 =>
-    let u1 := peelWrappers v1
-    let u2 := peelWrappers v2
-    if isFuncVal u1 && isFuncVal u2 then .ok .eqUnknown
-    else if isMethVal u1 && isMethVal u2 then .ok .eqUnknown
+  | fuel + 1, u1, u2 =>
+    if isDynFuncVal u1 && isDynFuncVal u2 then .ok .eqUnknown
+    else if isDynMethVal u1 && isDynMethVal u2 then .ok .eqUnknown
     else match u1, u2 with
       | .lit (.num n1), .lit (.num n2) => numLeaf n1 n2
       | .lit (.str s1), .lit (.str s2) => .ok (if s1 == s2 then .eqTrue else .eqFalse)
@@ -1598,7 +1595,7 @@ def eqValLoop (numLeaf : NumVal → NumVal → Except DynErr EqAns) :
               | some b => do
                 let r ← eqValLoop numLeaf fuel a b
                 pure (combineEq acc r)) .eqTrue
-      | .adtCtor a1 c1 _ id1? args1, .adtCtor a2 c2 _ id1_2? args2 =>
+      | .adtCtor a1 c1 id1? args1, .adtCtor a2 c2 id1_2? args2 =>
         if a1 != a2 || c1 != c2 || args1.length != args2.length then .ok .eqFalse
         else if id1?.isSome && id1? == id1_2? then .ok .eqTrue
         else
@@ -1616,7 +1613,7 @@ def eqValLoop (numLeaf : NumVal → NumVal → Except DynErr EqAns) :
             else do
               let r ← eqValLoop numLeaf fuel a b
               pure (combineEq acc r)) .eqTrue
-      | .tableLit id1? cols1 _ rows1, .tableLit id2? cols2 _ rows2 =>
+      | .tableLit id1? cols1 rows1, .tableLit id2? cols2 rows2 =>
         if id1?.isSome && id1? == id2? then .ok .eqTrue
         else if cols1 != cols2 || rows1.length != rows2.length then .ok .eqFalse
         else
@@ -1633,14 +1630,12 @@ def eqValLoop (numLeaf : NumVal → NumVal → Except DynErr EqAns) :
       | .arrVal l1, .arrVal l2 => .ok (if l1 == l2 then .eqTrue else .eqFalse)
       | _, _ => .ok .eqFalse
 
-private def eqValNowLoop (σ : Store) (numLeaf : NumVal → NumVal → Except DynErr EqAns) :
-    Nat → List (Nat × Nat) → Expr → Expr → Except DynErr EqAns
+def eqValNowLoop (σ : DynStore) (numLeaf : NumVal → NumVal → Except DynErr EqAns) :
+    Nat → List (Nat × Nat) → DynExpr → DynExpr → Except DynErr EqAns
   | 0, _, _, _ => .ok .eqFalse
-  | fuel + 1, seenPairs, v1, v2 =>
-    let u1 := peelWrappers v1
-    let u2 := peelWrappers v2
-    if isFuncVal u1 && isFuncVal u2 then .ok .eqUnknown
-    else if isMethVal u1 && isMethVal u2 then .ok .eqUnknown
+  | fuel + 1, seenPairs, u1, u2 =>
+    if isDynFuncVal u1 && isDynFuncVal u2 then .ok .eqUnknown
+    else if isDynMethVal u1 && isDynMethVal u2 then .ok .eqUnknown
     else match u1, u2 with
       | .lit (.num n1), .lit (.num n2) => numLeaf n1 n2
       | .lit (.str s1), .lit (.str s2) => .ok (if s1 == s2 then .eqTrue else .eqFalse)
@@ -1650,16 +1645,16 @@ private def eqValNowLoop (σ : Store) (numLeaf : NumVal → NumVal → Except Dy
         if l1 == l2 || seenPairs.contains (l1, l2) then .ok .eqTrue
         else
           match σ[l1]?, σ[l2]? with
-          | some (.refCell _ none), _ => .error .uninitialized
-          | _, some (.refCell _ none) => .error .uninitialized
-          | some (.refCell _ (some a1)), some (.refCell _ (some a2)) =>
+          | some (.refCell none), _ => .error .uninitialized
+          | _, some (.refCell none) => .error .uninitialized
+          | some (.refCell (some a1)), some (.refCell (some a2)) =>
             eqValNowLoop σ numLeaf fuel ((l1, l2) :: seenPairs) a1 a2
           | _, _ => .ok .eqFalse
       | .arrVal l1, .arrVal l2 =>
         if l1 == l2 || seenPairs.contains (l1, l2) then .ok .eqTrue
         else
           match σ[l1]?, σ[l2]? with
-          | some (.arrCell _ es1), some (.arrCell _ es2) =>
+          | some (.arrCell es1), some (.arrCell es2) =>
             if es1.length != es2.length then .ok .eqFalse
             else
               let seen' := (l1, l2) :: seenPairs
@@ -1690,7 +1685,7 @@ private def eqValNowLoop (σ : Store) (numLeaf : NumVal → NumVal → Except Dy
               | some b => do
                 let r ← eqValNowLoop σ numLeaf fuel seenPairs a b
                 pure (combineEq acc r)) .eqTrue
-      | .adtCtor a1 c1 _ id1? args1, .adtCtor a2 c2 _ id2? args2 =>
+      | .adtCtor a1 c1 id1? args1, .adtCtor a2 c2 id2? args2 =>
         if a1 != a2 || c1 != c2 || args1.length != args2.length then .ok .eqFalse
         else if id1?.isSome && id1? == id2? then .ok .eqTrue
         else
@@ -1708,7 +1703,7 @@ private def eqValNowLoop (σ : Store) (numLeaf : NumVal → NumVal → Except Dy
             else do
               let r ← eqValNowLoop σ numLeaf fuel seenPairs a b
               pure (combineEq acc r)) .eqTrue
-      | .tableLit id1? cols1 _ rows1, .tableLit id2? cols2 _ rows2 =>
+      | .tableLit id1? cols1 rows1, .tableLit id2? cols2 rows2 =>
         if id1?.isSome && id1? == id2? then .ok .eqTrue
         else if cols1 != cols2 || rows1.length != rows2.length then .ok .eqFalse
         else
@@ -1729,51 +1724,47 @@ def equalAlwaysLeaf : NumVal → NumVal → Except DynErr EqAns
   | .exact n1 d1, .exact n2 d2 => .ok (if mkExact n1 d1 == mkExact n2 d2 then .eqTrue else .eqFalse)
 
 mutual
-def valDepth : Expr → Nat
-  | .fold _ e => valDepth e + 1
-  | .tyLam e => valDepth e + 1
-  | .keyLam _ e => valDepth e + 1
-  | .rowLam _ e => valDepth e + 1
+def valDepth : DynExpr → Nat
   | .tuple _ es => valDepthList es + 1
   | .record _ fs => valDepthFields fs + 1
   | .rowLit _ fs => valDepthFields fs + 1
-  | .tableLit _ _ _ rs => valDepthRows rs + 1
-  | .adtCtor _ _ _ _ es => valDepthList es + 1
+  | .tableLit _ _ rs => valDepthRows rs + 1
+  | .adtCtor _ _ _ es => valDepthList es + 1
   | _ => 1
 
-def valDepthList : List Expr → Nat
+def valDepthList : List DynExpr → Nat
   | [] => 1
   | e :: es => Nat.max (valDepth e) (valDepthList es)
 
-def valDepthFields : List (PString × Expr) → Nat
+def valDepthFields : List (PString × DynExpr) → Nat
   | [] => 1
   | (_, e) :: fs => Nat.max (valDepth e) (valDepthFields fs)
 
-def valDepthRows : List (List Expr) → Nat
+def valDepthRows : List (List DynExpr) → Nat
   | [] => 1
   | r :: rs => Nat.max (valDepthList r) (valDepthRows rs)
 end
 
-private def cellDepth : StoreCell → Nat
-  | .refCell _ none => 1
-  | .refCell _ (some e) => valDepth e + 1
-  | .arrCell _ es => valDepthList es + 1
+def cellDepth : DynStoreCell → Nat
+  | .refCell none => 1
+  | .refCell (some e) => valDepth e + 1
+  | .arrCell es => valDepthList es + 1
 
-private def maxStoreDepth : Store → Nat
+def maxStoreDepth : DynStore → Nat
   | [] => 1
   | c :: cs => Nat.max (cellDepth c) (maxStoreDepth cs)
 
-private def nowEqFuel (σ : Store) (v1 v2 : Expr) : Nat :=
+def nowEqFuel (σ : DynStore) (v1 v2 : DynExpr) : Nat :=
   (σ.length + 2) * (σ.length + 2) * (maxStoreDepth σ + valDepth v1 + valDepth v2 + 4)
 
-def equalAlwaysFn (v1 v2 : Expr) : Except DynErr Bool := do
+def equalAlwaysFn (v1 v2 : DynExpr) : Except DynErr Bool := do
   let ans ← eqValLoop equalAlwaysLeaf (valDepth v1 + valDepth v2 + 2) v1 v2
   eqAnsToBool ans
 
-def valOrderCmpLoop : Nat → Expr → Expr → Except DynErr Ordering
+def valOrderCmpLoop : Nat → DynExpr → DynExpr → Except DynErr Ordering
   | 0, _, _ => .error .domainError
   | fuel + 1, v1, v2 =>
-    match peelWrappers v1, peelWrappers v2 with
+    match v1, v2 with
     | .lit (.num n1), .lit (.num n2) =>
       .ok (if numLtBool n1 n2 then .lt else if numGtBool n1 n2 then .gt else .eq)
     | .lit (.str s1), .lit (.str s2) =>
@@ -1788,20 +1779,20 @@ def valOrderCmpLoop : Nat → Expr → Expr → Except DynErr Ordering
           pure (if acc == .eq then r else acc)) .eq
     | _, _ => .error .domainError
 
-def valLtFn (v1 v2 : Expr) : Except DynErr Bool := do
+def valLtFn (v1 v2 : DynExpr) : Except DynErr Bool := do
   let ord ← valOrderCmpLoop (valDepth v1 + valDepth v2 + 2) v1 v2
   pure (ord == .lt)
 
-def valGtFn (v1 v2 : Expr) : Except DynErr Bool := do
+def valGtFn (v1 v2 : DynExpr) : Except DynErr Bool := do
   let ord ← valOrderCmpLoop (valDepth v1 + valDepth v2 + 2) v1 v2
   pure (ord == .gt)
 
-private def equalNowFn (σ : Store) (v1 v2 : Expr) : Except DynErr Bool := do
+def equalNowFn (σ : DynStore) (v1 v2 : DynExpr) : Except DynErr Bool := do
   let ans ← eqValNowLoop σ equalAlwaysLeaf (nowEqFuel σ v1 v2) [] v1 v2
   eqAnsToBool ans
 
 def withinAlwaysValWith (numCmp : NumVal → NumVal → NumVal → Except DynErr Bool)
-    (tol : NumVal) (v1 v2 : Expr) : Except DynErr Bool := do
+    (tol : NumVal) (v1 v2 : DynExpr) : Except DynErr Bool := do
   if numIsNeg tol then .error .domainError
   else
     let leaf (n1 n2 : NumVal) : Except DynErr EqAns :=
@@ -1813,8 +1804,8 @@ def withinAlwaysValWith (numCmp : NumVal → NumVal → NumVal → Except DynErr
     let ans ← eqValLoop leaf (valDepth v1 + valDepth v2 + 2) v1 v2
     eqAnsToBool ans
 
-private def withinValWith (σ : Store) (numCmp : NumVal → NumVal → NumVal → Except DynErr Bool)
-    (tol : NumVal) (v1 v2 : Expr) : Except DynErr Bool := do
+def withinValWith (σ : DynStore) (numCmp : NumVal → NumVal → NumVal → Except DynErr Bool)
+    (tol : NumVal) (v1 v2 : DynExpr) : Except DynErr Bool := do
   if numIsNeg tol then .error .domainError
   else
     let leaf (n1 n2 : NumVal) : Except DynErr EqAns :=
@@ -1826,56 +1817,56 @@ private def withinValWith (σ : Store) (numCmp : NumVal → NumVal → NumVal �
     let ans ← eqValNowLoop σ leaf (nowEqFuel σ v1 v2) [] v1 v2
     eqAnsToBool ans
 
-private structure FmtSt where
+structure FmtSt where
   nextFrame : Nat := 0
   nextCid : Nat := 1
   assigned : List (Nat × Nat) := []
 
-private def fmtHitCycle (prefixStr : String) (fid : Nat) (st : FmtSt) : PString × FmtSt :=
+def fmtHitCycle (prefixStr : String) (fid : Nat) (st : FmtSt) : PString × FmtSt :=
   match st.assigned.find? (fun p => p.1 == fid) with
   | some (_, cid) => (PString.ofString (prefixStr ++ toString cid ++ ">"), st)
   | none =>
     let cid := st.nextCid
     (PString.ofString (prefixStr ++ toString cid ++ ">"), { st with nextCid := cid + 1, assigned := (fid, cid) :: st.assigned })
 
-private def fmtValLoop (Δ : Adts) (σ : Store) :
-    Nat → Bool → Bool → List (Nat × Nat) → FmtSt → Expr → PString × FmtSt
+def fmtValLoop (Δ : Adts) (σ : DynStore) :
+    Nat → Bool → Bool → List (Nat × Nat) → FmtSt → DynExpr → PString × FmtSt
   | 0, _, _, _, st, _ => ("<value>", st)
   | fuel + 1, isRepr, inAdtField, activeLocs, st, v =>
-    let fmtList (rep : Bool) (inAdt : Bool) (act : List (Nat × Nat)) (s0 : FmtSt) (xs : List Expr) : List PString × FmtSt :=
+    let fmtList (rep : Bool) (inAdt : Bool) (act : List (Nat × Nat)) (s0 : FmtSt) (xs : List DynExpr) : List PString × FmtSt :=
       xs.foldl (fun (acc, curSt) e =>
         let (s, nextSt) := fmtValLoop Δ σ fuel rep inAdt act curSt e
         (acc ++ [s], nextSt)) ([], s0)
-    let fmtFields (rep : Bool) (act : List (Nat × Nat)) (s0 : FmtSt) (fs : List (PString × Expr)) : List PString × FmtSt :=
+    let fmtFields (rep : Bool) (act : List (Nat × Nat)) (s0 : FmtSt) (fs : List (PString × DynExpr)) : List PString × FmtSt :=
       fs.foldl (fun (acc, curSt) (k, fv) =>
         let (s, nextSt) := fmtValLoop Δ σ fuel rep false act curSt fv
         (acc ++ [k ++ ": " ++ s], nextSt)) ([], s0)
-    match peelWrappers v with
+    match v with
     | .lit (.num nv) => (PString.ofString (numToStringStr nv), st)
     | .lit (.str s) => (if isRepr then escapeWirePStringToPString s else s, st)
     | .lit (.bool true) => ("true", st)
     | .lit (.bool false) => ("false", st)
     | .lit .nothing => ("nothing", st)
-    | .methVal _ _ => ("<method>", st)
+    | .methVal _ => ("<method>", st)
     | .lam _ _ => ("<function>", st)
-    | .recLam _ _ _ _ => ("<function>", st)
+    | .recLam _ _ _ => ("<function>", st)
     | .refVal loc =>
       match activeLocs.find? (fun p => p.1 == loc) with
       | some (_, fid) => fmtHitCycle "<cyclic-ref-" fid st
       | none =>
         match σ[loc]? with
-        | some (.refCell _ (some inner)) =>
+        | some (.refCell (some inner)) =>
           let fid := st.nextFrame
           let (innerStr, st') := fmtValLoop Δ σ fuel isRepr false ((loc, fid) :: activeLocs) { st with nextFrame := fid + 1 } inner
           (if isRepr && !inAdtField then "ref(" ++ innerStr ++ ")" else innerStr, st')
-        | some (.refCell _ none) => ("<uninitialized-ref>", st)
+        | some (.refCell none) => ("<uninitialized-ref>", st)
         | _ => ("<ref>", st)
     | .arrVal loc =>
       match activeLocs.find? (fun p => p.1 == loc) with
       | some (_, fid) => fmtHitCycle "<cyclic-array-" fid st
       | none =>
         match σ[loc]? with
-        | some (.arrCell _ es) =>
+        | some (.arrCell es) =>
           let fid := st.nextFrame
           let (parts, st') := fmtList true false ((loc, fid) :: activeLocs) { st with nextFrame := fid + 1 } es
           ("[raw-array: " ++ PString.intercalate ", " parts ++ "]", st')
@@ -1889,7 +1880,7 @@ private def fmtValLoop (Δ : Adts) (σ : Store) :
     | .rowLit _ fs =>
       let (parts, st') := fmtFields true activeLocs st fs
       ("row: " ++ PString.intercalate ", " parts, st')
-    | .tableLit _ cols _ rows =>
+    | .tableLit _ cols rows =>
       if rows.isEmpty then
         ("table: " ++ PString.intercalate ", " cols ++ " end", st)
       else
@@ -1897,7 +1888,7 @@ private def fmtValLoop (Δ : Adts) (σ : Store) :
           let (cells, nextSt) := fmtList true false activeLocs curSt r
           (acc ++ ["  row: " ++ PString.intercalate ", " cells], nextSt)) ([], st)
         ("table: " ++ PString.intercalate ", " cols ++ "\n" ++ PString.intercalate "\n" rowLines ++ "\nend", st')
-    | .adtCtor aIdx vIdx _ _ es =>
+    | .adtCtor aIdx vIdx _ es =>
       let (vname, isSing) :=
         match Δ[aIdx]?.bind (fun d => d.variants[vIdx]?) with
         | some vd => (vd.name, vd.isSingleton)
@@ -1908,133 +1899,131 @@ private def fmtValLoop (Δ : Adts) (σ : Store) :
         (vname ++ "(" ++ PString.intercalate ", " parts ++ ")", st')
     | _ => ("<function>", st)
 
-def fmtVal (Δ : Adts) (σ : Store) (isRepr : Bool) (v : Expr) : PString :=
+def fmtVal (Δ : Adts) (σ : DynStore) (isRepr : Bool) (v : DynExpr) : PString :=
   (fmtValLoop Δ σ ((σ.length + 2) * (maxStoreDepth σ + valDepth v + 4)) isRepr false [] {} v).1
 
-def wrapNum (r : Except DynErr NumVal) : Except DynErr Expr :=
+def wrapNum (r : Except DynErr NumVal) : Except DynErr DynExpr :=
   r.map (fun v => .lit (.num v))
 
-def wrapStr (r : Except DynErr PString) : Except DynErr Expr :=
+def wrapStr (r : Except DynErr PString) : Except DynErr DynExpr :=
   r.map (fun v => .lit (.str v))
 
-def wrapBool (r : Except DynErr Bool) : Except DynErr Expr :=
+def wrapBool (r : Except DynErr Bool) : Except DynErr DynExpr :=
   r.map (fun v => .lit (.bool v))
 
-def unaryNumNum (f : NumVal → Except DynErr NumVal) : List Expr → Option (Except DynErr Expr)
+def unaryNumNum (f : NumVal → Except DynErr NumVal) : List DynExpr → Option (Except DynErr DynExpr)
   | [.lit (.num a)] => some (wrapNum (f a))
   | _ => none
 
-def binNumNum (f : NumVal → NumVal → Except DynErr NumVal) : List Expr → Option (Except DynErr Expr)
+def binNumNum (f : NumVal → NumVal → Except DynErr NumVal) : List DynExpr → Option (Except DynErr DynExpr)
   | [.lit (.num a), .lit (.num b)] => some (wrapNum (f a b))
   | _ => none
 
-def unaryNumBool (f : NumVal → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
+def unaryNumBool (f : NumVal → Except DynErr Bool) : List DynExpr → Option (Except DynErr DynExpr)
   | [.lit (.num a)] => some (wrapBool (f a))
   | _ => none
 
-def binNumBool (f : NumVal → NumVal → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
+def binNumBool (f : NumVal → NumVal → Except DynErr Bool) : List DynExpr → Option (Except DynErr DynExpr)
   | [.lit (.num a), .lit (.num b)] => some (wrapBool (f a b))
   | _ => none
 
-def triNumBool (f : NumVal → NumVal → NumVal → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
+def triNumBool (f : NumVal → NumVal → NumVal → Except DynErr Bool) : List DynExpr → Option (Except DynErr DynExpr)
   | [.lit (.num a), .lit (.num b), .lit (.num c)] => some (wrapBool (f a b c))
   | _ => none
 
-def unaryNumStr (f : NumVal → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
+def unaryNumStr (f : NumVal → Except DynErr PString) : List DynExpr → Option (Except DynErr DynExpr)
   | [.lit (.num a)] => some (wrapStr (f a))
   | _ => none
 
-def binNumStr (f : NumVal → NumVal → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
+def binNumStr (f : NumVal → NumVal → Except DynErr PString) : List DynExpr → Option (Except DynErr DynExpr)
   | [.lit (.num a), .lit (.num b)] => some (wrapStr (f a b))
   | _ => none
 
-def unaryStrStr (f : PString → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
+def unaryStrStr (f : PString → Except DynErr PString) : List DynExpr → Option (Except DynErr DynExpr)
   | [.lit (.str s)] => some (wrapStr (f s))
   | _ => none
 
-def binStrStr (f : PString → PString → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
+def binStrStr (f : PString → PString → Except DynErr PString) : List DynExpr → Option (Except DynErr DynExpr)
   | [.lit (.str a), .lit (.str b)] => some (wrapStr (f a b))
   | _ => none
 
-def triStrStr (f : PString → PString → PString → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
+def triStrStr (f : PString → PString → PString → Except DynErr PString) : List DynExpr → Option (Except DynErr DynExpr)
   | [.lit (.str a), .lit (.str b), .lit (.str c)] => some (wrapStr (f a b c))
   | _ => none
 
-def unaryStrNum (f : PString → Except DynErr NumVal) : List Expr → Option (Except DynErr Expr)
+def unaryStrNum (f : PString → Except DynErr NumVal) : List DynExpr → Option (Except DynErr DynExpr)
   | [.lit (.str s)] => some (wrapNum (f s))
   | _ => none
 
-def binStrNum (f : PString → PString → Except DynErr NumVal) : List Expr → Option (Except DynErr Expr)
+def binStrNum (f : PString → PString → Except DynErr NumVal) : List DynExpr → Option (Except DynErr DynExpr)
   | [.lit (.str a), .lit (.str b)] => some (wrapNum (f a b))
   | _ => none
 
-def unaryStrBool (f : PString → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
+def unaryStrBool (f : PString → Except DynErr Bool) : List DynExpr → Option (Except DynErr DynExpr)
   | [.lit (.str s)] => some (wrapBool (f s))
   | _ => none
 
-def binStrBool (f : PString → PString → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
+def binStrBool (f : PString → PString → Except DynErr Bool) : List DynExpr → Option (Except DynErr DynExpr)
   | [.lit (.str a), .lit (.str b)] => some (wrapBool (f a b))
   | _ => none
 
-def strNumStr (f : PString → NumVal → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
+def strNumStr (f : PString → NumVal → Except DynErr PString) : List DynExpr → Option (Except DynErr DynExpr)
   | [.lit (.str s), .lit (.num n)] => some (wrapStr (f s n))
   | _ => none
 
-def strNumNumStr (f : PString → NumVal → NumVal → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
+def strNumNumStr (f : PString → NumVal → NumVal → Except DynErr PString) : List DynExpr → Option (Except DynErr DynExpr)
   | [.lit (.str s), .lit (.num a), .lit (.num b)] => some (wrapStr (f s a b))
   | _ => none
 
-def unaryBoolBool (f : Bool → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
+def unaryBoolBool (f : Bool → Except DynErr Bool) : List DynExpr → Option (Except DynErr DynExpr)
   | [.lit (.bool b)] => some (wrapBool (f b))
   | _ => none
 
-def unaryTopStr (f : Expr → Except DynErr PString) : List Expr → Option (Except DynErr Expr)
-  | [v] => if isVal v then some (wrapStr (f v)) else none
+def unaryTopStr (f : DynExpr → Except DynErr PString) : List DynExpr → Option (Except DynErr DynExpr)
+  | [v] => if isDynVal v then some (wrapStr (f v)) else none
   | _ => none
 
-def unaryTopBool (f : Expr → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
-  | [v] => if isVal v then some (wrapBool (f v)) else none
+def unaryTopBool (f : DynExpr → Except DynErr Bool) : List DynExpr → Option (Except DynErr DynExpr)
+  | [v] => if isDynVal v then some (wrapBool (f v)) else none
   | _ => none
 
-def unaryTopNothing : List Expr → Option (Except DynErr Expr)
-  | [v] => if isVal v then some (.ok (.lit .nothing)) else none
+def unaryTopNothing : List DynExpr → Option (Except DynErr DynExpr)
+  | [v] => if isDynVal v then some (.ok (.lit .nothing)) else none
   | _ => none
 
-def strTopNothing : List Expr → Option (Except DynErr Expr)
-  | [.lit (.str _), v] => if isVal v then some (.ok (.lit .nothing)) else none
+def strTopNothing : List DynExpr → Option (Except DynErr DynExpr)
+  | [.lit (.str _), v] => if isDynVal v then some (.ok (.lit .nothing)) else none
   | _ => none
 
-def binTopBool (f : Expr → Expr → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
-  | [v1, v2] => if isVal v1 && isVal v2 then some (wrapBool (f v1 v2)) else none
+def binTopBool (f : DynExpr → DynExpr → Except DynErr Bool) : List DynExpr → Option (Except DynErr DynExpr)
+  | [v1, v2] => if isDynVal v1 && isDynVal v2 then some (wrapBool (f v1 v2)) else none
   | _ => none
 
-def numTopTopBool (f : NumVal → Expr → Expr → Except DynErr Bool) : List Expr → Option (Except DynErr Expr)
-  | [.lit (.num n), v1, v2] => if isVal v1 && isVal v2 then some (wrapBool (f n v1 v2)) else none
+def numTopTopBool (f : NumVal → DynExpr → DynExpr → Except DynErr Bool) : List DynExpr → Option (Except DynErr DynExpr)
+  | [.lit (.num n), v1, v2] => if isDynVal v1 && isDynVal v2 then some (wrapBool (f n v1 v2)) else none
   | _ => none
 
-def recStrBool (f : List (PString × Expr) → PString → Except DynErr Bool) :
-    List Expr → Option (Except DynErr Expr)
-  | [v, .lit (.str k)] =>
-    match peelWrappers v with
-    | .record (some _) fs => if isVal v then some (wrapBool (f fs k)) else none
-    | _ => none
+def recStrBool (f : List (PString × DynExpr) → PString → Except DynErr Bool) :
+    List DynExpr → Option (Except DynErr DynExpr)
+  | [.record (some _) fs, .lit (.str k)] =>
+    if isDynValFields fs then some (wrapBool (f fs k)) else none
   | _ => none
 
-def hostPrimStep (arity : Nat) (args : List Expr) : Option (Except DynErr Expr) :=
-  if args.length == arity && isValList args then some (.error .hostIO) else none
+def hostPrimStep (arity : Nat) (args : List DynExpr) : Option (Except DynErr DynExpr) :=
+  if args.length == arity && isDynValList args then some (.error .hostIO) else none
 
-def raiseFieldNotFoundStep : List Expr → Option (Except DynErr Expr)
+def raiseFieldNotFoundStep : List DynExpr → Option (Except DynErr DynExpr)
   | [.lit (.str _)] => some (.error .fieldNotFound)
   | _ => none
 
-def raiseEqualityFailureStep : List Expr → Option (Except DynErr Expr)
+def raiseEqualityFailureStep : List DynExpr → Option (Except DynErr DynExpr)
   | [.lit (.str _)] => some (.error .equalityFailure)
   | _ => none
 
-def unmodeledHostPrimStep (arity : Nat) (args : List Expr) : Option (Except DynErr Expr) :=
-  if args.length == arity && isValList args then some (.error .unmodeledHost) else none
+def unmodeledHostPrimStep (arity : Nat) (args : List DynExpr) : Option (Except DynErr DynExpr) :=
+  if args.length == arity && isDynValList args then some (.error .unmodeledHost) else none
 
-def δ_step (Δ : Adts) (σ : Store) : Prim → List Expr → Option (Except DynErr Expr)
+def δ_step (Δ : Adts) (σ : DynStore) : Prim → List DynExpr → Option (Except DynErr DynExpr)
   | .numAdd => binNumNum numAddFn
   | .numSub => binNumNum numSubFn
   | .numMul => binNumNum numMulFn
@@ -2138,17 +2127,17 @@ def δ_step (Δ : Adts) (σ : Store) : Prim → List Expr → Option (Except Dyn
   | .withinRelNow3 => numTopTopBool (withinValWith σ (numWithinRelCore false))
   | .toString => unaryTopStr (fun v => .ok (fmtVal Δ σ false v))
   | .toRepr => unaryTopStr (fun v => .ok (fmtVal Δ σ true v))
-  | .isBoolean => unaryTopBool (fun v => .ok (match peelWrappers v with | .lit (.bool _) => true | _ => false))
-  | .isNumber => unaryTopBool (fun v => .ok (match peelWrappers v with | .lit (.num _) => true | _ => false))
-  | .isString => unaryTopBool (fun v => .ok (match peelWrappers v with | .lit (.str _) => true | _ => false))
-  | .isNothing => unaryTopBool (fun v => .ok (match peelWrappers v with | .lit .nothing => true | _ => false))
-  | .isFunction => unaryTopBool (fun v => .ok (isFuncVal v))
-  | .isTuple => unaryTopBool (fun v => .ok (match peelWrappers v with | .tuple (some _) _ => true | _ => false))
-  | .isObject => unaryTopBool (fun v => .ok (match peelWrappers v with | .record (some _) _ => true | .adtCtor _ _ _ (some _) _ => true | _ => false))
-  | .isTable => unaryTopBool (fun v => .ok (match peelWrappers v with | .tableLit (some _) _ _ _ => true | _ => false))
-  | .isRow => unaryTopBool (fun v => .ok (match peelWrappers v with | .rowLit (some _) _ => true | _ => false))
-  | .isRawArray => unaryTopBool (fun v => .ok (match peelWrappers v with | .arrVal _ => true | _ => false))
-  | .isRef => unaryTopBool (fun v => .ok (match peelWrappers v with | .refVal _ => true | _ => false))
+  | .isBoolean => unaryTopBool (fun v => .ok (match v with | .lit (.bool _) => true | _ => false))
+  | .isNumber => unaryTopBool (fun v => .ok (match v with | .lit (.num _) => true | _ => false))
+  | .isString => unaryTopBool (fun v => .ok (match v with | .lit (.str _) => true | _ => false))
+  | .isNothing => unaryTopBool (fun v => .ok (match v with | .lit .nothing => true | _ => false))
+  | .isFunction => unaryTopBool (fun v => .ok (isDynFuncVal v))
+  | .isTuple => unaryTopBool (fun v => .ok (match v with | .tuple (some _) _ => true | _ => false))
+  | .isObject => unaryTopBool (fun v => .ok (match v with | .record (some _) _ => true | .adtCtor _ _ (some _) _ => true | _ => false))
+  | .isTable => unaryTopBool (fun v => .ok (match v with | .tableLit (some _) _ _ => true | _ => false))
+  | .isRow => unaryTopBool (fun v => .ok (match v with | .rowLit (some _) _ => true | _ => false))
+  | .isRawArray => unaryTopBool (fun v => .ok (match v with | .arrVal _ => true | _ => false))
+  | .isRef => unaryTopBool (fun v => .ok (match v with | .refVal _ => true | _ => false))
   | .hasField => recStrBool (fun fs k => .ok (fs.any (fun (fk, _) => fk == k)))
   | .printVal | .displayVal | .topOutput | .logCheck => unaryTopNothing
   | .spyVal => strTopNothing
@@ -2157,22 +2146,22 @@ def δ_step (Δ : Adts) (σ : Store) : Prim → List Expr → Option (Except Dyn
   | .raiseEqualityFailure => raiseEqualityFailureStep
   | .unmodeledHost => unmodeledHostPrimStep 0
 
-inductive PrimArgMatch : Expr → Ty → Prop where
+inductive PrimArgMatch : DynExpr → Ty → Prop where
   | num (nv : NumVal) : PrimArgMatch (.lit (.num nv)) .num
   | str (s : PString) : PrimArgMatch (.lit (.str s)) .str
   | bool (b : Bool) : PrimArgMatch (.lit (.bool b)) .bool
-  | recEmpty {id : Nat} {fs : List (PString × Expr)} (hv : isValFields fs = true) :
+  | recEmpty {id : Nat} {fs : List (PString × DynExpr)} (hv : isDynValFields fs = true) :
       PrimArgMatch (.record (some id) fs) (.record [])
-  | top {v : Expr} (hv : isVal v = true) : PrimArgMatch v .top
+  | top {v : DynExpr} (hv : isDynVal v = true) : PrimArgMatch v .top
 
-inductive PrimRetMatch : Expr → Ty → Prop where
+inductive PrimRetMatch : DynExpr → Ty → Prop where
   | num (nv : NumVal) : PrimRetMatch (.lit (.num nv)) .num
   | str (s : PString) : PrimRetMatch (.lit (.str s)) .str
   | bool (b : Bool) : PrimRetMatch (.lit (.bool b)) .bool
   | nothing : PrimRetMatch (.lit .nothing) .nothing
 
 private theorem wrapNum_match (r : Except DynErr NumVal) :
-    ∀ v', wrapNum r = .ok v' → isVal v' = true ∧ PrimRetMatch v' .num := by
+    ∀ v', wrapNum r = .ok v' → isDynVal v' = true ∧ PrimRetMatch v' .num := by
   intro v' h
   cases r with
   | error _ => cases h
@@ -2181,7 +2170,7 @@ private theorem wrapNum_match (r : Except DynErr NumVal) :
     exact ⟨rfl, .num nv⟩
 
 private theorem wrapStr_match (r : Except DynErr PString) :
-    ∀ v', wrapStr r = .ok v' → isVal v' = true ∧ PrimRetMatch v' .str := by
+    ∀ v', wrapStr r = .ok v' → isDynVal v' = true ∧ PrimRetMatch v' .str := by
   intro v' h
   cases r with
   | error _ => cases h
@@ -2190,7 +2179,7 @@ private theorem wrapStr_match (r : Except DynErr PString) :
     exact ⟨rfl, .str s⟩
 
 private theorem wrapBool_match (r : Except DynErr Bool) :
-    ∀ v', wrapBool r = .ok v' → isVal v' = true ∧ PrimRetMatch v' .bool := by
+    ∀ v', wrapBool r = .ok v' → isDynVal v' = true ∧ PrimRetMatch v' .bool := by
   intro v' h
   cases r with
   | error _ => cases h
@@ -2198,10 +2187,10 @@ private theorem wrapBool_match (r : Except DynErr Bool) :
     cases h
     exact ⟨rfl, .bool b⟩
 
-private def PrimStepSpec (fn : List Expr → Option (Except DynErr Expr))
+private def PrimStepSpec (fn : List DynExpr → Option (Except DynErr DynExpr))
     (argTys : List Ty) (retTy : Ty) : Prop :=
-  ∀ {vs : List Expr}, List.Forall₂ PrimArgMatch vs argTys →
-    ∃ res, fn vs = some res ∧ (∀ v', res = .ok v' → isVal v' = true ∧ PrimRetMatch v' retTy)
+  ∀ {vs : List DynExpr}, List.Forall₂ PrimArgMatch vs argTys →
+    ∃ res, fn vs = some res ∧ (∀ v', res = .ok v' → isDynVal v' = true ∧ PrimRetMatch v' retTy)
 
 private theorem spec_unaryNumNum (f : NumVal → Except DynErr NumVal) :
     PrimStepSpec (unaryNumNum f) [.num] .num := by
@@ -2365,7 +2354,7 @@ private theorem spec_unaryBoolBool (f : Bool → Except DynErr Bool) :
   cases h1 with | bool b =>
   exact ⟨wrapBool (f b), rfl, wrapBool_match (f b)⟩
 
-private theorem spec_unaryTopStr (f : Expr → Except DynErr PString) :
+private theorem spec_unaryTopStr (f : DynExpr → Except DynErr PString) :
     PrimStepSpec (unaryTopStr f) [.top] .str := by
   intro vs h
   cases h with | @cons v _ _ _ h1 hrest =>
@@ -2373,7 +2362,7 @@ private theorem spec_unaryTopStr (f : Expr → Except DynErr PString) :
   cases h1 with | top hv =>
   exact ⟨wrapStr (f v), by simp [unaryTopStr, hv], wrapStr_match (f v)⟩
 
-private theorem spec_unaryTopBool (f : Expr → Except DynErr Bool) :
+private theorem spec_unaryTopBool (f : DynExpr → Except DynErr Bool) :
     PrimStepSpec (unaryTopBool f) [.top] .bool := by
   intro vs h
   cases h with | @cons v _ _ _ h1 hrest =>
@@ -2405,7 +2394,7 @@ private theorem spec_strTopNothing :
   cases hok
   exact ⟨rfl, .nothing⟩
 
-private theorem spec_binTopBool (f : Expr → Expr → Except DynErr Bool) :
+private theorem spec_binTopBool (f : DynExpr → DynExpr → Except DynErr Bool) :
     PrimStepSpec (binTopBool f) [.top, .top] .bool := by
   intro vs h
   cases h with | @cons v1 _ _ _ h1 hrest =>
@@ -2415,7 +2404,7 @@ private theorem spec_binTopBool (f : Expr → Expr → Except DynErr Bool) :
   cases h2 with | top hv2 =>
   exact ⟨wrapBool (f v1 v2), by simp [binTopBool, hv1, hv2], wrapBool_match (f v1 v2)⟩
 
-private theorem spec_numTopTopBool (f : NumVal → Expr → Expr → Except DynErr Bool) :
+private theorem spec_numTopTopBool (f : NumVal → DynExpr → DynExpr → Except DynErr Bool) :
     PrimStepSpec (numTopTopBool f) [.num, .top, .top] .bool := by
   intro vs h
   cases h with | cons h1 hrest =>
@@ -2427,7 +2416,7 @@ private theorem spec_numTopTopBool (f : NumVal → Expr → Expr → Except DynE
   cases h3 with | top hv2 =>
   exact ⟨wrapBool (f n v1 v2), by simp [numTopTopBool, hv1, hv2], wrapBool_match (f n v1 v2)⟩
 
-private theorem spec_recStrBool (f : List (PString × Expr) → PString → Except DynErr Bool) :
+private theorem spec_recStrBool (f : List (PString × DynExpr) → PString → Except DynErr Bool) :
     PrimStepSpec (recStrBool f) [.record [], .str] .bool := by
   intro vs h
   cases h with | cons h1 hrest =>
@@ -2435,27 +2424,27 @@ private theorem spec_recStrBool (f : List (PString × Expr) → PString → Exce
   cases hrest2
   cases h1 with | @recEmpty id fs hv =>
   cases h2 with | str k =>
-  exact ⟨wrapBool (f fs k), by simp [recStrBool, peelWrappers, isVal, hv], wrapBool_match (f fs k)⟩
+  exact ⟨wrapBool (f fs k), by simp [recStrBool, hv], wrapBool_match (f fs k)⟩
 
-private theorem primArgMatch_isVal {v : Expr} {t : Ty} (h : PrimArgMatch v t) : isVal v = true := by
+private theorem primArgMatch_isDynVal {v : DynExpr} {t : Ty} (h : PrimArgMatch v t) : isDynVal v = true := by
   cases h with
   | num _ => rfl
   | str _ => rfl
   | bool _ => rfl
-  | recEmpty hv => simp [isVal, hv]
+  | recEmpty hv => simp [isDynVal, hv]
   | top hv => exact hv
 
-private theorem forall2_primArgMatch_isValList :
-    ∀ {vs : List Expr} {ts : List Ty}, List.Forall₂ PrimArgMatch vs ts → isValList vs = true
+private theorem forall2_primArgMatch_isDynValList :
+    ∀ {vs : List DynExpr} {ts : List Ty}, List.Forall₂ PrimArgMatch vs ts → isDynValList vs = true
   | [], [], .nil => rfl
   | _ :: _, _ :: _, .cons h hs => by
-    simp [isValList, primArgMatch_isVal h, forall2_primArgMatch_isValList hs]
+    simp [isDynValList, primArgMatch_isDynVal h, forall2_primArgMatch_isDynValList hs]
 
 private theorem spec_hostPrimStep (argTys : List Ty) (retTy : Ty) :
     PrimStepSpec (hostPrimStep argTys.length) argTys retTy := by
   intro vs h
   have hlen : vs.length = argTys.length := h.length_eq
-  have hvl : isValList vs = true := forall2_primArgMatch_isValList h
+  have hvl : isDynValList vs = true := forall2_primArgMatch_isDynValList h
   refine ⟨.error .hostIO, by simp [hostPrimStep, hlen, hvl], ?_⟩
   intro _ hok; cases hok
 
@@ -2481,14 +2470,14 @@ private theorem spec_unmodeledHostPrimStep (argTys : List Ty) (retTy : Ty) :
     PrimStepSpec (unmodeledHostPrimStep argTys.length) argTys retTy := by
   intro vs h
   have hlen : vs.length = argTys.length := h.length_eq
-  have hvl : isValList vs = true := forall2_primArgMatch_isValList h
+  have hvl : isDynValList vs = true := forall2_primArgMatch_isDynValList h
   refine ⟨.error .unmodeledHost, by simp [unmodeledHostPrimStep, hlen, hvl], ?_⟩
   intro _ hok; cases hok
 
-theorem δ_step_typed (Δ : Adts) (σ : Store) (p : Prim) {vs : List Expr}
+theorem δ_step_typed (Δ : Adts) (σ : DynStore) (p : Prim) {vs : List DynExpr}
     (hargs : List.Forall₂ PrimArgMatch vs (δ_ty p).1) :
     ∃ res, δ_step Δ σ p vs = some res ∧
-      (∀ v', res = .ok v' → isVal v' = true ∧ PrimRetMatch v' (δ_ty p).2) := by
+      (∀ v', res = .ok v' → isDynVal v' = true ∧ PrimRetMatch v' (δ_ty p).2) := by
   cases p
   · exact spec_binNumNum _ hargs
   · exact spec_binNumNum _ hargs

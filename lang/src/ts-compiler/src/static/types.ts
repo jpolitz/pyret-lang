@@ -820,6 +820,169 @@ export function substArrowParamsInTyList(
   return ts.map((t) => substArrowParamsInTy(actuals, targetDepth, pol, t));
 }
 
+function noInvUnresSchema(inInv: boolean, s: Schema): boolean {
+  return (
+    s.entries.every((e) => noInvUnresTy(inInv, e.ty)) &&
+    (s.tail.tag !== 'slush' || noInvUnresTy(inInv, s.tail.ty))
+  );
+}
+
+export function noInvUnresTy(inInv: boolean, t: Ty): boolean {
+  switch (t.tag) {
+    case 'num':
+    case 'str':
+    case 'sing-str':
+    case 'bool':
+    case 'nothing':
+    case 'top':
+    case 'bot':
+    case 'tvar':
+      return true;
+    case 'arrow':
+      return t.params.every((p) => noInvUnresTy(inInv, p)) && noInvUnresTy(inInv, t.ret);
+    case 'meth':
+      return noInvUnresTy(inInv, t.selfTy) && noInvUnresTy(inInv, t.fnTy);
+    case 'forall':
+    case 'forall-key':
+    case 'forall-row':
+      return noInvUnresTy(inInv, t.body);
+    case 'mu':
+      return noInvUnresTy(true, t.body);
+    case 'tuple':
+      return t.elems.every((e) => noInvUnresTy(inInv, e));
+    case 'record':
+      return t.fields.every((f) => noInvUnresTy(inInv, f.ty));
+    case 'open-rec':
+      return noInvUnresSchema(true, t.schema);
+    case 'table':
+    case 'row':
+      return noInvUnresSchema(inInv, t.schema);
+    case 'ref':
+    case 'raw-array':
+      return noInvUnresTy(true, t.ty);
+    case 'data':
+      return t.args.every((a) => noInvUnresTy(inInv || a.variance === 'inv', a.ty));
+    case 'refine':
+      return (
+        (!inInv || t.valArgs.every((va) => va.kind !== 'unres')) &&
+        t.args.every((a) => noInvUnresTy(inInv || a.variance === 'inv', a.ty)) &&
+        noInvUnresTy(inInv, t.unfolded)
+      );
+    case 'union':
+      return noInvUnresTy(inInv, t.left) && noInvUnresTy(inInv, t.right);
+  }
+}
+
+function isClosedMuValIdx(ar: readonly number[], va: ValIndex): boolean {
+  if (va.kind === 'global') return !va.derefTopRef;
+  if (va.kind === 'param') return va.arrowDepth < ar.length && va.paramIdx < ar[va.arrowDepth];
+  return false;
+}
+
+function wfClosedMuBodySchema(ar: readonly number[], s: Schema): boolean {
+  return (
+    s.entries.every((e) => wfClosedMuBody(ar, e.ty)) &&
+    (s.tail.tag !== 'slush' || wfClosedMuBody(ar, s.tail.ty))
+  );
+}
+
+function wfClosedMuBody(ar: readonly number[], t: Ty): boolean {
+  switch (t.tag) {
+    case 'num':
+    case 'str':
+    case 'sing-str':
+    case 'bool':
+    case 'nothing':
+    case 'top':
+    case 'bot':
+    case 'tvar':
+      return true;
+    case 'arrow': {
+      const ar2 = [t.params.length, ...ar];
+      return t.params.every((p) => wfClosedMuBody(ar2, p)) && wfClosedMuBody(ar2, t.ret);
+    }
+    case 'meth':
+      return wfClosedMuBody(ar, t.selfTy) && wfClosedMuBody(ar, t.fnTy);
+    case 'forall':
+    case 'forall-key':
+    case 'forall-row':
+      return wfClosedMuBody(ar, t.body);
+    case 'mu':
+      return wfClosedMuBody([], t.body);
+    case 'tuple':
+      return t.elems.every((e) => wfClosedMuBody(ar, e));
+    case 'record':
+      return t.fields.every((f) => wfClosedMuBody(ar, f.ty));
+    case 'open-rec':
+      return !t.schema.ordered && t.schema.tail.tag !== 'slush' && wfClosedMuBodySchema(ar, t.schema);
+    case 'table':
+    case 'row':
+      return wfClosedMuBodySchema(ar, t.schema);
+    case 'ref':
+    case 'raw-array':
+      return wfClosedMuBody(ar, t.ty);
+    case 'data':
+      return t.args.every((a) => wfClosedMuBody(ar, a.ty));
+    case 'refine':
+      return (
+        t.valArgs.every((va) => isClosedMuValIdx(ar, va)) &&
+        t.args.every((a) => wfClosedMuBody(ar, a.ty)) &&
+        wfClosedMuBody(ar, t.unfolded)
+      );
+    case 'union':
+      return wfClosedMuBody(ar, t.left) && wfClosedMuBody(ar, t.right);
+  }
+}
+
+function wfMuValClosedSchema(s: Schema): boolean {
+  return (
+    s.entries.every((e) => wfMuValClosed(e.ty)) &&
+    (s.tail.tag !== 'slush' || wfMuValClosed(s.tail.ty))
+  );
+}
+
+export function wfMuValClosed(t: Ty): boolean {
+  switch (t.tag) {
+    case 'num':
+    case 'str':
+    case 'sing-str':
+    case 'bool':
+    case 'nothing':
+    case 'top':
+    case 'bot':
+    case 'tvar':
+      return true;
+    case 'arrow':
+      return t.params.every((p) => wfMuValClosed(p)) && wfMuValClosed(t.ret);
+    case 'meth':
+      return wfMuValClosed(t.selfTy) && wfMuValClosed(t.fnTy);
+    case 'forall':
+    case 'forall-key':
+    case 'forall-row':
+      return wfMuValClosed(t.body);
+    case 'mu':
+      return wfClosedMuBody([], t.body);
+    case 'tuple':
+      return t.elems.every((e) => wfMuValClosed(e));
+    case 'record':
+      return t.fields.every((f) => wfMuValClosed(f.ty));
+    case 'open-rec':
+      return !t.schema.ordered && t.schema.tail.tag !== 'slush' && wfMuValClosedSchema(t.schema);
+    case 'table':
+    case 'row':
+      return wfMuValClosedSchema(t.schema);
+    case 'ref':
+    case 'raw-array':
+      return wfMuValClosed(t.ty);
+    case 'data':
+      return t.args.every((a) => wfMuValClosed(a.ty));
+    case 'refine':
+      return t.args.every((a) => wfMuValClosed(a.ty)) && wfMuValClosed(t.unfolded);
+    case 'union':
+      return wfMuValClosed(t.left) && wfMuValClosed(t.right);
+  }
+}
+
 export function colKeyEq(a: ColKey, b: ColKey): boolean {
   if (a.tag !== b.tag) return false;
   if (a.tag === 'lit') return a.name === (b as Extract<ColKey, { tag: 'lit' }>).name;
@@ -1004,6 +1167,9 @@ export function keyApartFromSchema(
 
 export function noSurfaceMeth(t: Ty): boolean {
   if (t.tag === 'meth') return false;
+  if (t.tag === 'forall' || t.tag === 'forall-key' || t.tag === 'forall-row') {
+    return noSurfaceMeth(t.body);
+  }
   if (t.tag === 'refine') return noSurfaceMeth(t.unfolded);
   if (t.tag === 'union') return noSurfaceMeth(t.left) && noSurfaceMeth(t.right);
   return true;
@@ -1019,6 +1185,8 @@ export function nonMethFieldTy(t: Ty): boolean {
     case 'forall-key':
     case 'forall-row':
       return false;
+    case 'mu':
+      return nonMethFieldTy(t.body);
     case 'refine':
       return nonMethFieldTy(t.unfolded);
     case 'union':

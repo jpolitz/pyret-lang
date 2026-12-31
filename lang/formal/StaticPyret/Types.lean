@@ -710,4 +710,139 @@ def substArrowParamsInVarList (actuals : List (Option ValIndex)) (targetDepth : 
       substArrowParamsInVarList actuals targetDepth pol vs
 end
 
+mutual
+def noInvUnresTy (inInv : Bool) : Ty → Bool
+  | .num | .str | .singStr _ | .bool | .nothing | .top | .bot | .tvar _ => true
+  | .arrow ps r => noInvUnresTyList inInv ps && noInvUnresTy inInv r
+  | .meth s fn => noInvUnresTy inInv s && noInvUnresTy inInv fn
+  | .forall_ b | .forallKey _ b | .forallRow _ b => noInvUnresTy inInv b
+  | .mu b => noInvUnresTy true b
+  | .tuple ts => noInvUnresTyList inInv ts
+  | .record fs => noInvUnresFields inInv fs
+  | .openRec s => noInvUnresSchema true s
+  | .table s | .row s => noInvUnresSchema inInv s
+  | .ref t | .rawArray t => noInvUnresTy true t
+  | .data _ args => noInvUnresVarList inInv args
+  | .refine _ args vas u =>
+    (!inInv || vas.all (fun | .unres => false | _ => true)) &&
+    noInvUnresVarList inInv args &&
+    noInvUnresTy inInv u
+  | .union a b => noInvUnresTy inInv a && noInvUnresTy inInv b
+
+def noInvUnresRowTail (inInv : Bool) : RowTail → Bool
+  | .closed | .rvar _ => true
+  | .slush t => noInvUnresTy inInv t
+
+def noInvUnresSchema (inInv : Bool) : Schema → Bool
+  | .mk es tl _ => noInvUnresKeyFields inInv es && noInvUnresRowTail inInv tl
+
+def noInvUnresKeyFields (inInv : Bool) : List (ColKey × Ty) → Bool
+  | [] => true
+  | (_, t) :: fs => noInvUnresTy inInv t && noInvUnresKeyFields inInv fs
+
+def noInvUnresTyList (inInv : Bool) : List Ty → Bool
+  | [] => true
+  | t :: ts => noInvUnresTy inInv t && noInvUnresTyList inInv ts
+
+def noInvUnresFields (inInv : Bool) : List (PString × Ty) → Bool
+  | [] => true
+  | (_, t) :: fs => noInvUnresTy inInv t && noInvUnresFields inInv fs
+
+def noInvUnresVarList (inInv : Bool) : List (Variance × Ty) → Bool
+  | [] => true
+  | (v, t) :: vs =>
+    noInvUnresTy (inInv || v == .inv) t && noInvUnresVarList inInv vs
+end
+
+def isClosedMuValIdx (ar : List Nat) : ValIndex → Bool
+  | .global _ false => true
+  | .global _ true => false
+  | .local _ => false
+  | .param ad p =>
+    match ar[ad]? with
+    | some m => p < m
+    | none => false
+  | .unres => false
+
+mutual
+def wfClosedMuBody (ar : List Nat) : Ty → Bool
+  | .num | .str | .singStr _ | .bool | .nothing | .top | .bot | .tvar _ => true
+  | .arrow ps r => wfClosedMuBodyList (ps.length :: ar) ps && wfClosedMuBody (ps.length :: ar) r
+  | .meth s fn => wfClosedMuBody ar s && wfClosedMuBody ar fn
+  | .forall_ b | .forallKey _ b | .forallRow _ b => wfClosedMuBody ar b
+  | .mu b => wfClosedMuBody [] b
+  | .tuple ts => wfClosedMuBodyList ar ts
+  | .record fs => wfClosedMuBodyFields ar fs
+  | .openRec s => !s.ordered && !isSlushTail s.tail && wfClosedMuBodySchema ar s
+  | .table s | .row s => wfClosedMuBodySchema ar s
+  | .ref t | .rawArray t => wfClosedMuBody ar t
+  | .data _ args => wfClosedMuBodyVars ar args
+  | .refine _ args vas u =>
+    vas.all (isClosedMuValIdx ar) && wfClosedMuBodyVars ar args && wfClosedMuBody ar u
+  | .union a b => wfClosedMuBody ar a && wfClosedMuBody ar b
+
+def wfClosedMuBodyRowTail (ar : List Nat) : RowTail → Bool
+  | .closed | .rvar _ => true
+  | .slush t => wfClosedMuBody ar t
+
+def wfClosedMuBodySchema (ar : List Nat) : Schema → Bool
+  | .mk es tl _ => wfClosedMuBodyKeyFields ar es && wfClosedMuBodyRowTail ar tl
+
+def wfClosedMuBodyKeyFields (ar : List Nat) : List (ColKey × Ty) → Bool
+  | [] => true
+  | (_, t) :: fs => wfClosedMuBody ar t && wfClosedMuBodyKeyFields ar fs
+
+def wfClosedMuBodyList (ar : List Nat) : List Ty → Bool
+  | [] => true
+  | t :: ts => wfClosedMuBody ar t && wfClosedMuBodyList ar ts
+
+def wfClosedMuBodyFields (ar : List Nat) : List (PString × Ty) → Bool
+  | [] => true
+  | (_, t) :: fs => wfClosedMuBody ar t && wfClosedMuBodyFields ar fs
+
+def wfClosedMuBodyVars (ar : List Nat) : List (Variance × Ty) → Bool
+  | [] => true
+  | (_, t) :: vs => wfClosedMuBody ar t && wfClosedMuBodyVars ar vs
+end
+
+mutual
+def wfMuValClosed : Ty → Bool
+  | .num | .str | .singStr _ | .bool | .nothing | .top | .bot | .tvar _ => true
+  | .arrow ps r => wfMuValClosedList ps && wfMuValClosed r
+  | .meth s fn => wfMuValClosed s && wfMuValClosed fn
+  | .forall_ b | .forallKey _ b | .forallRow _ b => wfMuValClosed b
+  | .mu b => wfClosedMuBody [] b
+  | .tuple ts => wfMuValClosedList ts
+  | .record fs => wfMuValClosedFields fs
+  | .openRec s => !s.ordered && !isSlushTail s.tail && wfMuValClosedSchema s
+  | .table s | .row s => wfMuValClosedSchema s
+  | .ref t | .rawArray t => wfMuValClosed t
+  | .data _ args => wfMuValClosedVars args
+  | .refine _ args _ u => wfMuValClosedVars args && wfMuValClosed u
+  | .union a b => wfMuValClosed a && wfMuValClosed b
+
+def wfMuValClosedRowTail : RowTail → Bool
+  | .closed | .rvar _ => true
+  | .slush t => wfMuValClosed t
+
+def wfMuValClosedSchema : Schema → Bool
+  | .mk es tl _ => wfMuValClosedKeyFields es && wfMuValClosedRowTail tl
+
+def wfMuValClosedKeyFields : List (ColKey × Ty) → Bool
+  | [] => true
+  | (_, t) :: fs => wfMuValClosed t && wfMuValClosedKeyFields fs
+
+def wfMuValClosedList : List Ty → Bool
+  | [] => true
+  | t :: ts => wfMuValClosed t && wfMuValClosedList ts
+
+def wfMuValClosedFields : List (PString × Ty) → Bool
+  | [] => true
+  | (_, t) :: fs => wfMuValClosed t && wfMuValClosedFields fs
+
+def wfMuValClosedVars : List (Variance × Ty) → Bool
+  | [] => true
+  | (_, t) :: vs => wfMuValClosed t && wfMuValClosedVars vs
+end
+
 end StaticPyret

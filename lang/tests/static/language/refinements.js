@@ -537,6 +537,54 @@ const rejects = [
     ].join('\n'),
     /not in scope/,
   ],
+  [
+    'reject-phase2-invariant-ref-block-escape-soundness',
+    [
+      'refine Gt(lo :: Number) from Number(n): n > lo end',
+      'refine Pos from Number(n): n > 0 end',
+      'fun exploit(step :: Number, prev):',
+      '  cur = block:',
+      '    bound = if step == 0: 100 else: 5 end',
+      '    r = { ref v :: Gt(bound): (bound + 1) as Gt(bound) }.v',
+      '    reader = lam() -> Pos: (ref-get(r) - bound) as Pos end',
+      '    { r; reader }',
+      '  end',
+      '  cases (Option) prev:',
+      '    | none => exploit(1, some(cur))',
+      '    | some(old) =>',
+      '      block:',
+      '        _ = ref-set(old.{0}, ref-get(cur.{0}))',
+      '        old.{1}()',
+      '      end',
+      '  end',
+      'end',
+      'exploit(0, none)',
+    ].join('\n'),
+    /invariant type/,
+  ],
+  [
+    'reject-phase2-invariant-ref-anonymous-arg-escape-soundness',
+    [
+      'refine Gt(lo :: Number) from Number(n): n > lo end',
+      'fun make-box(lo :: Number) -> Ref<Gt(lo)>:',
+      '  { ref v :: Gt(lo): (lo + 1) as Gt(lo) }.v',
+      'end',
+      'make-box(5 + 5)',
+    ].join('\n'),
+    /invariant type/,
+  ],
+  [
+    'reject-phase2-invariant-ref-sideways-uvar-escape-soundness',
+    [
+      'refine Gt(lo :: Number) from Number(n): n > lo end',
+      'var outer = none',
+      'block:',
+      '  bound = 100',
+      '  outer := some({ ref v :: Gt(bound): (bound + 1) as Gt(bound) }.v)',
+      'end',
+    ].join('\n'),
+    /invariant type/,
+  ],
 ];
 
 function forged() {
@@ -611,13 +659,33 @@ function forged() {
       },
     ],
     [
+      'forged-verified-cast-rejected-on-wire',
+      {
+        adts: [],
+        refines: [posDecl],
+        defs: [posPredDef],
+        main: {
+          tag: 'verified-cast',
+          ty: posTy,
+          label: 'Pos',
+          val: numOne,
+          cond: {
+            tag: 'app',
+            fn: { tag: 'gvar', idx: 0 },
+            args: [{ tag: 'bvar', idx: 0 }],
+          },
+        },
+        mainTy: posTy,
+      },
+    ],
+    [
       'forged-refine-cast-constant-true-when-pred-present',
       {
         adts: [],
         refines: [posDecl],
         defs: [posPredDef],
         main: {
-          tag: 'refine-cast',
+          tag: 'unverified-cast',
           ty: posTy,
           label: 'Pos',
           val: numZero,
@@ -633,7 +701,7 @@ function forged() {
         refines: [posDecl],
         defs: [posPredDef, altPredDef],
         main: {
-          tag: 'refine-cast',
+          tag: 'unverified-cast',
           ty: posTy,
           label: 'Pos',
           val: numZero,
@@ -701,7 +769,7 @@ function forged() {
           ty: SP.tyNum,
           val: numZero,
           body: {
-            tag: 'refine-cast',
+            tag: 'unverified-cast',
             ty: SP.tyRefine(0, [], [{ kind: 'local', idx: 0 }], SP.tyNum),
             label: 'GT(0)',
             val: numOne,
@@ -716,6 +784,112 @@ function forged() {
           },
         },
         mainTy: SP.tyRefine(0, [], [{ kind: 'local', idx: 0 }], SP.tyNum),
+      },
+    ],
+    [
+      'forged-invariant-ref-unres-val-index-escape',
+      {
+        adts: [],
+        refines: [gtDecl],
+        defs: [gtPredDef],
+        main: {
+          tag: 'let',
+          ty: SP.tyNum,
+          val: numZero,
+          body: {
+            tag: 'alloc-ref',
+            ty: SP.tyRefine(0, [], [{ kind: 'local', idx: 0 }], SP.tyNum),
+            init: {
+              tag: 'unverified-cast',
+              ty: SP.tyRefine(0, [], [{ kind: 'local', idx: 0 }], SP.tyNum),
+              label: 'GT(0)',
+              val: numOne,
+              cond: {
+                tag: 'app',
+                fn: { tag: 'gvar', idx: 0 },
+                args: [
+                  { tag: 'bvar', idx: 1 },
+                  { tag: 'bvar', idx: 0 },
+                ],
+              },
+            },
+          },
+        },
+        mainTy: SP.tyRef(SP.tyRefine(0, [], [{ kind: 'unres' }], SP.tyNum)),
+      },
+    ],
+    [
+      'forged-mutable-ref-global-dependent-index',
+      {
+        adts: [],
+        refines: [gtDecl],
+        defs: [
+          gtPredDef,
+          {
+            name: '$box',
+            ty: SP.tyRef(SP.tyNum),
+            body: { tag: 'lit', lit: { tag: 'nothing' } },
+          },
+        ],
+        main: numOne,
+        mainTy: SP.tyArrow(
+          [SP.tyRefine(0, [], [{ kind: 'global', defIdx: 1, derefTopRef: true }], SP.tyNum)],
+          SP.tyNum
+        ),
+      },
+    ],
+    [
+      'forged-mu-surface-meth',
+      {
+        adts: [],
+        refines: [],
+        defs: [],
+        main: {
+          tag: 'fold',
+          ty: SP.tyMu(SP.tyMeth(SP.tyTop, SP.tyArrow([], SP.tyNum))),
+          expr: {
+            tag: 'meth-val',
+            selfTy: SP.tyTop,
+            fnBody: { tag: 'lam', params: [], body: numOne },
+          },
+        },
+        mainTy: SP.tyMu(SP.tyMeth(SP.tyTop, SP.tyArrow([], SP.tyNum))),
+      },
+    ],
+    [
+      'forged-forall-surface-meth-to-top',
+      {
+        adts: [],
+        refines: [],
+        defs: [],
+        main: {
+          tag: 'ty-lam',
+          body: {
+            tag: 'meth-val',
+            selfTy: SP.tyTop,
+            fnBody: { tag: 'lam', params: [], body: numOne },
+          },
+        },
+        mainTy: SP.tyTop,
+      },
+    ],
+    [
+      'forged-non-lam-meth-val',
+      {
+        adts: [],
+        refines: [],
+        defs: [],
+        main: {
+          tag: 'meth-val',
+          selfTy: SP.tyTop,
+          fnBody: {
+            tag: 'let',
+            ty: SP.tyNum,
+            val: numZero,
+            body: { tag: 'lam', params: [], body: numOne },
+          },
+        },
+        mainTy: SP.tyMeth(SP.tyTop, SP.tyArrow([], SP.tyNum)),
       },
     ],
   ];

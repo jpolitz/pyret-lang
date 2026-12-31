@@ -118,6 +118,7 @@ import {
   lookupRecordField,
   lookupSchemaEntry,
   noEqualsHook,
+  noInvUnresTy,
   noSurfaceMeth,
   openArrowTy,
   shiftAll,
@@ -133,6 +134,7 @@ import {
   unfoldRefineHead,
   validMethSelfTy,
   validSelfCheck,
+  wfMuValClosed,
   wrapPolyBinders,
 } from './types';
 
@@ -142,6 +144,16 @@ function pushValSyms(stacks: ZonkStacks, syms: readonly (number | undefined)[]):
     ...stacks,
     valSyms: [...syms, ...(stacks.valSyms ?? [])],
   };
+}
+
+function assertNoInvUnresTy(t: Ty, loc?: Loc): Ty {
+  if (!noInvUnresTy(false, t) || !wfMuValClosed(t)) {
+    throw new StaticTypeError(
+      'Dependent refinement value parameter cannot escape its scope inside an invariant type',
+      loc ?? dummyLoc
+    );
+  }
+  return t;
 }
 
 function peelCoreValArgExpr(e0: Expr): Expr {
@@ -162,12 +174,6 @@ function extractCoreArgValIdx(e: Expr): ValIndex | undefined {
   }
   if (peeled.tag === 'gvar') {
     return { kind: 'global', defIdx: peeled.idx, derefTopRef: false };
-  }
-  if (peeled.tag === 'deref') {
-    const inner = peelCoreValArgExpr(peeled.refExpr);
-    if (inner.tag === 'gvar') {
-      return { kind: 'global', defIdx: inner.idx, derefTopRef: true };
-    }
   }
   return undefined;
 }
@@ -265,7 +271,7 @@ export function finalizeModuleUnit(st: InferContext,
   if (!isLeaf && !(endBodyIr.tag === 'ilit' && endBodyIr.lit.tag === 'nothing')) {
     addValSlot(st, `$mod_body_${unitName}`, endBodyTy, endBodyIr, fallbackLoc);
   }
-  const zonkTy = (t: ITy, s: ZonkStacks): Ty => rawZonkTy(t, s, st);
+  const zonkTy = (t: ITy, s: ZonkStacks): Ty => assertNoInvUnresTy(rawZonkTy(t, s, st), fallbackLoc);
 
   for (let sIdx = modBaseDefs; sIdx < st.pendingDefs.length; sIdx++) {
     const slot = st.pendingDefs[sIdx];
@@ -698,7 +704,8 @@ export function zonkExpr(st: InferContext,
   valDepth: number,
   activeTopLetCount: number
 ): { expr: Expr; ty: Ty } {
-  const zonkTy = (t: ITy, s: ZonkStacks): Ty => rawZonkTy(t, s, st);
+  const ieLoc = 'loc' in ie ? ie.loc : undefined;
+  const zonkTy = (t: ITy, s: ZonkStacks): Ty => assertNoInvUnresTy(rawZonkTy(t, s, st), ieLoc);
   const zonkSchema = (sc: Parameters<typeof rawZonkSchema>[0], s: ZonkStacks): Schema => rawZonkSchema(sc, s, st);
   switch (ie.tag) {
     case 'iconst':
@@ -1905,7 +1912,7 @@ export function zonkExpr(st: InferContext,
       const letrecExpr: Expr = { tag: 'letrec', sigs: cSigs, bodies: cBodies, body: cBody, loc: ie.loc };
       return {
         expr: letrecExpr,
-        ty: exitValBindersInTy(k, 'cov', cBodyTy),
+        ty: assertNoInvUnresTy(exitValBindersInTy(k, 'cov', cBodyTy), ie.loc),
       };
     }
     case 'iapp': {
@@ -1919,11 +1926,13 @@ export function zonkExpr(st: InferContext,
             ty: preParams[i],
           }));
           const actuals = preArgs.map((pa) => extractCoreArgValIdx(pa.expr));
-          const instParams = substArrowParamsInTyList(actuals, 0, 'contra', cRawFn.params);
+          const instParams = substArrowParamsInTyList(actuals, 0, 'contra', cRawFn.params).map((p) =>
+            assertNoInvUnresTy(p, ie.loc)
+          );
           const cArgs = preArgs.map((pa, i) => zonkCoerce(st, pa.expr, pa.ty, instParams[i], ie.loc));
           return {
             expr: { tag: 'app', fn: cFn, args: cArgs, loc: ie.loc },
-            ty: substArrowParamsInTy(actuals, 0, 'cov', cRawFn.ret),
+            ty: assertNoInvUnresTy(substArrowParamsInTy(actuals, 0, 'cov', cRawFn.ret), ie.loc),
           };
         }
       }
@@ -1937,7 +1946,7 @@ export function zonkExpr(st: InferContext,
       const actuals = cArgs.map(extractCoreArgValIdx);
       return {
         expr: { tag: 'app', fn: cFn, args: cArgs, loc: ie.loc },
-        ty: substArrowParamsInTy(actuals, 0, 'cov', cRet),
+        ty: assertNoInvUnresTy(substArrowParamsInTy(actuals, 0, 'cov', cRet), ie.loc),
       };
     }
     case 'ieq_step': {
@@ -2208,7 +2217,7 @@ export function zonkExpr(st: InferContext,
             body: acc,
             loc: f.loc,
           };
-          accTy = exitValBindersInTy(1, 'cov', accTy);
+          accTy = assertNoInvUnresTy(exitValBindersInTy(1, 'cov', accTy), f.loc);
         } else {
           acc = { tag: 'seq', first: f.first, second: acc, loc: f.loc };
         }
@@ -2222,7 +2231,7 @@ export function zonkExpr(st: InferContext,
       const condStacks = pushValSyms(stacks, [undefined]);
       const cCond = zonkCheck(st, ie.cond, tyBool, condStacks, valDepth + 1, activeTopLetCount, ie.loc);
       const castExpr: Expr = {
-        tag: 'refine-cast',
+        tag: 'unverified-cast',
         ty: cTargetTy,
         label: ie.label,
         val: cVal,

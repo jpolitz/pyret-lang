@@ -15,291 +15,6 @@ def checkSigWf (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey)) : List R
      WfTyList Δ tvars' ΓK' ΓR' ps && WfTy Δ tvars' ΓK' ΓR' rt) &&
     checkSigWf Δ tvars ΓK ΓR rest
 
-def WfRefineValIndex (D : Defs) (valDepth : Nat) (arrowArities : List Nat) (allowUnres : Bool) : ValIndex → Bool
-  | .global defIdx false => (D[defIdx]?).isSome
-  | .global defIdx true =>
-    match D[defIdx]? with
-    | some d =>
-      match unfoldRefineHead d.ty with
-      | .ref _ => true
-      | _ => false
-    | none => false
-  | .local idx => idx < valDepth
-  | .param ad p =>
-    match arrowArities[ad]? with
-    | some m => p < m
-    | none => false
-  | .unres => allowUnres
-
-mutual
-def WfRefineTy (R : Refines) (D : Defs) (valDepth : Nat) (arrowArities : List Nat) (allowUnres : Bool) : Ty → Bool
-  | .num | .str | .singStr _ | .bool | .nothing | .top | .bot | .tvar _ => true
-  | .arrow ps r =>
-    let ar' := ps.length :: arrowArities
-    WfRefineTyList R D valDepth ar' allowUnres ps &&
-    WfRefineTy R D valDepth ar' allowUnres r
-  | .meth s fn =>
-    WfRefineTy R D valDepth arrowArities allowUnres s &&
-    WfRefineTy R D valDepth arrowArities allowUnres fn
-  | .forall_ b | .forallKey _ b | .forallRow _ b | .ref b | .rawArray b =>
-    WfRefineTy R D valDepth arrowArities allowUnres b
-  | .mu b => WfRefineTy R D 0 [] allowUnres b
-  | .tuple ts => WfRefineTyList R D valDepth arrowArities allowUnres ts
-  | .record fs => WfRefineTyFields R D valDepth arrowArities allowUnres fs
-  | .openRec s | .table s | .row s => WfRefineSchema R D valDepth arrowArities allowUnres s
-  | .data _ args => WfRefineTyVars R D valDepth arrowArities allowUnres args
-  | .refine rId args valArgs u =>
-    (match R[rId]? with
-     | none => false
-     | some rd =>
-       args.map Prod.fst == rd.variances &&
-       valArgs.length == rd.valParamTys.length &&
-       valArgs.all (WfRefineValIndex D valDepth arrowArities allowUnres) &&
-       tyEq u (substRefineDeclValParams valArgs (substTyList (args.map Prod.snd) rd.baseTy))) &&
-    WfRefineTyVars R D valDepth arrowArities allowUnres args &&
-    WfRefineTy R D valDepth arrowArities allowUnres u
-  | .union a b =>
-    WfRefineTy R D valDepth arrowArities allowUnres a &&
-    WfRefineTy R D valDepth arrowArities allowUnres b
-
-def WfRefineRowTail (R : Refines) (D : Defs) (valDepth : Nat) (arrowArities : List Nat) (allowUnres : Bool) : RowTail → Bool
-  | .closed | .rvar _ => true
-  | .slush t => WfRefineTy R D valDepth arrowArities allowUnres t
-
-def WfRefineSchema (R : Refines) (D : Defs) (valDepth : Nat) (arrowArities : List Nat) (allowUnres : Bool) : Schema → Bool
-  | .mk es tl _ =>
-    WfRefineKeyFields R D valDepth arrowArities allowUnres es &&
-    WfRefineRowTail R D valDepth arrowArities allowUnres tl
-
-def WfRefineKeyFields (R : Refines) (D : Defs) (valDepth : Nat) (arrowArities : List Nat) (allowUnres : Bool) :
-    List (ColKey × Ty) → Bool
-  | [] => true
-  | (_, t) :: rest =>
-    WfRefineTy R D valDepth arrowArities allowUnres t &&
-    WfRefineKeyFields R D valDepth arrowArities allowUnres rest
-
-def WfRefineTyList (R : Refines) (D : Defs) (valDepth : Nat) (arrowArities : List Nat) (allowUnres : Bool) : List Ty → Bool
-  | [] => true
-  | t :: ts =>
-    WfRefineTy R D valDepth arrowArities allowUnres t &&
-    WfRefineTyList R D valDepth arrowArities allowUnres ts
-
-def WfRefineTyFields (R : Refines) (D : Defs) (valDepth : Nat) (arrowArities : List Nat) (allowUnres : Bool) :
-    List (PString × Ty) → Bool
-  | [] => true
-  | (_, t) :: rest =>
-    WfRefineTy R D valDepth arrowArities allowUnres t &&
-    WfRefineTyFields R D valDepth arrowArities allowUnres rest
-
-def WfRefineTyVars (R : Refines) (D : Defs) (valDepth : Nat) (arrowArities : List Nat) (allowUnres : Bool) :
-    List (Variance × Ty) → Bool
-  | [] => true
-  | (_, t) :: rest =>
-    WfRefineTy R D valDepth arrowArities allowUnres t &&
-    WfRefineTyVars R D valDepth arrowArities allowUnres rest
-end
-
-def WfRefinePolyArgs (R : Refines) (D : Defs) (valDepth : Nat) (arrowArities : List Nat) (allowUnres : Bool) :
-    List PolyArg → Bool
-  | [] => true
-  | .ty t :: rest =>
-    WfRefineTy R D valDepth arrowArities allowUnres t &&
-    WfRefinePolyArgs R D valDepth arrowArities allowUnres rest
-  | .key _ :: rest => WfRefinePolyArgs R D valDepth arrowArities allowUnres rest
-  | .row s :: rest =>
-    WfRefineSchema R D valDepth arrowArities allowUnres s &&
-    WfRefinePolyArgs R D valDepth arrowArities allowUnres rest
-
-def WfRefineFieldInsts (R : Refines) (D : Defs) (valDepth : Nat) (arrowArities : List Nat) (allowUnres : Bool) :
-    List FieldPolyInst → Bool
-  | [] => true
-  | (_, pas, ps) :: rest =>
-    WfRefinePolyArgs R D valDepth arrowArities allowUnres pas &&
-    WfRefineTyList R D valDepth arrowArities allowUnres ps &&
-    WfRefineFieldInsts R D valDepth arrowArities allowUnres rest
-
-def WfRefineSig (R : Refines) (D : Defs) (valDepth : Nat) : List RecSig → Bool
-  | [] => true
-  | (_, ps, rt) :: rest =>
-    WfRefineTyList R D valDepth [ps.length] true ps &&
-    WfRefineTy R D valDepth [ps.length] true rt &&
-    WfRefineSig R D valDepth rest
-
-def checkWfRefinesFull (Δ : Adts) (R : Refines) (D : Defs) : Bool :=
-  checkWfRefines Δ R &&
-  R.all (fun rd =>
-    WfRefineTyList R D 0 [rd.valParamTys.length] false rd.valParamTys &&
-    WfRefineTy R D 0 [rd.valParamTys.length] false rd.baseTy)
-
-def peelSubOnly : Expr → Expr
-  | .sub e _ => peelSubOnly e
-  | e => e
-
-def peelValArgExpr : Expr → Expr
-  | .sub e _ => peelValArgExpr e
-  | .tyApp e _ => peelValArgExpr e
-  | .keyApp e _ => peelValArgExpr e
-  | .rowApp e _ => peelValArgExpr e
-  | e => e
-
-def extractArgValIdx (e : Expr) : Option ValIndex :=
-  match peelValArgExpr e with
-  | .bvar idx => some (.local idx)
-  | .gvar defIdx => some (.global defIdx false)
-  | .deref inner =>
-    match peelValArgExpr inner with
-    | .gvar defIdx => some (.global defIdx true)
-    | _ => none
-  | _ => none
-
-def extractPredFnGvar : Expr → Option (Nat × List Ty)
-  | .sub e _ => extractPredFnGvar e
-  | .gvar idx => some (idx, [])
-  | .tyApp e argTy =>
-    match extractPredFnGvar e with
-    | some (idx, acc) => some (idx, acc ++ [argTy])
-    | none => none
-  | _ => none
-
-def matchCastValArg : ValIndex → Expr → Bool
-  | .local idx, e => extractArgValIdx e == some (.local (idx + 1))
-  | .global defIdx isRef, e => extractArgValIdx e == some (.global defIdx isRef)
-  | _, _ => false
-
-def matchCastValArgs : List ValIndex → List Expr → Bool
-  | [], [lastArg] =>
-    match peelSubOnly lastArg with
-    | .bvar 0 => true
-    | _ => false
-  | va :: vas, arg :: args =>
-    matchCastValArg va arg && matchCastValArgs vas args
-  | _, _ => false
-
-def checkRefineCastCond (rd : RefineDecl) (tyArgs : List Ty) (valArgs : List ValIndex) (cond : Expr) : Bool :=
-  match rd.predDefIdx with
-  | none =>
-    match cond with
-    | .lit (.bool true) => true
-    | _ => false
-  | some predIdx =>
-    match peelSubOnly cond with
-    | .app fn callArgs =>
-      match extractPredFnGvar fn with
-      | some (fnIdx, fnTyArgs) =>
-        fnIdx == predIdx && tyEqList fnTyArgs (tyArgs.map (shiftValTy 1)) && matchCastValArgs valArgs callArgs
-      | none => false
-    | _ => false
-
-mutual
-def checkInputAllocs (Δ : Adts) : Expr → Bool
-  | .bvar _ | .gvar _ | .lit _ => true
-  | .lam _ body => checkInputAllocs Δ body
-  | .recLam _ bodies _ _ => checkInputAllocsList Δ bodies
-  | .letrec _ bodies body => checkInputAllocsList Δ bodies && checkInputAllocs Δ body
-  | .methVal _ body => checkInputAllocs Δ body
-  | .tyLam body => checkInputAllocs Δ body
-  | .tyApp e _ => checkInputAllocs Δ e
-  | .keyLam _ body => checkInputAllocs Δ body
-  | .keyApp e _ => checkInputAllocs Δ e
-  | .rowLam _ body => checkInputAllocs Δ body
-  | .rowApp e _ => checkInputAllocs Δ e
-  | .fold _ e => checkInputAllocs Δ e
-  | .unfold e => checkInputAllocs Δ e
-  | .tuple (some _) _ => false
-  | .tuple none es => checkInputAllocsList Δ es
-  | .tupleGet e _ => checkInputAllocs Δ e
-  | .record (some _) _ => false
-  | .record none fs => checkInputAllocsFields Δ fs
-  | .recExtend base updates => checkInputAllocs Δ base && checkInputAllocsFields Δ updates
-  | .instFields e _ => checkInputAllocs Δ e
-  | .getField e _ => checkInputAllocs Δ e
-  | .getFieldDirect e _ => checkInputAllocs Δ e
-  | .rowLit (some _) _ => false
-  | .rowLit none fs => checkInputAllocsFields Δ fs
-  | .rowLit1 col val => checkInputAllocs Δ col && checkInputAllocs Δ val
-  | .rowGet row col => checkInputAllocs Δ row && checkInputAllocs Δ col
-  | .rowHas row col => checkInputAllocs Δ row && checkInputAllocs Δ col
-  | .rowColCount row => checkInputAllocs Δ row
-  | .rowColNameN row idx => checkInputAllocs Δ row && checkInputAllocs Δ idx
-  | .tableLit (some _) _ _ _ => false
-  | .tableLit none _ _ rows => checkInputAllocsRows Δ rows
-  | .tableEmpty1 col _ => checkInputAllocs Δ col
-  | .tableEmptyFromRow row => checkInputAllocs Δ row
-  | .tableLen tbl => checkInputAllocs Δ tbl
-  | .tableColCount tbl => checkInputAllocs Δ tbl
-  | .tableColNameN tbl idx => checkInputAllocs Δ tbl && checkInputAllocs Δ idx
-  | .tableRowN tbl idx => checkInputAllocs Δ tbl && checkInputAllocs Δ idx
-  | .tableCell tbl rowIdx col =>
-    checkInputAllocs Δ tbl && checkInputAllocs Δ rowIdx && checkInputAllocs Δ col
-  | .tableCellIndex tbl rowIdx colIdx =>
-    checkInputAllocs Δ tbl && checkInputAllocs Δ rowIdx && checkInputAllocs Δ colIdx
-  | .tableRow tbl args => checkInputAllocs Δ tbl && checkInputAllocsList Δ args
-  | .tableEmpty tbl => checkInputAllocs Δ tbl
-  | .tableAddRow tbl row => checkInputAllocs Δ tbl && checkInputAllocs Δ row
-  | .tableStack t1 t2 => checkInputAllocs Δ t1 && checkInputAllocs Δ t2
-  | .tableHConcat t1 t2 => checkInputAllocs Δ t1 && checkInputAllocs Δ t2
-  | .tableReplaceCol tbl col valsTbl =>
-    checkInputAllocs Δ tbl && checkInputAllocs Δ col && checkInputAllocs Δ valsTbl
-  | .tableDrop tbl col => checkInputAllocs Δ tbl && checkInputAllocs Δ col
-  | .tableRename tbl oldCol newCol =>
-    checkInputAllocs Δ tbl && checkInputAllocs Δ oldCol && checkInputAllocs Δ newCol
-  | .tableSelect tbl colsExprs => checkInputAllocs Δ tbl && checkInputAllocsList Δ colsExprs
-  | .refVal _ => false
-  | .allocRef _ init => checkInputAllocs Δ init
-  | .allocUninit _ => true
-  | .deref e => checkInputAllocs Δ e
-  | .setRef r v => checkInputAllocs Δ r && checkInputAllocs Δ v
-  | .arrVal _ => false
-  | .rawArrayLit _ elems => checkInputAllocsList Δ elems
-  | .rawArrayOf _ init count => checkInputAllocs Δ init && checkInputAllocs Δ count
-  | .rawArrayGet arr idx => checkInputAllocs Δ arr && checkInputAllocs Δ idx
-  | .rawArraySet arr idx val =>
-    checkInputAllocs Δ arr && checkInputAllocs Δ idx && checkInputAllocs Δ val
-  | .rawArrayLen arr => checkInputAllocs Δ arr
-  | .adtCtor adtId varIdx _ (some id) args =>
-    id == 0 && args.isEmpty &&
-    (((Δ[adtId]?.bind (fun d => d.variants[varIdx]?)).map (·.isSingleton)) == some true)
-  | .adtCtor _ _ _ none args => checkInputAllocsList Δ args
-  | .cases_ _ _ _ scrut branches elseBr =>
-    checkInputAllocs Δ scrut &&
-    checkInputAllocsBranches Δ branches &&
-    checkInputAllocsOpt Δ elseBr
-  | .isAdt _ e => checkInputAllocs Δ e
-  | .isVariant _ _ e => checkInputAllocs Δ e
-  | .asTag _ s e => checkInputAllocs Δ s && checkInputAllocs Δ e
-  | .app fn args => checkInputAllocs Δ fn && checkInputAllocsList Δ args
-  | .primApp _ args => checkInputAllocsList Δ args
-  | .eqStep _ _ _ args => checkInputAllocsList Δ args
-  | .let_ _ val body => checkInputAllocs Δ val && checkInputAllocs Δ body
-  | .if_ c t e => checkInputAllocs Δ c && checkInputAllocs Δ t && checkInputAllocs Δ e
-  | .seq e1 e2 => checkInputAllocs Δ e1 && checkInputAllocs Δ e2
-  | .sub e _ => checkInputAllocs Δ e
-  | .tryCatch b h => checkInputAllocs Δ b && checkInputAllocs Δ h
-  | .raise e => checkInputAllocs Δ e
-  | .refineCast _ _ val cond => checkInputAllocs Δ val && checkInputAllocs Δ cond
-  | .refineCheck _ _ _ _ => false
-
-def checkInputAllocsList (Δ : Adts) : List Expr → Bool
-  | [] => true
-  | e :: es => checkInputAllocs Δ e && checkInputAllocsList Δ es
-
-def checkInputAllocsFields (Δ : Adts) : List (PString × Expr) → Bool
-  | [] => true
-  | (_, e) :: fs => checkInputAllocs Δ e && checkInputAllocsFields Δ fs
-
-def checkInputAllocsRows (Δ : Adts) : List (List Expr) → Bool
-  | [] => true
-  | r :: rs => checkInputAllocsList Δ r && checkInputAllocsRows Δ rs
-
-def checkInputAllocsBranches (Δ : Adts) : List (Nat × Expr) → Bool
-  | [] => true
-  | (_, b) :: bs => checkInputAllocs Δ b && checkInputAllocsBranches Δ bs
-
-def checkInputAllocsOpt (Δ : Adts) : Option Expr → Bool
-  | none => true
-  | some e => checkInputAllocs Δ e
-end
-
 def extractSingKeys : List Ty → Option (List ColKey)
   | [] => some []
   | .singStr k :: ts =>
@@ -328,10 +43,16 @@ def checkOpenOverrides (fuel : Nat) (sObj : Schema) : List (PString × Ty) → B
          | _ => false) &&
     checkOpenOverrides fuel sObj rest
 
-@[inline] private def applyLetExitExcept : Nat → Except String Ty → Except String Ty
+@[inline] def applyLetExitOne : Except String Ty → Except String Ty
+  | .error err => .error err
+  | .ok t =>
+    let t' := exitValBindersInTy 1 .cov t
+    if noInvUnresTy false t' then .ok t'
+    else .error "invariant refinement value dependency escapes scope"
+
+@[inline] def applyLetExitExcept : Nat → Except String Ty → Except String Ty
   | 0, x => x
-  | _ + 1, .error err => .error err
-  | k + 1, .ok t => .ok (exitValBindersInTy (k + 1) .cov t)
+  | k + 1, x => applyLetExitExcept k (applyLetExitOne x)
 
 mutual
 def synthExprTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty)
@@ -381,7 +102,8 @@ def synthExprTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : Li
           let k := sig.length
           let Γ_rec := (sigRecTys sig).map (shiftValTy k) ++ Γ.map (shiftValTy k)
           checkRecBodies Δ R D k tvars ΓK ΓR Γ_rec sig bodies
-          .ok resTy
+          if noInvUnresTy false resTy && wfMuValClosed resTy then .ok resTy
+          else .error "invariant refinement value dependency escapes scope"
         | none => .error "rec-lam poly argument mismatch"
       | none => .error "rec-lam index out of bounds"
     else .error "rec-lam signature/body mismatch")
@@ -392,14 +114,16 @@ def synthExprTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : Li
       let Γ_rec := (sigRecTys sig).map (shiftValTy k) ++ Γ.map (shiftValTy k)
       checkRecBodies Δ R D k tvars ΓK ΓR Γ_rec sig bodies
       let bodyTyInner ← synthExprTR Δ R D tvars ΓK ΓR Γ_rec 0 body
-      .ok (exitValBindersInTy k .cov bodyTyInner)
+      let outTy := exitValBindersInTy k .cov bodyTyInner
+      if noInvUnresTy false outTy then .ok outTy
+      else .error "invariant refinement value dependency escapes scope"
     else .error "letrec signature/body mismatch")
   | .methVal selfTy fnBody => applyLetExitExcept letExit (
-    if WfTy Δ tvars ΓK ΓR selfTy && WfRefineTy R D Γ.length [] true selfTy && validMethSelfTy selfTy then do
+    if WfTy Δ tvars ΓK ΓR selfTy && WfRefineTy R D Γ.length [] true selfTy && validMethSelfTy selfTy && isMethFnLam fnBody then do
       let Γ_inner := shiftValTy 1 selfTy :: Γ.map (shiftValTy 1)
       let fnTyInner ← synthExprTR Δ R D tvars ΓK ΓR Γ_inner 0 fnBody
       let fnTy := exitValBindersInTy 1 .cov fnTyInner
-      if isCallableMethFnTy fnTy then
+      if isCallableMethFnTy fnTy && noInvUnresTy false fnTy then
         .ok (.meth selfTy fnTy)
       else .error "ill-formed method body type"
     else .error "ill-formed method types")
@@ -412,7 +136,10 @@ def synthExprTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : Li
     if WfTy Δ tvars ΓK ΓR argTy && WfRefineTy R D Γ.length [] true argTy && noSurfaceMeth argTy then do
       let fnTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
       match unfoldRefineHead fnTy0 with
-      | .forall_ bodyTy => .ok (substTy0 argTy bodyTy)
+      | .forall_ bodyTy =>
+        let outTy := substTy0 argTy bodyTy
+        if noInvUnresTy false outTy && wfMuValClosed outTy then .ok outTy
+        else .error "invariant refinement value dependency escapes scope"
       | _ => .error "ty-app on non-forall type"
     else .error "ill-formed ty-app argument type")
   | .keyLam avoid body => applyLetExitExcept letExit (
@@ -443,7 +170,9 @@ def synthExprTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : Li
       match unfoldRefineHead fnTy0 with
       | .forallRow avoid bodyTy =>
         if avoid.all (fun ak => KeyApartFromSchema ΓK ΓR ak sch) then
-          .ok (substRow0 sch bodyTy)
+          let outTy := substRow0 sch bodyTy
+          if noInvUnresTy false outTy && wfMuValClosed outTy then .ok outTy
+          else .error "invariant refinement value dependency escapes scope"
         else .error "row-app apartness violation"
       | _ => .error "row-app on non-forall-row type"
     else .error "ill-formed row-app argument")
@@ -500,7 +229,9 @@ def synthExprTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : Li
       | .record fts =>
         if distinctStrings (fts.map Prod.fst) && checkInstTargetsInRecord fts insts then
           match applyInstFieldTys Δ tvars ΓK ΓR insts fts with
-          | some outFts => .ok (.record outFts)
+          | some outFts =>
+            if noInvUnresFields false outFts && wfMuValClosedFields outFts then .ok (.record outFts)
+            else .error "invariant refinement value dependency escapes scope"
           | none => .error "invalid inst-fields instantiation"
         else .error "unknown inst-fields target"
       | _ => .error "inst-fields on non-record"
@@ -821,13 +552,13 @@ def synthExprTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : Li
     else .error "table-select requires non-empty column list")
   | .refVal _ => applyLetExitExcept letExit (.error "forged ref-val in surface syntax")
   | .allocRef ty init => applyLetExitExcept letExit (
-    if WfTy Δ tvars ΓK ΓR ty && WfRefineTy R D Γ.length [] true ty && noSurfaceMeth ty then do
+    if WfTy Δ tvars ΓK ΓR ty && WfRefineTy R D Γ.length [] false ty && noSurfaceMeth ty then do
       let initTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 init
       if strictSubCheck subCheckFuel initTy ty then .ok (.ref ty)
       else .error "alloc-ref initial value type mismatch"
     else .error "ill-formed alloc-ref type")
   | .allocUninit ty => applyLetExitExcept letExit (
-    if WfTy Δ tvars ΓK ΓR ty && WfRefineTy R D Γ.length [] true ty && noSurfaceMeth ty then .ok (.ref ty)
+    if WfTy Δ tvars ΓK ΓR ty && WfRefineTy R D Γ.length [] false ty && noSurfaceMeth ty then .ok (.ref ty)
     else .error "ill-formed alloc-uninit type")
   | .deref e => applyLetExitExcept letExit (do
     let eTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
@@ -844,12 +575,12 @@ def synthExprTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : Li
     | _ => .error "set-ref on non-ref type")
   | .arrVal _ => applyLetExitExcept letExit (.error "forged arr-val in surface syntax")
   | .rawArrayLit elemTy elems => applyLetExitExcept letExit (
-    if WfTy Δ tvars ΓK ΓR elemTy && WfRefineTy R D Γ.length [] true elemTy && noSurfaceMeth elemTy then do
+    if WfTy Δ tvars ΓK ΓR elemTy && WfRefineTy R D Γ.length [] false elemTy && noSurfaceMeth elemTy then do
       checkArgList Δ R D tvars ΓK ΓR Γ elems (List.replicate elems.length elemTy)
       .ok (.rawArray elemTy)
     else .error "ill-formed raw-array-lit element type")
   | .rawArrayOf elemTy init count => applyLetExitExcept letExit (
-    if WfTy Δ tvars ΓK ΓR elemTy && WfRefineTy R D Γ.length [] true elemTy && noSurfaceMeth elemTy then do
+    if WfTy Δ tvars ΓK ΓR elemTy && WfRefineTy R D Γ.length [] false elemTy && noSurfaceMeth elemTy then do
       let initTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 init
       let countTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 count
       if strictSubCheck subCheckFuel initTy elemTy && strictSubCheck subCheckFuel countTy .num then
@@ -886,7 +617,8 @@ def synthExprTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : Li
       | some vdecl =>
         if tyArgs.length == adt.variances.length then
           if WfTyList Δ tvars ΓK ΓR tyArgs && WfRefineTyList R D Γ.length [] true tyArgs &&
-             noSurfaceMethList tyArgs then do
+             noSurfaceMethList tyArgs &&
+             WfRefineTyVars R D Γ.length [] true (adt.variances.zip tyArgs) then do
             checkArgList Δ R D tvars ΓK ΓR Γ args (instantiateVariantFields vdecl tyArgs)
             .ok (.data adtId (adt.variances.zip tyArgs))
           else .error "ill-formed adt-ctor type arguments"
@@ -899,7 +631,9 @@ def synthExprTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : Li
       if tyArgs.length == adt.variances.length then
         if WfTyList Δ tvars ΓK ΓR tyArgs && WfRefineTyList R D Γ.length [] true tyArgs &&
            noSurfaceMethList tyArgs && WfTy Δ tvars ΓK ΓR retTy &&
-           WfRefineTy R D Γ.length [] true retTy then do
+           WfRefineTy R D Γ.length [] true retTy &&
+           (WfRefineTyVars R D Γ.length [] true (adt.variances.zip tyArgs) &&
+            adt.variants.all (fun vd => wfMuValClosedList (instantiateVariantFields vd tyArgs))) then do
           let sTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 scrut
           if strictSubCheck subCheckFuel sTy (.data adtId (adt.variances.zip tyArgs)) then do
             checkCasesBranches Δ R D tvars ΓK ΓR Γ adt tyArgs retTy branches
@@ -935,11 +669,14 @@ def synthExprTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : Li
   | .app fn args => applyLetExitExcept letExit (do
     let fnTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 fn
     match unfoldRefineHead fnTy0 with
-    | .arrow paramTys retTy => do
+    | .arrow paramTys retTy =>
       let actuals := args.map extractArgValIdx
       let instParamTys := substArrowParamsInTyList actuals 0 .contra paramTys
-      checkArgList Δ R D tvars ΓK ΓR Γ args instParamTys
-      .ok (substArrowParamsInTy actuals 0 .cov retTy)
+      let outRetTy := substArrowParamsInTy actuals 0 .cov retTy
+      if noInvUnresTyList false instParamTys && noInvUnresTy false outRetTy then do
+        checkArgList Δ R D tvars ΓK ΓR Γ args instParamTys
+        .ok outRetTy
+      else .error "invariant refinement value dependency escapes scope"
     | _ => .error "application of non-arrow type")
   | .primApp p args => applyLetExitExcept letExit (
     match isStructEq2Prim p with
@@ -995,17 +732,22 @@ def synthExprTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : Li
     let hTy0 ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 handler
     match unfoldRefineHead hTy0 with
     | .arrow [p1, p2] rTy =>
-      if strictSubCheck subCheckFuel .str p1 && strictSubCheck subCheckFuel .top p2 then
-        if strictSubCheck subCheckFuel bTy rTy then .ok rTy
-        else if strictSubCheck subCheckFuel rTy bTy then .ok bTy
-        else .ok (.union bTy rTy)
-      else .error "try-catch handler parameter type mismatch"
+      let ip1 := substArrowParamsInTy [none, none] 0 .contra p1
+      let ip2 := substArrowParamsInTy [none, none] 0 .contra p2
+      let outRTy := substArrowParamsInTy [none, none] 0 .cov rTy
+      if noInvUnresTy false ip1 && noInvUnresTy false ip2 && noInvUnresTy false outRTy then
+        if strictSubCheck subCheckFuel .str ip1 && strictSubCheck subCheckFuel .top ip2 then
+          if strictSubCheck subCheckFuel bTy outRTy then .ok outRTy
+          else if strictSubCheck subCheckFuel outRTy bTy then .ok bTy
+          else .ok (.union bTy outRTy)
+        else .error "try-catch handler parameter type mismatch"
+      else .error "invariant refinement value dependency escapes scope"
     | _ => .error "try-catch handler must be 2-arg arrow")
   | .raise e => applyLetExitExcept letExit (do
     let eTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
     if noSurfaceMeth eTy then .ok .bot
     else .error "raise on bare method")
-  | .refineCast ty _ val cond => applyLetExitExcept letExit (
+  | .unverifiedCast ty _ val cond | .verifiedCast ty _ val cond => applyLetExitExcept letExit (
     match ty with
     | .refine rId args valArgs unfolded =>
       if WfTy Δ tvars ΓK ΓR ty && WfRefineTy R D Γ.length [] false ty then
@@ -1023,7 +765,6 @@ def synthExprTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : Li
         | none => .error "refine-cast unknown refine id"
       else .error "ill-formed refine-cast target type"
     | _ => .error "refine-cast target must be a refine type")
-  | .refineCheck _ _ _ _ => applyLetExitExcept letExit (.error "forged refine-check in surface syntax")
 
 def synthTupleList (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) :
     List Expr → Except String (List Ty)
@@ -1316,16 +1057,13 @@ private theorem exitValBindersInVarList_add (k1 k2 : Nat) :
 end
 
 
+private theorem applyLetExitExcept_error :
+    ∀ (k : Nat) (err : String), applyLetExitExcept k (.error err) = .error err
+  | 0, _ => rfl
+  | k + 1, err => applyLetExitExcept_error k err
+
 private theorem applyLetExitExcept_succ (k : Nat) (x : Except String Ty) :
-    applyLetExitExcept k (applyLetExitExcept 1 x) = applyLetExitExcept (k + 1) x := by
-  cases x with
-  | error _ => cases k <;> rfl
-  | ok t =>
-    cases k with
-    | zero => rfl
-    | succ k' =>
-      dsimp only [applyLetExitExcept]
-      exact congrArg Except.ok (exitValBindersInTy_add (k' + 1) 1 .cov t)
+    applyLetExitExcept k (applyLetExitExcept 1 x) = applyLetExitExcept (k + 1) x := rfl
 
 private theorem synthExprTR_letExit (Δ : Adts) (R : Refines) (D : Defs)
     (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) (k : Nat) (e : Expr) :
@@ -1339,19 +1077,19 @@ private theorem synthExprTR_letExit (Δ : Adts) (R : Refines) (D : Defs)
     by_cases hwf : (WfTy Δ tvars ΓK ΓR ty && WfRefineTy R D Γ.length [] true ty) = true
     · simp only [hwf, ↓reduceIte]
       cases synthExprTR Δ R D tvars ΓK ΓR Γ 0 val with
-      | error _ => cases k <;> rfl
+      | error err => dsimp only; exact (applyLetExitExcept_error k err).symm
       | ok valTy =>
         dsimp only
         by_cases hsub : strictSubCheck subCheckFuel valTy ty = true
         · simp only [hsub, ↓reduceIte]
           rw [ihK, ih1, applyLetExitExcept_succ]
-        · simp only [hsub, Bool.false_eq_true, ↓reduceIte]; cases k <;> rfl
-    · simp only [hwf, Bool.false_eq_true, ↓reduceIte]; cases k <;> rfl
+        · simp only [hsub, Bool.false_eq_true, ↓reduceIte]; exact (applyLetExitExcept_error k _).symm
+    · simp only [hwf, Bool.false_eq_true, ↓reduceIte]; exact (applyLetExitExcept_error k _).symm
   | seq e1 e2 =>
     have ih := synthExprTR_letExit Δ R D tvars ΓK ΓR Γ k e2
     unfold synthExprTR
     cases synthExprTR Δ R D tvars ΓK ΓR Γ 0 e1 with
-    | error _ => cases k <;> rfl
+    | error err => dsimp only; exact (applyLetExitExcept_error k err).symm
     | ok _ => exact ih
   | lit l => cases l <;> (unfold synthExprTR; rfl)
   | _ => unfold synthExprTR; rfl
@@ -1364,7 +1102,9 @@ private theorem synthExpr_let_eq (Δ : Adts) (R : Refines) (D : Defs)
         if strictSubCheck subCheckFuel valTy ty then do
           let Γ_inner := shiftValTy 1 ty :: Γ.map (shiftValTy 1)
           let bodyTyInner ← synthExpr Δ R D tvars ΓK ΓR Γ_inner body
-          .ok (exitValBindersInTy 1 .cov bodyTyInner)
+          let outTy := exitValBindersInTy 1 .cov bodyTyInner
+          if noInvUnresTy false outTy then .ok outTy
+          else .error "invariant refinement value dependency escapes scope"
         else .error "let binding type mismatch"
       else .error "ill-formed let annotation") := by
   conv => lhs; unfold synthExpr synthExprTR
@@ -1392,45 +1132,35 @@ private theorem synthExpr_seq_eq (Δ : Adts) (R : Refines) (D : Defs)
   dsimp only [synthExpr]
   cases synthExprTR Δ R D tvars ΓK ΓR Γ 0 e1 <;> rfl
 
-def checkDefList (Δ : Adts) (R : Refines) (D : Defs) : List DefEntry → Except String Unit
+def checkDefListWith (allowVerified : Bool) (Δ : Adts) (R : Refines) (D : Defs) :
+    List DefEntry → Except String Unit
   | [] => .ok ()
   | d :: ds =>
-    if isVal d.body && checkInputAllocs Δ d.body && freeFrom 0 0 0 d.ty &&
+    if isVal d.body && checkInputAllocsWith allowVerified Δ d.body && freeFrom 0 0 0 d.ty &&
        WfTy Δ 0 [] [] d.ty && WfRefineTy R D 0 [] true d.ty then do
       let bTy ← synthExpr Δ R D 0 [] [] [] d.body
       if strictSubCheck subCheckFuel bTy d.ty then
-        checkDefList Δ R D ds
+        checkDefListWith allowVerified Δ R D ds
       else .error "def type mismatch"
     else .error "invalid def entry"
 
-def checkProgram (p : Program) : Except String Unit :=
+abbrev checkDefList := checkDefListWith false
+abbrev checkUpgradedDefList := checkDefListWith true
+
+def checkProgramWith (allowVerified : Bool) (p : Program) : Except String Unit :=
   if checkWfAdts p.adts && checkWfRefinesFull p.adts p.refines p.defs &&
      checkHooksInDefs p.adts p.defs && checkRefinesInDefs p.refines p.defs &&
-     checkInputAllocs p.adts p.main && freeFrom 0 0 0 p.mainTy &&
+     checkInputAllocsWith allowVerified p.adts p.main && freeFrom 0 0 0 p.mainTy &&
      WfTy p.adts 0 [] [] p.mainTy && WfRefineTy p.refines p.defs 0 [] true p.mainTy then do
-    checkDefList p.adts p.refines p.defs p.defs
+    checkDefListWith allowVerified p.adts p.refines p.defs p.defs
     let mainActual ← synthExpr p.adts p.refines p.defs 0 [] [] [] p.main
     if strictSubCheck subCheckFuel mainActual p.mainTy then
       .ok ()
     else .error "main expression type mismatch"
   else .error "ill-formed program declarations or annotations"
 
-class CheckerRefineInv (R : Refines) [RI : RefineTypeInv] : Prop where
-  cast_ok : ∀ {Δ : Adts} {rId : Nat} {rd : RefineDecl} {args : List (Variance × Ty)}
-    {valArgs : List ValIndex} {cond : Expr},
-    R[rId]? = some rd →
-    args.length = rd.variances.length →
-    valArgs.length = rd.valParamTys.length →
-    checkRefineCastCond rd (args.map Prod.snd) valArgs cond = true →
-    RI.castCond Δ rId cond
-
-theorem trivialCheckerRefineInv (R : Refines) : @CheckerRefineInv R trivialRefineInv :=
-  let _ : RefineTypeInv := trivialRefineInv
-  { cast_ok := fun _ _ _ _ => trivial }
-
-section
-set_option linter.unusedSectionVars false
-variable [RI : RefineTypeInv]
+abbrev checkProgram := checkProgramWith false
+abbrev checkUpgradedProgram := checkProgramWith true
 
 private theorem bind_ok_inv {ε α β : Type} {m : Except ε α} {f : α → Except ε β} {b : β}
     (h : (m >>= f) = .ok b) : ∃ a, m = .ok a ∧ f a = .ok b := by
@@ -1697,23 +1427,23 @@ theorem freeFromList_substTyList_any {nt nk nr : Nat} {tyArgs : List Ty}
       exact freeFrom_of_getElem hfArgs (List.getElem?_eq_getElem hi)
     exact ⟨hft, freeFromList_substTyList_any hfArgs (fun p hp => hall p (List.mem_cons_of_mem _ hp))⟩
 
-private theorem hasType_subCheck {Δ : Adts} {D : Defs}
+private theorem hasType_subCheck {Δ : Adts} {R : Refines} {D : Defs}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {e : Expr} {S T : Ty}
     (hwfK : WfKeyCtx ΓK = true)
     (hsepS : SepTy ΓK ΓR S = true)
     (hsepT : SepTy ΓK ΓR T = true)
     (hfreeT : freeFrom tvars ΓK.length ΓR.length T = true)
-    (he : HasType Δ D [] tvars ΓK ΓR Γ e S)
+    (he : HasType Δ R D [] tvars ΓK ΓR Γ e S)
     (hsc : strictSubCheck subCheckFuel S T = true) :
-    HasType Δ D [] tvars ΓK ΓR Γ e T :=
+    HasType Δ R D [] tvars ΓK ΓR Γ e T :=
   .t_subsumption he hfreeT (strictSubCheck_sepSub hwfK hsepS hsepT hsc)
 
-private theorem hasType_to_top {Δ : Adts} {D : Defs}
+private theorem hasType_to_top {Δ : Adts} {R : Refines} {D : Defs}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {e : Expr} {S : Ty}
     (hsepS : SepTy ΓK ΓR S = true)
     (hnmS : noSurfaceMeth S = true)
-    (he : HasType Δ D [] tvars ΓK ΓR Γ e S) :
-    HasType Δ D [] tvars ΓK ΓR Γ e .top :=
+    (he : HasType Δ R D [] tvars ΓK ΓR Γ e S) :
+    HasType Δ R D [] tvars ΓK ΓR Γ e .top :=
   .t_subsumption he rfl (.sep_top hsepS hnmS)
 
 theorem sepTyFields_recExtend {ΓK ΓR : List (List ColKey)}
@@ -2296,12 +2026,12 @@ theorem sepSchema_selectLookup {ΓK ΓR : List (List ColKey)}
           by simp [noSurfaceMethKeyFields, hnmt hnm hlk, hnm_r],
           by simp [SepKeyFields, sepTy_of_lookupColKey hkf hlk, hkf_r]⟩
 
-private theorem hasTypeSelectCols_of_extract {Δ : Adts} {D : Defs}
+private theorem hasTypeSelectCols_of_extract {Δ : Adts} {R : Refines} {D : Defs}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
     ∀ {es : List Expr} {ts : List Ty} {ks : List ColKey},
-      HasTypeArgs Δ D [] tvars ΓK ΓR Γ es ts →
+      HasTypeArgs Δ R D [] tvars ΓK ΓR Γ es ts →
       extractSingKeys ts = some ks →
-      HasTypeSelectCols Δ D [] tvars ΓK ΓR Γ es ks
+      HasTypeSelectCols Δ R D [] tvars ΓK ΓR Γ es ks
   | [], [], _, .nil, h => by simp [extractSingKeys] at h; subst h; exact .nil
   | _ :: _, t :: ts, _, .cons ht hts, h => by
     cases t <;> simp only [extractSingKeys] at h <;> try cases h
@@ -2312,14 +2042,14 @@ private theorem hasTypeSelectCols_of_extract {Δ : Adts} {D : Defs}
       subst h
       exact .cons ht (hasTypeSelectCols_of_extract hts hex)
 
-private theorem hasTypeArgs_str_of_allSubStr {Δ : Adts} {D : Defs}
+private theorem hasTypeArgs_str_of_allSubStr {Δ : Adts} {R : Refines} {D : Defs}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
     (hwfK : WfKeyCtx ΓK = true) :
     ∀ {es : List Expr} {ts : List Ty},
-      HasTypeArgs Δ D [] tvars ΓK ΓR Γ es ts →
+      HasTypeArgs Δ R D [] tvars ΓK ΓR Γ es ts →
       SepTyList ΓK ΓR ts = true →
       allSubStr ts = true →
-      HasTypeArgs Δ D [] tvars ΓK ΓR Γ es (List.replicate es.length .str)
+      HasTypeArgs Δ R D [] tvars ΓK ΓR Γ es (List.replicate es.length .str)
   | [], [], .nil, _, _ => .nil
   | _ :: _, _ :: _, .cons ht hts, hsep, hall => by
     simp [SepTyList] at hsep
@@ -2341,12 +2071,12 @@ private theorem synthFieldList_fst {Δ : Adts} {R : Refines} {D : Defs} {tvars :
 private theorem subCheck_singStr_str (k : ColKey) : strictSubCheck subCheckFuel (.singStr k) .str = true := by
   simp [subCheckFuel, strictSubCheck, subCheckGen, tyEq, scStruct]
 
-private theorem hasType_unfoldRefineHead {Δ : Adts} {D : Defs}
+private theorem hasType_unfoldRefineHead {Δ : Adts} {R : Refines} {D : Defs}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {e : Expr} {T : Ty}
     (hsepT : SepTy ΓK ΓR T = true)
     (hfΓ : freeFromList tvars ΓK.length ΓR.length Γ = true)
-    (he : HasType Δ D [] tvars ΓK ΓR Γ e T) :
-    HasType Δ D [] tvars ΓK ΓR Γ e (unfoldRefineHead T) ∧
+    (he : HasType Δ R D [] tvars ΓK ΓR Γ e T) :
+    HasType Δ R D [] tvars ΓK ΓR Γ e (unfoldRefineHead T) ∧
     SepTy ΓK ΓR (unfoldRefineHead T) = true :=
   ⟨.t_subsumption he (freeFrom_unfoldRefineHead (hasType_freeFrom he hfΓ)) (sepSub_unfoldRefineHead hsepT),
    sepTy_unfoldRefineHead hsepT⟩
@@ -2749,9 +2479,12 @@ private theorem noSurfaceMeth_genValIdxMap (drop : Nat → List ValIndex → Boo
       noSurfaceMeth (genValIdxMap drop remap d pol t) = noSurfaceMeth t
   | _, _, .num | _, _, .str | _, _, .singStr _ | _, _, .bool | _, _, .nothing
   | _, _, .top | _, _, .bot | _, _, .tvar _ | _, _, .arrow _ _ | _, _, .meth _ _
-  | _, _, .forall_ _ | _, _, .forallKey _ _ | _, _, .forallRow _ _ | _, _, .mu _
+  | _, _, .mu _
   | _, _, .tuple _ | _, _, .table _ | _, _, .row _ | _, _, .ref _ | _, _, .rawArray _
   | _, _, .data _ _ => rfl
+  | d, pol, .forall_ b => noSurfaceMeth_genValIdxMap drop remap d pol b
+  | d, pol, .forallKey _ b => noSurfaceMeth_genValIdxMap drop remap d pol b
+  | d, pol, .forallRow _ b => noSurfaceMeth_genValIdxMap drop remap d pol b
   | _, _, .record _ => by simp only [genValIdxMap]; split <;> rfl
   | _, _, .openRec _ => by simp only [genValIdxMap]; split <;> rfl
   | d, pol, .refine _ _ _ u => by
@@ -3796,13 +3529,13 @@ private theorem unwrapPolyBinders_props {ps : List Ty} {rt : Ty} :
     rw [← hlenR] at hf
     exact unwrapPolyBinders_props (pbs := bs) (Γ.map (shiftAll 0 0 1)) hs hf.2
 
-private theorem hasTypeArgs_covSub {Δ : Adts} {D : Defs}
+private theorem hasTypeArgs_covSub {Δ : Adts} {R : Refines} {D : Defs}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} :
     ∀ {es : List Expr} {ts1 ts2 : List Ty},
-      HasTypeArgs Δ D [] tvars ΓK ΓR Γ es ts1 →
+      HasTypeArgs Δ R D [] tvars ΓK ΓR Γ es ts1 →
       SepCovList ΓK ΓR ts1 ts2 →
       freeFromList tvars ΓK.length ΓR.length ts2 = true →
-      HasTypeArgs Δ D [] tvars ΓK ΓR Γ es ts2
+      HasTypeArgs Δ R D [] tvars ΓK ΓR Γ es ts2
   | [], [], [], .nil, .nil, _ => .nil
   | _ :: _, _ :: _, _ :: _, .cons ht hts, .cons hsub hsubs, hf => by
     simp [freeFromList] at hf
@@ -3814,41 +3547,41 @@ private theorem sepCovList_sepTyList_right {ΓK ΓR : List (List ColKey)} :
   | _ :: _, _ :: _, .cons hsub hrest => by
     simp [SepTyList, (sepSub_sepTy hsub).2, sepCovList_sepTyList_right hrest]
 
-private theorem hasType_ctx_sub {Δ : Adts} {D : Defs} {ST : StoreTy} (hwfΔ : WfAdts Δ) :
+private theorem hasType_ctx_sub {Δ : Adts} {R : Refines} {D : Defs} {ST : StoreTy} (hwfΔ : WfAdts Δ) :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ1 Γ2 : List Ty} {e : Expr} {T : Ty},
-      HasType Δ D ST tvars ΓK ΓR Γ2 e T →
+      HasType Δ R D ST tvars ΓK ΓR Γ2 e T →
       WfKeyCtx ΓK = true →
       freeFromList tvars ΓK.length ΓR.length Γ2 = true →
       SepCovList ΓK ΓR Γ1 Γ2 →
-      HasType Δ D ST tvars ΓK ΓR Γ1 e T := by
+      HasType Δ R D ST tvars ΓK ΓR Γ1 e T := by
   intro tvars ΓK ΓR Γ1 Γ2 e T h hwfK hfΓ2 hcov
-  have hrec := @HasType.rec Δ D ST RI
+  have hrec := @HasType.rec Δ R D ST
     (fun tvars ΓK ΓR Γ2 e T _ =>
       WfKeyCtx ΓK = true →
       freeFromList tvars ΓK.length ΓR.length Γ2 = true →
-      ∀ {Γ1 : List Ty}, SepCovList ΓK ΓR Γ1 Γ2 → HasType Δ D ST tvars ΓK ΓR Γ1 e T)
+      ∀ {Γ1 : List Ty}, SepCovList ΓK ΓR Γ1 Γ2 → HasType Δ R D ST tvars ΓK ΓR Γ1 e T)
     (fun tvars ΓK ΓR Γ2 es ts _ =>
       WfKeyCtx ΓK = true →
       freeFromList tvars ΓK.length ΓR.length Γ2 = true →
-      ∀ {Γ1 : List Ty}, SepCovList ΓK ΓR Γ1 Γ2 → HasTypeArgs Δ D ST tvars ΓK ΓR Γ1 es ts)
+      ∀ {Γ1 : List Ty}, SepCovList ΓK ΓR Γ1 Γ2 → HasTypeArgs Δ R D ST tvars ΓK ΓR Γ1 es ts)
     (fun tvars ΓK ΓR Γ2 fs fts _ =>
       WfKeyCtx ΓK = true →
       freeFromList tvars ΓK.length ΓR.length Γ2 = true →
-      ∀ {Γ1 : List Ty}, SepCovList ΓK ΓR Γ1 Γ2 → HasTypeFields Δ D ST tvars ΓK ΓR Γ1 fs fts)
+      ∀ {Γ1 : List Ty}, SepCovList ΓK ΓR Γ1 Γ2 → HasTypeFields Δ R D ST tvars ΓK ΓR Γ1 fs fts)
     (fun tvars ΓK ΓR Γ2 rows colTys _ =>
       WfKeyCtx ΓK = true →
       freeFromList tvars ΓK.length ΓR.length Γ2 = true →
-      ∀ {Γ1 : List Ty}, SepCovList ΓK ΓR Γ1 Γ2 → HasTypeRows Δ D ST tvars ΓK ΓR Γ1 rows colTys)
+      ∀ {Γ1 : List Ty}, SepCovList ΓK ΓR Γ1 Γ2 → HasTypeRows Δ R D ST tvars ΓK ΓR Γ1 rows colTys)
     (fun tvars ΓK ΓR Γ2 es ks _ =>
       WfKeyCtx ΓK = true →
       freeFromList tvars ΓK.length ΓR.length Γ2 = true →
-      ∀ {Γ1 : List Ty}, SepCovList ΓK ΓR Γ1 Γ2 → HasTypeSelectCols Δ D ST tvars ΓK ΓR Γ1 es ks)
+      ∀ {Γ1 : List Ty}, SepCovList ΓK ΓR Γ1 Γ2 → HasTypeSelectCols Δ R D ST tvars ΓK ΓR Γ1 es ks)
     (fun tvars ΓK ΓR Γ_rec2 sig bodies _ =>
       WfKeyCtx ΓK = true →
       SepTyList ΓK ΓR (sigRecTys sig) = true →
       freeFromList tvars ΓK.length ΓR.length (sigRecTys sig) = true →
       freeFromList tvars ΓK.length ΓR.length Γ_rec2 = true →
-      ∀ {Γ_rec1 : List Ty}, SepCovList ΓK ΓR Γ_rec1 Γ_rec2 → HasTypeBodies Δ D ST tvars ΓK ΓR Γ_rec1 sig bodies)
+      ∀ {Γ_rec1 : List Ty}, SepCovList ΓK ΓR Γ_rec1 Γ_rec2 → HasTypeBodies Δ R D ST tvars ΓK ΓR Γ_rec1 sig bodies)
     (fun tvars ΓK ΓR Γ2 adt tyArgs retTy branches _ =>
       WfKeyCtx ΓK = true →
       (∃ (adtId : Nat), Δ[adtId]? = some adt) →
@@ -3857,11 +3590,11 @@ private theorem hasType_ctx_sub {Δ : Adts} {D : Defs} {ST : StoreTy} (hwfΔ : W
       freeFromList tvars ΓK.length ΓR.length tyArgs = true →
       noSurfaceMethList tyArgs = true →
       freeFromList tvars ΓK.length ΓR.length Γ2 = true →
-      ∀ {Γ1 : List Ty}, SepCovList ΓK ΓR Γ1 Γ2 → HasTypeBranches Δ D ST tvars ΓK ΓR Γ1 adt tyArgs retTy branches)
+      ∀ {Γ1 : List Ty}, SepCovList ΓK ΓR Γ1 Γ2 → HasTypeBranches Δ R D ST tvars ΓK ΓR Γ1 adt tyArgs retTy branches)
   refine hrec ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h hwfK hfΓ2 hcov
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h hwfK hfΓ2 hcov
   · intro _ _ _ _ _ _ hg2 _ hf2 _ hc
     obtain ⟨t1, hg1, hsub⟩ := sepCovList_getElem hc hg2
     exact .t_subsumption (.t_bvar hg1) (freeFrom_of_getElem hf2 hg2) hsub
@@ -3980,15 +3713,16 @@ private theorem hasType_ctx_sub {Δ : Adts} {D : Defs} {ST : StoreTy} (hwfΔ : W
   · intro _ _ _ _ _ _ _ _ h1 h2 ih wk hf2 _ hc; exact .t_sub (ih wk hf2 hc) h1 h2
   · intro _ _ _ _ _ _ _ _ _ ih1 ih2 wk hf2 _ hc; exact .t_tryCatch (ih1 wk hf2 hc) (ih2 wk hf2 hc)
   · intro _ _ _ _ _ _ ih wk hf2 _ hc; exact .t_raise (ih wk hf2 hc)
-  · intro tv0 ΓK0 ΓR0 _ _ _ _ u _ _ _ hsepT hfT _ _ hri ih1 ih2 wk hf2 _ hc
+  · intro tv0 ΓK0 ΓR0 _ _ _ _ u _ _ _ _ hsepT hfT h3 h4 h5 h6 h7 _ _ ih1 ih2 wk hf2 _ hc
     have hsepU : SepTy ΓK0 ΓR0 u = true := by simp [SepTy] at hsepT; exact hsepT.2
     have hfU : freeFrom tv0 ΓK0.length ΓR0.length u = true := by simp [freeFrom] at hfT; exact hfT.2
-    exact .t_refineCast hsepT hfT (ih1 wk hf2 hc)
-      (ih2 wk (by simp [freeFromList, hfU, hf2]) (.cons (.sep_refl hsepU) hc)) hri
-  · intro _ _ _ _ _ _ _ _ _ _ _ hv h1 h2 _ _ hri ih1 ih2 wk hf2 _ hc
-    exact .t_refineCheck hv h1 h2 (ih1 wk hf2 hc) (ih2 wk hf2 hc) hri
-  · intro _ _ _ _ _ _ _ _ _ hv h1 h2 _ hri ih wk hf2 _ hc
-    exact .t_refine_val hv h1 h2 (ih wk hf2 hc) hri
+    exact .t_unverifiedCast hsepT hfT h3 h4 h5 h6 h7 (ih1 wk hf2 hc)
+      (ih2 wk (by simp [freeFromList, hfU, hf2]) (.cons (.sep_refl hsepU) hc))
+  · intro tv0 ΓK0 ΓR0 _ _ _ _ u _ _ _ _ hsepT hfT h3 h4 h5 h6 h7 _ _ ih1 ih2 wk hf2 _ hc
+    have hsepU : SepTy ΓK0 ΓR0 u = true := by simp [SepTy] at hsepT; exact hsepT.2
+    have hfU : freeFrom tv0 ΓK0.length ΓR0.length u = true := by simp [freeFrom] at hfT; exact hfT.2
+    exact .t_verifiedCast hsepT hfT h3 h4 h5 h6 h7 (ih1 wk hf2 hc)
+      (ih2 wk (by simp [freeFromList, hfU, hf2]) (.cons (.sep_refl hsepU) hc))
   · intro _ _ _ _ _ _ _ _ h1 h2 ih wk hf2 _ hc; exact .t_subsumption (ih wk hf2 hc) h1 h2
   · intros; exact .nil
   · intro _ _ _ _ _ _ _ _ _ _ ih1 ih2 wk hf2 _ hc; exact .cons (ih1 wk hf2 hc) (ih2 wk hf2 hc)
@@ -4030,14 +3764,14 @@ private theorem hasType_ctx_sub {Δ : Adts} {D : Defs} {ST : StoreTy} (hwfΔ : W
       (ih2 wk ⟨adtId, hadt⟩ hlen hsepA hfA hnmA hf2 hc)
 
 mutual
-theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R] :
+theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {e : Expr} {T : Ty},
       WfAdts Δ →
       WfKeyCtx ΓK = true →
       SepTyList ΓK ΓR Γ = true →
       freeFromList tvars ΓK.length ΓR.length Γ = true →
       synthExpr Δ R D tvars ΓK ΓR Γ e = .ok T →
-      HasType Δ D [] tvars ΓK ΓR Γ e T ∧ SepTy ΓK ΓR T = true
+      HasType Δ R D [] tvars ΓK ΓR Γ e T ∧ SepTy ΓK ΓR T = true
   | _, _, _, Γ, .bvar i, _, _, _, hsepΓ, _, h => by
     unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     cases hget : Γ[i]? with
@@ -4079,7 +3813,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       obtain ⟨htB, hsepRI⟩ := synthExpr_sound hwfΔ hwfK (sepTyList_append hsPO hsΓS) hfInner hbody
       have hfRI := hasType_freeFrom htB hfInner
       obtain ⟨hsepRC, hfRC, hsubRC⟩ := closeArrowTy_props hwfK paramTys.length 0 hsepRI hfRI
-      have htBc : HasType Δ D [] _ _ _ _ body (closeArrowTy paramTys.length 0 retTyInner) :=
+      have htBc : HasType Δ R D [] _ _ _ _ body (closeArrowTy paramTys.length 0 retTyInner) :=
         .t_subsumption htB hfRC hsubRC
       have htBu := hasType_ctx_sub hwfΔ htBc hwfK hfInner (sepCovList_append hcovPO hcovΓS)
       exact ⟨.t_lam hsepP hfP htBu, by simp [SepTy, hsepP, hsepRC]⟩
@@ -4100,22 +3834,24 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
         | some resTy =>
           simp only [happ] at h
           obtain ⟨_, hbodies, hret⟩ := bind_ok_inv h
-          cases hret
-          have hwfSig := checkSigWf_to_wfTyList hsigWf
-          have hsepSig := wfTyList_to_sepTyList hwfSig
-          have hfSig := wfTyList_to_freeFrom hwfSig
-          have hwfEntry := checkSigWf_getElem hsigWf hidx
-          have hrel := applyPolyArgs_to_rel happ
-          have hfRes := freeFrom_applyPolyArgsRel (wfTy_to_freeFrom hwfEntry) hrel
-          have hsepRes := sepTy_applyPolyArgs hwfK (wfTy_to_sepTy hwfEntry) happ
-          obtain ⟨hsSigS, hfSigS, hcovSigS⟩ := map_shiftValTy_props hwfK sig.length hsepSig hfSig
-          obtain ⟨hsΓS, hfΓS, hcovΓS⟩ := map_shiftValTy_props hwfK sig.length hsepΓ hfΓ
-          have htB := checkRecBodies_sound hwfΔ hwfK
-            (sepTyList_append hsSigS hsΓS)
-            (freeFromList_append hfSigS hfΓS)
-            (sepCovList_append hcovSigS hcovΓS)
-            hsigWf hbodies
-          exact ⟨.t_recLam hlenSB hidx hsepSig hfSig hsepRes hfRes hrel htB, hsepRes⟩
+          split at hret
+          · cases hret
+            have hwfSig := checkSigWf_to_wfTyList hsigWf
+            have hsepSig := wfTyList_to_sepTyList hwfSig
+            have hfSig := wfTyList_to_freeFrom hwfSig
+            have hwfEntry := checkSigWf_getElem hsigWf hidx
+            have hrel := applyPolyArgs_to_rel happ
+            have hfRes := freeFrom_applyPolyArgsRel (wfTy_to_freeFrom hwfEntry) hrel
+            have hsepRes := sepTy_applyPolyArgs hwfK (wfTy_to_sepTy hwfEntry) happ
+            obtain ⟨hsSigS, hfSigS, hcovSigS⟩ := map_shiftValTy_props hwfK sig.length hsepSig hfSig
+            obtain ⟨hsΓS, hfΓS, hcovΓS⟩ := map_shiftValTy_props hwfK sig.length hsepΓ hfΓ
+            have htB := checkRecBodies_sound hwfΔ hwfK
+              (sepTyList_append hsSigS hsΓS)
+              (freeFromList_append hfSigS hfΓS)
+              (sepCovList_append hcovSigS hcovΓS)
+              hsigWf hbodies
+            exact ⟨.t_recLam hlenSB hidx hsepSig hfSig hsepRes hfRes hrel htB, hsepRes⟩
+          · cases hret
     · cases h
   | _, _, _, Γ, .letrec sig bodies body, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
@@ -4125,32 +3861,36 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       rcases hsb0 with ⟨⟨hlenSB, hsigWf⟩, _⟩
       obtain ⟨_, hbodies, hrest⟩ := bind_ok_inv h
       obtain ⟨bodyTyInner, hbody, hret⟩ := bind_ok_inv hrest
-      cases hret
-      have hwfSig := checkSigWf_to_wfTyList hsigWf
-      have hsepSig := wfTyList_to_sepTyList hwfSig
-      have hfSig := wfTyList_to_freeFrom hwfSig
-      obtain ⟨hsSigS, hfSigS, hcovSigS⟩ := map_shiftValTy_props hwfK sig.length hsepSig hfSig
-      obtain ⟨hsΓS, hfΓS, hcovΓS⟩ := map_shiftValTy_props hwfK sig.length hsepΓ hfΓ
-      have hsepRecS := sepTyList_append hsSigS hsΓS
-      have hfRecS := freeFromList_append hfSigS hfΓS
-      have hcovRec := sepCovList_append hcovSigS hcovΓS
-      have htBs := checkRecBodies_sound hwfΔ hwfK hsepRecS hfRecS hcovRec hsigWf hbodies
-      obtain ⟨htBI, hsepTI⟩ := synthExpr_sound hwfΔ hwfK hsepRecS hfRecS hbody
-      have hfTI := hasType_freeFrom htBI hfRecS
-      obtain ⟨hsepTE, hfTE, hsubTE⟩ := exitValBindersInTy_cov_props hwfK sig.length hsepTI hfTI
-      have htBE := HasType.t_subsumption htBI hfTE hsubTE
-      have htBU := hasType_ctx_sub hwfΔ htBE hwfK hfRecS hcovRec
-      exact ⟨.t_letrec hlenSB hsepSig hfSig htBs htBU, hsepTE⟩
+      split at hret
+      · cases hret
+        have hwfSig := checkSigWf_to_wfTyList hsigWf
+        have hsepSig := wfTyList_to_sepTyList hwfSig
+        have hfSig := wfTyList_to_freeFrom hwfSig
+        obtain ⟨hsSigS, hfSigS, hcovSigS⟩ := map_shiftValTy_props hwfK sig.length hsepSig hfSig
+        obtain ⟨hsΓS, hfΓS, hcovΓS⟩ := map_shiftValTy_props hwfK sig.length hsepΓ hfΓ
+        have hsepRecS := sepTyList_append hsSigS hsΓS
+        have hfRecS := freeFromList_append hfSigS hfΓS
+        have hcovRec := sepCovList_append hcovSigS hcovΓS
+        have htBs := checkRecBodies_sound hwfΔ hwfK hsepRecS hfRecS hcovRec hsigWf hbodies
+        obtain ⟨htBI, hsepTI⟩ := synthExpr_sound hwfΔ hwfK hsepRecS hfRecS hbody
+        have hfTI := hasType_freeFrom htBI hfRecS
+        obtain ⟨hsepTE, hfTE, hsubTE⟩ := exitValBindersInTy_cov_props hwfK sig.length hsepTI hfTI
+        have htBE := HasType.t_subsumption htBI hfTE hsubTE
+        have htBU := hasType_ctx_sub hwfΔ htBE hwfK hfRecS hcovRec
+        exact ⟨.t_letrec hlenSB hsepSig hfSig htBs htBU, hsepTE⟩
+      · cases hret
     · cases h
   | tvars, ΓK, ΓR, Γ, .methVal selfTy fnBody, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     split at h
     · rename_i hwf0
       simp only [Bool.and_eq_true] at hwf0
-      rcases hwf0 with ⟨⟨hwfS, _⟩, hvself⟩
+      rcases hwf0 with ⟨⟨⟨hwfS, _⟩, hvself⟩, _⟩
       obtain ⟨fnTyInner, hbody, hret⟩ := bind_ok_inv h
       split at hret
-      · rename_i hcall
+      · rename_i hcall0
+        simp only [Bool.and_eq_true] at hcall0
+        have hcall := hcall0.1
         cases hret
         have hsepS := wfTy_to_sepTy hwfS
         have hfS := wfTy_to_freeFrom hwfS
@@ -4192,10 +3932,13 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       generalize unfoldRefineHead fnTy0 = fnTy at htE hsepFn hrest
       cases fnTy with
       | forall_ bodyTy =>
-        cases hrest
-        have hsepA := wfTy_to_sepTy hwfA
-        exact ⟨.t_tyApp htE hsepA (wfTy_to_freeFrom hwfA) hnmA,
-          sepTy_substTy0 hwfK hsepA hnmA hsepFn⟩
+        dsimp only at hrest
+        split at hrest
+        · cases hrest
+          have hsepA := wfTy_to_sepTy hwfA
+          exact ⟨.t_tyApp htE hsepA (wfTy_to_freeFrom hwfA) hnmA,
+            sepTy_substTy0 hwfK hsepA hnmA hsepFn⟩
+        · cases hrest
       | _ => cases hrest
     · cases h
   | tvars, ΓK, ΓR, Γ, .keyLam avoid body, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
@@ -4259,10 +4002,12 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
         simp only at hrest
         split at hrest
         · rename_i hap
-          cases hrest
-          have hsepSch := wfSchema_to_sepSchema hwfSch
-          exact ⟨.t_rowApp htE hsepSch (wfSchema_to_freeFromSchema hwfSch) hord hap,
-            sepTy_substAll (allSubstValid_substRow0 hwfK hsepSch hap) hsepFn⟩
+          split at hrest
+          · cases hrest
+            have hsepSch := wfSchema_to_sepSchema hwfSch
+            exact ⟨.t_rowApp htE hsepSch (wfSchema_to_freeFromSchema hwfSch) hord hap,
+              sepTy_substAll (allSubstValid_substRow0 hwfK hsepSch hap) hsepFn⟩
+          · cases hrest
         · cases hrest
       | _ => cases hrest
     · cases h
@@ -4376,11 +4121,13 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
           cases happ : applyInstFieldTys Δ tvars ΓK ΓR insts fts with
           | none => simp [happ] at hrest
           | some outFts =>
-            simp [happ] at hrest
-            cases hrest
-            have hrel := applyInstFieldTys_to_rel happ
-            exact ⟨.t_instFields hcond.1 hdist hcond.2 hrel htE,
-              sepTyFields_applyInstFieldTysRel hwfK hsepE hrel⟩
+            simp only [happ] at hrest
+            split at hrest
+            · cases hrest
+              have hrel := applyInstFieldTys_to_rel happ
+              exact ⟨.t_instFields hcond.1 hdist hcond.2 hrel htE,
+                sepTyFields_applyInstFieldTysRel hwfK hsepE hrel⟩
+            · cases hrest
         · cases hrest
       | _ => cases hrest
     · cases h
@@ -4531,7 +4278,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
           (if strictSubCheck subCheckFuel colTy .str then
             match s.tail with | .slush u => Except.ok (schemaSlushRetTy s u) | _ => Except.error "row-get dynamic lookup requires slush row"
            else Except.error "row-get column must be string") = Except.ok T →
-          HasType Δ D [] tvars ΓK ΓR Γ (.rowGet row col) T ∧ SepTy ΓK ΓR T = true := by
+          HasType Δ R D [] tvars ΓK ΓR Γ (.rowGet row col) T ∧ SepTy ΓK ΓR T = true := by
         intro hsrest
         split at hsrest
         · rename_i hsc
@@ -4563,7 +4310,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
               if strictSubCheck subCheckFuel colTy .str then
                 match s.tail with | .slush u => Except.ok (schemaSlushRetTy s u) | _ => Except.error "row-get dynamic lookup requires slush row"
               else Except.error "row-get column must be string") = Except.ok T →
-          HasType Δ D [] tvars ΓK ΓR Γ (.rowGet row col) T ∧ SepTy ΓK ΓR T = true := by
+          HasType Δ R D [] tvars ΓK ΓR Γ (.rowGet row col) T ∧ SepTy ΓK ΓR T = true := by
         intro hr
         cases hapt : slushApartTy ΓK ΓR colTy s with
         | none => simp only [hapt] at hr; exact hslush_case hr
@@ -4785,7 +4532,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
             (if strictSubCheck subCheckFuel colTy .str then
               match s.tail with | .slush u => Except.ok (schemaSlushRetTy s u) | _ => Except.error "table-cell dynamic lookup requires slush table"
              else Except.error "table-cell column must be string") = Except.ok T →
-            HasType Δ D [] tvars ΓK ΓR Γ (.tableCell tbl rowIdx col) T ∧ SepTy ΓK ΓR T = true := by
+            HasType Δ R D [] tvars ΓK ΓR Γ (.tableCell tbl rowIdx col) T ∧ SepTy ΓK ΓR T = true := by
           intro hsrest
           split at hsrest
           · rename_i hscC
@@ -4812,7 +4559,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
                 if strictSubCheck subCheckFuel colTy .str then
                   match s.tail with | .slush u => Except.ok (schemaSlushRetTy s u) | _ => Except.error "table-cell dynamic lookup requires slush table"
                 else Except.error "table-cell column must be string") = Except.ok T →
-            HasType Δ D [] tvars ΓK ΓR Γ (.tableCell tbl rowIdx col) T ∧ SepTy ΓK ΓR T = true := by
+            HasType Δ R D [] tvars ΓK ΓR Γ (.tableCell tbl rowIdx col) T ∧ SepTy ΓK ΓR T = true := by
           intro hr
           cases hapt : slushApartTy ΓK ΓR colTy s with
           | none => simp only [hapt] at hr; exact hslush_case hr
@@ -4970,7 +4717,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
         have hf2 : freeFromSchema tvars ΓK.length ΓR.length s2 = true := hasType_freeFrom h2 hfΓ
         have hslush_both :
             let slushTy := joinTyList [schemaTailColsTy s1, schemaAllColsTy s2]
-            HasType Δ D [] tvars ΓK ΓR Γ (.tableHConcat t1 t2) (.table (.mk s1.entries (.slush slushTy) false)) ∧
+            HasType Δ R D [] tvars ΓK ΓR Γ (.tableHConcat t1 t2) (.table (.mk s1.entries (.slush slushTy) false)) ∧
             SepTy ΓK ΓR (.table (.mk s1.entries (.slush slushTy) false)) = true := by
           let slushTy := joinTyList [schemaTailColsTy s1, schemaAllColsTy s2]
           obtain ⟨hs1_c, hnm1_c, hf1_c⟩ := schemaTailColsTy_props hsep1 hf1
@@ -5048,7 +4795,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
             sv0.entries = sv.entries → sv0.tail = sv.tail →
             strictSubCheck subCheckFuel colTy .str = true →
             let slushTy := joinTyList [u, schemaAllColsTy s, schemaAllColsTy sv0]
-            HasType Δ D [] tvars ΓK ΓR Γ (.tableReplaceCol tbl col valsTbl) (.table (.mk [] (.slush slushTy) false)) ∧
+            HasType Δ R D [] tvars ΓK ΓR Γ (.tableReplaceCol tbl col valsTbl) (.table (.mk [] (.slush slushTy) false)) ∧
             SepTy ΓK ΓR (.table (.mk [] (.slush slushTy) false)) = true := by
           intro u sv0 htl he_eq htl_eq hscC
           let slushTy := joinTyList [u, schemaAllColsTy s, schemaAllColsTy sv0]
@@ -5095,7 +4842,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
               | .slush u => Except.ok (.table (.mk [] (.slush (joinTyList [u, schemaAllColsTy s, schemaAllColsTy sv])) false))
               | _ => Except.error "table-replace-col dynamic requires slush table"
              else Except.error "table-replace-col invalid column or vals table") = Except.ok T →
-            HasType Δ D [] tvars ΓK ΓR Γ (.tableReplaceCol tbl col valsTbl) T ∧ SepTy ΓK ΓR T = true := by
+            HasType Δ R D [] tvars ΓK ΓR Γ (.tableReplaceCol tbl col valsTbl) T ∧ SepTy ΓK ΓR T = true := by
           intro hd
           split at hd
           · rename_i hscC
@@ -5152,7 +4899,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
     | table s =>
       have hfTbl : freeFromSchema tvars ΓK.length ΓR.length s = true := hasType_freeFrom htTbl hfΓ
       have hslush_drop : ∀ (u : Ty), s.tail = .slush u → strictSubCheck subCheckFuel colTy .str = true →
-          HasType Δ D [] tvars ΓK ΓR Γ (.tableDrop tbl col) (.table (.mk [] (.slush (schemaSlushRetTy s u)) false)) ∧
+          HasType Δ R D [] tvars ΓK ΓR Γ (.tableDrop tbl col) (.table (.mk [] (.slush (schemaSlushRetTy s u)) false)) ∧
           SepTy ΓK ΓR (.table (.mk [] (.slush (schemaSlushRetTy s u)) false)) = true := by
         intro u htl hscC
         obtain ⟨hu_sep, hu_nm, hu_ff⟩ := schemaAllColsTy_props hsepTbl hfTbl
@@ -5205,7 +4952,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       have hslush_ren : ∀ (u : Ty), s.tail = .slush u →
           strictSubCheck subCheckFuel oldTy .str = true →
           strictSubCheck subCheckFuel newTy .str = true →
-          HasType Δ D [] tvars ΓK ΓR Γ (.tableRename tbl oldCol newCol) (.table (.mk [] (.slush (schemaSlushRetTy s u)) false)) ∧
+          HasType Δ R D [] tvars ΓK ΓR Γ (.tableRename tbl oldCol newCol) (.table (.mk [] (.slush (schemaSlushRetTy s u)) false)) ∧
           SepTy ΓK ΓR (.table (.mk [] (.slush (schemaSlushRetTy s u)) false)) = true := by
         intro u htl hscO hscN
         obtain ⟨hu_sep, hu_nm, hu_ff⟩ := schemaAllColsTy_props hsepTbl hfTbl
@@ -5226,7 +4973,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
             | .slush u => Except.ok (.table (.mk [] (.slush (schemaSlushRetTy s u)) false))
             | _ => Except.error "table-rename dynamic requires slush table"
            else Except.error "table-rename columns must be string") = Except.ok T →
-          HasType Δ D [] tvars ΓK ΓR Γ (.tableRename tbl oldCol newCol) T ∧ SepTy ΓK ΓR T = true := by
+          HasType Δ R D [] tvars ΓK ΓR Γ (.tableRename tbl oldCol newCol) T ∧ SepTy ΓK ΓR T = true := by
         intro hd
         split at hd
         · rename_i hscs
@@ -5271,7 +5018,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       | table s =>
         have hfTbl : freeFromSchema tvars ΓK.length ΓR.length s = true := hasType_freeFrom htTbl hfΓ
         have hslush_sel : ∀ (u : Ty), s.tail = .slush u → allSubStr colTys = true →
-            HasType Δ D [] tvars ΓK ΓR Γ (.tableSelect tbl colsExprs) (.table (.mk [] (.slush (schemaSlushRetTy s u)) false)) ∧
+            HasType Δ R D [] tvars ΓK ΓR Γ (.tableSelect tbl colsExprs) (.table (.mk [] (.slush (schemaSlushRetTy s u)) false)) ∧
             SepTy ΓK ΓR (.table (.mk [] (.slush (schemaSlushRetTy s u)) false)) = true := by
           intro u htl hallS
           obtain ⟨hu_sep, hu_nm, hu_ff⟩ := schemaAllColsTy_props hsepTbl hfTbl
@@ -5495,7 +5242,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
           split at h
           · rename_i hwf0
             simp only [Bool.and_eq_true] at hwf0
-            rcases hwf0 with ⟨⟨hwfA, _⟩, hnmA⟩
+            rcases hwf0 with ⟨⟨⟨hwfA, _⟩, hnmA⟩, _⟩
             obtain ⟨_, hargs, hret⟩ := bind_ok_inv h
             cases hret
             have hsepA := wfTyList_to_sepTyList hwfA
@@ -5538,7 +5285,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
         split at h
         · rename_i hwf0
           simp only [Bool.and_eq_true] at hwf0
-          rcases hwf0 with ⟨⟨⟨⟨hwfA, _⟩, hnmA⟩, hwfR⟩, _⟩
+          rcases hwf0 with ⟨⟨⟨⟨⟨hwfA, _⟩, hnmA⟩, hwfR⟩, _⟩, _⟩
           obtain ⟨sTy, hscrut, hrest⟩ := bind_ok_inv h
           obtain ⟨htScrut0, hsepScrut0⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hscrut
           split at hrest
@@ -5559,7 +5306,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
                 cases ts with
                 | nil => rfl
                 | cons _ _ => simp [SepTyList] at hs; simp [SepTyVars, hs.1, ih hs.2]
-            have htScrut : HasType Δ D [] tvars ΓK ΓR Γ scrut (.data adtId (adt.variances.zip tyArgs)) :=
+            have htScrut : HasType Δ R D [] tvars ΓK ΓR Γ scrut (.data adtId (adt.variances.zip tyArgs)) :=
               hasType_subCheck hwfK hsepScrut0 (hsepZip hsepA) (freeFromVars_zip hfA) htScrut0 hsubS
             have htBrs := checkCasesBranches_sound hwfΔ hwfK hsepΓ hfΓ hadt hlen hsepA hfA hnmA hsepR hfR hbrs
             exact ⟨checkCasesElse_sound hwfΔ hwfK hsepΓ hfΓ hadt hlen hsepA hfA hnmA hsepR hfR htScrut htBrs helse,
@@ -5621,18 +5368,21 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
     generalize unfoldRefineHead fnTy0 = fnTy at htFn hsepFn hrest
     cases fnTy with
     | arrow paramTys retTy =>
-      obtain ⟨_, hargs, hret⟩ := bind_ok_inv hrest
-      cases hret
-      have hfFn := hasType_freeFrom htFn hfΓ
-      simp [SepTy] at hsepFn
-      simp [freeFrom] at hfFn
-      obtain ⟨hsepInstP, hfInstP, hcovInstP⟩ :=
-        substArrowParamsInTyList_contra_props hwfK (args.map extractArgValIdx) hsepFn.1 hfFn.1
-      have htArgsInst := checkArgList_sound hwfΔ hwfK hsepΓ hfΓ hsepInstP hfInstP hargs
-      have htArgs := hasTypeArgs_covSub htArgsInst hcovInstP hfFn.1
-      obtain ⟨hsepRet, hfRet, hsubRet⟩ :=
-        substArrowParamsInTy_cov_props hwfK (args.map extractArgValIdx) hsepFn.2 hfFn.2
-      exact ⟨.t_subsumption (.t_app htFn htArgs) hfRet hsubRet, hsepRet⟩
+      dsimp only at hrest
+      split at hrest
+      · obtain ⟨_, hargs, hret⟩ := bind_ok_inv hrest
+        cases hret
+        have hfFn := hasType_freeFrom htFn hfΓ
+        simp [SepTy] at hsepFn
+        simp [freeFrom] at hfFn
+        obtain ⟨hsepInstP, hfInstP, hcovInstP⟩ :=
+          substArrowParamsInTyList_contra_props hwfK (args.map extractArgValIdx) hsepFn.1 hfFn.1
+        have htArgsInst := checkArgList_sound hwfΔ hwfK hsepΓ hfΓ hsepInstP hfInstP hargs
+        have htArgs := hasTypeArgs_covSub htArgsInst hcovInstP hfFn.1
+        obtain ⟨hsepRet, hfRet, hsubRet⟩ :=
+          substArrowParamsInTy_cov_props hwfK (args.map extractArgValIdx) hsepFn.2 hfFn.2
+        exact ⟨.t_subsumption (.t_app htFn htArgs) hfRet hsubRet, hsepRet⟩
+      · cases hrest
     | _ => cases hrest
   | tvars, ΓK, ΓR, _, .primApp p args, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
@@ -5724,22 +5474,25 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       split at hrest
       · rename_i hsub
         obtain ⟨bodyTyInner, hbody, hret⟩ := bind_ok_inv hrest
-        cases hret
-        have hsepT := wfTy_to_sepTy hwfT
-        have hfT := wfTy_to_freeFrom hwfT
-        obtain ⟨hsTS, hfTS, hsubTS, _⟩ := shiftValTy_props hwfK 1 hsepT hfT
-        obtain ⟨hsΓS, hfΓS, hcovΓS⟩ := map_shiftValTy_props hwfK 1 hsepΓ hfΓ
-        have hfInner : freeFromList tvars ΓK.length ΓR.length (shiftValTy 1 ty :: Γ.map (shiftValTy 1)) = true := by
-          simp [freeFromList, hfTS, hfΓS]
-        obtain ⟨htBI, hsepBI⟩ := synthExpr_sound hwfΔ hwfK
-          (by simp [SepTyList, hsTS, hsΓS])
-          hfInner
-          hbody
-        have hfBI := hasType_freeFrom htBI hfInner
-        obtain ⟨hsepBE, hfBE, hsubBE⟩ := exitValBindersInTy_cov_props hwfK 1 hsepBI hfBI
-        have htBE := HasType.t_subsumption htBI hfBE hsubBE
-        have htBU := hasType_ctx_sub hwfΔ htBE hwfK hfInner (.cons hsubTS hcovΓS)
-        exact ⟨.t_let hsepT hfT (hasType_subCheck hwfK hsepVal hsepT hfT htVal hsub) htBU, hsepBE⟩
+        dsimp only at hret
+        split at hret
+        · cases hret
+          have hsepT := wfTy_to_sepTy hwfT
+          have hfT := wfTy_to_freeFrom hwfT
+          obtain ⟨hsTS, hfTS, hsubTS, _⟩ := shiftValTy_props hwfK 1 hsepT hfT
+          obtain ⟨hsΓS, hfΓS, hcovΓS⟩ := map_shiftValTy_props hwfK 1 hsepΓ hfΓ
+          have hfInner : freeFromList tvars ΓK.length ΓR.length (shiftValTy 1 ty :: Γ.map (shiftValTy 1)) = true := by
+            simp [freeFromList, hfTS, hfΓS]
+          obtain ⟨htBI, hsepBI⟩ := synthExpr_sound hwfΔ hwfK
+            (by simp [SepTyList, hsTS, hsΓS])
+            hfInner
+            hbody
+          have hfBI := hasType_freeFrom htBI hfInner
+          obtain ⟨hsepBE, hfBE, hsubBE⟩ := exitValBindersInTy_cov_props hwfK 1 hsepBI hfBI
+          have htBE := HasType.t_subsumption htBI hfBE hsubBE
+          have htBU := hasType_ctx_sub hwfΔ htBE hwfK hfInner (.cons hsubTS hcovΓS)
+          exact ⟨.t_let hsepT hfT (hasType_subCheck hwfK hsepVal hsepT hfT htVal hsub) htBU, hsepBE⟩
+        · cases hret
       · cases hrest
     · cases h
   | tvars, ΓK, ΓR, _, .if_ cond tBr eBr, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
@@ -5808,43 +5561,58 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
         | cons p2 ps2 =>
           cases ps2 with
           | nil =>
-            simp only at hrest2
+            dsimp only at hrest2
             split at hrest2
-            · rename_i hdom
-              simp only [Bool.and_eq_true] at hdom
-              simp [SepTy, SepTyList] at hsepH
-              obtain ⟨⟨hsepP1, hsepP2⟩, hsepR⟩ := hsepH
-              have hfB : freeFrom tvars ΓK.length ΓR.length bTy = true := hasType_freeFrom htB hfΓ
-              have hfR : freeFrom tvars ΓK.length ΓR.length rTy = true := by
+            · split at hrest2
+              · rename_i hdom
+                simp only [Bool.and_eq_true] at hdom
+                simp [SepTy, SepTyList] at hsepH
+                obtain ⟨⟨hsepP1, hsepP2⟩, hsepR⟩ := hsepH
+                have hfB : freeFrom tvars ΓK.length ΓR.length bTy = true := hasType_freeFrom htB hfΓ
                 have hfH := hasType_freeFrom htH hfΓ
-                simp [freeFrom] at hfH
-                exact hfH.2
-              have hparamSub : SepContraList ΓK ΓR [p1, p2] [.str, .top] :=
-                .cons (strictSubCheck_sepSub hwfK rfl hsepP1 hdom.1)
-                  (.cons (strictSubCheck_sepSub hwfK rfl hsepP2 hdom.2) .nil)
-              split at hrest2
-              · rename_i hsubBR
-                cases hrest2
-                exact ⟨.t_tryCatch
-                  (hasType_subCheck hwfK hsepB hsepR hfR htB hsubBR)
-                  (.t_subsumption htH (by simp [freeFrom, freeFromList, hfR]) (.sep_arrow hparamSub (.sep_refl hsepR))),
-                  hsepR⟩
-              · split at hrest2
-                · rename_i _ hsubRB
-                  cases hrest2
-                  exact ⟨.t_tryCatch
-                    htB
-                    (.t_subsumption htH (by simp [freeFrom, freeFromList, hfB])
-                      (.sep_arrow hparamSub (strictSubCheck_sepSub hwfK hsepR hsepB hsubRB))),
-                    hsepB⟩
-                · cases hrest2
-                  have hfU : freeFrom tvars ΓK.length ΓR.length (.union bTy rTy) = true := by
-                    simp [freeFrom, hfB, hfR]
-                  exact ⟨.t_tryCatch
-                    (.t_subsumption htB hfU (.sep_union_l hsepR (.sep_refl hsepB)))
-                    (.t_subsumption htH (by simp [freeFrom, freeFromList, hfB, hfR])
-                      (.sep_arrow hparamSub (.sep_union_r hsepB (.sep_refl hsepR)))),
-                    by simp [SepTy, hsepB, hsepR]⟩
+                simp [freeFrom, freeFromList] at hfH
+                obtain ⟨⟨hfP1, hfP2⟩, hfR⟩ := hfH
+                obtain ⟨hsepInstP, _, hcovInstP⟩ :=
+                  substArrowParamsInTyList_contra_props (nt := tvars) (nk := ΓK.length) (nr := ΓR.length) (ΓR := ΓR)
+                    hwfK [none, none]
+                    (ts := [p1, p2])
+                    (by simp [SepTyList, hsepP1, hsepP2])
+                    (by simp [freeFromList, hfP1, hfP2])
+                dsimp only [substArrowParamsInTyList] at hsepInstP hcovInstP
+                simp only [SepTyList, Bool.and_true, Bool.and_eq_true] at hsepInstP
+                cases hcovInstP with
+                | cons hsubIP1 hcovRest =>
+                  cases hcovRest with
+                  | cons hsubIP2 _ =>
+                    obtain ⟨hsepOutR, hfOutR, hsubRet⟩ :=
+                      substArrowParamsInTy_cov_props hwfK [none, none] hsepR hfR
+                    have hparamSub : SepContraList ΓK ΓR [p1, p2] [.str, .top] :=
+                      .cons (.sep_trans (strictSubCheck_sepSub hwfK rfl hsepInstP.1 hdom.1) hsubIP1)
+                        (.cons (.sep_trans (strictSubCheck_sepSub hwfK rfl hsepInstP.2 hdom.2) hsubIP2) .nil)
+                    split at hrest2
+                    · rename_i hsubBR
+                      cases hrest2
+                      exact ⟨.t_tryCatch
+                        (hasType_subCheck hwfK hsepB hsepOutR hfOutR htB hsubBR)
+                        (.t_subsumption htH (by simp [freeFrom, freeFromList, hfOutR]) (.sep_arrow hparamSub hsubRet)),
+                        hsepOutR⟩
+                    · split at hrest2
+                      · rename_i _ hsubRB
+                        cases hrest2
+                        exact ⟨.t_tryCatch
+                          htB
+                          (.t_subsumption htH (by simp [freeFrom, freeFromList, hfB])
+                            (.sep_arrow hparamSub (.sep_trans hsubRet (strictSubCheck_sepSub hwfK hsepOutR hsepB hsubRB)))),
+                          hsepB⟩
+                      · cases hrest2
+                        have hfU : freeFrom tvars ΓK.length ΓR.length (.union bTy (substArrowParamsInTy [none, none] 0 .cov rTy)) = true := by
+                          simp [freeFrom, hfB, hfOutR]
+                        exact ⟨.t_tryCatch
+                          (.t_subsumption htB hfU (.sep_union_l hsepOutR (.sep_refl hsepB)))
+                          (.t_subsumption htH (by simp [freeFrom, freeFromList, hfB, hfOutR])
+                            (.sep_arrow hparamSub (.sep_union_r hsepB hsubRet))),
+                          by simp [SepTy, hsepB, hsepOutR]⟩
+              · cases hrest2
             · cases hrest2
           | cons _ _ => cases hrest2
         | nil => cases hrest2
@@ -5861,7 +5629,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
       obtain ⟨htE, hsepE⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
       exact ⟨.t_raise (hasType_to_top hsepE hnmE htE), rfl⟩
     · cases hret
-  | tvars, ΓK, ΓR, Γ, .refineCast ty lbl val cond, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+  | tvars, ΓK, ΓR, Γ, .unverifiedCast ty lbl val cond, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     cases ty with
     | refine rId args valArgs unfolded =>
@@ -5878,10 +5646,10 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
           · rename_i hchkCond
             have hwfRef0 := hwfRefT
             simp only [WfRefineTy, hrd, Bool.and_eq_true, beq_iff_eq] at hwfRef0
-            have hargsLen : args.length = rd.variances.length := by
-              have hl := congrArg List.length hwfRef0.1.1.1.1.1
-              simpa using hl
+            have hargsFst : args.map Prod.fst = rd.variances := hwfRef0.1.1.1.1.1
             have hvalArgsLen : valArgs.length = rd.valParamTys.length := hwfRef0.1.1.1.1.2
+            have hunfEq : unfolded = substRefineDeclValParams valArgs (substTyList (args.map Prod.snd) rd.baseTy) :=
+              tyEq_sound hwfRef0.1.1.2
             obtain ⟨valTy, hval, hrest⟩ := bind_ok_inv h
             obtain ⟨htVal, hsepVal⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hval
             split at hrest
@@ -5904,25 +5672,74 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R
                 cases hrest2
                 have htCondB := hasType_subCheck hwfK hsepCond rfl rfl htCond0 hsubC
                 have htCondU := hasType_ctx_sub hwfΔ htCondB hwfK hfCondCtx (.cons hsubUS hcovΓS)
-                exact ⟨.t_refineCast hsepT hfT
+                exact ⟨.t_unverifiedCast hsepT hfT hrd hargsFst hvalArgsLen hunfEq hchkCond
                   (hasType_subCheck hwfK hsepVal hsepU hfU htVal hsubV)
-                  htCondU
-                  (CheckerRefineInv.cast_ok hrd hargsLen hvalArgsLen hchkCond), hsepT⟩
+                  htCondU, hsepT⟩
               · cases hrest2
             · cases hrest
           · cases h
       · cases h
     | _ => cases h
-  | _, _, _, _, .refineCheck _ _ _ _, _, _, _, _, _, h => by simp [synthExpr, synthExprTR, applyLetExitExcept] at h
+  | tvars, ΓK, ΓR, Γ, .verifiedCast ty lbl val cond, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+    unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
+    cases ty with
+    | refine rId args valArgs unfolded =>
+      simp only at h
+      split at h
+      · rename_i hwfT0
+        simp only [Bool.and_eq_true] at hwfT0
+        rcases hwfT0 with ⟨hwfT, hwfRefT⟩
+        cases hrd : R[rId]? with
+        | none => simp [hrd] at h
+        | some rd =>
+          simp only [hrd] at h
+          split at h
+          · rename_i hchkCond
+            have hwfRef0 := hwfRefT
+            simp only [WfRefineTy, hrd, Bool.and_eq_true, beq_iff_eq] at hwfRef0
+            have hargsFst : args.map Prod.fst = rd.variances := hwfRef0.1.1.1.1.1
+            have hvalArgsLen : valArgs.length = rd.valParamTys.length := hwfRef0.1.1.1.1.2
+            have hunfEq : unfolded = substRefineDeclValParams valArgs (substTyList (args.map Prod.snd) rd.baseTy) :=
+              tyEq_sound hwfRef0.1.1.2
+            obtain ⟨valTy, hval, hrest⟩ := bind_ok_inv h
+            obtain ⟨htVal, hsepVal⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ hval
+            split at hrest
+            · rename_i hsubV
+              have hsepT := wfTy_to_sepTy hwfT
+              have hfT := wfTy_to_freeFrom hwfT
+              have hsepU : SepTy ΓK ΓR unfolded = true := by simp [SepTy] at hsepT; exact hsepT.2
+              have hfU : freeFrom tvars ΓK.length ΓR.length unfolded = true := by simp [freeFrom] at hfT; exact hfT.2
+              obtain ⟨hsUS, hfUS, hsubUS, _⟩ := shiftValTy_props hwfK 1 hsepU hfU
+              obtain ⟨hsΓS, hfΓS, hcovΓS⟩ := map_shiftValTy_props hwfK 1 hsepΓ hfΓ
+              obtain ⟨condTy, hcond, hrest2⟩ := bind_ok_inv hrest
+              have hfCondCtx : freeFromList tvars ΓK.length ΓR.length (shiftValTy 1 unfolded :: Γ.map (shiftValTy 1)) = true := by
+                simp [freeFromList, hfUS, hfΓS]
+              obtain ⟨htCond0, hsepCond⟩ := synthExpr_sound hwfΔ hwfK
+                (by simp [SepTyList, hsUS, hsΓS])
+                hfCondCtx
+                hcond
+              split at hrest2
+              · rename_i hsubC
+                cases hrest2
+                have htCondB := hasType_subCheck hwfK hsepCond rfl rfl htCond0 hsubC
+                have htCondU := hasType_ctx_sub hwfΔ htCondB hwfK hfCondCtx (.cons hsubUS hcovΓS)
+                exact ⟨.t_verifiedCast hsepT hfT hrd hargsFst hvalArgsLen hunfEq hchkCond
+                  (hasType_subCheck hwfK hsepVal hsepU hfU htVal hsubV)
+                  htCondU, hsepT⟩
+              · cases hrest2
+            · cases hrest
+          · cases h
+      · cases h
+    | _ => cases h
 
-theorem synthTupleList_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R] :
+theorem synthTupleList_sound {Δ : Adts} {R : Refines} {D : Defs} :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {es : List Expr} {ts : List Ty},
       WfAdts Δ →
       WfKeyCtx ΓK = true →
       SepTyList ΓK ΓR Γ = true →
       freeFromList tvars ΓK.length ΓR.length Γ = true →
       synthTupleList Δ R D tvars ΓK ΓR Γ es = .ok ts →
-      HasTypeArgs Δ D [] tvars ΓK ΓR Γ es ts ∧ SepTyList ΓK ΓR ts = true
+      HasTypeArgs Δ R D [] tvars ΓK ΓR Γ es ts ∧ SepTyList ΓK ΓR ts = true
   | _, _, _, _, [], _, _, _, _, _, h => by unfold synthTupleList at h; cases h; exact ⟨.nil, rfl⟩
   | _, _, _, _, _ :: _, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthTupleList at h
@@ -5933,7 +5750,7 @@ theorem synthTupleList_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefine
     obtain ⟨htEs, hsepTs⟩ := synthTupleList_sound hwfΔ hwfK hsepΓ hfΓ hes
     exact ⟨.cons htE htEs, by simp [SepTyList, hsepT, hsepTs]⟩
 
-theorem synthFieldList_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R] :
+theorem synthFieldList_sound {Δ : Adts} {R : Refines} {D : Defs} :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
       {fs : List (PString × Expr)} {fts : List (PString × Ty)},
       WfAdts Δ →
@@ -5941,7 +5758,7 @@ theorem synthFieldList_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefine
       SepTyList ΓK ΓR Γ = true →
       freeFromList tvars ΓK.length ΓR.length Γ = true →
       synthFieldList Δ R D tvars ΓK ΓR Γ fs = .ok fts →
-      HasTypeFields Δ D [] tvars ΓK ΓR Γ fs fts ∧ SepTyFields ΓK ΓR fts = true
+      HasTypeFields Δ R D [] tvars ΓK ΓR Γ fs fts ∧ SepTyFields ΓK ΓR fts = true
   | _, _, _, _, [], _, _, _, _, _, h => by unfold synthFieldList at h; cases h; exact ⟨.nil, rfl⟩
   | _, _, _, _, (_, _) :: _, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthFieldList at h
@@ -5952,7 +5769,7 @@ theorem synthFieldList_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefine
     obtain ⟨htFs, hsepFts⟩ := synthFieldList_sound hwfΔ hwfK hsepΓ hfΓ hfs
     exact ⟨.cons htE htFs, by simp [SepTyFields, hsepT, hsepFts]⟩
 
-theorem checkArgList_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R] :
+theorem checkArgList_sound {Δ : Adts} {R : Refines} {D : Defs} :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {es : List Expr} {ts : List Ty},
       WfAdts Δ →
       WfKeyCtx ΓK = true →
@@ -5961,7 +5778,7 @@ theorem checkArgList_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineIn
       SepTyList ΓK ΓR ts = true →
       freeFromList tvars ΓK.length ΓR.length ts = true →
       checkArgList Δ R D tvars ΓK ΓR Γ es ts = .ok () →
-      HasTypeArgs Δ D [] tvars ΓK ΓR Γ es ts
+      HasTypeArgs Δ R D [] tvars ΓK ΓR Γ es ts
   | _, _, _, _, [], [], _, _, _, _, _, _, _ => .nil
   | _, _, _, _, [], _ :: _, _, _, _, _, _, _, h => by simp [checkArgList] at h
   | _, _, _, _, _ :: _, [], _, _, _, _, _, _, h => by simp [checkArgList] at h
@@ -5977,7 +5794,7 @@ theorem checkArgList_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineIn
         (checkArgList_sound hwfΔ hwfK hsepΓ hfΓ hsepTs.2 hfTs.2 hrest)
     · cases hrest
 
-theorem checkTableRows_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R] :
+theorem checkTableRows_sound {Δ : Adts} {R : Refines} {D : Defs} :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {rows : List (List Expr)} {colTys : List Ty},
       WfAdts Δ →
       WfKeyCtx ΓK = true →
@@ -5986,7 +5803,7 @@ theorem checkTableRows_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefine
       SepTyList ΓK ΓR colTys = true →
       freeFromList tvars ΓK.length ΓR.length colTys = true →
       checkTableRows Δ R D tvars ΓK ΓR Γ rows colTys = .ok () →
-      HasTypeRows Δ D [] tvars ΓK ΓR Γ rows colTys
+      HasTypeRows Δ R D [] tvars ΓK ΓR Γ rows colTys
   | _, _, _, _, [], _, _, _, _, _, _, _, _ => .nil
   | _, _, _, _, _ :: _, _, hwfΔ, hwfK, hsepΓ, hfΓ, hsepC, hfC, h => by
     unfold checkTableRows at h
@@ -5994,7 +5811,7 @@ theorem checkTableRows_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefine
     exact .cons (checkArgList_sound hwfΔ hwfK hsepΓ hfΓ hsepC hfC hr)
       (checkTableRows_sound hwfΔ hwfK hsepΓ hfΓ hsepC hfC hrs)
 
-theorem checkRecBodies_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R] :
+theorem checkRecBodies_sound {Δ : Adts} {R : Refines} {D : Defs} :
     ∀ {k tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ_rec0 Γ_rec : List Ty} {ss : List RecSig} {bs : List Expr},
       WfAdts Δ →
       WfKeyCtx ΓK = true →
@@ -6003,7 +5820,7 @@ theorem checkRecBodies_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefine
       SepCovList ΓK ΓR Γ_rec0 Γ_rec →
       checkSigWf Δ tvars ΓK ΓR ss = true →
       checkRecBodies Δ R D k tvars ΓK ΓR Γ_rec ss bs = .ok () →
-      HasTypeBodies Δ D [] tvars ΓK ΓR Γ_rec0 ss bs
+      HasTypeBodies Δ R D [] tvars ΓK ΓR Γ_rec0 ss bs
   | _, _, _, _, _, _, [], [], _, _, _, _, _, _, _ => .nil
   | _, _, _, _, _, _, _ :: _, [], _, _, _, _, _, _, h => by simp [checkRecBodies] at h
   | _, _, _, _, _, _, [], _ :: _, _, _, _, _, _, _, h => by simp [checkRecBodies] at h
@@ -6050,7 +5867,7 @@ theorem checkRecBodies_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefine
           (checkRecBodies_sound hwfΔ hwfK hsepΓ hfΓ hcovRec hsig.2 hrest)
       · cases hrest
 
-theorem checkCasesBranches_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R] :
+theorem checkCasesBranches_sound {Δ : Adts} {R : Refines} {D : Defs} :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
       {adtId : Nat} {adt : AdtDecl} {tyArgs : List Ty} {retTy : Ty} {branches : List (Nat × Expr)},
       WfAdts Δ →
@@ -6065,7 +5882,7 @@ theorem checkCasesBranches_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRe
       SepTy ΓK ΓR retTy = true →
       freeFrom tvars ΓK.length ΓR.length retTy = true →
       checkCasesBranches Δ R D tvars ΓK ΓR Γ adt tyArgs retTy branches = .ok () →
-      HasTypeBranches Δ D [] tvars ΓK ΓR Γ adt tyArgs retTy branches
+      HasTypeBranches Δ R D [] tvars ΓK ΓR Γ adt tyArgs retTy branches
   | _, _, _, _, _, _, _, _, [], _, _, _, _, _, _, _, _, _, _, _, _ => .nil
   | _, _, _, Γ, _, adt, tyArgs, retTy, (vIdx, _) :: _, hwfΔ, hwfK, hsepΓ, hfΓ, hadt, hlen, hsepA, hfA, hnmA, hsepR, hfR, h => by
     unfold checkCasesBranches at h
@@ -6105,7 +5922,7 @@ theorem checkCasesBranches_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRe
           (checkCasesBranches_sound hwfΔ hwfK hsepΓ hfΓ hadt hlen hsepA hfA hnmA hsepR hfR hrest)
       · cases hrest
 
-theorem checkCasesElse_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R] :
+theorem checkCasesElse_sound {Δ : Adts} {R : Refines} {D : Defs} :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
       {adtId : Nat} {adt : AdtDecl} {tyArgs : List Ty} {retTy : Ty}
       {scrut : Expr} {branches : List (Nat × Expr)} {elseBr : Option Expr},
@@ -6120,10 +5937,10 @@ theorem checkCasesElse_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefine
       noSurfaceMethList tyArgs = true →
       SepTy ΓK ΓR retTy = true →
       freeFrom tvars ΓK.length ΓR.length retTy = true →
-      HasType Δ D [] tvars ΓK ΓR Γ scrut (.data adtId (adt.variances.zip tyArgs)) →
-      HasTypeBranches Δ D [] tvars ΓK ΓR Γ adt tyArgs retTy branches →
+      HasType Δ R D [] tvars ΓK ΓR Γ scrut (.data adtId (adt.variances.zip tyArgs)) →
+      HasTypeBranches Δ R D [] tvars ΓK ΓR Γ adt tyArgs retTy branches →
       checkCasesElse Δ R D tvars ΓK ΓR Γ adt.variants.length branches retTy elseBr = .ok () →
-      HasType Δ D [] tvars ΓK ΓR Γ (.cases_ adtId tyArgs retTy scrut branches elseBr) retTy
+      HasType Δ R D [] tvars ΓK ΓR Γ (.cases_ adtId tyArgs retTy scrut branches elseBr) retTy
   | _, _, _, _, _, _, _, _, _, _, none, _, _, _, _, hadt, hlen, hsepA, hfA, hnmA, hsepR, hfR, hscrut, hbrs, h => by
     unfold checkCasesElse at h
     split at h
@@ -6141,20 +5958,21 @@ theorem checkCasesElse_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefine
     · cases hrest
 end
 
-theorem checkDefList_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineInv R] (hwfΔ : WfAdts Δ) :
-    ∀ {ds : List DefEntry}, checkDefList Δ R D ds = .ok () →
+theorem checkDefListWith_sound {allowVerified : Bool} {Δ : Adts} {R : Refines} {D : Defs} (hwfΔ : WfAdts Δ) :
+    ∀ {ds : List DefEntry}, checkDefListWith allowVerified Δ R D ds = .ok () →
       ∀ d ∈ ds,
         isVal d.body = true ∧
+        checkInputAllocsWith allowVerified Δ d.body = true ∧
         freeFrom 0 0 0 d.ty = true ∧
         WfTy Δ 0 [] [] d.ty = true ∧
-        HasType Δ D [] 0 [] [] [] d.body d.ty
+        HasType Δ R D [] 0 [] [] [] d.body d.ty
   | [], _, _, hd => by cases hd
   | _ :: _, h, d, hd => by
-    unfold checkDefList at h
+    unfold checkDefListWith at h
     split at h
     · rename_i hcond0
       simp only [Bool.and_eq_true] at hcond0
-      rcases hcond0 with ⟨⟨⟨⟨hval, _⟩, hfree⟩, hwfT⟩, _⟩
+      rcases hcond0 with ⟨⟨⟨⟨hval, halloc⟩, hfree⟩, hwfT⟩, _⟩
       obtain ⟨bTy, hb, hrest⟩ := bind_ok_inv h
       split at hrest
       · rename_i hsub
@@ -6162,23 +5980,30 @@ theorem checkDefList_sound {Δ : Adts} {R : Refines} {D : Defs} [CheckerRefineIn
         | inl heq =>
           subst heq
           obtain ⟨htB, hsepB⟩ := synthExpr_sound hwfΔ rfl rfl rfl hb
-          exact ⟨hval, hfree, hwfT,
+          exact ⟨hval, halloc, hfree, hwfT,
             hasType_subCheck rfl hsepB (wfTy_to_sepTy hwfT) hfree htB hsub⟩
         | inr hmem =>
-          exact checkDefList_sound hwfΔ hrest d hmem
+          exact checkDefListWith_sound hwfΔ hrest d hmem
       · cases hrest
     · cases h
 
-end
+theorem checkDefList_sound {Δ : Adts} {R : Refines} {D : Defs} (hwfΔ : WfAdts Δ)
+    {ds : List DefEntry} (h : checkDefList Δ R D ds = .ok ()) :
+    ∀ d ∈ ds,
+      isVal d.body = true ∧
+      checkInputAllocs Δ d.body = true ∧
+      freeFrom 0 0 0 d.ty = true ∧
+      WfTy Δ 0 [] [] d.ty = true ∧
+      HasType Δ R D [] 0 [] [] [] d.body d.ty :=
+  checkDefListWith_sound hwfΔ h
 
-theorem checkProgram_sound {p : Program} (h : checkProgram p = .ok ()) : WfProgram p := by
-  let _ : RefineTypeInv := trivialRefineInv
-  have _ : CheckerRefineInv p.refines := trivialCheckerRefineInv p.refines
-  unfold checkProgram at h
+theorem checkProgramWith_sound {allowVerified : Bool} {p : Program}
+    (h : checkProgramWith allowVerified p = .ok ()) : WfProgramWith allowVerified p := by
+  unfold checkProgramWith at h
   split at h
   · rename_i hp0
     simp only [Bool.and_eq_true] at hp0
-    rcases hp0 with ⟨⟨⟨⟨⟨⟨⟨hwfAdts, hwfRefFull⟩, hhooks⟩, hrefDefs⟩, _⟩, hfreeM⟩, hwfM⟩, _⟩
+    rcases hp0 with ⟨⟨⟨⟨⟨⟨⟨hwfAdts, hwfRefFull⟩, hhooks⟩, hrefDefs⟩, hallocM⟩, hfreeM⟩, hwfM⟩, _⟩
     simp only [checkWfRefinesFull, Bool.and_eq_true] at hwfRefFull
     obtain ⟨_, hdefs, hrest⟩ := bind_ok_inv h
     obtain ⟨mainActual, hmain, hsubB⟩ := bind_ok_inv hrest
@@ -6186,10 +6011,16 @@ theorem checkProgram_sound {p : Program} (h : checkProgram p = .ok ()) : WfProgr
     · rename_i hsub
       obtain ⟨htM, hsepM⟩ := synthExpr_sound hwfAdts rfl rfl rfl hmain
       exact ⟨hwfAdts, hwfRefFull.1, checkHooksInDefs_sound hhooks, checkRefinesInDefs_sound hrefDefs,
-        checkDefList_sound hwfAdts hdefs, hfreeM, hwfM,
+        checkDefListWith_sound hwfAdts hdefs, hallocM, hfreeM, hwfM,
         hasType_subCheck rfl hsepM (wfTy_to_sepTy hwfM) hfreeM htM hsub⟩
     · cases hsubB
   · cases h
+
+theorem checkProgram_sound {p : Program} (h : checkProgram p = .ok ()) : WfProgram p :=
+  checkProgramWith_sound h
+
+theorem checkUpgradedProgram_sound {p : Program} (h : checkUpgradedProgram p = .ok ()) : WfUpgradedProgram p :=
+  checkProgramWith_sound h
 
 theorem synthCheck_sound {p : Program} (h : checkProgram p = .ok ()) : WfProgram p :=
   checkProgram_sound h

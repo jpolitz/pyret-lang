@@ -333,7 +333,8 @@ export type Expr =
   | { readonly tag: 'sub'; readonly expr: Expr; readonly ty: Ty; readonly loc?: Loc }
   | { readonly tag: 'try-catch'; readonly body: Expr; readonly handler: Expr; readonly loc?: Loc }
   | { readonly tag: 'raise'; readonly expr: Expr; readonly loc?: Loc }
-  | { readonly tag: 'refine-cast'; readonly ty: Ty; readonly label: string; readonly val: Expr; readonly cond: Expr; readonly loc?: Loc };
+  | { readonly tag: 'unverified-cast'; readonly ty: Ty; readonly label: string; readonly val: Expr; readonly cond: Expr; readonly loc?: Loc }
+  | { readonly tag: 'verified-cast'; readonly ty: Ty; readonly label: string; readonly val: Expr; readonly cond: Expr; readonly loc?: Loc };
 
 export interface DefEntry {
   readonly name?: string;

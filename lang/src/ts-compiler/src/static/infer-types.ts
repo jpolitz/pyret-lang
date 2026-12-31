@@ -1,6 +1,6 @@
 import * as A from '../ast';
 import { Loc, dummyLoc } from '../srcloc';
-import { StaticCompileError } from './errors';
+import { StaticCompileError, StaticTypeError } from './errors';
 import { InferContext } from './infer-context';
 import { zonkColKey } from './infer-unify';
 import {
@@ -855,13 +855,14 @@ export function stripEscapingLocalValIndices(
   maxAllowedLevel: number,
   disallowedSymIds?: ReadonlySet<number>,
   polarity: RefinementEscapePolarity = 'cov',
-  seenMu?: Map<number, IMuObjNode>
+  seenMu?: Map<number, IMuObjNode>,
+  loc?: Loc
 ): ITy {
   const d = deref(t0);
   switch (d.tag) {
     case 'refine': {
-      const escapes = d.valArgs.some(
-        (va) =>
+      const escapingVa = d.valArgs.find(
+        (va): va is Extract<IValIndex, { kind: 'local' }> =>
           va.kind === 'local' &&
           (va.level > maxAllowedLevel || (disallowedSymIds !== undefined && disallowedSymIds.has(va.symId)))
       );
@@ -870,10 +871,19 @@ export function stripEscapingLocalValIndices(
         maxAllowedLevel,
         disallowedSymIds,
         polarity,
-        seenMu
+        seenMu,
+        loc
       );
-      if (escapes && polarity === 'cov') {
-        return nextUnfolded;
+      if (escapingVa !== undefined) {
+        if (polarity === 'cov') {
+          return nextUnfolded;
+        }
+        if (polarity === 'inv') {
+          throw new StaticTypeError(
+            `Dependent refinement value parameter '${escapingVa.label}' cannot escape its scope inside an invariant type`,
+            loc ?? dummyLoc
+          );
+        }
       }
       return ityRefine(
         d.refineId,
@@ -884,7 +894,8 @@ export function stripEscapingLocalValIndices(
             maxAllowedLevel,
             disallowedSymIds,
             combineEscapePolarity(polarity, a.variance),
-            seenMu
+            seenMu,
+            loc
           ),
         })),
         d.valArgs,
@@ -894,15 +905,15 @@ export function stripEscapingLocalValIndices(
     case 'arrow': {
       const domPol = flipEscapePolarity(polarity);
       return ityArrow(
-        d.params.map((p) => stripEscapingLocalValIndices(p, maxAllowedLevel, disallowedSymIds, domPol, seenMu)),
-        stripEscapingLocalValIndices(d.ret, maxAllowedLevel, disallowedSymIds, polarity, seenMu)
+        d.params.map((p) => stripEscapingLocalValIndices(p, maxAllowedLevel, disallowedSymIds, domPol, seenMu, loc)),
+        stripEscapingLocalValIndices(d.ret, maxAllowedLevel, disallowedSymIds, polarity, seenMu, loc)
       );
     }
     case 'meth': {
       const selfPol = flipEscapePolarity(polarity);
       return ityMeth(
-        stripEscapingLocalValIndices(d.selfTy, maxAllowedLevel, disallowedSymIds, selfPol, seenMu),
-        stripEscapingLocalValIndices(d.fnTy, maxAllowedLevel, disallowedSymIds, polarity, seenMu)
+        stripEscapingLocalValIndices(d.selfTy, maxAllowedLevel, disallowedSymIds, selfPol, seenMu, loc),
+        stripEscapingLocalValIndices(d.fnTy, maxAllowedLevel, disallowedSymIds, polarity, seenMu, loc)
       );
     }
     case 'forall_skolem':
@@ -911,9 +922,9 @@ export function stripEscapingLocalValIndices(
     case 'forall_key_db':
     case 'forall_row_skolem':
     case 'forall_row_db':
-      return { ...d, body: stripEscapingLocalValIndices(d.body, maxAllowedLevel, disallowedSymIds, polarity, seenMu) };
+      return { ...d, body: stripEscapingLocalValIndices(d.body, maxAllowedLevel, disallowedSymIds, polarity, seenMu, loc) };
     case 'mu_db':
-      return { ...d, body: stripEscapingLocalValIndices(d.body, maxAllowedLevel, disallowedSymIds, 'inv', seenMu) };
+      return { ...d, body: stripEscapingLocalValIndices(d.body, maxAllowedLevel, disallowedSymIds, 'inv', seenMu, loc) };
     case 'imu_obj': {
       const muMap = seenMu ?? new Map<number, IMuObjNode>();
       const existing = muMap.get(d.paramId);
@@ -922,40 +933,41 @@ export function stripEscapingLocalValIndices(
       muMap.set(d.paramId, cloned);
       cloned.fields = d.fields.map((f) => ({
         name: f.name,
-        ty: stripEscapingLocalValIndices(f.ty, maxAllowedLevel, disallowedSymIds, 'inv', muMap),
+        ty: stripEscapingLocalValIndices(f.ty, maxAllowedLevel, disallowedSymIds, 'inv', muMap, loc),
       }));
       return cloned;
     }
     case 'tuple':
       return ityTuple(
-        d.elems.map((e) => stripEscapingLocalValIndices(e, maxAllowedLevel, disallowedSymIds, polarity, seenMu))
+        d.elems.map((e) => stripEscapingLocalValIndices(e, maxAllowedLevel, disallowedSymIds, polarity, seenMu, loc))
       );
     case 'record':
       return ityRecord(
         d.fields.map((f) => ({
           name: f.name,
-          ty: stripEscapingLocalValIndices(f.ty, maxAllowedLevel, disallowedSymIds, 'inv', seenMu),
+          ty: stripEscapingLocalValIndices(f.ty, maxAllowedLevel, disallowedSymIds, polarity, seenMu, loc),
         }))
       );
     case 'open_rec':
     case 'table':
     case 'row': {
       const s = normalizeISchema(d.schema);
+      const schPol: RefinementEscapePolarity = d.tag === 'open_rec' ? 'inv' : polarity;
       const entries = s.entries.map((e) => ({
         key: e.key,
-        ty: stripEscapingLocalValIndices(e.ty, maxAllowedLevel, disallowedSymIds, 'inv', seenMu),
+        ty: stripEscapingLocalValIndices(e.ty, maxAllowedLevel, disallowedSymIds, schPol, seenMu, loc),
       }));
       const tail: IRowTail =
         s.tail.tag === 'slush'
-          ? { tag: 'slush', ty: stripEscapingLocalValIndices(s.tail.ty, maxAllowedLevel, disallowedSymIds, 'inv', seenMu) }
+          ? { tag: 'slush', ty: stripEscapingLocalValIndices(s.tail.ty, maxAllowedLevel, disallowedSymIds, schPol, seenMu, loc) }
           : s.tail;
       const ns: ISchema = { entries, tail, ordered: s.ordered };
       return d.tag === 'open_rec' ? ityOpenRec(ns) : d.tag === 'table' ? ityTable(ns) : ityRow(ns);
     }
     case 'ref':
-      return ityRef(stripEscapingLocalValIndices(d.ty, maxAllowedLevel, disallowedSymIds, 'inv', seenMu));
+      return ityRef(stripEscapingLocalValIndices(d.ty, maxAllowedLevel, disallowedSymIds, 'inv', seenMu, loc));
     case 'raw_array':
-      return ityRawArray(stripEscapingLocalValIndices(d.ty, maxAllowedLevel, disallowedSymIds, 'inv', seenMu));
+      return ityRawArray(stripEscapingLocalValIndices(d.ty, maxAllowedLevel, disallowedSymIds, 'inv', seenMu, loc));
     case 'data':
       return ityData(
         d.adtId,
@@ -966,18 +978,93 @@ export function stripEscapingLocalValIndices(
             maxAllowedLevel,
             disallowedSymIds,
             combineEscapePolarity(polarity, a.variance),
-            seenMu
+            seenMu,
+            loc
           ),
         }))
       );
     case 'union':
       return ityUnion(
-        stripEscapingLocalValIndices(d.left, maxAllowedLevel, disallowedSymIds, polarity, seenMu),
-        stripEscapingLocalValIndices(d.right, maxAllowedLevel, disallowedSymIds, polarity, seenMu)
+        stripEscapingLocalValIndices(d.left, maxAllowedLevel, disallowedSymIds, polarity, seenMu, loc),
+        stripEscapingLocalValIndices(d.right, maxAllowedLevel, disallowedSymIds, polarity, seenMu, loc)
       );
     default:
       return d;
   }
+}
+
+export function exitToOuterCtxITy(t0: ITy, outerCtx: readonly LocalEntry[], loc?: Loc): ITy {
+  if (!ityContainsRefine(t0)) return t0;
+  const outerSymSet = new Set<number>();
+  for (const oe of outerCtx) {
+    if (oe.symId !== undefined) outerSymSet.add(oe.symId);
+  }
+  const disallowed = new Set<number>();
+  const collectLocalSyms = (cur: ITy, seenMu = new Set<number>()): void => {
+    const d = deref(cur);
+    switch (d.tag) {
+      case 'refine':
+        for (const va of d.valArgs) {
+          if (va.kind === 'local' && !outerSymSet.has(va.symId)) {
+            disallowed.add(va.symId);
+          }
+        }
+        for (const a of d.args) collectLocalSyms(a.ty, seenMu);
+        collectLocalSyms(d.unfolded, seenMu);
+        return;
+      case 'arrow':
+        for (const p of d.params) collectLocalSyms(p, seenMu);
+        collectLocalSyms(d.ret, seenMu);
+        return;
+      case 'meth':
+        collectLocalSyms(d.selfTy, seenMu);
+        collectLocalSyms(d.fnTy, seenMu);
+        return;
+      case 'forall_skolem':
+      case 'forall_db':
+      case 'forall_key_skolem':
+      case 'forall_key_db':
+      case 'forall_row_skolem':
+      case 'forall_row_db':
+      case 'mu_db':
+        collectLocalSyms(d.body, seenMu);
+        return;
+      case 'imu_obj':
+        if (seenMu.has(d.paramId)) return;
+        seenMu.add(d.paramId);
+        for (const f of d.fields) collectLocalSyms(f.ty, seenMu);
+        return;
+      case 'tuple':
+        for (const e of d.elems) collectLocalSyms(e, seenMu);
+        return;
+      case 'record':
+        for (const f of d.fields) collectLocalSyms(f.ty, seenMu);
+        return;
+      case 'open_rec':
+      case 'table':
+      case 'row': {
+        const s = normalizeISchema(d.schema);
+        for (const e of s.entries) collectLocalSyms(e.ty, seenMu);
+        if (s.tail.tag === 'slush') collectLocalSyms(s.tail.ty, seenMu);
+        return;
+      }
+      case 'ref':
+      case 'raw_array':
+        collectLocalSyms(d.ty, seenMu);
+        return;
+      case 'data':
+        for (const a of d.args) collectLocalSyms(a.ty, seenMu);
+        return;
+      case 'union':
+        collectLocalSyms(d.left, seenMu);
+        collectLocalSyms(d.right, seenMu);
+        return;
+      default:
+        return;
+    }
+  };
+  collectLocalSyms(t0);
+  return disallowed.size > 0 ? stripEscapingLocalValIndices(t0, Infinity, disallowed, 'cov', undefined, loc) : t0;
 }
 
 function collectSkolemPolarity(
@@ -1194,6 +1281,17 @@ export function deref(t: ITy): ITy {
 export function noISurfaceMeth(t0: ITy): boolean {
   const t = deref(t0);
   if (t.tag === 'meth') return false;
+  if (
+    t.tag === 'forall_skolem' ||
+    t.tag === 'forall_db' ||
+    t.tag === 'forall_key_skolem' ||
+    t.tag === 'forall_key_db' ||
+    t.tag === 'forall_row_skolem' ||
+    t.tag === 'forall_row_db'
+  ) {
+    return noISurfaceMeth(t.body);
+  }
+  if (t.tag === 'refine') return noISurfaceMeth(t.unfolded);
   if (t.tag === 'union') return noISurfaceMeth(t.left) && noISurfaceMeth(t.right);
   return true;
 }

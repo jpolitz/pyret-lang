@@ -4,1178 +4,9 @@ namespace StaticPyretVerify
 
 open StaticPyret
 
-theorem vcBranchArity_eq_branchArity (Δ : Adts) (adtId varIdx : Nat) :
-    vcBranchArity Δ adtId varIdx = branchArity Δ adtId varIdx := rfl
-
-theorem vcLiftRen_eq_liftRen (k : Nat) (ρ : Nat → Nat) :
-    vcLiftRen k ρ = liftRen k ρ := rfl
-
-mutual
-theorem vcRenameExpr_eq_rename (Δ : Adts) (ρ : Nat → Nat) :
-    (e : Expr) → vcRenameExpr Δ ρ e = rename Δ ρ e
-  | .bvar _ => rfl
-  | .gvar _ => rfl
-  | .lit _ => rfl
-  | .lam ps body => by
-    simp [vcRenameExpr, rename, vcLiftRen_eq_liftRen, vcRenameExpr_eq_rename Δ _ body]
-  | .recLam sig bodies _ _ => by
-    simp [vcRenameExpr, rename, vcRenameBodies_eq_renameBodies Δ sig sig.length ρ bodies]
-  | .letrec sig bodies body => by
-    simp [vcRenameExpr, rename, vcLiftRen_eq_liftRen,
-      vcRenameBodies_eq_renameBodies Δ sig sig.length ρ bodies,
-      vcRenameExpr_eq_rename Δ _ body]
-  | .methVal _ fnBody => by
-    simp [vcRenameExpr, rename, vcLiftRen_eq_liftRen, vcRenameExpr_eq_rename Δ _ fnBody]
-  | .tyLam body => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ body]
-  | .tyApp e _ => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ e]
-  | .keyLam _ body => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ body]
-  | .keyApp e _ => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ e]
-  | .rowLam _ body => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ body]
-  | .rowApp e _ => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ e]
-  | .fold _ e => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ e]
-  | .unfold e => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ e]
-  | .tuple _ es => by simp [vcRenameExpr, rename, vcRenameExprs_eq_renameExprs Δ ρ es]
-  | .tupleGet e _ => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ e]
-  | .record _ fs => by simp [vcRenameExpr, rename, vcRenameFields_eq_renameFields Δ ρ fs]
-  | .recExtend base updates => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ base, vcRenameFields_eq_renameFields Δ ρ updates]
-  | .instFields e _ => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ e]
-  | .getField e _ => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ e]
-  | .getFieldDirect e _ => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ e]
-  | .rowLit _ fs => by simp [vcRenameExpr, rename, vcRenameFields_eq_renameFields Δ ρ fs]
-  | .rowLit1 col val => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ col, vcRenameExpr_eq_rename Δ ρ val]
-  | .rowGet row col => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ row, vcRenameExpr_eq_rename Δ ρ col]
-  | .rowHas row col => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ row, vcRenameExpr_eq_rename Δ ρ col]
-  | .rowColCount row => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ row]
-  | .rowColNameN row idx => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ row, vcRenameExpr_eq_rename Δ ρ idx]
-  | .tableLit _ _ _ rows => by
-    simp [vcRenameExpr, rename, vcRenameRows_eq_renameRows Δ ρ rows]
-  | .tableEmpty1 col _ => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ col]
-  | .tableEmptyFromRow row => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ row]
-  | .tableLen tbl => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ tbl]
-  | .tableColCount tbl => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ tbl]
-  | .tableColNameN tbl idx => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ tbl, vcRenameExpr_eq_rename Δ ρ idx]
-  | .tableRowN tbl idx => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ tbl, vcRenameExpr_eq_rename Δ ρ idx]
-  | .tableCell tbl rowIdx col => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ tbl,
-      vcRenameExpr_eq_rename Δ ρ rowIdx, vcRenameExpr_eq_rename Δ ρ col]
-  | .tableCellIndex tbl rowIdx colIdx => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ tbl,
-      vcRenameExpr_eq_rename Δ ρ rowIdx, vcRenameExpr_eq_rename Δ ρ colIdx]
-  | .tableRow tbl args => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ tbl, vcRenameExprs_eq_renameExprs Δ ρ args]
-  | .tableEmpty tbl => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ tbl]
-  | .tableAddRow tbl row => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ tbl, vcRenameExpr_eq_rename Δ ρ row]
-  | .tableStack t1 t2 => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ t1, vcRenameExpr_eq_rename Δ ρ t2]
-  | .tableHConcat t1 t2 => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ t1, vcRenameExpr_eq_rename Δ ρ t2]
-  | .tableReplaceCol tbl col valsTbl => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ tbl,
-      vcRenameExpr_eq_rename Δ ρ col, vcRenameExpr_eq_rename Δ ρ valsTbl]
-  | .tableDrop tbl col => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ tbl, vcRenameExpr_eq_rename Δ ρ col]
-  | .tableRename tbl oldCol newCol => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ tbl,
-      vcRenameExpr_eq_rename Δ ρ oldCol, vcRenameExpr_eq_rename Δ ρ newCol]
-  | .tableSelect tbl colsExprs => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ tbl, vcRenameExprs_eq_renameExprs Δ ρ colsExprs]
-  | .refVal _ => rfl
-  | .allocRef _ init => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ init]
-  | .allocUninit _ => rfl
-  | .deref e => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ e]
-  | .setRef r v => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ r, vcRenameExpr_eq_rename Δ ρ v]
-  | .arrVal _ => rfl
-  | .rawArrayLit _ elems => by
-    simp [vcRenameExpr, rename, vcRenameExprs_eq_renameExprs Δ ρ elems]
-  | .rawArrayOf _ init count => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ init, vcRenameExpr_eq_rename Δ ρ count]
-  | .rawArrayGet arr idx => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ arr, vcRenameExpr_eq_rename Δ ρ idx]
-  | .rawArraySet arr idx val => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ arr,
-      vcRenameExpr_eq_rename Δ ρ idx, vcRenameExpr_eq_rename Δ ρ val]
-  | .rawArrayLen arr => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ arr]
-  | .adtCtor _ _ _ _ args => by
-    simp [vcRenameExpr, rename, vcRenameExprs_eq_renameExprs Δ ρ args]
-  | .cases_ adtId _ _ scrut branches elseBr => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ scrut,
-      vcRenameBranches_eq_renameBranches Δ adtId ρ branches, vcRenameOpt_eq_renameOpt Δ ρ elseBr]
-  | .isAdt _ e => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ e]
-  | .isVariant _ _ e => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ e]
-  | .asTag _ s e => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ s, vcRenameExpr_eq_rename Δ ρ e]
-  | .app fn args => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ fn, vcRenameExprs_eq_renameExprs Δ ρ args]
-  | .primApp _ args => by simp [vcRenameExpr, rename, vcRenameExprs_eq_renameExprs Δ ρ args]
-  | .eqStep _ _ _ args => by
-    simp [vcRenameExpr, rename, vcRenameExprs_eq_renameExprs Δ ρ args]
-  | .let_ _ val body => by
-    simp [vcRenameExpr, rename, vcLiftRen_eq_liftRen,
-      vcRenameExpr_eq_rename Δ ρ val, vcRenameExpr_eq_rename Δ _ body]
-  | .if_ c t e => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ c,
-      vcRenameExpr_eq_rename Δ ρ t, vcRenameExpr_eq_rename Δ ρ e]
-  | .seq e1 e2 => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ e1, vcRenameExpr_eq_rename Δ ρ e2]
-  | .sub e _ => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ e]
-  | .tryCatch b h => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ b, vcRenameExpr_eq_rename Δ ρ h]
-  | .raise e => by simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ e]
-  | .refineCast _ _ val cond => by
-    simp [vcRenameExpr, rename, vcLiftRen_eq_liftRen,
-      vcRenameExpr_eq_rename Δ ρ val, vcRenameExpr_eq_rename Δ _ cond]
-  | .refineCheck _ _ val cond => by
-    simp [vcRenameExpr, rename, vcRenameExpr_eq_rename Δ ρ val, vcRenameExpr_eq_rename Δ ρ cond]
-
-theorem vcRenameExprs_eq_renameExprs (Δ : Adts) (ρ : Nat → Nat) :
-    (es : List Expr) → vcRenameExprs Δ ρ es = renameExprs Δ ρ es
-  | [] => rfl
-  | e :: es => by simp [vcRenameExprs, renameExprs, vcRenameExpr_eq_rename Δ ρ e, vcRenameExprs_eq_renameExprs Δ ρ es]
-
-theorem vcRenameFields_eq_renameFields (Δ : Adts) (ρ : Nat → Nat) :
-    (fs : List (PString × Expr)) → vcRenameFields Δ ρ fs = renameFields Δ ρ fs
-  | [] => rfl
-  | (_, e) :: fs => by
-    simp [vcRenameFields, renameFields, vcRenameExpr_eq_rename Δ ρ e, vcRenameFields_eq_renameFields Δ ρ fs]
-
-theorem vcRenameRows_eq_renameRows (Δ : Adts) (ρ : Nat → Nat) :
-    (rs : List (List Expr)) → vcRenameRows Δ ρ rs = renameRows Δ ρ rs
-  | [] => rfl
-  | r :: rs => by
-    simp [vcRenameRows, renameRows, vcRenameExprs_eq_renameExprs Δ ρ r, vcRenameRows_eq_renameRows Δ ρ rs]
-
-theorem vcRenameBranches_eq_renameBranches (Δ : Adts) (adtId : Nat) (ρ : Nat → Nat) :
-    (bs : List (Nat × Expr)) → vcRenameBranches Δ adtId ρ bs = renameBranches Δ adtId ρ bs
-  | [] => rfl
-  | (_, b) :: bs => by
-    simp [vcRenameBranches, renameBranches, vcLiftRen_eq_liftRen, vcBranchArity_eq_branchArity,
-      vcRenameExpr_eq_rename Δ _ b, vcRenameBranches_eq_renameBranches Δ adtId ρ bs]
-
-theorem vcRenameOpt_eq_renameOpt (Δ : Adts) (ρ : Nat → Nat) :
-    (opt : Option Expr) → vcRenameOpt Δ ρ opt = renameOpt Δ ρ opt
-  | none => rfl
-  | some e => by simp [vcRenameOpt, renameOpt, vcRenameExpr_eq_rename Δ ρ e]
-
-theorem vcRenameBodies_eq_renameBodies (Δ : Adts) (sig : List RecSig) (nRec : Nat) (ρ : Nat → Nat) :
-    (bs : List Expr) → vcRenameBodies Δ sig nRec ρ bs = renameBodies Δ sig nRec ρ bs
-  | [] => rfl
-  | b :: bs => by
-    cases sig with
-    | nil =>
-      simp [vcRenameBodies, renameBodies, vcLiftRen_eq_liftRen,
-        vcRenameExpr_eq_rename Δ _ b, vcRenameBodies_eq_renameBodies Δ [] nRec ρ bs]
-    | cons s ss =>
-      rcases s with ⟨_, _, _⟩
-      simp [vcRenameBodies, renameBodies, vcLiftRen_eq_liftRen,
-        vcRenameExpr_eq_rename Δ _ b, vcRenameBodies_eq_renameBodies Δ ss nRec ρ bs]
-end
-
-theorem liftRen_id (k : Nat) : liftRen k (fun i => i) = (fun i => i) := by
-  funext i
-  dsimp [liftRen]
-  split <;> omega
-
-mutual
-theorem rename_id (Δ : Adts) : (e : Expr) → rename Δ (fun i => i) e = e
-  | .bvar _ => rfl
-  | .gvar _ => rfl
-  | .lit _ => rfl
-  | .lam _ body => by simp [rename, liftRen_id, rename_id Δ body]
-  | .recLam sig bodies _ _ => by simp [rename, renameBodies_id Δ sig sig.length bodies]
-  | .letrec sig bodies body => by simp [rename, liftRen_id, renameBodies_id Δ sig sig.length bodies, rename_id Δ body]
-  | .methVal _ fnBody => by simp [rename, liftRen_id, rename_id Δ fnBody]
-  | .tyLam body => by simp [rename, rename_id Δ body]
-  | .tyApp e _ => by simp [rename, rename_id Δ e]
-  | .keyLam _ body => by simp [rename, rename_id Δ body]
-  | .keyApp e _ => by simp [rename, rename_id Δ e]
-  | .rowLam _ body => by simp [rename, rename_id Δ body]
-  | .rowApp e _ => by simp [rename, rename_id Δ e]
-  | .fold _ e => by simp [rename, rename_id Δ e]
-  | .unfold e => by simp [rename, rename_id Δ e]
-  | .tuple _ es => by simp [rename, renameExprs_id Δ es]
-  | .tupleGet e _ => by simp [rename, rename_id Δ e]
-  | .record _ fs => by simp [rename, renameFields_id Δ fs]
-  | .recExtend base updates => by simp [rename, rename_id Δ base, renameFields_id Δ updates]
-  | .instFields e _ => by simp [rename, rename_id Δ e]
-  | .getField e _ => by simp [rename, rename_id Δ e]
-  | .getFieldDirect e _ => by simp [rename, rename_id Δ e]
-  | .rowLit _ fs => by simp [rename, renameFields_id Δ fs]
-  | .rowLit1 a b => by simp [rename, rename_id Δ a, rename_id Δ b]
-  | .rowGet a b => by simp [rename, rename_id Δ a, rename_id Δ b]
-  | .rowHas a b => by simp [rename, rename_id Δ a, rename_id Δ b]
-  | .rowColCount a => by simp [rename, rename_id Δ a]
-  | .rowColNameN a b => by simp [rename, rename_id Δ a, rename_id Δ b]
-  | .tableLit _ _ _ rows => by simp [rename, renameRows_id Δ rows]
-  | .tableEmpty1 a _ => by simp [rename, rename_id Δ a]
-  | .tableEmptyFromRow a => by simp [rename, rename_id Δ a]
-  | .tableLen a => by simp [rename, rename_id Δ a]
-  | .tableColCount a => by simp [rename, rename_id Δ a]
-  | .tableColNameN a b => by simp [rename, rename_id Δ a, rename_id Δ b]
-  | .tableRowN a b => by simp [rename, rename_id Δ a, rename_id Δ b]
-  | .tableCell a b c => by simp [rename, rename_id Δ a, rename_id Δ b, rename_id Δ c]
-  | .tableCellIndex a b c => by simp [rename, rename_id Δ a, rename_id Δ b, rename_id Δ c]
-  | .tableRow a es => by simp [rename, rename_id Δ a, renameExprs_id Δ es]
-  | .tableEmpty a => by simp [rename, rename_id Δ a]
-  | .tableAddRow a b => by simp [rename, rename_id Δ a, rename_id Δ b]
-  | .tableStack a b => by simp [rename, rename_id Δ a, rename_id Δ b]
-  | .tableHConcat a b => by simp [rename, rename_id Δ a, rename_id Δ b]
-  | .tableReplaceCol a b c => by simp [rename, rename_id Δ a, rename_id Δ b, rename_id Δ c]
-  | .tableDrop a b => by simp [rename, rename_id Δ a, rename_id Δ b]
-  | .tableRename a b c => by simp [rename, rename_id Δ a, rename_id Δ b, rename_id Δ c]
-  | .tableSelect a es => by simp [rename, rename_id Δ a, renameExprs_id Δ es]
-  | .refVal _ => rfl
-  | .allocRef _ a => by simp [rename, rename_id Δ a]
-  | .allocUninit _ => rfl
-  | .deref a => by simp [rename, rename_id Δ a]
-  | .setRef a b => by simp [rename, rename_id Δ a, rename_id Δ b]
-  | .arrVal _ => rfl
-  | .rawArrayLit _ es => by simp [rename, renameExprs_id Δ es]
-  | .rawArrayOf _ a b => by simp [rename, rename_id Δ a, rename_id Δ b]
-  | .rawArrayGet a b => by simp [rename, rename_id Δ a, rename_id Δ b]
-  | .rawArraySet a b c => by simp [rename, rename_id Δ a, rename_id Δ b, rename_id Δ c]
-  | .rawArrayLen a => by simp [rename, rename_id Δ a]
-  | .adtCtor _ _ _ _ es => by simp [rename, renameExprs_id Δ es]
-  | .cases_ adtId _ _ scrut branches elseBr => by
-    simp [rename, rename_id Δ scrut, renameBranches_id Δ adtId branches, renameOpt_id Δ elseBr]
-  | .isAdt _ a => by simp [rename, rename_id Δ a]
-  | .isVariant _ _ a => by simp [rename, rename_id Δ a]
-  | .asTag _ a b => by simp [rename, rename_id Δ a, rename_id Δ b]
-  | .app a es => by simp [rename, rename_id Δ a, renameExprs_id Δ es]
-  | .primApp _ es => by simp [rename, renameExprs_id Δ es]
-  | .eqStep _ _ _ es => by simp [rename, renameExprs_id Δ es]
-  | .let_ _ a b => by simp [rename, liftRen_id, rename_id Δ a, rename_id Δ b]
-  | .if_ a b c => by simp [rename, rename_id Δ a, rename_id Δ b, rename_id Δ c]
-  | .seq a b => by simp [rename, rename_id Δ a, rename_id Δ b]
-  | .sub a _ => by simp [rename, rename_id Δ a]
-  | .tryCatch a b => by simp [rename, rename_id Δ a, rename_id Δ b]
-  | .raise a => by simp [rename, rename_id Δ a]
-  | .refineCast _ _ a b => by simp [rename, liftRen_id, rename_id Δ a, rename_id Δ b]
-  | .refineCheck _ _ a b => by simp [rename, rename_id Δ a, rename_id Δ b]
-
-theorem renameExprs_id (Δ : Adts) : (es : List Expr) → renameExprs Δ (fun i => i) es = es
-  | [] => rfl
-  | e :: es => by simp [renameExprs, rename_id Δ e, renameExprs_id Δ es]
-
-theorem renameFields_id (Δ : Adts) : (fs : List (PString × Expr)) → renameFields Δ (fun i => i) fs = fs
-  | [] => rfl
-  | (_, e) :: fs => by simp [renameFields, rename_id Δ e, renameFields_id Δ fs]
-
-theorem renameRows_id (Δ : Adts) : (rs : List (List Expr)) → renameRows Δ (fun i => i) rs = rs
-  | [] => rfl
-  | r :: rs => by simp [renameRows, renameExprs_id Δ r, renameRows_id Δ rs]
-
-theorem renameBranches_id (Δ : Adts) (adtId : Nat) :
-    (bs : List (Nat × Expr)) → renameBranches Δ adtId (fun i => i) bs = bs
-  | [] => rfl
-  | (_, b) :: bs => by simp [renameBranches, liftRen_id, rename_id Δ b, renameBranches_id Δ adtId bs]
-
-theorem renameOpt_id (Δ : Adts) : (opt : Option Expr) → renameOpt Δ (fun i => i) opt = opt
-  | none => rfl
-  | some e => by simp [renameOpt, rename_id Δ e]
-
-theorem renameBodies_id (Δ : Adts) (sig : List RecSig) (nRec : Nat) :
-    (bs : List Expr) → renameBodies Δ sig nRec (fun i => i) bs = bs
-  | [] => rfl
-  | b :: bs => by
-    cases sig with
-    | nil => simp [renameBodies, liftRen_id, rename_id Δ b, renameBodies_id Δ [] nRec bs]
-    | cons s ss =>
-      rcases s with ⟨_, _, _⟩
-      simp [renameBodies, liftRen_id, rename_id Δ b, renameBodies_id Δ ss nRec bs]
-end
-
-theorem vcShiftExpr_eq_rename (Δ : Adts) (delta : Nat) (e : Expr) :
-    vcShiftExpr Δ delta e = rename Δ (fun i => i + delta) e := by
-  unfold vcShiftExpr
-  by_cases h : delta = 0
-  · subst h
-    simp [rename_id]
-  · have hb : (delta == 0) = false := beq_false_of_ne h
-    rw [hb]
-    exact vcRenameExpr_eq_rename Δ (fun i => i + delta) e
-
-theorem vcInstTyList_length (τs : List Ty) (d : Nat) :
-    ∀ (ts : List Ty), (vcInstTyList τs d ts).length = ts.length
-  | [] => rfl
-  | _ :: rest => congrArg (· + 1) (vcInstTyList_length τs d rest)
-
-theorem vcInstRecSigs_length (τs : List Ty) (d : Nat) :
-    ∀ (ss : List RecSig), (vcInstRecSigs τs d ss).length = ss.length
-  | [] => rfl
-  | (_, _, _) :: rest => congrArg (· + 1) (vcInstRecSigs_length τs d rest)
-
-mutual
-theorem vcInstExpr_rename (τs : List Ty) (Δ : Adts) :
-    ∀ (e : Expr) (d : Nat) (ρ : Nat → Nat),
-      vcInstExpr τs d (rename Δ ρ e) = rename Δ ρ (vcInstExpr τs d e)
-  | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => fun _ _ => rfl
-  | .lam ps body => fun d ρ => by
-    simp [rename, vcInstExpr, vcInstTyList_length, vcInstExpr_rename τs Δ body d (liftRen ps.length ρ)]
-  | .recLam sig bodies _ _ => fun d ρ => by
-    simp [rename, vcInstExpr, vcInstRecSigs_length, vcInstRecBodies_rename τs Δ bodies d sig sig.length ρ]
-  | .letrec sig bodies body => fun d ρ => by
-    simp [rename, vcInstExpr, vcInstRecSigs_length,
-      vcInstRecBodies_rename τs Δ bodies d sig sig.length ρ,
-      vcInstExpr_rename τs Δ body d (liftRen sig.length ρ)]
-  | .methVal _ fnBody => fun d ρ => by
-    simp [rename, vcInstExpr, vcInstExpr_rename τs Δ fnBody d (liftRen 1 ρ)]
-  | .tyLam body => fun d ρ => by
-    simp [rename, vcInstExpr, vcInstExpr_rename τs Δ body (d + 1) ρ]
-  | .tyApp x _ | .keyLam _ x | .keyApp x _ | .rowLam _ x | .rowApp x _
-  | .fold _ x | .unfold x | .tupleGet x _ | .instFields x _
-  | .getField x _ | .getFieldDirect x _ | .rowColCount x
-  | .tableEmpty1 x _ | .tableEmptyFromRow x | .tableLen x | .tableColCount x | .tableEmpty x
-  | .allocRef _ x | .deref x | .rawArrayLen x
-  | .isAdt _ x | .isVariant _ _ x | .sub x _ | .raise x => fun d ρ => by
-    simp [rename, vcInstExpr, vcInstExpr_rename τs Δ x d ρ]
-  | .tuple _ es | .rawArrayLit _ es | .adtCtor _ _ _ _ es
-  | .primApp _ es | .eqStep _ _ _ es => fun d ρ => by
-    simp [rename, vcInstExpr, vcInstExprList_rename τs Δ es d ρ]
-  | .record _ fs | .rowLit _ fs => fun d ρ => by
-    simp [rename, vcInstExpr, vcInstExprFields_rename τs Δ fs d ρ]
-  | .recExtend base updates => fun d ρ => by
-    simp [rename, vcInstExpr, vcInstExpr_rename τs Δ base d ρ, vcInstExprFields_rename τs Δ updates d ρ]
-  | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
-  | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
-  | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => fun d ρ => by
-    simp [rename, vcInstExpr, vcInstExpr_rename τs Δ a d ρ, vcInstExpr_rename τs Δ b d ρ]
-  | .let_ _ a b | .refineCast _ _ a b => fun d ρ => by
-    simp [rename, vcInstExpr, vcInstExpr_rename τs Δ a d ρ, vcInstExpr_rename τs Δ b d (liftRen 1 ρ)]
-  | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c
-  | .tableRename a b c | .rawArraySet a b c | .if_ a b c => fun d ρ => by
-    simp [rename, vcInstExpr, vcInstExpr_rename τs Δ a d ρ,
-      vcInstExpr_rename τs Δ b d ρ, vcInstExpr_rename τs Δ c d ρ]
-  | .tableLit _ _ _ rows => fun d ρ => by
-    simp [rename, vcInstExpr, vcInstExprRows_rename τs Δ rows d ρ]
-  | .tableRow tbl args | .tableSelect tbl args | .app tbl args => fun d ρ => by
-    simp [rename, vcInstExpr, vcInstExpr_rename τs Δ tbl d ρ, vcInstExprList_rename τs Δ args d ρ]
-  | .cases_ adtId _ _ scrut brs elseBr => fun d ρ => by
-    simp [rename, vcInstExpr, vcInstExpr_rename τs Δ scrut d ρ,
-      vcInstExprBranches_rename τs Δ adtId brs d ρ, vcInstExprOpt_rename τs Δ elseBr d ρ]
-
-theorem vcInstExprList_rename (τs : List Ty) (Δ : Adts) :
-    ∀ (es : List Expr) (d : Nat) (ρ : Nat → Nat),
-      vcInstExprList τs d (renameExprs Δ ρ es) = renameExprs Δ ρ (vcInstExprList τs d es)
-  | [], _, _ => rfl
-  | x :: xs, d, ρ => by
-    simp [renameExprs, vcInstExprList, vcInstExpr_rename τs Δ x d ρ, vcInstExprList_rename τs Δ xs d ρ]
-
-theorem vcInstExprFields_rename (τs : List Ty) (Δ : Adts) :
-    ∀ (fs : List (PString × Expr)) (d : Nat) (ρ : Nat → Nat),
-      vcInstExprFields τs d (renameFields Δ ρ fs) = renameFields Δ ρ (vcInstExprFields τs d fs)
-  | [], _, _ => rfl
-  | (_, x) :: xs, d, ρ => by
-    simp [renameFields, vcInstExprFields, vcInstExpr_rename τs Δ x d ρ, vcInstExprFields_rename τs Δ xs d ρ]
-
-theorem vcInstExprRows_rename (τs : List Ty) (Δ : Adts) :
-    ∀ (rs : List (List Expr)) (d : Nat) (ρ : Nat → Nat),
-      vcInstExprRows τs d (renameRows Δ ρ rs) = renameRows Δ ρ (vcInstExprRows τs d rs)
-  | [], _, _ => rfl
-  | r :: rs, d, ρ => by
-    simp [renameRows, vcInstExprRows, vcInstExprList_rename τs Δ r d ρ, vcInstExprRows_rename τs Δ rs d ρ]
-
-theorem vcInstExprBranches_rename (τs : List Ty) (Δ : Adts) (adtId : Nat) :
-    ∀ (bs : List (Nat × Expr)) (d : Nat) (ρ : Nat → Nat),
-      vcInstExprBranches τs d (renameBranches Δ adtId ρ bs) =
-      renameBranches Δ adtId ρ (vcInstExprBranches τs d bs)
-  | [], _, _ => rfl
-  | (vi, b) :: bs, d, ρ => by
-    simp [renameBranches, vcInstExprBranches,
-      vcInstExpr_rename τs Δ b d (liftRen (branchArity Δ adtId vi) ρ),
-      vcInstExprBranches_rename τs Δ adtId bs d ρ]
-
-theorem vcInstExprOpt_rename (τs : List Ty) (Δ : Adts) :
-    ∀ (opt : Option Expr) (d : Nat) (ρ : Nat → Nat),
-      vcInstExprOpt τs d (renameOpt Δ ρ opt) = renameOpt Δ ρ (vcInstExprOpt τs d opt)
-  | none, _, _ => rfl
-  | some e, d, ρ => by simp [renameOpt, vcInstExprOpt, vcInstExpr_rename τs Δ e d ρ]
-
-theorem vcInstRecBodies_rename (τs : List Ty) (Δ : Adts) :
-    ∀ (bs : List Expr) (d : Nat) (sig : List RecSig) (nRec : Nat) (ρ : Nat → Nat),
-      vcInstRecBodies τs d sig (renameBodies Δ sig nRec ρ bs) =
-      renameBodies Δ (vcInstRecSigs τs d sig) nRec ρ (vcInstRecBodies τs d sig bs)
-  | [], _, _, _, _ => rfl
-  | b :: bs, d, [], nRec, ρ => by
-    have ih := vcInstRecBodies_rename τs Δ bs d [] nRec ρ
-    dsimp only [vcInstRecSigs] at ih
-    simp [vcInstRecSigs, vcInstRecBodies, renameBodies, vcInstExpr_rename τs Δ b d (liftRen nRec ρ), ih]
-  | b :: bs, d, (pbs, ps, _) :: ss, nRec, ρ => by
-    simp [vcInstRecSigs, vcInstRecSig, vcInstRecBodies, renameBodies, vcInstTyList_length,
-      vcInstExpr_rename τs Δ b (d + (countPolyBinders pbs).1) (liftRen (ps.length + nRec) ρ),
-      vcInstRecBodies_rename τs Δ bs d ss nRec ρ]
-end
-
-private theorem liftN_comp_liftRen (Δ : Adts) (k : Nat) (σ : Nat → Expr) (ρ : Nat → Nat) :
-    (fun i => liftN Δ k σ (liftRen k ρ i)) = liftN Δ k (fun i => σ (ρ i)) := by
-  funext i
-  unfold liftN liftRen
-  by_cases hi : i < k
-  · simp [hi]
-  · have hnk : ¬ (k + ρ (i - k) < k) := by omega
-    have hsub : k + ρ (i - k) - k = ρ (i - k) := by omega
-    simp [hi, hnk, hsub]
-
-private theorem shiftEnvByBinders_comp_ren (pbs : List PolyBinder) (σ : Nat → Expr) (ρ : Nat → Nat) :
-    (fun i => shiftEnvByBinders pbs σ (ρ i)) = shiftEnvByBinders pbs (fun i => σ (ρ i)) := by
-  induction pbs generalizing σ with
-  | nil => rfl
-  | cons b bs ih =>
-    cases b <;> exact ih _
-
-mutual
-theorem subst_rename (Δ : Adts) :
-    ∀ (e : Expr) (σ : Nat → Expr) (ρ : Nat → Nat),
-      subst Δ σ (rename Δ ρ e) = subst Δ (fun i => σ (ρ i)) e
-  | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => fun _ _ => rfl
-  | .lam ps body => fun σ ρ => by
-    simp [rename, subst, subst_rename Δ body (liftN Δ ps.length σ) (liftRen ps.length ρ), liftN_comp_liftRen]
-  | .methVal _ fnBody => fun σ ρ => by
-    simp [rename, subst, subst_rename Δ fnBody (liftN Δ 1 σ) (liftRen 1 ρ), liftN_comp_liftRen]
-  | .tyLam body => fun σ ρ => by
-    simp [rename, subst, subst_rename Δ body (shiftAllSubstEnv 1 0 0 σ) ρ]
-    rfl
-  | .keyLam _ body => fun σ ρ => by
-    simp [rename, subst, subst_rename Δ body (shiftAllSubstEnv 0 1 0 σ) ρ]
-    rfl
-  | .rowLam _ body => fun σ ρ => by
-    simp [rename, subst, subst_rename Δ body (shiftAllSubstEnv 0 0 1 σ) ρ]
-    rfl
-  | .recLam sig bodies _ _ => fun σ ρ => by
-    simp [rename, subst, substBodies_renameBodies Δ bodies sig sig.length σ ρ]
-  | .letrec sig bodies body => fun σ ρ => by
-    simp [rename, subst, substBodies_renameBodies Δ bodies sig sig.length σ ρ,
-      subst_rename Δ body (liftN Δ sig.length σ) (liftRen sig.length ρ), liftN_comp_liftRen]
-  | .tyApp x _ | .keyApp x _ | .rowApp x _ | .fold _ x | .unfold x
-  | .tupleGet x _ | .instFields x _ | .getField x _ | .getFieldDirect x _
-  | .rowColCount x | .tableEmpty1 x _ | .tableEmptyFromRow x | .tableLen x | .tableColCount x | .tableEmpty x
-  | .allocRef _ x | .deref x | .rawArrayLen x
-  | .isAdt _ x | .isVariant _ _ x | .sub x _ | .raise x => fun σ ρ => by
-    simp [rename, subst, subst_rename Δ x σ ρ]
-  | .tuple _ es | .rawArrayLit _ es | .adtCtor _ _ _ _ es
-  | .primApp _ es | .eqStep _ _ _ es => fun σ ρ => by
-    simp [rename, subst, substExprs_renameExprs Δ es σ ρ]
-  | .record _ fs | .rowLit _ fs => fun σ ρ => by
-    simp [rename, subst, substFields_renameFields Δ fs σ ρ]
-  | .recExtend base updates => fun σ ρ => by
-    simp [rename, subst, subst_rename Δ base σ ρ, substFields_renameFields Δ updates σ ρ]
-  | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
-  | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
-  | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => fun σ ρ => by
-    simp [rename, subst, subst_rename Δ a σ ρ, subst_rename Δ b σ ρ]
-  | .let_ _ a b | .refineCast _ _ a b => fun σ ρ => by
-    simp [rename, subst, subst_rename Δ a σ ρ, subst_rename Δ b (liftN Δ 1 σ) (liftRen 1 ρ), liftN_comp_liftRen]
-  | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c
-  | .tableRename a b c | .rawArraySet a b c | .if_ a b c => fun σ ρ => by
-    simp [rename, subst, subst_rename Δ a σ ρ, subst_rename Δ b σ ρ, subst_rename Δ c σ ρ]
-  | .tableLit _ _ _ rows => fun σ ρ => by
-    simp [rename, subst, substRows_renameRows Δ rows σ ρ]
-  | .tableRow tbl args | .tableSelect tbl args | .app tbl args => fun σ ρ => by
-    simp [rename, subst, subst_rename Δ tbl σ ρ, substExprs_renameExprs Δ args σ ρ]
-  | .cases_ adtId _ _ scrut brs elseBr => fun σ ρ => by
-    simp [rename, subst, subst_rename Δ scrut σ ρ,
-      substBranches_renameBranches Δ adtId brs σ ρ, substOpt_renameOpt Δ elseBr σ ρ]
-
-theorem substExprs_renameExprs (Δ : Adts) :
-    ∀ (es : List Expr) (σ : Nat → Expr) (ρ : Nat → Nat),
-      substExprs Δ σ (renameExprs Δ ρ es) = substExprs Δ (fun i => σ (ρ i)) es
-  | [], _, _ => rfl
-  | x :: xs, σ, ρ => by
-    simp [renameExprs, substExprs, subst_rename Δ x σ ρ, substExprs_renameExprs Δ xs σ ρ]
-
-theorem substFields_renameFields (Δ : Adts) :
-    ∀ (fs : List (PString × Expr)) (σ : Nat → Expr) (ρ : Nat → Nat),
-      substFields Δ σ (renameFields Δ ρ fs) = substFields Δ (fun i => σ (ρ i)) fs
-  | [], _, _ => rfl
-  | (_, x) :: xs, σ, ρ => by
-    simp [renameFields, substFields, subst_rename Δ x σ ρ, substFields_renameFields Δ xs σ ρ]
-
-theorem substRows_renameRows (Δ : Adts) :
-    ∀ (rs : List (List Expr)) (σ : Nat → Expr) (ρ : Nat → Nat),
-      substRows Δ σ (renameRows Δ ρ rs) = substRows Δ (fun i => σ (ρ i)) rs
-  | [], _, _ => rfl
-  | r :: rs, σ, ρ => by
-    simp [renameRows, substRows, substExprs_renameExprs Δ r σ ρ, substRows_renameRows Δ rs σ ρ]
-
-theorem substBranches_renameBranches (Δ : Adts) (adtId : Nat) :
-    ∀ (bs : List (Nat × Expr)) (σ : Nat → Expr) (ρ : Nat → Nat),
-      substBranches Δ adtId σ (renameBranches Δ adtId ρ bs) =
-      substBranches Δ adtId (fun i => σ (ρ i)) bs
-  | [], _, _ => rfl
-  | (vi, b) :: bs, σ, ρ => by
-    simp [renameBranches, substBranches,
-      subst_rename Δ b (liftN Δ (branchArity Δ adtId vi) σ) (liftRen (branchArity Δ adtId vi) ρ),
-      liftN_comp_liftRen, substBranches_renameBranches Δ adtId bs σ ρ]
-
-theorem substOpt_renameOpt (Δ : Adts) :
-    ∀ (opt : Option Expr) (σ : Nat → Expr) (ρ : Nat → Nat),
-      substOpt Δ σ (renameOpt Δ ρ opt) = substOpt Δ (fun i => σ (ρ i)) opt
-  | none, _, _ => rfl
-  | some e, σ, ρ => by simp [renameOpt, substOpt, subst_rename Δ e σ ρ]
-
-theorem substBodies_renameBodies (Δ : Adts) :
-    ∀ (bs : List Expr) (sig : List RecSig) (nRec : Nat) (σ : Nat → Expr) (ρ : Nat → Nat),
-      substBodies Δ sig nRec σ (renameBodies Δ sig nRec ρ bs) =
-      substBodies Δ sig nRec (fun i => σ (ρ i)) bs
-  | [], _, _, _, _ => rfl
-  | b :: bs, [], nRec, σ, ρ => by
-    simp [renameBodies, substBodies,
-      subst_rename Δ b (liftN Δ nRec σ) (liftRen nRec ρ), liftN_comp_liftRen,
-      substBodies_renameBodies Δ bs [] nRec σ ρ]
-  | b :: bs, (pbs, ps, _) :: ss, nRec, σ, ρ => by
-    simp [renameBodies, substBodies,
-      subst_rename Δ b (liftN Δ (ps.length + nRec) (shiftEnvByBinders pbs σ)) (liftRen (ps.length + nRec) ρ),
-      liftN_comp_liftRen, shiftEnvByBinders_comp_ren,
-      substBodies_renameBodies Δ bs ss nRec σ ρ]
-end
-
-private theorem liftN_bvar (Δ : Adts) (k : Nat) : liftN Δ k Expr.bvar = Expr.bvar := by
-  funext i
-  unfold liftN
-  by_cases hi : i < k
-  · simp [hi]
-  · simp only [hi, ↓reduceIte, rename]
-    exact congrArg Expr.bvar (by omega)
-
-private theorem shiftAllSubstEnv_bvar (dt dk dr : Nat) :
-    shiftAllSubstEnv dt dk dr Expr.bvar = Expr.bvar := by
-  funext i; rfl
-
-private theorem shiftEnvByBinders_bvar :
-    ∀ (pbs : List PolyBinder), shiftEnvByBinders pbs Expr.bvar = Expr.bvar
-  | [] => rfl
-  | .ty :: bs => by rw [shiftEnvByBinders, shiftAllSubstEnv_bvar]; exact shiftEnvByBinders_bvar bs
-  | .key _ :: bs => by rw [shiftEnvByBinders, shiftAllSubstEnv_bvar]; exact shiftEnvByBinders_bvar bs
-  | .row _ :: bs => by rw [shiftEnvByBinders, shiftAllSubstEnv_bvar]; exact shiftEnvByBinders_bvar bs
-
-mutual
-theorem subst_bvar_id (Δ : Adts) : ∀ (e : Expr), subst Δ Expr.bvar e = e
-  | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => rfl
-  | .lam _ body => by simp [subst, liftN_bvar, subst_bvar_id Δ body]
-  | .methVal _ fnBody => by simp [subst, liftN_bvar, subst_bvar_id Δ fnBody]
-  | .tyLam body => by simp [subst, shiftAllSubstEnv_bvar, subst_bvar_id Δ body]
-  | .keyLam _ body => by simp [subst, shiftAllSubstEnv_bvar, subst_bvar_id Δ body]
-  | .rowLam _ body => by simp [subst, shiftAllSubstEnv_bvar, subst_bvar_id Δ body]
-  | .recLam sig bodies _ _ => by simp [subst, substBodies_bvar_id Δ bodies sig sig.length]
-  | .letrec sig bodies body => by
-    simp [subst, substBodies_bvar_id Δ bodies sig sig.length, liftN_bvar, subst_bvar_id Δ body]
-  | .tyApp x _ | .keyApp x _ | .rowApp x _ | .fold _ x | .unfold x
-  | .tupleGet x _ | .instFields x _ | .getField x _ | .getFieldDirect x _
-  | .rowColCount x | .tableEmpty1 x _ | .tableEmptyFromRow x | .tableLen x | .tableColCount x | .tableEmpty x
-  | .allocRef _ x | .deref x | .rawArrayLen x
-  | .isAdt _ x | .isVariant _ _ x | .sub x _ | .raise x => by simp [subst, subst_bvar_id Δ x]
-  | .tuple _ es | .rawArrayLit _ es | .adtCtor _ _ _ _ es
-  | .primApp _ es | .eqStep _ _ _ es => by simp [subst, substExprs_bvar_id Δ es]
-  | .record _ fs | .rowLit _ fs => by simp [subst, substFields_bvar_id Δ fs]
-  | .recExtend base updates => by simp [subst, subst_bvar_id Δ base, substFields_bvar_id Δ updates]
-  | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
-  | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
-  | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => by simp [subst, subst_bvar_id Δ a, subst_bvar_id Δ b]
-  | .let_ _ a b | .refineCast _ _ a b => by simp [subst, liftN_bvar, subst_bvar_id Δ a, subst_bvar_id Δ b]
-  | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c
-  | .tableRename a b c | .rawArraySet a b c | .if_ a b c => by
-    simp [subst, subst_bvar_id Δ a, subst_bvar_id Δ b, subst_bvar_id Δ c]
-  | .tableLit _ _ _ rows => by simp [subst, substRows_bvar_id Δ rows]
-  | .tableRow tbl args | .tableSelect tbl args | .app tbl args => by
-    simp [subst, subst_bvar_id Δ tbl, substExprs_bvar_id Δ args]
-  | .cases_ adtId _ _ scrut brs elseBr => by
-    simp [subst, subst_bvar_id Δ scrut, substBranches_bvar_id Δ adtId brs, substOpt_bvar_id Δ elseBr]
-
-theorem substExprs_bvar_id (Δ : Adts) : ∀ (es : List Expr), substExprs Δ Expr.bvar es = es
-  | [] => rfl
-  | x :: xs => by simp [substExprs, subst_bvar_id Δ x, substExprs_bvar_id Δ xs]
-
-theorem substFields_bvar_id (Δ : Adts) : ∀ (fs : List (PString × Expr)), substFields Δ Expr.bvar fs = fs
-  | [] => rfl
-  | (_, x) :: xs => by simp [substFields, subst_bvar_id Δ x, substFields_bvar_id Δ xs]
-
-theorem substRows_bvar_id (Δ : Adts) : ∀ (rs : List (List Expr)), substRows Δ Expr.bvar rs = rs
-  | [] => rfl
-  | r :: rs => by simp [substRows, substExprs_bvar_id Δ r, substRows_bvar_id Δ rs]
-
-theorem substBranches_bvar_id (Δ : Adts) (adtId : Nat) :
-    ∀ (bs : List (Nat × Expr)), substBranches Δ adtId Expr.bvar bs = bs
-  | [] => rfl
-  | (_, b) :: bs => by simp [substBranches, liftN_bvar, subst_bvar_id Δ b, substBranches_bvar_id Δ adtId bs]
-
-theorem substOpt_bvar_id (Δ : Adts) : ∀ (opt : Option Expr), substOpt Δ Expr.bvar opt = opt
-  | none => rfl
-  | some e => by simp [substOpt, subst_bvar_id Δ e]
-
-theorem substBodies_bvar_id (Δ : Adts) :
-    ∀ (bs : List Expr) (sig : List RecSig) (nRec : Nat), substBodies Δ sig nRec Expr.bvar bs = bs
-  | [], _, _ => rfl
-  | b :: bs, [], nRec => by simp [substBodies, liftN_bvar, subst_bvar_id Δ b, substBodies_bvar_id Δ bs [] nRec]
-  | b :: bs, (pbs, _, _) :: ss, nRec => by
-    simp [substBodies, shiftEnvByBinders_bvar, liftN_bvar, subst_bvar_id Δ b, substBodies_bvar_id Δ bs ss nRec]
-end
-
-private theorem liftRen_comp (k : Nat) (ρ1 ρ2 : Nat → Nat) :
-    (fun i => liftRen k ρ1 (liftRen k ρ2 i)) = liftRen k (fun i => ρ1 (ρ2 i)) := by
-  funext i
-  unfold liftRen
-  by_cases hi : i < k
-  · simp [hi]
-  · have hnk : ¬ (k + ρ2 (i - k) < k) := by omega
-    have hsub : k + ρ2 (i - k) - k = ρ2 (i - k) := by omega
-    simp [hi, hnk, hsub]
-
-mutual
-private theorem rename_comp (Δ : Adts) :
-    ∀ (e : Expr) (ρ1 ρ2 : Nat → Nat),
-      rename Δ ρ1 (rename Δ ρ2 e) = rename Δ (fun i => ρ1 (ρ2 i)) e
-  | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => fun _ _ => rfl
-  | .lam ps body => fun ρ1 ρ2 => by
-    simp [rename, rename_comp Δ body (liftRen ps.length ρ1) (liftRen ps.length ρ2), liftRen_comp]
-  | .methVal _ fnBody => fun ρ1 ρ2 => by
-    simp [rename, rename_comp Δ fnBody (liftRen 1 ρ1) (liftRen 1 ρ2), liftRen_comp]
-  | .recLam sig bodies _ _ => fun ρ1 ρ2 => by
-    simp [rename, renameBodies_comp Δ bodies sig sig.length ρ1 ρ2]
-  | .letrec sig bodies body => fun ρ1 ρ2 => by
-    simp [rename, renameBodies_comp Δ bodies sig sig.length ρ1 ρ2,
-      rename_comp Δ body (liftRen sig.length ρ1) (liftRen sig.length ρ2), liftRen_comp]
-  | .tyLam x | .keyLam _ x | .rowLam _ x | .tyApp x _ | .keyApp x _ | .rowApp x _
-  | .fold _ x | .unfold x | .tupleGet x _ | .instFields x _
-  | .getField x _ | .getFieldDirect x _ | .rowColCount x
-  | .tableEmpty1 x _ | .tableEmptyFromRow x | .tableLen x | .tableColCount x | .tableEmpty x
-  | .allocRef _ x | .deref x | .rawArrayLen x
-  | .isAdt _ x | .isVariant _ _ x | .sub x _ | .raise x => fun ρ1 ρ2 => by
-    simp [rename, rename_comp Δ x ρ1 ρ2]
-  | .tuple _ es | .rawArrayLit _ es | .adtCtor _ _ _ _ es
-  | .primApp _ es | .eqStep _ _ _ es => fun ρ1 ρ2 => by
-    simp [rename, renameExprs_comp Δ es ρ1 ρ2]
-  | .record _ fs | .rowLit _ fs => fun ρ1 ρ2 => by
-    simp [rename, renameFields_comp Δ fs ρ1 ρ2]
-  | .recExtend base updates => fun ρ1 ρ2 => by
-    simp [rename, rename_comp Δ base ρ1 ρ2, renameFields_comp Δ updates ρ1 ρ2]
-  | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
-  | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
-  | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => fun ρ1 ρ2 => by
-    simp [rename, rename_comp Δ a ρ1 ρ2, rename_comp Δ b ρ1 ρ2]
-  | .let_ _ a b | .refineCast _ _ a b => fun ρ1 ρ2 => by
-    simp [rename, rename_comp Δ a ρ1 ρ2, rename_comp Δ b (liftRen 1 ρ1) (liftRen 1 ρ2), liftRen_comp]
-  | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c
-  | .tableRename a b c | .rawArraySet a b c | .if_ a b c => fun ρ1 ρ2 => by
-    simp [rename, rename_comp Δ a ρ1 ρ2, rename_comp Δ b ρ1 ρ2, rename_comp Δ c ρ1 ρ2]
-  | .tableLit _ _ _ rows => fun ρ1 ρ2 => by
-    simp [rename, renameRows_comp Δ rows ρ1 ρ2]
-  | .tableRow tbl args | .tableSelect tbl args | .app tbl args => fun ρ1 ρ2 => by
-    simp [rename, rename_comp Δ tbl ρ1 ρ2, renameExprs_comp Δ args ρ1 ρ2]
-  | .cases_ adtId _ _ scrut brs elseBr => fun ρ1 ρ2 => by
-    simp [rename, rename_comp Δ scrut ρ1 ρ2,
-      renameBranches_comp Δ adtId brs ρ1 ρ2, renameOpt_comp Δ elseBr ρ1 ρ2]
-
-private theorem renameExprs_comp (Δ : Adts) :
-    ∀ (es : List Expr) (ρ1 ρ2 : Nat → Nat),
-      renameExprs Δ ρ1 (renameExprs Δ ρ2 es) = renameExprs Δ (fun i => ρ1 (ρ2 i)) es
-  | [], _, _ => rfl
-  | x :: xs, ρ1, ρ2 => by simp [renameExprs, rename_comp Δ x ρ1 ρ2, renameExprs_comp Δ xs ρ1 ρ2]
-
-private theorem renameFields_comp (Δ : Adts) :
-    ∀ (fs : List (PString × Expr)) (ρ1 ρ2 : Nat → Nat),
-      renameFields Δ ρ1 (renameFields Δ ρ2 fs) = renameFields Δ (fun i => ρ1 (ρ2 i)) fs
-  | [], _, _ => rfl
-  | (_, x) :: xs, ρ1, ρ2 => by simp [renameFields, rename_comp Δ x ρ1 ρ2, renameFields_comp Δ xs ρ1 ρ2]
-
-private theorem renameRows_comp (Δ : Adts) :
-    ∀ (rs : List (List Expr)) (ρ1 ρ2 : Nat → Nat),
-      renameRows Δ ρ1 (renameRows Δ ρ2 rs) = renameRows Δ (fun i => ρ1 (ρ2 i)) rs
-  | [], _, _ => rfl
-  | r :: rs, ρ1, ρ2 => by simp [renameRows, renameExprs_comp Δ r ρ1 ρ2, renameRows_comp Δ rs ρ1 ρ2]
-
-private theorem renameBranches_comp (Δ : Adts) (adtId : Nat) :
-    ∀ (bs : List (Nat × Expr)) (ρ1 ρ2 : Nat → Nat),
-      renameBranches Δ adtId ρ1 (renameBranches Δ adtId ρ2 bs) =
-      renameBranches Δ adtId (fun i => ρ1 (ρ2 i)) bs
-  | [], _, _ => rfl
-  | (vi, b) :: bs, ρ1, ρ2 => by
-    simp [renameBranches,
-      rename_comp Δ b (liftRen (branchArity Δ adtId vi) ρ1) (liftRen (branchArity Δ adtId vi) ρ2),
-      liftRen_comp, renameBranches_comp Δ adtId bs ρ1 ρ2]
-
-private theorem renameOpt_comp (Δ : Adts) :
-    ∀ (opt : Option Expr) (ρ1 ρ2 : Nat → Nat),
-      renameOpt Δ ρ1 (renameOpt Δ ρ2 opt) = renameOpt Δ (fun i => ρ1 (ρ2 i)) opt
-  | none, _, _ => rfl
-  | some e, ρ1, ρ2 => by simp [renameOpt, rename_comp Δ e ρ1 ρ2]
-
-private theorem renameBodies_comp (Δ : Adts) :
-    ∀ (bs : List Expr) (sig : List RecSig) (nRec : Nat) (ρ1 ρ2 : Nat → Nat),
-      renameBodies Δ sig nRec ρ1 (renameBodies Δ sig nRec ρ2 bs) =
-      renameBodies Δ sig nRec (fun i => ρ1 (ρ2 i)) bs
-  | [], _, _, _, _ => rfl
-  | b :: bs, [], nRec, ρ1, ρ2 => by
-    simp [renameBodies, rename_comp Δ b (liftRen nRec ρ1) (liftRen nRec ρ2),
-      liftRen_comp, renameBodies_comp Δ bs [] nRec ρ1 ρ2]
-  | b :: bs, (_, ps, _) :: ss, nRec, ρ1, ρ2 => by
-    simp [renameBodies, rename_comp Δ b (liftRen (ps.length + nRec) ρ1) (liftRen (ps.length + nRec) ρ2),
-      liftRen_comp, renameBodies_comp Δ bs ss nRec ρ1 ρ2]
-end
-
-private theorem renameAllList_length_local (ρT ρK ρR : Nat → Nat) :
-    ∀ (ts : List Ty), (renameAllList ρT ρK ρR ts).length = ts.length
-  | [] => rfl
-  | _ :: rest => congrArg (· + 1) (renameAllList_length_local ρT ρK ρR rest)
-
-private theorem renameAllSig_length_local (ρT ρK ρR : Nat → Nat) :
-    ∀ (ss : List RecSig), (renameAllSig ρT ρK ρR ss).length = ss.length
-  | [] => rfl
-  | (pbs, _, _) :: rest => by
-    rcases h : liftAllRenBinders ρT ρK ρR pbs with ⟨_, _, _⟩
-    simp [renameAllSig, h, renameAllSig_length_local ρT ρK ρR rest]
-
-mutual
-private theorem rename_renameAllExpr (Δ : Adts) :
-    ∀ (e : Expr) (ρ : Nat → Nat) (ρT ρK ρR : Nat → Nat),
-      rename Δ ρ (renameAllExpr ρT ρK ρR e) = renameAllExpr ρT ρK ρR (rename Δ ρ e)
-  | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => fun _ _ _ _ => rfl
-  | .lam ps body => fun ρ ρT ρK ρR => by
-    simp [rename, renameAllExpr, renameAllList_length_local,
-      rename_renameAllExpr Δ body (liftRen ps.length ρ) ρT ρK ρR]
-  | .methVal _ fnBody => fun ρ ρT ρK ρR => by
-    simp [rename, renameAllExpr, rename_renameAllExpr Δ fnBody (liftRen 1 ρ) ρT ρK ρR]
-  | .recLam sig bodies _ _ => fun ρ ρT ρK ρR => by
-    simp [rename, renameAllExpr, renameAllSig_length_local,
-      renameBodies_renameAllBodies Δ bodies sig sig.length ρ ρT ρK ρR]
-  | .letrec sig bodies body => fun ρ ρT ρK ρR => by
-    simp [rename, renameAllExpr, renameAllSig_length_local,
-      renameBodies_renameAllBodies Δ bodies sig sig.length ρ ρT ρK ρR,
-      rename_renameAllExpr Δ body (liftRen sig.length ρ) ρT ρK ρR]
-  | .tyLam body => fun ρ ρT ρK ρR => by
-    simp [rename, renameAllExpr, rename_renameAllExpr Δ body ρ (liftTyRen 1 ρT) ρK ρR]
-  | .keyLam _ body => fun ρ ρT ρK ρR => by
-    simp [rename, renameAllExpr, rename_renameAllExpr Δ body ρ ρT (liftTyRen 1 ρK) ρR]
-  | .rowLam _ body => fun ρ ρT ρK ρR => by
-    simp [rename, renameAllExpr, rename_renameAllExpr Δ body ρ ρT ρK (liftTyRen 1 ρR)]
-  | .tyApp x _ | .keyApp x _ | .rowApp x _ | .fold _ x | .unfold x
-  | .tupleGet x _ | .instFields x _ | .getField x _ | .getFieldDirect x _
-  | .rowColCount x | .tableEmpty1 x _ | .tableEmptyFromRow x | .tableLen x | .tableColCount x | .tableEmpty x
-  | .allocRef _ x | .deref x | .rawArrayLen x
-  | .isAdt _ x | .isVariant _ _ x | .sub x _ | .raise x => fun ρ ρT ρK ρR => by
-    simp [rename, renameAllExpr, rename_renameAllExpr Δ x ρ ρT ρK ρR]
-  | .tuple _ es | .rawArrayLit _ es | .adtCtor _ _ _ _ es
-  | .primApp _ es | .eqStep _ _ _ es => fun ρ ρT ρK ρR => by
-    simp [rename, renameAllExpr, renameExprs_renameAllExprList Δ es ρ ρT ρK ρR]
-  | .record _ fs | .rowLit _ fs => fun ρ ρT ρK ρR => by
-    simp [rename, renameAllExpr, renameFields_renameAllExprFields Δ fs ρ ρT ρK ρR]
-  | .recExtend base updates => fun ρ ρT ρK ρR => by
-    simp [rename, renameAllExpr, rename_renameAllExpr Δ base ρ ρT ρK ρR,
-      renameFields_renameAllExprFields Δ updates ρ ρT ρK ρR]
-  | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
-  | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
-  | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => fun ρ ρT ρK ρR => by
-    simp [rename, renameAllExpr, rename_renameAllExpr Δ a ρ ρT ρK ρR,
-      rename_renameAllExpr Δ b ρ ρT ρK ρR]
-  | .let_ _ a b | .refineCast _ _ a b => fun ρ ρT ρK ρR => by
-    simp [rename, renameAllExpr, rename_renameAllExpr Δ a ρ ρT ρK ρR,
-      rename_renameAllExpr Δ b (liftRen 1 ρ) ρT ρK ρR]
-  | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c
-  | .tableRename a b c | .rawArraySet a b c | .if_ a b c => fun ρ ρT ρK ρR => by
-    simp [rename, renameAllExpr, rename_renameAllExpr Δ a ρ ρT ρK ρR,
-      rename_renameAllExpr Δ b ρ ρT ρK ρR, rename_renameAllExpr Δ c ρ ρT ρK ρR]
-  | .tableLit _ _ _ rows => fun ρ ρT ρK ρR => by
-    simp [rename, renameAllExpr, renameRows_renameAllExprRows Δ rows ρ ρT ρK ρR]
-  | .tableRow tbl args | .tableSelect tbl args | .app tbl args => fun ρ ρT ρK ρR => by
-    simp [rename, renameAllExpr, rename_renameAllExpr Δ tbl ρ ρT ρK ρR,
-      renameExprs_renameAllExprList Δ args ρ ρT ρK ρR]
-  | .cases_ adtId _ _ scrut brs elseBr => fun ρ ρT ρK ρR => by
-    simp [rename, renameAllExpr, rename_renameAllExpr Δ scrut ρ ρT ρK ρR,
-      renameBranches_renameAllExprBranches Δ adtId brs ρ ρT ρK ρR,
-      renameOpt_renameAllExprOpt Δ elseBr ρ ρT ρK ρR]
-
-private theorem renameExprs_renameAllExprList (Δ : Adts) :
-    ∀ (es : List Expr) (ρ : Nat → Nat) (ρT ρK ρR : Nat → Nat),
-      renameExprs Δ ρ (renameAllExprList ρT ρK ρR es) = renameAllExprList ρT ρK ρR (renameExprs Δ ρ es)
-  | [], _, _, _, _ => rfl
-  | x :: xs, ρ, ρT, ρK, ρR => by
-    simp [renameExprs, renameAllExprList, rename_renameAllExpr Δ x ρ ρT ρK ρR,
-      renameExprs_renameAllExprList Δ xs ρ ρT ρK ρR]
-
-private theorem renameFields_renameAllExprFields (Δ : Adts) :
-    ∀ (fs : List (PString × Expr)) (ρ : Nat → Nat) (ρT ρK ρR : Nat → Nat),
-      renameFields Δ ρ (renameAllExprFields ρT ρK ρR fs) = renameAllExprFields ρT ρK ρR (renameFields Δ ρ fs)
-  | [], _, _, _, _ => rfl
-  | (_, x) :: xs, ρ, ρT, ρK, ρR => by
-    simp [renameFields, renameAllExprFields, rename_renameAllExpr Δ x ρ ρT ρK ρR,
-      renameFields_renameAllExprFields Δ xs ρ ρT ρK ρR]
-
-private theorem renameRows_renameAllExprRows (Δ : Adts) :
-    ∀ (rs : List (List Expr)) (ρ : Nat → Nat) (ρT ρK ρR : Nat → Nat),
-      renameRows Δ ρ (renameAllExprRows ρT ρK ρR rs) = renameAllExprRows ρT ρK ρR (renameRows Δ ρ rs)
-  | [], _, _, _, _ => rfl
-  | r :: rs, ρ, ρT, ρK, ρR => by
-    simp [renameRows, renameAllExprRows, renameExprs_renameAllExprList Δ r ρ ρT ρK ρR,
-      renameRows_renameAllExprRows Δ rs ρ ρT ρK ρR]
-
-private theorem renameBranches_renameAllExprBranches (Δ : Adts) (adtId : Nat) :
-    ∀ (bs : List (Nat × Expr)) (ρ : Nat → Nat) (ρT ρK ρR : Nat → Nat),
-      renameBranches Δ adtId ρ (renameAllExprBranches ρT ρK ρR bs) =
-      renameAllExprBranches ρT ρK ρR (renameBranches Δ adtId ρ bs)
-  | [], _, _, _, _ => rfl
-  | (vi, b) :: bs, ρ, ρT, ρK, ρR => by
-    simp [renameBranches, renameAllExprBranches,
-      rename_renameAllExpr Δ b (liftRen (branchArity Δ adtId vi) ρ) ρT ρK ρR,
-      renameBranches_renameAllExprBranches Δ adtId bs ρ ρT ρK ρR]
-
-private theorem renameOpt_renameAllExprOpt (Δ : Adts) :
-    ∀ (opt : Option Expr) (ρ : Nat → Nat) (ρT ρK ρR : Nat → Nat),
-      renameOpt Δ ρ (renameAllExprOpt ρT ρK ρR opt) = renameAllExprOpt ρT ρK ρR (renameOpt Δ ρ opt)
-  | none, _, _, _, _ => rfl
-  | some e, ρ, ρT, ρK, ρR => by simp [renameOpt, renameAllExprOpt, rename_renameAllExpr Δ e ρ ρT ρK ρR]
-
-private theorem renameBodies_renameAllBodies (Δ : Adts) :
-    ∀ (bs : List Expr) (sig : List RecSig) (nRec : Nat) (ρ : Nat → Nat) (ρT ρK ρR : Nat → Nat),
-      renameBodies Δ (renameAllSig ρT ρK ρR sig) nRec ρ (renameAllBodies sig ρT ρK ρR bs) =
-      renameAllBodies sig ρT ρK ρR (renameBodies Δ sig nRec ρ bs)
-  | [], _, _, _, _, _, _ => rfl
-  | b :: bs, [], nRec, ρ, ρT, ρK, ρR => by
-    have ih := renameBodies_renameAllBodies Δ bs [] nRec ρ ρT ρK ρR
-    dsimp only [renameAllSig] at ih
-    simp [renameAllSig, renameAllBodies, renameBodies,
-      rename_renameAllExpr Δ b (liftRen nRec ρ) ρT ρK ρR, ih]
-  | b :: bs, (pbs, ps, _) :: ss, nRec, ρ, ρT, ρK, ρR => by
-    rcases h : liftAllRenBinders ρT ρK ρR pbs with ⟨ρT', ρK', ρR'⟩
-    simp [renameAllSig, renameAllBodies, renameBodies, h, renameAllList_length_local,
-      rename_renameAllExpr Δ b (liftRen (ps.length + nRec) ρ) ρT' ρK' ρR',
-      renameBodies_renameAllBodies Δ bs ss nRec ρ ρT ρK ρR]
-end
-
-private theorem rename_liftN (Δ : Adts) (k : Nat) (ρ : Nat → Nat) (σ : Nat → Expr) :
-    (fun i => rename Δ (liftRen k ρ) (liftN Δ k σ i)) = liftN Δ k (fun i => rename Δ ρ (σ i)) := by
-  funext i
-  unfold liftN
-  by_cases hi : i < k
-  · simp [hi, rename, liftRen]
-  · simp only [hi, ↓reduceIte]
-    rw [rename_comp, rename_comp]
-    congr 1
-    funext j
-    unfold liftRen
-    have hnk : ¬ (j + k < k) := by omega
-    have hsub : j + k - k = j := by omega
-    simp only [hnk, ↓reduceIte, hsub]
-    omega
-
-private theorem rename_shiftAllSubstEnv (Δ : Adts) (dt dk dr : Nat) (ρ : Nat → Nat) (σ : Nat → Expr) :
-    (fun i => rename Δ ρ (shiftAllSubstEnv dt dk dr σ i)) =
-      shiftAllSubstEnv dt dk dr (fun i => rename Δ ρ (σ i)) := by
-  funext i
-  unfold shiftAllSubstEnv shiftAllExpr
-  exact rename_renameAllExpr Δ (σ i) ρ _ _ _
-
-private theorem rename_shiftEnvByBinders (Δ : Adts) (pbs : List PolyBinder) (ρ : Nat → Nat) (σ : Nat → Expr) :
-    (fun i => rename Δ ρ (shiftEnvByBinders pbs σ i)) =
-      shiftEnvByBinders pbs (fun i => rename Δ ρ (σ i)) := by
-  induction pbs generalizing σ with
-  | nil => rfl
-  | cons b bs ih =>
-    cases b <;> (dsimp only [shiftEnvByBinders]; rw [← rename_shiftAllSubstEnv]; exact ih _)
-
-mutual
-private theorem rename_subst (Δ : Adts) :
-    ∀ (e : Expr) (ρ : Nat → Nat) (σ : Nat → Expr),
-      rename Δ ρ (subst Δ σ e) = subst Δ (fun i => rename Δ ρ (σ i)) e
-  | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => fun _ _ => rfl
-  | .lam ps body => fun ρ σ => by
-    simp [subst, rename, rename_subst Δ body (liftRen ps.length ρ) (liftN Δ ps.length σ), rename_liftN]
-  | .methVal _ fnBody => fun ρ σ => by
-    simp [subst, rename, rename_subst Δ fnBody (liftRen 1 ρ) (liftN Δ 1 σ), rename_liftN]
-  | .tyLam body => fun ρ σ => by
-    simp [subst, rename, rename_subst Δ body ρ (shiftAllSubstEnv 1 0 0 σ), rename_shiftAllSubstEnv]
-  | .keyLam _ body => fun ρ σ => by
-    simp [subst, rename, rename_subst Δ body ρ (shiftAllSubstEnv 0 1 0 σ), rename_shiftAllSubstEnv]
-  | .rowLam _ body => fun ρ σ => by
-    simp [subst, rename, rename_subst Δ body ρ (shiftAllSubstEnv 0 0 1 σ), rename_shiftAllSubstEnv]
-  | .recLam sig bodies _ _ => fun ρ σ => by
-    simp [subst, rename, renameBodies_substBodies Δ bodies sig sig.length ρ σ]
-  | .letrec sig bodies body => fun ρ σ => by
-    simp [subst, rename, renameBodies_substBodies Δ bodies sig sig.length ρ σ,
-      rename_subst Δ body (liftRen sig.length ρ) (liftN Δ sig.length σ), rename_liftN]
-  | .tyApp x _ | .keyApp x _ | .rowApp x _ | .fold _ x | .unfold x
-  | .tupleGet x _ | .instFields x _ | .getField x _ | .getFieldDirect x _
-  | .rowColCount x | .tableEmpty1 x _ | .tableEmptyFromRow x | .tableLen x | .tableColCount x | .tableEmpty x
-  | .allocRef _ x | .deref x | .rawArrayLen x
-  | .isAdt _ x | .isVariant _ _ x | .sub x _ | .raise x => fun ρ σ => by
-    simp [subst, rename, rename_subst Δ x ρ σ]
-  | .tuple _ es | .rawArrayLit _ es | .adtCtor _ _ _ _ es
-  | .primApp _ es | .eqStep _ _ _ es => fun ρ σ => by
-    simp [subst, rename, renameExprs_substExprs Δ es ρ σ]
-  | .record _ fs | .rowLit _ fs => fun ρ σ => by
-    simp [subst, rename, renameFields_substFields Δ fs ρ σ]
-  | .recExtend base updates => fun ρ σ => by
-    simp [subst, rename, rename_subst Δ base ρ σ, renameFields_substFields Δ updates ρ σ]
-  | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
-  | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
-  | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => fun ρ σ => by
-    simp [subst, rename, rename_subst Δ a ρ σ, rename_subst Δ b ρ σ]
-  | .let_ _ a b | .refineCast _ _ a b => fun ρ σ => by
-    simp [subst, rename, rename_subst Δ a ρ σ, rename_subst Δ b (liftRen 1 ρ) (liftN Δ 1 σ), rename_liftN]
-  | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c
-  | .tableRename a b c | .rawArraySet a b c | .if_ a b c => fun ρ σ => by
-    simp [subst, rename, rename_subst Δ a ρ σ, rename_subst Δ b ρ σ, rename_subst Δ c ρ σ]
-  | .tableLit _ _ _ rows => fun ρ σ => by
-    simp [subst, rename, renameRows_substRows Δ rows ρ σ]
-  | .tableRow tbl args | .tableSelect tbl args | .app tbl args => fun ρ σ => by
-    simp [subst, rename, rename_subst Δ tbl ρ σ, renameExprs_substExprs Δ args ρ σ]
-  | .cases_ adtId _ _ scrut brs elseBr => fun ρ σ => by
-    simp [subst, rename, rename_subst Δ scrut ρ σ,
-      renameBranches_substBranches Δ adtId brs ρ σ, renameOpt_substOpt Δ elseBr ρ σ]
-
-private theorem renameExprs_substExprs (Δ : Adts) :
-    ∀ (es : List Expr) (ρ : Nat → Nat) (σ : Nat → Expr),
-      renameExprs Δ ρ (substExprs Δ σ es) = substExprs Δ (fun i => rename Δ ρ (σ i)) es
-  | [], _, _ => rfl
-  | x :: xs, ρ, σ => by simp [substExprs, renameExprs, rename_subst Δ x ρ σ, renameExprs_substExprs Δ xs ρ σ]
-
-private theorem renameFields_substFields (Δ : Adts) :
-    ∀ (fs : List (PString × Expr)) (ρ : Nat → Nat) (σ : Nat → Expr),
-      renameFields Δ ρ (substFields Δ σ fs) = substFields Δ (fun i => rename Δ ρ (σ i)) fs
-  | [], _, _ => rfl
-  | (_, x) :: xs, ρ, σ => by simp [substFields, renameFields, rename_subst Δ x ρ σ, renameFields_substFields Δ xs ρ σ]
-
-private theorem renameRows_substRows (Δ : Adts) :
-    ∀ (rs : List (List Expr)) (ρ : Nat → Nat) (σ : Nat → Expr),
-      renameRows Δ ρ (substRows Δ σ rs) = substRows Δ (fun i => rename Δ ρ (σ i)) rs
-  | [], _, _ => rfl
-  | r :: rs, ρ, σ => by simp [substRows, renameRows, renameExprs_substExprs Δ r ρ σ, renameRows_substRows Δ rs ρ σ]
-
-private theorem renameBranches_substBranches (Δ : Adts) (adtId : Nat) :
-    ∀ (bs : List (Nat × Expr)) (ρ : Nat → Nat) (σ : Nat → Expr),
-      renameBranches Δ adtId ρ (substBranches Δ adtId σ bs) =
-      substBranches Δ adtId (fun i => rename Δ ρ (σ i)) bs
-  | [], _, _ => rfl
-  | (vi, b) :: bs, ρ, σ => by
-    simp [substBranches, renameBranches,
-      rename_subst Δ b (liftRen (branchArity Δ adtId vi) ρ) (liftN Δ (branchArity Δ adtId vi) σ),
-      rename_liftN, renameBranches_substBranches Δ adtId bs ρ σ]
-
-private theorem renameOpt_substOpt (Δ : Adts) :
-    ∀ (opt : Option Expr) (ρ : Nat → Nat) (σ : Nat → Expr),
-      renameOpt Δ ρ (substOpt Δ σ opt) = substOpt Δ (fun i => rename Δ ρ (σ i)) opt
-  | none, _, _ => rfl
-  | some e, ρ, σ => by simp [substOpt, renameOpt, rename_subst Δ e ρ σ]
-
-private theorem renameBodies_substBodies (Δ : Adts) :
-    ∀ (bs : List Expr) (sig : List RecSig) (nRec : Nat) (ρ : Nat → Nat) (σ : Nat → Expr),
-      renameBodies Δ sig nRec ρ (substBodies Δ sig nRec σ bs) =
-      substBodies Δ sig nRec (fun i => rename Δ ρ (σ i)) bs
-  | [], _, _, _, _ => rfl
-  | b :: bs, [], nRec, ρ, σ => by
-    simp [substBodies, renameBodies,
-      rename_subst Δ b (liftRen nRec ρ) (liftN Δ nRec σ), rename_liftN,
-      renameBodies_substBodies Δ bs [] nRec ρ σ]
-  | b :: bs, (pbs, ps, _) :: ss, nRec, ρ, σ => by
-    simp [substBodies, renameBodies,
-      rename_subst Δ b (liftRen (ps.length + nRec) ρ) (liftN Δ (ps.length + nRec) (shiftEnvByBinders pbs σ)),
-      rename_liftN, rename_shiftEnvByBinders,
-      renameBodies_substBodies Δ bs ss nRec ρ σ]
-end
-
-def TyClosedSubst (σ : Nat → Expr) : Prop :=
-  ∀ i dt dk dr, shiftAllExpr dt dk dr (σ i) = σ i
-
-private theorem tyClosedSubst_liftN (Δ : Adts) (k : Nat) {σ : Nat → Expr}
-    (h : TyClosedSubst σ) : TyClosedSubst (liftN Δ k σ) := by
-  intro i dt dk dr
-  unfold liftN
-  by_cases hi : i < k
-  · simp [hi, shiftAllExpr, renameAllExpr]
-  · simp only [hi, ↓reduceIte]
-    unfold shiftAllExpr
-    rw [← rename_renameAllExpr]
-    exact congrArg (rename Δ (fun j => j + k)) (h (i - k) dt dk dr)
-
-private theorem shiftAllSubstEnv_of_tyClosed {σ : Nat → Expr}
-    (h : TyClosedSubst σ) (dt dk dr : Nat) :
-    shiftAllSubstEnv dt dk dr σ = σ := by
-  funext i
-  exact h i dt dk dr
-
-private theorem shiftEnvByBinders_of_tyClosed {σ : Nat → Expr}
-    (h : TyClosedSubst σ) :
-    ∀ (pbs : List PolyBinder), shiftEnvByBinders pbs σ = σ
-  | [] => rfl
-  | .ty :: bs => by rw [shiftEnvByBinders, shiftAllSubstEnv_of_tyClosed h]; exact shiftEnvByBinders_of_tyClosed h bs
-  | .key _ :: bs => by rw [shiftEnvByBinders, shiftAllSubstEnv_of_tyClosed h]; exact shiftEnvByBinders_of_tyClosed h bs
-  | .row _ :: bs => by rw [shiftEnvByBinders, shiftAllSubstEnv_of_tyClosed h]; exact shiftEnvByBinders_of_tyClosed h bs
-
-private theorem subst_liftN_comp (Δ : Adts) (k : Nat) (τ σ : Nat → Expr) :
-    (fun i => subst Δ (liftN Δ k τ) (liftN Δ k σ i)) =
-      liftN Δ k (fun i => subst Δ τ (σ i)) := by
-  funext i
-  unfold liftN
-  by_cases hi : i < k
-  · simp [hi, subst]
-  · simp only [hi, ↓reduceIte]
-    rw [subst_rename, rename_subst]
-    congr 1
-    funext j
-    have hnk : ¬ (j + k < k) := by omega
-    have hsub : j + k - k = j := by omega
-    simp [hnk, hsub]
-
-mutual
-private theorem subst_comp_tyClosed (Δ : Adts) :
-    ∀ (e : Expr) (τ σ : Nat → Expr),
-      TyClosedSubst τ →
-      TyClosedSubst σ →
-      TyClosedSubst (fun i => subst Δ τ (σ i)) →
-      subst Δ τ (subst Δ σ e) = subst Δ (fun i => subst Δ τ (σ i)) e
-  | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => fun _ _ _ _ _ => rfl
-  | .lam ps body => fun τ σ hτ hσ hτσ => by
-    have hc := subst_comp_tyClosed Δ body (liftN Δ ps.length τ) (liftN Δ ps.length σ)
-      (tyClosedSubst_liftN Δ ps.length hτ) (tyClosedSubst_liftN Δ ps.length hσ)
-      (by rw [subst_liftN_comp]; exact tyClosedSubst_liftN Δ ps.length hτσ)
-    simp [subst, hc, subst_liftN_comp]
-  | .methVal _ fnBody => fun τ σ hτ hσ hτσ => by
-    have hc := subst_comp_tyClosed Δ fnBody (liftN Δ 1 τ) (liftN Δ 1 σ)
-      (tyClosedSubst_liftN Δ 1 hτ) (tyClosedSubst_liftN Δ 1 hσ)
-      (by rw [subst_liftN_comp]; exact tyClosedSubst_liftN Δ 1 hτσ)
-    simp [subst, hc, subst_liftN_comp]
-  | .tyLam body => fun τ σ hτ hσ hτσ => by
-    simp [subst, shiftAllSubstEnv_of_tyClosed hτ, shiftAllSubstEnv_of_tyClosed hσ,
-      shiftAllSubstEnv_of_tyClosed hτσ, subst_comp_tyClosed Δ body τ σ hτ hσ hτσ]
-  | .keyLam _ body => fun τ σ hτ hσ hτσ => by
-    simp [subst, shiftAllSubstEnv_of_tyClosed hτ, shiftAllSubstEnv_of_tyClosed hσ,
-      shiftAllSubstEnv_of_tyClosed hτσ, subst_comp_tyClosed Δ body τ σ hτ hσ hτσ]
-  | .rowLam _ body => fun τ σ hτ hσ hτσ => by
-    simp [subst, shiftAllSubstEnv_of_tyClosed hτ, shiftAllSubstEnv_of_tyClosed hσ,
-      shiftAllSubstEnv_of_tyClosed hτσ, subst_comp_tyClosed Δ body τ σ hτ hσ hτσ]
-  | .recLam sig bodies _ _ => fun τ σ hτ hσ hτσ => by
-    simp [subst, substBodies_comp_tyClosed Δ bodies sig sig.length τ σ hτ hσ hτσ]
-  | .letrec sig bodies body => fun τ σ hτ hσ hτσ => by
-    have hc := subst_comp_tyClosed Δ body (liftN Δ sig.length τ) (liftN Δ sig.length σ)
-      (tyClosedSubst_liftN Δ sig.length hτ) (tyClosedSubst_liftN Δ sig.length hσ)
-      (by rw [subst_liftN_comp]; exact tyClosedSubst_liftN Δ sig.length hτσ)
-    simp [subst, substBodies_comp_tyClosed Δ bodies sig sig.length τ σ hτ hσ hτσ, hc, subst_liftN_comp]
-  | .tyApp x _ | .keyApp x _ | .rowApp x _ | .fold _ x | .unfold x
-  | .tupleGet x _ | .instFields x _ | .getField x _ | .getFieldDirect x _
-  | .rowColCount x | .tableEmpty1 x _ | .tableEmptyFromRow x | .tableLen x | .tableColCount x | .tableEmpty x
-  | .allocRef _ x | .deref x | .rawArrayLen x
-  | .isAdt _ x | .isVariant _ _ x | .sub x _ | .raise x => fun τ σ hτ hσ hτσ => by
-    simp [subst, subst_comp_tyClosed Δ x τ σ hτ hσ hτσ]
-  | .tuple _ es | .rawArrayLit _ es | .adtCtor _ _ _ _ es
-  | .primApp _ es | .eqStep _ _ _ es => fun τ σ hτ hσ hτσ => by
-    simp [subst, substExprs_comp_tyClosed Δ es τ σ hτ hσ hτσ]
-  | .record _ fs | .rowLit _ fs => fun τ σ hτ hσ hτσ => by
-    simp [subst, substFields_comp_tyClosed Δ fs τ σ hτ hσ hτσ]
-  | .recExtend base updates => fun τ σ hτ hσ hτσ => by
-    simp [subst, subst_comp_tyClosed Δ base τ σ hτ hσ hτσ, substFields_comp_tyClosed Δ updates τ σ hτ hσ hτσ]
-  | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
-  | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
-  | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => fun τ σ hτ hσ hτσ => by
-    simp [subst, subst_comp_tyClosed Δ a τ σ hτ hσ hτσ, subst_comp_tyClosed Δ b τ σ hτ hσ hτσ]
-  | .let_ _ a b | .refineCast _ _ a b => fun τ σ hτ hσ hτσ => by
-    have hc := subst_comp_tyClosed Δ b (liftN Δ 1 τ) (liftN Δ 1 σ)
-      (tyClosedSubst_liftN Δ 1 hτ) (tyClosedSubst_liftN Δ 1 hσ)
-      (by rw [subst_liftN_comp]; exact tyClosedSubst_liftN Δ 1 hτσ)
-    simp [subst, subst_comp_tyClosed Δ a τ σ hτ hσ hτσ, hc, subst_liftN_comp]
-  | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c
-  | .tableRename a b c | .rawArraySet a b c | .if_ a b c => fun τ σ hτ hσ hτσ => by
-    simp [subst, subst_comp_tyClosed Δ a τ σ hτ hσ hτσ,
-      subst_comp_tyClosed Δ b τ σ hτ hσ hτσ, subst_comp_tyClosed Δ c τ σ hτ hσ hτσ]
-  | .tableLit _ _ _ rows => fun τ σ hτ hσ hτσ => by
-    simp [subst, substRows_comp_tyClosed Δ rows τ σ hτ hσ hτσ]
-  | .tableRow tbl args | .tableSelect tbl args | .app tbl args => fun τ σ hτ hσ hτσ => by
-    simp [subst, subst_comp_tyClosed Δ tbl τ σ hτ hσ hτσ, substExprs_comp_tyClosed Δ args τ σ hτ hσ hτσ]
-  | .cases_ adtId _ _ scrut brs elseBr => fun τ σ hτ hσ hτσ => by
-    simp [subst, subst_comp_tyClosed Δ scrut τ σ hτ hσ hτσ,
-      substBranches_comp_tyClosed Δ adtId brs τ σ hτ hσ hτσ,
-      substOpt_comp_tyClosed Δ elseBr τ σ hτ hσ hτσ]
-
-private theorem substExprs_comp_tyClosed (Δ : Adts) :
-    ∀ (es : List Expr) (τ σ : Nat → Expr),
-      TyClosedSubst τ → TyClosedSubst σ → TyClosedSubst (fun i => subst Δ τ (σ i)) →
-      substExprs Δ τ (substExprs Δ σ es) = substExprs Δ (fun i => subst Δ τ (σ i)) es
-  | [], _, _, _, _, _ => rfl
-  | x :: xs, τ, σ, hτ, hσ, hτσ => by
-    simp [substExprs, subst_comp_tyClosed Δ x τ σ hτ hσ hτσ, substExprs_comp_tyClosed Δ xs τ σ hτ hσ hτσ]
-
-private theorem substFields_comp_tyClosed (Δ : Adts) :
-    ∀ (fs : List (PString × Expr)) (τ σ : Nat → Expr),
-      TyClosedSubst τ → TyClosedSubst σ → TyClosedSubst (fun i => subst Δ τ (σ i)) →
-      substFields Δ τ (substFields Δ σ fs) = substFields Δ (fun i => subst Δ τ (σ i)) fs
-  | [], _, _, _, _, _ => rfl
-  | (_, x) :: xs, τ, σ, hτ, hσ, hτσ => by
-    simp [substFields, subst_comp_tyClosed Δ x τ σ hτ hσ hτσ, substFields_comp_tyClosed Δ xs τ σ hτ hσ hτσ]
-
-private theorem substRows_comp_tyClosed (Δ : Adts) :
-    ∀ (rs : List (List Expr)) (τ σ : Nat → Expr),
-      TyClosedSubst τ → TyClosedSubst σ → TyClosedSubst (fun i => subst Δ τ (σ i)) →
-      substRows Δ τ (substRows Δ σ rs) = substRows Δ (fun i => subst Δ τ (σ i)) rs
-  | [], _, _, _, _, _ => rfl
-  | r :: rs, τ, σ, hτ, hσ, hτσ => by
-    simp [substRows, substExprs_comp_tyClosed Δ r τ σ hτ hσ hτσ, substRows_comp_tyClosed Δ rs τ σ hτ hσ hτσ]
-
-private theorem substBranches_comp_tyClosed (Δ : Adts) (adtId : Nat) :
-    ∀ (bs : List (Nat × Expr)) (τ σ : Nat → Expr),
-      TyClosedSubst τ → TyClosedSubst σ → TyClosedSubst (fun i => subst Δ τ (σ i)) →
-      substBranches Δ adtId τ (substBranches Δ adtId σ bs) =
-      substBranches Δ adtId (fun i => subst Δ τ (σ i)) bs
-  | [], _, _, _, _, _ => rfl
-  | (vi, b) :: bs, τ, σ, hτ, hσ, hτσ => by
-    let ar := branchArity Δ adtId vi
-    have hc := subst_comp_tyClosed Δ b (liftN Δ ar τ) (liftN Δ ar σ)
-      (tyClosedSubst_liftN Δ ar hτ) (tyClosedSubst_liftN Δ ar hσ)
-      (by rw [subst_liftN_comp]; exact tyClosedSubst_liftN Δ ar hτσ)
-    simp [substBranches, ar, hc, subst_liftN_comp, substBranches_comp_tyClosed Δ adtId bs τ σ hτ hσ hτσ]
-
-private theorem substOpt_comp_tyClosed (Δ : Adts) :
-    ∀ (opt : Option Expr) (τ σ : Nat → Expr),
-      TyClosedSubst τ → TyClosedSubst σ → TyClosedSubst (fun i => subst Δ τ (σ i)) →
-      substOpt Δ τ (substOpt Δ σ opt) = substOpt Δ (fun i => subst Δ τ (σ i)) opt
-  | none, _, _, _, _, _ => rfl
-  | some e, τ, σ, hτ, hσ, hτσ => by simp [substOpt, subst_comp_tyClosed Δ e τ σ hτ hσ hτσ]
-
-private theorem substBodies_comp_tyClosed (Δ : Adts) :
-    ∀ (bs : List Expr) (sig : List RecSig) (nRec : Nat) (τ σ : Nat → Expr),
-      TyClosedSubst τ → TyClosedSubst σ → TyClosedSubst (fun i => subst Δ τ (σ i)) →
-      substBodies Δ sig nRec τ (substBodies Δ sig nRec σ bs) =
-      substBodies Δ sig nRec (fun i => subst Δ τ (σ i)) bs
-  | [], _, _, _, _, _, _, _ => rfl
-  | b :: bs, [], nRec, τ, σ, hτ, hσ, hτσ => by
-    have hc := subst_comp_tyClosed Δ b (liftN Δ nRec τ) (liftN Δ nRec σ)
-      (tyClosedSubst_liftN Δ nRec hτ) (tyClosedSubst_liftN Δ nRec hσ)
-      (by rw [subst_liftN_comp]; exact tyClosedSubst_liftN Δ nRec hτσ)
-    simp [substBodies, hc, subst_liftN_comp, substBodies_comp_tyClosed Δ bs [] nRec τ σ hτ hσ hτσ]
-  | b :: bs, (pbs, ps, _) :: ss, nRec, τ, σ, hτ, hσ, hτσ => by
-    rw [substBodies, substBodies, substBodies,
-        shiftEnvByBinders_of_tyClosed hτ, shiftEnvByBinders_of_tyClosed hσ,
-        shiftEnvByBinders_of_tyClosed hτσ]
-    have hc := subst_comp_tyClosed Δ b (liftN Δ (ps.length + nRec) τ) (liftN Δ (ps.length + nRec) σ)
-      (tyClosedSubst_liftN Δ (ps.length + nRec) hτ) (tyClosedSubst_liftN Δ (ps.length + nRec) hσ)
-      (by rw [subst_liftN_comp]; exact tyClosedSubst_liftN Δ (ps.length + nRec) hτσ)
-    rw [hc, subst_liftN_comp, substBodies_comp_tyClosed Δ bs ss nRec τ σ hτ hσ hτσ]
-end
-
-theorem tyClosedSubst_substEnv {vs : List Expr}
-    (hvs : ∀ v ∈ vs, ∀ dt dk dr, shiftAllExpr dt dk dr v = v) :
-    TyClosedSubst (substEnv vs) := by
-  intro i dt dk dr
-  unfold substEnv
-  by_cases hi : i < vs.length
-  · simp only [hi, ↓reduceDIte]
-    exact hvs vs[i] (List.getElem_mem hi) dt dk dr
-  · simp [hi, shiftAllExpr, renameAllExpr]
-
-theorem substEnv_cons_succ (w : Expr) (vs : List Expr) (j : Nat) :
-    substEnv (w :: vs) (j + 1) = substEnv vs j := by
-  unfold substEnv
+theorem dynSubstEnv_cons_succ (w : DynExpr) (vs : List DynExpr) (j : Nat) :
+    dynSubstEnv (w :: vs) (j + 1) = dynSubstEnv vs j := by
+  unfold dynSubstEnv
   by_cases hj : j < vs.length
   · have hj1 : j + 1 < (w :: vs).length := by simp; omega
     simp only [hj, hj1, ↓reduceDIte, List.getElem_cons_succ]
@@ -1183,166 +14,25 @@ theorem substEnv_cons_succ (w : Expr) (vs : List Expr) (j : Nat) :
     have hsub : (j + 1) - (w :: vs).length = j - vs.length := by simp
     simp only [hj, hj1, ↓reduceDIte, hsub]
 
-theorem substList_singleton_liftN_substEnv (Δ : Adts) {w : Expr} {vs : List Expr}
-    (hw : ∀ dt dk dr, shiftAllExpr dt dk dr w = w)
-    (hvs : ∀ v ∈ vs, ∀ dt dk dr, shiftAllExpr dt dk dr v = v)
-    (e : Expr) :
-    substList Δ [w] (subst Δ (liftN Δ 1 (substEnv vs)) e) =
-      substList Δ (w :: vs) e := by
-  have hPointwise : (fun i => subst Δ (substEnv [w]) (liftN Δ 1 (substEnv vs) i)) =
-      substEnv (w :: vs) := by
-    funext i
-    cases i with
-    | zero => rfl
-    | succ j =>
-      rw [substEnv_cons_succ]
-      unfold liftN
-      have hnj : ¬ (j + 1 < 1) := by omega
-      have hsub : j + 1 - 1 = j := by omega
-      simp only [hnj, ↓reduceIte, hsub]
-      rw [subst_rename]
-      have hBvar : (fun m => substEnv [w] (m + 1)) = Expr.bvar := by
-        funext m
-        unfold substEnv
-        have hnm : ¬ (m + 1 < [w].length) := by simp
-        have hms : (m + 1) - [w].length = m := by simp
-        simp only [hnm, ↓reduceDIte, hms]
-      rw [hBvar, subst_bvar_id]
-  unfold substList
-  have hτ : TyClosedSubst (substEnv [w]) :=
-    tyClosedSubst_substEnv (fun u hu => by simp at hu; subst hu; exact hw)
-  have hσ : TyClosedSubst (liftN Δ 1 (substEnv vs)) :=
-    tyClosedSubst_liftN Δ 1 (tyClosedSubst_substEnv hvs)
-  have hτσ : TyClosedSubst (fun i => subst Δ (substEnv [w]) (liftN Δ 1 (substEnv vs) i)) := by
-    rw [hPointwise]
-    exact tyClosedSubst_substEnv (fun u hu => by
-      rcases List.mem_cons.mp hu with rfl | hm
-      · exact hw
-      · exact hvs u hm)
-  rw [subst_comp_tyClosed Δ e _ _ hτ hσ hτσ, hPointwise]
+theorem liftRen_zero (ρ : Nat → Nat) : liftRen 0 ρ = ρ := by
+  funext i
+  simp [liftRen]
 
-mutual
-theorem collectFreeBvars_vcInstExpr (Δ : Adts) (τs : List Ty) :
-    ∀ (e : Expr) (d cutoff : Nat) (acc : List Nat),
-      collectFreeBvars Δ cutoff (vcInstExpr τs d e) acc = collectFreeBvars Δ cutoff e acc
-  | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => fun _ _ _ => rfl
-  | .lam ps body => fun d cutoff acc => by
-    simp [vcInstExpr, collectFreeBvars, vcInstTyList_length,
-      collectFreeBvars_vcInstExpr Δ τs body d (cutoff + ps.length) acc]
-  | .recLam sig bodies _ _ => fun d cutoff acc => by
-    simp [vcInstExpr, collectFreeBvars, vcInstRecSigs_length,
-      collectFreeBvarsBodies_vcInstRecBodies Δ τs bodies d cutoff sig sig.length acc]
-  | .letrec sig bodies body => fun d cutoff acc => by
-    simp [vcInstExpr, collectFreeBvars, vcInstRecSigs_length,
-      collectFreeBvarsBodies_vcInstRecBodies Δ τs bodies d cutoff sig sig.length acc,
-      collectFreeBvars_vcInstExpr Δ τs body d (cutoff + sig.length)]
-  | .methVal _ fnBody => fun d cutoff acc =>
-    collectFreeBvars_vcInstExpr Δ τs fnBody d (cutoff + 1) acc
-  | .tyLam body => fun d cutoff acc =>
-    collectFreeBvars_vcInstExpr Δ τs body (d + 1) cutoff acc
-  | .keyLam _ x | .rowLam _ x | .fold _ x | .unfold x
-  | .tyApp x _ | .keyApp x _ | .rowApp x _ | .tupleGet x _ | .instFields x _
-  | .getField x _ | .getFieldDirect x _ | .rowColCount x | .tableEmpty1 x _
-  | .tableEmptyFromRow x | .tableLen x | .tableColCount x | .tableEmpty x
-  | .allocRef _ x | .deref x | .rawArrayLen x | .isAdt _ x | .isVariant _ _ x
-  | .sub x _ | .raise x => fun d cutoff acc =>
-    collectFreeBvars_vcInstExpr Δ τs x d cutoff acc
-  | .tuple _ es | .rawArrayLit _ es | .adtCtor _ _ _ _ es
-  | .primApp _ es | .eqStep _ _ _ es => fun d cutoff acc =>
-    collectFreeBvarsList_vcInstExprList Δ τs es d cutoff acc
-  | .record _ fs | .rowLit _ fs => fun d cutoff acc =>
-    collectFreeBvarsFields_vcInstExprFields Δ τs fs d cutoff acc
-  | .recExtend base updates => fun d cutoff acc => by
-    simp [vcInstExpr, collectFreeBvars,
-      collectFreeBvars_vcInstExpr Δ τs base d cutoff acc,
-      collectFreeBvarsFields_vcInstExprFields Δ τs updates d cutoff]
-  | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
-  | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
-  | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => fun d cutoff acc => by
-    simp [vcInstExpr, collectFreeBvars,
-      collectFreeBvars_vcInstExpr Δ τs a d cutoff acc,
-      collectFreeBvars_vcInstExpr Δ τs b d cutoff]
-  | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c
-  | .tableRename a b c | .rawArraySet a b c | .if_ a b c => fun d cutoff acc => by
-    simp [vcInstExpr, collectFreeBvars,
-      collectFreeBvars_vcInstExpr Δ τs a d cutoff acc,
-      collectFreeBvars_vcInstExpr Δ τs b d cutoff,
-      collectFreeBvars_vcInstExpr Δ τs c d cutoff]
-  | .tableRow tbl args | .tableSelect tbl args | .app tbl args => fun d cutoff acc => by
-    simp [vcInstExpr, collectFreeBvars,
-      collectFreeBvars_vcInstExpr Δ τs tbl d cutoff acc,
-      collectFreeBvarsList_vcInstExprList Δ τs args d cutoff]
-  | .tableLit _ _ _ rows => fun d cutoff acc =>
-    collectFreeBvarsRows_vcInstExprRows Δ τs rows d cutoff acc
-  | .cases_ adtId _ _ scrut branches elseBr => fun d cutoff acc => by
-    cases elseBr with
-    | none =>
-      simp [vcInstExpr, vcInstExprOpt, collectFreeBvars,
-        collectFreeBvars_vcInstExpr Δ τs scrut d cutoff acc,
-        collectFreeBvarsBranches_vcInstExprBranches Δ τs adtId branches d cutoff]
-    | some eb =>
-      simp [vcInstExpr, vcInstExprOpt, collectFreeBvars,
-        collectFreeBvars_vcInstExpr Δ τs scrut d cutoff acc,
-        collectFreeBvarsBranches_vcInstExprBranches Δ τs adtId branches d cutoff,
-        collectFreeBvars_vcInstExpr Δ τs eb d cutoff]
-  | .let_ _ val body | .refineCast _ _ val body => fun d cutoff acc => by
-    simp [vcInstExpr, collectFreeBvars,
-      collectFreeBvars_vcInstExpr Δ τs val d cutoff acc,
-      collectFreeBvars_vcInstExpr Δ τs body d (cutoff + 1)]
-
-theorem collectFreeBvarsList_vcInstExprList (Δ : Adts) (τs : List Ty) :
-    ∀ (es : List Expr) (d cutoff : Nat) (acc : List Nat),
-      collectFreeBvarsList Δ cutoff (vcInstExprList τs d es) acc = collectFreeBvarsList Δ cutoff es acc
-  | [], _, _, _ => rfl
-  | x :: xs, d, cutoff, acc => by
-    simp [vcInstExprList, collectFreeBvarsList,
-      collectFreeBvars_vcInstExpr Δ τs x d cutoff acc,
-      collectFreeBvarsList_vcInstExprList Δ τs xs d cutoff]
-
-theorem collectFreeBvarsFields_vcInstExprFields (Δ : Adts) (τs : List Ty) :
-    ∀ (fs : List (PString × Expr)) (d cutoff : Nat) (acc : List Nat),
-      collectFreeBvarsFields Δ cutoff (vcInstExprFields τs d fs) acc = collectFreeBvarsFields Δ cutoff fs acc
-  | [], _, _, _ => rfl
-  | (_, x) :: xs, d, cutoff, acc => by
-    simp [vcInstExprFields, collectFreeBvarsFields,
-      collectFreeBvars_vcInstExpr Δ τs x d cutoff acc,
-      collectFreeBvarsFields_vcInstExprFields Δ τs xs d cutoff]
-
-theorem collectFreeBvarsRows_vcInstExprRows (Δ : Adts) (τs : List Ty) :
-    ∀ (rs : List (List Expr)) (d cutoff : Nat) (acc : List Nat),
-      collectFreeBvarsRows Δ cutoff (vcInstExprRows τs d rs) acc = collectFreeBvarsRows Δ cutoff rs acc
-  | [], _, _, _ => rfl
-  | r :: rs, d, cutoff, acc => by
-    simp [vcInstExprRows, collectFreeBvarsRows,
-      collectFreeBvarsList_vcInstExprList Δ τs r d cutoff acc,
-      collectFreeBvarsRows_vcInstExprRows Δ τs rs d cutoff]
-
-theorem collectFreeBvarsBranches_vcInstExprBranches (Δ : Adts) (τs : List Ty) (adtId : Nat) :
-    ∀ (bs : List (Nat × Expr)) (d cutoff : Nat) (acc : List Nat),
-      collectFreeBvarsBranches Δ cutoff adtId (vcInstExprBranches τs d bs) acc =
-      collectFreeBvarsBranches Δ cutoff adtId bs acc
-  | [], _, _, _ => rfl
-  | (vi, b) :: rest, d, cutoff, acc => by
-    simp [vcInstExprBranches, collectFreeBvarsBranches,
-      collectFreeBvars_vcInstExpr Δ τs b d (cutoff + vcBranchArity Δ adtId vi) acc,
-      collectFreeBvarsBranches_vcInstExprBranches Δ τs adtId rest d cutoff]
-
-theorem collectFreeBvarsBodies_vcInstRecBodies (Δ : Adts) (τs : List Ty) :
-    ∀ (bs : List Expr) (d cutoff : Nat) (sig : List RecSig) (nRec : Nat) (acc : List Nat),
-      collectFreeBvarsBodies Δ cutoff (vcInstRecSigs τs d sig) nRec (vcInstRecBodies τs d sig bs) acc =
-      collectFreeBvarsBodies Δ cutoff sig nRec bs acc
-  | [], _, _, _, _, _ => rfl
-  | b :: bs, d, cutoff, [], nRec, acc => by
-    have ih := collectFreeBvarsBodies_vcInstRecBodies Δ τs bs d cutoff [] nRec
-    dsimp only [vcInstRecSigs] at ih
-    simp [vcInstRecSigs, vcInstRecBodies, collectFreeBvarsBodies,
-      collectFreeBvars_vcInstExpr Δ τs b d (cutoff + nRec) acc, ih]
-  | b :: bs, d, cutoff, (pbs, ps, _) :: ss, nRec, acc => by
-    simp [vcInstRecSigs, vcInstRecSig, vcInstRecBodies, collectFreeBvarsBodies, vcInstTyList_length,
-      collectFreeBvars_vcInstExpr Δ τs b (d + (countPolyBinders pbs).1) (cutoff + ps.length + nRec) acc,
-      collectFreeBvarsBodies_vcInstRecBodies Δ τs bs d cutoff ss nRec]
-end
+theorem liftRen_add (k cutoff : Nat) (ρ : Nat → Nat) :
+    liftRen k (liftRen cutoff ρ) = liftRen (cutoff + k) ρ := by
+  funext i
+  unfold liftRen
+  by_cases hik : i < k
+  · have hick : i < cutoff + k := by omega
+    simp [hik, hick]
+  · by_cases hic : i - k < cutoff
+    · have hick : i < cutoff + k := by omega
+      have hadd : k + (i - k) = i := by omega
+      simp [hik, hic, hick, hadd]
+    · have hick : ¬ (i < cutoff + k) := by omega
+      have hsub : i - k - cutoff = i - (cutoff + k) := by omega
+      simp only [hik, hic, hick, ↓reduceIte, hsub]
+      omega
 
 private theorem mem_of_list_contains_nat {x : Nat} :
     ∀ {xs : List Nat}, xs.contains x = true → x ∈ xs
@@ -1354,336 +44,1414 @@ private theorem mem_of_list_contains_nat {x : Nat} :
     · exact List.mem_cons_of_mem _ (mem_of_list_contains_nat hrest)
 
 mutual
-private theorem mem_collectFreeBvars_acc (Δ : Adts) {x : Nat} :
-    ∀ (e : Expr) (cutoff : Nat) (acc : List Nat),
-      x ∈ acc → x ∈ collectFreeBvars Δ cutoff e acc
+theorem mem_collectDynFreeBvars_acc (Δ : Adts) {x : Nat} :
+    ∀ (e : DynExpr) (cutoff : Nat) (acc : List Nat),
+      x ∈ acc → x ∈ collectDynFreeBvars Δ cutoff e acc
   | .bvar i => fun cutoff acc hx => by
-    unfold collectFreeBvars
+    unfold collectDynFreeBvars
     by_cases hge : i ≥ cutoff
     · simp only [hge, ↓reduceIte]
       by_cases hc : acc.contains (i - cutoff) = true
       · simp only [hc, ↓reduceIte]; exact hx
       · simp only [hc, Bool.false_eq_true, ↓reduceIte]; exact List.mem_cons_of_mem _ hx
     · simp only [hge, ↓reduceIte]; exact hx
-  | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => fun _ _ hx => hx
-  | .lam ps body => fun cutoff acc hx =>
-    mem_collectFreeBvars_acc Δ body (cutoff + ps.length) acc hx
-  | .recLam sig bodies _ _ => fun cutoff acc hx =>
-    mem_collectFreeBvarsBodies_acc Δ bodies cutoff sig sig.length acc hx
-  | .letrec sig bodies body => fun cutoff acc hx =>
-    mem_collectFreeBvars_acc Δ body (cutoff + sig.length) _
-      (mem_collectFreeBvarsBodies_acc Δ bodies cutoff sig sig.length acc hx)
-  | .methVal _ fnBody => fun cutoff acc hx =>
-    mem_collectFreeBvars_acc Δ fnBody (cutoff + 1) acc hx
-  | .tyLam u | .keyLam _ u | .rowLam _ u | .fold _ u | .unfold u
-  | .tyApp u _ | .keyApp u _ | .rowApp u _ | .tupleGet u _ | .instFields u _
-  | .getField u _ | .getFieldDirect u _ | .rowColCount u | .tableEmpty1 u _
-  | .tableEmptyFromRow u | .tableLen u | .tableColCount u | .tableEmpty u
-  | .allocRef _ u | .deref u | .rawArrayLen u | .isAdt _ u | .isVariant _ _ u
-  | .sub u _ | .raise u => fun cutoff acc hx =>
-    mem_collectFreeBvars_acc Δ u cutoff acc hx
-  | .tuple _ es | .rawArrayLit _ es | .adtCtor _ _ _ _ es
+  | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit => fun _ _ hx => hx
+  | .lam ar body => fun cutoff acc hx =>
+    mem_collectDynFreeBvars_acc Δ body (cutoff + ar) acc hx
+  | .recLam ars bodies _ => fun cutoff acc hx =>
+    mem_collectDynFreeBvarsBodies_acc Δ bodies cutoff ars ars.length acc hx
+  | .letrec ars bodies body => fun cutoff acc hx =>
+    mem_collectDynFreeBvars_acc Δ body (cutoff + ars.length) _
+      (mem_collectDynFreeBvarsBodies_acc Δ bodies cutoff ars ars.length acc hx)
+  | .methVal fnBody => fun cutoff acc hx =>
+    mem_collectDynFreeBvars_acc Δ fnBody (cutoff + 1) acc hx
+  | .tupleGet u _ | .getField u _ | .getFieldDirect u _
+  | .rowColCount u | .tableEmpty1 u | .tableEmptyFromRow u | .tableLen u | .tableColCount u | .tableEmpty u
+  | .allocRef u | .deref u | .rawArrayLen u | .isAdt _ u | .isVariant _ _ u | .raise u => fun cutoff acc hx =>
+    mem_collectDynFreeBvars_acc Δ u cutoff acc hx
+  | .tuple _ es | .rawArrayLit es | .adtCtor _ _ _ es
   | .primApp _ es | .eqStep _ _ _ es => fun cutoff acc hx =>
-    mem_collectFreeBvarsList_acc Δ es cutoff acc hx
+    mem_collectDynFreeBvarsList_acc Δ es cutoff acc hx
   | .record _ fs | .rowLit _ fs => fun cutoff acc hx =>
-    mem_collectFreeBvarsFields_acc Δ fs cutoff acc hx
+    mem_collectDynFreeBvarsFields_acc Δ fs cutoff acc hx
   | .recExtend base updates => fun cutoff acc hx =>
-    mem_collectFreeBvarsFields_acc Δ updates cutoff _ (mem_collectFreeBvars_acc Δ base cutoff acc hx)
+    mem_collectDynFreeBvarsFields_acc Δ updates cutoff _ (mem_collectDynFreeBvars_acc Δ base cutoff acc hx)
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
-  | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => fun cutoff acc hx =>
-    mem_collectFreeBvars_acc Δ b cutoff _ (mem_collectFreeBvars_acc Δ a cutoff acc hx)
+  | .tableDrop a b | .setRef a b | .rawArrayOf a b | .rawArrayGet a b
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ a b => fun cutoff acc hx =>
+    mem_collectDynFreeBvars_acc Δ b cutoff _ (mem_collectDynFreeBvars_acc Δ a cutoff acc hx)
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c
   | .tableRename a b c | .rawArraySet a b c | .if_ a b c => fun cutoff acc hx =>
-    mem_collectFreeBvars_acc Δ c cutoff _
-      (mem_collectFreeBvars_acc Δ b cutoff _ (mem_collectFreeBvars_acc Δ a cutoff acc hx))
+    mem_collectDynFreeBvars_acc Δ c cutoff _
+      (mem_collectDynFreeBvars_acc Δ b cutoff _ (mem_collectDynFreeBvars_acc Δ a cutoff acc hx))
   | .tableRow tbl args | .tableSelect tbl args | .app tbl args => fun cutoff acc hx =>
-    mem_collectFreeBvarsList_acc Δ args cutoff _ (mem_collectFreeBvars_acc Δ tbl cutoff acc hx)
-  | .tableLit _ _ _ rows => fun cutoff acc hx =>
-    mem_collectFreeBvarsRows_acc Δ rows cutoff acc hx
-  | .cases_ adtId _ _ scrut branches elseBr => fun cutoff acc hx => by
-    have h1 := mem_collectFreeBvars_acc Δ scrut cutoff acc hx
-    have h2 := mem_collectFreeBvarsBranches_acc Δ branches cutoff adtId _ h1
+    mem_collectDynFreeBvarsList_acc Δ args cutoff _ (mem_collectDynFreeBvars_acc Δ tbl cutoff acc hx)
+  | .tableLit _ _ rows => fun cutoff acc hx =>
+    mem_collectDynFreeBvarsRows_acc Δ rows cutoff acc hx
+  | .cases_ adtId scrut branches elseBr => fun cutoff acc hx => by
+    have h1 := mem_collectDynFreeBvars_acc Δ scrut cutoff acc hx
+    have h2 := mem_collectDynFreeBvarsBranches_acc Δ branches cutoff adtId _ h1
     cases elseBr with
     | none => exact h2
-    | some eb => exact mem_collectFreeBvars_acc Δ eb cutoff _ h2
-  | .let_ _ val body | .refineCast _ _ val body => fun cutoff acc hx =>
-    mem_collectFreeBvars_acc Δ body (cutoff + 1) _ (mem_collectFreeBvars_acc Δ val cutoff acc hx)
+    | some eb => exact mem_collectDynFreeBvars_acc Δ eb cutoff _ h2
+  | .let_ val body | .refineCast _ val body => fun cutoff acc hx =>
+    mem_collectDynFreeBvars_acc Δ body (cutoff + 1) _ (mem_collectDynFreeBvars_acc Δ val cutoff acc hx)
 
-private theorem mem_collectFreeBvarsList_acc (Δ : Adts) {x : Nat} :
-    ∀ (es : List Expr) (cutoff : Nat) (acc : List Nat),
-      x ∈ acc → x ∈ collectFreeBvarsList Δ cutoff es acc
+theorem mem_collectDynFreeBvarsList_acc (Δ : Adts) {x : Nat} :
+    ∀ (es : List DynExpr) (cutoff : Nat) (acc : List Nat),
+      x ∈ acc → x ∈ collectDynFreeBvarsList Δ cutoff es acc
   | [], _, _, hx => hx
   | u :: us, cutoff, acc, hx =>
-    mem_collectFreeBvarsList_acc Δ us cutoff _ (mem_collectFreeBvars_acc Δ u cutoff acc hx)
+    mem_collectDynFreeBvarsList_acc Δ us cutoff _ (mem_collectDynFreeBvars_acc Δ u cutoff acc hx)
 
-private theorem mem_collectFreeBvarsFields_acc (Δ : Adts) {x : Nat} :
-    ∀ (fs : List (PString × Expr)) (cutoff : Nat) (acc : List Nat),
-      x ∈ acc → x ∈ collectFreeBvarsFields Δ cutoff fs acc
+theorem mem_collectDynFreeBvarsFields_acc (Δ : Adts) {x : Nat} :
+    ∀ (fs : List (PString × DynExpr)) (cutoff : Nat) (acc : List Nat),
+      x ∈ acc → x ∈ collectDynFreeBvarsFields Δ cutoff fs acc
   | [], _, _, hx => hx
   | (_, u) :: us, cutoff, acc, hx =>
-    mem_collectFreeBvarsFields_acc Δ us cutoff _ (mem_collectFreeBvars_acc Δ u cutoff acc hx)
+    mem_collectDynFreeBvarsFields_acc Δ us cutoff _ (mem_collectDynFreeBvars_acc Δ u cutoff acc hx)
 
-private theorem mem_collectFreeBvarsRows_acc (Δ : Adts) {x : Nat} :
-    ∀ (rs : List (List Expr)) (cutoff : Nat) (acc : List Nat),
-      x ∈ acc → x ∈ collectFreeBvarsRows Δ cutoff rs acc
+theorem mem_collectDynFreeBvarsRows_acc (Δ : Adts) {x : Nat} :
+    ∀ (rs : List (List DynExpr)) (cutoff : Nat) (acc : List Nat),
+      x ∈ acc → x ∈ collectDynFreeBvarsRows Δ cutoff rs acc
   | [], _, _, hx => hx
   | r :: rs, cutoff, acc, hx =>
-    mem_collectFreeBvarsRows_acc Δ rs cutoff _ (mem_collectFreeBvarsList_acc Δ r cutoff acc hx)
+    mem_collectDynFreeBvarsRows_acc Δ rs cutoff _ (mem_collectDynFreeBvarsList_acc Δ r cutoff acc hx)
 
-private theorem mem_collectFreeBvarsBranches_acc (Δ : Adts) {x : Nat} :
-    ∀ (bs : List (Nat × Expr)) (cutoff adtId : Nat) (acc : List Nat),
-      x ∈ acc → x ∈ collectFreeBvarsBranches Δ cutoff adtId bs acc
+theorem mem_collectDynFreeBvarsBranches_acc (Δ : Adts) {x : Nat} :
+    ∀ (bs : List (Nat × DynExpr)) (cutoff adtId : Nat) (acc : List Nat),
+      x ∈ acc → x ∈ collectDynFreeBvarsBranches Δ cutoff adtId bs acc
   | [], _, _, _, hx => hx
   | (vi, b) :: rest, cutoff, adtId, acc, hx =>
-    mem_collectFreeBvarsBranches_acc Δ rest cutoff adtId _
-      (mem_collectFreeBvars_acc Δ b (cutoff + vcBranchArity Δ adtId vi) acc hx)
+    mem_collectDynFreeBvarsBranches_acc Δ rest cutoff adtId _
+      (mem_collectDynFreeBvars_acc Δ b (cutoff + vcBranchArity Δ adtId vi) acc hx)
 
-private theorem mem_collectFreeBvarsBodies_acc (Δ : Adts) {x : Nat} :
-    ∀ (bs : List Expr) (cutoff : Nat) (sig : List RecSig) (nRec : Nat) (acc : List Nat),
-      x ∈ acc → x ∈ collectFreeBvarsBodies Δ cutoff sig nRec bs acc
+theorem mem_collectDynFreeBvarsBodies_acc (Δ : Adts) {x : Nat} :
+    ∀ (bs : List DynExpr) (cutoff : Nat) (ars : List Nat) (nRec : Nat) (acc : List Nat),
+      x ∈ acc → x ∈ collectDynFreeBvarsBodies Δ cutoff ars nRec bs acc
   | [], _, _, _, _, hx => hx
   | b :: bs, cutoff, [], nRec, acc, hx =>
-    mem_collectFreeBvarsBodies_acc Δ bs cutoff [] nRec _
-      (mem_collectFreeBvars_acc Δ b (cutoff + nRec) acc hx)
-  | b :: bs, cutoff, (_, ps, _) :: ss, nRec, acc, hx =>
-    mem_collectFreeBvarsBodies_acc Δ bs cutoff ss nRec _
-      (mem_collectFreeBvars_acc Δ b (cutoff + ps.length + nRec) acc hx)
+    mem_collectDynFreeBvarsBodies_acc Δ bs cutoff [] nRec _
+      (mem_collectDynFreeBvars_acc Δ b (cutoff + nRec) acc hx)
+  | b :: bs, cutoff, m :: ms, nRec, acc, hx =>
+    mem_collectDynFreeBvarsBodies_acc Δ bs cutoff ms nRec _
+      (mem_collectDynFreeBvars_acc Δ b (cutoff + m + nRec) acc hx)
 end
 
-private theorem bvar_mem_collectFreeBvars (Δ : Adts) (cutoff i : Nat) (acc : List Nat)
+theorem bvar_mem_collectDynFreeBvars (Δ : Adts) (cutoff i : Nat) (acc : List Nat)
     (hi : cutoff ≤ i) :
-    (i - cutoff) ∈ collectFreeBvars Δ cutoff (.bvar i) acc := by
-  unfold collectFreeBvars
+    (i - cutoff) ∈ collectDynFreeBvars Δ cutoff (.bvar i) acc := by
+  unfold collectDynFreeBvars
   have hge : i ≥ cutoff := hi
   simp only [hge, ↓reduceIte]
   by_cases hc : acc.contains (i - cutoff) = true
   · simp only [hc, ↓reduceIte]; exact mem_of_list_contains_nat hc
   · simp only [hc, Bool.false_eq_true, ↓reduceIte]; exact List.mem_cons_self
 
-def EnvAgreeOn (P : Nat → Prop) (cutoff : Nat) (σ1 σ2 : Nat → Expr) : Prop :=
+mutual
+theorem mem_collectDynFreeBvars_iff (Δ : Adts) :
+    ∀ (e : DynExpr) (cutoff : Nat) (acc : List Nat) (x : Nat),
+      x ∈ collectDynFreeBvars Δ cutoff e acc ↔
+        x ∈ acc ∨ x ∈ collectDynFreeBvars Δ cutoff e []
+  | .bvar i => fun cutoff acc x => by
+    unfold collectDynFreeBvars
+    by_cases hge : i ≥ cutoff
+    · simp only [hge, ↓reduceIte, List.contains_nil, Bool.false_eq_true, List.mem_singleton]
+      by_cases hc : acc.contains (i - cutoff) = true
+      · simp only [hc, ↓reduceIte]
+        have hmem := mem_of_list_contains_nat hc
+        exact ⟨Or.inl, fun h => h.elim id (fun hx => hx ▸ hmem)⟩
+      · simp only [hc, Bool.false_eq_true, ↓reduceIte, List.mem_cons, or_comm]
+    · simp [hge]
+  | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit => fun _ _ _ => by
+    simp [collectDynFreeBvars]
+  | .lam ar body => fun cutoff acc x =>
+    mem_collectDynFreeBvars_iff Δ body (cutoff + ar) acc x
+  | .recLam ars bodies _ => fun cutoff acc x =>
+    mem_collectDynFreeBvarsBodies_iff Δ bodies cutoff ars ars.length acc x
+  | .letrec ars bodies body => fun cutoff acc x => by
+    unfold collectDynFreeBvars
+    rw [mem_collectDynFreeBvars_iff Δ body (cutoff + ars.length),
+        mem_collectDynFreeBvarsBodies_iff Δ bodies cutoff ars ars.length acc x,
+        mem_collectDynFreeBvars_iff Δ body (cutoff + ars.length)
+          (collectDynFreeBvarsBodies Δ cutoff ars ars.length bodies []) x,
+        or_assoc]
+  | .methVal fnBody => fun cutoff acc x =>
+    mem_collectDynFreeBvars_iff Δ fnBody (cutoff + 1) acc x
+  | .tupleGet u _ | .getField u _ | .getFieldDirect u _
+  | .rowColCount u | .tableEmpty1 u | .tableEmptyFromRow u | .tableLen u | .tableColCount u | .tableEmpty u
+  | .allocRef u | .deref u | .rawArrayLen u | .isAdt _ u | .isVariant _ _ u | .raise u => fun cutoff acc x =>
+    mem_collectDynFreeBvars_iff Δ u cutoff acc x
+  | .tuple _ es | .rawArrayLit es | .adtCtor _ _ _ es
+  | .primApp _ es | .eqStep _ _ _ es => fun cutoff acc x =>
+    mem_collectDynFreeBvarsList_iff Δ es cutoff acc x
+  | .record _ fs | .rowLit _ fs => fun cutoff acc x =>
+    mem_collectDynFreeBvarsFields_iff Δ fs cutoff acc x
+  | .recExtend base updates => fun cutoff acc x => by
+    unfold collectDynFreeBvars
+    rw [mem_collectDynFreeBvarsFields_iff Δ updates cutoff,
+        mem_collectDynFreeBvars_iff Δ base cutoff acc x,
+        mem_collectDynFreeBvarsFields_iff Δ updates cutoff (collectDynFreeBvars Δ cutoff base []) x,
+        or_assoc]
+  | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
+  | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
+  | .tableDrop a b | .setRef a b | .rawArrayOf a b | .rawArrayGet a b
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ a b => fun cutoff acc x => by
+    unfold collectDynFreeBvars
+    rw [mem_collectDynFreeBvars_iff Δ b cutoff,
+        mem_collectDynFreeBvars_iff Δ a cutoff acc x,
+        mem_collectDynFreeBvars_iff Δ b cutoff (collectDynFreeBvars Δ cutoff a []) x,
+        or_assoc]
+  | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c
+  | .tableRename a b c | .rawArraySet a b c | .if_ a b c => fun cutoff acc x => by
+    unfold collectDynFreeBvars
+    rw [mem_collectDynFreeBvars_iff Δ c cutoff,
+        mem_collectDynFreeBvars_iff Δ b cutoff,
+        mem_collectDynFreeBvars_iff Δ a cutoff acc x,
+        mem_collectDynFreeBvars_iff Δ c cutoff (collectDynFreeBvars Δ cutoff b (collectDynFreeBvars Δ cutoff a [])) x,
+        mem_collectDynFreeBvars_iff Δ b cutoff (collectDynFreeBvars Δ cutoff a []) x]
+    simp only [or_assoc]
+  | .tableRow tbl args | .tableSelect tbl args | .app tbl args => fun cutoff acc x => by
+    unfold collectDynFreeBvars
+    rw [mem_collectDynFreeBvarsList_iff Δ args cutoff,
+        mem_collectDynFreeBvars_iff Δ tbl cutoff acc x,
+        mem_collectDynFreeBvarsList_iff Δ args cutoff (collectDynFreeBvars Δ cutoff tbl []) x,
+        or_assoc]
+  | .tableLit _ _ rows => fun cutoff acc x =>
+    mem_collectDynFreeBvarsRows_iff Δ rows cutoff acc x
+  | .cases_ adtId scrut branches elseBr => fun cutoff acc x => by
+    cases elseBr with
+    | none =>
+      unfold collectDynFreeBvars
+      dsimp only
+      rw [mem_collectDynFreeBvarsBranches_iff Δ branches cutoff adtId,
+          mem_collectDynFreeBvars_iff Δ scrut cutoff acc x,
+          mem_collectDynFreeBvarsBranches_iff Δ branches cutoff adtId (collectDynFreeBvars Δ cutoff scrut []) x,
+          or_assoc]
+    | some eb =>
+      unfold collectDynFreeBvars
+      dsimp only
+      rw [mem_collectDynFreeBvars_iff Δ eb cutoff,
+          mem_collectDynFreeBvarsBranches_iff Δ branches cutoff adtId,
+          mem_collectDynFreeBvars_iff Δ scrut cutoff acc x,
+          mem_collectDynFreeBvars_iff Δ eb cutoff
+            (collectDynFreeBvarsBranches Δ cutoff adtId branches (collectDynFreeBvars Δ cutoff scrut [])) x,
+          mem_collectDynFreeBvarsBranches_iff Δ branches cutoff adtId (collectDynFreeBvars Δ cutoff scrut []) x]
+      simp only [or_assoc]
+  | .let_ val body | .refineCast _ val body => fun cutoff acc x => by
+    unfold collectDynFreeBvars
+    rw [mem_collectDynFreeBvars_iff Δ body (cutoff + 1),
+        mem_collectDynFreeBvars_iff Δ val cutoff acc x,
+        mem_collectDynFreeBvars_iff Δ body (cutoff + 1) (collectDynFreeBvars Δ cutoff val []) x,
+        or_assoc]
+
+theorem mem_collectDynFreeBvarsList_iff (Δ : Adts) :
+    ∀ (es : List DynExpr) (cutoff : Nat) (acc : List Nat) (x : Nat),
+      x ∈ collectDynFreeBvarsList Δ cutoff es acc ↔
+        x ∈ acc ∨ x ∈ collectDynFreeBvarsList Δ cutoff es []
+  | [], _, acc, x => by simp [collectDynFreeBvarsList]
+  | u :: us, cutoff, acc, x => by
+    unfold collectDynFreeBvarsList
+    rw [mem_collectDynFreeBvarsList_iff Δ us cutoff,
+        mem_collectDynFreeBvars_iff Δ u cutoff acc x,
+        mem_collectDynFreeBvarsList_iff Δ us cutoff (collectDynFreeBvars Δ cutoff u []) x,
+        or_assoc]
+
+theorem mem_collectDynFreeBvarsFields_iff (Δ : Adts) :
+    ∀ (fs : List (PString × DynExpr)) (cutoff : Nat) (acc : List Nat) (x : Nat),
+      x ∈ collectDynFreeBvarsFields Δ cutoff fs acc ↔
+        x ∈ acc ∨ x ∈ collectDynFreeBvarsFields Δ cutoff fs []
+  | [], _, acc, x => by simp [collectDynFreeBvarsFields]
+  | (_, u) :: us, cutoff, acc, x => by
+    unfold collectDynFreeBvarsFields
+    rw [mem_collectDynFreeBvarsFields_iff Δ us cutoff,
+        mem_collectDynFreeBvars_iff Δ u cutoff acc x,
+        mem_collectDynFreeBvarsFields_iff Δ us cutoff (collectDynFreeBvars Δ cutoff u []) x,
+        or_assoc]
+
+theorem mem_collectDynFreeBvarsRows_iff (Δ : Adts) :
+    ∀ (rs : List (List DynExpr)) (cutoff : Nat) (acc : List Nat) (x : Nat),
+      x ∈ collectDynFreeBvarsRows Δ cutoff rs acc ↔
+        x ∈ acc ∨ x ∈ collectDynFreeBvarsRows Δ cutoff rs []
+  | [], _, acc, x => by simp [collectDynFreeBvarsRows]
+  | r :: rs, cutoff, acc, x => by
+    unfold collectDynFreeBvarsRows
+    rw [mem_collectDynFreeBvarsRows_iff Δ rs cutoff,
+        mem_collectDynFreeBvarsList_iff Δ r cutoff acc x,
+        mem_collectDynFreeBvarsRows_iff Δ rs cutoff (collectDynFreeBvarsList Δ cutoff r []) x,
+        or_assoc]
+
+theorem mem_collectDynFreeBvarsBranches_iff (Δ : Adts) :
+    ∀ (bs : List (Nat × DynExpr)) (cutoff adtId : Nat) (acc : List Nat) (x : Nat),
+      x ∈ collectDynFreeBvarsBranches Δ cutoff adtId bs acc ↔
+        x ∈ acc ∨ x ∈ collectDynFreeBvarsBranches Δ cutoff adtId bs []
+  | [], _, _, acc, x => by simp [collectDynFreeBvarsBranches]
+  | (vi, b) :: rest, cutoff, adtId, acc, x => by
+    unfold collectDynFreeBvarsBranches
+    rw [mem_collectDynFreeBvarsBranches_iff Δ rest cutoff adtId,
+        mem_collectDynFreeBvars_iff Δ b (cutoff + vcBranchArity Δ adtId vi) acc x,
+        mem_collectDynFreeBvarsBranches_iff Δ rest cutoff adtId
+          (collectDynFreeBvars Δ (cutoff + vcBranchArity Δ adtId vi) b []) x,
+        or_assoc]
+
+theorem mem_collectDynFreeBvarsBodies_iff (Δ : Adts) :
+    ∀ (bs : List DynExpr) (cutoff : Nat) (ars : List Nat) (nRec : Nat) (acc : List Nat) (x : Nat),
+      x ∈ collectDynFreeBvarsBodies Δ cutoff ars nRec bs acc ↔
+        x ∈ acc ∨ x ∈ collectDynFreeBvarsBodies Δ cutoff ars nRec bs []
+  | [], _, _, _, acc, x => by simp [collectDynFreeBvarsBodies]
+  | b :: bs, cutoff, [], nRec, acc, x => by
+    unfold collectDynFreeBvarsBodies
+    rw [mem_collectDynFreeBvarsBodies_iff Δ bs cutoff [] nRec,
+        mem_collectDynFreeBvars_iff Δ b (cutoff + nRec) acc x,
+        mem_collectDynFreeBvarsBodies_iff Δ bs cutoff [] nRec
+          (collectDynFreeBvars Δ (cutoff + nRec) b []) x,
+        or_assoc]
+  | b :: bs, cutoff, m :: ms, nRec, acc, x => by
+    unfold collectDynFreeBvarsBodies
+    rw [mem_collectDynFreeBvarsBodies_iff Δ bs cutoff ms nRec,
+        mem_collectDynFreeBvars_iff Δ b (cutoff + m + nRec) acc x,
+        mem_collectDynFreeBvarsBodies_iff Δ bs cutoff ms nRec
+          (collectDynFreeBvars Δ (cutoff + m + nRec) b []) x,
+        or_assoc]
+end
+
+mutual
+theorem mem_collectDynFreeBvars_dynRename (Δ : Adts) (ρ : Nat → Nat) :
+    ∀ (e : DynExpr) (cutoff x : Nat),
+      x ∈ collectDynFreeBvars Δ cutoff (dynRename Δ (liftRen cutoff ρ) e) [] →
+      ∃ y ∈ collectDynFreeBvars Δ cutoff e [], x = ρ y
+  | .bvar i, cutoff, x, hx => by
+    dsimp only [dynRename, liftRen] at hx
+    by_cases hlt : i < cutoff
+    · simp only [hlt, ↓reduceIte] at hx
+      unfold collectDynFreeBvars at hx
+      have hnge : ¬ (i ≥ cutoff) := by omega
+      simp [hnge] at hx
+    · simp only [hlt, ↓reduceIte] at hx
+      unfold collectDynFreeBvars at hx ⊢
+      have hge1 : cutoff + ρ (i - cutoff) ≥ cutoff := by omega
+      have hge2 : i ≥ cutoff := by omega
+      have hsub : cutoff + ρ (i - cutoff) - cutoff = ρ (i - cutoff) := by omega
+      simp only [hge1, hge2, ↓reduceIte, List.contains_nil, Bool.false_eq_true,
+        List.mem_singleton, hsub] at hx ⊢
+      exact ⟨i - cutoff, rfl, hx⟩
+  | .gvar _, _, _, hx | .lit _, _, _, hx | .refVal _, _, _, hx
+  | .arrVal _, _, _, hx | .allocUninit, _, _, hx => by
+    cases hx
+  | .lam ar body, cutoff, x, hx => by
+    dsimp only [dynRename, collectDynFreeBvars] at hx ⊢
+    rw [liftRen_add] at hx
+    exact mem_collectDynFreeBvars_dynRename Δ ρ body (cutoff + ar) x hx
+  | .methVal fnBody, cutoff, x, hx => by
+    dsimp only [dynRename, collectDynFreeBvars] at hx ⊢
+    rw [liftRen_add] at hx
+    exact mem_collectDynFreeBvars_dynRename Δ ρ fnBody (cutoff + 1) x hx
+  | .recLam ars bodies _, cutoff, x, hx =>
+    mem_collectDynFreeBvarsBodies_dynRename Δ ρ bodies cutoff ars ars.length x hx
+  | .letrec ars bodies body, cutoff, x, hx => by
+    dsimp only [dynRename, collectDynFreeBvars] at hx ⊢
+    rw [liftRen_add] at hx
+    rw [mem_collectDynFreeBvars_iff] at hx
+    rcases hx with h1 | h2
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvarsBodies_dynRename Δ ρ bodies cutoff ars ars.length x h1
+      exact ⟨y, (mem_collectDynFreeBvars_iff _ _ _ _ _).mpr (Or.inl hy), rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvars_dynRename Δ ρ body (cutoff + ars.length) x h2
+      exact ⟨y, (mem_collectDynFreeBvars_iff _ _ _ _ _).mpr (Or.inr hy), rfl⟩
+  | .tupleGet u _, cutoff, x, hx | .getField u _, cutoff, x, hx | .getFieldDirect u _, cutoff, x, hx
+  | .rowColCount u, cutoff, x, hx | .tableEmpty1 u, cutoff, x, hx | .tableEmptyFromRow u, cutoff, x, hx
+  | .tableLen u, cutoff, x, hx | .tableColCount u, cutoff, x, hx | .tableEmpty u, cutoff, x, hx
+  | .allocRef u, cutoff, x, hx | .deref u, cutoff, x, hx | .rawArrayLen u, cutoff, x, hx
+  | .isAdt _ u, cutoff, x, hx | .isVariant _ _ u, cutoff, x, hx | .raise u, cutoff, x, hx =>
+    mem_collectDynFreeBvars_dynRename Δ ρ u cutoff x hx
+  | .tuple _ es, cutoff, x, hx | .rawArrayLit es, cutoff, x, hx | .adtCtor _ _ _ es, cutoff, x, hx
+  | .primApp _ es, cutoff, x, hx | .eqStep _ _ _ es, cutoff, x, hx =>
+    mem_collectDynFreeBvarsList_dynRename Δ ρ es cutoff x hx
+  | .record _ fs, cutoff, x, hx | .rowLit _ fs, cutoff, x, hx =>
+    mem_collectDynFreeBvarsFields_dynRename Δ ρ fs cutoff x hx
+  | .recExtend base updates, cutoff, x, hx => by
+    dsimp only [dynRename, collectDynFreeBvars] at hx ⊢
+    rw [mem_collectDynFreeBvarsFields_iff] at hx
+    rcases hx with h1 | h2
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvars_dynRename Δ ρ base cutoff x h1
+      exact ⟨y, (mem_collectDynFreeBvarsFields_iff _ _ _ _ _).mpr (Or.inl hy), rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvarsFields_dynRename Δ ρ updates cutoff x h2
+      exact ⟨y, (mem_collectDynFreeBvarsFields_iff _ _ _ _ _).mpr (Or.inr hy), rfl⟩
+  | .rowLit1 a b, cutoff, x, hx | .rowGet a b, cutoff, x, hx | .rowHas a b, cutoff, x, hx
+  | .rowColNameN a b, cutoff, x, hx | .tableColNameN a b, cutoff, x, hx | .tableRowN a b, cutoff, x, hx
+  | .tableAddRow a b, cutoff, x, hx | .tableStack a b, cutoff, x, hx | .tableHConcat a b, cutoff, x, hx
+  | .tableDrop a b, cutoff, x, hx | .setRef a b, cutoff, x, hx | .rawArrayOf a b, cutoff, x, hx
+  | .rawArrayGet a b, cutoff, x, hx | .asTag _ a b, cutoff, x, hx | .seq a b, cutoff, x, hx
+  | .tryCatch a b, cutoff, x, hx | .refineCheck _ a b, cutoff, x, hx => by
+    dsimp only [dynRename, collectDynFreeBvars] at hx ⊢
+    rw [mem_collectDynFreeBvars_iff] at hx
+    rcases hx with h1 | h2
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvars_dynRename Δ ρ a cutoff x h1
+      exact ⟨y, (mem_collectDynFreeBvars_iff _ _ _ _ _).mpr (Or.inl hy), rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvars_dynRename Δ ρ b cutoff x h2
+      exact ⟨y, (mem_collectDynFreeBvars_iff _ _ _ _ _).mpr (Or.inr hy), rfl⟩
+  | .tableCell a b c, cutoff, x, hx | .tableCellIndex a b c, cutoff, x, hx
+  | .tableReplaceCol a b c, cutoff, x, hx | .tableRename a b c, cutoff, x, hx
+  | .rawArraySet a b c, cutoff, x, hx | .if_ a b c, cutoff, x, hx => by
+    dsimp only [dynRename, collectDynFreeBvars] at hx ⊢
+    rw [mem_collectDynFreeBvars_iff, mem_collectDynFreeBvars_iff] at hx
+    rcases hx with (h1 | h2) | h3
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvars_dynRename Δ ρ a cutoff x h1
+      exact ⟨y, (mem_collectDynFreeBvars_iff _ _ _ _ _).mpr
+        (Or.inl ((mem_collectDynFreeBvars_iff _ _ _ _ _).mpr (Or.inl hy))), rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvars_dynRename Δ ρ b cutoff x h2
+      exact ⟨y, (mem_collectDynFreeBvars_iff _ _ _ _ _).mpr
+        (Or.inl ((mem_collectDynFreeBvars_iff _ _ _ _ _).mpr (Or.inr hy))), rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvars_dynRename Δ ρ c cutoff x h3
+      exact ⟨y, (mem_collectDynFreeBvars_iff _ _ _ _ _).mpr (Or.inr hy), rfl⟩
+  | .tableRow tbl args, cutoff, x, hx | .tableSelect tbl args, cutoff, x, hx | .app tbl args, cutoff, x, hx => by
+    dsimp only [dynRename, collectDynFreeBvars] at hx ⊢
+    rw [mem_collectDynFreeBvarsList_iff] at hx
+    rcases hx with h1 | h2
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvars_dynRename Δ ρ tbl cutoff x h1
+      exact ⟨y, (mem_collectDynFreeBvarsList_iff _ _ _ _ _).mpr (Or.inl hy), rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvarsList_dynRename Δ ρ args cutoff x h2
+      exact ⟨y, (mem_collectDynFreeBvarsList_iff _ _ _ _ _).mpr (Or.inr hy), rfl⟩
+  | .tableLit _ _ rows, cutoff, x, hx =>
+    mem_collectDynFreeBvarsRows_dynRename Δ ρ rows cutoff x hx
+  | .cases_ adtId scrut branches elseBr, cutoff, x, hx => by
+    cases elseBr with
+    | none =>
+      dsimp only [dynRename, dynRenameOpt, collectDynFreeBvars] at hx ⊢
+      rw [mem_collectDynFreeBvarsBranches_iff] at hx
+      rcases hx with h1 | h2
+      · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvars_dynRename Δ ρ scrut cutoff x h1
+        exact ⟨y, (mem_collectDynFreeBvarsBranches_iff _ _ _ _ _ _).mpr (Or.inl hy), rfl⟩
+      · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvarsBranches_dynRename Δ ρ adtId branches cutoff x h2
+        exact ⟨y, (mem_collectDynFreeBvarsBranches_iff _ _ _ _ _ _).mpr (Or.inr hy), rfl⟩
+    | some eb =>
+      dsimp only [dynRename, dynRenameOpt, collectDynFreeBvars] at hx ⊢
+      rw [mem_collectDynFreeBvars_iff, mem_collectDynFreeBvarsBranches_iff] at hx
+      rcases hx with (h1 | h2) | h3
+      · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvars_dynRename Δ ρ scrut cutoff x h1
+        exact ⟨y, (mem_collectDynFreeBvars_iff _ _ _ _ _).mpr
+          (Or.inl ((mem_collectDynFreeBvarsBranches_iff _ _ _ _ _ _).mpr (Or.inl hy))), rfl⟩
+      · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvarsBranches_dynRename Δ ρ adtId branches cutoff x h2
+        exact ⟨y, (mem_collectDynFreeBvars_iff _ _ _ _ _).mpr
+          (Or.inl ((mem_collectDynFreeBvarsBranches_iff _ _ _ _ _ _).mpr (Or.inr hy))), rfl⟩
+      · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvars_dynRename Δ ρ eb cutoff x h3
+        exact ⟨y, (mem_collectDynFreeBvars_iff _ _ _ _ _).mpr (Or.inr hy), rfl⟩
+  | .let_ val body, cutoff, x, hx | .refineCast _ val body, cutoff, x, hx => by
+    dsimp only [dynRename, collectDynFreeBvars] at hx ⊢
+    rw [liftRen_add] at hx
+    rw [mem_collectDynFreeBvars_iff] at hx
+    rcases hx with h1 | h2
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvars_dynRename Δ ρ val cutoff x h1
+      exact ⟨y, (mem_collectDynFreeBvars_iff _ _ _ _ _).mpr (Or.inl hy), rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvars_dynRename Δ ρ body (cutoff + 1) x h2
+      exact ⟨y, (mem_collectDynFreeBvars_iff _ _ _ _ _).mpr (Or.inr hy), rfl⟩
+
+theorem mem_collectDynFreeBvarsList_dynRename (Δ : Adts) (ρ : Nat → Nat) :
+    ∀ (es : List DynExpr) (cutoff x : Nat),
+      x ∈ collectDynFreeBvarsList Δ cutoff (dynRenameExprs Δ (liftRen cutoff ρ) es) [] →
+      ∃ y ∈ collectDynFreeBvarsList Δ cutoff es [], x = ρ y
+  | [], _, _, hx => by cases hx
+  | u :: us, cutoff, x, hx => by
+    dsimp only [dynRenameExprs, collectDynFreeBvarsList] at hx ⊢
+    rw [mem_collectDynFreeBvarsList_iff] at hx
+    rcases hx with h1 | h2
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvars_dynRename Δ ρ u cutoff x h1
+      exact ⟨y, (mem_collectDynFreeBvarsList_iff _ _ _ _ _).mpr (Or.inl hy), rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvarsList_dynRename Δ ρ us cutoff x h2
+      exact ⟨y, (mem_collectDynFreeBvarsList_iff _ _ _ _ _).mpr (Or.inr hy), rfl⟩
+
+theorem mem_collectDynFreeBvarsFields_dynRename (Δ : Adts) (ρ : Nat → Nat) :
+    ∀ (fs : List (PString × DynExpr)) (cutoff x : Nat),
+      x ∈ collectDynFreeBvarsFields Δ cutoff (dynRenameFields Δ (liftRen cutoff ρ) fs) [] →
+      ∃ y ∈ collectDynFreeBvarsFields Δ cutoff fs [], x = ρ y
+  | [], _, _, hx => by cases hx
+  | (_, u) :: us, cutoff, x, hx => by
+    dsimp only [dynRenameFields, collectDynFreeBvarsFields] at hx ⊢
+    rw [mem_collectDynFreeBvarsFields_iff] at hx
+    rcases hx with h1 | h2
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvars_dynRename Δ ρ u cutoff x h1
+      exact ⟨y, (mem_collectDynFreeBvarsFields_iff _ _ _ _ _).mpr (Or.inl hy), rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvarsFields_dynRename Δ ρ us cutoff x h2
+      exact ⟨y, (mem_collectDynFreeBvarsFields_iff _ _ _ _ _).mpr (Or.inr hy), rfl⟩
+
+theorem mem_collectDynFreeBvarsRows_dynRename (Δ : Adts) (ρ : Nat → Nat) :
+    ∀ (rs : List (List DynExpr)) (cutoff x : Nat),
+      x ∈ collectDynFreeBvarsRows Δ cutoff (dynRenameRows Δ (liftRen cutoff ρ) rs) [] →
+      ∃ y ∈ collectDynFreeBvarsRows Δ cutoff rs [], x = ρ y
+  | [], _, _, hx => by cases hx
+  | r :: rs, cutoff, x, hx => by
+    dsimp only [dynRenameRows, collectDynFreeBvarsRows] at hx ⊢
+    rw [mem_collectDynFreeBvarsRows_iff] at hx
+    rcases hx with h1 | h2
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvarsList_dynRename Δ ρ r cutoff x h1
+      exact ⟨y, (mem_collectDynFreeBvarsRows_iff _ _ _ _ _).mpr (Or.inl hy), rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvarsRows_dynRename Δ ρ rs cutoff x h2
+      exact ⟨y, (mem_collectDynFreeBvarsRows_iff _ _ _ _ _).mpr (Or.inr hy), rfl⟩
+
+theorem mem_collectDynFreeBvarsBranches_dynRename (Δ : Adts) (ρ : Nat → Nat) (adtId : Nat) :
+    ∀ (bs : List (Nat × DynExpr)) (cutoff x : Nat),
+      x ∈ collectDynFreeBvarsBranches Δ cutoff adtId (dynRenameBranches Δ adtId (liftRen cutoff ρ) bs) [] →
+      ∃ y ∈ collectDynFreeBvarsBranches Δ cutoff adtId bs [], x = ρ y
+  | [], _, _, hx => by cases hx
+  | (vi, b) :: rest, cutoff, x, hx => by
+    dsimp only [dynRenameBranches, collectDynFreeBvarsBranches] at hx ⊢
+    rw [liftRen_add] at hx
+    rw [mem_collectDynFreeBvarsBranches_iff] at hx
+    rcases hx with h1 | h2
+    · rw [vcBranchArity_eq_branchArity] at h1
+      obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvars_dynRename Δ ρ b (cutoff + branchArity Δ adtId vi) x h1
+      exact ⟨y, (mem_collectDynFreeBvarsBranches_iff _ _ _ _ _ _).mpr (Or.inl hy), rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvarsBranches_dynRename Δ ρ adtId rest cutoff x h2
+      exact ⟨y, (mem_collectDynFreeBvarsBranches_iff _ _ _ _ _ _).mpr (Or.inr hy), rfl⟩
+
+theorem mem_collectDynFreeBvarsBodies_dynRename (Δ : Adts) (ρ : Nat → Nat) :
+    ∀ (bs : List DynExpr) (cutoff : Nat) (ars : List Nat) (nRec x : Nat),
+      x ∈ collectDynFreeBvarsBodies Δ cutoff ars nRec (dynRenameBodies Δ ars nRec (liftRen cutoff ρ) bs) [] →
+      ∃ y ∈ collectDynFreeBvarsBodies Δ cutoff ars nRec bs [], x = ρ y
+  | [], _, _, _, _, hx => by cases hx
+  | b :: bs, cutoff, [], nRec, x, hx => by
+    dsimp only [dynRenameBodies, collectDynFreeBvarsBodies] at hx ⊢
+    rw [liftRen_add] at hx
+    rw [mem_collectDynFreeBvarsBodies_iff] at hx
+    rcases hx with h1 | h2
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvars_dynRename Δ ρ b (cutoff + nRec) x h1
+      exact ⟨y, (mem_collectDynFreeBvarsBodies_iff _ _ _ _ _ _ _).mpr (Or.inl hy), rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvarsBodies_dynRename Δ ρ bs cutoff [] nRec x h2
+      exact ⟨y, (mem_collectDynFreeBvarsBodies_iff _ _ _ _ _ _ _).mpr (Or.inr hy), rfl⟩
+  | b :: bs, cutoff, m :: ms, nRec, x, hx => by
+    dsimp only [dynRenameBodies, collectDynFreeBvarsBodies] at hx ⊢
+    rw [liftRen_add, ← Nat.add_assoc] at hx
+    rw [mem_collectDynFreeBvarsBodies_iff] at hx
+    rcases hx with h1 | h2
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvars_dynRename Δ ρ b (cutoff + m + nRec) x h1
+      exact ⟨y, (mem_collectDynFreeBvarsBodies_iff _ _ _ _ _ _ _).mpr (Or.inl hy), rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvarsBodies_dynRename Δ ρ bs cutoff ms nRec x h2
+      exact ⟨y, (mem_collectDynFreeBvarsBodies_iff _ _ _ _ _ _ _).mpr (Or.inr hy), rfl⟩
+end
+
+mutual
+theorem collectDynFreeBvars_remapConeDynExpr {allAdts : Adts} {canonDefs : Defs} {cone : ReachableCone}
+    (hCone : ValidClosedCone allAdts canonDefs cone) :
+    ∀ (e : DynExpr) (cutoff : Nat) (acc : List Nat),
+      coneDynSimRefs allAdts.length canonDefs.length cone e = true →
+      collectDynFreeBvars (coneVcAdts cone) cutoff (remapConeDynExpr cone e) acc =
+        collectDynFreeBvars allAdts cutoff e acc
+  | .bvar _, _, _, _ | .gvar _, _, _, _ | .lit _, _, _, _
+  | .refVal _, _, _, _ | .arrVal _, _, _, _ | .allocUninit, _, _, _ => rfl
+  | .lam ar body, cutoff, acc, h =>
+    collectDynFreeBvars_remapConeDynExpr hCone body (cutoff + ar) acc h
+  | .methVal fnBody, cutoff, acc, h =>
+    collectDynFreeBvars_remapConeDynExpr hCone fnBody (cutoff + 1) acc h
+  | .recLam ars bodies _, cutoff, acc, h =>
+    collectDynFreeBvarsBodies_remapConeDynExpr hCone bodies cutoff ars ars.length acc h
+  | .letrec ars bodies body, cutoff, acc, h => by
+    simp only [coneDynSimRefs, Bool.and_eq_true] at h
+    dsimp only [remapConeDynExpr, collectDynFreeBvars]
+    rw [collectDynFreeBvarsBodies_remapConeDynExpr hCone bodies cutoff ars ars.length acc h.1,
+        collectDynFreeBvars_remapConeDynExpr hCone body (cutoff + ars.length) _ h.2]
+  | .tupleGet u _, cutoff, acc, h | .getField u _, cutoff, acc, h | .getFieldDirect u _, cutoff, acc, h
+  | .rowColCount u, cutoff, acc, h | .tableEmpty1 u, cutoff, acc, h | .tableEmptyFromRow u, cutoff, acc, h
+  | .tableLen u, cutoff, acc, h | .tableColCount u, cutoff, acc, h | .tableEmpty u, cutoff, acc, h
+  | .allocRef u, cutoff, acc, h | .deref u, cutoff, acc, h | .rawArrayLen u, cutoff, acc, h
+  | .isAdt _ u, cutoff, acc, h | .isVariant _ _ u, cutoff, acc, h | .raise u, cutoff, acc, h =>
+    collectDynFreeBvars_remapConeDynExpr hCone u cutoff acc h
+  | .tuple _ es, cutoff, acc, h | .rawArrayLit es, cutoff, acc, h | .adtCtor _ _ _ es, cutoff, acc, h
+  | .primApp _ es, cutoff, acc, h | .eqStep _ _ _ es, cutoff, acc, h =>
+    collectDynFreeBvarsList_remapConeDynExpr hCone es cutoff acc h
+  | .record _ fs, cutoff, acc, h | .rowLit _ fs, cutoff, acc, h =>
+    collectDynFreeBvarsFields_remapConeDynExpr hCone fs cutoff acc h
+  | .recExtend base updates, cutoff, acc, h => by
+    simp only [coneDynSimRefs, Bool.and_eq_true] at h
+    dsimp only [remapConeDynExpr, collectDynFreeBvars]
+    rw [collectDynFreeBvars_remapConeDynExpr hCone base cutoff acc h.1,
+        collectDynFreeBvarsFields_remapConeDynExpr hCone updates cutoff _ h.2]
+  | .rowLit1 a b, cutoff, acc, h | .rowGet a b, cutoff, acc, h | .rowHas a b, cutoff, acc, h
+  | .rowColNameN a b, cutoff, acc, h | .tableColNameN a b, cutoff, acc, h | .tableRowN a b, cutoff, acc, h
+  | .tableAddRow a b, cutoff, acc, h | .tableStack a b, cutoff, acc, h | .tableHConcat a b, cutoff, acc, h
+  | .tableDrop a b, cutoff, acc, h | .setRef a b, cutoff, acc, h | .rawArrayOf a b, cutoff, acc, h
+  | .rawArrayGet a b, cutoff, acc, h | .asTag _ a b, cutoff, acc, h | .seq a b, cutoff, acc, h
+  | .tryCatch a b, cutoff, acc, h | .refineCheck _ a b, cutoff, acc, h => by
+    simp only [coneDynSimRefs, Bool.and_eq_true] at h
+    dsimp only [remapConeDynExpr, collectDynFreeBvars]
+    rw [collectDynFreeBvars_remapConeDynExpr hCone a cutoff acc h.1,
+        collectDynFreeBvars_remapConeDynExpr hCone b cutoff _ h.2]
+  | .tableCell a b c, cutoff, acc, h | .tableCellIndex a b c, cutoff, acc, h
+  | .tableReplaceCol a b c, cutoff, acc, h | .tableRename a b c, cutoff, acc, h
+  | .rawArraySet a b c, cutoff, acc, h | .if_ a b c, cutoff, acc, h => by
+    simp only [coneDynSimRefs, Bool.and_eq_true] at h
+    dsimp only [remapConeDynExpr, collectDynFreeBvars]
+    rw [collectDynFreeBvars_remapConeDynExpr hCone a cutoff acc h.1.1,
+        collectDynFreeBvars_remapConeDynExpr hCone b cutoff _ h.1.2,
+        collectDynFreeBvars_remapConeDynExpr hCone c cutoff _ h.2]
+  | .tableRow tbl args, cutoff, acc, h | .tableSelect tbl args, cutoff, acc, h | .app tbl args, cutoff, acc, h => by
+    simp only [coneDynSimRefs, Bool.and_eq_true] at h
+    dsimp only [remapConeDynExpr, collectDynFreeBvars]
+    rw [collectDynFreeBvars_remapConeDynExpr hCone tbl cutoff acc h.1,
+        collectDynFreeBvarsList_remapConeDynExpr hCone args cutoff _ h.2]
+  | .tableLit _ _ rows, cutoff, acc, h =>
+    collectDynFreeBvarsRows_remapConeDynExpr hCone rows cutoff acc h
+  | .cases_ adtId scrut branches elseBr, cutoff, acc, h => by
+    simp only [coneDynSimRefs, Bool.and_eq_true] at h
+    cases elseBr with
+    | none =>
+      dsimp only [remapConeDynExpr, remapConeDynExprOpt, collectDynFreeBvars]
+      rw [collectDynFreeBvars_remapConeDynExpr hCone scrut cutoff acc h.1.1.2,
+          collectDynFreeBvarsBranches_remapConeDynExpr hCone adtId h.1.1.1 branches cutoff _ h.1.2]
+    | some eb =>
+      dsimp only [remapConeDynExpr, remapConeDynExprOpt, collectDynFreeBvars]
+      rw [collectDynFreeBvars_remapConeDynExpr hCone scrut cutoff acc h.1.1.2,
+          collectDynFreeBvarsBranches_remapConeDynExpr hCone adtId h.1.1.1 branches cutoff _ h.1.2,
+          collectDynFreeBvars_remapConeDynExpr hCone eb cutoff _ h.2]
+  | .let_ val body, cutoff, acc, h | .refineCast _ val body, cutoff, acc, h => by
+    simp only [coneDynSimRefs, Bool.and_eq_true] at h
+    dsimp only [remapConeDynExpr, collectDynFreeBvars]
+    rw [collectDynFreeBvars_remapConeDynExpr hCone val cutoff acc h.1,
+        collectDynFreeBvars_remapConeDynExpr hCone body (cutoff + 1) _ h.2]
+
+theorem collectDynFreeBvarsList_remapConeDynExpr {allAdts : Adts} {canonDefs : Defs} {cone : ReachableCone}
+    (hCone : ValidClosedCone allAdts canonDefs cone) :
+    ∀ (es : List DynExpr) (cutoff : Nat) (acc : List Nat),
+      coneDynSimRefsList allAdts.length canonDefs.length cone es = true →
+      collectDynFreeBvarsList (coneVcAdts cone) cutoff (remapConeDynExprList cone es) acc =
+        collectDynFreeBvarsList allAdts cutoff es acc
+  | [], _, _, _ => rfl
+  | x :: xs, cutoff, acc, h => by
+    simp only [coneDynSimRefsList, Bool.and_eq_true] at h
+    dsimp only [remapConeDynExprList, collectDynFreeBvarsList]
+    rw [collectDynFreeBvars_remapConeDynExpr hCone x cutoff acc h.1,
+        collectDynFreeBvarsList_remapConeDynExpr hCone xs cutoff _ h.2]
+
+theorem collectDynFreeBvarsFields_remapConeDynExpr {allAdts : Adts} {canonDefs : Defs} {cone : ReachableCone}
+    (hCone : ValidClosedCone allAdts canonDefs cone) :
+    ∀ (fs : List (PString × DynExpr)) (cutoff : Nat) (acc : List Nat),
+      coneDynSimRefsFields allAdts.length canonDefs.length cone fs = true →
+      collectDynFreeBvarsFields (coneVcAdts cone) cutoff (remapConeDynExprFields cone fs) acc =
+        collectDynFreeBvarsFields allAdts cutoff fs acc
+  | [], _, _, _ => rfl
+  | (_, x) :: xs, cutoff, acc, h => by
+    simp only [coneDynSimRefsFields, Bool.and_eq_true] at h
+    dsimp only [remapConeDynExprFields, collectDynFreeBvarsFields]
+    rw [collectDynFreeBvars_remapConeDynExpr hCone x cutoff acc h.1,
+        collectDynFreeBvarsFields_remapConeDynExpr hCone xs cutoff _ h.2]
+
+theorem collectDynFreeBvarsRows_remapConeDynExpr {allAdts : Adts} {canonDefs : Defs} {cone : ReachableCone}
+    (hCone : ValidClosedCone allAdts canonDefs cone) :
+    ∀ (rs : List (List DynExpr)) (cutoff : Nat) (acc : List Nat),
+      coneDynSimRefsRows allAdts.length canonDefs.length cone rs = true →
+      collectDynFreeBvarsRows (coneVcAdts cone) cutoff (remapConeDynExprRows cone rs) acc =
+        collectDynFreeBvarsRows allAdts cutoff rs acc
+  | [], _, _, _ => rfl
+  | r :: rs, cutoff, acc, h => by
+    simp only [coneDynSimRefsRows, Bool.and_eq_true] at h
+    dsimp only [remapConeDynExprRows, collectDynFreeBvarsRows]
+    rw [collectDynFreeBvarsList_remapConeDynExpr hCone r cutoff acc h.1,
+        collectDynFreeBvarsRows_remapConeDynExpr hCone rs cutoff _ h.2]
+
+theorem collectDynFreeBvarsBranches_remapConeDynExpr {allAdts : Adts} {canonDefs : Defs} {cone : ReachableCone}
+    (hCone : ValidClosedCone allAdts canonDefs cone) (adtId : Nat)
+    (hAdt : (decide (adtId ≥ allAdts.length) || coneHasAdt cone adtId) = true) :
+    ∀ (bs : List (Nat × DynExpr)) (cutoff : Nat) (acc : List Nat),
+      coneDynSimRefsBranches allAdts.length canonDefs.length cone bs = true →
+      collectDynFreeBvarsBranches (coneVcAdts cone) cutoff (coneRemapAdt cone adtId)
+          (remapConeDynExprBranches cone bs) acc =
+        collectDynFreeBvarsBranches allAdts cutoff adtId bs acc
+  | [], _, _, _ => rfl
+  | (vi, b) :: rest, cutoff, acc, h => by
+    simp only [coneDynSimRefsBranches, Bool.and_eq_true] at h
+    dsimp only [remapConeDynExprBranches, collectDynFreeBvarsBranches]
+    rw [vcBranchArity_eq_branchArity, vcBranchArity_eq_branchArity,
+        branchArity_coneVcAdts hCone hAdt vi,
+        collectDynFreeBvars_remapConeDynExpr hCone b (cutoff + branchArity allAdts adtId vi) acc h.1,
+        collectDynFreeBvarsBranches_remapConeDynExpr hCone adtId hAdt rest cutoff _ h.2]
+
+theorem collectDynFreeBvarsBodies_remapConeDynExpr {allAdts : Adts} {canonDefs : Defs} {cone : ReachableCone}
+    (hCone : ValidClosedCone allAdts canonDefs cone) :
+    ∀ (bs : List DynExpr) (cutoff : Nat) (ars : List Nat) (nRec : Nat) (acc : List Nat),
+      coneDynSimRefsList allAdts.length canonDefs.length cone bs = true →
+      collectDynFreeBvarsBodies (coneVcAdts cone) cutoff ars nRec (remapConeDynExprList cone bs) acc =
+        collectDynFreeBvarsBodies allAdts cutoff ars nRec bs acc
+  | [], _, _, _, _, _ => rfl
+  | b :: bs, cutoff, [], nRec, acc, h => by
+    simp only [coneDynSimRefsList, Bool.and_eq_true] at h
+    dsimp only [remapConeDynExprList, collectDynFreeBvarsBodies]
+    rw [collectDynFreeBvars_remapConeDynExpr hCone b (cutoff + nRec) acc h.1,
+        collectDynFreeBvarsBodies_remapConeDynExpr hCone bs cutoff [] nRec _ h.2]
+  | b :: bs, cutoff, m :: ms, nRec, acc, h => by
+    simp only [coneDynSimRefsList, Bool.and_eq_true] at h
+    dsimp only [remapConeDynExprList, collectDynFreeBvarsBodies]
+    rw [collectDynFreeBvars_remapConeDynExpr hCone b (cutoff + m + nRec) acc h.1,
+        collectDynFreeBvarsBodies_remapConeDynExpr hCone bs cutoff ms nRec _ h.2]
+end
+
+def DynEnvAgreeOn (P : Nat → Prop) (cutoff : Nat) (σ1 σ2 : Nat → DynExpr) : Prop :=
   (∀ i, i < cutoff → σ1 i = σ2 i) ∧
   (∀ i, cutoff ≤ i → P (i - cutoff) → σ1 i = σ2 i)
 
-private theorem envAgreeOn_liftN (Δ : Adts) {P : Nat → Prop} {cutoff : Nat} (k : Nat)
-    {σ1 σ2 : Nat → Expr} (h : EnvAgreeOn P cutoff σ1 σ2) :
-    EnvAgreeOn P (cutoff + k) (liftN Δ k σ1) (liftN Δ k σ2) := by
+theorem dynEnvAgreeOn_dynLiftN (Δ : Adts) {P : Nat → Prop} {cutoff : Nat} (k : Nat)
+    {σ1 σ2 : Nat → DynExpr} (h : DynEnvAgreeOn P cutoff σ1 σ2) :
+    DynEnvAgreeOn P (cutoff + k) (dynLiftN Δ k σ1) (dynLiftN Δ k σ2) := by
   refine ⟨fun i hi => ?_, fun i hi hP => ?_⟩
-  · unfold liftN
+  · unfold dynLiftN
     by_cases hik : i < k
     · simp [hik]
     · simp only [hik, ↓reduceIte]
-      exact congrArg (rename Δ (fun j => j + k)) (h.1 (i - k) (by omega))
-  · unfold liftN
+      exact congrArg (dynRename Δ (fun j => j + k)) (h.1 (i - k) (by omega))
+  · unfold dynLiftN
     have hik : ¬ (i < k) := by omega
     simp only [hik, ↓reduceIte]
     have hsub : (i - k) - cutoff = i - (cutoff + k) := by omega
-    exact congrArg (rename Δ (fun j => j + k)) (h.2 (i - k) (by omega) (hsub ▸ hP))
-
-private theorem envAgreeOn_shiftAll {P : Nat → Prop} {cutoff : Nat} (dt dk dr : Nat)
-    {σ1 σ2 : Nat → Expr} (h : EnvAgreeOn P cutoff σ1 σ2) :
-    EnvAgreeOn P cutoff (shiftAllSubstEnv dt dk dr σ1) (shiftAllSubstEnv dt dk dr σ2) :=
-  ⟨fun i hi => congrArg (shiftAllExpr dt dk dr) (h.1 i hi),
-   fun i hi hP => congrArg (shiftAllExpr dt dk dr) (h.2 i hi hP)⟩
-
-private theorem envAgreeOn_shiftBinders {P : Nat → Prop} {cutoff : Nat}
-    (pbs : List PolyBinder) {σ1 σ2 : Nat → Expr} (h : EnvAgreeOn P cutoff σ1 σ2) :
-    EnvAgreeOn P cutoff (shiftEnvByBinders pbs σ1) (shiftEnvByBinders pbs σ2) := by
-  induction pbs generalizing σ1 σ2 with
-  | nil => exact h
-  | cons b bs ih =>
-    cases b with
-    | ty => exact ih (envAgreeOn_shiftAll 1 0 0 h)
-    | key _ => exact ih (envAgreeOn_shiftAll 0 1 0 h)
-    | row _ => exact ih (envAgreeOn_shiftAll 0 0 1 h)
+    exact congrArg (dynRename Δ (fun j => j + k)) (h.2 (i - k) (by omega) (hsub ▸ hP))
 
 mutual
-theorem subst_congr_of_collectFreeBvars (Δ : Adts) (P : Nat → Prop) :
-    ∀ (e : Expr) (cutoff : Nat) (acc : List Nat) (σ1 σ2 : Nat → Expr),
-      (∀ b ∈ collectFreeBvars Δ cutoff e acc, P b) →
-      EnvAgreeOn P cutoff σ1 σ2 →
-      subst Δ σ1 e = subst Δ σ2 e
+theorem dynSubst_congr_of_collectDynFreeBvars (Δ : Adts) (P : Nat → Prop) :
+    ∀ (e : DynExpr) (cutoff : Nat) (acc : List Nat) (σ1 σ2 : Nat → DynExpr),
+      (∀ b ∈ collectDynFreeBvars Δ cutoff e acc, P b) →
+      DynEnvAgreeOn P cutoff σ1 σ2 →
+      dynSubst Δ σ1 e = dynSubst Δ σ2 e
   | .bvar i => fun cutoff acc σ1 σ2 hB hEnv => by
-    dsimp only [subst]
+    dsimp only [dynSubst]
     by_cases hlt : i < cutoff
     · exact hEnv.1 i hlt
     · have hge : cutoff ≤ i := by omega
-      exact hEnv.2 i hge (hB (i - cutoff) (bvar_mem_collectFreeBvars Δ cutoff i acc hge))
-  | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => fun _ _ _ _ _ _ => rfl
-  | .lam ps body => fun cutoff acc σ1 σ2 hB hEnv => by
-    simp [subst, subst_congr_of_collectFreeBvars Δ P body (cutoff + ps.length) acc
-      (liftN Δ ps.length σ1) (liftN Δ ps.length σ2) hB (envAgreeOn_liftN Δ ps.length hEnv)]
-  | .methVal _ fnBody => fun cutoff acc σ1 σ2 hB hEnv => by
-    simp [subst, subst_congr_of_collectFreeBvars Δ P fnBody (cutoff + 1) acc
-      (liftN Δ 1 σ1) (liftN Δ 1 σ2) hB (envAgreeOn_liftN Δ 1 hEnv)]
-  | .tyLam body => fun cutoff acc σ1 σ2 hB hEnv => by
-    simp [subst, subst_congr_of_collectFreeBvars Δ P body cutoff acc
-      (shiftAllSubstEnv 1 0 0 σ1) (shiftAllSubstEnv 1 0 0 σ2) hB (envAgreeOn_shiftAll 1 0 0 hEnv)]
-  | .keyLam _ body => fun cutoff acc σ1 σ2 hB hEnv => by
-    simp [subst, subst_congr_of_collectFreeBvars Δ P body cutoff acc
-      (shiftAllSubstEnv 0 1 0 σ1) (shiftAllSubstEnv 0 1 0 σ2) hB (envAgreeOn_shiftAll 0 1 0 hEnv)]
-  | .rowLam _ body => fun cutoff acc σ1 σ2 hB hEnv => by
-    simp [subst, subst_congr_of_collectFreeBvars Δ P body cutoff acc
-      (shiftAllSubstEnv 0 0 1 σ1) (shiftAllSubstEnv 0 0 1 σ2) hB (envAgreeOn_shiftAll 0 0 1 hEnv)]
-  | .recLam sig bodies _ _ => fun cutoff acc σ1 σ2 hB hEnv => by
-    simp [subst, substBodies_congr_of_collectFreeBvars Δ P bodies cutoff sig sig.length acc σ1 σ2 hB hEnv]
-  | .letrec sig bodies body => fun cutoff acc σ1 σ2 hB hEnv => by
-    have hBs : ∀ b ∈ collectFreeBvarsBodies Δ cutoff sig sig.length bodies acc, P b :=
-      fun b hb => hB b (mem_collectFreeBvars_acc Δ body (cutoff + sig.length) _ hb)
-    simp [subst,
-      substBodies_congr_of_collectFreeBvars Δ P bodies cutoff sig sig.length acc σ1 σ2 hBs hEnv,
-      subst_congr_of_collectFreeBvars Δ P body (cutoff + sig.length) _
-        (liftN Δ sig.length σ1) (liftN Δ sig.length σ2) hB (envAgreeOn_liftN Δ sig.length hEnv)]
-  | .fold _ x | .unfold x | .tyApp x _ | .keyApp x _ | .rowApp x _ | .tupleGet x _ | .instFields x _
-  | .getField x _ | .getFieldDirect x _ | .rowColCount x | .tableEmpty1 x _
-  | .tableEmptyFromRow x | .tableLen x | .tableColCount x | .tableEmpty x
-  | .allocRef _ x | .deref x | .rawArrayLen x | .isAdt _ x | .isVariant _ _ x
-  | .sub x _ | .raise x => fun cutoff acc σ1 σ2 hB hEnv => by
-    simp [subst, subst_congr_of_collectFreeBvars Δ P x cutoff acc σ1 σ2 hB hEnv]
-  | .tuple _ es | .rawArrayLit _ es | .adtCtor _ _ _ _ es
+      exact hEnv.2 i hge (hB (i - cutoff) (bvar_mem_collectDynFreeBvars Δ cutoff i acc hge))
+  | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit => fun _ _ _ _ _ _ => rfl
+  | .lam ar body => fun cutoff acc σ1 σ2 hB hEnv => by
+    simp [dynSubst, dynSubst_congr_of_collectDynFreeBvars Δ P body (cutoff + ar) acc
+      (dynLiftN Δ ar σ1) (dynLiftN Δ ar σ2) hB (dynEnvAgreeOn_dynLiftN Δ ar hEnv)]
+  | .methVal fnBody => fun cutoff acc σ1 σ2 hB hEnv => by
+    simp [dynSubst, dynSubst_congr_of_collectDynFreeBvars Δ P fnBody (cutoff + 1) acc
+      (dynLiftN Δ 1 σ1) (dynLiftN Δ 1 σ2) hB (dynEnvAgreeOn_dynLiftN Δ 1 hEnv)]
+  | .recLam ars bodies _ => fun cutoff acc σ1 σ2 hB hEnv => by
+    simp [dynSubst, dynSubstBodies_congr_of_collectDynFreeBvars Δ P bodies cutoff ars ars.length acc σ1 σ2 hB hEnv]
+  | .letrec ars bodies body => fun cutoff acc σ1 σ2 hB hEnv => by
+    have hBs : ∀ b ∈ collectDynFreeBvarsBodies Δ cutoff ars ars.length bodies acc, P b :=
+      fun b hb => hB b (mem_collectDynFreeBvars_acc Δ body (cutoff + ars.length) _ hb)
+    simp [dynSubst,
+      dynSubstBodies_congr_of_collectDynFreeBvars Δ P bodies cutoff ars ars.length acc σ1 σ2 hBs hEnv,
+      dynSubst_congr_of_collectDynFreeBvars Δ P body (cutoff + ars.length) _
+        (dynLiftN Δ ars.length σ1) (dynLiftN Δ ars.length σ2) hB (dynEnvAgreeOn_dynLiftN Δ ars.length hEnv)]
+  | .tupleGet u _ | .getField u _ | .getFieldDirect u _
+  | .rowColCount u | .tableEmpty1 u | .tableEmptyFromRow u | .tableLen u | .tableColCount u | .tableEmpty u
+  | .allocRef u | .deref u | .rawArrayLen u | .isAdt _ u | .isVariant _ _ u | .raise u =>
+    fun cutoff acc σ1 σ2 hB hEnv => by
+      simp [dynSubst, dynSubst_congr_of_collectDynFreeBvars Δ P u cutoff acc σ1 σ2 hB hEnv]
+  | .tuple _ es | .rawArrayLit es | .adtCtor _ _ _ es
   | .primApp _ es | .eqStep _ _ _ es => fun cutoff acc σ1 σ2 hB hEnv => by
-    simp [subst, substExprs_congr_of_collectFreeBvars Δ P es cutoff acc σ1 σ2 hB hEnv]
+    simp [dynSubst, dynSubstExprs_congr_of_collectDynFreeBvars Δ P es cutoff acc σ1 σ2 hB hEnv]
   | .record _ fs | .rowLit _ fs => fun cutoff acc σ1 σ2 hB hEnv => by
-    simp [subst, substFields_congr_of_collectFreeBvars Δ P fs cutoff acc σ1 σ2 hB hEnv]
+    simp [dynSubst, dynSubstFields_congr_of_collectDynFreeBvars Δ P fs cutoff acc σ1 σ2 hB hEnv]
   | .recExtend base updates => fun cutoff acc σ1 σ2 hB hEnv => by
-    have hBase : ∀ b ∈ collectFreeBvars Δ cutoff base acc, P b :=
-      fun b hb => hB b (mem_collectFreeBvarsFields_acc Δ updates cutoff _ hb)
-    simp [subst,
-      subst_congr_of_collectFreeBvars Δ P base cutoff acc σ1 σ2 hBase hEnv,
-      substFields_congr_of_collectFreeBvars Δ P updates cutoff _ σ1 σ2 hB hEnv]
+    have hBase : ∀ b ∈ collectDynFreeBvars Δ cutoff base acc, P b :=
+      fun b hb => hB b (mem_collectDynFreeBvarsFields_acc Δ updates cutoff _ hb)
+    simp [dynSubst,
+      dynSubst_congr_of_collectDynFreeBvars Δ P base cutoff acc σ1 σ2 hBase hEnv,
+      dynSubstFields_congr_of_collectDynFreeBvars Δ P updates cutoff _ σ1 σ2 hB hEnv]
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
-  | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ _ a b => fun cutoff acc σ1 σ2 hB hEnv => by
-    have hA : ∀ x ∈ collectFreeBvars Δ cutoff a acc, P x :=
-      fun x hx => hB x (mem_collectFreeBvars_acc Δ b cutoff _ hx)
-    simp [subst,
-      subst_congr_of_collectFreeBvars Δ P a cutoff acc σ1 σ2 hA hEnv,
-      subst_congr_of_collectFreeBvars Δ P b cutoff _ σ1 σ2 hB hEnv]
-  | .let_ _ val body | .refineCast _ _ val body => fun cutoff acc σ1 σ2 hB hEnv => by
-    have hVal : ∀ x ∈ collectFreeBvars Δ cutoff val acc, P x :=
-      fun x hx => hB x (mem_collectFreeBvars_acc Δ body (cutoff + 1) _ hx)
-    simp [subst,
-      subst_congr_of_collectFreeBvars Δ P val cutoff acc σ1 σ2 hVal hEnv,
-      subst_congr_of_collectFreeBvars Δ P body (cutoff + 1) _
-        (liftN Δ 1 σ1) (liftN Δ 1 σ2) hB (envAgreeOn_liftN Δ 1 hEnv)]
+  | .tableDrop a b | .setRef a b | .rawArrayOf a b | .rawArrayGet a b
+  | .asTag _ a b | .seq a b | .tryCatch a b | .refineCheck _ a b => fun cutoff acc σ1 σ2 hB hEnv => by
+    have hA : ∀ x ∈ collectDynFreeBvars Δ cutoff a acc, P x :=
+      fun x hx => hB x (mem_collectDynFreeBvars_acc Δ b cutoff _ hx)
+    simp [dynSubst,
+      dynSubst_congr_of_collectDynFreeBvars Δ P a cutoff acc σ1 σ2 hA hEnv,
+      dynSubst_congr_of_collectDynFreeBvars Δ P b cutoff _ σ1 σ2 hB hEnv]
+  | .let_ a b | .refineCast _ a b => fun cutoff acc σ1 σ2 hB hEnv => by
+    have hA : ∀ x ∈ collectDynFreeBvars Δ cutoff a acc, P x :=
+      fun x hx => hB x (mem_collectDynFreeBvars_acc Δ b (cutoff + 1) _ hx)
+    simp [dynSubst,
+      dynSubst_congr_of_collectDynFreeBvars Δ P a cutoff acc σ1 σ2 hA hEnv,
+      dynSubst_congr_of_collectDynFreeBvars Δ P b (cutoff + 1) _
+        (dynLiftN Δ 1 σ1) (dynLiftN Δ 1 σ2) hB (dynEnvAgreeOn_dynLiftN Δ 1 hEnv)]
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c
   | .tableRename a b c | .rawArraySet a b c | .if_ a b c => fun cutoff acc σ1 σ2 hB hEnv => by
-    have hAB : ∀ x ∈ collectFreeBvars Δ cutoff b (collectFreeBvars Δ cutoff a acc), P x :=
-      fun x hx => hB x (mem_collectFreeBvars_acc Δ c cutoff _ hx)
-    have hA : ∀ x ∈ collectFreeBvars Δ cutoff a acc, P x :=
-      fun x hx => hAB x (mem_collectFreeBvars_acc Δ b cutoff _ hx)
-    simp [subst,
-      subst_congr_of_collectFreeBvars Δ P a cutoff acc σ1 σ2 hA hEnv,
-      subst_congr_of_collectFreeBvars Δ P b cutoff _ σ1 σ2 hAB hEnv,
-      subst_congr_of_collectFreeBvars Δ P c cutoff _ σ1 σ2 hB hEnv]
-  | .tableLit _ _ _ rows => fun cutoff acc σ1 σ2 hB hEnv => by
-    simp [subst, substRows_congr_of_collectFreeBvars Δ P rows cutoff acc σ1 σ2 hB hEnv]
+    have hB2 : ∀ x ∈ collectDynFreeBvars Δ cutoff b (collectDynFreeBvars Δ cutoff a acc), P x :=
+      fun x hx => hB x (mem_collectDynFreeBvars_acc Δ c cutoff _ hx)
+    have hA : ∀ x ∈ collectDynFreeBvars Δ cutoff a acc, P x :=
+      fun x hx => hB2 x (mem_collectDynFreeBvars_acc Δ b cutoff _ hx)
+    simp [dynSubst,
+      dynSubst_congr_of_collectDynFreeBvars Δ P a cutoff acc σ1 σ2 hA hEnv,
+      dynSubst_congr_of_collectDynFreeBvars Δ P b cutoff _ σ1 σ2 hB2 hEnv,
+      dynSubst_congr_of_collectDynFreeBvars Δ P c cutoff _ σ1 σ2 hB hEnv]
+  | .tableLit _ _ rows => fun cutoff acc σ1 σ2 hB hEnv => by
+    simp [dynSubst, dynSubstRows_congr_of_collectDynFreeBvars Δ P rows cutoff acc σ1 σ2 hB hEnv]
   | .tableRow tbl args | .tableSelect tbl args | .app tbl args => fun cutoff acc σ1 σ2 hB hEnv => by
-    have hTbl : ∀ x ∈ collectFreeBvars Δ cutoff tbl acc, P x :=
-      fun x hx => hB x (mem_collectFreeBvarsList_acc Δ args cutoff _ hx)
-    simp [subst,
-      subst_congr_of_collectFreeBvars Δ P tbl cutoff acc σ1 σ2 hTbl hEnv,
-      substExprs_congr_of_collectFreeBvars Δ P args cutoff _ σ1 σ2 hB hEnv]
-  | .cases_ adtId _ _ scrut branches elseBr => fun cutoff acc σ1 σ2 hB hEnv => by
+    have hTbl : ∀ x ∈ collectDynFreeBvars Δ cutoff tbl acc, P x :=
+      fun x hx => hB x (mem_collectDynFreeBvarsList_acc Δ args cutoff _ hx)
+    simp [dynSubst,
+      dynSubst_congr_of_collectDynFreeBvars Δ P tbl cutoff acc σ1 σ2 hTbl hEnv,
+      dynSubstExprs_congr_of_collectDynFreeBvars Δ P args cutoff _ σ1 σ2 hB hEnv]
+  | .cases_ adtId scrut branches elseBr => fun cutoff acc σ1 σ2 hB hEnv => by
     cases elseBr with
     | none =>
-      have hScrut : ∀ x ∈ collectFreeBvars Δ cutoff scrut acc, P x :=
-        fun x hx => hB x (mem_collectFreeBvarsBranches_acc Δ branches cutoff adtId _ hx)
-      simp [subst, substOpt,
-        subst_congr_of_collectFreeBvars Δ P scrut cutoff acc σ1 σ2 hScrut hEnv,
-        substBranches_congr_of_collectFreeBvars Δ P adtId branches cutoff _ σ1 σ2 hB hEnv]
+      have hScrut : ∀ x ∈ collectDynFreeBvars Δ cutoff scrut acc, P x :=
+        fun x hx => hB x (mem_collectDynFreeBvarsBranches_acc Δ branches cutoff adtId _ hx)
+      simp [dynSubst, dynSubstOpt,
+        dynSubst_congr_of_collectDynFreeBvars Δ P scrut cutoff acc σ1 σ2 hScrut hEnv,
+        dynSubstBranches_congr_of_collectDynFreeBvars Δ P adtId branches cutoff _ σ1 σ2 hB hEnv]
     | some eb =>
-      have hBr : ∀ x ∈ collectFreeBvarsBranches Δ cutoff adtId branches (collectFreeBvars Δ cutoff scrut acc), P x :=
-        fun x hx => hB x (mem_collectFreeBvars_acc Δ eb cutoff _ hx)
-      have hScrut : ∀ x ∈ collectFreeBvars Δ cutoff scrut acc, P x :=
-        fun x hx => hBr x (mem_collectFreeBvarsBranches_acc Δ branches cutoff adtId _ hx)
-      simp [subst, substOpt,
-        subst_congr_of_collectFreeBvars Δ P scrut cutoff acc σ1 σ2 hScrut hEnv,
-        substBranches_congr_of_collectFreeBvars Δ P adtId branches cutoff _ σ1 σ2 hBr hEnv,
-        subst_congr_of_collectFreeBvars Δ P eb cutoff _ σ1 σ2 hB hEnv]
+      have hBr : ∀ x ∈ collectDynFreeBvarsBranches Δ cutoff adtId branches
+          (collectDynFreeBvars Δ cutoff scrut acc), P x :=
+        fun x hx => hB x (mem_collectDynFreeBvars_acc Δ eb cutoff _ hx)
+      have hScrut : ∀ x ∈ collectDynFreeBvars Δ cutoff scrut acc, P x :=
+        fun x hx => hBr x (mem_collectDynFreeBvarsBranches_acc Δ branches cutoff adtId _ hx)
+      simp [dynSubst, dynSubstOpt,
+        dynSubst_congr_of_collectDynFreeBvars Δ P scrut cutoff acc σ1 σ2 hScrut hEnv,
+        dynSubstBranches_congr_of_collectDynFreeBvars Δ P adtId branches cutoff _ σ1 σ2 hBr hEnv,
+        dynSubst_congr_of_collectDynFreeBvars Δ P eb cutoff _ σ1 σ2 hB hEnv]
 
-theorem substExprs_congr_of_collectFreeBvars (Δ : Adts) (P : Nat → Prop) :
-    ∀ (es : List Expr) (cutoff : Nat) (acc : List Nat) (σ1 σ2 : Nat → Expr),
-      (∀ b ∈ collectFreeBvarsList Δ cutoff es acc, P b) →
-      EnvAgreeOn P cutoff σ1 σ2 →
-      substExprs Δ σ1 es = substExprs Δ σ2 es
+theorem dynSubstExprs_congr_of_collectDynFreeBvars (Δ : Adts) (P : Nat → Prop) :
+    ∀ (es : List DynExpr) (cutoff : Nat) (acc : List Nat) (σ1 σ2 : Nat → DynExpr),
+      (∀ b ∈ collectDynFreeBvarsList Δ cutoff es acc, P b) →
+      DynEnvAgreeOn P cutoff σ1 σ2 →
+      dynSubstExprs Δ σ1 es = dynSubstExprs Δ σ2 es
   | [], _, _, _, _, _, _ => rfl
   | x :: xs, cutoff, acc, σ1, σ2, hB, hEnv => by
-    have hX : ∀ b ∈ collectFreeBvars Δ cutoff x acc, P b :=
-      fun b hb => hB b (mem_collectFreeBvarsList_acc Δ xs cutoff _ hb)
-    simp [substExprs,
-      subst_congr_of_collectFreeBvars Δ P x cutoff acc σ1 σ2 hX hEnv,
-      substExprs_congr_of_collectFreeBvars Δ P xs cutoff _ σ1 σ2 hB hEnv]
+    have hX : ∀ b ∈ collectDynFreeBvars Δ cutoff x acc, P b :=
+      fun b hb => hB b (mem_collectDynFreeBvarsList_acc Δ xs cutoff _ hb)
+    simp [dynSubstExprs,
+      dynSubst_congr_of_collectDynFreeBvars Δ P x cutoff acc σ1 σ2 hX hEnv,
+      dynSubstExprs_congr_of_collectDynFreeBvars Δ P xs cutoff _ σ1 σ2 hB hEnv]
 
-theorem substFields_congr_of_collectFreeBvars (Δ : Adts) (P : Nat → Prop) :
-    ∀ (fs : List (PString × Expr)) (cutoff : Nat) (acc : List Nat) (σ1 σ2 : Nat → Expr),
-      (∀ b ∈ collectFreeBvarsFields Δ cutoff fs acc, P b) →
-      EnvAgreeOn P cutoff σ1 σ2 →
-      substFields Δ σ1 fs = substFields Δ σ2 fs
+theorem dynSubstFields_congr_of_collectDynFreeBvars (Δ : Adts) (P : Nat → Prop) :
+    ∀ (fs : List (PString × DynExpr)) (cutoff : Nat) (acc : List Nat) (σ1 σ2 : Nat → DynExpr),
+      (∀ b ∈ collectDynFreeBvarsFields Δ cutoff fs acc, P b) →
+      DynEnvAgreeOn P cutoff σ1 σ2 →
+      dynSubstFields Δ σ1 fs = dynSubstFields Δ σ2 fs
   | [], _, _, _, _, _, _ => rfl
   | (_, x) :: xs, cutoff, acc, σ1, σ2, hB, hEnv => by
-    have hX : ∀ b ∈ collectFreeBvars Δ cutoff x acc, P b :=
-      fun b hb => hB b (mem_collectFreeBvarsFields_acc Δ xs cutoff _ hb)
-    simp [substFields,
-      subst_congr_of_collectFreeBvars Δ P x cutoff acc σ1 σ2 hX hEnv,
-      substFields_congr_of_collectFreeBvars Δ P xs cutoff _ σ1 σ2 hB hEnv]
+    have hX : ∀ b ∈ collectDynFreeBvars Δ cutoff x acc, P b :=
+      fun b hb => hB b (mem_collectDynFreeBvarsFields_acc Δ xs cutoff _ hb)
+    simp [dynSubstFields,
+      dynSubst_congr_of_collectDynFreeBvars Δ P x cutoff acc σ1 σ2 hX hEnv,
+      dynSubstFields_congr_of_collectDynFreeBvars Δ P xs cutoff _ σ1 σ2 hB hEnv]
 
-theorem substRows_congr_of_collectFreeBvars (Δ : Adts) (P : Nat → Prop) :
-    ∀ (rs : List (List Expr)) (cutoff : Nat) (acc : List Nat) (σ1 σ2 : Nat → Expr),
-      (∀ b ∈ collectFreeBvarsRows Δ cutoff rs acc, P b) →
-      EnvAgreeOn P cutoff σ1 σ2 →
-      substRows Δ σ1 rs = substRows Δ σ2 rs
+theorem dynSubstRows_congr_of_collectDynFreeBvars (Δ : Adts) (P : Nat → Prop) :
+    ∀ (rs : List (List DynExpr)) (cutoff : Nat) (acc : List Nat) (σ1 σ2 : Nat → DynExpr),
+      (∀ b ∈ collectDynFreeBvarsRows Δ cutoff rs acc, P b) →
+      DynEnvAgreeOn P cutoff σ1 σ2 →
+      dynSubstRows Δ σ1 rs = dynSubstRows Δ σ2 rs
   | [], _, _, _, _, _, _ => rfl
   | r :: rs, cutoff, acc, σ1, σ2, hB, hEnv => by
-    have hR : ∀ b ∈ collectFreeBvarsList Δ cutoff r acc, P b :=
-      fun b hb => hB b (mem_collectFreeBvarsRows_acc Δ rs cutoff _ hb)
-    simp [substRows,
-      substExprs_congr_of_collectFreeBvars Δ P r cutoff acc σ1 σ2 hR hEnv,
-      substRows_congr_of_collectFreeBvars Δ P rs cutoff _ σ1 σ2 hB hEnv]
+    have hR : ∀ b ∈ collectDynFreeBvarsList Δ cutoff r acc, P b :=
+      fun b hb => hB b (mem_collectDynFreeBvarsRows_acc Δ rs cutoff _ hb)
+    simp [dynSubstRows,
+      dynSubstExprs_congr_of_collectDynFreeBvars Δ P r cutoff acc σ1 σ2 hR hEnv,
+      dynSubstRows_congr_of_collectDynFreeBvars Δ P rs cutoff _ σ1 σ2 hB hEnv]
 
-theorem substBranches_congr_of_collectFreeBvars (Δ : Adts) (P : Nat → Prop) (adtId : Nat) :
-    ∀ (bs : List (Nat × Expr)) (cutoff : Nat) (acc : List Nat) (σ1 σ2 : Nat → Expr),
-      (∀ b ∈ collectFreeBvarsBranches Δ cutoff adtId bs acc, P b) →
-      EnvAgreeOn P cutoff σ1 σ2 →
-      substBranches Δ adtId σ1 bs = substBranches Δ adtId σ2 bs
+theorem dynSubstBranches_congr_of_collectDynFreeBvars (Δ : Adts) (P : Nat → Prop) (adtId : Nat) :
+    ∀ (bs : List (Nat × DynExpr)) (cutoff : Nat) (acc : List Nat) (σ1 σ2 : Nat → DynExpr),
+      (∀ b ∈ collectDynFreeBvarsBranches Δ cutoff adtId bs acc, P b) →
+      DynEnvAgreeOn P cutoff σ1 σ2 →
+      dynSubstBranches Δ adtId σ1 bs = dynSubstBranches Δ adtId σ2 bs
   | [], _, _, _, _, _, _ => rfl
   | (vi, b) :: rest, cutoff, acc, σ1, σ2, hB, hEnv => by
-    have hHead : ∀ x ∈ collectFreeBvars Δ (cutoff + vcBranchArity Δ adtId vi) b acc, P x :=
-      fun x hx => hB x (mem_collectFreeBvarsBranches_acc Δ rest cutoff adtId _ hx)
+    have hHead : ∀ x ∈ collectDynFreeBvars Δ (cutoff + vcBranchArity Δ adtId vi) b acc, P x :=
+      fun x hx => hB x (mem_collectDynFreeBvarsBranches_acc Δ rest cutoff adtId _ hx)
     rw [vcBranchArity_eq_branchArity] at hHead
-    simp [substBranches,
-      subst_congr_of_collectFreeBvars Δ P b (cutoff + branchArity Δ adtId vi) acc
-        (liftN Δ (branchArity Δ adtId vi) σ1) (liftN Δ (branchArity Δ adtId vi) σ2)
-        hHead (envAgreeOn_liftN Δ _ hEnv),
-      substBranches_congr_of_collectFreeBvars Δ P adtId rest cutoff _ σ1 σ2 hB hEnv]
+    simp [dynSubstBranches,
+      dynSubst_congr_of_collectDynFreeBvars Δ P b (cutoff + branchArity Δ adtId vi) acc
+        (dynLiftN Δ (branchArity Δ adtId vi) σ1) (dynLiftN Δ (branchArity Δ adtId vi) σ2)
+        hHead (dynEnvAgreeOn_dynLiftN Δ _ hEnv),
+      dynSubstBranches_congr_of_collectDynFreeBvars Δ P adtId rest cutoff _ σ1 σ2 hB hEnv]
 
-theorem substBodies_congr_of_collectFreeBvars (Δ : Adts) (P : Nat → Prop) :
-    ∀ (bs : List Expr) (cutoff : Nat) (sig : List RecSig) (nRec : Nat) (acc : List Nat) (σ1 σ2 : Nat → Expr),
-      (∀ b ∈ collectFreeBvarsBodies Δ cutoff sig nRec bs acc, P b) →
-      EnvAgreeOn P cutoff σ1 σ2 →
-      substBodies Δ sig nRec σ1 bs = substBodies Δ sig nRec σ2 bs
+theorem dynSubstBodies_congr_of_collectDynFreeBvars (Δ : Adts) (P : Nat → Prop) :
+    ∀ (bs : List DynExpr) (cutoff : Nat) (ars : List Nat) (nRec : Nat) (acc : List Nat) (σ1 σ2 : Nat → DynExpr),
+      (∀ b ∈ collectDynFreeBvarsBodies Δ cutoff ars nRec bs acc, P b) →
+      DynEnvAgreeOn P cutoff σ1 σ2 →
+      dynSubstBodies Δ ars nRec σ1 bs = dynSubstBodies Δ ars nRec σ2 bs
   | [], _, _, _, _, _, _, _, _ => rfl
   | b :: bs, cutoff, [], nRec, acc, σ1, σ2, hB, hEnv => by
-    have hHead : ∀ x ∈ collectFreeBvars Δ (cutoff + nRec) b acc, P x :=
-      fun x hx => hB x (mem_collectFreeBvarsBodies_acc Δ bs cutoff [] nRec _ hx)
-    simp [substBodies,
-      subst_congr_of_collectFreeBvars Δ P b (cutoff + nRec) acc
-        (liftN Δ nRec σ1) (liftN Δ nRec σ2) hHead (envAgreeOn_liftN Δ nRec hEnv),
-      substBodies_congr_of_collectFreeBvars Δ P bs cutoff [] nRec _ σ1 σ2 hB hEnv]
-  | b :: bs, cutoff, (pbs, ps, _) :: ss, nRec, acc, σ1, σ2, hB, hEnv => by
-    have hHead : ∀ x ∈ collectFreeBvars Δ (cutoff + ps.length + nRec) b acc, P x :=
-      fun x hx => hB x (mem_collectFreeBvarsBodies_acc Δ bs cutoff ss nRec _ hx)
+    have hHead : ∀ x ∈ collectDynFreeBvars Δ (cutoff + nRec) b acc, P x :=
+      fun x hx => hB x (mem_collectDynFreeBvarsBodies_acc Δ bs cutoff [] nRec _ hx)
+    simp [dynSubstBodies,
+      dynSubst_congr_of_collectDynFreeBvars Δ P b (cutoff + nRec) acc
+        (dynLiftN Δ nRec σ1) (dynLiftN Δ nRec σ2) hHead (dynEnvAgreeOn_dynLiftN Δ nRec hEnv),
+      dynSubstBodies_congr_of_collectDynFreeBvars Δ P bs cutoff [] nRec _ σ1 σ2 hB hEnv]
+  | b :: bs, cutoff, m :: ms, nRec, acc, σ1, σ2, hB, hEnv => by
+    have hHead : ∀ x ∈ collectDynFreeBvars Δ (cutoff + m + nRec) b acc, P x :=
+      fun x hx => hB x (mem_collectDynFreeBvarsBodies_acc Δ bs cutoff ms nRec _ hx)
     rw [Nat.add_assoc] at hHead
-    have hSh := envAgreeOn_shiftBinders pbs hEnv
-    simp [substBodies,
-      subst_congr_of_collectFreeBvars Δ P b (cutoff + (ps.length + nRec)) acc
-        (liftN Δ (ps.length + nRec) (shiftEnvByBinders pbs σ1))
-        (liftN Δ (ps.length + nRec) (shiftEnvByBinders pbs σ2))
-        hHead (envAgreeOn_liftN Δ (ps.length + nRec) hSh),
-      substBodies_congr_of_collectFreeBvars Δ P bs cutoff ss nRec _ σ1 σ2 hB hEnv]
+    simp [dynSubstBodies,
+      dynSubst_congr_of_collectDynFreeBvars Δ P b (cutoff + (m + nRec)) acc
+        (dynLiftN Δ (m + nRec) σ1) (dynLiftN Δ (m + nRec) σ2)
+        hHead (dynEnvAgreeOn_dynLiftN Δ (m + nRec) hEnv),
+      dynSubstBodies_congr_of_collectDynFreeBvars Δ P bs cutoff ms nRec _ σ1 σ2 hB hEnv]
 end
+
+def scrubVcEnvVals : List VcBinderEntry → List DynExpr → List DynExpr
+  | ent :: bRest, v :: vRest =>
+    (if isPureVcBinder ent then v else .lit .nothing) :: scrubVcEnvVals bRest vRest
+  | _, vs => vs
+
+@[simp] theorem scrubVcEnvVals_length :
+    ∀ (env : List VcBinderEntry) (vs : List DynExpr),
+      (scrubVcEnvVals env vs).length = vs.length
+  | [], _ => rfl
+  | _ :: _, [] => rfl
+  | _ :: bRest, _ :: vRest => congrArg (· + 1) (scrubVcEnvVals_length bRest vRest)
+
+theorem scrubVcEnvVals_getElem?_of_pure :
+    ∀ {env : List VcBinderEntry} {vs : List DynExpr} {j : Nat} {ent : VcBinderEntry},
+      env[j]? = some ent →
+      isPureVcBinder ent = true →
+      (scrubVcEnvVals env vs)[j]? = vs[j]?
+  | [], _, _, _, h, _ => by simp at h
+  | _ :: _, [], _, _, _, _ => by simp [scrubVcEnvVals]
+  | ent0 :: bRest, v0 :: vRest, 0, ent, h, hp => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h
+    simp [scrubVcEnvVals, hp]
+  | _ :: bRest, _ :: vRest, j + 1, ent, h, hp => by
+    simp only [List.getElem?_cons_succ] at h
+    dsimp only [scrubVcEnvVals, List.getElem?_cons_succ]
+    exact scrubVcEnvVals_getElem?_of_pure h hp
+
+theorem scrubVcEnvVals_dynSubstEnv_eq_of_pure {env : List VcBinderEntry} (vs : List DynExpr)
+    {j : Nat} {ent : VcBinderEntry}
+    (hj : env[j]? = some ent) (hp : isPureVcBinder ent = true) :
+    dynSubstEnv (scrubVcEnvVals env vs) j = dynSubstEnv vs j := by
+  have hget := scrubVcEnvVals_getElem?_of_pure (vs := vs) hj hp
+  unfold dynSubstEnv
+  by_cases hlt : j < vs.length
+  · have hltS : j < (scrubVcEnvVals env vs).length := by simpa using hlt
+    simp only [hlt, hltS, ↓reduceDIte]
+    rw [List.getElem?_eq_getElem hltS, List.getElem?_eq_getElem hlt, Option.some.injEq] at hget
+    exact hget
+  · simp only [hlt, scrubVcEnvVals_length, ↓reduceDIte]
+
+theorem scrubVcEnvVals_cone_dynSubstEnv_eq_of_pure (cone : ReachableCone)
+    {env : List VcBinderEntry} (vs : List DynExpr)
+    {j : Nat} {ent : VcBinderEntry}
+    (hj : env[j]? = some ent) (hp : isPureVcBinder ent = true) :
+    dynSubstEnv ((scrubVcEnvVals env vs).map (remapConeDynExpr cone)) j =
+      dynSubstEnv (vs.map (remapConeDynExpr cone)) j := by
+  have hget := scrubVcEnvVals_getElem?_of_pure (vs := vs) hj hp
+  unfold dynSubstEnv
+  by_cases hlt : j < vs.length
+  · have hlt1 : j < ((scrubVcEnvVals env vs).map (remapConeDynExpr cone)).length := by simp [hlt]
+    have hlt2 : j < (vs.map (remapConeDynExpr cone)).length := by simp [hlt]
+    simp only [hlt1, hlt2, ↓reduceDIte, List.getElem_map]
+    have hltS : j < (scrubVcEnvVals env vs).length := by simpa using hlt
+    rw [List.getElem?_eq_getElem hltS, List.getElem?_eq_getElem hlt, Option.some.injEq] at hget
+    exact congrArg (remapConeDynExpr cone) hget
+  · simp only [List.length_map, scrubVcEnvVals_length, hlt, ↓reduceDIte]
+
+theorem scrubVcEnvVals_wf_of_fullBindersHold
+    {allAdts : Adts} {canonDefs : DynDefs}
+    {allB : List VcBinderEntry} {allV : List DynExpr} :
+    ∀ {bs : List VcBinderEntry} {vs : List DynExpr},
+      FullBindersHold allAdts canonDefs allB allV bs vs →
+      ∀ w ∈ scrubVcEnvVals bs vs,
+        isDynVal w = true ∧
+        (∀ d : Nat → Bool, rtDynStoreFree d w = true) ∧
+        noDynCodeRefs w = true ∧
+        (∀ (Δ : Adts) (ρ : Nat → Nat), dynRename Δ ρ w = w)
+  | [], [], _, _, hm => by cases hm
+  | [], _ :: _, h, _, _ => False.elim h
+  | _ :: _, [], h, _, _ => False.elim h
+  | ent :: bRest, v :: vRest, hB, w, hm => by
+    dsimp only [scrubVcEnvVals] at hm
+    rcases List.mem_cons.mp hm with rfl | htail
+    · by_cases hp : isPureVcBinder ent = true
+      · simp only [hp, ↓reduceIte]
+        exact FullBindersHold_pure_slot hB 0 ent v rfl rfl hp
+      · simp only [hp, Bool.false_eq_true, ↓reduceIte]
+        exact ⟨rfl, fun _ => rfl, rfl, fun _ _ => rfl⟩
+    · exact scrubVcEnvVals_wf_of_fullBindersHold hB.2 w htail
+
+theorem scrubVcEnvVals_storeFree
+    {allAdts : Adts} {canonDefs : DynDefs} (defPure : Nat → Bool)
+    {env : List VcBinderEntry} {vs : List DynExpr}
+    (hB : FullBindersHold allAdts canonDefs env vs env vs) :
+    dynExprListStoreFreeParam true defPure (scrubVcEnvVals env vs) = true := by
+  rw [dynExprListStoreFreeParam_iff_forall]
+  intro w hw
+  exact (scrubVcEnvVals_wf_of_fullBindersHold hB w hw).2.1 defPure
+
+theorem scrubVcEnvVals_coneDynSimRefs
+    {allAdts : Adts} {canonDefs : Defs} (cone : ReachableCone)
+    {env : List VcBinderEntry} {vs : List DynExpr}
+    (hB : FullBindersHold allAdts (eraseDefs canonDefs) env vs env vs) :
+    coneDynSimRefsList allAdts.length canonDefs.length cone (scrubVcEnvVals env vs) = true := by
+  rw [coneDynSimRefsList_iff_forall]
+  intro w hw
+  exact noDynCodeRefs_implies_coneDynSimRefs _ _ cone w
+    (scrubVcEnvVals_wf_of_fullBindersHold hB w hw).2.2.1
+
+theorem scrubVcEnvVals_cone_closed
+    {allAdts : Adts} {canonDefs : Defs} {cone : ReachableCone}
+    (hCone : ValidClosedCone allAdts canonDefs cone)
+    {env : List VcBinderEntry} {vs : List DynExpr}
+    (hB : FullBindersHold allAdts (eraseDefs canonDefs) env vs env vs) :
+    ∀ wc ∈ (scrubVcEnvVals env vs).map (remapConeDynExpr cone),
+      dynRename (coneVcAdts cone) (fun j => j + 1) wc = wc := by
+  intro wc hwc
+  rcases List.mem_map.mp hwc with ⟨w, hw, rfl⟩
+  obtain ⟨_, _, hnr, hcl⟩ := scrubVcEnvVals_wf_of_fullBindersHold hB w hw
+  have href := noDynCodeRefs_implies_coneDynSimRefs allAdts.length canonDefs.length cone w hnr
+  rw [remapConeDynExpr_dynRename hCone (fun j => j + 1) w href, hcl allAdts (fun j => j + 1)]
+
+private def PureBvarInEnv (env : List VcBinderEntry) (j : Nat) : Prop :=
+  ∃ ent, env[j]? = some ent ∧ isPureVcBinder ent = true
+
+private theorem pureBvars_of_isDynExprPureInVcEnv
+    {Δ : Adts} {env : List VcBinderEntry} {defPure : Nat → Bool} {cutoff : Nat} {d : DynExpr}
+    (h : isDynExprPureInVcEnv Δ env defPure cutoff d = true) :
+    dynExprStoreFreeGiven defPure d = true ∧
+    ∀ j ∈ collectDynFreeBvars Δ cutoff d [], PureBvarInEnv env j := by
+  unfold isDynExprPureInVcEnv at h
+  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  refine ⟨h.1, fun j hj => ?_⟩
+  have hrow := h.2 j hj
+  cases he : env[j]? with
+  | none => rw [he] at hrow; cases hrow
+  | some ent => rw [he] at hrow; dsimp only at hrow; exact ⟨ent, he, hrow⟩
+
+theorem dynSubstList_eq_scrub_of_pure
+    {Δ : Adts} {env : List VcBinderEntry} {defPure : Nat → Bool} {d : DynExpr}
+    (vs : List DynExpr)
+    (hp : isDynExprPureInVcEnv Δ env defPure 0 d = true) :
+    dynSubstList Δ vs d = dynSubstList Δ (scrubVcEnvVals env vs) d := by
+  obtain ⟨_, hB⟩ := pureBvars_of_isDynExprPureInVcEnv hp
+  refine dynSubst_congr_of_collectDynFreeBvars Δ (PureBvarInEnv env) d 0 [] _ _ hB ?_
+  refine ⟨fun i hi => by omega, fun i _ ⟨ent, hj, hpEnt⟩ => ?_⟩
+  simp only [Nat.sub_zero] at hj
+  exact (scrubVcEnvVals_dynSubstEnv_eq_of_pure vs hj hpEnt).symm
+
+theorem dynSubstList_cons_eq_scrub_of_pure
+    {Δ : Adts} {env : List VcBinderEntry} {defPure : Nat → Bool} {d : DynExpr}
+    (w : DynExpr) (vs : List DynExpr)
+    (hp : isDynExprPureInVcEnv Δ env defPure 1 d = true) :
+    dynSubstList Δ (w :: vs) d = dynSubstList Δ (w :: scrubVcEnvVals env vs) d := by
+  obtain ⟨_, hB⟩ := pureBvars_of_isDynExprPureInVcEnv hp
+  refine dynSubst_congr_of_collectDynFreeBvars Δ (PureBvarInEnv env) d 1 [] _ _ hB ?_
+  refine ⟨fun i hi => ?_, fun i hi ⟨ent, hj, hpEnt⟩ => ?_⟩
+  · have hi0 : i = 0 := by omega
+    subst hi0; rfl
+  · cases i with
+    | zero => omega
+    | succ j =>
+      simp only [Nat.add_sub_cancel] at hj
+      rw [dynSubstEnv_cons_succ, dynSubstEnv_cons_succ]
+      exact (scrubVcEnvVals_dynSubstEnv_eq_of_pure vs hj hpEnt).symm
+
+theorem dynSubstList_let_eq_scrub_of_pure
+    {Δ : Adts} {env : List VcBinderEntry} {defPure : Nat → Bool} {valD condD : DynExpr}
+    (vs : List DynExpr)
+    (hv : isDynExprPureInVcEnv Δ env defPure 0 valD = true)
+    (hc : isDynExprPureInVcEnv Δ env defPure 1 condD = true) :
+    dynSubstList Δ vs (.let_ valD condD) =
+      dynSubstList Δ (scrubVcEnvVals env vs) (.let_ valD condD) := by
+  have h1 := dynSubstList_eq_scrub_of_pure vs hv
+  obtain ⟨_, hcB⟩ := pureBvars_of_isDynExprPureInVcEnv hc
+  have hEnv0 : DynEnvAgreeOn (PureBvarInEnv env) 0 (dynSubstEnv vs) (dynSubstEnv (scrubVcEnvVals env vs)) :=
+    ⟨fun i hi => by omega, fun i _ ⟨ent, hj, hpEnt⟩ => by
+      simp only [Nat.sub_zero] at hj
+      exact (scrubVcEnvVals_dynSubstEnv_eq_of_pure vs hj hpEnt).symm⟩
+  have h2 := dynSubst_congr_of_collectDynFreeBvars Δ (PureBvarInEnv env) condD 1 []
+    (dynLiftN Δ 1 (dynSubstEnv vs)) (dynLiftN Δ 1 (dynSubstEnv (scrubVcEnvVals env vs)))
+    hcB (dynEnvAgreeOn_dynLiftN Δ 1 hEnv0)
+  dsimp only [dynSubstList, dynSubst] at h1 ⊢
+  rw [h1, h2]
+
+theorem vcOpenDynExpr_cone_eq_scrub_of_pure
+    {allAdts : Adts} {canonDefs : Defs} {defPure : Nat → Bool} {cone : ReachableCone}
+    (hCone : ValidClosedCone allAdts canonDefs cone)
+    {env : List VcBinderEntry} (vs : List DynExpr) {d : DynExpr}
+    (hp : isDynExprPureInVcEnv allAdts env defPure 0 d = true)
+    (href : coneDynSimRefs allAdts.length canonDefs.length cone d = true) :
+    vcOpenDynExpr (coneVcAdts cone) (vs.map (remapConeDynExpr cone)) (remapConeDynExpr cone d) =
+      dynSubstList (coneVcAdts cone) ((scrubVcEnvVals env vs).map (remapConeDynExpr cone))
+        (remapConeDynExpr cone d) := by
+  rw [vcOpenDynExpr_eq_dynSubstList]
+  obtain ⟨_, hB⟩ := pureBvars_of_isDynExprPureInVcEnv hp
+  refine dynSubst_congr_of_collectDynFreeBvars (coneVcAdts cone) (PureBvarInEnv env)
+    (remapConeDynExpr cone d) 0 [] _ _ ?_ ?_
+  · rw [collectDynFreeBvars_remapConeDynExpr hCone d 0 [] href]
+    exact hB
+  · refine ⟨fun i hi => by omega, fun i _ ⟨ent, hj, hpEnt⟩ => ?_⟩
+    simp only [Nat.sub_zero] at hj
+    exact (scrubVcEnvVals_cone_dynSubstEnv_eq_of_pure cone vs hj hpEnt).symm
+
+theorem vcOpenDynExpr_cone_cons_eq_scrub_of_pure
+    {allAdts : Adts} {canonDefs : Defs} {defPure : Nat → Bool} {cone : ReachableCone}
+    (hCone : ValidClosedCone allAdts canonDefs cone)
+    {env : List VcBinderEntry} (wc : DynExpr) (vs : List DynExpr) {d : DynExpr}
+    (hp : isDynExprPureInVcEnv allAdts env defPure 1 d = true)
+    (href : coneDynSimRefs allAdts.length canonDefs.length cone d = true) :
+    vcOpenDynExpr (coneVcAdts cone) (wc :: vs.map (remapConeDynExpr cone)) (remapConeDynExpr cone d) =
+      dynSubstList (coneVcAdts cone) (wc :: (scrubVcEnvVals env vs).map (remapConeDynExpr cone))
+        (remapConeDynExpr cone d) := by
+  rw [vcOpenDynExpr_eq_dynSubstList]
+  obtain ⟨_, hB⟩ := pureBvars_of_isDynExprPureInVcEnv hp
+  refine dynSubst_congr_of_collectDynFreeBvars (coneVcAdts cone) (PureBvarInEnv env)
+    (remapConeDynExpr cone d) 1 [] _ _ ?_ ?_
+  · rw [collectDynFreeBvars_remapConeDynExpr hCone d 1 [] href]
+    exact hB
+  · refine ⟨fun i hi => ?_, fun i hi ⟨ent, hj, hpEnt⟩ => ?_⟩
+    · have hi0 : i = 0 := by omega
+      subst hi0; rfl
+    · cases i with
+      | zero => omega
+      | succ j =>
+        simp only [Nat.add_sub_cancel] at hj
+        rw [dynSubstEnv_cons_succ, dynSubstEnv_cons_succ]
+        exact (scrubVcEnvVals_cone_dynSubstEnv_eq_of_pure cone vs hj hpEnt).symm
+
+theorem vcPureGoalDynExpr_cone_eq_scrub_of_pure
+    {allAdts : Adts} {canonDefs : Defs} {defPure : Nat → Bool} {cone : ReachableCone}
+    (hCone : ValidClosedCone allAdts canonDefs cone)
+    {env : List VcBinderEntry} {vs : List DynExpr}
+    (hBinders : FullBindersHold allAdts (eraseDefs canonDefs) env vs env vs)
+    {valExpr condExpr : Expr}
+    (hv : isExprPureInVcEnv allAdts env defPure 0 valExpr = true)
+    (hc : isExprPureInVcEnv allAdts env defPure 1 condExpr = true)
+    (hvRef : coneDynSimRefs allAdts.length canonDefs.length cone (eraseExpr valExpr) = true)
+    (hcRef : coneDynSimRefs allAdts.length canonDefs.length cone (eraseExpr condExpr) = true) :
+    let vcAdts := coneVcAdts cone
+    let vsCone := vs.map (remapConeDynExpr cone)
+    let scrubCone := (scrubVcEnvVals env vs).map (remapConeDynExpr cone)
+    vcPureGoalDynExpr vcAdts cone vsCone valExpr condExpr =
+      dynSubstList vcAdts scrubCone (.let_ (coneDynExpr cone valExpr) (coneDynExpr cone condExpr)) := by
+  intro vcAdts vsCone scrubCone
+  have hGoalEq : vcPureGoalDynExpr vcAdts cone vsCone valExpr condExpr =
+      vcPureGoalDynExpr vcAdts cone scrubCone valExpr condExpr := by
+    obtain ⟨_, hvB⟩ := pureBvars_of_isDynExprPureInVcEnv hv
+    obtain ⟨_, hcB⟩ := pureBvars_of_isDynExprPureInVcEnv hc
+    have hvBCone : ∀ j ∈ collectDynFreeBvars vcAdts 0 (coneDynExpr cone valExpr) [], PureBvarInEnv env j := by
+      unfold coneDynExpr; rw [collectDynFreeBvars_remapConeDynExpr hCone _ 0 [] hvRef]; exact hvB
+    have hcBCone : ∀ j ∈ collectDynFreeBvars vcAdts 1 (coneDynExpr cone condExpr) [], PureBvarInEnv env j := by
+      unfold coneDynExpr; rw [collectDynFreeBvars_remapConeDynExpr hCone _ 1 [] hcRef]; exact hcB
+    have hSubAgree : DynEnvAgreeOn (PureBvarInEnv env) 0 (dynSubstEnv vsCone) (dynSubstEnv scrubCone) :=
+      ⟨fun i hi => by omega, fun i _ ⟨ent, hj, hpEnt⟩ => by
+        simp only [Nat.sub_zero] at hj
+        exact (scrubVcEnvVals_cone_dynSubstEnv_eq_of_pure cone vs hj hpEnt).symm⟩
+    unfold vcPureGoalDynExpr
+    dsimp only
+    by_cases hnb : !hasInnerDynValBinder (coneDynExpr cone valExpr) &&
+        !hasInnerDynValBinder (coneDynExpr cone condExpr)
+    · simp only [hnb, ↓reduceIte]
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hnb
+      rw [directSubstDynBvars_eq_dynSubst_of_not_hasInnerDynValBinder vcAdts _ hnb.1,
+          directSubstDynBvars_eq_dynSubst_of_not_hasInnerDynValBinder vcAdts _ hnb.1,
+          directSubstDynBvars_eq_dynSubst_of_not_hasInnerDynValBinder vcAdts _ hnb.2,
+          directSubstDynBvars_eq_dynSubst_of_not_hasInnerDynValBinder vcAdts _ hnb.2,
+          vcDirectDynEnv_zero_eq_dynSubstEnv, vcDirectDynEnv_zero_eq_dynSubstEnv]
+      have hValEq := dynSubst_congr_of_collectDynFreeBvars vcAdts (PureBvarInEnv env)
+        (coneDynExpr cone valExpr) 0 [] _ _ hvBCone hSubAgree
+      have hDirAgree1 : DynEnvAgreeOn (PureBvarInEnv env) 1
+          (vcDirectDynEnv 1 vsCone) (vcDirectDynEnv 1 scrubCone) := by
+        refine ⟨fun i hi => ?_, fun i hi ⟨ent, hj, hpEnt⟩ => ?_⟩
+        · have hi0 : i = 0 := by omega
+          subst hi0; rfl
+        · cases i with
+          | zero => omega
+          | succ j =>
+            simp only [Nat.add_sub_cancel] at hj
+            have hnl : ¬ (j + 1 < 1) := by omega
+            simp only [vcDirectDynEnv, hnl, ↓reduceIte, Nat.add_sub_cancel]
+            have hget := scrubVcEnvVals_getElem?_of_pure (vs := vs) hj hpEnt
+            by_cases hlt : j < vs.length
+            · have h1 : j < vsCone.length := by simp [vsCone, hlt]
+              have h2 : j < scrubCone.length := by simp [scrubCone, hlt]
+              simp only [h1, h2, ↓reduceDIte]
+              dsimp only [vsCone, scrubCone]
+              rw [List.getElem_map, List.getElem_map]
+              have hltS : j < (scrubVcEnvVals env vs).length := by simpa using hlt
+              rw [List.getElem?_eq_getElem hltS, List.getElem?_eq_getElem hlt, Option.some.injEq] at hget
+              exact congrArg (remapConeDynExpr cone) hget.symm
+            · have h1 : ¬ (j < vsCone.length) := by simp [vsCone, hlt]
+              have h2 : ¬ (j < scrubCone.length) := by simp [scrubCone, hlt]
+              have hlen : vsCone.length = scrubCone.length := by simp [vsCone, scrubCone]
+              simp only [h2, ↓reduceDIte, hlen]
+      have hCondEq := dynSubst_congr_of_collectDynFreeBvars vcAdts (PureBvarInEnv env)
+        (coneDynExpr cone condExpr) 1 [] _ _ hcBCone hDirAgree1
+      rw [hValEq, hCondEq]
+    · simp only [hnb, Bool.false_eq_true, ↓reduceIte, vcOpenDynExpr_eq_dynSubstList]
+      have hValEq := dynSubst_congr_of_collectDynFreeBvars vcAdts (PureBvarInEnv env)
+        (coneDynExpr cone valExpr) 0 [] _ _ hvBCone hSubAgree
+      have hCondEq := dynSubst_congr_of_collectDynFreeBvars vcAdts (PureBvarInEnv env)
+        (coneDynExpr cone condExpr) 1 [] _ _ hcBCone (dynEnvAgreeOn_dynLiftN vcAdts 1 hSubAgree)
+      dsimp only [dynSubstList, dynSubst]
+      rw [hValEq, hCondEq]
+  rw [hGoalEq]
+  exact vcPureGoalDynExpr_eq_dynSubstList vcAdts cone
+    (scrubVcEnvVals_cone_closed hCone hBinders) valExpr condExpr
+
+theorem fullBinders_to_coneBinders
+    {allAdts : Adts} {canonDefs : Defs} {defPure : Nat → Bool} {cone : ReachableCone}
+    (hCone : ValidClosedCone allAdts canonDefs cone)
+    (hDefs : DynDefsStoreFreeOn (eraseDefs canonDefs) defPure)
+    (binders : List VcBinderEntry) {vs : List DynExpr}
+    (hBindersAll : FullBindersHold allAdts (eraseDefs canonDefs) binders vs binders vs)
+    (hRhsPure : ∀ ent ∈ binders, ent.isPolyOrRef = false → ∀ rhs, ent.letRhs? = some rhs →
+      isExprPureInVcEnv allAdts binders defPure 0 rhs = true ∧
+      coneDynSimRefs allAdts.length canonDefs.length cone (eraseExpr rhs) = true) :
+    ConeBindersHold (coneVcAdts cone) (coneVcDynDefs cone) (dynStoreFreeDefPred (coneVcDynDefs cone))
+      cone binders (vs.map (remapConeDynExpr cone)) binders (vs.map (remapConeDynExpr cone)) := by
+  have hPureSlot : ∀ (idx : Nat) ent v, binders[idx]? = some ent → vs[idx]? = some v →
+      isPureVcBinder ent = true →
+      (∀ d : Nat → Bool, rtDynStoreFree d v = true) ∧ noDynCodeRefs v = true := by
+    intro idx ent v hb hv hp
+    obtain ⟨_, hsf, hnr, _⟩ := FullBindersHold_pure_slot hBindersAll idx ent v hb hv hp
+    exact ⟨hsf, hnr⟩
+  have hScrubSf : dynExprListStoreFreeParam true defPure (scrubVcEnvVals binders vs) = true :=
+    scrubVcEnvVals_storeFree defPure hBindersAll
+  have hScrubRefs : coneDynSimRefsList allAdts.length canonDefs.length cone (scrubVcEnvVals binders vs) = true :=
+    scrubVcEnvVals_coneDynSimRefs cone hBindersAll
+  have hAux : ∀ {bs : List VcBinderEntry} {ws : List DynExpr},
+      (∀ ent ∈ bs, ent ∈ binders) →
+      FullBindersHold allAdts (eraseDefs canonDefs) binders vs bs ws →
+      ConeBindersHold (coneVcAdts cone) (coneVcDynDefs cone) (dynStoreFreeDefPred (coneVcDynDefs cone))
+        cone binders (vs.map (remapConeDynExpr cone)) bs (ws.map (remapConeDynExpr cone)) := by
+    intro bs
+    induction bs with
+    | nil =>
+      intro ws _ h
+      cases ws with
+      | nil => trivial
+      | cons _ _ => exact False.elim h
+    | cons ent bRest ih =>
+      intro ws hSub h
+      cases ws with
+      | nil => exact False.elim h
+      | cons w wRest =>
+        rcases h with ⟨hHead, hTail⟩
+        refine ⟨?_, ih (fun b hb => hSub b (List.mem_cons_of_mem _ hb)) hTail⟩
+        unfold FullBinderAt at hHead
+        unfold denoteVcBinderAt
+        by_cases hipr : ent.isPolyOrRef = true
+        · simp only [hipr, ↓reduceIte] at hHead ⊢
+          rw [isDynVal_remapConeDynExpr]
+          exact hHead
+        · simp only [hipr, Bool.false_eq_true, ↓reduceIte] at hHead ⊢
+          have hiprF : ent.isPolyOrRef = false := Bool.eq_false_iff.mpr hipr
+          cases hRhs : ent.letRhs? with
+          | none =>
+            simp only [hRhs] at hHead ⊢
+            exact fullValPred_to_coneValPred hCone hDefs binders hPureSlot ent.predSpec hHead
+          | some rhs =>
+            simp only [hRhs] at hHead ⊢
+            refine ⟨fullValPred_to_coneValPred hCone hDefs binders hPureSlot ent.predSpec hHead.1, ?_⟩
+            obtain ⟨hRhsP, hRhsRef⟩ := hRhsPure ent (hSub ent List.mem_cons_self) hiprF rhs hRhs
+            have hEqFull := hHead.2
+            rw [dynSubstList_eq_scrub_of_pure vs hRhsP] at hEqFull
+            unfold coneDynExpr
+            rw [vcOpenDynExpr_cone_eq_scrub_of_pure hCone vs hRhsP hRhsRef,
+                ← remapConeDynExprList_eq_map]
+            have ⟨hSubEq, hSubRef⟩ := remapConeDynExpr_dynSubstList_and_refs hCone hScrubRefs hRhsRef
+            rw [hSubEq]
+            obtain ⟨hRhsSfG, _⟩ := pureBvars_of_isDynExprPureInVcEnv hRhsP
+            have hSubSf : rtDynStoreFree defPure
+                (dynSubstList allAdts (scrubVcEnvVals binders vs) (eraseExpr rhs)) = true :=
+              dynExprStoreFreeParam_dynSubstList true defPure allAdts hScrubSf
+                (dynExprStoreFreeGiven_implies_param true defPure hRhsSfG)
+            exact (cone_evalPureEq_iff hCone hDefs hSubSf hSubRef).mpr hEqFull
+  exact hAux (fun _ h => h) hBindersAll
+
+private theorem remapConeDynExpr_eq_bvar_iff (cone : ReachableCone) (d : DynExpr) (bIdx : Nat) :
+    remapConeDynExpr cone d = .bvar bIdx ↔ d = .bvar bIdx := by
+  cases d <;> simp [remapConeDynExpr]
+
+private theorem dynRename_eq_bvar_iff (Δ : Adts) (ρ : Nat → Nat) (d : DynExpr) (k : Nat) :
+    dynRename Δ ρ d = .bvar k ↔ ∃ j, d = .bvar j ∧ ρ j = k := by
+  cases d <;> simp [dynRename]
+
+private theorem FullPathFactAt_casesMatch_bvar
+    (allAdts : Adts) (canonDefs : DynDefs) (allVs : List DynExpr)
+    (s : Expr) (adtId vi : Nat) (ts : List Ty) (fIdxs : List Nat) (aid bIdx : Nat)
+    (hs : eraseExpr s = .bvar bIdx) :
+    FullPathFactAt allAdts canonDefs allVs (.casesMatch s adtId vi ts fIdxs) aid =
+      (if bIdx < allVs.length then
+        dynSubstList allAdts allVs (.bvar bIdx) =
+          .adtCtor adtId vi (some aid)
+            (fIdxs.map (fun idx => if h : idx < allVs.length then allVs[idx] else .lit .nothing))
+       else
+        ∃ a0 a1 : Nat,
+          PureRed allAdts canonDefs a0 (dynSubstList allAdts allVs (eraseExpr s)) a1
+            (.adtCtor adtId vi (some aid)
+              (fIdxs.map (fun idx => if h : idx < allVs.length then allVs[idx] else .lit .nothing)))) := by
+  unfold FullPathFactAt
+  dsimp only
+  generalize hd : eraseExpr s = d
+  rw [hs] at hd
+  subst hd
+  by_cases hlt : bIdx < allVs.length
+  · simp only [hlt, ↓reduceIte]
+  · simp only [hlt, ↓reduceIte]
+
+private theorem FullPathFactAt_casesMatch_non_bvar
+    (allAdts : Adts) (canonDefs : DynDefs) (allVs : List DynExpr)
+    (s : Expr) (adtId vi : Nat) (ts : List Ty) (fIdxs : List Nat) (aid : Nat)
+    (hnb : ¬ ∃ bIdx, eraseExpr s = .bvar bIdx) :
+    FullPathFactAt allAdts canonDefs allVs (.casesMatch s adtId vi ts fIdxs) aid =
+      (∃ a0 a1 : Nat,
+        PureRed allAdts canonDefs a0 (dynSubstList allAdts allVs (eraseExpr s)) a1
+          (.adtCtor adtId vi (some aid)
+            (fIdxs.map (fun idx => if h : idx < allVs.length then allVs[idx] else .lit .nothing)))) := by
+  unfold FullPathFactAt
+  dsimp only
+  cases hd : eraseExpr s with
+  | bvar bIdx => exact absurd ⟨bIdx, hd⟩ hnb
+  | _ => rfl
+
+private theorem denoteVcPathFactAt_casesMatch_bvar
+    (vcAdts : Adts) (vcDefs : DynDefs) (cone : ReachableCone) (allVs : List DynExpr)
+    (s : Expr) (adtId vi : Nat) (ts : List Ty) (fIdxs : List Nat) (aid bIdx : Nat)
+    (hs : coneDynExpr cone s = .bvar bIdx) :
+    denoteVcPathFactAt vcAdts vcDefs cone allVs (.casesMatch s adtId vi ts fIdxs) aid =
+      (if bIdx < allVs.length then
+        vcOpenDynExpr vcAdts allVs (.bvar bIdx) =
+          .adtCtor (coneRemapAdt cone adtId) vi (some aid)
+            (fIdxs.map (fun idx => if h : idx < allVs.length then allVs[idx] else .lit .nothing))
+       else
+        ∃ a0 a1 : Nat,
+          PureRed vcAdts vcDefs a0 (vcOpenDynExpr vcAdts allVs (coneDynExpr cone s)) a1
+            (.adtCtor (coneRemapAdt cone adtId) vi (some aid)
+              (fIdxs.map (fun idx => if h : idx < allVs.length then allVs[idx] else .lit .nothing)))) := by
+  unfold denoteVcPathFactAt
+  dsimp only
+  generalize hd : coneDynExpr cone s = d
+  rw [hs] at hd
+  subst hd
+  by_cases hlt : bIdx < allVs.length
+  · simp only [hlt, ↓reduceIte]
+  · simp only [hlt, ↓reduceIte]
+
+private theorem denoteVcPathFactAt_casesMatch_non_bvar
+    (vcAdts : Adts) (vcDefs : DynDefs) (cone : ReachableCone) (allVs : List DynExpr)
+    (s : Expr) (adtId vi : Nat) (ts : List Ty) (fIdxs : List Nat) (aid : Nat)
+    (hnb : ¬ ∃ bIdx, coneDynExpr cone s = .bvar bIdx) :
+    denoteVcPathFactAt vcAdts vcDefs cone allVs (.casesMatch s adtId vi ts fIdxs) aid =
+      (∃ a0 a1 : Nat,
+        PureRed vcAdts vcDefs a0 (vcOpenDynExpr vcAdts allVs (coneDynExpr cone s)) a1
+          (.adtCtor (coneRemapAdt cone adtId) vi (some aid)
+            (fIdxs.map (fun idx => if h : idx < allVs.length then allVs[idx] else .lit .nothing)))) := by
+  unfold denoteVcPathFactAt
+  dsimp only
+  cases hd : coneDynExpr cone s with
+  | bvar bIdx => exact absurd ⟨bIdx, hd⟩ hnb
+  | _ => rfl
+
+theorem fullPathFacts_to_conePathFacts
+    {allAdts : Adts} {canonDefs : Defs} {defPure : Nat → Bool} {cone : ReachableCone}
+    (hCone : ValidClosedCone allAdts canonDefs cone)
+    (hDefs : DynDefsStoreFreeOn (eraseDefs canonDefs) defPure)
+    (binders : List VcBinderEntry) {vs : List DynExpr}
+    (hBindersAll : FullBindersHold allAdts (eraseDefs canonDefs) binders vs binders vs)
+    {pfs : List VcPathFact}
+    (hIfPure : ∀ pol c, VcPathFact.ifCond pol c ∈ pfs →
+      isExprPureInVcEnv allAdts binders defPure 0 c = true ∧
+      coneDynSimRefs allAdts.length canonDefs.length cone (eraseExpr c) = true)
+    (hCasesPure : ∀ s aid vi ts fIdxs, VcPathFact.casesMatch s aid vi ts fIdxs ∈ pfs →
+      isExprPureInVcEnv allAdts binders defPure 0 s = true ∧
+      coneDynSimRefs allAdts.length canonDefs.length cone (eraseExpr s) = true)
+    (hFacts : FullPathFactsHold allAdts (eraseDefs canonDefs) vs pfs) :
+    ConePathFactsHold (coneVcAdts cone) (coneVcDynDefs cone) cone (vs.map (remapConeDynExpr cone)) pfs := by
+  have hScrubSf : dynExprListStoreFreeParam true defPure (scrubVcEnvVals binders vs) = true :=
+    scrubVcEnvVals_storeFree defPure hBindersAll
+  have hScrubRefs : coneDynSimRefsList allAdts.length canonDefs.length cone (scrubVcEnvVals binders vs) = true :=
+    scrubVcEnvVals_coneDynSimRefs cone hBindersAll
+  induction pfs with
+  | nil => trivial
+  | cons pf rest ih =>
+    cases pf with
+    | ifCond pol c =>
+      rcases hFacts with ⟨hHead, hTail⟩
+      refine ⟨?_, ih (fun p0 c0 hm => hIfPure p0 c0 (List.mem_cons_of_mem _ hm))
+        (fun s0 a0 v0 t0 f0 hm => hCasesPure s0 a0 v0 t0 f0 (List.mem_cons_of_mem _ hm)) hTail⟩
+      obtain ⟨hcP, hcRef⟩ := hIfPure pol c List.mem_cons_self
+      obtain ⟨hcSfG, _⟩ := pureBvars_of_isDynExprPureInVcEnv hcP
+      have hSubSf : rtDynStoreFree defPure
+          (dynSubstList allAdts (scrubVcEnvVals binders vs) (eraseExpr c)) = true :=
+        dynExprStoreFreeParam_dynSubstList true defPure allAdts hScrubSf
+          (dynExprStoreFreeGiven_implies_param true defPure hcSfG)
+      have ⟨hSubEq, hSubRef⟩ := remapConeDynExpr_dynSubstList_and_refs hCone hScrubRefs hcRef
+      cases pol
+      · dsimp only [FullPathFactAt] at hHead
+        dsimp only [denoteVcPathFactAt]
+        rw [dynSubstList_eq_scrub_of_pure vs hcP] at hHead
+        unfold coneDynExpr
+        rw [vcOpenDynExpr_cone_eq_scrub_of_pure hCone vs hcP hcRef,
+            ← remapConeDynExprList_eq_map, hSubEq]
+        exact (cone_evalPureFalse_iff hCone hDefs hSubSf hSubRef).mpr hHead
+      · dsimp only [FullPathFactAt] at hHead
+        dsimp only [denoteVcPathFactAt]
+        rw [dynSubstList_eq_scrub_of_pure vs hcP] at hHead
+        unfold coneDynExpr
+        rw [vcOpenDynExpr_cone_eq_scrub_of_pure hCone vs hcP hcRef,
+            ← remapConeDynExprList_eq_map, hSubEq]
+        exact (cone_evalPureTrue_iff hCone hDefs hSubSf hSubRef).mpr hHead
+    | casesMatch s adtId vi ts fIdxs =>
+      rcases hFacts with ⟨⟨aid, hHead⟩, hTail⟩
+      refine ⟨⟨aid, ?_⟩, ih (fun p0 c0 hm => hIfPure p0 c0 (List.mem_cons_of_mem _ hm))
+        (fun s0 a0 v0 t0 f0 hm => hCasesPure s0 a0 v0 t0 f0 (List.mem_cons_of_mem _ hm)) hTail⟩
+      obtain ⟨hsP, hsRef⟩ := hCasesPure s adtId vi ts fIdxs List.mem_cons_self
+      obtain ⟨hsSfG, _⟩ := pureBvars_of_isDynExprPureInVcEnv hsP
+      have hFieldsCone :
+          fIdxs.map (fun idx =>
+            if h : idx < (vs.map (remapConeDynExpr cone)).length then
+              (vs.map (remapConeDynExpr cone))[idx]
+            else .lit .nothing) =
+          remapConeDynExprList cone
+            (fIdxs.map (fun idx => if h : idx < vs.length then vs[idx] else .lit .nothing)) := by
+        rw [remapConeDynExprList_eq_map, List.map_map]
+        refine List.map_congr_left (fun idx _ => ?_)
+        dsimp only [Function.comp]
+        by_cases hlt : idx < vs.length
+        · have hltM : idx < (vs.map (remapConeDynExpr cone)).length := by simp [hlt]
+          simp only [hlt, hltM, ↓reduceDIte, List.getElem_map]
+        · have hltM : ¬ (idx < (vs.map (remapConeDynExpr cone)).length) := by simp [hlt]
+          simp only [hlt, hltM, ↓reduceDIte, remapConeDynExpr]
+      have hPureRedTransfer :
+          (∃ a0 a1 : Nat,
+            PureRed allAdts (eraseDefs canonDefs) a0 (dynSubstList allAdts vs (eraseExpr s)) a1
+              (.adtCtor adtId vi (some aid)
+                (fIdxs.map (fun idx => if h : idx < vs.length then vs[idx] else .lit .nothing)))) →
+          ∃ a0 a1 : Nat,
+            PureRed (coneVcAdts cone) (coneVcDynDefs cone) a0
+              (vcOpenDynExpr (coneVcAdts cone) (vs.map (remapConeDynExpr cone)) (coneDynExpr cone s)) a1
+              (.adtCtor (coneRemapAdt cone adtId) vi (some aid)
+                (fIdxs.map (fun idx =>
+                  if h : idx < (vs.map (remapConeDynExpr cone)).length then
+                    (vs.map (remapConeDynExpr cone))[idx]
+                  else .lit .nothing))) := by
+        rintro ⟨a0, a1, hRed⟩
+        rw [dynSubstList_eq_scrub_of_pure vs hsP] at hRed
+        have hSubSf : rtDynStoreFree defPure
+            (dynSubstList allAdts (scrubVcEnvVals binders vs) (eraseExpr s)) = true :=
+          dynExprStoreFreeParam_dynSubstList true defPure allAdts hScrubSf
+            (dynExprStoreFreeGiven_implies_param true defPure hsSfG)
+        have ⟨hSubEq, hSubRef⟩ := remapConeDynExpr_dynSubstList_and_refs hCone hScrubRefs hsRef
+        refine ⟨a0, a1, ?_⟩
+        unfold coneDynExpr
+        rw [vcOpenDynExpr_cone_eq_scrub_of_pure hCone vs hsP hsRef,
+            ← remapConeDynExprList_eq_map, hSubEq, hFieldsCone]
+        exact cone_pureRed_to_cone hCone hDefs hSubSf hSubRef hRed
+      by_cases hIsBvar : ∃ bIdx, eraseExpr s = .bvar bIdx
+      · rcases hIsBvar with ⟨bIdx, hsDyn⟩
+        have hConeBvar : coneDynExpr cone s = .bvar bIdx := by
+          unfold coneDynExpr; rw [hsDyn]; rfl
+        rw [FullPathFactAt_casesMatch_bvar _ _ _ _ _ _ _ _ _ _ hsDyn] at hHead
+        rw [denoteVcPathFactAt_casesMatch_bvar _ _ _ _ _ _ _ _ _ _ _ hConeBvar]
+        by_cases hlt : bIdx < vs.length
+        · have hltM : bIdx < (vs.map (remapConeDynExpr cone)).length := by simp [hlt]
+          simp only [hlt, hltM, ↓reduceIte] at hHead ⊢
+          rw [vcOpenDynExpr_eq_dynSubstList]
+          dsimp only [dynSubstList, dynSubst, dynSubstEnv] at hHead ⊢
+          simp only [hlt, hltM, ↓reduceDIte] at hHead ⊢
+          rw [List.getElem_map, hFieldsCone]
+          exact congrArg (remapConeDynExpr cone) hHead
+        · have hltM : ¬ (bIdx < (vs.map (remapConeDynExpr cone)).length) := by simp [hlt]
+          simp only [hlt, hltM, ↓reduceIte] at hHead ⊢
+          exact hPureRedTransfer hHead
+      · have hNotConeBvar : ¬ ∃ bIdx, coneDynExpr cone s = .bvar bIdx := by
+          rintro ⟨k, hk⟩
+          unfold coneDynExpr at hk
+          exact hIsBvar ⟨k, (remapConeDynExpr_eq_bvar_iff cone _ k).mp hk⟩
+        rw [FullPathFactAt_casesMatch_non_bvar _ _ _ _ _ _ _ _ _ hIsBvar] at hHead
+        rw [denoteVcPathFactAt_casesMatch_non_bvar _ _ _ _ _ _ _ _ _ _ hNotConeBvar]
+        exact hPureRedTransfer hHead
 
 mutual
 private theorem mem_collectValPredBvars_acc {x : Nat} :
@@ -1903,6 +1671,17 @@ private theorem filterMap_mem_raw {α : Type} (xs : List α) {v : α} :
       · exact List.mem_of_getElem? hx
       · exact filterMap_mem_raw xs rest htail
 
+@[simp] theorem isPureValPredSpec_renameValPredSpec (ρ : Nat → Nat) :
+    ∀ (spec : ValPredSpec), isPureValPredSpec (renameValPredSpec ρ spec) = isPureValPredSpec spec
+  | .num | .str | .bool | .nothing | .anyVal
+  | .adtOther _ _ _ | .record _ | .recordSeedOnly _ => rfl
+  | .list _ _ ep => isPureValPredSpec_renameValPredSpec ρ ep
+  | .refine base _ _ _ => isPureValPredSpec_renameValPredSpec ρ base
+
+@[simp] theorem isPureVcBinder_pruneRenameBinder (Δ : Adts) (ρ : Nat → Nat) (ent : VcBinderEntry) :
+    isPureVcBinder (pruneRenameBinder Δ ρ ent) = isPureVcBinder ent := by
+  simp [pruneRenameBinder, isPureVcBinder]
+
 private def mapPruneValPredArg (ρ : Nat → Nat) : ValPredArg → ValPredArg
   | .localBvar i => .localBvar (ρ i)
   | .globalDef d => .globalDef d
@@ -1921,7 +1700,7 @@ private theorem resolveFullValPredArgs_prune_eq
     (Δ : Adts) (n nextIdx : Nat) (ρ : Nat → Nat)
     (live : Nat → Bool)
     (env newEnv : List VcBinderEntry)
-    (rawVs subVs : List Expr)
+    (rawVs subVs : List DynExpr)
     (hEnvLen : env.length = n)
     (hNewEnvLen : newEnv.length = nextIdx)
     (hRawLen : rawVs.length = n)
@@ -1959,7 +1738,7 @@ private theorem resolveFullValPredArgs_prune_eq
         | some ent =>
           cases rawVs[idx]? with
           | none => rfl
-          | some v => rfl
+          | some _ => simp
       · have hOut := hRhoOut idx hge
         have hne1 : newEnv[ρ idx]? = none := List.getElem?_eq_none (by omega)
         have hne2 : env[idx]? = none := List.getElem?_eq_none (by omega)
@@ -1967,9 +1746,9 @@ private theorem resolveFullValPredArgs_prune_eq
 
 mutual
 private theorem FullValPredHolds_prune_iff
-    (allAdts : Adts) (canonDefs : Defs) (τs : List Ty)
+    (allAdts : Adts) (canonDefs : DynDefs)
     (n nextIdx : Nat) (ρ : Nat → Nat) (live : Nat → Bool)
-    (env newEnv : List VcBinderEntry) (rawVs subVs : List Expr)
+    (env newEnv : List VcBinderEntry) (rawVs subVs : List DynExpr)
     (hEnvLen : env.length = n) (hNewEnvLen : newEnv.length = nextIdx)
     (hRawLen : rawVs.length = n) (hSubLen : subVs.length = nextIdx)
     (hRhoIn : ∀ idx, idx < n → live idx = true →
@@ -1977,10 +1756,10 @@ private theorem FullValPredHolds_prune_iff
       newEnv[ρ idx]? = (env[idx]?).map (pruneRenameBinder allAdts ρ) ∧
       subVs[ρ idx]? = rawVs[idx]?)
     (hRhoOut : ∀ idx, n ≤ idx → nextIdx ≤ ρ idx) :
-    ∀ (spec : ValPredSpec) (acc : List Nat) (x : Expr),
+    ∀ (spec : ValPredSpec) (acc : List Nat) (x : DynExpr),
       (∀ b ∈ collectValPredBvars spec acc, n ≤ b ∨ live b = true) →
-      (FullValPredHolds allAdts canonDefs τs newEnv subVs (renameValPredSpec ρ spec) x ↔
-       FullValPredHolds allAdts canonDefs τs env rawVs spec x)
+      (FullValPredHolds allAdts canonDefs newEnv subVs (renameValPredSpec ρ spec) x ↔
+       FullValPredHolds allAdts canonDefs env rawVs spec x)
   | .num | .str | .bool | .nothing | .anyVal => fun _ _ _ => Iff.rfl
   | .adtOther _ _ _ | .recordSeedOnly _ => fun _ _ _ => Iff.rfl
   | .list adtId elemTy elemPred => fun acc x hB => by
@@ -1989,17 +1768,17 @@ private theorem FullValPredHolds_prune_iff
     · intro h
       induction h with
       | empty aid => exact .empty aid
-      | @link aid _ hd tl hhd _ iht =>
+      | @link aid hd tl hhd _ iht =>
         exact .link aid
-          ((FullValPredHolds_prune_iff allAdts canonDefs τs n nextIdx ρ live env newEnv rawVs subVs
+          ((FullValPredHolds_prune_iff allAdts canonDefs n nextIdx ρ live env newEnv rawVs subVs
             hEnvLen hNewEnvLen hRawLen hSubLen hRhoIn hRhoOut elemPred acc hd hB).mp hhd)
           iht
     · intro h
       induction h with
       | empty aid => exact .empty aid
-      | @link aid _ hd tl hhd _ iht =>
+      | @link aid hd tl hhd _ iht =>
         exact .link aid
-          ((FullValPredHolds_prune_iff allAdts canonDefs τs n nextIdx ρ live env newEnv rawVs subVs
+          ((FullValPredHolds_prune_iff allAdts canonDefs n nextIdx ρ live env newEnv rawVs subVs
             hEnvLen hNewEnvLen hRawLen hSubLen hRhoIn hRhoOut elemPred acc hd hB).mpr hhd)
           iht
   | .record [] => fun _ _ _ => Iff.rfl
@@ -2008,46 +1787,51 @@ private theorem FullValPredHolds_prune_iff
     rcases f with ⟨fnm, fp⟩
     dsimp only [renameValPredSpecFields, FullValPredHolds]
     exact and_congr Iff.rfl
-      (FullValPredRecordFieldsHold_prune_iff allAdts canonDefs τs n nextIdx ρ live env newEnv rawVs subVs
+      (FullValPredRecordFieldsHold_prune_iff allAdts canonDefs n nextIdx ρ live env newEnv rawVs subVs
         hEnvLen hNewEnvLen hRawLen hSubLen hRhoIn hRhoOut ((fnm, fp) :: fs) acc r hB)
   | .refine base none tyArgs valArgs => fun acc x hB => by
     dsimp only [collectValPredBvars] at hB
     obtain ⟨hBaseB, _⟩ := foldl_valPredArgs_mem valArgs (collectValPredBvars base acc) hB
     dsimp only [renameValPredSpec, FullValPredHolds]
-    exact FullValPredHolds_prune_iff allAdts canonDefs τs n nextIdx ρ live env newEnv rawVs subVs
+    exact FullValPredHolds_prune_iff allAdts canonDefs n nextIdx ρ live env newEnv rawVs subVs
       hEnvLen hNewEnvLen hRawLen hSubLen hRhoIn hRhoOut base acc x hBaseB
   | .refine base (some predDefIdx) tyArgs valArgs => fun acc x hB => by
     dsimp only [collectValPredBvars] at hB
     obtain ⟨hBaseB, hVasB⟩ := foldl_valPredArgs_mem valArgs (collectValPredBvars base acc) hB
     rw [renameValPredSpec_refine_eq]
     dsimp only [FullValPredHolds]
-    have hBaseIff := FullValPredHolds_prune_iff allAdts canonDefs τs n nextIdx ρ live env newEnv rawVs subVs
+    rw [isPureValPredSpec_renameValPredSpec]
+    have hBaseIff := FullValPredHolds_prune_iff allAdts canonDefs n nextIdx ρ live env newEnv rawVs subVs
       hEnvLen hNewEnvLen hRawLen hSubLen hRhoIn hRhoOut base acc x hBaseB
-    have hResEq := resolveFullValPredArgs_prune_eq allAdts n nextIdx ρ live env newEnv rawVs subVs
-      hEnvLen hNewEnvLen hRawLen hSubLen hRhoIn hRhoOut valArgs hVasB
-    simp only [hResEq]
-    refine and_congr hBaseIff ?_
-    have hGlobIff : ∀ defIdx,
-        (ValPredArg.globalDef defIdx ∈ valArgs.map (mapPruneValPredArg ρ)) ↔
-        (ValPredArg.globalDef defIdx ∈ valArgs) := by
-      intro defIdx
-      rw [List.mem_map]
+    by_cases hnp : (!isPureValPredSpec base) = true
+    · simp only [hnp, ↓reduceIte]
+      exact hBaseIff
+    · simp only [hnp, Bool.false_eq_true, ↓reduceIte]
+      have hResEq := resolveFullValPredArgs_prune_eq allAdts n nextIdx ρ live env newEnv rawVs subVs
+        hEnvLen hNewEnvLen hRawLen hSubLen hRhoIn hRhoOut valArgs hVasB
+      simp only [hResEq]
+      refine and_congr hBaseIff ?_
+      have hGlobIff : ∀ defIdx,
+          (ValPredArg.globalDef defIdx ∈ valArgs.map (mapPruneValPredArg ρ)) ↔
+          (ValPredArg.globalDef defIdx ∈ valArgs) := by
+        intro defIdx
+        rw [List.mem_map]
+        constructor
+        · rintro ⟨a, ha, heq⟩
+          cases a <;> cases heq
+          exact ha
+        · intro hm
+          exact ⟨.globalDef defIdx, hm, rfl⟩
       constructor
-      · rintro ⟨a, ha, heq⟩
-        cases a <;> cases heq
-        exact ha
-      · intro hm
-        exact ⟨.globalDef defIdx, hm, rfl⟩
-    constructor
-    · intro h1 hp hg
-      exact h1 hp (fun d hd => hg d ((hGlobIff d).mp hd))
-    · intro h2 hp hg
-      exact h2 hp (fun d hd => hg d ((hGlobIff d).mpr hd))
+      · intro h1 hp hg
+        exact h1 hp (fun d hd => hg d ((hGlobIff d).mp hd))
+      · intro h2 hp hg
+        exact h2 hp (fun d hd => hg d ((hGlobIff d).mpr hd))
 
 private theorem FullValPredRecordFieldsHold_prune_iff
-    (allAdts : Adts) (canonDefs : Defs) (τs : List Ty)
+    (allAdts : Adts) (canonDefs : DynDefs)
     (n nextIdx : Nat) (ρ : Nat → Nat) (live : Nat → Bool)
-    (env newEnv : List VcBinderEntry) (rawVs subVs : List Expr)
+    (env newEnv : List VcBinderEntry) (rawVs subVs : List DynExpr)
     (hEnvLen : env.length = n) (hNewEnvLen : newEnv.length = nextIdx)
     (hRawLen : rawVs.length = n) (hSubLen : subVs.length = nextIdx)
     (hRhoIn : ∀ idx, idx < n → live idx = true →
@@ -2055,10 +1839,10 @@ private theorem FullValPredRecordFieldsHold_prune_iff
       newEnv[ρ idx]? = (env[idx]?).map (pruneRenameBinder allAdts ρ) ∧
       subVs[ρ idx]? = rawVs[idx]?)
     (hRhoOut : ∀ idx, n ≤ idx → nextIdx ≤ ρ idx) :
-    ∀ (fs : List (PString × ValPredSpec)) (acc : List Nat) (r : Expr),
+    ∀ (fs : List (PString × ValPredSpec)) (acc : List Nat) (r : DynExpr),
       (∀ b ∈ collectValPredBvarsFields fs acc, n ≤ b ∨ live b = true) →
-      (FullValPredRecordFieldsHold allAdts canonDefs τs newEnv subVs (renameValPredSpecFields ρ fs) r ↔
-       FullValPredRecordFieldsHold allAdts canonDefs τs env rawVs fs r)
+      (FullValPredRecordFieldsHold allAdts canonDefs newEnv subVs (renameValPredSpecFields ρ fs) r ↔
+       FullValPredRecordFieldsHold allAdts canonDefs env rawVs fs r)
   | [], _, _, _ => Iff.rfl
   | [(fnm, fp)], acc, r, hB => by
     dsimp only [collectValPredBvarsFields] at hB
@@ -2066,11 +1850,11 @@ private theorem FullValPredRecordFieldsHold_prune_iff
     constructor
     · rintro ⟨hr, aid, vfs, fv, rfl, hvfs, hlk, hnm, hfp⟩
       exact ⟨hr, aid, vfs, fv, rfl, hvfs, hlk, hnm,
-        (FullValPredHolds_prune_iff allAdts canonDefs τs n nextIdx ρ live env newEnv rawVs subVs
+        (FullValPredHolds_prune_iff allAdts canonDefs n nextIdx ρ live env newEnv rawVs subVs
           hEnvLen hNewEnvLen hRawLen hSubLen hRhoIn hRhoOut fp acc fv hB).mp hfp⟩
     · rintro ⟨hr, aid, vfs, fv, rfl, hvfs, hlk, hnm, hfp⟩
       exact ⟨hr, aid, vfs, fv, rfl, hvfs, hlk, hnm,
-        (FullValPredHolds_prune_iff allAdts canonDefs τs n nextIdx ρ live env newEnv rawVs subVs
+        (FullValPredHolds_prune_iff allAdts canonDefs n nextIdx ρ live env newEnv rawVs subVs
           hEnvLen hNewEnvLen hRawLen hSubLen hRhoIn hRhoOut fp acc fv hB).mpr hfp⟩
   | (fnm, fp) :: f2 :: rest, acc, r, hB => by
     dsimp only [collectValPredBvarsFields] at hB
@@ -2079,27 +1863,27 @@ private theorem FullValPredRecordFieldsHold_prune_iff
     rcases f2 with ⟨fnm2, fp2⟩
     dsimp only [renameValPredSpecFields, FullValPredRecordFieldsHold]
     refine and_congr ?_
-      (FullValPredRecordFieldsHold_prune_iff allAdts canonDefs τs n nextIdx ρ live env newEnv rawVs subVs
+      (FullValPredRecordFieldsHold_prune_iff allAdts canonDefs n nextIdx ρ live env newEnv rawVs subVs
         hEnvLen hNewEnvLen hRawLen hSubLen hRhoIn hRhoOut ((fnm2, fp2) :: rest) _ r hB)
     constructor
     · rintro ⟨hr, aid, vfs, fv, rfl, hvfs, hlk, hnm, hfp⟩
       exact ⟨hr, aid, vfs, fv, rfl, hvfs, hlk, hnm,
-        (FullValPredHolds_prune_iff allAdts canonDefs τs n nextIdx ρ live env newEnv rawVs subVs
+        (FullValPredHolds_prune_iff allAdts canonDefs n nextIdx ρ live env newEnv rawVs subVs
           hEnvLen hNewEnvLen hRawLen hSubLen hRhoIn hRhoOut fp acc fv hHeadB).mp hfp⟩
     · rintro ⟨hr, aid, vfs, fv, rfl, hvfs, hlk, hnm, hfp⟩
       exact ⟨hr, aid, vfs, fv, rfl, hvfs, hlk, hnm,
-        (FullValPredHolds_prune_iff allAdts canonDefs τs n nextIdx ρ live env newEnv rawVs subVs
+        (FullValPredHolds_prune_iff allAdts canonDefs n nextIdx ρ live env newEnv rawVs subVs
           hEnvLen hNewEnvLen hRawLen hSubLen hRhoIn hRhoOut fp acc fv hHeadB).mpr hfp⟩
 end
 
 theorem FullBindersHold_iff_forall_getElem?
-    (allAdts : Adts) (canonDefs : Defs) (τs : List Ty)
-    (allB : List VcBinderEntry) (allV : List Expr)
-    {bs : List VcBinderEntry} {vs : List Expr}
+    (allAdts : Adts) (canonDefs : DynDefs)
+    (allB : List VcBinderEntry) (allV : List DynExpr)
+    {bs : List VcBinderEntry} {vs : List DynExpr}
     (h : bs.length = vs.length) :
-    FullBindersHold allAdts canonDefs τs allB allV bs vs ↔
+    FullBindersHold allAdts canonDefs allB allV bs vs ↔
       ∀ (p : Nat) ent v, bs[p]? = some ent → vs[p]? = some v →
-        FullBinderAt allAdts canonDefs τs allB allV ent v := by
+        FullBinderAt allAdts canonDefs allB allV ent v := by
   induction bs generalizing vs with
   | nil =>
     cases vs with
@@ -2128,18 +1912,18 @@ theorem FullBindersHold_iff_forall_getElem?
         exact ⟨hall 0 b v rfl rfl, fun p' ent u hb hv => hall (p' + 1) ent u hb hv⟩
 
 theorem FullPathFactsHold_iff_forall_mem
-    (allAdts : Adts) (canonDefs : Defs) (τs : List Ty) (allVs : List Expr) :
+    (allAdts : Adts) (canonDefs : DynDefs) (allVs : List DynExpr) :
     ∀ (pfs : List VcPathFact),
-      FullPathFactsHold allAdts canonDefs τs allVs pfs ↔
-      ∀ pf ∈ pfs, ∃ cm, FullPathFactAt allAdts canonDefs τs allVs pf cm
+      FullPathFactsHold allAdts canonDefs allVs pfs ↔
+      ∀ pf ∈ pfs, ∃ aid, FullPathFactAt allAdts canonDefs allVs pf aid
   | [] => ⟨fun _ _ hm => (nomatch hm), fun _ => trivial⟩
   | .ifCond pol c :: rest => by
     dsimp only [FullPathFactsHold]
-    rw [FullPathFactsHold_iff_forall_mem allAdts canonDefs τs allVs rest]
+    rw [FullPathFactsHold_iff_forall_mem allAdts canonDefs allVs rest]
     constructor
     · rintro ⟨h0, hTail⟩ pf hm
       rcases List.mem_cons.mp hm with rfl | hmem
-      · exact ⟨(0, []), h0⟩
+      · exact ⟨0, h0⟩
       · exact hTail pf hmem
     · intro hall
       obtain ⟨_, h0⟩ := hall (.ifCond pol c) List.mem_cons_self
@@ -2147,7 +1931,7 @@ theorem FullPathFactsHold_iff_forall_mem
       cases pol <;> exact h0
   | .casesMatch s adtId vi ts fIdxs :: rest => by
     dsimp only [FullPathFactsHold]
-    rw [FullPathFactsHold_iff_forall_mem allAdts canonDefs τs allVs rest]
+    rw [FullPathFactsHold_iff_forall_mem allAdts canonDefs allVs rest]
     constructor
     · rintro ⟨h0, hTail⟩ pf hm
       rcases List.mem_cons.mp hm with rfl | hmem
@@ -2157,123 +1941,169 @@ theorem FullPathFactsHold_iff_forall_mem
       exact ⟨hall (.casesMatch s adtId vi ts fIdxs) List.mem_cons_self,
         fun pf hm => hall pf (List.mem_cons_of_mem _ hm)⟩
 
-private theorem fullOpenExpr_prune_eq0
-    (allAdts : Adts) (τs : List Ty)
-    (n : Nat) (live : Nat → Bool) (ρ : Nat → Nat)
-    (rawVs subVs : List Expr)
-    (hAgree : ∀ j, n ≤ j ∨ live j = true → substEnv subVs (ρ j) = substEnv rawVs j)
+private theorem dynSubstList_prune_eq0
+    (allAdts : Adts) (n : Nat) (live : Nat → Bool) (ρ : Nat → Nat)
+    (rawVs subVs : List DynExpr)
+    (hAgree : ∀ j, n ≤ j ∨ live j = true → dynSubstEnv subVs (ρ j) = dynSubstEnv rawVs j)
     {e : Expr}
     (he : ∀ b ∈ collectFreeBvars allAdts 0 e [], n ≤ b ∨ live b = true) :
-    fullOpenExpr allAdts τs subVs (vcRenameExpr allAdts ρ e) =
-      fullOpenExpr allAdts τs rawVs e := by
-  unfold fullOpenExpr substList
-  rw [vcRenameExpr_eq_rename, vcInstExpr_rename, subst_rename]
-  refine subst_congr_of_collectFreeBvars allAdts (fun j => n ≤ j ∨ live j = true)
-    (vcInstExpr τs 0 e) 0 [] _ _ ?_ ?_
-  · rw [collectFreeBvars_vcInstExpr]; exact he
-  · exact ⟨fun i hi => by omega, fun i _ hP => by simpa using hAgree i hP⟩
+    dynSubstList allAdts subVs (eraseExpr (vcRenameExpr allAdts ρ e)) =
+      dynSubstList allAdts rawVs (eraseExpr e) := by
+  unfold dynSubstList
+  rw [eraseExpr_vcRenameExpr, dynSubst_dynRename]
+  refine dynSubst_congr_of_collectDynFreeBvars allAdts (fun j => n ≤ j ∨ live j = true)
+    (eraseExpr e) 0 [] _ _ he ?_
+  exact ⟨fun i hi => by omega, fun i _ hP => by simpa using hAgree i hP⟩
 
-private theorem fullOpenExpr_prune_eq1_cons
-    (allAdts : Adts) (τs : List Ty)
-    (n : Nat) (live : Nat → Bool) (ρ : Nat → Nat)
-    (rawVs subVs : List Expr)
-    (hAgree : ∀ j, n ≤ j ∨ live j = true → substEnv subVs (ρ j) = substEnv rawVs j)
-    (w : Expr) {cond : Expr}
+private theorem dynSubstList_prune_eq1_cons
+    (allAdts : Adts) (n : Nat) (live : Nat → Bool) (ρ : Nat → Nat)
+    (rawVs subVs : List DynExpr)
+    (hAgree : ∀ j, n ≤ j ∨ live j = true → dynSubstEnv subVs (ρ j) = dynSubstEnv rawVs j)
+    (w : DynExpr) {cond : Expr}
     (hc : ∀ b ∈ collectFreeBvars allAdts 1 cond [], n ≤ b ∨ live b = true) :
-    fullOpenExpr allAdts τs (w :: subVs) (vcRenameExpr allAdts (vcLiftRen 1 ρ) cond) =
-      fullOpenExpr allAdts τs (w :: rawVs) cond := by
-  unfold fullOpenExpr substList
-  rw [vcRenameExpr_eq_rename, vcLiftRen_eq_liftRen, vcInstExpr_rename, subst_rename]
-  refine subst_congr_of_collectFreeBvars allAdts (fun j => n ≤ j ∨ live j = true)
-    (vcInstExpr τs 0 cond) 1 [] _ _ ?_ ?_
-  · rw [collectFreeBvars_vcInstExpr]; exact hc
-  · refine ⟨fun i hi => ?_, fun i hi hP => ?_⟩
-    · have hi0 : i = 0 := by omega
-      subst hi0; rfl
-    · cases i with
-      | zero => omega
-      | succ j =>
-        have hlr : liftRen 1 ρ (j + 1) = ρ j + 1 := by
-          unfold liftRen
-          have hnj : ¬ (j + 1 < 1) := by omega
-          have hsub : j + 1 - 1 = j := by omega
-          simp only [hnj, ↓reduceIte, hsub]
-          omega
-        dsimp only
-        rw [hlr, substEnv_cons_succ, substEnv_cons_succ]
-        exact hAgree j (by simpa using hP)
+    dynSubstList allAdts (w :: subVs) (eraseExpr (vcRenameExpr allAdts (vcLiftRen 1 ρ) cond)) =
+      dynSubstList allAdts (w :: rawVs) (eraseExpr cond) := by
+  unfold dynSubstList
+  rw [eraseExpr_vcRenameExpr, vcLiftRen_eq_liftRen, dynSubst_dynRename]
+  refine dynSubst_congr_of_collectDynFreeBvars allAdts (fun j => n ≤ j ∨ live j = true)
+    (eraseExpr cond) 1 [] _ _ hc ?_
+  refine ⟨fun i hi => ?_, fun i hi hP => ?_⟩
+  · have hi0 : i = 0 := by omega
+    subst hi0; rfl
+  · cases i with
+    | zero => omega
+    | succ j =>
+      have hlr : liftRen 1 ρ (j + 1) = ρ j + 1 := by
+        unfold liftRen
+        have hnj : ¬ (j + 1 < 1) := by omega
+        have hsub : j + 1 - 1 = j := by omega
+        simp only [hnj, ↓reduceIte, hsub]
+        omega
+      dsimp only
+      rw [hlr, dynSubstEnv_cons_succ, dynSubstEnv_cons_succ]
+      exact hAgree j (by simpa using hP)
 
-private theorem fullOpenExpr_prune_let_eq
-    (allAdts : Adts) (τs : List Ty)
-    (n : Nat) (live : Nat → Bool) (ρ : Nat → Nat)
-    (rawVs subVs : List Expr)
-    (hAgree : ∀ j, n ≤ j ∨ live j = true → substEnv subVs (ρ j) = substEnv rawVs j)
-    (baseTy : Ty) {val cond : Expr}
+private theorem dynSubstList_prune_let_eq
+    (allAdts : Adts) (n : Nat) (live : Nat → Bool) (ρ : Nat → Nat)
+    (rawVs subVs : List DynExpr)
+    (hAgree : ∀ j, n ≤ j ∨ live j = true → dynSubstEnv subVs (ρ j) = dynSubstEnv rawVs j)
+    {val cond : Expr}
     (hv : ∀ b ∈ collectFreeBvars allAdts 0 val [], n ≤ b ∨ live b = true)
     (hc : ∀ b ∈ collectFreeBvars allAdts 1 cond [], n ≤ b ∨ live b = true) :
-    fullOpenExpr allAdts τs subVs
-        (.let_ baseTy (vcRenameExpr allAdts ρ val) (vcRenameExpr allAdts (vcLiftRen 1 ρ) cond)) =
-      fullOpenExpr allAdts τs rawVs (.let_ baseTy val cond) := by
-  have hValEq := fullOpenExpr_prune_eq0 allAdts τs n live ρ rawVs subVs hAgree hv
-  unfold fullOpenExpr substList at hValEq ⊢
-  dsimp only [vcInstExpr, subst]
+    dynSubstList allAdts subVs
+        (.let_ (eraseExpr (vcRenameExpr allAdts ρ val))
+               (eraseExpr (vcRenameExpr allAdts (vcLiftRen 1 ρ) cond))) =
+      dynSubstList allAdts rawVs (.let_ (eraseExpr val) (eraseExpr cond)) := by
+  have hValEq := dynSubstList_prune_eq0 allAdts n live ρ rawVs subVs hAgree hv
+  unfold dynSubstList at hValEq ⊢
+  dsimp only [dynSubst]
   rw [hValEq]
   congr 1
-  rw [vcRenameExpr_eq_rename, vcLiftRen_eq_liftRen, vcInstExpr_rename, subst_rename]
-  refine subst_congr_of_collectFreeBvars allAdts (fun j => n ≤ j ∨ live j = true)
-    (vcInstExpr τs 0 cond) 1 [] _ _ ?_ ?_
-  · rw [collectFreeBvars_vcInstExpr]; exact hc
-  · refine ⟨fun i hi => ?_, fun i hi hP => ?_⟩
-    · have hi0 : i = 0 := by omega
-      subst hi0; rfl
-    · cases i with
-      | zero => omega
-      | succ j =>
-        unfold liftN liftRen
-        have hnj : ¬ (j + 1 < 1) := by omega
-        have hnr : ¬ (1 + ρ j < 1) := by omega
-        have hs1 : j + 1 - 1 = j := by omega
-        have hs2 : 1 + ρ j - 1 = ρ j := by omega
-        simp only [hnj, hnr, ↓reduceIte, hs1, hs2]
-        exact congrArg (rename allAdts (fun m => m + 1)) (hAgree j (by simpa using hP))
+  rw [eraseExpr_vcRenameExpr, vcLiftRen_eq_liftRen, dynSubst_dynRename]
+  refine dynSubst_congr_of_collectDynFreeBvars allAdts (fun j => n ≤ j ∨ live j = true)
+    (eraseExpr cond) 1 [] _ _ hc ?_
+  refine ⟨fun i hi => ?_, fun i hi hP => ?_⟩
+  · have hi0 : i = 0 := by omega
+    subst hi0; rfl
+  · cases i with
+    | zero => omega
+    | succ j =>
+      unfold dynLiftN liftRen
+      have hnj : ¬ (j + 1 < 1) := by omega
+      have hnr : ¬ (1 + ρ j < 1) := by omega
+      have hs1 : j + 1 - 1 = j := by omega
+      have hs2 : 1 + ρ j - 1 = ρ j := by omega
+      simp only [hnj, hnr, ↓reduceIte, hs1, hs2]
+      exact congrArg (dynRename allAdts (fun m => m + 1)) (hAgree j (by simpa using hP))
+
+private theorem dynExprStoreFreeGiven_dynRename (defPure : Nat → Bool) (Δ : Adts) (ρ : Nat → Nat) (d : DynExpr) :
+    dynExprStoreFreeGiven defPure (dynRename Δ ρ d) = dynExprStoreFreeGiven defPure d := by
+  rw [← dynExprStoreFreeParam_false_eq, ← dynExprStoreFreeParam_false_eq]
+  exact dynExprStoreFreeParam_dynRename false defPure Δ ρ d
+
+private theorem isDynExprPureInVcEnv_prune
+    (allAdts : Adts) (defPure : Nat → Bool)
+    (n nextIdx : Nat) (ρ : Nat → Nat) (live : Nat → Bool)
+    (env newEnv : List VcBinderEntry)
+    (hEnvLen : env.length = n)
+    (hRhoIn : ∀ idx, idx < n → live idx = true →
+      ρ idx < nextIdx ∧ newEnv[ρ idx]? = (env[idx]?).map (pruneRenameBinder allAdts ρ))
+    (cutoff : Nat) (d : DynExpr)
+    (hLive : ∀ b ∈ collectDynFreeBvars allAdts cutoff d [], n ≤ b ∨ live b = true)
+    (hPure : isDynExprPureInVcEnv allAdts env defPure cutoff d = true) :
+    isDynExprPureInVcEnv allAdts newEnv defPure cutoff (dynRename allAdts (liftRen cutoff ρ) d) = true := by
+  obtain ⟨hsf, hB⟩ := pureBvars_of_isDynExprPureInVcEnv hPure
+  unfold isDynExprPureInVcEnv
+  rw [Bool.and_eq_true, dynExprStoreFreeGiven_dynRename, List.all_eq_true]
+  refine ⟨hsf, fun x hx => ?_⟩
+  obtain ⟨y, hy, rfl⟩ := mem_collectDynFreeBvars_dynRename allAdts ρ d cutoff x hx
+  obtain ⟨ent, hent, hpEnt⟩ := hB y hy
+  have hyLt : y < n := by
+    have := (List.getElem?_eq_some_iff.mp hent).1
+    omega
+  have hyLive : live y = true := (hLive y hy).elim (fun _ => by omega) id
+  obtain ⟨_, hne⟩ := hRhoIn y hyLt hyLive
+  rw [hne, hent]
+  simp [hpEnt]
+
+private theorem isDynExprPureInVcEnv_prune0
+    (allAdts : Adts) (defPure : Nat → Bool)
+    (n nextIdx : Nat) (ρ : Nat → Nat) (live : Nat → Bool)
+    (env newEnv : List VcBinderEntry)
+    (hEnvLen : env.length = n)
+    (hRhoIn : ∀ idx, idx < n → live idx = true →
+      ρ idx < nextIdx ∧ newEnv[ρ idx]? = (env[idx]?).map (pruneRenameBinder allAdts ρ))
+    (d : DynExpr)
+    (hLive : ∀ b ∈ collectDynFreeBvars allAdts 0 d [], n ≤ b ∨ live b = true)
+    (hPure : isDynExprPureInVcEnv allAdts env defPure 0 d = true) :
+    isDynExprPureInVcEnv allAdts newEnv defPure 0 (dynRename allAdts ρ d) = true := by
+  have h := isDynExprPureInVcEnv_prune allAdts defPure n nextIdx ρ live env newEnv hEnvLen hRhoIn 0 d hLive hPure
+  rwa [liftRen_zero] at h
 
 theorem pruneDeadAnonBinders_sound
-    (allAdts : Adts) (canonDefs : Defs) (defPure : Nat → Bool)
-    (τs : List Ty)
+    (allAdts : Adts) (canonDefs : DynDefs) (defPure : Nat → Bool)
     (env : List VcBinderEntry) (purePathFacts : List VcPathFact)
-    (isValPure : Bool) (baseTy : Ty)
+    (isValPure : Bool)
     (canonValExpr canonCondExpr : Expr) (actualPred : ValPredSpec)
-    {rawVs : List Expr}
+    {rawVs : List DynExpr}
     (hLen : rawVs.length = env.length)
-    (hBinders : FullBindersHold allAdts canonDefs τs env rawVs env rawVs)
-    (hFacts : FullPathFactsHold allAdts canonDefs τs rawVs purePathFacts) :
+    (hBinders : FullBindersHold allAdts canonDefs env rawVs env rawVs)
+    (hFacts : FullPathFactsHold allAdts canonDefs rawVs purePathFacts) :
     let res := pruneDeadAnonBinders allAdts env purePathFacts isValPure canonValExpr canonCondExpr actualPred
     let newEnv := res.1
     let newFacts := res.2.1
     let newVal := res.2.2.1
     let newCond := res.2.2.2.1
     let newActualPred := res.2.2.2.2
-    ∃ subVs : List Expr,
+    ∃ subVs : List DynExpr,
       subVs.length = newEnv.length ∧
       (∀ v ∈ subVs, v ∈ rawVs) ∧
-      FullBindersHold allAdts canonDefs τs newEnv subVs newEnv subVs ∧
-      FullPathFactsHold allAdts canonDefs τs subVs newFacts ∧
-      ((∀ ent ∈ env, ent.isPolyOrRef = false → ∀ rhs, ent.letRhs? = some rhs → rtStoreFree defPure rhs = true) →
-        ∀ ent ∈ newEnv, ent.isPolyOrRef = false → ∀ rhs, ent.letRhs? = some rhs → rtStoreFree defPure rhs = true) ∧
-      ((∀ pol c, VcPathFact.ifCond pol c ∈ purePathFacts → rtStoreFree defPure c = true) →
-        ∀ pol c, VcPathFact.ifCond pol c ∈ newFacts → rtStoreFree defPure c = true) ∧
-      ((∀ s aid vi ts fIdxs, VcPathFact.casesMatch s aid vi ts fIdxs ∈ purePathFacts → rtStoreFree defPure s = true) →
-        ∀ s aid vi ts fIdxs, VcPathFact.casesMatch s aid vi ts fIdxs ∈ newFacts → rtStoreFree defPure s = true) ∧
-      (isValPure = true → rtStoreFree defPure canonValExpr = true → rtStoreFree defPure newVal = true) ∧
-      (rtStoreFree defPure canonCondExpr = true → rtStoreFree defPure newCond = true) ∧
+      FullBindersHold allAdts canonDefs newEnv subVs newEnv subVs ∧
+      FullPathFactsHold allAdts canonDefs subVs newFacts ∧
+      ((∀ ent ∈ env, ent.isPolyOrRef = false → ∀ rhs, ent.letRhs? = some rhs →
+          isExprPureInVcEnv allAdts env defPure 0 rhs = true) →
+        ∀ ent ∈ newEnv, ent.isPolyOrRef = false → ∀ rhs, ent.letRhs? = some rhs →
+          isExprPureInVcEnv allAdts newEnv defPure 0 rhs = true) ∧
+      ((∀ pol c, VcPathFact.ifCond pol c ∈ purePathFacts →
+          isExprPureInVcEnv allAdts env defPure 0 c = true) →
+        ∀ pol c, VcPathFact.ifCond pol c ∈ newFacts →
+          isExprPureInVcEnv allAdts newEnv defPure 0 c = true) ∧
+      ((∀ s aid vi ts fIdxs, VcPathFact.casesMatch s aid vi ts fIdxs ∈ purePathFacts →
+          isExprPureInVcEnv allAdts env defPure 0 s = true) →
+        ∀ s aid vi ts fIdxs, VcPathFact.casesMatch s aid vi ts fIdxs ∈ newFacts →
+          isExprPureInVcEnv allAdts newEnv defPure 0 s = true) ∧
+      (isValPure = true → isExprPureInVcEnv allAdts env defPure 0 canonValExpr = true →
+        isExprPureInVcEnv allAdts newEnv defPure 0 newVal = true) ∧
+      (isExprPureInVcEnv allAdts env defPure 1 canonCondExpr = true →
+        isExprPureInVcEnv allAdts newEnv defPure 1 newCond = true) ∧
       (isValPure = true →
-        fullOpenExpr allAdts τs subVs (.let_ baseTy newVal newCond) =
-          fullOpenExpr allAdts τs rawVs (.let_ baseTy canonValExpr canonCondExpr)) ∧
+        dynSubstList allAdts subVs (.let_ (eraseExpr newVal) (eraseExpr newCond)) =
+          dynSubstList allAdts rawVs (.let_ (eraseExpr canonValExpr) (eraseExpr canonCondExpr))) ∧
       (isValPure = false →
-        ∀ w, FullValPredHolds allAdts canonDefs τs env rawVs actualPred w →
-          FullValPredHolds allAdts canonDefs τs newEnv subVs newActualPred w) ∧
-      (∀ w, fullOpenExpr allAdts τs (w :: subVs) newCond =
-          fullOpenExpr allAdts τs (w :: rawVs) canonCondExpr) := by
+        ∀ w, FullValPredHolds allAdts canonDefs env rawVs actualPred w →
+          FullValPredHolds allAdts canonDefs newEnv subVs newActualPred w) ∧
+      (∀ w, dynSubstList allAdts (w :: subVs) (eraseExpr newCond) =
+          dynSubstList allAdts (w :: rawVs) (eraseExpr canonCondExpr)) := by
   unfold pruneDeadAnonBinders
   by_cases hAllUser : env.all (·.isUserBinder) = true
   · simp only [hAllUser, ↓reduceIte]
@@ -2357,6 +2187,9 @@ theorem pruneDeadAnonBinders_sound
           have hrp : ρ idx = p := hRhoEqIn idx hlt p hm
           rw [hrp]
           exact ⟨hp, hNewEnvGet p idx hk, hSubGet p idx hk⟩
+        have hRhoInEnv : ∀ idx, idx < n → live idx = true →
+            ρ idx < nextIdx ∧ newEnv[ρ idx]? = (env[idx]?).map (pruneRenameBinder allAdts ρ) :=
+          fun idx hlt hlv => ⟨(hRhoIn idx hlt hlv).1, (hRhoIn idx hlt hlv).2.1⟩
         have hRhoOutEq : ∀ idx, n ≤ idx → ρ idx = idx - (n - nextIdx) := by
           intro idx hge
           dsimp only [ρ]
@@ -2370,12 +2203,12 @@ theorem pruneDeadAnonBinders_sound
           rw [hRhoOutEq idx hge]
           dsimp only [nextIdx] at *
           omega
-        have hAgree : ∀ j, n ≤ j ∨ live j = true → substEnv subVs (ρ j) = substEnv rawVs j := by
+        have hAgree : ∀ j, n ≤ j ∨ live j = true → dynSubstEnv subVs (ρ j) = dynSubstEnv rawVs j := by
           intro j hj
           rcases Nat.lt_or_ge j n with hlt | hge
           · have hlv : live j = true := hj.elim (fun _ => by omega) id
             obtain ⟨hrLt, _, hsv⟩ := hRhoIn j hlt hlv
-            unfold substEnv
+            unfold dynSubstEnv
             have hrSub : ρ j < subVs.length := by omega
             have hjRaw : j < rawVs.length := by omega
             simp only [hrSub, hjRaw, ↓reduceDIte]
@@ -2383,11 +2216,11 @@ theorem pruneDeadAnonBinders_sound
             exact hsv
           · have hrOut := hRhoOut j hge
             have hrEq := hRhoOutEq j hge
-            unfold substEnv
+            unfold dynSubstEnv
             have hnSub : ¬ (ρ j < subVs.length) := by omega
             have hnRaw : ¬ (j < rawVs.length) := by omega
             simp only [hnSub, hnRaw, ↓reduceDIte]
-            refine congrArg Expr.bvar ?_
+            refine congrArg DynExpr.bvar ?_
             rw [hrEq, hSubLen, hLen]
             dsimp only [n, nextIdx] at *
             omega
@@ -2398,9 +2231,9 @@ theorem pruneDeadAnonBinders_sound
         have hBindersCl := hUnf.1.2
         have hCondCl := hUnf.1.1.2
         have hValOrPredCl := hUnf.1.1.1.2
-        have hRawForall := (FullBindersHold_iff_forall_getElem? allAdts canonDefs τs env rawVs hLen.symm).mp hBinders
-        have hNewBinders : FullBindersHold allAdts canonDefs τs newEnv subVs newEnv subVs := by
-          rw [FullBindersHold_iff_forall_getElem? allAdts canonDefs τs newEnv subVs (hNewEnvLen.trans hSubLen.symm)]
+        have hRawForall := (FullBindersHold_iff_forall_getElem? allAdts canonDefs env rawVs hLen.symm).mp hBinders
+        have hNewBinders : FullBindersHold allAdts canonDefs newEnv subVs newEnv subVs := by
+          rw [FullBindersHold_iff_forall_getElem? allAdts canonDefs newEnv subVs (hNewEnvLen.trans hSubLen.symm)]
           intro p newEnt v hne hsv
           have hpLt : p < keptIndices.length := by
             have := (List.getElem?_eq_some_iff.mp hne).1
@@ -2426,7 +2259,7 @@ theorem pruneDeadAnonBinders_sound
             by_cases hipr : ent.isPolyOrRef = true
             · simp only [hipr, ↓reduceIte] at hOrigB ⊢; exact hOrigB
             · simp only [hipr, Bool.false_eq_true, ↓reduceIte] at hOrigB ⊢
-              have hPredIff := FullValPredHolds_prune_iff allAdts canonDefs τs n nextIdx ρ live
+              have hPredIff := FullValPredHolds_prune_iff allAdts canonDefs n nextIdx ρ live
                 env newEnv rawVs subVs rfl hNewEnvLen hLen hSubLen hRhoIn hRhoOut ent.predSpec [] v hClRow.1
               cases hRhs : ent.letRhs? with
               | none =>
@@ -2436,10 +2269,10 @@ theorem pruneDeadAnonBinders_sound
                 simp only [hRhs, Option.map] at hOrigB ⊢
                 simp only [hRhs, List.all_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hClRow
                 refine ⟨hPredIff.mpr hOrigB.1, ?_⟩
-                rw [fullOpenExpr_prune_eq0 allAdts τs n live ρ rawVs subVs hAgree hClRow.2]
+                rw [dynSubstList_prune_eq0 allAdts n live ρ rawVs subVs hAgree hClRow.2]
                 exact hOrigB.2
-        have hFactsForall := (FullPathFactsHold_iff_forall_mem allAdts canonDefs τs rawVs purePathFacts).mp hFacts
-        have hNewFacts : FullPathFactsHold allAdts canonDefs τs subVs newFacts := by
+        have hFactsForall := (FullPathFactsHold_iff_forall_mem allAdts canonDefs rawVs purePathFacts).mp hFacts
+        have hNewFacts : FullPathFactsHold allAdts canonDefs subVs newFacts := by
           rw [FullPathFactsHold_iff_forall_mem]
           intro newPf hMemNew
           rcases List.mem_filterMap.mp hMemNew with ⟨pf, hMemOrig, hFm⟩
@@ -2461,15 +2294,13 @@ theorem pruneDeadAnonBinders_sound
               dsimp only [pruneRenamePathFact, FullPathFactAt] at hOrigPf ⊢
               cases pol <;>
                 (dsimp only at hOrigPf ⊢
-                 rw [fullOpenExpr_prune_eq0 allAdts τs n live ρ rawVs subVs hAgree hPfCl0]
+                 rw [dynSubstList_prune_eq0 allAdts n live ρ rawVs subVs hAgree hPfCl0]
                  exact hOrigPf)
             | casesMatch s adtId vi ts fIdxs =>
               dsimp only [pathFactFreeBvars] at hPfCl0
               obtain ⟨hScrutCl, hFIdxsCl⟩ := foldl_nat_dedup_mem fIdxs (collectFreeBvars allAdts 0 s []) hPfCl0
               unfold pruneRenamePathFact
-              unfold FullPathFactAt at hOrigPf ⊢
-              dsimp only at hOrigPf ⊢
-              rw [fullOpenExpr_prune_eq0 allAdts τs n live ρ rawVs subVs hAgree hScrutCl]
+              have hScrutEq := dynSubstList_prune_eq0 allAdts n live ρ rawVs subVs hAgree hScrutCl
               have hFieldsEq : (fIdxs.map ρ).map (fun idx => if h : idx < subVs.length then subVs[idx] else .lit .nothing) =
                   fIdxs.map (fun idx => if h : idx < rawVs.length then rawVs[idx] else .lit .nothing) := by
                 rw [List.map_map]
@@ -2487,28 +2318,52 @@ theorem pruneDeadAnonBinders_sound
                   have hnSub : ¬ (ρ idx < subVs.length) := by omega
                   have hnRaw : ¬ (idx < rawVs.length) := by omega
                   simp [hnSub, hnRaw]
-              rw [hFieldsEq]
-              cases s with
-              | bvar bIdx =>
-                dsimp only [vcRenameExpr]
-                have hbCl := hScrutCl bIdx (bvar_mem_collectFreeBvars allAdts 0 bIdx [] (Nat.zero_le _))
+              by_cases hIsBvar : ∃ bIdx, eraseExpr s = .bvar bIdx
+              · rcases hIsBvar with ⟨bIdx, hsDyn⟩
+                have hRenBvar : eraseExpr (vcRenameExpr allAdts ρ s) = .bvar (ρ bIdx) := by
+                  rw [eraseExpr_vcRenameExpr, hsDyn]; rfl
+                rw [FullPathFactAt_casesMatch_bvar _ _ _ _ _ _ _ _ _ _ hsDyn] at hOrigPf
+                rw [FullPathFactAt_casesMatch_bvar _ _ _ _ _ _ _ _ _ _ hRenBvar]
+                unfold collectFreeBvars at hScrutCl
+                rw [hsDyn] at hScrutCl
+                have hbCl := hScrutCl bIdx (bvar_mem_collectDynFreeBvars allAdts 0 bIdx [] (Nat.zero_le _))
                 rcases Nat.lt_or_ge bIdx n with hlt | hge
                 · have hlv : live bIdx = true := hbCl.elim (fun _ => by omega) id
                   obtain ⟨hrLt, _, _⟩ := hRhoIn bIdx hlt hlv
                   have hrSub : ρ bIdx < subVs.length := by omega
                   have hbRaw : bIdx < rawVs.length := by omega
                   simp only [hrSub, hbRaw, ↓reduceIte] at hOrigPf ⊢
+                  have hSubBvar : dynSubstList allAdts subVs (.bvar (ρ bIdx)) =
+                      dynSubstList allAdts rawVs (.bvar bIdx) := by
+                    dsimp only [dynSubstList, dynSubst]
+                    exact hAgree bIdx (Or.inr hlv)
+                  rw [hSubBvar, hFieldsEq]
                   exact hOrigPf
                 · have hrOut := hRhoOut bIdx hge
                   have hnSub : ¬ (ρ bIdx < subVs.length) := by omega
                   have hnRaw : ¬ (bIdx < rawVs.length) := by omega
                   simp only [hnSub, hnRaw, ↓reduceIte] at hOrigPf ⊢
+                  rw [hScrutEq, hFieldsEq]
                   exact hOrigPf
-              | _ => exact hOrigPf
+              · have hNotRenBvar : ¬ ∃ k, eraseExpr (vcRenameExpr allAdts ρ s) = .bvar k := by
+                  rintro ⟨k, hk⟩
+                  rw [eraseExpr_vcRenameExpr, dynRename_eq_bvar_iff] at hk
+                  rcases hk with ⟨j, hj, _⟩
+                  exact hIsBvar ⟨j, hj⟩
+                rw [FullPathFactAt_casesMatch_non_bvar _ _ _ _ _ _ _ _ _ hIsBvar] at hOrigPf
+                rw [FullPathFactAt_casesMatch_non_bvar _ _ _ _ _ _ _ _ _ hNotRenBvar]
+                rw [hScrutEq, hFieldsEq]
+                exact hOrigPf
         refine ⟨subVs, hSubLen.trans hNewEnvLen.symm, fun v hv => filterMap_mem_raw rawVs keptIndices hv,
           hNewBinders, hNewFacts, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-        · intro hRhsSf ent hMem hnp rhs hrhs
-          rcases List.mem_filterMap.mp hMem with ⟨idx, _, hMap⟩
+        · intro hRhsPure ent hMem hnp rhs hrhs
+          rcases List.mem_filterMap.mp hMem with ⟨idx, hIdxKept, hMap⟩
+          obtain ⟨p, hpGet⟩ := List.mem_iff_getElem?.mp hIdxKept
+          have hpLt : p < keptIndices.length := (List.getElem?_eq_some_iff.mp hpGet).1
+          obtain ⟨idx0, hk0, _, hIdxLt, hIdxLive, _⟩ := hKeptSpec p hpLt
+          rw [hpGet] at hk0
+          rcases Option.some.inj hk0 with rfl
+          simp only [Nat.zero_add] at hIdxLt
           cases hEnt : env[idx]? with
           | none => rw [hEnt] at hMap; cases hMap
           | some origEnt =>
@@ -2520,77 +2375,138 @@ theorem pruneDeadAnonBinders_sound
             | some origRhs =>
               rw [hOrigRhs, Option.map_some, Option.some.injEq] at hrhs
               subst hrhs
-              unfold rtStoreFree
-              rw [vcRenameExpr_eq_rename, exprStoreFreeParam_rename]
-              exact hRhsSf origEnt (List.mem_of_getElem? hEnt) hnp origRhs hOrigRhs
-        · intro hIfSf pol c hMem
+              have hClRow := hBindersCl idx (List.mem_range.mpr hIdxLt)
+              have hIdxLive' : liveArr.getD idx false = true := hIdxLive
+              simp only [hIdxLive', Bool.not_true, Bool.false_eq_true, false_or, hEnt, Bool.and_eq_true,
+                hOrigRhs, List.all_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hClRow
+              unfold isExprPureInVcEnv
+              rw [eraseExpr_vcRenameExpr]
+              exact isDynExprPureInVcEnv_prune0 allAdts defPure n nextIdx ρ live env newEnv
+                rfl hRhoInEnv (eraseExpr origRhs) hClRow.2
+                (hRhsPure origEnt (List.mem_of_getElem? hEnt) hnp origRhs hOrigRhs)
+        · intro hIfPure pol c hMem
+          change VcPathFact.ifCond pol c ∈ newFacts at hMem
           rcases List.mem_filterMap.mp hMem with ⟨pf, hOrigMem, hFm⟩
-          split at hFm
-          · cases hFm
-          · simp only [Option.some.injEq] at hFm
+          by_cases hIrrel : (!(isPathFactRelevant n live (pathFactFreeBvars allAdts pf))) = true
+          · simp only [hIrrel, ↓reduceIte] at hFm; cases hFm
+          · simp only [hIrrel, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hFm
+            have hRel : isPathFactRelevant n live (pathFactFreeBvars allAdts pf) = true := by
+              revert hIrrel
+              cases isPathFactRelevant n live (pathFactFreeBvars allAdts pf) <;> simp
+            have hRel' : isPathFactRelevant env.length (fun i => liveArr.getD i false) (pathFactFreeBvars allAdts pf) = true := hRel
+            have hPfCl0 := hFactsCl pf hOrigMem
+            simp only [hRel', Bool.not_true, Bool.false_eq_true, false_or] at hPfCl0
             cases pf with
             | casesMatch _ _ _ _ _ => cases hFm
             | ifCond pol0 c0 =>
               dsimp only [pruneRenamePathFact] at hFm
               rcases VcPathFact.ifCond.inj hFm with ⟨rfl, rfl⟩
-              unfold rtStoreFree
-              rw [vcRenameExpr_eq_rename, exprStoreFreeParam_rename]
-              exact hIfSf pol0 c0 hOrigMem
-        · intro hCasesSf s aid vi ts fIdxs hMem
+              unfold isExprPureInVcEnv
+              rw [eraseExpr_vcRenameExpr]
+              exact isDynExprPureInVcEnv_prune0 allAdts defPure n nextIdx ρ live env newEnv
+                rfl hRhoInEnv (eraseExpr c0) hPfCl0 (hIfPure pol0 c0 hOrigMem)
+        · intro hCasesPure s aid vi ts fIdxs hMem
+          change VcPathFact.casesMatch s aid vi ts fIdxs ∈ newFacts at hMem
           rcases List.mem_filterMap.mp hMem with ⟨pf, hOrigMem, hFm⟩
-          split at hFm
-          · cases hFm
-          · simp only [Option.some.injEq] at hFm
+          by_cases hIrrel : (!(isPathFactRelevant n live (pathFactFreeBvars allAdts pf))) = true
+          · simp only [hIrrel, ↓reduceIte] at hFm; cases hFm
+          · simp only [hIrrel, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hFm
+            have hRel : isPathFactRelevant n live (pathFactFreeBvars allAdts pf) = true := by
+              revert hIrrel
+              cases isPathFactRelevant n live (pathFactFreeBvars allAdts pf) <;> simp
+            have hRel' : isPathFactRelevant env.length (fun i => liveArr.getD i false) (pathFactFreeBvars allAdts pf) = true := hRel
+            have hPfCl0 := hFactsCl pf hOrigMem
+            simp only [hRel', Bool.not_true, Bool.false_eq_true, false_or] at hPfCl0
             cases pf with
             | ifCond _ _ => cases hFm
             | casesMatch s0 aid0 vi0 ts0 f0 =>
               dsimp only [pruneRenamePathFact] at hFm
               rcases VcPathFact.casesMatch.inj hFm with ⟨rfl, rfl, rfl, rfl, rfl⟩
-              unfold rtStoreFree
-              rw [vcRenameExpr_eq_rename, exprStoreFreeParam_rename]
-              exact hCasesSf s0 aid0 vi0 ts0 f0 hOrigMem
-        · intro _ hSf
-          unfold rtStoreFree
-          rw [vcRenameExpr_eq_rename, exprStoreFreeParam_rename]
-          exact hSf
-        · intro hSf
-          unfold rtStoreFree
-          rw [vcRenameExpr_eq_rename, exprStoreFreeParam_rename]
-          exact hSf
+              dsimp only [pathFactFreeBvars] at hPfCl0
+              obtain ⟨hScrutCl, _⟩ := foldl_nat_dedup_mem f0 (collectFreeBvars allAdts 0 s0 []) hPfCl0
+              unfold isExprPureInVcEnv
+              rw [eraseExpr_vcRenameExpr]
+              exact isDynExprPureInVcEnv_prune0 allAdts defPure n nextIdx ρ live env newEnv
+                rfl hRhoInEnv (eraseExpr s0) hScrutCl (hCasesPure s0 aid0 vi0 ts0 f0 hOrigMem)
+        · intro hvp hPure
+          simp only [hvp, ↓reduceIte, List.all_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hValOrPredCl
+          unfold isExprPureInVcEnv
+          rw [eraseExpr_vcRenameExpr]
+          exact isDynExprPureInVcEnv_prune0 allAdts defPure n nextIdx ρ live env newEnv
+            rfl hRhoInEnv (eraseExpr canonValExpr) hValOrPredCl hPure
+        · intro hPure
+          unfold isExprPureInVcEnv
+          rw [eraseExpr_vcRenameExpr, vcLiftRen_eq_liftRen]
+          exact isDynExprPureInVcEnv_prune allAdts defPure n nextIdx ρ live env newEnv
+            rfl hRhoInEnv 1 (eraseExpr canonCondExpr) hCondCl hPure
         · intro hvp
           simp only [hvp, ↓reduceIte, List.all_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hValOrPredCl
-          exact fullOpenExpr_prune_let_eq allAdts τs n live ρ rawVs subVs hAgree baseTy hValOrPredCl hCondCl
+          exact dynSubstList_prune_let_eq allAdts n live ρ rawVs subVs hAgree hValOrPredCl hCondCl
         · intro hvp w hw
           simp only [hvp, Bool.false_eq_true, ↓reduceIte, List.all_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hValOrPredCl
-          exact (FullValPredHolds_prune_iff allAdts canonDefs τs n nextIdx ρ live
+          exact (FullValPredHolds_prune_iff allAdts canonDefs n nextIdx ρ live
             env newEnv rawVs subVs rfl hNewEnvLen hLen hSubLen hRhoIn hRhoOut actualPred [] w hValOrPredCl).mpr hw
         · intro w
-          exact fullOpenExpr_prune_eq1_cons allAdts τs n live ρ rawVs subVs hAgree w hCondCl
+          exact dynSubstList_prune_eq1_cons allAdts n live ρ rawVs subVs hAgree w hCondCl
+
+private theorem filterEnvPureRhsAux_length (Δ : Adts) (allEnv : List VcBinderEntry) (defPure : Nat → Bool) :
+    ∀ (es : List VcBinderEntry), (filterEnvPureRhsAux Δ allEnv defPure es).length = es.length
+  | [] => rfl
+  | _ :: rest => congrArg (· + 1) (filterEnvPureRhsAux_length Δ allEnv defPure rest)
+
+theorem filterEnvPureRhs_length (Δ : Adts) (defPure : Nat → Bool) (env : List VcBinderEntry) :
+    (filterEnvPureRhs Δ defPure env).length = env.length :=
+  filterEnvPureRhsAux_length Δ env defPure env
+
+private theorem filterEnvPureRhsAux_isPureVcBinder (Δ : Adts) (allEnv : List VcBinderEntry) (defPure : Nat → Bool) :
+    ∀ (es : List VcBinderEntry) (i : Nat),
+      ((filterEnvPureRhsAux Δ allEnv defPure es)[i]?).map isPureVcBinder =
+        (es[i]?).map isPureVcBinder
+  | [], _ => rfl
+  | ent :: rest, 0 => by
+    dsimp only [filterEnvPureRhsAux, List.getElem?_cons_zero]
+    cases ent.letRhs? with
+    | none => rfl
+    | some _ => by_cases h : ent.isPolyOrRef <;> simp [h, isPureVcBinder]
+  | _ :: rest, j + 1 => filterEnvPureRhsAux_isPureVcBinder Δ allEnv defPure rest j
+
+theorem isDynExprPureInVcEnv_filterEnvPureRhs
+    (Δ : Adts) (defPure : Nat → Bool) (env : List VcBinderEntry) (cutoff : Nat) (d : DynExpr) :
+    isDynExprPureInVcEnv Δ (filterEnvPureRhs Δ defPure env) defPure cutoff d =
+      isDynExprPureInVcEnv Δ env defPure cutoff d := by
+  unfold isDynExprPureInVcEnv filterEnvPureRhs
+  congr 1
+  congr 1
+  funext j
+  have hg := filterEnvPureRhsAux_isPureVcBinder Δ env defPure env j
+  cases h1 : (filterEnvPureRhsAux Δ env defPure env)[j]? with
+  | none =>
+    rw [h1] at hg
+    cases h2 : env[j]? with
+    | none => rfl
+    | some _ => rw [h2] at hg; cases hg
+  | some ent1 =>
+    rw [h1] at hg
+    cases h2 : env[j]? with
+    | none => rw [h2] at hg; cases hg
+    | some ent2 =>
+      rw [h2, Option.map_some, Option.map_some, Option.some.injEq] at hg
+      exact hg
+
+theorem isExprPureInVcEnv_filterEnvPureRhs
+    (Δ : Adts) (defPure : Nat → Bool) (env : List VcBinderEntry) (cutoff : Nat) (e : Expr) :
+    isExprPureInVcEnv Δ (filterEnvPureRhs Δ defPure env) defPure cutoff e =
+      isExprPureInVcEnv Δ env defPure cutoff e :=
+  isDynExprPureInVcEnv_filterEnvPureRhs Δ defPure env cutoff (eraseExpr e)
 
 private theorem resolveFullValPredArgs_filterEnvPureRhs
-    (defPure : Nat → Bool) :
-    ∀ (rawEnv : List VcBinderEntry) (rawVs : List Expr) (vas : List ValPredArg),
-      resolveFullValPredArgs (filterEnvPureRhs defPure rawEnv) rawVs vas =
-      resolveFullValPredArgs rawEnv rawVs vas := by
-  have hGet : ∀ (es : List VcBinderEntry) (i : Nat),
-      ((filterEnvPureRhs defPure es)[i]?).map (·.isPolyOrRef) =
-        (es[i]?).map (·.isPolyOrRef) := by
-    intro es
-    induction es with
-    | nil => intro _; rfl
-    | cons ent rest ih =>
-      intro i
-      cases i with
-      | zero =>
-        dsimp only [filterEnvPureRhs, List.getElem?_cons_zero]
-        cases ent.letRhs? with
-        | none => rfl
-        | some rhs => by_cases h : ent.isPolyOrRef <;> simp [h]
-      | succ j => exact ih j
-  intro rawEnv rawVs vas
-  induction vas with
-  | nil => rfl
-  | cons va rest ih =>
+    (Δ : Adts) (defPure : Nat → Bool) (rawEnv : List VcBinderEntry) (rawVs : List DynExpr) :
+    ∀ (vas : List ValPredArg),
+      resolveFullValPredArgs (filterEnvPureRhs Δ defPure rawEnv) rawVs vas =
+      resolveFullValPredArgs rawEnv rawVs vas
+  | [] => rfl
+  | va :: rest => by
+    have ih := resolveFullValPredArgs_filterEnvPureRhs Δ defPure rawEnv rawVs rest
     cases va with
     | unresolvable => rfl
     | globalDef _ =>
@@ -2598,8 +2514,9 @@ private theorem resolveFullValPredArgs_filterEnvPureRhs
       rw [ih]
     | localBvar idx =>
       dsimp only [resolveFullValPredArgs]
-      have hg := hGet rawEnv idx
-      cases h1 : (filterEnvPureRhs defPure rawEnv)[idx]? with
+      have hg := filterEnvPureRhsAux_isPureVcBinder Δ rawEnv defPure rawEnv idx
+      unfold filterEnvPureRhs at ih ⊢
+      cases h1 : (filterEnvPureRhsAux Δ rawEnv defPure rawEnv)[idx]? with
       | none =>
         rw [h1] at hg
         cases h2 : rawEnv[idx]? with
@@ -2613,17 +2530,17 @@ private theorem resolveFullValPredArgs_filterEnvPureRhs
           rw [h2, Option.map_some, Option.map_some, Option.some.injEq] at hg
           cases rawVs[idx]? with
           | none => rfl
-          | some v =>
+          | some _ =>
             dsimp only
             rw [hg, ih]
 
 mutual
-private theorem FullValPredHolds_filterEnvPureRhs
-    (allAdts : Adts) (canonDefs : Defs) (defPure : Nat → Bool)
-    (τs : List Ty) (rawEnv : List VcBinderEntry) (rawVs : List Expr) :
-    ∀ (spec : ValPredSpec) (x : Expr),
-      FullValPredHolds allAdts canonDefs τs (filterEnvPureRhs defPure rawEnv) rawVs spec x ↔
-      FullValPredHolds allAdts canonDefs τs rawEnv rawVs spec x
+theorem FullValPredHolds_filterEnvPureRhs
+    (allAdts : Adts) (canonDefs : DynDefs) (defPure : Nat → Bool)
+    (rawEnv : List VcBinderEntry) (rawVs : List DynExpr) :
+    ∀ (spec : ValPredSpec) (x : DynExpr),
+      FullValPredHolds allAdts canonDefs (filterEnvPureRhs allAdts defPure rawEnv) rawVs spec x ↔
+      FullValPredHolds allAdts canonDefs rawEnv rawVs spec x
   | .num | .str | .bool | .nothing | .anyVal => fun _ => Iff.rfl
   | .adtOther _ _ _ | .recordSeedOnly _ => fun _ => Iff.rfl
   | .list _ _ ep => fun x => by
@@ -2631,72 +2548,71 @@ private theorem FullValPredHolds_filterEnvPureRhs
     constructor
     · intro h; induction h with
       | empty aid => exact .empty aid
-      | @link aid _ hd tl hhd _ iht =>
-        exact .link aid ((FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure τs rawEnv rawVs ep hd).mp hhd) iht
+      | @link aid hd tl hhd _ iht =>
+        exact .link aid ((FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure rawEnv rawVs ep hd).mp hhd) iht
     · intro h; induction h with
       | empty aid => exact .empty aid
-      | @link aid _ hd tl hhd _ iht =>
-        exact .link aid ((FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure τs rawEnv rawVs ep hd).mpr hhd) iht
+      | @link aid hd tl hhd _ iht =>
+        exact .link aid ((FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure rawEnv rawVs ep hd).mpr hhd) iht
   | .record [] => fun _ => Iff.rfl
   | .record (f :: fs) => fun r =>
     and_congr Iff.rfl
-      (FullValPredRecordFieldsHold_filterEnvPureRhs allAdts canonDefs defPure τs rawEnv rawVs (f :: fs) r)
+      (FullValPredRecordFieldsHold_filterEnvPureRhs allAdts canonDefs defPure rawEnv rawVs (f :: fs) r)
   | .refine base none _ _ => fun x =>
-    FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure τs rawEnv rawVs base x
+    FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure rawEnv rawVs base x
   | .refine base (some _) _ valArgs => fun x => by
     dsimp only [FullValPredHolds]
-    rw [resolveFullValPredArgs_filterEnvPureRhs]
-    exact and_congr (FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure τs rawEnv rawVs base x) Iff.rfl
+    by_cases hnp : (!isPureValPredSpec base) = true
+    · simp only [hnp, ↓reduceIte]
+      exact FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure rawEnv rawVs base x
+    · simp only [hnp, Bool.false_eq_true, ↓reduceIte]
+      rw [resolveFullValPredArgs_filterEnvPureRhs]
+      exact and_congr (FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure rawEnv rawVs base x) Iff.rfl
 
-private theorem FullValPredRecordFieldsHold_filterEnvPureRhs
-    (allAdts : Adts) (canonDefs : Defs) (defPure : Nat → Bool)
-    (τs : List Ty) (rawEnv : List VcBinderEntry) (rawVs : List Expr) :
-    ∀ (fs : List (PString × ValPredSpec)) (r : Expr),
-      FullValPredRecordFieldsHold allAdts canonDefs τs (filterEnvPureRhs defPure rawEnv) rawVs fs r ↔
-      FullValPredRecordFieldsHold allAdts canonDefs τs rawEnv rawVs fs r
+theorem FullValPredRecordFieldsHold_filterEnvPureRhs
+    (allAdts : Adts) (canonDefs : DynDefs) (defPure : Nat → Bool)
+    (rawEnv : List VcBinderEntry) (rawVs : List DynExpr) :
+    ∀ (fs : List (PString × ValPredSpec)) (r : DynExpr),
+      FullValPredRecordFieldsHold allAdts canonDefs (filterEnvPureRhs allAdts defPure rawEnv) rawVs fs r ↔
+      FullValPredRecordFieldsHold allAdts canonDefs rawEnv rawVs fs r
   | [], _ => Iff.rfl
   | [(fnm, fp)], r => by
     dsimp only [FullValPredRecordFieldsHold]
     constructor
     · rintro ⟨hr, aid, vfs, fv, rfl, hvfs, hlk, hnm, hfp⟩
       exact ⟨hr, aid, vfs, fv, rfl, hvfs, hlk, hnm,
-        (FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure τs rawEnv rawVs fp fv).mp hfp⟩
+        (FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure rawEnv rawVs fp fv).mp hfp⟩
     · rintro ⟨hr, aid, vfs, fv, rfl, hvfs, hlk, hnm, hfp⟩
       exact ⟨hr, aid, vfs, fv, rfl, hvfs, hlk, hnm,
-        (FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure τs rawEnv rawVs fp fv).mpr hfp⟩
+        (FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure rawEnv rawVs fp fv).mpr hfp⟩
   | (fnm, fp) :: f2 :: rest, r => by
     dsimp only [FullValPredRecordFieldsHold]
     refine and_congr ?_
-      (FullValPredRecordFieldsHold_filterEnvPureRhs allAdts canonDefs defPure τs rawEnv rawVs (f2 :: rest) r)
+      (FullValPredRecordFieldsHold_filterEnvPureRhs allAdts canonDefs defPure rawEnv rawVs (f2 :: rest) r)
     constructor
     · rintro ⟨hr, aid, vfs, fv, rfl, hvfs, hlk, hnm, hfp⟩
       exact ⟨hr, aid, vfs, fv, rfl, hvfs, hlk, hnm,
-        (FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure τs rawEnv rawVs fp fv).mp hfp⟩
+        (FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure rawEnv rawVs fp fv).mp hfp⟩
     · rintro ⟨hr, aid, vfs, fv, rfl, hvfs, hlk, hnm, hfp⟩
       exact ⟨hr, aid, vfs, fv, rfl, hvfs, hlk, hnm,
-        (FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure τs rawEnv rawVs fp fv).mpr hfp⟩
+        (FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure rawEnv rawVs fp fv).mpr hfp⟩
 end
 
-theorem filterEnvPureRhs_length (defPure : Nat → Bool) :
-    ∀ (es : List VcBinderEntry), (filterEnvPureRhs defPure es).length = es.length
-  | [] => rfl
-  | _ :: rest => congrArg (· + 1) (filterEnvPureRhs_length defPure rest)
-
 theorem filterEnvPureRhs_sound
-    (allAdts : Adts) (canonDefs : Defs) (defPure : Nat → Bool)
-    (τs : List Ty) (rawEnv : List VcBinderEntry) (rawVs : List Expr)
-    (hBinders : FullBindersHold allAdts canonDefs τs rawEnv rawVs rawEnv rawVs) :
-    let filtEnv := filterEnvPureRhs defPure rawEnv
-    FullBindersHold allAdts canonDefs τs filtEnv rawVs filtEnv rawVs ∧
+    (allAdts : Adts) (canonDefs : DynDefs) (defPure : Nat → Bool)
+    (rawEnv : List VcBinderEntry) (rawVs : List DynExpr)
+    (hBinders : FullBindersHold allAdts canonDefs rawEnv rawVs rawEnv rawVs) :
+    let filtEnv := filterEnvPureRhs allAdts defPure rawEnv
+    FullBindersHold allAdts canonDefs filtEnv rawVs filtEnv rawVs ∧
     (∀ ent ∈ filtEnv, ent.isPolyOrRef = false → ∀ rhs, ent.letRhs? = some rhs →
-      rtStoreFree defPure rhs = true) ∧
+      isExprPureInVcEnv allAdts filtEnv defPure 0 rhs = true) ∧
     (∀ spec w,
-      FullValPredHolds allAdts canonDefs τs rawEnv rawVs spec w →
-      FullValPredHolds allAdts canonDefs τs filtEnv rawVs spec w) := by
-  have hAux : ∀ (bs : List VcBinderEntry) (vs : List Expr),
-      FullBindersHold allAdts canonDefs τs rawEnv rawVs bs vs →
-      FullBindersHold allAdts canonDefs τs (filterEnvPureRhs defPure rawEnv) rawVs
-        (filterEnvPureRhs defPure bs) vs := by
+      FullValPredHolds allAdts canonDefs rawEnv rawVs spec w →
+      FullValPredHolds allAdts canonDefs filtEnv rawVs spec w) := by
+  have hAux : ∀ (bs : List VcBinderEntry) (vs : List DynExpr),
+      FullBindersHold allAdts canonDefs rawEnv rawVs bs vs →
+      FullBindersHold allAdts canonDefs (filterEnvPureRhs allAdts defPure rawEnv) rawVs
+        (filterEnvPureRhsAux allAdts rawEnv defPure bs) vs := by
     intro bs
     induction bs with
     | nil =>
@@ -2714,31 +2630,33 @@ theorem filterEnvPureRhs_sound
         unfold FullBinderAt at hHead ⊢
         cases hRhs : ent.letRhs? with
         | none =>
-          dsimp only [filterEnvPureRhs]
-          by_cases hipr : ent.isPolyOrRef = true
-          · simp only [hipr, ↓reduceIte] at hHead ⊢; exact hHead
-          · simp only [hipr, Bool.false_eq_true, ↓reduceIte, hRhs] at hHead ⊢
-            exact (FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure τs rawEnv rawVs ent.predSpec v).mpr hHead
-        | some rhs =>
-          dsimp only [filterEnvPureRhs]
+          dsimp only [filterEnvPureRhsAux]
           simp only [hRhs] at hHead ⊢
           by_cases hipr : ent.isPolyOrRef = true
           · simp only [hipr, ↓reduceIte] at hHead ⊢; exact hHead
           · simp only [hipr, Bool.false_eq_true, ↓reduceIte] at hHead ⊢
-            by_cases hsf : exprStoreFreeGiven defPure rhs = true
+            exact (FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure rawEnv rawVs ent.predSpec v).mpr hHead
+        | some rhs =>
+          dsimp only [filterEnvPureRhsAux]
+          simp only [hRhs] at hHead ⊢
+          by_cases hipr : ent.isPolyOrRef = true
+          · simp only [hipr, ↓reduceIte] at hHead ⊢; exact hHead
+          · simp only [hipr, Bool.false_eq_true, ↓reduceIte] at hHead ⊢
+            by_cases hsf : isExprPureInVcEnv allAdts rawEnv defPure 0 rhs = true
             · simp only [hsf, ↓reduceIte]
-              exact ⟨(FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure τs rawEnv rawVs ent.predSpec v).mpr hHead.1, hHead.2⟩
+              exact ⟨(FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure rawEnv rawVs ent.predSpec v).mpr hHead.1, hHead.2⟩
             · simp only [hsf, Bool.false_eq_true, ↓reduceIte]
-              exact (FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure τs rawEnv rawVs ent.predSpec v).mpr hHead.1
-  have hSf : ∀ (bs : List VcBinderEntry),
-      ∀ ent ∈ filterEnvPureRhs defPure bs, ent.isPolyOrRef = false → ∀ rhs, ent.letRhs? = some rhs →
-        rtStoreFree defPure rhs = true := by
+              exact (FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure rawEnv rawVs ent.predSpec v).mpr hHead.1
+  have hPure : ∀ (bs : List VcBinderEntry),
+      ∀ ent ∈ filterEnvPureRhsAux allAdts rawEnv defPure bs,
+        ent.isPolyOrRef = false → ∀ rhs, ent.letRhs? = some rhs →
+          isExprPureInVcEnv allAdts (filterEnvPureRhs allAdts defPure rawEnv) defPure 0 rhs = true := by
     intro bs
     induction bs with
     | nil => intro _ hm; cases hm
     | cons b rest ih =>
       intro ent hm hnp rhs hrhs
-      dsimp only [filterEnvPureRhs] at hm
+      dsimp only [filterEnvPureRhsAux] at hm
       rcases List.mem_cons.mp hm with rfl | htail
       · cases hbRhs : b.letRhs? with
         | none => simp [hbRhs] at hrhs
@@ -2747,35 +2665,85 @@ theorem filterEnvPureRhs_sound
           by_cases hipr : b.isPolyOrRef = true
           · simp [hipr] at hrhs
           · simp only [hipr, Bool.false_eq_true, ↓reduceIte] at hrhs
-            by_cases hsf : exprStoreFreeGiven defPure r0 = true
+            by_cases hsf : isExprPureInVcEnv allAdts rawEnv defPure 0 r0 = true
             · simp only [hsf, ↓reduceIte, Option.some.injEq] at hrhs
               subst hrhs
-              exact exprStoreFreeGiven_implies_param true defPure hsf
+              rw [isExprPureInVcEnv_filterEnvPureRhs]
+              exact hsf
             · simp [hsf] at hrhs
       · exact ih ent htail hnp rhs hrhs
-  exact ⟨hAux rawEnv rawVs hBinders, hSf rawEnv,
-    fun spec w hw => (FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure τs rawEnv rawVs spec w).mpr hw⟩
+  exact ⟨hAux rawEnv rawVs hBinders, hPure rawEnv,
+    fun spec w hw => (FullValPredHolds_filterEnvPureRhs allAdts canonDefs defPure rawEnv rawVs spec w).mpr hw⟩
 
-theorem filterPurePathFacts_sound
-    (allAdts : Adts) (canonDefs : Defs) (defPure : Nat → Bool)
-    (τs : List Ty) (rawVs : List Expr) (rawPathFacts : List VcPathFact)
-    (hFacts : FullPathFactsHold allAdts canonDefs τs rawVs rawPathFacts) :
-    let pureFacts := filterPurePathFacts defPure rawPathFacts
-    FullPathFactsHold allAdts canonDefs τs rawVs pureFacts ∧
-    (∀ pol c, VcPathFact.ifCond pol c ∈ pureFacts → rtStoreFree defPure c = true) ∧
+theorem filterEnvPureRhs_pure
+    (allAdts : Adts) (defPure : Nat → Bool) (rawEnv : List VcBinderEntry) :
+    let filtEnv := filterEnvPureRhs allAdts defPure rawEnv
+    ∀ ent ∈ filtEnv, ent.isPolyOrRef = false → ∀ rhs, ent.letRhs? = some rhs →
+      isExprPureInVcEnv allAdts filtEnv defPure 0 rhs = true := by
+  have hPure : ∀ (bs : List VcBinderEntry),
+      ∀ ent ∈ filterEnvPureRhsAux allAdts rawEnv defPure bs,
+        ent.isPolyOrRef = false → ∀ rhs, ent.letRhs? = some rhs →
+          isExprPureInVcEnv allAdts (filterEnvPureRhs allAdts defPure rawEnv) defPure 0 rhs = true := by
+    intro bs
+    induction bs with
+    | nil => intro _ hm; cases hm
+    | cons b rest ih =>
+      intro ent hm hnp rhs hrhs
+      dsimp only [filterEnvPureRhsAux] at hm
+      rcases List.mem_cons.mp hm with rfl | htail
+      · cases hbRhs : b.letRhs? with
+        | none => simp [hbRhs] at hrhs
+        | some r0 =>
+          simp only [hbRhs] at hnp hrhs
+          by_cases hipr : b.isPolyOrRef = true
+          · simp [hipr] at hrhs
+          · simp only [hipr, Bool.false_eq_true, ↓reduceIte] at hrhs
+            by_cases hsf : isExprPureInVcEnv allAdts rawEnv defPure 0 r0 = true
+            · simp only [hsf, ↓reduceIte, Option.some.injEq] at hrhs
+              subst hrhs
+              rw [isExprPureInVcEnv_filterEnvPureRhs]
+              exact hsf
+            · simp [hsf] at hrhs
+      · exact ih ent htail hnp rhs hrhs
+  exact hPure rawEnv
+
+theorem filterPurePathFacts_pure
+    (allAdts : Adts) (defPure : Nat → Bool)
+    (rawEnv : List VcBinderEntry) (rawPathFacts : List VcPathFact) :
+    let pureFacts := filterPurePathFacts allAdts rawEnv defPure rawPathFacts
+    let filtEnv := filterEnvPureRhs allAdts defPure rawEnv
+    (∀ pol c, VcPathFact.ifCond pol c ∈ pureFacts →
+      isExprPureInVcEnv allAdts filtEnv defPure 0 c = true) ∧
     (∀ s aid vi ts fIdxs, VcPathFact.casesMatch s aid vi ts fIdxs ∈ pureFacts →
-      rtStoreFree defPure s = true) := by
+      isExprPureInVcEnv allAdts filtEnv defPure 0 s = true) := by
   unfold filterPurePathFacts
-  have hOrig := (FullPathFactsHold_iff_forall_mem allAdts canonDefs τs rawVs rawPathFacts).mp hFacts
-  refine ⟨(FullPathFactsHold_iff_forall_mem allAdts canonDefs τs rawVs _).mpr
-    (fun pf hm => hOrig pf (List.mem_filter.mp hm).1), ?_, ?_⟩
+  refine ⟨?_, ?_⟩
   · intro pol c hm
     have hsf := (List.mem_filter.mp hm).2
     dsimp only [isPathFactStoreFree] at hsf
-    exact exprStoreFreeGiven_implies_param true defPure hsf
+    rw [isExprPureInVcEnv_filterEnvPureRhs]
+    exact hsf
   · intro s aid vi ts fIdxs hm
     have hsf := (List.mem_filter.mp hm).2
     dsimp only [isPathFactStoreFree] at hsf
-    exact exprStoreFreeGiven_implies_param true defPure hsf
+    rw [isExprPureInVcEnv_filterEnvPureRhs]
+    exact hsf
+
+theorem filterPurePathFacts_sound
+    (allAdts : Adts) (canonDefs : DynDefs) (defPure : Nat → Bool)
+    (rawEnv : List VcBinderEntry) (rawVs : List DynExpr) (rawPathFacts : List VcPathFact)
+    (hFacts : FullPathFactsHold allAdts canonDefs rawVs rawPathFacts) :
+    let pureFacts := filterPurePathFacts allAdts rawEnv defPure rawPathFacts
+    let filtEnv := filterEnvPureRhs allAdts defPure rawEnv
+    FullPathFactsHold allAdts canonDefs rawVs pureFacts ∧
+    (∀ pol c, VcPathFact.ifCond pol c ∈ pureFacts →
+      isExprPureInVcEnv allAdts filtEnv defPure 0 c = true) ∧
+    (∀ s aid vi ts fIdxs, VcPathFact.casesMatch s aid vi ts fIdxs ∈ pureFacts →
+      isExprPureInVcEnv allAdts filtEnv defPure 0 s = true) := by
+  have ⟨hp1, hp2⟩ := filterPurePathFacts_pure allAdts defPure rawEnv rawPathFacts
+  unfold filterPurePathFacts
+  have hOrig := (FullPathFactsHold_iff_forall_mem allAdts canonDefs rawVs rawPathFacts).mp hFacts
+  exact ⟨(FullPathFactsHold_iff_forall_mem allAdts canonDefs rawVs _).mpr
+    (fun pf hm => hOrig pf (List.mem_filter.mp hm).1), hp1, hp2⟩
 
 end StaticPyretVerify

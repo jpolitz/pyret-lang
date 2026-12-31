@@ -25,6 +25,7 @@ CHECK_MODS=(
   Types
   PrimId
   Syntax
+  DynSyntax
   Wire
   VCGen
   Subtyping
@@ -37,9 +38,8 @@ CHECK_MODS=(
 
 EVAL_ONLY_MODS=(
   Prim
-  Semantics
-  Eval
-  Soundness
+  DynSemantics
+  DynEval
   Modules
   WasmEntry
 )

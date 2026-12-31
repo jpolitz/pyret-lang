@@ -76,6 +76,7 @@ import {
   mkRaiseFieldNotFoundIExpr,
   normalizeISchema,
   pushBindersToZonkStacks,
+  exitToOuterCtxITy,
   stripEscapingLocalValIndices,
   substArrowParamsInITy,
   substSkolemsAll,
@@ -293,7 +294,7 @@ function resolveValArgToIndex(
           valAst.l
         );
       }
-      if (gRef.kind === 'topref' && gRef.mutable) {
+      if (gRef.kind === 'topref') {
         throw new StaticCompileError(
           'bad-type-annotation',
           `Refinement value argument '${nm}' cannot be a mutable 'var' binding`,
@@ -305,7 +306,7 @@ function resolveValArgToIndex(
       return {
         kind: 'global',
         defIdx: gRef.defIdx,
-        derefTopRef: gRef.kind === 'topref',
+        derefTopRef: false,
         label: nm,
       };
     }
@@ -348,7 +349,7 @@ function resolveValArgToIndex(
           valAst.l
         );
       }
-      if (gRef.kind === 'topref' && gRef.mutable) {
+      if (gRef.kind === 'topref') {
         throw new StaticCompileError(
           'bad-type-annotation',
           `Refinement value argument '${modChain.modName}.${valAst.field}' cannot be a mutable 'var' binding`,
@@ -360,7 +361,7 @@ function resolveValArgToIndex(
       return {
         kind: 'global',
         defIdx: gRef.defIdx,
-        derefTopRef: gRef.kind === 'topref',
+        derefTopRef: false,
         label: `${modChain.modName}.${valAst.field}`,
       };
     }
@@ -1708,79 +1709,8 @@ export function buildCallableArrowITy(
           abstractLocalSymsToArrowParams(retTy, paramSymToIdx, 0)
         )
       : ityArrow(paramTys, retTy);
-  if (outerCtx !== undefined && ityContainsRefine(out)) {
-    const outerSymSet = new Set<number>();
-    for (const oe of outerCtx) {
-      if (oe.symId !== undefined) outerSymSet.add(oe.symId);
-    }
-    const disallowed = new Set<number>();
-    const collectLocalSyms = (t0: ITy, seenMu = new Set<number>()): void => {
-      const d = deref(t0);
-      switch (d.tag) {
-        case 'refine':
-          for (const va of d.valArgs) {
-            if (va.kind === 'local' && !outerSymSet.has(va.symId)) {
-              disallowed.add(va.symId);
-            }
-          }
-          for (const a of d.args) collectLocalSyms(a.ty, seenMu);
-          collectLocalSyms(d.unfolded, seenMu);
-          return;
-        case 'arrow':
-          for (const p of d.params) collectLocalSyms(p, seenMu);
-          collectLocalSyms(d.ret, seenMu);
-          return;
-        case 'meth':
-          collectLocalSyms(d.selfTy, seenMu);
-          collectLocalSyms(d.fnTy, seenMu);
-          return;
-        case 'forall_skolem':
-        case 'forall_db':
-        case 'forall_key_skolem':
-        case 'forall_key_db':
-        case 'forall_row_skolem':
-        case 'forall_row_db':
-        case 'mu_db':
-          collectLocalSyms(d.body, seenMu);
-          return;
-        case 'imu_obj':
-          if (seenMu.has(d.paramId)) return;
-          seenMu.add(d.paramId);
-          for (const f of d.fields) collectLocalSyms(f.ty, seenMu);
-          return;
-        case 'tuple':
-          for (const e of d.elems) collectLocalSyms(e, seenMu);
-          return;
-        case 'record':
-          for (const f of d.fields) collectLocalSyms(f.ty, seenMu);
-          return;
-        case 'open_rec':
-        case 'table':
-        case 'row': {
-          const s = normalizeISchema(d.schema);
-          for (const e of s.entries) collectLocalSyms(e.ty, seenMu);
-          if (s.tail.tag === 'slush') collectLocalSyms(s.tail.ty, seenMu);
-          return;
-        }
-        case 'ref':
-        case 'raw_array':
-          collectLocalSyms(d.ty, seenMu);
-          return;
-        case 'data':
-          for (const a of d.args) collectLocalSyms(a.ty, seenMu);
-          return;
-        case 'union':
-          collectLocalSyms(d.left, seenMu);
-          collectLocalSyms(d.right, seenMu);
-          return;
-        default:
-          return;
-      }
-    };
-    collectLocalSyms(out);
-    if (disallowed.size > 0) {
-      out = stripEscapingLocalValIndices(out, Infinity, disallowed, 'cov');
-    }
+  if (outerCtx !== undefined) {
+    out = exitToOuterCtxITy(out, outerCtx);
   }
   return out;
 }

@@ -64,6 +64,7 @@ import {
   computeRefineVariances,
   deref,
   derefKey,
+  exitToOuterCtxITy,
   hasActiveUVar,
   isPolySafeIExpr,
   ityArrow,
@@ -2392,6 +2393,13 @@ export function inferBlock(st: InferContext,
     }
     for (let w = postWrappers.length - 1; w >= 0; w--) {
       finalRes = postWrappers[w](finalRes);
+    }
+    if (!isTopLevel || curCtx !== ctx) {
+      const resLoc = 'loc' in finalRes.iexpr ? finalRes.iexpr.loc : undefined;
+      finalRes = {
+        iexpr: finalRes.iexpr,
+        ty: exitToOuterCtxITy(finalRes.ty, ctx, resLoc),
+      };
     }
     return finalRes;
   } finally {

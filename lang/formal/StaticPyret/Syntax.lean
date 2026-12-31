@@ -157,8 +157,8 @@ inductive Expr where
   | sub               : Expr → Ty → Expr
   | tryCatch          : Expr → Expr → Expr
   | raise             : Expr → Expr
-  | refineCast        : Ty → PString → Expr → Expr → Expr
-  | refineCheck       : Ty → PString → Expr → Expr → Expr
+  | unverifiedCast    : Ty → PString → Expr → Expr → Expr
+  | verifiedCast      : Ty → PString → Expr → Expr → Expr
   deriving Repr, BEq, Inhabited
 
 def predicateFailureMsg (lbl : PString) : PString :=
@@ -225,6 +225,12 @@ def isMethVal (v : Expr) : Bool :=
   | .methVal _ _ => true
   | _ => false
 
+def isMethFnLam : Expr → Bool
+  | .lam _ _ => true
+  | .sub e _ | .instFields e _ | .tyApp e _ | .keyApp e _ | .rowApp e _ | .fold _ e | .unfold e => isMethFnLam e
+  | .tyLam e | .keyLam _ e | .rowLam _ e => isMethFnLam e
+  | _ => false
+
 def filterTypedRecordVals : List (PString × Expr) → List Expr
   | [] => []
   | (_, e) :: rest =>
@@ -251,7 +257,7 @@ def isPolySafe : Expr → Bool
   | .rowLam _ e          => isPolySafe e
   | .fold _ e            => isPolySafe e
   | .sub e _             => isPolySafe e
-  | .adtCtor _ _ _ _ []  => true
+  | .adtCtor _ _ _ (some _) [] => true
   | _                    => false
 end
 
