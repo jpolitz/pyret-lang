@@ -7424,13 +7424,16 @@ private theorem checkModuleListWith_defTys_eq :
 theorem runVcGenAndElide_verifiedUpgradeDAG
     {depUnits : List ModuleUnit} {leafUnit : ModuleUnit}
     {verifiedHashes : List String}
-    (hchk : checkDAG depUnits leafUnit = .ok ())
-    (hProofs : ∀ vc ∈ (runVcGenAndElide depUnits leafUnit verifiedHashes).vcs,
+    (hchk : checkDAG depUnits leafUnit = .ok ()) :
+    let vcsAndProgramWithElisions := runVcGenAndElide depUnits leafUnit verifiedHashes
+    (hProofs : ∀ vc ∈ vcsAndProgramWithElisions.vcs,
       vc.isPredicateStoreFree = true →
       verifiedHashes.contains vc.vcHash = true →
-      vc.Denote) :
+      vc.Denote) →
     VerifiedUpgradeDAG depUnits leafUnit
-      depUnits (runVcGenAndElide depUnits leafUnit verifiedHashes).elidedUnit := by
+      depUnits vcsAndProgramWithElisions.elidedUnit := by
+  dsimp only
+  intro hProofs
   let Δ_all := dagAllAdts depUnits leafUnit
   let R_all := dagAllRefines depUnits leafUnit
   let D_vc := (collectDagEnv depUnits leafUnit).2.2
@@ -7995,14 +7998,14 @@ theorem runVcGenAndElide_verifiedUpgradeDAG
 theorem runVcGenAndElide_sound
     {depUnits : List ModuleUnit} {leafUnit : ModuleUnit}
     {verifiedHashes : List String}
-    (hchk : checkDAG depUnits leafUnit = .ok ())
-    (hProofs : ∀ vc ∈ (runVcGenAndElide depUnits leafUnit verifiedHashes).vcs,
+    (hchk : checkDAG depUnits leafUnit = .ok ()) :
+    let vcsAndProgramWithElisions := runVcGenAndElide depUnits leafUnit verifiedHashes
+    (hProofs : ∀ vc ∈ vcsAndProgramWithElisions.vcs,
       vc.isPredicateStoreFree = true →
       verifiedHashes.contains vc.vcHash = true →
-      vc.Denote) :
-    let out := runVcGenAndElide depUnits leafUnit verifiedHashes
-    checkUpgradedDAG depUnits out.elidedUnit = .ok () ∧
-    DagEvalEquiv depUnits leafUnit depUnits out.elidedUnit :=
-  evalDynDAG_verifiedUpgrade_equiv hchk (runVcGenAndElide_verifiedUpgradeDAG hchk hProofs)
+      vc.Denote) →
+    checkUpgradedDAG depUnits vcsAndProgramWithElisions.elidedUnit = .ok () ∧
+    DagEvalEquiv depUnits leafUnit depUnits vcsAndProgramWithElisions.elidedUnit :=
+  fun hProofs => evalDynDAG_verifiedUpgrade_equiv hchk (runVcGenAndElide_verifiedUpgradeDAG hchk hProofs)
 
 end StaticPyretVerify
