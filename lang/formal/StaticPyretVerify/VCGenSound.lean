@@ -8002,51 +8002,7 @@ theorem runVcGenAndElide_sound
       vc.Denote) :
     let out := runVcGenAndElide depUnits leafUnit verifiedHashes
     checkUpgradedDAG depUnits out.elidedUnit = .ok () ∧
-    (∀ fuel : Nat, evalDynDAG fuel depUnits leafUnit ≠ .stuck) ∧
-    (∀ fuel : Nat, evalDynDAG fuel depUnits out.elidedUnit ≠ .stuck) ∧
-    (∀ (fuel : Nat) (err : DynErr),
-      evalDynDAG fuel depUnits leafUnit = .dynErr err →
-      evalDynDAG fuel depUnits out.elidedUnit = .dynErr err) ∧
-    (∀ (fuel : Nat) (σ1 : DynStore) (v1 : DynExpr),
-      evalDynDAG fuel depUnits leafUnit = .val σ1 v1 →
-      ∃ (σ2 : DynStore) (v2 : DynExpr),
-        evalDynDAG fuel depUnits out.elidedUnit = .val σ2 v2 ∧
-        isDynVal v1 = true ∧
-        isDynVal v2 = true ∧
-        (∀ isRepr : Bool,
-          fmtVal (dagAllAdts depUnits leafUnit) σ1 isRepr v1 =
-            fmtVal (dagAllAdts depUnits leafUnit) σ2 isRepr v2) ∧
-        ∀ k : Nat,
-          ∃ w : World k,
-            StoreSat k w σ1 σ2 ∧
-            ValShapeSim (wBase w).allocBij (wBase w).locBij v1 v2 ∧
-            match leafUnit.main with
-            | none => v1 = .lit .nothing ∧ v2 = .lit .nothing
-            | some (_, mainTy) =>
-              interpSlice (dagAllAdts depUnits leafUnit) (dagAllRefines depUnits leafUnit)
-                k [] [] [] [] [] mainTy w v1 v2) ∧
-    (∀ (fuel2 : Nat) (err : DynErr),
-      evalDynDAG fuel2 depUnits out.elidedUnit = .dynErr err →
-      ∃ fuel1 : Nat, fuel2 ≤ fuel1 ∧ evalDynDAG fuel1 depUnits leafUnit = .dynErr err) ∧
-    (∀ (fuel2 : Nat) (σ2 : DynStore) (v2 : DynExpr),
-      evalDynDAG fuel2 depUnits out.elidedUnit = .val σ2 v2 →
-      ∃ (fuel1 : Nat) (σ1 : DynStore) (v1 : DynExpr),
-        fuel2 ≤ fuel1 ∧
-        evalDynDAG fuel1 depUnits leafUnit = .val σ1 v1 ∧
-        isDynVal v1 = true ∧
-        isDynVal v2 = true ∧
-        (∀ isRepr : Bool,
-          fmtVal (dagAllAdts depUnits leafUnit) σ1 isRepr v1 =
-            fmtVal (dagAllAdts depUnits leafUnit) σ2 isRepr v2) ∧
-        ∀ k : Nat,
-          ∃ w : World k,
-            StoreSat k w σ1 σ2 ∧
-            ValShapeSim (wBase w).allocBij (wBase w).locBij v1 v2 ∧
-            match leafUnit.main with
-            | none => v1 = .lit .nothing ∧ v2 = .lit .nothing
-            | some (_, mainTy) =>
-              interpSlice (dagAllAdts depUnits leafUnit) (dagAllRefines depUnits leafUnit)
-                k [] [] [] [] [] mainTy w v1 v2) :=
+    DagEvalEquiv depUnits leafUnit depUnits out.elidedUnit :=
   evalDynDAG_verifiedUpgrade_equiv hchk (runVcGenAndElide_verifiedUpgradeDAG hchk hProofs)
 
 end StaticPyretVerify

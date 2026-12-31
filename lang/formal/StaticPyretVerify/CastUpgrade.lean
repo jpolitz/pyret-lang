@@ -2573,54 +2573,61 @@ private theorem evalDynDAG_sim
     cases leaf.main <;> intro _ _ _ <;> rfl
   simpa only [hEv2, hEv1, hmp] using hsim
 
+abbrev DagValuesRelated
+    (mods : List ModuleUnit) (leaf : ModuleUnit)
+    (σ1 : DynStore) (v1 : DynExpr) (σ2 : DynStore) (v2 : DynExpr) : Prop :=
+  isDynVal v1 = true ∧
+  isDynVal v2 = true ∧
+  (∀ isRepr : Bool,
+    fmtVal (dagAllAdts mods leaf) σ1 isRepr v1 =
+      fmtVal (dagAllAdts mods leaf) σ2 isRepr v2) ∧
+  ∀ k : Nat,
+    ∃ w : World k,
+      StoreSat k w σ1 σ2 ∧
+      ValShapeSim (wBase w).allocBij (wBase w).locBij v1 v2 ∧
+      match leaf.main with
+      | none => v1 = .lit .nothing ∧ v2 = .lit .nothing
+      | some (_, mainTy) =>
+        interpSlice (dagAllAdts mods leaf) (dagAllRefines mods leaf) k [] [] [] [] [] mainTy w v1 v2
+
+theorem DagValuesRelated.lit_eq
+    {mods : List ModuleUnit} {leaf : ModuleUnit}
+    {σ1 σ2 : DynStore} {l : Lit} {v2 : DynExpr}
+    (h : DagValuesRelated mods leaf σ1 (.lit l) σ2 v2) :
+    v2 = .lit l := by
+  obtain ⟨_, _, hshape, _⟩ := h.2.2.2 0
+  cases hshape
+  rfl
+
+abbrev DagEvalEquiv
+    (mods : List ModuleUnit) (leaf : ModuleUnit)
+    (mods' : List ModuleUnit) (leaf' : ModuleUnit) : Prop :=
+  (∀ fuel : Nat, evalDynDAG fuel mods leaf ≠ .stuck) ∧
+  (∀ fuel : Nat, evalDynDAG fuel mods' leaf' ≠ .stuck) ∧
+  (∀ (fuel : Nat) (err : DynErr),
+    evalDynDAG fuel mods leaf = .dynErr err →
+    evalDynDAG fuel mods' leaf' = .dynErr err) ∧
+  (∀ (fuel : Nat) (σ1 : DynStore) (v1 : DynExpr),
+    evalDynDAG fuel mods leaf = .val σ1 v1 →
+    ∃ (σ2 : DynStore) (v2 : DynExpr),
+      evalDynDAG fuel mods' leaf' = .val σ2 v2 ∧
+      DagValuesRelated mods leaf σ1 v1 σ2 v2) ∧
+  (∀ (fuel2 : Nat) (err : DynErr),
+    evalDynDAG fuel2 mods' leaf' = .dynErr err →
+    ∃ fuel1 : Nat, fuel2 ≤ fuel1 ∧ evalDynDAG fuel1 mods leaf = .dynErr err) ∧
+  (∀ (fuel2 : Nat) (σ2 : DynStore) (v2 : DynExpr),
+    evalDynDAG fuel2 mods' leaf' = .val σ2 v2 →
+    ∃ (fuel1 : Nat) (σ1 : DynStore) (v1 : DynExpr),
+      fuel2 ≤ fuel1 ∧
+      evalDynDAG fuel1 mods leaf = .val σ1 v1 ∧
+      DagValuesRelated mods leaf σ1 v1 σ2 v2)
+
 theorem evalDynDAG_verifiedUpgrade_equiv
     {mods mods' : List ModuleUnit} {leaf leaf' : ModuleUnit}
     (hchk : checkDAG mods leaf = .ok ())
     (hupg : VerifiedUpgradeDAG mods leaf mods' leaf') :
     checkUpgradedDAG mods' leaf' = .ok () ∧
-    (∀ fuel : Nat, evalDynDAG fuel mods leaf ≠ .stuck) ∧
-    (∀ fuel : Nat, evalDynDAG fuel mods' leaf' ≠ .stuck) ∧
-    (∀ (fuel : Nat) (err : DynErr),
-      evalDynDAG fuel mods leaf = .dynErr err →
-      evalDynDAG fuel mods' leaf' = .dynErr err) ∧
-    (∀ (fuel : Nat) (σ1 : DynStore) (v1 : DynExpr),
-      evalDynDAG fuel mods leaf = .val σ1 v1 →
-      ∃ (σ2 : DynStore) (v2 : DynExpr),
-        evalDynDAG fuel mods' leaf' = .val σ2 v2 ∧
-        isDynVal v1 = true ∧
-        isDynVal v2 = true ∧
-        (∀ isRepr : Bool,
-          fmtVal (dagAllAdts mods leaf) σ1 isRepr v1 =
-            fmtVal (dagAllAdts mods leaf) σ2 isRepr v2) ∧
-        ∀ k : Nat,
-          ∃ w : World k,
-            StoreSat k w σ1 σ2 ∧
-            ValShapeSim (wBase w).allocBij (wBase w).locBij v1 v2 ∧
-            match leaf.main with
-            | none => v1 = .lit .nothing ∧ v2 = .lit .nothing
-            | some (_, mainTy) =>
-              interpSlice (dagAllAdts mods leaf) (dagAllRefines mods leaf) k [] [] [] [] [] mainTy w v1 v2) ∧
-    (∀ (fuel2 : Nat) (err : DynErr),
-      evalDynDAG fuel2 mods' leaf' = .dynErr err →
-      ∃ fuel1 : Nat, fuel2 ≤ fuel1 ∧ evalDynDAG fuel1 mods leaf = .dynErr err) ∧
-    (∀ (fuel2 : Nat) (σ2 : DynStore) (v2 : DynExpr),
-      evalDynDAG fuel2 mods' leaf' = .val σ2 v2 →
-      ∃ (fuel1 : Nat) (σ1 : DynStore) (v1 : DynExpr),
-        fuel2 ≤ fuel1 ∧
-        evalDynDAG fuel1 mods leaf = .val σ1 v1 ∧
-        isDynVal v1 = true ∧
-        isDynVal v2 = true ∧
-        (∀ isRepr : Bool,
-          fmtVal (dagAllAdts mods leaf) σ1 isRepr v1 =
-            fmtVal (dagAllAdts mods leaf) σ2 isRepr v2) ∧
-        ∀ k : Nat,
-          ∃ w : World k,
-            StoreSat k w σ1 σ2 ∧
-            ValShapeSim (wBase w).allocBij (wBase w).locBij v1 v2 ∧
-            match leaf.main with
-            | none => v1 = .lit .nothing ∧ v2 = .lit .nothing
-            | some (_, mainTy) =>
-              interpSlice (dagAllAdts mods leaf) (dagAllRefines mods leaf) k [] [] [] [] [] mainTy w v1 v2) := by
+    DagEvalEquiv mods leaf mods' leaf' := by
   have hvalFwd : ∀ (fuel : Nat) (σ1 : DynStore) (v1 : DynExpr),
       evalDynDAG fuel mods leaf = .val σ1 v1 →
       ∃ (σ2 : DynStore) (v2 : DynExpr),
@@ -3067,44 +3074,44 @@ private theorem VerifiedUpgradeProgram.toDAG {p1 p2 : Program}
     rw [h.mainTy_eq]
     exact .some h.main_upg
 
+abbrev ProgramValuesRelated
+    (p1 : Program) (σ1 : DynStore) (v1 : DynExpr) (σ2 : DynStore) (v2 : DynExpr) : Prop :=
+  isDynVal v1 = true ∧
+  isDynVal v2 = true ∧
+  (∀ isRepr : Bool, fmtVal p1.adts σ1 isRepr v1 = fmtVal p1.adts σ2 isRepr v2) ∧
+  ∀ k : Nat,
+    ∃ w : World k,
+      StoreSat k w σ1 σ2 ∧
+      ValShapeSim (wBase w).allocBij (wBase w).locBij v1 v2 ∧
+      interpSlice p1.adts p1.refines k [] [] [] [] [] p1.mainTy w v1 v2
+
+abbrev ProgramEvalEquiv (p1 p2 : Program) : Prop :=
+  (∀ fuel : Nat, evalDynProgram fuel p1 ≠ .stuck) ∧
+  (∀ fuel : Nat, evalDynProgram fuel p2 ≠ .stuck) ∧
+  (∀ (fuel : Nat) (err : DynErr),
+    evalDynProgram fuel p1 = .dynErr err →
+    evalDynProgram fuel p2 = .dynErr err) ∧
+  (∀ (fuel : Nat) (σ1 : DynStore) (v1 : DynExpr),
+    evalDynProgram fuel p1 = .val σ1 v1 →
+    ∃ (σ2 : DynStore) (v2 : DynExpr),
+      evalDynProgram fuel p2 = .val σ2 v2 ∧
+      ProgramValuesRelated p1 σ1 v1 σ2 v2) ∧
+  (∀ (fuel2 : Nat) (err : DynErr),
+    evalDynProgram fuel2 p2 = .dynErr err →
+    ∃ fuel1 : Nat, fuel2 ≤ fuel1 ∧ evalDynProgram fuel1 p1 = .dynErr err) ∧
+  (∀ (fuel2 : Nat) (σ2 : DynStore) (v2 : DynExpr),
+    evalDynProgram fuel2 p2 = .val σ2 v2 →
+    ∃ (fuel1 : Nat) (σ1 : DynStore) (v1 : DynExpr),
+      fuel2 ≤ fuel1 ∧
+      evalDynProgram fuel1 p1 = .val σ1 v1 ∧
+      ProgramValuesRelated p1 σ1 v1 σ2 v2)
+
 theorem evalDynProgram_verifiedUpgrade_equiv
     {p1 p2 : Program}
     (hchk : checkProgram p1 = .ok ())
     (hupg : VerifiedUpgradeProgram p1 p2) :
     checkUpgradedProgram p2 = .ok () ∧
-    (∀ fuel : Nat, evalDynProgram fuel p1 ≠ .stuck) ∧
-    (∀ fuel : Nat, evalDynProgram fuel p2 ≠ .stuck) ∧
-    (∀ (fuel : Nat) (err : DynErr),
-      evalDynProgram fuel p1 = .dynErr err →
-      evalDynProgram fuel p2 = .dynErr err) ∧
-    (∀ (fuel : Nat) (σ1 : DynStore) (v1 : DynExpr),
-      evalDynProgram fuel p1 = .val σ1 v1 →
-      ∃ (σ2 : DynStore) (v2 : DynExpr),
-        evalDynProgram fuel p2 = .val σ2 v2 ∧
-        isDynVal v1 = true ∧
-        isDynVal v2 = true ∧
-        (∀ isRepr : Bool, fmtVal p1.adts σ1 isRepr v1 = fmtVal p1.adts σ2 isRepr v2) ∧
-        ∀ k : Nat,
-          ∃ w : World k,
-            StoreSat k w σ1 σ2 ∧
-            ValShapeSim (wBase w).allocBij (wBase w).locBij v1 v2 ∧
-            interpSlice p1.adts p1.refines k [] [] [] [] [] p1.mainTy w v1 v2) ∧
-    (∀ (fuel2 : Nat) (err : DynErr),
-      evalDynProgram fuel2 p2 = .dynErr err →
-      ∃ fuel1 : Nat, fuel2 ≤ fuel1 ∧ evalDynProgram fuel1 p1 = .dynErr err) ∧
-    (∀ (fuel2 : Nat) (σ2 : DynStore) (v2 : DynExpr),
-      evalDynProgram fuel2 p2 = .val σ2 v2 →
-      ∃ (fuel1 : Nat) (σ1 : DynStore) (v1 : DynExpr),
-        fuel2 ≤ fuel1 ∧
-        evalDynProgram fuel1 p1 = .val σ1 v1 ∧
-        isDynVal v1 = true ∧
-        isDynVal v2 = true ∧
-        (∀ isRepr : Bool, fmtVal p1.adts σ1 isRepr v1 = fmtVal p1.adts σ2 isRepr v2) ∧
-        ∀ k : Nat,
-          ∃ w : World k,
-            StoreSat k w σ1 σ2 ∧
-            ValShapeSim (wBase w).allocBij (wBase w).locBij v1 v2 ∧
-            interpSlice p1.adts p1.refines k [] [] [] [] [] p1.mainTy w v1 v2) := by
+    ProgramEvalEquiv p1 p2 := by
   have hdChk : checkDAG [] (progToModule p1) = .ok () :=
     (checkProgramWith_iff_checkDAGWith false p1).mp hchk
   have hdEq := evalDynDAG_verifiedUpgrade_equiv hdChk hupg.toDAG
