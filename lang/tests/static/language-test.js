@@ -1,6 +1,6 @@
 const { SP, runTopic, runMain } = require('./harness');
 
-const TOPICS = ['core', 'records-objects', 'data', 'polymorphism', 'tables', 'mutation', 'checks-errors', 'libraries', 'refinements', 'scope'];
+const TOPICS = ['core', 'records-objects', 'data', 'polymorphism', 'tables', 'mutation', 'checks-errors', 'libraries', 'refinements', 'scope', 'receivers'];
 
 runMain(async () => {
   const only = process.argv.slice(2);

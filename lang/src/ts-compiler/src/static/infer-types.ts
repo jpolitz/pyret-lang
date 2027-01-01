@@ -2616,7 +2616,8 @@ export type IExpr =
       readonly expr: IExpr;
       readonly objTy: ITy;
       readonly field: string;
-      readonly explicitTyArgs: readonly ITy[];
+      readonly explicitTyArgs: readonly ITy[] | undefined;
+      readonly ambiguity?: string;
       readonly callArgs?: readonly { readonly ir: IExpr; readonly ty: ITy; readonly loc: Loc }[];
       readonly resTy: ITy;
       readonly level: number;

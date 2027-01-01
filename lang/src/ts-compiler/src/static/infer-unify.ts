@@ -13,6 +13,7 @@ import {
 import { suggestClosestIdentifier } from './infer-prepass';
 import {
   inferAdtMethodProjection,
+  inferTableMethodAccess,
   instantiateFieldForallIfNeeded,
   lookupISchemaEntry,
   schemaJoinAllCols,
@@ -3267,6 +3268,10 @@ export function unwrapMuExpr(
   return { ir: objIr, ty: d };
 }
 
+function emptyDeferredScope(): ScopeEnv {
+  return { values: new Map(), types: new Map(), typeParams: new Map(), modules: new Map() };
+}
+
 export function resolveOneDeferredPolyDot(st: InferContext, 
   dpd: Extract<IExpr, { tag: 'ideferred_poly_dot' }>,
   requireResolved: boolean
@@ -3275,6 +3280,7 @@ export function resolveOneDeferredPolyDot(st: InferContext,
   const rawObjTy = deref(dpd.objTy);
   if (rawObjTy.tag === 'uvar' && rawObjTy.generalizedParamId === undefined) {
     if (requireResolved) {
+      if (dpd.ambiguity !== undefined) throw new StaticTypeError(dpd.ambiguity, dpd.loc);
       throw new StaticTypeError(`Field '${dpd.field}' is not polymorphic`, dpd.loc);
     }
     return false;
@@ -3345,6 +3351,7 @@ export function resolveOneDeferredPolyDot(st: InferContext,
     const meta = st.adts[dObj.adtId];
     const mInfo = meta.methods.get(dpd.field);
     if (!mInfo) {
+      if (dpd.ambiguity !== undefined) throw new StaticTypeError(dpd.ambiguity, dpd.loc);
       throw new StaticTypeError(`Data type '${meta.name}' has no method '${dpd.field}'`, dpd.loc);
     }
     const emptyScopeEnv: ScopeEnv = {
@@ -3367,7 +3374,18 @@ export function resolveOneDeferredPolyDot(st: InferContext,
     );
     projIr = adtProj.iexpr;
     curTy = adtProj.ty;
+  } else if (dObj.tag === 'table' && dpd.ambiguity !== undefined && dpd.callArgs !== undefined && dpd.callArgs.length === 0) {
+    const tblRes = inferTableMethodAccess(st, dpd.loc, objIr, dObj, dpd.field, [], [], emptyDeferredScope(), dpd.level);
+    const dRes = deref(dpd.resTy);
+    if (dRes.tag === 'uvar' && dRes.generalizedParamId === undefined && dRes.upperBounds.length === 0) {
+      unify(st, dRes, tblRes.ty, dpd.loc);
+    } else {
+      constrainSub(st, tblRes.ty, dpd.resTy, dpd.loc);
+    }
+    dpd.resolvedIr = { tag: 'iascribe', expr: tblRes.iexpr, targetTy: dpd.resTy, loc: dpd.loc };
+    return true;
   } else {
+    if (dpd.ambiguity !== undefined) throw new StaticTypeError(dpd.ambiguity, dpd.loc);
     throw new StaticTypeError(`Cannot access polymorphic member '${dpd.field}' on non-object value`, dpd.loc);
   }
 

@@ -51,6 +51,7 @@ import {
   unwrapParens,
 } from './infer-prepass';
 import { isCurriedApp } from './infer-normalize';
+import { ambiguousReceiverMessage, ReceiverCandidate, receiverCandidateName, receiverCandidates } from './infer-receiver';
 import {
   buildBalancedClosedTableHConcat,
   buildOrderSortComparatorLam,
@@ -290,6 +291,7 @@ export function inferDotAccess(st: InferContext,
   if (dObj.tag === 'uvar' && dObj.generalizedParamId === undefined) {
     let dictAdtId = -1;
     let colorAdtId = -1;
+    let ambiguousRecv: ReceiverCandidate[] | undefined;
     if (field === 'keys-list' || field === 'keys-list-now' || field === 'get-value-now' || field === 'items') {
       for (let ai = 0; ai < st.adts.length; ai++) {
         if (st.adts[ai].name === 'AnyStringDict' && st.adts[ai].methods.has(field)) {
@@ -297,43 +299,20 @@ export function inferDotAccess(st: InferContext,
           break;
         }
       }
-    } else if (
-      callArgs !== undefined &&
-      !field.startsWith('_') &&
-      field !== 'length' &&
-      field !== 'get' &&
-      field !== 'set' &&
-      field !== 'remove' &&
-      field !== 'member' &&
-      field !== 'size' &&
-      field !== 'add' &&
-      field !== 'fold' &&
-      field !== 'filter' &&
-      field !== 'find' &&
-      field !== 'pick' &&
-      field !== 'push' &&
-      field !== 'last' &&
-      field !== 'all' &&
-      field !== 'any' &&
-      field !== 'display' &&
-      field !== 'react' &&
-      field !== 'draw'
-    ) {
-      const matchedMethodAdts = new Set<number>();
-      for (const tEntry of scope.types.values()) {
-        if (tEntry.kind === 'adt') {
-          const m = st.adts[tEntry.adtId];
-          if (m && (m.methods.has(field) || (m.name === 'Array' && field === 'sort-nums'))) {
-            matchedMethodAdts.add(tEntry.adtId);
-          }
-        }
-      }
-      if (matchedMethodAdts.size === 1) {
-        const aid = [...matchedMethodAdts][0];
+    } else if (callArgs !== undefined && !field.startsWith('_')) {
+      const cands = receiverCandidates(st, scope, field, callArgs);
+      if (cands.length === 1) {
+        const c = cands[0];
         const uLvl = dObj.level;
-        const pArgs = st.adts[aid].paramIds.map(() => freshUVar(st, uLvl));
-        unify(st, dObj, makeAdtITy(st, aid, pArgs), loc);
+        if (c.tag === 'table') {
+          unify(st, dObj, ityTable({ entries: [], tail: freshRUVar(st, uLvl), ordered: false }), loc);
+        } else {
+          const pArgs = st.adts[c.adtId].paramIds.map(() => freshUVar(st, uLvl));
+          unify(st, dObj, makeAdtITy(st, c.adtId, pArgs), loc);
+        }
         dObj = deref(dObj);
+      } else if (cands.length > 1) {
+        ambiguousRecv = cands;
       }
     }
     if (dObj.tag === 'uvar' && dObj.generalizedParamId === undefined) {
@@ -422,7 +401,19 @@ export function inferDotAccess(st: InferContext,
             st.deferredDotNodes.push(ddNode);
             return { iexpr: ddNode, ty: existing.ty };
           }
-          if (explicitTyArgs && explicitTyArgs.length > 0) {
+          let ambiguity: string | undefined;
+          if (ambiguousRecv !== undefined) {
+            const recvName = A.isSId(unwrappedObj) ? unwrappedObj.id.toname() : undefined;
+            ambiguity = ambiguousReceiverMessage(
+              recvName,
+              field,
+              ambiguousRecv.map((c) => receiverCandidateName(st, c))
+            );
+            if (callArgs !== undefined && callArgs.length > 0 && ambiguousRecv.some((c) => c.tag === 'table')) {
+              throw new StaticTypeError(ambiguity, loc);
+            }
+          }
+          if ((explicitTyArgs && explicitTyArgs.length > 0) || ambiguity !== undefined) {
             const inferredCallArgs = callArgs
               ? callArgs.map((ca) => {
                   const r = inferExpr(st, ca, ctx, scope, level);
@@ -438,7 +429,8 @@ export function inferDotAccess(st: InferContext,
               expr: objIr,
               objTy: dObj,
               field,
-              explicitTyArgs,
+              explicitTyArgs: explicitTyArgs && explicitTyArgs.length > 0 ? explicitTyArgs : undefined,
+              ambiguity,
               callArgs: inferredCallArgs,
               resTy,
               level,
