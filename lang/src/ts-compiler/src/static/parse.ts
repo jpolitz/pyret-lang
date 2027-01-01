@@ -42,6 +42,9 @@ export class ARecordRow extends A.ARecord {
   ) {
     super(l, fields);
   }
+  visit(visitor: any): any {
+    return typeof visitor.aRecordRow === 'function' ? visitor.aRecordRow(this) : super.visit(visitor);
+  }
 }
 
 export class SSection extends A.ExprBase {
