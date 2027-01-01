@@ -462,6 +462,16 @@ const accepts = [
     ].join('\n'),
     { value: true },
   ],
+  ['normalize-curry-op-forms', 'block:\n  f1 = _ + 1\n  f2 = 10 - _\n  f3 = _ * _\n  if {f1(1); f2(3); f3(4, 5)} == {2; 7; 20}: true else: raise("mismatch") end\nend', { value: true }],
+  ['normalize-curry-app-forms', 'block:\n  fun g(a :: Number, b :: Number) -> Number: (a * 10) + b end\n  h1 = g(_, 2)\n  h2 = g(3, _)\n  h3 = _(1, 2)\n  if {h1(1); h2(4); h3(g)} == {12; 34; 12}: true else: raise("mismatch") end\nend', { value: true }],
+  ['normalize-curry-dot-and-method-forms', 'block:\n  o = { x: 5, method m(self, n :: Number) -> Number: self.x + n end }\n  gx = _.x\n  gm = _.m(1)\n  gm2 = o.m(_)\n  gm3 = _.m(_)\n  if {gx(o); gm(o); gm2(2); gm3(o, 3)} == {5; 6; 7; 8}: true else: raise("mismatch") end\nend', { value: true }],
+  ['normalize-curry-tuple-extend-update-forms', 'block:\n  fun ap(f :: ({String; Number} -> Number)) -> Number: f({"a"; 4}) end\n  e = _.{ y: 2 }\n  r = { ref c: 1 }\n  gb = _!c\n  u = _!{ c: 9 }\n  u(r)\n  if {ap(_.{1}); e({ x: 1, y: 0 }).y; gb(r)} == {4; 2; 9}: true else: raise("mismatch") end\nend', { value: true }],
+  ['normalize-curry-nested-and-parens', 'block:\n  fun g(a :: Number, f :: (Number -> Number)) -> Number: f(a) end\n  k = g(_, _ + 1)\n  p1 = (_) + 1\n  p2 = ((_ + 1))\n  if {k(5); p1(1); p2(2); [list: 1, 2].map(_ + 1).first} == {6; 2; 3; 2}: true else: raise("mismatch") end\nend', { value: true }],
+  ['normalize-triangle-pipe-and-curry', 'block:\n  fun dbl(n :: Number) -> Number: n * 2 end\n  a = 3 ^ dbl\n  b = [list: 1, 2].map(_ ^ dbl)\n  c = (10 ^ _)(dbl)\n  if {a; b.first; c} == {6; 2; 20}: true else: raise("mismatch") end\nend', { value: true }],
+  ['normalize-parenthesized-mixed-binops', 'if {(1 + 2) * 3; 1 + (2 * 3); (10 - 4) - 3; 10 - (4 - 3)} == {9; 7; 3; 9}: true else: raise("mismatch") end', { value: true }],
+  ['normalize-for-loops', 'block:\n  xs = [list: 1, 2, 3]\n  m = for map(x :: Number from xs) -> Number: x * x end\n  s = for fold(acc from 0, {a; b} from [list: {1; 2}, {3; 4}]): acc + (a * b) end\n  var n = 0\n  for each(shadow xs from [list: 5]): n := n + xs end\n  if {m.first; s; n} == {1; 14; 5}: true else: raise("mismatch") end\nend', { value: true }],
+  ['normalize-user-block', 'block:\n  v = block:\n    q = 2\n    q + 1\n  end\n  if v == 3: true else: raise("mismatch") end\nend', { value: true }],
+  ['normalize-direct-internal-prim-call', 'include builtin-prims\nf = lam(r): has-field(r, "x") end\nf({ x: 1 })'],
 ];
 
 const rejects = [
@@ -523,6 +533,10 @@ const rejects = [
   ['provide-prim-try-catch', 'provide { f: prim-try-catch } end\ninclude builtin-prims\n1', /Internal primitive 'prim-try-catch'/],
   ['provide-bare-prim-try-catch', 'provide:\n  prim-try-catch\nend\ninclude builtin-prims\n1', /Internal primitive 'prim-try-catch'/],
   ['provide-builtin-prims-mod', 'provide:\n  module P\nend\nimport builtin-prims as P\n1', /Internal module 'builtin-prims' cannot be re-provided/],
+  ['normalize-mixed-binop-in-curried-body', '_ + 2 * 3'],
+  ['normalize-mixed-binop-inside-for', 'for map(x from [list: 1]): x + 2 * 3 end'],
+  ['normalize-curry-internal-prim-inside-for', 'include builtin-prims\nfor map(r from [list: { x: 1 }]): has-field(_, "x") end', /Internal primitive 'has-field' cannot be curried/],
+  ['normalize-curry-internal-prim-paren-underscore', 'include builtin-prims\ng = has-field((_), "x")\ng', /Internal primitive 'has-field' cannot be curried/],
 ];
 
 function forgedPhase1() {

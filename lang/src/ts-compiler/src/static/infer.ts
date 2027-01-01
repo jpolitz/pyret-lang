@@ -178,7 +178,7 @@ function inferProgramWithSessionAttempt(
     st.contextName = populateDefaultContextScope(st, rootScope, st.program._use?.mod, st.program.l);
   }
   precompileImportDeps(st, st.program.imports, st.program.l);
-  const mainHasChecks = scanAndWarmAstPredeps(st, st.program, st.currentModuleRunChecks, st.program.l);
+  const mainHasChecks = scanAndWarmAstPredeps(st, program, st.currentModuleRunChecks, st.program.l);
   for (let i = 0; i < st.session.modules.length; i++) {
     const cm = st.session.modules[i];
     if (!st.visitedSessionKeys.has(cm.key)) {

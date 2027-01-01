@@ -2,6 +2,7 @@ import * as A from '../ast';
 import { Loc } from '../srcloc';
 import { BuiltinEntry, lookupBuiltin, lookupBuiltinPrim } from './builtins';
 import { StaticCompileError } from './errors';
+import { normalizeStaticSurface } from './infer-normalize';
 import { enforceProgramWellFormed } from './infer-prepass';
 import {
   AdtMeta,
@@ -138,6 +139,7 @@ export class InferContext {
         );
       }
     }
+    this.program = normalizeStaticSurface(program);
     this.contextName = this.opts?.replTurn?.priorScope?.contextName;
     for (let i = 0; i < this.session.modules.length; i++) {
       const cm = this.session.modules[i];

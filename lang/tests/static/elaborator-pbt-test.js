@@ -754,6 +754,12 @@ function collectTracePlan(prog, src, skipChecks, shallowRepeatable = false) {
       return;
     }
     if (A.isSBracket(node)) {
+      if (isUnder(node.obj) || isUnder(node.key)) {
+        const curriedState = { repeatable: true, conditional: true, boundaryDepth: state.boundaryDepth + 1 };
+        walk(node.obj, curriedState);
+        walk(node.key, curriedState);
+        return;
+      }
       recordOrderGroup('bracket', state.repeatable, [node.obj, node.key]);
       recordAdjGroup('bracket', state.repeatable, [node.obj, node.key]);
       walk(node.obj, state);
@@ -781,6 +787,11 @@ function collectTracePlan(prog, src, skipChecks, shallowRepeatable = false) {
       return;
     }
     if (A.isSExtend(node) || A.isSUpdate(node)) {
+      if (isUnder(node.supe)) {
+        const curriedState = { repeatable: true, conditional: true, boundaryDepth: state.boundaryDepth + 1 };
+        for (const f of node.fields) walk(f, curriedState);
+        return;
+      }
       const seq = [node.supe];
       for (const f of node.fields) {
         if (A.isSDataField(f) || A.isSMutableField(f)) seq.push(f.value);

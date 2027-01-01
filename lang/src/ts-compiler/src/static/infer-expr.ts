@@ -42,8 +42,6 @@ import {
   analyzeSelfUsageInExpr,
   bindNamesInPat,
   bodyReturnLoc,
-  checkNoMixedBinops,
-  curryUnderscoreExpr,
   exprAccessesSelfFieldOutside,
   inferTypeParamKinds,
   isTableExclusiveMethod,
@@ -52,6 +50,7 @@ import {
   suggestClosestIdentifier,
   unwrapParens,
 } from './infer-prepass';
+import { isCurriedApp } from './infer-normalize';
 import {
   buildBalancedClosedTableHConcat,
   buildOrderSortComparatorLam,
@@ -783,7 +782,6 @@ export function inferDotAccess(st: InferContext,
 
 export function isDeferredLamArg(arg: A.Expr): boolean {
   const u = unwrapParens(arg);
-  if (curryUnderscoreExpr(u) !== undefined) return true;
   if (!A.isSLam(u)) return false;
   return u.args.some((b) => A.isSBind(b) && A.isABlank(b.ann));
 }
@@ -1766,9 +1764,7 @@ function maybeCoerceToExpectedRefine(
 
 function isTransparentControlFlowExpr(expr: A.Expr): boolean {
   return (
-    A.isSParen(expr) ||
     A.isSHintExp(expr) ||
-    A.isSUserBlock(expr) ||
     A.isSBlock(expr) ||
     A.isSLetExpr(expr) ||
     A.isSTypeLetExpr(expr) ||
@@ -1778,8 +1774,7 @@ function isTransparentControlFlowExpr(expr: A.Expr): boolean {
     A.isSIfPipe(expr) ||
     A.isSIfPipeElse(expr) ||
     A.isSCases(expr) ||
-    A.isSCasesElse(expr) ||
-    A.isSFor(expr)
+    A.isSCasesElse(expr)
   );
 }
 
@@ -1837,22 +1832,12 @@ function inferExprCore(
         candInternalPrim = vRef.primName;
       }
     }
-    if (
-      candInternalPrim !== undefined &&
-      expr.args.some((a) => {
-        const au = unwrapParens(a);
-        return A.isSId(au) && A.isSUnderscore(au.id);
-      })
-    ) {
+    if (candInternalPrim !== undefined && isCurriedApp(expr)) {
       throw new StaticTypeError(
         `Internal primitive '${candInternalPrim}' cannot be curried or used as a first-class value`,
         expr.l
       );
     }
-  }
-  const curried = curryUnderscoreExpr(expr);
-  if (curried !== undefined) {
-    return inferExpr(st, curried, ctx, scope, level, expectedTy);
   }
   if (A.isSNum(expr)) {
     const n = expr.n;
@@ -5823,28 +5808,6 @@ function inferExprCore(
       ty: callTy,
     };
   }
-  if (A.isSFor(expr)) {
-    const lamArg = new A.SLam(
-      expr.l,
-      '',
-      [],
-      expr.bindings.map((b) => b.bind),
-      expr.ann,
-      '',
-      expr.body,
-      undefined,
-      undefined,
-      expr.blocky
-    );
-    const desugared = new A.SApp(expr.l, expr.iterator, [
-      lamArg,
-      ...expr.bindings.map((b) => b.value),
-    ]);
-    return inferExpr(st, desugared, ctx, scope, level, expectedTy);
-  }
-  if (A.isSUserBlock(expr)) {
-    return inferExpr(st, expr.body, ctx, scope, level, expectedTy);
-  }
   if (A.isSBlock(expr)) {
     return inferBlock(st, expr.l, expr.stmts, ctx, scope, level, false, undefined, expectedTy);
   }
@@ -6377,21 +6340,14 @@ function inferExprCore(
     };
   }
   if (A.isSOp(expr)) {
-    checkNoMixedBinops(expr.l, expr.opL, expr.op, expr.left);
-    checkNoMixedBinops(expr.l, expr.opL, expr.op, expr.right);
     const op = expr.op;
-    if (op === 'op^') {
-      return inferExpr(st, new A.SApp(expr.l, expr.right, [expr.left]), ctx, scope, level, expectedTy);
-    }
     if (op === 'opand' || op === 'opor') {
       const chainNodes: A.SOp[] = [];
       let curLeft: A.Expr = expr;
       while (A.isSOp(curLeft) && curLeft.op === op) {
-        checkNoMixedBinops(curLeft.l, curLeft.opL, op, curLeft.right);
         chainNodes.push(curLeft);
         curLeft = curLeft.left;
       }
-      checkNoMixedBinops(chainNodes[chainNodes.length - 1].l, chainNodes[chainNodes.length - 1].opL, op, curLeft);
       const shortLogical = op === 'opand' ? 'and' : 'or';
       const { iexpr: firstIr, ty: firstTy } = inferExpr(st, curLeft, ctx, scope, level, ityBool);
       withDiagContext(st, `in '${shortLogical}' left operand`, () => constrainSub(st, firstTy, ityBool, curLeft.l));
@@ -6552,11 +6508,9 @@ function inferExprCore(
       const chainNodes: A.SOp[] = [];
       let curLeft: A.Expr = expr;
       while (A.isSOp(curLeft) && curLeft.op === op) {
-        checkNoMixedBinops(curLeft.l, curLeft.opL, op, curLeft.right);
         chainNodes.push(curLeft);
         curLeft = curLeft.left;
       }
-      checkNoMixedBinops(chainNodes[chainNodes.length - 1].l, chainNodes[chainNodes.length - 1].opL, op, curLeft);
       const { iexpr: firstIr, ty: firstTy } = inferExpr(st, curLeft, ctx, scope, level, ityNum);
       withDiagContext(st, `in '${shortArith}' left operand`, () => constrainSub(st, firstTy, ityNum, curLeft.l));
       let accIr = firstIr;

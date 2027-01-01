@@ -107,6 +107,7 @@ import {
   tryLoadModuleFromStore,
   tryLoadModuleHeaderFromStore,
 } from './module-store';
+import { normalizeStaticSurface } from './infer-normalize';
 import { staticSurfaceParse } from './parse';
 import {
   ParsedCsvCell,
@@ -1531,11 +1532,12 @@ export function compileUserModule(st: InferContext,
     }
 
     const cachedAst = st.opts?.parsedAstCache?.get(astCacheKey(uri, source));
-    const modProg = cachedAst ?? staticSurfaceParse(source, uri);
-    checkStaticModeGate(modProg, true, true);
+    const rawModProg = cachedAst ?? staticSurfaceParse(source, uri);
+    checkStaticModeGate(rawModProg, true, true);
     if (!st.opts?.skipWellFormed) {
-      enforceProgramWellFormed(modProg, st.opts?.allowShadow === true);
+      enforceProgramWellFormed(rawModProg, st.opts?.allowShadow === true);
     }
+    const modProg = normalizeStaticSurface(rawModProg);
     const modScope: ScopeEnv = {
       values: new Map(),
       types: new Map(),
@@ -1551,7 +1553,7 @@ export function compileUserModule(st: InferContext,
     const modUseSpec = modProg._use ? modProg._use.mod : undefined;
     st.contextName = populateDefaultContextScope(st, modScope, modUseSpec, modProg.l);
     precompileImportDeps(st, modProg.imports, modProg.l);
-    const hasChecks = scanAndWarmAstPredeps(st, modProg, st.currentModuleRunChecks, modProg.l);
+    const hasChecks = scanAndWarmAstPredeps(st, rawModProg, st.currentModuleRunChecks, modProg.l);
     myStepCollector.enabled = false;
 
     const startSessionCount = st.session.modules.length;
@@ -2526,8 +2528,9 @@ export function compileTroveModule(st: InferContext, modName: string, errLoc: Lo
       }
     }
 
-    const modProg = getParsedTroveProgram(modName);
-    checkStaticModeGate(modProg, true, true);
+    const rawModProg = getParsedTroveProgram(modName);
+    checkStaticModeGate(rawModProg, true, true);
+    const modProg = normalizeStaticSurface(rawModProg);
     const modUseName =
       modProg._use && A.isSConstImport(modProg._use.mod) ? modProg._use.mod.mod : undefined;
     st.contextName = modUseName === 'empty-context' ? 'empty-context' : 'global';
@@ -2545,7 +2548,7 @@ export function compileTroveModule(st: InferContext, modName: string, errLoc: Lo
     };
 
     precompileImportDeps(st, modProg.imports, modProg.l);
-    scanAndWarmAstPredeps(st, modProg, false, modProg.l);
+    scanAndWarmAstPredeps(st, rawModProg, false, modProg.l);
     myStepCollector.enabled = false;
 
     const startSessionCount = st.session.modules.length;
