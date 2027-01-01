@@ -5,6 +5,46 @@ const { SP, runMain } = require('./harness');
 async function runDiagnosticAndNegativeTests() {
   const negCases = [
     [
+      'diag-context-nested-column-field-path',
+      [
+        'use static prelude',
+        'include tables',
+        'fun f(t :: Table<{name :: String, scores :: {grade :: Number}}>): t end',
+        'f(table: name, scores',
+        '  row: "a", {grade: "A"}',
+        'end)',
+      ].join('\n'),
+      /Type mismatch in argument 1 of 'f'; in column 'scores' → field 'grade': expected Number, got String/,
+    ],
+    [
+      'diag-context-nested-record-field-path',
+      'use static prelude\nfun g(x :: {a :: {b :: {c :: Number}}}): x end\ng({a: {b: {c: "s"}}})',
+      /Type mismatch in argument 1 of 'g'; in field 'a' → 'b' → 'c': expected Number, got String/,
+    ],
+    [
+      'diag-context-table-filter-callback-return',
+      [
+        'use static prelude',
+        'include tables',
+        'students = table: name, age',
+        '  row: "A", 17',
+        'end',
+        'fun is-old(r :: Row) -> Number: 1 end',
+        'students.filter(is-old)',
+      ].join('\n'),
+      /Type mismatch in argument 1 of 'Table\.filter'; in function return type: expected Boolean, got Number/,
+    ],
+    [
+      'diag-context-long-path-bounded',
+      'use static prelude\nfun g(x :: {a1 :: {a2 :: {a3 :: {a4 :: {a5 :: {a6 :: {a7 :: {a8 :: {a9 :: {a10 :: Number}}}}}}}}}}): x end\ng({a1: {a2: {a3: {a4: {a5: {a6: {a7: {a8: {a9: {a10: "s"}}}}}}}}}})',
+      /in field 'a1' → 'a2' → 'a3' → … → 'a7' → 'a8' → 'a9' → 'a10': expected Number, got String/,
+    ],
+    [
+      'diag-context-callback-parameter',
+      'use static prelude\nfun ap(h :: (Number -> Number)): h(1) end\nfun s(x :: String) -> Number: 1 end\nap(s)',
+      /Type mismatch in argument 1 of 'ap'; in function parameter 1: expected String, got Number/,
+    ],
+    [
       'incompatible-late-self-after-type-changing-override',
       'use static prelude\no = { y: 1, method m(self): self.y + 1 end }\no.{ y: "bad" }.m()',
       /method|Type mismatch|self/i,

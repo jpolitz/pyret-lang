@@ -84,7 +84,7 @@ export class InferContext {
   currentUnitHasCheckLog: boolean;
   currentModuleBaseDir: string | undefined;
   readonly queryState: { scheme?: PolyScheme; typeDef?: string };
-  readonly diagContextStack: string[];
+  readonly diagContextStack: DiagContextFrame[];
   readonly activeMuUnifyStack: Set<string>;
   readonly activeMuSubStack: Set<string>;
   readonly muObjIdentityIds: WeakMap<object, number>;
@@ -383,8 +383,15 @@ export function freshRUVar(
   return rv;
 }
 
-export function withDiagContext<T>(st: InferContext, label: string, fn: () => T): T {
-  st.diagContextStack.push(label);
+export type DiagContextFrame =
+  | { readonly tag: 'label'; readonly label: string }
+  | { readonly tag: 'schema-entry'; readonly entryKind: 'column' | 'field'; readonly keyLabel: string };
+
+const MAX_DIAG_CONTEXT_PARTS = 6;
+const MAX_DIAG_SCHEMA_PATH_SEGMENTS = 8;
+
+function withDiagFrame<T>(st: InferContext, frame: DiagContextFrame, fn: () => T): T {
+  st.diagContextStack.push(frame);
   try {
     return fn();
   } finally {
@@ -392,8 +399,50 @@ export function withDiagContext<T>(st: InferContext, label: string, fn: () => T)
   }
 }
 
+export function withDiagContext<T>(st: InferContext, label: string, fn: () => T): T {
+  return withDiagFrame(st, { tag: 'label', label }, fn);
+}
+
+export function withDiagSchemaEntryContext<T>(
+  st: InferContext,
+  entryKind: 'column' | 'field',
+  keyLabel: string,
+  fn: () => T
+): T {
+  return withDiagFrame(st, { tag: 'schema-entry', entryKind, keyLabel }, fn);
+}
+
+function boundHeadTail(items: readonly string[], max: number, head: number): string[] {
+  if (items.length <= max) return [...items];
+  return [...items.slice(0, head), '…', ...items.slice(items.length - (max - head - 1))];
+}
+
+export function formatDiagContextFrames(frames: readonly DiagContextFrame[]): string {
+  const parts: string[] = [];
+  let i = 0;
+  while (i < frames.length) {
+    const f = frames[i];
+    if (f.tag === 'label') {
+      if (parts[parts.length - 1] !== f.label) parts.push(f.label);
+      i++;
+      continue;
+    }
+    const segs: string[] = [];
+    let prevKind: 'column' | 'field' | undefined;
+    while (i < frames.length) {
+      const g = frames[i];
+      if (g.tag !== 'schema-entry') break;
+      segs.push(g.entryKind === prevKind ? g.keyLabel : `${g.entryKind} ${g.keyLabel}`);
+      prevKind = g.entryKind;
+      i++;
+    }
+    parts.push(`in ${boundHeadTail(segs, MAX_DIAG_SCHEMA_PATH_SEGMENTS, 3).join(' → ')}`);
+  }
+  return boundHeadTail(parts, MAX_DIAG_CONTEXT_PARTS, 2).join('; ');
+}
+
 export function currentDiagContextSuffix(st: InferContext): string {
-  return st.diagContextStack.length > 0 ? ` ${st.diagContextStack[st.diagContextStack.length - 1]}` : '';
+  return st.diagContextStack.length > 0 ? ` ${formatDiagContextFrames(st.diagContextStack)}` : '';
 }
 
 export function makeAdtITy(st: InferContext, adtId: number, argTys: readonly ITy[]): ITy {

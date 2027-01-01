@@ -9,6 +9,7 @@ import {
   getLoadedTroveWithDep,
   lookupLocal,
   makeAdtITy,
+  withDiagContext,
 } from './infer-context';
 import { inferCallArgsWithDeferredLams, inferExpr, isTroveExportedCtor } from './infer-expr';
 import { compileTroveModule } from './infer-modules';
@@ -274,7 +275,7 @@ export function inferAdtMethodProjection(st: InferContext,
     if (expectedRet !== undefined && hasActiveUVar(instRet)) {
       constrainSub(st, instRet, expectedRet, loc);
     }
-    const argIrs = inferCallArgsWithDeferredLams(st, callArgs, instParamOnly, ctx, scope, level);
+    const argIrs = inferCallArgsWithDeferredLams(st, callArgs, instParamOnly, ctx, scope, level, undefined, `${st.adts[adtId].name}.${mInfo.name}`);
     const recvArgIr: IExpr = widenedReceiver
       ? { tag: 'iascribe', expr: objIr, targetTy: instSelfAndParams[0], loc }
       : objIr;
@@ -1361,7 +1362,7 @@ export function inferTableMethodAccess(st: InferContext,
       throw new StaticTypeError(`Table.row-n expects 1 argument, got ${callArgs.length}`, loc);
     }
     const { iexpr: idxIr, ty: idxTy } = inferExpr(st, callArgs[0], ctx, scope, level, ityNum);
-    constrainSub(st, idxTy, ityNum, callArgs[0].l);
+    withDiagContext(st, `in argument 1 of 'Table.${field}'`, () => constrainSub(st, idxTy, ityNum, callArgs[0].l));
     const resRowTy = ityRow({ entries: ns.entries, tail: ns.tail, ordered: false });
     return {
       iexpr: { tag: 'itable_row_n', tbl: tblIr, tblTy, idx: idxIr, resTy: resRowTy, loc },
@@ -1377,7 +1378,7 @@ export function inferTableMethodAccess(st: InferContext,
     const addTblTy = addWidened ? ityTable(addSchema) : tblTy;
     const expectedRowTy = ityRow({ entries: addSchema.entries, tail: addSchema.tail, ordered: false });
     const { iexpr: rIr, ty: rTy } = inferExpr(st, callArgs[0], ctx, scope, level, expectedRowTy);
-    constrainSub(st, rTy, expectedRowTy, callArgs[0].l);
+    withDiagContext(st, `in argument 1 of 'Table.${field}'`, () => constrainSub(st, rTy, expectedRowTy, callArgs[0].l));
     return {
       iexpr: { tag: 'itable_add_row', tbl: tblIr, tblTy: addTblTy, row: rIr, expectedRowTy, loc },
       ty: addTblTy,
@@ -1392,7 +1393,7 @@ export function inferTableMethodAccess(st: InferContext,
     const baseStackTblTy = stackWidened ? ityTable(stackSchema) : tblTy;
     const expectedT2Ty = ityTable({ entries: stackSchema.entries, tail: stackSchema.tail, ordered: false });
     const { iexpr: t2Ir, ty: t2Ty } = inferExpr(st, callArgs[0], ctx, scope, level, expectedT2Ty);
-    constrainSub(st, t2Ty, expectedT2Ty, callArgs[0].l);
+    withDiagContext(st, `in argument 1 of 'Table.${field}'`, () => constrainSub(st, t2Ty, expectedT2Ty, callArgs[0].l));
     let outOrdered = stackSchema.ordered && stackSchema.tail.tag === 'closed';
     if (outOrdered) {
       const dt2 = deref(t2Ty);
@@ -1589,7 +1590,7 @@ export function inferTableMethodAccess(st: InferContext,
       };
     }
     const { iexpr: colsIr, ty: colsTy } = inferExpr(st, callArgs[0], ctx, scope, level, strListTy);
-    constrainSub(st, colsTy, strListTy, callArgs[0].l);
+    withDiagContext(st, `in argument 1 of 'Table.${field}'`, () => constrainSub(st, colsTy, strListTy, callArgs[0].l));
     const joinTy = schemaJoinAllCols(st, ns, loc);
     const slushResTy = ityTable({ entries: [], tail: { tag: 'slush', ty: joinTy }, ordered: false });
     return {
@@ -1641,7 +1642,7 @@ export function inferTableMethodAccess(st: InferContext,
     }
     const listAdtId = ensureListAdtId(st, loc);
     const { iexpr: idxIr, ty: idxTy } = inferExpr(st, callArgs[0], ctx, scope, level, ityNum);
-    constrainSub(st, idxTy, ityNum, callArgs[0].l);
+    withDiagContext(st, `in argument 1 of 'Table.${field}'`, () => constrainSub(st, idxTy, ityNum, callArgs[0].l));
     const joinTy = schemaJoinAllCols(st, ns, loc);
     const resTy = makeAdtITy(st, listAdtId, [joinTy]);
     return {
@@ -1715,7 +1716,7 @@ export function inferTableMethodAccess(st: InferContext,
     const rowTy = ityRow({ entries: ns.entries, tail: ns.tail, ordered: false });
     const predExpected = ityArrow([rowTy], ityBool);
     const { iexpr: predIr, ty: predTy } = inferExpr(st, callArgs[0], ctx, scope, level, predExpected);
-    constrainSub(st, predTy, predExpected, callArgs[0].l);
+    withDiagContext(st, `in argument 1 of 'Table.${field}'`, () => constrainSub(st, predTy, predExpected, callArgs[0].l));
     return {
       iexpr: {
         tag: 'itable_helper',
@@ -1734,7 +1735,7 @@ export function inferTableMethodAccess(st: InferContext,
     const spec = inferTableColLookupSpec(st, loc, ns, callArgs[0], ctx, scope, level, 'Table.filter-by', true);
     const predExpected = ityArrow([spec.cellTy], ityBool);
     const { iexpr: predIr, ty: predTy } = inferExpr(st, callArgs[1], ctx, scope, level, predExpected);
-    constrainSub(st, predTy, predExpected, callArgs[1].l);
+    withDiagContext(st, `in argument 2 of 'Table.${field}'`, () => constrainSub(st, predTy, predExpected, callArgs[1].l));
     return {
       iexpr: {
         tag: 'itable_helper',
@@ -1763,7 +1764,7 @@ export function inferTableMethodAccess(st: InferContext,
     const valTy = freshUVar(st, level);
     const fnExpected = ityArrow([rowTy], valTy);
     const { iexpr: fnIr, ty: fnTy } = inferExpr(st, callArgs[1], ctx, scope, level, fnExpected);
-    constrainSub(st, fnTy, fnExpected, callArgs[1].l);
+    withDiagContext(st, `in argument 2 of 'Table.${field}'`, () => constrainSub(st, fnTy, fnExpected, callArgs[1].l));
 
     const nsAfter = normalizeISchema(tblTy.schema);
     if (colTy.tag === 'sing_str' && nsAfter.tail.tag !== 'slush') {
@@ -1927,7 +1928,7 @@ export function inferTableMethodAccess(st: InferContext,
     const valTy = freshUVar(st, level);
     const expectedLstTy = makeAdtITy(st, listAdtId, [valTy]);
     const { iexpr: lstIr, ty: lstTy } = inferExpr(st, callArgs[1], ctx, scope, level, expectedLstTy);
-    constrainSub(st, lstTy, expectedLstTy, callArgs[1].l);
+    withDiagContext(st, `in argument 2 of 'Table.${field}'`, () => constrainSub(st, lstTy, expectedLstTy, callArgs[1].l));
 
     const nsAfter = normalizeISchema(tblTy.schema);
     if (colTy.tag === 'sing_str' && nsAfter.tail.tag !== 'slush') {
@@ -2069,7 +2070,7 @@ export function inferTableMethodAccess(st: InferContext,
     const newTy = freshUVar(st, level);
     const fnExpected = ityArrow([spec.cellTy], newTy);
     const { iexpr: fnIr, ty: fnTy } = inferExpr(st, callArgs[1], ctx, scope, level, fnExpected);
-    constrainSub(st, fnTy, fnExpected, callArgs[1].l);
+    withDiagContext(st, `in argument 2 of 'Table.${field}'`, () => constrainSub(st, fnTy, fnExpected, callArgs[1].l));
 
     const nsAfter = normalizeISchema(tblTy.schema);
     if (!spec.isSlushFallback && spec.colTy.tag === 'sing_str') {
@@ -2191,7 +2192,7 @@ export function inferTableMethodAccess(st: InferContext,
     const listAdtId = ensureListAdtId(st, loc);
     const spec = inferTableColLookupSpec(st, loc, ns, callArgs[0], ctx, scope, level, 'Table.order-by', true);
     const { iexpr: ascIr, ty: ascTy } = inferExpr(st, callArgs[1], ctx, scope, level, ityBool);
-    constrainSub(st, ascTy, ityBool, callArgs[1].l);
+    withDiagContext(st, `in argument 2 of 'Table.${field}'`, () => constrainSub(st, ascTy, ityBool, callArgs[1].l));
     const bvarTbl: IExpr = { tag: 'ibvar', idx: 2, ty: tblTy, loc };
     const bvarCol: IExpr = { tag: 'ibvar', idx: 1, ty: spec.colTy, loc };
     const bvarAsc: IExpr = { tag: 'ibvar', idx: 0, ty: ityBool, loc };
@@ -2363,7 +2364,7 @@ export function inferTableMethodAccess(st: InferContext,
     }
     const specListTy = makeAdtITy(st, listAdtId, [ityTuple([ityStr, ityBool])]);
     const { ty: fallbackSpecTy } = inferExpr(st, callArgs[0], ctx, scope, level, specListTy);
-    constrainSub(st, fallbackSpecTy, specListTy, callArgs[0].l);
+    withDiagContext(st, `in argument 1 of 'Table.${field}'`, () => constrainSub(st, fallbackSpecTy, specListTy, callArgs[0].l));
     throw new StaticTypeError(
       'Table.order-by-columns requires a [list: {col; isAsc}, ...] specification in Static Pyret',
       loc,

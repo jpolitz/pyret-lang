@@ -7,6 +7,8 @@ import {
   freshRUVar,
   freshSkolemId,
   freshUVar,
+  withDiagContext,
+  withDiagSchemaEntryContext,
 } from './infer-context';
 import { suggestClosestIdentifier } from './infer-prepass';
 import {
@@ -1311,7 +1313,7 @@ export function unify(st: InferContext, a: ITy, b: ITy, loc: Loc): void {
       if (!fb) {
         throw new StaticTypeError(`Record missing field '${fa.name}'`, loc);
       }
-      unify(st, fa.ty, fb.ty, loc);
+      withDiagSchemaEntryContext(st, 'field', `'${fa.name}'`, () => unify(st, fa.ty, fb.ty, loc));
     }
     return;
   }
@@ -1638,18 +1640,19 @@ export function constrainSchemaSub(st: InferContext,
   invariantEntries: boolean = false,
   allowMethErase: boolean = allowWidthForget
 ): void {
-  const constrainEntryTy = (f1: ITy, f2: ITy): void => {
-    if (invariantEntries) {
-      if (hasActiveUVar(f1) || hasActiveUVar(f2)) {
-        unify(st, f1, f2, loc);
+  const constrainEntryTy = (key: IColKey, f1: ITy, f2: ITy): void =>
+    withDiagSchemaEntryContext(st, entryKind, formatIColKey(key), () => {
+      if (invariantEntries) {
+        if (hasActiveUVar(f1) || hasActiveUVar(f2)) {
+          unify(st, f1, f2, loc);
+        } else {
+          constrainSub(st, f1, f2, loc);
+          constrainSub(st, f2, f1, loc);
+        }
       } else {
-        constrainSub(st, f1, f2, loc);
-        constrainSub(st, f2, f1, loc);
+        constrainFieldSub(st, f1, f2, allowMethErase, loc);
       }
-    } else {
-      constrainFieldSub(st, f1, f2, allowMethErase, loc);
-    }
-  };
+    });
   const s1 = normalizeISchema(s1Raw);
   const s2 = normalizeISchema(s2Raw);
   if (s2.ordered && !s1.ordered) {
@@ -1682,7 +1685,7 @@ export function constrainSchemaSub(st: InferContext,
     }
     for (let i = 0; i < s2.entries.length; i++) {
       unifyKey(st, s1Entries[i].key, s2.entries[i].key, loc);
-      constrainEntryTy(s1Entries[i].ty, s2.entries[i].ty);
+      constrainEntryTy(s2.entries[i].key, s1Entries[i].ty, s2.entries[i].ty);
     }
     const unmatchedOrdered = s1Entries.slice(s2.entries.length);
     constrainSchemaTailSub(st, unmatchedOrdered, curTail1, s2.tail, allowWidthForget, loc, entryKind, invariantEntries);
@@ -1716,7 +1719,7 @@ export function constrainSchemaSub(st: InferContext,
     }
     if (foundIdx >= 0) {
       matchedS1[foundIdx] = 1;
-      constrainEntryTy(s1Entries[foundIdx].ty, e2.ty);
+      constrainEntryTy(e2.key, s1Entries[foundIdx].ty, e2.ty);
     } else if (curTail1.tag === 'ruvar' && curTail1.generalizedParamId === undefined) {
       for (const av of curTail1.avoid) requireKeyApart(st, k2, av, loc);
       const freshFieldTy = freshUVar(st, curTail1.level);
@@ -1727,7 +1730,7 @@ export function constrainSchemaSub(st: InferContext,
         ordered: false,
       };
       curTail1 = nextR;
-      constrainEntryTy(freshFieldTy, e2.ty);
+      constrainEntryTy(e2.key, freshFieldTy, e2.ty);
     } else {
       const availCols: string[] = [];
       for (const se of s1Entries) {
@@ -1963,15 +1966,15 @@ export function constrainSub(st: InferContext, s: ITy, t: ITy, loc: Loc): void {
     for (let i = 0; i < ds.params.length; i++) {
       if (deref(ds.params[i]).tag === 'sing_str' || deref(dt.params[i]).tag === 'sing_str') {
         keyIdx.add(i);
-        constrainSub(st, dt.params[i], ds.params[i], loc);
+        withDiagContext(st, `in function parameter ${i + 1}`, () => constrainSub(st, dt.params[i], ds.params[i], loc));
       }
     }
     for (let i = 0; i < ds.params.length; i++) {
       if (!keyIdx.has(i)) {
-        constrainSub(st, dt.params[i], ds.params[i], loc);
+        withDiagContext(st, `in function parameter ${i + 1}`, () => constrainSub(st, dt.params[i], ds.params[i], loc));
       }
     }
-    constrainSub(st, ds.ret, dt.ret, loc);
+    withDiagContext(st, 'in function return type', () => constrainSub(st, ds.ret, dt.ret, loc));
     return;
   }
   if (ds.tag === 'meth' && dt.tag === 'meth') {
@@ -2131,7 +2134,7 @@ export function constrainSub(st: InferContext, s: ITy, t: ITy, loc: Loc): void {
         const availSuffix = availFields.length > 0 ? ` (available fields: ${availFields.join(', ')})` : '';
         throw new StaticTypeError(`Record is missing required field '${tf.name}'${hintStr}${availSuffix}`, loc);
       }
-      constrainFieldSub(st, sf.ty, tf.ty, false, loc);
+      withDiagSchemaEntryContext(st, 'field', `'${tf.name}'`, () => constrainFieldSub(st, sf.ty, tf.ty, false, loc));
     }
     return;
   }
