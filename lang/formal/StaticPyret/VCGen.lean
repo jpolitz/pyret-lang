@@ -289,10 +289,10 @@ def vcRenameExpr (Δ : Adts) (ρ : Nat → Nat) : Expr → Expr
   | .sub e ty => .sub (vcRenameExpr Δ ρ e) ty
   | .tryCatch b h => .tryCatch (vcRenameExpr Δ ρ b) (vcRenameExpr Δ ρ h)
   | .raise e => .raise (vcRenameExpr Δ ρ e)
-  | .unverifiedCast ty lbl val cond =>
-    .unverifiedCast ty lbl (vcRenameExpr Δ ρ val) (vcRenameExpr Δ (vcLiftRen 1 ρ) cond)
-  | .verifiedCast ty lbl val cond =>
-    .verifiedCast ty lbl (vcRenameExpr Δ ρ val) (vcRenameExpr Δ (vcLiftRen 1 ρ) cond)
+  | .checkedCast ty lbl val cond =>
+    .checkedCast ty lbl (vcRenameExpr Δ ρ val) (vcRenameExpr Δ (vcLiftRen 1 ρ) cond)
+  | .skippedCast ty lbl val cond =>
+    .skippedCast ty lbl (vcRenameExpr Δ ρ val) (vcRenameExpr Δ (vcLiftRen 1 ρ) cond)
 
 def vcRenameExprs (Δ : Adts) (ρ : Nat → Nat) : List Expr → List Expr
   | [] => []
@@ -427,10 +427,10 @@ def vcRenameTyExpr (ρT : Nat → Nat) : Expr → Expr
   | .sub e ty => .sub (vcRenameTyExpr ρT e) (renameTy ρT ty)
   | .tryCatch b h => .tryCatch (vcRenameTyExpr ρT b) (vcRenameTyExpr ρT h)
   | .raise e => .raise (vcRenameTyExpr ρT e)
-  | .unverifiedCast ty lbl val cond =>
-    .unverifiedCast (renameTy ρT ty) lbl (vcRenameTyExpr ρT val) (vcRenameTyExpr ρT cond)
-  | .verifiedCast ty lbl val cond =>
-    .verifiedCast (renameTy ρT ty) lbl (vcRenameTyExpr ρT val) (vcRenameTyExpr ρT cond)
+  | .checkedCast ty lbl val cond =>
+    .checkedCast (renameTy ρT ty) lbl (vcRenameTyExpr ρT val) (vcRenameTyExpr ρT cond)
+  | .skippedCast ty lbl val cond =>
+    .skippedCast (renameTy ρT ty) lbl (vcRenameTyExpr ρT val) (vcRenameTyExpr ρT cond)
 
 def vcRenameTyExprs (ρT : Nat → Nat) : List Expr → List Expr
   | [] => []
@@ -809,8 +809,8 @@ def transformExprAtPathsFuel
         | .if_ a b c => .if_ (goChild 0 a) (goChild 1 b) (goChild 2 c)
         | .seq a b => .seq (goChild 0 a) (goChild 1 b)
         | .tryCatch a b => .tryCatch (goChild 0 a) (goChild 1 b)
-        | .unverifiedCast t lbl a b => .unverifiedCast t lbl (goChild 0 a) (goChild 1 b)
-        | .verifiedCast t lbl a b => .verifiedCast t lbl (goChild 0 a) (goChild 1 b)
+        | .checkedCast t lbl a b => .checkedCast t lbl (goChild 0 a) (goChild 1 b)
+        | .skippedCast t lbl a b => .skippedCast t lbl (goChild 0 a) (goChild 1 b)
         | .recLam s bs idx pas =>
           .recLam s ((enumList bs).map (fun (i, b) => goChild i b)) idx pas
         | .letrec s bs b =>
@@ -880,16 +880,15 @@ def transformModuleAtPaths
         else some (transformExprAtPaths onMatch mPaths me, mt)
     { m with decls := decls', main := main' }
 
-def upgradeApprovedCastsInModule (approvedPaths : List AstPath) (m : ModuleUnit) : ModuleUnit :=
+def elideApprovedCastsInModule (approvedPaths : List AstPath) (m : ModuleUnit) : ModuleUnit :=
   transformModuleAtPaths
     (fun e goChild =>
       match e with
-      | .unverifiedCast ty lbl val cond => .verifiedCast ty lbl (goChild 0 val) cond
+      | .checkedCast ty lbl val cond => .skippedCast ty lbl (goChild 0 val) cond
       | _ => e)
     approvedPaths
     m
 
-abbrev elideApprovedCastsInModule := upgradeApprovedCastsInModule
 
 mutual
 def coneTyAdtsIn (numAdts : Nat) (keepAdt : Nat → Bool) : Ty → Bool
@@ -1028,7 +1027,7 @@ def coneExprRefsIn (numAdts numDefs : Nat) (keepAdt keepDef : Nat → Bool) : Ex
     (decide (rId ≥ numAdts) || keepAdt rId) &&
     (decide (mId ≥ numAdts) || keepAdt mId) &&
     coneExprListRefsIn numAdts numDefs keepAdt keepDef args
-  | .let_ t a b | .unverifiedCast t _ a b | .verifiedCast t _ a b =>
+  | .let_ t a b | .checkedCast t _ a b | .skippedCast t _ a b =>
     coneTyAdtsIn numAdts keepAdt t &&
     coneExprRefsIn numAdts numDefs keepAdt keepDef a &&
     coneExprRefsIn numAdts numDefs keepAdt keepDef b
@@ -1306,7 +1305,7 @@ private def scanConeExpr
     let (sa2, aq2) := markConeAdt rId sa1 aq1
     let (sa3, aq3) := markConeAdt mId sa2 aq2
     scanConeExprList args sa3 aq3 sd dq
-  | .let_ t a b | .unverifiedCast t _ a b | .verifiedCast t _ a b =>
+  | .let_ t a b | .checkedCast t _ a b | .skippedCast t _ a b =>
     let (sa1, aq1) := scanConeTy t sa aq
     let (sa2, aq2, sd2, dq2) := scanConeExpr a sa1 aq1 sd dq
     scanConeExpr b sa2 aq2 sd2 dq2
@@ -2714,8 +2713,8 @@ def shiftTyPathFact (dt : Nat) : VcPathFact → VcPathFact
 mutual
 def exprHasRefineCast : Expr → Bool
   | .bvar _ | .gvar _ | .lit _ | .refVal _ | .arrVal _ | .allocUninit _ => false
-  | .unverifiedCast _ _ _ _ => true
-  | .verifiedCast _ _ x _
+  | .checkedCast _ _ _ _ => true
+  | .skippedCast _ _ x _
   | .lam _ x | .methVal _ x | .tyLam x | .keyLam _ x | .rowLam _ x
   | .tyApp x _ | .keyApp x _ | .rowApp x _ | .fold _ x | .unfold x
   | .tupleGet x _ | .instFields x _ | .getField x _ | .getFieldDirect x _
@@ -2781,7 +2780,7 @@ def exprAstDepth : Expr → Nat
   | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
   | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
   | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-  | .asTag _ a b | .let_ _ a b | .seq a b | .tryCatch a b | .unverifiedCast _ _ a b | .verifiedCast _ _ a b =>
+  | .asTag _ a b | .let_ _ a b | .seq a b | .tryCatch a b | .checkedCast _ _ a b | .skippedCast _ _ a b =>
     Nat.max (exprAstDepth a) (exprAstDepth b) + 1
   | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c
   | .rawArraySet a b c | .if_ a b c =>
@@ -2893,9 +2892,9 @@ def collectRawVcsInExprFuel
             predSpec := if ipr then .anyVal else valPredOfCoreTy Δ R pt
             letRhs? := if ipr then none else some shiftedVal }
         goChild 1 tvars ΓK ΓR Γ' (headEnt :: env') pfs' body st1
-      | .verifiedCast _ _ valExpr _ =>
+      | .skippedCast _ _ valExpr _ =>
         goChild 0 tvars ΓK ΓR Γ env pathFacts valExpr st
-      | .unverifiedCast castTy _ valExpr condExpr =>
+      | .checkedCast castTy _ valExpr condExpr =>
         match castTy with
         | .refine rId _ _ unfolded =>
           match (R[rId]?).bind (·.predDefIdx) with
@@ -3096,7 +3095,7 @@ def exprAtAstPath : AstPath → Expr → Option Expr
         | .rowLit1 a b | .rowGet a b | .rowHas a b | .rowColNameN a b
         | .tableColNameN a b | .tableRowN a b | .tableAddRow a b | .tableStack a b | .tableHConcat a b
         | .tableDrop a b | .setRef a b | .rawArrayOf _ a b | .rawArrayGet a b
-        | .asTag _ a b | .let_ _ a b | .seq a b | .tryCatch a b | .unverifiedCast _ _ a b | .verifiedCast _ _ a b =>
+        | .asTag _ a b | .let_ _ a b | .seq a b | .tryCatch a b | .checkedCast _ _ a b | .skippedCast _ _ a b =>
           if idx == 0 then some a else if idx == 1 then some b else none
         | .tableCell a b c | .tableCellIndex a b c | .tableReplaceCol a b c | .tableRename a b c
         | .rawArraySet a b c | .if_ a b c =>
@@ -3412,11 +3411,11 @@ partial def encodeWireExpr : Expr → String
   | .sub e t => "(sub " ++ encodeWireExpr e ++ " " ++ encodeWireTy t ++ ")"
   | .tryCatch a b => "(try-catch " ++ encodeWireExpr a ++ " " ++ encodeWireExpr b ++ ")"
   | .raise e => "(raise " ++ encodeWireExpr e ++ ")"
-  | .unverifiedCast t lbl a b =>
-    "(unverified-cast " ++ encodeWireTy t ++ " " ++ escapeWirePString lbl ++ " " ++
+  | .checkedCast t lbl a b =>
+    "(checked-cast " ++ encodeWireTy t ++ " " ++ escapeWirePString lbl ++ " " ++
       encodeWireExpr a ++ " " ++ encodeWireExpr b ++ ")"
-  | .verifiedCast t lbl a b =>
-    "(verified-cast " ++ encodeWireTy t ++ " " ++ escapeWirePString lbl ++ " " ++
+  | .skippedCast t lbl a b =>
+    "(skipped-cast " ++ encodeWireTy t ++ " " ++ escapeWirePString lbl ++ " " ++
       encodeWireExpr a ++ " " ++ encodeWireExpr b ++ ")"
 
 private def encodeWireOptPString : Option PString → String

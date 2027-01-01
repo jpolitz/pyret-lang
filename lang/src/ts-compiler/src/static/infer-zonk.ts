@@ -2231,7 +2231,7 @@ export function zonkExpr(st: InferContext,
       const condStacks = pushValSyms(stacks, [undefined]);
       const cCond = zonkCheck(st, ie.cond, tyBool, condStacks, valDepth + 1, activeTopLetCount, ie.loc);
       const castExpr: Expr = {
-        tag: 'unverified-cast',
+        tag: 'checked-cast',
         ty: cTargetTy,
         label: ie.label,
         val: cVal,

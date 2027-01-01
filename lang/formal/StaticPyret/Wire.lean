@@ -856,16 +856,16 @@ partial def decodeExpr : SExp → Option Expr
   | .list [.atom "raise", e] => do
     let ev ← decodeExpr e
     pure (.raise ev)
-  | .list [.atom "unverified-cast", t, .str lbl, valS, condS] => do
+  | .list [.atom "checked-cast", t, .str lbl, valS, condS] => do
     let ty ← decodeTy t
     let valE ← decodeExpr valS
     let condE ← decodeExpr condS
-    pure (.unverifiedCast ty lbl valE condE)
-  | .list [.atom "verified-cast", t, .str lbl, valS, condS] => do
+    pure (.checkedCast ty lbl valE condE)
+  | .list [.atom "skipped-cast", t, .str lbl, valS, condS] => do
     let ty ← decodeTy t
     let valE ← decodeExpr valS
     let condE ← decodeExpr condS
-    pure (.verifiedCast ty lbl valE condE)
+    pure (.skippedCast ty lbl valE condE)
   | _ => none
 
 def decodeVariantDecl : SExp → Option VariantDecl

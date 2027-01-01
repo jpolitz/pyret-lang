@@ -5345,7 +5345,7 @@ theorem synthExprTR_wfSemTy {Δ : Adts} {R : Refines} {D : Defs}
     split at hok
     · injection hok with heq; subst heq; rfl
     · cases hok
-  | tvars, ΓK, ΓR, Γ, letExit, .unverifiedCast ty _ val cond, T, _, h => by
+  | tvars, ΓK, ΓR, Γ, letExit, .checkedCast ty _ val cond, T, _, h => by
     unfold synthExprTR at h
     refine applyLetExitExcept_wfSemTy letExit (fun t0 ht0 => ?_) h
     cases ty <;> try dsimp only at ht0 <;> try (cases ht0; done)
@@ -5368,7 +5368,7 @@ theorem synthExprTR_wfSemTy {Δ : Adts} {R : Refines} {D : Defs}
           · cases hr1
         · cases ht0
     · cases ht0
-  | tvars, ΓK, ΓR, Γ, letExit, .verifiedCast ty _ val cond, T, _, h => by
+  | tvars, ΓK, ΓR, Γ, letExit, .skippedCast ty _ val cond, T, _, h => by
     unfold synthExprTR at h
     refine applyLetExitExcept_wfSemTy letExit (fun t0 ht0 => ?_) h
     cases ty <;> try dsimp only at ht0 <;> try (cases ht0; done)

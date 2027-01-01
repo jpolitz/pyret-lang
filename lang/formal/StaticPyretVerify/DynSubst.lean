@@ -1167,7 +1167,7 @@ theorem eraseExpr_vcRenameExpr (Δ : Adts) (ρ : Nat → Nat) :
   | .tyLam b | .keyLam _ b | .rowLam _ b => eraseExpr_vcRenameExpr Δ ρ b
   | .tyApp x _ | .keyApp x _ | .rowApp x _ | .fold _ x | .unfold x
   | .instFields x _ | .sub x _ => eraseExpr_vcRenameExpr Δ ρ x
-  | .verifiedCast _ _ val _ => eraseExpr_vcRenameExpr Δ ρ val
+  | .skippedCast _ _ val _ => eraseExpr_vcRenameExpr Δ ρ val
   | .tuple _ es => by simp [vcRenameExpr, eraseExpr, dynRename, eraseExprList_vcRenameExprs Δ ρ es]
   | .tupleGet x _ | .getField x _ | .getFieldDirect x _
   | .rowColCount x | .tableEmpty1 x _ | .tableEmptyFromRow x
@@ -1200,7 +1200,7 @@ theorem eraseExpr_vcRenameExpr (Δ : Adts) (ρ : Nat → Nat) :
   | .cases_ adtId _ _ scrut branches elseBr => by
     simp [vcRenameExpr, eraseExpr, dynRename, eraseExpr_vcRenameExpr Δ ρ scrut,
       eraseExprBranches_vcRenameBranches Δ adtId ρ branches, eraseExprOpt_vcRenameOpt Δ ρ elseBr]
-  | .let_ _ val body | .unverifiedCast _ _ val body => by
+  | .let_ _ val body | .checkedCast _ _ val body => by
     simp [vcRenameExpr, eraseExpr, dynRename, vcLiftRen_eq_liftRen,
       eraseExpr_vcRenameExpr Δ ρ val, eraseExpr_vcRenameExpr Δ (liftRen 1 ρ) body]
 
@@ -1292,7 +1292,7 @@ theorem eraseExpr_vcRenameTyExpr :
   | ρT, .keyLam _ body | ρT, .rowLam _ body => eraseExpr_vcRenameTyExpr ρT body
   | ρT, .tyApp x _ | ρT, .keyApp x _ | ρT, .rowApp x _ | ρT, .fold _ x | ρT, .unfold x
   | ρT, .instFields x _ | ρT, .sub x _ => eraseExpr_vcRenameTyExpr ρT x
-  | ρT, .verifiedCast _ _ val _ => eraseExpr_vcRenameTyExpr ρT val
+  | ρT, .skippedCast _ _ val _ => eraseExpr_vcRenameTyExpr ρT val
   | ρT, .tuple _ es => by simp [vcRenameTyExpr, eraseExpr, eraseExprList_vcRenameTyExprs ρT es]
   | ρT, .tupleGet x _ | ρT, .getField x _ | ρT, .getFieldDirect x _
   | ρT, .rowColCount x | ρT, .tableEmpty1 x _ | ρT, .tableEmptyFromRow x
@@ -1308,7 +1308,7 @@ theorem eraseExpr_vcRenameTyExpr :
   | ρT, .rowLit1 a b | ρT, .rowGet a b | ρT, .rowHas a b | ρT, .rowColNameN a b
   | ρT, .tableColNameN a b | ρT, .tableRowN a b | ρT, .tableAddRow a b | ρT, .tableStack a b | ρT, .tableHConcat a b
   | ρT, .tableDrop a b | ρT, .setRef a b | ρT, .rawArrayOf _ a b | ρT, .rawArrayGet a b
-  | ρT, .asTag _ a b | ρT, .seq a b | ρT, .tryCatch a b | ρT, .let_ _ a b | ρT, .unverifiedCast _ _ a b => by
+  | ρT, .asTag _ a b | ρT, .seq a b | ρT, .tryCatch a b | ρT, .let_ _ a b | ρT, .checkedCast _ _ a b => by
     simp [vcRenameTyExpr, eraseExpr, eraseExpr_vcRenameTyExpr ρT a, eraseExpr_vcRenameTyExpr ρT b]
   | ρT, .tableCell a b c | ρT, .tableCellIndex a b c | ρT, .tableReplaceCol a b c
   | ρT, .tableRename a b c | ρT, .rawArraySet a b c | ρT, .if_ a b c => by

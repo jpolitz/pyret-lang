@@ -157,8 +157,8 @@ inductive Expr where
   | sub               : Expr → Ty → Expr
   | tryCatch          : Expr → Expr → Expr
   | raise             : Expr → Expr
-  | unverifiedCast    : Ty → PString → Expr → Expr → Expr
-  | verifiedCast      : Ty → PString → Expr → Expr → Expr
+  | checkedCast    : Ty → PString → Expr → Expr → Expr
+  | skippedCast      : Ty → PString → Expr → Expr → Expr
   deriving Repr, BEq, Inhabited
 
 def predicateFailureMsg (lbl : PString) : PString :=

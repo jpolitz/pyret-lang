@@ -1,4 +1,4 @@
-import StaticPyretVerify.CastUpgradeDefs
+import StaticPyretVerify.VerifiedElisionDefs
 
 namespace StaticPyretVerify
 
@@ -530,8 +530,8 @@ theorem synthExprTR_prefixDefTys {Δ : Adts} {R : Refines} {D1 D2 : Defs}
     unfold synthExprTR at h ⊢
     refine applyLetExitExcept_imp (fun _ => except_if_imp id (fun _ => ?_)) h
     exact except_bind_imp (fun _ => checkArgList_prefixDefTys hD) (fun _ _ h0 => h0)
-  | _, _, _, _, _, .unverifiedCast ty _ _ _, _, h
-  | _, _, _, _, _, .verifiedCast ty _ _ _, _, h => by
+  | _, _, _, _, _, .checkedCast ty _ _ _, _, h
+  | _, _, _, _, _, .skippedCast ty _ _ _, _, h => by
     unfold synthExprTR at h ⊢
     refine applyLetExitExcept_imp (fun _ h1 => ?_) h
     cases ty with
@@ -745,7 +745,7 @@ private theorem eraseExpr_peelSubOnly : ∀ (e : Expr), eraseExpr (peelSubOnly e
   | .rawArrayLen _ | .adtCtor _ _ _ _ _ | .cases_ _ _ _ _ _ _ | .isAdt _ _
   | .isVariant _ _ _ | .asTag _ _ _ | .app _ _ | .primApp _ _ | .eqStep _ _ _ _
   | .let_ _ _ _ | .if_ _ _ _ | .seq _ _ | .tryCatch _ _ | .raise _
-  | .unverifiedCast _ _ _ _ | .verifiedCast _ _ _ _ => rfl
+  | .checkedCast _ _ _ _ | .skippedCast _ _ _ _ => rfl
 
 private theorem eraseExpr_peelValArgExpr : ∀ (e : Expr), eraseExpr (peelValArgExpr e) = eraseExpr e
   | .sub inner _ => eraseExpr_peelValArgExpr inner
@@ -765,7 +765,7 @@ private theorem eraseExpr_peelValArgExpr : ∀ (e : Expr), eraseExpr (peelValArg
   | .rawArrayLen _ | .adtCtor _ _ _ _ _ | .cases_ _ _ _ _ _ _ | .isAdt _ _
   | .isVariant _ _ _ | .asTag _ _ _ | .app _ _ | .primApp _ _ | .eqStep _ _ _ _
   | .let_ _ _ _ | .if_ _ _ _ | .seq _ _ | .tryCatch _ _ | .raise _
-  | .unverifiedCast _ _ _ _ | .verifiedCast _ _ _ _ => rfl
+  | .checkedCast _ _ _ _ | .skippedCast _ _ _ _ => rfl
 
 private theorem extractPredFnGvar_eraseExpr :
     ∀ {fn : Expr} {fnIdx : Nat} {fnTyArgs : List Ty},
@@ -802,7 +802,7 @@ private theorem extractPredFnGvar_eraseExpr :
   | .cases_ _ _ _ _ _ _, _, _, h | .isAdt _ _, _, _, h | .isVariant _ _ _, _, _, h
   | .asTag _ _ _, _, _, h | .app _ _, _, _, h | .primApp _ _, _, _, h | .eqStep _ _ _ _, _, _, h
   | .let_ _ _ _, _, _, h | .if_ _ _ _, _, _, h | .seq _ _, _, _, h | .tryCatch _ _, _, _, h
-  | .raise _, _, _, h | .unverifiedCast _ _ _ _, _, _, h | .verifiedCast _ _ _ _, _, _, h => by
+  | .raise _, _, _, h | .checkedCast _ _ _ _, _, _, h | .skippedCast _ _ _ _, _, _, h => by
     cases h
 
 private theorem extractArgValIdx_eraseExpr {e : Expr} :
@@ -1645,7 +1645,7 @@ private theorem localEnvRel_all_vals {Δ : Adts} {R : Refines} {Γ : List Ty} {k
   injection hv1Eq with heq
   rw [heq]; exact hv1Val
 
-theorem exprRel_unverifiedCast {Δ : Adts} {R : Refines} {D : Defs} {canonDefs : DynDefs}
+theorem exprRel_checkedCast {Δ : Adts} {R : Refines} {D : Defs} {canonDefs : DynDefs}
     (hwfΔ : WfAdts Δ)
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
     (hwfK : WfKeyCtx ΓK = true)
@@ -1682,8 +1682,8 @@ theorem exprRel_unverifiedCast {Δ : Adts} {R : Refines} {D : Defs} {canonDefs :
         (dynSubstList Δ (v2 :: γ2) (eraseExpr cond))) :
     exprRel Δ R k w
       (fun j wj u1 u2 => interpSlice Δ R j ρT ρK ρR γ1 [] (.refine rId args valArgs unfolded) wj u1 u2)
-      (dynSubstList Δ γ1 (eraseExpr (.unverifiedCast (.refine rId args valArgs unfolded) lbl val1 cond)))
-      (dynSubstList Δ γ2 (eraseExpr (.unverifiedCast (.refine rId args valArgs unfolded) lbl val2 cond))) := by
+      (dynSubstList Δ γ1 (eraseExpr (.checkedCast (.refine rId args valArgs unfolded) lbl val1 cond)))
+      (dynSubstList Δ γ2 (eraseExpr (.checkedCast (.refine rId args valArgs unfolded) lbl val2 cond))) := by
   have hwfUnf : WfSubTy Δ ΓK ΓR unfolded = true := by
     have hs := wfTy_wfSubTy hwfCastTy hwfRefTy
     simp only [WfSubTy, SepTy, WfExtraTy, wfDataArities, wfMuClosed, Bool.and_eq_true] at hs
@@ -1852,8 +1852,8 @@ theorem exprRel_elideCast {Δ : Adts} {R : Refines} {D : Defs} {canonDefs : DynD
       (dynSubstList Δ γ2 (eraseExpr val2))) :
     exprRel Δ R k w
       (fun j wj u1 u2 => interpSlice Δ R j ρT ρK ρR γ1 [] (.refine rId args valArgs unfolded) wj u1 u2)
-      (dynSubstList Δ γ1 (eraseExpr (.unverifiedCast (.refine rId args valArgs unfolded) lbl val1 cond)))
-      (dynSubstList Δ γ2 (eraseExpr (.verifiedCast (.refine rId args valArgs unfolded) lbl val2 cond))) := by
+      (dynSubstList Δ γ1 (eraseExpr (.checkedCast (.refine rId args valArgs unfolded) lbl val1 cond)))
+      (dynSubstList Δ γ2 (eraseExpr (.skippedCast (.refine rId args valArgs unfolded) lbl val2 cond))) := by
   have hdefs1Val := hdefs.2.1
   have hvalArgsWf : valArgs.all (WfRefineValIndex D Γ.length [] false) = true := by
     unfold WfRefineTy at hwfRefTy

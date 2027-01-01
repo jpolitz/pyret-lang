@@ -1,6 +1,6 @@
-import StaticPyretVerify.CastUpgradeCompatA
-import StaticPyretVerify.CastUpgradeCompatAdt
-import StaticPyretVerify.CastUpgradeCompatTable
+import StaticPyretVerify.VerifiedElisionCompatA
+import StaticPyretVerify.VerifiedElisionCompatAdt
+import StaticPyretVerify.VerifiedElisionCompatTable
 
 namespace StaticPyretVerify
 
@@ -1317,7 +1317,7 @@ private theorem eraseExpr_peelValArgExpr :
   | .rawArraySet _ _ _ | .rawArrayLen _ | .adtCtor _ _ _ _ _ | .cases_ _ _ _ _ _ _
   | .isAdt _ _ | .isVariant _ _ _ | .asTag _ _ _ | .app _ _ | .primApp _ _
   | .eqStep _ _ _ _ | .let_ _ _ _ | .if_ _ _ _ | .seq _ _ | .tryCatch _ _
-  | .raise _ | .unverifiedCast _ _ _ _ | .verifiedCast _ _ _ _ => rfl
+  | .raise _ | .checkedCast _ _ _ _ | .skippedCast _ _ _ _ => rfl
 
 private theorem dynStepFnStar_val_eq {Δ : Adts} {D : DynDefs}
     {σ0 σ1 : DynStore} {a0 a1 : Nat} {v u : DynExpr}

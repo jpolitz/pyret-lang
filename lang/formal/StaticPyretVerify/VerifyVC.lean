@@ -1613,7 +1613,7 @@ def denoteVcPathFactsChain
     denoteVcPathFactAt vcAdts vcDefs cone allVs (.casesMatch s adtId vi ts fIdxs) 0 →
     denoteVcPathFactsChain vcAdts vcDefs cone allVs rest [] cont
 
-def _root_.StaticPyret.GeneratedVcItem.DenoteAt
+def _root_.StaticPyret.GeneratedVcItem.CastSafePropAt
     (vc : GeneratedVcItem) (vs : List DynExpr) : Prop :=
   let vcAdts := coneVcAdts vc.cone
   let vcDefs := coneVcDynDefs vc.cone
@@ -1629,7 +1629,7 @@ def _root_.StaticPyret.GeneratedVcItem.DenoteAt
       EvalPureTrue vcAdts vcDefs
         (vcOpenDynExpr vcAdts (v_target :: vs) (coneDynExpr vc.cone vc.condOnBvar0Expr))
 
-def _root_.StaticPyret.GeneratedVcItem.Denote (vc : GeneratedVcItem) : Prop :=
+def _root_.StaticPyret.GeneratedVcItem.CastSafeProp (vc : GeneratedVcItem) : Prop :=
   let vcAdts := coneVcAdts vc.cone
   let vcDefs := coneVcDynDefs vc.cone
   let vcDefPure := dynStoreFreeDefPred vcDefs
@@ -1717,15 +1717,15 @@ private theorem extract_aids_of_conePathFactsHold
     refine ⟨aid :: aids, ?_, fun hChain => hApp (hChain hAid)⟩
     simp [countCasesMatchFacts, hLen, Nat.add_comm]
 
-theorem GeneratedVcItem.Denote_implies_DenoteAt
+theorem GeneratedVcItem.CastSafeProp_implies_CastSafePropAt
     {vc : GeneratedVcItem} {vs : List DynExpr}
-    (hDenote : vc.Denote)
+    (hCastSafeProp : vc.CastSafeProp)
     (hvs : vs.length = vc.binders.length) :
-    vc.DenoteAt vs := by
-  dsimp only [GeneratedVcItem.Denote] at hDenote
-  dsimp only [GeneratedVcItem.DenoteAt]
-  rw [← hvs] at hDenote
-  have h2 := instantiate_quantifyVcVals vs [] hDenote
+    vc.CastSafePropAt vs := by
+  dsimp only [GeneratedVcItem.CastSafeProp] at hCastSafeProp
+  dsimp only [GeneratedVcItem.CastSafePropAt]
+  rw [← hvs] at hCastSafeProp
+  have h2 := instantiate_quantifyVcVals vs [] hCastSafeProp
   simp only [List.reverse_nil, List.nil_append] at h2
   intro hBinders hPathFacts
   obtain ⟨aids, hAidsLen, hApplyFacts⟩ := extract_aids_of_conePathFactsHold vc.pathFacts hPathFacts
@@ -1753,7 +1753,7 @@ private def sampleExplicit42Vc : GeneratedVcItem :=
     .num
 
 theorem sampleExplicit42Vc_denote_defeq :
-    sampleExplicit42Vc.Denote =
+    sampleExplicit42Vc.CastSafeProp =
       EvalPureTrue [] [samplePosDynDef]
         (.let_ (.lit (.num (.exact 42 1))) (.app (.gvar 0) [.bvar 0])) :=
   rfl
@@ -1768,7 +1768,7 @@ private def sampleGuardPosThenVc : GeneratedVcItem :=
     .num
 
 theorem sampleGuardPosThenVc_denote_defeq :
-    sampleGuardPosThenVc.Denote =
+    sampleGuardPosThenVc.CastSafeProp =
       (∀ v0_x : DynExpr,
         ValNum v0_x →
         EvalPureTrue [] [samplePosDynDef] (.primApp .numGt [v0_x, .lit (.num (.exact 0 1))]) →

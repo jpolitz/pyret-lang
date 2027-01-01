@@ -212,8 +212,8 @@ def eraseExpr : Expr → DynExpr
   | .sub e _ => eraseExpr e
   | .tryCatch b h => .tryCatch (eraseExpr b) (eraseExpr h)
   | .raise e => .raise (eraseExpr e)
-  | .unverifiedCast _ lbl val cond => .refineCast lbl (eraseExpr val) (eraseExpr cond)
-  | .verifiedCast _ _ val _ => eraseExpr val
+  | .checkedCast _ lbl val cond => .refineCast lbl (eraseExpr val) (eraseExpr cond)
+  | .skippedCast _ _ val _ => eraseExpr val
 
 def eraseExprList : List Expr → List DynExpr
   | [] => []
@@ -288,7 +288,7 @@ theorem isPolySafe_erase_isDynVal :
   | .rawArrayLen _, h | .cases_ _ _ _ _ _ _, h | .isAdt _ _, h | .isVariant _ _ _, h
   | .asTag _ _ _, h | .app _ _, h | .primApp _ _, h | .eqStep _ _ _ _, h
   | .let_ _ _ _, h | .if_ _ _ _, h | .seq _ _, h | .tryCatch _ _, h
-  | .raise _, h | .unverifiedCast _ _ _ _, h | .verifiedCast _ _ _ _, h => by
+  | .raise _, h | .checkedCast _ _ _ _, h | .skippedCast _ _ _ _, h => by
     simp [isPolySafe] at h
 
 theorem eraseExpr_isMethFnLam :
@@ -312,7 +312,7 @@ theorem eraseExpr_isMethFnLam :
   | .rawArrayLen _, h | .adtCtor _ _ _ _ _, h | .cases_ _ _ _ _ _ _, h | .isAdt _ _, h
   | .isVariant _ _ _, h | .asTag _ _ _, h | .app _ _, h | .primApp _ _, h
   | .eqStep _ _ _ _, h | .let_ _ _ _, h | .if_ _ _ _, h | .seq _ _, h | .tryCatch _ _, h
-  | .raise _, h | .unverifiedCast _ _ _ _, h | .verifiedCast _ _ _ _, h => by
+  | .raise _, h | .checkedCast _ _ _ _, h | .skippedCast _ _ _ _, h => by
     simp [isMethFnLam] at h
 
 end StaticPyret

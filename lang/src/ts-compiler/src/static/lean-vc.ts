@@ -170,8 +170,8 @@ function getExprAtAstPath(m: CoreModuleUnit, path: AstPath): Expr | undefined {
       case 'try-catch':
         cur = idx === 0 ? cur.body : idx === 1 ? cur.handler : undefined;
         break;
-      case 'unverified-cast':
-      case 'verified-cast':
+      case 'checked-cast':
+      case 'skipped-cast':
         cur = idx === 0 ? cur.val : idx === 1 ? cur.cond : undefined;
         break;
       case 'table-cell':
@@ -340,8 +340,8 @@ function transformExprAtPaths(
       return { ...e, first: go(0, e.first), second: go(1, e.second) };
     case 'try-catch':
       return { ...e, body: go(0, e.body), handler: go(1, e.handler) };
-    case 'unverified-cast':
-    case 'verified-cast':
+    case 'checked-cast':
+    case 'skipped-cast':
       return { ...e, val: go(0, e.val), cond: go(1, e.cond) };
     case 'table-cell':
       return { ...e, tbl: go(0, e.tbl), rowIdx: go(1, e.rowIdx), col: go(2, e.col) };
@@ -635,8 +635,8 @@ export function finalizeAndApplyLeanVcs(
   }
 
   return transformModuleAtPaths(leafUnit, vcOut.elidedCastPaths, (node, goChild) => {
-    if (node.tag === 'unverified-cast') {
-      return { ...node, tag: 'verified-cast', val: goChild(0, node.val) };
+    if (node.tag === 'checked-cast') {
+      return { ...node, tag: 'skipped-cast', val: goChild(0, node.val) };
     }
     return node;
   });

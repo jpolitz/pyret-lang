@@ -531,7 +531,7 @@ private theorem coneExprRefsIn_congr (nA nD : Nat) {ka1 ka2 kd1 kd2 : Nat → Bo
       coneExprRefsIn_congr nA nD hka hkd a, coneExprRefsIn_congr nA nD hka hkd b]
   | .eqStep sId rId mId args => by
     simp [coneExprRefsIn, hka sId, hka rId, hka mId, coneExprListRefsIn_congr nA nD hka hkd args]
-  | .let_ t a b | .unverifiedCast t _ a b | .verifiedCast t _ a b => by
+  | .let_ t a b | .checkedCast t _ a b | .skippedCast t _ a b => by
     simp [coneExprRefsIn, coneTyAdtsIn_congr nA hka t,
       coneExprRefsIn_congr nA nD hka hkd a, coneExprRefsIn_congr nA nD hka hkd b]
 
@@ -728,7 +728,7 @@ private theorem coneExprRefsIn_full (nA nD : Nat) :
     have hm : (decide (mId ≥ nA) || decide (mId < nA)) = true := by
       rcases Nat.lt_or_ge mId nA with h | h <;> simp [h]
     simp [coneExprRefsIn, hs, hr, hm, coneExprListRefsIn_full nA nD args]
-  | .let_ t a b | .unverifiedCast t _ a b | .verifiedCast t _ a b => by
+  | .let_ t a b | .checkedCast t _ a b | .skippedCast t _ a b => by
     simp [coneExprRefsIn, coneTyAdtsIn_full nA t, coneExprRefsIn_full nA nD a, coneExprRefsIn_full nA nD b]
 
 private theorem coneExprListRefsIn_full (nA nD : Nat) :
@@ -1796,12 +1796,12 @@ theorem coneExprRefsIn_implies_coneDynSimRefs_eraseExpr (nA nD : Nat) (cone : Re
     simp [eraseExpr, coneDynSimRefs,
       coneExprRefsIn_implies_coneDynSimRefs_eraseExpr nA nD cone a h.1,
       coneExprRefsIn_implies_coneDynSimRefs_eraseExpr nA nD cone b h.2]
-  | .rawArrayOf _ a b, h | .asTag _ a b, h | .let_ _ a b, h | .unverifiedCast _ _ a b, h => by
+  | .rawArrayOf _ a b, h | .asTag _ a b, h | .let_ _ a b, h | .checkedCast _ _ a b, h => by
     simp only [coneExprRefsIn, Bool.and_eq_true] at h
     simp [eraseExpr, coneDynSimRefs,
       coneExprRefsIn_implies_coneDynSimRefs_eraseExpr nA nD cone a h.1.2,
       coneExprRefsIn_implies_coneDynSimRefs_eraseExpr nA nD cone b h.2]
-  | .verifiedCast _ _ a _, h => by
+  | .skippedCast _ _ a _, h => by
     simp only [coneExprRefsIn, Bool.and_eq_true] at h
     exact coneExprRefsIn_implies_coneDynSimRefs_eraseExpr nA nD cone a h.1.2
   | .tableCell a b c, h | .tableCellIndex a b c, h | .tableReplaceCol a b c, h

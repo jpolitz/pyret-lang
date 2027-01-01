@@ -1,4 +1,4 @@
-import StaticPyretVerify.CastUpgradeCompat
+import StaticPyretVerify.VerifiedElisionCompat
 
 namespace StaticPyretVerify
 
@@ -358,12 +358,12 @@ theorem isDynVal_of_isValWrapper {Δ : Adts} (γ : List DynExpr) :
   | .rawArrayLen _, h | .adtCtor _ _ _ none _, h | .adtCtor _ _ _ (some _) (_ :: _), h
   | .cases_ _ _ _ _ _ _, h | .isAdt _ _, h | .isVariant _ _ _, h | .asTag _ _ _, h
   | .app _ _, h | .primApp _ _, h | .eqStep _ _ _ _, h | .let_ _ _ _, h | .if_ _ _ _, h
-  | .seq _ _, h | .tryCatch _ _, h | .raise _, h | .unverifiedCast _ _ _ _, h
-  | .verifiedCast _ _ _ _, h => by simp [isValWrapper] at h
+  | .seq _ _, h | .tryCatch _ _, h | .raise _, h | .checkedCast _ _ _ _, h
+  | .skippedCast _ _ _ _, h => by simp [isValWrapper] at h
 
-theorem VerifiedUpgrade.isValWrapper_eq {Δ : Adts} {R : Refines} {D : Defs} {canonDefs : DynDefs} :
+theorem VerifiedElision.isValWrapper_eq {Δ : Adts} {R : Refines} {D : Defs} {canonDefs : DynDefs} :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {facts : List LocalFact} {e1 e2 : Expr},
-      VerifiedUpgrade Δ R D canonDefs tvars ΓK ΓR Γ facts e1 e2 →
+      VerifiedElision Δ R D canonDefs tvars ΓK ΓR Γ facts e1 e2 →
       isValWrapper e2 = isValWrapper e1
   | _, _, _, _, _, _, _, .lit | _, _, _, _, _, _, _, .lam _
   | _, _, _, _, _, _, _, .recLam _ | _, _, _, _, _, _, _, .methVal _ => rfl
@@ -404,7 +404,7 @@ theorem VerifiedUpgrade.isValWrapper_eq {Δ : Adts} {R : Refines} {D : Defs} {ca
   | _, _, _, _, _, _, _, .eqStep _ | _, _, _, _, _, _, _, .let_ _ _
   | _, _, _, _, _, _, _, .if_ _ _ _ | _, _, _, _, _, _, _, .seq _ _
   | _, _, _, _, _, _, _, .tryCatch _ _ | _, _, _, _, _, _, _, .raise _
-  | _, _, _, _, _, _, _, .unverifiedCast _ => rfl
+  | _, _, _, _, _, _, _, .checkedCast _ => rfl
   | _, _, _, _, _, _, _, .elideCast _ _ _ _ => rfl
 
 structure CtxWf (Δ : Adts) (tvars : Nat) (ΓK ΓR : List (List ColKey)) (Γ : List Ty) : Prop where
@@ -1533,7 +1533,7 @@ private theorem isCastCondExpr_of_peelSubOnly :
   | .adtCtor _ _ _ _ _, h | .cases_ _ _ _ _ _ _, h | .isAdt _ _, h | .isVariant _ _ _, h
   | .asTag _ _ _, h | .app _ _, h | .primApp _ _, h | .eqStep _ _ _ _, h | .let_ _ _ _, h
   | .if_ _ _ _, h | .seq _ _, h | .tryCatch _ _, h | .raise _, h
-  | .unverifiedCast _ _ _ _, h | .verifiedCast _ _ _ _, h => h
+  | .checkedCast _ _ _ _, h | .skippedCast _ _ _ _, h => h
 
 private theorem isCastCondExpr_of_extractArgValIdx :
     ∀ {e : Expr} {vi : ValIndex}, extractArgValIdx e = some vi → IsCastCondExpr e
@@ -1559,7 +1559,7 @@ private theorem isCastCondExpr_of_extractArgValIdx :
   | .adtCtor _ _ _ _ _, _, h | .cases_ _ _ _ _ _ _, _, h | .isAdt _ _, _, h | .isVariant _ _ _, _, h
   | .asTag _ _ _, _, h | .app _ _, _, h | .primApp _ _, _, h | .eqStep _ _ _ _, _, h | .let_ _ _ _, _, h
   | .if_ _ _ _, _, h | .seq _ _, _, h | .tryCatch _ _, _, h | .raise _, _, h
-  | .unverifiedCast _ _ _ _, _, h | .verifiedCast _ _ _ _, _, h => by cases h
+  | .checkedCast _ _ _ _, _, h | .skippedCast _ _ _ _, _, h => by cases h
 
 private theorem isCastCondExpr_of_extractPredFnGvar :
     ∀ {e : Expr} {p : Nat × List Ty}, extractPredFnGvar e = some p → IsCastCondExpr e
@@ -1586,7 +1586,7 @@ private theorem isCastCondExpr_of_extractPredFnGvar :
   | .adtCtor _ _ _ _ _, _, h | .cases_ _ _ _ _ _ _, _, h | .isAdt _ _, _, h | .isVariant _ _ _, _, h
   | .asTag _ _ _, _, h | .app _ _, _, h | .primApp _ _, _, h | .eqStep _ _ _ _, _, h | .let_ _ _ _, _, h
   | .if_ _ _ _, _, h | .seq _ _, _, h | .tryCatch _ _, _, h | .raise _, _, h
-  | .unverifiedCast _ _ _ _, _, h | .verifiedCast _ _ _ _, _, h => by cases h
+  | .checkedCast _ _ _ _, _, h | .skippedCast _ _ _ _, _, h => by cases h
 
 private theorem isCastCondExpr_of_matchCastValArgs :
     ∀ {vas : List ValIndex} {args : List Expr},
@@ -1956,7 +1956,7 @@ private theorem lookupField_wfSubTy {Δ : Adts} {ΓK ΓR : List (List ColKey)} {
         (by simp [WfSubTy, SepTy, WfExtraTy, wfDataArities, wfMuClosed, hwf.1.2, hwf.2.1.2, hwf.2.2.2])
         hlk
 
-theorem VerifiedUpgrade.fundamental {Δ : Adts} {R : Refines} {D D_full : Defs} {canonDefs : DynDefs}
+theorem VerifiedElision.fundamental {Δ : Adts} {R : Refines} {D D_full : Defs} {canonDefs : DynDefs}
     (hwfΔ : WfAdts Δ)
     (hwfRefFull : checkWfRefinesFull Δ R D_full = true)
     (hpreD : D.map (·.ty) <+: D_full.map (·.ty))
@@ -1964,11 +1964,11 @@ theorem VerifiedUpgrade.fundamental {Δ : Adts} {R : Refines} {D D_full : Defs} 
     (hnlD : ∀ d ∈ D, noLocalValIdx d.ty = true) :
     ∀ {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {facts : List LocalFact}
       {e1 e2 : Expr},
-      VerifiedUpgrade Δ R D canonDefs tvars ΓK ΓR Γ facts e1 e2 →
+      VerifiedElision Δ R D canonDefs tvars ΓK ΓR Γ facts e1 e2 →
       FundGoal Δ R D canonDefs tvars ΓK ΓR Γ facts e1 e2 := by
   have hwfF : WfAdtFieldsSem Δ = true := wfAdtFieldsSem_of_wfAdts_and_refines hwfΔ hwfRefFull
   intro tvars ΓK ΓR Γ facts e1 e2 hup
-  have hrec := @VerifiedUpgrade.rec Δ R D canonDefs
+  have hrec := @VerifiedElision.rec Δ R D canonDefs
     (fun tvars ΓK ΓR Γ facts e1 e2 _ => FundGoal Δ R D canonDefs tvars ΓK ΓR Γ facts e1 e2)
     (fun tvars ΓK ΓR Γ facts es1 es2 _ => FundListGoal Δ R D canonDefs tvars ΓK ΓR Γ facts es1 es2)
     (fun tvars ΓK ΓR Γ facts fs1 fs2 _ => FundFieldsGoal Δ R D canonDefs tvars ΓK ΓR Γ facts fs1 fs2)
@@ -4374,7 +4374,7 @@ theorem VerifiedUpgrade.fundamental {Δ : Adts} {R : Refines} {D D_full : Defs} 
       exact exprRel_raise hT hnm
         ((ihE hctx halloc hsynE k ρT ρK ρR γ1 γ2 w hlenT henv hT hR_env hL hF).1 hG hdefs)
     · cases hrest
-  case unverifiedCast =>
+  case checkedCast =>
     intro tvars ΓK ΓR Γ facts ty lbl val1 val2 cond _ ihV T hctx halloc hsyn k ρT ρK ρR γ1 γ2 w
       hlenT henv hT hR_env hL hF
     refine mkFund_nonVal rfl rfl hsyn (fun hG hdefs => ?_)
@@ -4413,7 +4413,7 @@ theorem VerifiedUpgrade.fundamental {Δ : Adts} {R : Refines} {D D_full : Defs} 
                   1
               have hwfCondTy := (synthExpr_wfAndSub hwfΔ hwfF hwfD hctxCond hsynCond).2
               have hcastCond := isCastCondExpr_of_checkRefineCastCond hchkCond
-              refine exprRel_unverifiedCast hwfΔ hctx.wfK hdefs.2.1 henv hT hR_env hG hL
+              refine exprRel_checkedCast hwfΔ hctx.wfK hdefs.2.1 henv hT hR_env hG hL
                 hwfCast.1 hwfCast.2 hR_lk hchkCond hwfValTy hsubVal hwfCondTy hsubCond
                 ((ihV hctx halloc.1 hsynV k ρT ρK ρR γ1 γ2 w hlenT henv hT hR_env hL hF).1 hG hdefs)
                 (fun j hjk w1 v1 v2 hkeep hv1 hv2 hunfRel => ?_)

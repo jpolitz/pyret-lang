@@ -1,4 +1,4 @@
-import StaticPyretVerify.CastUpgradeCompatData
+import StaticPyretVerify.VerifiedElisionCompatData
 
 namespace StaticPyretVerify
 
@@ -145,8 +145,8 @@ theorem isValWrapper_of_isPolySafe :
   | .adtCtor _ _ _ none _, h | .adtCtor _ _ _ (some _) (_ :: _), h
   | .cases_ _ _ _ _ _ _, h | .isAdt _ _, h | .isVariant _ _ _, h | .asTag _ _ _, h
   | .app _ _, h | .primApp _ _, h | .eqStep _ _ _ _, h | .let_ _ _ _, h | .if_ _ _ _, h
-  | .seq _ _, h | .tryCatch _ _, h | .raise _, h | .unverifiedCast _ _ _ _, h
-  | .verifiedCast _ _ _ _, h => by simp [isPolySafe] at h
+  | .seq _ _, h | .tryCatch _ _, h | .raise _, h | .checkedCast _ _ _ _, h
+  | .skippedCast _ _ _ _, h => by simp [isPolySafe] at h
 
 theorem isValWrapper_of_isMethFnLam :
     ∀ {e : Expr}, isMethFnLam e = true → isValWrapper e = true
@@ -167,14 +167,14 @@ theorem isValWrapper_of_isMethFnLam :
   | .rawArrayOf _ _ _, h | .rawArrayGet _ _, h | .rawArraySet _ _ _, h | .rawArrayLen _, h
   | .adtCtor _ _ _ _ _, h | .cases_ _ _ _ _ _ _, h | .isAdt _ _, h | .isVariant _ _ _, h
   | .asTag _ _ _, h | .app _ _, h | .primApp _ _, h | .eqStep _ _ _ _, h | .let_ _ _ _, h
-  | .if_ _ _ _, h | .seq _ _, h | .tryCatch _ _, h | .raise _, h | .unverifiedCast _ _ _ _, h
-  | .verifiedCast _ _ _ _, h => by simp [isMethFnLam] at h
+  | .if_ _ _ _, h | .seq _ _, h | .tryCatch _ _, h | .raise _, h | .checkedCast _ _ _ _, h
+  | .skippedCast _ _ _ _, h => by simp [isMethFnLam] at h
 
-theorem VerifiedUpgrade.eraseExpr_isMethFnLam
+theorem VerifiedElision.eraseExpr_isMethFnLam
     {Δ : Adts} {R : Refines} {D : Defs} {canonDefs : DynDefs}
     {e1 : Expr} {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty}
     {facts : List LocalFact} {e2 : Expr}
-    (hup : VerifiedUpgrade Δ R D canonDefs tvars ΓK ΓR Γ facts e1 e2)
+    (hup : VerifiedElision Δ R D canonDefs tvars ΓK ΓR Γ facts e1 e2)
     (hm : isMethFnLam e1 = true) :
     ∃ ar fb1 fb2, eraseExpr e1 = .lam ar fb1 ∧ eraseExpr e2 = .lam ar fb2 := by
   cases e1 <;> try (simp [isMethFnLam] at hm)

@@ -135,10 +135,10 @@ theorem wfTyVars_adtsExt {Δ Δ' : Adts} :
 end
 
 mutual
-theorem checkInputAllocsWith_adtsExt {allowVerified : Bool} {Δ Δ' : Adts} :
+theorem checkInputAllocsWith_adtsExt {allowSkipped : Bool} {Δ Δ' : Adts} :
     ∀ {e : Expr},
-      checkInputAllocsWith allowVerified Δ e = true →
-      checkInputAllocsWith allowVerified (Δ ++ Δ') e = true
+      checkInputAllocsWith allowSkipped Δ e = true →
+      checkInputAllocsWith allowSkipped (Δ ++ Δ') e = true
   | .bvar _, _ | .gvar _, _ | .lit _, _ | .allocUninit _, _ => rfl
   | .refVal _, h | .arrVal _, h | .tuple (some _) _, h | .record (some _) _, h
   | .rowLit (some _) _, h | .tableLit (some _) _ _ _, h => by
@@ -179,10 +179,10 @@ theorem checkInputAllocsWith_adtsExt {allowVerified : Bool} {Δ Δ' : Adts} :
   | .tableStack a b, h | .tableHConcat a b, h | .tableDrop a b, h
   | .setRef a b, h | .rawArrayOf _ a b, h | .rawArrayGet a b, h
   | .asTag _ a b, h | .let_ _ a b, h | .seq a b, h | .tryCatch a b, h
-  | .unverifiedCast _ _ a b, h => by
+  | .checkedCast _ _ a b, h => by
     simp only [checkInputAllocsWith, Bool.and_eq_true] at h ⊢
     exact ⟨checkInputAllocsWith_adtsExt h.1, checkInputAllocsWith_adtsExt h.2⟩
-  | .verifiedCast _ _ a b, h => by
+  | .skippedCast _ _ a b, h => by
     simp only [checkInputAllocsWith, Bool.and_eq_true] at h ⊢
     exact ⟨⟨h.1.1, checkInputAllocsWith_adtsExt h.1.2⟩, checkInputAllocsWith_adtsExt h.2⟩
   | .tableCell a b c, h | .tableCellIndex a b c, h | .tableReplaceCol a b c, h
@@ -201,46 +201,46 @@ theorem checkInputAllocsWith_adtsExt {allowVerified : Bool} {Δ Δ' : Adts} :
     exact ⟨⟨checkInputAllocsWith_adtsExt h.1.1, checkInputAllocsBranchesWith_adtsExt h.1.2⟩,
       checkInputAllocsOptWith_adtsExt h.2⟩
 
-theorem checkInputAllocsListWith_adtsExt {allowVerified : Bool} {Δ Δ' : Adts} :
+theorem checkInputAllocsListWith_adtsExt {allowSkipped : Bool} {Δ Δ' : Adts} :
     ∀ {es : List Expr},
-      checkInputAllocsListWith allowVerified Δ es = true →
-      checkInputAllocsListWith allowVerified (Δ ++ Δ') es = true
+      checkInputAllocsListWith allowSkipped Δ es = true →
+      checkInputAllocsListWith allowSkipped (Δ ++ Δ') es = true
   | [], _ => rfl
   | _ :: _, h => by
     simp only [checkInputAllocsListWith, Bool.and_eq_true] at h ⊢
     exact ⟨checkInputAllocsWith_adtsExt h.1, checkInputAllocsListWith_adtsExt h.2⟩
 
-theorem checkInputAllocsFieldsWith_adtsExt {allowVerified : Bool} {Δ Δ' : Adts} :
+theorem checkInputAllocsFieldsWith_adtsExt {allowSkipped : Bool} {Δ Δ' : Adts} :
     ∀ {fs : List (PString × Expr)},
-      checkInputAllocsFieldsWith allowVerified Δ fs = true →
-      checkInputAllocsFieldsWith allowVerified (Δ ++ Δ') fs = true
+      checkInputAllocsFieldsWith allowSkipped Δ fs = true →
+      checkInputAllocsFieldsWith allowSkipped (Δ ++ Δ') fs = true
   | [], _ => rfl
   | (_, _) :: _, h => by
     simp only [checkInputAllocsFieldsWith, Bool.and_eq_true] at h ⊢
     exact ⟨checkInputAllocsWith_adtsExt h.1, checkInputAllocsFieldsWith_adtsExt h.2⟩
 
-theorem checkInputAllocsRowsWith_adtsExt {allowVerified : Bool} {Δ Δ' : Adts} :
+theorem checkInputAllocsRowsWith_adtsExt {allowSkipped : Bool} {Δ Δ' : Adts} :
     ∀ {rs : List (List Expr)},
-      checkInputAllocsRowsWith allowVerified Δ rs = true →
-      checkInputAllocsRowsWith allowVerified (Δ ++ Δ') rs = true
+      checkInputAllocsRowsWith allowSkipped Δ rs = true →
+      checkInputAllocsRowsWith allowSkipped (Δ ++ Δ') rs = true
   | [], _ => rfl
   | _ :: _, h => by
     simp only [checkInputAllocsRowsWith, Bool.and_eq_true] at h ⊢
     exact ⟨checkInputAllocsListWith_adtsExt h.1, checkInputAllocsRowsWith_adtsExt h.2⟩
 
-theorem checkInputAllocsBranchesWith_adtsExt {allowVerified : Bool} {Δ Δ' : Adts} :
+theorem checkInputAllocsBranchesWith_adtsExt {allowSkipped : Bool} {Δ Δ' : Adts} :
     ∀ {bs : List (Nat × Expr)},
-      checkInputAllocsBranchesWith allowVerified Δ bs = true →
-      checkInputAllocsBranchesWith allowVerified (Δ ++ Δ') bs = true
+      checkInputAllocsBranchesWith allowSkipped Δ bs = true →
+      checkInputAllocsBranchesWith allowSkipped (Δ ++ Δ') bs = true
   | [], _ => rfl
   | (_, _) :: _, h => by
     simp only [checkInputAllocsBranchesWith, Bool.and_eq_true] at h ⊢
     exact ⟨checkInputAllocsWith_adtsExt h.1, checkInputAllocsBranchesWith_adtsExt h.2⟩
 
-theorem checkInputAllocsOptWith_adtsExt {allowVerified : Bool} {Δ Δ' : Adts} :
+theorem checkInputAllocsOptWith_adtsExt {allowSkipped : Bool} {Δ Δ' : Adts} :
     ∀ {oe : Option Expr},
-      checkInputAllocsOptWith allowVerified Δ oe = true →
-      checkInputAllocsOptWith allowVerified (Δ ++ Δ') oe = true
+      checkInputAllocsOptWith allowSkipped Δ oe = true →
+      checkInputAllocsOptWith allowSkipped (Δ ++ Δ') oe = true
   | none, _ => rfl
   | some _, h => checkInputAllocsWith_adtsExt h
 end
@@ -528,12 +528,12 @@ theorem hasType_envExt {Δ Δ' : Adts} {R R' : Refines} {D D' : Defs} {ST : Stor
   case t_sub => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_sub ih h1 h2
   case t_tryCatch => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tryCatch ih1 ih2
   case t_raise => intro _ _ _ _ _ _ ih; exact .t_raise ih
-  case t_unverifiedCast =>
+  case t_checkedCast =>
     intro _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 hrd h4 h5 h6 h7 _ _ ih1 ih2
-    exact .t_unverifiedCast h1 h2 (getElem?_append_of_some hrd) h4 h5 h6 h7 ih1 ih2
-  case t_verifiedCast =>
+    exact .t_checkedCast h1 h2 (getElem?_append_of_some hrd) h4 h5 h6 h7 ih1 ih2
+  case t_skippedCast =>
     intro _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 hrd h4 h5 h6 h7 _ _ ih1 ih2
-    exact .t_verifiedCast h1 h2 (getElem?_append_of_some hrd) h4 h5 h6 h7 ih1 ih2
+    exact .t_skippedCast h1 h2 (getElem?_append_of_some hrd) h4 h5 h6 h7 ih1 ih2
   case t_subsumption => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_subsumption ih h1 h2
   case nil => intros; exact .nil
   case cons => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .cons ih1 ih2
@@ -697,12 +697,12 @@ theorem hasType_sameDefTys {Δ : Adts} {R : Refines} {D1 D2 : Defs} {ST : StoreT
   case t_sub => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_sub ih h1 h2
   case t_tryCatch => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tryCatch ih1 ih2
   case t_raise => intro _ _ _ _ _ _ ih; exact .t_raise ih
-  case t_unverifiedCast =>
+  case t_checkedCast =>
     intro _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 _ _ ih1 ih2
-    exact .t_unverifiedCast h1 h2 h3 h4 h5 h6 h7 ih1 ih2
-  case t_verifiedCast =>
+    exact .t_checkedCast h1 h2 h3 h4 h5 h6 h7 ih1 ih2
+  case t_skippedCast =>
     intro _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 _ _ ih1 ih2
-    exact .t_verifiedCast h1 h2 h3 h4 h5 h6 h7 ih1 ih2
+    exact .t_skippedCast h1 h2 h3 h4 h5 h6 h7 ih1 ih2
   case t_subsumption => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_subsumption ih h1 h2
   case nil => intros; exact .nil
   case cons => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .cons ih1 ih2
@@ -718,46 +718,46 @@ theorem hasType_sameDefTys {Δ : Adts} {R : Refines} {D1 D2 : Defs} {ST : StoreT
   case cons => intro _ _ _ _ _ _ _ _ _ _ _ hv _ _ ih1 ih2; exact .cons hv ih1 ih2
   exact h
 
-inductive WfTopDeclsWith (allowVerified : Bool) (Δ : Adts) (R : Refines) :
+inductive WfTopDeclsWith (allowSkipped : Bool) (Δ : Adts) (R : Refines) :
     Defs → List TopDecl → Defs → Prop where
   | nil {D_sig} :
-      WfTopDeclsWith allowVerified Δ R D_sig [] D_sig
+      WfTopDeclsWith allowSkipped Δ R D_sig [] D_sig
   | cons_funGroup {D_sig fg rest D_out} :
       (∀ d ∈ fg,
         isVal d.body = true ∧
-        checkInputAllocsWith allowVerified Δ d.body = true ∧
+        checkInputAllocsWith allowSkipped Δ d.body = true ∧
         freeFrom 0 0 0 d.ty = true ∧
         WfTy Δ 0 [] [] d.ty = true ∧
         HasType Δ R (D_sig ++ fg) [] 0 [] [] [] d.body d.ty) →
-      WfTopDeclsWith allowVerified Δ R (D_sig ++ fg) rest D_out →
-      WfTopDeclsWith allowVerified Δ R D_sig (.funGroup fg :: rest) D_out
+      WfTopDeclsWith allowSkipped Δ R (D_sig ++ fg) rest D_out →
+      WfTopDeclsWith allowSkipped Δ R D_sig (.funGroup fg :: rest) D_out
   | cons_valDecl {D_sig ty init rest D_out} :
-      checkInputAllocsWith allowVerified Δ init = true →
+      checkInputAllocsWith allowSkipped Δ init = true →
       freeFrom 0 0 0 ty = true →
       WfTy Δ 0 [] [] ty = true →
       HasType Δ R D_sig [] 0 [] [] [] init ty →
-      WfTopDeclsWith allowVerified Δ R (D_sig ++ [{ ty := ty, body := .lit .nothing }]) rest D_out →
-      WfTopDeclsWith allowVerified Δ R D_sig (.valDecl ty init :: rest) D_out
+      WfTopDeclsWith allowSkipped Δ R (D_sig ++ [{ ty := ty, body := .lit .nothing }]) rest D_out →
+      WfTopDeclsWith allowSkipped Δ R D_sig (.valDecl ty init :: rest) D_out
 
 abbrev WfTopDecls := WfTopDeclsWith false
-abbrev WfUpgradedTopDecls := WfTopDeclsWith true
+abbrev WfElidedTopDecls := WfTopDeclsWith true
 
-def WfModuleMainWith (allowVerified : Bool) (Δ : Adts) (R : Refines) (D : Defs) :
+def WfModuleMainWith (allowSkipped : Bool) (Δ : Adts) (R : Refines) (D : Defs) :
     Option (Expr × Ty) → Prop
   | none => True
   | some (mainE, mainTy) =>
-    checkInputAllocsWith allowVerified Δ mainE = true ∧
+    checkInputAllocsWith allowSkipped Δ mainE = true ∧
     freeFrom 0 0 0 mainTy = true ∧
     WfTy Δ 0 [] [] mainTy = true ∧
     HasType Δ R D [] 0 [] [] [] mainE mainTy
 
 abbrev WfModuleMain := WfModuleMainWith false
-abbrev WfUpgradedModuleMain := WfModuleMainWith true
+abbrev WfElidedModuleMain := WfModuleMainWith true
 
-theorem wfTopDeclsWith_adtsRefinesExt {allowVerified : Bool} {Δ Δ' : Adts} {R R' : Refines} :
+theorem wfTopDeclsWith_adtsRefinesExt {allowSkipped : Bool} {Δ Δ' : Adts} {R R' : Refines} :
     ∀ {D_sig : Defs} {decls : List TopDecl} {D_out : Defs},
-      WfTopDeclsWith allowVerified Δ R D_sig decls D_out →
-      WfTopDeclsWith allowVerified (Δ ++ Δ') (R ++ R') D_sig decls D_out
+      WfTopDeclsWith allowSkipped Δ R D_sig decls D_out →
+      WfTopDeclsWith allowSkipped (Δ ++ Δ') (R ++ R') D_sig decls D_out
   | _, [], _, .nil => .nil
   | _, .funGroup _ :: _, _, .cons_funGroup hfg hrest =>
     .cons_funGroup
@@ -769,11 +769,11 @@ theorem wfTopDeclsWith_adtsRefinesExt {allowVerified : Bool} {Δ Δ' : Adts} {R 
     .cons_valDecl (checkInputAllocsWith_adtsExt ha) hf (wfTy_adtsExt hw) (hasType_adtsRefinesExt hi)
       (wfTopDeclsWith_adtsRefinesExt hrest)
 
-theorem wfTopDeclsWith_append {allowVerified : Bool} {Δ : Adts} {R : Refines} :
+theorem wfTopDeclsWith_append {allowSkipped : Bool} {Δ : Adts} {R : Refines} :
     ∀ {D0 D1 D2 : Defs} {ds1 ds2 : List TopDecl},
-      WfTopDeclsWith allowVerified Δ R D0 ds1 D1 →
-      WfTopDeclsWith allowVerified Δ R D1 ds2 D2 →
-      WfTopDeclsWith allowVerified Δ R D0 (ds1 ++ ds2) D2
+      WfTopDeclsWith allowSkipped Δ R D0 ds1 D1 →
+      WfTopDeclsWith allowSkipped Δ R D1 ds2 D2 →
+      WfTopDeclsWith allowSkipped Δ R D0 (ds1 ++ ds2) D2
   | _, _, _, [], _, .nil, h2 => h2
   | _, _, _, .funGroup _ :: _, _, .cons_funGroup hfg hrest, h2 =>
     .cons_funGroup hfg (wfTopDeclsWith_append hrest h2)
@@ -786,10 +786,10 @@ private theorem bind_ok_inv {ε α β : Type} {m : Except ε α} {f : α → Exc
   | error _ => cases h
   | ok a => exact ⟨a, rfl, h⟩
 
-theorem checkTopDeclsWith_sound {allowVerified : Bool} {Δ : Adts} {R : Refines} (hwfΔ : WfAdts Δ) :
+theorem checkTopDeclsWith_sound {allowSkipped : Bool} {Δ : Adts} {R : Refines} (hwfΔ : WfAdts Δ) :
     ∀ {D_sig : Defs} {decls : List TopDecl} {D_out : Defs},
-      checkTopDeclsWith allowVerified Δ R D_sig decls = .ok D_out →
-      WfTopDeclsWith allowVerified Δ R D_sig decls D_out
+      checkTopDeclsWith allowSkipped Δ R D_sig decls = .ok D_out →
+      WfTopDeclsWith allowSkipped Δ R D_sig decls D_out
   | _, [], _, h => by
     cases h
     exact .nil
@@ -813,9 +813,9 @@ theorem checkTopDeclsWith_sound {allowVerified : Bool} {Δ : Adts} {R : Refines}
       · cases hrest
     · cases h
 
-theorem wfTopDeclsWith_prefixTys {allowVerified : Bool} {Δ : Adts} {R : Refines} :
+theorem wfTopDeclsWith_prefixTys {allowSkipped : Bool} {Δ : Adts} {R : Refines} :
     ∀ {D_sig : Defs} {decls : List TopDecl} {D_out : Defs},
-      WfTopDeclsWith allowVerified Δ R D_sig decls D_out →
+      WfTopDeclsWith allowSkipped Δ R D_sig decls D_out →
       ∃ tail, D_sig.map (·.ty) ++ tail = D_out.map (·.ty)
   | _, [], _, .nil => ⟨[], List.append_nil _⟩
   | _, .funGroup fg :: _, _, .cons_funGroup _ hrest => by
@@ -840,9 +840,9 @@ theorem wfHooksAt_of_prefixTys {Δ : Adts} {D_sub D_full : Defs} {tail : List Ty
     simp only [hdf, Option.map_some, Option.some.injEq] at hfullTy
     exact hfullTy.symm.trans (hfull adtId adt hk df hadt hhook hdf)
 
-theorem checkModuleInEnvWith_sound {allowVerified : Bool} {Δ : Adts} {R : Refines} {D_sig : Defs} {m : ModuleUnit}
+theorem checkModuleInEnvWith_sound {allowSkipped : Bool} {Δ : Adts} {R : Refines} {D_sig : Defs} {m : ModuleUnit}
     {Δ_out : Adts} {R_out : Refines} {D_out : Defs}
-    (h : checkModuleInEnvWith allowVerified Δ R D_sig m = .ok (Δ_out, R_out, D_out)) :
+    (h : checkModuleInEnvWith allowSkipped Δ R D_sig m = .ok (Δ_out, R_out, D_out)) :
     m.baseAdts = Δ.length ∧
     m.baseRefines = R.length ∧
     m.baseDefs = D_sig.length ∧
@@ -852,8 +852,8 @@ theorem checkModuleInEnvWith_sound {allowVerified : Bool} {Δ : Adts} {R : Refin
     WfRefines Δ_out R_out ∧
     WfHooksAt Δ_out D_out ∧
     WfRefinePredsAt R_out D_out ∧
-    WfTopDeclsWith allowVerified Δ_out R_out D_sig m.decls D_out ∧
-    WfModuleMainWith allowVerified Δ_out R_out D_out m.main := by
+    WfTopDeclsWith allowSkipped Δ_out R_out D_sig m.decls D_out ∧
+    WfModuleMainWith allowSkipped Δ_out R_out D_out m.main := by
   dsimp only [checkModuleInEnvWith] at h
   split at h
   · rename_i hoff0
@@ -899,21 +899,21 @@ theorem checkModuleInEnvWith_sound {allowVerified : Bool} {Δ : Adts} {R : Refin
     · cases h
   · cases h
 
-private theorem checkModuleListWith_sound {allowVerified : Bool} :
+private theorem checkModuleListWith_sound {allowSkipped : Bool} :
     ∀ {ms : List ModuleUnit} {Δ Δ_out : Adts} {R R_out : Refines} {D_sig D_out : Defs} {accDecls : List TopDecl},
       WfAdts Δ →
       WfRefines Δ R →
       WfHooksAt Δ D_sig →
       WfRefinePredsAt R D_sig →
-      WfTopDeclsWith allowVerified Δ R [] accDecls D_sig →
-      checkModuleListWith allowVerified Δ R D_sig ms = .ok (Δ_out, R_out, D_out) →
+      WfTopDeclsWith allowSkipped Δ R [] accDecls D_sig →
+      checkModuleListWith allowSkipped Δ R D_sig ms = .ok (Δ_out, R_out, D_out) →
       Δ_out = ms.foldl (fun acc m => acc ++ m.adts) Δ ∧
       R_out = ms.foldl (fun acc m => acc ++ m.refines) R ∧
       WfAdts Δ_out ∧
       WfRefines Δ_out R_out ∧
       WfHooksAt Δ_out D_out ∧
       WfRefinePredsAt R_out D_out ∧
-      WfTopDeclsWith allowVerified Δ_out R_out [] (ms.foldl (fun acc m => acc ++ m.decls) accDecls) D_out
+      WfTopDeclsWith allowSkipped Δ_out R_out [] (ms.foldl (fun acc m => acc ++ m.decls) accDecls) D_out
   | [], _, _, _, _, _, _, _, hwfΔ, hwfR, hwfH, hwfRP, hacc, h => by
     cases h
     exact ⟨rfl, rfl, hwfΔ, hwfR, hwfH, hwfRP, hacc⟩
@@ -922,24 +922,24 @@ private theorem checkModuleListWith_sound {allowVerified : Bool} :
     obtain ⟨⟨Δ', R', D'⟩, hm, hrest⟩ := bind_ok_inv h
     dsimp only at hrest
     obtain ⟨_, _, _, rfl, rfl, hwfΔ', hwfR', hwfH', hwfRP', htopM, _⟩ := checkModuleInEnvWith_sound hm
-    have hacc' : WfTopDeclsWith allowVerified (Δ ++ m.adts) (R ++ m.refines) [] (accDecls ++ m.decls) D' :=
+    have hacc' : WfTopDeclsWith allowSkipped (Δ ++ m.adts) (R ++ m.refines) [] (accDecls ++ m.decls) D' :=
       wfTopDeclsWith_append (wfTopDeclsWith_adtsRefinesExt hacc) htopM
     exact checkModuleListWith_sound (ms := ms) (Δ := Δ ++ m.adts) (R := R ++ m.refines)
       hwfΔ' hwfR' hwfH' hwfRP' hacc' hrest
 
-private theorem checkModuleListWith_append (allowVerified : Bool) :
+private theorem checkModuleListWith_append (allowSkipped : Bool) :
     ∀ (ms1 ms2 : List ModuleUnit) (Δ : Adts) (R : Refines) (D_sig : Defs),
-      checkModuleListWith allowVerified Δ R D_sig (ms1 ++ ms2) =
-        (do let (Δ1, R1, D1) ← checkModuleListWith allowVerified Δ R D_sig ms1
-            checkModuleListWith allowVerified Δ1 R1 D1 ms2)
+      checkModuleListWith allowSkipped Δ R D_sig (ms1 ++ ms2) =
+        (do let (Δ1, R1, D1) ← checkModuleListWith allowSkipped Δ R D_sig ms1
+            checkModuleListWith allowSkipped Δ1 R1 D1 ms2)
   | [], _, _, _, _ => rfl
   | m :: ms1, ms2, Δ, R, D_sig => by
     simp only [List.cons_append, checkModuleListWith]
-    cases checkModuleInEnvWith allowVerified Δ R D_sig m with
+    cases checkModuleInEnvWith allowSkipped Δ R D_sig m with
     | error _ => rfl
-    | ok triple => exact checkModuleListWith_append allowVerified ms1 ms2 triple.1 triple.2.1 triple.2.2
+    | ok triple => exact checkModuleListWith_append allowSkipped ms1 ms2 triple.1 triple.2.1 triple.2.2
 
-def WfDAGWith (allowVerified : Bool) (mods : List ModuleUnit) (leaf : ModuleUnit) : Prop :=
+def WfDAGWith (allowSkipped : Bool) (mods : List ModuleUnit) (leaf : ModuleUnit) : Prop :=
   let allMods := mods ++ [leaf]
   let Δ_all := allMods.foldl (fun acc m => acc ++ m.adts) []
   let R_all := allMods.foldl (fun acc m => acc ++ m.refines) []
@@ -949,15 +949,15 @@ def WfDAGWith (allowVerified : Bool) (mods : List ModuleUnit) (leaf : ModuleUnit
     WfRefines Δ_all R_all ∧
     WfHooksAt Δ_all D_all ∧
     WfRefinePredsAt R_all D_all ∧
-    WfTopDeclsWith allowVerified Δ_all R_all [] allDecls D_all ∧
-    WfModuleMainWith allowVerified Δ_all R_all D_all leaf.main
+    WfTopDeclsWith allowSkipped Δ_all R_all [] allDecls D_all ∧
+    WfModuleMainWith allowSkipped Δ_all R_all D_all leaf.main
 
 abbrev WfDAG := WfDAGWith false
-abbrev WfUpgradedDAG := WfDAGWith true
+abbrev WfElidedDAG := WfDAGWith true
 
-theorem checkDAGWith_sound {allowVerified : Bool} {mods : List ModuleUnit} {leaf : ModuleUnit}
-    (h : checkDAGWith allowVerified mods leaf = .ok ()) :
-    WfDAGWith allowVerified mods leaf := by
+theorem checkDAGWith_sound {allowSkipped : Bool} {mods : List ModuleUnit} {leaf : ModuleUnit}
+    (h : checkDAGWith allowSkipped mods leaf = .ok ()) :
+    WfDAGWith allowSkipped mods leaf := by
   unfold checkDAGWith at h
   obtain ⟨⟨Δ_out, R_out, D_out⟩, hlist, _⟩ := bind_ok_inv h
   have hwfEmpty : WfAdts [] := rfl
@@ -980,8 +980,8 @@ theorem checkDAG_sound {mods : List ModuleUnit} {leaf : ModuleUnit}
     (h : checkDAG mods leaf = .ok ()) : WfDAG mods leaf :=
   checkDAGWith_sound h
 
-theorem checkUpgradedDAG_sound {mods : List ModuleUnit} {leaf : ModuleUnit}
-    (h : checkUpgradedDAG mods leaf = .ok ()) : WfUpgradedDAG mods leaf :=
+theorem checkElidedDAG_sound {mods : List ModuleUnit} {leaf : ModuleUnit}
+    (h : checkElidedDAG mods leaf = .ok ()) : WfElidedDAG mods leaf :=
   checkDAGWith_sound h
 
 end StaticPyret

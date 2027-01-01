@@ -1,4 +1,4 @@
-import StaticPyretVerify.CastUpgradeCast
+import StaticPyretVerify.VerifiedElisionCast
 
 namespace StaticPyretVerify
 

@@ -3,5 +3,5 @@ import StaticPyretVerify.StoreFree
 import StaticPyretVerify.ConeSim
 import StaticPyretVerify.PruneSound
 import StaticPyretVerify.ElisionSound
-import StaticPyretVerify.CastUpgrade
+import StaticPyretVerify.VerifiedElision
 import StaticPyretVerify.VCGenSound

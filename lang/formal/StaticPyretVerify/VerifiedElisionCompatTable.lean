@@ -1,4 +1,4 @@
-import StaticPyretVerify.CastUpgradeCompatTableA
+import StaticPyretVerify.VerifiedElisionCompatTableA
 
 namespace StaticPyretVerify
 

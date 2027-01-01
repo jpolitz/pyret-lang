@@ -1,4 +1,4 @@
-import StaticPyretVerify.CastUpgradeFund
+import StaticPyretVerify.VerifiedElisionFund
 
 namespace StaticPyretVerify
 
@@ -637,8 +637,8 @@ theorem synthExprTR_adtsRefinesExt {Δ Δ' : Adts} {R R' : Refines} {D : Defs} :
     unfold synthExprTR at h ⊢
     refine applyLetExitExcept_imp' (fun _ => except_if_imp' isEqStepAdt_adtsExt (fun _ => ?_)) h
     exact except_bind_imp' (fun _ => checkArgList_adtsRefinesExt) (fun _ _ h0 => h0)
-  | _, _, _, _, _, .unverifiedCast ty _ _ _, _, h
-  | _, _, _, _, _, .verifiedCast ty _ _ _, _, h => by
+  | _, _, _, _, _, .checkedCast ty _ _ _, _, h
+  | _, _, _, _, _, .skippedCast ty _ _ _, _, h => by
     unfold synthExprTR at h ⊢
     refine applyLetExitExcept_imp' (fun _ h1 => ?_) h
     cases ty with
@@ -741,17 +741,17 @@ theorem checkCasesElse_adtsRefinesExt {Δ Δ' : Adts} {R R' : Refines} {D : Defs
     exact except_bind_imp' (fun _ => synthExprTR_adtsRefinesExt) (fun _ _ h0 => h0) h
 end
 
-theorem checkDefListWith_adtsRefinesExt {allowVerified : Bool} {Δ Δ' : Adts} {R R' : Refines} {D : Defs} :
+theorem checkDefListWith_adtsRefinesExt {allowSkipped : Bool} {Δ Δ' : Adts} {R R' : Refines} {D : Defs} :
     ∀ {ds : List DefEntry},
-      checkDefListWith allowVerified Δ R D ds = .ok () →
-      checkDefListWith allowVerified (Δ ++ Δ') (R ++ R') D ds = .ok ()
+      checkDefListWith allowSkipped Δ R D ds = .ok () →
+      checkDefListWith allowSkipped (Δ ++ Δ') (R ++ R') D ds = .ok ()
   | [], _ => rfl
   | d :: _, h => by
     unfold checkDefListWith at h ⊢
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
-      have hc' : (isVal d.body && checkInputAllocsWith allowVerified (Δ ++ Δ') d.body &&
+      have hc' : (isVal d.body && checkInputAllocsWith allowSkipped (Δ ++ Δ') d.body &&
           freeFrom 0 0 0 d.ty && WfTy (Δ ++ Δ') 0 [] [] d.ty &&
           WfRefineTy (R ++ R') D 0 [] true d.ty) = true := by
         simp [hc.1.1.1.1, checkInputAllocsWith_adtsExt hc.1.1.1.2, hc.1.1.2,
@@ -772,14 +772,14 @@ theorem checkDefListWith_adtsRefinesExt {allowVerified : Bool} {Δ Δ' : Adts} {
         · cases h
     · cases h
 
-theorem checkTopDeclsWith_adtsRefinesExt {allowVerified : Bool} {Δ Δ' : Adts} {R R' : Refines} :
+theorem checkTopDeclsWith_adtsRefinesExt {allowSkipped : Bool} {Δ Δ' : Adts} {R R' : Refines} :
     ∀ {D_sig D_out : Defs} {decls : List TopDecl},
-      checkTopDeclsWith allowVerified Δ R D_sig decls = .ok D_out →
-      checkTopDeclsWith allowVerified (Δ ++ Δ') (R ++ R') D_sig decls = .ok D_out
+      checkTopDeclsWith allowSkipped Δ R D_sig decls = .ok D_out →
+      checkTopDeclsWith allowSkipped (Δ ++ Δ') (R ++ R') D_sig decls = .ok D_out
   | _, _, [], h => h
   | _, _, .funGroup fg :: _, h => by
     unfold checkTopDeclsWith at h ⊢
-    cases hd : checkDefListWith allowVerified Δ R (_ ++ fg) fg with
+    cases hd : checkDefListWith allowSkipped Δ R (_ ++ fg) fg with
     | error _ => rw [hd] at h; cases h
     | ok _ =>
       rw [hd] at h
@@ -791,7 +791,7 @@ theorem checkTopDeclsWith_adtsRefinesExt {allowVerified : Bool} {Δ Δ' : Adts} 
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
-      have hc' : (checkInputAllocsWith allowVerified (Δ ++ Δ') init && freeFrom 0 0 0 ty &&
+      have hc' : (checkInputAllocsWith allowSkipped (Δ ++ Δ') init && freeFrom 0 0 0 ty &&
           WfTy (Δ ++ Δ') 0 [] [] ty && WfRefineTy (R ++ R') D_sig 0 [] true ty) = true := by
         simp [checkInputAllocsWith_adtsExt hc.1.1.1, hc.1.1.2, wfTy_adtsExt hc.1.2, wfRefineTy_refinesExt hc.2]
       simp only [hc', ↓reduceIte]
@@ -1132,7 +1132,7 @@ theorem synthExprTR_dynGvarsBelow {Δ : Adts} {R : Refines} {D : Defs} :
         simp only [hp3] at h0
         obtain ⟨_, hes, _⟩ := bind_ok_ex' h0
         exact checkArgList_dynGvarsBelow hes
-  | _, _, _, _, _, .unverifiedCast ty _ val cond, _, h => by
+  | _, _, _, _, _, .checkedCast ty _ val cond, _, h => by
     unfold synthExprTR at h
     obtain ⟨_, h0⟩ := applyLetExitExcept_ok_ex' h
     cases ty with
@@ -1152,7 +1152,7 @@ theorem synthExprTR_dynGvarsBelow {Δ : Adts} {R : Refines} {D : Defs} :
           · cases h0
       · cases h0
     | _ => cases h0
-  | _, _, _, _, _, .verifiedCast ty _ val _, _, h => by
+  | _, _, _, _, _, .skippedCast ty _ val _, _, h => by
     unfold synthExprTR at h
     obtain ⟨_, h0⟩ := applyLetExitExcept_ok_ex' h
     cases ty with
@@ -1336,8 +1336,8 @@ theorem isValWrapper_of_isVal_and_synth {Δ : Adts} {R : Refines} {D : Defs} :
   | _, _, _, _, _, .eqStep _ _ _ _, _, hv, _, _ | _, _, _, _, _, .let_ _ _ _, _, hv, _, _
   | _, _, _, _, _, .if_ _ _ _, _, hv, _, _ | _, _, _, _, _, .seq _ _, _, hv, _, _
   | _, _, _, _, _, .sub _ _, _, hv, _, _ | _, _, _, _, _, .tryCatch _ _, _, hv, _, _
-  | _, _, _, _, _, .raise _, _, hv, _, _ | _, _, _, _, _, .unverifiedCast _ _ _ _, _, hv, _, _
-  | _, _, _, _, _, .verifiedCast _ _ _ _, _, hv, _, _ => by simp [isVal] at hv
+  | _, _, _, _, _, .raise _, _, hv, _, _ | _, _, _, _, _, .checkedCast _ _ _ _, _, hv, _, _
+  | _, _, _, _, _, .skippedCast _ _ _ _, _, hv, _, _ => by simp [isVal] at hv
 
 theorem worldDefsWf_of_globalEnvRel {Δ : Adts} {R : Refines} {D : Defs} {canonDefs : DynDefs}
     {k : Nat} {w : World k}
@@ -1682,34 +1682,34 @@ private theorem dagCanonDefs_eq (mods : List ModuleUnit) (leaf : ModuleUnit) :
   rw [List.foldl_append] at h1
   simpa only [List.foldl] using h1
 
-private theorem VerifiedUpgradeTopDecls.append {Δ : Adts} {R : Refines} {canonDefs : DynDefs} :
+private theorem VerifiedElisionTopDecls.append {Δ : Adts} {R : Refines} {canonDefs : DynDefs} :
     ∀ {D0 D1 D2 : Defs} {ds1 ds1' es1 es1' : List TopDecl},
-      VerifiedUpgradeTopDecls Δ R canonDefs D0 ds1 ds1' D1 →
-      VerifiedUpgradeTopDecls Δ R canonDefs D1 es1 es1' D2 →
-      VerifiedUpgradeTopDecls Δ R canonDefs D0 (ds1 ++ es1) (ds1' ++ es1') D2
+      VerifiedElisionTopDecls Δ R canonDefs D0 ds1 ds1' D1 →
+      VerifiedElisionTopDecls Δ R canonDefs D1 es1 es1' D2 →
+      VerifiedElisionTopDecls Δ R canonDefs D0 (ds1 ++ es1) (ds1' ++ es1') D2
   | _, _, _, _, _, _, _, .nil, h2 => h2
   | _, _, _, _, _, _, _, .funGroup hfg hrest, h2 =>
-    .funGroup hfg (VerifiedUpgradeTopDecls.append hrest h2)
+    .funGroup hfg (VerifiedElisionTopDecls.append hrest h2)
   | _, _, _, _, _, _, _, .valDecl hu hrest, h2 =>
-    .valDecl hu (VerifiedUpgradeTopDecls.append hrest h2)
+    .valDecl hu (VerifiedElisionTopDecls.append hrest h2)
 
-private theorem VerifiedUpgradeTopDecls.out_eq {allow : Bool} {Δ' Δ : Adts} {R' R : Refines}
+private theorem VerifiedElisionTopDecls.out_eq {allow : Bool} {Δ' Δ : Adts} {R' R : Refines}
     {canonDefs : DynDefs} :
     ∀ {D_sig D_out1 D_out2 : Defs} {ds1 ds2 : List TopDecl},
       checkTopDeclsWith allow Δ' R' D_sig ds1 = .ok D_out1 →
-      VerifiedUpgradeTopDecls Δ R canonDefs D_sig ds1 ds2 D_out2 →
+      VerifiedElisionTopDecls Δ R canonDefs D_sig ds1 ds2 D_out2 →
       D_out1 = D_out2
   | _, _, _, _, _, hchk, .nil => by cases hchk; rfl
   | _, _, _, _, _, hchk, .funGroup _ hrest => by
     unfold checkTopDeclsWith at hchk
     obtain ⟨_, _, htl⟩ := bind_ok_ex' hchk
-    exact VerifiedUpgradeTopDecls.out_eq htl hrest
+    exact VerifiedElisionTopDecls.out_eq htl hrest
   | _, _, _, _, _, hchk, .valDecl _ hrest => by
     unfold checkTopDeclsWith at hchk
     split at hchk
     · obtain ⟨_, _, htl⟩ := bind_ok_ex' hchk
       split at htl
-      · exact VerifiedUpgradeTopDecls.out_eq htl hrest
+      · exact VerifiedElisionTopDecls.out_eq htl hrest
       · cases htl
     · cases hchk
 
@@ -1784,12 +1784,12 @@ private theorem checkDefListWith_inv {allow : Bool} {Δ : Adts} {R : Refines} {D
       · cases hrest
     · cases h
 
-private theorem VerifiedUpgradeDefs.getElem?_pair {Δ : Adts} {R : Refines} {D : Defs} {canonDefs : DynDefs}
+private theorem VerifiedElisionDefs.getElem?_pair {Δ : Adts} {R : Refines} {D : Defs} {canonDefs : DynDefs}
     {ds1 ds2 : List DefEntry} {idx : Nat} {d1 : DefEntry}
-    (h : VerifiedUpgradeDefs Δ R D canonDefs ds1 ds2)
+    (h : VerifiedElisionDefs Δ R D canonDefs ds1 ds2)
     (hget : ds1[idx]? = some d1) :
     ∃ d2, ds2[idx]? = some d2 ∧ d2.ty = d1.ty ∧
-      VerifiedUpgrade Δ R D canonDefs 0 [] [] [] [] d1.body d2.body := by
+      VerifiedElision Δ R D canonDefs 0 [] [] [] [] d1.body d2.body := by
   induction h generalizing idx with
   | nil => simp at hget
   | cons hu _ ih =>
@@ -1799,8 +1799,8 @@ private theorem VerifiedUpgradeDefs.getElem?_pair {Δ : Adts} {R : Refines} {D :
       exact ⟨_, rfl, rfl, hu⟩
     | succ idx' => exact ih hget
 
-private theorem VerifiedUpgradeDefs.length_eq {Δ : Adts} {R : Refines} {D : Defs} {canonDefs : DynDefs}
-    {ds1 ds2 : List DefEntry} (h : VerifiedUpgradeDefs Δ R D canonDefs ds1 ds2) :
+private theorem VerifiedElisionDefs.length_eq {Δ : Adts} {R : Refines} {D : Defs} {canonDefs : DynDefs}
+    {ds1 ds2 : List DefEntry} (h : VerifiedElisionDefs Δ R D canonDefs ds1 ds2) :
     ds2.length = ds1.length := by
   have hm := congrArg List.length h.map_ty
   simpa using hm.symm
@@ -1849,7 +1849,7 @@ private theorem globalEnvRel_extend_funGroup
     (hwfD : ∀ d ∈ D_sig, WfSemTy Δ [] d.ty = true)
     (hnlD : ∀ d ∈ D_sig, noLocalValIdx d.ty = true)
     (hdefs : checkDefListWith false Δ R (D_sig ++ fg1) fg1 = .ok ())
-    (hupg : VerifiedUpgradeDefs Δ R (D_sig ++ fg1) canonDefs fg1 fg2)
+    (hupg : VerifiedElisionDefs Δ R (D_sig ++ fg1) canonDefs fg1 fg2)
     {m : Nat} {w w' : World m}
     (hwext : WExt m w w')
     (hlen1 : (wBase w).defs1.length = D_sig.length)
@@ -1912,7 +1912,7 @@ private theorem globalEnvRel_extend_funGroup
           simpa only [dynSubstList_nil] using isDynVal_of_isValWrapper (Δ := Δ) [] hvw1
         have hdv2 : isDynVal (eraseExpr d2.body) = true := by
           simpa only [dynSubstList_nil] using isDynVal_of_isValWrapper (Δ := Δ) [] hvw2
-        have hfund := (VerifiedUpgrade.fundamental hwfΔ hwfRefFull hpreD hwfD' hnlD' huBody
+        have hfund := (VerifiedElision.fundamental hwfΔ hwfRefFull hpreD hwfD' hnlD' huBody
           (CtxWf.empty Δ) hallocT hsynB n [] [] [] [] [] wn rfl EnvApart.empty
           (fun _ h => nomatch h) (fun _ h => nomatch h)
           (LocalEnvRel.empty Δ R n [] [] [] wn) (fun _ h => nomatch h)).2.1 hglt hvw1
@@ -1957,11 +1957,11 @@ private theorem evalDynDeclsAndMain_sim
     (k_post : Nat) :
     ∀ {D_sig D_out : Defs} {decls1 decls2 : List TopDecl}
       {optMain1 optMain2 : Option (Expr × Ty)},
-      VerifiedUpgradeTopDecls Δ R canonDefs D_sig decls1 decls2 D_out →
+      VerifiedElisionTopDecls Δ R canonDefs D_sig decls1 decls2 D_out →
       D_out = D_full →
       checkTopDeclsWith false Δ R D_sig decls1 = .ok D_out →
       MainCheckHyp Δ R D_full optMain1 →
-      VerifiedUpgradeMain Δ R D_full canonDefs optMain1 optMain2 →
+      VerifiedElisionMain Δ R D_full canonDefs optMain1 optMain2 →
       ∀ {canonPre : DynDefs},
       canonPre.length = D_sig.length →
       canonDefs = canonPre ++ canonDefsOfTopDecls decls1 →
@@ -2032,7 +2032,7 @@ private theorem evalDynDeclsAndMain_sim
         checkInputAllocsWith_allow_true hallocM
       have hwdefs : WorldDefsWf Δ R k w :=
         worldDefsWf_of_globalEnvRel hlen1 hlen2 hhooksFull hg hBridge
-      have hexpr := (VerifiedUpgrade.fundamental hwfΔ hwfRefFull (List.prefix_refl _) hwfD hnlD huMain
+      have hexpr := (VerifiedElision.fundamental hwfΔ hwfRefFull (List.prefix_refl _) hwfD hnlD huMain
         (CtxWf.empty Δ) hallocMT hsynM k [] [] [] [] [] w rfl EnvApart.empty
         (fun _ h => nomatch h) (fun _ h => nomatch h)
         (LocalEnvRel.empty Δ R k [] [] [] w) (fun _ h => nomatch h)).1 hg hwdefs
@@ -2151,7 +2151,7 @@ private theorem evalDynDeclsAndMain_sim
           worldDefsWf_of_globalEnvRel hlen1 hlen2 hhooksSig hg hBridge
         have hallocIT : checkInputAllocsWith true Δ init1 = true :=
           checkInputAllocsWith_allow_true hallocI
-        have hexpr := (VerifiedUpgrade.fundamental hwfΔ hwfRefFull hpreD hwfD hnlD huInit
+        have hexpr := (VerifiedElision.fundamental hwfΔ hwfRefFull hpreD hwfD hnlD huInit
           (CtxWf.empty Δ) hallocIT hsynI k [] [] [] [] [] w rfl EnvApart.empty
           (fun _ h => nomatch h) (fun _ h => nomatch h)
           (LocalEnvRel.empty Δ R k [] [] [] w) (fun _ h => nomatch h)).1 hg hwdefs
@@ -2390,22 +2390,22 @@ private theorem checkModuleInEnvWith_extract {Δ : Adts} {R : Refines} {D_sig : 
     · cases h
   · cases h
 
-private theorem flatten_moduleList_upgrade
+private theorem flatten_moduleList_elision
     {Δ_all : Adts} {R_all : Refines} {canonDefs : DynDefs} :
     ∀ {ms1 ms2 : List ModuleUnit} {Δ Δ_out : Adts} {R R_out : Refines}
       {D_sig D_out1 D_out2 : Defs} {acc1 acc2 : List TopDecl},
       ms1.foldl (fun a m => a ++ m.adts) Δ <+: Δ_all →
       ms1.foldl (fun a m => a ++ m.refines) R <+: R_all →
       checkTopDeclsWith false Δ_all R_all [] acc1 = .ok D_sig →
-      VerifiedUpgradeTopDecls Δ_all R_all canonDefs [] acc1 acc2 D_sig →
+      VerifiedElisionTopDecls Δ_all R_all canonDefs [] acc1 acc2 D_sig →
       checkModuleListWith false Δ R D_sig ms1 = .ok (Δ_out, R_out, D_out1) →
-      VerifiedUpgradeModuleList Δ_all R_all canonDefs D_sig ms1 ms2 D_out2 →
+      VerifiedElisionModuleList Δ_all R_all canonDefs D_sig ms1 ms2 D_out2 →
       Δ_out = ms1.foldl (fun a m => a ++ m.adts) Δ ∧
       R_out = ms1.foldl (fun a m => a ++ m.refines) R ∧
       ms2.foldl (fun a m => a ++ m.adts) Δ = ms1.foldl (fun a m => a ++ m.adts) Δ ∧
       D_out1 = D_out2 ∧
       checkTopDeclsWith false Δ_all R_all [] (ms1.foldl (fun a m => a ++ m.decls) acc1) = .ok D_out1 ∧
-      VerifiedUpgradeTopDecls Δ_all R_all canonDefs []
+      VerifiedElisionTopDecls Δ_all R_all canonDefs []
         (ms1.foldl (fun a m => a ++ m.decls) acc1)
         (ms2.foldl (fun a m => a ++ m.decls) acc2)
         D_out1
@@ -2417,7 +2417,7 @@ private theorem flatten_moduleList_upgrade
     unfold checkModuleListWith at hlist
     obtain ⟨⟨Δ1, R1, D1⟩, hm1, hrest⟩ := bind_ok_ex' hlist
     obtain ⟨rfl, rfl, _, htop1, _, _, _⟩ := checkModuleInEnvWith_extract hm1
-    have hEqD1 : D1 = _ := VerifiedUpgradeTopDecls.out_eq htop1 hm.decls_upg
+    have hEqD1 : D1 = _ := VerifiedElisionTopDecls.out_eq htop1 hm.decls_upg
     subst hEqD1
     have hΔ1Pre : Δ ++ m1.adts <+: Δ_all :=
       List.IsPrefix.trans (foldl_adts_prefix' ms1 (Δ ++ m1.adts)) hpreΔ
@@ -2429,15 +2429,15 @@ private theorem flatten_moduleList_upgrade
       rw [← hΔEq, ← hREq]
       exact checkTopDeclsWith_adtsRefinesExt htop1
     have hchkAcc' := checkTopDeclsWith_append hchkAcc htop1_all
-    have hupgAcc' := VerifiedUpgradeTopDecls.append hupgAcc hm.decls_upg
+    have hupgAcc' := VerifiedElisionTopDecls.append hupgAcc hm.decls_upg
     dsimp only [List.foldl] at hpreΔ hpreR ⊢
     rw [hm.adts_eq]
-    exact flatten_moduleList_upgrade hpreΔ hpreR hchkAcc' hupgAcc' hrest hms
+    exact flatten_moduleList_elision hpreΔ hpreR hchkAcc' hupgAcc' hrest hms
 
 private theorem evalDynDAG_sim
     {mods mods' : List ModuleUnit} {leaf leaf' : ModuleUnit}
     (hchk : checkDAG mods leaf = .ok ())
-    (hupg : VerifiedUpgradeDAG mods leaf mods' leaf')
+    (hupg : VerifiedElisionDAG mods leaf mods' leaf')
     (k_post fuel2 : Nat) :
     evalDynDAG fuel2 mods' leaf' ≠ .stuck ∧
     (evalDynDAG fuel2 mods' leaf' = .outOfFuel →
@@ -2498,7 +2498,7 @@ private theorem evalDynDAG_sim
     show mods.foldl (fun a m => a ++ m.refines) [] <+: (mods ++ [leaf]).foldl (fun a m => a ++ m.refines) []
     rw [List.foldl_append]; exact ⟨leaf.refines, rfl⟩
   obtain ⟨hΔmid, hRmid, hAdtsModsEq, hDmidEq, hchkMods, hupgModsDecls⟩ :=
-    flatten_moduleList_upgrade hpreModsΔ hpreModsR (rfl : checkTopDeclsWith false Δ_all R_all [] [] = .ok [])
+    flatten_moduleList_elision hpreModsΔ hpreModsR (rfl : checkTopDeclsWith false Δ_all R_all [] [] = .ok [])
       .nil hmods1 hmodsUpg
   subst hDmidEq
   obtain ⟨hΔl, hRl, hwfΔ_l, htopLeaf, hwfRefFull, hhooksFull, hmainLeaf⟩ :=
@@ -2514,18 +2514,18 @@ private theorem evalDynDAG_sim
       (mods ++ [leaf]).foldl (fun a m => a ++ m.refines) []
     rw [List.foldl_append]; rfl
   subst hΔl_eq; subst hRl_eq
-  have hDendEq : D_l1 = D_end := VerifiedUpgradeTopDecls.out_eq htopLeaf hleafUpg.decls_upg
+  have hDendEq : D_l1 = D_end := VerifiedElisionTopDecls.out_eq htopLeaf hleafUpg.decls_upg
   subst hDendEq
   have hchkAllDecls : checkTopDeclsWith false (dagAllAdts mods leaf) (dagAllRefines mods leaf) []
       ((mods ++ [leaf]).foldl (fun a m => a ++ m.decls) []) = .ok D_l1 := by
     rw [List.foldl_append]; dsimp only [List.foldl]
     exact checkTopDeclsWith_append hchkMods htopLeaf
-  have hupgAllDecls : VerifiedUpgradeTopDecls (dagAllAdts mods leaf) (dagAllRefines mods leaf) canonDefs []
+  have hupgAllDecls : VerifiedElisionTopDecls (dagAllAdts mods leaf) (dagAllRefines mods leaf) canonDefs []
       ((mods ++ [leaf]).foldl (fun a m => a ++ m.decls) [])
       ((mods' ++ [leaf']).foldl (fun a m => a ++ m.decls) [])
       D_l1 := by
     rw [List.foldl_append, List.foldl_append]; dsimp only [List.foldl]
-    exact VerifiedUpgradeTopDecls.append hupgModsDecls hleafUpg.decls_upg
+    exact VerifiedElisionTopDecls.append hupgModsDecls hleafUpg.decls_upg
   have hAdtsAllEq : (mods' ++ [leaf']).foldl (fun a m => a ++ m.adts) [] = dagAllAdts mods leaf := by
     show (mods' ++ [leaf']).foldl (fun a m => a ++ m.adts) [] =
       (mods ++ [leaf]).foldl (fun a m => a ++ m.adts) []
@@ -2622,11 +2622,11 @@ abbrev DagEvalEquiv
       evalDynDAG fuel1 mods leaf = .val σ1 v1 ∧
       DagValuesRelated mods leaf σ1 v1 σ2 v2)
 
-theorem evalDynDAG_verifiedUpgrade_equiv
+theorem evalDynDAG_verifiedElision_equiv
     {mods mods' : List ModuleUnit} {leaf leaf' : ModuleUnit}
     (hchk : checkDAG mods leaf = .ok ())
-    (hupg : VerifiedUpgradeDAG mods leaf mods' leaf') :
-    checkUpgradedDAG mods' leaf' = .ok () ∧
+    (hupg : VerifiedElisionDAG mods leaf mods' leaf') :
+    checkElidedDAG mods' leaf' = .ok () ∧
     DagEvalEquiv mods leaf mods' leaf' := by
   have hvalFwd : ∀ (fuel : Nat) (σ1 : DynStore) (v1 : DynExpr),
       evalDynDAG fuel mods leaf = .val σ1 v1 →
@@ -2681,7 +2681,7 @@ theorem evalDynDAG_verifiedUpgrade_equiv
           exact DynEvalResult.val.inj h1.symm
       rcases hEqK with ⟨rfl, rfl⟩
       exact ⟨wk, hsatK, hshapeK, hmainK⟩
-  refine ⟨hupg.checkUpgradedDAG_ok hchk, ?_, ?_, ?_, hvalFwd, ?_, ?_⟩
+  refine ⟨hupg.checkElidedDAG_ok hchk, ?_, ?_, ?_, hvalFwd, ?_, ?_⟩
   · intro fuel
     obtain ⟨hNs, hOof, hErr, hVal⟩ := evalDynDAG_sim hchk hupg 0 fuel
     cases hev2 : evalDynDAG fuel mods' leaf' with
@@ -2949,7 +2949,7 @@ theorem evalDynDAG_type_sound
             leaf.main = some (mainE, .refine rId args valArgs unfolded) →
             interpSlice (dagAllAdts mods leaf) (dagAllRefines mods leaf) k [] [] [] [] [] unfolded w v v ∧
             RefineSide1Holds (dagAllAdts mods leaf) (dagAllRefines mods leaf) rId valArgs [] [] (wBase w).defs1 v)) := by
-  have heq := evalDynDAG_verifiedUpgrade_equiv hchk (VerifiedUpgradeDAG.refl hchk)
+  have heq := evalDynDAG_verifiedElision_equiv hchk (VerifiedElisionDAG.refl hchk)
   refine ⟨heq.2.1, ?_⟩
   intro fuel σ v hev
   obtain ⟨σ2, v2, hev2, hv, _, _, hkAll⟩ := heq.2.2.2.2.1 fuel σ v hev
@@ -2977,16 +2977,16 @@ def progToModule (p : Program) : ModuleUnit := {
   main := some (p.main, p.mainTy)
 }
 
-structure VerifiedUpgradeProgram (p1 p2 : Program) : Prop where
+structure VerifiedElisionProgram (p1 p2 : Program) : Prop where
   adts_eq    : p2.adts = p1.adts
   refines_eq : p2.refines = p1.refines
   mainTy_eq  : p2.mainTy = p1.mainTy
-  defs_upg   : VerifiedUpgradeDefs p1.adts p1.refines p1.defs (eraseDefs p1.defs) p1.defs p2.defs
-  main_upg   : VerifiedUpgrade p1.adts p1.refines p1.defs (eraseDefs p1.defs) 0 [] [] [] [] p1.main p2.main
+  defs_upg   : VerifiedElisionDefs p1.adts p1.refines p1.defs (eraseDefs p1.defs) p1.defs p2.defs
+  main_upg   : VerifiedElision p1.adts p1.refines p1.defs (eraseDefs p1.defs) 0 [] [] [] [] p1.main p2.main
 
-private theorem checkProgramWith_iff_checkDAGWith (allowVerified : Bool) (p : Program) :
-    checkProgramWith allowVerified p = .ok () ↔
-      checkDAGWith allowVerified [] (progToModule p) = .ok () := by
+private theorem checkProgramWith_iff_checkDAGWith (allowSkipped : Bool) (p : Program) :
+    checkProgramWith allowSkipped p = .ok () ↔
+      checkDAGWith allowSkipped [] (progToModule p) = .ok () := by
   unfold checkProgramWith checkDAGWith checkModuleListWith checkModuleInEnvWith progToModule
   dsimp only [List.nil_append, List.length_nil]
   have hoff : ((0 : Nat) == 0 && (0 : Nat) == 0 && (0 : Nat) == 0) = true := rfl
@@ -3008,7 +3008,7 @@ private theorem checkProgramWith_iff_checkDAGWith (allowVerified : Bool) (p : Pr
       have hc2 : (checkWfRefinesFull p.adts p.refines p.defs && checkHooksInDefs p.adts p.defs &&
           checkRefinesInDefs p.refines p.defs) = true := by
         simp [hwfRF, hhooks, hrefD]
-      have hc3 : (checkInputAllocsWith allowVerified p.adts p.main && freeFrom 0 0 0 p.mainTy &&
+      have hc3 : (checkInputAllocsWith allowSkipped p.adts p.main && freeFrom 0 0 0 p.mainTy &&
           WfTy p.adts 0 [] [] p.mainTy && WfRefineTy p.refines p.defs 0 [] true p.mainTy) = true := by
         simp [hallocM, hfreeM, hwfM, hrefM]
       simp only [hc2, hc3, ↓reduceIte]
@@ -3042,7 +3042,7 @@ private theorem checkProgramWith_iff_checkDAGWith (allowVerified : Bool) (p : Pr
           · rename_i hsOk
             have hpc : (checkWfAdts p.adts && checkWfRefinesFull p.adts p.refines p.defs &&
                 checkHooksInDefs p.adts p.defs && checkRefinesInDefs p.refines p.defs &&
-                checkInputAllocsWith allowVerified p.adts p.main && freeFrom 0 0 0 p.mainTy &&
+                checkInputAllocsWith allowSkipped p.adts p.main && freeFrom 0 0 0 p.mainTy &&
                 WfTy p.adts 0 [] [] p.mainTy && WfRefineTy p.refines p.defs 0 [] true p.mainTy) = true := by
               simp [hc1.1, hc2.1.1, hc2.1.2, hc2.2, hc3.1.1.1, hc3.1.1.2, hc3.1.2, hc3.2]
             simp only [hpc, ↓reduceIte]
@@ -3056,9 +3056,9 @@ private theorem checkProgramWith_iff_checkDAGWith (allowVerified : Bool) (p : Pr
       · cases hpost
     · cases hm0
 
-private theorem VerifiedUpgradeProgram.toDAG {p1 p2 : Program}
-    (h : VerifiedUpgradeProgram p1 p2) :
-    VerifiedUpgradeDAG [] (progToModule p1) [] (progToModule p2) := by
+private theorem VerifiedElisionProgram.toDAG {p1 p2 : Program}
+    (h : VerifiedElisionProgram p1 p2) :
+    VerifiedElisionDAG [] (progToModule p1) [] (progToModule p2) := by
   have hAdts : dagAllAdts [] (progToModule p1) = p1.adts := by
     simp [dagAllAdts, progToModule]
   have hRefs : dagAllRefines [] (progToModule p1) = p1.refines := by
@@ -3106,15 +3106,15 @@ abbrev ProgramEvalEquiv (p1 p2 : Program) : Prop :=
       evalDynProgram fuel1 p1 = .val σ1 v1 ∧
       ProgramValuesRelated p1 σ1 v1 σ2 v2)
 
-theorem evalDynProgram_verifiedUpgrade_equiv
+theorem evalDynProgram_verifiedElision_equiv
     {p1 p2 : Program}
     (hchk : checkProgram p1 = .ok ())
-    (hupg : VerifiedUpgradeProgram p1 p2) :
-    checkUpgradedProgram p2 = .ok () ∧
+    (hupg : VerifiedElisionProgram p1 p2) :
+    checkElidedProgram p2 = .ok () ∧
     ProgramEvalEquiv p1 p2 := by
   have hdChk : checkDAG [] (progToModule p1) = .ok () :=
     (checkProgramWith_iff_checkDAGWith false p1).mp hchk
-  have hdEq := evalDynDAG_verifiedUpgrade_equiv hdChk hupg.toDAG
+  have hdEq := evalDynDAG_verifiedElision_equiv hdChk hupg.toDAG
   have hEv1 : ∀ f, evalDynDAG f [] (progToModule p1) = evalDynProgram f p1 := fun _ => rfl
   have hEv2 : ∀ f, evalDynDAG f [] (progToModule p2) = evalDynProgram f p2 := fun _ => rfl
   have hAdts : dagAllAdts [] (progToModule p1) = p1.adts := by simp [dagAllAdts, progToModule]

@@ -1258,152 +1258,152 @@ def checkRefineCastCond (rd : RefineDecl) (tyArgs : List Ty) (valArgs : List Val
     | _ => false
 
 mutual
-def checkInputAllocsWith (allowVerified : Bool) (Δ : Adts) : Expr → Bool
+def checkInputAllocsWith (allowSkipped : Bool) (Δ : Adts) : Expr → Bool
   | .bvar _ | .gvar _ | .lit _ => true
-  | .lam _ body => checkInputAllocsWith allowVerified Δ body
-  | .recLam _ bodies _ _ => checkInputAllocsListWith allowVerified Δ bodies
+  | .lam _ body => checkInputAllocsWith allowSkipped Δ body
+  | .recLam _ bodies _ _ => checkInputAllocsListWith allowSkipped Δ bodies
   | .letrec _ bodies body =>
-    checkInputAllocsListWith allowVerified Δ bodies && checkInputAllocsWith allowVerified Δ body
-  | .methVal _ body => checkInputAllocsWith allowVerified Δ body
-  | .tyLam body => checkInputAllocsWith allowVerified Δ body
-  | .tyApp e _ => checkInputAllocsWith allowVerified Δ e
-  | .keyLam _ body => checkInputAllocsWith allowVerified Δ body
-  | .keyApp e _ => checkInputAllocsWith allowVerified Δ e
-  | .rowLam _ body => checkInputAllocsWith allowVerified Δ body
-  | .rowApp e _ => checkInputAllocsWith allowVerified Δ e
-  | .fold _ e => checkInputAllocsWith allowVerified Δ e
-  | .unfold e => checkInputAllocsWith allowVerified Δ e
+    checkInputAllocsListWith allowSkipped Δ bodies && checkInputAllocsWith allowSkipped Δ body
+  | .methVal _ body => checkInputAllocsWith allowSkipped Δ body
+  | .tyLam body => checkInputAllocsWith allowSkipped Δ body
+  | .tyApp e _ => checkInputAllocsWith allowSkipped Δ e
+  | .keyLam _ body => checkInputAllocsWith allowSkipped Δ body
+  | .keyApp e _ => checkInputAllocsWith allowSkipped Δ e
+  | .rowLam _ body => checkInputAllocsWith allowSkipped Δ body
+  | .rowApp e _ => checkInputAllocsWith allowSkipped Δ e
+  | .fold _ e => checkInputAllocsWith allowSkipped Δ e
+  | .unfold e => checkInputAllocsWith allowSkipped Δ e
   | .tuple (some _) _ => false
-  | .tuple none es => checkInputAllocsListWith allowVerified Δ es
-  | .tupleGet e _ => checkInputAllocsWith allowVerified Δ e
+  | .tuple none es => checkInputAllocsListWith allowSkipped Δ es
+  | .tupleGet e _ => checkInputAllocsWith allowSkipped Δ e
   | .record (some _) _ => false
-  | .record none fs => checkInputAllocsFieldsWith allowVerified Δ fs
+  | .record none fs => checkInputAllocsFieldsWith allowSkipped Δ fs
   | .recExtend base updates =>
-    checkInputAllocsWith allowVerified Δ base && checkInputAllocsFieldsWith allowVerified Δ updates
-  | .instFields e _ => checkInputAllocsWith allowVerified Δ e
-  | .getField e _ => checkInputAllocsWith allowVerified Δ e
-  | .getFieldDirect e _ => checkInputAllocsWith allowVerified Δ e
+    checkInputAllocsWith allowSkipped Δ base && checkInputAllocsFieldsWith allowSkipped Δ updates
+  | .instFields e _ => checkInputAllocsWith allowSkipped Δ e
+  | .getField e _ => checkInputAllocsWith allowSkipped Δ e
+  | .getFieldDirect e _ => checkInputAllocsWith allowSkipped Δ e
   | .rowLit (some _) _ => false
-  | .rowLit none fs => checkInputAllocsFieldsWith allowVerified Δ fs
+  | .rowLit none fs => checkInputAllocsFieldsWith allowSkipped Δ fs
   | .rowLit1 col val =>
-    checkInputAllocsWith allowVerified Δ col && checkInputAllocsWith allowVerified Δ val
+    checkInputAllocsWith allowSkipped Δ col && checkInputAllocsWith allowSkipped Δ val
   | .rowGet row col =>
-    checkInputAllocsWith allowVerified Δ row && checkInputAllocsWith allowVerified Δ col
+    checkInputAllocsWith allowSkipped Δ row && checkInputAllocsWith allowSkipped Δ col
   | .rowHas row col =>
-    checkInputAllocsWith allowVerified Δ row && checkInputAllocsWith allowVerified Δ col
-  | .rowColCount row => checkInputAllocsWith allowVerified Δ row
+    checkInputAllocsWith allowSkipped Δ row && checkInputAllocsWith allowSkipped Δ col
+  | .rowColCount row => checkInputAllocsWith allowSkipped Δ row
   | .rowColNameN row idx =>
-    checkInputAllocsWith allowVerified Δ row && checkInputAllocsWith allowVerified Δ idx
+    checkInputAllocsWith allowSkipped Δ row && checkInputAllocsWith allowSkipped Δ idx
   | .tableLit (some _) _ _ _ => false
-  | .tableLit none _ _ rows => checkInputAllocsRowsWith allowVerified Δ rows
-  | .tableEmpty1 col _ => checkInputAllocsWith allowVerified Δ col
-  | .tableEmptyFromRow row => checkInputAllocsWith allowVerified Δ row
-  | .tableLen tbl => checkInputAllocsWith allowVerified Δ tbl
-  | .tableColCount tbl => checkInputAllocsWith allowVerified Δ tbl
+  | .tableLit none _ _ rows => checkInputAllocsRowsWith allowSkipped Δ rows
+  | .tableEmpty1 col _ => checkInputAllocsWith allowSkipped Δ col
+  | .tableEmptyFromRow row => checkInputAllocsWith allowSkipped Δ row
+  | .tableLen tbl => checkInputAllocsWith allowSkipped Δ tbl
+  | .tableColCount tbl => checkInputAllocsWith allowSkipped Δ tbl
   | .tableColNameN tbl idx =>
-    checkInputAllocsWith allowVerified Δ tbl && checkInputAllocsWith allowVerified Δ idx
+    checkInputAllocsWith allowSkipped Δ tbl && checkInputAllocsWith allowSkipped Δ idx
   | .tableRowN tbl idx =>
-    checkInputAllocsWith allowVerified Δ tbl && checkInputAllocsWith allowVerified Δ idx
+    checkInputAllocsWith allowSkipped Δ tbl && checkInputAllocsWith allowSkipped Δ idx
   | .tableCell tbl rowIdx col =>
-    checkInputAllocsWith allowVerified Δ tbl &&
-    checkInputAllocsWith allowVerified Δ rowIdx &&
-    checkInputAllocsWith allowVerified Δ col
+    checkInputAllocsWith allowSkipped Δ tbl &&
+    checkInputAllocsWith allowSkipped Δ rowIdx &&
+    checkInputAllocsWith allowSkipped Δ col
   | .tableCellIndex tbl rowIdx colIdx =>
-    checkInputAllocsWith allowVerified Δ tbl &&
-    checkInputAllocsWith allowVerified Δ rowIdx &&
-    checkInputAllocsWith allowVerified Δ colIdx
+    checkInputAllocsWith allowSkipped Δ tbl &&
+    checkInputAllocsWith allowSkipped Δ rowIdx &&
+    checkInputAllocsWith allowSkipped Δ colIdx
   | .tableRow tbl args =>
-    checkInputAllocsWith allowVerified Δ tbl && checkInputAllocsListWith allowVerified Δ args
-  | .tableEmpty tbl => checkInputAllocsWith allowVerified Δ tbl
+    checkInputAllocsWith allowSkipped Δ tbl && checkInputAllocsListWith allowSkipped Δ args
+  | .tableEmpty tbl => checkInputAllocsWith allowSkipped Δ tbl
   | .tableAddRow tbl row =>
-    checkInputAllocsWith allowVerified Δ tbl && checkInputAllocsWith allowVerified Δ row
+    checkInputAllocsWith allowSkipped Δ tbl && checkInputAllocsWith allowSkipped Δ row
   | .tableStack t1 t2 =>
-    checkInputAllocsWith allowVerified Δ t1 && checkInputAllocsWith allowVerified Δ t2
+    checkInputAllocsWith allowSkipped Δ t1 && checkInputAllocsWith allowSkipped Δ t2
   | .tableHConcat t1 t2 =>
-    checkInputAllocsWith allowVerified Δ t1 && checkInputAllocsWith allowVerified Δ t2
+    checkInputAllocsWith allowSkipped Δ t1 && checkInputAllocsWith allowSkipped Δ t2
   | .tableReplaceCol tbl col valsTbl =>
-    checkInputAllocsWith allowVerified Δ tbl &&
-    checkInputAllocsWith allowVerified Δ col &&
-    checkInputAllocsWith allowVerified Δ valsTbl
+    checkInputAllocsWith allowSkipped Δ tbl &&
+    checkInputAllocsWith allowSkipped Δ col &&
+    checkInputAllocsWith allowSkipped Δ valsTbl
   | .tableDrop tbl col =>
-    checkInputAllocsWith allowVerified Δ tbl && checkInputAllocsWith allowVerified Δ col
+    checkInputAllocsWith allowSkipped Δ tbl && checkInputAllocsWith allowSkipped Δ col
   | .tableRename tbl oldCol newCol =>
-    checkInputAllocsWith allowVerified Δ tbl &&
-    checkInputAllocsWith allowVerified Δ oldCol &&
-    checkInputAllocsWith allowVerified Δ newCol
+    checkInputAllocsWith allowSkipped Δ tbl &&
+    checkInputAllocsWith allowSkipped Δ oldCol &&
+    checkInputAllocsWith allowSkipped Δ newCol
   | .tableSelect tbl colsExprs =>
-    checkInputAllocsWith allowVerified Δ tbl && checkInputAllocsListWith allowVerified Δ colsExprs
+    checkInputAllocsWith allowSkipped Δ tbl && checkInputAllocsListWith allowSkipped Δ colsExprs
   | .refVal _ => false
-  | .allocRef _ init => checkInputAllocsWith allowVerified Δ init
+  | .allocRef _ init => checkInputAllocsWith allowSkipped Δ init
   | .allocUninit _ => true
-  | .deref e => checkInputAllocsWith allowVerified Δ e
+  | .deref e => checkInputAllocsWith allowSkipped Δ e
   | .setRef r v =>
-    checkInputAllocsWith allowVerified Δ r && checkInputAllocsWith allowVerified Δ v
+    checkInputAllocsWith allowSkipped Δ r && checkInputAllocsWith allowSkipped Δ v
   | .arrVal _ => false
-  | .rawArrayLit _ elems => checkInputAllocsListWith allowVerified Δ elems
+  | .rawArrayLit _ elems => checkInputAllocsListWith allowSkipped Δ elems
   | .rawArrayOf _ init count =>
-    checkInputAllocsWith allowVerified Δ init && checkInputAllocsWith allowVerified Δ count
+    checkInputAllocsWith allowSkipped Δ init && checkInputAllocsWith allowSkipped Δ count
   | .rawArrayGet arr idx =>
-    checkInputAllocsWith allowVerified Δ arr && checkInputAllocsWith allowVerified Δ idx
+    checkInputAllocsWith allowSkipped Δ arr && checkInputAllocsWith allowSkipped Δ idx
   | .rawArraySet arr idx val =>
-    checkInputAllocsWith allowVerified Δ arr &&
-    checkInputAllocsWith allowVerified Δ idx &&
-    checkInputAllocsWith allowVerified Δ val
-  | .rawArrayLen arr => checkInputAllocsWith allowVerified Δ arr
+    checkInputAllocsWith allowSkipped Δ arr &&
+    checkInputAllocsWith allowSkipped Δ idx &&
+    checkInputAllocsWith allowSkipped Δ val
+  | .rawArrayLen arr => checkInputAllocsWith allowSkipped Δ arr
   | .adtCtor adtId varIdx _ (some id) args =>
     id == 0 && args.isEmpty &&
     (((Δ[adtId]?.bind (fun d => d.variants[varIdx]?)).map (·.isSingleton)) == some true)
-  | .adtCtor _ _ _ none args => checkInputAllocsListWith allowVerified Δ args
+  | .adtCtor _ _ _ none args => checkInputAllocsListWith allowSkipped Δ args
   | .cases_ _ _ _ scrut branches elseBr =>
-    checkInputAllocsWith allowVerified Δ scrut &&
-    checkInputAllocsBranchesWith allowVerified Δ branches &&
-    checkInputAllocsOptWith allowVerified Δ elseBr
-  | .isAdt _ e => checkInputAllocsWith allowVerified Δ e
-  | .isVariant _ _ e => checkInputAllocsWith allowVerified Δ e
+    checkInputAllocsWith allowSkipped Δ scrut &&
+    checkInputAllocsBranchesWith allowSkipped Δ branches &&
+    checkInputAllocsOptWith allowSkipped Δ elseBr
+  | .isAdt _ e => checkInputAllocsWith allowSkipped Δ e
+  | .isVariant _ _ e => checkInputAllocsWith allowSkipped Δ e
   | .asTag _ s e =>
-    checkInputAllocsWith allowVerified Δ s && checkInputAllocsWith allowVerified Δ e
+    checkInputAllocsWith allowSkipped Δ s && checkInputAllocsWith allowSkipped Δ e
   | .app fn args =>
-    checkInputAllocsWith allowVerified Δ fn && checkInputAllocsListWith allowVerified Δ args
-  | .primApp _ args => checkInputAllocsListWith allowVerified Δ args
-  | .eqStep _ _ _ args => checkInputAllocsListWith allowVerified Δ args
+    checkInputAllocsWith allowSkipped Δ fn && checkInputAllocsListWith allowSkipped Δ args
+  | .primApp _ args => checkInputAllocsListWith allowSkipped Δ args
+  | .eqStep _ _ _ args => checkInputAllocsListWith allowSkipped Δ args
   | .let_ _ val body =>
-    checkInputAllocsWith allowVerified Δ val && checkInputAllocsWith allowVerified Δ body
+    checkInputAllocsWith allowSkipped Δ val && checkInputAllocsWith allowSkipped Δ body
   | .if_ c t e =>
-    checkInputAllocsWith allowVerified Δ c &&
-    checkInputAllocsWith allowVerified Δ t &&
-    checkInputAllocsWith allowVerified Δ e
+    checkInputAllocsWith allowSkipped Δ c &&
+    checkInputAllocsWith allowSkipped Δ t &&
+    checkInputAllocsWith allowSkipped Δ e
   | .seq e1 e2 =>
-    checkInputAllocsWith allowVerified Δ e1 && checkInputAllocsWith allowVerified Δ e2
-  | .sub e _ => checkInputAllocsWith allowVerified Δ e
+    checkInputAllocsWith allowSkipped Δ e1 && checkInputAllocsWith allowSkipped Δ e2
+  | .sub e _ => checkInputAllocsWith allowSkipped Δ e
   | .tryCatch b h =>
-    checkInputAllocsWith allowVerified Δ b && checkInputAllocsWith allowVerified Δ h
-  | .raise e => checkInputAllocsWith allowVerified Δ e
-  | .unverifiedCast _ _ val cond =>
-    checkInputAllocsWith allowVerified Δ val && checkInputAllocsWith allowVerified Δ cond
-  | .verifiedCast _ _ val cond =>
-    allowVerified &&
-    checkInputAllocsWith allowVerified Δ val &&
-    checkInputAllocsWith allowVerified Δ cond
+    checkInputAllocsWith allowSkipped Δ b && checkInputAllocsWith allowSkipped Δ h
+  | .raise e => checkInputAllocsWith allowSkipped Δ e
+  | .checkedCast _ _ val cond =>
+    checkInputAllocsWith allowSkipped Δ val && checkInputAllocsWith allowSkipped Δ cond
+  | .skippedCast _ _ val cond =>
+    allowSkipped &&
+    checkInputAllocsWith allowSkipped Δ val &&
+    checkInputAllocsWith allowSkipped Δ cond
 
-def checkInputAllocsListWith (allowVerified : Bool) (Δ : Adts) : List Expr → Bool
+def checkInputAllocsListWith (allowSkipped : Bool) (Δ : Adts) : List Expr → Bool
   | [] => true
-  | e :: es => checkInputAllocsWith allowVerified Δ e && checkInputAllocsListWith allowVerified Δ es
+  | e :: es => checkInputAllocsWith allowSkipped Δ e && checkInputAllocsListWith allowSkipped Δ es
 
-def checkInputAllocsFieldsWith (allowVerified : Bool) (Δ : Adts) : List (PString × Expr) → Bool
+def checkInputAllocsFieldsWith (allowSkipped : Bool) (Δ : Adts) : List (PString × Expr) → Bool
   | [] => true
-  | (_, e) :: fs => checkInputAllocsWith allowVerified Δ e && checkInputAllocsFieldsWith allowVerified Δ fs
+  | (_, e) :: fs => checkInputAllocsWith allowSkipped Δ e && checkInputAllocsFieldsWith allowSkipped Δ fs
 
-def checkInputAllocsRowsWith (allowVerified : Bool) (Δ : Adts) : List (List Expr) → Bool
+def checkInputAllocsRowsWith (allowSkipped : Bool) (Δ : Adts) : List (List Expr) → Bool
   | [] => true
-  | r :: rs => checkInputAllocsListWith allowVerified Δ r && checkInputAllocsRowsWith allowVerified Δ rs
+  | r :: rs => checkInputAllocsListWith allowSkipped Δ r && checkInputAllocsRowsWith allowSkipped Δ rs
 
-def checkInputAllocsBranchesWith (allowVerified : Bool) (Δ : Adts) : List (Nat × Expr) → Bool
+def checkInputAllocsBranchesWith (allowSkipped : Bool) (Δ : Adts) : List (Nat × Expr) → Bool
   | [] => true
-  | (_, b) :: bs => checkInputAllocsWith allowVerified Δ b && checkInputAllocsBranchesWith allowVerified Δ bs
+  | (_, b) :: bs => checkInputAllocsWith allowSkipped Δ b && checkInputAllocsBranchesWith allowSkipped Δ bs
 
-def checkInputAllocsOptWith (allowVerified : Bool) (Δ : Adts) : Option Expr → Bool
+def checkInputAllocsOptWith (allowSkipped : Bool) (Δ : Adts) : Option Expr → Bool
   | none => true
-  | some e => checkInputAllocsWith allowVerified Δ e
+  | some e => checkInputAllocsWith allowSkipped Δ e
 end
 
 abbrev checkInputAllocs := checkInputAllocsWith false
@@ -1916,7 +1916,7 @@ inductive HasType (Δ : Adts) (R : Refines) (D : Defs) (ST : StoreTy) :
   | t_raise {tvars ΓK ΓR Γ e} :
       HasType Δ R D ST tvars ΓK ΓR Γ e .top →
       HasType Δ R D ST tvars ΓK ΓR Γ (.raise e) .bot
-  | t_unverifiedCast {tvars ΓK ΓR Γ rId args valArgs unfolded lbl val cond rd} :
+  | t_checkedCast {tvars ΓK ΓR Γ rId args valArgs unfolded lbl val cond rd} :
       SepTy ΓK ΓR (.refine rId args valArgs unfolded) = true →
       freeFrom tvars ΓK.length ΓR.length (.refine rId args valArgs unfolded) = true →
       R[rId]? = some rd →
@@ -1926,9 +1926,9 @@ inductive HasType (Δ : Adts) (R : Refines) (D : Defs) (ST : StoreTy) :
       checkRefineCastCond rd (args.map Prod.snd) valArgs cond = true →
       HasType Δ R D ST tvars ΓK ΓR Γ val unfolded →
       HasType Δ R D ST tvars ΓK ΓR (unfolded :: Γ) cond .bool →
-      HasType Δ R D ST tvars ΓK ΓR Γ (.unverifiedCast (.refine rId args valArgs unfolded) lbl val cond)
+      HasType Δ R D ST tvars ΓK ΓR Γ (.checkedCast (.refine rId args valArgs unfolded) lbl val cond)
         (.refine rId args valArgs unfolded)
-  | t_verifiedCast {tvars ΓK ΓR Γ rId args valArgs unfolded lbl val cond rd} :
+  | t_skippedCast {tvars ΓK ΓR Γ rId args valArgs unfolded lbl val cond rd} :
       SepTy ΓK ΓR (.refine rId args valArgs unfolded) = true →
       freeFrom tvars ΓK.length ΓR.length (.refine rId args valArgs unfolded) = true →
       R[rId]? = some rd →
@@ -1938,7 +1938,7 @@ inductive HasType (Δ : Adts) (R : Refines) (D : Defs) (ST : StoreTy) :
       checkRefineCastCond rd (args.map Prod.snd) valArgs cond = true →
       HasType Δ R D ST tvars ΓK ΓR Γ val unfolded →
       HasType Δ R D ST tvars ΓK ΓR (unfolded :: Γ) cond .bool →
-      HasType Δ R D ST tvars ΓK ΓR Γ (.verifiedCast (.refine rId args valArgs unfolded) lbl val cond)
+      HasType Δ R D ST tvars ΓK ΓR Γ (.skippedCast (.refine rId args valArgs unfolded) lbl val cond)
         (.refine rId args valArgs unfolded)
   | t_subsumption {tvars ΓK ΓR Γ e S T} :
       HasType Δ R D ST tvars ΓK ΓR Γ e S →
@@ -3333,12 +3333,12 @@ theorem hasType_storeExt {Δ : Adts} {R : Refines} {D : Defs} {ST ST' : StoreTy}
   case t_sub => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_sub ih h1 h2
   case t_tryCatch => intro _ _ _ _ _ _ _ _ _ ih1 ih2; exact .t_tryCatch ih1 ih2
   case t_raise => intro _ _ _ _ _ _ ih; exact .t_raise ih
-  case t_unverifiedCast =>
+  case t_checkedCast =>
     intro _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 _ _ ih1 ih2
-    exact .t_unverifiedCast h1 h2 h3 h4 h5 h6 h7 ih1 ih2
-  case t_verifiedCast =>
+    exact .t_checkedCast h1 h2 h3 h4 h5 h6 h7 ih1 ih2
+  case t_skippedCast =>
     intro _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 _ _ ih1 ih2
-    exact .t_verifiedCast h1 h2 h3 h4 h5 h6 h7 ih1 ih2
+    exact .t_skippedCast h1 h2 h3 h4 h5 h6 h7 ih1 ih2
   case t_subsumption => intro _ _ _ _ _ _ _ _ h1 h2 ih; exact .t_subsumption ih h1 h2
   case nil => intros; exact .nil
   case cons => intro _ _ _ _ _ _ _ _ _ _ ih1 ih2; exact .cons ih1 ih2
@@ -3362,40 +3362,40 @@ theorem hasTypeArgs_storeExt {Δ : Adts} {R : Refines} {D : Defs} {ST ST' : Stor
   | _, _, _, _, [], [], .nil => .nil
   | _, _, _, _, _ :: _, _ :: _, .cons h hs => .cons (hasType_storeExt hext h) (hasTypeArgs_storeExt hext hs)
 
-def WfDefsAtWith (allowVerified : Bool) (Δ : Adts) (R : Refines) (D : Defs) (ST : StoreTy) : Prop :=
+def WfDefsAtWith (allowSkipped : Bool) (Δ : Adts) (R : Refines) (D : Defs) (ST : StoreTy) : Prop :=
   ∀ d ∈ D,
     isVal d.body = true ∧
-    checkInputAllocsWith allowVerified Δ d.body = true ∧
+    checkInputAllocsWith allowSkipped Δ d.body = true ∧
     freeFrom 0 0 0 d.ty = true ∧
     WfTy Δ 0 [] [] d.ty = true ∧
     HasType Δ R D ST 0 [] [] [] d.body d.ty
 
 abbrev WfDefsAt := WfDefsAtWith false
 
-def WfDefsWith (allowVerified : Bool) (Δ : Adts) (R : Refines) (D : Defs) : Prop :=
-  WfDefsAtWith allowVerified Δ R D []
+def WfDefsWith (allowSkipped : Bool) (Δ : Adts) (R : Refines) (D : Defs) : Prop :=
+  WfDefsAtWith allowSkipped Δ R D []
 
 abbrev WfDefs := WfDefsWith false
 
-theorem wfDefsAtWith_storeExt {allowVerified : Bool} {Δ : Adts} {R : Refines} {D : Defs} {ST ST' : StoreTy}
-    (hext : StoreTyExt ST ST') (h : WfDefsAtWith allowVerified Δ R D ST) :
-    WfDefsAtWith allowVerified Δ R D ST' :=
+theorem wfDefsAtWith_storeExt {allowSkipped : Bool} {Δ : Adts} {R : Refines} {D : Defs} {ST ST' : StoreTy}
+    (hext : StoreTyExt ST ST') (h : WfDefsAtWith allowSkipped Δ R D ST) :
+    WfDefsAtWith allowSkipped Δ R D ST' :=
   fun d hd =>
     let hd' := h d hd
     ⟨hd'.1, hd'.2.1, hd'.2.2.1, hd'.2.2.2.1, hasType_storeExt hext hd'.2.2.2.2⟩
 
-def WfProgramWith (allowVerified : Bool) (p : Program) : Prop :=
+def WfProgramWith (allowSkipped : Bool) (p : Program) : Prop :=
   WfAdts p.adts ∧
   WfRefines p.adts p.refines ∧
   WfHooksAt p.adts p.defs ∧
   WfRefinePredsAt p.refines p.defs ∧
-  WfDefsWith allowVerified p.adts p.refines p.defs ∧
-  checkInputAllocsWith allowVerified p.adts p.main = true ∧
+  WfDefsWith allowSkipped p.adts p.refines p.defs ∧
+  checkInputAllocsWith allowSkipped p.adts p.main = true ∧
   freeFrom 0 0 0 p.mainTy = true ∧
   WfTy p.adts 0 [] [] p.mainTy = true ∧
   HasType p.adts p.refines p.defs [] 0 [] [] [] p.main p.mainTy
 
 abbrev WfProgram := WfProgramWith false
-abbrev WfUpgradedProgram := WfProgramWith true
+abbrev WfElidedProgram := WfProgramWith true
 
 end StaticPyret

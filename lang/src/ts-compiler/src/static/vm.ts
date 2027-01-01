@@ -271,7 +271,7 @@ function unwrapErased(e: Expr): Expr {
       case 'row-lam':
         cur = cur.body;
         continue;
-      case 'verified-cast':
+      case 'skipped-cast':
         cur = cur.val;
         continue;
       default:
@@ -1029,7 +1029,7 @@ export function compileVmModuleUnit(
       case 'key-lam':
       case 'row-lam':
         return;
-      case 'verified-cast':
+      case 'skipped-cast':
         emitExpr(e.val, code, inTailPos);
         return;
       case 'bvar':
@@ -1456,7 +1456,7 @@ export function compileVmModuleUnit(
         emitExpr(e.expr, code, false);
         code.push({ op: 'raise', locSpan: internLocSpan(e.loc) });
         return;
-      case 'unverified-cast':
+      case 'checked-cast':
         if (e.cond.tag === 'lit' && e.cond.lit.tag === 'bool' && e.cond.lit.val === true) {
           emitExpr(e.val, code, inTailPos);
           return;

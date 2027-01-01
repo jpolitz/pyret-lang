@@ -747,7 +747,7 @@ def synthExprTR (Δ : Adts) (R : Refines) (D : Defs) (tvars : Nat) (ΓK ΓR : Li
     let eTy ← synthExprTR Δ R D tvars ΓK ΓR Γ 0 e
     if noSurfaceMeth eTy then .ok .bot
     else .error "raise on bare method")
-  | .unverifiedCast ty _ val cond | .verifiedCast ty _ val cond => applyLetExitExcept letExit (
+  | .checkedCast ty _ val cond | .skippedCast ty _ val cond => applyLetExitExcept letExit (
     match ty with
     | .refine rId args valArgs unfolded =>
       if WfTy Δ tvars ΓK ΓR ty && WfRefineTy R D Γ.length [] false ty then
@@ -1132,27 +1132,27 @@ private theorem synthExpr_seq_eq (Δ : Adts) (R : Refines) (D : Defs)
   dsimp only [synthExpr]
   cases synthExprTR Δ R D tvars ΓK ΓR Γ 0 e1 <;> rfl
 
-def checkDefListWith (allowVerified : Bool) (Δ : Adts) (R : Refines) (D : Defs) :
+def checkDefListWith (allowSkipped : Bool) (Δ : Adts) (R : Refines) (D : Defs) :
     List DefEntry → Except String Unit
   | [] => .ok ()
   | d :: ds =>
-    if isVal d.body && checkInputAllocsWith allowVerified Δ d.body && freeFrom 0 0 0 d.ty &&
+    if isVal d.body && checkInputAllocsWith allowSkipped Δ d.body && freeFrom 0 0 0 d.ty &&
        WfTy Δ 0 [] [] d.ty && WfRefineTy R D 0 [] true d.ty then do
       let bTy ← synthExpr Δ R D 0 [] [] [] d.body
       if strictSubCheck subCheckFuel bTy d.ty then
-        checkDefListWith allowVerified Δ R D ds
+        checkDefListWith allowSkipped Δ R D ds
       else .error "def type mismatch"
     else .error "invalid def entry"
 
 abbrev checkDefList := checkDefListWith false
-abbrev checkUpgradedDefList := checkDefListWith true
+abbrev checkElidedDefList := checkDefListWith true
 
-def checkProgramWith (allowVerified : Bool) (p : Program) : Except String Unit :=
+def checkProgramWith (allowSkipped : Bool) (p : Program) : Except String Unit :=
   if checkWfAdts p.adts && checkWfRefinesFull p.adts p.refines p.defs &&
      checkHooksInDefs p.adts p.defs && checkRefinesInDefs p.refines p.defs &&
-     checkInputAllocsWith allowVerified p.adts p.main && freeFrom 0 0 0 p.mainTy &&
+     checkInputAllocsWith allowSkipped p.adts p.main && freeFrom 0 0 0 p.mainTy &&
      WfTy p.adts 0 [] [] p.mainTy && WfRefineTy p.refines p.defs 0 [] true p.mainTy then do
-    checkDefListWith allowVerified p.adts p.refines p.defs p.defs
+    checkDefListWith allowSkipped p.adts p.refines p.defs p.defs
     let mainActual ← synthExpr p.adts p.refines p.defs 0 [] [] [] p.main
     if strictSubCheck subCheckFuel mainActual p.mainTy then
       .ok ()
@@ -1160,7 +1160,7 @@ def checkProgramWith (allowVerified : Bool) (p : Program) : Except String Unit :
   else .error "ill-formed program declarations or annotations"
 
 abbrev checkProgram := checkProgramWith false
-abbrev checkUpgradedProgram := checkProgramWith true
+abbrev checkElidedProgram := checkProgramWith true
 
 private theorem bind_ok_inv {ε α β : Type} {m : Except ε α} {f : α → Except ε β} {b : β}
     (h : (m >>= f) = .ok b) : ∃ a, m = .ok a ∧ f a = .ok b := by
@@ -3716,12 +3716,12 @@ private theorem hasType_ctx_sub {Δ : Adts} {R : Refines} {D : Defs} {ST : Store
   · intro tv0 ΓK0 ΓR0 _ _ _ _ u _ _ _ _ hsepT hfT h3 h4 h5 h6 h7 _ _ ih1 ih2 wk hf2 _ hc
     have hsepU : SepTy ΓK0 ΓR0 u = true := by simp [SepTy] at hsepT; exact hsepT.2
     have hfU : freeFrom tv0 ΓK0.length ΓR0.length u = true := by simp [freeFrom] at hfT; exact hfT.2
-    exact .t_unverifiedCast hsepT hfT h3 h4 h5 h6 h7 (ih1 wk hf2 hc)
+    exact .t_checkedCast hsepT hfT h3 h4 h5 h6 h7 (ih1 wk hf2 hc)
       (ih2 wk (by simp [freeFromList, hfU, hf2]) (.cons (.sep_refl hsepU) hc))
   · intro tv0 ΓK0 ΓR0 _ _ _ _ u _ _ _ _ hsepT hfT h3 h4 h5 h6 h7 _ _ ih1 ih2 wk hf2 _ hc
     have hsepU : SepTy ΓK0 ΓR0 u = true := by simp [SepTy] at hsepT; exact hsepT.2
     have hfU : freeFrom tv0 ΓK0.length ΓR0.length u = true := by simp [freeFrom] at hfT; exact hfT.2
-    exact .t_verifiedCast hsepT hfT h3 h4 h5 h6 h7 (ih1 wk hf2 hc)
+    exact .t_skippedCast hsepT hfT h3 h4 h5 h6 h7 (ih1 wk hf2 hc)
       (ih2 wk (by simp [freeFromList, hfU, hf2]) (.cons (.sep_refl hsepU) hc))
   · intro _ _ _ _ _ _ _ _ h1 h2 ih wk hf2 _ hc; exact .t_subsumption (ih wk hf2 hc) h1 h2
   · intros; exact .nil
@@ -5629,7 +5629,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} :
       obtain ⟨htE, hsepE⟩ := synthExpr_sound hwfΔ hwfK hsepΓ hfΓ he
       exact ⟨.t_raise (hasType_to_top hsepE hnmE htE), rfl⟩
     · cases hret
-  | tvars, ΓK, ΓR, Γ, .unverifiedCast ty lbl val cond, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+  | tvars, ΓK, ΓR, Γ, .checkedCast ty lbl val cond, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     cases ty with
     | refine rId args valArgs unfolded =>
@@ -5672,7 +5672,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} :
                 cases hrest2
                 have htCondB := hasType_subCheck hwfK hsepCond rfl rfl htCond0 hsubC
                 have htCondU := hasType_ctx_sub hwfΔ htCondB hwfK hfCondCtx (.cons hsubUS hcovΓS)
-                exact ⟨.t_unverifiedCast hsepT hfT hrd hargsFst hvalArgsLen hunfEq hchkCond
+                exact ⟨.t_checkedCast hsepT hfT hrd hargsFst hvalArgsLen hunfEq hchkCond
                   (hasType_subCheck hwfK hsepVal hsepU hfU htVal hsubV)
                   htCondU, hsepT⟩
               · cases hrest2
@@ -5680,7 +5680,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} :
           · cases h
       · cases h
     | _ => cases h
-  | tvars, ΓK, ΓR, Γ, .verifiedCast ty lbl val cond, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
+  | tvars, ΓK, ΓR, Γ, .skippedCast ty lbl val cond, _, hwfΔ, hwfK, hsepΓ, hfΓ, h => by
     unfold synthExpr synthExprTR at h; dsimp only [applyLetExitExcept] at h
     cases ty with
     | refine rId args valArgs unfolded =>
@@ -5723,7 +5723,7 @@ theorem synthExpr_sound {Δ : Adts} {R : Refines} {D : Defs} :
                 cases hrest2
                 have htCondB := hasType_subCheck hwfK hsepCond rfl rfl htCond0 hsubC
                 have htCondU := hasType_ctx_sub hwfΔ htCondB hwfK hfCondCtx (.cons hsubUS hcovΓS)
-                exact ⟨.t_verifiedCast hsepT hfT hrd hargsFst hvalArgsLen hunfEq hchkCond
+                exact ⟨.t_skippedCast hsepT hfT hrd hargsFst hvalArgsLen hunfEq hchkCond
                   (hasType_subCheck hwfK hsepVal hsepU hfU htVal hsubV)
                   htCondU, hsepT⟩
               · cases hrest2
@@ -5958,11 +5958,11 @@ theorem checkCasesElse_sound {Δ : Adts} {R : Refines} {D : Defs} :
     · cases hrest
 end
 
-theorem checkDefListWith_sound {allowVerified : Bool} {Δ : Adts} {R : Refines} {D : Defs} (hwfΔ : WfAdts Δ) :
-    ∀ {ds : List DefEntry}, checkDefListWith allowVerified Δ R D ds = .ok () →
+theorem checkDefListWith_sound {allowSkipped : Bool} {Δ : Adts} {R : Refines} {D : Defs} (hwfΔ : WfAdts Δ) :
+    ∀ {ds : List DefEntry}, checkDefListWith allowSkipped Δ R D ds = .ok () →
       ∀ d ∈ ds,
         isVal d.body = true ∧
-        checkInputAllocsWith allowVerified Δ d.body = true ∧
+        checkInputAllocsWith allowSkipped Δ d.body = true ∧
         freeFrom 0 0 0 d.ty = true ∧
         WfTy Δ 0 [] [] d.ty = true ∧
         HasType Δ R D [] 0 [] [] [] d.body d.ty
@@ -5997,8 +5997,8 @@ theorem checkDefList_sound {Δ : Adts} {R : Refines} {D : Defs} (hwfΔ : WfAdts 
       HasType Δ R D [] 0 [] [] [] d.body d.ty :=
   checkDefListWith_sound hwfΔ h
 
-theorem checkProgramWith_sound {allowVerified : Bool} {p : Program}
-    (h : checkProgramWith allowVerified p = .ok ()) : WfProgramWith allowVerified p := by
+theorem checkProgramWith_sound {allowSkipped : Bool} {p : Program}
+    (h : checkProgramWith allowSkipped p = .ok ()) : WfProgramWith allowSkipped p := by
   unfold checkProgramWith at h
   split at h
   · rename_i hp0
@@ -6019,7 +6019,7 @@ theorem checkProgramWith_sound {allowVerified : Bool} {p : Program}
 theorem checkProgram_sound {p : Program} (h : checkProgram p = .ok ()) : WfProgram p :=
   checkProgramWith_sound h
 
-theorem checkUpgradedProgram_sound {p : Program} (h : checkUpgradedProgram p = .ok ()) : WfUpgradedProgram p :=
+theorem checkElidedProgram_sound {p : Program} (h : checkElidedProgram p = .ok ()) : WfElidedProgram p :=
   checkProgramWith_sound h
 
 theorem synthCheck_sound {p : Program} (h : checkProgram p = .ok ()) : WfProgram p :=

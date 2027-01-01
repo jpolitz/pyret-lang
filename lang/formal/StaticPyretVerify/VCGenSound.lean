@@ -1,4 +1,4 @@
-import StaticPyretVerify.CastUpgrade
+import StaticPyretVerify.VerifiedElision
 import StaticPyretVerify.ElisionSound
 
 namespace StaticPyretVerify
@@ -653,7 +653,7 @@ private theorem synthExprTR_gvarsBelowAux {Δ : Adts} {R : Refines} {D : Defs} :
     · obtain ⟨_, hargs, _⟩ := bind_ok_vc h0
       exact checkArgList_gvarsBelowAux args _ hargs
     · cases h0
-  | .unverifiedCast ty _ val cond, _, _, _, _, letExit, _, h => by
+  | .checkedCast ty _ val cond, _, _, _, _, letExit, _, h => by
     unfold synthExprTR at h
     obtain ⟨_, h0⟩ := applyLetExitExcept_ok_vc h
     cases ty <;> try (cases h0; done)
@@ -672,7 +672,7 @@ private theorem synthExprTR_gvarsBelowAux {Δ : Adts} {R : Refines} {D : Defs} :
           · cases hr1
         · cases h0
     · cases h0
-  | .verifiedCast ty _ val _, _, _, _, _, letExit, _, h => by
+  | .skippedCast ty _ val _, _, _, _, _, letExit, _, h => by
     unfold synthExprTR at h
     obtain ⟨_, h0⟩ := applyLetExitExcept_ok_vc h
     cases ty <;> try (cases h0; done)
@@ -3703,7 +3703,7 @@ theorem vcGen_castSite_semanticCastSafe
            | .ok t => t
            | .error _ => unfolded))
     (hPredPure : raw.isPredicateStoreFree = true)
-    (hDenote : (optimizeVc Δ Δ.toArray D_vc.toArray (storeFreeDefPred D_vc) raw).Denote) :
+    (hCastSafeProp : (optimizeVc Δ Δ.toArray D_vc.toArray (storeFreeDefPred D_vc) raw).CastSafeProp) :
     SemanticCastSafe Δ R D (eraseDefs D_vc) tvars ΓK ΓR Γ facts unfolded valExpr condExpr := by
   let canonDefs := eraseDefs D_vc
   let defPure := storeFreeDefPred D_vc
@@ -3714,7 +3714,7 @@ theorem vcGen_castSite_semanticCastSafe
   obtain ⟨_, _, _, hOptFields⟩ := optimizeVc_eq Δ Δ.toArray D_vc.toArray defPure raw
   have hOptPredPure : (optimizeVc Δ Δ.toArray D_vc.toArray defPure raw).isPredicateStoreFree = true := by
     rw [hOptFields]; exact hPredPure
-  have hFiltDenote : RawVc.FilteredDenote Δ canonDefs defPure raw :=
+  have hFiltCastSafeProp : RawVc.FilteredCastSafeProp Δ canonDefs defPure raw :=
     optimizeVc_filtered_sound
       (@List.toList_toArray _ Δ).symm
       (@List.toList_toArray _ D_vc).symm
@@ -3722,7 +3722,7 @@ theorem vcGen_castSite_semanticCastSafe
       (by rw [hRawEnv, hRawValExpr]; exact hRawValSf)
       (by rw [hRawEnv, hRawCondExpr]; exact hRawPredSf)
       hOptPredPure
-      hDenote
+      hCastSafeProp
   intro hwfΔ hsepΓ hsemΓ hsepUnf hsemUnf k ρT ρK ρR γ1 γ2 w _ _ hT _ hG hWDefs hL hF
   have hDLe : D.length ≤ (wBase w).defs1.length := by
     by_cases hd0 : D.length = 0
@@ -3782,7 +3782,7 @@ theorem vcGen_castSite_semanticCastSafe
     have hentF_props : ∃ ent, env[idx]? = some ent ∧
         ent'.isPolyOrRef = ent.isPolyOrRef ∧ ent'.predSpec = ent.predSpec := by
       unfold filterEnvPureRhs at hgetF
-      clear hLetCan hPfsCan hFiltDenote
+      clear hLetCan hPfsCan hFiltCastSafeProp
       suffices ∀ (es : List VcBinderEntry) (k0 : Nat) (e' : VcBinderEntry),
           (filterEnvPureRhsAux Δ env defPure es)[k0]? = some e' →
           ∃ e0, es[k0]? = some e0 ∧ e'.isPolyOrRef = e0.isPolyOrRef ∧ e'.predSpec = e0.predSpec from
@@ -3807,7 +3807,7 @@ theorem vcGen_castSite_semanticCastSafe
     obtain ⟨ent, hent, hiprEq, hpredEq⟩ := hentF_props
     obtain ⟨v1, v2, hv1, _, hv1Val, _, hint⟩ := hL.2.2 idx (Γ[idx]'hiΓ) (List.getElem?_eq_getElem hiΓ)
     have hvSim : ScrubSim v1 v_can := by
-      clear hLetCan hPfsCan hFiltDenote
+      clear hLetCan hPfsCan hFiltCastSafeProp
       suffices ∀ {xs ys : List DynExpr} {k0 : Nat} {x y : DynExpr},
           List.Forall₂ ScrubSim xs ys → xs[k0]? = some x → ys[k0]? = some y → ScrubSim x y from
         this hSimEnv hv1 hvCan
@@ -3839,7 +3839,7 @@ theorem vcGen_castSite_semanticCastSafe
         · rw [hipr] at h1; cases h1
         · rw [hany]; exact hv1Val
         · have hsepT : SepTy ΓK ΓR (Γ[idx]'hiΓ) = true := by
-            clear hLetCan hPfsCan hFiltDenote
+            clear hLetCan hPfsCan hFiltCastSafeProp
             suffices ∀ {ts : List Ty} {ty : Ty}, SepTyList ΓK ΓR ts = true → ty ∈ ts → SepTy ΓK ΓR ty = true from
               this hsepΓ (List.getElem_mem hiΓ)
             intro ts ty hs hm
@@ -3868,7 +3868,7 @@ theorem vcGen_castSite_semanticCastSafe
     rw [hRawPredSf] at hPredPure
     simp only [Bool.and_eq_true] at hPredPure
     exact hPredPure.1
-  have hGoalAtCan := hFiltDenote γ_can (by rw [hRawEnv]; exact hγcanLen)
+  have hGoalAtCan := hFiltCastSafeProp γ_can (by rw [hRawEnv]; exact hγcanLen)
     (by rw [hRawEnv]; exact hFiltBinders)
     (by rw [hRawEnv, hRawPfs]; exact hPfsCan)
   rw [hRawValExpr, hRawCondExpr] at hGoalAtCan
@@ -3986,10 +3986,10 @@ theorem vcGen_castSite_semanticCastSafe
       exact (pureDefs_evalPureTrue_iff hB hCondSf1 hCondGv1).mpr hEvalCond1
     exact hEvalCondRt.toEvalReadOnlyTrue σ1' a1'
 
-private def upgradeCastMatch : Expr → (Nat → Expr → Expr) → Expr :=
+private def elideCastMatch : Expr → (Nat → Expr → Expr) → Expr :=
   fun e goChild =>
     match e with
-    | .unverifiedCast ty lbl val cond => .verifiedCast ty lbl (goChild 0 val) cond
+    | .checkedCast ty lbl val cond => .skippedCast ty lbl (goChild 0 val) cond
     | _ => e
 
 private theorem mem_stepAstPaths_iff (stepIdx : Nat) (paths : List AstPath) (tl : AstPath) :
@@ -4127,7 +4127,7 @@ private theorem collectRawVcsInExprFuel_decomp
         exact hChild 0 _ _ _ _ _ _ body st [] rfl (fun _ h => nomatch h)
       | rowLam _ body =>
         exact hChild 0 _ _ _ _ _ _ body st [] rfl (fun _ h => nomatch h)
-      | verifiedCast _ _ valExpr _ =>
+      | skippedCast _ _ valExpr _ =>
         exact hChild 0 _ _ _ _ _ _ valExpr st [] rfl (fun _ h => nomatch h)
       | let_ _ val body =>
         obtain ⟨s1, h1, hp1⟩ := hChild 0 _ _ _ _ _ _ val st [] rfl (fun _ h => nomatch h)
@@ -4136,7 +4136,7 @@ private theorem collectRawVcsInExprFuel_decomp
         obtain ⟨s1, h1, hp1⟩ := hChild 0 _ _ _ _ _ _ c st [] rfl (fun _ h => nomatch h)
         obtain ⟨s2, h2, hp2⟩ := hChild 1 _ _ _ _ _ _ t _ s1 h1 hp1
         exact hChild 2 _ _ _ _ _ _ eb _ s2 h2 hp2
-      | unverifiedCast castTy _ valExpr condExpr =>
+      | checkedCast castTy _ valExpr condExpr =>
         cases castTy with
         | refine rId _ _ unfolded =>
           dsimp only
@@ -4268,7 +4268,7 @@ private def ApprovedInSfx
   ∀ rel ∈ paths, ∃ raw ∈ sfx,
     raw.castPath = curAbsPath ++ rel ∧
     raw.isPredicateStoreFree = true ∧
-    (optimizeVc Δ Δ.toArray D_vc.toArray (storeFreeDefPred D_vc) raw).Denote
+    (optimizeVc Δ Δ.toArray D_vc.toArray (storeFreeDefPred D_vc) raw).CastSafeProp
 
 private theorem maxAstPathLen_lt_step2 (s0 s1 : Nat) {paths : List AstPath} {fuel : Nat}
     (hne : ∃ tl, tl ∈ stepAstPaths2 s0 s1 paths)
@@ -4476,7 +4476,7 @@ private theorem vcRenameTy_comm_vcRename (Δ : Adts) :
   | .asTag _ a b, ρT, ρ | .seq a b, ρT, ρ | .tryCatch a b, ρT, ρ => by
     simp [vcRenameExpr, vcRenameTyExpr, vcRenameTy_comm_vcRename Δ a ρT ρ,
       vcRenameTy_comm_vcRename Δ b ρT ρ]
-  | .let_ _ a b, ρT, ρ | .unverifiedCast _ _ a b, ρT, ρ | .verifiedCast _ _ a b, ρT, ρ => by
+  | .let_ _ a b, ρT, ρ | .checkedCast _ _ a b, ρT, ρ | .skippedCast _ _ a b, ρT, ρ => by
     simp [vcRenameExpr, vcRenameTyExpr, vcRenameTy_comm_vcRename Δ a ρT ρ,
       vcRenameTy_comm_vcRename Δ b ρT (vcLiftRen 1 ρ)]
   | .tableCell a b c, ρT, ρ | .tableCellIndex a b c, ρT, ρ | .tableReplaceCol a b c, ρT, ρ
@@ -5123,43 +5123,43 @@ private theorem checkRecBodies_getElem? {Δ : Adts} {R : Refines} {D : Defs}
     · exact checkRecBodies_getElem? hr hs hb
     · cases hr
 
-private theorem verifiedUpgradeList_of_enumFrom
+private theorem verifiedElisionList_of_enumFrom
     {Δ : Adts} {R : Refines} {D : Defs} {canonDefs : DynDefs}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {facts : List LocalFact}
     (go : Nat → Expr → Expr) :
     ∀ (k : Nat) (es : List Expr),
       (∀ i x, (i, x) ∈ enumListFrom k es →
-        VerifiedUpgrade Δ R D canonDefs tvars ΓK ΓR Γ facts x (go i x)) →
-      VerifiedUpgradeList Δ R D canonDefs tvars ΓK ΓR Γ facts
+        VerifiedElision Δ R D canonDefs tvars ΓK ΓR Γ facts x (go i x)) →
+      VerifiedElisionList Δ R D canonDefs tvars ΓK ΓR Γ facts
         es ((enumListFrom k es).map (fun (i, x) => go i x))
   | _, [], _ => .nil
   | k, e :: es, hall =>
     .cons (hall k e List.mem_cons_self)
-      (verifiedUpgradeList_of_enumFrom go (k + 1) es (fun i x hm => hall i x (List.mem_cons_of_mem _ hm)))
+      (verifiedElisionList_of_enumFrom go (k + 1) es (fun i x hm => hall i x (List.mem_cons_of_mem _ hm)))
 
-private theorem verifiedUpgradeFields_of_enumFrom
+private theorem verifiedElisionFields_of_enumFrom
     {Δ : Adts} {R : Refines} {D : Defs} {canonDefs : DynDefs}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {facts : List LocalFact}
     (go : Nat → Expr → Expr) :
     ∀ (k : Nat) (fs : List (PString × Expr)),
       (∀ i nm x, (i, (nm, x)) ∈ enumListFrom k fs →
-        VerifiedUpgrade Δ R D canonDefs tvars ΓK ΓR Γ facts x (go i x)) →
-      VerifiedUpgradeFields Δ R D canonDefs tvars ΓK ΓR Γ facts
+        VerifiedElision Δ R D canonDefs tvars ΓK ΓR Γ facts x (go i x)) →
+      VerifiedElisionFields Δ R D canonDefs tvars ΓK ΓR Γ facts
         fs ((enumListFrom k fs).map (fun (i, (nm, x)) => (nm, go i x)))
   | _, [], _ => .nil
   | k, (nm, e) :: fs, hall =>
     .cons (hall k nm e List.mem_cons_self)
-      (verifiedUpgradeFields_of_enumFrom go (k + 1) fs
+      (verifiedElisionFields_of_enumFrom go (k + 1) fs
         (fun i n x hm => hall i n x (List.mem_cons_of_mem _ hm)))
 
-private theorem verifiedUpgradeRows_of_enumFrom
+private theorem verifiedElisionRows_of_enumFrom
     {Δ : Adts} {R : Refines} {D : Defs} {canonDefs : DynDefs}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {facts : List LocalFact}
     (go2 : Nat → Nat → Expr → Expr) :
     ∀ (kr : Nat) (rows : List (List Expr)),
       (∀ r row c cell, (r, row) ∈ enumListFrom kr rows → (c, cell) ∈ enumListFrom 0 row →
-        VerifiedUpgrade Δ R D canonDefs tvars ΓK ΓR Γ facts cell (go2 r c cell)) →
-      VerifiedUpgradeRows Δ R D canonDefs tvars ΓK ΓR Γ facts
+        VerifiedElision Δ R D canonDefs tvars ΓK ΓR Γ facts cell (go2 r c cell)) →
+      VerifiedElisionRows Δ R D canonDefs tvars ΓK ΓR Γ facts
         rows ((enumListFrom kr rows).map (fun (r, row) =>
           (enumList row).map (fun (c, cell) => go2 r c cell)))
   | _, [], _ => .nil
@@ -5167,12 +5167,12 @@ private theorem verifiedUpgradeRows_of_enumFrom
     dsimp only [enumListFrom, List.map]
     rw [enumList_eq_enumListFrom row]
     exact .cons
-      (verifiedUpgradeList_of_enumFrom (go2 kr) 0 row
+      (verifiedElisionList_of_enumFrom (go2 kr) 0 row
         (fun c cell hc => hall kr row c cell List.mem_cons_self hc))
-      (verifiedUpgradeRows_of_enumFrom go2 (kr + 1) rows
+      (verifiedElisionRows_of_enumFrom go2 (kr + 1) rows
         (fun r rw c cl hr hc => hall r rw c cl (List.mem_cons_of_mem _ hr) hc))
 
-private theorem verifiedUpgradeBranches_of_enumFrom
+private theorem verifiedElisionBranches_of_enumFrom
     {Δ : Adts} {R : Refines} {D : Defs} {canonDefs : DynDefs}
     {tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ : List Ty} {facts : List LocalFact}
     {adtId : Nat} {tyArgs : List Ty} {scrut1 : Expr}
@@ -5183,20 +5183,20 @@ private theorem verifiedUpgradeBranches_of_enumFrom
           | some vd => instantiateVariantFields vd tyArgs
           | none => []
         let m := inst.length
-        VerifiedUpgrade Δ R D canonDefs tvars ΓK ΓR
+        VerifiedElision Δ R D canonDefs tvars ΓK ΓR
           (inst.map (shiftValTy m) ++ Γ.map (shiftValTy m))
           (facts.map (shiftLocalFact Δ m) ++
             [.casesMatch (vcShiftExpr Δ m scrut1) adtId vi (List.range m)])
           b (go (i + 1) b)) →
-      VerifiedUpgradeBranches Δ R D canonDefs tvars ΓK ΓR Γ facts adtId tyArgs scrut1
+      VerifiedElisionBranches Δ R D canonDefs tvars ΓK ΓR Γ facts adtId tyArgs scrut1
         brs ((enumListFrom k brs).map (fun (i, (vi, b)) => (vi, go (i + 1) b)))
   | _, [], _ => .nil
   | k, (vi, b) :: brs, hall =>
     .cons (hall k vi b List.mem_cons_self)
-      (verifiedUpgradeBranches_of_enumFrom go (k + 1) brs
+      (verifiedElisionBranches_of_enumFrom go (k + 1) brs
         (fun i v x hm => hall i v x (List.mem_cons_of_mem _ hm)))
 
-private theorem verifiedUpgradeBodies_of_enumFrom
+private theorem verifiedElisionBodies_of_enumFrom
     {Δ : Adts} {R : Refines} {D : Defs} {canonDefs : DynDefs}
     {k_rec tvars : Nat} {ΓK ΓR : List (List ColKey)} {Γ_rec : List Ty} {facts : List LocalFact}
     (go : Nat → Expr → Expr) :
@@ -5209,18 +5209,18 @@ private theorem verifiedUpgradeBodies_of_enumFrom
         let ep := enterPolyBinders tvars ΓK ΓR Γ_rec pbs
         let m := ps.length
         let ps_inner := (ps.map (shiftValTy k_rec)).map (openArrowTy m 0)
-        VerifiedUpgrade Δ R D canonDefs ep.1 ep.2.1 ep.2.2.1
+        VerifiedElision Δ R D canonDefs ep.1 ep.2.1 ep.2.2.1
           (ps_inner ++ ep.2.2.2.map (shiftValTy m))
           (facts.map (fun f => shiftTyLocalFact nt (shiftLocalFact Δ (m + k_rec) f)))
           b (go i b)) →
-      VerifiedUpgradeBodies Δ R D canonDefs k_rec tvars ΓK ΓR Γ_rec facts
+      VerifiedElisionBodies Δ R D canonDefs k_rec tvars ΓK ΓR Γ_rec facts
         ss bs ((enumListFrom idx0 bs).map (fun (i, x) => go i x))
   | _, [], [], _, _ => .nil
   | _, [], _ :: _, hlen, _ => by cases hlen
   | _, _ :: _, [], hlen, _ => by cases hlen
   | idx0, (pbs, ps, rt) :: ss, b :: bs, hlen, hall =>
     .cons (hall idx0 pbs ps rt b (by simp) List.mem_cons_self)
-      (verifiedUpgradeBodies_of_enumFrom go (idx0 + 1) ss bs (Nat.succ.inj hlen)
+      (verifiedElisionBodies_of_enumFrom go (idx0 + 1) ss bs (Nat.succ.inj hlen)
         (fun i pb0 ps0 rt0 b0 hs hm => by
           obtain ⟨hge, _⟩ := mem_enumListFrom_iff.mp hm
           have hsub : i - idx0 = (i - (idx0 + 1)) + 1 := by omega
@@ -5230,7 +5230,7 @@ private theorem verifiedUpgradeBodies_of_enumFrom
 private theorem nat_max_eq_ite (a b : Nat) : Nat.max a b = if a ≤ b then b else a :=
   Nat.max_def
 
-private theorem transformExprAtPathsFuel_verifiedUpgrade
+private theorem transformExprAtPathsFuel_verifiedElision
     {Δ : Adts} {R : Refines} {D D_vc : Defs}
     (hDPre : D.map (·.ty) <+: D_vc.map (·.ty)) :
     ∀ (e : Expr)
@@ -5249,8 +5249,8 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
       (collectRawVcsInExprFuel fuelC Δ R D_vc (storeFreeDefPred D_vc)
         tvars ΓK ΓR Γ env pathFacts e st curAbsPath).2 = sfx ++ st.2 →
       ApprovedInSfx Δ D_vc curAbsPath sfx paths →
-      VerifiedUpgrade Δ R D (eraseDefs D_vc) tvars ΓK ΓR Γ facts
-        e (transformExprAtPathsFuel upgradeCastMatch fuelT paths e) := by
+      VerifiedElision Δ R D (eraseDefs D_vc) tvars ΓK ΓR Γ facts
+        e (transformExprAtPathsFuel elideCastMatch fuelT paths e) := by
   intro e
   let defPure := storeFreeDefPred D_vc
   let canonDefs := eraseDefs D_vc
@@ -5271,8 +5271,8 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
         (collectRawVcsInExprFuel fuelC Δ R D_vc defPure
           tvars ΓK ΓR Γ env pathFacts e st curAbsPath).2 = sfx ++ st.2 →
         ApprovedInSfx Δ D_vc curAbsPath sfx paths →
-        VerifiedUpgrade Δ R D canonDefs tvars ΓK ΓR Γ facts
-          e (transformExprAtPathsFuel upgradeCastMatch fuelT paths e) := by
+        VerifiedElision Δ R D canonDefs tvars ΓK ΓR Γ facts
+          e (transformExprAtPathsFuel elideCastMatch fuelT paths e) := by
     intro n
     induction n with
     | zero =>
@@ -5286,7 +5286,7 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
       · have hpNil : paths = [] := List.isEmpty_iff.mp hpEmpty
         subst hpNil
         rw [transformExprAtPathsFuel_empty]
-        exact VerifiedUpgrade.refl halloc (wfRecArities_of_synthExprTR hsyn)
+        exact VerifiedElision.refl halloc (wfRecArities_of_synthExprTR hsyn)
       · have hpNe : paths.isEmpty = false := Bool.eq_false_iff.mpr hpEmpty
         have hltT : maxAstPathLen paths < fuelT := hfuelT hpNe
         cases fuelT with
@@ -5318,8 +5318,8 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                   (collectRawVcsInExprFuel fuelC' Δ R D_vc defPure tD gK gR gV ev pfs ce stC
                     (curAbsPath ++ [idx])).2 = sfxC ++ stC.2 →
                   ApprovedInSfx Δ D_vc (curAbsPath ++ [idx]) sfxC (stepAstPaths idx paths) →
-                  VerifiedUpgrade Δ R D canonDefs tD gK gR gV fsC ce
-                    (transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths idx paths) ce) := by
+                  VerifiedElision Δ R D canonDefs tD gK gR gV fsC ce
+                    (transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths idx paths) ce) := by
                 intro idx ce tD gK gR gV fsC ev pfs stC sfxC leC TC hceLt haC hsC htmC hfdC hcolC happC
                 refine ih ce (by omega) (by omega) (fun hneSub => ?_) haC hsC htmC hfdC hcolC happC
                 cases hsp : stepAstPaths idx paths with
@@ -5339,8 +5339,8 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                   (collectRawVcsInExprFuel fuelC' Δ R D_vc defPure tD gK gR gV ev pfs ce st
                     (curAbsPath ++ [0])).2 = sfx ++ st.2 →
                   hasEmptyPath paths = false ∧
-                  VerifiedUpgrade Δ R D canonDefs tD gK gR gV fsC ce
-                    (transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths 0 paths) ce) := by
+                  VerifiedElision Δ R D canonDefs tD gK gR gV fsC ce
+                    (transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths 0 paths) ce) := by
                 intro ce tD gK gR gV fsC ev pfs leC TC hceLt haC hsC htmC hfdC hcolC
                 obtain ⟨sfx0, h0, hrel0⟩ :=
                   collectRawVcsInExprFuel_decomp Δ R D_vc defPure fuelC' tD gK gR gV ev pfs ce st (curAbsPath ++ [0])
@@ -5368,10 +5368,10 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                    (collectRawVcsInExprFuel fuelC' Δ R D_vc defPure tvars ΓK ΓR gV1 ev1 pfs1 b st1 (curAbsPath ++ [1])).2 =
                      sfx ++ st.2) →
                   hasEmptyPath paths = false ∧
-                  VerifiedUpgrade Δ R D canonDefs tvars ΓK ΓR Γ facts a
-                    (transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths 0 paths) a) ∧
-                  VerifiedUpgrade Δ R D canonDefs tvars ΓK ΓR gV1 fs1 b
-                    (transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths 1 paths) b) := by
+                  VerifiedElision Δ R D canonDefs tvars ΓK ΓR Γ facts a
+                    (transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths 0 paths) a) ∧
+                  VerifiedElision Δ R D canonDefs tvars ΓK ΓR gV1 fs1 b
+                    (transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths 1 paths) b) := by
                 intro a b gV1 fs1 ev1 pfs1 leA leB TA TB haLt hbLt haA haB hsA hsB htm1 hfd1 hcol2
                 dsimp only at hcol2
                 let st1 := collectRawVcsInExprFuel fuelC' Δ R D_vc defPure tvars ΓK ΓR Γ env pathFacts a st (curAbsPath ++ [0])
@@ -5432,12 +5432,12 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                    (collectRawVcsInExprFuel fuelC' Δ R D_vc defPure tvars ΓK ΓR Γ env pfs2 c st2 (curAbsPath ++ [2])).2 =
                      sfx ++ st.2) →
                   hasEmptyPath paths = false ∧
-                  VerifiedUpgrade Δ R D canonDefs tvars ΓK ΓR Γ facts a
-                    (transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths 0 paths) a) ∧
-                  VerifiedUpgrade Δ R D canonDefs tvars ΓK ΓR Γ fs1 b
-                    (transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths 1 paths) b) ∧
-                  VerifiedUpgrade Δ R D canonDefs tvars ΓK ΓR Γ fs2 c
-                    (transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths 2 paths) c) := by
+                  VerifiedElision Δ R D canonDefs tvars ΓK ΓR Γ facts a
+                    (transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths 0 paths) a) ∧
+                  VerifiedElision Δ R D canonDefs tvars ΓK ΓR Γ fs1 b
+                    (transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths 1 paths) b) ∧
+                  VerifiedElision Δ R D canonDefs tvars ΓK ΓR Γ fs2 c
+                    (transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths 2 paths) c) := by
                 intro a b c fs1 fs2 pfs1 pfs2 TA TB TC haLt hbLt hcLt haA haB haC hsA hsB hsC hfd1 hfd2 hcol3
                 dsimp only at hcol3
                 let st1 := collectRawVcsInExprFuel fuelC' Δ R D_vc defPure tvars ΓK ΓR Γ env pathFacts a st (curAbsPath ++ [0])
@@ -5501,7 +5501,7 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
               cases e with
               | bvar _ | gvar _ | lit _ | refVal _ | arrVal _ | allocUninit _ =>
                 cases hnc rfl
-              | verifiedCast _ _ _ _ =>
+              | skippedCast _ _ _ _ =>
                 simp [checkInputAllocsWith] at halloc
               | lam ps body =>
                 unfold synthExprTR at hsyn
@@ -5950,7 +5950,7 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                   (by simp only [exprAstDepth, nat_max_eq_ite]; repeat (first | omega | split)) (by simp only [exprAstDepth, nat_max_eq_ite]; repeat (first | omega | split)) (by simp only [exprAstDepth, nat_max_eq_ite]; repeat (first | omega | split))
                   halloc.1.1 halloc.1.2 halloc.2 ha hb hc hfd hfd hcol
                 unfold transformExprAtPathsFuel; simp [hpNe, hne]; exact .rawArraySet huA huB huC
-              | unverifiedCast castTy lbl valExpr condExpr =>
+              | checkedCast castTy lbl valExpr condExpr =>
                 simp only [checkInputAllocsWith, Bool.and_eq_true] at halloc
                 unfold synthExprTR at hsyn
                 obtain ⟨_, h0⟩ := applyLetExitExcept_ok_vc hsyn
@@ -6030,9 +6030,9 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                               · simp only [List.mem_singleton] at hsing; exact hsing
                             subst hrawEq
                             unfold transformExprAtPathsFuel
-                            simp only [hpNe, Bool.false_eq_true, ↓reduceIte, hemp, upgradeCastMatch]
+                            simp only [hpNe, Bool.false_eq_true, ↓reduceIte, hemp, elideCastMatch]
                             exact .elideCast
-                              (optimizeVc Δ Δ.toArray D_vc.toArray defPure rawItem).Denote
+                              (optimizeVc Δ Δ.toArray D_vc.toArray defPure rawItem).CastSafeProp
                               hden
                               (fun hd => vcGen_castSite_semanticCastSafe hDPre htm hfd
                                 (synthExprTR_gvarsBelow hvalSyn) (synthExprTR_gvarsBelow hcondSyn)
@@ -6053,7 +6053,7 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                             unfold transformExprAtPathsFuel
                             simp only [hpNe, Bool.false_eq_true, ↓reduceIte, hnoEmp]
                             rw [hsp1, transformExprAtPathsFuel_empty]
-                            exact .unverifiedCast huVal
+                            exact .checkedCast huVal
                         | none =>
                           rw [hPred] at hcol; dsimp only at hcol
                           unfold checkRefineCastCond at hchkCond
@@ -6098,7 +6098,7 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                           unfold transformExprAtPathsFuel
                           simp only [hpNe, Bool.false_eq_true, ↓reduceIte, hnoEmp]
                           rw [hsp1, transformExprAtPathsFuel_empty]
-                          exact .unverifiedCast huVal
+                          exact .checkedCast huVal
                       · cases hr1
                     · cases h0
                 · cases h0
@@ -6120,8 +6120,8 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                     (fun raw hr => by obtain ⟨p, _, rel', hc⟩ := htags raw hr; exact ⟨p.1, rel', hc⟩) happ
                   unfold transformExprAtPathsFuel
                   simp only [hpNe, Bool.false_eq_true, ↓reduceIte, hne, enumList_eq_enumListFrom]
-                  refine .tuple (verifiedUpgradeList_of_enumFrom
-                    (fun i x => transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths i paths) x)
+                  refine .tuple (verifiedElisionList_of_enumFrom
+                    (fun i x => transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths i paths) x)
                     0 es fun i x hm => ?_)
                   obtain ⟨_, hget⟩ := mem_enumListFrom_iff.mp hm
                   simp only [Nat.sub_zero] at hget
@@ -6148,8 +6148,8 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                     (fun raw hr => by obtain ⟨p, _, rel', hc⟩ := htags raw hr; exact ⟨p.1, rel', hc⟩) happ
                   unfold transformExprAtPathsFuel
                   simp only [hpNe, Bool.false_eq_true, ↓reduceIte, hne, enumList_eq_enumListFrom]
-                  refine .rawArrayLit (verifiedUpgradeList_of_enumFrom
-                    (fun i x => transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths i paths) x)
+                  refine .rawArrayLit (verifiedElisionList_of_enumFrom
+                    (fun i x => transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths i paths) x)
                     0 es fun i x hm => ?_)
                   obtain ⟨_, hget⟩ := mem_enumListFrom_iff.mp hm
                   simp only [Nat.sub_zero] at hget
@@ -6193,8 +6193,8 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                           (fun raw hr => by obtain ⟨p, _, rel', hc⟩ := htags raw hr; exact ⟨p.1, rel', hc⟩) happ
                         unfold transformExprAtPathsFuel
                         simp only [hpNe, Bool.false_eq_true, ↓reduceIte, hne, enumList_eq_enumListFrom]
-                        refine .adtCtor (verifiedUpgradeList_of_enumFrom
-                          (fun i x => transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths i paths) x)
+                        refine .adtCtor (verifiedElisionList_of_enumFrom
+                          (fun i x => transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths i paths) x)
                           0 es fun i x hm => ?_)
                         obtain ⟨_, hget⟩ := mem_enumListFrom_iff.mp hm
                         simp only [Nat.sub_zero] at hget
@@ -6280,8 +6280,8 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                   (fun raw hr => by obtain ⟨p, _, rel', hc⟩ := htags raw hr; exact ⟨p.1, rel', hc⟩) happ
                 unfold transformExprAtPathsFuel
                 simp only [hpNe, Bool.false_eq_true, ↓reduceIte, hne, enumList_eq_enumListFrom]
-                refine .primApp (verifiedUpgradeList_of_enumFrom
-                  (fun i x => transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths i paths) x)
+                refine .primApp (verifiedElisionList_of_enumFrom
+                  (fun i x => transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths i paths) x)
                   0 es fun i x hm => ?_)
                 obtain ⟨_, hget⟩ := mem_enumListFrom_iff.mp hm
                 simp only [Nat.sub_zero] at hget
@@ -6308,8 +6308,8 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                     (fun raw hr => by obtain ⟨p, _, rel', hc⟩ := htags raw hr; exact ⟨p.1, rel', hc⟩) happ
                   unfold transformExprAtPathsFuel
                   simp only [hpNe, Bool.false_eq_true, ↓reduceIte, hne, enumList_eq_enumListFrom]
-                  refine .eqStep (verifiedUpgradeList_of_enumFrom
-                    (fun i x => transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths i paths) x)
+                  refine .eqStep (verifiedElisionList_of_enumFrom
+                    (fun i x => transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths i paths) x)
                     0 es fun i x hm => ?_)
                   obtain ⟨_, hget⟩ := mem_enumListFrom_iff.mp hm
                   simp only [Nat.sub_zero] at hget
@@ -6340,8 +6340,8 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                       (fun raw hr => by obtain ⟨p, _, rel', hc⟩ := htags raw hr; exact ⟨p.1, rel', hc⟩) happ
                     unfold transformExprAtPathsFuel
                     simp only [hpNe, Bool.false_eq_true, ↓reduceIte, hne, enumList_eq_enumListFrom]
-                    refine .record (verifiedUpgradeFields_of_enumFrom
-                      (fun i x => transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths i paths) x)
+                    refine .record (verifiedElisionFields_of_enumFrom
+                      (fun i x => transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths i paths) x)
                       0 fs fun i nm x hm => ?_)
                     obtain ⟨_, hget⟩ := mem_enumListFrom_iff.mp hm
                     simp only [Nat.sub_zero] at hget
@@ -6372,8 +6372,8 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                       (fun raw hr => by obtain ⟨p, _, rel', hc⟩ := htags raw hr; exact ⟨p.1, rel', hc⟩) happ
                     unfold transformExprAtPathsFuel
                     simp only [hpNe, Bool.false_eq_true, ↓reduceIte, hne, enumList_eq_enumListFrom]
-                    refine .rowLit (verifiedUpgradeFields_of_enumFrom
-                      (fun i x => transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths i paths) x)
+                    refine .rowLit (verifiedElisionFields_of_enumFrom
+                      (fun i x => transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths i paths) x)
                       0 fs fun i nm x hm => ?_)
                     obtain ⟨_, hget⟩ := mem_enumListFrom_iff.mp hm
                     simp only [Nat.sub_zero] at hget
@@ -6420,7 +6420,7 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                   simp only [hpNe, Bool.false_eq_true, ↓reduceIte, hne, enumList_eq_enumListFrom]
                   refine .recExtend
                     (hStepChild 0 base (by simp only [exprAstDepth, nat_max_eq_ite]; repeat (first | omega | split)) halloc.1 hbase htm hfd h0_dec happ0)
-                    (verifiedUpgradeFields_of_enumFrom (fun i x => transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths (i + 1) paths) x) 0 updates fun i nm x hm => ?_)
+                    (verifiedElisionFields_of_enumFrom (fun i x => transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths (i + 1) paths) x) 0 updates fun i nm x hm => ?_)
                   obtain ⟨_, hget⟩ := mem_enumListFrom_iff.mp hm
                   simp only [Nat.sub_zero] at hget
                   obtain ⟨_, hsynX⟩ := synthFieldList_getElem? hupd hget
@@ -6475,7 +6475,7 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                   simp only [hpNe, Bool.false_eq_true, ↓reduceIte, hne, enumList_eq_enumListFrom]
                   refine .tableRow
                     (hStepChild 0 tbl (by simp only [exprAstDepth, nat_max_eq_ite]; repeat (first | omega | split)) halloc.1 htbl htm hfd h0_dec happ0)
-                    (verifiedUpgradeList_of_enumFrom (fun i x => transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths (i + 1) paths) x) 0 args fun i x hm => ?_)
+                    (verifiedElisionList_of_enumFrom (fun i x => transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths (i + 1) paths) x) 0 args fun i x hm => ?_)
                   obtain ⟨_, hget⟩ := mem_enumListFrom_iff.mp hm
                   simp only [Nat.sub_zero] at hget
                   obtain ⟨_, hsynX⟩ := checkArgList_getElem? hargs hget
@@ -6524,7 +6524,7 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                   simp only [hpNe, Bool.false_eq_true, ↓reduceIte, hne, enumList_eq_enumListFrom]
                   refine .tableSelect
                     (hStepChild 0 tbl (by simp only [exprAstDepth, nat_max_eq_ite]; repeat (first | omega | split)) halloc.1 htbl htm hfd h0_dec happ0)
-                    (verifiedUpgradeList_of_enumFrom (fun i x => transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths (i + 1) paths) x) 0 cols fun i x hm => ?_)
+                    (verifiedElisionList_of_enumFrom (fun i x => transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths (i + 1) paths) x) 0 cols fun i x hm => ?_)
                   obtain ⟨_, hget⟩ := mem_enumListFrom_iff.mp hm
                   simp only [Nat.sub_zero] at hget
                   obtain ⟨_, hsynX⟩ := synthTupleList_getElem? hcols hget
@@ -6576,7 +6576,7 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                   simp only [hpNe, Bool.false_eq_true, ↓reduceIte, hne, enumList_eq_enumListFrom]
                   refine .app
                     (hStepChild 0 fn (by simp only [exprAstDepth, nat_max_eq_ite]; repeat (first | omega | split)) halloc.1 hfn htm hfd h0_dec happ0)
-                    (verifiedUpgradeList_of_enumFrom (fun i x => transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths (i + 1) paths) x) 0 args fun i x hm => ?_)
+                    (verifiedElisionList_of_enumFrom (fun i x => transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths (i + 1) paths) x) 0 args fun i x hm => ?_)
                   obtain ⟨_, hget⟩ := mem_enumListFrom_iff.mp hm
                   simp only [Nat.sub_zero] at hget
                   obtain ⟨_, hsynX⟩ := checkArgList_getElem? hargs hget
@@ -6665,8 +6665,8 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                     unfold transformExprAtPathsFuel
                     simp only [hpNe, Bool.false_eq_true, ↓reduceIte, hne]
                     rw [enumList_eq_enumListFrom rows]
-                    refine .tableLit (verifiedUpgradeRows_of_enumFrom
-                      (fun r c cell => transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths2 r c paths) cell)
+                    refine .tableLit (verifiedElisionRows_of_enumFrom
+                      (fun r c cell => transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths2 r c paths) cell)
                       0 rows fun r row c cell hmr hmc => ?_)
                     obtain ⟨_, hgetR⟩ := mem_enumListFrom_iff.mp hmr
                     obtain ⟨_, hgetC⟩ := mem_enumListFrom_iff.mp hmc
@@ -6745,20 +6745,20 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                         have hBrsUpg :
                             (∀ rel' ∈ stepAstPaths 0 paths, ∃ raw ∈ sfx0,
                               raw.castPath = (curAbsPath ++ [0]) ++ rel' ∧ raw.isPredicateStoreFree = true ∧
-                              (optimizeVc Δ Δ.toArray D_vc.toArray defPure raw).Denote) →
+                              (optimizeVc Δ Δ.toArray D_vc.toArray defPure raw).CastSafeProp) →
                             (∀ i vi b, (i, (vi, b)) ∈ enumListFrom 0 branches →
                               ∀ rel' ∈ stepAstPaths (i + 1) paths, ∃ raw ∈ sfxB,
                                 raw.castPath = curAbsPath ++ ((i + 1) :: rel') ∧ raw.isPredicateStoreFree = true ∧
-                                (optimizeVc Δ Δ.toArray D_vc.toArray defPure raw).Denote) →
-                            VerifiedUpgrade Δ R D canonDefs tvars ΓK ΓR Γ facts scrut
-                              (transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths 0 paths) scrut) ∧
-                            VerifiedUpgradeBranches Δ R D canonDefs tvars ΓK ΓR Γ facts adtId tyArgs scrut
+                                (optimizeVc Δ Δ.toArray D_vc.toArray defPure raw).CastSafeProp) →
+                            VerifiedElision Δ R D canonDefs tvars ΓK ΓR Γ facts scrut
+                              (transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths 0 paths) scrut) ∧
+                            VerifiedElisionBranches Δ R D canonDefs tvars ΓK ΓR Γ facts adtId tyArgs scrut
                               branches ((enumListFrom 0 branches).map (fun (i, (vi, b)) =>
-                                (vi, transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths (i + 1) paths) b))) := by
+                                (vi, transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths (i + 1) paths) b))) := by
                           intro happ0 happB
                           refine ⟨hStepChild 0 scrut (by simp only [exprAstDepth, nat_max_eq_ite]; repeat (first | omega | split)) halloc.1.1 hscrut htm hfd h0_dec happ0,
-                            verifiedUpgradeBranches_of_enumFrom
-                              (fun j x => transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths j paths) x)
+                            verifiedElisionBranches_of_enumFrom
+                              (fun j x => transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths j paths) x)
                               0 branches fun i vi b hm => ?_⟩
                           obtain ⟨_, hget⟩ := mem_enumListFrom_iff.mp hm
                           simp only [Nat.sub_zero] at hget
@@ -6956,8 +6956,8 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                         (fun raw hr => by obtain ⟨p, _, r1, hc1⟩ := htags raw hr; exact ⟨p.1, r1, hc1⟩) happ
                       unfold transformExprAtPathsFuel
                       simp only [hpNe, Bool.false_eq_true, ↓reduceIte, hne, enumList_eq_enumListFrom]
-                      refine .recLam (verifiedUpgradeBodies_of_enumFrom
-                        (fun i x => transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths i paths) x)
+                      refine .recLam (verifiedElisionBodies_of_enumFrom
+                        (fun i x => transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths i paths) x)
                         0 sigs bodies hsigLen fun i pbs ps rt b hs hm => ?_)
                       obtain ⟨_, hgetB⟩ := mem_enumListFrom_iff.mp hm
                       simp only [Nat.sub_zero] at hs hgetB
@@ -7143,8 +7143,8 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
                   unfold transformExprAtPathsFuel
                   simp only [hpNe, Bool.false_eq_true, ↓reduceIte, hne, enumList_eq_enumListFrom]
                   refine .letrec
-                    (verifiedUpgradeBodies_of_enumFrom
-                      (fun i x => transformExprAtPathsFuel upgradeCastMatch fuelT' (stepAstPaths i paths) x)
+                    (verifiedElisionBodies_of_enumFrom
+                      (fun i x => transformExprAtPathsFuel elideCastMatch fuelT' (stepAstPaths i paths) x)
                       0 sigs bodies hsigLen fun i pbs ps rt b hs hm => ?_)
                     huMain
                   obtain ⟨_, hgetB⟩ := mem_enumListFrom_iff.mp hm
@@ -7249,7 +7249,7 @@ private theorem transformExprAtPathsFuel_verifiedUpgrade
     hfuelC hfuelT halloc hsyn htm hfd hcol happ
   exact hMain (exprAstDepth e) e (Nat.le_refl _) hfuelC hfuelT halloc hsyn htm hfd hcol happ
 
-private theorem transformExprAtPaths_root_verifiedUpgrade
+private theorem transformExprAtPaths_root_verifiedElision
     {Δ : Adts} {R : Refines} {D D_vc : Defs}
     (hDPre : D.map (·.ty) <+: D_vc.map (·.ty))
     {e : Expr} {st : Nat × List RawVc} {curAbsPath : AstPath}
@@ -7258,8 +7258,8 @@ private theorem transformExprAtPaths_root_verifiedUpgrade
     (hsyn : synthExpr Δ R D 0 [] [] [] e = .ok T)
     (hcol : (collectRawVcsInExpr Δ R D_vc (storeFreeDefPred D_vc) e st curAbsPath).2 = sfx ++ st.2)
     (happ : ApprovedInSfx Δ D_vc curAbsPath sfx paths) :
-    VerifiedUpgrade Δ R D (eraseDefs D_vc) 0 [] [] [] []
-      e (transformExprAtPaths upgradeCastMatch paths e) := by
+    VerifiedElision Δ R D (eraseDefs D_vc) 0 [] [] [] []
+      e (transformExprAtPaths elideCastMatch paths e) := by
   unfold collectRawVcsInExpr at hcol
   unfold transformExprAtPaths
   by_cases hnc : (!exprHasRefineCast e) = true
@@ -7272,9 +7272,9 @@ private theorem transformExprAtPaths_root_verifiedUpgrade
       | cons p0 _ => obtain ⟨_, hm, _⟩ := happ p0 List.mem_cons_self; cases hm
     subst hpNil
     rw [transformExprAtPathsFuel_empty]
-    exact VerifiedUpgrade.refl halloc (wfRecArities_of_synthExprTR hsyn)
+    exact VerifiedElision.refl halloc (wfRecArities_of_synthExprTR hsyn)
   · simp only [hnc, Bool.false_eq_true, ↓reduceIte] at hcol
-    exact transformExprAtPathsFuel_verifiedUpgrade hDPre e
+    exact transformExprAtPathsFuel_verifiedElision hDPre e
       (Nat.lt_succ_self _)
       (fun _ => Nat.lt_succ_self _)
       halloc hsyn (.empty Δ R) .empty hcol happ
@@ -7421,7 +7421,7 @@ private theorem checkModuleListWith_defTys_eq :
       (appendModuleEnv m a0 r0 d0).1 (appendModuleEnv m a0 r0 d0).2.1 (appendModuleEnv m a0 r0 d0).2.2
       htopD1 hrest
 
-theorem runVcGenAndElide_verifiedUpgradeDAG
+theorem runVcGenAndElide_verifiedElisionDAG
     {depUnits : List ModuleUnit} {leafUnit : ModuleUnit}
     {verifiedHashes : List String}
     (hchk : checkDAG depUnits leafUnit = .ok ()) :
@@ -7429,8 +7429,8 @@ theorem runVcGenAndElide_verifiedUpgradeDAG
     (hProofs : ∀ vc ∈ vcsAndProgramWithElisions.vcs,
       vc.isPredicateStoreFree = true →
       verifiedHashes.contains vc.vcHash = true →
-      vc.Denote) →
-    VerifiedUpgradeDAG depUnits leafUnit
+      vc.CastSafeProp) →
+    VerifiedElisionDAG depUnits leafUnit
       depUnits vcsAndProgramWithElisions.elidedUnit := by
   dsimp only
   intro hProofs
@@ -7466,11 +7466,11 @@ theorem runVcGenAndElide_verifiedUpgradeDAG
   obtain ⟨⟨Δ_l, R_l, D_l⟩, hleafChk, hnil⟩ := bind_ok_vc hleafList
   cases hnil
   dsimp only at hDendTys
-  have hModsRefl : VerifiedUpgradeModuleList Δ_all R_all canonDefs [] depUnits depUnits D_mid := by
+  have hModsRefl : VerifiedElisionModuleList Δ_all R_all canonDefs [] depUnits depUnits D_mid := by
     clear hleafChk hDendTys
     suffices ∀ (ms : List ModuleUnit) (a a' : Adts) (r r' : Refines) (d d' : Defs),
         checkModuleListWith false a r d ms = .ok (a', r', d') →
-        VerifiedUpgradeModuleList Δ_all R_all canonDefs d ms ms d' from
+        VerifiedElisionModuleList Δ_all R_all canonDefs d ms ms d' from
       this depUnits [] Δ_mid [] R_mid [] D_mid hmodsChk
     intro ms
     induction ms with
@@ -7480,7 +7480,7 @@ theorem runVcGenAndElide_verifiedUpgradeDAG
       unfold checkModuleListWith at h
       obtain ⟨⟨a1, r1, d1⟩, hm, hr⟩ := bind_ok_vc h
       dsimp only at hr
-      exact .cons (VerifiedUpgradeModule.refl hm) (ih a1 a' r1 r' d1 d' hr)
+      exact .cons (VerifiedElisionModule.refl hm) (ih a1 a' r1 r' d1 d' hr)
   have hΔallEq : Δ_mid ++ leafUnit.adts = Δ_all := by
     have h2 : Δ_mid = depUnits.foldl (fun acc m => acc ++ m.adts) [] := by
       clear hleafChk hModsRefl hDendTys
@@ -7546,7 +7546,7 @@ theorem runVcGenAndElide_verifiedUpgradeDAG
       dsimp only [rawVcs] at hRawEmp
       simp only [hRawEmp, ↓reduceIte]
     rw [hElided0]
-    exact VerifiedUpgradeDAG.refl hchk
+    exact VerifiedElisionDAG.refl hchk
   · let vcs := rawVcs.map (optimizeVc (collectDagEnv depUnits leafUnit).1
       (collectDagEnv depUnits leafUnit).1.toArray D_vc.toArray defPure)
     let approved := vcs.filter (fun vc => vc.isPredicateStoreFree && verifiedHashes.contains vc.vcHash)
@@ -7559,7 +7559,7 @@ theorem runVcGenAndElide_verifiedUpgradeDAG
         simp only [hce] at hAppEmp ⊢
         simp only [hRawEmp, Bool.false_eq_true, ↓reduceIte, hAppEmp]
       rw [hElided1]
-      exact VerifiedUpgradeDAG.refl hchk
+      exact VerifiedElisionDAG.refl hchk
     · have hVcsEq : (runVcGenAndElide depUnits leafUnit verifiedHashes).vcs = vcs := by
         unfold runVcGenAndElide
         dsimp only [rawVcs, vcs, approved, approvedPaths, D_vc, defPure] at hRawEmp hAppEmp ⊢
@@ -7577,12 +7577,12 @@ theorem runVcGenAndElide_verifiedUpgradeDAG
       have hApprovedRaw : ∀ p ∈ approvedPaths, ∃ raw ∈ rawVcs,
           raw.castPath = p ∧
           raw.isPredicateStoreFree = true ∧
-          (optimizeVc Δ_all Δ_all.toArray D_vc.toArray defPure raw).Denote := by
+          (optimizeVc Δ_all Δ_all.toArray D_vc.toArray defPure raw).CastSafeProp := by
         intro p hp
         rcases List.mem_map.mp hp with ⟨vc, hvcApp, rfl⟩
         simp only [approved, List.mem_filter, Bool.and_eq_true] at hvcApp
         rcases hvcApp with ⟨hvcMem, hvcSf, hvcHash⟩
-        have hDen : vc.Denote := hProofs vc (hVcsEq ▸ hvcMem) hvcSf hvcHash
+        have hDen : vc.CastSafeProp := hProofs vc (hVcsEq ▸ hvcMem) hvcSf hvcHash
         rcases List.mem_map.mp hvcMem with ⟨raw, hrawMem, hvcOpt⟩
         rw [hEnvAdts] at hvcOpt
         obtain ⟨_, _, _, hOptF⟩ := optimizeVc_eq Δ_all Δ_all.toArray D_vc.toArray defPure raw
@@ -7681,7 +7681,7 @@ theorem runVcGenAndElide_verifiedUpgradeDAG
       have hInDecls0 : ∀ dIdx fIdx rel, (0 :: dIdx :: fIdx :: rel) ∈ approvedPaths →
           ∃ raw ∈ sfxDecls, raw.castPath = 0 :: dIdx :: fIdx :: rel ∧
             raw.isPredicateStoreFree = true ∧
-            (optimizeVc Δ_all Δ_all.toArray D_vc.toArray defPure raw).Denote := by
+            (optimizeVc Δ_all Δ_all.toArray D_vc.toArray defPure raw).CastSafeProp := by
         intro dIdx fIdx rel hp
         obtain ⟨raw, hraw, hcp, hsf, hd⟩ := hApprovedRaw _ hp
         rw [hRawRev, List.mem_reverse, hStAllEq] at hraw
@@ -7703,7 +7703,7 @@ theorem runVcGenAndElide_verifiedUpgradeDAG
       have hInDecls1 : ∀ dIdx rel, (1 :: dIdx :: rel) ∈ approvedPaths →
           ∃ raw ∈ sfxDecls, raw.castPath = 1 :: dIdx :: rel ∧
             raw.isPredicateStoreFree = true ∧
-            (optimizeVc Δ_all Δ_all.toArray D_vc.toArray defPure raw).Denote := by
+            (optimizeVc Δ_all Δ_all.toArray D_vc.toArray defPure raw).CastSafeProp := by
         intro dIdx rel hp
         obtain ⟨raw, hraw, hcp, hsf, hd⟩ := hApprovedRaw _ hp
         rw [hRawRev, List.mem_reverse, hStAllEq] at hraw
@@ -7744,7 +7744,7 @@ theorem runVcGenAndElide_verifiedUpgradeDAG
                 (∀ dIdx decl, (dIdx, decl) ∈ enumListFrom kD ds →
                   (dIdx, decl) ∈ enumListFrom 0 leafUnit.decls) →
                 checkTopDeclsWith false Δ_all R_all D_sig ds = .ok D_top →
-                VerifiedUpgradeTopDecls Δ_all R_all canonDefs D_sig
+                VerifiedElisionTopDecls Δ_all R_all canonDefs D_sig
                   ds
                   ((enumListFrom kD ds).map (fun (dIdx, decl) =>
                     match decl with
@@ -7755,11 +7755,11 @@ theorem runVcGenAndElide_verifiedUpgradeDAG
                         .funGroup ((enumList defs).map (fun (fIdx, fd) =>
                           let fPaths := stepAstPaths fIdx sub0
                           if fPaths.isEmpty then fd
-                          else { fd with body := transformExprAtPaths upgradeCastMatch fPaths fd.body }))
+                          else { fd with body := transformExprAtPaths elideCastMatch fPaths fd.body }))
                     | .valDecl ty init =>
                       let vPaths := stepAstPaths dIdx (stepAstPaths 1 approvedPaths)
                       if vPaths.isEmpty then .valDecl ty init
-                      else .valDecl ty (transformExprAtPaths upgradeCastMatch vPaths init)))
+                      else .valDecl ty (transformExprAtPaths elideCastMatch vPaths init)))
                   D_top := by
             intro kD ds
             induction ds generalizing kD with
@@ -7806,14 +7806,14 @@ theorem runVcGenAndElide_verifiedUpgradeDAG
                       exact List.IsPrefix.trans ⟨[ty], by simp [List.map_append]⟩ (hTopPre htl)
                     dsimp only [enumListFrom, List.map]
                     let vPaths := stepAstPaths kD (stepAstPaths 1 approvedPaths)
-                    have huInit : VerifiedUpgrade Δ_all R_all D_sig canonDefs 0 [] [] [] [] init
-                        (if vPaths.isEmpty then init else transformExprAtPaths upgradeCastMatch vPaths init) := by
+                    have huInit : VerifiedElision Δ_all R_all D_sig canonDefs 0 [] [] [] [] init
+                        (if vPaths.isEmpty then init else transformExprAtPaths elideCastMatch vPaths init) := by
                       by_cases hvEmp : vPaths.isEmpty = true
                       · simp only [hvEmp, ↓reduceIte]
-                        exact VerifiedUpgrade.refl hcVal.1.1.1 (wfRecArities_of_synthExprTR hactSyn)
+                        exact VerifiedElision.refl hcVal.1.1.1 (wfRecArities_of_synthExprTR hactSyn)
                       · simp only [hvEmp, Bool.false_eq_true, ↓reduceIte]
                         unfold collectRawVcsInTopDecl at hcolD
-                        refine transformExprAtPaths_root_verifiedUpgrade hPreSig hcVal.1.1.1 hactSyn hcolD ?_
+                        refine transformExprAtPaths_root_verifiedElision hPreSig hcVal.1.1.1 hactSyn hcolD ?_
                         intro rel hrel
                         have hp : (1 :: kD :: rel) ∈ approvedPaths :=
                           (mem_stepAstPaths_iff 1 approvedPaths (kD :: rel)).mp
@@ -7844,7 +7844,7 @@ theorem runVcGenAndElide_verifiedUpgradeDAG
                 by_cases hsubEmp : sub0.isEmpty = true
                 · have hsubEmp0 : (stepAstPaths kD (stepAstPaths 0 approvedPaths)).isEmpty = true := hsubEmp
                   simp only [hsubEmp0, ↓reduceIte]
-                  exact .funGroup (VerifiedUpgradeDefs.refl hdefsChk) hTailUpg
+                  exact .funGroup (VerifiedElisionDefs.refl hdefsChk) hTailUpg
                 · have hsubEmp0 : (stepAstPaths kD (stepAstPaths 0 approvedPaths)).isEmpty = false :=
                     Bool.eq_false_iff.mpr hsubEmp
                   simp only [hsubEmp0, Bool.false_eq_true, ↓reduceIte]
@@ -7905,12 +7905,12 @@ theorem runVcGenAndElide_verifiedUpgradeDAG
                   suffices ∀ (kF : Nat) (fds : List DefEntry),
                       (∀ fIdx fd, (fIdx, fd) ∈ enumListFrom kF fds → (fIdx, fd) ∈ enumListFrom 0 defs) →
                       checkDefListWith false Δ_all R_all (D_sig ++ defs) fds = .ok () →
-                      VerifiedUpgradeDefs Δ_all R_all (D_sig ++ defs) canonDefs
+                      VerifiedElisionDefs Δ_all R_all (D_sig ++ defs) canonDefs
                         fds
                         ((enumListFrom kF fds).map (fun (fIdx, fd) =>
                           let fPaths := stepAstPaths fIdx sub0
                           if fPaths.isEmpty then fd
-                          else { fd with body := transformExprAtPaths upgradeCastMatch fPaths fd.body })) from
+                          else { fd with body := transformExprAtPaths elideCastMatch fPaths fd.body })) from
                     this 0 defs (fun _ _ hm => hm) hdefsChk
                   intro kF fds
                   induction fds generalizing kF with
@@ -7929,11 +7929,11 @@ theorem runVcGenAndElide_verifiedUpgradeDAG
                           (fun fi f0 hm => hsubF fi f0 (List.mem_cons_of_mem _ hm)) hfdRest
                         by_cases hfEmp : fPaths.isEmpty = true
                         · simp only [fPaths, hfEmp, ↓reduceIte]
-                          exact .cons (VerifiedUpgrade.refl hcFd.1.1.1.2 (wfRecArities_of_synthExprTR hfdSyn)) hRestUpg
+                          exact .cons (VerifiedElision.refl hcFd.1.1.1.2 (wfRecArities_of_synthExprTR hfdSyn)) hRestUpg
                         · simp only [fPaths, hfEmp, Bool.false_eq_true, ↓reduceIte]
                           obtain ⟨st_f, sfx_f, hcolF, hmF⟩ := hF_item kF fd (hsubF kF fd List.mem_cons_self)
                           refine .cons
-                            (transformExprAtPaths_root_verifiedUpgrade hPreFg hcFd.1.1.1.2 hfdSyn hcolF ?_)
+                            (transformExprAtPaths_root_verifiedElision hPreFg hcFd.1.1.1.2 hfdSyn hcolF ?_)
                             hRestUpg
                           intro rel hrel
                           have hp : (0 :: kD :: kF :: rel) ∈ approvedPaths :=
@@ -7944,14 +7944,14 @@ theorem runVcGenAndElide_verifiedUpgradeDAG
                           exact ⟨raw, hmF raw (hmD0 raw hrD kF rel hc) rel hc, hc, hsf, hd⟩
                       · cases hfdRest
                     · cases hfdsChk
-          have hMainUpg : VerifiedUpgradeMain Δ_all R_all D_top canonDefs
+          have hMainUpg : VerifiedElisionMain Δ_all R_all D_top canonDefs
               leafUnit.main
               (match leafUnit.main with
                | none => none
                | some (me, mt) =>
                  let mPaths := stepAstPaths 2 approvedPaths
                  if mPaths.isEmpty then some (me, mt)
-                 else some (transformExprAtPaths upgradeCastMatch mPaths me, mt)) := by
+                 else some (transformExprAtPaths elideCastMatch mPaths me, mt)) := by
             split at hpostLeaf
             · cases hmM : leafUnit.main with
               | none => exact .none
@@ -7966,12 +7966,12 @@ theorem runVcGenAndElide_verifiedUpgradeDAG
                   let mPaths := stepAstPaths 2 approvedPaths
                   by_cases hmEmp : mPaths.isEmpty = true
                   · simp only [mPaths, hmEmp, ↓reduceIte]
-                    exact .some (VerifiedUpgrade.refl hmc.1.1.1 (wfRecArities_of_synthExprTR hmainSyn))
+                    exact .some (VerifiedElision.refl hmc.1.1.1 (wfRecArities_of_synthExprTR hmainSyn))
                   · simp only [mPaths, hmEmp, Bool.false_eq_true, ↓reduceIte]
                     obtain ⟨sfxM, hM, _⟩ := collectRawVcsInExpr_decomp Δ_all R_all D_vc defPure mainE stDecls [2]
                     have hDendPre : D_top.map (·.ty) <+: D_vc.map (·.ty) := by
                       rw [hDendTys]; exact List.prefix_refl _
-                    refine .some (transformExprAtPaths_root_verifiedUpgrade hDendPre hmc.1.1.1 hmainSyn hM ?_)
+                    refine .some (transformExprAtPaths_root_verifiedElision hDendPre hmc.1.1.1 hmainSyn hM ?_)
                     intro rel hrel
                     have hp : (2 :: rel) ∈ approvedPaths :=
                       (mem_stepAstPaths_iff 2 approvedPaths rel).mp hrel
@@ -7987,7 +7987,7 @@ theorem runVcGenAndElide_verifiedUpgradeDAG
                 · cases hpostLeaf
             · cases hpostLeaf
           refine ⟨⟨D_mid, D_top, hModsRefl, ?_⟩⟩
-          unfold elideApprovedCastsInModule upgradeApprovedCastsInModule transformModuleAtPaths
+          unfold elideApprovedCastsInModule transformModuleAtPaths
           simp only [hAppEmp, Bool.false_eq_true, ↓reduceIte]
           refine ⟨rfl, rfl, rfl, rfl, rfl, ?_, hMainUpg⟩
           rw [enumList_eq_enumListFrom leafUnit.decls]
@@ -8003,9 +8003,9 @@ theorem runVcGenAndElide_sound
     (hProofs : ∀ vc ∈ vcsAndProgramWithElisions.vcs,
       vc.isPredicateStoreFree = true →
       verifiedHashes.contains vc.vcHash = true →
-      vc.Denote) →
-    checkUpgradedDAG depUnits vcsAndProgramWithElisions.elidedUnit = .ok () ∧
+      vc.CastSafeProp) →
+    checkElidedDAG depUnits vcsAndProgramWithElisions.elidedUnit = .ok () ∧
     DagEvalEquiv depUnits leafUnit depUnits vcsAndProgramWithElisions.elidedUnit :=
-  fun hProofs => evalDynDAG_verifiedUpgrade_equiv hchk (runVcGenAndElide_verifiedUpgradeDAG hchk hProofs)
+  fun hProofs => evalDynDAG_verifiedElision_equiv hchk (runVcGenAndElide_verifiedElisionDAG hchk hProofs)
 
 end StaticPyretVerify

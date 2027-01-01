@@ -659,13 +659,13 @@ function forged() {
       },
     ],
     [
-      'forged-verified-cast-rejected-on-wire',
+      'forged-skipped-cast-rejected-on-wire',
       {
         adts: [],
         refines: [posDecl],
         defs: [posPredDef],
         main: {
-          tag: 'verified-cast',
+          tag: 'skipped-cast',
           ty: posTy,
           label: 'Pos',
           val: numOne,
@@ -685,7 +685,7 @@ function forged() {
         refines: [posDecl],
         defs: [posPredDef],
         main: {
-          tag: 'unverified-cast',
+          tag: 'checked-cast',
           ty: posTy,
           label: 'Pos',
           val: numZero,
@@ -701,7 +701,7 @@ function forged() {
         refines: [posDecl],
         defs: [posPredDef, altPredDef],
         main: {
-          tag: 'unverified-cast',
+          tag: 'checked-cast',
           ty: posTy,
           label: 'Pos',
           val: numZero,
@@ -769,7 +769,7 @@ function forged() {
           ty: SP.tyNum,
           val: numZero,
           body: {
-            tag: 'unverified-cast',
+            tag: 'checked-cast',
             ty: SP.tyRefine(0, [], [{ kind: 'local', idx: 0 }], SP.tyNum),
             label: 'GT(0)',
             val: numOne,
@@ -800,7 +800,7 @@ function forged() {
             tag: 'alloc-ref',
             ty: SP.tyRefine(0, [], [{ kind: 'local', idx: 0 }], SP.tyNum),
             init: {
-              tag: 'unverified-cast',
+              tag: 'checked-cast',
               ty: SP.tyRefine(0, [], [{ kind: 'local', idx: 0 }], SP.tyNum),
               label: 'GT(0)',
               val: numOne,
