@@ -228,7 +228,6 @@ theorem optimizeVc_eq
         vcHash := vcHash
         leanModuleName := leanModuleName
         leanVcSource := leanVcSource
-        isPredicateStoreFree := raw.isPredicateStoreFree
         isValStoreFree := raw.isValStoreFree
         tyVarCount := raw.tyVarCount
         baseTy := raw.baseTy
@@ -246,7 +245,6 @@ theorem optimizeVc_eq
             vcHash := vcHash
             leanModuleName := leanModuleName
             leanVcSource := leanVcSource
-            isPredicateStoreFree := raw.isPredicateStoreFree
             isValStoreFree := raw.isValStoreFree
             tyVarCount := raw.tyVarCount
             baseTy := raw.baseTy
@@ -270,8 +268,6 @@ theorem buildGeneratedVcItem_eq
     (rawEnv : List VcBinderEntry) (rawPathFacts : List VcPathFact)
     (baseTy : Ty) (valExpr condExpr : Expr) (rawPred : ValPredSpec) :
     let isValPure := isExprPureInVcEnv Δ rawEnv defPure 0 valExpr
-    let isPredPure := isExprPureInVcEnv Δ rawEnv defPure 1 condExpr &&
-      (isValPure || isPureValPredSpec rawPred)
     let p := pruneDeadAnonBinders Δ (filterEnvPureRhs Δ defPure rawEnv)
       (filterPurePathFacts Δ rawEnv defPure rawPathFacts)
       isValPure valExpr condExpr rawPred
@@ -284,7 +280,6 @@ theorem buildGeneratedVcItem_eq
         vcHash := vcHash
         leanModuleName := leanModuleName
         leanVcSource := leanVcSource
-        isPredicateStoreFree := isPredPure
         isValStoreFree := isValPure
         tyVarCount := tyVarCount
         baseTy := baseTy
@@ -309,8 +304,8 @@ theorem vcGen_denote_implies_evalPureTrue
     (hDefs : allDefs = allDefsArr.toList)
     (hDefsPure : DynDefsStoreFreeOn (eraseDefs allDefs) defPure)
     (hPredPure :
-      (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId castPath tyVarCount
-        rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).isPredicateStoreFree = true)
+      (isExprPureInVcEnv allAdts rawEnv defPure 1 origCondExpr &&
+        (isExprPureInVcEnv allAdts rawEnv defPure 0 origValExpr || isPureValPredSpec rawActualPred)) = true)
     (hValPure :
       (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId castPath tyVarCount
         rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).isValStoreFree = true)
@@ -337,7 +332,7 @@ theorem vcGen_denote_implies_evalPureTrue
   have hValPure0 : isValPure0 = true := by
     have h := hValPure; rw [hVcEq] at h; exact h
   have hCondPure0 : isExprPureInVcEnv allAdts rawEnv defPure 1 origCondExpr = true := by
-    have h := hPredPure; rw [hVcEq] at h
+    have h := hPredPure
     simp only [Bool.and_eq_true] at h
     exact h.1
   have hConeEq : vc.cone = collectReachableCone allAdtsArr allDefsArr s.1 s.2.1 s.2.2.1 s.2.2.2 := by
@@ -441,8 +436,8 @@ theorem vcGen_denote_implies_cond_evalPureTrue
     (hDefs : allDefs = allDefsArr.toList)
     (hDefsPure : DynDefsStoreFreeOn (eraseDefs allDefs) defPure)
     (hPredPure :
-      (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId castPath tyVarCount
-        rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).isPredicateStoreFree = true)
+      (isExprPureInVcEnv allAdts rawEnv defPure 1 origCondExpr &&
+        (isExprPureInVcEnv allAdts rawEnv defPure 0 origValExpr || isPureValPredSpec rawActualPred)) = true)
     (hValImpure :
       (buildGeneratedVcItem allAdts allAdtsArr allDefsArr defPure siteId castPath tyVarCount
         rawEnv rawPathFacts baseTy origValExpr origCondExpr rawActualPred).isValStoreFree = false)
@@ -470,8 +465,6 @@ theorem vcGen_denote_implies_cond_evalPureTrue
   have hValFalse0 : isExprPureInVcEnv allAdts rawEnv defPure 0 origValExpr = false := by
     have h := hValImpure; rw [hVcEq] at h; exact h
   have hPredPureBoth := hPredPure
-  rw [hVcEq] at hPredPureBoth
-  dsimp only at hPredPureBoth
   simp only [Bool.and_eq_true, hValFalse0, Bool.false_or] at hPredPureBoth
   rcases hPredPureBoth with ⟨hCondPure0, hPureActualPred⟩
   obtain ⟨_, hwSfAll, hwNoRefs, _⟩ := FullValPredHolds_pure_wf rawActualPred hPureActualPred hwPred
@@ -613,7 +606,7 @@ theorem optimizeVc_filtered_sound
     (hRawPredEq : raw.isPredicateStoreFree =
       (isExprPureInVcEnv allAdts raw.rawEnv defPure 1 raw.condOnBvar0Expr &&
         (raw.isValStoreFree || isPureValPredSpec raw.rawActualPred)))
-    (hPredPure : (optimizeVc allAdts allAdtsArr allDefsArr defPure raw).isPredicateStoreFree = true)
+    (hPredPure : raw.isPredicateStoreFree = true)
     (hCastSafeProp : (optimizeVc allAdts allAdtsArr allDefsArr defPure raw).CastSafeProp) :
     RawVc.FilteredCastSafeProp allAdts (eraseDefs allDefs) defPure raw := by
   have hOptEq :
@@ -628,7 +621,11 @@ theorem optimizeVc_filtered_sound
     subst hRawPredEq
     rfl
   intro rawVs hVsLen hFiltBinders hFiltFacts
-  have hPredPure' := hPredPure; rw [hOptEq] at hPredPure'
+  have hPredPure' :
+      (isExprPureInVcEnv allAdts raw.rawEnv defPure 1 raw.condOnBvar0Expr &&
+        (isExprPureInVcEnv allAdts raw.rawEnv defPure 0 raw.valExpr || isPureValPredSpec raw.rawActualPred)) = true := by
+    rw [← hRawValEq, ← hRawPredEq]
+    exact hPredPure
   have hCastSafeProp' := hCastSafeProp; rw [hOptEq] at hCastSafeProp'
   obtain ⟨_, _, _, hOptFields⟩ := optimizeVc_eq allAdts allAdtsArr allDefsArr defPure raw
   have hValField : (optimizeVc allAdts allAdtsArr allDefsArr defPure raw).isValStoreFree = raw.isValStoreFree := by
@@ -666,7 +663,7 @@ theorem optimizeVc_sound
     (hRawPredEq : raw.isPredicateStoreFree =
       (isExprPureInVcEnv allAdts raw.rawEnv defPure 1 raw.condOnBvar0Expr &&
         (raw.isValStoreFree || isPureValPredSpec raw.rawActualPred)))
-    (hPredPure : (optimizeVc allAdts allAdtsArr allDefsArr defPure raw).isPredicateStoreFree = true)
+    (hPredPure : raw.isPredicateStoreFree = true)
     (hCastSafeProp : (optimizeVc allAdts allAdtsArr allDefsArr defPure raw).CastSafeProp) :
     RawVc.CastSafeProp allAdts (eraseDefs allDefs) raw := by
   have hFilt := optimizeVc_filtered_sound hAdts hDefs hDefsPure hRawValEq hRawPredEq hPredPure hCastSafeProp
@@ -709,7 +706,7 @@ inductive IsSubExprOf (target : Expr) : Expr → Prop where
       IsSubExprOf target child →
       IsSubExprOf target parent
 
-def InLeafModule (u : ModuleUnit) (target : Expr) : Prop :=
+def InMainModule (u : Module) (target : Expr) : Prop :=
   (∃ fds, TopDecl.funGroup fds ∈ u.decls ∧ ∃ fd ∈ fds, IsSubExprOf target fd.body) ∨
   (∃ ty init, TopDecl.valDecl ty init ∈ u.decls ∧ IsSubExprOf target init) ∨
   (∃ mainExpr mainTy, u.main = some (mainExpr, mainTy) ∧ IsSubExprOf target mainExpr)
@@ -733,9 +730,9 @@ private theorem ite_inv {α : Type} (P : α → Prop) (c : Bool) {a b : α}
 
 private theorem ite_vcs_eq
     (c : Bool) (v : List GeneratedVcItem)
-    (u1 u2 : ModuleUnit) (s1 s2 : List Nat) (p1 p2 : List AstPath) :
-    (if c then ({ vcs := v, elidedUnit := u1, elidedSiteIds := s1, elidedCastPaths := p1 } : VcGenOutput)
-     else { vcs := v, elidedUnit := u2, elidedSiteIds := s2, elidedCastPaths := p2 }).vcs = v := by
+    (u1 u2 : Module) (s1 s2 : List Nat) (p1 p2 : List AstPath) :
+    (if c then ({ vcs := v, elidedModule := u1, elidedSiteIds := s1, elidedCastPaths := p1 } : VcGenOutput)
+     else { vcs := v, elidedModule := u2, elidedSiteIds := s2, elidedCastPaths := p2 }).vcs = v := by
   cases c <;> rfl
 
 private theorem mem_foldr_append {α : Type} :
@@ -912,10 +909,10 @@ theorem exprAtAstPath_isSubExprOf :
                 (exprAtAstPath_isSubExprOf rest eb target h)
           · simp [h0, hlt, helse] at h
 
-theorem moduleExprAtAstPath_inLeafModule
-    {p : AstPath} {u : ModuleUnit} {target : Expr}
+theorem moduleExprAtAstPath_inMainModule
+    {p : AstPath} {u : Module} {target : Expr}
     (h : moduleExprAtAstPath p u = some target) :
-    InLeafModule u target := by
+    InMainModule u target := by
   unfold moduleExprAtAstPath at h
   match p with
   | 0 :: dIdx :: fIdx :: rest =>
@@ -1168,14 +1165,14 @@ private theorem collectRawVcsInExpr_origin
 
 private theorem collectRawVcsInTopDecl_origin
     (Δ : Adts) (R : Refines) (D : Defs) (defPure : Nat → Bool)
-    (leafUnit : ModuleUnit)
+    (mainModule : Module)
     (st : Nat × List RawVc)
     (dIdx : Nat) (decl : TopDecl)
-    (hDeclGet : leafUnit.decls[dIdx]? = some decl)
-    (hst : RawVcListOriginIn Δ R defPure (fun p t => moduleExprAtAstPath p leafUnit = some t) st) :
-    RawVcListOriginIn Δ R defPure (fun p t => moduleExprAtAstPath p leafUnit = some t)
+    (hDeclGet : mainModule.decls[dIdx]? = some decl)
+    (hst : RawVcListOriginIn Δ R defPure (fun p t => moduleExprAtAstPath p mainModule = some t) st) :
+    RawVcListOriginIn Δ R defPure (fun p t => moduleExprAtAstPath p mainModule = some t)
       (collectRawVcsInTopDecl Δ R D defPure st dIdx decl) := by
-  let P := RawVcListOriginIn Δ R defPure (fun p t => moduleExprAtAstPath p leafUnit = some t)
+  let P := RawVcListOriginIn Δ R defPure (fun p t => moduleExprAtAstPath p mainModule = some t)
   unfold collectRawVcsInTopDecl
   cases decl with
   | funGroup fds =>
@@ -1189,41 +1186,41 @@ private theorem collectRawVcsInTopDecl_origin
       (fun rel t ht => by simp [moduleExprAtAstPath, hDeclGet, ht]) hst
 
 theorem collectRawVcsInModule_origin
-    {depUnits : List ModuleUnit}
-    {leafUnit : ModuleUnit}
+    {depModules : List Module}
+    {mainModule : Module}
     {raw : RawVc}
-    (hMem : raw ∈ collectRawVcsInModule depUnits leafUnit) :
-    let env := collectDagEnv depUnits leafUnit
+    (hMem : raw ∈ collectRawVcsInModule depModules mainModule) :
+    let env := collectModulesEnv depModules mainModule
     let allAdts := env.1
     let allRefines := env.2.1
     let allDefs := env.2.2
     RawVcOriginIn allAdts allRefines (storeFreeDefPred allDefs)
-      (fun p t => moduleExprAtAstPath p leafUnit = some t) raw := by
+      (fun p t => moduleExprAtAstPath p mainModule = some t) raw := by
   unfold collectRawVcsInModule at hMem
   dsimp only at hMem
-  let env := collectDagEnv depUnits leafUnit
+  let env := collectModulesEnv depModules mainModule
   let P := RawVcListOriginIn env.1 env.2.1 (storeFreeDefPred env.2.2)
-    (fun p t => moduleExprAtAstPath p leafUnit = some t)
+    (fun p t => moduleExprAtAstPath p mainModule = some t)
   have hInit : P (0, []) := fun _ h => by cases h
-  have hDecls : P ((enumList leafUnit.decls).foldl
+  have hDecls : P ((enumList mainModule.decls).foldl
       (fun st (dIdx, decl) => collectRawVcsInTopDecl env.1 env.2.1 env.2.2 (storeFreeDefPred env.2.2) st dIdx decl)
       (0, [])) :=
-    foldl_inv P _ (enumList leafUnit.decls) _ hInit (fun cur p hp hcur => by
+    foldl_inv P _ (enumList mainModule.decls) _ hInit (fun cur p hp hcur => by
       rcases p with ⟨dIdx, decl⟩
       obtain ⟨hdGet, _⟩ := getElem?_of_mem_enumList hp
       exact collectRawVcsInTopDecl_origin env.1 env.2.1 env.2.2 (storeFreeDefPred env.2.2)
-        leafUnit cur dIdx decl hdGet hcur)
-  have hAll : P (match leafUnit.main with
+        mainModule cur dIdx decl hdGet hcur)
+  have hAll : P (match mainModule.main with
       | some (mainExpr, _) =>
         collectRawVcsInExpr env.1 env.2.1 env.2.2 (storeFreeDefPred env.2.2) mainExpr
-          ((enumList leafUnit.decls).foldl
+          ((enumList mainModule.decls).foldl
             (fun st (dIdx, decl) => collectRawVcsInTopDecl env.1 env.2.1 env.2.2 (storeFreeDefPred env.2.2) st dIdx decl)
             (0, [])) [2]
       | none =>
-        (enumList leafUnit.decls).foldl
+        (enumList mainModule.decls).foldl
           (fun st (dIdx, decl) => collectRawVcsInTopDecl env.1 env.2.1 env.2.2 (storeFreeDefPred env.2.2) st dIdx decl)
           (0, [])) := by
-    cases hMain : leafUnit.main with
+    cases hMain : mainModule.main with
     | none => exact hDecls
     | some mt =>
       rcases mt with ⟨mainExpr, mainTy⟩
@@ -1233,19 +1230,20 @@ theorem collectRawVcsInModule_origin
   exact hAll raw (List.mem_reverse.mp hMem)
 
 theorem runVcGenAndElide_vc_origin
-    {depUnits : List ModuleUnit}
-    {leafUnit : ModuleUnit}
+    {depModules : List Module}
+    {mainModule : Module}
     {verifiedHashes : List String}
     {vc : GeneratedVcItem}
-    (hMem : vc ∈ (runVcGenAndElide depUnits leafUnit verifiedHashes).vcs) :
-    let env := collectDagEnv depUnits leafUnit
+    (hMem : vc ∈ (runVcGenAndElide depModules mainModule verifiedHashes).vcs) :
+    let env := collectModulesEnv depModules mainModule
     let allAdts := env.1
     let allRefines := env.2.1
     let allDefs := env.2.2
     ∃ (raw : RawVc)
       (rId : Nat) (rArgs : List (Variance × Ty)) (rValArgs : List ValIndex)
       (predIdx : Nat) (origLbl : PString),
-      raw ∈ collectRawVcsInModule depUnits leafUnit ∧
+      raw ∈ collectRawVcsInModule depModules mainModule ∧
+      raw.isPredicateStoreFree = true ∧
       (allRefines[rId]?).bind (·.predDefIdx) = some predIdx ∧
       raw.isValStoreFree = isExprPureInVcEnv allAdts raw.rawEnv (storeFreeDefPred allDefs) 0 raw.valExpr ∧
       raw.isPredicateStoreFree =
@@ -1254,9 +1252,9 @@ theorem runVcGenAndElide_vc_origin
       raw.baseTy = vc.baseTy ∧
       raw.tyVarCount = vc.tyVarCount ∧
       raw.castPath = vc.castPath ∧
-      moduleExprAtAstPath vc.castPath leafUnit =
+      moduleExprAtAstPath vc.castPath mainModule =
         some (.checkedCast (.refine rId rArgs rValArgs vc.baseTy) origLbl raw.valExpr raw.condOnBvar0Expr) ∧
-      InLeafModule leafUnit
+      InMainModule mainModule
         (.checkedCast (.refine rId rArgs rValArgs vc.baseTy) origLbl raw.valExpr raw.condOnBvar0Expr) ∧
       vc = optimizeVc allAdts allAdts.toArray allDefs.toArray (storeFreeDefPred allDefs) raw := by
   intro env allAdts allRefines allDefs
@@ -1265,7 +1263,8 @@ theorem runVcGenAndElide_vc_origin
   split at hMem
   · cases hMem
   · rw [ite_vcs_eq] at hMem
-    rcases List.mem_map.mp hMem with ⟨raw, hRawMem, hVcOpt⟩
+    rcases List.mem_map.mp hMem with ⟨raw, hRawFilt, hVcOpt⟩
+    rcases List.mem_filter.mp hRawFilt with ⟨hRawMem, hRawPredTrue⟩
     have hVcEq := hVcOpt.symm
     obtain ⟨rId, rArgs, rValArgs, predIdx, origLbl, hPred, hValSf, hPredSf, hAtPath⟩ :=
       collectRawVcsInModule_origin hRawMem
@@ -1274,21 +1273,20 @@ theorem runVcGenAndElide_vc_origin
     have hBaseTy : raw.baseTy = vc.baseTy := by rw [hVcEq, hOptFields]
     have hTyVar : raw.tyVarCount = vc.tyVarCount := by rw [hVcEq, hOptFields]
     have hCastPath : raw.castPath = vc.castPath := by rw [hVcEq, hOptFields]
-    have hAtPathVc : moduleExprAtAstPath vc.castPath leafUnit =
+    have hAtPathVc : moduleExprAtAstPath vc.castPath mainModule =
         some (.checkedCast (.refine rId rArgs rValArgs vc.baseTy) origLbl raw.valExpr raw.condOnBvar0Expr) := by
       rw [← hCastPath, ← hBaseTy]; exact hAtPath
-    exact ⟨raw, rId, rArgs, rValArgs, predIdx, origLbl, hRawMem, hPred, hValSf, hPredSf,
-      hBaseTy, hTyVar, hCastPath, hAtPathVc, moduleExprAtAstPath_inLeafModule hAtPathVc, hVcEq⟩
+    exact ⟨raw, rId, rArgs, rValArgs, predIdx, origLbl, hRawMem, hRawPredTrue, hPred, hValSf, hPredSf,
+      hBaseTy, hTyVar, hCastPath, hAtPathVc, moduleExprAtAstPath_inMainModule hAtPathVc, hVcEq⟩
 
 theorem runVcGenAndElide_vc_sound
-    {depUnits : List ModuleUnit}
-    {leafUnit : ModuleUnit}
+    {depModules : List Module}
+    {mainModule : Module}
     {verifiedHashes : List String}
     {vc : GeneratedVcItem}
-    (hMem : vc ∈ (runVcGenAndElide depUnits leafUnit verifiedHashes).vcs)
-    (hPredPure : vc.isPredicateStoreFree = true)
+    (hMem : vc ∈ (runVcGenAndElide depModules mainModule verifiedHashes).vcs)
     (hCastSafeProp : vc.CastSafeProp) :
-    let env := collectDagEnv depUnits leafUnit
+    let env := collectModulesEnv depModules mainModule
     let allAdts := env.1
     let allRefines := env.2.1
     let allDefs := env.2.2
@@ -1297,9 +1295,9 @@ theorem runVcGenAndElide_vc_sound
       (rId : Nat) (rArgs : List (Variance × Ty)) (rValArgs : List ValIndex)
       (predIdx : Nat) (origLbl : PString),
       (allRefines[rId]?).bind (·.predDefIdx) = some predIdx ∧
-      moduleExprAtAstPath vc.castPath leafUnit =
+      moduleExprAtAstPath vc.castPath mainModule =
         some (.checkedCast (.refine rId rArgs rValArgs vc.baseTy) origLbl raw.valExpr raw.condOnBvar0Expr) ∧
-      InLeafModule leafUnit
+      InMainModule mainModule
         (.checkedCast (.refine rId rArgs rValArgs vc.baseTy) origLbl raw.valExpr raw.condOnBvar0Expr) ∧
       RawVc.CastSafeProp allAdts dynDefs raw ∧
       (vc.isValStoreFree = true →
@@ -1344,17 +1342,16 @@ theorem runVcGenAndElide_vc_sound
                     (.checkedCast (.refine rId rArgs rValArgs vc.baseTy) origLbl
                       raw.valExpr raw.condOnBvar0Expr))) = .val σ' v) := by
   intro env allAdts allRefines allDefs dynDefs
-  obtain ⟨raw, rId, rArgs, rValArgs, predIdx, origLbl, _, hPred, hValSf, hPredSf,
+  obtain ⟨raw, rId, rArgs, rValArgs, predIdx, origLbl, _, hRawPredTrue, hPred, hValSf, hPredSf,
       _, _, _, hAtPath, hInLeaf, hVcEq⟩ :=
     runVcGenAndElide_vc_origin hMem
-  have hPredPure' := hPredPure; rw [hVcEq] at hPredPure'
   have hCastSafeProp' := hCastSafeProp; rw [hVcEq] at hCastSafeProp'
   have hRawCastSafeProp : RawVc.CastSafeProp allAdts dynDefs raw :=
     optimizeVc_sound
       (@List.toList_toArray _ allAdts).symm
       (@List.toList_toArray _ allDefs).symm
       (storeFreeDefPred_sound allDefs)
-      hValSf hPredSf hPredPure' hCastSafeProp'
+      hValSf hPredSf hRawPredTrue hCastSafeProp'
   obtain ⟨_, _, _, hOptFields⟩ := optimizeVc_eq
     allAdts allAdts.toArray allDefs.toArray (storeFreeDefPred allDefs) raw
   have hValField : vc.isValStoreFree = raw.isValStoreFree := by

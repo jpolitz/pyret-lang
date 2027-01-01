@@ -288,7 +288,7 @@ inductive TopDecl where
   | valDecl  (ty : Ty) (init : Expr)
   deriving Repr, BEq, Inhabited
 
-structure ModuleUnit where
+structure Module where
   name        : PString
   baseAdts    : Nat
   baseRefines : Nat := 0

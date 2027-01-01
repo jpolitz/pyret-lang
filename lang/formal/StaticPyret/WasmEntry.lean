@@ -25,11 +25,11 @@ def handleRequest (req : String) : String :=
       | .ok () => encodeEvalResult (evalDynProgram fuel prog)
     | _, _ => "(parse-err \"invalid eval request\")"
   | some (.list [.atom "eval-dag", .atom fuelStr, .list modSExps, leafSExp]) =>
-    match parseNatDec? fuelStr, decodeModuleUnits modSExps, decodeModuleUnit leafSExp with
+    match parseNatDec? fuelStr, decodeModules modSExps, decodeModule leafSExp with
     | some fuel, some mods, some leaf =>
-      match checkDAG mods leaf with
+      match checkModules mods leaf with
       | .error msg => "(check-err " ++ escapeWireString msg ++ ")"
-      | .ok () => encodeEvalResult (evalDynDAG fuel mods leaf)
+      | .ok () => encodeEvalResult (evalDynModules fuel mods leaf)
     | _, _, _ => "(parse-err \"invalid eval-dag request\")"
   | some sexp => handleCheckSExp sexp
 
@@ -45,20 +45,20 @@ def handleRequestIO (req : String) : IO String := do
       | .ok () => return encodeEvalResult (evalDynProgram fuel prog)
     | _, _ => return "(parse-err \"invalid eval request\")"
   | some (.list [.atom "eval-leaf", .atom fuelStr, modSExp]) =>
-    match parseNatDec? fuelStr, decodeModuleUnit modSExp with
+    match parseNatDec? fuelStr, decodeModule modSExp with
     | some fuel, some leaf =>
       let reg ← gModRegistry.get
       let (curAdts, curRefines, curDefs) := currentRegistryEnv reg
       match checkModuleInEnv curAdts curRefines curDefs leaf with
       | .error msg => return "(check-err " ++ escapeWireString msg ++ ")"
-      | .ok _ => return encodeEvalResult (evalDynDAG fuel (reg.map (·.unit)) leaf)
+      | .ok _ => return encodeEvalResult (evalDynModules fuel (reg.map (·.unit)) leaf)
     | _, _ => return "(parse-err \"invalid eval-leaf request\")"
   | some (.list [.atom "eval-dag", .atom fuelStr, .list modSExps, leafSExp]) =>
-    match parseNatDec? fuelStr, decodeModuleUnits modSExps, decodeModuleUnit leafSExp with
+    match parseNatDec? fuelStr, decodeModules modSExps, decodeModule leafSExp with
     | some fuel, some mods, some leaf =>
-      match checkDAG mods leaf with
+      match checkModules mods leaf with
       | .error msg => return "(check-err " ++ escapeWireString msg ++ ")"
-      | .ok () => return encodeEvalResult (evalDynDAG fuel mods leaf)
+      | .ok () => return encodeEvalResult (evalDynModules fuel mods leaf)
     | _, _, _ => return "(parse-err \"invalid eval-dag request\")"
   | some sexp => handleCheckSExpIO sexp
 

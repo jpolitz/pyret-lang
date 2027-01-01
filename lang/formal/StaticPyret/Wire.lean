@@ -943,7 +943,7 @@ def decodeTopDecl : SExp → Option TopDecl
     pure (.valDecl ty init)
   | _ => none
 
-def decodeModuleUnit : SExp → Option ModuleUnit
+def decodeModule : SExp → Option Module
   | .list [.atom "module", .str nm, .atom bAdtsS, .atom bRefS, .atom bDefsS, .list as_, .list rs, .list declsS] => do
     let baseAdts ← parseNatDec? bAdtsS
     let baseRefines ← parseNatDec? bRefS
@@ -978,8 +978,8 @@ def decodeModuleUnit : SExp → Option ModuleUnit
     pure { name := nm, baseAdts, baseRefines := 0, baseDefs, adts, refines := [], decls, main := some (mainE, mainTy) }
   | _ => none
 
-def decodeModuleUnits : List SExp → Option (List ModuleUnit) :=
-  mapOpt decodeModuleUnit
+def decodeModules : List SExp → Option (List Module) :=
+  mapOpt decodeModule
 
 def decodeModuleSig : SExp → Option (PString × Nat × Nat × Nat × List AdtDecl × List RefineDecl × List Ty)
   | .list [.atom "module-sig", .str nm, .atom bAdtsS, .atom bRefS, .atom bDefsS, .list as_, .list rs, .list tysS] => do

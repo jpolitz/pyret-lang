@@ -716,7 +716,7 @@ inductive VerifiedElisionMain (Δ : Adts) (R : Refines) (D : Defs) (canonDefs : 
       VerifiedElisionMain Δ R D canonDefs (some (e1, ty)) (some (e2, ty))
 
 structure VerifiedElisionModule (Δ_all : Adts) (R_all : Refines) (canonDefs : DynDefs)
-    (D_in : Defs) (m1 m2 : ModuleUnit) (D_out : Defs) : Prop where
+    (D_in : Defs) (m1 m2 : Module) (D_out : Defs) : Prop where
   baseAdts_eq    : m2.baseAdts = m1.baseAdts
   baseRefines_eq : m2.baseRefines = m1.baseRefines
   baseDefs_eq    : m2.baseDefs = m1.baseDefs
@@ -726,28 +726,28 @@ structure VerifiedElisionModule (Δ_all : Adts) (R_all : Refines) (canonDefs : D
   main_upg       : VerifiedElisionMain Δ_all R_all D_out canonDefs m1.main m2.main
 
 inductive VerifiedElisionModuleList (Δ_all : Adts) (R_all : Refines) (canonDefs : DynDefs) :
-    Defs → List ModuleUnit → List ModuleUnit → Defs → Prop where
+    Defs → List Module → List Module → Defs → Prop where
   | nil {D} : VerifiedElisionModuleList Δ_all R_all canonDefs D [] [] D
   | cons {D0 D1 D2 m1 m2 ms1 ms2} :
       VerifiedElisionModule Δ_all R_all canonDefs D0 m1 m2 D1 →
       VerifiedElisionModuleList Δ_all R_all canonDefs D1 ms1 ms2 D2 →
       VerifiedElisionModuleList Δ_all R_all canonDefs D0 (m1 :: ms1) (m2 :: ms2) D2
 
-def dagAllAdts (mods : List ModuleUnit) (leaf : ModuleUnit) : Adts :=
+def modulesAllAdts (mods : List Module) (leaf : Module) : Adts :=
   (mods ++ [leaf]).foldl (fun acc m => acc ++ m.adts) []
 
-def dagAllRefines (mods : List ModuleUnit) (leaf : ModuleUnit) : Refines :=
+def modulesAllRefines (mods : List Module) (leaf : Module) : Refines :=
   (mods ++ [leaf]).foldl (fun acc m => acc ++ m.refines) []
 
-def dagCanonDefs (mods : List ModuleUnit) (leaf : ModuleUnit) : DynDefs :=
-  eraseDefs ((collectDagEnv mods leaf).2.2)
+def modulesCanonDefs (mods : List Module) (leaf : Module) : DynDefs :=
+  eraseDefs ((collectModulesEnv mods leaf).2.2)
 
-structure VerifiedElisionDAG (mods : List ModuleUnit) (leaf : ModuleUnit)
-    (mods' : List ModuleUnit) (leaf' : ModuleUnit) : Prop where
+structure VerifiedElisionModules (mods : List Module) (leaf : Module)
+    (mods' : List Module) (leaf' : Module) : Prop where
   mods_upg : ∃ D_mid D_end,
-    VerifiedElisionModuleList (dagAllAdts mods leaf) (dagAllRefines mods leaf) (dagCanonDefs mods leaf)
+    VerifiedElisionModuleList (modulesAllAdts mods leaf) (modulesAllRefines mods leaf) (modulesCanonDefs mods leaf)
       [] mods mods' D_mid ∧
-    VerifiedElisionModule (dagAllAdts mods leaf) (dagAllRefines mods leaf) (dagCanonDefs mods leaf)
+    VerifiedElisionModule (modulesAllAdts mods leaf) (modulesAllRefines mods leaf) (modulesCanonDefs mods leaf)
       D_mid leaf leaf' D_end
 
 mutual
@@ -2982,7 +2982,7 @@ theorem VerifiedElisionTopDecls.refl {Δ' Δ : Adts} {R' R : Refines} {canonDefs
     · cases h
 
 theorem VerifiedElisionModule.checkModuleInEnvWith_ok {Δ' Δ_all : Adts} {R' R_all : Refines}
-    {canonDefs : DynDefs} {D_sig1 D_sig2 D_in D_out1 D_out0 : Defs} {m1 m2 : ModuleUnit}
+    {canonDefs : DynDefs} {D_sig1 D_sig2 D_in D_out1 D_out0 : Defs} {m1 m2 : Module}
     {Δ_out : Adts} {R_out : Refines}
     (hΔ : Δ' ++ m1.adts <+: Δ_all)
     (hD : D_sig1.map (·.ty) = D_sig2.map (·.ty))
@@ -3052,7 +3052,7 @@ theorem VerifiedElisionModule.checkModuleInEnvWith_ok {Δ' Δ_all : Adts} {R' R_
   · cases hm
 
 theorem VerifiedElisionModule.refl {Δ' Δ_all : Adts} {R' R_all : Refines} {canonDefs : DynDefs}
-    {D_sig : Defs} {m : ModuleUnit} {Δ_out : Adts} {R_out : Refines} {D_out : Defs}
+    {D_sig : Defs} {m : Module} {Δ_out : Adts} {R_out : Refines} {D_out : Defs}
     (hm : checkModuleInEnvWith false Δ' R' D_sig m = .ok (Δ_out, R_out, D_out)) :
     VerifiedElisionModule Δ_all R_all canonDefs D_sig m m D_out := by
   unfold checkModuleInEnvWith at hm
@@ -3087,14 +3087,14 @@ theorem VerifiedElisionModule.refl {Δ' Δ_all : Adts} {R' R_all : Refines} {can
   · cases hm
 
 private theorem foldl_adts_prefix :
-    ∀ (ms : List ModuleUnit) (Δ0 : Adts),
+    ∀ (ms : List Module) (Δ0 : Adts),
       Δ0 <+: ms.foldl (fun acc m => acc ++ m.adts) Δ0
   | [], Δ0 => List.prefix_refl Δ0
   | m :: ms, Δ0 =>
     List.IsPrefix.trans ⟨m.adts, rfl⟩ (foldl_adts_prefix ms (Δ0 ++ m.adts))
 
 private theorem checkModuleListWith_elision_aux {Δ_all : Adts} {R_all : Refines} {canonDefs : DynDefs} :
-    ∀ {ms1 ms2 : List ModuleUnit} {Δ' Δ_out : Adts} {R' R_out : Refines}
+    ∀ {ms1 ms2 : List Module} {Δ' Δ_out : Adts} {R' R_out : Refines}
       {D_sig1 D_sig2 D_in D_out1 D_out0 : Defs},
       ms1.foldl (fun acc m => acc ++ m.adts) Δ' <+: Δ_all →
       D_sig1.map (·.ty) = D_sig2.map (·.ty) →
@@ -3118,7 +3118,7 @@ private theorem checkModuleListWith_elision_aux {Δ_all : Adts} {R_all : Refines
     exact checkModuleListWith_elision_aux hfold hD1 hrest1 hms
 
 private theorem checkModuleListWith_append_split (allowSkipped : Bool) :
-    ∀ (ms1 ms2 : List ModuleUnit) (Δ : Adts) (R : Refines) (D_sig : Defs),
+    ∀ (ms1 ms2 : List Module) (Δ : Adts) (R : Refines) (D_sig : Defs),
       checkModuleListWith allowSkipped Δ R D_sig (ms1 ++ ms2) =
         (do let (Δ1, R1, D1) ← checkModuleListWith allowSkipped Δ R D_sig ms1
             checkModuleListWith allowSkipped Δ1 R1 D1 ms2)
@@ -3129,16 +3129,16 @@ private theorem checkModuleListWith_append_split (allowSkipped : Bool) :
     | error _ => rfl
     | ok triple => exact checkModuleListWith_append_split allowSkipped ms1 ms2 triple.1 triple.2.1 triple.2.2
 
-private theorem foldl_adts_append (ms1 ms2 : List ModuleUnit) (Δ0 : Adts) :
+private theorem foldl_adts_append (ms1 ms2 : List Module) (Δ0 : Adts) :
     (ms1 ++ ms2).foldl (fun acc m => acc ++ m.adts) Δ0 =
       ms2.foldl (fun acc m => acc ++ m.adts) (ms1.foldl (fun acc m => acc ++ m.adts) Δ0) :=
   List.foldl_append
 
-theorem VerifiedElisionDAG.checkElidedDAG_ok {mods mods' : List ModuleUnit} {leaf leaf' : ModuleUnit}
-    (hchk : checkDAG mods leaf = .ok ())
-    (hupg : VerifiedElisionDAG mods leaf mods' leaf') :
-    checkElidedDAG mods' leaf' = .ok () := by
-  unfold checkDAG checkDAGWith at hchk
+theorem VerifiedElisionModules.checkElidedModules_ok {mods mods' : List Module} {leaf leaf' : Module}
+    (hchk : checkModules mods leaf = .ok ())
+    (hupg : VerifiedElisionModules mods leaf mods' leaf') :
+    checkElidedModules mods' leaf' = .ok () := by
+  unfold checkModules checkModulesWith at hchk
   obtain ⟨⟨Δ_end, R_end, D_end1⟩, hlist, _⟩ := bind_ok_ex hchk
   rw [checkModuleListWith_append_split] at hlist
   obtain ⟨⟨Δ_mid, R_mid, D_mid1⟩, hmods1, hleafList1⟩ := bind_ok_ex hlist
@@ -3147,15 +3147,15 @@ theorem VerifiedElisionDAG.checkElidedDAG_ok {mods mods' : List ModuleUnit} {lea
   dsimp only [checkModuleListWith] at hnil
   cases hnil
   rcases hupg.mods_upg with ⟨D_mid0, D_end0, hmodsUpg, hleafUpg⟩
-  have hpreMods : mods.foldl (fun acc m => acc ++ m.adts) [] <+: dagAllAdts mods leaf := by
-    unfold dagAllAdts
+  have hpreMods : mods.foldl (fun acc m => acc ++ m.adts) [] <+: modulesAllAdts mods leaf := by
+    unfold modulesAllAdts
     rw [foldl_adts_append]
     exact foldl_adts_prefix [leaf] _
   obtain ⟨D_mid2, hmods2, hDmid⟩ :=
     checkModuleListWith_elision_aux hpreMods rfl hmods1 hmodsUpg
   have hΔmid : Δ_mid = mods.foldl (fun acc m => acc ++ m.adts) [] := by
     clear hmods2 hleaf1
-    have haux : ∀ (ms : List ModuleUnit) (Δ0 Δo : Adts) (R0 Ro : Refines) (D0 Do : Defs),
+    have haux : ∀ (ms : List Module) (Δ0 Δo : Adts) (R0 Ro : Refines) (D0 Do : Defs),
         checkModuleListWith false Δ0 R0 D0 ms = .ok (Δo, Ro, Do) →
         Δo = ms.foldl (fun acc m => acc ++ m.adts) Δ0 := by
       intro ms
@@ -3169,19 +3169,19 @@ theorem VerifiedElisionDAG.checkElidedDAG_ok {mods mods' : List ModuleUnit} {lea
         subst h1
         exact ih _ _ _ _ _ _ hr
     exact haux mods [] Δ_mid [] R_mid [] D_mid1 hmods1
-  have hpreLeaf : Δ_mid ++ leaf.adts <+: dagAllAdts mods leaf := by
-    unfold dagAllAdts
+  have hpreLeaf : Δ_mid ++ leaf.adts <+: modulesAllAdts mods leaf := by
+    unfold modulesAllAdts
     rw [foldl_adts_append, ← hΔmid]
     exact List.prefix_refl _
   obtain ⟨D_end2, hleaf2, _⟩ :=
     VerifiedElisionModule.checkModuleInEnvWith_ok hpreLeaf hDmid hleaf1 hleafUpg
-  unfold checkElidedDAG checkDAGWith
+  unfold checkElidedModules checkModulesWith
   rw [checkModuleListWith_append_split, hmods2]
   dsimp only [Bind.bind, Except.bind, checkModuleListWith]
   rw [hleaf2]
 
 private theorem VerifiedElisionModuleList.refl {Δ_all : Adts} {R_all : Refines} {canonDefs : DynDefs} :
-    ∀ {ms : List ModuleUnit} {Δ' Δ_out : Adts} {R' R_out : Refines} {D_sig D_out : Defs},
+    ∀ {ms : List Module} {Δ' Δ_out : Adts} {R' R_out : Refines} {D_sig D_out : Defs},
       checkModuleListWith false Δ' R' D_sig ms = .ok (Δ_out, R_out, D_out) →
       VerifiedElisionModuleList Δ_all R_all canonDefs D_sig ms ms D_out
   | [], _, _, _, _, _, _, h => by
@@ -3192,10 +3192,10 @@ private theorem VerifiedElisionModuleList.refl {Δ_all : Adts} {R_all : Refines}
     obtain ⟨⟨_, _, _⟩, hm, hrest⟩ := bind_ok_ex h
     exact .cons (VerifiedElisionModule.refl hm) (VerifiedElisionModuleList.refl hrest)
 
-theorem VerifiedElisionDAG.refl {mods : List ModuleUnit} {leaf : ModuleUnit}
-    (hchk : checkDAG mods leaf = .ok ()) :
-    VerifiedElisionDAG mods leaf mods leaf := by
-  unfold checkDAG checkDAGWith at hchk
+theorem VerifiedElisionModules.refl {mods : List Module} {leaf : Module}
+    (hchk : checkModules mods leaf = .ok ()) :
+    VerifiedElisionModules mods leaf mods leaf := by
+  unfold checkModules checkModulesWith at hchk
   obtain ⟨⟨_, _, _⟩, hlist, _⟩ := bind_ok_ex hchk
   rw [checkModuleListWith_append_split] at hlist
   obtain ⟨⟨_, _, D_mid⟩, hmods, hleafList⟩ := bind_ok_ex hlist

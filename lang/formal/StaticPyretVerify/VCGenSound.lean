@@ -3711,9 +3711,6 @@ theorem vcGen_castSite_semanticCastSafe
   have hDefPureOn : DynDefsStoreFreeOn canonDefs defPure := storeFreeDefPred_sound D_vc
   have hDefMax : ∀ j, defPure j = true → dMax j = true :=
     fun j hj => (maxDynStoreFreePred_iff canonDefs j).mpr ⟨defPure, hDefPureOn, hj⟩
-  obtain ⟨_, _, _, hOptFields⟩ := optimizeVc_eq Δ Δ.toArray D_vc.toArray defPure raw
-  have hOptPredPure : (optimizeVc Δ Δ.toArray D_vc.toArray defPure raw).isPredicateStoreFree = true := by
-    rw [hOptFields]; exact hPredPure
   have hFiltCastSafeProp : RawVc.FilteredCastSafeProp Δ canonDefs defPure raw :=
     optimizeVc_filtered_sound
       (@List.toList_toArray _ Δ).symm
@@ -3721,7 +3718,7 @@ theorem vcGen_castSite_semanticCastSafe
       hDefPureOn
       (by rw [hRawEnv, hRawValExpr]; exact hRawValSf)
       (by rw [hRawEnv, hRawCondExpr]; exact hRawPredSf)
-      hOptPredPure
+      hPredPure
       hCastSafeProp
   intro hwfΔ hsepΓ hsemΓ hsepUnf hsemUnf k ρT ρK ρR γ1 γ2 w _ _ hT _ hG hWDefs hL hF
   have hDLe : D.length ≤ (wBase w).defs1.length := by
@@ -7329,14 +7326,14 @@ private theorem collectRawVcsInTopDecl_decomp
       · obtain ⟨rel, hc⟩ := hr0 r h2
         exact Or.inl ⟨fIdx, rel, hc⟩
 
-private theorem collectDagEnv_eq_dagAll (mods : List ModuleUnit) (leaf : ModuleUnit) :
-    (collectDagEnv mods leaf).1 = dagAllAdts mods leaf ∧
-    (collectDagEnv mods leaf).2.1 = dagAllRefines mods leaf := by
-  have hStep : ∀ (u : ModuleUnit) (a : Adts) (r : Refines) (d : Defs),
+private theorem collectModulesEnv_eq_modulesAll (mods : List Module) (leaf : Module) :
+    (collectModulesEnv mods leaf).1 = modulesAllAdts mods leaf ∧
+    (collectModulesEnv mods leaf).2.1 = modulesAllRefines mods leaf := by
+  have hStep : ∀ (u : Module) (a : Adts) (r : Refines) (d : Defs),
       (appendModuleEnv u a r d).1 = a ++ u.adts ∧
       (appendModuleEnv u a r d).2.1 = r ++ u.refines :=
     fun _ _ _ _ => ⟨rfl, rfl⟩
-  have hFold : ∀ (ms : List ModuleUnit) (a : Adts) (r : Refines) (d : Defs),
+  have hFold : ∀ (ms : List Module) (a : Adts) (r : Refines) (d : Defs),
       (ms.foldl (fun (a0, r0, d0) u => appendModuleEnv u a0 r0 d0) (a, r, d)).1 =
         ms.foldl (fun acc m => acc ++ m.adts) a ∧
       (ms.foldl (fun (a0, r0, d0) u => appendModuleEnv u a0 r0 d0) (a, r, d)).2.1 =
@@ -7348,14 +7345,14 @@ private theorem collectDagEnv_eq_dagAll (mods : List ModuleUnit) (leaf : ModuleU
       intro a r d
       exact ih (a ++ m.adts) (r ++ m.refines) _
   obtain ⟨h1, h2⟩ := hFold mods [] [] []
-  unfold collectDagEnv dagAllAdts dagAllRefines
+  unfold collectModulesEnv modulesAllAdts modulesAllRefines
   rw [List.foldl_append, List.foldl_append]
   dsimp only [List.foldl]
   exact ⟨(hStep leaf _ _ _).1.trans (congrArg (· ++ leaf.adts) h1),
          (hStep leaf _ _ _).2.trans (congrArg (· ++ leaf.refines) h2)⟩
 
 private theorem checkModuleListWith_defTys_eq :
-    ∀ (ms : List ModuleUnit) (Δ Δ_out : Adts) (R R_out : Refines) (D_sig D_out : Defs)
+    ∀ (ms : List Module) (Δ Δ_out : Adts) (R R_out : Refines) (D_sig D_out : Defs)
       (a0 : Adts) (r0 : Refines) (d0 : Defs),
       D_sig.map (·.ty) = d0.map (·.ty) →
       checkModuleListWith false Δ R D_sig ms = .ok (Δ_out, R_out, D_out) →
@@ -7421,33 +7418,33 @@ private theorem checkModuleListWith_defTys_eq :
       (appendModuleEnv m a0 r0 d0).1 (appendModuleEnv m a0 r0 d0).2.1 (appendModuleEnv m a0 r0 d0).2.2
       htopD1 hrest
 
-theorem runVcGenAndElide_verifiedElisionDAG
-    {depUnits : List ModuleUnit} {leafUnit : ModuleUnit}
+theorem runVcGenAndElide_verifiedElisionModules
+    {depModules : List Module} {mainModule : Module}
     {verifiedHashes : List String}
-    (hchk : checkDAG depUnits leafUnit = .ok ()) :
-    let vcsAndProgramWithElisions := runVcGenAndElide depUnits leafUnit verifiedHashes
-    (hProofs : ∀ vc ∈ vcsAndProgramWithElisions.vcs,
-      vc.isPredicateStoreFree = true →
+    (modulesTypeCheck : checkModules depModules mainModule = .ok ()) :
+    let vcsAndElidedModule := runVcGenAndElide depModules mainModule verifiedHashes
+    (vcProofs : ∀ vc ∈ vcsAndElidedModule.vcs,
       verifiedHashes.contains vc.vcHash = true →
       vc.CastSafeProp) →
-    VerifiedElisionDAG depUnits leafUnit
-      depUnits vcsAndProgramWithElisions.elidedUnit := by
+    VerifiedElisionModules depModules mainModule
+      depModules vcsAndElidedModule.elidedModule := by
+  have hchk : checkModules depModules mainModule = .ok () := modulesTypeCheck
   dsimp only
-  intro hProofs
-  let Δ_all := dagAllAdts depUnits leafUnit
-  let R_all := dagAllRefines depUnits leafUnit
-  let D_vc := (collectDagEnv depUnits leafUnit).2.2
-  let canonDefs := dagCanonDefs depUnits leafUnit
+  intro vcProofs
+  let Δ_all := modulesAllAdts depModules mainModule
+  let R_all := modulesAllRefines depModules mainModule
+  let D_vc := (collectModulesEnv depModules mainModule).2.2
+  let canonDefs := modulesCanonDefs depModules mainModule
   let defPure := storeFreeDefPred D_vc
-  obtain ⟨hEnvAdts, hEnvRefs⟩ := collectDagEnv_eq_dagAll depUnits leafUnit
+  obtain ⟨hEnvAdts, hEnvRefs⟩ := collectModulesEnv_eq_modulesAll depModules mainModule
   have hchk0 := hchk
-  unfold checkDAG checkDAGWith at hchk0
+  unfold checkModules checkModulesWith at hchk0
   obtain ⟨⟨Δ_end, R_end, D_end⟩, hlistAll, _⟩ := bind_ok_vc hchk0
   have hDendTys : D_end.map (·.ty) = D_vc.map (·.ty) := by
-    have h0 := checkModuleListWith_defTys_eq (depUnits ++ [leafUnit]) [] Δ_end [] R_end [] D_end [] [] [] rfl hlistAll
+    have h0 := checkModuleListWith_defTys_eq (depModules ++ [mainModule]) [] Δ_end [] R_end [] D_end [] [] [] rfl hlistAll
     rw [List.foldl_append] at h0
     exact h0
-  have hsplitList : ∀ (ms1 ms2 : List ModuleUnit) (a : Adts) (r : Refines) (d : Defs),
+  have hsplitList : ∀ (ms1 ms2 : List Module) (a : Adts) (r : Refines) (d : Defs),
       checkModuleListWith false a r d (ms1 ++ ms2) =
         (do let (a1, r1, d1) ← checkModuleListWith false a r d ms1
             checkModuleListWith false a1 r1 d1 ms2) := by
@@ -7460,18 +7457,18 @@ theorem runVcGenAndElide_verifiedElisionDAG
       cases checkModuleInEnvWith false a r d m with
       | error _ => rfl
       | ok t => exact ih ms2 t.1 t.2.1 t.2.2
-  rw [hsplitList depUnits [leafUnit] [] [] []] at hlistAll
+  rw [hsplitList depModules [mainModule] [] [] []] at hlistAll
   obtain ⟨⟨Δ_mid, R_mid, D_mid⟩, hmodsChk, hleafList⟩ := bind_ok_vc hlistAll
   dsimp only [checkModuleListWith] at hleafList
   obtain ⟨⟨Δ_l, R_l, D_l⟩, hleafChk, hnil⟩ := bind_ok_vc hleafList
   cases hnil
   dsimp only at hDendTys
-  have hModsRefl : VerifiedElisionModuleList Δ_all R_all canonDefs [] depUnits depUnits D_mid := by
+  have hModsRefl : VerifiedElisionModuleList Δ_all R_all canonDefs [] depModules depModules D_mid := by
     clear hleafChk hDendTys
-    suffices ∀ (ms : List ModuleUnit) (a a' : Adts) (r r' : Refines) (d d' : Defs),
+    suffices ∀ (ms : List Module) (a a' : Adts) (r r' : Refines) (d d' : Defs),
         checkModuleListWith false a r d ms = .ok (a', r', d') →
         VerifiedElisionModuleList Δ_all R_all canonDefs d ms ms d' from
-      this depUnits [] Δ_mid [] R_mid [] D_mid hmodsChk
+      this depModules [] Δ_mid [] R_mid [] D_mid hmodsChk
     intro ms
     induction ms with
     | nil => intro _ _ _ _ _ _ h; cases h; exact .nil
@@ -7481,13 +7478,13 @@ theorem runVcGenAndElide_verifiedElisionDAG
       obtain ⟨⟨a1, r1, d1⟩, hm, hr⟩ := bind_ok_vc h
       dsimp only at hr
       exact .cons (VerifiedElisionModule.refl hm) (ih a1 a' r1 r' d1 d' hr)
-  have hΔallEq : Δ_mid ++ leafUnit.adts = Δ_all := by
-    have h2 : Δ_mid = depUnits.foldl (fun acc m => acc ++ m.adts) [] := by
+  have hΔallEq : Δ_mid ++ mainModule.adts = Δ_all := by
+    have h2 : Δ_mid = depModules.foldl (fun acc m => acc ++ m.adts) [] := by
       clear hleafChk hModsRefl hDendTys
-      suffices ∀ (ms : List ModuleUnit) (a0 ao : Adts) (r0 ro : Refines) (d0 do_ : Defs),
+      suffices ∀ (ms : List Module) (a0 ao : Adts) (r0 ro : Refines) (d0 do_ : Defs),
           checkModuleListWith false a0 r0 d0 ms = .ok (ao, ro, do_) →
           ao = ms.foldl (fun acc m => acc ++ m.adts) a0 from
-        this depUnits [] Δ_mid [] R_mid [] D_mid hmodsChk
+        this depModules [] Δ_mid [] R_mid [] D_mid hmodsChk
       intro ms
       induction ms with
       | nil => intro _ _ _ _ _ _ h; cases h; rfl
@@ -7500,15 +7497,15 @@ theorem runVcGenAndElide_verifiedElisionDAG
         rw [← (checkModuleInEnvWith_sound hm).2.2.2.1]
         exact ih a1 ao r1 ro d1 do_ hr
     rw [h2]
-    unfold Δ_all dagAllAdts
+    unfold Δ_all modulesAllAdts
     rw [List.foldl_append]; rfl
-  have hRallEq : R_mid ++ leafUnit.refines = R_all := by
-    have h2 : R_mid = depUnits.foldl (fun acc m => acc ++ m.refines) [] := by
+  have hRallEq : R_mid ++ mainModule.refines = R_all := by
+    have h2 : R_mid = depModules.foldl (fun acc m => acc ++ m.refines) [] := by
       clear hleafChk hModsRefl hDendTys
-      suffices ∀ (ms : List ModuleUnit) (a0 ao : Adts) (r0 ro : Refines) (d0 do_ : Defs),
+      suffices ∀ (ms : List Module) (a0 ao : Adts) (r0 ro : Refines) (d0 do_ : Defs),
           checkModuleListWith false a0 r0 d0 ms = .ok (ao, ro, do_) →
           ro = ms.foldl (fun acc m => acc ++ m.refines) r0 from
-        this depUnits [] Δ_mid [] R_mid [] D_mid hmodsChk
+        this depModules [] Δ_mid [] R_mid [] D_mid hmodsChk
       intro ms
       induction ms with
       | nil => intro _ _ _ _ _ _ h; cases h; rfl
@@ -7537,40 +7534,41 @@ theorem runVcGenAndElide_verifiedElisionDAG
         rw [← hr1]
         exact ih a1 ao r1 ro d1 do_ hr
     rw [h2]
-    unfold R_all dagAllRefines
+    unfold R_all modulesAllRefines
     rw [List.foldl_append]; rfl
-  let rawVcs := collectRawVcsInModule depUnits leafUnit
-  by_cases hRawEmp : rawVcs.isEmpty = true
-  · have hElided0 : (runVcGenAndElide depUnits leafUnit verifiedHashes).elidedUnit = leafUnit := by
+  let rawVcs := collectRawVcsInModule depModules mainModule
+  let sfRawVcs := rawVcs.filter (·.isPredicateStoreFree)
+  by_cases hRawEmp : sfRawVcs.isEmpty = true
+  · have hElided0 : (runVcGenAndElide depModules mainModule verifiedHashes).elidedModule = mainModule := by
       unfold runVcGenAndElide
-      dsimp only [rawVcs] at hRawEmp
+      dsimp only [sfRawVcs, rawVcs] at hRawEmp
       simp only [hRawEmp, ↓reduceIte]
     rw [hElided0]
-    exact VerifiedElisionDAG.refl hchk
-  · let vcs := rawVcs.map (optimizeVc (collectDagEnv depUnits leafUnit).1
-      (collectDagEnv depUnits leafUnit).1.toArray D_vc.toArray defPure)
-    let approved := vcs.filter (fun vc => vc.isPredicateStoreFree && verifiedHashes.contains vc.vcHash)
+    exact VerifiedElisionModules.refl hchk
+  · let vcs := sfRawVcs.map (optimizeVc (collectModulesEnv depModules mainModule).1
+      (collectModulesEnv depModules mainModule).1.toArray D_vc.toArray defPure)
+    let approved := vcs.filter (fun vc => verifiedHashes.contains vc.vcHash)
     let approvedPaths := approved.map (·.castPath)
     by_cases hAppEmp : approvedPaths.isEmpty = true
-    · have hElided1 : (runVcGenAndElide depUnits leafUnit verifiedHashes).elidedUnit = leafUnit := by
+    · have hElided1 : (runVcGenAndElide depModules mainModule verifiedHashes).elidedModule = mainModule := by
         unfold runVcGenAndElide
-        dsimp only [rawVcs, vcs, approved, approvedPaths, D_vc, defPure] at hRawEmp hAppEmp
-        rcases hce : collectDagEnv depUnits leafUnit with ⟨ca, cr, cd⟩
+        dsimp only [sfRawVcs, rawVcs, vcs, approved, approvedPaths, D_vc, defPure] at hRawEmp hAppEmp
+        rcases hce : collectModulesEnv depModules mainModule with ⟨ca, cr, cd⟩
         simp only [hce] at hAppEmp ⊢
         simp only [hRawEmp, Bool.false_eq_true, ↓reduceIte, hAppEmp]
       rw [hElided1]
-      exact VerifiedElisionDAG.refl hchk
-    · have hVcsEq : (runVcGenAndElide depUnits leafUnit verifiedHashes).vcs = vcs := by
+      exact VerifiedElisionModules.refl hchk
+    · have hVcsEq : (runVcGenAndElide depModules mainModule verifiedHashes).vcs = vcs := by
         unfold runVcGenAndElide
-        dsimp only [rawVcs, vcs, approved, approvedPaths, D_vc, defPure] at hRawEmp hAppEmp ⊢
-        rcases hce : collectDagEnv depUnits leafUnit with ⟨ca, cr, cd⟩
+        dsimp only [sfRawVcs, rawVcs, vcs, approved, approvedPaths, D_vc, defPure] at hRawEmp hAppEmp ⊢
+        rcases hce : collectModulesEnv depModules mainModule with ⟨ca, cr, cd⟩
         simp only [hce] at hAppEmp ⊢
         simp only [hRawEmp, Bool.false_eq_true, ↓reduceIte, hAppEmp]
-      have hElidedEq : (runVcGenAndElide depUnits leafUnit verifiedHashes).elidedUnit =
-          elideApprovedCastsInModule approvedPaths leafUnit := by
+      have hElidedEq : (runVcGenAndElide depModules mainModule verifiedHashes).elidedModule =
+          elideApprovedCastsInModule approvedPaths mainModule := by
         unfold runVcGenAndElide
-        dsimp only [rawVcs, vcs, approved, approvedPaths, D_vc, defPure] at hRawEmp hAppEmp ⊢
-        rcases hce : collectDagEnv depUnits leafUnit with ⟨ca, cr, cd⟩
+        dsimp only [sfRawVcs, rawVcs, vcs, approved, approvedPaths, D_vc, defPure] at hRawEmp hAppEmp ⊢
+        rcases hce : collectModulesEnv depModules mainModule with ⟨ca, cr, cd⟩
         simp only [hce] at hAppEmp ⊢
         simp only [hRawEmp, Bool.false_eq_true, ↓reduceIte, hAppEmp]
       rw [hElidedEq]
@@ -7580,38 +7578,38 @@ theorem runVcGenAndElide_verifiedElisionDAG
           (optimizeVc Δ_all Δ_all.toArray D_vc.toArray defPure raw).CastSafeProp := by
         intro p hp
         rcases List.mem_map.mp hp with ⟨vc, hvcApp, rfl⟩
-        simp only [approved, List.mem_filter, Bool.and_eq_true] at hvcApp
-        rcases hvcApp with ⟨hvcMem, hvcSf, hvcHash⟩
-        have hDen : vc.CastSafeProp := hProofs vc (hVcsEq ▸ hvcMem) hvcSf hvcHash
-        rcases List.mem_map.mp hvcMem with ⟨raw, hrawMem, hvcOpt⟩
+        simp only [approved, List.mem_filter] at hvcApp
+        rcases hvcApp with ⟨hvcMem, hvcHash⟩
+        have hDen : vc.CastSafeProp := vcProofs vc (hVcsEq ▸ hvcMem) hvcHash
+        rcases List.mem_map.mp hvcMem with ⟨raw, hrawFilt, hvcOpt⟩
+        rcases List.mem_filter.mp hrawFilt with ⟨hrawMem, hsfEq⟩
         rw [hEnvAdts] at hvcOpt
         obtain ⟨_, _, _, hOptF⟩ := optimizeVc_eq Δ_all Δ_all.toArray D_vc.toArray defPure raw
         have hcpEq : vc.castPath = raw.castPath := by rw [← hvcOpt, hOptF]
-        have hsfEq : raw.isPredicateStoreFree = true := by rw [← hvcOpt, hOptF] at hvcSf; exact hvcSf
         rw [← hvcOpt] at hDen
         exact ⟨raw, hrawMem, hcpEq.symm, hsfEq, hDen⟩
       have hRawList : ∃ stAll,
           rawVcs = stAll.2.reverse ∧
-          stAll = (match leafUnit.main with
+          stAll = (match mainModule.main with
             | some (mainExpr, _) =>
               collectRawVcsInExpr Δ_all R_all D_vc defPure mainExpr
-                ((enumList leafUnit.decls).foldl
+                ((enumList mainModule.decls).foldl
                   (fun st (dIdx, decl) => collectRawVcsInTopDecl Δ_all R_all D_vc defPure st dIdx decl)
                   (0, [])) [2]
             | none =>
-              (enumList leafUnit.decls).foldl
+              (enumList mainModule.decls).foldl
                 (fun st (dIdx, decl) => collectRawVcsInTopDecl Δ_all R_all D_vc defPure st dIdx decl)
                 (0, [])) := by
         refine ⟨_, ?_, rfl⟩
         dsimp only [rawVcs, D_vc, defPure]
         unfold collectRawVcsInModule
-        rcases hce : collectDagEnv depUnits leafUnit with ⟨ca, cr, cd⟩
+        rcases hce : collectModulesEnv depModules mainModule with ⟨ca, cr, cd⟩
         have hca : ca = Δ_all := (congrArg Prod.fst hce).symm.trans hEnvAdts
         have hcr : cr = R_all := (congrArg (fun p => p.2.1) hce).symm.trans hEnvRefs
         subst hca; subst hcr
         rfl
       obtain ⟨stAll, hRawRev, hStAllEq⟩ := hRawList
-      let stDecls := (enumList leafUnit.decls).foldl
+      let stDecls := (enumList mainModule.decls).foldl
         (fun st (dIdx, decl) => collectRawVcsInTopDecl Δ_all R_all D_vc defPure st dIdx decl)
         (0, [])
       have hDeclFold : ∀ (dItems : List (Nat × TopDecl)) (stD0 : Nat × List RawVc),
@@ -7674,10 +7672,10 @@ theorem runVcGenAndElide_verifiedElisionDAG
                   · have hdEq := (List.cons.inj (List.cons.inj (hcp.symm.trans hc0)).2).1
                     exact False.elim (hnotD (List.mem_map.mpr ⟨(dIdx, decl), htl, hdEq⟩))
       obtain ⟨sfxDecls, hDeclsEq, hDeclsTags, hDeclsItem⟩ :=
-        hDeclFold (enumListFrom 0 leafUnit.decls) (0, []) (enumListFrom_nodup_fst 0 leafUnit.decls)
+        hDeclFold (enumListFrom 0 mainModule.decls) (0, []) (enumListFrom_nodup_fst 0 mainModule.decls)
       have hStDecls2 : stDecls.2 = sfxDecls := by
         dsimp only [stDecls]
-        rw [enumList_eq_enumListFrom leafUnit.decls, hDeclsEq, List.append_nil]
+        rw [enumList_eq_enumListFrom mainModule.decls, hDeclsEq, List.append_nil]
       have hInDecls0 : ∀ dIdx fIdx rel, (0 :: dIdx :: fIdx :: rel) ∈ approvedPaths →
           ∃ raw ∈ sfxDecls, raw.castPath = 0 :: dIdx :: fIdx :: rel ∧
             raw.isPredicateStoreFree = true ∧
@@ -7685,7 +7683,7 @@ theorem runVcGenAndElide_verifiedElisionDAG
         intro dIdx fIdx rel hp
         obtain ⟨raw, hraw, hcp, hsf, hd⟩ := hApprovedRaw _ hp
         rw [hRawRev, List.mem_reverse, hStAllEq] at hraw
-        cases hmM : leafUnit.main with
+        cases hmM : mainModule.main with
         | none =>
           rw [hmM] at hraw; dsimp only at hraw
           change raw ∈ stDecls.2 at hraw; rw [hStDecls2] at hraw
@@ -7707,7 +7705,7 @@ theorem runVcGenAndElide_verifiedElisionDAG
         intro dIdx rel hp
         obtain ⟨raw, hraw, hcp, hsf, hd⟩ := hApprovedRaw _ hp
         rw [hRawRev, List.mem_reverse, hStAllEq] at hraw
-        cases hmM : leafUnit.main with
+        cases hmM : mainModule.main with
         | none =>
           rw [hmM] at hraw; dsimp only at hraw
           change raw ∈ stDecls.2 at hraw; rw [hStDecls2] at hraw
@@ -7729,7 +7727,7 @@ theorem runVcGenAndElide_verifiedElisionDAG
         · obtain ⟨D_top, htopLeaf, hpostLeaf⟩ := bind_ok_vc hleafChk
           have hDlEq : D_l = D_top := by
             split at hpostLeaf
-            · cases hmM : leafUnit.main with
+            · cases hmM : mainModule.main with
               | none => rw [hmM] at hpostLeaf; cases hpostLeaf; rfl
               | some pM =>
                 rcases pM with ⟨_, _⟩; rw [hmM] at hpostLeaf; dsimp only at hpostLeaf
@@ -7742,7 +7740,7 @@ theorem runVcGenAndElide_verifiedElisionDAG
           have hTopDeclsUpg :
               ∀ (kD : Nat) (ds : List TopDecl) (D_sig : Defs),
                 (∀ dIdx decl, (dIdx, decl) ∈ enumListFrom kD ds →
-                  (dIdx, decl) ∈ enumListFrom 0 leafUnit.decls) →
+                  (dIdx, decl) ∈ enumListFrom 0 mainModule.decls) →
                 checkTopDeclsWith false Δ_all R_all D_sig ds = .ok D_top →
                 VerifiedElisionTopDecls Δ_all R_all canonDefs D_sig
                   ds
@@ -7790,7 +7788,7 @@ theorem runVcGenAndElide_verifiedElisionDAG
                       · exact List.IsPrefix.trans ⟨[ty], by simp [List.map_append]⟩ (ihr htl)
                       · cases htl
                     · cases hr
-              have hmemHead : (kD, decl) ∈ enumListFrom 0 leafUnit.decls :=
+              have hmemHead : (kD, decl) ∈ enumListFrom 0 mainModule.decls :=
                 hsubD kD decl List.mem_cons_self
               obtain ⟨st_d, sfx_d, hcolD, hmD0, hmD1⟩ := hDeclsItem kD decl hmemHead
               cases decl with
@@ -7945,15 +7943,15 @@ theorem runVcGenAndElide_verifiedElisionDAG
                       · cases hfdRest
                     · cases hfdsChk
           have hMainUpg : VerifiedElisionMain Δ_all R_all D_top canonDefs
-              leafUnit.main
-              (match leafUnit.main with
+              mainModule.main
+              (match mainModule.main with
                | none => none
                | some (me, mt) =>
                  let mPaths := stepAstPaths 2 approvedPaths
                  if mPaths.isEmpty then some (me, mt)
                  else some (transformExprAtPaths elideCastMatch mPaths me, mt)) := by
             split at hpostLeaf
-            · cases hmM : leafUnit.main with
+            · cases hmM : mainModule.main with
               | none => exact .none
               | some pairM =>
                 rcases pairM with ⟨mainE, mainTy⟩
@@ -7990,22 +7988,23 @@ theorem runVcGenAndElide_verifiedElisionDAG
           unfold elideApprovedCastsInModule transformModuleAtPaths
           simp only [hAppEmp, Bool.false_eq_true, ↓reduceIte]
           refine ⟨rfl, rfl, rfl, rfl, rfl, ?_, hMainUpg⟩
-          rw [enumList_eq_enumListFrom leafUnit.decls]
-          exact hTopDeclsUpg 0 leafUnit.decls D_mid (fun _ _ hm => hm) htopLeaf
+          rw [enumList_eq_enumListFrom mainModule.decls]
+          exact hTopDeclsUpg 0 mainModule.decls D_mid (fun _ _ hm => hm) htopLeaf
         · cases hleafChk
       · cases hleafChk
 
 theorem runVcGenAndElide_sound
-    {depUnits : List ModuleUnit} {leafUnit : ModuleUnit}
+    {depModules : List Module} {mainModule : Module}
     {verifiedHashes : List String}
-    (hchk : checkDAG depUnits leafUnit = .ok ()) :
-    let vcsAndProgramWithElisions := runVcGenAndElide depUnits leafUnit verifiedHashes
-    (hProofs : ∀ vc ∈ vcsAndProgramWithElisions.vcs,
-      vc.isPredicateStoreFree = true →
+    (modulesTypeCheck : checkModules depModules mainModule = .ok ()) :
+    let vcsAndElidedModule := runVcGenAndElide depModules mainModule verifiedHashes
+    (vcProofs : ∀ vc ∈ vcsAndElidedModule.vcs,
       verifiedHashes.contains vc.vcHash = true →
       vc.CastSafeProp) →
-    checkElidedDAG depUnits vcsAndProgramWithElisions.elidedUnit = .ok () ∧
-    DagEvalEquiv depUnits leafUnit depUnits vcsAndProgramWithElisions.elidedUnit :=
-  fun hProofs => evalDynDAG_verifiedElision_equiv hchk (runVcGenAndElide_verifiedElisionDAG hchk hProofs)
+    checkElidedModules depModules vcsAndElidedModule.elidedModule = .ok () ∧
+    ModulesEvalEquiv depModules mainModule depModules vcsAndElidedModule.elidedModule :=
+  fun vcProofs =>
+    evalDynModules_verifiedElision_equiv modulesTypeCheck
+      (runVcGenAndElide_verifiedElisionModules modulesTypeCheck vcProofs)
 
 end StaticPyretVerify

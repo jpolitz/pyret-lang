@@ -3274,7 +3274,7 @@ def evalDynTopDecls : Nat → Adts → DynDefs → DynStore → Nat → List Dyn
 def evalDynProgram (fuel : Nat) (prog : Program) : DynEvalResult :=
   evalDynSteps fuel prog.adts (eraseDefs prog.defs) [] 1 (eraseExpr prog.main)
 
-def evalDynDAG (fuel : Nat) (mods : List ModuleUnit) (leaf : ModuleUnit) : DynEvalResult :=
+def evalDynModules (fuel : Nat) (mods : List Module) (leaf : Module) : DynEvalResult :=
   let allMods := mods ++ [leaf]
   let Δ_all := allMods.foldl (fun acc m => acc ++ m.adts) []
   let allDecls := allMods.foldl (fun acc m => acc ++ eraseTopDecls m.decls) []

@@ -1662,11 +1662,11 @@ private theorem eraseDefs_foldl_topDecls :
       rw [← h1]
       exact eraseDefs_foldl_topDecls rest (init ++ [{ ty, body := initE }])
 
-private theorem dagCanonDefs_eq (mods : List ModuleUnit) (leaf : ModuleUnit) :
-    dagCanonDefs mods leaf =
+private theorem modulesCanonDefs_eq (mods : List Module) (leaf : Module) :
+    modulesCanonDefs mods leaf =
       canonDefsOfTopDecls ((mods ++ [leaf]).foldl (fun acc m => acc ++ m.decls) []) := by
-  unfold dagCanonDefs collectDagEnv
-  have haux : ∀ (ms : List ModuleUnit) (a0 : Adts) (r0 : Refines) (d0 : Defs) (accDecls : List TopDecl),
+  unfold modulesCanonDefs collectModulesEnv
+  have haux : ∀ (ms : List Module) (a0 : Adts) (r0 : Refines) (d0 : Defs) (accDecls : List TopDecl),
       eraseDefs d0 = canonDefsOfTopDecls accDecls →
       eraseDefs (ms.foldl (fun (a, r, d) u => appendModuleEnv u a r d) (a0, r0, d0)).2.2 =
         canonDefsOfTopDecls (ms.foldl (fun acc m => acc ++ m.decls) accDecls) := by
@@ -1814,14 +1814,14 @@ private def evalDynDeclsAndMain (fuel : Nat) (Δ : Adts) (D_rt : DynDefs) (σ : 
     | some mainE => evalDynSteps remFuel Δ D_rt' σ' alloc' mainE
     | none => .val σ' (.lit .nothing)
 
-private theorem evalDynDAG_eq_declsAndMain (fuel : Nat) (mods : List ModuleUnit) (leaf : ModuleUnit) :
-    evalDynDAG fuel mods leaf =
+private theorem evalDynModules_eq_declsAndMain (fuel : Nat) (mods : List Module) (leaf : Module) :
+    evalDynModules fuel mods leaf =
       evalDynDeclsAndMain fuel
         ((mods ++ [leaf]).foldl (fun acc m => acc ++ m.adts) [])
         [] [] 1
         ((mods ++ [leaf]).foldl (fun acc m => acc ++ eraseTopDecls m.decls) [])
         (leaf.main.map (fun p => eraseExpr p.1)) := by
-  unfold evalDynDAG evalDynDeclsAndMain
+  unfold evalDynModules evalDynDeclsAndMain
   dsimp only
   cases evalDynTopDecls fuel _ [] [] 1 _ with
   | error _ => rfl
@@ -1830,7 +1830,7 @@ private theorem evalDynDAG_eq_declsAndMain (fuel : Nat) (mods : List ModuleUnit)
     cases leaf.main <;> rfl
 
 private theorem foldl_eraseTopDecls :
-    ∀ (ms : List ModuleUnit) (acc : List TopDecl),
+    ∀ (ms : List Module) (acc : List TopDecl),
       ms.foldl (fun a m => a ++ eraseTopDecls m.decls) (eraseTopDecls acc) =
         eraseTopDecls (ms.foldl (fun a m => a ++ m.decls) acc)
   | [], _ => rfl
@@ -2326,20 +2326,20 @@ private theorem evalDynDeclsAndMain_sim
     · cases hchkDecls
 
 private theorem foldl_adts_prefix' :
-    ∀ (ms : List ModuleUnit) (Δ0 : Adts),
+    ∀ (ms : List Module) (Δ0 : Adts),
       Δ0 <+: ms.foldl (fun acc m => acc ++ m.adts) Δ0
   | [], Δ0 => List.prefix_refl Δ0
   | m :: ms, Δ0 =>
     List.IsPrefix.trans ⟨m.adts, rfl⟩ (foldl_adts_prefix' ms (Δ0 ++ m.adts))
 
 private theorem foldl_refines_prefix :
-    ∀ (ms : List ModuleUnit) (R0 : Refines),
+    ∀ (ms : List Module) (R0 : Refines),
       R0 <+: ms.foldl (fun acc m => acc ++ m.refines) R0
   | [], R0 => List.prefix_refl R0
   | m :: ms, R0 =>
     List.IsPrefix.trans ⟨m.refines, rfl⟩ (foldl_refines_prefix ms (R0 ++ m.refines))
 
-private theorem checkModuleInEnvWith_extract {Δ : Adts} {R : Refines} {D_sig : Defs} {m : ModuleUnit}
+private theorem checkModuleInEnvWith_extract {Δ : Adts} {R : Refines} {D_sig : Defs} {m : Module}
     {Δ_out : Adts} {R_out : Refines} {D_out : Defs}
     (h : checkModuleInEnvWith false Δ R D_sig m = .ok (Δ_out, R_out, D_out)) :
     Δ_out = Δ ++ m.adts ∧
@@ -2392,7 +2392,7 @@ private theorem checkModuleInEnvWith_extract {Δ : Adts} {R : Refines} {D_sig : 
 
 private theorem flatten_moduleList_elision
     {Δ_all : Adts} {R_all : Refines} {canonDefs : DynDefs} :
-    ∀ {ms1 ms2 : List ModuleUnit} {Δ Δ_out : Adts} {R R_out : Refines}
+    ∀ {ms1 ms2 : List Module} {Δ Δ_out : Adts} {R R_out : Refines}
       {D_sig D_out1 D_out2 : Defs} {acc1 acc2 : List TopDecl},
       ms1.foldl (fun a m => a ++ m.adts) Δ <+: Δ_all →
       ms1.foldl (fun a m => a ++ m.refines) R <+: R_all →
@@ -2434,19 +2434,19 @@ private theorem flatten_moduleList_elision
     rw [hm.adts_eq]
     exact flatten_moduleList_elision hpreΔ hpreR hchkAcc' hupgAcc' hrest hms
 
-private theorem evalDynDAG_sim
-    {mods mods' : List ModuleUnit} {leaf leaf' : ModuleUnit}
-    (hchk : checkDAG mods leaf = .ok ())
-    (hupg : VerifiedElisionDAG mods leaf mods' leaf')
+private theorem evalDynModules_sim
+    {mods mods' : List Module} {leaf leaf' : Module}
+    (hchk : checkModules mods leaf = .ok ())
+    (hupg : VerifiedElisionModules mods leaf mods' leaf')
     (k_post fuel2 : Nat) :
-    evalDynDAG fuel2 mods' leaf' ≠ .stuck ∧
-    (evalDynDAG fuel2 mods' leaf' = .outOfFuel →
-      ∀ f1, f1 ≤ fuel2 → evalDynDAG f1 mods leaf = .outOfFuel) ∧
-    (∀ err, evalDynDAG fuel2 mods' leaf' = .dynErr err →
+    evalDynModules fuel2 mods' leaf' ≠ .stuck ∧
+    (evalDynModules fuel2 mods' leaf' = .outOfFuel →
+      ∀ f1, f1 ≤ fuel2 → evalDynModules f1 mods leaf = .outOfFuel) ∧
+    (∀ err, evalDynModules fuel2 mods' leaf' = .dynErr err →
       ∃ s1, 1 ≤ s1 ∧
-        (∀ f1, s1 ≤ f1 → evalDynDAG f1 mods leaf = .dynErr err) ∧
-        (∀ f1, f1 < s1 → evalDynDAG f1 mods leaf = .outOfFuel)) ∧
-    (∀ σ2 v2, evalDynDAG fuel2 mods' leaf' = .val σ2 v2 →
+        (∀ f1, s1 ≤ f1 → evalDynModules f1 mods leaf = .dynErr err) ∧
+        (∀ f1, f1 < s1 → evalDynModules f1 mods leaf = .outOfFuel)) ∧
+    (∀ σ2 v2, evalDynModules fuel2 mods' leaf' = .val σ2 v2 →
       ∃ s2, s2 ≤ fuel2 ∧
         ∃ s1, s2 ≤ s1 ∧
           ∃ (σ1 : DynStore) (v1 : DynExpr) (w : World k_post),
@@ -2457,21 +2457,21 @@ private theorem evalDynDAG_sim
             (match leaf.main with
              | none => v1 = .lit .nothing ∧ v2 = .lit .nothing
              | some (_, mainTy) =>
-               interpSlice (dagAllAdts mods leaf) (dagAllRefines mods leaf) k_post [] [] [] [] [] mainTy w v1 v2) ∧
-            (∀ f1, s1 ≤ f1 → evalDynDAG f1 mods leaf = .val σ1 v1) ∧
-            (∀ f1, f1 < s1 → evalDynDAG f1 mods leaf = .outOfFuel)) := by
-  let Δ_all := dagAllAdts mods leaf
-  let R_all := dagAllRefines mods leaf
-  let canonDefs := dagCanonDefs mods leaf
+               interpSlice (modulesAllAdts mods leaf) (modulesAllRefines mods leaf) k_post [] [] [] [] [] mainTy w v1 v2) ∧
+            (∀ f1, s1 ≤ f1 → evalDynModules f1 mods leaf = .val σ1 v1) ∧
+            (∀ f1, f1 < s1 → evalDynModules f1 mods leaf = .outOfFuel)) := by
+  let Δ_all := modulesAllAdts mods leaf
+  let R_all := modulesAllRefines mods leaf
+  let canonDefs := modulesCanonDefs mods leaf
   rcases hupg.mods_upg with ⟨D_mid, D_end, hmodsUpg, hleafUpg⟩
   have hchk0 := hchk
-  unfold checkDAG checkDAGWith at hchk0
+  unfold checkModules checkModulesWith at hchk0
   obtain ⟨⟨Δ_end, R_end, D_end1⟩, hlist, _⟩ := bind_ok_ex' hchk0
   have hsplit : checkModuleListWith false [] [] [] (mods ++ [leaf]) =
       (do let (Δ1, R1, D1) ← checkModuleListWith false [] [] [] mods
           checkModuleListWith false Δ1 R1 D1 [leaf]) := by
     clear hlist
-    have haux : ∀ (ms1 ms2 : List ModuleUnit) (a : Adts) (r : Refines) (d : Defs),
+    have haux : ∀ (ms1 ms2 : List Module) (a : Adts) (r : Refines) (d : Defs),
         checkModuleListWith false a r d (ms1 ++ ms2) =
           (do let (a1, r1, d1) ← checkModuleListWith false a r d ms1
               checkModuleListWith false a1 r1 d1 ms2) := by
@@ -2516,32 +2516,32 @@ private theorem evalDynDAG_sim
   subst hΔl_eq; subst hRl_eq
   have hDendEq : D_l1 = D_end := VerifiedElisionTopDecls.out_eq htopLeaf hleafUpg.decls_upg
   subst hDendEq
-  have hchkAllDecls : checkTopDeclsWith false (dagAllAdts mods leaf) (dagAllRefines mods leaf) []
+  have hchkAllDecls : checkTopDeclsWith false (modulesAllAdts mods leaf) (modulesAllRefines mods leaf) []
       ((mods ++ [leaf]).foldl (fun a m => a ++ m.decls) []) = .ok D_l1 := by
     rw [List.foldl_append]; dsimp only [List.foldl]
     exact checkTopDeclsWith_append hchkMods htopLeaf
-  have hupgAllDecls : VerifiedElisionTopDecls (dagAllAdts mods leaf) (dagAllRefines mods leaf) canonDefs []
+  have hupgAllDecls : VerifiedElisionTopDecls (modulesAllAdts mods leaf) (modulesAllRefines mods leaf) canonDefs []
       ((mods ++ [leaf]).foldl (fun a m => a ++ m.decls) [])
       ((mods' ++ [leaf']).foldl (fun a m => a ++ m.decls) [])
       D_l1 := by
     rw [List.foldl_append, List.foldl_append]; dsimp only [List.foldl]
     exact VerifiedElisionTopDecls.append hupgModsDecls hleafUpg.decls_upg
-  have hAdtsAllEq : (mods' ++ [leaf']).foldl (fun a m => a ++ m.adts) [] = dagAllAdts mods leaf := by
+  have hAdtsAllEq : (mods' ++ [leaf']).foldl (fun a m => a ++ m.adts) [] = modulesAllAdts mods leaf := by
     show (mods' ++ [leaf']).foldl (fun a m => a ++ m.adts) [] =
       (mods ++ [leaf]).foldl (fun a m => a ++ m.adts) []
     rw [List.foldl_append, List.foldl_append]; dsimp only [List.foldl]
     rw [hAdtsModsEq, hleafUpg.adts_eq]
   let k0 := k_post + fuel2 + 1
   let w0 := initWorldCanon canonDefs k0
-  have hBridge0 : PureDefsBridge (dagAllAdts mods leaf) 0 (wBase w0).defs1 canonDefs
+  have hBridge0 : PureDefsBridge (modulesAllAdts mods leaf) 0 (wBase w0).defs1 canonDefs
       (maxDynStoreFreePred canonDefs) := by
     rw [wBase_initWorldCanon]
     exact pureDefs_init _ (maxDynStoreFreePred_on canonDefs)
-  have hg0 : GlobalEnvRel (dagAllAdts mods leaf) (dagAllRefines mods leaf) [] canonDefs k0 w0 :=
+  have hg0 : GlobalEnvRel (modulesAllAdts mods leaf) (modulesAllRefines mods leaf) [] canonDefs k0 w0 :=
     ⟨fun _ _ h => by simp at h,
      ⟨by rw [wBase_initWorldCanon]; rfl, (wBase w0).defs1, List.prefix_refl _, hBridge0⟩⟩
   have hCanEq0 : canonDefs = [] ++ canonDefsOfTopDecls ((mods ++ [leaf]).foldl (fun a m => a ++ m.decls) []) := by
-    rw [List.nil_append]; exact dagCanonDefs_eq mods leaf
+    rw [List.nil_append]; exact modulesCanonDefs_eq mods leaf
   have hsim := evalDynDeclsAndMain_sim hwfΔ_l hwfRefFull hhooksFull k_post
     hupgAllDecls rfl hchkAllDecls hmainLeaf hleafUpg.main_upg
     (canonPre := []) rfl hCanEq0
@@ -2550,93 +2550,99 @@ private theorem evalDynDAG_sim
     (Nat.lt_succ_self (k_post + fuel2))
     rfl rfl (StoreSat.initCanon canonDefs k0) (Nat.le_refl 1) (Nat.le_refl 1) hg0 hBridge0
   dsimp only at hsim
-  have hEv2 : evalDynDAG fuel2 mods' leaf' =
-      evalDynDeclsAndMain fuel2 (dagAllAdts mods leaf) (wBase w0).defs2 [] 1
+  have hEv2 : evalDynModules fuel2 mods' leaf' =
+      evalDynDeclsAndMain fuel2 (modulesAllAdts mods leaf) (wBase w0).defs2 [] 1
         (eraseTopDecls ((mods' ++ [leaf']).foldl (fun a m => a ++ m.decls) []))
         (leaf'.main.map (fun p => eraseExpr p.1)) := by
-    rw [evalDynDAG_eq_declsAndMain, hAdtsAllEq, wBase_initWorldCanon,
+    rw [evalDynModules_eq_declsAndMain, hAdtsAllEq, wBase_initWorldCanon,
       ← foldl_eraseTopDecls (mods' ++ [leaf']) []]
     rfl
-  have hEv1 : ∀ f1, evalDynDAG f1 mods leaf =
-      evalDynDeclsAndMain f1 (dagAllAdts mods leaf) (wBase w0).defs1 [] 1
+  have hEv1 : ∀ f1, evalDynModules f1 mods leaf =
+      evalDynDeclsAndMain f1 (modulesAllAdts mods leaf) (wBase w0).defs1 [] 1
         (eraseTopDecls ((mods ++ [leaf]).foldl (fun a m => a ++ m.decls) []))
         (leaf.main.map (fun p => eraseExpr p.1)) := by
     intro f1
-    rw [evalDynDAG_eq_declsAndMain, wBase_initWorldCanon, ← foldl_eraseTopDecls (mods ++ [leaf]) []]
+    rw [evalDynModules_eq_declsAndMain, wBase_initWorldCanon, ← foldl_eraseTopDecls (mods ++ [leaf]) []]
     rfl
   have hmp : ∀ (w : World k_post) (v1 v2 : DynExpr),
       MainValPost Δ_all R_all k_post leaf.main w v1 v2 =
         (match leaf.main with
          | none => v1 = .lit .nothing ∧ v2 = .lit .nothing
          | some (_, mainTy) =>
-           interpSlice (dagAllAdts mods leaf) (dagAllRefines mods leaf) k_post [] [] [] [] [] mainTy w v1 v2) := by
+           interpSlice (modulesAllAdts mods leaf) (modulesAllRefines mods leaf) k_post [] [] [] [] [] mainTy w v1 v2) := by
     cases leaf.main <;> intro _ _ _ <;> rfl
   simpa only [hEv2, hEv1, hmp] using hsim
 
-abbrev DagValuesRelated
-    (mods : List ModuleUnit) (leaf : ModuleUnit)
+abbrev ModulesValuesRelated
+    (depModules : List Module) (mainModule : Module)
     (σ1 : DynStore) (v1 : DynExpr) (σ2 : DynStore) (v2 : DynExpr) : Prop :=
   isDynVal v1 = true ∧
   isDynVal v2 = true ∧
   (∀ isRepr : Bool,
-    fmtVal (dagAllAdts mods leaf) σ1 isRepr v1 =
-      fmtVal (dagAllAdts mods leaf) σ2 isRepr v2) ∧
+    fmtVal (modulesAllAdts depModules mainModule) σ1 isRepr v1 =
+      fmtVal (modulesAllAdts depModules mainModule) σ2 isRepr v2) ∧
   ∀ k : Nat,
     ∃ w : World k,
       StoreSat k w σ1 σ2 ∧
       ValShapeSim (wBase w).allocBij (wBase w).locBij v1 v2 ∧
-      match leaf.main with
+      match mainModule.main with
       | none => v1 = .lit .nothing ∧ v2 = .lit .nothing
       | some (_, mainTy) =>
-        interpSlice (dagAllAdts mods leaf) (dagAllRefines mods leaf) k [] [] [] [] [] mainTy w v1 v2
+        interpSlice (modulesAllAdts depModules mainModule) (modulesAllRefines depModules mainModule) k [] [] [] [] [] mainTy w v1 v2
 
-theorem DagValuesRelated.lit_eq
-    {mods : List ModuleUnit} {leaf : ModuleUnit}
+theorem ModulesValuesRelated.lit_eq
+    {depModules : List Module} {mainModule : Module}
     {σ1 σ2 : DynStore} {l : Lit} {v2 : DynExpr}
-    (h : DagValuesRelated mods leaf σ1 (.lit l) σ2 v2) :
+    (h : ModulesValuesRelated depModules mainModule σ1 (.lit l) σ2 v2) :
     v2 = .lit l := by
   obtain ⟨_, _, hshape, _⟩ := h.2.2.2 0
   cases hshape
   rfl
 
-abbrev DagEvalEquiv
-    (mods : List ModuleUnit) (leaf : ModuleUnit)
-    (mods' : List ModuleUnit) (leaf' : ModuleUnit) : Prop :=
-  (∀ fuel : Nat, evalDynDAG fuel mods leaf ≠ .stuck) ∧
-  (∀ fuel : Nat, evalDynDAG fuel mods' leaf' ≠ .stuck) ∧
+abbrev ModulesEvalEquiv
+    (depModules : List Module) (mainModule : Module)
+    (depModules' : List Module) (mainModule' : Module) : Prop :=
+  (∀ fuel : Nat, evalDynModules fuel depModules mainModule ≠ .stuck) ∧
+  (∀ fuel : Nat, evalDynModules fuel depModules' mainModule' ≠ .stuck) ∧
   (∀ (fuel : Nat) (err : DynErr),
-    evalDynDAG fuel mods leaf = .dynErr err →
-    evalDynDAG fuel mods' leaf' = .dynErr err) ∧
+    evalDynModules fuel depModules mainModule = .dynErr err →
+    evalDynModules fuel depModules' mainModule' = .dynErr err) ∧
   (∀ (fuel : Nat) (σ1 : DynStore) (v1 : DynExpr),
-    evalDynDAG fuel mods leaf = .val σ1 v1 →
+    evalDynModules fuel depModules mainModule = .val σ1 v1 →
     ∃ (σ2 : DynStore) (v2 : DynExpr),
-      evalDynDAG fuel mods' leaf' = .val σ2 v2 ∧
-      DagValuesRelated mods leaf σ1 v1 σ2 v2) ∧
+      evalDynModules fuel depModules' mainModule' = .val σ2 v2 ∧
+      ModulesValuesRelated depModules mainModule σ1 v1 σ2 v2) ∧
   (∀ (fuel2 : Nat) (err : DynErr),
-    evalDynDAG fuel2 mods' leaf' = .dynErr err →
-    ∃ fuel1 : Nat, fuel2 ≤ fuel1 ∧ evalDynDAG fuel1 mods leaf = .dynErr err) ∧
+    evalDynModules fuel2 depModules' mainModule' = .dynErr err →
+    ∃ fuel1 : Nat, fuel2 ≤ fuel1 ∧ evalDynModules fuel1 depModules mainModule = .dynErr err) ∧
   (∀ (fuel2 : Nat) (σ2 : DynStore) (v2 : DynExpr),
-    evalDynDAG fuel2 mods' leaf' = .val σ2 v2 →
+    evalDynModules fuel2 depModules' mainModule' = .val σ2 v2 →
     ∃ (fuel1 : Nat) (σ1 : DynStore) (v1 : DynExpr),
       fuel2 ≤ fuel1 ∧
-      evalDynDAG fuel1 mods leaf = .val σ1 v1 ∧
-      DagValuesRelated mods leaf σ1 v1 σ2 v2)
+      evalDynModules fuel1 depModules mainModule = .val σ1 v1 ∧
+      ModulesValuesRelated depModules mainModule σ1 v1 σ2 v2)
 
-theorem evalDynDAG_verifiedElision_equiv
-    {mods mods' : List ModuleUnit} {leaf leaf' : ModuleUnit}
-    (hchk : checkDAG mods leaf = .ok ())
-    (hupg : VerifiedElisionDAG mods leaf mods' leaf') :
-    checkElidedDAG mods' leaf' = .ok () ∧
-    DagEvalEquiv mods leaf mods' leaf' := by
+theorem evalDynModules_verifiedElision_equiv
+    {depModules depModules' : List Module} {mainModule mainModule' : Module}
+    (modulesTypeCheck : checkModules depModules mainModule = .ok ())
+    (verifiedElisions : VerifiedElisionModules depModules mainModule depModules' mainModule') :
+    checkElidedModules depModules' mainModule' = .ok () ∧
+    ModulesEvalEquiv depModules mainModule depModules' mainModule' := by
+  let mods := depModules
+  let mods' := depModules'
+  let leaf := mainModule
+  let leaf' := mainModule'
+  have hchk : checkModules mods leaf = .ok () := modulesTypeCheck
+  have hupg : VerifiedElisionModules mods leaf mods' leaf' := verifiedElisions
   have hvalFwd : ∀ (fuel : Nat) (σ1 : DynStore) (v1 : DynExpr),
-      evalDynDAG fuel mods leaf = .val σ1 v1 →
+      evalDynModules fuel mods leaf = .val σ1 v1 →
       ∃ (σ2 : DynStore) (v2 : DynExpr),
-        evalDynDAG fuel mods' leaf' = .val σ2 v2 ∧
+        evalDynModules fuel mods' leaf' = .val σ2 v2 ∧
         isDynVal v1 = true ∧
         isDynVal v2 = true ∧
         (∀ isRepr : Bool,
-          fmtVal (dagAllAdts mods leaf) σ1 isRepr v1 =
-            fmtVal (dagAllAdts mods leaf) σ2 isRepr v2) ∧
+          fmtVal (modulesAllAdts mods leaf) σ1 isRepr v1 =
+            fmtVal (modulesAllAdts mods leaf) σ2 isRepr v2) ∧
         ∀ k : Nat,
           ∃ w : World k,
             StoreSat k w σ1 σ2 ∧
@@ -2644,10 +2650,10 @@ theorem evalDynDAG_verifiedElision_equiv
             match leaf.main with
             | none => v1 = .lit .nothing ∧ v2 = .lit .nothing
             | some (_, mainTy) =>
-              interpSlice (dagAllAdts mods leaf) (dagAllRefines mods leaf) k [] [] [] [] [] mainTy w v1 v2 := by
+              interpSlice (modulesAllAdts mods leaf) (modulesAllRefines mods leaf) k [] [] [] [] [] mainTy w v1 v2 := by
     intro fuel σ1 v1 hev1
-    obtain ⟨hNs0, hOof0, hErr0, hVal0⟩ := evalDynDAG_sim hchk hupg 0 fuel
-    cases hev2 : evalDynDAG fuel mods' leaf' with
+    obtain ⟨hNs0, hOof0, hErr0, hVal0⟩ := evalDynModules_sim hchk hupg 0 fuel
+    cases hev2 : evalDynModules fuel mods' leaf' with
     | stuck => exact False.elim (hNs0 hev2)
     | outOfFuel =>
       have h1 := hOof0 hev2 fuel (Nat.le_refl fuel)
@@ -2668,9 +2674,9 @@ theorem evalDynDAG_verifiedElision_equiv
           exact DynEvalResult.val.inj h1.symm
       rcases hEq0 with ⟨rfl, rfl⟩
       refine ⟨σ2, v2, rfl, hv1, hv2,
-        fun isRepr => fmtVal_congr (dagAllAdts mods leaf) hsat0.shape isRepr hshape0, ?_⟩
+        fun isRepr => fmtVal_congr (modulesAllAdts mods leaf) hsat0.shape isRepr hshape0, ?_⟩
       intro k
-      obtain ⟨_, _, _, hValK⟩ := evalDynDAG_sim hchk hupg k fuel
+      obtain ⟨_, _, _, hValK⟩ := evalDynModules_sim hchk hupg k fuel
       obtain ⟨_, _, s1_k, _, σ1_k, v1_k, wk, hsatK, _, _, hshapeK, hmainK, hval1_k, hoof1_k⟩ :=
         hValK σ2 v2 hev2
       have hEqK : σ1_k = σ1_0 ∧ v1_k = v1_0 := by
@@ -2681,10 +2687,10 @@ theorem evalDynDAG_verifiedElision_equiv
           exact DynEvalResult.val.inj h1.symm
       rcases hEqK with ⟨rfl, rfl⟩
       exact ⟨wk, hsatK, hshapeK, hmainK⟩
-  refine ⟨hupg.checkElidedDAG_ok hchk, ?_, ?_, ?_, hvalFwd, ?_, ?_⟩
+  refine ⟨hupg.checkElidedModules_ok hchk, ?_, ?_, ?_, hvalFwd, ?_, ?_⟩
   · intro fuel
-    obtain ⟨hNs, hOof, hErr, hVal⟩ := evalDynDAG_sim hchk hupg 0 fuel
-    cases hev2 : evalDynDAG fuel mods' leaf' with
+    obtain ⟨hNs, hOof, hErr, hVal⟩ := evalDynModules_sim hchk hupg 0 fuel
+    cases hev2 : evalDynModules fuel mods' leaf' with
     | stuck => exact False.elim (hNs hev2)
     | outOfFuel =>
       rw [hOof hev2 fuel (Nat.le_refl fuel)]; intro h; cases h
@@ -2699,10 +2705,10 @@ theorem evalDynDAG_verifiedElision_equiv
       · rw [hoof1 fuel hlt]; intro h; cases h
       · rw [hval1 fuel (Nat.le_of_not_lt hlt)]; intro h; cases h
   · intro fuel
-    exact (evalDynDAG_sim hchk hupg 0 fuel).1
+    exact (evalDynModules_sim hchk hupg 0 fuel).1
   · intro fuel err hev1
-    obtain ⟨hNs, hOof, hErr, hVal⟩ := evalDynDAG_sim hchk hupg 0 fuel
-    cases hev2 : evalDynDAG fuel mods' leaf' with
+    obtain ⟨hNs, hOof, hErr, hVal⟩ := evalDynModules_sim hchk hupg 0 fuel
+    cases hev2 : evalDynModules fuel mods' leaf' with
     | stuck => exact False.elim (hNs hev2)
     | outOfFuel =>
       have h1 := hOof hev2 fuel (Nat.le_refl fuel)
@@ -2720,17 +2726,17 @@ theorem evalDynDAG_verifiedElision_equiv
       · have h1 := hoof1 fuel hlt; rw [hev1] at h1; cases h1
       · have h1 := hval1 fuel (Nat.le_of_not_lt hlt); rw [hev1] at h1; cases h1
   · intro fuel2 err hev2
-    obtain ⟨_, _, hErr, _⟩ := evalDynDAG_sim hchk hupg 0 fuel2
+    obtain ⟨_, _, hErr, _⟩ := evalDynModules_sim hchk hupg 0 fuel2
     obtain ⟨s1, _, herr1, _⟩ := hErr err hev2
     exact ⟨Nat.max fuel2 s1, Nat.le_max_left _ _, herr1 _ (Nat.le_max_right _ _)⟩
   · intro fuel2 σ2 v2 hev2
-    obtain ⟨_, _, _, hVal0⟩ := evalDynDAG_sim hchk hupg 0 fuel2
+    obtain ⟨_, _, _, hVal0⟩ := evalDynModules_sim hchk hupg 0 fuel2
     obtain ⟨_, _, s1_0, _, σ1, v1, _, _, hv1, hv2, _, _, hval1_0, _⟩ := hVal0 σ2 v2 hev2
     let fuel1 := Nat.max fuel2 s1_0
-    have hev1 : evalDynDAG fuel1 mods leaf = .val σ1 v1 :=
+    have hev1 : evalDynModules fuel1 mods leaf = .val σ1 v1 :=
       hval1_0 fuel1 (Nat.le_max_right _ _)
     obtain ⟨σ2', v2', hev2', _, _, hfmt, hkAll⟩ := hvalFwd fuel1 σ1 v1 hev1
-    have hValK0 := evalDynDAG_sim hchk hupg 0 fuel1
+    have hValK0 := evalDynModules_sim hchk hupg 0 fuel1
     have hSame2 : σ2' = σ2 ∧ v2' = v2 := by
       have hle12 : fuel2 ≤ fuel1 := Nat.le_max_left _ _
       obtain ⟨_, _, s1_a, _, σ1_a, v1_a, _, _, _, _, _, _, hval1_a, _⟩ := hVal0 σ2 v2 hev2
@@ -2745,8 +2751,8 @@ theorem evalDynDAG_verifiedElision_equiv
           (hval1_0 (Nat.max fuel1 s1_b) (Nat.le_trans (Nat.le_max_right _ _) (Nat.le_max_left _ _))))
       rcases hEqB with ⟨rfl, rfl⟩
       have hdet : ∀ {fA fB : Nat} {sA sB : DynStore} {uA uB : DynExpr},
-          evalDynDAG fA mods' leaf' = .val sA uA →
-          evalDynDAG fB mods' leaf' = .val sB uB →
+          evalDynModules fA mods' leaf' = .val sA uA →
+          evalDynModules fB mods' leaf' = .val sB uB →
           sA = sB ∧ uA = uB := by
         have hstepDet : ∀ {fA fB : Nat} {Δ : Adts} {D : DynDefs} {σ : DynStore} {a : Nat} {e : DynExpr}
             {sA sB : DynStore} {rA rB aA aB : Nat} {uA uB : DynExpr},
@@ -2816,7 +2822,7 @@ theorem evalDynDAG_verifiedElision_equiv
                   obtain ⟨rfl, rfl, rfl⟩ := hstepDet hrA hrB
                   exact ih hA hB
         intro fA fB sA sB uA uB hA hB
-        unfold evalDynDAG at hA hB
+        unfold evalDynModules at hA hB
         dsimp only at hA hB
         cases htA : evalDynTopDecls fA _ [] [] 1 _ with
         | error rA =>
@@ -2931,25 +2937,25 @@ theorem evalDynDAG_verifiedElision_equiv
     rcases hSame2 with ⟨rfl, rfl⟩
     exact ⟨fuel1, σ1, v1, Nat.le_max_left _ _, hev1, hv1, hv2, hfmt, hkAll⟩
 
-theorem evalDynDAG_type_sound
-    {mods : List ModuleUnit} {leaf : ModuleUnit}
-    (hchk : checkDAG mods leaf = .ok ()) :
-    (∀ fuel : Nat, evalDynDAG fuel mods leaf ≠ .stuck) ∧
+theorem evalDynModules_type_sound
+    {depModules : List Module} {mainModule : Module}
+    (modulesTypeCheck : checkModules depModules mainModule = .ok ()) :
+    (∀ fuel : Nat, evalDynModules fuel depModules mainModule ≠ .stuck) ∧
     (∀ (fuel : Nat) (σ : DynStore) (v : DynExpr),
-      evalDynDAG fuel mods leaf = .val σ v →
+      evalDynModules fuel depModules mainModule = .val σ v →
       isDynVal v = true ∧
       ∀ k : Nat,
         ∃ w : World k,
           StoreSat k w σ σ ∧
-          (match leaf.main with
+          (match mainModule.main with
            | none => v = .lit .nothing
            | some (_, mainTy) =>
-             interpSlice (dagAllAdts mods leaf) (dagAllRefines mods leaf) k [] [] [] [] [] mainTy w v v) ∧
+             interpSlice (modulesAllAdts depModules mainModule) (modulesAllRefines depModules mainModule) k [] [] [] [] [] mainTy w v v) ∧
           (∀ (mainE : Expr) (rId : Nat) (args : List (Variance × Ty)) (valArgs : List ValIndex) (unfolded : Ty),
-            leaf.main = some (mainE, .refine rId args valArgs unfolded) →
-            interpSlice (dagAllAdts mods leaf) (dagAllRefines mods leaf) k [] [] [] [] [] unfolded w v v ∧
-            RefineSide1Holds (dagAllAdts mods leaf) (dagAllRefines mods leaf) rId valArgs [] [] (wBase w).defs1 v)) := by
-  have heq := evalDynDAG_verifiedElision_equiv hchk (VerifiedElisionDAG.refl hchk)
+            mainModule.main = some (mainE, .refine rId args valArgs unfolded) →
+            interpSlice (modulesAllAdts depModules mainModule) (modulesAllRefines depModules mainModule) k [] [] [] [] [] unfolded w v v ∧
+            RefineSide1Holds (modulesAllAdts depModules mainModule) (modulesAllRefines depModules mainModule) rId valArgs [] [] (wBase w).defs1 v)) := by
+  have heq := evalDynModules_verifiedElision_equiv modulesTypeCheck (VerifiedElisionModules.refl modulesTypeCheck)
   refine ⟨heq.2.1, ?_⟩
   intro fuel σ v hev
   obtain ⟨σ2, v2, hev2, hv, _, _, hkAll⟩ := heq.2.2.2.2.1 fuel σ v hev
@@ -2958,7 +2964,7 @@ theorem evalDynDAG_type_sound
   refine ⟨hv, fun k => ?_⟩
   obtain ⟨w, hsat, _, hmain⟩ := hkAll k
   refine ⟨w, hsat, ?_, ?_⟩
-  · cases hm : leaf.main with
+  · cases hm : mainModule.main with
     | none => rw [hm] at hmain; exact hmain.1
     | some pair => rw [hm] at hmain; exact hmain
   · intro mainE rId args valArgs unfolded hm
@@ -2966,7 +2972,7 @@ theorem evalDynDAG_type_sound
     dsimp only [interpSlice, interpFam] at hmain
     rwa [rawInterp_refine] at hmain
 
-def progToModule (p : Program) : ModuleUnit := {
+def progToModule (p : Program) : Module := {
   name := ""
   baseAdts := 0
   baseRefines := 0
@@ -2984,10 +2990,10 @@ structure VerifiedElisionProgram (p1 p2 : Program) : Prop where
   defs_upg   : VerifiedElisionDefs p1.adts p1.refines p1.defs (eraseDefs p1.defs) p1.defs p2.defs
   main_upg   : VerifiedElision p1.adts p1.refines p1.defs (eraseDefs p1.defs) 0 [] [] [] [] p1.main p2.main
 
-private theorem checkProgramWith_iff_checkDAGWith (allowSkipped : Bool) (p : Program) :
+private theorem checkProgramWith_iff_checkModulesWith (allowSkipped : Bool) (p : Program) :
     checkProgramWith allowSkipped p = .ok () ↔
-      checkDAGWith allowSkipped [] (progToModule p) = .ok () := by
-  unfold checkProgramWith checkDAGWith checkModuleListWith checkModuleInEnvWith progToModule
+      checkModulesWith allowSkipped [] (progToModule p) = .ok () := by
+  unfold checkProgramWith checkModulesWith checkModuleListWith checkModuleInEnvWith progToModule
   dsimp only [List.nil_append, List.length_nil]
   have hoff : ((0 : Nat) == 0 && (0 : Nat) == 0 && (0 : Nat) == 0) = true := rfl
   simp only [hoff, ↓reduceIte]
@@ -3056,15 +3062,15 @@ private theorem checkProgramWith_iff_checkDAGWith (allowSkipped : Bool) (p : Pro
       · cases hpost
     · cases hm0
 
-private theorem VerifiedElisionProgram.toDAG {p1 p2 : Program}
+private theorem VerifiedElisionProgram.toModules {p1 p2 : Program}
     (h : VerifiedElisionProgram p1 p2) :
-    VerifiedElisionDAG [] (progToModule p1) [] (progToModule p2) := by
-  have hAdts : dagAllAdts [] (progToModule p1) = p1.adts := by
-    simp [dagAllAdts, progToModule]
-  have hRefs : dagAllRefines [] (progToModule p1) = p1.refines := by
-    simp [dagAllRefines, progToModule]
-  have hCan : dagCanonDefs [] (progToModule p1) = eraseDefs p1.defs := by
-    simp [dagCanonDefs, collectDagEnv, appendModuleEnv, progToModule]
+    VerifiedElisionModules [] (progToModule p1) [] (progToModule p2) := by
+  have hAdts : modulesAllAdts [] (progToModule p1) = p1.adts := by
+    simp [modulesAllAdts, progToModule]
+  have hRefs : modulesAllRefines [] (progToModule p1) = p1.refines := by
+    simp [modulesAllRefines, progToModule]
+  have hCan : modulesCanonDefs [] (progToModule p1) = eraseDefs p1.defs := by
+    simp [modulesCanonDefs, collectModulesEnv, appendModuleEnv, progToModule]
   refine ⟨⟨[], p1.defs, .nil, ?_⟩⟩
   refine ⟨rfl, rfl, rfl, h.adts_eq, h.refines_eq, ?_, ?_⟩
   · rw [hAdts, hRefs, hCan]
@@ -3112,14 +3118,14 @@ theorem evalDynProgram_verifiedElision_equiv
     (hupg : VerifiedElisionProgram p1 p2) :
     checkElidedProgram p2 = .ok () ∧
     ProgramEvalEquiv p1 p2 := by
-  have hdChk : checkDAG [] (progToModule p1) = .ok () :=
-    (checkProgramWith_iff_checkDAGWith false p1).mp hchk
-  have hdEq := evalDynDAG_verifiedElision_equiv hdChk hupg.toDAG
-  have hEv1 : ∀ f, evalDynDAG f [] (progToModule p1) = evalDynProgram f p1 := fun _ => rfl
-  have hEv2 : ∀ f, evalDynDAG f [] (progToModule p2) = evalDynProgram f p2 := fun _ => rfl
-  have hAdts : dagAllAdts [] (progToModule p1) = p1.adts := by simp [dagAllAdts, progToModule]
-  have hRefs : dagAllRefines [] (progToModule p1) = p1.refines := by simp [dagAllRefines, progToModule]
-  refine ⟨(checkProgramWith_iff_checkDAGWith true p2).mpr hdEq.1,
+  have hdChk : checkModules [] (progToModule p1) = .ok () :=
+    (checkProgramWith_iff_checkModulesWith false p1).mp hchk
+  have hdEq := evalDynModules_verifiedElision_equiv hdChk hupg.toModules
+  have hEv1 : ∀ f, evalDynModules f [] (progToModule p1) = evalDynProgram f p1 := fun _ => rfl
+  have hEv2 : ∀ f, evalDynModules f [] (progToModule p2) = evalDynProgram f p2 := fun _ => rfl
+  have hAdts : modulesAllAdts [] (progToModule p1) = p1.adts := by simp [modulesAllAdts, progToModule]
+  have hRefs : modulesAllRefines [] (progToModule p1) = p1.refines := by simp [modulesAllRefines, progToModule]
+  refine ⟨(checkProgramWith_iff_checkModulesWith true p2).mpr hdEq.1,
     by simpa only [hEv1] using hdEq.2.1,
     by simpa only [hEv2] using hdEq.2.2.1,
     by simpa only [hEv1, hEv2] using hdEq.2.2.2.1,
@@ -3152,11 +3158,11 @@ theorem evalDynProgram_type_sound
             p.mainTy = .refine rId args valArgs unfolded →
             interpSlice p.adts p.refines k [] [] [] [] [] unfolded w v v ∧
             RefineSide1Holds p.adts p.refines rId valArgs [] [] (wBase w).defs1 v)) := by
-  have hdChk : checkDAG [] (progToModule p) = .ok () :=
-    (checkProgramWith_iff_checkDAGWith false p).mp hchk
-  have hs := evalDynDAG_type_sound hdChk
-  have hAdts : dagAllAdts [] (progToModule p) = p.adts := by simp [dagAllAdts, progToModule]
-  have hRefs : dagAllRefines [] (progToModule p) = p.refines := by simp [dagAllRefines, progToModule]
+  have hdChk : checkModules [] (progToModule p) = .ok () :=
+    (checkProgramWith_iff_checkModulesWith false p).mp hchk
+  have hs := evalDynModules_type_sound hdChk
+  have hAdts : modulesAllAdts [] (progToModule p) = p.adts := by simp [modulesAllAdts, progToModule]
+  have hRefs : modulesAllRefines [] (progToModule p) = p.refines := by simp [modulesAllRefines, progToModule]
   refine ⟨hs.1, ?_⟩
   intro fuel σ v hev
   obtain ⟨hv, hk⟩ := hs.2 fuel σ v hev

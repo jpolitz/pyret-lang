@@ -840,7 +840,7 @@ theorem wfHooksAt_of_prefixTys {Δ : Adts} {D_sub D_full : Defs} {tail : List Ty
     simp only [hdf, Option.map_some, Option.some.injEq] at hfullTy
     exact hfullTy.symm.trans (hfull adtId adt hk df hadt hhook hdf)
 
-theorem checkModuleInEnvWith_sound {allowSkipped : Bool} {Δ : Adts} {R : Refines} {D_sig : Defs} {m : ModuleUnit}
+theorem checkModuleInEnvWith_sound {allowSkipped : Bool} {Δ : Adts} {R : Refines} {D_sig : Defs} {m : Module}
     {Δ_out : Adts} {R_out : Refines} {D_out : Defs}
     (h : checkModuleInEnvWith allowSkipped Δ R D_sig m = .ok (Δ_out, R_out, D_out)) :
     m.baseAdts = Δ.length ∧
@@ -900,7 +900,7 @@ theorem checkModuleInEnvWith_sound {allowSkipped : Bool} {Δ : Adts} {R : Refine
   · cases h
 
 private theorem checkModuleListWith_sound {allowSkipped : Bool} :
-    ∀ {ms : List ModuleUnit} {Δ Δ_out : Adts} {R R_out : Refines} {D_sig D_out : Defs} {accDecls : List TopDecl},
+    ∀ {ms : List Module} {Δ Δ_out : Adts} {R R_out : Refines} {D_sig D_out : Defs} {accDecls : List TopDecl},
       WfAdts Δ →
       WfRefines Δ R →
       WfHooksAt Δ D_sig →
@@ -928,7 +928,7 @@ private theorem checkModuleListWith_sound {allowSkipped : Bool} :
       hwfΔ' hwfR' hwfH' hwfRP' hacc' hrest
 
 private theorem checkModuleListWith_append (allowSkipped : Bool) :
-    ∀ (ms1 ms2 : List ModuleUnit) (Δ : Adts) (R : Refines) (D_sig : Defs),
+    ∀ (ms1 ms2 : List Module) (Δ : Adts) (R : Refines) (D_sig : Defs),
       checkModuleListWith allowSkipped Δ R D_sig (ms1 ++ ms2) =
         (do let (Δ1, R1, D1) ← checkModuleListWith allowSkipped Δ R D_sig ms1
             checkModuleListWith allowSkipped Δ1 R1 D1 ms2)
@@ -939,7 +939,7 @@ private theorem checkModuleListWith_append (allowSkipped : Bool) :
     | error _ => rfl
     | ok triple => exact checkModuleListWith_append allowSkipped ms1 ms2 triple.1 triple.2.1 triple.2.2
 
-def WfDAGWith (allowSkipped : Bool) (mods : List ModuleUnit) (leaf : ModuleUnit) : Prop :=
+def WfModulesWith (allowSkipped : Bool) (mods : List Module) (leaf : Module) : Prop :=
   let allMods := mods ++ [leaf]
   let Δ_all := allMods.foldl (fun acc m => acc ++ m.adts) []
   let R_all := allMods.foldl (fun acc m => acc ++ m.refines) []
@@ -952,13 +952,13 @@ def WfDAGWith (allowSkipped : Bool) (mods : List ModuleUnit) (leaf : ModuleUnit)
     WfTopDeclsWith allowSkipped Δ_all R_all [] allDecls D_all ∧
     WfModuleMainWith allowSkipped Δ_all R_all D_all leaf.main
 
-abbrev WfDAG := WfDAGWith false
-abbrev WfElidedDAG := WfDAGWith true
+abbrev WfModules := WfModulesWith false
+abbrev WfElidedModules := WfModulesWith true
 
-theorem checkDAGWith_sound {allowSkipped : Bool} {mods : List ModuleUnit} {leaf : ModuleUnit}
-    (h : checkDAGWith allowSkipped mods leaf = .ok ()) :
-    WfDAGWith allowSkipped mods leaf := by
-  unfold checkDAGWith at h
+theorem checkModulesWith_sound {allowSkipped : Bool} {mods : List Module} {leaf : Module}
+    (h : checkModulesWith allowSkipped mods leaf = .ok ()) :
+    WfModulesWith allowSkipped mods leaf := by
+  unfold checkModulesWith at h
   obtain ⟨⟨Δ_out, R_out, D_out⟩, hlist, _⟩ := bind_ok_inv h
   have hwfEmpty : WfAdts [] := rfl
   have hwfRefEmpty : WfRefines [] [] := rfl
@@ -976,12 +976,12 @@ theorem checkDAGWith_sound {allowSkipped : Bool} {mods : List ModuleUnit} {leaf 
   subst hΔeq; subst hReq
   exact ⟨D_out, hwfOut, hwfROut, hwfHooksOut, hwfRPOut, htopOut, hmainLeaf⟩
 
-theorem checkDAG_sound {mods : List ModuleUnit} {leaf : ModuleUnit}
-    (h : checkDAG mods leaf = .ok ()) : WfDAG mods leaf :=
-  checkDAGWith_sound h
+theorem checkModules_sound {mods : List Module} {leaf : Module}
+    (h : checkModules mods leaf = .ok ()) : WfModules mods leaf :=
+  checkModulesWith_sound h
 
-theorem checkElidedDAG_sound {mods : List ModuleUnit} {leaf : ModuleUnit}
-    (h : checkElidedDAG mods leaf = .ok ()) : WfElidedDAG mods leaf :=
-  checkDAGWith_sound h
+theorem checkElidedModules_sound {mods : List Module} {leaf : Module}
+    (h : checkElidedModules mods leaf = .ok ()) : WfElidedModules mods leaf :=
+  checkModulesWith_sound h
 
 end StaticPyret

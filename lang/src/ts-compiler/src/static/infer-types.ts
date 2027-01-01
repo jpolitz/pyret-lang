@@ -218,7 +218,6 @@ export interface RecordedAsCast {
   readonly vcHash?: string;
   readonly leanModuleName?: string;
   readonly leanVcSource?: string;
-  readonly isPredicateStoreFree?: boolean;
 }
 
 export interface ExtractedCoreVc {
@@ -231,7 +230,6 @@ export interface ExtractedCoreVc {
   readonly vcHash: string;
   readonly leanModuleName: string;
   readonly leanVcSource: string;
-  readonly isPredicateStoreFree: boolean;
   readonly binders: readonly WireVcBinderEntry[];
   readonly pathFacts: readonly WireVcPathFact[];
   readonly valExpr: Expr;

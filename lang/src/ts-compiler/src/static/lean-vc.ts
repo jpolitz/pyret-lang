@@ -549,7 +549,6 @@ export function finalizeAndApplyLeanVcs(
         vcHash: vcItem.vcHash,
         leanModuleName: vcItem.leanModuleName,
         leanVcSource: vcItem.leanVcSource,
-        isPredicateStoreFree: vcItem.isPredicateStoreFree,
         binders: vcItem.binders,
         pathFacts: vcItem.pathFacts,
         valExpr: vcItem.valExpr,
@@ -573,7 +572,7 @@ export function finalizeAndApplyLeanVcs(
 
       const newlyProved: string[] = [];
       for (const evc of extractedVcs) {
-        if (!evc.isPredicateStoreFree || baseVerifiedSet.has(evc.vcHash)) continue;
+        if (baseVerifiedSet.has(evc.vcHash)) continue;
         const dec = lookupSolverDecision(decisions, evc.vcHash);
         if (dec === 'proved' || (dec !== undefined && typeof dec === 'object' && dec.status === 'proved')) {
           newlyProved.push(evc.vcHash);
@@ -606,7 +605,6 @@ export function finalizeAndApplyLeanVcs(
         vcHash: vcItem.vcHash,
         leanModuleName: vcItem.leanModuleName,
         leanVcSource: vcItem.leanVcSource,
-        isPredicateStoreFree: vcItem.isPredicateStoreFree,
       };
     }
     if (elidedSiteSet.has(vcItem.siteId)) {

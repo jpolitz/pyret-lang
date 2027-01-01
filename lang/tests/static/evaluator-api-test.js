@@ -457,7 +457,6 @@ async function main() {
       assert.equal(typeof c.vcHash, 'string');
       assert.equal(c.vcHash.length, 16);
       assert.equal(c.leanModuleName, `VC_${c.vcHash}`);
-      assert.equal(c.isPredicateStoreFree, true);
       assert.equal(c.leanVcSource.includes('import StaticPyretVerify'), true);
       assert.equal(c.leanVcSource.includes('abbrev Statement : Prop :='), true);
     }
@@ -484,16 +483,15 @@ async function main() {
       'v = 5 as CountedPos',
       'ticks',
     ].join('\n');
+    const extractedImp = SP.extractCoreVcs(impureSrc);
+    assert.equal(extractedImp.vcs.length, 0);
     const rImp0 = await pyret.run(impureSrc);
     assert.equal(rImp0.ok, true, rImp0.errorMessage);
     assert.equal(rImp0.recordedAsCasts.length, 1);
-    assert.equal(rImp0.recordedAsCasts[0].isPredicateStoreFree, false);
-    const rImp1 = await pyret.run(impureSrc, {
-      verifiedVcs: [rImp0.recordedAsCasts[0].vcHash],
-    });
-    assert.equal(rImp1.ok, true, rImp1.errorMessage);
-    assert.equal(rImp1.recordedAsCasts[0].kind, 'explicit');
-    assert.equal(pyret.ffi.toFloat(rImp1.answer), 1);
+    assert.equal(rImp0.recordedAsCasts[0].vcHash, undefined);
+    assert.equal(rImp0.recordedAsCasts[0].leanVcSource, undefined);
+    assert.equal(rImp0.recordedAsCasts[0].kind, 'explicit');
+    assert.equal(pyret.ffi.toFloat(rImp0.answer), 1);
     passed++;
   }
 
@@ -516,7 +514,6 @@ async function main() {
     for (const vc of extracted.vcs) {
       assert.equal(typeof vc.vcHash, 'string');
       assert.equal(vc.vcHash.length, 16);
-      assert.equal(vc.isPredicateStoreFree, true);
       assert.equal(typeof vc.valExpr.tag, 'string');
       assert.equal(typeof vc.condOnBvar0Expr.tag, 'string');
     }

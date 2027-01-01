@@ -66,7 +66,6 @@ function parseAxiomsForIdent(stdout, fullIdent) {
 function checkVcProofsWithLeanKernel(vcs, proofsByHash, opts = {}) {
   const entries = [];
   for (const vc of vcs) {
-    if (!vc.isPredicateStoreFree) continue;
     const proofSource = proofsByHash[vc.vcHash];
     if (typeof proofSource !== 'string') continue;
     if (!opts.skipTokenScan && BANNED_PROOF_TOKENS_RE.test(proofSource)) {

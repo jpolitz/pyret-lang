@@ -69,7 +69,6 @@ structure GeneratedVcItem where
   vcHash               : String
   leanModuleName       : String
   leanVcSource         : String
-  isPredicateStoreFree : Bool
   isValStoreFree       : Bool
   tyVarCount           : Nat
   baseTy               : Ty
@@ -83,7 +82,7 @@ structure GeneratedVcItem where
 
 structure VcGenOutput where
   vcs             : List GeneratedVcItem
-  elidedUnit      : ModuleUnit
+  elidedModule      : Module
   elidedSiteIds   : List Nat
   elidedCastPaths : List AstPath
   deriving Repr, BEq
@@ -855,7 +854,7 @@ def transformExprAtPaths
 def transformModuleAtPaths
     (onMatch : Expr → (Nat → Expr → Expr) → Expr)
     (paths : List AstPath)
-    (m : ModuleUnit) : ModuleUnit :=
+    (m : Module) : Module :=
   if paths.isEmpty then m
   else
     let decls' := (enumList m.decls).map (fun (dIdx, decl) =>
@@ -880,7 +879,7 @@ def transformModuleAtPaths
         else some (transformExprAtPaths onMatch mPaths me, mt)
     { m with decls := decls', main := main' }
 
-def elideApprovedCastsInModule (approvedPaths : List AstPath) (m : ModuleUnit) : ModuleUnit :=
+def elideApprovedCastsInModule (approvedPaths : List AstPath) (m : Module) : Module :=
   transformModuleAtPaths
     (fun e goChild =>
       match e with
@@ -2526,7 +2525,6 @@ def optimizeVc
     (canonicalDefs : Array DefEntry)
     (defPure : Nat → Bool)
     (raw : RawVc) : GeneratedVcItem := Id.run do
-  let isPredPure := raw.isPredicateStoreFree
   let isValPure := raw.isValStoreFree
   let envWithPureRhs := filterEnvPureRhs Δ defPure raw.rawEnv
   let pureFacts0 := filterPurePathFacts Δ raw.rawEnv defPure raw.rawPathFacts
@@ -2642,7 +2640,6 @@ def optimizeVc
     vcHash
     leanModuleName
     leanVcSource
-    isPredicateStoreFree := isPredPure
     isValStoreFree := isValPure
     tyVarCount := raw.tyVarCount
     baseTy := raw.baseTy
@@ -3116,7 +3113,7 @@ def exprAtAstPath : AstPath → Expr → Option Expr
       | some ce => exprAtAstPath rest ce
       | none => none
 
-def moduleExprAtAstPath (p : AstPath) (u : ModuleUnit) : Option Expr :=
+def moduleExprAtAstPath (p : AstPath) (u : Module) : Option Expr :=
   match p with
   | 0 :: dIdx :: fIdx :: rest =>
     match u.decls[dIdx]? with
@@ -3135,7 +3132,7 @@ def moduleExprAtAstPath (p : AstPath) (u : ModuleUnit) : Option Expr :=
     | none => none
   | _ => none
 
-def appendModuleEnv (u : ModuleUnit) (adts : List AdtDecl) (refines : List RefineDecl) (defs : List DefEntry) :
+def appendModuleEnv (u : Module) (adts : List AdtDecl) (refines : List RefineDecl) (defs : List DefEntry) :
     List AdtDecl × List RefineDecl × List DefEntry :=
   let adts' := adts ++ u.adts
   let refines' := refines ++ u.refines
@@ -3145,10 +3142,10 @@ def appendModuleEnv (u : ModuleUnit) (adts : List AdtDecl) (refines : List Refin
     | .valDecl ty init => acc ++ [{ ty, body := init }]) defs
   (adts', refines', defs')
 
-def collectDagEnv (depUnits : List ModuleUnit) (leafUnit : ModuleUnit) :
+def collectModulesEnv (depModules : List Module) (mainModule : Module) :
     List AdtDecl × List RefineDecl × List DefEntry :=
-  let depAcc := depUnits.foldl (fun (a, r, d) u => appendModuleEnv u a r d) ([], [], [])
-  appendModuleEnv leafUnit depAcc.1 depAcc.2.1 depAcc.2.2
+  let depAcc := depModules.foldl (fun (a, r, d) u => appendModuleEnv u a r d) ([], [], [])
+  appendModuleEnv mainModule depAcc.1 depAcc.2.1 depAcc.2.2
 
 def collectRawVcsInTopDecl
     (Δ : Adts)
@@ -3165,45 +3162,45 @@ def collectRawVcsInTopDecl
   | .valDecl _ init =>
     collectRawVcsInExpr Δ R D defPure init st [1, dIdx]
 
-def collectRawVcsInModule (depUnits : List ModuleUnit) (leafUnit : ModuleUnit) : List RawVc :=
-  let (allAdts, allRefines, allDefs) := collectDagEnv depUnits leafUnit
+def collectRawVcsInModule (depModules : List Module) (mainModule : Module) : List RawVc :=
+  let (allAdts, allRefines, allDefs) := collectModulesEnv depModules mainModule
   let defPure := storeFreeDefPred allDefs
-  let stDecls := (enumList leafUnit.decls).foldl
+  let stDecls := (enumList mainModule.decls).foldl
     (fun st (dIdx, decl) => collectRawVcsInTopDecl allAdts allRefines allDefs defPure st dIdx decl)
     (0, [])
   let stAll :=
-    match leafUnit.main with
+    match mainModule.main with
     | some (mainExpr, _) => collectRawVcsInExpr allAdts allRefines allDefs defPure mainExpr stDecls [2]
     | none => stDecls
   stAll.2.reverse
 
 def runVcGenAndElide
-    (depUnits : List ModuleUnit)
-    (leafUnit : ModuleUnit)
+    (depModules : List Module)
+    (mainModule : Module)
     (verifiedHashes : List String) : VcGenOutput :=
-  let rawVcs := collectRawVcsInModule depUnits leafUnit
+  let rawVcs := (collectRawVcsInModule depModules mainModule).filter (·.isPredicateStoreFree)
   if rawVcs.isEmpty then
     { vcs := []
-      elidedUnit := leafUnit
+      elidedModule := mainModule
       elidedSiteIds := []
       elidedCastPaths := [] }
   else
-    let (allAdtsList, _, allDefsList) := collectDagEnv depUnits leafUnit
+    let (allAdtsList, _, allDefsList) := collectModulesEnv depModules mainModule
     let allAdtsArr := allAdtsList.toArray
     let allDefsArr := allDefsList.toArray
     let defPure := storeFreeDefPred allDefsList
     let vcs := rawVcs.map (optimizeVc allAdtsList allAdtsArr allDefsArr defPure)
-    let approved := vcs.filter (fun vc => vc.isPredicateStoreFree && verifiedHashes.contains vc.vcHash)
+    let approved := vcs.filter (fun vc => verifiedHashes.contains vc.vcHash)
     let elidedSiteIds := approved.map (·.siteId)
     let approvedPaths := approved.map (·.castPath)
     if approvedPaths.isEmpty then
       { vcs
-        elidedUnit := leafUnit
+        elidedModule := mainModule
         elidedSiteIds := []
         elidedCastPaths := [] }
     else
       { vcs
-        elidedUnit := elideApprovedCastsInModule approvedPaths leafUnit
+        elidedModule := elideApprovedCastsInModule approvedPaths mainModule
         elidedSiteIds
         elidedCastPaths := approvedPaths }
 
@@ -3470,8 +3467,7 @@ private def encodeWireVcItem (v : GeneratedVcItem) : String :=
     encodeWireAstPath v.castPath ++ " " ++
     escapeWireString v.vcHash ++ " " ++
     escapeWireString v.leanModuleName ++ " " ++
-    escapeWireString v.leanVcSource ++ " " ++
-    (if v.isPredicateStoreFree then "true" else "false") ++ " (" ++
+    escapeWireString v.leanVcSource ++ " (" ++
     String.intercalate " " (v.binders.map encodeWireBinderEntry) ++ ") (" ++
     String.intercalate " " (v.pathFacts.map encodeWirePathFact) ++ ") " ++
     encodeWireExpr v.valExpr ++ " " ++

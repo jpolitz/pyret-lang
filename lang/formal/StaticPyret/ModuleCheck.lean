@@ -30,7 +30,7 @@ def checkTopDeclsWith (allowSkipped : Bool) (Δ : Adts) (R : Refines) (D_sig : D
 abbrev checkTopDecls := checkTopDeclsWith false
 abbrev checkElidedTopDecls := checkTopDeclsWith true
 
-def checkModuleInEnvWith (allowSkipped : Bool) (Δ : Adts) (R : Refines) (D_sig : Defs) (m : ModuleUnit) :
+def checkModuleInEnvWith (allowSkipped : Bool) (Δ : Adts) (R : Refines) (D_sig : Defs) (m : Module) :
     Except String (Adts × Refines × Defs) :=
   if m.baseAdts == Δ.length && m.baseRefines == R.length && m.baseDefs == D_sig.length then
     let Δ' := Δ ++ m.adts
@@ -73,7 +73,7 @@ def checkModuleSigInEnv (Δ : Adts) (R : Refines) (D_sig : Defs) (baseAdts baseR
   else .error "module signature base offset mismatch"
 
 def checkModuleListWith (allowSkipped : Bool) (Δ : Adts) (R : Refines) (D_sig : Defs) :
-    List ModuleUnit → Except String (Adts × Refines × Defs)
+    List Module → Except String (Adts × Refines × Defs)
   | [] => .ok (Δ, R, D_sig)
   | m :: ms => do
     let (Δ', R', D') ← checkModuleInEnvWith allowSkipped Δ R D_sig m
@@ -82,11 +82,11 @@ def checkModuleListWith (allowSkipped : Bool) (Δ : Adts) (R : Refines) (D_sig :
 abbrev checkModuleList := checkModuleListWith false
 abbrev checkElidedModuleList := checkModuleListWith true
 
-def checkDAGWith (allowSkipped : Bool) (mods : List ModuleUnit) (leaf : ModuleUnit) : Except String Unit := do
+def checkModulesWith (allowSkipped : Bool) (mods : List Module) (leaf : Module) : Except String Unit := do
   let _ ← checkModuleListWith allowSkipped [] [] [] (mods ++ [leaf])
   .ok ()
 
-abbrev checkDAG := checkDAGWith false
-abbrev checkElidedDAG := checkDAGWith true
+abbrev checkModules := checkModulesWith false
+abbrev checkElidedModules := checkModulesWith true
 
 end StaticPyret

@@ -776,7 +776,6 @@ export interface WireGeneratedVcItem {
   readonly vcHash: string;
   readonly leanModuleName: string;
   readonly leanVcSource: string;
-  readonly isPredicateStoreFree: boolean;
   readonly binders: readonly WireVcBinderEntry[];
   readonly pathFacts: readonly WireVcPathFact[];
   readonly valExpr: Expr;
@@ -1678,7 +1677,7 @@ function decodeAstPathFromSExp(s: WireSExp): AstPath {
 
 function decodeVcItemFromSExp(s: WireSExp): WireGeneratedVcItem {
   const items = expectList(s);
-  if (items.length !== 11 || expectAtom(items[0]) !== 'vc-item') {
+  if (items.length !== 10 || expectAtom(items[0]) !== 'vc-item') {
     throw new Error('Malformed vc-item');
   }
   return {
@@ -1687,11 +1686,10 @@ function decodeVcItemFromSExp(s: WireSExp): WireGeneratedVcItem {
     vcHash: expectStr(items[3]),
     leanModuleName: expectStr(items[4]),
     leanVcSource: expectStr(items[5]),
-    isPredicateStoreFree: expectBool(items[6]),
-    binders: expectList(items[7]).map(decodeVcBinderFromSExp),
-    pathFacts: expectList(items[8]).map(decodeVcPathFactFromSExp),
-    valExpr: decodeExprFromSExp(items[9]),
-    condOnBvar0Expr: decodeExprFromSExp(items[10]),
+    binders: expectList(items[6]).map(decodeVcBinderFromSExp),
+    pathFacts: expectList(items[7]).map(decodeVcPathFactFromSExp),
+    valExpr: decodeExprFromSExp(items[8]),
+    condOnBvar0Expr: decodeExprFromSExp(items[9]),
   };
 }
 
