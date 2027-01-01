@@ -31,6 +31,7 @@ import {
   bodyReturnLoc,
   collectFreeTargetRefsInBind,
   collectFreeTargetRefsInDataMethods,
+  bindNamesInPat,
   collectFreeTargetRefsInExpr,
   collectMethodNamesInDatas,
   inferTypeParamKinds,
@@ -97,6 +98,110 @@ import {
 } from './infer-unify';
 import { Lit, tyNothing } from './ir';
 import { isSRefine, isSSection } from './parse';
+
+function funBodyRefsToFuns(f: A.SFun, funNames: ReadonlySet<string>): Set<string> {
+  const shadowed = new Set<string>();
+  for (const a of f.args) bindNamesInPat(a, shadowed);
+  const out = new Set<string>();
+  collectFreeTargetRefsInExpr(f.body, funNames, shadowed, out);
+  return out;
+}
+
+function funClosureFrom(
+  seeds: Iterable<string>,
+  funsByName: ReadonlyMap<string, A.SFun>,
+  funNames: ReadonlySet<string>,
+  memo: Map<string, Set<string>>
+): Set<string> {
+  const seen = new Set<string>();
+  const work = [...seeds];
+  while (work.length > 0) {
+    const nm = work.pop()!;
+    if (seen.has(nm)) continue;
+    const f = funsByName.get(nm);
+    if (f === undefined) continue;
+    seen.add(nm);
+    let refs = memo.get(nm);
+    if (refs === undefined) {
+      refs = funBodyRefsToFuns(f, funNames);
+      memo.set(nm, refs);
+    }
+    for (const r of refs) if (!seen.has(r)) work.push(r);
+  }
+  return seen;
+}
+
+function hoistFunsAcrossRecsAndChecks(stmts: readonly A.Expr[]): readonly A.Expr[] {
+  const isRunMember = (s: A.Expr): boolean => A.isSFun(s) || A.isSRec(s) || A.isSCheck(s) || A.isSContract(s);
+  if (!stmts.some((s) => A.isSRec(s) || A.isSCheck(s))) return stmts;
+  const out: A.Expr[] = [];
+  let i = 0;
+  while (i < stmts.length) {
+    if (!isRunMember(stmts[i])) {
+      out.push(stmts[i]);
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < stmts.length && isRunMember(stmts[j])) j++;
+    out.push(...reorderFunRun(stmts.slice(i, j)));
+    i = j;
+  }
+  return out;
+}
+
+function reorderFunRun(run: readonly A.Expr[]): readonly A.Expr[] {
+  const units: { readonly stmts: A.Expr[]; readonly fun?: A.SFun; readonly rec?: A.SRec }[] = [];
+  let pendingContracts: A.Expr[] = [];
+  for (const s of run) {
+    if (A.isSContract(s)) {
+      pendingContracts.push(s);
+      continue;
+    }
+    units.push({
+      stmts: [...pendingContracts, s],
+      fun: A.isSFun(s) ? s : undefined,
+      rec: A.isSRec(s) ? s : undefined,
+    });
+    pendingContracts = [];
+  }
+  const trailing = pendingContracts;
+  const funUnits = units.filter((u) => u.fun !== undefined);
+  if (funUnits.length < 2 || funUnits.length === units.length) return run;
+  const funsByName = new Map<string, A.SFun>();
+  for (const u of funUnits) funsByName.set(u.fun!.name, u.fun!);
+  if (funsByName.size !== funUnits.length) return run;
+  const funNames = new Set(funsByName.keys());
+  const memo = new Map<string, Set<string>>();
+  const unitIdxOfFun = new Map<string, number>();
+  units.forEach((u, idx) => {
+    if (u.fun !== undefined) unitIdxOfFun.set(u.fun.name, idx);
+  });
+  const stayInPlace = new Set<string>();
+  units.forEach((u, idx) => {
+    if (u.rec === undefined) return;
+    const seeds = new Set<string>();
+    collectFreeTargetRefsInExpr(u.rec.value, funNames, new Set<string>(), seeds);
+    for (const nm of funClosureFrom(seeds, funsByName, funNames, memo)) {
+      if (unitIdxOfFun.get(nm)! > idx) stayInPlace.add(nm);
+    }
+  });
+  const firstFunIdx = units.findIndex((u) => u.fun !== undefined);
+  const hoisted = funUnits.filter((u) => !stayInPlace.has(u.fun!.name));
+  const hoistedSet = new Set(hoisted);
+  const reordered: A.Expr[] = [];
+  units.forEach((u, idx) => {
+    if (idx === firstFunIdx) {
+      for (const h of hoisted) reordered.push(...h.stmts);
+      if (!hoistedSet.has(u)) reordered.push(...u.stmts);
+      return;
+    }
+    if (hoistedSet.has(u)) return;
+    reordered.push(...u.stmts);
+  });
+  reordered.push(...trailing);
+  return reordered;
+}
 
 export function inferBlock(st: InferContext, 
   blockLoc: Loc,
@@ -202,28 +307,24 @@ export function inferBlock(st: InferContext,
     if (hoisted.length > 0 && rest.length > 0) {
       stmts = [...hoisted, ...rest];
     }
-    if ([...boundCounts.values()].every((c) => c <= 1)) {
-      let seenCheck = false;
-      let hasCheckBeforeNonCheck = false;
+  }
+  if (stmts.length > 1) {
+    let seenCheck = false;
+    let hasCheckBeforeNonCheck = false;
+    for (const s of stmts) {
+      if (A.isSCheck(s)) seenCheck = true;
+      else if (seenCheck) {
+        hasCheckBeforeNonCheck = true;
+        break;
+      }
+    }
+    if (hasCheckBeforeNonCheck) {
+      const nonChk: A.Expr[] = [];
       for (const s of stmts) {
-        if (A.isSCheck(s)) seenCheck = true;
-        else if (seenCheck) {
-          hasCheckBeforeNonCheck = true;
-          break;
-        }
+        if (A.isSCheck(s)) deferredTopChecks.push(s);
+        else nonChk.push(s);
       }
-      if (hasCheckBeforeNonCheck) {
-        const nonChk: A.Expr[] = [];
-        for (const s of stmts) {
-          if (A.isSCheck(s)) deferredTopChecks.push(s);
-          else nonChk.push(s);
-        }
-        if (nonChk.length > 0) {
-          stmts = nonChk;
-        } else {
-          deferredTopChecks.length = 0;
-        }
-      }
+      stmts = nonChk;
     }
   }
   const isLetrecGroupMember = (s: A.Expr): boolean =>
@@ -281,6 +382,8 @@ export function inferBlock(st: InferContext,
     stmts = reordered;
   }
 
+  stmts = hoistFunsAcrossRecsAndChecks(stmts);
+
   interface PendingTopDataMethodGroup {
     readonly run: (
       extraValues?: ReadonlyMap<string, GlobalValRef>,
@@ -335,6 +438,12 @@ export function inferBlock(st: InferContext,
         }
         const neededFuns = new Set<string>();
         const allFunTargets = new Set<string>(funNamesInSeg.keys());
+        const segFunsByName = new Map<string, A.SFun>();
+        for (let k = si; k < sj; k++) {
+          const cur = stmts[k];
+          if (A.isSFun(cur) && !segFunsByName.has(cur.name)) segFunsByName.set(cur.name, cur);
+        }
+        const segFunRefMemo = new Map<string, Set<string>>();
         const seenNames = new Set<string>();
         for (let k = si; k < sj; k++) {
           const cur = stmts[k];
@@ -355,8 +464,9 @@ export function inferBlock(st: InferContext,
               segPlans.push(plan);
             }
             if (allFunTargets.size > 0) {
-              const recFree = new Set<string>();
-              collectFreeTargetRefsInExpr(cur.value, allFunTargets, new Set<string>(), recFree);
+              const recDirect = new Set<string>();
+              collectFreeTargetRefsInExpr(cur.value, allFunTargets, new Set<string>(), recDirect);
+              const recFree = funClosureFrom(recDirect, segFunsByName, allFunTargets, segFunRefMemo);
               for (const fnm of recFree) {
                 const fInfo = funNamesInSeg.get(fnm);
                 if (fInfo && fInfo.idx > k) {

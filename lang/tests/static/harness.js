@@ -47,6 +47,10 @@ async function checkAccepts(name, src, opts, wasm) {
     assert.equal(lean.status, 'dyn-err', `[${name}] expected a dyn-err outcome: ${fmt(lean)}`);
     assert.equal(lean.err, o.dynErr, `[${name}] expected dyn-err ${o.dynErr}: ${fmt(lean)}`);
   }
+  if (o.valueKind) {
+    assert.equal(lean.status, 'val', `[${name}] expected a value outcome: ${fmt(lean)}`);
+    assert.equal(lean.value.kind, o.valueKind, `[${name}] expected a ${o.valueKind} value: ${fmt(lean)}`);
+  }
   if (o.value) {
     assert.equal(lean.status, 'val', `[${name}] expected a value outcome: ${fmt(lean)}`);
     if (jsDefault.checkResults) {

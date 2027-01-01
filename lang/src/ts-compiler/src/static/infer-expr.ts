@@ -1839,6 +1839,12 @@ function inferExprCore(
       );
     }
   }
+  if (A.isSPrimVal(expr) && expr.name === 'nothing') {
+    return {
+      iexpr: { tag: 'ilit', lit: { tag: 'nothing' }, ty: tyNothing, loc: expr.l },
+      ty: ityNothing,
+    };
+  }
   if (A.isSNum(expr)) {
     const n = expr.n;
     let nv: NumVal;

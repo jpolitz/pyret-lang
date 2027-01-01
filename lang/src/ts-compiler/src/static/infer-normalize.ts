@@ -2,7 +2,7 @@ import * as A from '../ast';
 import { Loc } from '../srcloc';
 import { StaticMapVisitor } from './ast-visitors';
 import { checkNoMixedBinops, unwrapParens } from './infer-prepass';
-import { SAs } from './parse';
+import { SAs, isSRefine, isSSection } from './parse';
 
 const curriedApps = new WeakSet<A.SApp>();
 const loweredForApps = new WeakSet<A.SApp>();
@@ -197,6 +197,37 @@ class SurfaceNormalizer extends StaticMapVisitor {
   }
 }
 
+function okLastStatic(s: A.Expr): boolean {
+  return !(
+    A.isSLet(s) ||
+    A.isSVar(s) ||
+    A.isSRec(s) ||
+    A.isSFun(s) ||
+    A.isSData(s) ||
+    A.isSContract(s) ||
+    A.isSCheck(s) ||
+    A.isSType(s) ||
+    A.isSNewtype(s) ||
+    isSRefine(s as unknown)
+  );
+}
+
+function appendNothingIfNecessary(program: A.Program): A.Program {
+  const body = program.block;
+  if (!A.isSBlock(body)) return program;
+  const real = body.stmts.filter((s) => !isSSection(s as unknown));
+  if (real.length > 0 && okLastStatic(real[real.length - 1])) return program;
+  return new A.SProgram(
+    program.l,
+    program._use,
+    program._provide,
+    program.providedTypes,
+    program.provides,
+    program.imports,
+    new A.SBlock(body.l, [...body.stmts, new A.SPrimVal(body.l, 'nothing')])
+  );
+}
+
 export function normalizeStaticSurface(program: A.Program): A.Program {
-  return program.visit(new SurfaceNormalizer());
+  return appendNothingIfNecessary(program.visit(new SurfaceNormalizer()));
 }
