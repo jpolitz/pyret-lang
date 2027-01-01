@@ -1,4 +1,5 @@
 import { Loc, dummyLoc, isBuiltin } from '../srcloc';
+import { surfaceScopeNamesInText } from './scope-names';
 
 export type StaticCompileErrorCode =
   | 'parse-error'
@@ -45,7 +46,8 @@ export class StaticCompileError extends Error {
   public readonly code: StaticErrorCode;
   public readonly rawMessage: string;
 
-  constructor(code: StaticCompileErrorCode, message: string, loc: Loc = dummyLoc) {
+  constructor(code: StaticCompileErrorCode, rawText: string, loc: Loc = dummyLoc) {
+    const message = surfaceScopeNamesInText(rawText);
     const prefix = isBuiltin(loc) ? '' : `${loc.format(true)}: `;
     super(`${prefix}${message}`);
     this.name = 'StaticCompileError';

@@ -45,7 +45,7 @@ import {
 import { getStaticTroveSource } from './stdlib';
 
 export class InferContext {
-  readonly program: A.Program;
+  program: A.Program;
   readonly opts: InferOptions | undefined;
   readonly session: StaticModuleSession;
   contextName: string | undefined;

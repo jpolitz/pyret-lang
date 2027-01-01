@@ -43,6 +43,10 @@ async function checkAccepts(name, src, opts, wasm) {
   same('JS gas=5', jsGas5.outcome);
   assert.equal(jsDefault.stdout, jsGas1.stdout, `[${name}] stdout differs under gas=1`);
 
+  if (o.dynErr) {
+    assert.equal(lean.status, 'dyn-err', `[${name}] expected a dyn-err outcome: ${fmt(lean)}`);
+    assert.equal(lean.err, o.dynErr, `[${name}] expected dyn-err ${o.dynErr}: ${fmt(lean)}`);
+  }
   if (o.value) {
     assert.equal(lean.status, 'val', `[${name}] expected a value outcome: ${fmt(lean)}`);
     if (jsDefault.checkResults) {

@@ -12,7 +12,8 @@ import {
   scanAndWarmAstPredeps,
   seedContextOrigins,
 } from './infer-modules';
-import { checkUserLexicalShadowing } from './infer-prepass';
+import { rekeyScopedTopValues, resolveStaticScope } from './infer-scope';
+import { isInternalScopeName, surfaceScopeName, surfaceScopeNamesInText } from './scope-names';
 import { astCacheKey } from './module-loader';
 import {
   EMPTY_ZONK_STACKS,
@@ -283,10 +284,9 @@ function inferProgramWithSessionAttempt(
   for (const imp of st.program.imports) {
     processImportStmt(st, imp, rootScope, undefined, rootValOrigins, rootModOrigins, enforceMainShadow);
   }
-  let postTopValOrigins = rootValOrigins;
-  if (enforceMainShadow) {
-    postTopValOrigins = checkUserLexicalShadowing(st.program, rootValOrigins);
-  }
+  const mainScopeRes = resolveStaticScope(st.program, rootValOrigins, enforceMainShadow);
+  st.program = mainScopeRes.program;
+  const postTopValOrigins = enforceMainShadow ? mainScopeRes.postTopValOrigins : rootValOrigins;
   const mainUvStart = st.allUVars.length;
   const mainKuvStart = st.allKUVars.length;
   const mainRuvStart = st.allRUVars.length;
@@ -311,6 +311,7 @@ function inferProgramWithSessionAttempt(
   const postMainExportDotStart = st.deferredDotNodes.length;
   const postMainExportExtStart = st.deferredExtendNodes.length;
   const postMainExportBlankStart = st.pendingBlankAdtFinalizers.length;
+  rekeyScopedTopValues(mainLocalDefs.values, mainScopeRes.topInternalBySurface);
   computeUserModuleExports(st, st.program, rootScope, mainLocalDefs);
   resolveModuleDeferredDotsAndBlankAdts(st, postMainExportDotStart, postMainExportBlankStart, postMainExportExtStart);
   closeModuleInternalUVars(st, mainUvStart, mainKuvStart, mainRuvStart, mainITy);
@@ -393,7 +394,7 @@ function inferProgramWithSessionAttempt(
   let replDefinedTypes: { readonly name: string; readonly defText: string }[] | undefined = undefined;
   if (st.opts?.replTurn) {
     const turnUri = st.opts.uri ?? st.opts.replTurn.turnKey;
-    const nextValues = new Map(rootScope.values);
+    const nextValues = new Map([...rootScope.values].filter(([k]) => !isInternalScopeName(k)));
     const nextTypes = new Map(rootScope.types);
     const nextAdts = new Map(rootAdts);
     const nextModules = new Map(rootScope.modules);
@@ -463,7 +464,7 @@ function inferProgramWithSessionAttempt(
 
     const topFunNames = new Set<string>();
     for (const topStmt of topBlock) {
-      if (A.isSFun(topStmt)) topFunNames.add(topStmt.name);
+      if (A.isSFun(topStmt)) topFunNames.add(surfaceScopeName(topStmt.name));
     }
     const adtHelperDefs = new Set<number>();
     for (const am of replCacheEntry.adtMetas) {
@@ -511,14 +512,14 @@ function inferProgramWithSessionAttempt(
       const refFmtText = hasRefInScheme ? formatPolySchemeForUser(st, vScheme) : undefined;
       const fmt = {
         typeText:
-          refFmtText ??
+          refFmtText !== undefined ? surfaceScopeNamesInText(refFmtText) :
           formatSurfaceTy(rawTy, allAdtsForFmt, {
             multiline: false,
             botAsWildcard: true,
             unionAliases,
           }),
         multilineTypeText:
-          refFmtText ??
+          refFmtText !== undefined ? surfaceScopeNamesInText(refFmtText) :
           formatSurfaceTy(rawTy, allAdtsForFmt, {
             multiline: true,
             maxWidth: 72,

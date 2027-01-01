@@ -27,7 +27,6 @@ import { elaborateBuiltinValueInContext, inferExpr } from './infer-expr';
 import {
   ROW_BUILTIN_METHODS,
   TABLE_BUILTIN_METHODS,
-  checkUserLexicalShadowing,
   enforceProgramWellFormed,
   throwShadowDiagnostic,
   unwrapParens,
@@ -108,6 +107,7 @@ import {
   tryLoadModuleHeaderFromStore,
 } from './module-store';
 import { normalizeStaticSurface } from './infer-normalize';
+import { rekeyScopedTopValues, resolveStaticScope } from './infer-scope';
 import { staticSurfaceParse } from './parse';
 import {
   ParsedCsvCell,
@@ -1584,9 +1584,7 @@ export function compileUserModule(st: InferContext,
       }
       processImportStmt(st, imp, modScope, undefined, modValOrigins, modModOrigins, enforceModShadow);
     }
-    if (enforceModShadow) {
-      checkUserLexicalShadowing(modProg, modValOrigins);
-    }
+    const modScopeRes = resolveStaticScope(modProg, modValOrigins, enforceModShadow);
 
     const uvStart = st.allUVars.length;
     const kuvStart = st.allKUVars.length;
@@ -1595,13 +1593,14 @@ export function compileUserModule(st: InferContext,
     const extStart = st.deferredExtendNodes.length;
     const blankStart = st.pendingBlankAdtFinalizers.length;
 
-    const stmts = A.isSBlock(modProg.block) ? modProg.block.stmts : [modProg.block];
+    const stmts = A.isSBlock(modScopeRes.program.block) ? modScopeRes.program.block.stmts : [modScopeRes.program.block];
     const { iexpr: modBodyIr, ty: modBodyTy } = inferBlock(st, modProg.l, stmts, [], modScope, 0, true, localDefs);
 
     resolveModuleDeferredDotsAndBlankAdts(st, dotStart, blankStart, extStart);
     const postExportDotStart = st.deferredDotNodes.length;
     const postExportExtStart = st.deferredExtendNodes.length;
     const postExportBlankStart = st.pendingBlankAdtFinalizers.length;
+    rekeyScopedTopValues(localDefs.values, modScopeRes.topInternalBySurface);
     finalExports = computeUserModuleExports(st, modProg, modScope, localDefs);
     resolveModuleDeferredDotsAndBlankAdts(st, postExportDotStart, postExportBlankStart, postExportExtStart);
     closeModuleInternalUVars(st, uvStart, kuvStart, ruvStart, modBodyTy);
@@ -2565,12 +2564,14 @@ export function compileTroveModule(st: InferContext, modName: string, errLoc: Lo
     for (const imp of modProg.imports) {
       processImportStmt(st, imp, modScope, undefined);
     }
-    const stmts = A.isSBlock(modProg.block) ? modProg.block.stmts : [modProg.block];
+    const troveScopeRes = resolveStaticScope(modProg, new Map(), false);
+    const stmts = A.isSBlock(troveScopeRes.program.block) ? troveScopeRes.program.block.stmts : [troveScopeRes.program.block];
     const { iexpr: modBodyIr, ty: modBodyTy } = inferBlock(st, modProg.l, stmts, [], modScope, 0, true, localDefs);
     resolveModuleDeferredDotsAndBlankAdts(st, dotStart, blankStart, extStart);
     const postExportDotStart = st.deferredDotNodes.length;
     const postExportExtStart = st.deferredExtendNodes.length;
     const postExportBlankStart = st.pendingBlankAdtFinalizers.length;
+    rekeyScopedTopValues(localDefs.values, troveScopeRes.topInternalBySurface);
     modExports = computeUserModuleExports(st, modProg, modScope, localDefs);
     resolveModuleDeferredDotsAndBlankAdts(st, postExportDotStart, postExportBlankStart, postExportExtStart);
 

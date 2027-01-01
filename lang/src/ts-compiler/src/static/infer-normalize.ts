@@ -15,6 +15,12 @@ export function isLoweredForApp(e: A.Expr): e is A.SApp {
   return A.isSApp(e) && loweredForApps.has(e);
 }
 
+export function copyNormalizerMarks(from: A.Expr, to: A.Expr): void {
+  if (!A.isSApp(from) || !A.isSApp(to)) return;
+  if (curriedApps.has(from)) curriedApps.add(to);
+  if (loweredForApps.has(from)) loweredForApps.add(to);
+}
+
 function isUnderscoreExpr(e0: A.Expr): boolean {
   const e = unwrapParens(e0);
   return A.isSId(e) && A.isSUnderscore(e.id);

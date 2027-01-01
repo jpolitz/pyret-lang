@@ -6,7 +6,7 @@ const { SP, runMain } = require('./harness');
 const LANG_DIR = path.resolve(__dirname, '..', '..');
 const V = require(path.join(LANG_DIR, 'build', 'ts-compiler', 'static', 'ast-visitors.js'));
 
-const TOPICS = ['core', 'records-objects', 'data', 'polymorphism', 'tables', 'mutation', 'checks-errors', 'libraries', 'refinements'];
+const TOPICS = ['core', 'records-objects', 'data', 'polymorphism', 'tables', 'mutation', 'checks-errors', 'libraries', 'refinements', 'scope'];
 
 function* corpus() {
   for (const t of TOPICS) {

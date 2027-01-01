@@ -1,5 +1,6 @@
 import { PRIM_TYPES } from './builtins';
 import { AdtDecl, CoreModuleDAG, CoreModuleUnit, CoreProgram, Expr, FixSig, GroundTag, NumVal, PrimName } from './ir';
+import { surfaceScopeName } from './scope-names';
 
 export type DisableableTier = 'flat' | 'tail-flat' | 'few-suspend' | 'hybrid';
 
@@ -190,7 +191,7 @@ function finalizeCodeWithLineMap(rawCode: string): string {
 }
 function cleanFnName(raw?: string): string | undefined {
   if (!raw || raw.startsWith('$')) return undefined;
-  return raw;
+  return surfaceScopeName(raw);
 }
 
 function unwrapErased(e0: Expr): Expr {
