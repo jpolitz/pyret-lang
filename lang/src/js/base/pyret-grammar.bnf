@@ -5,7 +5,7 @@ program: prelude block
 
 prelude: [use-stmt] (provide-stmt|import-stmt)*
 
-use-stmt: USE NAME import-source
+use-stmt: USE NAME import-source | USE NAME USE-CONTEXT import-source
 
 import-stmt: INCLUDE import-source
 import-stmt: INCLUDE FROM module-ref COLON [include-spec (COMMA include-spec)* [COMMA]] END
@@ -230,8 +230,11 @@ list-table-item: binop-expr COMMA
 # NOTE(joe): just parsing as "fields" for now, and handling naming in
 # desugaring/well-formed, so that better error messages can be given
 reactor-expr: REACTOR COLON
-  fields
+  reactor-fields
 END
+reactor-fields: reactor-field (COMMA reactor-field)* [COMMA]
+reactor-field: field | event-field
+event-field: NAME PARENNOSPACE binop-expr (COMMA binop-expr)* RPAREN COLON binop-expr
 
 dot-expr: expr DOT NAME
 bracket-expr: expr LBRACK binop-expr RBRACK

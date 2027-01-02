@@ -5,13 +5,18 @@
   "main": "client-lib.js",
   "files": [
     "pyret.js",
+    "static-pyret.js",
     "client-lib.js",
     "pyret-lang/build/phaseA/*",
     "pyret-lang/build/ts-compiler/*",
+    "pyret-lang/precompiled-trove/*",
+    "pyret-lang/formal/wasm/dist/*",
     "pyret-lang/src/arr/compiler/*",
     "pyret-lang/src/arr/trove/*",
+    "pyret-lang/src/arr/static-trove/*",
     "pyret-lang/src/js/trove/*",
     "pyret-lang/src/js/base/*",
+    "pyret-lang/src/js/static/*",
     "pyret-lang/src/scripts/*",
     "pyret-lang/lib/jglr/*"
   ],
@@ -37,7 +42,8 @@
     "directory": "npm"
   },
   "bin": {
-    "pyret": "pyret.js"
+    "pyret": "pyret.js",
+    "static-pyret": "static-pyret.js"
   },
   "author": "The Pyret Crew",
   "license": "Apache-2.0",

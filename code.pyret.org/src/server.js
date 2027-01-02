@@ -35,6 +35,9 @@ function start(config, onServerReady) {
       PYRET_TS: process.env.PYRET
         ? process.env.PYRET.slice(0, process.env.PYRET.lastIndexOf("/") + 1) + "cpo-main-ts.jarr.gz.js"
         : "",
+      PYRET_STATIC: process.env.PYRET
+        ? process.env.PYRET.slice(0, process.env.PYRET.lastIndexOf("/") + 1) + "static-pyret.gz.js"
+        : "/js/static-pyret.gz.js",
       CPO_COMPILER: process.env.CPO_COMPILER || "pyret",
       BASE_URL: config.baseUrl,
       GOOGLE_API_KEY: config.google.apiKey,
@@ -124,6 +127,11 @@ function start(config, onServerReady) {
     res.set("Content-Encoding", "gzip");
     res.set("Content-Type", "application/javascript");
     res.send(fs.readFileSync("build/web/js/ts-compiler.gz.js"));
+  });
+  app.get("/js/static-pyret.gz.js", function(req, res) {
+    res.set("Content-Encoding", "gzip");
+    res.set("Content-Type", "application/javascript");
+    res.send(fs.readFileSync("build/web/js/static-pyret.gz.js"));
   });
 
   app.use(cookieSession({
@@ -739,12 +747,23 @@ function start(config, onServerReady) {
         compiler = defaultOpts.CPO_COMPILER; source = "default";
       }
     }
-    var compilerOpts = (compiler === "ts" && defaultOpts.PYRET_TS)
-      ? { PYRET: defaultOpts.PYRET_TS, CPO_COMPILER: "ts" }
-      : {};
+    var compilerOpts = (compiler === "static" && defaultOpts.PYRET_STATIC)
+      ? { PYRET: defaultOpts.PYRET_STATIC, CPO_COMPILER: "static" }
+      : (compiler === "ts" && defaultOpts.PYRET_TS)
+        ? { PYRET: defaultOpts.PYRET_TS, CPO_COMPILER: "ts" }
+        : {};
     res.render("editor.html", { ...defaultOpts,
       ...compilerOpts,
       CPO_COMPILER_SOURCE: source,
+      CSRF_TOKEN: req.csrfToken(),
+    });
+  });
+
+  app.get("/static-editor", function(req, res) {
+    res.render("editor.html", { ...defaultOpts,
+      PYRET: defaultOpts.PYRET_STATIC,
+      CPO_COMPILER: "static",
+      CPO_COMPILER_SOURCE: "route",
       CSRF_TOKEN: req.csrfToken(),
     });
   });

@@ -66,6 +66,9 @@ export const tvh = tVar(A.globalNames.makeAtom('H'));
 export const tImage = tName(moduleUri('builtin://image-lib'), new A.STypeGlobal('Image'));
 export const tOption = tName(moduleUri('builtin://option'), new A.STypeGlobal('Option'));
 export const tReactor = tName(moduleUri('builtin://reactors'), new A.STypeGlobal('Reactor'));
+export const tEventHandler = tName(moduleUri('builtin://reactors'), new A.STypeGlobal('EventHandler'));
+export const tEventSource = tName(moduleUri('builtin://reactors'), new A.STypeGlobal('EventSource'));
+export const tEventSink = tName(moduleUri('builtin://reactors'), new A.STypeGlobal('EventSink'));
 export const tEqualityResult = tName(moduleUri('builtin://equality'), new A.STypeGlobal('EqualityResult'));
 export const tValueSkeleton = tName(moduleUri('builtin://valueskeleton'), new A.STypeGlobal('ValueSkeleton'));
 export const tList = tName(moduleUri('builtin://lists'), new A.STypeGlobal('List'));
@@ -133,12 +136,27 @@ export function makeDefaultTypes(): Map<string, Type> {
       ['on-tick', tOptionApp(tArrow([tva], tva))],
       ['on-mouse', tOptionApp(tArrow([tva, tNumber, tNumber, tString], tva))],
       ['on-key', tOptionApp(tArrow([tva, tString], tva))],
+      ['on-event', tOptionApp(tListApp(tApp(tEventHandler, [tva])))],
       ['to-draw', tOptionApp(tArrow([tva], tImage))],
       ['stop-when', tOptionApp(tArrow([tva], tBoolean))],
       ['seconds-per-tick', tOptionApp(tNumber)],
       ['close-when-stop', tOptionApp(tBoolean)],
-      ['title', tOptionApp(tString)]))],
+      ['title', tOptionApp(tString)])),
+    tArray(tApp(tEventHandler, [tva]))],
   tReactorApp(tva))));
+  defaultTyps.set('makeEventHandler', tForall([tva, tvb], tArrow([
+    tApp(tEventSource, [tvb]),
+    tArrow([tva, tvb], tva)],
+  tApp(tEventHandler, [tva]))));
+  defaultTyps.set('makeToHandler', tForall([tva, tvb], tArrow([
+    tApp(tEventSink, [tvb]),
+    tArrow([tva], tvb)],
+  tApp(tEventHandler, [tva]))));
+  defaultTyps.set('makeOnToHandler', tForall([tva, tvb, tvc], tArrow([
+    tApp(tEventSource, [tvb]),
+    tApp(tEventSink, [tvc]),
+    tArrow([tva, tvb], tTuple([tva, tvc]))],
+  tApp(tEventHandler, [tva]))));
   defaultTyps.set('hasField', tArrow([tRecord(dict<Type>()), tString], tBoolean));
   defaultTyps.set('makeSrcloc', tArrow([tSrcloc], tBot));
 

@@ -83,3 +83,8 @@ compiled-ts/
 # `make jsnums-oracle` / oracle/freeze.js; see tests/jsnums-test/README.md)
 tests/jsnums-test/oracle/.freeze-stamp
 tests/jsnums-test/oracle/disagreements.md
+formal/.lake/
+formal/wasm/dist/
+formal/wasm/lean-runtime/
+build/static-browser/
+build/precompiled-trove/

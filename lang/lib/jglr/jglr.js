@@ -119,7 +119,7 @@ define("jglr/jglr", ["jglr/rnglr"], function(E) {
     Tokenizer.prototype.unshiftToken = function(prev_tok) { this.curTok = prev_tok; }
     Tokenizer.prototype.next = function() {
       delete this.skippedWhitespace;
-      startTimer();
+      if (this.recordTimes) startTimer();
       while (this.hasNext()) { // Surround the tokenizer loop...
         if (this.pos == this.len) { 
           this.pos++; 
@@ -146,10 +146,11 @@ define("jglr/jglr", ["jglr/rnglr"], function(E) {
             else
               this.curCol = s.length - s.lastIndexOf("\n") - 1;
             if (this.ignore_ws && (tok_type === "WS" || tok_type === "COMMENT")) {
-              // ... in case we're ignoring whitespace
-              var endT = endTimer();
-              if (this.times[tok_type] === undefined) this.times[tok_type] = [];
-              this.times[tok_type].push((endT[0] * NS_PER_SEC + endT[1]) / NS_PER_SEC);
+              if (this.recordTimes) {
+                var endT = endTimer();
+                if (this.times[tok_type] === undefined) this.times[tok_type] = [];
+                this.times[tok_type].push((endT[0] * NS_PER_SEC + endT[1]) / NS_PER_SEC);
+              }
               var newWS = SrcLoc.make(l, c, p, this.curLine, this.curCol, this.pos);
               if (this.skippedWhitespace === undefined)
                 this.skippedWhitespace = newWS;
@@ -159,9 +160,11 @@ define("jglr/jglr", ["jglr/rnglr"], function(E) {
             }
             var t = this.makeToken(tok_type, s, SrcLoc.make(l, c, p, this.curLine, this.curCol, this.pos));
             this.curTok = t;
-            var endT = endTimer();
-            if (this.times[this.curTok.name] === undefined) this.times[this.curTok.name] = [];
-            this.times[this.curTok.name].push((endT[0] * NS_PER_SEC + endT[1]) / NS_PER_SEC);
+            if (this.recordTimes) {
+              var endT = endTimer();
+              if (this.times[this.curTok.name] === undefined) this.times[this.curTok.name] = [];
+              this.times[this.curTok.name].push((endT[0] * NS_PER_SEC + endT[1]) / NS_PER_SEC);
+            }
             return t;
           }
         }
@@ -239,7 +242,7 @@ define("jglr/jglr", ["jglr/rnglr"], function(E) {
     Tokenizer.prototype.next = function() {
       delete this.skippedWhitespace;
       this.curTok = undefined;
-      var startT = startTimer();
+      if (this.recordTimes) startTimer();
       while (this.curTok === undefined && this.hasNext()) {
         if (this.pos == this.len) { 
           this.pos++;
@@ -309,15 +312,19 @@ define("jglr/jglr", ["jglr/rnglr"], function(E) {
         }
 
         if (this.ignore.has(this.curTok.name)) {
-          var endT = endTimer();
-          if (this.times[this.curTok.name] === undefined) this.times[this.curTok.name] = [];
-          this.times[this.curTok.name].push((endT[0] * NS_PER_SEC + endT[1]) / NS_PER_SEC);
+          if (this.recordTimes) {
+            var endT = endTimer();
+            if (this.times[this.curTok.name] === undefined) this.times[this.curTok.name] = [];
+            this.times[this.curTok.name].push((endT[0] * NS_PER_SEC + endT[1]) / NS_PER_SEC);
+          }
           this.curTok = undefined;
         }
       }
-      var endT = endTimer();
-      if (this.times[this.curTok.name] === undefined) this.times[this.curTok.name] = [];
-      this.times[this.curTok.name].push((endT[0] * NS_PER_SEC + endT[1]) / NS_PER_SEC);
+      if (this.recordTimes) {
+        var endT = endTimer();
+        if (this.times[this.curTok.name] === undefined) this.times[this.curTok.name] = [];
+        this.times[this.curTok.name].push((endT[0] * NS_PER_SEC + endT[1]) / NS_PER_SEC);
+      }
       return this.curTok;
     }
 

@@ -2906,3 +2906,23 @@ kbd {
 	-webkit-border-radius: 3px;
 	text-shadow: 0 1px 0 #fff;
 }
+
+html.static-mode #rundropdownli {
+  display: none;
+}
+
+html.static-mode #runButton {
+  border-right-width: 5px;
+  border-top-right-radius: 8px;
+  border-bottom-right-radius: 8px;
+}
+
+.pyret-image-canvas {
+  max-width: 100%;
+  height: auto;
+}
+
+.replOutput.expanded > dl > dd > .collapsed,
+ul.collection > li > span.contents > .collapsed {
+  display: none;
+}

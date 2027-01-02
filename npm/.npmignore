@@ -1,5 +1,7 @@
 pyret-lang
 !pyret-lang/build/phaseA/*
 !pyret-lang/build/ts-compiler/*
+!pyret-lang/precompiled-trove/*
+!pyret-lang/formal/wasm/dist/*
 !pyret-lang/src/*
 !pyret-lang/lib/*
