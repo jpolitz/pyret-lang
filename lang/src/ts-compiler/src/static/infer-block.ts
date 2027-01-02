@@ -404,6 +404,7 @@ export function inferBlock(st: InferContext,
     readonly refKind: 'forward';
     readonly loc: Loc;
     topDefIdx?: number;
+    localDepth?: number;
   }
 
   const forwardByStmtIdx = new Map<number, ForwardSlotPlan>();
@@ -594,6 +595,7 @@ export function inferBlock(st: InferContext,
       }
       let segCtx = curCtx;
       for (const fwd of segPlans) {
+        fwd.localDepth = segCtx.length;
         segCtx = [
           {
             name: fwd.name,
@@ -1996,10 +1998,10 @@ export function inferBlock(st: InferContext,
           );
           return { done: false, nextIdx: idx + 1, nextCtx: curCtx, nextScope: curScope };
         }
-        const slotHit = lookupLocal(fwdPlan.name, curCtx)!;
+        const slotIdx = curCtx.length - 1 - fwdPlan.localDepth!;
         const setIr: IExpr = {
           tag: 'iset_ref',
-          ref: { tag: 'ibvar', idx: slotHit.idx, ty: ityRef(slotElemTy), loc: stmt.l },
+          ref: { tag: 'ibvar', idx: slotIdx, ty: ityRef(slotElemTy), loc: stmt.l },
           elemTy: slotElemTy,
           val: valIr,
           loc: stmt.l,
@@ -2496,6 +2498,21 @@ export function inferBlock(st: InferContext,
       } else {
         if (out.incFunNesting) pendingFunNestingDecs++;
         if (out.wrap) postWrappers.push(out.wrap);
+        const segStart = stmtToSegStart.get(curIdx);
+        if (segStart !== undefined && out.nextIdx > curIdx && out.nextScope !== curScope) {
+          for (const plan of forwardPlansBySegStart.get(segStart) ?? []) {
+            if (plan.isFun || plan.stmtIdx < out.nextIdx) continue;
+            if (plan.topDefIdx !== undefined) {
+              const ref = curScope.values.get(plan.name)!;
+              out.nextScope.values.set(plan.name, ref);
+              moduleExports!.values.set(plan.name, ref);
+            } else {
+              for (let i = 0; i < out.nextCtx.length - curCtx.length; i++) {
+                if (out.nextCtx[i].name === plan.name) out.nextCtx[i].shadowedInFrame = true;
+              }
+            }
+          }
+        }
         curIdx = out.nextIdx;
         curCtx = out.nextCtx;
         curScope = out.nextScope;
